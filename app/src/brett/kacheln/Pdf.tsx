@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
-import { PdfFenster } from "../../ansichten/PdfFenster";
+import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
 import "../../ansichten/probepruefung.css";
 import "../karten-k2.css";
@@ -20,6 +20,8 @@ export interface PdfEl {
   h: number;
   /** NO9: the page it opens at (the script beside an exercise); without, page 1. */
   seite?: number;
+  /** NA1: the paragraph on that page the tutor means; the tile frames it. */
+  markiere?: string;
   farbe?: Farbe;
 }
 
@@ -98,6 +100,12 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     };
   }, [aktiv]);
 
+  // A new page or paragraph is a new jump, so the frame is searched and drawn again (NA1).
+  const nr = useRef(0);
+  const sprung = useMemo<PdfSprung | null>(
+    () => (el.markiere ? { seite: el.seite ?? 1, nr: ++nr.current, markiere: { text: el.markiere } } : null),
+    [el.seite, el.markiere],
+  );
   const name = lage.art === "da" ? basename(lage.datei.pfad) : lage.art === "fehlt" ? lage.name : undefined;
   const vault = lage.art === "da" ? lage.vault : "";
   const kennung = lage.art === "da" ? lage.datei.kennung : "";
@@ -154,6 +162,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               key={lage.datei.kennung}
               datei={lage.datei.pfad}
               seite={el.seite ?? 1}
+              sprung={sprung}
               lesen={lesen}
               // As in Dateien (8. 12.): marker, pen and notes work on the tile too and land in the same file.
               schreiben={(_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}

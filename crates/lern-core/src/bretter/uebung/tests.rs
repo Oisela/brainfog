@@ -3355,6 +3355,13 @@ fn the_script_lies_as_a_column_beside_the_sheet() {
         x(&pdf[0]) >= x(sheet) + sheet["b"].as_f64().unwrap(),
         "right of the sheet"
     );
+    // NA1: the paragraph is framed on the tile itself, and the order says so.
+    assert_eq!(
+        pdf[0].get("markiere"),
+        Some(&json!("Isotherme Expansion: Maxwell")),
+        "{pdf:?}"
+    );
+    assert!(a.contains("eingerahmt") && !a.contains("Zeiger"), "{a}");
     // Asked again: the same tile, not a second one.
     skript_ort(&v, brett, &l, 0, Some(0)).unwrap();
     assert_eq!(kacheln("pdf").len(), 1);

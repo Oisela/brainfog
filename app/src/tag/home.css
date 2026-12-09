@@ -76,6 +76,12 @@
 .home-rechts > .home-karte[data-testid="home-pruefungen"] {
   flex: 1 1 0;
 }
+/* Stacked in a narrow window the 340 px would become a height (NA1): there they take what they need. */
+@media (max-width: 860px) {
+  .home-rechts > .home-karte:is([data-testid="home-fristen"], [data-testid="home-pruefungen"]) {
+    flex: none;
+  }
+}
 .home-rechts :is(input, select, textarea) {
   border-radius: 8px;
 }

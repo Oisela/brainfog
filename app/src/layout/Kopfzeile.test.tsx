@@ -126,6 +126,24 @@ describe("Kopfzeile", () => {
     act(() => lektionFenster.leere());
   });
 
+  it("leaves Esc to the page while the field only shows under the pointer (NA1)", async () => {
+    await zeige("heute");
+    act(() => {
+      const b = lektionFenster.oeffne({});
+      lektionFenster.melde({ was: "Lektion", art: "laeuft" }, b);
+      lektionFenster.setzeKlein(true, b);
+    });
+    await act(async () => marken()[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    expect(feld()).not.toBeNull();
+    const seite = vi.fn();
+    window.addEventListener("keydown", seite);
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(seite).toHaveBeenCalled();
+    expect(feld()).not.toBeNull();
+    window.removeEventListener("keydown", seite);
+    act(() => lektionFenster.leere());
+  });
+
   it("puts the focus on „Los“ when the field opens; Esc closes it and goes back to the mark (NO2)", async () => {
     await zeige("heute");
     let b = "";

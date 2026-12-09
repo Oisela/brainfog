@@ -61,18 +61,19 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   useEffect(() => {
     if (offen) feld.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [offen]);
+  // Only a field opened by a click holds Esc; one under the pointer leaves Esc to the page (NA1).
   useEffect(() => {
-    if (!offen && !nah) return;
+    if (!offen) return;
     const taste = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      const marke = offen ? document.querySelector<HTMLButtonElement>(`.kopf-marke[data-key="${offen}"]`) : null;
+      const marke = document.querySelector<HTMLButtonElement>(`.kopf-marke[data-key="${offen}"]`);
       zu();
       marke?.focus();
       e.stopPropagation();
     };
     window.addEventListener("keydown", taste, true);
     return () => window.removeEventListener("keydown", taste, true);
-  }, [offen, nah]);
+  }, [offen]);
   const zeigeFenster = (key: string) => {
     zu();
     onWaehle("tutor");
