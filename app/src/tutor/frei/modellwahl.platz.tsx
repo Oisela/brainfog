@@ -91,7 +91,7 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
       aus = true;
     };
   }, []);
-  if (!wahl) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
+  if (!wahl?.modelle) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
   const modell = (wert && wahl.modelle.find((m) => m.verbindung === wert.verbindung && m.modell === wert.modell)) ?? null;
   const aufwand = wert?.aufwand ?? wahl.vorbereiten_aufwand;
   return (
@@ -136,7 +136,7 @@ export function Modellwahl({ onGeaendert }: { onGeaendert?: () => void } = {}) {
       aus = true;
     };
   }, []);
-  if (!wahl) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
+  if (!wahl?.modelle) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
   const setze = async (m: FreiModell | undefined, aufwand: string) => {
     if (!m) return;
     try {

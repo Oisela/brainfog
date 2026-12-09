@@ -203,10 +203,7 @@ describe("address #einstellungen/<seite>", () => {
     await klick("Karten wiederholen");
     expect(ansicht()).toBe("wiederholen");
     expect(ziel.querySelector(".hans-unten")).not.toBeNull();
-    expect(ziel.querySelector('header button[aria-label="Schreiben"]')).toBeNull();
-    await klick("Schreiben");
-    expect(ansicht()).toBe("schreiben");
-    for (const name of ["Eingang", "Lernen", "Ablage", "Notizen"]) {
+    for (const name of ["Eingang", "Lernen", "Ablage", "Notizen", "Schreiben"]) {
       expect(ziel.querySelector(`button[aria-label="${name}"]`), name).toBeNull();
     }
     expect(ziel.querySelector("header.kopfzeile")).not.toBeNull();

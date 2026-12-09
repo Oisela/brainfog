@@ -12,20 +12,13 @@ import "./lektion.css";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./uebung-kette.css";
 
-const SEITEN = ["Blatt", "Aufgaben", "Start"] as const;
-
-type Welche = "alle" | "diese";
-const WELCHE: [Welche, string][] = [
-  ["alle", "Alle"],
-  ["diese", "Nur einzelne"],
-];
 const DAVOR: ["nein" | "ja", string][] = [
-  ["nein", "Gleich rechnen"],
-  ["ja", "Erst die Theorie"],
+  ["nein", "▶ Direkt zur Aufgabe"],
+  ["ja", "📖 Erst kurz die Theorie dazu"],
 ];
 const RECHNEN: ["ja" | "nein", string][] = [
-  ["ja", "Ich rechne selbst"],
-  ["nein", "Nur den Weg zeigen"],
+  ["ja", "✍ Ich rechne, der Tutor hilft"],
+  ["nein", "👁 Der Tutor rechnet vor"],
 ];
 
 /** What the two kinds of exercise are, in a line under the head. */
@@ -76,19 +69,16 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
   const [kettenThema, setKettenThema] = useState<string | null>(null);
   const [startetKette, setStartetKette] = useState(false);
-  // A run brought back by the header (VH1) opens on its last page.
-  const [seite, setSeite] = useState(wo.wieder ? 2 : 0);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [blatt, setBlatt] = useState<string | null>(null);
   const [suche, setSuche] = useState("");
-  const [welche, setWelche] = useState<Welche>("alle");
   const [diese, setDiese] = useState("");
   const [theorie, setTheorie] = useState(wo.theorie ?? false);
   const [selbst, setSelbst] = useState(true);
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt } = useVorbereiten<UebungWunsch>(
+  const { lauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
     { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m) },
     "Übung",
     wo.wieder,
@@ -142,34 +132,31 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   const anfrage = suche.trim().toLowerCase();
   const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
-  const aufgaben = welche === "diese" ? nummern(diese) : [];
+  // Template (8. 12.): one field only, empty means all.
+  const aufgaben = diese.trim() ? nummern(diese) : [];
   const wunsch: UebungWunsch | null = blatt ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
   const blattName = liste?.find((q) => q.datei === blatt);
-  const fehlt = !wunsch || (welche === "diese" && !aufgaben.length);
+  const fehlt = !wunsch || (!!diese.trim() && !aufgaben.length);
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
-  const gehe = (i: number) => {
-    setSeite(i);
-    if (i < 2) {
-      setLauf(null);
-      setGemerkt(undefined);
-    }
-  };
   // A run brought back keeps his wish of then (VH1).
   const wunschLos = gemerkt ?? wunsch;
   const haupt =
-    seite < 2
-      ? { text: "Weiter", aus: seite === 0 ? !wunsch : fehlt, tu: () => gehe(seite + 1) }
-      : lauf?.art === "bereit"
-        ? { text: "Go", aus: false, tu: () => void go(wunschLos!, lauf.v) }
-        : lauf?.art === "liest"
-          ? // MN1: while it runs, the button says it may go into the background.
-            { text: "Minimieren", aus: false, tu: ablegen }
-          : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
+    lauf?.art === "bereit"
+      ? { text: "Go", aus: false, tu: () => void go(wunschLos!, lauf.v) }
+      : lauf?.art === "liest"
+        ? // MN1: while it runs, the button says it may go into the background.
+          { text: "Minimieren", aus: false, tu: ablegen }
+        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
+  // NO2b: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
+  useEffect(() => {
+    lektionFenster.setzeWiederholen(schluessel, fehler && wunschLos ? () => { abbrechen(); void los(wunschLos); } : null);
+    lektionFenster.setzeModellWechsel(schluessel, fehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
+  });
 
   const zusammen = [
     blattName ? name(blattName.pfad) : "",
@@ -263,17 +250,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       ) : (
         <>
       <div className="lektion-rumpf">
-        <ol className="lektion-schiene" aria-label="Seiten">
-          {SEITEN.map((t, i) => (
-            <li key={t} aria-current={i === seite ? "step" : undefined}>
-              <button type="button" disabled={liest || (i > 0 && !wunsch) || (i > 1 && fehlt)} onClick={() => gehe(i)}>
-                {i + 1}&nbsp; {t}
-              </button>
-            </li>
-          ))}
-        </ol>
         <div className="lektion-seite">
-          {seite === 0 && (
+          {!lauf ? (
             <>
               {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
               {blatt && (
@@ -312,77 +290,69 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     </li>
                   ))}
               </ul>
-            </>
-          )}
-          {seite === 1 && (
-            <>
-              <Wahl titel="Welche Aufgaben?" werte={WELCHE} wert={welche} onWahl={setWelche} />
-              {welche === "diese" && (
-                <input type="text" aria-label="Nummern der Aufgaben" autoFocus value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
-              )}
-              <Wahl titel="Womit anfangen?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
+              <label className="lektion-titel" htmlFor="uebung-diese">
+                Welche Aufgaben? (leer = alle)
+              </label>
+              <input id="uebung-diese" type="text" aria-label="Nummern der Aufgaben" value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+              <Wahl titel="Theorie davor?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
               <fieldset className="lektion-wahl">
-                <legend>Modell</legend>
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>
             </>
-          )}
-          {seite === 2 && (
+          ) : (
             <>
               <p>{zusammen}</p>
-              {lauf && (
-                <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
-                  {/* VH1: the core's fixed steps; the guessed lines only where the core has none. */}
-                  {zeilen.length > 0 &&
-                    zeilen
-                      .filter((z) => z.stand !== "offen")
-                      .map((z) =>
-                        z.stand === "fertig" ? (
-                          <Schritt key={z.schritt} fertig>
-                            {z.text}
-                          </Schritt>
-                        ) : (
-                          <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
-                        ),
-                      )}
-                  {!zeilen.length &&
-                    (fertig?.gelesen ?? (lauf.art === "liest" ? lauf.gelesen : [])).map((g) => (
-                      <Schritt key={g} fertig>
-                        {g}
-                      </Schritt>
-                    ))}
-                  {lauf.art === "liest" && !zeilen.length && (
-                    <Schritt>
-                      {lauf.aktion
-                        ? `${lauf.aktion} …`
-                        : gefunden
-                          ? `${anzahl(gefunden)} gefunden, er plant weiter …`
-                          : lauf.gelesen.length
-                            ? "Aufgaben werden gesucht …"
-                            : "Das Blatt wird gelesen …"}
+              <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
+                {/* VH1: the core's fixed steps; the guessed lines only where the core has none. */}
+                {zeilen.length > 0 &&
+                  zeilen
+                    .filter((z) => z.stand !== "offen")
+                    .map((z) =>
+                      z.stand === "fertig" ? (
+                        <Schritt key={z.schritt} fertig>
+                          {z.text}
+                        </Schritt>
+                      ) : (
+                        <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
+                      ),
+                    )}
+                {!zeilen.length &&
+                  (fertig?.gelesen ?? (lauf.art === "liest" ? lauf.gelesen : [])).map((g) => (
+                    <Schritt key={g} fertig>
+                      {g}
                     </Schritt>
-                  )}
-                  {fertig && (
-                    <Schritt fertig>
-                      „{fertig.plan.titel}“ geplant: {anzahl(fertig.plan.schritte.length)}
-                      {teile ? `, ${teile} Teilaufgaben` : ""}
-                    </Schritt>
-                  )}
-                  {v && (
-                    <Schritt fertig>
-                      <b className="lektion-bereit">Bereit.</b>
-                    </Schritt>
-                  )}
-                  {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
-                </ol>
-              )}
+                  ))}
+                {lauf.art === "liest" && !zeilen.length && (
+                  <Schritt>
+                    {lauf.aktion
+                      ? `${lauf.aktion} …`
+                      : gefunden
+                        ? `${anzahl(gefunden)} gefunden, er plant weiter …`
+                        : lauf.gelesen.length
+                          ? "Aufgaben werden gesucht …"
+                          : "Das Blatt wird gelesen …"}
+                  </Schritt>
+                )}
+                {fertig && (
+                  <Schritt fertig>
+                    „{fertig.plan.titel}“ geplant: {anzahl(fertig.plan.schritte.length)}
+                    {teile ? `, ${teile} Teilaufgaben` : ""}
+                  </Schritt>
+                )}
+                {v && (
+                  <Schritt fertig>
+                    <b className="lektion-bereit">Bereit.</b>
+                  </Schritt>
+                )}
+                {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
+              </ol>
               {v?.antwort?.warnungen?.map((w) => (
                 <p key={w} className="gedaempft" role="status">
                   {w}
                 </p>
               ))}
-              {lauf?.art === "liest" && (
+              {lauf.art === "liest" && (
                 <p className="lektion-weiter">Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.</p>
               )}
             </>
@@ -401,9 +371,6 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
             Abbrechen
           </button>
         )}
-        <button type="button" disabled={seite === 0 || liest} onClick={() => gehe(seite - 1)}>
-          Zurück
-        </button>
         <button type="button" className="primaer" disabled={haupt.aus} onClick={haupt.tu}>
           {haupt.text}
         </button>

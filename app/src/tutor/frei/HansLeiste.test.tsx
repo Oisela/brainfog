@@ -431,6 +431,7 @@ describe("Hans' bar", () => {
   });
 
   it("the answer comes up as a card, folds away and comes back", async () => {
+    localStorage.setItem("lern.tutorSeite.faecher", "unten");
     zustand = { ...LEER, stand: STAND, frage: "Was ist n?", live: "Die Brechzahl." };
     await zeige();
     const karte = () => box.querySelector('[data-testid="hans-karte"]');
@@ -448,6 +449,7 @@ describe("Hans' bar", () => {
   });
 
   it("folds the answer card on the whiteboard while a check question stands, so the block stays in view (test Z1d, E1, E6)", async () => {
+    localStorage.setItem("lern.tutorSeite.tutor", "unten");
     vi.mocked(invoke).mockImplementation(async (befehl: string) => (befehl === "wb_verlauf" ? [] : null));
     zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Q", antwort: "Die Brechzahl." }] } };
     await zeige(null, "tutor");
@@ -546,6 +548,7 @@ describe("Hans' bar", () => {
         ],
       },
     };
+    localStorage.setItem("lern.tutorSeite.faecher", "unten");
     await zeige();
     const knopf = box.querySelector<HTMLButtonElement>('button[aria-label="Vergrößern: ganzer Verlauf"]')!;
     expect(knopf.getAttribute("aria-expanded")).toBe("false");
@@ -571,6 +574,7 @@ describe("Hans' bar", () => {
   });
 
   it("does not auto-open the card for a running question on Tutor, only for a sheet; shows controls", async () => {
+    localStorage.setItem("lern.tutorSeite.tutor", "unten");
     zustand = { ...LEER, stand: STAND, frage: "Laufend", live: "Live-Text" };
     chat.setze({ satz: "Block spielt." });
     await zeige(null, "tutor");
@@ -600,6 +604,7 @@ describe("Hans' bar", () => {
   });
 
   it("unfolded on Tutor is one talk: the whole history with the sentence now at its end, not again in the bar (finding F5)", async () => {
+    localStorage.setItem("lern.tutorSeite.tutor", "unten");
     zustand = {
       ...LEER,
       stand: {
@@ -894,9 +899,8 @@ describe("Hans' bar", () => {
         "Frage an den Tutor oder Befehl",
         "rechts-1",
         "rechts-2",
-        "Tutor an die Seite",
+        "Tutor in die Mitte",
         "Einstellungen des Tutors",
-        "Vergrößern: ganzer Verlauf",
         "hans-feld-luecke",
         "Tutor anhalten",
         "hans-senden primaer",
@@ -1127,14 +1131,20 @@ describe("Hans' bar", () => {
     expect(knopf().disabled).toBe(true);
   });
 
-  it("folds and remembers the tutor column in Dateien and opens it again on a tutor question", async () => {
+  it("stands right by default, folds per page and opens again on a tutor question", async () => {
     localStorage.removeItem("lern.dateienTutorZu");
+    localStorage.removeItem("lern.dateienTutorZu.heute");
     await zeige(null, "heute");
-    expect(box.querySelector('[data-testid="dateien-tutor-klappen"]')).toBeNull();
-
-    await zeige(null, "dateien");
     const klappen = () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!;
     const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-seite")).toBe(true);
+    expect(klappen()).not.toBeNull();
+    expect(klappen().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => klappen().click());
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+    expect(localStorage.getItem("lern.dateienTutorZu.heute")).toBe("1");
+
+    await zeige(null, "dateien");
     expect(klappen()).not.toBeNull();
     expect(klappen().getAttribute("aria-expanded")).toBe("true");
     expect(unten().classList.contains("hans-spalte-zu")).toBe(false);

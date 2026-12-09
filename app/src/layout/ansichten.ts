@@ -3,7 +3,6 @@ import type { SymbolName } from "../design/SymbolBild";
 export type AnsichtId =
   | "dateien"
   | "tafel"
-  | "schreiben"
   | "ablage"
   | "heute"
   | "faecher"
@@ -52,8 +51,6 @@ const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] = [
   { id: "lernen", titel: "Lernen", ort: "faecher" },
   { id: "ablage", titel: "Ablage", ort: "dateien" },
   { id: "notizen", titel: "Notizen", ort: "dateien" },
-  // Out of the header since 8. 12. (NO1): the coach moves into the Markdown files of Dateien.
-  { id: "schreiben", titel: "Schreiben", ort: "dateien" },
 ];
 
 /** Every view with its name (feedback lists, links in "Was ist neu"). */

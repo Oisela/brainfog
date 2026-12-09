@@ -213,12 +213,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     document.addEventListener("pointerdown", zu, true);
     return () => document.removeEventListener("pointerdown", zu, true);
   }, [zahnradAuf]);
-  const [spalteZu, setSpalteZu] = useState(() => lies(DATEIEN_TUTOR_ZU_KEY) === "1");
+  // Kept per page (8. 12.); Dateien keeps its old key.
+  const zuKey = ansicht === "dateien" ? DATEIEN_TUTOR_ZU_KEY : `${DATEIEN_TUTOR_ZU_KEY}.${ansicht}`;
+  const [, zuNeu] = useState(0);
+  const spalteZu = lies(zuKey) === "1";
   const klappeSpalte = (zu: boolean) => {
-    setSpalteZu(zu);
-    schreib(DATEIEN_TUTOR_ZU_KEY, zu ? "1" : "0");
+    schreib(zuKey, zu ? "1" : "0");
+    zuNeu((n) => n + 1);
   };
-  // Where the tutor stands, kept per page (3. 12.): the bar below, or a column right or left.
+  // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
   const [, neuLesen] = useState(0);
   // One place for every page, or one per page (setting in the gear).
   const ueberall = lies(`${TUTOR_SEITE_KEY}.ueberall`) === "ja";
@@ -228,13 +231,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const gemerkt = lies(platzKey);
   // The key only goes between the middle and the side; which side is set once in the gear (3. 12.).
   const welcheSeite: Stellung = lies(`${TUTOR_SEITE_KEY}.seite`) === "links" ? "links" : "rechts";
-  const amRand = gemerkt === "seite" || gemerkt === "rechts" || gemerkt === "links" || (!gemerkt && ansicht === "dateien");
+  const amRand = gemerkt !== "unten";
   const stellung: Stellung = amRand ? welcheSeite : "unten";
   const naechste: Stellung = amRand ? "unten" : welcheSeite;
   const seite = stellung !== "unten";
   const linksRef = useRef(false);
   linksRef.current = stellung === "links";
-  const dateienSpalteZu = ansicht === "dateien" && spalteZu && seite;
+  const dateienSpalteZu = spalteZu && seite;
   // As a column he drags its inner edge: screens differ.
   const spalte = seite && !dateienSpalteZu;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
@@ -279,9 +282,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt;
-  const zeigeKarte = gross || (karteAuf && hatKarte);
+  // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
+  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
-  const voll = gross || ansicht === "tutor";
+  const voll = gross || spalte || ansicht === "tutor";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).
@@ -533,7 +537,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   return (
     <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
       {spalte && <div className="hans-spalte-griff" aria-label="Breite des Tutors anpassen" title="Ziehen, Doppelklick: wie vorher" {...spaltenGriff} />}
-      {ansicht === "dateien" && seite && (
+      {seite && (
         <button
           type="button"
           className="hans-spalte-knopf"
@@ -570,6 +574,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         >
           <header className="hans-karte-kopf">
             <h2>Tutor</h2>
+            {/* Concept 8. 12.: the helps stand beside the title, always in the same place, as signs, while a board is open. */}
+            {spalte && brettDa && (
+              <span className="hans-hilfen" role="group" aria-label="Hilfen">
+                {(
+                  [
+                    ["Verstehe ich nicht", "info"],
+                    ["Hinweis", "idee"],
+                    ["Schritt vorrechnen", "formel"],
+                  ] as const
+                ).map(([h, symbol]) => (
+                  <button key={h} type="button" className="mit-symbol" title={h} aria-label={h} disabled={!bereit} onClick={() => sendeFrei(h)}>
+                    <SymbolBild name={symbol} />
+                  </button>
+                ))}
+              </span>
+            )}
             {schild && schild !== "wartet" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
                 {SCHILD[schild]}
