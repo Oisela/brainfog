@@ -5068,5 +5068,12 @@ fn a_tafel_takes_the_place_of_its_tile_and_the_old_one_stays_beside() {
     let weg = stand(&v, &brett).unwrap().unwrap();
     let w0 = weg.schritte[0].weg.as_ref().unwrap();
     assert_eq!(w0.hauptkachel.as_deref(), Some(tafel.as_str()));
-    assert_eq!(w0.gang.as_ref().unwrap().fruehere, [alt]);
+    assert_eq!(w0.gang.as_ref().unwrap().fruehere, std::slice::from_ref(&alt));
+    // `vorher` is in the log line itself (Prüfer #280, Kann 1: the line first, then the swap).
+    let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+    let zeile = log.iter().rev().find(|e| e["art"] == "wb_kachel").unwrap();
+    assert_eq!(
+        (zeile["tat"].as_str(), zeile["vorher"].as_str()),
+        (Some("wird_kachel"), Some(alt.as_str()))
+    );
 }

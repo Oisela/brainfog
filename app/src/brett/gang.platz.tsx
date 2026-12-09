@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { KACHEL_FAHREN } from "./geometrie";
 import { usePlanStand } from "./lektion";
-import type { KachelGang } from "../../../typen/KachelGang";
+import { fahrziel, verdeckte, type Schritt } from "./gang";
 import "./gang.css";
 
 // NO8: a fixed tile of a lesson stays blurred while its thinking question waits; the tutor
@@ -10,27 +10,6 @@ import "./gang.css";
 // from the log (`plan::gang`, `WegPunkt.gang`); here it is only drawn.
 // NO8b: the view goes where the walk went (a new tafel beside a tile, the tile uncovered, the
 // tafel that became the tile), and a tile a tafel replaced wears „Frühere Fassung“ where it lies.
-
-type Schritt = { weg?: { hauptkachel?: string; gang?: KachelGang } };
-
-/** The main tiles to veil: those whose thinking question is asked and not yet uncovered. */
-export function verdeckte(schritte: Schritt[]): string[] {
-  return schritte.flatMap((s) => (s.weg?.hauptkachel && s.weg.gang?.denkfrage && !s.weg.gang.aufgedeckt ? [s.weg.hauptkachel] : []));
-}
-
-/** Where the view goes after the walk changed from `vorher` to `jetzt`: a new tafel, else the tafel made the tile, else a tile just uncovered. None on the first read. */
-export function fahrziel(vorher: Schritt[] | null, jetzt: Schritt[]): string | null {
-  if (!vorher) return null;
-  for (let i = jetzt.length - 1; i >= 0; i--) {
-    const a = vorher[i]?.weg?.gang;
-    const b = jetzt[i]?.weg?.gang;
-    if (!b) continue;
-    if (b.tafeln.length > (a?.tafeln.length ?? 0)) return b.tafeln[b.tafeln.length - 1];
-    if (b.fassung && b.fassung !== a?.fassung) return b.fassung;
-    if (b.aufgedeckt && !a?.aufgedeckt && jetzt[i].weg?.hauptkachel) return jetzt[i].weg!.hauptkachel!;
-  }
-  return null;
-}
 
 export function Verdeckt({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);

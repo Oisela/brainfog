@@ -12,6 +12,7 @@ import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
 import { abspiel, plan } from "./lektion";
+import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
@@ -369,7 +370,7 @@ export function BrettFlaeche({
         platz.set(id, { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) });
       }
       const an = skizzeVon(elemente);
-      const neu = entzerre(elemente.flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), kiste: platz.get(e.id)! }] : [])));
+      const neu = entzerre(inTauschReihe(elemente, plan.stand(stand.id)?.schritte).flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), kiste: platz.get(e.id)! }] : [])));
       for (const [id, [dx, dy]] of neu) {
         m.set(id, { ...m.get(id)!, x: m.get(id)!.x + dx, y: m.get(id)!.y + dy });
         platz.set(id, { ...platz.get(id)!, x: platz.get(id)!.x + dx, y: platz.get(id)!.y + dy });

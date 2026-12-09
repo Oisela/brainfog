@@ -198,6 +198,9 @@ pub fn zeigen(
     }
     // NO8b: the tafel takes the place of the tile on the board, the tile goes where the tafel
     // was and stays there as the earlier version. Only places change; nothing is taken away.
+    // `wb_kachel` comes first (Prüfer #280, Kann 1): if the swap then fails, the way still names
+    // the tafel as the tile and the old one as earlier version, only the places stay as they were.
+    let mut tausch = Vec::new();
     if tat == "wird_kachel" {
         let tafel = kachel
             .map(str::to_string)
@@ -230,18 +233,17 @@ pub fn zeigen(
                     };
                     o
                 };
-                super::super::anhaengen_alle(
-                    vault,
-                    brett,
-                    vec![rueck(&t, mx, my), rueck(&m, tx, ty)],
-                    jetzt,
-                )?;
+                tausch = vec![rueck(&t, mx, my), rueck(&m, tx, ty)];
             }
             e["vorher"] = json!(m);
         }
     }
     let Value::Object(e) = e else { unreachable!() };
     protokoll::schreibe(vault, e, jetzt)?;
+    // Both moves in one call: the board takes them together or not at all.
+    if !tausch.is_empty() {
+        super::super::anhaengen_alle(vault, brett, tausch, jetzt)?;
+    }
     Ok(match tat {
         "zeigen" => format!("Kachel {nummer} ist aufgedeckt; das Whiteboard fährt hin."),
         "tafel" => format!(
