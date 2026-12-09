@@ -10,16 +10,28 @@ use crate::verbindungen::{Verbindung, Verbindungen};
 
 /// How long a connection is skipped when the provider does not say when its limit ends.
 pub const STANDARD_SPERRE_MIN: i64 = 30;
+/// Short cooldown when a provider is unreachable or returns 5xx, so the next turn does not hang
+/// on the same outage while still recovering quickly.
+pub const AUSFALL_SPERRE_MIN: i64 = 2;
+
+/// Why the app switched away from a connection (AW1, T6p).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AusweichGrund {
+    Limit,
+    Ausfall,
+}
+
+fn hat_wort(k: &str, wort: &str) -> bool {
+    k.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == wort)
+}
 
 /// Does this error say that the provider's pot is empty (subscription used up, quota, 429)?
 /// Other failures (no key, bad request, network) never count: another provider would not help.
 pub fn ist_limit(meldung: &str) -> bool {
     let k = meldung.to_lowercase();
     // "429" only as a whole number: "204293 tokens" must not count as a limit.
-    let status_429 = k
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| w == "429");
-    status_429
+    hat_wort(&k, "429")
         || [
             "rate limit",
             "rate_limit",
@@ -28,12 +40,52 @@ pub fn ist_limit(meldung: &str) -> bool {
             "limit reached",
             "limit des claude-abos",
             "too many requests",
+            "zu viele anfragen",
             "quota",
             "resource_exhausted",
             "credit balance",
         ]
         .iter()
         .any(|s| k.contains(s))
+}
+
+/// Does this error say that the provider could not be reached or failed transiently (network,
+/// timeout, 5xx, overloaded, silent CLI timeout)? Auth, missing key, bad request and abort never
+/// count.
+pub fn ist_ausfall(meldung: &str) -> bool {
+    let k = meldung.to_lowercase();
+    ["502", "503", "504", "529"]
+        .iter()
+        .any(|code| hat_wort(&k, code))
+        || [
+            "keine verbindung zum ki-dienst",
+            "netzfehler beim ki-dienst",
+            "der ki-dienst hat gerade ein problem",
+            "overloaded",
+            "service_unavailable",
+            "service unavailable",
+            "bad gateway",
+            "gateway timeout",
+            "request timeout",
+            "connection timeout",
+            "nichts gesagt und wurde beendet",
+            "anbieter nicht erreichbar",
+            "timed out",
+        ]
+        .iter()
+        .any(|s| k.contains(s))
+}
+
+/// Reason to fall back to the next connection, or `None` for errors that belong to the request or
+/// credentials rather than the provider's availability.
+pub fn ausweich_grund(meldung: &str) -> Option<AusweichGrund> {
+    if ist_limit(meldung) {
+        Some(AusweichGrund::Limit)
+    } else if ist_ausfall(meldung) {
+        Some(AusweichGrund::Ausfall)
+    } else {
+        None
+    }
 }
 
 /// Until when to skip the connection: the Unix time after `|` in "usage limit reached|1731340800"
@@ -52,20 +104,44 @@ pub fn limit_bis(meldung: &str, jetzt: DateTime<FixedOffset>) -> DateTime<FixedO
         .unwrap_or(standard)
 }
 
-/// Connections skipped until a time (by connection ID).
+/// Until when to skip a connection for `grund`.
+pub fn sperre_bis(
+    grund: AusweichGrund,
+    meldung: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> DateTime<FixedOffset> {
+    match grund {
+        AusweichGrund::Limit => limit_bis(meldung, jetzt),
+        AusweichGrund::Ausfall => jetzt + Duration::minutes(AUSFALL_SPERRE_MIN),
+    }
+}
+
+/// Connections skipped until a time (by connection ID), together with why.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Sperren {
-    bis: BTreeMap<String, DateTime<FixedOffset>>,
+    bis: BTreeMap<String, (DateTime<FixedOffset>, AusweichGrund)>,
 }
 
 impl Sperren {
     pub fn sperre(&mut self, id: &str, bis: DateTime<FixedOffset>) {
-        self.bis.insert(id.into(), bis);
+        self.sperre_mit(id, bis, AusweichGrund::Limit);
+    }
+
+    pub fn sperre_mit(&mut self, id: &str, bis: DateTime<FixedOffset>, grund: AusweichGrund) {
+        self.bis.insert(id.into(), (bis, grund));
     }
 
     /// Skipped at `jetzt`? A passed time frees the connection again.
     pub fn gesperrt(&self, id: &str, jetzt: DateTime<FixedOffset>) -> bool {
-        self.bis.get(id).is_some_and(|b| *b > jetzt)
+        self.grund(id, jetzt).is_some()
+    }
+
+    /// Why `id` is still skipped at `jetzt`, or `None` once its time has passed.
+    pub fn grund(&self, id: &str, jetzt: DateTime<FixedOffset>) -> Option<AusweichGrund> {
+        self.bis
+            .get(id)
+            .filter(|(b, _)| *b > jetzt)
+            .map(|(_, g)| *g)
     }
 }
 
@@ -114,12 +190,14 @@ mod tests {
             "HTTP 429 Too Many Requests",
             "status=429",
             "429",
+            "Zu viele Anfragen. Versuch es später noch einmal.",
             "Das Limit des Claude-Abos ist erreicht. (Claude AI usage limit reached|1731340800)",
             "You exceeded your current quota",
             "RESOURCE_EXHAUSTED",
             "Your credit balance is too low",
         ] {
             assert!(ist_limit(m), "{m}");
+            assert_eq!(ausweich_grund(m), Some(AusweichGrund::Limit), "{m}");
         }
         for m in [
             "Es fehlt der Schlüssel.",
@@ -129,9 +207,53 @@ mod tests {
             "prompt is too long: 204293 tokens",
             "request id 14290 failed",
             "error 4291",
+            "Abgebrochen.",
         ] {
             assert!(!ist_limit(m), "{m}");
         }
+    }
+
+    #[test]
+    fn outage_errors_trigger_short_fallback_while_auth_and_request_errors_do_not() {
+        for m in [
+            "Keine Verbindung zum KI-Dienst: dns error",
+            "Netzfehler beim KI-Dienst: operation timed out",
+            "Der KI-Dienst hat gerade ein Problem (503).",
+            "Der KI-Dienst meldet overloaded_error: Overloaded",
+            "HTTP 529 overloaded",
+            "Claude Code hat 10 Minuten nichts gesagt und wurde beendet.",
+            "Anbieter nicht erreichbar",
+        ] {
+            assert!(ist_ausfall(m), "{m}");
+            assert_eq!(ausweich_grund(m), Some(AusweichGrund::Ausfall), "{m}");
+        }
+        for m in [
+            "Der API-Schlüssel wurde abgelehnt.",
+            "HTTP 401 invalid api key",
+            "Die Anfrage wurde abgelehnt (400): bad request",
+            "prompt is too long: 250300 tokens",
+            "Claude Code ist nicht angemeldet.",
+            "Abgebrochen.",
+            "Der Schlüsselbund des Systems antwortet nicht.",
+            "Der Wetterdienst ist gerade nicht erreichbar.",
+            "Werkzeug-Timeout beim lokalen Skript.",
+        ] {
+            assert!(!ist_ausfall(m), "{m}");
+            assert_eq!(ausweich_grund(m), None, "{m}");
+        }
+        let jetzt = t("2026-12-09T10:00:00+01:00");
+        assert_eq!(
+            sperre_bis(
+                AusweichGrund::Ausfall,
+                "Keine Verbindung zum KI-Dienst: dns",
+                jetzt
+            ),
+            jetzt + Duration::minutes(AUSFALL_SPERRE_MIN)
+        );
+        let mut s = Sperren::default();
+        s.sperre_mit("api", jetzt + Duration::minutes(2), AusweichGrund::Ausfall);
+        assert_eq!(s.grund("api", jetzt), Some(AusweichGrund::Ausfall));
+        assert_eq!(s.grund("api", jetzt + Duration::minutes(3)), None);
     }
 
     #[test]

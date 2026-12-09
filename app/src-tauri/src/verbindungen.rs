@@ -335,6 +335,17 @@ pub fn bezeichnung(v: &Verbindung, modell: &str) -> String {
     format!("{} · {m}", v.name)
 }
 
+/// Model and connection as shown in the picker and preparation status: "Claude Opus 5.5 · Claude-Abo".
+pub fn modell_name(v: &Verbindung, modell: &str) -> String {
+    let m = MODELLE
+        .iter()
+        .chain(OPENAI_MODELLE.iter())
+        .chain(GEMINI_MODELLE.iter())
+        .find(|m| m.id == modell)
+        .map_or(modell, |m| m.name);
+    format!("{m} · {}", v.name)
+}
+
 /// The key of an API connection; `None` for one without a key.
 pub async fn key(v: &Verbindung, retry: bool) -> Result<Option<String>, String> {
     match v.schluessel.clone() {
@@ -725,6 +736,10 @@ mod tests {
         assert_eq!(
             bezeichnung(&f, &f.modelle.normal),
             "API-Schlüssel · Opus 5.5"
+        );
+        assert_eq!(
+            modell_name(&f, &f.modelle.normal),
+            "Claude Opus 5.5 · API-Schlüssel"
         );
     }
 

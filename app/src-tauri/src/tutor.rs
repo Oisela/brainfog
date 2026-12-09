@@ -119,7 +119,7 @@ impl TutorState {
 }
 
 /// One piece of the streamed answer; always a prefix of the final text.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TutorStueck {
     pub text: String,
     /// While a lesson is prepared: the line of a source just read, with an empty `text` (K4b).
@@ -131,6 +131,10 @@ pub struct TutorStueck {
     /// Live activity during preparation (0.8.14, LZ1), with an empty `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aktion: Option<String>,
+    /// Model and connection that actually run this turn ("Claude Sonnet 5.5 · API-Schlüssel"),
+    /// sent when a round starts or falls back so the window never names a different model (T6p).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modell: Option<String>,
 }
 
 // Only these targets have a keyring backend enabled in Cargo.toml. Everywhere
@@ -413,9 +417,7 @@ pub async fn tutor_frage(
         // A closed window only loses the live view; the turn itself finishes.
         let _ = kanal.send(TutorStueck {
             text: t.to_string(),
-            gelesen: None,
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         });
     };
     let antwort = tutor
@@ -666,9 +668,7 @@ pub async fn gefuehrt_zug(
         // A closed window only loses the live view; the turn itself finishes.
         let _ = kanal.send(TutorStueck {
             text: t.to_string(),
-            gelesen: None,
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         });
     };
     #[cfg(feature = "abo-motor")]
@@ -1326,17 +1326,13 @@ mod tests {
     fn stream_pieces_reach_the_ui_as_text_objects() {
         let s = serde_json::to_value(TutorStueck {
             text: "Was ".into(),
-            gelesen: None,
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         })
         .unwrap();
         assert_eq!(s, serde_json::json!({"text": "Was "}));
         let g = serde_json::to_value(TutorStueck {
-            text: String::new(),
             gelesen: Some("Notizen.md gelesen".into()),
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         })
         .unwrap();
         assert_eq!(

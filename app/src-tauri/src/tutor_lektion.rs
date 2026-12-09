@@ -166,19 +166,15 @@ async fn lektion_vorbereiten(
 ) -> Result<LektionVorbereitet, String> {
     let vault = vault.clone();
     let _ = kanal.send(TutorStueck {
-        text: String::new(),
-        gelesen: None,
-        vorschau: None,
         aktion: Some("Quelle lesen".into()),
+        ..TutorStueck::default()
     });
     let v = plan::vorbereiten(&vault, &wunsch, Local::now().fixed_offset(), |z| {
         lauf.gelesen(&vault, z);
         // A closed window only loses the live line; the answer still carries all of them.
         let _ = kanal.send(TutorStueck {
-            text: String::new(),
             gelesen: Some(z.to_string()),
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         });
     })
     .map_err(|e| e.to_string())?;

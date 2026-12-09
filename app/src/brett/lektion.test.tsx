@@ -855,6 +855,71 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
+  it("updates the active model name on fallback and shows the fallback warning (T6p)", async () => {
+    vi.useFakeTimers();
+    try {
+      const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+      const sonnet = { verbindung: "api", modell: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · API-Schlüssel" };
+      befehle.tutor_frei_wahl = () => ({
+        modelle: [opus, sonnet],
+        gewaehlt: opus,
+        vorbereiten: opus,
+        aufwand: "medium",
+        vorbereiten_aufwand: "medium",
+        aufwaende: ["medium"],
+      });
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      let fertig!: (v: unknown) => void;
+      befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (fertig = ja));
+      await zeigeImKopf();
+      await klick("Los");
+
+      const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
+      // Simulate 50 s waiting on default, then core switches to fallback API model.
+      await act(async () => {
+        vi.advanceTimersByTime(50_000);
+      });
+      await act(async () => {
+        kanal.onmessage({ text: "", aktion: "Weicht auf API-Schlüssel aus" });
+        kanal.onmessage({ text: "", modell: "Claude Sonnet 5.5 · API-Schlüssel" });
+      });
+      // Timer reset on fallback: 20 s later is NOT stuck yet, and shows the fallback model.
+      await act(async () => {
+        vi.advanceTimersByTime(20_000);
+      });
+      expect(document.body.textContent).toContain("wartet seit 20 s auf Claude Sonnet 5.5");
+      expect(document.body.textContent).not.toContain("Claude Opus 5.5");
+      expect(document.querySelector(".lektion-haengt")).toBeNull();
+
+      // After 60 s silence on the fallback model, the hang warning names Sonnet, not Opus.
+      await act(async () => {
+        vi.advanceTimersByTime(40_000);
+      });
+      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
+      expect(document.querySelector(".lektion-haengt")?.textContent).not.toContain("Opus");
+      expect(lektionFenster.laeufe()[0]?.fehler).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
+
+      // Once ready, the fallback warning from the core is shown in the window.
+      await act(async () =>
+        fertig({
+          plan: { titel: "QM", schritte: [{ titel: "Zustand" }] },
+          gelesen: [],
+          antwort: {
+            ...ergebnis("…"),
+            warnungen: ["Weiter mit API-Schlüssel: die Verbindung davor ist am Limit."],
+          },
+          chat: "C1",
+        }),
+      );
+      expect(document.body.textContent).toContain("Weiter mit API-Schlüssel: die Verbindung davor ist am Limit.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("after „Neu versuchen“ the old run's late answer touches neither the new run nor its state (T6j)", async () => {
     vi.useFakeTimers();
     try {

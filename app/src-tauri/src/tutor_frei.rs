@@ -748,10 +748,8 @@ fn vorab_ueber_api(
         block.id = s.2.clone();
         let gesendet = kanal
             .send(TutorStueck {
-                text: String::new(),
-                gelesen: None,
                 vorschau: Some(serde_json::json!({"stand": brett, "block": block})),
-                aktion: None,
+                ..TutorStueck::default()
             })
             .is_ok();
         if gesendet {
@@ -775,10 +773,8 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
     ) -> lern_core::dialog::Ergebnis {
         if let Some(aktion) = werkzeug_aktion(&aufruf.name, &aufruf.eingabe, &mut self.kachel_nr) {
             let _ = self.kanal.send(TutorStueck {
-                text: String::new(),
-                gelesen: None,
-                vorschau: None,
                 aktion: Some(aktion),
+                ..TutorStueck::default()
             });
         }
         let start = Instant::now();
@@ -840,45 +836,106 @@ fn ersatz_aus(
     Ok((v, m))
 }
 
-/// The configured connection is still skipped from an earlier limit: start on the next one.
-fn vorab_ausweichen(ordner: &std::path::Path, zweck: Zweck) -> Option<(String, String)> {
-    let (v, _) = modell_aus(ordner, zweck).ok()?;
-    let jetzt = Local::now().fixed_offset();
-    let s = sperren().lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if !s.gesperrt(&v.id, jetzt) {
-        return None;
-    }
-    let n = verbindungen::ausweichen_aus(ordner, &[v.id.as_str()], &s, jetzt)?;
-    Some((n.id, n.name))
+/// The fallback connection that took over, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ersatz {
+    id: String,
+    name: String,
+    grund: lern_core::limit::AusweichGrund,
 }
 
-/// A turn failed with `fehler`. If that says the provider's pot is empty, skip the connection it
-/// ran on until its reset and name the next one to try; `None` for every other failure, and when
-/// no connection is left. `versucht` collects the connections already tried in this turn.
+fn unkonfiguriert_fehler(fehler: &str) -> bool {
+    fehler == OHNE_KEY
+        || fehler == NEU_ANMELDEN
+        || fehler.contains("ist nicht angemeldet")
+        || fehler.contains("ist auf diesem Rechner nicht zu finden")
+}
+
+fn vorab_ausweichen_in(
+    ordner: &std::path::Path,
+    zweck: Zweck,
+    wahl: Option<&verbindungen::LektionModell>,
+    s: &lern_core::limit::Sperren,
+    jetzt: DateTime<FixedOffset>,
+    versucht: &mut Vec<String>,
+) -> Option<Ersatz> {
+    let (v, _, _) = lauf_aus(ordner, zweck, wahl).ok()?;
+    let grund = s.grund(&v.id, jetzt)?;
+    if !versucht.contains(&v.id) {
+        versucht.push(v.id.clone());
+    }
+    let n = verbindungen::ausweichen_aus(ordner, &[v.id.as_str()], s, jetzt)?;
+    Some(Ersatz {
+        id: n.id,
+        name: n.name,
+        grund,
+    })
+}
+
+/// The intended connection (his pick for this preparation, or else the configured one) is still
+/// skipped from an earlier limit or outage: start on the next free one instead.
+fn vorab_ausweichen(
+    ordner: &std::path::Path,
+    zweck: Zweck,
+    wahl: Option<&verbindungen::LektionModell>,
+    versucht: &mut Vec<String>,
+) -> Option<Ersatz> {
+    let jetzt = Local::now().fixed_offset();
+    let s = sperren().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    vorab_ausweichen_in(ordner, zweck, wahl, &s, jetzt, versucht)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bei_limit_in(
+    ordner: &std::path::Path,
+    zweck: Zweck,
+    wahl: Option<&verbindungen::LektionModell>,
+    ersatz: Option<&Ersatz>,
+    fehler: &str,
+    s: &mut lern_core::limit::Sperren,
+    jetzt: DateTime<FixedOffset>,
+    versucht: &mut Vec<String>,
+) -> Option<Ersatz> {
+    let (grund, sperren_grund) = match lern_core::limit::ausweich_grund(fehler) {
+        Some(g) => (g, Some(g)),
+        // Already falling back: skip an unconfigured candidate (no key / sign-in) without locking
+        // it, so a later working connection in the settings order can still answer.
+        None if ersatz.is_some() && unkonfiguriert_fehler(fehler) => (ersatz.unwrap().grund, None),
+        None => return None,
+    };
+    let aktuell = match ersatz {
+        Some(e) => e.id.clone(),
+        None => lauf_aus(ordner, zweck, wahl).ok()?.0.id,
+    };
+    if let Some(g) = sperren_grund {
+        s.sperre_mit(&aktuell, lern_core::limit::sperre_bis(g, fehler, jetzt), g);
+    }
+    if !versucht.contains(&aktuell) {
+        versucht.push(aktuell);
+    }
+    let nicht: Vec<&str> = versucht.iter().map(String::as_str).collect();
+    let n = verbindungen::ausweichen_aus(ordner, &nicht, s, jetzt)?;
+    Some(Ersatz {
+        id: n.id,
+        name: n.name,
+        grund,
+    })
+}
+
+/// A turn failed with `fehler`. If that says the provider hit its limit or is unreachable, skip
+/// the connection it actually ran on and name the next free one to try; `None` for every other
+/// failure, and when no connection is left. `versucht` collects the connections already tried.
 fn bei_limit(
     ordner: &std::path::Path,
     zweck: Zweck,
-    ersatz: Option<&str>,
+    wahl: Option<&verbindungen::LektionModell>,
+    ersatz: Option<&Ersatz>,
     fehler: &str,
     versucht: &mut Vec<String>,
-) -> Option<(String, String)> {
-    if !lern_core::limit::ist_limit(fehler) {
-        return None;
-    }
+) -> Option<Ersatz> {
     let jetzt = Local::now().fixed_offset();
-    let aktuell = match ersatz {
-        Some(id) => id.to_string(),
-        None => modell_aus(ordner, zweck).ok()?.0.id,
-    };
-    let s = {
-        let mut s = sperren().lock().unwrap_or_else(|e| e.into_inner());
-        s.sperre(&aktuell, lern_core::limit::limit_bis(fehler, jetzt));
-        s.clone()
-    };
-    versucht.push(aktuell);
-    let nicht: Vec<&str> = versucht.iter().map(String::as_str).collect();
-    let n = verbindungen::ausweichen_aus(ordner, &nicht, &s, jetzt)?;
-    Some((n.id, n.name))
+    let mut s = sperren().lock().unwrap_or_else(|e| e.into_inner());
+    bei_limit_in(ordner, zweck, wahl, ersatz, fehler, &mut s, jetzt, versucht)
 }
 
 pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
@@ -1044,8 +1101,8 @@ pub(crate) async fn frage_runde(
     let gefragt = frage.clone();
     let seit_ms = Local::now().timestamp_millis();
     let daten = crate::sicherung::daten_ordner(&app)?;
-    let mut ersatz = vorab_ausweichen(&daten, zweck);
     let mut versucht: Vec<String> = Vec::new();
+    let mut ersatz = vorab_ausweichen(&daten, zweck, kontext.modell.as_ref(), &mut versucht);
     let mut ergebnis = loop {
         let r = runde_frei(
             &app,
@@ -1059,7 +1116,7 @@ pub(crate) async fn frage_runde(
             kanal.clone(),
             &mut abbruch,
             vorige_abgebrochen,
-            ersatz.as_ref().map(|(id, _)| id.as_str()),
+            ersatz.as_ref().map(|e| e.id.as_str()),
         )
         .await;
         let fehler = r.as_ref().err().cloned();
@@ -1067,20 +1124,31 @@ pub(crate) async fn frage_runde(
         match bei_limit(
             &daten,
             zweck,
-            ersatz.as_ref().map(|(id, _)| id.as_str()),
+            kontext.modell.as_ref(),
+            ersatz.as_ref(),
             &fehler,
             &mut versucht,
         ) {
-            Some(weiter) => ersatz = Some(weiter),
+            Some(weiter) => {
+                let _ = kanal.send(TutorStueck {
+                    aktion: Some(format!("Weicht auf {} aus", weiter.name)),
+                    ..TutorStueck::default()
+                });
+                ersatz = Some(weiter);
+            }
             None => break r,
         }
     };
-    // Said once in the hint line under the answer (AW1): which connection went on.
-    if let (Ok(e), Some((_, name))) = (&mut ergebnis, &ersatz) {
-        e.warnungen.insert(
-            0,
-            format!("Weiter mit {name}: die Verbindung davor ist am Limit."),
-        );
+    // Said once in the hint line under the answer (AW1, T6p): which connection went on and why.
+    if let (Ok(e), Some(info)) = (&mut ergebnis, &ersatz) {
+        let grund = match info.grund {
+            lern_core::limit::AusweichGrund::Limit => "die Verbindung davor ist am Limit.",
+            lern_core::limit::AusweichGrund::Ausfall => {
+                "die Verbindung davor war nicht erreichbar."
+            }
+        };
+        e.warnungen
+            .insert(0, format!("Weiter mit {}: {grund}", info.name));
     }
     if ergebnis.is_ok() {
         *runde = None;
@@ -1181,10 +1249,23 @@ async fn runde_frei(
     let (v, modell, aufwand) = match ersatz {
         Some(id) => {
             let (v, m) = ersatz_aus(&daten, id, zweck)?;
-            (v, m, aufwand_aus(&daten, zweck))
+            let aufwand = kontext
+                .modell
+                .as_ref()
+                .filter(|w| {
+                    zweck == Zweck::Vorbereiten
+                        && lern_ki_http::AUFWAENDE.contains(&w.aufwand.as_str())
+                })
+                .map_or_else(|| aufwand_aus(&daten, zweck), |w| w.aufwand.clone());
+            (v, m, aufwand)
         }
         None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
     };
+    // T6p: tell the window which connection and model actually run this attempt (also after fallback).
+    let _ = kanal.send(TutorStueck {
+        modell: Some(verbindungen::modell_name(&v, &modell)),
+        ..TutorStueck::default()
+    });
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
     // KW6: a build is no part of the chat: it sees none of it and leaves nothing in it.
     let bauen = zweck == Zweck::Bauen;
@@ -1432,9 +1513,7 @@ async fn api_frage<A: Anbieter + Sync>(
         // A closed window only loses the live view; the turn itself finishes.
         let _ = kanal.send(TutorStueck {
             text: t.to_string(),
-            gelesen: None,
-            vorschau: None,
-            aktion: None,
+            ..TutorStueck::default()
         });
     };
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
@@ -2708,6 +2787,7 @@ mod tests {
                 dir.path(),
                 Zweck::Gespraech,
                 None,
+                None,
                 "HTTP 401 invalid api key",
                 &mut versucht
             ),
@@ -2717,20 +2797,34 @@ mod tests {
             dir.path(),
             Zweck::Gespraech,
             None,
+            None,
             "HTTP 429 Too Many Requests",
             &mut versucht,
         );
-        assert_eq!(weiter, Some(("zweite".to_string(), "Zweite".to_string())));
-        // The first one stays skipped for the next question.
         assert_eq!(
-            vorab_ausweichen(dir.path(), Zweck::Gespraech),
-            Some(("zweite".to_string(), "Zweite".to_string()))
+            weiter,
+            Some(Ersatz {
+                id: "zweite".to_string(),
+                name: "Zweite".to_string(),
+                grund: lern_core::limit::AusweichGrund::Limit,
+            })
+        );
+        // The first one stays skipped for the next question.
+        let mut vorab_versucht = Vec::new();
+        assert_eq!(
+            vorab_ausweichen(dir.path(), Zweck::Gespraech, None, &mut vorab_versucht),
+            Some(Ersatz {
+                id: "zweite".to_string(),
+                name: "Zweite".to_string(),
+                grund: lern_core::limit::AusweichGrund::Limit,
+            })
         );
         // The second is empty too: nothing is left.
         let keine = bei_limit(
             dir.path(),
             Zweck::Gespraech,
-            Some("zweite"),
+            None,
+            weiter.as_ref(),
             "quota exceeded",
             &mut versucht,
         );
@@ -2739,6 +2833,137 @@ mod tests {
         let (v, modell) = ersatz_aus(dir.path(), "zweite", Zweck::Vorbereiten).unwrap();
         assert_eq!(v.id, "zweite");
         assert_eq!(modell, v.modelle.normal);
+    }
+
+    /// T6p: when the default preparation connection is at its limit, an explicit API pick for this
+    /// lesson must run as chosen — never silently overridden by `vorab_ausweichen` — and if that
+    /// picked connection itself hits a limit or outage, fallback locks the picked connection (not
+    /// the default) and skips unconfigured fallback candidates.
+    #[test]
+    fn explicit_model_pick_is_respected_and_falls_back_cleanly_on_limit_or_outage() {
+        use lern_core::limit::{AusweichGrund, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        // Three connections: "api" (default for preparing), "api-zwei", "api-drei".
+        let mut zwei = alle.verbindungen[0].clone();
+        zwei.id = "api-zwei".into();
+        zwei.name = "API Zwei".into();
+        zwei.schluessel = Some("anthropic-api-key-api-zwei".into());
+        let mut drei = alle.verbindungen[0].clone();
+        drei.id = "api-drei".into();
+        drei.name = "API Drei".into();
+        drei.schluessel = Some("anthropic-api-key-api-drei".into());
+        alle.verbindungen.push(zwei);
+        alle.verbindungen.push(drei);
+        alle.tutoren.vorbereiten = Some("api".into());
+        alle.speichere(dir.path()).unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+        let mut s = Sperren::default();
+        // Default preparation connection "api" is at its limit.
+        s.sperre_mit(
+            "api",
+            jetzt + chrono::Duration::minutes(30),
+            AusweichGrund::Limit,
+        );
+
+        let wahl = verbindungen::LektionModell {
+            verbindung: "api-zwei".into(),
+            modell: "claude-sonnet-5-5".into(),
+            aufwand: "low".into(),
+        };
+        let mut versucht = Vec::new();
+        // The learner picked "api-zwei", which is NOT locked: vorab_ausweichen must not override it.
+        assert_eq!(
+            vorab_ausweichen_in(
+                dir.path(),
+                Zweck::Vorbereiten,
+                Some(&wahl),
+                &s,
+                jetzt,
+                &mut versucht
+            ),
+            None
+        );
+        assert!(versucht.is_empty());
+
+        // Without a pick, vorab_ausweichen skips the locked default "api" and picks "api-zwei".
+        let mut ohne_versucht = Vec::new();
+        assert_eq!(
+            vorab_ausweichen_in(
+                dir.path(),
+                Zweck::Vorbereiten,
+                None,
+                &s,
+                jetzt,
+                &mut ohne_versucht
+            ),
+            Some(Ersatz {
+                id: "api-zwei".into(),
+                name: "API Zwei".into(),
+                grund: AusweichGrund::Limit,
+            })
+        );
+        assert_eq!(ohne_versucht, vec!["api".to_string()]);
+
+        // Now suppose the picked "api-zwei" hits HTTP 429 (HttpFehler::ZuViele): it must lock
+        // "api-zwei" (not default "api") and fall back to "api-drei".
+        let weiter = bei_limit_in(
+            dir.path(),
+            Zweck::Vorbereiten,
+            Some(&wahl),
+            None,
+            "Zu viele Anfragen. Versuch es später noch einmal.",
+            &mut s,
+            jetzt,
+            &mut versucht,
+        );
+        assert_eq!(
+            weiter,
+            Some(Ersatz {
+                id: "api-drei".into(),
+                name: "API Drei".into(),
+                grund: AusweichGrund::Limit,
+            })
+        );
+        assert!(s.gesperrt("api-zwei", jetzt));
+        assert_eq!(versucht, vec!["api-zwei".to_string()]);
+
+        // Outage on a fresh Sperren: "api" unreachable -> falls back to "api-zwei" with Ausfall;
+        // if "api-zwei" has no key, the fallback loop skips it without locking it and reaches "api-drei".
+        let mut s2 = Sperren::default();
+        let mut v2 = Vec::new();
+        let e1 = bei_limit_in(
+            dir.path(),
+            Zweck::Vorbereiten,
+            None,
+            None,
+            "Keine Verbindung zum KI-Dienst: dns error",
+            &mut s2,
+            jetzt,
+            &mut v2,
+        )
+        .unwrap();
+        assert_eq!(e1.id, "api-zwei");
+        assert_eq!(e1.grund, AusweichGrund::Ausfall);
+        assert_eq!(s2.grund("api", jetzt), Some(AusweichGrund::Ausfall));
+
+        let e2 = bei_limit_in(
+            dir.path(),
+            Zweck::Vorbereiten,
+            None,
+            Some(&e1),
+            OHNE_KEY,
+            &mut s2,
+            jetzt,
+            &mut v2,
+        )
+        .unwrap();
+        assert_eq!(e2.id, "api-drei");
+        assert_eq!(e2.grund, AusweichGrund::Ausfall);
+        assert!(!s2.gesperrt("api-zwei", jetzt));
     }
 
     #[test]

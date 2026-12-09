@@ -42,16 +42,18 @@ export interface ProbeBitte {
   t: string;
 }
 
-/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b) and `aktion` live activity (LZ1). */
+/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1) and `modell` the running model (T6p). */
 export function kanal(
   stueck: (text: string) => void,
   gelesen?: (zeile: string) => void,
   aktion?: (text: string) => void,
+  modell?: (name: string) => void,
 ) {
-  const k = new Channel<{ text: string; gelesen?: string; vorschau?: Vorschau; aktion?: string }>();
+  const k = new Channel<{ text: string; gelesen?: string; vorschau?: Vorschau; aktion?: string; modell?: string }>();
   k.onmessage = (m) => {
     if (m.gelesen !== undefined) gelesen?.(m.gelesen);
     else if (m.aktion !== undefined) aktion?.(m.aktion);
+    else if (m.modell !== undefined) modell?.(m.modell);
     else stueckOderVorschau(m, stueck);
   };
   return k;
@@ -71,11 +73,12 @@ export const lektionApi = {
     aktion?: (text: string) => void,
     vorbereitung?: string,
     modell?: LektionModell | null,
+    aktivesModell?: (name: string) => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, gelesen, aktion),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell),
       rueckfrage: null,
       vorbereitung: vorbereitung ?? null,
       // MW1: his pick for this one lesson; without it the core takes the preparation default.
