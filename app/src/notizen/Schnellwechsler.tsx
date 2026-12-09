@@ -31,7 +31,7 @@ export const notizWechsler = neuerWechsler();
 interface Props {
   /** `neu`: in a tab of its own (Strg+Enter). */
   onOeffne: (id: string, neu: boolean) => void;
-  /** Which switch opens it; "Schreiben" has its own, so its picker opens texts there. */
+  /** Which switch opens it (defaults to the shared `notizWechsler`). */
   wechsler?: ReturnType<typeof neuerWechsler>;
 }
 

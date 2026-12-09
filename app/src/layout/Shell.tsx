@@ -248,10 +248,9 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           </NotizNavigationKontext.Provider>
         </NavigationKontext.Provider>
       </main>
-      {/* Hans' bar at the bottom of the places to learn, not in the workshop (UI-G-2), nor on the tab
-          Tafel: there a tutor outside the app teaches (0.8.11, B3). Nor in Schreiben: its coach line
-          holds the bottom (0.8.30, A1). */}
-      {lernort && z.ansicht !== "tafel" && z.ansicht !== "schreiben" && !z.fokus && (
+      {/* Hans' bar at the side of the places to learn, not in the workshop (UI-G-2), nor on the tab
+          Tafel: there a tutor outside the app teaches (0.8.11, B3). */}
+      {lernort && z.ansicht !== "tafel" && !z.fokus && (
         <NavigationKontext.Provider value={navigation}>
           <HansLeiste ansicht={z.ansicht} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
         </NavigationKontext.Provider>

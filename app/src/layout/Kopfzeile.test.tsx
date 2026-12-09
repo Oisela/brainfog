@@ -252,7 +252,6 @@ describe("Kopfzeile", () => {
     ["ablage", "Dateien"],
     ["notizen", "Dateien"],
     ["tafel", "Tafel"],
-    ["schreiben", "Dateien"],
     ["bau", "Bau"],
     ["einstellungen", "Einstellungen"],
   ] as const)("marks the place of %s (%s) with aria-current, and only that one", async (ansicht, ort) => {
