@@ -802,5 +802,11 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+pub mod frage;
+pub use frage::{
+    frage, CortexFrage, KnotenKurz, KurzzeitStand, LangzeitStand, KURZZEIT_TAGE, MAX_GERADE_GEUEBT,
+    MAX_HAENGER,
+};
+
 #[cfg(test)]
 mod tests;

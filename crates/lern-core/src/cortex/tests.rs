@@ -426,3 +426,311 @@ fn onboarding_fields_linked_cortices_and_learning_rules_flow_to_tutor() {
         Some("Rust Grundlagen")
     );
 }
+
+/// CX2: End-to-end test for `cortex::frage(thema)` and real log feedback: Messen/Vorwissen-Check,
+/// solved/stuck tasks, follow-up questions, side-tile questions, and explanation kinds ("was wirkt")
+/// flow back through append-only logs so the next `cortex::frage` builds on them and marks known
+/// points to shorten/skip.
+#[test]
+fn cortex_frage_combines_long_term_short_term_hangs_and_what_works() {
+    use crate::bretter::protokoll;
+    use crate::frontmatter::{self, Document};
+    use serde_json::{json, Value};
+
+    let (_d, _dr, v, _vault) = geraet();
+    let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+
+    let fach_id = Id::new();
+    let thema_id = Id::new();
+    let k_sitzt = Id::new();
+    let k_check_ok = Id::new();
+    let k_check_fehlt = Id::new();
+
+    let mut fach_doc = Document::new(fach_id, "fach", "Theoretische Physik 3");
+    fach_doc.set("kuerzel", "T3");
+    frontmatter::write(&v.path("faecher/t3/fach.md"), &fach_doc).unwrap();
+
+    let mut thema_doc = Document::new(thema_id, "thema", "Elektrostatik");
+    thema_doc.set("fach", fach_id.to_string());
+    frontmatter::write(&v.path("faecher/t3/themen/elektrostatik.md"), &thema_doc).unwrap();
+
+    let schreibe_knoten = |id: Id, datei: &str, titel: &str| {
+        let mut d = Document::new(id, "knoten", titel);
+        d.set("fach", fach_id.to_string());
+        d.set("art", "aussage");
+        d.set("aussage", titel);
+        d.set(
+            "themen",
+            serde_yaml::Value::Sequence(vec![serde_yaml::Value::String(thema_id.to_string())]),
+        );
+        frontmatter::write(&v.path(datei), &d).unwrap();
+    };
+    schreibe_knoten(k_sitzt, "knoten/coulomb.md", "Coulomb-Gesetz");
+    schreibe_knoten(k_check_ok, "knoten/gauss.md", "Gaußsches Gesetz");
+    schreibe_knoten(k_check_fehlt, "knoten/potential.md", "Skalarpotential");
+
+    let log_event = |e: Value| {
+        let Value::Object(m) = e else { panic!() };
+        crate::log::append(&v.path(protokoll::ORDNER), "pc", m).unwrap();
+    };
+
+    // Long-term evidence on multiple earlier days so `k_sitzt` is `KannEr` (long-term solid).
+    for (idx, tag) in [
+        "2026-11-10T10:00:00+01:00",
+        "2026-11-18T10:00:00+01:00",
+        "2026-11-26T10:00:00+01:00",
+    ]
+    .iter()
+    .enumerate()
+    {
+        log_event(json!({
+            "art": "tutor_beleg",
+            "id": format!("b-{idx}"),
+            "sitzung": format!("s-{idx}"),
+            "knoten": [k_sitzt.to_string()],
+            "ergebnis": "richtig",
+            "hilfe": 0,
+            "form": "frage",
+            "t": tag,
+        }));
+    }
+    let Value::Object(probe) = json!({
+        "art": "belastungsprobe",
+        "objekt": k_sitzt.to_string(),
+        "bestanden": true,
+        "t": "2026-12-01T10:00:00+01:00",
+    }) else {
+        panic!()
+    };
+    crate::log::append(&v.path("fortschritt"), "pc", probe).unwrap();
+
+    // Before the recent lesson/exercise: `Coulomb-Gesetz` sits long-term, the other two are missing.
+    let vorher = frage(&v, "Elektrostatik", None, jetzt).unwrap();
+    assert_eq!(vorher.thema, thema_id);
+    assert!(vorher
+        .langzeit
+        .sitzt
+        .iter()
+        .any(|k| k.titel == "Coulomb-Gesetz"));
+    assert!(vorher
+        .langzeit
+        .fehlt
+        .iter()
+        .any(|k| k.titel == "Gaußsches Gesetz"));
+    assert!(vorher.kurzzeit.gerade_geuebt.is_empty());
+    assert!(vorher.haenger.is_empty());
+    assert!(vorher
+        .kuerzen_streichen
+        .iter()
+        .any(|s| s == "Coulomb-Gesetz"));
+
+    // Simulate real session feedback into append-only logs:
+    // 1. Messen / Vorwissen-Check (`vb_messung`): `Gaußsches Gesetz` known, `Skalarpotential` missing.
+    let vorb_id = Id::new().to_string();
+    log_event(json!({
+        "art": "vb_messung",
+        "vorbereitung": vorb_id,
+        "thema": thema_id.to_string(),
+        "frage": "f-gauss",
+        "text": "Fluss durch geschlossene Fläche?",
+        "antwort": "Q/eps0",
+        "richtig": true,
+        "ergebnis": "gekonnt",
+        "knoten": [k_check_ok.to_string()],
+        "t": "2026-12-08T10:00:00+01:00",
+    }));
+    log_event(json!({
+        "art": "vb_messung",
+        "vorbereitung": vorb_id,
+        "thema": thema_id.to_string(),
+        "frage": "f-pot",
+        "text": "Zusammenhang E und Phi?",
+        "antwort": "plus grad",
+        "richtig": false,
+        "ergebnis": "fehlt",
+        "knoten": [k_check_fehlt.to_string()],
+        "t": "2026-12-08T10:01:00+01:00",
+    }));
+
+    // 2. Lesson/exercise on a board: plan, explanation block (`erklaerart: rechnen`), follow-up
+    //    questions (right + wrong), side-tile question, task ansatz, close (`wb_abschluss`), thumbs up.
+    let brett = Id::new().to_string();
+    let plan = Id::new().to_string();
+    let block = Id::new().to_string();
+    log_event(json!({
+        "art": "wb_plan",
+        "brett": brett,
+        "plan": plan,
+        "ablauf": "lektion",
+        "titel": "Gauß und Potential",
+        "thema": thema_id.to_string(),
+        "t": "2026-12-08T11:00:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_block",
+        "brett": brett,
+        "block": block,
+        "erklaerart": "rechnen",
+        "thema": thema_id.to_string(),
+        "t": "2026-12-08T11:05:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_frage",
+        "brett": brett,
+        "plan": plan,
+        "frage": "fq-1",
+        "text": "Wie groß ist der Fluss bei symmetrischer Kugel?",
+        "t": "2026-12-08T11:06:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_frage_beantwortet",
+        "brett": brett,
+        "frage": "fq-1",
+        "richtig": true,
+        "t": "2026-12-08T11:07:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_frage",
+        "brett": brett,
+        "plan": plan,
+        "frage": "fq-2",
+        "text": "Welches Vorzeichen hat E = -grad Phi?",
+        "t": "2026-12-08T11:08:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_frage_beantwortet",
+        "brett": brett,
+        "frage": "fq-2",
+        "richtig": false,
+        "t": "2026-12-08T11:09:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_feedback",
+        "brett": brett,
+        "block": block,
+        "gut": true,
+        "t": "2026-12-08T11:10:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_nebenkachel",
+        "brett": brett,
+        "sorte": "frage",
+        "nummer": "1a",
+        "text": "Warum verschwindet das Feld im Hohlraum?",
+        "t": "2026-12-08T11:12:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_ansatz",
+        "brett": brett,
+        "plan": plan,
+        "schritt": 0,
+        "urteil": "allein",
+        "hilfe": 0,
+        "thema": thema_id.to_string(),
+        "t": "2026-12-08T11:15:00+01:00",
+    }));
+    log_event(json!({
+        "art": "wb_abschluss",
+        "brett": brett,
+        "plan": plan,
+        "allein": ["Kugelsymmetrie anwenden"],
+        "mit_hilfe": ["Vorzeichen beim Gradienten"],
+        "offen": ["Randbedingungen an Metallflächen"],
+        "t": "2026-12-08T11:20:00+01:00",
+    }));
+
+    // Next `cortex::frage` builds on all of it (and does not store anything new).
+    let start = std::time::Instant::now();
+    let nachher = frage(&v, "Elektrostatik", None, jetzt).unwrap();
+    let dauer = start.elapsed();
+    assert!(dauer < std::time::Duration::from_secs(2), "{dauer:?}");
+
+    // `vb_messung` updated `lernstand`: `Gaußsches Gesetz` is no longer `fehlt`.
+    assert!(
+        !nachher
+            .langzeit
+            .fehlt
+            .iter()
+            .any(|k| k.titel == "Gaußsches Gesetz"),
+        "expected Gaußsches Gesetz to leave fehlt after vb_messung: {:?}",
+        nachher.langzeit
+    );
+    assert!(nachher
+        .kurzzeit
+        .nachgeprueft_sitzt
+        .iter()
+        .any(|s| s == "Gaußsches Gesetz"));
+    assert!(nachher
+        .kurzzeit
+        .nachgeprueft_fehlt
+        .iter()
+        .any(|s| s == "Skalarpotential"));
+
+    // Short-term state reflects recent lesson and solved items.
+    assert!(nachher
+        .kurzzeit
+        .letzte_einheit
+        .as_deref()
+        .is_some_and(|e| e.contains("Gauß und Potential")));
+    assert!(nachher
+        .kurzzeit
+        .gerade_geuebt
+        .iter()
+        .any(|g| g.contains("Kugelsymmetrie anwenden")));
+    assert!(nachher
+        .kurzzeit
+        .sitzt_gerade
+        .iter()
+        .any(|s| s == "Kugelsymmetrie anwenden"));
+
+    // Hangs include side-tile question, wrong follow-up question, open/mit_hilfe items, and failed check.
+    let haenger_text = nachher.haenger.join(" | ");
+    assert!(
+        haenger_text.contains("Hohlraum"),
+        "expected side-tile question in haenger: {haenger_text}"
+    );
+    assert!(
+        haenger_text.contains("Skalarpotential") || haenger_text.contains("Randbedingungen"),
+        "expected failed check or open item in haenger: {haenger_text}"
+    );
+
+    // "Was wirkt" picks up `Rechnen` from `wb_block` + follow-up + feedback.
+    assert!(
+        nachher
+            .langzeit
+            .was_wirkt
+            .as_deref()
+            .is_some_and(|w| w.contains("Rechnen")),
+        "expected Rechnen in was_wirkt: {:?}",
+        nachher.langzeit.was_wirkt
+    );
+
+    // `kuerzen_streichen` contains solid + freshly confirmed items, never freshly failed ones.
+    assert!(nachher
+        .kuerzen_streichen
+        .iter()
+        .any(|s| s == "Coulomb-Gesetz"));
+    assert!(nachher
+        .kuerzen_streichen
+        .iter()
+        .any(|s| s == "Gaußsches Gesetz"));
+    assert!(nachher
+        .kuerzen_streichen
+        .iter()
+        .any(|s| s == "Kugelsymmetrie anwenden"));
+    assert!(!nachher
+        .kuerzen_streichen
+        .iter()
+        .any(|s| s == "Skalarpotential"));
+
+    // Summary text carries all key sections.
+    assert!(nachher.text.contains("Langzeit:"), "{}", nachher.text);
+    assert!(nachher.text.contains("Kurzzeit"), "{}", nachher.text);
+    assert!(nachher.text.contains("Hänger:"), "{}", nachher.text);
+    assert!(nachher.text.contains("Was wirkt:"), "{}", nachher.text);
+    assert!(
+        nachher.text.contains("Kürzen/Streichen:"),
+        "{}",
+        nachher.text
+    );
+}

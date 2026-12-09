@@ -1096,6 +1096,9 @@ impl TutorKasten {
             "cortex_zettel" => self
                 .w
                 .cortex_zettel(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
+            "cortex_frage" => self
+                .w
+                .cortex_frage(s("thema").ok_or("Fehler: `thema` fehlt.")?, s("fach")),
             "cortex_lernregeln" => self.w.cortex_lernregeln(s("cortex")),
             "cortex_onboarding" => self.w.cortex_onboarding(
                 s("ordner").ok_or("Fehler: `ordner` fehlt.")?,
