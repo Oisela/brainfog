@@ -290,3 +290,16 @@ fn a_removed_cortex_no_longer_feeds_the_tutor() {
     entfernen(&v, vault, "T3").unwrap();
     assert!(fuer_tutor_nach_name(&v, "T3").unwrap().is_none());
 }
+
+#[test]
+fn a_broken_exam_file_is_skipped_and_named_not_fatal() {
+    let (_d, _dr, v, vault) = geraet();
+    let fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    let dir = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("kaputt.md"), "---\nid: nope\ntyp: pruefung\n---\n").unwrap();
+    let d = durchsehen(&v, vault, "T3").unwrap();
+    assert_eq!(d.dateien.len(), 6);
+    assert_eq!(d.hinweise.len(), 1);
+    assert!(d.hinweise[0].contains("kaputt.md"), "{:?}", d.hinweise);
+}

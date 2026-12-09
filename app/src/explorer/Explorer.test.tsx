@@ -113,7 +113,21 @@ function api(texte: Record<string, string> = {}) {
     ),
     rueckverweise: vi.fn(async (_v: string, _d: string): Promise<Datei[]> => []),
     cortexLage: vi.fn(async (_v: string, o: string) => ({ ist_cortex: baum.cortex.includes(o), in_cortex: null, kann_cortex: !o.includes("/") && !baum.cortex.includes(o) })),
-    cortexAn: vi.fn(async (_v: string, _o: string) => {}),
+    cortexDurchsehen: vi.fn(async (_v: string, o: string) => ({
+      dateien: [
+        { kennung: `id-${o}/Skript.pdf`, pfad: `${o}/Skript.pdf`, art: "skript" },
+        { kennung: `id-${o}/Klausur 2023.pdf`, pfad: `${o}/Klausur 2023.pdf`, art: "altpruefung" },
+      ],
+      angaben: {
+        art: "fach",
+        hauptskriptum: `id-${o}/Skript.pdf`,
+        relevant: [`id-${o}/Skript.pdf`, `id-${o}/Klausur 2023.pdf`],
+        altpruefungen: [{ datei: `id-${o}/Klausur 2023.pdf`, jahr: 2023, von: "unbekannt", aufgaben: [] }],
+      },
+      gespeichert: false,
+      hinweise: [],
+    })),
+    cortexEinrichten: vi.fn(async (_v: string, _o: string, _a: unknown) => ({})),
     cortexEntfernen: vi.fn(async (_v: string, _o: string) => {}),
     hineinlegen: vi.fn(async (_v: string, quelle: string, ordner: string) => {
       const pfad = `${ordner ? `${ordner}/` : ""}${quelle.slice(quelle.lastIndexOf("/") + 1)}`;
@@ -540,10 +554,32 @@ describe("Explorer", () => {
     await render(a);
     const eintraege = (m: HTMLElement) => [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
     await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
-    expect(a.cortexAn).toHaveBeenCalledWith("a", "00_Inbox");
+    // The window: looked through, then the questions, the past exams, what counts.
+    const fenster = () => document.querySelector<HTMLElement>("[aria-label='Cortex einrichten: 00_Inbox']")!;
+    expect(fenster().textContent).toContain("Ordner gelesen: 2 Dateien");
+    const weiter = () => [...fenster().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen")!;
+    await klick(weiter());
+    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=checkbox]")].find((b) => b.textContent === "Taschenrechner")!);
+    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "mündlich")!);
+    await klick(weiter());
+    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "gleicher Prof")!);
+    await klick(weiter());
+    await klick(fenster().querySelector<HTMLButtonElement>("[aria-label='Prüfungsrelevant: Klausur 2023.pdf']")!);
+    expect(weiter().textContent).toBe("Cortex anlegen");
+    await klick(weiter());
+    expect(a.cortexEinrichten).toHaveBeenCalledWith("a", "00_Inbox", {
+      art: "fach",
+      hauptskriptum: "id-00_Inbox/Skript.pdf",
+      hilfsmittel: ["taschenrechner"],
+      form: "muendlich",
+      relevant: ["id-00_Inbox/Skript.pdf"],
+      altpruefungen: [{ datei: "id-00_Inbox/Klausur 2023.pdf", jahr: 2023, von: "gleich", aufgaben: [] }],
+    });
+    expect(document.querySelector("[aria-label='Cortex einrichten: 00_Inbox']")).toBeNull();
     // T3 is a Cortex: its menu takes it away, the files stay.
     const t3 = eintraege(await rechtsklick("T3")).map((b) => b.textContent?.trim());
     expect(t3).toContain("Cortex entfernen");
+    expect(t3).toContain("Cortex neu einrichten");
     expect(t3).not.toContain("Zum Cortex machen");
     await klick(eintraege(await rechtsklick("T3")).find((b) => b.textContent?.includes("Cortex entfernen"))!);
     expect(a.cortexEntfernen).toHaveBeenCalledWith("a", "T3");

@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { hoereBildAbwurf, koepfe } from "../api";
+import type { CortexAngaben } from "../../../typen/CortexAngaben";
+import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
@@ -82,8 +84,10 @@ export const explorerApi = {
   rueckverweise: (vault: string, datei: string) => invoke<Datei[]>("dateien_rueckverweise", { vault, datei }),
   /** NO6: whether a folder is a Cortex, lies in one or can become one (the core decides). */
   cortexLage: (vault: string, ordner: string) => invoke<CortexLage>("cortex_lage", { vault, ordner }),
-  /** NO6: makes a top-level folder a Cortex (the set-up window with its questions follows). */
-  cortexAn: (vault: string, ordner: string) => invoke<void>("dateien_schalter_setzen", { vault, ordner, schalter: "cortex", an: true }),
+  /** NO6: the look-through by rules; the stored answers when it was set up before. */
+  cortexDurchsehen: (vault: string, ordner: string) => invoke<CortexDurchsicht>("cortex_durchsehen", { vault, ordner }),
+  /** NO6: stores the answers and makes the folder a Cortex. */
+  cortexEinrichten: (vault: string, ordner: string, angaben: CortexAngaben) => invoke<unknown>("cortex_einrichten", { vault, ordner, angaben }),
   /** NO6: takes the Cortex away; files, its answers and the learning state stay. */
   cortexEntfernen: (vault: string, ordner: string) => invoke<void>("cortex_entfernen", { vault, ordner }),
 };
