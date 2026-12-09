@@ -12,6 +12,7 @@ import type { Vorschlag } from "../../../typen/AbschlussVorschlag";
 import type { FormelMarke } from "../../../typen/FormelMarke";
 import { Dialog } from "../design/Dialog";
 import type { BrettEreignis } from "./api";
+import { feynmanOffen } from "./uebung";
 import "./abschluss.css";
 
 /** "Aufräumen" in the head of the whiteboard (0.7, A6): the mind map, and "Alte Anordnung" back to before it. */
@@ -263,6 +264,8 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
   const [offen, setOffen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // NO9b: computed from the log, not written by the tutor, so no point he missed gets lost.
+  const feynman = feynmanOffen(useVerlauf(board));
 
   async function confirm() {
     if (saving) return;
@@ -319,6 +322,20 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
                   <b>Gedankenbild</b> <Text text={abschluss.gedankenbild} />
                 </p>
               )}
+            </section>
+          )}
+          {feynman.length > 0 && (
+            <section className="ende-teil" data-testid="ende-feynman">
+              <h3>Beim Erklären nicht genannt <small>Feynman-Punkte</small></h3>
+              <ul className="ende-reihe">
+                {feynman.flatMap((f) => f.punkte.map((p) => (
+                  <li key={`${f.aufgabe}:${p}`} className="ende-kachel">
+                    <strong><Text text={p} /></strong>
+                    <i aria-hidden="true">○</i>
+                    <span className="ende-klein"><Text text={f.aufgabe} /></span>
+                  </li>
+                )))}
+              </ul>
             </section>
           )}
           {memory.length > 0 && (

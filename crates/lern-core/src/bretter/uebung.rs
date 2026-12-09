@@ -760,7 +760,54 @@ fn schluss(vault: &Vault, brett: &str) -> Result<String> {
         Some(_) => ENDE_VORAB,
         None => ENDE,
     };
-    Ok(format!("{ende}{}", plan::haengen_zeile(vault, brett)?))
+    Ok(format!(
+        "{ende}{}{}",
+        feynman_zeile(&feynman_offen(vault, brett)?),
+        plan::haengen_zeile(vault, brett)?
+    ))
+}
+
+/// NO9b: per task he explained, the Feynman points he said in none of its explanations, in the
+/// order of the plan; tasks without points or never explained are left out.
+pub fn feynman_offen(vault: &Vault, brett: &str) -> Result<Vec<(String, Vec<String>)>> {
+    let teile = teilaufgaben(vault, brett)?;
+    let Some(l) = plan::lauf(vault, brett)? else {
+        return Ok(Vec::new());
+    };
+    let mut offen = Vec::new();
+    for (s, schritt) in l.schritte.iter().enumerate() {
+        let hier: Vec<&TeilaufgabeStand> = teile.iter().filter(|t| t.schritt == s).collect();
+        let erklaert = hier.iter().any(|t| {
+            matches!(
+                t.erklaeren.as_deref(),
+                Some("ohne_korrektur" | "mit_korrektur")
+            )
+        });
+        let fehlen: Vec<String> = (1..=schritt.feynman.len())
+            .filter(|n| !hier.iter().any(|t| t.punkte.contains(n)))
+            .map(|n| schritt.feynman[n - 1].clone())
+            .collect();
+        if erklaert && !fehlen.is_empty() {
+            offen.push((schritt.titel.clone(), fehlen));
+        }
+    }
+    Ok(offen)
+}
+
+/// The close's sentence on the missed Feynman points, empty without any.
+fn feynman_zeile(offen: &[(String, Vec<String>)]) -> String {
+    if offen.is_empty() {
+        return String::new();
+    }
+    let liste: Vec<String> = offen
+        .iter()
+        .map(|(aufgabe, p)| format!("{aufgabe}: {}", p.join("; ")))
+        .collect();
+    format!(
+        " Beim Erklären nicht genannt (Feynman-Punkte): {}. Nimm sie im Zusammenfassen kurz auf; \
+         das Fenster des Abschlusses zeigt sie ihm selbst.",
+        liste.join(" | ")
+    )
 }
 
 /// The close when the solution stood on the sheet from the start (LZ1): no second one.
