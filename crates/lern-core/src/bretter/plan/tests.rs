@@ -3182,6 +3182,86 @@ fn preparing_carries_cortex_onboarding_and_learning_rules() {
     assert!(a.contains("Erklär mir erst die Symbole."), "{a}");
 }
 
+/// CX2: `cortex::fuer_tutor` flows into every lesson preparation with main script, examiner, form,
+/// aids, depth, and past exams weighted same examiner before another.
+#[test]
+fn preparing_carries_full_cortex_exam_details_and_weighted_past_exams() {
+    let (_d, dr, v, vid) = vault();
+    v.set_device("pc").unwrap();
+    let alt_dir = dr.path().join("T3/Altpruefungen");
+    std::fs::create_dir_all(&alt_dir).unwrap();
+    std::fs::write(alt_dir.join("2025_Prof_Anderer.pdf"), b"%PDF").unwrap();
+    std::fs::write(alt_dir.join("2024_Prof_Weber.pdf"), b"%PDF").unwrap();
+    crate::dateien::einlesen(&v, vid).unwrap();
+
+    let haupt: Id = kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")
+        .parse()
+        .unwrap();
+    let alt_anders: Id = kennung(&v, vid, "T3/Altpruefungen/2025_Prof_Anderer.pdf")
+        .parse()
+        .unwrap();
+    let alt_gleich: Id = kennung(&v, vid, "T3/Altpruefungen/2024_Prof_Weber.pdf")
+        .parse()
+        .unwrap();
+
+    let angaben = crate::cortex::Angaben {
+        art: "fach".into(),
+        hauptskriptum: Some(haupt),
+        pruefer: Some("Prof. Weber".into()),
+        form: Some("muendlich".into()),
+        hilfsmittel: vec!["taschenrechner".into(), "formelsammlung".into()],
+        tiefe: Some("herleiten".into()),
+        altpruefungen: vec![
+            crate::cortex::Altpruefung {
+                datei: alt_anders,
+                jahr: Some(2025),
+                von: "anders".into(),
+                pruefer: Some("Anderer".into()),
+                aufgaben: Vec::new(),
+                anmerkung: None,
+            },
+            crate::cortex::Altpruefung {
+                datei: alt_gleich,
+                jahr: Some(2024),
+                von: "gleich".into(),
+                pruefer: Some("Weber".into()),
+                aufgaben: vec!["1".into(), "3".into()],
+                anmerkung: Some("Typische Herleitung".into()),
+            },
+        ],
+        ..Default::default()
+    };
+    crate::cortex::einrichten(&v, vid, "T3", angaben).unwrap();
+
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Notizen.md")],
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let a = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(
+        a.contains("Hauptskriptum: Elektrostatik.pdf. Schreibweise und Formeln danach richten."),
+        "{a}"
+    );
+    assert!(a.contains("Prüfer: Prof. Weber."), "{a}");
+    assert!(a.contains("Die Prüfung ist mündlich."), "{a}");
+    assert!(a.contains("Taschenrechner erlaubt"), "{a}");
+    assert!(a.contains("Formelsammlung oder Cheat Sheet erlaubt"), "{a}");
+    assert!(a.contains("Er muss es verstehen und herleiten."), "{a}");
+    let pos_gleich = a
+        .find("2024_Prof_Weber.pdf (2024, gleicher Prof)")
+        .expect("same-examiner past exam missing");
+    let pos_anders = a
+        .find("2025_Prof_Anderer.pdf (2025, anderer Prof)")
+        .expect("other-examiner past exam missing");
+    assert!(
+        pos_gleich < pos_anders,
+        "same examiner must be listed before other examiner:\n{a}"
+    );
+}
+
 /// LK2: the roles `selbst` and `probe` hand the step to him: the Variante or the probe as a task,
 /// nothing explained ahead, and the block stops there.
 #[test]

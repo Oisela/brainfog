@@ -35,6 +35,33 @@ impl Werkzeuge {
         }))
     }
 
+    /// CX2: fast per-topic long-term and short-term status (`cortex_frage(thema)`), computed in
+    /// milliseconds from the brain and logs.
+    pub fn cortex_frage(&self, thema: &str, fach: Option<&str>) -> ToolResult {
+        let fach = fach
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(|f| self.fach(f).map(|f| f.id))
+            .transpose()?
+            .and_then(|f| f.to_string().parse().ok());
+        let jetzt = chrono::Local::now().fixed_offset();
+        let antwort = lern_core::cortex::frage(&self.vault, thema, fach, jetzt)
+            .map_err(|e| format!("Fehler: {e}"))?;
+        pretty(&json!({
+            "thema": antwort.thema,
+            "titel": antwort.titel,
+            "cortex": antwort.cortex,
+            "langzeit": antwort.langzeit,
+            "kurzzeit": antwort.kurzzeit,
+            "haenger": antwort.haenger,
+            "ursache": antwort.ursache,
+            "kuerzen_streichen": antwort.kuerzen_streichen,
+            "cortex_kontext": antwort.cortex_kontext,
+            "text": antwort.text.trim_end(),
+            "hinweis": "Aus Gehirn und Logs gerechnet (nichts redundant gespeichert). Punkte unter `kuerzen_streichen` sitzen bereits und dürfen gekürzt oder übersprungen werden.",
+        }))
+    }
+
     /// One observation about a topic into the log, for the next Zettel.
     pub fn tutor_beobachtung(
         &self,
@@ -288,5 +315,34 @@ mod tests {
         assert!(je < std::time::Duration::from_secs(1), "{je:?}");
         let gross = json(&w.cortex_zettel(THEMA, None).unwrap());
         assert_eq!(gross["zettel"], klein["zettel"]);
+    }
+
+    /// CX2: `cortex_frage` returns structured long-term/short-term status and updates immediately
+    /// after observations/log entries without storing anything redundant.
+    #[test]
+    fn cortex_frage_tool_returns_structured_status_and_updates_after_feedback() {
+        let (_d, w) = beispiel();
+        w.vault().set_device("test").unwrap();
+        let t = std::time::Instant::now();
+        let vorher = json(&w.cortex_frage(THEMA, None).unwrap());
+        let dauer = t.elapsed();
+        assert!(dauer < std::time::Duration::from_secs(2), "{dauer:?}");
+        assert_eq!(vorher["thema"], THEMA);
+        assert!(vorher["langzeit"].is_object(), "{vorher}");
+        assert!(vorher["kurzzeit"].is_object(), "{vorher}");
+        assert!(vorher["haenger"].is_array(), "{vorher}");
+        assert!(vorher["kuerzen_streichen"].is_array(), "{vorher}");
+        assert!(vorher["text"].as_str().unwrap().starts_with("Thema: "));
+
+        w.tutor_beobachtung(THEMA, "Verwechselt Vorzeichen.", None, &wunsch(false))
+            .unwrap();
+        let nachher = json(&w.cortex_frage(THEMA, None).unwrap());
+        let beobachtet = nachher["kurzzeit"]["beobachtet"].as_array().unwrap();
+        assert!(
+            beobachtet
+                .iter()
+                .any(|b| b.as_str() == Some("Verwechselt Vorzeichen.")),
+            "{nachher}"
+        );
     }
 }

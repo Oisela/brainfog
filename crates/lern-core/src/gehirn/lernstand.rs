@@ -1329,6 +1329,53 @@ impl<'a> Zuordnung<'a> {
                     }
                     out.extend(frage_vorfall(frage, tag, WERT_TUTOR_FALSCH, 1.0, None));
                 }
+                // CX2: Messen / Vorwissen-Check (`vb_messung`) feeds back into node mastery.
+                Some("vb_messung") => {
+                    let Some(tag) = tag(e) else {
+                        continue;
+                    };
+                    let (wert, was) = match text(e, "ergebnis") {
+                        Some("gekonnt") => (WERT_EINSTUFUNG_GEKONNT, "gekonnt"),
+                        Some("unsicher") => (WERT_EINSTUFUNG_UNSICHER, "unsicher"),
+                        Some("fehlt") => (WERT_EINSTUFUNG_FEHLT, "fehlt"),
+                        _ => match e.get("richtig").and_then(Value::as_bool) {
+                            Some(true) => (WERT_EINSTUFUNG_GEKONNT, "gekonnt"),
+                            Some(false) => (WERT_EINSTUFUNG_FEHLT, "fehlt"),
+                            None => continue,
+                        },
+                    };
+                    let mut ziele = Ziele::new();
+                    if let Some(ids) = e.get("knoten").and_then(Value::as_array) {
+                        for id in ids
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter_map(|s| s.parse::<Id>().ok())
+                        {
+                            if self.gehirn.knoten.contains_key(&id) {
+                                hebe(&mut ziele, id, Bezug::Direkt);
+                            }
+                        }
+                    }
+                    if ziele.is_empty() {
+                        ziele = ziele_fuer(text(e, "thema").and_then(|t| t.parse::<Id>().ok()));
+                    }
+                    if ziele.is_empty() {
+                        continue;
+                    }
+                    let gruppe = match (text(e, "vorbereitung"), text(e, "frage")) {
+                        (Some(v), Some(f)) => format!("vb:messung:{v}:{f}"),
+                        _ => format!("vb:messung:{i}"),
+                    };
+                    out.push(Vorfall {
+                        gruppe,
+                        tag,
+                        art: BelegArt::Einstufung,
+                        titel: format!("Vorwissen-Check: {was}"),
+                        wert,
+                        gewicht: 1.0,
+                        ziele,
+                    });
+                }
                 _ => {}
             }
         }
@@ -1968,6 +2015,13 @@ pub(crate) fn allein_zeiten(
                 if !text(e, "id").is_some_and(|id| zurueck.contains(id))
                     && tutor_beleg_wert(e).is_some_and(|(allein, _)| allein)
                 {
+                    if let Some(ts) = zeit_von(e) {
+                        out.push(ts);
+                    }
+                }
+            }
+            Some("vb_messung") => {
+                if e.get("richtig").and_then(Value::as_bool) == Some(true) {
                     if let Some(ts) = zeit_von(e) {
                         out.push(ts);
                     }

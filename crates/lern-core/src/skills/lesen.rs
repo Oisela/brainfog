@@ -81,6 +81,17 @@ fn schema_cortex_zettel() -> Value {
     })
 }
 
+fn schema_cortex_frage() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "thema": {"type": "string", "description": "ID oder Titel des Themas"},
+            "fach": {"type": "string", "description": "Optional: ID oder Kürzel, wenn der Titel mehrdeutig ist"},
+        },
+        "required": ["thema"],
+    })
+}
+
 fn schema_vorlesungen() -> Value {
     json!({
         "type": "object",
@@ -231,6 +242,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Der Zettel des Cortex zu einem Thema, aus Logs und Plan gerechnet: was er kann, wo es hakte, was wirkt, was die Woche plant, was du beobachtet hast. Beim Themenwechsel holen, nicht jede Runde.",
         schema: schema_cortex_zettel,
+    },
+    Werkzeug {
+        name: "cortex_frage",
+        klasse: Klasse::Lesen,
+        beschreibung: "Schnelle Abfrage vor Lektion oder Übung aus Gehirn und Logs: Langzeit-Stand (was sitzt/wackelt/fehlt), Kurzzeit-Stand (gerade geübt, Vorwissen-Check), Hänger, was wirkt und was gekürzt oder gestrichen werden kann.",
+        schema: schema_cortex_frage,
     },
     Werkzeug {
         name: "vorlesungen",
