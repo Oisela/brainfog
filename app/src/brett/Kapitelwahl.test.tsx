@@ -142,3 +142,34 @@ it("QE2: without any outline a click lets the model read it, a failure shows its
   // An outline is there: no second call to offer.
   expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("vom Modell erkennen"))).toBe(false);
 });
+
+it("VB1: adds hierarchical chapter numbers to unnumbered bookmarks while skipping front/back matter", async () => {
+  const ohneNummern: LektionGliederung = {
+    quelle: "T3/Skript.pdf",
+    herkunft: "lesezeichen",
+    seiten: 30,
+    kapitel: [
+      { titel: "Vorwort", ebene: 1, von: 1, bis: 2 },
+      { titel: "Elektrostatik", ebene: 1, von: 3, bis: 12 },
+      { titel: "Coulomb-Gesetz", ebene: 2, von: 4, bis: 8 },
+      { titel: "Gaußsches Gesetz", ebene: 2, von: 9, bis: 12 },
+      { titel: "Magnetostatik", ebene: 1, von: 13, bis: 25 },
+      { titel: "Literaturverzeichnis", ebene: 1, von: 26, bis: 30 },
+    ],
+  };
+  await act(async () =>
+    root.render(<Kapitelwahl datei="D" onWahl={() => {}} laden={async () => ohneNummern} />),
+  );
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="1 Elektrostatik aufklappen"]')!.click());
+  const eintraege = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(
+    (b) => b.parentElement!.textContent,
+  );
+  expect(eintraege).toEqual([
+    "VorwortS. 1–2",
+    "1 ElektrostatikS. 3–12",
+    "1.1 Coulomb-GesetzS. 4–8",
+    "1.2 Gaußsches GesetzS. 9–12",
+    "2 MagnetostatikS. 13–25",
+    "LiteraturverzeichnisS. 26–30",
+  ]);
+});

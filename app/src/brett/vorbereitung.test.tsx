@@ -187,4 +187,63 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     expect(lektionFenster.fenster()).toHaveLength(2);
     expect(lektionFenster.laeufe().map((l) => l.was).sort()).toEqual(["Lektion", "Übung"]);
   });
+
+  it("VB1: unexpected unmount keeps a running preparation as interrupted and Retry restarts it", async () => {
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Linsen", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte();
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(1);
+
+    // Unexpected unmount (e.g. crash/reload): must NOT call tutor_vorbereitung_weg.
+    act(() => root.unmount());
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([]);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "fehler" });
+
+    // Remounting restores the interrupted run with Retry („Neu versuchen“).
+    root = createRoot(ziel);
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    const key = lektionFenster.laeufe()[0].key;
+    expect(lektionFenster.laeufe()[0].fehler).toContain("unterbrochen");
+    await act(async () => {
+      expect(lektionFenster.nochmal(key)).toBe(true);
+    });
+    await warte();
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(2);
+  });
+
+  it("VB1: reload recovery restores a running preparation from sessionStorage as interrupted with Retry", async () => {
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Linsen", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte();
+
+    // Simulate a hard page reload: in-memory store is wiped, sessionStorage survives, core returns empty.
+    const gespeichert = sessionStorage.getItem("lern.vorbereitung.laufend");
+    expect(gespeichert).toContain("Linsen");
+    act(() => root.unmount());
+    lektionFenster.leere();
+    sessionStorage.setItem("lern.vorbereitung.laufend", gespeichert!);
+    befehle.tutor_vorbereitungen = () => [];
+
+    root = createRoot(ziel);
+    await act(async () => root.render(<StartFenster />));
+    await act(async () => vorbereitungZurueck());
+    await warte();
+
+    expect(lektionFenster.laeufe()).toHaveLength(1);
+    expect(lektionFenster.laeufe()[0].art).toBe("fehler");
+    expect(lektionFenster.laeufe()[0].fehler).toContain("unterbrochen");
+    const key = lektionFenster.laeufe()[0].key;
+    await act(async () => {
+      expect(lektionFenster.nochmal(key)).toBe(true);
+    });
+    await warte();
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(2);
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 /** How long the fog and the letters take; the word stands at least this long. */
 export const WORT_MS = 3200;
@@ -6,6 +6,26 @@ export const WORT_MS = 3200;
 export const RING_MS = 800;
 /** … and the page opens through it. */
 export const AUF_MS = 900;
+
+let startAktiv = false;
+const startHoerer = new Set<() => void>();
+const meldeStart = () => {
+  for (const h of startHoerer) h();
+};
+
+/** Whether the start animation is currently covering the app (VB1): delays startup animations beneath it. */
+export const startStand = {
+  laeuft: () => startAktiv,
+  setze(aktiv: boolean) {
+    if (startAktiv === aktiv) return;
+    startAktiv = aktiv;
+    meldeStart();
+  },
+  abonniere(h: () => void) {
+    startHoerer.add(h);
+    return () => void startHoerer.delete(h);
+  },
+};
 
 // Where each bank of fog starts (angle, distance) and how each letter tumbles in (drop, turn).
 const NEBEL = [
@@ -39,6 +59,11 @@ export function Start({ bereit, onFertig }: { bereit: boolean; onFertig: () => v
   const fertig = useRef(onFertig);
   fertig.current = onFertig;
   const oeffnet = bereit && wortSteht;
+
+  useLayoutEffect(() => {
+    startStand.setze(true);
+    return () => startStand.setze(false);
+  }, []);
 
   useEffect(() => {
     const zeit = window.setTimeout(() => setWortSteht(true), WORT_MS);

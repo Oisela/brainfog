@@ -104,14 +104,74 @@ export const vorbereitungApi = {
   weg: (id: string) => invoke<void>("tutor_vorbereitung_weg", { id }),
 };
 
+const LAUFEND_KEY = "lern.vorbereitung.laufend";
+type LaufendEintrag = { id: string; was: "lektion" | "uebung"; wunsch: unknown };
+
+function liesLaufende(): LaufendEintrag[] {
+  try {
+    const roh = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(LAUFEND_KEY);
+    if (!roh) return [];
+    const parsed = JSON.parse(roh);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is LaufendEintrag => !!x && typeof x.id === "string" && (x.was === "lektion" || x.was === "uebung"))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function schreibLaufende(liste: LaufendEintrag[]) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (liste.length === 0) sessionStorage.removeItem(LAUFEND_KEY);
+    else sessionStorage.setItem(LAUFEND_KEY, JSON.stringify(liste));
+  } catch {
+    // Storage unavailable (private mode or restricted environment): core log still covers restarts.
+  }
+}
+
+/** Keeps running preparations across unexpected UI reloads so they come back as interrupted with Retry. */
+export const laufSpeicher = {
+  merke(id: string, was: "lektion" | "uebung", wunsch: unknown) {
+    schreibLaufende([...liesLaufende().filter((x) => x.id !== id), { id, was, wunsch }]);
+  },
+  weg(id: string) {
+    const alt = liesLaufende();
+    const neu = alt.filter((x) => x.id !== id);
+    if (neu.length !== alt.length) schreibLaufende(neu);
+  },
+  alle: (): LaufendEintrag[] => liesLaufende(),
+  leere() {
+    schreibLaufende([]);
+  },
+};
+
 /**
  * After a start or a reload (VH1): each run not taken by Go nor put away comes back as its window,
  * put away, so the header shows where it stands (VH2: all of them, not only the newest).
  */
 export async function vorbereitungZurueck(): Promise<void> {
   const offene = await vorbereitungApi.offene().catch(() => []);
+  const ausSpeicher: Vorbereitung[] = [];
+  for (const s of laufSpeicher.alle()) {
+    const imKern = offene.find((v) => v.id === s.id);
+    if (imKern) {
+      if (imKern.art !== "laeuft") laufSpeicher.weg(s.id);
+      continue;
+    }
+    ausSpeicher.push({
+      id: s.id,
+      was: s.was,
+      art: "unterbrochen",
+      zeilen: [],
+      wunsch: s.wunsch,
+      ergebnis: null,
+      fehler: "Die Vorbereitung wurde unterbrochen.",
+    });
+  }
+  const alle = [...offene, ...ausSpeicher];
   // Oldest first, so the newest ends up the current one.
-  for (const v of [...offene].reverse()) {
+  for (const v of [...alle].reverse()) {
     if (lektionFenster.fenster().some((f) => f.wo.wieder?.id === v.id)) continue;
     const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
     lektionFenster.oeffne({
@@ -343,6 +403,21 @@ export const lektionFenster = {
       e.abschnitte?.bereitePunkte.join(",") === a?.bereitePunkte.join(","))) return;
     aenderung(key, (x) => (x.abschnitte = a));
   },
+  /** Whether a window key is still open in the store (false after an explicit `schliesse`). */
+  hat: (key?: string): boolean => eintraege.some((e) => e.key === (key ?? aktuell)),
+  /** Unexpected unmount mid-run: keep the window as interrupted so a remount offers Retry instead of dropping it. */
+  unterbrich(key: string | undefined, v: Vorbereitung) {
+    const e = eintrag(key);
+    if (!e) return;
+    e.wo = { ...e.wo, wieder: v };
+    e.klein = true;
+    e.vid = v.id;
+    e.lauf = { was: v.was === "uebung" ? "Übung" : "Lektion", art: "fehler" };
+    e.fehler = v.fehler;
+    eintraege = eintraege.map((x) => (x === e ? { ...e } : x));
+    liste();
+    fensterMelde();
+  },
   /** For tests only. */
   leere() {
     eintraege = [];
@@ -350,6 +425,7 @@ export const lektionFenster = {
     wiederholer.clear();
     modellWechsler.clear();
     aktuell = null;
+    laufSpeicher.leere();
     liste();
     fensterMelde();
   },

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
+import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
@@ -424,19 +425,26 @@ const SPRUECHE: [number, string[]][] = [
  * first time he comes to Home; the line stays centred while it grows. After that it just stands.
  */
 let grussGetippt = false;
-function HomeGruss() {
+/** For tests only. */
+export function resetHomeGrussFuerTest() {
+  grussGetippt = false;
+}
+export function HomeGruss() {
   const [spruch] = useState(() => {
     const h = new Date().getHours();
     const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
     return liste[new Date().getDate() % liste.length];
   });
+  const wartetAufStart = useSyncExternalStore(startStand.abonniere, startStand.laeuft);
   // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
   const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
   useEffect(() => {
+    // VB1: wait until the start animation has finished so the line does not finish behind it.
+    if (wartetAufStart) return;
     if (n >= spruch.length) return void (grussGetippt = true);
     const t = window.setTimeout(() => setN(n + 1), 45);
     return () => window.clearTimeout(t);
-  }, [n, spruch]);
+  }, [n, spruch, wartetAufStart]);
   return (
     <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title="Nochmal schreiben" onClick={() => setN(0)}>
       {/* One inline run, so text and cursor are centred together as the line grows. */}
