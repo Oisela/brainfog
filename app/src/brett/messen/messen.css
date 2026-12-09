@@ -1,0 +1,41 @@
+.messen-fenster {
+  width: min(32rem, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.messen-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.messen-kopf h2 {
+  margin: 0;
+}
+.messen-zu {
+  background: none;
+  border: none;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+.messen-frage {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.messen-frage legend {
+  padding: 0 0.25rem;
+}
+.messen-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  cursor: pointer;
+}
+.messen-fuss {
+  display: flex;
+  justify-content: flex-end;
+}

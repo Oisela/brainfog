@@ -360,6 +360,16 @@ Das Vorbereiten einer Lektion oder Übung („Los“ bis „Go“) steht im selb
 
 Die festen Schritte sind **Lesen, Planen, Schreiben** (eine Übung hat kein Schreiben). Der Stand wird nie gespeichert, sondern aus dem Log gerechnet (`vorbereitung::stand`): Schreiben ist erreicht, sobald zur ID der Abschnitte ein `wb_probe_bitte` oder `wb_abschnitt` steht; gezählt werden die gebauten Abschnitte (je `punkt` einmal). Die Liste geht nie zurück. Ein Lauf ohne `vb_ende` aus einem anderen `prozess` ist `unterbrochen` (die App wurde beendet). `vorbereitung::offene` gibt die Läufe **dieses Geräts** ohne `vb_weg`, höchstens 12 Stunden alt, neueste zuerst: Die App holt den neuesten nach einem Start oder Neuladen als weggelegtes Fenster zurück, die Leiste zeigt ihn.
 
+### Messen vor dem Bauen (NO7)
+
+Beim Vorbereiten einer Lektion (immer) und einer Übung (nur mit „Erst die Theorie“ oder wenn ein Knoten des Themas noch nicht sitzt) stellt die App zwei, drei Prüffragen zum Thema (`vorbereitung::messen::fuer`). Das Thema kommt aus dem Cortex und dem Wunsch („Was daraus?“, bei einer Übung `thema` oder Titel des Blatts). Die Fragen sind die der Einstufung (`docs/format/einstufung.md`), aber nur solche, die der Kern prüft (Auswahl oder Eingabe), nie eine Selbsteinschätzung; zuerst, was noch nicht sitzt, je Knoten eine, höchstens drei.
+
+| `art` | Felder | Bedeutung |
+|---|---|---|
+| `vb_messung` | `vorbereitung`, `thema`, `frage` (ID wie in der Einstufung), `text`, `antwort` (gewählte Optionen oder Eingabe), `richtig`, `ergebnis` (`gekonnt`/`unsicher`/`fehlt`), `knoten` | Eine beantwortete Prüffrage, vom Kern ausgewertet |
+
+Alle Antworten werden geprüft, bevor die erste Zeile geschrieben wird. `messen::lesen` gibt die Zeilen zurück (für den Cortex), `messen::nachgeprueft` rechnet aus dem letzten Lauf eines Themas, welche Knoten fehlen und welche sitzen (ein Knoten sitzt, wenn jede Frage zu ihm richtig war). Der Zettel (`cortex_zettel`) trägt das als Zeile „Nachgeprüft: fehlt …; sitzt …“; der Auftrag der Vorbereitung sagt dem Tutor, ihn vor den Abschnitten neu zu holen: Was fehlt, wird Nebenkachel, was sitzt, wird kürzer.
+
 ### Größere Vorbereitung auf dem Whiteboard (BG1)
 
 Eine Runde des Tutors für etwas Größeres (Theorie, ein Schritt der kurzen Lektion „Theorie zuerst“, der erste Punkt nach Go, eine freie Frage nach Theorie, Lektion oder Tafel), die nach `LANG_AB_MS` (10 s, `bretter::vorbereitung`) noch nichts zeigt, wartet mit ihrer Antwort auf „Start“. Den Rahmen zeichnet die App; damit er nach einem Neuladen oder Neustart zurückkommt, steht der Lauf im selben Log:

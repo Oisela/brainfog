@@ -12,6 +12,7 @@ use crate::error::Error;
 use crate::{log, Id, Result, Vault};
 
 pub mod halt;
+pub mod messen;
 
 const START: &str = "vb_start";
 const SCHRITT: &str = "vb_schritt";
