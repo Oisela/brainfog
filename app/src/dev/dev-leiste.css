@@ -1,5 +1,4 @@
-/* Dev-only right-side orange bar (8. 12.): keeps test tools, numbered Fix/Question chips and
-   explanations beside the app instead of eating header height. */
+/* Dev-only right-side orange bar: keeps test tools beside the app instead of eating header height. */
 .testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) {
   flex-direction: row-reverse;
 }
@@ -29,8 +28,8 @@
   font-size: var(--t-xs);
   opacity: 0.9;
 }
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-knoepfe {
-  display: flex;
+.testvault-knoepfe {
+  display: inline-flex;
   flex-wrap: wrap;
   gap: var(--s1);
 }
@@ -52,67 +51,6 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   opacity: 0.85;
-}
-.dev-merker {
-  display: inline-flex;
-  align-items: stretch;
-}
-.dev-merker > .varianten-knopf {
-  min-height: var(--knopf-h-klein);
-  padding: 0 var(--s2);
-  font-size: var(--t-sm);
-}
-.dev-merker > .varianten-knopf:first-child {
-  border-radius: var(--r-md) 0 0 var(--r-md);
-}
-.dev-merker > .varianten-knopf:last-child {
-  border-left: 0;
-  padding: 0 var(--s1);
-  border-radius: 0 var(--r-md) var(--r-md) 0;
-}
-.dev-merker[data-art="Fix"] > .varianten-knopf {
-  border-color: var(--ok);
-}
-.dev-merker > .varianten-knopf[aria-pressed="true"] {
-  background: var(--paper);
-  color: var(--ink);
-}
-.dev-info {
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r-sm);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: var(--t-sm);
-  font-weight: 400;
-  line-height: 1.45;
-}
-.dev-info-kopf {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  margin-bottom: var(--s1);
-}
-.dev-info-zu {
-  min-height: 0;
-  padding: 0 var(--s1);
-  border: 0;
-  background: none;
-  color: var(--muted);
-}
-.dev-info p {
-  margin: 0;
-}
-.dev-info-hinweis {
-  margin-top: var(--s1);
-  color: var(--muted);
-  font-size: var(--t-xs);
-}
-.dev-zeig {
-  outline: 3px solid var(--due);
-  outline-offset: 3px;
-  border-radius: var(--r-sm);
-  animation: dev-zeig-an 1.2s ease-in-out 3;
 }
 .dev-fehler {
   flex: 1;
@@ -136,9 +74,4 @@
   color: var(--bad);
   font-family: var(--mono);
   font-size: var(--t-sm);
-}
-@keyframes dev-zeig-an {
-  50% {
-    outline-color: transparent;
-  }
 }
