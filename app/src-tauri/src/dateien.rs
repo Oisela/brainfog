@@ -706,7 +706,9 @@ pub async fn cortex_einrichten(
     ordner: String,
     angaben: lern_core::cortex::Angaben,
 ) -> Result<lern_core::cortex::Cortex, String> {
-    with_vault(&state, |v| lern_core::cortex::einrichten(v, vault, &ordner, angaben))
+    with_vault(&state, |v| {
+        lern_core::cortex::einrichten(v, vault, &ordner, angaben)
+    })
 }
 
 /// NO6: takes the Cortex away; files, answers and learning state stay.
