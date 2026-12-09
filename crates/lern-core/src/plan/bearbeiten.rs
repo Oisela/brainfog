@@ -8,7 +8,7 @@ use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::fortschritt::{self, WochenStatus};
+use super::fortschritt::{self, WocheFortschritt, WochenStatus};
 use super::{alle, id_feld, pruefe_unlesbar, schreiben, FachWoche, Plan, Posten};
 use crate::error::{Error, Result};
 use crate::felder::farbe_ok;
@@ -482,30 +482,33 @@ pub fn wochen_status_aus(events: &[Event]) -> HashMap<(Id, NaiveDate), bool> {
     out
 }
 
-/// Marks a calendar week done (`erledigt: true`) or sets it back to open (`erledigt: false`).
-pub fn woche_status_setzen(
+/// Marks a calendar week done (`erledigt: true`) or sets it back to open (`erledigt: false`)
+/// as of reference day `tag`, returning the updated week progress.
+pub fn woche_status_setzen_am(
     vault: &Vault,
+    tag: NaiveDate,
     plan: Option<Id>,
     woche: NaiveDate,
     erledigt: bool,
-) -> Result<()> {
+) -> Result<WocheFortschritt> {
     let (p, ab) = finde_plan_und_woche(vault, plan, woche)?;
     let events_log = log::read_shared(&vault.path("journal"))?;
     let manuell = wochen_status_aus(&events_log.events)
         .get(&(p.id, ab))
         .copied();
-    let steht = fortschritt::fortschritt(vault, &p, ab)?;
-    let aktuell_geschafft = steht
+    let steht = fortschritt::fortschritt(vault, &p, tag)?;
+    let aktuell = steht
         .wochen
-        .iter()
+        .into_iter()
         .find(|w| w.ab == ab)
-        .is_some_and(|w| w.status == WochenStatus::Geschafft);
+        .ok_or_else(|| Error::Rejected("Diese Woche gibt es im Plan nicht.".into()))?;
+    let aktuell_geschafft = aktuell.status == WochenStatus::Geschafft;
 
     let art = match (erledigt, manuell) {
-        (true, Some(true)) => return Ok(()),
+        (true, Some(true)) => return Ok(aktuell),
         (true, _) => ART_WOCHE_ERLEDIGT,
-        (false, Some(false)) => return Ok(()),
-        (false, None) if !aktuell_geschafft => return Ok(()),
+        (false, Some(false)) => return Ok(aktuell),
+        (false, None) if !aktuell_geschafft => return Ok(aktuell),
         (false, _) => ART_WOCHE_OFFEN,
     };
     let mut e = Event::new();
@@ -513,7 +516,28 @@ pub fn woche_status_setzen(
     e.insert("plan".into(), p.id.to_string().into());
     e.insert("woche".into(), ab.to_string().into());
     log::append(&vault.path("journal"), &heute::ensure_device(vault)?, e)?;
-    Ok(())
+    fortschritt::fortschritt(vault, &p, tag)?
+        .wochen
+        .into_iter()
+        .find(|w| w.ab == ab)
+        .ok_or_else(|| Error::Rejected("Diese Woche gibt es im Plan nicht.".into()))
+}
+
+/// Marks a calendar week done (`erledigt: true`) or sets it back to open (`erledigt: false`)
+/// as of today's learning day.
+pub fn woche_status_setzen(
+    vault: &Vault,
+    plan: Option<Id>,
+    woche: NaiveDate,
+    erledigt: bool,
+) -> Result<WocheFortschritt> {
+    woche_status_setzen_am(
+        vault,
+        heute::lerntag(chrono::Local::now().fixed_offset()),
+        plan,
+        woche,
+        erledigt,
+    )
 }
 
 /// Latest short note per `(plan, woche)` from `journal/`.
@@ -1064,5 +1088,39 @@ mod tests {
             .1
             .iter()
             .all(|(_, b)| b.schwere != Schwere::Fehler));
+    }
+
+    #[test]
+    fn woche_status_setzen_am_reopens_empty_past_week_and_midweek_paused_subject() {
+        let (_dir, v, _f1, f2, mut plan, p1, p2, _p3) = aufbau();
+        // Make KW 2 empty so it becomes automatically Geschafft once past its end.
+        plan.wochen[1].faecher.clear();
+        schreiben(&v, &plan, None).unwrap();
+
+        let w1 = tag("2026-12-07");
+        let w2 = tag("2026-12-14");
+        let nach_w2 = tag("2026-12-22");
+
+        // (a) Empty past week: auto-Geschafft on nach_w2, but reopening on nach_w2 writes woche_offen.
+        let vor = fortschritt::fortschritt(&v, &plan, nach_w2).unwrap();
+        assert_eq!(vor.wochen[1].status, WochenStatus::Geschafft);
+        let nach = woche_status_setzen_am(&v, nach_w2, Some(plan.id), w2, false).unwrap();
+        assert!(!nach.abgehakt);
+        assert_eq!(nach.status, WochenStatus::Laeuft);
+
+        // (b) f1 done, f2 paused after Monday w1 -> open on w1, auto-Geschafft on donnerstag;
+        // reopening on donnerstag must write woche_offen.
+        crate::plan::posten_abhaken(&v, plan.id, p1).unwrap();
+        crate::plan::posten_abhaken(&v, plan.id, p2).unwrap();
+        let mittwoch = tag("2026-12-09");
+        let donnerstag = tag("2026-12-10");
+        crate::pause::pausieren(&v, f2, mittwoch, None).unwrap();
+        let am_montag = fortschritt::fortschritt(&v, &plan, w1).unwrap();
+        assert_eq!(am_montag.wochen[0].status, WochenStatus::Laeuft);
+        let am_donnerstag = fortschritt::fortschritt(&v, &plan, donnerstag).unwrap();
+        assert_eq!(am_donnerstag.wochen[0].status, WochenStatus::Geschafft);
+        let nach_w1 = woche_status_setzen_am(&v, donnerstag, Some(plan.id), w1, false).unwrap();
+        assert!(!nach_w1.abgehakt);
+        assert_eq!(nach_w1.status, WochenStatus::Laeuft);
     }
 }

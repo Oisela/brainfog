@@ -185,29 +185,7 @@ pub fn woche_status_setzen_am(
     let pid = id_opt(plan_id, "Plan-ID")?;
     let w_tag = datum_parsen(woche)?;
     with_vault(state, |v| {
-        plan::woche_status_setzen(v, pid, w_tag, erledigt)?;
-        let p = match pid {
-            Some(id) => plan::lesen(v, id)?
-                .ok_or_else(|| lern_core::Error::Rejected("Diesen Plan gibt es nicht.".into()))?,
-            None => plan::alle(v)?
-                .0
-                .into_iter()
-                .rev()
-                .map(|(_, p)| p)
-                .find(|p| p.woche(w_tag).is_some())
-                .ok_or_else(|| {
-                    lern_core::Error::Rejected("Für dieses Datum gibt es keinen Plan.".into())
-                })?,
-        };
-        let ab = p.woche(w_tag).map(|w| w.ab).ok_or_else(|| {
-            lern_core::Error::Rejected("Diese Woche gibt es im Plan nicht.".into())
-        })?;
-        let stand = plan::fortschritt(v, &p, tag)?;
-        stand
-            .wochen
-            .into_iter()
-            .find(|w| w.ab == ab)
-            .ok_or_else(|| lern_core::Error::Rejected("Diese Woche gibt es im Plan nicht.".into()))
+        plan::woche_status_setzen_am(v, tag, pid, w_tag, erledigt)
     })
 }
 

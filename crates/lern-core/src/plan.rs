@@ -28,9 +28,9 @@ pub use auslastung::{
 };
 pub use bearbeiten::{
     posten_notiz_lesen, posten_notiz_schreiben, posten_notizen_aus, punkt_aendern, punkt_einfuegen,
-    woche_notiz_lesen, woche_notiz_schreiben, woche_status_setzen, wochen_notizen_aus,
-    wochen_status_aus, PunktAenderung, PunktEinfuegen, ART_POSTEN_NOTIZ, ART_WOCHE_ERLEDIGT,
-    ART_WOCHE_NOTIZ, ART_WOCHE_OFFEN,
+    woche_notiz_lesen, woche_notiz_schreiben, woche_status_setzen, woche_status_setzen_am,
+    wochen_notizen_aus, wochen_status_aus, PunktAenderung, PunktEinfuegen, ART_POSTEN_NOTIZ,
+    ART_WOCHE_ERLEDIGT, ART_WOCHE_NOTIZ, ART_WOCHE_OFFEN,
 };
 pub use fortschritt::{
     fortschritt, lektion_stand, letzter_lerntag, posten_stand, teilaufgabe_stand, thema_stand,

@@ -720,3 +720,58 @@ fn fristen_includes_open_dated_plan_posten_from_latest_plan() {
     let nach_abhaken = fristen(&v, heute_tag, None).unwrap();
     assert!(!nach_abhaken.iter().any(|f| f.id == Some(neu_p1.id)));
 }
+
+#[test]
+fn fristen_hides_dated_posten_completed_via_learning_logs() {
+    let (_d, v) = vault();
+    let t3 = fach_anlegen(&v, "T3", "");
+    let blatt_id = blatt_anlegen(&v, t3, "t3", "Blatt 4", "2026-12-12", 2);
+
+    let mut p_allein = posten("Aufgabe 1");
+    p_allein.text = None;
+    p_allein.pruefung = Some(blatt_id);
+    p_allein.nr = Some("1".into());
+    p_allein.tag = Some(tag("2026-12-10"));
+
+    let mut p_hilfe = posten("Aufgabe 2");
+    p_hilfe.text = None;
+    p_hilfe.pruefung = Some(blatt_id);
+    p_hilfe.nr = Some("2".into());
+    p_hilfe.tag = Some(tag("2026-12-11"));
+
+    let p = plan_mit_woche(
+        &v,
+        t3,
+        "2026-12-07",
+        vec![p_allein.clone(), p_hilfe.clone()],
+    );
+    plan::schreiben(&v, &p, None).unwrap();
+
+    let heute_tag = tag("2026-12-08");
+    let vorher = fristen(&v, heute_tag, None).unwrap();
+    assert!(vorher.iter().any(|f| f.id == Some(p_allein.id)));
+    assert!(vorher.iter().any(|f| f.id == Some(p_hilfe.id)));
+
+    // Solved alone in learning logs (without calling posten_abhaken) removes it from fristen;
+    // solved only with help keeps it open.
+    blatt::stand_setzen(
+        &v,
+        &blatt_id.to_string(),
+        "1",
+        blatt::TeilStand::Allein,
+        jetzt("2026-12-08T15:00:00+01:00"),
+    )
+    .unwrap();
+    blatt::stand_setzen(
+        &v,
+        &blatt_id.to_string(),
+        "2",
+        blatt::TeilStand::Hilfe,
+        jetzt("2026-12-08T15:30:00+01:00"),
+    )
+    .unwrap();
+
+    let nachher = fristen(&v, heute_tag, None).unwrap();
+    assert!(!nachher.iter().any(|f| f.id == Some(p_allein.id)));
+    assert!(nachher.iter().any(|f| f.id == Some(p_hilfe.id)));
+}
