@@ -3,8 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReiterLinks } from "./ReiterLinks";
-import { LETZTE_DATEI_KEY } from "../schreiben/letzteDatei";
-import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "../explorer/oeffnen";
 
 const liste = vi.fn();
 vi.mock("../brett/api", () => ({
@@ -62,37 +60,21 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(eintraege()).toEqual(["Gitter", "Fresnel"]);
   });
 
-  it("folds per page and keeps feedback and the settings at the bottom", async () => {
+  it("folds per page and keeps only feedback, bau and einstellungen at the bottom", async () => {
     await zeige("heute");
-    expect(knopf("Feedback")).not.toBeNull();
+    for (const name of ["Feedback", "Bau", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
+    expect(knopf("Schreiben")).toBeNull();
     await act(async () => knopf("Einstellungen").click());
     expect(onWaehle).toHaveBeenCalledWith("einstellungen");
-    // Schreiben is out of the header; its assignments stay reachable from the rail.
-    await act(async () => knopf("Schreiben").click());
-    expect(onWaehle).toHaveBeenCalledWith("schreiben");
     await act(async () => knopf("Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
-    // NA1: folded, the round signs stay.
-    for (const name of ["Schreiben", "Feedback", "Bau", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
+    // Folded, only the slim unfold tab stays in the rail (workshop signs move back into the header).
+    expect(ziel.querySelector(".reiter-unten")).toBeNull();
     await zeige("dateien");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
     await zeige("heute");
     await act(async () => knopf("Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
-  });
-
-  it("opens the file he last wrote in Dateien from the Schreiben symbol (NO10)", async () => {
-        localStorage.setItem(LETZTE_DATEI_KEY, JSON.stringify({ vault: "a", kennung: "K1" }));
-    const gehoert = vi.fn();
-    window.addEventListener(DATEI_OEFFNEN, gehoert);
-    await zeige("heute");
-    await act(async () => knopf("Schreiben").click());
-    window.removeEventListener(DATEI_OEFFNEN, gehoert);
-    expect(onWaehle).toHaveBeenCalledWith("dateien");
-    expect(onWaehle).not.toHaveBeenCalledWith("schreiben");
-    expect((gehoert.mock.calls[0][0] as CustomEvent).detail).toEqual({ vault: "a", kennung: "K1" });
-    expect(JSON.parse(sessionStorage.getItem(EXPLORER_GEMERKT)!).offen).toEqual({ vault: "a", datei: ohnePfad("K1") });
-    sessionStorage.clear();
   });
 
   it("starts folded on a narrow window until he opens it", async () => {

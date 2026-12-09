@@ -31,7 +31,6 @@ const Explorer = lazy(() => import("./explorer/Explorer").then((m) => ({ default
 const Gehirn = lazy(() => import("./gehirn/Gehirn").then((m) => ({ default: m.Gehirn })));
 const Lernen = lazy(() => import("./lernen/Lernen").then((m) => ({ default: m.Lernen })));
 const Notizen = lazy(() => import("./notizen/Notizen").then((m) => ({ default: m.Notizen })));
-const Schreiben = lazy(() => import("./schreiben/Schreiben").then((m) => ({ default: m.Schreiben })));
 const MitTutor = lazy(() => import("./tutor/gefuehrt/MitTutor").then((m) => ({ default: m.MitTutor })));
 const Wiederholen = lazy(() => import("./wiederholen/Wiederholen").then((m) => ({ default: m.Wiederholen })));
 
@@ -83,8 +82,6 @@ function ansicht(id: AnsichtId) {
       return <MitTutor />;
     case "notizen":
       return <Notizen />;
-    case "schreiben":
-      return <Schreiben />;
     case "gehirn":
       return <Gehirn />;
     case "bau":
