@@ -1,8 +1,9 @@
-import { Fragment, useLayoutEffect, useRef, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { KACHEL_ZEIGEN } from "./geometrie";
+import { abKachel, brettWunsch, lektionFenster, plan, planWeiter } from "./lektion";
 import { Steckplatz } from "../design/steckplatz";
-import { useStatusPlatz } from "../layout/statusPlatz";
+import { tutorWartet } from "./wartet";
 import type { PlanStand } from "../../../typen/PlanStand";
 import "./lektion.css";
 
@@ -48,8 +49,48 @@ export function PunkteUebersicht({
   cortex?: string | null;
   brett?: string | null;
 }) {
-  const ziel = useStatusPlatz();
   const leiste = useRef<HTMLDivElement>(null);
+  const schrittBox = useRef<HTMLDivElement>(null);
+  const [menueOffen, setMenueOffen] = useState(false);
+
+  useEffect(() => {
+    if (!menueOffen) return;
+    const aussen = (e: PointerEvent) => {
+      if (!schrittBox.current?.contains(e.target as Node)) setMenueOffen(false);
+    };
+    const taste = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenueOffen(false);
+    };
+    document.addEventListener("pointerdown", aussen);
+    window.addEventListener("keydown", taste);
+    return () => {
+      document.removeEventListener("pointerdown", aussen);
+      window.removeEventListener("keydown", taste);
+    };
+  }, [menueOffen]);
+
+  const springe = async (nummer: number, abschnitt?: number) => {
+    if (!brett) return;
+    setMenueOffen(false);
+    try {
+      await abKachel(brett, nummer, true, undefined, abschnitt);
+    } catch {
+      const ereignis: Record<string, unknown> = { art: "wb_schritt", brett, plan: stand.plan, schritt: nummer - 1 };
+      if (abschnitt != null) ereignis.teil = abschnitt - 1;
+      await invoke("wb_protokoll", { ereignis }).catch(() => {});
+      await plan.lies(brett);
+      void planWeiter(brett).catch(() => {});
+    }
+  };
+
+  const abbrechen = () => {
+    if (!brett) return;
+    setMenueOffen(false);
+    tutorWartet.leere();
+    void Promise.resolve(invoke("wb_protokoll", { ereignis: { art: "wb_plan_ende", brett, plan: stand.plan } }))
+      .catch(() => {})
+      .finally(() => void plan.lies(brett));
+  };
 
   // If the bar wraps on a narrow window (800 × 600), push `.tutor-whiteboard` down by its real height.
   useLayoutEffect(() => {
@@ -69,13 +110,19 @@ export function PunkteUebersicht({
   }, []);
 
   const name = titel?.trim() || (stand.ablauf === "uebung" ? "Übung" : "Lektion");
+  const theorieKacheln = (stand.theorie ?? []).filter((t) => t.weg?.hauptkachel);
+  const theorieIds = new Set(theorieKacheln.map((t) => t.weg!.hauptkachel!));
+  const nurAufgabe = (ids: string[]) => {
+    const ohne = ids.filter((id) => !theorieIds.has(id));
+    return ohne.length > 0 ? ohne : ids;
+  };
   return (
     <div className="plan-uebersicht" ref={leiste} role="group" aria-label={wo(stand)} title={wo(stand)} data-testid="plan-uebersicht">
       <span className="plan-ort" title={cortex ? `${name} · ${cortex}` : name}>
         <span className="plan-titel">{name}</span>
         {cortex && <span className="plan-cortex">{cortex}</span>}
       </span>
-      <div className="plan-schritte">
+      <div className="plan-schritte" ref={schrittBox}>
         {stand.schritte.map((p, j) => {
           const inhalt =
             p.stand === "besucht" ? (
@@ -87,7 +134,7 @@ export function PunkteUebersicht({
               </>
             );
           const kacheln = p.stand === "kommend" ? [] : (p.kacheln ?? []);
-          if (kacheln.length === 0)
+          if (!brett && kacheln.length === 0)
             return (
               <span key={j} className={`plan-schritt ${p.stand}`} style={farbe(j)} title={p.titel}>
                 {inhalt}
@@ -99,23 +146,100 @@ export function PunkteUebersicht({
               type="button"
               className={`plan-schritt ${p.stand}`}
               style={farbe(j)}
-              title={`${p.titel}: auf dem Brett zeigen`}
-              aria-label={`${j + 1}. ${p.titel}: auf dem Brett zeigen`}
-              onClick={() => document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: kacheln }))}
+              title={brett ? `${p.titel}: Schritte öffnen` : `${p.titel}: auf dem Brett zeigen`}
+              aria-label={brett ? `${j + 1}. ${p.titel}: Schritte öffnen` : `${j + 1}. ${p.titel}: auf dem Brett zeigen`}
+              aria-expanded={brett ? menueOffen : undefined}
+              onClick={() => {
+                if (kacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: nurAufgabe(kacheln) }));
+                if (brett) setMenueOffen((v) => !v);
+              }}
             >
               {inhalt}
             </button>
           );
         })}
+        {brett && menueOffen && (
+          <div className="plan-menue" role="menu" aria-label="Schritte wählen">
+            {stand.schritte.map((p, j) => {
+              const pKacheln = p.stand === "kommend" ? [] : nurAufgabe(p.kacheln ?? []);
+              return (
+                <div key={j} className="plan-menue-gruppe">
+                  {p.stand === "aktuell" &&
+                    theorieKacheln.map((th, ti) => (
+                      <button
+                        key={`th-${ti}`}
+                        type="button"
+                        role="menuitem"
+                        className="plan-menue-zeile"
+                        style={farbe(1)}
+                        onClick={() => {
+                          setMenueOffen(false);
+                          document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: [th.weg!.hauptkachel!] }));
+                        }}
+                      >
+                        <span className="plan-menue-nr">T</span>
+                        <span className="plan-menue-titel">Theorie {th.titel}</span>
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`plan-menue-zeile ${p.stand}`}
+                    style={farbe(j)}
+                    onClick={() => {
+                      if (pKacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: pKacheln }));
+                      void springe(j + 1);
+                    }}
+                  >
+                    <span className="plan-menue-nr">{p.stand === "besucht" ? "✓" : j + 1}</span>
+                    <span className="plan-menue-titel">{p.titel}</span>
+                  </button>
+                  {p.teile.length > 0 && (
+                    <div className="plan-menue-teile">
+                      {p.teile.map((t, k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="menuitem"
+                          className={`plan-menue-teil ${t.stand}`}
+                          style={farbe(j)}
+                          onClick={() => void springe(j + 1, k + 1)}
+                        >
+                          <i className={`plan-teil ${t.stand}`} aria-hidden="true" />
+                          <span>{t.titel}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              role="menuitem"
+              className="plan-menue-zeile"
+              onClick={() => {
+                setMenueOffen(false);
+                const gemerkt = brettWunsch(brett);
+                lektionFenster.oeffne(gemerkt ?? { uebung: stand.ablauf === "uebung", cortex, was: name });
+              }}
+            >
+              <span className="plan-menue-nr">↻</span>
+              <span className="plan-menue-titel">Neu erstellen (anderes Modell …)</span>
+            </button>
+            {!stand.fertig && (
+              <button type="button" role="menuitem" className="plan-menue-ab" onClick={abbrechen}>
+                {stand.ablauf === "uebung" ? "Übung abbrechen" : "Lektion abbrechen"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      {/* In the header's status bar when there is one (SL1); in the bar of the exercise without. */}
-      {ziel ? (
-        createPortal(<Steckplatz platz="marke" brett={brett ?? null} stand={stand} />, ziel)
-      ) : (
-        <div className="plan-marken">
-          <Steckplatz platz="marke" brett={brett ?? null} stand={stand} />
-        </div>
-      )}
+      {/* Detail chips (Theorie 1/4, Anfang allein, Hilfe n) stay right here in the lesson/exercise bar,
+          never crowding the global header status bar (which only holds the top-level items). */}
+      <div className="plan-marken">
+        <Steckplatz platz="marke" brett={brett ?? null} stand={stand} />
+      </div>
     </div>
   );
 }

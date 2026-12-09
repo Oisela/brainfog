@@ -94,26 +94,30 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
   if (!wahl?.modelle) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
   const modell = (wert && wahl.modelle.find((m) => m.verbindung === wert.verbindung && m.modell === wert.modell)) ?? null;
   const aufwand = wert?.aufwand ?? wahl.vorbereiten_aufwand;
+  const hilfe = `Gilt nur für diese ${was}. Denkstufe: stärker = gründlicher, langsamer.`;
   return (
-    <div className="modellwahl">
-      <span className="modellwahl-kopf" />
-      <span className="modellwahl-kopf">Modell</span>
-      <span className="modellwahl-kopf">Denkstufe</span>
-      <span>Diese {was}</span>
-      <ModellListe
-        wahl={wahl}
-        wert={modell}
-        onWahl={(m) => m && onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand })}
-        name={`Modell für diese ${was}`}
-      />
-      <Stufen
-        wahl={wahl}
-        wert={aufwand}
-        onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
-        name={`Denkstufe für diese ${was}`}
-      />
-      <p className="klein gedaempft modellwahl-fehler">stärker = gründlicher, langsamer</p>
-    </div>
+    <>
+      <legend>
+        Modell
+        <span className="lektion-info" title={hilfe} aria-label={hilfe} tabIndex={0}>
+          ⓘ
+        </span>
+      </legend>
+      <div className="lektion-modell-zeile">
+        <ModellListe
+          wahl={wahl}
+          wert={modell}
+          onWahl={(m) => m && onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand })}
+          name={`Modell für diese ${was}`}
+        />
+        <Stufen
+          wahl={wahl}
+          wert={aufwand}
+          onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
+          name={`Denkstufe für diese ${was}`}
+        />
+      </div>
+    </>
   );
 }
 

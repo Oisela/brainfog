@@ -10,6 +10,14 @@
   user-select: text;
   -webkit-user-select: text;
 }
+/* Without clicking into the tile, wheel/zoom/clicks belong to the whiteboard, not the embedded PDF. */
+.brett-el.brett-pdf:not(.aktiv) .brett-pdf-inhalt {
+  pointer-events: none;
+}
+.brett-el.brett-pdf.aktiv .brett-pdf-inhalt {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
 .brett-pdf-inhalt {
   flex: 1;
   min-height: 0;

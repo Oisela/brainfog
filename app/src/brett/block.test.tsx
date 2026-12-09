@@ -481,11 +481,11 @@ describe("Block abspielen", () => {
     vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => arbeitet);
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
-    await taste("Enter");
+    await act(async () => chat.setze({ halt: true }));
     expect(gesendet).toEqual([]); // still playing
     for (let i = 0; i < 3; i++) await vor(s(i));
     // The last step plays: Weiter only once its sentence stood its time (overall view 0.6, finding 6).
-    expect(!chat.zustand().weiter?.frei).toBe(true); // stopped by the first Enter: "Weiter" waits for the end
+    expect(!chat.zustand().weiter?.frei).toBe(true); // stopped by halt: "Weiter" waits for the end
     await taste("Enter");
     expect(gesendet).toEqual([]);
     await vor(s(3));
@@ -536,19 +536,22 @@ describe("Block abspielen", () => {
     expect(gesendet).toEqual([]);
   });
 
-  it("Enter and Space stop it; stopped, it waits at the end for the same keys (LA1)", async () => {
+  it("Enter and Space pause playback immediately; pressed again they resume and continue (LA1)", async () => {
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
     await vor(s(0));
     await taste("Enter");
     expect(chat.zustand().halt).toBe(true);
+    expect(chat.zustand().angehalten).toBe(true);
     for (let i = 1; i < 4; i++) await vor(s(i));
-    expect(gesendet).toEqual([]); // stopped: the block played through but nothing is asked for
-    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Der Tutor zeigt den nächsten Block" });
+    expect(gesendet).toEqual([]); // paused immediately: neither finished nor asked for next
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Weiter abspielen" });
     expect(chat.zustand().weiter?.lauf).toBeUndefined();
     await taste(" ");
-    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+    expect(chat.zustand().angehalten).toBe(false);
     expect(chat.zustand().halt).toBe(false);
+    for (let i = 1; i < 4; i++) await vor(s(i));
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
     expect(f.verlauf.at(-1)).toEqual({ art: "wb_weiter", brett: "B1", block: "BL1" });
   });
 
@@ -722,7 +725,8 @@ describe("Block abspielen", () => {
       await act(async () => chat.setze({ angehalten: true }));
       expect(gesagt[2].ende?.aborted).toBe(true);
       await act(async () => gesagt[2].fertig());
-      expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
+      expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Weiter abspielen" });
+      expect(chat.zustand().weiter?.lauf).toBeUndefined();
       await act(async () => chat.setze({ angehalten: false }));
       expect(gesagt.length).toBe(4);
       await act(async () => gesagt[3].fertig());
@@ -747,7 +751,7 @@ describe("Block abspielen", () => {
     }
   });
 
-  it("hands 'Weiter' to the tutor bar: `los` confirms the block like Enter, and goes with the board", async () => {
+  it("hands 'Weiter' to the tutor bar: `los` pauses/resumes and confirms the block like Enter, and goes with the board", async () => {
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
     expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Anhalten", lauf: true });
@@ -755,6 +759,10 @@ describe("Block abspielen", () => {
     expect(knopf("Weiter")).toBeUndefined();
     await act(async () => chat.zustand().weiter!.los());
     expect(gesendet).toEqual([]);
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Weiter abspielen" });
+    await act(async () => chat.zustand().weiter!.los());
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Anhalten", lauf: true });
+    await act(async () => chat.setze({ halt: true }));
     for (let i = 0; i < 4; i++) await vor(s(i));
     expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Der Tutor zeigt den nächsten Block" });
     await act(async () => chat.zustand().weiter!.los());
@@ -801,7 +809,8 @@ describe("Block abspielen", () => {
     await vor(s(2) * 5);
     expect(satz()).toBe("Nach E aufgelöst.");
     expect(da()).toEqual(["ALT", "R1"]);
-    expect(chat.zustand().weiter?.lauf).toBe(true); // plays by itself: the one button says "Anhalten"
+    expect(chat.zustand().weiter).toMatchObject({ frei: true, titel: "Weiter abspielen" });
+    expect(chat.zustand().weiter?.lauf).toBeUndefined();
     await act(async () => chat.setze({ angehalten: false }));
     await vor(s(2));
     expect(da()).toEqual(["ALT", "R1", "R2"]);

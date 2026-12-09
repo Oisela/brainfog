@@ -52,7 +52,7 @@ const schreibe = (befehl: string, args: Record<string, unknown>) => void Promise
 
 /** The frame goes away, and so does its run in the log. */
 function weg() {
-  if (jetzt) schreibe("tutor_halt_weg", { id: jetzt.id });
+  if (jetzt && jetzt.brett !== "__dev__") schreibe("tutor_halt_weg", { id: jetzt.id });
   setze(null);
 }
 
@@ -140,9 +140,9 @@ export const halten = {
     weg();
     (anders ?? h.nochmal)?.();
   },
-  /** The status bar's cross after an error (7. 12.): the frame and its run go away. */
+  /** The status bar's cross after an error or ready mark: the frame and its run go away. */
   verwirf() {
-    if (jetzt?.art === "fehler") weg();
+    if (jetzt?.art === "fehler" || jetzt?.art === "fertig") weg();
   },
   /** After a start or a reload: the frame that still waits comes back from the log. */
   async zurueck() {
@@ -163,6 +163,10 @@ export const halten = {
     const z = zeigen;
     zeigen = false;
     return z;
+  },
+  /** Dev-only preview: shows the green „Nächste Kachel bereit“ chip without touching the vault log. */
+  probeFertig() {
+    if (!jetzt || jetzt.brett === "__dev__") setze({ id: "dev-fertig", brett: "__dev__", art: "fertig", seit: Date.now() });
   },
   /** For tests only. */
   leere() {

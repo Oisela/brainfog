@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { lektionFenster, plan, type LaufAnzeige } from "../brett/lektion";
+import { lektionFenster, plan, planWeiter, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
-import { whiteboardsListe } from "../brett/api";
+import { protokolliere, whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { messen } from "../brett/messen/messen";
 import { MessenFenster } from "../brett/messen/MessenFenster";
 import { Haken } from "../design/Tinte";
+import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { liveModus } from "../sprache/live";
@@ -70,7 +71,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   useEffect(() => {
     if (offen) feld.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [offen]);
-  // Only a field opened by a click holds Esc; one under the pointer leaves Esc to the page (NA1).
+  // Only a field opened by a click holds Esc; clicking anywhere outside closes it too.
   useEffect(() => {
     if (!offen) return;
     const taste = (e: KeyboardEvent) => {
@@ -80,8 +81,17 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       marke?.focus();
       e.stopPropagation();
     };
+    const aussen = (e: PointerEvent) => {
+      const ziel = e.target instanceof Element ? e.target : null;
+      if (feld.current?.contains(ziel) || ziel?.closest(`.kopf-marke[data-key="${offen}"]`)) return;
+      zu();
+    };
     window.addEventListener("keydown", taste, true);
-    return () => window.removeEventListener("keydown", taste, true);
+    document.addEventListener("pointerdown", aussen, true);
+    return () => {
+      window.removeEventListener("keydown", taste, true);
+      document.removeEventListener("pointerdown", aussen, true);
+    };
   }, [offen]);
   const zeigeFenster = (key: string) => {
     zu();
@@ -91,10 +101,12 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   return (
     <>
       {laeufe.map((lauf, i) => {
-        const art = teilweise(lauf) ? "laeuft" : lauf.art;
-        const name = `${lauf.was} ${i + 1}`;
-        const wo = teilweise(lauf)
-          ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit`
+        const teil = teilweise(lauf);
+        const art = lauf.art;
+        const titel = `${lauf.was} ${i + 1}`;
+        const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
+        const wo = teil
+          ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`
           : lauf.art === "laeuft" && messen.abgegeben(lauf.key)
             ? "passt die Kacheln an"
             : LAUF_TEXT[lauf.art];
@@ -106,7 +118,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               className="kopf-marke"
               data-key={lauf.key}
               data-art={art}
-              aria-label={`${name} ${wo}`}
+              aria-label={`${titel} ${wo}`}
               aria-expanded={sichtbar}
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
               onMouseLeave={lassNah}
@@ -134,6 +146,14 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                   {lauf.art === "fehler" ? (
                     <p className="kopf-plan-fehler" role="alert">
                       {lauf.fehler ?? "Die Vorbereitung ist fehlgeschlagen."}
+                      {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(lauf.fehler ?? "") && (
+                        <>
+                          {" "}
+                          <a className="verweis" href={hashFuer("verbindungen")} onClick={zu}>
+                            Zu den Verbindungen
+                          </a>
+                        </>
+                      )}
                     </p>
                   ) : (
                     <p className="gedaempft">{wo}</p>
@@ -160,7 +180,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                           if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
                         }}
                       >
-                        Los
+                        {teil ? `Mit ${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} starten` : "Los"}
                       </button>
                       <div className="kopf-plan-fuss">
                         <button
@@ -290,20 +310,39 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         </button>
       </span>
     );
+  if (h.art === "fertig")
+    return (
+      <span className="kopf-lauf" data-art="bereit" role="group" data-testid="status-halten" title="Zum Rahmen auf dem Whiteboard">
+        <button
+          type="button"
+          className="kopf-knopf"
+          onClick={(e) => {
+            halten.zeige();
+            onWaehle("tutor");
+            loseFokus(e);
+          }}
+        >
+          <Haken />
+          <span role="status">{HALT_TEXT.fertig}</span>
+        </button>
+        <button type="button" className="kopf-knopf" aria-label="Wegnehmen" title="Wegnehmen" onClick={() => halten.verwirf()}>
+          ×
+        </button>
+      </span>
+    );
   return (
     <button
       type="button"
       className="kopf-lauf"
-      data-art={h.art === "fertig" ? "bereit" : undefined}
       data-testid="status-halten"
-      title={h.brett === "" ? "Der Tutor antwortet im Hintergrund, du kannst weiterreden" : h.art === "laeuft" ? "Du kannst weggehen, ich sage Bescheid" : "Zum Rahmen auf dem Whiteboard"}
+      title={h.brett === "" ? "Der Tutor antwortet im Hintergrund, du kannst weiterreden" : "Du kannst weggehen, ich sage Bescheid"}
       onClick={(e) => {
         halten.zeige();
         onWaehle("tutor");
         loseFokus(e);
       }}
     >
-      {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : h.art === "fertig" ? <Haken /> : null}
+      {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : null}
       <span role="status">{HALT_TEXT[h.art]}</span>
     </button>
   );
@@ -311,23 +350,72 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 
 /**
  * The lesson or exercise that is open on the board (SL1), with where it stands: „Übung 2 von 5“.
- * It shows on every page, so he can leave it and a click brings him back to it.
+ * Stays reachable after switching views or whiteboards; clicking jumps back (and starts directly
+ * when not begun yet). Step selection and cancel live in the step bar (`PunkteLeiste`).
  */
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
-  const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  const [gemerkt, setGemerkt] = useState<{ brett: string; titel: string } | null>(null);
+  const aktuellerStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
+  const gemerkterStand = useSyncExternalStore(plan.abonniere, () => plan.stand(gemerkt?.brett ?? null));
   const w = useSyncExternalStore(tutorWartet.abonniere, tutorWartet.stand);
-  if (!s || s.ablauf === "frei" || s.fertig) return null;
+
+  const aktuellAktiv = !!aktuellerStand && aktuellerStand.ablauf !== "frei" && !aktuellerStand.fertig;
+  useEffect(() => {
+    if (aktuellAktiv && brett) {
+      setGemerkt((alt) => (alt?.brett === brett.brett && alt.titel === brett.titel ? alt : { brett: brett.brett, titel: brett.titel }));
+    } else if (gemerkt && (!gemerkterStand || gemerkterStand.ablauf === "frei" || gemerkterStand.fertig)) {
+      setGemerkt(null);
+    }
+  }, [aktuellAktiv, brett?.brett, brett?.titel, gemerkt, gemerkterStand]);
+
+  const ziel = aktuellAktiv && brett ? { brett: brett.brett, titel: brett.titel } : gemerkterStand && gemerkterStand.ablauf !== "frei" && !gemerkterStand.fertig ? gemerkt : null;
+  const s = aktuellAktiv ? aktuellerStand : ziel ? gemerkterStand : null;
+  if (!s || !ziel || s.ablauf === "frei" || s.fertig) return null;
+
   const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
   const i = s.schritte.findIndex((p) => p.stand === "aktuell");
+  const nichtBegonnen = i < 0;
   // SL2: away from the board the tutor waits; a turn that ended meanwhile says so, a click leads back.
-  const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : i < 0 ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : nichtBegonnen ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
+  const art = w.fertig && !w.wartet ? "bereit" : w.wartet || nichtBegonnen ? "wartet" : undefined;
   return (
-    <button className="kopf-lauf kopf-offen" data-art={w.fertig && !w.wartet ? "bereit" : w.wartet ? "wartet" : undefined} title={`${brett?.titel ?? was} öffnen`} onClick={(e) => { onWaehle("tutor"); loseFokus(e); }}>
-      <span role="status">
-        {was} {wo}
-      </span>
-    </button>
+    <span className="kopf-lauf" data-art={art} role="group" aria-label={`${was} ${wo}`}>
+      <button
+        type="button"
+        className="kopf-knopf kopf-offen"
+        data-art={art}
+        title={nichtBegonnen ? `${ziel.titel || was} starten` : `${ziel.titel || was} öffnen`}
+        onClick={(e) => {
+          if (tutorBrett.zustand()?.brett !== ziel.brett) {
+            tutorBrett.setze({ art: "brett", brett: ziel.brett, titel: ziel.titel });
+          }
+          onWaehle("tutor");
+          if (nichtBegonnen) void planWeiter(ziel.brett);
+          loseFokus(e);
+        }}
+      >
+        <span role="status">
+          {was} {wo}
+        </span>
+      </button>
+      <button
+        type="button"
+        className="kopf-knopf"
+        aria-label={`${was} abbrechen`}
+        title={`${was} beenden`}
+        onClick={(e) => {
+          tutorWartet.leere();
+          void Promise.resolve(protokolliere({ art: "wb_plan_ende", brett: ziel.brett, plan: s.plan }))
+            .catch(() => {})
+            .finally(() => void plan.lies(ziel.brett));
+          setGemerkt(null);
+          loseFokus(e);
+        }}
+      >
+        ×
+      </button>
+    </span>
   );
 }
 

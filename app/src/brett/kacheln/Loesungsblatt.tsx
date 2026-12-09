@@ -305,7 +305,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           </h2>
           {el.ausschnitte?.length ? (
             el.ausschnitte.map((a, i) => (
-              <AufgabeAusschnittBild key={`${a.quelle}:${a.seite}:${i}`} ausschnitt={a} breite={el.b * EINHEIT} ersatz={i === 0 ? el.angabe : undefined} />
+              <AufgabeAusschnittBild key={`${a.quelle}:${a.seite}:${i}`} ausschnitt={a} breite={Math.max(120, el.b * EINHEIT - 48)} ersatz={i === 0 ? el.angabe : undefined} />
             ))
           ) : (
             el.angabe && (

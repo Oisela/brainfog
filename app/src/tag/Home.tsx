@@ -410,13 +410,13 @@ function WocheBlock({
   );
 }
 
-/** ISO calendar week of a day. */
+/** Calm greetings by time of day (no cheesy physics puns). */
 const SPRUECHE: [number, string[]][] = [
-  [5, ["Guten Morgen. Die Photonen sind seit acht Minuten unterwegs zu dir.", "Früh dran. Noch ist deine Wellenfunktion nicht kollabiert.", "Morgen. Die Entropie hat schon angefangen, ohne dich."]],
-  [11, ["Mahlzeit. Energie bleibt erhalten, also iss etwas.", "Mittag. Die Sonne verliert gerade vier Millionen Tonnen pro Sekunde und macht trotzdem weiter.", "Halbzeit. Auch ein Pendel kehrt hier um."]],
-  [14, ["Nachmittag. Schrödingers Übungsblatt: gelöst und ungelöst zugleich.", "Trägheit ist ein Naturgesetz, keine Ausrede.", "Ein Neutrino ist gerade durch dich durchgeflogen und hat nichts gemerkt."]],
-  [18, ["Guten Abend. Das Licht der Sterne ist alt, es hat trotzdem hergefunden.", "Abend. Bei Rotverschiebung gilt: Je später, desto weiter weg ist der Feierabend.", "Die Raumzeit krümmt sich. Du darfst sitzen bleiben."]],
-  [22, ["Spät geworden. Das Universum dehnt sich aus, die Frist nicht.", "Nachtschicht. Schwarze Löcher haben auch keine Öffnungszeiten.", "Dunkel draußen. Zu 95 Prozent ist das Universum es sowieso."]],
+  [5, ["Guten Morgen. Ein Schritt nach dem anderen.", "Guten Morgen. Fang mit dem Kleinsten an.", "Guten Morgen. Ruhiger Start heute."]],
+  [11, ["Mahlzeit. Kurze Pause nicht vergessen.", "Halbzeit. Weiter in deinem Tempo.", "Mittag. Was steht als Nächstes an?"]],
+  [14, ["Schönen Nachmittag. Ein Block reicht oft schon.", "Nachmittag. Eins nach dem anderen.", "Schönen Nachmittag. Kurz fokussieren, dann Pause."]],
+  [18, ["Guten Abend. Noch ein kleines Stück, dann Feierabend.", "Schönen Abend. Kein Stress mehr heute.", "Guten Abend. Hol dir nur noch das Wichtigste."]],
+  [22, ["Spät geworden. Mach bald Schluss für heute.", "Nachtschicht. Denk an Schlaf.", "Spät dran. Morgen ist auch noch ein Tag."]],
 ];
 
 /**
