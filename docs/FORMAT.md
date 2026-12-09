@@ -38,6 +38,7 @@ applets/<key>/                     applet.js + meta.json
 tafeln/<id>-<slug>/                tafel.md + tafel.js (+ daten.json): kleine HTML-Seiten des Tutors, in Git wie Applets, siehe docs/format/tafeln.md
 vorlagen/<key>/                    vorlage.html + schema.json: Vorlagen für Tafeln aus Daten, siehe docs/format/tafeln.md
 gliederungen/<datei>.json          Kapitel einer PDF-Quelle, einmal erfasst (Lesezeichen oder Inhaltsverzeichnis), siehe docs/format/pdf-quellen.md
+cortexe/<id>-<slug>.md             Angaben je Cortex (Art, Hauptskriptum, Prüfer, Form, Hilfsmittel, Tiefe, prüfungsrelevant, Altprüfungen), siehe docs/format/cortex.md
 dateien/                           Gedächtnis der Datei-Vaults (eigene Ordner in Google Drive): Dateien, feste Kennung, Art, Schalter je Ordner (Logs), siehe docs/format/dateien.md
 bretter/<id>-<slug>/               brett.md (Kopf) + Logs je Gerät und Monat: Flächen, auf die Tutor und Lernender Elemente legen, Stand nur gerechnet, siehe docs/format/bretter.md
 loesungsblaetter/<id>-<slug>.json  Lösungsblätter der Übung (Abschnitte, Zeilen mit Herkunft, Notizen, Hinweise), liegen als Kachel `loesungsblatt` auf dem Whiteboard, siehe docs/format/loesungsblatt.md

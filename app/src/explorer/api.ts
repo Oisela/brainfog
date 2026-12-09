@@ -79,6 +79,10 @@ export const explorerApi = {
   verweis: (vault: string, von: string, ziel: string) => invoke<string | null>("dateien_verweis", { vault, von, ziel }),
   /** The Markdown files whose links lead to `datei`. */
   rueckverweise: (vault: string, datei: string) => invoke<Datei[]>("dateien_rueckverweise", { vault, datei }),
+  /** NO6: makes a top-level folder a Cortex (the set-up window with its questions follows). */
+  cortexAn: (vault: string, ordner: string) => invoke<void>("dateien_schalter_setzen", { vault, ordner, schalter: "cortex", an: true }),
+  /** NO6: takes the Cortex away; files, its answers and the learning state stay. */
+  cortexEntfernen: (vault: string, ordner: string) => invoke<void>("cortex_entfernen", { vault, ordner }),
 };
 
 export type ExplorerApi = typeof explorerApi;

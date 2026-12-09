@@ -112,6 +112,8 @@ function api(texte: Record<string, string> = {}) {
       baum.dateien.find((d) => d.pfad.endsWith(`/${ziel}.md`))?.kennung ?? null,
     ),
     rueckverweise: vi.fn(async (_v: string, _d: string): Promise<Datei[]> => []),
+    cortexAn: vi.fn(async (_v: string, _o: string) => {}),
+    cortexEntfernen: vi.fn(async (_v: string, _o: string) => {}),
     hineinlegen: vi.fn(async (_v: string, quelle: string, ordner: string) => {
       const pfad = `${ordner ? `${ordner}/` : ""}${quelle.slice(quelle.lastIndexOf("/") + 1)}`;
       baum.dateien = [...baum.dateien, datei(pfad)];
@@ -525,11 +527,25 @@ describe("Explorer", () => {
     await render(a);
     const m = await rechtsklick("00_Inbox");
     expect(m.getAttribute("aria-label")).toBe("Menü für 00_Inbox");
-    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner"]);
+    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner", "Zum Cortex machen"]);
     await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")][1]);
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     await tippeName("Blätter");
     expect(a.ordnerAnlegen).toHaveBeenCalledWith("a", "00_Inbox/Blätter");
+  });
+
+  it("makes a top-level folder a Cortex and takes a Cortex away from its right-click menu (NO6)", async () => {
+    const a = api();
+    await render(a);
+    const eintraege = (m: HTMLElement) => [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
+    expect(a.cortexAn).toHaveBeenCalledWith("a", "00_Inbox");
+    // T3 is a Cortex: its menu takes it away, the files stay.
+    const t3 = eintraege(await rechtsklick("T3")).map((b) => b.textContent?.trim());
+    expect(t3).toContain("Cortex entfernen");
+    expect(t3).not.toContain("Zum Cortex machen");
+    await klick(eintraege(await rechtsklick("T3")).find((b) => b.textContent?.includes("Cortex entfernen"))!);
+    expect(a.cortexEntfernen).toHaveBeenCalledWith("a", "T3");
   });
 
   it("renames a file from its right-click menu, in place in the tree (NO4)", async () => {

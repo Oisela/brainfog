@@ -127,12 +127,18 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         Some(c) => protokoll::fach_des_cortex(vault, c)?,
         None => None,
     };
-    let notation = match fach {
+    let mut notation = match fach {
         Some(f) => {
             fachformat::schreibweise_fuer_tutor(vault, f)?.map_or(String::new(), |n| n + "\n")
         }
         None => String::new(),
     };
+    // NO6: what he said when setting up the Cortex (aids, depth, main script, past exams).
+    if let Some(c) = &cortex {
+        if let Some(t) = crate::cortex::fuer_tutor_nach_name(vault, c)? {
+            notation.push_str(&t);
+        }
+    }
     let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())

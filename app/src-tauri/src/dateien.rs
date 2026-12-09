@@ -677,3 +677,44 @@ mod tests {
         assert!(einordnen_von(&state, vault, datei, "quatsch", None).is_err());
     }
 }
+
+/// NO6: where a folder stands (Cortex, inside one, can become one), for its right-click menu.
+#[tauri::command]
+pub async fn cortex_lage(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+) -> Result<lern_core::cortex::Lage, String> {
+    with_vault(&state, |v| lern_core::cortex::lage(v, vault, &ordner))
+}
+
+/// NO6: the look-through by rules: kinds, proposals, past exams; stored answers if set up before.
+#[tauri::command]
+pub async fn cortex_durchsehen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+) -> Result<lern_core::cortex::Durchsicht, String> {
+    with_vault(&state, |v| lern_core::cortex::durchsehen(v, vault, &ordner))
+}
+
+/// NO6: stores the answers and makes the folder a Cortex.
+#[tauri::command]
+pub async fn cortex_einrichten(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+    angaben: lern_core::cortex::Angaben,
+) -> Result<lern_core::cortex::Cortex, String> {
+    with_vault(&state, |v| lern_core::cortex::einrichten(v, vault, &ordner, angaben))
+}
+
+/// NO6: takes the Cortex away; files, answers and learning state stay.
+#[tauri::command]
+pub async fn cortex_entfernen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+) -> Result<(), String> {
+    with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
+}

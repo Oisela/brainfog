@@ -585,6 +585,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "ordner" }))}>
             <Zeichen name="ordner" groesse={14} /> Neuer Ordner
           </button>
+          {/* NO6: only a top-level folder can be a Cortex; a folder inside one offers nothing here. */}
+          {!o.pfad.includes("/") && <hr />}
+          {!o.pfad.includes("/") &&
+            (baeume[vault]?.cortex.includes(o.pfad) ? (
+              <button type="button" role="menuitem" title="Die Dateien und der Lernstand bleiben" onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
+                <SymbolBild name="gehirn" /> Cortex entfernen
+              </button>
+            ) : (
+              <button type="button" role="menuitem" onClick={tu(() => void tue(() => api.cortexAn(vault, o.pfad)))}>
+                <SymbolBild name="gehirn" /> Zum Cortex machen
+              </button>
+            ))}
         </div>
       );
     }

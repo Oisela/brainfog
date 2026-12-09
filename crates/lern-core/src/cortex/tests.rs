@@ -1,0 +1,241 @@
+use super::*;
+use crate::objekte::{self, Typ};
+
+fn geraet() -> (tempfile::TempDir, tempfile::TempDir, Vault, Id) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    for rel in [
+        "T3/Skriptum Optik.pdf",
+        "T3/Folien 1.pdf",
+        "T3/Blatt 1.pdf",
+        "T3/Klausur WS23 Prof Huber.pdf",
+        "T3/Klausur 2019.pdf",
+        "T3/sub/x.md",
+        "Andere/y.pdf",
+    ] {
+        let p = drive.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x").unwrap();
+    }
+    let id = dateien::einrichten(&v, drive.path()).unwrap().id;
+    dateien::einlesen(&v, id).unwrap();
+    (dir, drive, v, id)
+}
+
+fn kennung(v: &Vault, vault: Id, pfad: &str) -> Id {
+    dateien::dateien(v, vault)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == pfad)
+        .unwrap()
+        .kennung
+}
+
+#[test]
+fn year_and_examiner_come_from_the_file_name() {
+    assert_eq!(erkenne_altpruefung("Klausur 2019.pdf"), (Some(2019), None));
+    assert_eq!(
+        erkenne_altpruefung("Klausur WS23 Prof Huber.pdf"),
+        (Some(2023), Some("Huber".into()))
+    );
+    assert_eq!(
+        erkenne_altpruefung("Pruefung SS 2022.pdf"),
+        (Some(2022), None)
+    );
+    assert_eq!(
+        erkenne_altpruefung("SoSe22_Prof._Weber.pdf"),
+        (Some(2022), Some("Weber".into()))
+    );
+    assert_eq!(erkenne_altpruefung("WiSe 2021-22.pdf").0, Some(2021));
+    assert_eq!(erkenne_altpruefung("Blatt 12.pdf"), (None, None));
+    // A page count or a sheet number is no year.
+    assert_eq!(erkenne_altpruefung("Klausur 1234.pdf").0, None);
+}
+
+#[test]
+fn same_examiner_comes_before_another_and_new_before_old() {
+    let p = |von: &str, jahr: Option<i32>| Altpruefung {
+        datei: Id::new(),
+        jahr,
+        von: von.into(),
+        pruefer: None,
+        aufgaben: vec![],
+        anmerkung: None,
+    };
+    let gleich_alt = p("gleich", Some(2018));
+    let gleich_neu = p("gleich", Some(2025));
+    let anders_neu = p("anders", Some(2025));
+    assert!(gewicht(&gleich_neu, 2026) > gewicht(&gleich_alt, 2026));
+    assert!(gewicht(&gleich_neu, 2026) > gewicht(&anders_neu, 2026));
+    assert!(gewicht(&p("unbekannt", Some(2025)), 2026) > gewicht(&anders_neu, 2026));
+    let order = nach_gewicht(
+        &[anders_neu.clone(), gleich_alt.clone(), gleich_neu.clone()],
+        2026,
+    );
+    assert_eq!(order[0], gleich_neu);
+}
+
+#[test]
+fn the_look_through_proposes_kinds_main_script_relevant_files_and_past_exams() {
+    let (_d, _dr, v, vault) = geraet();
+    dateien::schalter_setzen(&v, vault, "T3", Schalter::Cortex, true).unwrap();
+    let d = durchsehen(&v, vault, "T3").unwrap();
+    assert!(!d.gespeichert);
+    assert!(d.dateien.iter().all(|x| x.pfad.starts_with("T3/")));
+    let art = |p: &str| d.dateien.iter().find(|x| x.pfad == p).unwrap().art.clone();
+    assert_eq!(art("T3/Blatt 1.pdf"), "uebungsblatt");
+    assert_eq!(art("T3/Klausur 2019.pdf"), "altpruefung");
+    assert_eq!(
+        d.angaben.hauptskriptum,
+        Some(kennung(&v, vault, "T3/Skriptum Optik.pdf"))
+    );
+    assert!(d
+        .angaben
+        .relevant
+        .contains(&kennung(&v, vault, "T3/Blatt 1.pdf")));
+    assert_eq!(d.angaben.altpruefungen.len(), 2);
+    let huber = d
+        .angaben
+        .altpruefungen
+        .iter()
+        .find(|a| a.jahr == Some(2023))
+        .unwrap();
+    assert_eq!(huber.pruefer.as_deref(), Some("Huber"));
+    assert_eq!(
+        huber.von, "unbekannt",
+        "no examiner known yet to compare with"
+    );
+}
+
+#[test]
+fn an_old_subject_fills_the_proposal_without_writing_anything() {
+    let (_d, _dr, v, vault) = geraet();
+    let mut fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    fach.doc.set("prof", "Huber");
+    fach.doc.set("taschenrechner", true);
+    let mut form = serde_yaml::Mapping::new();
+    form.insert("art".into(), "muendlich".into());
+    fach.doc.set("form", Value::Mapping(form));
+    fach.doc.set("hauptskriptum", "Optik/Skriptum Optik.pdf");
+    frontmatter::write(&fach.path, &fach.doc).unwrap();
+
+    let d = durchsehen(&v, vault, "T3").unwrap();
+    assert_eq!(d.angaben.pruefer.as_deref(), Some("Huber"));
+    assert_eq!(d.angaben.form.as_deref(), Some("muendlich"));
+    assert_eq!(d.angaben.hilfsmittel, vec!["taschenrechner".to_string()]);
+    assert_eq!(
+        d.angaben.hauptskriptum,
+        Some(kennung(&v, vault, "T3/Skriptum Optik.pdf"))
+    );
+    let huber = d
+        .angaben
+        .altpruefungen
+        .iter()
+        .find(|a| a.jahr == Some(2023))
+        .unwrap();
+    assert_eq!(huber.von, "gleich");
+    assert!(lesen(&v, vault, "T3").unwrap().is_none());
+    assert!(!v.path(ORDNER).exists());
+}
+
+#[test]
+fn setting_up_stores_the_answers_and_keeps_id_and_unknown_fields() {
+    let (_d, _dr, v, vault) = geraet();
+    let skript = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let mut a = durchsehen(&v, vault, "T3").unwrap().angaben;
+    a.pruefer = Some("Huber".into());
+    a.hilfsmittel = vec!["formelsammlung".into(), "taschenrechner".into()];
+    a.tiefe = Some("herleiten".into());
+    a.altpruefungen[0].anmerkung = Some("anderer Stil".into());
+    let c = einrichten(&v, vault, "T3", a.clone()).unwrap();
+    assert!(dateien::schalter(&v, vault, "T3").unwrap().cortex);
+    assert_eq!(lesen(&v, vault, "T3").unwrap().unwrap(), c);
+
+    let pfad = dateien_im_ordner(&v).unwrap().remove(0);
+    let mut doc = frontmatter::read(&pfad).unwrap();
+    assert_eq!(doc.get_str("typ"), Some("cortex"));
+    assert!(doc.meta.contains_key("schema"));
+    doc.set("eigenes", "bleibt");
+    frontmatter::write(&pfad, &doc).unwrap();
+
+    a.hauptskriptum = Some(skript);
+    a.form = Some("schriftlich".into());
+    let neu = einrichten(&v, vault, "T3", a).unwrap();
+    assert_eq!(neu.id, c.id, "same file, same ID");
+    assert_eq!(dateien_im_ordner(&v).unwrap().len(), 1);
+    assert_eq!(
+        frontmatter::read(&pfad).unwrap().get_str("eigenes"),
+        Some("bleibt")
+    );
+    assert_eq!(durchsehen(&v, vault, "T3").unwrap().angaben, neu.angaben);
+    assert!(durchsehen(&v, vault, "T3").unwrap().gespeichert);
+}
+
+#[test]
+fn unknown_values_are_refused_and_a_project_has_no_exam_fields() {
+    let (_d, _dr, v, vault) = geraet();
+    let falsch = Angaben {
+        form: Some("online".into()),
+        ..Angaben::default()
+    };
+    assert!(einrichten(&v, vault, "T3", falsch).is_err());
+    let projekt = Angaben {
+        art: "projekt".into(),
+        pruefer: Some("Huber".into()),
+        hilfsmittel: vec!["taschenrechner".into()],
+        tiefe: Some("nachschauen".into()),
+        ..Angaben::default()
+    };
+    let c = einrichten(&v, vault, "T3", projekt).unwrap();
+    assert_eq!(c.angaben.pruefer, None);
+    assert!(c.angaben.hilfsmittel.is_empty());
+    assert_eq!(c.angaben.tiefe.as_deref(), Some("nachschauen"));
+    assert!(
+        einrichten(&v, vault, "T3/sub", Angaben::default()).is_err(),
+        "top level only"
+    );
+}
+
+#[test]
+fn removing_only_turns_the_switch_off() {
+    let (_d, drive, v, vault) = geraet();
+    einrichten(&v, vault, "T3", Angaben::default()).unwrap();
+    entfernen(&v, vault, "T3").unwrap();
+    assert!(!dateien::schalter(&v, vault, "T3").unwrap().cortex);
+    assert!(drive.path().join("T3/Skriptum Optik.pdf").is_file());
+    assert!(
+        lesen(&v, vault, "T3").unwrap().is_some(),
+        "the answers stay for next time"
+    );
+}
+
+#[test]
+fn the_position_of_a_folder_says_whether_it_is_or_can_become_a_cortex() {
+    let (_d, _dr, v, vault) = geraet();
+    let frei = lage(&v, vault, "T3").unwrap();
+    assert!(frei.kann_cortex && !frei.ist_cortex && frei.in_cortex.is_none());
+    dateien::schalter_setzen(&v, vault, "T3", Schalter::Cortex, true).unwrap();
+    let ist = lage(&v, vault, "T3").unwrap();
+    assert!(ist.ist_cortex && !ist.kann_cortex);
+    let darin = lage(&v, vault, "T3/sub").unwrap();
+    assert_eq!(darin.in_cortex.as_deref(), Some("T3"));
+    assert!(!darin.kann_cortex);
+}
+
+#[test]
+fn the_tutor_gets_the_answers_as_rules() {
+    let (_d, _dr, v, vault) = geraet();
+    let mut a = durchsehen(&v, vault, "T3").unwrap().angaben;
+    a.pruefer = Some("Huber".into());
+    a.hilfsmittel = vec!["taschenrechner".into(), "formelsammlung".into()];
+    a.altpruefungen[1].aufgaben = vec!["2".into(), "3".into()];
+    einrichten(&v, vault, "T3", a).unwrap();
+    let t = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(t.contains("kein Kopfrechnen"), "{t}");
+    assert!(t.contains("keine Formeln"), "{t}");
+    assert!(t.contains("Hauptskriptum: Skriptum Optik.pdf"), "{t}");
+    assert!(t.contains("nur Aufgaben 2, 3"), "{t}");
+    assert!(fuer_tutor_nach_name(&v, "Andere").unwrap().is_none());
+}
