@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { lektionApi, type LektionVorbereitet, type LektionWo } from "./lektion";
+import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } from "./lektion";
 import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
@@ -166,6 +166,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           ? // MN1: while it runs, the button says it may go into the background.
             { text: "Minimieren", aus: false, tu: ablegen }
           : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => void los(wunschLos!) };
+
+  // NO2: ready, the header's „Los“ does what Go here does.
+  const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
+  useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
 
   const zusammen = [
     blattName ? name(blattName.pfad) : "",

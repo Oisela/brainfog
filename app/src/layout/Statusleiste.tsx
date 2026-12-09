@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { lektionFenster, plan, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { whiteboardsListe } from "../brett/api";
@@ -14,8 +15,9 @@ import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
 import { dollar, prozent, vorlesungText } from "../vorlesung/text";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
+import "./marken.css";
 
-const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist fertig, öffnen", wartet: "wartet auf dich" };
+const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist bereit", wartet: "braucht dich" };
 
 /** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
 const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
@@ -26,72 +28,113 @@ const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
 };
 
 /**
- * Where the preparations of lessons and exercises stand (VH2, 7. 12.): each run is a small round
- * dot with its number, green once ready. The one whose window is shown is bigger and carries its
- * chapters (sections, filled once ready), a stop and a close. A click on a dot or a chapter brings
- * its window back on the page Tutor.
+ * What prepares in the background (NO2, 8. 12.): one mark per run with its name and a sign: it
+ * turns while it runs, a tick once ready, a calling dot when it needs him. Under the pointer or
+ * after a click a small field lies over everything: the steps as the core counts them, „Los“ when
+ * ready, „Beantworten“ when it needs him, else a small „Abbrechen“. The window stays put away.
  */
 function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
-  const zeige = (key: string) => (e: { detail: number; currentTarget: HTMLElement }) => {
+  const [offen, setOffen] = useState<string | null>(null);
+  const [nah, setNah] = useState<string | null>(null);
+  const [ort, setOrt] = useState({ x: 0, y: 0 });
+  const weg = useRef(0);
+  // The header clips what hangs below it, so the field lives on the body, under its mark.
+  const zeigeNah = (key: string, el?: HTMLElement) => {
+    window.clearTimeout(weg.current);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      setOrt({ x: Math.max(0, Math.min(r.left, window.innerWidth - 320)), y: r.bottom + 6 });
+    }
+    setNah(key);
+  };
+  const lassNah = () => {
+    weg.current = window.setTimeout(() => setNah(null), 250);
+  };
+  const zu = () => {
+    setOffen(null);
+    setNah(null);
+  };
+  const zeigeFenster = (key: string) => {
+    zu();
     onWaehle("tutor");
     lektionFenster.setzeKlein(false, key);
-    loseFokus(e);
   };
   return (
     <>
       {laeufe.map((lauf, i) => {
         const art = teilweise(lauf) ? "laeuft" : lauf.art;
-        const text = `${lauf.was} ${i + 1} ${teilweise(lauf) ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} bereit` : LAUF_TEXT[lauf.art]}${
-          lauf.art === "laeuft" && lauf.gesamt > 0 ? ` (${lauf.fertig}/${lauf.gesamt})` : ""
-        }`;
-        // While it prepares the window is up anyway: only the dot (7. 12.). Ready, it opens up with its tools.
-        if (lauf.klein || lauf.art !== "bereit")
-          return (
-            <button
-              key={lauf.key}
-              type="button"
-              className="kopf-punkt"
-              data-art={art}
-              title={text}
-              aria-label={text}
-              onClick={zeige(lauf.key)}
-            >
-              {i + 1}
-            </button>
-          );
-        const kapitel = lauf.abschnitte?.geplant ?? 0;
+        const name = `${lauf.was} ${i + 1}`;
+        const wo = teilweise(lauf) ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit` : LAUF_TEXT[lauf.art];
+        const sichtbar = offen === lauf.key || nah === lauf.key;
         return (
-          <span key={lauf.key} className="kopf-lauf kopf-aktiv" data-art={art} role="group" aria-label={text}>
-            <span className="kopf-punkt" data-art={art} aria-hidden="true">
-              {i + 1}
-            </span>
-            <span role="status">{lauf.was}</span>
-            {Array.from({ length: kapitel }, (_, k) => {
-              const punkt = k + 1;
-              const bereit = lauf.abschnitte?.bereitePunkte.includes(k);
-              return (
-                <button
-                  key={punkt}
-                  type="button"
-                  className="kopf-kapitel"
-                  data-bereit={bereit ? "" : undefined}
-                  title={`Kapitel ${punkt}${bereit ? ", bereit" : ", wird vorbereitet"}`}
-                  onClick={zeige(lauf.key)}
-                >
-                  {punkt}
-                </button>
-              );
-            })}
-            <button type="button" className="kopf-aufnahme-stopp" title="Vorbereitung löschen" onClick={() => lektionFenster.schliesse(lauf.key)}>
-              Löschen
+          <span key={lauf.key} className="kopf-marke-platz">
+            <button
+              type="button"
+              className="kopf-marke"
+              data-art={art}
+              aria-label={`${name} ${wo}`}
+              aria-expanded={sichtbar}
+              onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
+              onMouseLeave={lassNah}
+              onClick={(e) => {
+                zeigeNah(lauf.key, e.currentTarget);
+                setOffen(offen === lauf.key ? null : lauf.key);
+                loseFokus(e);
+              }}
+            >
+              {art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : art === "bereit" ? <Haken /> : <span className="kopf-ruft" aria-hidden="true" />}
+              {name}
             </button>
-            <button type="button" className="kopf-aufnahme-stopp" title="Noch einmal von vorn vorbereiten" onClick={() => lektionFenster.vonVorn(lauf.key)}>
-              Von vorn
-            </button>
-            <button type="button" className="kopf-knopf" title="Einklappen, läuft weiter" aria-label="Einklappen" onClick={() => lektionFenster.setzeKlein(true, lauf.key)}>
-              ×
-            </button>
+            {sichtbar &&
+              createPortal(
+                <div className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }} onMouseEnter={() => zeigeNah(lauf.key)} onMouseLeave={lassNah}>
+                  <strong>{name}</strong>
+                  <p className="gedaempft">{wo}</p>
+                  {lauf.schritte.length > 0 && (
+                    <ul>
+                      {lauf.schritte.map((s, k) => (
+                        <li key={k} data-stand={s.stand}>
+                          {s.stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : s.stand === "fertig" ? <Haken /> : <span className="kopf-plan-offen" aria-hidden="true" />}
+                          {s.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {lauf.art === "bereit" && (
+                    <button
+                      type="button"
+                      className="primaer kopf-plan-los"
+                      onClick={() => {
+                        zu();
+                        // The tutor speaks on the page Tutor only (SL2): there it begins.
+                        onWaehle("tutor");
+                        if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
+                      }}
+                    >
+                      Los
+                    </button>
+                  )}
+                  {lauf.art === "wartet" && (
+                    <button type="button" className="primaer kopf-plan-los" onClick={() => zeigeFenster(lauf.key)}>
+                      Beantworten
+                    </button>
+                  )}
+                  {lauf.art !== "bereit" && (
+                    <button
+                      type="button"
+                      className="kopf-plan-ab"
+                      onClick={() => {
+                        zu();
+                        lektionFenster.schliesse(lauf.key);
+                      }}
+                    >
+                      Abbrechen
+                    </button>
+                  )}
+                </div>,
+                document.body,
+              )}
           </span>
         );
       })}

@@ -171,7 +171,12 @@ interface Eintrag {
   gesamt: number;
   /** Sections of a lesson ready of those planned (H5): „fertig“ only when all are (T6f). */
   abschnitte: Abschnitte | null;
+  /** The steps of the run as the core counts them, for the small field under its mark (NO2). */
+  schritte: KopfSchritt[];
 }
+
+/** One step of a preparation as the header lists it (NO2): its text and where it stands. */
+export type KopfSchritt = { text: string; stand: "offen" | "laeuft" | "fertig" };
 
 type Abschnitte = { geplant: number; bereitePunkte: number[] };
 
@@ -183,6 +188,7 @@ export interface LaufAnzeige extends FensterLauf {
   fertig: number;
   gesamt: number;
   abschnitte: Abschnitte | null;
+  schritte: KopfSchritt[];
 }
 
 let eintraege: Eintrag[] = [];
@@ -192,7 +198,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, klein: e.klein }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, schritte: e.schritte, klein: e.klein }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -207,6 +213,8 @@ const aenderung = (key: string | undefined, f: (e: Eintrag) => void) => {
   fensterMelde();
 };
 let fensterListe: { key: string; wo: LektionWo }[] = [];
+// „Los“ under a ready mark (NO2) starts the run as the window's own main button would.
+const starter = new Map<string, () => void>();
 const liste = () => {
   fensterListe = eintraege.map((e) => ({ key: e.key, wo: e.wo }));
 };
@@ -233,7 +241,7 @@ export const lektionFenster = {
     const key = `fenster-${++fensterZaehler}`;
     eintraege = [
       ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
-      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null },
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null, schritte: [] },
     ];
     aktuell = key;
     liste();
@@ -243,6 +251,7 @@ export const lektionFenster = {
   schliesse(key?: string) {
     const k = key ?? aktuell;
     eintraege = eintraege.filter((e) => e.key !== k);
+    if (k) starter.delete(k);
     if (aktuell === k) aktuell = eintraege.at(-1)?.key ?? null;
     liste();
     fensterMelde();
@@ -269,7 +278,21 @@ export const lektionFenster = {
   lauf: (key?: string): FensterLauf | null => eintrag(key)?.lauf ?? null,
   /** The runs the header lists. Same array until one changes. */
   laeufe: (): LaufAnzeige[] => laufAnzeigen,
-  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number }) {
+  /** The window's start while its run is ready, so the header's „Los“ can call it; null when not ready. */
+  setzeStart(key: string | undefined, start: (() => void) | null) {
+    const k = key ?? aktuell;
+    if (!k) return;
+    if (start) starter.set(k, start);
+    else starter.delete(k);
+  },
+  /** „Los“ in the header (NO2): starts the ready run; false when it has no start (not ready). */
+  starte(key: string): boolean {
+    const start = starter.get(key);
+    if (!start) return false;
+    start();
+    return true;
+  },
+  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number; schritte?: KopfSchritt[] }) {
     aenderung(key, (e) => {
       e.lauf = lauf;
       if (fortschritt) Object.assign(e, fortschritt);
@@ -285,6 +308,7 @@ export const lektionFenster = {
   /** For tests only. */
   leere() {
     eintraege = [];
+    starter.clear();
     aktuell = null;
     liste();
     fensterMelde();
