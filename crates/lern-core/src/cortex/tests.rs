@@ -302,4 +302,27 @@ fn a_broken_exam_file_is_skipped_and_named_not_fatal() {
     assert_eq!(d.dateien.len(), 6);
     assert_eq!(d.hinweise.len(), 1);
     assert!(d.hinweise[0].contains("kaputt.md"), "{:?}", d.hinweise);
+
+    // The broken file might be a held-back exam: the tutor hears of no past exam until it is fixed.
+    einrichten(&v, vault, "T3", d.angaben).unwrap();
+    let t = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(!t.contains("Klausur WS23"), "{t}");
+    std::fs::remove_file(dir.join("kaputt.md")).unwrap();
+    let t = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(t.contains("Klausur WS23"), "{t}");
+}
+
+#[test]
+fn an_unreadable_exam_folder_is_named_inside_the_vault_only() {
+    let (_d, _dr, v, vault) = geraet();
+    let fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    // A file where the folder belongs makes the whole folder unreadable.
+    std::fs::write(fach.path.parent().unwrap().join("pruefungen"), "x").unwrap();
+    let d = durchsehen(&v, vault, "T3").unwrap();
+    let root = v.root().display().to_string();
+    assert!(
+        d.hinweise.iter().all(|h| !h.contains(&root)),
+        "{:?}",
+        d.hinweise
+    );
 }
