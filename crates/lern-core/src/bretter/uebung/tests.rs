@@ -3378,3 +3378,22 @@ fn the_sheet_tile_is_one_column_per_task_wide() {
         .unwrap();
     assert_eq!(kachel.element["b"], json!(120.0));
 }
+
+/// NO9 (Prüfer zu #279): core and app count the columns alike, also with sections without a
+/// task. The same table stands in `app/src/brett/kacheln/spalten.test.tsx`.
+#[test]
+fn core_and_app_count_the_columns_alike() {
+    for (aufgaben, n) in [
+        (vec![Some("1"), None, Some("1"), Some("2"), Some("1")], 3),
+        (vec![None, None], 1),
+        (vec![None, Some("1")], 2),
+        (vec![Some("1"), None, Some("2")], 2),
+        (vec![], 0),
+    ] {
+        assert_eq!(
+            blatt::spalten_von(aufgaben.iter().copied()),
+            n,
+            "{aufgaben:?}"
+        );
+    }
+}
