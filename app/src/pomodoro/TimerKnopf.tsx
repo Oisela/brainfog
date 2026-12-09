@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
@@ -13,9 +14,11 @@ const UMFANG = 2 * Math.PI * 80;
 export function TimerKnopf() {
   const s = useSyncExternalStore(timerStore.abonniere, timerStore.zustand);
   const [offen, setOffen] = useState(false);
+  const [ort, setOrt] = useState({ top: 48, right: 12 });
   const [arbeit, setArbeit] = useState(String(s.arbeitMin));
   const [pause, setPause] = useState(String(s.pauseMin));
   const wrap = useRef<HTMLDivElement>(null);
+  const feldRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setArbeit(String(s.arbeitMin));
@@ -24,15 +27,24 @@ export function TimerKnopf() {
 
   useEffect(() => {
     if (!offen) return;
+    const platziere = () => {
+      const r = wrap.current?.getBoundingClientRect();
+      if (!r) return;
+      setOrt({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
+    };
+    platziere();
     const zu = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOffen(false);
+      const t = e.target as Node;
+      if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) setOffen(false);
     };
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOffen(false);
     };
+    window.addEventListener("resize", platziere);
     document.addEventListener("pointerdown", zu, true);
     document.addEventListener("keydown", esc);
     return () => {
+      window.removeEventListener("resize", platziere);
       document.removeEventListener("pointerdown", zu, true);
       document.removeEventListener("keydown", esc);
     };
@@ -95,8 +107,9 @@ export function TimerKnopf() {
         {aktiv && istFokus && <span className="timer-punkt" aria-hidden="true" />}
       </button>
 
-      {offen && (
-        <div className="timer-feld" role="dialog" aria-label="Timer">
+      {offen &&
+        createPortal(
+          <div ref={feldRef} className="timer-feld" role="dialog" aria-label="Timer" style={{ top: ort.top, right: ort.right }}>
           <div className="timer-modi" role="tablist" aria-label="Timer-Modus">
             <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
               Fokus
@@ -226,7 +239,8 @@ export function TimerKnopf() {
               </label>
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

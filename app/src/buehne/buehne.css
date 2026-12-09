@@ -141,8 +141,8 @@
 .geteilt > .buehne:not(.buehne-links) {
   flex: 0 0 var(--buehne-rechts, 50%);
 }
-/* L or R before an entry of the one history: the side it comes back on. */
-.tutor-verlauf li {
+/* L or R before an entry of the one history: the side it comes back on (never nested Markdown lists). */
+.tutor-verlauf > li:has(> .verlauf-seite) {
   display: flex;
   align-items: baseline;
   gap: var(--s1);

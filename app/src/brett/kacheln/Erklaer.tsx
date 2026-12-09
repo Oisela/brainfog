@@ -39,6 +39,15 @@ function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; dat
   const rahmen = useRef<AppletHandle>(null);
   const quelle = useMemo(() => erklaerQuelle(daten, tafelApi), [daten, tafelApi]);
   const tafel = daten.tafel.id;
+  const [versuch, setVersuch] = useState(0);
+  const [bereit, setBereit] = useState(false);
+  const [haengt, setHaengt] = useState(false);
+  useEffect(() => {
+    setBereit(false);
+    setHaengt(false);
+    const t = window.setTimeout(() => setHaengt(true), 8000);
+    return () => window.clearTimeout(t);
+  }, [tafel, versuch]);
   useEffect(() => () => abspiel.kachel(tafel, null), [tafel]);
   return (
     <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" style={style} role="group" aria-label={`Erklärung ${daten.tafel.titel}`}>
@@ -46,15 +55,26 @@ function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; dat
             `.brett-karte:not(.aktiv) .brett-karte-rahmen` is for tafel cards that wait for a click. */}
       <div className="brett-karte-rahmen" style={{ pointerEvents: "auto" }}>
         <AppletRahmen
+          key={versuch}
           ref={rahmen}
           applet={quelle}
           farbschema={farbschema}
           // Again after „Neu starten“: a new frame starts at step 0, the player sends where it stands.
           onBereit={() => {
+            setBereit(true);
+            setHaengt(false);
             const b = rahmen.current?.bruecke();
             if (b) abspiel.kachel(tafel, b, el.id);
           }}
         />
+        {haengt && !bereit && (
+          <div className="brett-karte-fehler">
+            <span>Kachel lädt noch …</span>
+            <button type="button" onClick={() => setVersuch((v) => v + 1)}>
+              Neu laden
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

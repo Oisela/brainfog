@@ -49,6 +49,49 @@ export function bereicheAus(
 
 export const spanne = (s: Seiten) => (s.von === s.bis ? `${s.von}` : `${s.von}–${s.bis}`);
 
+const RAHMEN_KAPITEL = new Set([
+  "vorwort", "inhaltsverzeichnis", "inhalt", "literaturverzeichnis", "literatur",
+  "stichwortverzeichnis", "sachverzeichnis", "index", "register", "abbildungsverzeichnis",
+  "tabellenverzeichnis", "formelverzeichnis", "symbolverzeichnis", "abkürzungsverzeichnis",
+  "glossar", "danksagung", "impressum", "titelseite", "deckblatt", "anhang",
+  "cover", "title", "preface", "foreword", "contents", "table of contents",
+  "bibliography", "references", "glossary", "acknowledgments", "acknowledgements",
+  "list of figures", "list of tables", "colophon", "appendix",
+]);
+
+const KAPITEL_NUMMER_RE =
+  /^(?:\d+(?:\.\d+)*[.:)]?(?:\s|$)|[IVXLCDM]+\.\s|(?:kapitel|chapter|teil|part|abschnitt|section|anhang|appendix)\s+(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])[.:]?(?:\s|$))/i;
+
+const ZIFFERN_START_RE =
+  /^(?:(?:kapitel|chapter|teil|part|abschnitt|section)\s+)?(\d+(?:\.\d+)*)[.:)]?(?:\s|$)/i;
+
+/**
+ * VB1: fallback for cached outlines whose PDF bookmarks have only titles without numbers.
+ * Mirrors the core's hierarchy numbering and leaves already-numbered titles untouched.
+ */
+export function kapitelMitNummern(kapitel: LektionKapitel[]): LektionKapitel[] {
+  const zaehler: number[] = [];
+  return kapitel.map((x) => {
+    const tiefe = Math.max(1, x.ebene);
+    const t = x.titel.trim();
+    if (KAPITEL_NUMMER_RE.test(t)) {
+      const m = ZIFFERN_START_RE.exec(t);
+      if (m) {
+        zaehler.length = 0;
+        zaehler.push(...m[1].split(".").map(Number));
+      }
+      return x;
+    }
+    const norm = t.replace(/\s+/g, " ").toLowerCase();
+    if (tiefe === 1 && RAHMEN_KAPITEL.has(norm)) return x;
+    if (tiefe > 1 && zaehler.length === 0) return x;
+    while (zaehler.length < tiefe) zaehler.push(0);
+    zaehler.length = tiefe;
+    zaehler[tiefe - 1] += 1;
+    return { ...x, titel: `${zaehler.join(".")} ${t}` };
+  });
+}
+
 const oeffnePdf = async (quelle: string) => ladePdf(await pdfLesen(quelle));
 
 /**
@@ -140,10 +183,12 @@ export function Kapitelwahl({
   const [g, setG] = useState<LektionGliederung | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState("");
+  const [offen, setOffen] = useState<Set<number>>(() => new Set());
   const haken = new Set(wahl.haken);
   const { von, bis } = wahl;
   useEffect(() => {
     let aus = false;
+    setOffen(new Set());
     laden(datei).then(
       (x) => aus || setG(x),
       () => {},
@@ -152,7 +197,7 @@ export function Kapitelwahl({
       aus = true;
     };
   }, [datei]);
-  const k = g?.kapitel ?? [];
+  const k = g ? kapitelMitNummern(g.kapitel) : [];
   const melde = (h: Set<number>, v: string, b: string) =>
     g && onWahl({
       haken: [...h],
@@ -163,6 +208,25 @@ export function Kapitelwahl({
     });
   if (!g || g.seiten === 0) return null;
   const drin = new Set([...haken].flatMap((i) => unter(k, i)));
+  // Keep any parent open if the user expanded it or already ticked a child inside.
+  const istOffen = (i: number) => offen.has(i) || unter(k, i).some((c) => haken.has(c));
+  const sichtbar = (i: number) => {
+    let ebene = k[i].ebene;
+    for (let a = i - 1; a >= 0; a--) {
+      if (k[a].ebene < ebene) {
+        if (!istOffen(a)) return false;
+        ebene = k[a].ebene;
+      }
+    }
+    return true;
+  };
+  const klappe = (i: number) =>
+    setOffen((alt) => {
+      const neu = new Set(alt);
+      if (neu.has(i)) neu.delete(i);
+      else neu.add(i);
+      return neu;
+    });
   const id = `kapitel-${datei}`;
   return (
     <div className="lektion-kapitelwahl">
@@ -190,53 +254,77 @@ export function Kapitelwahl({
         </p>
       )}
       {fehler && <p role="alert">{fehler}</p>}
-      {k.length > 0 && (
-        <ul className="lektion-kapitel" aria-labelledby={id}>
-          {k.map((x, i) => (
-            <li key={i} style={{ paddingLeft: `${(x.ebene - 1) * 1.25}rem` }}>
-              <label className={haken.has(i) || drin.has(i) ? "lektion-quelle gewaehlt" : "lektion-quelle"}>
-                <input
-                  type="checkbox"
-                  checked={haken.has(i) || drin.has(i)}
-                  disabled={drin.has(i)}
-                  onChange={(e) => {
-                    const h = new Set(haken);
-                    if (e.target.checked) h.add(i);
-                    else h.delete(i);
-                    melde(h, von, bis);
-                  }}
-                />
-                <span>{x.titel}</span>
-                <small>S. {spanne(x)}</small>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="lektion-seiten">
-        <span>{k.length ? "oder Seiten" : "Seiten"}</span>
-        <input
-          type="number"
-          min={1}
-          max={g.seiten}
-          aria-label="Seite von"
-          placeholder="von"
-          value={von}
-          onChange={(e) => melde(haken, e.target.value, bis)}
-        />
-        <span>bis</span>
-        <input
-          type="number"
-          min={1}
-          max={g.seiten}
-          aria-label="Seite bis"
-          placeholder="bis"
-          value={bis}
-          onChange={(e) => melde(haken, von, e.target.value)}
-        />
-        <small>von {g.seiten}</small>
+      <div className="lektion-kapitel-rumpf">
+        <div className="lektion-kapitel-links">
+          {k.length > 0 && (
+            <ul className="lektion-kapitel" aria-labelledby={id}>
+              {k.map((x, i) => {
+                if (!sichtbar(i)) return null;
+                const hatKinder = i + 1 < k.length && k[i + 1].ebene > x.ebene;
+                const auf = hatKinder && istOffen(i);
+                return (
+                  <li key={i} className="lektion-kapitel-zeile" style={{ paddingLeft: `${(x.ebene - 1) * 1.1}rem` }}>
+                    {hatKinder ? (
+                      <button
+                        type="button"
+                        className="lektion-kapitel-klapp"
+                        aria-expanded={auf}
+                        aria-label={`${x.titel} ${auf ? "zuklappen" : "aufklappen"}`}
+                        onClick={() => klappe(i)}
+                      >
+                        {auf ? "▾" : "▸"}
+                      </button>
+                    ) : (
+                      <span className="lektion-kapitel-platz" aria-hidden="true" />
+                    )}
+                    <label className={haken.has(i) || drin.has(i) ? "lektion-quelle gewaehlt" : "lektion-quelle"}>
+                      <input
+                        type="checkbox"
+                        checked={haken.has(i) || drin.has(i)}
+                        disabled={drin.has(i)}
+                        onChange={(e) => {
+                          const h = new Set(haken);
+                          if (e.target.checked) h.add(i);
+                          else h.delete(i);
+                          melde(h, von, bis);
+                        }}
+                      />
+                      <span>{x.titel}</span>
+                      <small>S. {spanne(x)}</small>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="lektion-seiten">
+            <span>{k.length ? "oder Seiten" : "Seiten"}</span>
+            <input
+              type="number"
+              min={1}
+              max={g.seiten}
+              aria-label="Seite von"
+              placeholder="von"
+              value={von}
+              onChange={(e) => melde(haken, e.target.value, bis)}
+            />
+            <span>bis</span>
+            <input
+              type="number"
+              min={1}
+              max={g.seiten}
+              aria-label="Seite bis"
+              placeholder="bis"
+              value={bis}
+              onChange={(e) => melde(haken, von, e.target.value)}
+            />
+            <small>von {g.seiten}</small>
+          </div>
+        </div>
+        <div className="lektion-kapitel-rechts">
+          <Vorschau quelle={g.quelle} seiten={g.seiten} ab={wahl.bereiche[0]?.von ?? 1} oeffnen={oeffnen} />
+        </div>
       </div>
-      <Vorschau quelle={g.quelle} seiten={g.seiten} ab={wahl.bereiche[0]?.von ?? 1} oeffnen={oeffnen} />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 typ: skill
 name: frei
 titel: Frei fragen
-version: 46
+version: 47
 werkzeuge: [faehigkeit_holen, faecher, suche, lies, lernstand, cortex_zettel, tutor_beobachtung, vorlesungen, vorlesung_lesen, marker_erledigen, verlauf, dateien_ordner, datei_finden, datei_lesen, schreib_marken, schreib_auftrag]
 ---
 Du beantwortest freie Fragen, auch dazu, wie der Nutzer etwas gemacht hat.

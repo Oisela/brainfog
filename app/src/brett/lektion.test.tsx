@@ -435,7 +435,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
     expect(feld("Modell für diese Lektion").value).toBe("abo\nclaude-opus-5-5");
     expect(feld("Denkstufe für diese Lektion").value).toBe("high");
-    expect(document.body.textContent).toContain("stärker = gründlicher, langsamer");
+    expect(document.body.querySelector(".lektion-wahl .lektion-info[title*='stärker = gründlicher, langsamer']")).not.toBeNull();
     const waehle = (s: HTMLSelectElement, wert: string) =>
       act(async () => {
         s.value = wert;
@@ -949,7 +949,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
-  it("unmounted mid-Los (view switched), it ends its own run and touches neither board nor chat (VH2)", async () => {
+  it("unexpectedly unmounted mid-Los (VB1), it keeps the run as interrupted instead of aborting and touches neither board nor chat", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     befehle.dateien_vaults = () => [];
@@ -974,8 +974,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Los");
     act(() => root.unmount());
     root = createRoot(ziel);
-    expect(lektionFenster.zustand()).toBeNull();
-    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(aufrufe("tutor_vorbereitung_weg")).toEqual([]);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "fehler" });
+    expect(lektionFenster.laeufe()[0]?.fehler).toContain("unterbrochen");
     await act(async () => {
       haelt = false;
       endet("abgebrochen");
@@ -1244,9 +1245,16 @@ describe("die Punkte (0.7, A5; 0.8, A1)", () => {
         "var(--farbe-skript)",
         "var(--farbe-hilfe)",
       ]);
-      // Right slot receives board and plan state; the bar itself has no controls.
+      // Right slot receives board and plan state; clicking a step opens the step-jump + cancel menu.
       expect(leiste.querySelector('.plan-marken [data-probe="marke"]')?.textContent).toBe("B1:lektion");
-      expect(leiste.querySelectorAll("button, a, input")).toHaveLength(0);
+      expect(leiste.querySelectorAll("button.plan-schritt")).toHaveLength(3);
+      await act(async () => (schritte[1] as HTMLButtonElement).click());
+      const menue = leiste.querySelector(".plan-menue");
+      expect(menue).not.toBeNull();
+      expect(menue!.querySelectorAll(".plan-menue-zeile")).toHaveLength(4);
+      expect(menue!.querySelectorAll(".plan-menue-teil")).toHaveLength(3);
+      expect(menue!.textContent).toContain("Neu erstellen (anderes Modell …)");
+      expect(menue!.querySelector(".plan-menue-ab")?.textContent).toBe("Lektion abbrechen");
     } finally {
       weg();
     }

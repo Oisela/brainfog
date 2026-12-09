@@ -188,7 +188,7 @@ mod tests {
         let (_d, v) = vault();
         let b = anleitung(&v, None).unwrap().begleitung;
         // A changed prompt carries a new version (docs/FORMAT.md, prompt).
-        assert_eq!(b.version, 6);
+        assert_eq!(b.version, 7);
         for ort in [
             "öffnet auf Home",
             "Cortex",

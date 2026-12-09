@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUF_MS, RING_MS, Start, WORT_MS } from "./Start";
+import { HomeGruss, resetHomeGrussFuerTest } from "../tag/Home";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,6 +18,7 @@ describe("Start (start animation, 0.8.20 A1)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     fertig.mockClear();
+    resetHomeGrussFuerTest();
     box = document.createElement("div");
     document.body.append(box);
     root = createRoot(box);
@@ -65,5 +67,34 @@ describe("Start (start animation, 0.8.20 A1)", () => {
     expect(fertig).toHaveBeenCalledTimes(1);
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })));
     expect(fertig).toHaveBeenCalledTimes(2);
+  });
+
+  it("VB1: delays the Home weekly greeting until the start animation has finished", async () => {
+    function Szene() {
+      const [laeuft, setLaeuft] = useState(true);
+      return (
+        <>
+          <HomeGruss />
+          {laeuft && <Start bereit onFertig={() => setLaeuft(false)} />}
+        </>
+      );
+    }
+    await act(async () => root.render(<Szene />));
+    const text = () => box.querySelector(".home-gruss > span")!.textContent ?? "";
+    const voll = box.querySelector(".home-gruss")!.getAttribute("aria-label")!;
+
+    // While Start is still playing, the greeting has not started typing yet.
+    await vor(WORT_MS);
+    expect(text()).toBe("");
+    await vor(RING_MS + AUF_MS - 1);
+    expect(text()).toBe("");
+
+    // Once Start finishes and unmounts, the greeting starts typing from character 0.
+    await vor(1);
+    expect(box.querySelector(".startbild")).toBeNull();
+    await vor(45);
+    expect(text()).toBe(voll.slice(0, 1));
+    for (let i = 1; i < voll.length; i++) await vor(45);
+    expect(text()).toBe(voll);
   });
 });

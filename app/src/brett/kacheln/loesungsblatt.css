@@ -294,9 +294,13 @@
   padding-bottom: var(--s4);
   border-bottom: 1px solid var(--rule);
 }
+.lb-angabe-bild {
+  overflow: hidden;
+}
 .lb-angabe-bild canvas {
   display: block;
   width: 100%;
+  max-width: 100%;
   height: auto;
 }
 .lb-angabe-text p {

@@ -181,7 +181,8 @@ pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederun
         };
         (h, m)
     } else {
-        (GliederungHerkunft::Lesezeichen, marken)
+        let m = gliederung::ergaenze_nummern(vault, &pfad, marken)?;
+        (GliederungHerkunft::Lesezeichen, m)
     };
     let g = LektionGliederung {
         quelle: pfad,

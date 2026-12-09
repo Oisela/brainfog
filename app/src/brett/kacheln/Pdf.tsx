@@ -92,10 +92,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") setAktiv(false);
     };
-    document.addEventListener("pointerdown", weg);
+    document.addEventListener("pointerdown", weg, true);
     document.addEventListener("keydown", esc);
     return () => {
-      document.removeEventListener("pointerdown", weg);
+      document.removeEventListener("pointerdown", weg, true);
       document.removeEventListener("keydown", esc);
     };
   }, [aktiv]);

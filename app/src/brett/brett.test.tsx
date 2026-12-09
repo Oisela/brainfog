@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_ZEIGEN, huelle, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
@@ -19,6 +19,68 @@ describe("Kamera", () => {
   it("0.8.21, A2b: back to a sheet taller than the view shows its bottom at 100 %, a short one as `fahre`", () => {
     expect(fahreUnten({ x: 0, y: 0, b: 300, h: 2000 }, 800, 600)).toEqual({ x: 32, y: 600 - 32 - 2000, k: 1 });
     expect(fahreUnten({ x: 0, y: 0, b: 300, h: 200 }, 800, 600)).toEqual(fahre({ x: 0, y: 0, b: 300, h: 200 }, 800, 600));
+  });
+
+  it("WB2: fits active column and explanation tile to the viewport without wide empty margins, bounded for small and large views", () => {
+    // Tall A4 solution sheet (600 × 850 and 600 × 2000): fits width and never shrinks to an unreadable sliver.
+    const blatt = { x: 0, y: 0, b: 600, h: 850 };
+    const lang = { x: 0, y: 0, b: 600, h: 2000 };
+    for (const [b, h] of [[480, 600], [800, 600], [1200, 750], [1440, 800], [1920, 1000]] as const) {
+      const oben = passeKachel(blatt, b, h);
+      const unten = passeKachelUnten(lang, b, h);
+      expect(oben.k).toBe(unten.k);
+      expect(oben.k).toBeGreaterThanOrEqual(ZOOM_MIN);
+      expect(oben.k).toBeLessThanOrEqual(KACHEL_ZOOM_MAX);
+      // Centered horizontally and never clipped on narrow viewports.
+      const breite = blatt.b * oben.k;
+      expect(oben.x).toBeCloseTo((b - breite) / 2);
+      expect(oben.x).toBeGreaterThanOrEqual(0);
+      expect(oben.x + breite).toBeLessThanOrEqual(b + 0.01);
+      // Uses available width meaningfully when not yet capped at KACHEL_ZOOM_MAX.
+      if (oben.k < KACHEL_ZOOM_MAX) expect(breite / b).toBeGreaterThan(0.85);
+      // Top-aligned for passeKachel, bottom-aligned for passeKachelUnten.
+      expect(oben.y).toBeCloseTo(KACHEL_RAND);
+      expect(unten.y + lang.h * unten.k).toBeCloseTo(h - KACHEL_RAND);
+    }
+
+    // 16:9 explanation tile (960 × 540): fits wholly in view without clipping, capped cleanly on large monitors.
+    const tafel = { x: 100, y: 50, b: 960, h: 540 };
+    for (const [b, h] of [[800, 600], [1280, 720], [1440, 800], [1920, 1000]] as const) {
+      const k = passeKachel(tafel, b, h);
+      expect(k.k).toBeLessThanOrEqual(KACHEL_ZOOM_MAX);
+      expect(k.x + tafel.x * k.k).toBeGreaterThanOrEqual(0);
+      expect(k.x + (tafel.x + tafel.b) * k.k).toBeLessThanOrEqual(b + 0.01);
+      expect(k.y + tafel.y * k.k).toBeGreaterThanOrEqual(0);
+      expect(k.y + (tafel.y + tafel.h) * k.k).toBeLessThanOrEqual(h + 0.01);
+      expect(Math.max((tafel.b * k.k) / b, (tafel.h * k.k) / h)).toBeGreaterThan(0.75);
+    }
+
+    // Tiny viewport stays finite and within zoom bounds.
+    const winzig = passeKachel(tafel, 200, 200);
+    expect(Number.isFinite(winzig.k)).toBe(true);
+    expect(winzig.k).toBeGreaterThanOrEqual(ZOOM_MIN);
+    expect(winzig.k).toBeLessThanOrEqual(KACHEL_ZOOM_MAX);
+  });
+
+  it("WB2: pushing/inserting tiles beside or below a solution sheet leaves zero overlaps", () => {
+    const teile = [
+      { id: "lb1", art: "loesungsblatt", wer: "tutor", kiste: { x: 0, y: 0, b: 600, h: 850 } },
+      { id: "th1", art: "tafel", wer: "tutor", kiste: { x: 520, y: 0, b: 960, h: 540 } },
+      { id: "txt1", art: "text", wer: "tutor", kiste: { x: 0, y: 800, b: 420, h: 120 } },
+      { id: "lb2", art: "loesungsblatt", wer: "tutor", kiste: { x: 580, y: 0, b: 600, h: 850 } },
+    ];
+    const schub = entzerre(teile);
+    const dort = teile.map((t) => ({
+      ...t.kiste,
+      x: t.kiste.x + (schub.get(t.id)?.[0] ?? 0),
+      y: t.kiste.y + (schub.get(t.id)?.[1] ?? 0),
+    }));
+    for (const [i, u] of dort.entries())
+      for (const v of dort.slice(i + 1)) {
+        const dx = Math.max(v.x - (u.x + u.b), u.x - (v.x + v.b));
+        const dy = Math.max(v.y - (u.y + u.h), u.y - (v.y + v.h));
+        expect(Math.max(dx, dy)).toBeGreaterThanOrEqual(ABSTAND_MIN);
+      }
   });
 
   it("zooms around the pointer: the world point under it stays put", () => {
@@ -374,14 +436,47 @@ describe("BrettFlaeche", () => {
     const blatt = { art: "loesungsblatt", id: "LB", ziel: "01M61H2D000000000000000X01", x: 0, y: 0, b: 40, h: 60, wer: "tutor" } as unknown as BrettLiegend;
     const text: BrettLiegend = { art: "text", id: "K1", text: "Angabe", wer: "tutor", x: 60, y: 0 };
     const zoom = () => box.querySelector(".brett-welt")!.getAttribute("style") ?? "";
+    const skala = () => Number(/scale\(([^)]+)\)/.exec(zoom())?.[1] ?? NaN);
     // happy-dom lays nothing out: an A4 page far taller than the view of 800 × 600, as in the app.
     const breit = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(700);
     const hoch = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(2000);
     try {
       await zeige({ ...leer, id: "OHNE", elemente: [text] });
-      expect(zoom()).toMatch(/scale\(0\.\d+\)/);
+      expect(skala()).toBeLessThan(1);
       await zeige({ ...leer, elemente: [text, blatt] });
-      expect(zoom()).toContain("scale(1)");
+      expect(skala()).toBeGreaterThanOrEqual(1);
+      expect(skala()).toBeLessThanOrEqual(KACHEL_ZOOM_MAX);
+    } finally {
+      breit.mockRestore();
+      hoch.mockRestore();
+    }
+  });
+
+  it("WB2: KACHEL_ZEIGEN fits a tall column to viewport width and never jumps far out on unknown IDs or empty steps", async () => {
+    const leer: BrettStand = { id: "WB2", titel: "Übung", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    const blatt = { art: "loesungsblatt", id: "LB", ziel: "01M61H2D000000000000000X01", x: 0, y: 0, b: 60, h: 160, wer: "tutor", schritt: 1 } as unknown as BrettLiegend;
+    const neben: BrettLiegend = { art: "text", id: "T2", text: "Theorie", wer: "tutor", x: 240, y: 0, schritt: 1 };
+    const skala = () => Number(/scale\(([^)]+)\)/.exec(box.querySelector(".brett-welt")!.getAttribute("style") ?? "")?.[1] ?? NaN);
+    const breit = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const hoch = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1600);
+    try {
+      await zeige({ ...leer, elemente: [blatt, neben] }, 1);
+      const startSkala = skala();
+      // 600 px column in 800 px viewport -> ~1.25x (uses >90 % of width, not shrunk to ~0.35x by height).
+      expect(startSkala).toBeGreaterThan(1.1);
+      expect(startSkala).toBeLessThanOrEqual(KACHEL_ZOOM_MAX);
+
+      // KACHEL_ZEIGEN on the tall sheet keeps full readable width instead of shrinking to fit 1600 px height.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "LB" })));
+      expect(skala()).toBeCloseTo(startSkala, 2);
+
+      // Unknown / not-yet-measured tile ID must not fall back to framing the whole board.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "NOCH_NICHT_DA" })));
+      expect(skala()).toBeCloseTo(startSkala, 2);
+
+      // Step change to a step with no own elements yet must not zoom far out to the entire board.
+      await zeige({ ...leer, elemente: [blatt, neben] }, 2);
+      expect(skala()).toBeCloseTo(startSkala, 2);
     } finally {
       breit.mockRestore();
       hoch.mockRestore();

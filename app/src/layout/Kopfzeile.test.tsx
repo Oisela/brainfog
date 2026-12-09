@@ -67,9 +67,13 @@ describe("Kopfzeile", () => {
     ]);
     expect(marken()[0].querySelector(".dreht")).not.toBeNull();
     expect(marken()[2].querySelector(".kopf-ruft")).not.toBeNull();
-    // T6f: with sections not all ready it still runs and says how many are.
+    // T6f: with sections not all ready, preparation is still finished (not endlessly spinning) and says how many are ready.
     act(() => lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [0, 1, 2] }, b));
-    expect([marken()[1].dataset.art, marken()[1].getAttribute("aria-label")]).toEqual(["laeuft", "Lektion 2 3 von 4 Kapiteln bereit"]);
+    expect([marken()[1].dataset.art, marken()[1].textContent, marken()[1].getAttribute("aria-label")]).toEqual([
+      "bereit",
+      "Lektion 2 (3/4)",
+      "Lektion 2 3 von 4 Kapiteln bereit – kannst starten",
+    ]);
     act(() => lektionFenster.leere());
     expect(marken()).toEqual([]);
   });

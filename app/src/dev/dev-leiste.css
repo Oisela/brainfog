@@ -1,0 +1,170 @@
+/* Dev-only right-side orange bar: keeps test tools beside the app instead of eating header height. */
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) {
+  flex-direction: row-reverse;
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) > :is(.shell, .mit-baendern, .dev-fehler) {
+  min-width: 0;
+  /* Keeps fixed edge tabs inside the app column instead of overlapping the orange dev bar. */
+  transform: translate(0);
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) > .testvault-streifen {
+  flex: 0 0 280px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s3);
+  padding: var(--s3);
+  overflow: auto;
+  text-align: left;
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-streifen > [role="note"] {
+  order: 9;
+  font-weight: 400;
+  opacity: 0.85;
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-version {
+  margin-left: 0;
+  font-size: var(--t-xs);
+  opacity: 0.9;
+}
+.testvault-knoepfe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.dev-leiste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.dev-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+.dev-gruppe > h4 {
+  flex: 0 0 100%;
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+.dev-fehler {
+  flex: 1;
+  padding: var(--s6);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+.dev-fehler pre {
+  margin: 0;
+  padding: var(--s3);
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--bad);
+  font-family: var(--mono);
+  font-size: var(--t-sm);
+}
+.dev-rekorder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid currentColor;
+}
+.dev-rekorder-status,
+.dev-rekorder-mikro,
+.dev-rekorder-meldung,
+.dev-vorschau-text,
+.dev-vorschau-meta {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 400;
+}
+.dev-rekorder-mikro {
+  opacity: 0.9;
+}
+.dev-rekorder-kommentar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-kommentar-form {
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+}
+.dev-kommentar-eingabe {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s1);
+  border: 1px solid currentColor;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+}
+.dev-rueckkanal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid currentColor;
+}
+.dev-rueckkanal > h4 {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+.dev-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-fix-zeile {
+  font-weight: 400;
+}
+.dev-frage-knopf {
+  width: 100%;
+  margin-left: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.dev-vorschau {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+}
+.dev-vorschau-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+.dev-vorschau-bild {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}

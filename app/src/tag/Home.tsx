@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
+import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
@@ -410,13 +411,13 @@ function WocheBlock({
   );
 }
 
-/** ISO calendar week of a day. */
+/** Calm greetings by time of day (no cheesy physics puns). */
 const SPRUECHE: [number, string[]][] = [
-  [5, ["Guten Morgen. Die Photonen sind seit acht Minuten unterwegs zu dir.", "Früh dran. Noch ist deine Wellenfunktion nicht kollabiert.", "Morgen. Die Entropie hat schon angefangen, ohne dich."]],
-  [11, ["Mahlzeit. Energie bleibt erhalten, also iss etwas.", "Mittag. Die Sonne verliert gerade vier Millionen Tonnen pro Sekunde und macht trotzdem weiter.", "Halbzeit. Auch ein Pendel kehrt hier um."]],
-  [14, ["Nachmittag. Schrödingers Übungsblatt: gelöst und ungelöst zugleich.", "Trägheit ist ein Naturgesetz, keine Ausrede.", "Ein Neutrino ist gerade durch dich durchgeflogen und hat nichts gemerkt."]],
-  [18, ["Guten Abend. Das Licht der Sterne ist alt, es hat trotzdem hergefunden.", "Abend. Bei Rotverschiebung gilt: Je später, desto weiter weg ist der Feierabend.", "Die Raumzeit krümmt sich. Du darfst sitzen bleiben."]],
-  [22, ["Spät geworden. Das Universum dehnt sich aus, die Frist nicht.", "Nachtschicht. Schwarze Löcher haben auch keine Öffnungszeiten.", "Dunkel draußen. Zu 95 Prozent ist das Universum es sowieso."]],
+  [5, ["Guten Morgen. Ein Schritt nach dem anderen.", "Guten Morgen. Fang mit dem Kleinsten an.", "Guten Morgen. Ruhiger Start heute."]],
+  [11, ["Mahlzeit. Kurze Pause nicht vergessen.", "Halbzeit. Weiter in deinem Tempo.", "Mittag. Was steht als Nächstes an?"]],
+  [14, ["Schönen Nachmittag. Ein Block reicht oft schon.", "Nachmittag. Eins nach dem anderen.", "Schönen Nachmittag. Kurz fokussieren, dann Pause."]],
+  [18, ["Guten Abend. Noch ein kleines Stück, dann Feierabend.", "Schönen Abend. Kein Stress mehr heute.", "Guten Abend. Hol dir nur noch das Wichtigste."]],
+  [22, ["Spät geworden. Mach bald Schluss für heute.", "Nachtschicht. Denk an Schlaf.", "Spät dran. Morgen ist auch noch ein Tag."]],
 ];
 
 /**
@@ -424,19 +425,26 @@ const SPRUECHE: [number, string[]][] = [
  * first time he comes to Home; the line stays centred while it grows. After that it just stands.
  */
 let grussGetippt = false;
-function HomeGruss() {
+/** For tests only. */
+export function resetHomeGrussFuerTest() {
+  grussGetippt = false;
+}
+export function HomeGruss() {
   const [spruch] = useState(() => {
     const h = new Date().getHours();
     const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
     return liste[new Date().getDate() % liste.length];
   });
+  const wartetAufStart = useSyncExternalStore(startStand.abonniere, startStand.laeuft);
   // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
   const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
   useEffect(() => {
+    // VB1: wait until the start animation has finished so the line does not finish behind it.
+    if (wartetAufStart) return;
     if (n >= spruch.length) return void (grussGetippt = true);
     const t = window.setTimeout(() => setN(n + 1), 45);
     return () => window.clearTimeout(t);
-  }, [n, spruch]);
+  }, [n, spruch, wartetAufStart]);
   return (
     <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title="Nochmal schreiben" onClick={() => setN(0)}>
       {/* One inline run, so text and cursor are centred together as the line grows. */}

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSPro
 import { neueId } from "./api";
 import {
   ladeAbspiel,
+  laufSpeicher,
   lektionApi,
   merkeAbspiel,
+  merkeBrettWunsch,
   lektionFenster,
   plan,
   planWeiter,
@@ -22,6 +24,7 @@ import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
+import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -256,7 +259,12 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     [stand, was, schluessel, fertig, zeilen, lauf, fehlerGrund],
   );
   const begonnen = useRef(false);
-  const gelaufen = useRef(false);
+  const laufRef = useRef(lauf);
+  laufRef.current = lauf;
+  const zeilenRef = useRef(zeilen);
+  zeilenRef.current = zeilen;
+  const gemerktRef = useRef(gemerkt);
+  gemerktRef.current = gemerkt;
   // The round of Los or Go still running: until it ends the shell holds the panel and refuses another board.
   const runde = useRef<Promise<unknown>>(Promise.resolve());
   const offen = useRef(true);
@@ -274,6 +282,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         if (i !== id.current || !Array.isArray(st?.zeilen)) return;
         setZeilen(st.zeilen);
         if (i !== wieder?.id || st.art === "laeuft") return;
+        laufSpeicher.weg(i);
         if (st.art === "bereit" && st.ergebnis) setLauf({ art: "bereit", v: st.ergebnis as LektionVorbereitet });
         else {
           setLauf(null);
@@ -283,18 +292,30 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }, ZEILEN_MS);
     return () => clearInterval(t);
   }, [laeuft]);
-  // Cleanup on unmount, not only on the close button: switching the view (Ctrl+2) unmounts the page Tutor mid-Los.
+  // VB1: only an explicit close (via `lektionFenster.schliesse`) drops the run; an unexpected unmount
+  // (crash/reload/remount) keeps it so it comes back as interrupted with „Neu versuchen“.
   useEffect(() => {
     offen.current = true;
     return () => {
       offen.current = false;
-      if (schluessel) messen.weg(schluessel);
-      // Closed without Go: the header does not bring the run back.
-      if (id.current && !begonnen.current) void vorbereitungApi.weg(id.current).catch(() => {});
-      if (!gelaufen.current) return;
-      // Otherwise the window would open again later on the page Tutor, empty, with the preparation lost.
-      lektionFenster.schliesse(schluessel);
-      // VH2: the run has a chat of its own and `weg` ended it; the chat and the board he has open are not touched.
+      const bewusst = schluessel !== undefined ? !lektionFenster.hat(schluessel) : !lektionFenster.zustand();
+      if (bewusst) {
+        if (schluessel) messen.weg(schluessel);
+        if (id.current && !begonnen.current) void vorbereitungApi.weg(id.current).catch(() => {});
+        if (id.current) laufSpeicher.weg(id.current);
+        return;
+      }
+      if (laufRef.current?.art === "liest" && id.current) {
+        lektionFenster.unterbrich(schluessel, {
+          id: id.current,
+          was: was === "Übung" ? "uebung" : "lektion",
+          art: "unterbrochen",
+          zeilen: zeilenRef.current,
+          wunsch: gemerktRef.current ?? null,
+          ergebnis: null,
+          fehler: "Die Vorbereitung wurde unterbrochen.",
+        });
+      }
     };
   }, []);
 
@@ -311,7 +332,10 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   function abbrechen() {
     abgebrochen.current = true;
     if (schluessel) messen.weg(schluessel);
-    if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
+    if (id.current) {
+      void vorbereitungApi.weg(id.current).catch(() => {});
+      laufSpeicher.weg(id.current);
+    }
     id.current = null;
     setZeilen([]);
     setWarnung(null);
@@ -322,15 +346,18 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setFehler(null);
     setWarnung(null);
     // A previous failed run is done; this Los starts a new one.
-    if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
+    if (id.current) {
+      void vorbereitungApi.weg(id.current).catch(() => {});
+      laufSpeicher.weg(id.current);
+    }
     const neu = neueId();
     id.current = neu;
+    laufSpeicher.merke(neu, was === "Übung" ? "uebung" : "lektion", wunsch);
     // A run replaced by "Neu versuchen" or stopped may still answer: only this run's own news count (T6j).
     const aktuell = () => id.current === neu;
     setZeilen([]);
     setGemerkt(wunsch);
     abgebrochen.current = false;
-    gelaufen.current = true;
     // NO2b: stay visible in the window after Los; only Minimieren/× puts it up into the header mark.
     setLauf({
       art: "liest",
@@ -419,10 +446,12 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
               : l,
           ),
       ));
+      laufSpeicher.weg(neu);
       if (!aktuell()) return;
       liesZeilen();
       if (offen.current && !abgebrochen.current) setLauf({ art: "bereit", v });
     } catch (e) {
+      laufSpeicher.weg(neu);
       if (!offen.current || abgebrochen.current || !aktuell()) return;
       setLauf(null);
       setFehler(vorbereitungFehler(String(e), was));
@@ -436,6 +465,12 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     try {
       const b = await (runde.current = api.go(wunsch, v.plan, v.chat, id.current ?? undefined));
       begonnen.current = true;
+      if (id.current) laufSpeicher.weg(id.current);
+      const w = wunsch as { cortex?: string | null; dateien?: string[]; blatt?: string; was?: string; aufgaben?: string };
+      merkeBrettWunsch(b.kopf.id, {
+        cortex: w.cortex ?? undefined,
+        ...(w.blatt ? { datei: w.blatt, uebung: true } : { dateien: w.dateien, was: w.was || b.kopf.titel, uebung: was === "Übung" }),
+      });
       tutorBrett.setze({ art: "brett", brett: b.kopf.id, titel: b.kopf.titel });
       await freiSteuerung.frisch();
       lektionFenster.schliesse(schluessel);
@@ -1122,6 +1157,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           {fehler && (
             <p className="fehler" role="alert">
               {fehler}
+              {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehler) && (
+                <>
+                  {" "}
+                  <a className="verweis" href={hashFuer("verbindungen")} onClick={ablegen}>
+                    Zu den Verbindungen
+                  </a>
+                </>
+              )}
             </p>
           )}
         </div>

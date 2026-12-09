@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import "./flaeche.css";
 
@@ -26,6 +26,15 @@ const HOECHSTENS = 30;
 
 export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben: number; inhalt: Inhalt; zu: () => void }) {
   const huelle = useRef<HTMLDivElement>(null);
+  const [ort, setOrt] = useState({ links, oben });
+  useLayoutEffect(() => {
+    const el = huelle.current;
+    const p = el?.offsetParent as HTMLElement | null;
+    if (!el || !p || !p.clientWidth || !p.clientHeight) return setOrt({ links, oben });
+    const l = Math.max(8, Math.min(links, p.clientWidth - el.offsetWidth - 8));
+    const o = Math.max(8, Math.min(oben, p.clientHeight - el.offsetHeight - 8));
+    setOrt({ links: l, oben: o });
+  }, [links, oben, inhalt.art]);
   useEffect(() => {
     const daneben = (e: PointerEvent) => {
       if (!huelle.current?.contains(e.target as Node)) zu();
@@ -56,7 +65,7 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
     <div
       ref={huelle}
       className="flaechen-menue"
-      style={{ left: links, top: oben }}
+      style={{ left: ort.links, top: ort.oben }}
       onKeyDown={taste}
       onPointerDown={halt}
       onClick={halt}
