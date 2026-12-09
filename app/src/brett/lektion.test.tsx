@@ -711,6 +711,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Weiter");
     await klick("Weiter");
     await klick("Los");
+    // NO2: after Los he stays where he is; the mark in the header carries the run.
+    expect(lektionFenster.klein()).toBe(true);
     // The cross and „Minimieren“ (MN1) only put the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
     await klick("Minimieren");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);

@@ -223,8 +223,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   // VH2: the header lists every run with its ID and how far its steps are.
   const fertig = zeilen.filter((z) => z.stand === "fertig").length;
   useEffect(
-    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length }),
-    [stand, was, schluessel, fertig, zeilen.length, lauf],
+    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length, schritte: zeilen.map(({ text, stand }) => ({ text, stand })) }),
+    [stand, was, schluessel, fertig, zeilen, lauf],
   );
   const [fehler, setFehler] = useState<string | null>(() =>
     wieder?.fehler ? vorbereitungFehler(wieder.fehler, was) : null,
@@ -301,6 +301,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setGemerkt(wunsch);
     abgebrochen.current = false;
     gelaufen.current = true;
+    // NO2: after Los he stays where he is; the mark in the header shows how far it is and says „Los“.
+    lektionFenster.setzeKlein(true, schluessel);
     setLauf({
       art: "liest",
       text: "",
@@ -661,6 +663,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 void los(wunschLos);
               },
             };
+
+  // NO2: ready, the header's „Los“ does what Go here does.
+  const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
+  useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
