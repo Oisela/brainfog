@@ -351,7 +351,7 @@ pub fn frage(
                 }
             }
             "vb_messung" => {
-                if str_feld(e, "thema") != Some(thema_str.as_str()) {
+                if str_feld(e, "thema") != Some(thema_str.as_str()) || !frisch {
                     continue;
                 }
                 let vorb = str_feld(e, "vorbereitung").unwrap_or_default().to_string();
@@ -369,7 +369,7 @@ pub fn frage(
                     .filter_map(|s| s.parse::<Id>().ok())
                     .collect();
                 messungen.push((vorb, richtig, text, ids));
-                if frisch && letzte_einheit.is_none() {
+                if letzte_einheit.is_none() {
                     letzte_einheit = Some(format!("Vorwissen-Check ({tag})"));
                 }
             }
@@ -593,4 +593,112 @@ fn formatiere_text(
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontmatter::{self, Document};
+    use serde_json::json;
+
+    #[test]
+    fn stale_failed_vb_messung_does_not_block_kuerzen_streichen_or_enter_kurzzeit() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+
+        let fach_id = Id::new();
+        let thema_id = Id::new();
+        let k_sitzt = Id::new();
+
+        let mut fach_doc = Document::new(fach_id, "fach", "Theoretische Physik 3");
+        fach_doc.set("kuerzel", "T3");
+        frontmatter::write(&v.path("faecher/t3/fach.md"), &fach_doc).unwrap();
+
+        let mut thema_doc = Document::new(thema_id, "thema", "Elektrostatik");
+        thema_doc.set("fach", fach_id.to_string());
+        frontmatter::write(&v.path("faecher/t3/themen/elektrostatik.md"), &thema_doc).unwrap();
+
+        let mut knoten_doc = Document::new(k_sitzt, "knoten", "Coulomb-Gesetz");
+        knoten_doc.set("fach", fach_id.to_string());
+        knoten_doc.set("art", "aussage");
+        knoten_doc.set("aussage", "Coulomb-Gesetz");
+        knoten_doc.set(
+            "themen",
+            serde_yaml::Value::Sequence(vec![serde_yaml::Value::String(thema_id.to_string())]),
+        );
+        frontmatter::write(&v.path("knoten/coulomb.md"), &knoten_doc).unwrap();
+
+        let log_event = |e: Value| {
+            let Value::Object(m) = e else { panic!() };
+            crate::log::append(&v.path(protokoll::ORDNER), "pc", m).unwrap();
+        };
+
+        // Failed Vorwissen-Check older than 7 days (`KURZZEIT_TAGE`).
+        log_event(json!({
+            "art": "vb_messung",
+            "vorbereitung": Id::new().to_string(),
+            "thema": thema_id.to_string(),
+            "frage": "f-alt",
+            "text": "Coulomb-Kraftformel?",
+            "antwort": "falsch",
+            "richtig": false,
+            "ergebnis": "fehlt",
+            "knoten": [k_sitzt.to_string()],
+            "t": "2026-11-05T10:00:00+01:00",
+        }));
+
+        // Later long-term evidence so `Coulomb-Gesetz` is solid (`langzeit.sitzt`).
+        for (idx, tag) in [
+            "2026-11-10T10:00:00+01:00",
+            "2026-11-18T10:00:00+01:00",
+            "2026-11-26T10:00:00+01:00",
+        ]
+        .iter()
+        .enumerate()
+        {
+            log_event(json!({
+                "art": "tutor_beleg",
+                "id": format!("b-{idx}"),
+                "sitzung": format!("s-{idx}"),
+                "knoten": [k_sitzt.to_string()],
+                "ergebnis": "richtig",
+                "hilfe": 0,
+                "form": "frage",
+                "t": tag,
+            }));
+        }
+        let Value::Object(probe) = json!({
+            "art": "belastungsprobe",
+            "objekt": k_sitzt.to_string(),
+            "bestanden": true,
+            "t": "2026-12-01T10:00:00+01:00",
+        }) else {
+            panic!()
+        };
+        crate::log::append(&v.path("fortschritt"), "pc", probe).unwrap();
+
+        let res = frage(&v, "Elektrostatik", None, jetzt).unwrap();
+        assert!(res
+            .langzeit
+            .sitzt
+            .iter()
+            .any(|k| k.titel == "Coulomb-Gesetz"));
+        assert!(
+            res.kurzzeit.nachgeprueft_fehlt.is_empty(),
+            "stale vb_messung must not appear in kurzzeit.nachgeprueft_fehlt: {:?}",
+            res.kurzzeit.nachgeprueft_fehlt
+        );
+        assert!(
+            res.haenger.is_empty(),
+            "stale vb_messung must not appear in haenger: {:?}",
+            res.haenger
+        );
+        assert!(
+            res.kuerzen_streichen.iter().any(|s| s == "Coulomb-Gesetz"),
+            "stale vb_messung must not block kuerzen_streichen: {:?}",
+            res.kuerzen_streichen
+        );
+    }
 }
