@@ -5,6 +5,8 @@ import { halten } from "../brett/halten";
 import { whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
+import { messen } from "../brett/messen/messen";
+import { MessenFenster } from "../brett/messen/MessenFenster";
 import { Haken } from "../design/Tinte";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
@@ -35,6 +37,8 @@ const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
  */
 function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
+  // NO7: a run with check questions waits for him; once handed in it fits its tiles.
+  useSyncExternalStore(messen.abonniere, messen.offene);
   const [offen, setOffen] = useState<string | null>(null);
   const [nah, setNah] = useState<string | null>(null);
   const [ort, setOrt] = useState({ x: 0, y: 0 });
@@ -65,7 +69,11 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       {laeufe.map((lauf, i) => {
         const art = teilweise(lauf) ? "laeuft" : lauf.art;
         const name = `${lauf.was} ${i + 1}`;
-        const wo = teilweise(lauf) ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit` : LAUF_TEXT[lauf.art];
+        const wo = teilweise(lauf)
+          ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit`
+          : lauf.art === "laeuft" && messen.abgegeben(lauf.key)
+            ? "passt die Kacheln an"
+            : LAUF_TEXT[lauf.art];
         const sichtbar = offen === lauf.key || nah === lauf.key;
         return (
           <span key={lauf.key} className="kopf-marke-platz">
@@ -116,7 +124,15 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     </button>
                   )}
                   {lauf.art === "wartet" && (
-                    <button type="button" className="primaer kopf-plan-los" onClick={() => zeigeFenster(lauf.key)}>
+                    <button
+                      type="button"
+                      className="primaer kopf-plan-los"
+                      onClick={() => {
+                        if (!messen.wartet(lauf.key)) return zeigeFenster(lauf.key);
+                        zu();
+                        messen.zeige(lauf.key);
+                      }}
+                    >
                       Beantworten
                     </button>
                   )}
@@ -428,6 +444,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
   return (
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
+      <MessenFenster />
       <Halten onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />

@@ -17,6 +17,7 @@ import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
 import { tutorWartet } from "./wartet";
+import { messen, messenApi } from "./messen/messen";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
@@ -218,8 +219,10 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (i) void vorbereitungApi.stand(i).then((st) => i === id.current && Array.isArray(st?.zeilen) && setZeilen(st.zeilen), () => {});
   };
   const klein = useSyncExternalStore(lektionFenster.abonniere, () => lektionFenster.klein(schluessel));
+  // NO7: while its check questions are open the run needs him („braucht dich“, „Beantworten“).
+  const fragt = useSyncExternalStore(messen.abonniere, () => !!schluessel && messen.wartet(schluessel));
   // Put away and no run any more: it ended in an error or a question, so the header says it waits.
-  const stand = lauf?.art === "bereit" ? "bereit" : lauf ? "laeuft" : klein ? "wartet" : null;
+  const stand = lauf?.art === "bereit" ? "bereit" : lauf && fragt ? "wartet" : lauf ? "laeuft" : klein ? "wartet" : null;
   // VH2: the header lists every run with its ID and how far its steps are.
   const fertig = zeilen.filter((z) => z.stand === "fertig").length;
   useEffect(
@@ -262,6 +265,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     offen.current = true;
     return () => {
       offen.current = false;
+      if (schluessel) messen.weg(schluessel);
       // Closed without Go: the header does not bring the run back.
       if (id.current && !begonnen.current) void vorbereitungApi.weg(id.current).catch(() => {});
       if (!gelaufen.current) return;
@@ -283,6 +287,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
 
   function abbrechen() {
     abgebrochen.current = true;
+    if (schluessel) messen.weg(schluessel);
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     id.current = null;
     setZeilen([]);
@@ -313,6 +318,14 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       schreibt: 0,
       aktionen: [],
     });
+    // NO7: the core decides whether this run measures; his answers reach the tutor through the Zettel.
+    if (schluessel) {
+      messen.weg(schluessel);
+      void messenApi.fragen(was === "Lektion" ? "lektion" : "uebung", wunsch).then(
+        (m) => m && aktuell() && messen.frage(schluessel, neu, m),
+        () => {},
+      );
+    }
     try {
       const v = await (runde.current = api.vorbereiten(
         wunsch,

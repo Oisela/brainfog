@@ -2068,6 +2068,8 @@ pub fn run() {
             zettel::zettel_schliessen,
             tutor_uebung::tutor_uebung_vorbereiten,
             tutor_lektion::tutor_vorbereitung_stand,
+            tutor_lektion::tutor_messen_fragen,
+            tutor_lektion::tutor_messen_abgeben,
             tutor_lektion::tutor_vorbereitungen,
             tutor_lektion::tutor_vorbereitung_weg,
             tutor_lektion::tutor_halt_beginne,

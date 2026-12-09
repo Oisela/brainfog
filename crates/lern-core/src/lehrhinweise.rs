@@ -206,7 +206,10 @@ pub fn vorwissen(
     };
     Some(format!(
         "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
-         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft} Er \
+         beantwortet währenddessen zwei, drei Prüffragen: Bevor du die Abschnitte baust, hol mit \
+         `cortex_zettel` den Zettel neu. Unter „Nachgeprüft“ bekommt, was fehlt, eine \
+         Nebenkachel, und was sitzt, wird kürzer.\n{}\n",
         datenblock("vorwissen", text.trim_end())
     ))
 }
@@ -271,8 +274,37 @@ pub fn zettel(
     if let Some(b) = beobachtet_zeile(vault, thema_id) {
         rest.push_str(&format!("Beobachtet: {b}\n"));
     }
+    // NO7: his answers to the check questions of the last preparation, checked by the core.
+    if let Some(n) = nachgeprueft_zeile(vault, thema_id, &tab.zeilen) {
+        rest.push_str(&format!("Nachgeprüft: {n}\n"));
+    }
     let text = zettel_aus(&format!("Thema: {titel}\n"), &zeilen, &rest);
     Some(schneide(text, MAX_ZETTEL))
+}
+
+/// „fehlt: A, B; sitzt: C“ from the last measurement of the topic (NO7), titles of the nodes.
+fn nachgeprueft_zeile(
+    vault: &Vault,
+    thema_id: &str,
+    tabelle: &[gehirn::TutorZeile],
+) -> Option<String> {
+    let (fehlt, sitzt) =
+        crate::bretter::vorbereitung::messen::nachgeprueft(vault, thema_id).ok()??;
+    let namen = |ids: &[crate::Id]| {
+        ids.iter()
+            .filter_map(|k| tabelle.iter().find(|z| z.knoten == *k))
+            .map(|z| z.titel.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut teile = Vec::new();
+    if !fehlt.is_empty() {
+        teile.push(format!("fehlt {}", namen(&fehlt)));
+    }
+    if !sitzt.is_empty() {
+        teile.push(format!("sitzt {}", namen(&sitzt)));
+    }
+    (!teile.is_empty()).then(|| teile.join("; "))
 }
 
 /// A topic by its ID or title (the rule of `lernstand`), among those of `fach` if given, with its
