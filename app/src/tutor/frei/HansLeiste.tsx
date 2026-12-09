@@ -853,9 +853,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!e.repeat) senden.current?.click();
+                    if (gewaehlt >= 0 || eingabe.trim() || neueStriche || weiterDran) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!e.repeat) {
+                        if (weiterDran) {
+                          if (weiterDran.frei) weiterDran.los(true);
+                        } else {
+                          senden.current?.click();
+                        }
+                      }
+                    }
                   } else if (liste.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                     e.preventDefault();
                     setWahl((gewaehlt + (e.key === "ArrowDown" ? 1 : -1) + liste.length) % liste.length);

@@ -620,9 +620,6 @@
   overflow: visible;
   animation: none;
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:has(> .zettel-zu) {
-  right: calc(var(--wb-pdf) + var(--s4));
-}
 @keyframes wb-rand-rein {
   from {
     transform: translateX(100%);
@@ -662,20 +659,20 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)) :is(.hans-leiste, .hans-karte) {
   width: min(100% - 2 * var(--s4), 900px);
 }
-/* Collapsed Zettel tab: give the whiteboard and head their full width back (AB1). */
-.tutor-whiteboard:has(.zettel-zu) > :is(.brett-abspielen, .brett) {
+/* Collapsed Zettel tab: give the whiteboard, head, PDF tab and tutor bar their full width back (AB1). */
+.tutor-whiteboard:has(> .wb-rand:not(:empty)):has(.zettel-zu) > :is(.brett-abspielen, .brett) {
   right: 0;
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts:has(.zettel-zu) > :is(.brett-abspielen, .brett) {
+.tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)):has(.zettel-zu) > :is(.brett-abspielen, .brett) {
   right: var(--wb-pdf);
 }
-.tutor-whiteboard:not(.pdf-offen):has(.zettel-zu) > .wb-pdf-reiter {
+.tutor-whiteboard:not(.pdf-offen):has(> .wb-rand:not(:empty)):has(.zettel-zu) > .wb-pdf-reiter {
   right: var(--s4);
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.zettel-zu) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)):has(.zettel-zu) > .hans-unten {
   right: 0;
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts .zettel-zu) > .hans-unten {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:not(:empty)):has(.zettel-zu) > .hans-unten {
   right: var(--wb-pdf);
 }
 /* Narrow beside the PDF the field gets a row of its own above the buttons (test Z2: 114 px at 800 × 600;
@@ -948,11 +945,11 @@
 .tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)) > .wb-kopf {
   right: calc(var(--wb-pdf) + var(--wb-rand) + var(--s4));
 }
-.tutor-whiteboard:not(.pdf-offen):has(.zettel-zu) > .wb-kopf,
-.tutor-whiteboard.pdf-offen.pdf-links:has(.zettel-zu) > .wb-kopf {
+.tutor-whiteboard:not(.pdf-offen):has(> .wb-rand:not(:empty)):has(.zettel-zu) > .wb-kopf,
+.tutor-whiteboard.pdf-offen.pdf-links:has(> .wb-rand:not(:empty)):has(.zettel-zu) > .wb-kopf {
   right: var(--s4);
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts:has(.zettel-zu) > .wb-kopf {
+.tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)):has(.zettel-zu) > .wb-kopf {
   right: calc(var(--wb-pdf) + var(--s4));
 }
 /* Every symbol in the middle of its key. */

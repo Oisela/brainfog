@@ -414,7 +414,7 @@ export function BrettAbspielen({
   // "Weiter" of a block stands in the tutor bar (0.7, G3); `los` stays the same, it calls the `weiter` of this render.
   const weiterJetzt = useRef(weiter);
   weiterJetzt.current = weiter;
-  const los = useRef(() => weiterJetzt.current(false)).current;
+  const los = useRef((vonTaste = false) => weiterJetzt.current(vonTaste)).current;
   const frei = (fertig || angehalten) && !legt && hoert;
   // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.

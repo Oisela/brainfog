@@ -1194,4 +1194,29 @@ describe("Hans' bar", () => {
     schweige.mockRestore();
     frage.mockRestore();
   });
+
+  it("lets Enter in an empty field bubble to window without chat.weiter, and calls los(true) with chat.weiter (AB1)", async () => {
+    await zeige(null, "tutor");
+    const amFenster = vi.fn();
+    window.addEventListener("keydown", amFenster);
+    try {
+      // Without chat.weiter and with empty field, Enter must pass through unhandled for BrettAbspielen (leeresFeld).
+      const verhindertOhne = await taste("Enter");
+      expect(verhindertOhne).toBe(false);
+      expect(amFenster).toHaveBeenCalledTimes(1);
+      expect(amFenster.mock.calls[0][0].defaultPrevented).toBe(false);
+
+      // With active chat.weiter, HansLeiste handles Enter itself, stops propagation, and forwards vonTaste=true.
+      const los = vi.fn();
+      await act(async () => chat.setze({ weiter: { frei: true, titel: "Weiter", los } }));
+      const verhindertMit = await taste("Enter");
+      expect(verhindertMit).toBe(true);
+      expect(amFenster).toHaveBeenCalledTimes(1);
+      expect(los).toHaveBeenCalledTimes(1);
+      expect(los).toHaveBeenCalledWith(true);
+    } finally {
+      window.removeEventListener("keydown", amFenster);
+      await act(async () => chat.setze({ weiter: null }));
+    }
+  });
 });
