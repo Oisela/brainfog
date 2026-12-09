@@ -9,7 +9,7 @@ import { textMelder } from "./textMelder";
 export const ZAEHLEN_MS = 300;
 
 interface Optionen {
-  /** A spelling that was repaired (feeds „Üben“); only "Schreiben" logs it, it hangs on a note's ID. */
+  /** A spelling that was repaired (feeds „Üben“), logged against the text's ID. */
   meldeFehler?: Parameters<typeof coach>[4];
   /** His Ja or Nein to a word move (SW1), for the log. */
   meldeWortVorschlag?: Parameters<typeof coach>[6];
@@ -18,9 +18,9 @@ interface Optionen {
 }
 
 /**
- * The writing coach for one open text, shared by "Schreiben" (SchreibSeite) and every Markdown file
- * in Dateien (MdDatei): its state, the editor extensions and the word count. One coach per text; it
- * keeps its stage itself, so changing it never rebuilds the editor.
+ * The writing coach for one open Markdown file in Dateien (MdDatei): its state, the editor
+ * extensions and the word count. One coach per text; it keeps its stage itself, so changing it
+ * never rebuilds the editor.
  */
 export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optionen = {}) {
   const [text, setText] = useState<string | null>(null);

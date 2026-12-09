@@ -16,10 +16,9 @@ export interface SchreibText {
 }
 
 /**
- * The writing coach with „Auftrag“ and „Üben“ for one text, the same in „Schreiben“ and in every
- * Markdown file of Dateien (NO10): the coach's extensions for the editor, the margin and what the
- * coach line needs for its two buttons. `titelVon` names other texts with an assignment, to take
- * their points; notes are named from the note list.
+ * The writing coach with „Auftrag“ and „Üben“ for one Markdown file in Dateien (NO10): the coach's
+ * extensions for the editor, the margin and what the coach line needs for its two buttons. `titelVon`
+ * names other texts with an assignment, to take their points; notes are named from the note list.
  */
 export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => string | undefined) {
   const { liste } = useNotizBestand();

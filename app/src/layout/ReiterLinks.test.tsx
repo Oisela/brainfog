@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,5 +84,13 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => knopf("Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+  });
+
+  it("keeps the collapsed unfold tab at least 24 px wide and clears the Dateien tree in every density", () => {
+    const css = readFileSync("src/layout/reiter-links.css", "utf8");
+    const breite = css.match(/--reiter-klapp-breite:\s*(\d+)px/);
+    expect(breite, "--reiter-klapp-breite").not.toBeNull();
+    expect(Number(breite![1])).toBeGreaterThanOrEqual(24);
+    expect(css).toContain("padding-left: calc(var(--reiter-klapp-breite) + var(--s2));");
   });
 });

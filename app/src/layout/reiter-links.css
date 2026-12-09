@@ -397,13 +397,16 @@
   border: 0;
   min-width: 0;
 }
+.shell:has(> .reiter-links.reiter-zu) {
+  --reiter-klapp-breite: 24px;
+}
 .reiter-links.reiter-zu .reiter-klapp,
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf {
   position: fixed;
   top: 50%;
   left: 0;
   z-index: var(--z-leiste);
-  width: 24px;
+  width: var(--reiter-klapp-breite, 24px);
   height: 56px;
   border: 1px solid var(--rule);
   border-left: 0;
@@ -422,9 +425,9 @@
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf:hover {
   opacity: 1;
 }
-/* Keep the collapsed edge tab clear of the folder arrows in Dateien. */
+/* Keep the collapsed edge tab clear of the folder arrows in Dateien in both densities. */
 .shell:has(> .reiter-links.reiter-zu) .explorer-baum {
-  padding-left: var(--s8);
+  padding-left: calc(var(--reiter-klapp-breite) + var(--s2));
 }
 .shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] {
   display: flex;
