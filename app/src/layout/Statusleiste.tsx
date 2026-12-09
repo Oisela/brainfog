@@ -176,6 +176,11 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         type="button"
                         className="primaer kopf-plan-los"
                         onClick={() => {
+                          if (messen.wartet(lauf.key)) {
+                            zu();
+                            messen.zeige(lauf.key);
+                            return;
+                          }
                           zu();
                           // The tutor speaks on the page Tutor only (SL2): there it begins.
                           onWaehle("tutor");

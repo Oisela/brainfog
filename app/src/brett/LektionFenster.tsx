@@ -735,8 +735,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             },
           };
 
-  // NO2: ready, the header's „Los“ does what Go here does.
-  const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
+  const fragen = v?.plan.fragen ?? [];
+  const offeneFragen = !weg && fragen.some((f) => f.gewaehlt === undefined && !f.weiss_nicht);
+  // NO2 / LK8: ready, the header's „Los“ starts directly only once prior-knowledge questions are answered (or skipped).
+  const losImKopf = lauf?.art === "bereit" && !offeneFragen ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
   // NO2b: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
   useEffect(() => {
@@ -758,7 +760,6 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     .join(" · ");
   const teile =
     v?.plan.schritte.reduce((n, s) => n + (s.teile?.length ?? 0), 0) ?? 0;
-  const fragen = v?.plan.fragen ?? [];
   // An answer stays once chosen: seeing whether it was right must not let him change it.
   // "Weiß ich nicht mehr" is an answer too (Entwurf, Reiter 9).
   const waehle = (i: number, w: string) =>

@@ -7,7 +7,9 @@ import { Statusleiste } from "./Statusleiste";
 import { useStatusPlatz } from "./statusPlatz";
 import { sprachFeedback } from "../feedback/sprachFeedback";
 import { tutorBrett } from "../brett/seite";
-import { plan } from "../brett/lektion";
+import { plan, lektionFenster } from "../brett/lektion";
+import { LektionFenster } from "../brett/LektionFenster";
+import { messen } from "../brett/messen/messen";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -239,5 +241,75 @@ describe("Statusleiste", () => {
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
     expect(el.querySelector(".kopf-lauf")).toBeNull();
     expect(el.querySelector('[data-testid="status-aufnahme"]')).toBeNull();
+  });
+
+  it("LK8: Los in Statusleiste opens MessenFenster first when check questions are still waiting", async () => {
+    const start = vi.fn();
+    let key = "";
+    await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+    act(() => {
+      key = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, key);
+      lektionFenster.setzeStart(key, start);
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key);
+      messen.frage(key, "01LAUF", {
+        thema: { id: "vorwissen", titel: "Planck" },
+        luecken: true,
+        fragen: [
+          { id: "vorwissen:stand", knoten: [], frage: "Was bringst du mit?", optionen: [{ index: 0, text: "Neu" }], richtig: [0], eingabe: false, antwort: "Neu" },
+        ],
+      });
+    });
+    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+    const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
+    act(() => los.click());
+    expect(start).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".messen-fenster")).not.toBeNull();
+    act(() => {
+      messen.weg(key);
+      lektionFenster.leere();
+    });
+  });
+
+  it("LK8: Los in Statusleiste does not silently skip unanswered plan.fragen of a minimized lesson", async () => {
+    const bereit = {
+      id: "01LAUF",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: { cortex: null, quellen: [], was: "Planck", stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" } },
+      ergebnis: {
+        plan: {
+          titel: "Planck",
+          schritte: [{ titel: "Einstieg", teile: [] }],
+          fragen: [{ schritt: 0, text: "Was beschreibt das Gesetz?", optionen: ["A", "B"], richtig: 0 }],
+        },
+        gelesen: [],
+        antwort: { text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] },
+        chat: null,
+      },
+      fehler: null,
+    };
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ was: "Planck", wieder: bereit });
+      lektionFenster.setzeKlein(true, key);
+    });
+    await act(async () =>
+      root.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <LektionFenster wo={{ was: "Planck", wieder: bereit }} schluessel={key} />
+        </>,
+      ),
+    );
+    expect(lektionFenster.klein(key)).toBe(true);
+    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+    const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
+    act(() => los.click());
+    // Must open the minimized window to show plan.fragen instead of calling Go silently.
+    expect(lektionFenster.klein(key)).toBe(false);
+    expect(document.body.querySelector(".lektion-fragen")).not.toBeNull();
+    act(() => lektionFenster.leere());
   });
 });

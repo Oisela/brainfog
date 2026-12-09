@@ -73,6 +73,28 @@ pub struct EinstufungsFrage {
     erwartet: Option<Erwartet>,
 }
 
+impl EinstufungsFrage {
+    /// A crate-internal multiple-choice question without a card or node (e.g. NO7 fallback).
+    pub(crate) fn wahl(
+        id: impl Into<String>,
+        frage: impl Into<String>,
+        optionen: Vec<KartenOption>,
+        richtig: Vec<usize>,
+        antwort: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            knoten: Vec::new(),
+            frage: frage.into(),
+            optionen,
+            richtig,
+            eingabe: false,
+            antwort: antwort.into(),
+            erwartet: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "Einstufung.ts"))]

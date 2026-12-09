@@ -877,6 +877,8 @@ pub fn vorbereiten(
          Beispiel: <vorgeführtes Beispiel> | <Variante, die er selbst macht>\n\
          Probe: <Aufgabe am Schluss, die das Ziel prüft>\n\
          Dann der Plan. {reihenfolge} Inhalt und Schreibweise kommen immer aus der Quelle. \
+         Schritt 1 der Lektion startet immer mit Einstieg/Motivation (Phänomen oder Frage) und \
+         führt alle Symbole in einer kurzen Legende ein, bevor die erste Formel erscheint. \
          Schreib ihn genau in dieser Form, als Text vor dem ersten Werkzeug, ohne `#` und ohne \
          Codeblock; ein Schritt darf eine Rolle tragen (`einstieg`, `bild`, `kern`, `beispiel`, \
          `selbst`, `probe`), sie steht vor dem Titel in eckigen Klammern:\n\
@@ -899,7 +901,11 @@ pub fn vorbereiten(
          `bild` zeigt das Bild der Skizze; die Fragen im Drehbuch prüfen das Ziel, die Hürde ist \
          eine der falschen Antworten:\n\
          - `erklaer_bauen`: die Erklärkachel des Schritts, aus einer Vorlage unten oder frei auf \
-         dem Grundgerüst. Sie zeigt in ihren Schritten, was die Teile des Plans sagen. Die \
+         dem Grundgerüst. Sie zeigt in ihren Schritten, was die Teile des Plans sagen. Schritt 1 \
+         beginnt mit Einstieg/Motivation und einer Symbol-Legende vor der ersten Formel; bei \
+         Gesetzen und Modellen zeigt die Kachel immer den relevanten Vergleich (Erwartung bzw. \
+         klassische Vorhersage vs. Beobachtung/Experiment und wo der Unterschied liegt) statt \
+         nur einer isolierten Kurve. Die \
          Antwort bringt die Probe: Schritte, Teile, Regler und Befunde. Befunde berichtigst du \
          und schickst die Kachel mit demselben `titel` noch einmal, höchstens einmal.\n\
          - `drehbuch_schreiben`: je Schritt der Kachel der Satz, den du sagst, und die Befehle \

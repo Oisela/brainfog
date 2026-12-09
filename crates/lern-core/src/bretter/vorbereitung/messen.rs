@@ -19,9 +19,12 @@ use crate::bretter::uebung::UebungWunsch;
 use crate::einstufung::{self, Einschaetzung, EinstufungsAntwort, EinstufungsFrage};
 use crate::error::Error;
 use crate::gehirn::Koennen;
+use crate::karten::KartenOption;
 use crate::{log, Id, Result, Vault};
 
 const MESSUNG: &str = "vb_messung";
+const VORWISSEN_PRAEFIX: &str = "vorwissen:";
+const OHNE_THEMA: &str = "vorwissen";
 
 /// Two or three: enough to see what is missing, short enough not to hold up the preparation.
 pub const MAX_FRAGEN: usize = 3;
@@ -79,6 +82,75 @@ pub fn noetig(was: Was, _theorie_zuerst: bool, _luecken: bool) -> bool {
     matches!(was, Was::Lektion | Was::Uebung)
 }
 
+/// Fallback prior-knowledge check when no Cortex or no checkable cards/tasks exist yet (LK8).
+fn vorwissen_fragen(titel: &str) -> Vec<EinstufungsFrage> {
+    let name = if titel.trim().is_empty() {
+        "diesem Thema"
+    } else {
+        titel.trim()
+    };
+    let opt = |optionen: [&str; 3]| {
+        optionen
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| KartenOption {
+                index,
+                text: text.into(),
+            })
+            .collect()
+    };
+    vec![
+        EinstufungsFrage::wahl(
+            format!("{VORWISSEN_PRAEFIX}stand"),
+            format!("Was bringst du zu „{name}“ schon mit?"),
+            opt([
+                "Neu für mich – von Grund auf erklären",
+                "Grundidee bekannt, Formeln und Details noch unsicher",
+                "Schon vertraut – kompakt und direkt anwenden",
+            ]),
+            vec![2],
+            "Schon vertraut – kompakt und direkt anwenden",
+        ),
+        EinstufungsFrage::wahl(
+            format!("{VORWISSEN_PRAEFIX}grundlagen"),
+            "Wie sicher sitzen die Grundlagen (Symbole, Einheiten, Rechenweg)?",
+            opt([
+                "Bitte Symbole und Grundlagen vorher kurz klären",
+                "Meistens klar, bei Bedarf kurz erinnern",
+                "Sitzen sicher",
+            ]),
+            vec![2],
+            "Sitzen sicher",
+        ),
+    ]
+}
+
+/// Topic label and `theorie_zuerst` flag directly from the wish, even without a Cortex.
+fn wunsch_meta(was: Was, wunsch: &Value) -> Option<(String, bool)> {
+    match was {
+        Was::Lektion => {
+            let w: LektionWunsch = serde_json::from_value(wunsch.clone()).ok()?;
+            let titel = if !w.was.trim().is_empty() {
+                w.was.trim().to_string()
+            } else if let Some(c) = w.cortex.filter(|c| !c.trim().is_empty()) {
+                c
+            } else {
+                "Vorwissen".to_string()
+            };
+            Some((titel, false))
+        }
+        Was::Uebung => {
+            let w: UebungWunsch = serde_json::from_value(wunsch.clone()).ok()?;
+            let titel = w
+                .cortex
+                .filter(|c| !c.trim().is_empty())
+                .unwrap_or_else(|| "Übung".to_string());
+            Some((titel, w.theorie_zuerst))
+        }
+        Was::Frage => None,
+    }
+}
+
 /// The topic a wish is about: of a lesson its „Was daraus?“, of an exercise the sheet's name,
 /// among the topics of the Cortex. `None` without one clear topic.
 fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String, bool)> {
@@ -103,19 +175,44 @@ fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String
     }
 }
 
-/// The questions for a run of `was` with `wunsch`, or `None` when nothing is measured: no clear
-/// topic, no question the core can check, or an exercise without theory and without gaps.
+/// The questions for a run of `was` with `wunsch`, or `None` when nothing is measured (a free
+/// question). Without a Cortex or checkable cards yet, lessons and exercises still get a
+/// prior-knowledge check.
 pub fn fuer(
     vault: &Vault,
     was: Was,
     wunsch: &Value,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Option<Messung>> {
-    let Some((thema, theorie)) = thema_des_wunsches(vault, was, wunsch) else {
+    if let Some((thema, theorie)) = thema_des_wunsches(vault, was, wunsch) {
+        let m = fragen(vault, &thema, jetzt)?;
+        if !noetig(was, theorie, m.luecken) {
+            return Ok(None);
+        }
+        if !m.fragen.is_empty() {
+            return Ok(Some(m));
+        }
+        let fragen = vorwissen_fragen(&m.thema.titel);
+        return Ok(Some(Messung {
+            thema: m.thema,
+            fragen,
+            luecken: true,
+        }));
+    }
+    let Some((titel, theorie)) = wunsch_meta(was, wunsch) else {
         return Ok(None);
     };
-    let m = fragen(vault, &thema, jetzt)?;
-    Ok((noetig(was, theorie, m.luecken) && !m.fragen.is_empty()).then_some(m))
+    if !noetig(was, theorie, false) {
+        return Ok(None);
+    }
+    Ok(Some(Messung {
+        thema: AbdeckungVerweis {
+            id: OHNE_THEMA.into(),
+            titel: titel.clone(),
+        },
+        fragen: vorwissen_fragen(&titel),
+        luecken: true,
+    }))
 }
 
 /// The check questions for `thema`: only those checked here (a choice or a typed result), what
@@ -183,6 +280,17 @@ pub fn abgeben(
     if vorbereitung.parse::<Id>().is_err() {
         return Err(Error::Rejected(format!("`{vorbereitung}` ist keine ID")));
     }
+    if antworten.is_empty() {
+        return Err(Error::Rejected(
+            "Keine Antwort, es gibt nichts zu messen.".into(),
+        ));
+    }
+    if antworten
+        .iter()
+        .all(|a| a.frage.starts_with(VORWISSEN_PRAEFIX))
+    {
+        return abgeben_vorwissen(vault, vorbereitung, thema, antworten, jetzt);
+    }
     let e = einstufung::fragen(vault, thema, jetzt)?;
     let mut zeilen = Vec::new();
     let mut fragen = Vec::new();
@@ -211,11 +319,6 @@ pub fn abgeben(
             "frage": f.id, "text": f.frage, "antwort": antwort_text(f, a),
             "richtig": richtig, "ergebnis": u, "knoten": f.knoten,
         }));
-    }
-    if zeilen.is_empty() {
-        return Err(Error::Rejected(
-            "Keine Antwort, es gibt nichts zu messen.".into(),
-        ));
     }
     let r = einstufung::pruefen(vault, thema, antworten, jetzt)?;
     // One append for all: a crash midway must not leave half a measurement.
@@ -257,6 +360,64 @@ pub fn abgeben(
         fragen,
         fehlt,
         sitzt,
+    })
+}
+
+/// Evaluates and appends fallback prior-knowledge check answers when no Cortex cards exist yet.
+fn abgeben_vorwissen(
+    vault: &Vault,
+    vorbereitung: &str,
+    thema: &str,
+    antworten: &[EinstufungsAntwort],
+    jetzt: DateTime<FixedOffset>,
+) -> Result<MessErgebnis> {
+    let vorlage = vorwissen_fragen("");
+    let mut zeilen = Vec::new();
+    let mut fragen = Vec::new();
+    for a in antworten {
+        let f = vorlage
+            .iter()
+            .find(|f| f.id == a.frage)
+            .ok_or_else(|| Error::Rejected(format!("Unbekannte Vorwissen-Frage „{}“.", a.frage)))?;
+        let gewaehlt = a.gewaehlt.as_deref().unwrap_or_default();
+        let Some(&idx) = gewaehlt.first().filter(|&&i| i < f.optionen.len()) else {
+            return Err(Error::Rejected(format!(
+                "Für „{}“ fehlt eine gültige Auswahl.",
+                a.frage
+            )));
+        };
+        let u = match idx {
+            2 => Einschaetzung::Gekonnt,
+            1 => Einschaetzung::Unsicher,
+            _ => Einschaetzung::Fehlt,
+        };
+        let richtig = u == Einschaetzung::Gekonnt;
+        fragen.push(MessFrage {
+            frage: f.id.clone(),
+            richtig,
+            loesung: f.antwort.clone(),
+        });
+        zeilen.push(json!({
+            "art": MESSUNG, "vorbereitung": vorbereitung, "thema": thema,
+            "frage": f.id, "text": f.frage, "antwort": antwort_text(f, a),
+            "richtig": richtig, "ergebnis": u, "knoten": Vec::<Id>::new(),
+        }));
+    }
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let t = jetzt.to_rfc3339_opts(SecondsFormat::Millis, false);
+    let zeilen = zeilen
+        .into_iter()
+        .map(|z| {
+            let mut z = zeile(z);
+            z.insert("t".into(), t.clone().into());
+            z
+        })
+        .collect();
+    log::append_many(&vault.path(ORDNER), &geraet, zeilen)?;
+    Ok(MessErgebnis {
+        fragen,
+        fehlt: Vec::new(),
+        sitzt: Vec::new(),
     })
 }
 

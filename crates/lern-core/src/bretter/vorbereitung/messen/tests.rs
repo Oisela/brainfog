@@ -250,3 +250,74 @@ fn one_hand_in_is_one_append() {
     assert_eq!(mit.len(), 1);
     assert_eq!(mit[0].lines().filter(|l| l.contains(MESSUNG)).count(), 2);
 }
+
+#[test]
+fn lesson_without_cortex_still_gets_prior_knowledge_check_and_logs_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let wunsch = json!({"cortex": null, "was": "Plancksches Strahlungsgesetz", "stil": {"sprache": "einfach", "naehe": "genau", "genauigkeit": "normal"}});
+    let m = fuer(&v, Was::Lektion, &wunsch, jetzt()).unwrap().unwrap();
+    assert_eq!(m.thema.titel, "Plancksches Strahlungsgesetz");
+    assert!(m.luecken);
+    assert_eq!(m.fragen.len(), 2);
+    assert!(m.fragen.iter().all(|f| !f.optionen.is_empty()));
+
+    let lauf = Id::new().to_string();
+    let antworten = vec![gewaehlt(&m.fragen[0].id, 0), gewaehlt(&m.fragen[1].id, 2)];
+    let r = abgeben(&v, &lauf, &m.thema.id, &antworten, jetzt()).unwrap();
+    assert_eq!(
+        r.fragen.iter().map(|f| f.richtig).collect::<Vec<_>>(),
+        vec![false, true]
+    );
+    let zeilen = lesen(&v, Some(&m.thema.id)).unwrap();
+    assert_eq!(zeilen.len(), 2);
+    assert!(zeilen[0].text.contains("diesem Thema"));
+    assert_eq!(zeilen[0].ergebnis, Einschaetzung::Fehlt);
+    assert_eq!(zeilen[1].ergebnis, Einschaetzung::Gekonnt);
+
+    // Unknown fallback question or missing selection is rejected and writes nothing.
+    assert!(abgeben(
+        &v,
+        &Id::new().to_string(),
+        &m.thema.id,
+        &[gewaehlt("vorwissen:unbekannt", 0)],
+        jetzt()
+    )
+    .is_err());
+    assert!(abgeben(
+        &v,
+        &Id::new().to_string(),
+        &m.thema.id,
+        &[EinstufungsAntwort {
+            frage: m.fragen[0].id.clone(),
+            ..Default::default()
+        }],
+        jetzt()
+    )
+    .is_err());
+    assert_eq!(lesen(&v, Some(&m.thema.id)).unwrap().len(), 2);
+}
+
+#[test]
+fn topic_without_checkable_cards_and_exercise_without_cortex() {
+    let w = welt();
+    // Topic „Brechung“ exists in Cortex 19-Optik, but only has a self-assessment card (no MC/input).
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let m = fuer(&w.v, Was::Lektion, &wunsch, jetzt()).unwrap().unwrap();
+    assert_eq!(m.thema.titel, "Brechung");
+    assert_eq!(m.fragen.len(), 2);
+    assert!(m.fragen[0].id.starts_with("vorwissen:"));
+
+    // Exercise without Cortex: always measures prior knowledge, with or without `theorie_zuerst`.
+    let ohne_theorie = json!({"cortex": null, "blatt": "blatt1", "aufgaben": [], "theorie_zuerst": false, "selbst": true});
+    let m = fuer(&w.v, Was::Uebung, &ohne_theorie, jetzt())
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.fragen.len(), 2);
+    let mit_theorie = json!({"cortex": null, "blatt": "blatt1", "aufgaben": [], "theorie_zuerst": true, "selbst": true});
+    let m = fuer(&w.v, Was::Uebung, &mit_theorie, jetzt())
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.fragen.len(), 2);
+}
