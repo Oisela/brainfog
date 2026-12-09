@@ -380,12 +380,12 @@ export function BrettAbspielen({
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.
   const selbst = useRef<string | null>(null);
   useEffect(() => {
-    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig) return;
+    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
     if (selbst.current === block.id || geschrieben.current === block.id) return;
     if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
     selbst.current = block.id;
     weiterJetzt.current();
-  }, [block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
+  }, [echt.id, block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
   useEffect(() => {
     const titel = angehalten && !fertig ? "Weiter abspielen" : !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
     chat.setze({

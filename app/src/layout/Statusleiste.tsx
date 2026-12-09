@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { lektionFenster, plan, planWeiter, type LaufAnzeige } from "../brett/lektion";
+import { lektionFenster, plan, planWeiter, starteBrett, type LaufAnzeige } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { protokolliere, whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
@@ -74,16 +74,18 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   // Only a field opened by a click holds Esc; clicking anywhere outside closes it too.
   useEffect(() => {
     if (!offen) return;
+    const key = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(offen) : offen.replace(/["\\]/g, "\\$&");
+    const sel = `.kopf-marke[data-key="${key}"]`;
     const taste = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      const marke = document.querySelector<HTMLButtonElement>(`.kopf-marke[data-key="${offen}"]`);
+      const marke = document.querySelector<HTMLButtonElement>(sel);
       zu();
       marke?.focus();
       e.stopPropagation();
     };
     const aussen = (e: PointerEvent) => {
       const ziel = e.target instanceof Element ? e.target : null;
-      if (feld.current?.contains(ziel) || ziel?.closest(`.kopf-marke[data-key="${offen}"]`)) return;
+      if (feld.current?.contains(ziel) || ziel?.closest(sel)) return;
       zu();
     };
     window.addEventListener("keydown", taste, true);
@@ -391,7 +393,10 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
             tutorBrett.setze({ art: "brett", brett: ziel.brett, titel: ziel.titel });
           }
           onWaehle("tutor");
-          if (nichtBegonnen) void planWeiter(ziel.brett);
+          if (nichtBegonnen) {
+            starteBrett(ziel.brett);
+            void planWeiter(ziel.brett).catch(() => {});
+          }
           loseFokus(e);
         }}
       >

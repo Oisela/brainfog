@@ -9,7 +9,7 @@ import { chat, meldeSprecher, spricht } from "./chat";
 import { BrettAbspielen, gespielteBloecke } from "./BrettAbspielen";
 import { BrettFenster } from "./BrettFenster";
 import { WEITER_BLOCK } from "./stand";
-import { LEKTION_WEITER, plan } from "./lektion";
+import { abspiel, halteBrett, istBrettGestoppt, LEKTION_WEITER, plan } from "./lektion";
 import { pauseNachStimme, tempo } from "./tempo";
 import { halten, LANG_AB_MS } from "./halten";
 import "./halten.platz";
@@ -261,6 +261,7 @@ describe("Block abspielen", () => {
     vi.mocked(invoke).mockReset();
     tempo.setze(1);
     gespielteBloecke.clear();
+    abspiel.leere();
     vorschau.setze(null);
     halten.leere();
     chat.setze({ satz: null, frage: null, angehalten: false, halt: false });
@@ -1042,6 +1043,19 @@ describe("Block abspielen", () => {
     expect(chat.zustand().frage).toBeNull();
     expect(chat.zustand().satz).toBeNull();
     root = createRoot(box);
+  });
+
+  it("does not auto-continue on mount when a stopped board reopens with a finished unconfirmed block", async () => {
+    gespielteBloecke.set(BLOCK.id, { n: BLOCK.schritte.length, ruht: true });
+    halteBrett(STAND.id);
+    await zeige();
+    expect(gesendet).toEqual([]);
+    expect(chat.zustand().halt).toBe(true);
+    expect(istBrettGestoppt(STAND.id)).toBe(true);
+    // Explicit Weiter resumes and asks for the next block.
+    await act(async () => chat.zustand().weiter!.los());
+    expect(istBrettGestoppt(STAND.id)).toBe(false);
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
   });
 });
 

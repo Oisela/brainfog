@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { protokolliere } from "./api";
 import { KACHEL_ZEIGEN } from "./geometrie";
 import { abKachel, brettWunsch, lektionFenster, plan, planWeiter } from "./lektion";
 import { Steckplatz } from "../design/steckplatz";
@@ -77,7 +77,7 @@ export function PunkteUebersicht({
     } catch {
       const ereignis: Record<string, unknown> = { art: "wb_schritt", brett, plan: stand.plan, schritt: nummer - 1 };
       if (abschnitt != null) ereignis.teil = abschnitt - 1;
-      await invoke("wb_protokoll", { ereignis }).catch(() => {});
+      await protokolliere(ereignis).catch(() => {});
       await plan.lies(brett);
       void planWeiter(brett).catch(() => {});
     }
@@ -87,7 +87,7 @@ export function PunkteUebersicht({
     if (!brett) return;
     setMenueOffen(false);
     tutorWartet.leere();
-    void Promise.resolve(invoke("wb_protokoll", { ereignis: { art: "wb_plan_ende", brett, plan: stand.plan } }))
+    void Promise.resolve(protokolliere({ art: "wb_plan_ende", brett, plan: stand.plan }))
       .catch(() => {})
       .finally(() => void plan.lies(brett));
   };
