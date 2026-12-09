@@ -1258,7 +1258,7 @@ fn ist_neben(e: &Event, sorte: &str) -> bool {
 fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
     let nr = plan::lauf(vault, brett)?
         .filter(|l| l.ablauf == "uebung")
-        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s).to_string()));
+        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s)));
     let st = super::lesen(vault, brett)?;
     let blaetter = || {
         st.elemente
@@ -1266,9 +1266,14 @@ fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
             .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
     };
     Ok(nr
-        .as_deref()
         .and_then(|nr| {
-            blaetter().find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+            blaetter().find(|e| {
+                e.element
+                    .get("aufgabe")
+                    .and_then(Value::as_str)
+                    .and_then(aufgabe_zahl)
+                    == Some(nr)
+            })
         })
         .or_else(|| blaetter().next())
         .and_then(|e| e.element.get("id")?.as_str().map(str::to_string)))
@@ -1459,7 +1464,7 @@ pub fn nebenkacheln_mit_platz(
                     schieben.extend(aendere.as_object().cloned());
                 }
             }
-            anker = Some([bx, by, 0.0, 0.0]);
+            anker = Some([bx, by, max_b, 0.0]);
         }
     }
 
@@ -1527,14 +1532,20 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
             .into_iter()
             .map(|l| (l.id, l.kiste))
             .collect();
-    let nr = aufgabe_nr(&l, s).to_string();
+    let nr = aufgabe_nr(&l, s);
     let blaetter = || {
         st.elemente
             .iter()
             .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
     };
     let Some(blatt) = blaetter()
-        .find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr.as_str()))
+        .find(|e| {
+            e.element
+                .get("aufgabe")
+                .and_then(Value::as_str)
+                .and_then(aufgabe_zahl)
+                == Some(nr)
+        })
         .or_else(|| blaetter().next())
         .and_then(|e| liegt.get(e.element.get("id")?.as_str()?).copied())
     else {

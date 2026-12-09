@@ -54,7 +54,16 @@ pub(super) fn skriptum_legen(
     };
     let Some(blatt) = aufgabe
         .and_then(|nr| {
-            blaetter().find(|l| l.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+            blaetter().find(|l| {
+                l.element
+                    .get("aufgabe")
+                    .and_then(Value::as_str)
+                    .is_some_and(|a| {
+                        a == nr
+                            || super::aufgabe_zahl(a)
+                                .is_some_and(|n| Some(n) == super::aufgabe_zahl(nr))
+                    })
+            })
         })
         .or_else(|| blaetter().next_back())
         .and_then(|l| l.element.get("id").and_then(Value::as_str))
