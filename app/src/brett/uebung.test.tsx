@@ -9,11 +9,11 @@ import { BrettFlaeche } from "./BrettFlaeche";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BrettKontext } from "./karten";
 import { RechnungKachel } from "./kacheln/Rechnung";
-import { lektionFenster, plan } from "./lektion";
+import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, THEORIE_SCHRITTE, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -1124,5 +1124,31 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     await act(async () => {});
     expect(pdfLeiste.zustand().offen).toBe(false);
     pdfLeiste.leere();
+  });
+
+  it("UE3: prepared theory plays without model turn and hands back to exercise Weiter after finishing", async () => {
+    expect(theorieStand([{ art: "wb_uebung", plan: "P1", tat: "theorie_vorbereitet" }], "P1")).toBe(THEORIE_SCHRITTE);
+
+    abspiel.leere();
+    let runde = 0;
+    befehle.tutor_lektion_stand = () => ({ ...uebungStand(true), abschnitte: "ABS1" });
+    befehle.tutor_uebung_theorie_abschnitt = () => (runde++ === 0 ? 0 : null);
+    befehle.tutor_lektion_weiter = () => ergebnis("Wie fängst du an?");
+    await act(async () => plan.lies("B1"));
+    abspiel.beginne("B1", [
+      { punkt: 0, tafel: "T0", fragen: [], formeln: [], drehbuch: [{ satz: "Theorie zu Aufgabe 1.", befehle: [{ schritt: 1 }] }] },
+    ]);
+
+    // First Weiter plays the prepared theory tile without calling the model.
+    await act(async () => planWeiter("B1"));
+    expect(aufrufe("tutor_uebung_theorie_abschnitt")).toEqual([{ brett: "B1" }]);
+    expect(aufrufe("tutor_lektion_weiter")).toHaveLength(0);
+    expect(abspiel.tafel("B1")).toBe("T0");
+
+    // Second Weiter finishes the theory tile and hands over to the exercise model.
+    await act(async () => planWeiter("B1"));
+    expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
+    expect(abspiel.tafel("B1")).toBeNull();
+    abspiel.leere();
   });
 });

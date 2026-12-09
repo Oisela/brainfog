@@ -3079,15 +3079,24 @@ fn his_question_in_an_exercise_becomes_a_numbered_side_tile_beside_the_sheet() {
     zwei.extend(neu("B"));
     assert!(nebenkacheln(&v, brett, &mut zwei).is_err(), "one tile only");
     let mut ev = neu("Isotherme");
-    let n = nebenkacheln(&v, brett, &mut ev).unwrap();
+    let (n, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
     assert_eq!(n.len(), 1);
+    assert!(
+        anker.is_some(),
+        "question tile opens left column beside sheet"
+    );
     let el = &ev[0]["element"];
-    assert_eq!(el["neben"].as_str(), Some(sheet.as_str()));
+    assert!(el.get("neben").is_none());
     assert!(el.get("unter").is_none());
     assert_eq!(el["farbe"], "blau");
     assert_eq!(
         (ev[1]["art"].as_str(), ev[1]["von"].as_str()),
         (Some("brett_verbinde"), Some(sheet.as_str()))
+    );
+    assert!(
+        ev.iter()
+            .any(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(sheet.as_str())),
+        "sheet shifts right to open left column for question tile"
     );
     assert_eq!(n[0]["sorte"], "frage");
     assert_eq!(n[0]["nummer"], "a?1");
@@ -3771,4 +3780,260 @@ fn ab_punkt_jumps_between_tasks_in_an_exercise() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("9"), "unexpected error: {err}");
+}
+
+/// UE3 (#1624): „Erst Theorie“ produces a preparation plan ID and instructs the tutor to build
+/// theory explanation tiles + scripts during preparation; without it, `plan` stays `None`.
+#[test]
+fn vorbereiten_with_theory_first_requests_prepared_sections_and_returns_plan_id() {
+    let (_d, _drive, v, blatt) = vault();
+    let ohne = vorbereiten(&v, &wunsch(&blatt, true, false)).unwrap();
+    assert!(ohne.plan.is_none());
+    assert!(!ohne.auftrag.contains("`drehbuch_schreiben`"));
+
+    let mit = vorbereiten(&v, &wunsch(&blatt, true, true)).unwrap();
+    let plan_id = mit
+        .plan
+        .as_deref()
+        .expect("theorie_zuerst returns plan ID for wb_abschnitt");
+    assert!(plan_id.parse::<Id>().is_ok());
+    assert!(mit.auftrag.contains(plan_id));
+    assert!(mit.auftrag.contains("`erklaer_bauen`"));
+    assert!(mit.auftrag.contains("`drehbuch_schreiben`"));
+}
+
+/// UE3 (#1624): tasks whose prior-knowledge check questions were all answered right are recorded
+/// in `wb_plan.sitzen` (keeping all calculation sub-tasks) and skip the theory step.
+#[test]
+fn beginne_records_sitzen_from_prior_knowledge_and_skips_mastered_task_theory() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let plan_text = format!(
+        "{PLAN}\nF1: Was ist konstant bei isotherm? | Temperatur | Druck | Volumen\n\
+         F2: Was ist Carnot? | Maximaler Wirkungsgrad | Null | Unendlich\n"
+    );
+    let mut p = plan_fuer(&v, &w, &plan_text).unwrap();
+    assert_eq!(p.fragen.len(), 2);
+    // Task 1 answered right, task 2 wrong.
+    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
+    p.fragen[1].gewaehlt = Some((p.fragen[1].richtig + 1) % p.fragen[1].optionen.len());
+
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    assert_eq!(l.sitzen, vec![0]);
+    assert_eq!(
+        l.schritte[0].teile.len(),
+        2,
+        "calculation sub-tasks stay intact"
+    );
+
+    // First Weiter opens task 1 (reading), second Weiter skips theory because task 1 sits.
+    weiter(&v, brett, um()).unwrap();
+    assert!(!ist_in_theorie(&v, brett));
+    assert_eq!(vorbereitete_theorie(&v, brett, um()).unwrap(), None);
+    let nach_lesen = weiter(&v, brett, um()).unwrap();
+    assert!(
+        nach_lesen.contains("Wie fängst du an?"),
+        "mastered task goes straight to approach question: {nach_lesen}"
+    );
+}
+
+/// UE3 (#1624): `vorbereitete_theorie` lays the prepared `tafel` in its own column directly to
+/// the left of the task's solution sheet (shifting the sheet right), logs `theorie_vorbereitet`,
+/// and the next `weiter` transitions straight into `theorie_ende` + approach question.
+#[test]
+fn vorbereitete_theorie_lays_tafel_left_of_sheet_and_advances_to_task() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    // Record prepared theory section for task 0 under `abschnitte_id` + link via `wb_abspiel`.
+    let abschnitte_id = Id::new().to_string();
+    let neu_tafel = crate::tafeln::neu(
+        &v,
+        "Isotherme Expansion",
+        crate::tafeln::Quelle::Geruest("<div data-schritt=\"1\">T = const</div>"),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &neu_tafel).unwrap().id;
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_probe",
+            "plan": abschnitte_id,
+            "tafel": tafel,
+            "schritte": 1,
+            "teile": [],
+            "regler": [],
+            "befunde": []
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abschnitt",
+            "plan": abschnitte_id,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Bei einer isothermen Expansion bleibt T konstant.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{
+                "text": "Was bleibt konstant?",
+                "optionen": [
+                    {"text": "Temperatur T", "erklaerung": "Genau."},
+                    {"text": "Druck p", "erklaerung": "Nein, p sinkt."}
+                ],
+                "richtig": [0]
+            }],
+            "formeln": []
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abspiel",
+            "brett": brett,
+            "plan": b.plan,
+            "abschnitte": abschnitte_id
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+
+    // Task 1 starts in reading state; `vorbereitete_theorie` triggers on "Weiter" after reading.
+    weiter(&v, brett, um()).unwrap();
+    let vor_st = crate::bretter::lesen(&v, brett).unwrap();
+    let blatt_vor = vor_st
+        .elemente
+        .iter()
+        .find(|e| e.element["art"] == "loesungsblatt")
+        .unwrap();
+    let bx = blatt_vor.element["x"].as_f64().unwrap();
+
+    let punkt = vorbereitete_theorie(&v, brett, um()).unwrap();
+    assert_eq!(punkt, Some(0));
+
+    let nach_st = crate::bretter::lesen(&v, brett).unwrap();
+    let tafel_el = nach_st
+        .elemente
+        .iter()
+        .find(|e| e.element["art"] == "tafel" && e.element["ziel"].as_str() == Some(tafel.as_str()))
+        .expect("prepared theory tafel laid on board");
+    let blatt_nach = nach_st
+        .elemente
+        .iter()
+        .find(|e| e.element["art"] == "loesungsblatt")
+        .unwrap();
+    assert_eq!(tafel_el.element["x"].as_f64(), Some(bx));
+    assert!(
+        blatt_nach.element["x"].as_f64().unwrap() >= bx + THEORIE_KACHEL[0] + SPALTEN_ABSTAND - 0.1,
+        "solution sheet shifted right of the prepared theory tafel"
+    );
+
+    // Next Weiter closes the prepared theory immediately and asks for the approach.
+    let weiter_auftrag = weiter(&v, brett, um()).unwrap();
+    assert!(
+        weiter_auftrag.contains("Die kurze Lektion zur Theorie ist fertig")
+            && weiter_auftrag.contains("Wie fängst du an?"),
+        "expected transition to task after prepared theory: {weiter_auftrag}"
+    );
+}
+
+/// UE3 (#1624): `ZWISCHENFRAGE` caps chat text at 2 short sentences and requests a `tafel` with
+/// symbol legend; `frage_kachel` places a `tafel` left of the sheet without overriding its colour.
+#[test]
+fn zwischenfrage_prompt_and_tafel_left_column_placement() {
+    assert!(ZWISCHENFRAGE.contains("maximal 2 kurzen Sätzen"));
+    assert!(ZWISCHENFRAGE.contains("Symbol-Legende"));
+    assert!(ZWISCHENFRAGE.contains("`tafel`"));
+    assert!(ZWISCHENFRAGE.contains("links neben die Aufgabe"));
+
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    let sheet = frage_blatt(&v, brett).unwrap().unwrap();
+    let kopf = crate::bretter::fuer_tutor(&v, brett).unwrap();
+    protokoll::unterbrochen(
+        &v,
+        &kopf,
+        Some("Erklär mir diese Funktion und was die Symbole bedeuten"),
+        um(),
+    )
+    .unwrap();
+    let auftrag = super::super::bau::auftrag(
+        &v,
+        brett,
+        "Erklärung der Funktion inkl. Symbol-Legende",
+        None,
+        um(),
+    )
+    .unwrap();
+    let bau_prompt = super::super::bau::bau_text(&auftrag);
+    assert!(bau_prompt.contains("`erklaer_bauen`"));
+    assert!(bau_prompt.contains("`tafel`"));
+
+    super::super::bau::beginnen(&v, brett, &auftrag, um()).unwrap();
+    let mut ev = vec![json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {
+            "art": "tafel",
+            "id": Id::new().to_string(),
+            "ziel": Id::new().to_string(),
+            "b": 96.0,
+            "h": 54.0
+        }
+    })
+    .as_object()
+    .unwrap()
+    .clone()];
+    let (neben, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
+    assert_eq!(neben.len(), 1);
+    assert_eq!(neben[0]["sorte"], "frage");
+    assert_eq!(neben[0]["an"].as_str(), Some(sheet.as_str()));
+    assert!(
+        ev[0]["element"].get("farbe").is_none(),
+        "tafel keeps its own styling without blue tint"
+    );
+    assert!(
+        anker.is_some(),
+        "tafel gets left-column anchor beside sheet"
+    );
+    assert!(
+        ev.iter()
+            .any(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(sheet.as_str())),
+        "solution sheet shifts right to make room for question tafel on the left"
+    );
 }

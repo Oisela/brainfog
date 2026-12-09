@@ -1964,7 +1964,7 @@ pub(super) struct Lauf {
     pub(super) selbst: bool,
     pub(super) theorie_zuerst: bool,
     /// The steps he had right at the start (K7b).
-    sitzen: Vec<usize>,
+    pub(super) sitzen: Vec<usize>,
     /// The lesson sketch of this plan (LK2), from its `wb_skizze`.
     skizze: Option<Lehrskizze>,
 }

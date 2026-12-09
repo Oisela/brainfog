@@ -407,9 +407,14 @@ pub fn bau_text(b: &Bau) -> String {
             "Zeichne die Kachel {k} neu: `brett_block` mit `aendere` auf diese Kachel und in \
              `feedback` seinen Worten."
         ),
-        None => "Leg genau eine neue Kachel mit `brett_block` (`elemente` mit einem Element, \
-                 Schritte mit `kachel`); das Programm legt sie neben die Hauptkachel."
-            .to_string(),
+        None => format!(
+            "Für eine Erklärung, Funktion oder Symbol-Legende bau eine echte Erklär-Tafel mit \
+             `erklaer_bauen` (`plan` `{}`) und leg sie mit `brett_lege` als `tafel` (`ziel` die \
+             zurückgegebene `tafel`, `b` 96, `h` 54); sonst leg genau eine neue Kachel mit \
+             `brett_block` (`elemente` mit einem Element, Schritte mit `kachel`). Das Programm \
+             legt sie automatisch an die richtige Stelle neben die Hauptkachel.",
+            b.id,
+        ),
     };
     let frage = b
         .frage
