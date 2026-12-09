@@ -29,12 +29,28 @@ pub(crate) fn fehler(e: GefuehrtFehler) -> String {
 
 impl Werkzeuge {
     pub fn tutor_anleitung(&self, modus: Option<&str>) -> ToolResult {
-        let a = gefuehrt::anleitung(&self.vault, modus).map_err(fehler)?;
+        self.tutor_anleitung_fuer_cortex(modus, None)
+    }
+
+    pub fn tutor_anleitung_fuer_cortex(
+        &self,
+        modus: Option<&str>,
+        cortex: Option<&str>,
+    ) -> ToolResult {
+        let a = gefuehrt::anleitung_fuer_cortex(&self.vault, modus, cortex).map_err(fehler)?;
         let mut out = serde_json::to_value(&a).map_err(|e| format!("Fehler (JSON): {e}"))?;
         if a.profil.is_none() {
             // Missing is fine and says nothing; the client should not ask about it.
             out.as_object_mut().map(|o| o.remove("profil"));
         }
+        pretty(&out)
+    }
+
+    /// 2-layer overview of the tutor brain (CX3): what comes from the centrally updated app core
+    /// vs. what lives in the user's private vault (global & per-Cortex).
+    pub fn tutor_brain(&self, cortex: Option<&str>) -> ToolResult {
+        let u = gefuehrt::tutor_brain_uebersicht(&self.vault, cortex).map_err(fehler)?;
+        let out = serde_json::to_value(&u).map_err(|e| format!("Fehler (JSON): {e}"))?;
         pretty(&out)
     }
 

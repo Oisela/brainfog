@@ -504,6 +504,19 @@ pub struct TutorAnleitungParams {
         description = "Optional: lehren, ueben, begleiten, quelle oder kleinigkeiten, dann kommen die Prompts dieser Sitzungsart der App dazu. Ohne: Methode, Grundton und Profil."
     )]
     pub modus: Option<String>,
+    #[schemars(
+        description = "Optional: Ordnername eines Cortex, damit globale und Cortex-Regeln getrennt in `schichten` und `erfahrungen` erscheinen."
+    )]
+    pub cortex: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct TutorBrainParams {
+    #[schemars(
+        description = "Optional: Ordnername eines Cortex; ohne: alle Cortices in der 2-Schichten-Übersicht."
+    )]
+    pub cortex: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -655,6 +668,10 @@ pub struct AnleitungAendernParams {
     pub grund: String,
     #[schemars(description = "Optional: `id` einer geltenden Erfahrung, die diese Regel ablöst.")]
     pub ersetzt: Option<String>,
+    #[schemars(
+        description = "Optional: Ordnername eines Cortex, für den die Regel gilt (z. B. `Optik`). Ohne: globale Regel für alle Cortices."
+    )]
+    pub cortex: Option<String>,
     #[schemars(description = "true: nur prüfen, nichts schreiben. Geht auch ohne Freigabe.")]
     pub trocken: Option<bool>,
 }
@@ -666,6 +683,10 @@ pub struct AnleitungZurueckParams {
         description = "Optional: `id` der Erfahrung aus `tutor_anleitung`. Ohne: die zuletzt angelegte geltende Regel, also die letzte Änderung."
     )]
     pub id: Option<String>,
+    #[schemars(
+        description = "Optional: Ordnername eines Cortex, wenn `id` fehlt: nimmt die zuletzt angelegte Regel dieses Cortex zurück."
+    )]
+    pub cortex: Option<String>,
     #[schemars(
         description = "true: nur sagen, welche es träfe, nichts schreiben. Geht auch ohne Freigabe."
     )]
@@ -2692,8 +2713,26 @@ impl LernServer {
         &self,
         Parameters(p): Parameters<TutorAnleitungParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run(move |w| w.tutor_anleitung(p.modus.as_deref()))
+        self.run(move |w| w.tutor_anleitung_fuer_cortex(p.modus.as_deref(), p.cortex.as_deref()))
             .await
+    }
+
+    #[tool(
+        name = "tutor_brain",
+        description = "2-Schichten-Übersicht des Tutor-Brains: `haupt_brain` (App-Kern, zentral aktualisiert) getrennt von `nutzer_gedaechtnis` (privater Vault: Profil, globale Erfahrungen, Pro-Cortex-Erfahrungen und Cortex-Lernregeln). Optional auf einen `cortex` eingrenzbar.",
+        annotations(
+            title = "Tutor-Brain-Übersicht",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn tutor_brain(
+        &self,
+        Parameters(p): Parameters<TutorBrainParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.tutor_brain(p.cortex.as_deref())).await
     }
 
     #[tool(
@@ -2973,13 +3012,21 @@ impl LernServer {
         Parameters(p): Parameters<AnleitungAendernParams>,
     ) -> Result<CallToolResult, McpError> {
         let wunsch = nur_trocken(&peer, p.trocken);
-        self.run(move |w| w.anleitung_aendern(&p.regel, &p.grund, p.ersetzt.as_deref(), &wunsch))
-            .await
+        self.run(move |w| {
+            w.anleitung_aendern_fuer_cortex(
+                &p.regel,
+                &p.grund,
+                p.ersetzt.as_deref(),
+                p.cortex.as_deref(),
+                &wunsch,
+            )
+        })
+        .await
     }
 
     #[tool(
         name = "anleitung_zurueck",
-        description = "Nimmt eine Erfahrung zurück, ohne `id` die zuletzt angelegte geltende Regel: Sagt der Nutzer „schlechter“, ist das die letzte Änderung. Hatte sie eine andere ersetzt, gilt die alte wieder. Gelöscht wird nichts, das Log behält jede Änderung. Braucht die Freigabe des Nutzers; `trocken: true` sagt nur, welche es träfe.",
+        description = "Nimmt eine Erfahrung zurück, ohne `id` die zuletzt angelegte geltende Regel (optional begrenzt auf `cortex`): Sagt der Nutzer „schlechter“, ist das die letzte Änderung. Hatte sie eine andere ersetzt, gilt die alte wieder. Gelöscht wird nichts, das Log behält jede Änderung. Braucht die Freigabe des Nutzers; `trocken: true` sagt nur, welche es träfe.",
         annotations(
             title = "Erfahrung zurücknehmen",
             read_only_hint = false,
@@ -2994,8 +3041,10 @@ impl LernServer {
         Parameters(p): Parameters<AnleitungZurueckParams>,
     ) -> Result<CallToolResult, McpError> {
         let wunsch = nur_trocken(&peer, p.trocken);
-        self.run(move |w| w.anleitung_zurueck(p.id.as_deref(), &wunsch))
-            .await
+        self.run(move |w| {
+            w.anleitung_zurueck_fuer_cortex(p.id.as_deref(), p.cortex.as_deref(), &wunsch)
+        })
+        .await
     }
 
     #[tool(

@@ -1068,7 +1068,8 @@ impl TutorKasten {
         match name {
             "faehigkeit_holen" => self.holen(s("name").ok_or("Fehler: `name` fehlt.")?),
             "wo_bin_ich" => self.w.wo_bin_ich(),
-            "tutor_anleitung" => self.w.tutor_anleitung(s("modus")),
+            "tutor_anleitung" => self.w.tutor_anleitung_fuer_cortex(s("modus"), s("cortex")),
+            "tutor_brain" => self.w.tutor_brain(s("cortex")),
             "zeige_pdf" => self.zeige_pdf(e),
             "zeige_lektion" => {
                 let id = s("id").ok_or("Fehler: `id` fehlt.")?;

@@ -24,11 +24,24 @@ impl Werkzeuge {
         ersetzt: Option<&str>,
         w: &Wunsch,
     ) -> ToolResult {
+        self.anleitung_aendern_fuer_cortex(regel, grund, ersetzt, None, w)
+    }
+
+    pub fn anleitung_aendern_fuer_cortex(
+        &self,
+        regel: &str,
+        grund: &str,
+        ersetzt: Option<&str>,
+        cortex: Option<&str>,
+        w: &Wunsch,
+    ) -> ToolResult {
         let ersetzt = leer_ist_keins(ersetzt);
+        let cortex = leer_ist_keins(cortex);
         self.schreiben_frei(w)?;
         let _sperre = self.sperre(w)?;
         // Checked under the lock and before the trail: a refused rule leaves no line there.
-        erfahrungen::pruefen(&self.vault, regel, grund, ersetzt).map_err(fehler)?;
+        erfahrungen::pruefen_fuer_cortex(&self.vault, regel, grund, ersetzt, cortex)
+            .map_err(fehler)?;
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
@@ -36,18 +49,33 @@ impl Werkzeuge {
         self.erfahrung_spur("anleitung_aendern", "neu", id.to_string(), w)?;
         let jetzt = chrono::Local::now().fixed_offset();
         let neu =
-            erfahrungen::anlegen(&self.vault, id, regel, grund, ersetzt, jetzt).map_err(fehler)?;
+            erfahrungen::anlegen_fuer_cortex(&self.vault, id, regel, grund, ersetzt, cortex, jetzt)
+                .map_err(fehler)?;
         pretty(&json!({
             "gespeichert": true,
             "regel": neu,
-            "hinweis": "Gilt ab jetzt: `tutor_anleitung` liefert sie unter `erfahrungen`. Sagt er „schlechter“, nimm sie mit `anleitung_zurueck` ohne `id` zurück.",
+            "hinweis": "Gilt ab jetzt: `tutor_anleitung` liefert sie unter `erfahrungen` (und getrennt in `schichten`). Sagt er „schlechter“, nimm sie mit `anleitung_zurueck` ohne `id` zurück.",
         }))
     }
 
     pub fn anleitung_zurueck(&self, id: Option<&str>, w: &Wunsch) -> ToolResult {
+        self.anleitung_zurueck_fuer_cortex(id, None, w)
+    }
+
+    pub fn anleitung_zurueck_fuer_cortex(
+        &self,
+        id: Option<&str>,
+        cortex: Option<&str>,
+        w: &Wunsch,
+    ) -> ToolResult {
         self.schreiben_frei(w)?;
         let _sperre = self.sperre(w)?;
-        let ziel = erfahrungen::zurueck_pruefen(&self.vault, leer_ist_keins(id)).map_err(fehler)?;
+        let ziel = erfahrungen::zurueck_pruefen_fuer_cortex(
+            &self.vault,
+            leer_ist_keins(id),
+            leer_ist_keins(cortex),
+        )
+        .map_err(fehler)?;
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true, "regel": ziel }));
         }
@@ -75,12 +103,13 @@ impl Werkzeuge {
             None => None,
         };
         let (aus, art, feld) = if zurueck {
-            let aus = self.anleitung_zurueck(s("id"), w)?;
+            let aus = self.anleitung_zurueck_fuer_cortex(s("id"), s("cortex"), w)?;
             (aus, "wb_feedback_zurueck", "zurueck")
         } else {
             let regel = s("regel").ok_or("Fehler: `regel` fehlt.")?;
             let grund = s("grund").ok_or("Fehler: `grund` fehlt.")?;
-            let aus = self.anleitung_aendern(regel, grund, s("ersetzt"), w)?;
+            let aus =
+                self.anleitung_aendern_fuer_cortex(regel, grund, s("ersetzt"), s("cortex"), w)?;
             (aus, "wb_feedback_gemerkt", "regel")
         };
         let (Some(kopf), false) = (kopf, w.trocken) else {
@@ -215,5 +244,82 @@ mod tests {
             .anleitung_zurueck(None, &frei)
             .unwrap_err()
             .contains("Schreiben über die Brücke ist aus"));
+    }
+
+    #[test]
+    fn cortex_scoped_rules_and_tutor_brain_overview_work_over_mcp() {
+        let (_d, w) = beispiel();
+        w.vault.set_device("pc").unwrap();
+        let frei = Wunsch::default();
+
+        w.anleitung_aendern("Kurz und klar sprechen.", "Nutzer: besser", None, &frei)
+            .unwrap();
+        let opt = json(
+            &w.anleitung_aendern_fuer_cortex(
+                "Erst ein Strahlendiagramm zeigen.",
+                "Nutzer: besser",
+                None,
+                Some("Optik"),
+                &frei,
+            )
+            .unwrap(),
+        );
+        assert_eq!(opt["regel"]["cortex"], "Optik");
+        w.anleitung_aendern_fuer_cortex(
+            "Kleine 2x2-Beispiele wählen.",
+            "Nutzer: besser",
+            None,
+            Some("Lineare Algebra"),
+            &frei,
+        )
+        .unwrap();
+
+        let guide = json(&w.tutor_anleitung_fuer_cortex(None, Some("Optik")).unwrap());
+        assert_eq!(guide["cortex"], "Optik");
+        assert_eq!(
+            guide["schichten"]["globale_erfahrungen"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            guide["schichten"]["cortex_erfahrungen"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            guide["schichten"]["cortex_erfahrungen"][0]["regel"],
+            "Erst ein Strahlendiagramm zeigen."
+        );
+
+        let brain = json(&w.tutor_brain(Some("Optik")).unwrap());
+        assert!(brain["haupt_brain"]["didaktik_module"].is_array());
+        assert_eq!(
+            brain["nutzer_gedaechtnis"]["globale_erfahrungen"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(brain["nutzer_gedaechtnis"]["cortex_erfahrungen"]["Optik"].is_array());
+        assert!(brain["nutzer_gedaechtnis"]["cortex_erfahrungen"]["Lineare Algebra"].is_null());
+
+        let weg = json(
+            &w.anleitung_zurueck_fuer_cortex(None, Some("Optik"), &frei)
+                .unwrap(),
+        );
+        assert_eq!(weg["zurueck"]["cortex"], "Optik");
+        let brain_danach = json(&w.tutor_brain(Some("Optik")).unwrap());
+        assert!(brain_danach["nutzer_gedaechtnis"]["cortex_erfahrungen"]["Optik"].is_null());
+        assert_eq!(
+            brain_danach["nutzer_gedaechtnis"]["globale_erfahrungen"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
