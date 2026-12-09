@@ -286,7 +286,7 @@ export function MdDatei({
               speicher.current?.aendern(t);
               if (!kachel && !gemerkt.current) {
                 gemerkt.current = true;
-                merkeDatei(vault, datei);
+                merkeDatei(vault, datei.kennung);
               }
             }}
             onSpeichern={() => void speicher.current?.sofort()}
@@ -319,7 +319,10 @@ export function MdDatei({
         <div className="explorer-md-coach">
           {/* The Schreiben page's margin, here above the line so it stays in view on a long file. */}
           {randTeil}
-          <CoachZeile {...coach.zeile} {...randZeile} onUeberdenken={() => void coach.steuerung.ueberdenke(datei.kennung)} />
+          <CoachZeile {...coach.zeile} {...randZeile} onUeberdenken={() =>
+              // Save first: the verdict belongs to the file as saved, else it counts as stale at once.
+              void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(datei.kennung))
+            } />
           {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
           {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
         </div>
