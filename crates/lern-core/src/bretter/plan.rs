@@ -1311,6 +1311,11 @@ fn skizzen_zeile(z: &str) -> Option<(&'static str, String)> {
     })
 }
 
+/// The heads of the parts of a [`lehre_zeile`]; one of them ends the Feynman points.
+const LEHRE_KOEPFE: &[&str] = &[
+    "Angaben", "Hinweis", "Theorie", "Merkmal", "Falle", "Feynman",
+];
+
 /// Task number, Merkmal, Falle and Feynman points of a [`lehre_zeile`].
 type LehreZeile = (u32, Option<String>, Option<String>, Vec<String>);
 
@@ -1337,10 +1342,30 @@ fn lehre_zeile(z: &str) -> Option<LehreZeile> {
     };
     // Without any part it is no such line: `### Aufgabe 3: …` may be a step.
     let (merkmal, falle) = (teil("Merkmal"), teil("Falle"));
-    // NO9b: the points are short phrases split at `|`; a `. ` inside one does not end the part.
-    let feynman: Vec<String> = rest
-        .split(';')
-        .find_map(|t| kopf(t.trim(), "Feynman"))
+    // NO9b: the points are short phrases split at `|`; a `. ` or `;` inside one does not end the
+    // part, only the next part's head (`; Falle: …`, `. Theorie: …`) does.
+    let grenzen = |t: &str| -> Vec<usize> {
+        t.match_indices(';')
+            .map(|(i, _)| i + 1)
+            .chain(t.match_indices(". ").map(|(i, _)| i + 2))
+            .collect()
+    };
+    let feynman: Vec<String> = std::iter::once(0)
+        .chain(grenzen(rest))
+        .find_map(|i| kopf(rest[i..].trim(), "Feynman"))
+        .map(|t| {
+            let mut ende: Vec<usize> = grenzen(t);
+            ende.sort_unstable();
+            let ende = ende
+                .into_iter()
+                .find(|&i| {
+                    LEHRE_KOEPFE
+                        .iter()
+                        .any(|k| kopf(t[i..].trim(), k).is_some())
+                })
+                .map_or(t.len(), |i| t[..i].trim_end_matches(['.', ' ']).len());
+            t[..ende].trim_end_matches(';')
+        })
         .map(|t| {
             t.split('|')
                 .map(|p| p.trim().trim_matches(['`', '<', '>', '.']).trim())

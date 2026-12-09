@@ -3427,15 +3427,21 @@ fn the_explanation_ticks_the_feynman_points_of_the_task() {
         "{a}"
     );
     assert!(fehler(erklaeren(&v, brett, "ohne_korrektur", &[3], um())).contains("2 Feynman-Punkte"));
-    erklaeren(&v, brett, "ohne_korrektur", &[2, 1, 2], um()).unwrap();
+    erklaeren(&v, brett, "ohne_korrektur", &[2, 2], um()).unwrap();
     let e = protokoll::lesen(&v, Some(brett))
         .unwrap()
         .into_iter()
         .find(|e| e["art"] == "wb_erklaeren")
         .unwrap();
-    assert_eq!(e["punkte"], json!([1, 2]));
+    assert_eq!(e["punkte"], json!([2]));
     let st = teilaufgaben(&v, brett).unwrap();
-    assert_eq!((st[0].feynman.len(), st[0].punkte.clone()), (2, vec![1, 2]));
+    assert_eq!((st[0].feynman.len(), st[0].punkte.clone()), (2, vec![2]));
+    // The close names the point he said in no explanation of the task.
+    let offen = feynman_offen(&v, brett).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].1, ["T bleibt fest, also dU = 0"]);
+    assert!(feynman_zeile(&offen).contains("nicht genannt (Feynman-Punkte): Aufgabe 1"));
+    assert_eq!(feynman_zeile(&[]), "");
     // Without points the order stays as before and nothing is logged.
     assert!(st[2..]
         .iter()
@@ -3459,4 +3465,26 @@ fn core_and_app_count_the_columns_alike() {
             "{aufgaben:?}"
         );
     }
+}
+
+/// NO9b (Main zu #284): a `;` inside a Feynman point does not cut it; only the next part's head
+/// ends the points.
+#[test]
+fn a_semicolon_inside_a_feynman_point_keeps_it_whole() {
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Theorie: Skriptum S. 12; Feynman: p, V; T fest | Q = -W; Falle: Vorzeichen",
+    );
+    let p = plan::plan_aus(&text).unwrap();
+    assert_eq!(p.schritte[0].feynman, ["p, V; T fest", "Q = -W"]);
+    assert_eq!(p.schritte[0].falle.as_deref(), Some("Vorzeichen"));
+    // Any later head ends them, also `Theorie`.
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Feynman: a; b | c; Theorie: S. 12",
+    );
+    assert_eq!(
+        plan::plan_aus(&text).unwrap().schritte[0].feynman,
+        ["a; b", "c"]
+    );
 }
