@@ -50,3 +50,19 @@ it("gives the ISO calendar week of a day", async () => {
   expect(kwNr("2026-12-28")).toBe(53);
   expect(kwNr("2027-01-04")).toBe(1);
 });
+
+it("places the popup card below the counter line in the year view (NO5b)", async () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const woche = licht("2026-11-30", { titel: "KW 49 · 30. 11. – 6. 12.", marke: "KW 49", stand: "0 von 10 geschafft", gewicht: 0.5 });
+  await act(async () => root.render(<Lichterkette lichter={[woche]} hier={woche.id} onOeffne={vi.fn()} />));
+  const svg = box.querySelector("svg")!;
+  const hoehe = Number(svg.getAttribute("viewBox")!.split(" ")[3]);
+  const textY = Number(box.querySelector(".lk-marke")!.getAttribute("y"));
+  const karte = box.querySelector<HTMLElement>(".lk-karte")!;
+  const karteTopPx = (parseFloat(karte.style.top) / 100) * hoehe;
+  // Counter line (0/10) sits ~15px below the KW baseline; card top must clear it plus the 8.5px tip.
+  expect(karteTopPx).toBeGreaterThanOrEqual(textY + 30);
+  act(() => root.unmount());
+  box.remove();
+});

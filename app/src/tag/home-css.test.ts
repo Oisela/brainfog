@@ -17,4 +17,19 @@ describe("Home CSS (NA1)", () => {
   it("keeps the card of a point in one block", () => {
     expect(css("src/tag/lichterkette.css").match(/^\S*\.lk-karte \{/gm)).toEqual([".lk-karte {"]);
   });
+
+  it("centres the chain vertically and anchors the legend button to the bottom right of the pane (NO5b)", () => {
+    const home = css("src/tag/home.css");
+    const lk = css("src/tag/lichterkette.css");
+    // Both wrapper and chain section grow to fill the upper pane so centering and bottom-right (i) span the whole field.
+    expect(home).toMatch(/\.home-wochen \{[^}]*flex: 1 0 auto;/);
+    expect(home).toMatch(/\.home-woche-kette \{[^}]*position: relative;[^}]*flex: 1 0 auto;[^}]*justify-content: center;/);
+    // Greeting balance only applies when the greeting is present (week view), never pushing the year view to the top.
+    expect(home).toMatch(/\.home-woche-kette:has\(> \.home-gruss\) \{[^}]*justify-content: flex-start;/);
+    expect(home).toMatch(/\.home-woche-kette:has\(> \.home-gruss\)::after \{[^}]*flex: 1 1 0;/);
+    // The figure does not trap absolute positioning; (i) sits in the bottom-right corner of the pane.
+    expect(home).toMatch(/\.home-woche-kette \.lichterkette \{[^}]*position: static;/);
+    expect(home).toMatch(/\.home-woche-kette \.lk-info \{[^}]*right: var\(--s3\);[^}]*bottom: var\(--s3\);/);
+    expect(lk).toMatch(/\.lk-flaeche \{[^}]*margin: 0 auto;/);
+  });
 });
