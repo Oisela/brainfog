@@ -376,6 +376,23 @@ pub fn selbst_setzen(
     Ok(())
 }
 
+/// NO7: the Cortex of the sheet (as the preparation finds it) and the sheet's name without its
+/// ending, to name the topic of an exercise.
+pub(crate) fn cortex_und_name(vault: &Vault, w: &UebungWunsch) -> Result<Option<(String, String)>> {
+    let Some(cortex) = cortex_von(vault, w)? else {
+        return Ok(None);
+    };
+    let Some((pfad, _)) = plan::datei_von(vault, &w.blatt)? else {
+        return Ok(None);
+    };
+    let name = name_von(&pfad);
+    let ohne = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(n, _)| n)
+        .to_string();
+    Ok(Some((cortex, ohne)))
+}
+
 fn name_von(pfad: &str) -> String {
     pfad.rsplit('/').next().unwrap_or(pfad).to_string()
 }

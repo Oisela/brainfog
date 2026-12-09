@@ -19,7 +19,7 @@ use crate::bretter::uebung::UebungWunsch;
 use crate::einstufung::{self, Einschaetzung, EinstufungsAntwort, EinstufungsFrage};
 use crate::error::Error;
 use crate::gehirn::Koennen;
-use crate::{log, objekte, Id, Result, Vault};
+use crate::{log, Id, Result, Vault};
 
 const MESSUNG: &str = "vb_messung";
 
@@ -83,8 +83,8 @@ pub fn noetig(was: Was, theorie_zuerst: bool, luecken: bool) -> bool {
     }
 }
 
-/// The topic a wish is about: of a lesson its „Was daraus?“, of an exercise the sheet's `thema`
-/// or its title, among the topics of the Cortex. `None` without one clear topic.
+/// The topic a wish is about: of a lesson its „Was daraus?“, of an exercise the sheet's name,
+/// among the topics of the Cortex. `None` without one clear topic.
 fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String, bool)> {
     let (cortex, text, theorie) = match was {
         Was::Lektion => {
@@ -93,13 +93,10 @@ fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String
         }
         Was::Uebung => {
             let w: UebungWunsch = serde_json::from_value(wunsch.clone()).ok()?;
-            let blatt = objekte::find(vault, w.blatt.parse().ok()?).ok()??;
-            let text = blatt
-                .doc
-                .get_str("thema")
-                .map(str::to_string)
-                .unwrap_or_else(|| blatt.titel().to_string());
-            (w.cortex?, text, w.theorie_zuerst)
+            // Prüfer #288, Kann 3: without a Cortex in the wish, the sheet's own, as the
+            // preparation finds it; the sheet is a file (`dateien`), its name names the topic.
+            let (cortex, name) = crate::bretter::uebung::cortex_und_name(vault, &w).ok()??;
+            (cortex, name, w.theorie_zuerst)
         }
         Was::Frage => return None,
     };

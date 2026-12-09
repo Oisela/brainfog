@@ -362,7 +362,7 @@ Die festen Schritte sind **Lesen, Planen, Schreiben** (eine Übung hat kein Schr
 
 ### Messen vor dem Bauen (NO7)
 
-Beim Vorbereiten einer Lektion (immer) und einer Übung (nur mit „Erst die Theorie“ oder wenn ein Knoten des Themas noch nicht sitzt) stellt die App zwei, drei Prüffragen zum Thema (`vorbereitung::messen::fuer`). Das Thema kommt aus dem Cortex und dem Wunsch („Was daraus?“, bei einer Übung `thema` oder Titel des Blatts). Die Fragen sind die der Einstufung (`docs/format/einstufung.md`), aber nur solche, die der Kern prüft (Auswahl oder Eingabe), nie eine Selbsteinschätzung; zuerst, was noch nicht sitzt, je Knoten eine, höchstens drei.
+Beim Vorbereiten einer Lektion (immer) und einer Übung (nur mit „Erst die Theorie“ oder wenn ein Knoten des Themas noch nicht sitzt) stellt die App zwei, drei Prüffragen zum Thema (`vorbereitung::messen::fuer`). Das Thema kommt aus dem Cortex und dem Wunsch („Was daraus?“, bei einer Übung der Name des Blatts im Cortex des Blatts). Die Fragen sind die der Einstufung (`docs/format/einstufung.md`), aber nur solche, die der Kern prüft (Auswahl oder Eingabe), nie eine Selbsteinschätzung; zuerst, was noch nicht sitzt, je Knoten eine, höchstens drei.
 
 | `art` | Felder | Bedeutung |
 |---|---|---|

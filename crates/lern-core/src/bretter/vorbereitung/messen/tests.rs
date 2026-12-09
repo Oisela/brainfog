@@ -3,7 +3,7 @@ use std::fs;
 use chrono::DateTime;
 
 use super::*;
-use crate::objekte::Typ;
+use crate::objekte::{self, Typ};
 
 fn jetzt() -> DateTime<FixedOffset> {
     DateTime::parse_from_rfc3339("2026-12-09T10:00:00+01:00").unwrap()
