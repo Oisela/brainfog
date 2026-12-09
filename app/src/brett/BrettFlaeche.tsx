@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, fahreUnten, folge as folgeBlick, huelle, mitte, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
@@ -182,8 +182,12 @@ export function BrettFlaeche({
 
   const zeige = useCallback(
     (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
-      const auswahl = ids ? [...ids].map((id) => k.get(id)).filter((x): x is Kiste => !!x) : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
-      const ziel = huelle(auswahl) ?? huelle(k.values());
+      const liste = ids ? [...ids] : null;
+      const auswahl = liste
+        ? liste.map((id) => k.get(id) ?? (k === kisten ? gemessen.current.get(id) : undefined)).filter((x): x is Kiste => !!x)
+        : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
+      // Never fall back to the whole board when specific tile IDs were requested (WB2: avoids jumping far out on step change).
+      const ziel = liste ? huelle(auswahl) : (huelle(auswahl) ?? huelle(k.values()));
       const frei = groesse();
       const neu = ziel && kamera(ziel, frei.b, frei.h);
       if (neu) setze({ ...neu, x: neu.x + frei.x, y: neu.y + frei.y }, gleitend);
@@ -213,17 +217,17 @@ export function BrettFlaeche({
     const hin = (e: Event) => {
       const ziel = (e as CustomEvent<string | string[]>).detail;
       folge(false);
-      zeige(typeof ziel === "string" ? [ziel] : ziel);
+      zeige(typeof ziel === "string" ? [ziel] : ziel, true, kisten, passeKachel);
     };
     // NO8b: the walk of fixed tiles goes to the tile it is at, and the view keeps following.
-    const fahre = (e: Event) => zeige([(e as CustomEvent<string>).detail]);
+    const fahre = (e: Event) => zeige([(e as CustomEvent<string>).detail], true, kisten, passeKachel);
     document.addEventListener(KACHEL_ZEIGEN, hin);
     document.addEventListener(KACHEL_FAHREN, fahre);
     return () => {
       document.removeEventListener(KACHEL_ZEIGEN, hin);
       document.removeEventListener(KACHEL_FAHREN, fahre);
     };
-  }, [zeige]);
+  }, [zeige, kisten]);
 
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
   useEffect(() => {
@@ -234,7 +238,7 @@ export function BrettFlaeche({
       if (!blatt) return;
       folge(false);
       amBlatt.current = true;
-      zeige([blatt.id], true, kisten, fahreUnten);
+      zeige([blatt.id], true, kisten, passeKachelUnten);
     };
     document.addEventListener(BLATT_ZEIGEN, zurueck);
     return () => document.removeEventListener(BLATT_ZEIGEN, zurueck);
@@ -286,7 +290,7 @@ export function BrettFlaeche({
     // whole board between two tiles (TA1, Alessio 4. 12.).
     const gespielt = abspiel.tafel(stand.id);
     const kachel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt) : undefined;
-    if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k);
+    if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k, passeKachel);
     const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
     zeige(
       elemente.filter((e) => e.schritt === nr).map((e) => e.id),
@@ -402,12 +406,29 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        // An exercise opens at its active (or first) solution sheet in reading size, its last line in view (UI4, NO9c).
-        const nr = aktuelleAufgabeNr(plan.stand(stand.id));
+        // An exercise opens at its active (or first) solution sheet fitted to the viewport width, its last line in view (UI4, NO9c, WB2).
+        const p = !alsKarte ? plan.stand(stand.id) : null;
+        const nr = aktuelleAufgabeNr(p);
         const blaetter = !alsKarte ? elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id)) : [];
         const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
-        if (blatt) zeige([blatt.id], false, m, fahreUnten);
-        else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+        if (blatt) {
+          zeige([blatt.id], false, m, passeKachelUnten);
+        } else {
+          // A lesson opens directly on its active explanation tile/step instead of zooming out to all future placeholders (WB2).
+          const gespielt = !alsKarte ? abspiel.tafel(stand.id) : null;
+          const aktiveTafel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt && m.has(e.id)) : undefined;
+          const punkt = p?.schritte.find((s) => s.stand === "aktuell");
+          const punktIds = punkt
+            ? punkt.weg?.hauptkachel && m.has(punkt.weg.hauptkachel)
+              ? [punkt.weg.hauptkachel]
+              : (punkt.kacheln ?? []).filter((id) => m.has(id))
+            : [];
+          const ersteTafel = !alsKarte && p?.ablauf === "lektion" ? elemente.find((e) => e.art === "tafel" && m.has(e.id)) : undefined;
+          if (aktiveTafel) zeige([aktiveTafel.id], false, m, passeKachel);
+          else if (punktIds.length > 0) zeige(punktIds, false, m, passeKachel);
+          else if (ersteTafel) zeige([ersteTafel.id], false, m, passeKachel);
+          else zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+        }
       } else if (gefahren.current !== schritt) {
         // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
         // it shrank the text with every step; "Ganzes Brett" (`0`) still shows all.
@@ -1538,7 +1559,7 @@ export function BrettFlaeche({
             entferne={() => entferne(kachel)}
             zoome={() => {
               folge(false);
-              zeige([kachel.id]);
+              zeige([kachel.id], true, kisten, passeKachel);
             }}
             faerbe={(f) => schreibe(faerbe(kachel, f))}
             bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
