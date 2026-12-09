@@ -1,4 +1,42 @@
 {
+  "0.8.30": [
+    {
+      "id": "oberflaeche-rahmen",
+      "titel": "Neue Oberfläche",
+      "satz": "Links der Verlauf, oben die Symbole und die Marken mit kleinem Feld, Wiederholen hat einen eigenen Ort, Schreiben findest du unten links.",
+      "probier": "Öffne eine Lektion und zieh das Fenster am Griff größer, dann schließ und öffne es neu."
+    },
+    {
+      "id": "home-kette",
+      "titel": "Home neu",
+      "satz": "Home zeigt deine Kette, einen Gruß, die Wahl der Woche, und eine Frist legst du mit einem Klick an."
+    },
+    {
+      "id": "lektion-feste-kacheln",
+      "titel": "Lektion mit festen Kacheln",
+      "satz": "Die Lektion legt feste, nummerierte Kacheln, die Tafel wird selbst eine Kachel, und das Whiteboard fährt zur Kachel mit."
+    },
+    {
+      "id": "uebung-spalten",
+      "titel": "Übung in Spalten",
+      "satz": "Jede Aufgabe hat ihre Spalte, das Skriptum steht als eigene Spalte daneben, und beim Erklären hakst du Feynman-Punkte ab."
+    },
+    {
+      "id": "dateien-coach",
+      "titel": "Dateien mit Schreib-Coach",
+      "satz": "Dateien haben ein Ordner-Menü, und Auftrag und Üben des Schreib-Coachs sind jetzt direkt in den Dateien."
+    },
+    {
+      "id": "cortex-einrichten",
+      "titel": "Cortex einrichten",
+      "satz": "Per Rechtsklick richtest du einen Cortex ein, er erkennt Altprüfungen, und das Fenster „Messen“ prüft vor dem Bauen nach."
+    },
+    {
+      "id": "tutor-hauptskriptum",
+      "titel": "Tutor sucht zuerst im Skriptum",
+      "satz": "Der Tutor sucht zuerst im Hauptskriptum des Fachs, und das Sprechtempo ändert sich sofort beim Vorlesen."
+    }
+  ],
   "0.8.29": [
     {
       "id": "uebung-modellwahl",

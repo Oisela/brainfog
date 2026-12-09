@@ -24,6 +24,20 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.30 (9. Dezember 2026)
+
+Alles, was seit 0.8.29 auf `main` gemergt ist (Linux und Windows). Großer Teil: neue Oberfläche, Nacht 1 (Build-Anything 1595–1607).
+
+- Rahmen: Verlauf links, Symbole oben, Wiederholen als eigener Ort (NO1, brainfog#272); Marken oben mit kleinem Feld, Tastatur und Esc (NO2, #277, #281).
+- Fenster von Lektion und Übung: Abschluss als Fenster, Start-Fenster so hoch wie der Inhalt (NO3, #271).
+- Dateien mit Ordner-Menü, Schimmer und Schreib-Coach (NO4, #273); Auftrag und Üben in Dateien (NO10, #287, #293).
+- Home mit Kette, Gruß, Wochenwahl und Frist per Klick (NO5, #278).
+- Cortex einrichten: Format, Kern, Befehle und Fenster (NO6, #283, #289, #291, #292); Nachprüfen vor dem Bauen, Fenster „Messen“ (NO7, #288, #294).
+- Lektion mit festen, nummerierten Kacheln (NO8, #275); Tafel wird Kachel, Whiteboard fährt mit (NO8b, #280, #285).
+- Übung: Fehlansatz, Rechenfehler und Hänger im Kern (NO9, #274, #276); Spalte je Aufgabe, Skriptum als Spalte (#279, #282); Feynman-Punkte beim Erklären (NO9b, #284, #295, #296).
+- Kann-Reste der Prüfer (NA1, #286, #290).
+- Tutor sucht zuerst im Hauptskriptum (T6h, #259); Sprechtempo wirkt sofort (#270).
+
 ## v0.8.29 (8. Dezember 2026)
 
 Alles, was seit 0.8.28 auf `main` gemergt ist (Linux und Windows). Großer Teil: Übung und Lektion (Prio 1, Build-Anything 1550–1566).
