@@ -411,10 +411,11 @@ impl NutzerGedaechtnis {
     }
 }
 
-/// What the tutor was asked to remember, for [`system_text_mit`]: the rules that hold, oldest
-/// first. A log that cannot be read costs the rules of this turn, not the turn.
+/// What the tutor was asked to remember, for [`system_text_mit`]: the global rules that hold,
+/// oldest first (per-Cortex rules are loaded via [`gemerkt_schichten`]). A log that cannot be read
+/// costs the rules of this turn, not the turn.
 pub fn gemerkt(vault: &crate::Vault) -> Vec<String> {
-    crate::gefuehrt::erfahrungen::geltende(vault)
+    crate::gefuehrt::erfahrungen::geltende_fuer_cortex(vault, None)
         .map(|alle| alle.into_iter().map(|e| e.regel).collect())
         .unwrap_or_default()
 }
@@ -1733,5 +1734,34 @@ mod tests {
         assert!(prompt.contains("- Erst ein Strahlendiagramm zeigen."));
         assert!(prompt.contains("- Immer erst die Symbol-Legende zeigen."));
         assert!(!prompt.contains("Matrizen mit 2x2-Beispielen starten."));
+    }
+
+    #[test]
+    fn gemerkt_excludes_per_cortex_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let v = crate::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        crate::gefuehrt::erfahrungen::anlegen(
+            &v,
+            crate::Id::new(),
+            "Kurz und klar antworten.",
+            "Nutzer: besser",
+            None,
+            jetzt,
+        )
+        .unwrap();
+        crate::gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &v,
+            crate::Id::new(),
+            "Erst ein Strahlendiagramm zeigen.",
+            "Nutzer: besser",
+            None,
+            Some("Optik"),
+            jetzt,
+        )
+        .unwrap();
+
+        assert_eq!(gemerkt(&v), vec!["Kurz und klar antworten."]);
     }
 }
