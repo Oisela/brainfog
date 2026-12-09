@@ -1207,7 +1207,7 @@ async fn runde_frei(
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
         return crate::abo_motor::frage(
             app, tutor, vault, &daten, &modell, &aufwand, verlauf, frage, &auftrag, text, bild,
-            kanal, beginn, bauen,
+            kanal, beginn, zweck,
         )
         .await;
     }
@@ -1358,6 +1358,22 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     skills::fuer_lage(skills::lage(vault, &k.ansicht, k.blatt.is_some()))
 }
 
+/// Builds the tool box for a turn: preparation and background builds run without the stage (T6a).
+fn tutor_kasten(
+    vault: Vault,
+    wahl: &[skills::Skill],
+    jetzt: DateTime<FixedOffset>,
+    auftrag: &str,
+    zweck: Zweck,
+) -> Result<TutorKasten, String> {
+    let k = TutorKasten::neu(vault, wahl, jetzt)?.mit_auftrag(auftrag);
+    Ok(if zweck == Zweck::Gespraech {
+        k
+    } else {
+        k.ohne_buehne()
+    })
+}
+
 /// Runs one free-tutor turn on any API provider, updates the in-memory chat log and collects
 /// pending writes.
 #[allow(clippy::too_many_arguments)]
@@ -1393,7 +1409,7 @@ async fn api_frage<A: Anbieter + Sync>(
     ));
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
-        innen: TutorKasten::neu(vault.clone(), &wahl, jetzt)?.mit_auftrag(auftrag),
+        innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck)?,
         kanal,
         kachel_nr: 0,
         live,
@@ -2777,5 +2793,59 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(k.modell, None);
+    }
+
+    #[test]
+    fn preparation_and_build_turns_run_without_stage() {
+        use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let pdf_dir = tempfile::tempdir().unwrap();
+        std::fs::write(pdf_dir.path().join("skript.pdf"), "x").unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&vault, pdf_dir.path()).unwrap();
+        lern_core::pdftext::ablegen(
+            &vault,
+            "skript.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 4,
+                text: "Zonenplatte erzeugt Brennpunkte".into(),
+            }],
+        )
+        .unwrap();
+
+        let wahl = skills::waehle(skills::FREI);
+        let jetzt = Local::now().fixed_offset();
+        let suche = WerkzeugAufruf {
+            id: "1".into(),
+            name: "suche".into(),
+            eingabe: serde_json::json!({"text": "Zonenplatte"}),
+        };
+        let zeige = WerkzeugAufruf {
+            id: "2".into(),
+            name: "zeige_pdf".into(),
+            eingabe: serde_json::json!({"quelle": "skript.pdf", "seite": 4}),
+        };
+
+        for zweck in [Zweck::Vorbereiten, Zweck::Bauen] {
+            let mut k = tutor_kasten(vault.clone(), &wahl, jetzt, "", zweck).unwrap();
+            assert!(!k.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
+            let e = k.ausfuehren(&suche);
+            assert!(!e.fehler, "{}", e.text);
+            assert!(lern_core::buehne::befehle_nach(&vault, None)
+                .unwrap()
+                .is_empty());
+            assert!(k.ausfuehren(&zeige).fehler);
+        }
+
+        let mut gespraech =
+            tutor_kasten(vault.clone(), &wahl, jetzt, "", Zweck::Gespraech).unwrap();
+        assert!(gespraech.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
+        let e = gespraech.ausfuehren(&suche);
+        assert!(!e.fehler, "{}", e.text);
+        assert_eq!(
+            lern_core::buehne::befehle_nach(&vault, None).unwrap().len(),
+            1
+        );
     }
 }

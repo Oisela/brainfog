@@ -155,7 +155,13 @@ fn beenden(k: &mut Child) {
 /// key (`docs/format/tutor-werkzeuge.md`), nothing of the bridge.
 /// The kind and how exact his question `auftrag` asks for ([`arten::aus_auftrag`],
 /// [`arten::genauigkeit_aus_auftrag`]) are held by the role for the first block.
-pub fn mcp_konfig(lern_mcp: &Path, vault: &Path, auftrag: &str, seit_ms: Option<i64>) -> String {
+pub fn mcp_konfig(
+    lern_mcp: &Path,
+    vault: &Path,
+    auftrag: &str,
+    seit_ms: Option<i64>,
+    ohne_buehne: bool,
+) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
         vault.to_string_lossy().into(),
@@ -174,6 +180,9 @@ pub fn mcp_konfig(lern_mcp: &Path, vault: &Path, auftrag: &str, seit_ms: Option<
     }
     if let Some(ms) = seit_ms {
         args.extend(["--seit".into(), ms.to_string()]);
+    }
+    if ohne_buehne {
+        args.push("--ohne-buehne".into());
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -789,8 +798,10 @@ pub async fn frage(
     bild: Option<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
-    bauen: bool,
+    zweck: crate::tutor_frei::Zweck,
 ) -> Result<FreiErgebnis, String> {
+    let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
+    let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
     // KW6: a build has its own `claude`, so the tutor's next question does not end it.
     let abo = if bauen { &tutor.bau_abo } else { &tutor.abo };
     // Before anything else, so a click during the preparation still counts.
@@ -821,6 +832,7 @@ pub async fn frage(
             vault.root(),
             auftrag,
             Some(seit.timestamp_millis()),
+            ohne_buehne,
         ),
         &kontext,
         &skills::gemerkt(&vault),
@@ -1574,6 +1586,7 @@ mod tests {
             &PathBuf::from("/v ault"),
             "Danke, passt.",
             None,
+            false,
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -1589,6 +1602,7 @@ mod tests {
             &PathBuf::from("/v"),
             "Was ist der Unterschied zwischen Spin und Bahndrehimpuls, kurz?",
             Some(1_700_000_000_000),
+            true,
         );
         let v: Value = serde_json::from_str(&mit).unwrap();
         assert_eq!(
@@ -1603,7 +1617,8 @@ mod tests {
                 "--genauigkeit",
                 "kurz",
                 "--seit",
-                "1700000000000"
+                "1700000000000",
+                "--ohne-buehne"
             ])
         );
         let a = argumente("opus", "low", &mcp, "SYS");

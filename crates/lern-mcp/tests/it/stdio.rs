@@ -1156,3 +1156,59 @@ fn kaputte_formel_switch_rejects_first_brett_block_in_test_vault_and_leaves_boar
     let (err, text) = echt_server.call(2, "brett_block", aufruf);
     assert!(!err, "real vault must ignore test switch: {text}");
 }
+
+/// T6a: `--rolle tutor --ohne-buehne` (used by the subscription motor for preparing and building)
+/// hides all stage tools and keeps `suche` from auto-opening PDFs on the stage.
+#[test]
+fn the_tutor_role_without_stage_hides_stage_tools_and_keeps_search_silent() {
+    let dir = beispiel_vault();
+    let vault = lern_core::Vault::open(dir.path()).unwrap();
+    let ordner = tempfile::tempdir().unwrap();
+    std::fs::write(ordner.path().join("skript.pdf"), "x").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(&vault, ordner.path()).unwrap();
+    lern_core::pdftext::ablegen(
+        &vault,
+        "skript.pdf",
+        &[lern_core::quelltext::SeitenText {
+            seite: 3,
+            text: "Zonenplatte fokussiert monochromatisches Licht".into(),
+        }],
+    )
+    .unwrap();
+
+    let mut server = bereit(dir.path(), &["--rolle", "tutor", "--ohne-buehne"]);
+    let namen = werkzeug_namen(&mut server);
+    for gesperrt in [
+        "zeige_pdf",
+        "zeige_lektion",
+        "zeige_applet",
+        "zeige_link",
+        "zeige_tafel",
+        "karte_zeigen",
+    ] {
+        assert!(!namen.contains(&gesperrt.to_string()), "{gesperrt} offered");
+    }
+
+    let (err, text) = server.call(2, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!err, "{text}");
+    let antwort: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(antwort["treffer"][0]["quelle"], "skript.pdf", "{antwort}");
+    assert_eq!(antwort["treffer"][0]["seite"], 3, "{antwort}");
+    assert!(antwort.get("fundstelle").is_none(), "{antwort}");
+    assert!(
+        lern_core::buehne::befehle_nach(&vault, None)
+            .unwrap()
+            .is_empty(),
+        "silent search must not open a PDF on the stage"
+    );
+
+    assert!(abgelehnt(
+        &mut server,
+        3,
+        "zeige_pdf",
+        json!({"quelle": "skript.pdf", "seite": 3})
+    ));
+    assert!(lern_core::buehne::befehle_nach(&vault, None)
+        .unwrap()
+        .is_empty());
+}

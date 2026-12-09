@@ -288,6 +288,9 @@ pub struct Runde {
     pub angelegt: Vec<String>,
     /// Start of the turn in Unix ms, for `wb_block.dauer_ms` (Z3-K, test point 50).
     pub seit_ms: Option<i64>,
+    /// Preparation and background builds run without the stage: no `zeige_*` tools and no
+    /// auto-open of PDF hits on `suche` (T6a).
+    pub ohne_buehne: bool,
 }
 
 /// The tools of one turn.
@@ -345,7 +348,17 @@ impl TutorKasten {
 
     /// Goes on with an answer begun in another kasten.
     pub fn mit_runde(mut self, runde: Runde) -> Self {
+        if runde.ohne_buehne {
+            self.werkzeuge.retain(|w| w.klasse != Klasse::Zeigen);
+        }
         self.runde = runde;
+        self
+    }
+
+    /// Runs without the stage: removes `Klasse::Zeigen` tools and suppresses QP1 auto-open (T6a).
+    pub fn ohne_buehne(mut self) -> Self {
+        self.runde.ohne_buehne = true;
+        self.werkzeuge.retain(|w| w.klasse != Klasse::Zeigen);
         self
     }
 
@@ -467,17 +480,22 @@ impl TutorKasten {
             }
         }
         // QP1: the best-ranked PDF place is handed over finished and opened on the right at once,
-        // by code, not by a request to the model. Only a place with a page counts.
+        // by code, not by a request to the model. Only a place with a page counts; skipped without
+        // the stage (preparation and background builds, T6a).
         let mut antwort = json!({ "treffer": treffer });
-        let stelle = treffer
-            .iter()
-            .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
-            .map(|t| {
-                (
-                    t["quelle"].as_str().unwrap_or_default().to_string(),
-                    t["seite"].as_u64(),
-                )
-            });
+        let stelle = (!self.runde.ohne_buehne)
+            .then(|| {
+                treffer
+                    .iter()
+                    .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
+                    .map(|t| {
+                        (
+                            t["quelle"].as_str().unwrap_or_default().to_string(),
+                            t["seite"].as_u64(),
+                        )
+                    })
+            })
+            .flatten();
         if let Some((quelle, seite)) = stelle {
             let seite = seite.and_then(|n| u32::try_from(n).ok());
             let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None);
@@ -1025,7 +1043,9 @@ impl TutorKasten {
         let mut da: Vec<&str> = self.werkzeuge.iter().map(|w| w.name).collect();
         da.extend(&neu);
         self.werkzeuge = skills::werkzeuge()
-            .filter(|w| da.contains(&w.name))
+            .filter(|w| {
+                da.contains(&w.name) && (!self.runde.ohne_buehne || w.klasse != Klasse::Zeigen)
+            })
             .collect();
         if !self.geholt.iter().any(|g| g == name) {
             self.geholt.push(name.to_string());

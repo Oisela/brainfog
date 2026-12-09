@@ -4741,3 +4741,76 @@ fn a_fetched_skill_stays_for_the_next_turn() {
     // A new chat starts without.
     assert!(!namen(&zug(&FreiChat::default())).contains(&"plan_vorschlagen".to_string()));
 }
+
+/// T6a: preparation and background builds run without the stage: `suche` returns PDF hits without
+/// opening them on the stage, and `zeige_*` tools are neither offered nor accepted. A normal
+/// conversation keeps QP1 and `zeige_pdf` unchanged.
+#[test]
+fn without_stage_search_does_not_open_pdf_and_stage_tools_are_refused() {
+    let (_d, w) = beispiel();
+    let ordner = tempfile::tempdir().unwrap();
+    std::fs::write(ordner.path().join("skript.pdf"), "x").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), ordner.path()).unwrap();
+    let seite = |seite, text: &str| lern_core::quelltext::SeitenText {
+        seite,
+        text: text.into(),
+    };
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "skript.pdf",
+        &[
+            seite(1, "Deckblatt"),
+            seite(2, "Aufgabe 2: Zonenplatte bündelt Licht"),
+        ],
+    )
+    .unwrap();
+
+    let mut still = kasten(&w, FREI).ohne_buehne();
+    let namen: Vec<String> = still.werkzeuge().into_iter().map(|w| w.name).collect();
+    for gesperrt in [
+        "zeige_pdf",
+        "zeige_lektion",
+        "zeige_applet",
+        "zeige_link",
+        "zeige_tafel",
+        "karte_zeigen",
+    ] {
+        assert!(!namen.contains(&gesperrt.to_string()), "{gesperrt} offered");
+    }
+
+    let e = rufe(&mut still, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert_eq!(t["treffer"][0]["typ"], "pdf", "{t}");
+    assert_eq!(t["treffer"][0]["quelle"], "skript.pdf", "{t}");
+    assert_eq!(t["treffer"][0]["seite"], 2, "{t}");
+    assert!(t.get("fundstelle").is_none(), "{t}");
+    assert!(
+        buehne::befehle_nach(w.vault(), None).unwrap().is_empty(),
+        "silent search must not send a stage command"
+    );
+
+    let e = rufe(
+        &mut still,
+        "zeige_pdf",
+        json!({"quelle": "skript.pdf", "seite": 2}),
+    );
+    assert!(e.fehler, "zeige_pdf must be refused without stage");
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+
+    // Normal conversation keeps QP1 auto-open and `zeige_pdf`.
+    let mut gespraech = kasten(&w, FREI);
+    assert!(gespraech.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
+    let e = rufe(&mut gespraech, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert_eq!(t["fundstelle"]["rechts_geoeffnet"], true, "{t}");
+    assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 1);
+    let e = rufe(
+        &mut gespraech,
+        "zeige_pdf",
+        json!({"quelle": "skript.pdf", "seite": 2}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 2);
+}
