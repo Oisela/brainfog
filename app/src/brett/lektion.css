@@ -585,3 +585,13 @@ button.plan-schritt:hover {
   color: var(--muted);
   font-weight: 400;
 }
+/* With more sources folded below, the chosen ones do not take the room: „Weitere Quellen“ follows them directly (8. 12.). */
+.lektion-seite:has(> .lektion-uebrige) > .lektion-quellen:only-of-type {
+  flex: none;
+}
+/* A sign beside a title; its words show on hover and focus. */
+.lektion-info {
+  margin-left: var(--s1);
+  color: var(--muted);
+  cursor: help;
+}

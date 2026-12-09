@@ -118,11 +118,63 @@ describe("Kopfzeile", () => {
       lektionFenster.setzeStart(b, start);
     });
     act(() => marken()[0].click());
-    expect(feldKnoepfe()).toEqual(["Los"]);
+    expect(feldKnoepfe()).toEqual(["Los", "Neu starten", "Abbrechen"]);
     act(() => feld()!.querySelector("button")!.click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(start).toHaveBeenCalledOnce();
     expect(lektionFenster.klein(b)).toBe(true);
+    act(() => lektionFenster.leere());
+  });
+
+  it("shows a blinking error mark with reason and retry/model actions instead of a popup (NO2b)", async () => {
+    await zeige("heute");
+    const nochmal = vi.fn();
+    const anderesModell = vi.fn();
+    let e = "";
+    act(() => {
+      e = lektionFenster.oeffne({});
+      lektionFenster.melde({ was: "Lektion", art: "fehler" }, e, {
+        vid: "E1",
+        fertig: 1,
+        gesamt: 3,
+        fehler: "Zeitlimit überschritten. Drück noch einmal Los.",
+      });
+      lektionFenster.setzeKlein(true, e);
+      lektionFenster.setzeWiederholen(e, nochmal);
+      lektionFenster.setzeModellWechsel(e, anderesModell);
+    });
+    expect(marken().map((m) => [m.textContent, m.dataset.art, m.getAttribute("aria-label")])).toEqual([
+      ["Lektion 1", "fehler", "Lektion 1 fehlgeschlagen"],
+    ]);
+    expect(marken()[0].querySelector(".kopf-fehler")).not.toBeNull();
+    // Window stays minimized: no popup interrupted the user.
+    expect(lektionFenster.klein(e)).toBe(true);
+    act(() => marken()[0].click());
+    expect(feld()!.querySelector('[role="alert"]')?.textContent).toContain("Zeitlimit überschritten");
+    expect(feldKnoepfe()).toEqual(["Neu versuchen", "Anderes Modell", "Abbrechen"]);
+    act(() => feld()!.querySelectorAll("button")[0].click());
+    expect(nochmal).toHaveBeenCalledOnce();
+    act(() => marken()[0].click());
+    act(() => feld()!.querySelectorAll("button")[1].click());
+    expect(anderesModell).toHaveBeenCalledOnce();
+    act(() => marken()[0].click());
+    act(() => feld()!.querySelectorAll("button")[2].click());
+    expect(lektionFenster.laeufe()).toEqual([]);
+  });
+
+  it("lets a ready mark restart from scratch via „Neu starten“ (NO2b)", async () => {
+    await zeige("heute");
+    let b = "";
+    act(() => {
+      b = lektionFenster.oeffne({ cortex: "T3" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, b);
+      lektionFenster.setzeKlein(true, b);
+    });
+    act(() => marken()[0].click());
+    act(() => feld()!.querySelectorAll("button")[1].click());
+    // vonVorn closes the ready run and opens a fresh window with the same wish.
+    expect(lektionFenster.laeufe()).toEqual([]);
+    expect(lektionFenster.gezeigt()).toEqual({ cortex: "T3", wieder: undefined });
     act(() => lektionFenster.leere());
   });
 
