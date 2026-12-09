@@ -1319,6 +1319,9 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             }
         }
         Form::Pdf { seite: Some(0), .. } => return Err("`seite` zählt ab 1.".into()),
+        Form::Pdf {
+            markiere: Some(t), ..
+        } if laenge("markiere", t, 1, MAX_TEXT).is_err() => laenge("markiere", t, 1, MAX_TEXT)?,
         Form::Notiz { ziel, rahmen: r }
         | Form::Pdf {
             ziel, rahmen: r, ..
