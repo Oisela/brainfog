@@ -9,4 +9,8 @@ export type CortexDurchsicht = { dateien: Array<CortexDatei>, angaben: CortexAng
 /**
  * Whether the answers are the stored ones (set up before) or a fresh proposal.
  */
-gespeichert: boolean, };
+gespeichert: boolean, 
+/**
+ * Exam files skipped because they could not be read.
+ */
+hinweise: Array<string>, };

@@ -408,18 +408,35 @@ pub struct Durchsicht {
     pub angaben: Angaben,
     /// Whether the answers are the stored ones (set up before) or a fresh proposal.
     pub gespeichert: bool,
+    /// Exam files skipped because they could not be read.
+    pub hinweise: Vec<String>,
 }
 
 const ZAEHLT: [&str; 3] = ["skript", "uebungsblatt", "altpruefung"];
 
 /// Where the held-back exams (`unberuehrt`) come from: their `quelle` and `link`, folded. A file
 /// whose name stands in one of them is never shown, proposed or named to the tutor.
-fn zurueckgehalten(v: &Vault) -> Result<Vec<String>> {
+/// An exam file that cannot be read is skipped and named in the hints: one bad hand edit must
+/// not stop the look-through, and he should know that a held-back exam might hide in it.
+fn zurueckgehalten(v: &Vault) -> Result<(Vec<String>, Vec<String>)> {
     let (faecher, _) = crate::objekte::list(v, crate::objekte::Typ::Fach)?;
     let mut out = Vec::new();
+    let mut hinweise = Vec::new();
     for f in faecher {
         let Some(dir) = f.path.parent() else { continue };
-        let (pruefungen, _) = crate::altpruefung::lade_fach(dir)?;
+        let (pruefungen, kaputt) = match crate::altpruefung::lade_fach(dir) {
+            Ok(g) => g,
+            Err(e) => {
+                hinweise.push(format!("Prüfungen in {} nicht lesbar: {e}", dir.display()));
+                continue;
+            }
+        };
+        for (pfad, grund) in kaputt {
+            let name = pfad
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            hinweise.push(format!("Prüfung {name} übersprungen: {grund}"));
+        }
         for p in pruefungen.into_iter().filter(|p| p.unberuehrt) {
             out.extend(
                 p.quelle
@@ -429,7 +446,7 @@ fn zurueckgehalten(v: &Vault) -> Result<Vec<String>> {
             );
         }
     }
-    Ok(out)
+    Ok((out, hinweise))
 }
 
 fn verborgen(gesperrt: &[String], pfad: &str) -> bool {
@@ -445,7 +462,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     let cortexe = dateien::cortexe(v, vault)?;
     let refs: Vec<&str> = cortexe.iter().map(String::as_str).collect();
     let praefix = format!("{ordner}/");
-    let gesperrt = zurueckgehalten(v)?;
+    let (gesperrt, hinweise) = zurueckgehalten(v)?;
     let dateien: Vec<DurchDatei> = dateien::dateien(v, vault)?
         .into_iter()
         .filter(|d: &Datei| d.da && d.pfad.starts_with(&praefix) && !verborgen(&gesperrt, &d.pfad))
@@ -472,6 +489,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
             dateien,
             angaben,
             gespeichert: true,
+            hinweise,
         });
     }
     let name = |d: &DurchDatei| dateien::gefaltet(d.pfad.rsplit('/').next().unwrap_or_default());
@@ -521,6 +539,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         dateien,
         angaben: a,
         gespeichert: false,
+        hinweise,
     })
 }
 
@@ -636,7 +655,7 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
         return Ok(None);
     }
-    let gesperrt = zurueckgehalten(v)?;
+    let (gesperrt, _) = zurueckgehalten(v)?;
     let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
         .unwrap_or_default()
         .into_iter()

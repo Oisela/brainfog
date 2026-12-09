@@ -15,6 +15,7 @@ import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { LektionDatei } from "./LektionDatei";
+import { CortexEinrichten } from "./CortexEinrichten";
 import { MdDatei } from "./MdDatei";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
@@ -93,6 +94,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
   // The right-click menu of a file or folder (7. 12.), like Obsidian's: where it stands and for what.
   const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten; lage?: CortexLage })) | null>(null);
+  // NO6: the folder whose Cortex is being set up in the window.
+  const [einrichten, setEinrichten] = useState<Ort | null>(null);
   // The file being renamed in the tree.
   const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
@@ -595,11 +598,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) && <hr />}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) &&
             (kontext.lage.ist_cortex ? (
-              <button type="button" role="menuitem" title="Die Dateien und der Lernstand bleiben" onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
-                <SymbolBild name="gehirn" /> Cortex entfernen
-              </button>
+              <>
+                <button type="button" role="menuitem" onClick={tu(() => setEinrichten(o))}>
+                  <SymbolBild name="gehirn" /> Cortex neu einrichten
+                </button>
+                <button type="button" role="menuitem" title="Die Dateien und der Lernstand bleiben" onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
+                  <SymbolBild name="gehirn" /> Cortex entfernen
+                </button>
+              </>
             ) : (
-              <button type="button" role="menuitem" onClick={tu(() => void tue(() => api.cortexAn(vault, o.pfad)))}>
+              <button type="button" role="menuitem" onClick={tu(() => setEinrichten(o))}>
                 <SymbolBild name="gehirn" /> Zum Cortex machen
               </button>
             ))}
@@ -910,6 +918,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
       <div className="explorer-inhalt">{rechts()}</div>
       {kontextMenue()}
+      {einrichten && (
+        <CortexEinrichten
+          api={api}
+          vault={einrichten.vault}
+          ordner={einrichten.pfad}
+          onZu={() => setEinrichten(null)}
+          onFertig={() => {
+            setEinrichten(null);
+            void laden();
+          }}
+        />
+      )}
     </div>
   );
 }
