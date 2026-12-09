@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { schreibtZeile } from "./woerter";
 import { AppletRahmen } from "../applet/AppletRahmen";
 import { chat } from "../brett/chat";
+import { abspiel } from "../brett/lektion";
 import { parseMeta, type Teil } from "../applet/protokoll";
 import type { AppletQuelle } from "../applet/rahmen";
 import { istTutorTaste } from "../layout/tastatur";
@@ -11,7 +12,7 @@ import type { SchrittAnsicht, Stufe } from "../lernen/typen";
 import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
-import { LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
+import { leiste, LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
 import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { SCHILD } from "./frei/HansLeiste";
@@ -166,9 +167,16 @@ export function TutorAnsicht({
     if (ol) ol.scrollTop = ol.scrollHeight;
   }, [stand?.verlauf.length, z.frage, z.live]);
 
+  function unterbrichWiedergabe() {
+    const akt = chat.zustand();
+    if ((akt.spielt || abspiel.laeuft()) && !akt.angehalten) chat.setze({ angehalten: true });
+    if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
+  }
+
   async function schicke() {
     const t = eingabe;
     if (!t.trim()) return;
+    unterbrichWiedergabe();
     setEingabe("");
     // A refused question keeps its text, so nothing typed is lost.
     if (!(await onFrage(t))) setEingabe((jetzt) => jetzt || t);
@@ -249,7 +257,11 @@ export function TutorAnsicht({
           aria-label="Frage an den Tutor"
           placeholder={bereit ? "Kurz nachfragen (Alt+T)" : ""}
           data-entwurf=""
-          onChange={(e) => setEingabe(e.target.value)}
+          onChange={(e) => {
+            const neu = e.target.value;
+            setEingabe(neu);
+            if (neu.trim()) unterbrichWiedergabe();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape") e.currentTarget.blur();
           }}

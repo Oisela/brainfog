@@ -102,7 +102,7 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
   const datei = lage.datei;
   const pfad = datei ?? el.quelle;
   return (
-    <div className="brett-el brett-ausschnitt" data-id={el.id} style={style} role="figure" aria-label={`Ausschnitt: ${el.text}`}>
+    <div className="brett-el brett-ausschnitt" data-id={el.id} aria-busy={lage.art === "laedt" || undefined} style={style} role="figure" aria-label={`Ausschnitt: ${el.text}`}>
       <div className="brett-ausschnitt-bild">
         <canvas ref={leinwand} hidden={lage.art !== "da"} />
         {lage.art === "laedt" && <p className="gedaempft">PDF wird geladen …</p>}

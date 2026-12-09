@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { chat } from "../brett/chat";
 import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
@@ -56,17 +56,43 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
  * The slip at the right edge (0.8, I1; entwurf v0.8 „Lektion: Vorwissen“, „Fragen-Zettel“): only
  * the state to tick off, never an explanation. Hans writes it; a tap on the sign changes an
  * entry (circle round, question ticked), a tap on the text goes to its tile on the board.
+ * Collapsible to a slim tab at the edge so it never blocks the whiteboard (AB1).
  */
 export function ZettelRand({ brett }: Plaetze["rand"]) {
   const s = useZettel(brett);
+  const [eingeklappt, setEingeklappt] = useState(false);
+  useEffect(() => {
+    setEingeklappt(false);
+  }, [brett, s?.zettelart]);
   if (!brett || !s?.offen) return null;
   const titel = s.zettelart === "frage" ? "Deine Fragen" : "Vorwissen";
+  if (eingeklappt) {
+    return (
+      <button
+        type="button"
+        className="zettel-zu"
+        style={farbe(s)}
+        aria-expanded={false}
+        aria-label={`Zettel ${titel} ausklappen`}
+        title={`Zettel · ${titel} ausklappen`}
+        data-testid="zettel-zu"
+        onClick={() => setEingeklappt(false)}
+      >
+        <span>{titel}</span>
+        <span className="zettel-zahl">
+          {abgehakt(s)} / {s.eintraege.length}
+        </span>
+      </button>
+    );
+  }
   const aktuell = aktuelleFrage(s);
   const hinweis =
     s.zettelart === "frage"
       ? s.eintraege.some((e) => e.kachel)
         ? "Antippen springt zur Antwort auf dem Whiteboard."
-        : "So viele Fragen, wie du hast."
+        : s.eintraege.length > 0
+          ? "Weitere Fragen einfach sagen oder tippen. Sonst unten auf „Das waren alle“."
+          : "Stell deine Fragen per Mikrofon oder Chat. Wenn du fertig bist: „Das waren alle“."
       : "Du redest einfach. Hans schreibt mit. Antippen ändert einen Eintrag.";
   return (
     <aside
@@ -77,8 +103,20 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
     >
       <h4>
         <span>Zettel · {titel}</span>
-        <span className="zettel-zahl">
-          {abgehakt(s)} / {s.eintraege.length}
+        <span className="zettel-kopf-rechts">
+          <span className="zettel-zahl">
+            {abgehakt(s)} / {s.eintraege.length}
+          </span>
+          <button
+            type="button"
+            className="zettel-klappen"
+            aria-label="Zettel einklappen"
+            aria-expanded={true}
+            title="Zettel einklappen"
+            onClick={() => setEingeklappt(true)}
+          >
+            ›
+          </button>
         </span>
       </h4>
       <ul>
@@ -286,6 +324,7 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
       <button
         type="button"
         className="primaer"
+        title="Frage einsprechen oder unten im Feld eintippen"
         onClick={sagen}
       >
         Frage sagen
@@ -293,6 +332,7 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
       {s.eintraege.length > 0 && (
         <button
           type="button"
+          title="Alle gesammelten Fragen jetzt nacheinander besprechen"
           onClick={() =>
             sendeAnTutor({
               aktion: "weiter",
@@ -306,6 +346,7 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
       <button
         type="button"
         className="hans-knopf-leise"
+        title="Fragen-Zettel schließen und direkt weiterlernen"
         onClick={() => void zettelApi.schliessen(brettId).catch(() => {})}
       >
         Doch klar ›

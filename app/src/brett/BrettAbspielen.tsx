@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
 import { imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
-import type { Kiste } from "./geometrie";
+import { KACHEL_FAHREN, type Kiste } from "./geometrie";
 import { FORMEL_DAUER, FormelSpiel, ZeileAntippen } from "./formel/Rechenzeile";
 import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
@@ -290,7 +290,16 @@ export function BrettAbspielen({
   // A block plays and goes on by itself (LA1): while it plays or the tutor prepares the next one, the
   // one button, Enter and Space say "Anhalten" and pause playback/voice right away; paused, they say "Weiter".
   const lauft = !!block && !halt && !angehalten && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
-  const weiter = () => {
+  // Step-start lock & Enter debounce (AB1): repeated Enter must wait until the next step has visibly started.
+  const schrittSperre = useRef(false);
+  const enterSperreBis = useRef(0);
+  const ENTER_ENTPRELL_MS = 350;
+  useEffect(() => {
+    schrittSperre.current = false;
+  }, [pos, lauft, angehalten, halt, akt?.id, spiel.n]);
+  const zentriereAktiv = () => document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: null }));
+  const weiter = (vonTaste = false) => {
+    if (schrittSperre.current) return;
     // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
     // T6d, point 7: an open question comes first, the frame waits for its answer.
     if (gehalten) {
@@ -299,7 +308,11 @@ export function BrettAbspielen({
       frage?.focus();
       return setHinweis("Beantworte zuerst die Frage.");
     }
+    const entprellt = vonTaste && Date.now() < enterSperreBis.current;
     if (lauft) {
+      if (entprellt) return;
+      schrittSperre.current = true;
+      if (vonTaste) enterSperreBis.current = Date.now() + ENTER_ENTPRELL_MS;
       halteBrett(stand.id);
       freiSteuerung.gestoppt = freiSteuerung.runde();
       chat.setze({ halt: true, angehalten: !fertig });
@@ -307,9 +320,13 @@ export function BrettAbspielen({
       return;
     }
     if (angehalten && !fertig) {
+      if (entprellt) return;
+      schrittSperre.current = true;
+      if (vonTaste) enterSperreBis.current = Date.now() + ENTER_ENTPRELL_MS;
       starteBrett(stand.id);
       freiSteuerung.gestoppt = null;
       chat.setze({ angehalten: false, halt: false });
+      zentriereAktiv();
       return;
     }
     // Read now, not from the last render: a second Enter right after the first must not send again.
@@ -319,8 +336,13 @@ export function BrettAbspielen({
     const tat = block ? (fertig && !freiSteuerung.laeuft() ? "tutor" : null) : eigen !== "naechster" && planDran(stand.id) ? (freiSteuerung.laeuft() ? null : "tutor") : (eigen ?? (s.anzahl === 0 && chat.zustand().frage ? "tutor" : null));
     if (tat === "tutor" && planFertig && !chat.zustand().frage) return;
     if (tat === "tutor" && fragtAnsatz) return;
-    if (tat === "naechster") setPos(s.pos + 1);
-    else if (tat === "tutor") {
+    if (tat === "naechster") {
+      if (entprellt) return;
+      schrittSperre.current = true;
+      if (vonTaste) enterSperreBis.current = Date.now() + ENTER_ENTPRELL_MS;
+      setPos(s.pos + 1);
+      zentriereAktiv();
+    } else if (tat === "tutor") {
       // An open question on the board comes first: "Weiter" would ask the tutor past it.
       const frage = rahmen.current?.querySelector<HTMLElement>(".brett-el[data-offen]");
       if (frage) {
@@ -338,14 +360,32 @@ export function BrettAbspielen({
             setHinweis(String(f));
           },
         );
-      } else if (!planDran(stand.id) && !sendeAnTutor({ aktion: "weiter", text: block ? WEITER_BLOCK : WEITER })) setHinweis("Der Tutor ist hier gerade nicht da.");
+      } else if (planDran(stand.id)) {
+        if (entprellt) return;
+        schrittSperre.current = true;
+        if (vonTaste) enterSperreBis.current = Date.now() + ENTER_ENTPRELL_MS;
+        setHinweis(null);
+        starteBrett(stand.id);
+        freiSteuerung.gestoppt = null;
+        if (halt) chat.setze({ halt: false });
+        zentriereAktiv();
+        void planWeiter(stand.id)
+          .catch((f) => setHinweis(String(f)))
+          .finally(() => {
+            schrittSperre.current = false;
+          });
+        if (block && !bestaetigt && geschrieben.current !== block.id) {
+          geschrieben.current = block.id;
+          protokolliere({ art: "wb_weiter", brett: stand.id, block: block.id }).catch((f) => setHinweis(String(f)));
+        }
+      } else if (!sendeAnTutor({ aktion: "weiter", text: block ? WEITER_BLOCK : WEITER })) setHinweis("Der Tutor ist hier gerade nicht da.");
       else {
         setHinweis(null);
         // "Weiter" after a stop: the lesson runs by itself again.
         starteBrett(stand.id);
         freiSteuerung.gestoppt = null;
         if (halt) chat.setze({ halt: false });
-        if (planDran(stand.id)) planWeiter(stand.id).catch((f) => setHinweis(String(f)));
+        zentriereAktiv();
         // Confirmed once, even if he asks for the next block again.
         if (block && !bestaetigt && geschrieben.current !== block.id) {
           geschrieben.current = block.id;
@@ -359,14 +399,14 @@ export function BrettAbspielen({
   useEffect(() => {
     const taste = (e: KeyboardEvent) => {
       // A held key would race through the steps.
-      if ((e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.defaultPrevented || (e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const ziel = e.target instanceof Element ? e.target : null;
       // The chat field with nothing to send (its button is off) hands Enter on.
       const leeresFeld = !!ziel?.closest(".hans-unten") && (ziel instanceof HTMLInputElement || ziel instanceof HTMLTextAreaElement) && !!ziel.form?.querySelector<HTMLButtonElement>("[type=submit]")?.disabled;
       // A focused button, field or open choice keeps its own Enter.
       if (!leeresFeld && ziel?.closest("button, a, input, textarea, select, [contenteditable], [role=radio], [role=option], [role=dialog]")) return;
       e.preventDefault();
-      weiter();
+      weiter(true);
     };
     window.addEventListener("keydown", taste);
     return () => window.removeEventListener("keydown", taste);
@@ -374,7 +414,7 @@ export function BrettAbspielen({
   // "Weiter" of a block stands in the tutor bar (0.7, G3); `los` stays the same, it calls the `weiter` of this render.
   const weiterJetzt = useRef(weiter);
   weiterJetzt.current = weiter;
-  const los = useRef(() => weiterJetzt.current()).current;
+  const los = useRef(() => weiterJetzt.current(false)).current;
   const frei = (fertig || angehalten) && !legt && hoert;
   // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.
@@ -489,7 +529,7 @@ export function BrettAbspielen({
                   aria-label={imTutor ? (letzter ? "Weiter mit Tutor" : "Weiter") : undefined}
                   disabled={letzter && (legt || !hoert)}
                   title={letzter ? (hoert ? "Der Tutor legt den nächsten Schritt" : "Letzter Schritt, kein Tutor verbunden") : imTutor ? "Weiter" : undefined}
-                  onClick={weiter}
+                  onClick={() => weiter()}
                 >
                   {imTutor ? (
                     "→"
