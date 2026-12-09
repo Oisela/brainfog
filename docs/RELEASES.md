@@ -24,6 +24,19 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.31 (9. Dezember 2026)
+
+Korrektur-Welle nach 0.8.30 (Linux und Windows): 1:1-Angleichung der neuen Oberfläche an die Vorlage sowie Fehlerbehebungen beim Vorbereiten und in der Übung (`#297`, `#299`–`#304`).
+
+### Neu
+- **Vorbereitung ohne PDF-Sprung (`#301`):** Beim Vorbereiten von Lektionen und Übungen werden keine PDFs mehr ungefragt geöffnet.
+- **Übung-Whiteboard (`#303`):** Je Aufgabe eine eigene Lösungsblatt-Kachel mit Angabe oben drin, keine lose Angabe-/Merksatz-Reste, Skriptum-PDF als eigene Spalte.
+- **Rahmen, Verlauf & Tutor (`#300`):** Tutor fest rechts und einklappbar, Verlauf-Knopf ohne Überlappung in Dateien, Symbole oben/unten richtig, „Schreiben“ als eigener Ort weg.
+- **Start-Fenster & Marken (`#302`):** Ein-Blatt-Startfenster, schlanke Marken oben, Fehler-Marke statt Popup.
+- **Home & Jahresplanung (`#299`):** Lichterkette mittig im Feld, Info-Symbol `(i)` unten rechts.
+- **Modellwahl & Fallback (`#304`):** Gewähltes API-Modell beim Vorbereiten greift zuverlässig, sauberer Fallback bei Limit/Ausfall.
+- **Wochen-Punkte (`#297`):** Kernfunktionen und Befehle zum Ändern, Einfügen, Notizen und KW-Status.
+
 ## v0.8.30 (9. Dezember 2026)
 
 Alles, was seit 0.8.29 auf `main` gemergt ist (Linux und Windows). Großer Teil: neue Oberfläche, Nacht 1 (Build-Anything 1595–1607).
