@@ -176,8 +176,8 @@ fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String
 }
 
 /// The questions for a run of `was` with `wunsch`, or `None` when nothing is measured (a free
-/// question, or an exercise without theory and without gaps). Without a Cortex or checkable
-/// cards yet, a lesson (and an exercise with theory first) still gets a prior-knowledge check.
+/// question). Without a Cortex or checkable cards yet, lessons and exercises still get a
+/// prior-knowledge check.
 pub fn fuer(
     vault: &Vault,
     was: Was,
@@ -371,7 +371,7 @@ fn abgeben_vorwissen(
     antworten: &[EinstufungsAntwort],
     jetzt: DateTime<FixedOffset>,
 ) -> Result<MessErgebnis> {
-    let vorlage = vorwissen_fragen(thema);
+    let vorlage = vorwissen_fragen("");
     let mut zeilen = Vec::new();
     let mut fragen = Vec::new();
     for a in antworten {

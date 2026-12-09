@@ -272,6 +272,7 @@ fn lesson_without_cortex_still_gets_prior_knowledge_check_and_logs_answers() {
     );
     let zeilen = lesen(&v, Some(&m.thema.id)).unwrap();
     assert_eq!(zeilen.len(), 2);
+    assert!(zeilen[0].text.contains("diesem Thema"));
     assert_eq!(zeilen[0].ergebnis, Einschaetzung::Fehlt);
     assert_eq!(zeilen[1].ergebnis, Einschaetzung::Gekonnt);
 
@@ -308,11 +309,12 @@ fn topic_without_checkable_cards_and_exercise_without_cortex() {
     assert_eq!(m.fragen.len(), 2);
     assert!(m.fragen[0].id.starts_with("vorwissen:"));
 
-    // Exercise without Cortex: only measures when `theorie_zuerst` is true.
+    // Exercise without Cortex: always measures prior knowledge, with or without `theorie_zuerst`.
     let ohne_theorie = json!({"cortex": null, "blatt": "blatt1", "aufgaben": [], "theorie_zuerst": false, "selbst": true});
-    assert!(fuer(&w.v, Was::Uebung, &ohne_theorie, jetzt())
+    let m = fuer(&w.v, Was::Uebung, &ohne_theorie, jetzt())
         .unwrap()
-        .is_none());
+        .unwrap();
+    assert_eq!(m.fragen.len(), 2);
     let mit_theorie = json!({"cortex": null, "blatt": "blatt1", "aufgaben": [], "theorie_zuerst": true, "selbst": true});
     let m = fuer(&w.v, Was::Uebung, &mit_theorie, jetzt())
         .unwrap()
