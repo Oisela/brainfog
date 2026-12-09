@@ -135,7 +135,8 @@ export function Lichterkette({
   }, [rahmen]);
   if (lichter.length === 0) return null;
   // As many points in a row as the width holds; narrower, the line winds in half circles.
-  const je = Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
+  // A single point is a row of one, so it stands in the middle.
+  const je = lichter.length === 1 ? 1 : Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
   // One unit is one pixel, so the points keep their size whatever the width.
   const weite = 2 * RAND + (je - 1) * SCHRITT;
   const reihen = Math.ceil(lichter.length / je);

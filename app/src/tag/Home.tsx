@@ -649,7 +649,7 @@ export function HomeHeute({
             </section>
           ) : (
             <div className="home-wochen" data-testid="home-woche">
-              {kommend.length === 0 ? (
+              {kommend.length === 0 && !wochen.some((w) => w.ab === kw) ? (
                 <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
               ) : ansicht === "woche" ? (
                 wocheBlock(wochen.find((w) => w.ab === kw) || kommend[0], 0, true)
