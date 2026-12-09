@@ -123,7 +123,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     await act(async () => root.render(<StartFenster />));
     await act(async () => vorbereitungZurueck());
     await warte();
-    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "wartet" });
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "fehler" });
     act(() => lektionFenster.schliesse());
     await warte();
     expect(aufrufe("tutor_vorbereitung_weg")).toEqual([{ id: bereit.id }]);

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Datei } from "../../../typen/Datei";
 import type { ExplorerApi } from "./api";
 import { Explorer } from "./Explorer";
-import { letzteDatei } from "../schreiben/letzteDatei";
 import { oeffneInDateien } from "./oeffnen";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -111,15 +110,6 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
       "schreiben_auftrag_speichern",
       expect.objectContaining({ text: "id-T3/Leer.md", dateiVault: "a" }),
     );
-  });
-
-  it("remembers the file once he edits it, for the Schreiben symbol", async () => {
-    await oeffne("Essay.md");
-    expect(letzteDatei()).toBeNull();
-    for (let i = 0; i < 100 && !wurzel.querySelector(".cm-content"); i++) await warte(20);
-    const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
-    act(() => view.dispatch({ changes: { from: 0, insert: "Neu. " } }));
-    expect(letzteDatei()).toEqual({ vault: "a", kennung: "id-T3/Essay.md" });
   });
 
   it("saves the typed text before the coach thinks it over, so the verdict is not stale at once", async () => {

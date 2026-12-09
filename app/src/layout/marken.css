@@ -24,14 +24,26 @@
   border-color: var(--due);
   color: var(--due);
 }
+.kopf-marke[data-art="fehler"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
 /* Only the small sign moves; the mark and its name stay still (8. 12.). */
-.kopf-ruft {
+.kopf-ruft,
+.kopf-fehler {
   display: inline-block;
   width: 0.55rem;
   height: 0.55rem;
   border-radius: 50%;
   background: var(--due);
   animation: kopf-ruft 1s ease-in-out infinite alternate;
+}
+.kopf-fehler {
+  background: var(--bad);
+}
+:root[data-anim="aus"] .kopf-ruft,
+:root[data-anim="aus"] .kopf-fehler {
+  animation: none;
 }
 @keyframes kopf-ruft {
   to {
@@ -86,6 +98,21 @@
 .kopf-plan .kopf-plan-los {
   align-self: flex-end;
   margin-top: var(--s1);
+}
+.kopf-plan-fehler {
+  color: var(--bad);
+}
+.kopf-plan-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+.kopf-plan-fuss {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
 }
 .kopf-plan .kopf-plan-ab {
   align-self: flex-end;

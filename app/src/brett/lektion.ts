@@ -156,10 +156,10 @@ export interface LektionImChat {
   t: string;
 }
 
-/** What the header shows of a preparation: it runs, it is ready, or it waits for him (an error, a question). */
+/** What the header shows of a preparation: it runs, it is ready, it waits for him, or it failed. */
 export interface FensterLauf {
   was: "Lektion" | "Übung";
-  art: "laeuft" | "bereit" | "wartet";
+  art: "laeuft" | "bereit" | "wartet" | "fehler";
 }
 
 /** One window and its run (VH2): several prepare side by side, one is shown, the others are put away. */
@@ -176,6 +176,8 @@ interface Eintrag {
   abschnitte: Abschnitte | null;
   /** The steps of the run as the core counts them, for the small field under its mark (NO2). */
   schritte: KopfSchritt[];
+  /** Reason shown in the error mark's small field when a preparation failed or stalled (NO2b). */
+  fehler: string | null;
 }
 
 /** One step of a preparation as the header lists it (NO2): its text and where it stands. */
@@ -192,6 +194,7 @@ export interface LaufAnzeige extends FensterLauf {
   gesamt: number;
   abschnitte: Abschnitte | null;
   schritte: KopfSchritt[];
+  fehler: string | null;
 }
 
 let eintraege: Eintrag[] = [];
@@ -201,7 +204,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, schritte: e.schritte, klein: e.klein }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, schritte: e.schritte, fehler: e.fehler, klein: e.klein }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -216,8 +219,10 @@ const aenderung = (key: string | undefined, f: (e: Eintrag) => void) => {
   fensterMelde();
 };
 let fensterListe: { key: string; wo: LektionWo }[] = [];
-// „Los“ under a ready mark (NO2) starts the run as the window's own main button would.
+// „Los“ under a ready mark (NO2), „Neu versuchen“ and „Anderes Modell“ under an error mark (NO2b).
 const starter = new Map<string, () => void>();
+const wiederholer = new Map<string, () => void>();
+const modellWechsler = new Map<string, () => void>();
 const liste = () => {
   fensterListe = eintraege.map((e) => ({ key: e.key, wo: e.wo }));
 };
@@ -244,7 +249,7 @@ export const lektionFenster = {
     const key = `fenster-${++fensterZaehler}`;
     eintraege = [
       ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
-      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null, schritte: [] },
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null, schritte: [], fehler: null },
     ];
     aktuell = key;
     liste();
@@ -254,7 +259,11 @@ export const lektionFenster = {
   schliesse(key?: string) {
     const k = key ?? aktuell;
     eintraege = eintraege.filter((e) => e.key !== k);
-    if (k) starter.delete(k);
+    if (k) {
+      starter.delete(k);
+      wiederholer.delete(k);
+      modellWechsler.delete(k);
+    }
     if (aktuell === k) aktuell = eintraege.at(-1)?.key ?? null;
     liste();
     fensterMelde();
@@ -295,7 +304,33 @@ export const lektionFenster = {
     start();
     return true;
   },
-  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number; schritte?: KopfSchritt[] }) {
+  /** „Neu versuchen“ under an error mark (NO2b): restarts the preparation with the same wish. */
+  setzeWiederholen(key: string | undefined, fn: (() => void) | null) {
+    const k = key ?? aktuell;
+    if (!k) return;
+    if (fn) wiederholer.set(k, fn);
+    else wiederholer.delete(k);
+  },
+  nochmal(key: string): boolean {
+    const fn = wiederholer.get(key);
+    if (!fn) return false;
+    fn();
+    return true;
+  },
+  /** „Anderes Modell“ under an error mark (NO2b): opens the window to pick another model. */
+  setzeModellWechsel(key: string | undefined, fn: (() => void) | null) {
+    const k = key ?? aktuell;
+    if (!k) return;
+    if (fn) modellWechsler.set(k, fn);
+    else modellWechsler.delete(k);
+  },
+  anderesModell(key: string): boolean {
+    const fn = modellWechsler.get(key);
+    if (!fn) return false;
+    fn();
+    return true;
+  },
+  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number; schritte?: KopfSchritt[]; fehler?: string | null }) {
     aenderung(key, (e) => {
       e.lauf = lauf;
       if (fortschritt) Object.assign(e, fortschritt);
@@ -312,6 +347,8 @@ export const lektionFenster = {
   leere() {
     eintraege = [];
     starter.clear();
+    wiederholer.clear();
+    modellWechsler.clear();
     aktuell = null;
     liste();
     fensterMelde();

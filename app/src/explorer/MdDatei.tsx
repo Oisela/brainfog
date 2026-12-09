@@ -11,7 +11,6 @@ import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { CoachZeile } from "../schreiben/CoachZeile";
-import { merkeDatei } from "../schreiben/letzteDatei";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
 import "../schreiben/schreiben.css";
 
@@ -117,9 +116,6 @@ export function MdDatei({
       return d && stammVon(d.pfad);
     },
   );
-  // The symbol „Schreiben“ opens the Markdown file he last wrote in (NO10).
-  const gemerkt = useRef(false);
-
   useEffect(() => {
     if (kachelRef.current) return;
     meldeOffeneDatei(datei.kennung);
@@ -282,13 +278,7 @@ export function MdDatei({
             zieleStand={ziele}
             onLink={folge}
             bildLader={bildLader}
-            onAendern={(t) => {
-              speicher.current?.aendern(t);
-              if (!kachel && !gemerkt.current) {
-                gemerkt.current = true;
-                merkeDatei(vault, datei.kennung);
-              }
-            }}
+            onAendern={(t) => speicher.current?.aendern(t)}
             onSpeichern={() => void speicher.current?.sofort()}
             bearbeitet={kachel?.bearbeitet}
             griff={griff}

@@ -151,7 +151,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
   };
 
-  it("started at the script in the Cortex, it has the script ticked; Weiter only with „Was daraus?“ (test point 1)", async () => {
+  it("started at the script in the Cortex, it has the script ticked; single-sheet window without „Welcher Teil?“ when PDF is ticked (NO2b)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
       quellen: [
@@ -164,6 +164,11 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       datei: "D1",
       cortex: null,
     });
+    // NO2b: single-sheet start window, no page rail, no Weiter/Zurück, no „Welcher Teil?“ clutter with PDF.
+    expect(document.querySelector(".lektion-schiene")).toBeNull();
+    expect(knopf("Weiter")).toBeUndefined();
+    expect(knopf("Zurück")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("Welcher Teil? (leer = alles)");
     const boxen = [
       ...document.querySelectorAll<HTMLInputElement>(
         '.lektion-quellen input[type="checkbox"]',
@@ -171,20 +176,16 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     ];
     expect(boxen.map((b) => b.checked)).toEqual([true, false]);
     expect(document.body.textContent).toContain("In diesem Cortex: T3");
-    expect(document.body.textContent).toContain("Welcher Teil? (leer = alles)");
-    // With a source ticked, leaving the field empty means the whole source (0.7, Z5-A).
-    expect(knopf("Weiter").disabled).toBe(false);
-    // Without any source and without a topic, Weiter is disabled.
+    // With a source ticked, Los is enabled right away on the single sheet.
+    expect(knopf("Los").disabled).toBe(false);
+    // Without any source and without a topic, Los is disabled and the Thema input appears.
     await act(async () => boxen[0].click());
-    expect(knopf("Weiter").disabled).toBe(true);
-    await act(async () =>
-      document
-        .querySelector<HTMLInputElement>(
-          '.lektion-quellen input[type="checkbox"]',
-        )!
-        .click(),
+    expect(knopf("Los").disabled).toBe(true);
+    await tippe(
+      document.querySelector<HTMLInputElement>("#lektion-was")!,
+      "Kapitel 2, Gaußsches Gesetz",
     );
-    expect(knopf("Weiter").disabled).toBe(false);
+    expect(knopf("Los").disabled).toBe(false);
 
     // The search narrows the list by name.
     await tippe(
@@ -196,12 +197,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
         (s) => s.textContent,
       ),
     ).toEqual(["Notizen"]);
-
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "Kapitel 2, Gaußsches Gesetz",
-    );
-    expect(knopf("Weiter").disabled).toBe(false);
   });
 
   it("shows chosen sources at the top, remaining Cortex sources collapsed below, and filters by name (0.8.22, LE1)", async () => {
@@ -329,9 +324,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    // QE1: the chapters are on their own page „Seiten“, not under the source.
-    expect(document.querySelector(".lektion-kapitelwahl")).toBeNull();
-    await klick("Weiter");
+    // NO2b: chapters of a chosen PDF sit right on the single sheet.
     expect(document.querySelector(".lektion-pdf")?.textContent).toContain("Skriptum");
     const kapitel = [
       ...document.querySelectorAll<HTMLInputElement>(
@@ -340,28 +333,15 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     ];
     expect(kapitel.length).toBe(2);
     await act(async () => kapitel[1].click());
-    // Weiter and back: the chapter still shows ticked (Prüfer #1344, Muss 1).
-    await klick("Weiter");
-    await act(async () =>
-      [...document.querySelectorAll<HTMLButtonElement>(".lektion-schiene button")][1].click(),
-    );
-    const wieder = [
-      ...document.querySelectorAll<HTMLInputElement>(
-        ".lektion-kapitelwahl input[type=checkbox]",
-      ),
-    ];
-    expect(wieder.map((b) => b.checked)).toEqual([false, true]);
     expect(document.body.textContent).toContain("aus dem Inhaltsverzeichnis");
-    await klick("Weiter");
-    await klick("Weiter");
-    expect(document.body.textContent).toContain("2 Gauß · Seiten 12–29");
     await klick("Los");
+    expect(document.body.textContent).toContain("2 Gauß · Seiten 12–29");
     expect((aufrufe("tutor_lektion_vorbereiten")[0].wunsch as LektionWunsch).bereiche).toEqual([
       { datei: "D1", von: 12, bis: 29 },
     ]);
   });
 
-  it("goes Weiter, Weiter, Los, Bereit, Go: a new named board, then step one (test point 2)", async () => {
+  it("goes Los, Bereit, Go on a single sheet: a new named board, then step one (test point 2)", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
@@ -377,15 +357,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_stand = () => planStand();
     befehle.tutor_lektion_weiter = () => ergebnis("Schritt eins.");
     await act(async () => freiSteuerung.lade());
-    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "Kapitel 2, Gaußsches Gesetz",
-    );
-    await klick("Weiter");
-    // QE1: page two, the pages of each chosen PDF.
-    await klick("Weiter");
-    // Page three: the style, "normal" is chosen; "streng" for how exact.
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1", was: "Kapitel 2, Gaußsches Gesetz" }} />));
+    // Style is on the same sheet; pick "streng" for how exact.
     await act(async () =>
       [
         ...document.querySelectorAll<HTMLInputElement>(
@@ -393,7 +366,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
         ),
       ][2].click(),
     );
-    await klick("Weiter");
     expect(knopf("Los")).toBeDefined();
     await klick("Los");
     expect(document.querySelector(".lektion-schritt.laeuft")).not.toBeNull();
@@ -460,8 +432,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
     befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await klick("Weiter");
-    await klick("Weiter");
     const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
     expect(feld("Modell für diese Lektion").value).toBe("abo\nclaude-opus-5-5");
     expect(feld("Denkstufe für diese Lektion").value).toBe("high");
@@ -473,7 +443,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       });
     await waehle(feld("Modell für diese Lektion"), "abo\nclaude-sonnet-5-5");
     await waehle(feld("Denkstufe für diese Lektion"), "low");
-    await klick("Weiter");
     await klick("Los");
     expect(aufrufe("tutor_lektion_vorbereiten")[0].modell).toEqual({
       verbindung: "abo",
@@ -493,10 +462,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     const fertig = (plan: object) =>
       bereit({ plan, gelesen: ["Skriptum: Seiten 12"], antwort: ergebnis("Titel: …"), chat: "C1" });
@@ -521,10 +486,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (bereit = ja));
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 2");
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     await act(async () =>
       bereit({
@@ -569,13 +530,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
     befehle.tutor_lektion_go = () => Promise.reject("nein");
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "Kapitel 2",
-    );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     expect(document.body.textContent).toContain("Fragen am Anfang");
     const wahl = (frage: number, i: number) =>
@@ -607,9 +561,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       { ...fragen[1], gewaehlt: 0 },
     ]);
 
-    // Go failed: back a page and Los again, the questions come fresh.
-    await klick("Zurück");
-    await klick("Weiter");
+    // Fresh window: „Überspringen“ sends questions without answers.
+    await act(async () => root.render(<LektionFenster key="2" wo={{ datei: "D1" }} />));
     await klick("Los");
     await klick("Überspringen");
     expect(document.body.textContent).toContain("Fragen übersprungen.");
@@ -621,8 +574,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
 
     // "Weiß ich nicht mehr" is an answer of its own (Entwurf, Reiter 9): it shows the right one
     // and goes with Go; the other question, left open, goes as it is.
-    await klick("Zurück");
-    await klick("Weiter");
+    await act(async () => root.render(<LektionFenster key="3" wo={{ datei: "D1" }} />));
     await klick("Los");
     await wahl(0, fragen[0].optionen.length);
     expect(document.body.textContent).toContain("Richtig ist:");
@@ -642,13 +594,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     befehle.tutor_lektion_vorbereiten = () =>
       new Promise((ja) => (bereit = ja));
     await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-    await tippe(
-      document.querySelector<HTMLInputElement>("#lektion-was")!,
-      "Kapitel 2",
-    );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
       onmessage: (m: unknown) => void;
@@ -707,12 +652,9 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
-    // NO2: after Los he stays where he is; the mark in the header carries the run.
-    expect(lektionFenster.klein()).toBe(true);
+    // NO2b: after Los the window stays visible; only „Minimieren“ puts it up into the header mark.
+    expect(lektionFenster.klein()).toBe(false);
     // The cross and „Minimieren“ (MN1) only put the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
     await klick("Minimieren");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
@@ -745,9 +687,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     };
     await zeigeImKopf();
     await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "ES01");
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
 
     expect(document.querySelector('[role="alert"]')?.textContent)
@@ -756,7 +695,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(1);
   });
 
-  it("two honest bars, time, and put away the run goes on; an error brings it back (LP1)", async () => {
+  it("two honest bars, time, and put away the run goes on; an error blinks the header mark instead of popping up (LP1, NO2b)", async () => {
     let scheitere: (e: unknown) => void = () => {};
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
@@ -764,9 +703,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     });
     befehle.tutor_lektion_vorbereiten = () => new Promise((_, nein) => (scheitere = nein));
     await zeigeImKopf();
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
       onmessage: (m: unknown) => void;
@@ -801,9 +737,15 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
 
     await act(async () => knopf("×").click());
     await act(async () => scheitere("Anbieter antwortet nicht."));
-    // Never quietly: the error brings the window back.
+    // NO2b: never pops up on error — stays minimized and switches the header mark to error.
+    expect(lektionFenster.klein()).toBe(true);
+    expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "fehler" });
+    expect(lektionFenster.laeufe()[0].fehler).toContain("Anbieter antwortet nicht.");
+    // „Anderes Modell“ from the error mark opens the single-sheet window cleanly.
+    const key = lektionFenster.laeufe()[0].key;
+    await act(async () => void lektionFenster.anderesModell(key));
     expect(lektionFenster.klein()).toBe(false);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Anbieter antwortet nicht.");
+    expect(document.querySelector(".lektion-wahl")).not.toBeNull();
   });
 
   it("shows live progress (source, tile, step X of Y, incoming chars, wait timer) and 60s hang actions (LZ1)", async () => {
@@ -817,13 +759,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       });
       befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
       await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-      await tippe(
-        document.querySelector<HTMLInputElement>("#lektion-was")!,
-        "Kapitel 3",
-      );
-      await klick("Weiter");
-      await klick("Weiter");
-      await klick("Weiter");
       await klick("Los");
 
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as {
@@ -882,13 +817,39 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await klick("Neu versuchen");
       expect(aufrufe("tutor_lektion_vorbereiten").length).toBe(vorher + 1);
 
-      // „Anderes Modell“ stops it and goes to the page with the model choice.
+      // „Anderes Modell“ stops it and shows the single-sheet form with the model choice.
       await act(async () => {
         vi.advanceTimersByTime(60_000);
       });
       await klick("Anderes Modell");
-      expect(document.querySelector('[aria-current="step"]')?.textContent).toContain("Stil");
       expect(document.body.textContent).toContain("Modell");
+      expect(document.querySelector('select[aria-label="Modell für diese Lektion"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a 60s timeout while minimized on the header error mark without popping up (NO2b)", async () => {
+    vi.useFakeTimers();
+    try {
+      const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+      befehle.tutor_frei_wahl = () => ({ modelle: [opus], gewaehlt: opus, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "medium", aufwaende: ["medium"] });
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+      await zeigeImKopf();
+      await klick("Los");
+      await klick("Minimieren");
+      expect(lektionFenster.klein()).toBe(true);
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      // Stays minimized; header mark reports error with timeout reason.
+      expect(lektionFenster.klein()).toBe(true);
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "fehler" });
+      expect(lektionFenster.laeufe()[0].fehler).toContain("antwortet seit 60 s nicht");
     } finally {
       vi.useRealTimers();
     }
@@ -914,9 +875,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       let fertig!: (v: unknown) => void;
       befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => (fertig = ja));
       await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-      await klick("Weiter");
-      await klick("Weiter");
-      await klick("Weiter");
       await klick("Los");
 
       const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
@@ -971,10 +929,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       const fertig: ((v: unknown) => void)[] = [];
       befehle.tutor_lektion_vorbereiten = () => new Promise((ja) => fertig.push(ja));
       await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
-      await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Kapitel 3");
-      await klick("Weiter");
-      await klick("Weiter");
-      await klick("Weiter");
       await klick("Los");
       await act(async () => {
         vi.advanceTimersByTime(60_000);
@@ -1016,9 +970,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     act(() => root.unmount());
     root = createRoot(ziel);
@@ -1048,9 +999,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     // Ready: „Abbrechen“ throws the preparation away and closes.
     await klick("Abbrechen");
@@ -1080,9 +1028,6 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       document.querySelector<HTMLInputElement>("#lektion-was")!,
       "Wellenpakete",
     );
-    await klick("Weiter");
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     await klick("Go");
     await act(async () => knopf("×").click());
@@ -1588,11 +1533,8 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
         '.lektion-quellen input[type="checkbox"]',
       ),
     ].map((b) => b.checked);
-  const aktuell = () =>
-    document.querySelector('.lektion-schiene [aria-current="step"]')
-      ?.textContent;
 
-  it("„mit diesen Quellen“: the window opens on Start with his sources and topic, once per line", async () => {
+  it("„mit diesen Quellen“: the window opens on one sheet with his sources and topic, once per line", async () => {
     await einhaengen();
     befehle.tutor_lektion_im_chat = imChat("start");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -1601,10 +1543,8 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
       datei: null,
       cortex: "T3",
     });
-    expect(aktuell()).toContain("Start");
-    expect(document.body.textContent).toContain(
-      "Skriptum und Blatt 5 · Gaußsches Gesetz",
-    );
+    expect(angehakt()).toEqual([true, true, false]);
+    expect(document.querySelector<HTMLInputElement>("#lektion-was")!.value).toBe("Gaußsches Gesetz");
     expect(knopf("Los").disabled).toBe(false);
 
     // Closed without Go: the same line does not open it again.
@@ -1630,7 +1570,7 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     befehle.tutor_lektion_im_chat = imChat("start");
     await zeile();
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Lektion erstellen");
-    expect(aktuell()).toContain("Start");
+    expect(knopf("Los").disabled).toBe(false);
   });
 
   it("a source the list does not show is not ticked and not sent (Vorab-Prüfung #673, S1)", async () => {
@@ -1644,11 +1584,10 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     });
   });
 
-  it("„anpassen“: the window opens on Quellen, his sources ticked, „Was daraus?“ filled", async () => {
+  it("„anpassen“: the window opens on one sheet with his sources ticked and topic filled", async () => {
     await einhaengen();
     befehle.tutor_lektion_im_chat = imChat("quellen");
     await zeile();
-    expect(aktuell()).toContain("Quellen");
     expect(angehakt()).toEqual([true, true, false]);
     expect(
       document.querySelector<HTMLInputElement>("#lektion-was")!.value,
