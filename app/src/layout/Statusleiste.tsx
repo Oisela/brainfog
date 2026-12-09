@@ -19,7 +19,12 @@ import type { AnsichtId } from "./ansichten";
 import { statusPlatz } from "./statusPlatz";
 import "./marken.css";
 
-const LAUF_TEXT = { laeuft: "wird vorbereitet", bereit: "ist bereit", wartet: "braucht dich" };
+const LAUF_TEXT = {
+  laeuft: "wird vorbereitet",
+  bereit: "ist bereit",
+  wartet: "braucht dich",
+  fehler: "fehlgeschlagen",
+};
 
 /** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
 const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
@@ -111,14 +116,28 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                 loseFokus(e);
               }}
             >
-              {art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : art === "bereit" ? <Haken /> : <span className="kopf-ruft" aria-hidden="true" />}
+              {art === "laeuft" ? (
+                <span className="dreht" aria-hidden="true" />
+              ) : art === "bereit" ? (
+                <Haken />
+              ) : art === "fehler" ? (
+                <span className="kopf-fehler" aria-hidden="true" />
+              ) : (
+                <span className="kopf-ruft" aria-hidden="true" />
+              )}
               {name}
             </button>
             {sichtbar &&
               createPortal(
                 <div ref={offen === lauf.key ? feld : undefined} className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }} onMouseEnter={() => zeigeNah(lauf.key)} onMouseLeave={lassNah}>
                   <strong>{name}</strong>
-                  <p className="gedaempft">{wo}</p>
+                  {lauf.art === "fehler" ? (
+                    <p className="kopf-plan-fehler" role="alert">
+                      {lauf.fehler ?? "Die Vorbereitung ist fehlgeschlagen."}
+                    </p>
+                  ) : (
+                    <p className="gedaempft">{wo}</p>
+                  )}
                   {lauf.schritte.length > 0 && (
                     <ul>
                       {lauf.schritte.map((s, k) => (
@@ -130,18 +149,77 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     </ul>
                   )}
                   {lauf.art === "bereit" && (
-                    <button
-                      type="button"
-                      className="primaer kopf-plan-los"
-                      onClick={() => {
-                        zu();
-                        // The tutor speaks on the page Tutor only (SL2): there it begins.
-                        onWaehle("tutor");
-                        if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
-                      }}
-                    >
-                      Los
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="primaer kopf-plan-los"
+                        onClick={() => {
+                          zu();
+                          // The tutor speaks on the page Tutor only (SL2): there it begins.
+                          onWaehle("tutor");
+                          if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
+                        }}
+                      >
+                        Los
+                      </button>
+                      <div className="kopf-plan-fuss">
+                        <button
+                          type="button"
+                          className="kopf-plan-ab"
+                          onClick={() => {
+                            zu();
+                            lektionFenster.vonVorn(lauf.key);
+                          }}
+                        >
+                          Neu starten
+                        </button>
+                        <button
+                          type="button"
+                          className="kopf-plan-ab"
+                          onClick={() => {
+                            zu();
+                            lektionFenster.schliesse(lauf.key);
+                          }}
+                        >
+                          Abbrechen
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {lauf.art === "fehler" && (
+                    <>
+                      <div className="kopf-plan-aktionen">
+                        <button
+                          type="button"
+                          className="primaer"
+                          onClick={() => {
+                            zu();
+                            if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
+                          }}
+                        >
+                          Neu versuchen
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            zu();
+                            if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
+                          }}
+                        >
+                          Anderes Modell
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="kopf-plan-ab"
+                        onClick={() => {
+                          zu();
+                          lektionFenster.schliesse(lauf.key);
+                        }}
+                      >
+                        Abbrechen
+                      </button>
+                    </>
                   )}
                   {lauf.art === "wartet" && (
                     <button
@@ -156,7 +234,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       Beantworten
                     </button>
                   )}
-                  {lauf.art !== "bereit" && (
+                  {lauf.art !== "bereit" && lauf.art !== "fehler" && (
                     <button
                       type="button"
                       className="kopf-plan-ab"

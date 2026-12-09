@@ -98,7 +98,6 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.tutor_frei_wahl = () => ({ modelle: [opus, sonnet], gewaehlt: sonnet, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "high", aufwaende: ["low", "medium", "high"] });
     befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
-    await klick("Weiter");
     const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
     // Preset with the preparation default; the pick goes only with this Los.
     expect(feld("Modell für diese Übung").value).toBe("abo\nclaude-opus-5-5");
@@ -107,13 +106,12 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       s.value = "abo\nclaude-sonnet-5-5";
       s.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await klick("Weiter");
     await klick("Los");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].modell).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" });
     expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
   });
 
-  it("started at a sheet: that one chosen; Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
+  it("started at a sheet: single-sheet window with Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
       quellen: [
@@ -129,20 +127,24 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await act(async () => freiSteuerung.lade());
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Übung starten");
+    // NO2b: single-sheet start window without page rail or Weiter/Zurück buttons.
+    expect(document.querySelector(".lektion-schiene")).toBeNull();
+    expect(knopf("Weiter")).toBeUndefined();
+    expect(knopf("Zurück")).toBeUndefined();
     // 7. 12.: the chosen sheet stands on top, the list below holds only the others.
     expect(document.querySelector('[aria-label="Ausgewählt"]')?.textContent).toContain("Übungsblatt 5");
     expect([...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].map((b) => b.checked)).toEqual([false]);
 
-    await klick("Weiter");
-    // Page two: only tasks 1 and 3, the theory first, "nur zeigen".
-    await waehle("Welche Aufgaben?", 1);
-    expect(knopf("Weiter").disabled).toBe(true);
-    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "1 und 3");
-    await waehle("Womit anfangen?", 1);
+    // Single field for task numbers (empty = all), invalid text disables Los.
+    const aufgabenFeld = document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!;
+    await tippe(aufgabenFeld, "abc");
+    expect(knopf("Los").disabled).toBe(true);
+    await tippe(aufgabenFeld, "1 und 3");
+    expect(knopf("Los").disabled).toBe(false);
+    await waehle("Theorie davor?", 1);
     await waehle("Wer rechnet?", 1);
-    await klick("Weiter");
-    expect(document.body.textContent).toContain("Übungsblatt 5 · Aufgabe 1, 3 · Erst die Theorie · Nur den Weg zeigen");
     await klick("Los");
+    expect(document.body.textContent).toContain("Übungsblatt 5 · Aufgabe 1, 3 · 📖 Erst kurz die Theorie dazu · 👁 Der Tutor rechnet vor");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].wunsch).toEqual({ cortex: "T3", blatt: "D5", aufgaben: [1, 3], theorie_zuerst: true, selbst: false });
     // What he does shows as a line that runs; nothing has its tick yet.
     const zeilen = () => [...document.querySelectorAll(".lektion-schritt")].map((z) => [z.textContent, z.hasAttribute("data-fertig")]);
@@ -176,11 +178,11 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.tutor_uebung_vorbereiten = () => new Promise((ja) => (bereit = ja));
     lektionFenster.oeffne({ datei: "D5", uebung: true });
     await act(async () => root.render(<StartFenster />));
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     expect(document.body.textContent).toContain("Läuft weiter, ich sage Bescheid.");
     const schleier = () => document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
+    // NO2b: Los keeps the window visible; only Minimieren puts it up into the header mark.
+    expect(schleier().hidden).toBe(false);
     // MN1: Los became „Minimieren“; it puts the window away like the cross.
     await klick("Minimieren");
     expect(schleier().hidden).toBe(true);
@@ -208,14 +210,40 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       return new Promise((ja) => (bereit = ja));
     };
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
-    await klick("Weiter");
-    await klick("Weiter");
     await klick("Los");
     await act(async () => kanal.onmessage?.({ text: "1. Aufgabe 2: Gas\n" }));
     expect(document.body.textContent).toContain("1 Aufgabe gefunden, er plant weiter …");
     await act(async () => bereit({ plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 2: Gas" }] }, gelesen: [], antwort: ergebnis("…"), chat: "C1" }));
     expect(document.body.textContent).toContain("„Blatt 5“ geplant: 1 Aufgabe");
     expect(document.body.textContent).not.toContain("1 Aufgaben");
+  });
+
+  it("reports a minimized preparation failure on the header error mark without popping up (NO2b)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    let fehlschlag: (e: unknown) => void = () => {};
+    let versuche = 0;
+    befehle.tutor_uebung_vorbereiten = () => {
+      versuche++;
+      return new Promise((_ja, nein) => (fehlschlag = nein));
+    };
+    const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+    await klick("Los");
+    await klick("Minimieren");
+    const schleier = () => document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
+    expect(schleier().hidden).toBe(true);
+
+    await act(async () => fehlschlag("Rate limit erreicht"));
+    // Window stays hidden; header mark switches to error with reason.
+    expect(schleier().hidden).toBe(true);
+    expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "fehler" });
+    expect(lektionFenster.laeufe()[0].fehler).toContain("Rate limit erreicht");
+
+    // „Neu versuchen“ from the error mark retries without popping up.
+    await act(async () => void lektionFenster.nochmal(key));
+    expect(versuche).toBe(2);
+    expect(schleier().hidden).toBe(true);
+    expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
   });
 
   it("the menu of the plus opens the exercise's window with the board's Cortex, not the lesson's", async () => {

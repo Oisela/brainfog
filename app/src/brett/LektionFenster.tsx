@@ -41,10 +41,6 @@ import { LektionModellwahl, modellwahlApi, type LektionModell } from "../tutor/f
 import { haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
 import "./lektion.css";
 
-const SEITEN = ["Quellen", "Seiten", "Stil", "Start"] as const;
-/** The page with the summary and Los. */
-const START = SEITEN.length - 1;
-
 const SPRACHE: [LektionSprache, string][] = [
   ["einfach", "Einfach"],
   ["normal", "Normal"],
@@ -55,6 +51,8 @@ const NAEHE: [LektionNaehe, string][] = [
   ["darueber", "Darüber hinaus"],
   ["uebersicht", "Übersicht"],
 ];
+/** Template (8. 12.): each choice with a sign in front, as in the window of the exercise. */
+const mitZeichen = <T,>(werte: [T, string][], zeichen: string[]): [T, string][] => werte.map(([w, text], i) => [w, `${zeichen[i]} ${text}`]);
 const GENAU: [Genauigkeit, string][] = [
   ["kurz", "Kurz"],
   ["normal", "Normal"],
@@ -131,17 +129,24 @@ export function Wahl<T extends string>({
   wert,
   onWahl,
   name = titel,
+  hilfe,
 }: {
   titel: string;
   werte: [T, string][];
   wert: T;
   onWahl: (w: T) => void;
   name?: string;
+  hilfe?: string;
 }) {
   return (
     <fieldset className="lektion-wahl">
       <legend>
         <Text text={titel} />
+        {hilfe && (
+          <span className="lektion-info" title={hilfe} aria-label={hilfe} tabIndex={0}>
+            ⓘ
+          </span>
+        )}
       </legend>
       {werte.map(([w, text]) => (
         <label
@@ -218,19 +223,34 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     const i = id.current;
     if (i) void vorbereitungApi.stand(i).then((st) => i === id.current && Array.isArray(st?.zeilen) && setZeilen(st.zeilen), () => {});
   };
+  const [fehler, setFehler] = useState<string | null>(() =>
+    wieder?.fehler ? vorbereitungFehler(wieder.fehler, was) : null,
+  );
+  // NO2b: a stalled preparation reports its reason to the error mark in the header without popping up.
+  const [warnung, setWarnung] = useState<string | null>(null);
   const klein = useSyncExternalStore(lektionFenster.abonniere, () => lektionFenster.klein(schluessel));
   // NO7: while its check questions are open the run needs him („braucht dich“, „Beantworten“).
   const fragt = useSyncExternalStore(messen.abonniere, () => !!schluessel && messen.wartet(schluessel));
-  // Put away and no run any more: it ended in an error or a question, so the header says it waits.
-  const stand = lauf?.art === "bereit" ? "bereit" : lauf && fragt ? "wartet" : lauf ? "laeuft" : klein ? "wartet" : null;
+  // NO2b: failed or stalled preparations blink red in the header mark instead of popping open.
+  const fehlerGrund = fehler ?? (lauf?.art === "liest" ? warnung : null);
+  const stand = lauf?.art === "bereit"
+    ? "bereit"
+    : lauf?.art === "liest" && warnung
+      ? "fehler"
+      : lauf && fragt
+        ? "wartet"
+        : lauf
+          ? "laeuft"
+          : fehler
+            ? "fehler"
+            : klein
+              ? "wartet"
+              : null;
   // VH2: the header lists every run with its ID and how far its steps are.
   const fertig = zeilen.filter((z) => z.stand === "fertig").length;
   useEffect(
-    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length, schritte: zeilen.map(({ text, stand }) => ({ text, stand })) }),
-    [stand, was, schluessel, fertig, zeilen, lauf],
-  );
-  const [fehler, setFehler] = useState<string | null>(() =>
-    wieder?.fehler ? vorbereitungFehler(wieder.fehler, was) : null,
+    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length, schritte: zeilen.map(({ text, stand }) => ({ text, stand })), fehler: fehlerGrund }),
+    [stand, was, schluessel, fertig, zeilen, lauf, fehlerGrund],
   );
   const begonnen = useRef(false);
   const gelaufen = useRef(false);
@@ -277,10 +297,10 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
 
   // Closing unmounts the window; its cleanup above aborts and goes back.
   const zu = () => lektionFenster.schliesse(schluessel);
-  // The cross, Esc and a click beside the window: while a preparation runs or is ready they only put
-  // the window away, he gets it back from the header; "Abbrechen" is the way to stop it.
+  // The cross, Esc and a click beside the window: while a preparation runs, is ready or failed
+  // they only put the window away, he gets it back from the header; "Abbrechen" stops it.
   const ablegen = () => {
-    if (!lauf) return zu();
+    if (!lauf && !fehler) return zu();
     (document.activeElement as HTMLElement | null)?.blur();
     lektionFenster.setzeKlein(true, schluessel);
   };
@@ -291,11 +311,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     id.current = null;
     setZeilen([]);
+    setWarnung(null);
     setLauf(null);
   }
 
   async function los(wunsch: W) {
     setFehler(null);
+    setWarnung(null);
     // A previous failed run is done; this Los starts a new one.
     if (id.current) void vorbereitungApi.weg(id.current).catch(() => {});
     const neu = neueId();
@@ -306,8 +328,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setGemerkt(wunsch);
     abgebrochen.current = false;
     gelaufen.current = true;
-    // NO2: after Los he stays where he is; the mark in the header shows how far it is and says „Los“.
-    lektionFenster.setzeKlein(true, schluessel);
+    // NO2b: stay visible in the window after Los; only Minimieren/× puts it up into the header mark.
     setLauf({
       art: "liest",
       text: "",
@@ -422,24 +443,21 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }
   }
 
-  return { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
+  return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
 }
 
 /**
- * The window "Lektion erstellen" (0.7, A5; entwuerfe/v0.7/ablaeufe, "Lektion" and "Aus dem
- * Cortex starten"): pages Quellen, Stil, Start, one main button at the bottom right that is
- * Weiter, then Los, then Go. Los prepares in the window until "Bereit"; Go makes the new
- * whiteboard, opens it and starts step one. Everything it decides comes from the core (K4).
+ * The single-sheet window "Lektion erstellen" (NO2b, template 8. 12.): sources, chapters of chosen
+ * PDFs, style and model on one sheet, one main button at the bottom right (Los, then Minimieren,
+ * then Go). Errors and timeouts blink in the header mark instead of popping the window open.
  */
 export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?: string }) {
-  const [seite, setSeite] = useState(wo.seite === "start" ? START : 0);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
   const [suche, setSuche] = useState("");
   const [was, setWas] = useState(wo.was ?? "");
   // #1337: ticked chapters or pages per chosen PDF; none means the whole file.
-  // Held here, not in the picker: it is unmounted on Weiter, in the search and on unticking.
   const [wahlen, setWahlen] = useState<Record<string, KapitelWahl>>({});
   const [stil, setStil] = useState<LektionStil>(
     (wo.wieder?.wunsch as LektionWunsch | undefined)?.stil ?? {
@@ -450,7 +468,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   );
   // MW1: model and thinking level for this lesson only; the choice goes with every Los of it.
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt, setGemerkt } =
+  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt } =
     useVorbereiten<LektionWunsch>(
       { ...lektionApi, vorbereiten: (w, k, s, g, a, v) => lektionApi.vorbereiten(w, k, s, g, a, v, modell) },
       "Lektion",
@@ -621,65 +639,55 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const zeilen = kernZeilen.length
     ? kernZeilen.filter((z) => z.stand !== "offen").map((z) => ({ text: z.stand === "laeuft" ? `${z.text} …` : z.text, fertig: z.stand === "fertig" }))
     : geraten;
-  // Never quietly: an error, his question or a hang bring the window back at once. A run that
-  // came back interrupted after a start waits in the header instead (VH1): it is not new.
-  const ersterFehler = useRef(fehler);
+  // NO2b: a stalled preparation shows on the header's error mark instead of popping the window open.
   useEffect(() => {
-    if ((fehler && fehler !== ersterFehler.current) || haengt) lektionFenster.setzeKlein(false, schluessel);
-  }, [fehler, haengt, schluessel]);
-  // A plan prepared for other pages is not the one Go may take: back on them, Los comes again.
-  const gehe = (i: number) => {
-    setSeite(i);
-    if (i < START) {
-      setLauf(null);
-      setGemerkt(undefined);
-    }
-  };
-  // A run brought back keeps his wish of then (VH1); the pages may not show all of it.
+    setWarnung(haengt ? `${modellKurz(modellName)} antwortet seit ${stilleSek} s nicht.` : null);
+  }, [haengt, modellName, stilleSek]);
+  // A run brought back keeps his wish of then (VH1); the sheet may not show all of it.
   const wunschLos = gemerkt ?? wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;
   const haupt =
-    seite < START
+    lauf?.art === "bereit"
       ? {
-          text: "Weiter",
-          aus: seite === 0 && ohneZiel,
-          tu: () => gehe(seite + 1),
+          text: unfertig ? `Mit ${abschnitte!.bereit} von ${abschnitte!.geplant} starten` : "Go",
+          aus: false,
+          tu: () =>
+            void go(
+              wunschLos,
+              weg
+                ? {
+                    ...lauf.v,
+                    plan: {
+                      ...lauf.v.plan,
+                      fragen: lauf.v.plan.fragen?.map(
+                        ({ gewaehlt: _, weiss_nicht: __, ...f }) => f,
+                      ),
+                    },
+                  }
+                : lauf.v,
+            ),
         }
-      : lauf?.art === "bereit"
-        ? {
-            text: unfertig ? `Mit ${abschnitte!.bereit} von ${abschnitte!.geplant} starten` : "Go",
-            aus: false,
-            tu: () =>
-              void go(
-                wunschLos,
-                weg
-                  ? {
-                      ...lauf.v,
-                      plan: {
-                        ...lauf.v.plan,
-                        fragen: lauf.v.plan.fragen?.map(
-                          ({ gewaehlt: _, weiss_nicht: __, ...f }) => f,
-                        ),
-                      },
-                    }
-                  : lauf.v,
-              ),
-          }
-        : lauf?.art === "liest"
-          ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
-            { text: "Minimieren", aus: false, tu: ablegen }
-          : {
-              text: "Los",
-              aus: liest || ohneZiel,
-              tu: () => {
-                setWeg(false);
-                void los(wunschLos);
-              },
-            };
+      : lauf?.art === "liest"
+        ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
+          { text: "Minimieren", aus: false, tu: ablegen }
+        : {
+            text: "Los",
+            aus: liest || (ohneZiel && !gemerkt),
+            tu: () => {
+              setWeg(false);
+              void los(wunschLos);
+            },
+          };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
+  // NO2b: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
+  useEffect(() => {
+    const hatFehler = !!fehler || haengt;
+    lektionFenster.setzeWiederholen(schluessel, hatFehler ? () => { abbrechen(); void los(wunschLos); } : null);
+    lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
+  });
 
   const zusammen = [
     gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
@@ -792,21 +800,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       </header>
       <p className="lektion-erklaert">Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.</p>
       <div className="lektion-rumpf">
-        <ol className="lektion-schiene" aria-label="Seiten">
-          {SEITEN.map((t, i) => (
-            <li key={t} aria-current={i === seite ? "step" : undefined}>
-              <button
-                type="button"
-                disabled={liest || (i > 0 && ohneZiel)}
-                onClick={() => gehe(i)}
-              >
-                {i + 1}&nbsp; {t}
-              </button>
-            </li>
-          ))}
-        </ol>
         <div className="lektion-seite">
-          {seite === 0 && (
+          {!lauf ? (
             <>
               <input
                 type="search"
@@ -846,25 +841,6 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   </ul>
                 </details>
               )}
-              <label className="lektion-titel" htmlFor="lektion-was">
-                Welcher Teil? (leer = alles)
-              </label>
-              <input
-                id="lektion-was"
-                type="text"
-                autoFocus
-                value={was}
-                placeholder="Kapitel 2, Gaußsches Gesetz"
-                onChange={(e) => setWas(e.target.value)}
-              />
-            </>
-          )}
-          {seite === 1 && (
-            <>
-              {/* QE1: each chosen PDF one after the other, its chapters or pages to tick. */}
-              {pdfs.length === 0 && (
-                <p className="gedaempft">Keine PDF gewählt. Der Tutor nimmt die Quellen ganz.</p>
-              )}
               {pdfs.map((q) => (
                 <section key={q.datei} className="lektion-pdf" aria-label={name(q.pfad)}>
                   <p className="lektion-titel">{name(q.pfad)}</p>
@@ -875,39 +851,49 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   />
                 </section>
               ))}
-            </>
-          )}
-          {seite === 2 && (
-            <>
+              {(pdfs.length === 0 || !!wo.was) && (
+                <>
+                  <label className="lektion-titel" htmlFor="lektion-was">
+                    {gewaehlt.size === 0 ? "Thema" : "Thema (optional)"}
+                  </label>
+                  <input
+                    id="lektion-was"
+                    type="text"
+                    value={was}
+                    placeholder="Kapitel 2, Gaußsches Gesetz"
+                    onChange={(e) => setWas(e.target.value)}
+                  />
+                </>
+              )}
               <Wahl
+                hilfe="Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache."
                 titel="Sprache"
-                werte={SPRACHE}
+                werte={mitZeichen(SPRACHE, ["🙂", "📘", "🎓"])}
                 wert={stil.sprache}
                 onWahl={(sprache) => setStil({ ...stil, sprache })}
               />
               <Wahl
+                hilfe="„Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden."
                 titel="Nähe zum Skriptum"
-                werte={NAEHE}
+                werte={mitZeichen(NAEHE, ["📄", "➕", "🗺"])}
                 wert={stil.naehe}
                 onWahl={(naehe) => setStil({ ...stil, naehe })}
               />
               <Wahl
+                hilfe="Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus."
                 titel="Wie genau"
-                werte={GENAU}
+                werte={mitZeichen(GENAU, ["⚡", "✔", "🔬"])}
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
               <fieldset className="lektion-wahl">
-                <legend>Modell</legend>
                 <LektionModellwahl wert={modell} onWahl={setModell} />
               </fieldset>
             </>
-          )}
-          {seite === START && (
+          ) : (
             <>
               <p>{zusammen}</p>
-              {lauf && (
-                <div className="lektion-fortschritt">
+              <div className="lektion-fortschritt">
                   {lauf.art === "liest" && <Nebel />}
                   {/* LP1: two honest bars, the whole run and the step now; full only when done. */}
                   <div className="lektion-balken-zeile">
@@ -1017,7 +1003,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                               type="button"
                               onClick={() => {
                                 abbrechen();
-                                gehe(SEITEN.indexOf("Stil"));
+                                setFehler(null);
                               }}
                             >
                               Anderes Modell
@@ -1105,7 +1091,6 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     <p className="gedaempft">Fragen übersprungen.</p>
                   )}
                 </div>
-              )}
             </>
           )}
           {fehler && (
@@ -1127,13 +1112,6 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             Abbrechen
           </button>
         )}
-        <button
-          type="button"
-          disabled={seite === 0 || liest}
-          onClick={() => gehe(seite - 1)}
-        >
-          Zurück
-        </button>
         <button
           type="button"
           className="primaer"
