@@ -410,6 +410,8 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
     expect(wurzel.querySelector(".home-alle")).toBeNull();
     expect(wurzel.textContent).not.toContain("Als Liste");
+    // Year view uses the same centred chain container as the week view (NO5b).
+    expect(abschnitt("home-woche").querySelector(".home-woche-kette .lichterkette")).toBeTruthy();
     const wochen = abschnitt("home-woche").querySelectorAll(".lk-licht");
     expect(wochen.length).toBe(wahl.options.length);
     await act(async () => wochen[wochen.length - 1].dispatchEvent(new MouseEvent("click", { bubbles: true })));

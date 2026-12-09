@@ -146,6 +146,9 @@ export function Lichterkette({
   const gewaehlt = lichter.findIndex((l) => l.id === offen);
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt, je) : null;
+  const gr = g ? (g.fest ? 18 : radius(g.gewicht, zuTun)) : 0;
+  // Clear the point radius, its label, and (in the year view) the "0/10" line plus the card's tip.
+  const karteAbstand = gr + (g?.marke && g?.stand ? 50 : 34);
   return (
     <figure ref={setRahmen} className="lichterkette" data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
       <button type="button" className="lk-info" aria-label="Was die Zeichen bedeuten" aria-expanded={legende} onClick={() => setLegende(!legende)}>
@@ -271,7 +274,7 @@ export function Lichterkette({
           aria-label={g.titel}
           key={g.id}
           // Right below its point and tied to it, laid over what is underneath.
-          style={{ borderColor: g.farbe, left: `clamp(150px, ${(go.x / weite) * 100}%, calc(100% - 150px))`, top: `${((go.y + 44) / hoehe) * 100}%` }}
+          style={{ borderColor: g.farbe, left: `clamp(150px, ${(go.x / weite) * 100}%, calc(100% - 150px))`, top: `${((go.y + karteAbstand) / hoehe) * 100}%` }}
         >
           <div className="lk-karte-kopf">
             {g.fach && (

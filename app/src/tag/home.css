@@ -106,6 +106,7 @@
 
 /* ---- The weeks ---- */
 .home-wochen {
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--s6);
@@ -510,7 +511,7 @@ button.home-kal-tag:hover {
   gap: var(--s2);
 }
 .home-schilder > span {
-  padding: 0 var(--s3);
+  padding: 2px var(--s3);
   border: 1px solid var(--rule);
   border-radius: 999px;
   font-size: var(--t-xs);
@@ -520,16 +521,20 @@ button.home-kal-tag:hover {
   border-color: var(--accent);
   color: var(--ink);
 }
-/* The greeting takes the room above the line, an empty part the same below, so the line stays in
-   the middle. The sign for the legend sits in the bottom right corner of the whole week. */
+/* The line stays in the middle of its pane (both week and year). With the greeting above it, an
+   empty part takes the same room below; the legend button sits in the bottom right of the pane. */
 .home-woche-kette {
   position: relative;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: center;
   min-height: max(340px, calc(100vh - 620px));
 }
-.home-woche-kette::after {
+.home-woche-kette:has(> .home-gruss) {
+  justify-content: flex-start;
+}
+.home-woche-kette:has(> .home-gruss)::after {
   content: "";
   flex: 1 1 0;
 }

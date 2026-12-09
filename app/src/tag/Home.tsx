@@ -661,10 +661,10 @@ export function HomeHeute({
                   {wocheBlock(wochen.find((w) => w.ab === kw)!, 0, true)}
                 </>
               ) : (
-                <>
+                <section className="home-woche home-woche-kette" aria-label="Jahresplanung">
                   {/* The year: the line of all weeks, like the week (8. 12.). */}
                   <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
-                </>
+                </section>
               )}
             </div>
           )}
