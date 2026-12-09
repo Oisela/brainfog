@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
-import { DATEI_OEFFNEN, EXPLORER_GEMERKT } from "./oeffnen";
+import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
@@ -76,6 +76,8 @@ function ablageVon(el: Element | null): Ort | null {
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [vaults, setVaults] = useState<DateiVault[] | null>(null);
   const [baeume, setBaeume] = useState<Record<string, Baum>>({});
+  const baeumeRef = useRef(baeume);
+  baeumeRef.current = baeume;
   const [fehler, setFehler] = useState<string | null>(null);
   const [langsam, setLangsam] = useState(false);
   const [start] = useState(gemerkt);
@@ -116,7 +118,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   });
 
   useEffect(() => {
-    const oeffne = (e: Event) => setOffen((e as CustomEvent<{ vault: string; datei: Datei }>).detail);
+    const oeffne = (e: Event) => {
+      const { vault, kennung } = (e as CustomEvent<{ vault: string; kennung: string }>).detail;
+      // Looked up by ID, so a file renamed since it was remembered opens under its new name.
+      const datei = baeumeRef.current[vault]?.dateien.find((d) => d.kennung === kennung) ?? ohnePfad(kennung);
+      setOffen({ vault, datei });
+    };
     window.addEventListener(DATEI_OEFFNEN, oeffne);
     return () => window.removeEventListener(DATEI_OEFFNEN, oeffne);
   }, []);
@@ -142,7 +149,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       setOffen((o) => {
         if (!o) return o;
         const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-        return frisch ? { vault: o.vault, datei: frisch } : o;
+        // A file known only by its ID (`ohnePfad`) that is no longer there is not shown.
+        return frisch ? { vault: o.vault, datei: frisch } : o.datei.pfad ? o : null;
       });
     } catch (e) {
       setFehler(String(e));
@@ -668,6 +676,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       );
     }
     const { vault, datei } = offen;
+    if (!datei.pfad) return null;
     if (!datei.da) {
       return <p className="gedaempft explorer-leer">Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.</p>;
     }

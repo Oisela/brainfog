@@ -8,6 +8,7 @@ import type { Datei } from "../../../typen/Datei";
 import type { ExplorerApi } from "./api";
 import { Explorer } from "./Explorer";
 import { letzteDatei } from "../schreiben/letzteDatei";
+import { oeffneInDateien } from "./oeffnen";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => false,
@@ -39,11 +40,16 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 
 const datei = (pfad: string): Datei => ({ kennung: `id-${pfad}`, pfad, art: null, cortex: null, herkunft: null, da: true });
 
+const geschrieben: string[] = [];
+
 function api(): ExplorerApi {
   const feste: Record<string, unknown> = {
     vaults: async () => [{ id: "a", name: "Studium", pfad: "/uni" }],
-    baum: async () => ({ dateien: [datei("T3/Essay.md"), datei("T3/Leer.md")], ordner: ["T3"], cortex: [], verschieben: ["T3"] }),
+    baum: async () => ({ dateien: [datei("T3/Essay.md"), datei("T3/Leer.md"), { ...datei("T3/Umbenannt.md"), kennung: "K1" }], ordner: ["T3"], cortex: [], verschieben: ["T3"] }),
     textLesen: async () => "Erster Satz.",
+    textSchreiben: async (_v: string, _d: string, _vorher: string, text: string) => {
+      geschrieben.push(text);
+    },
     vorschlaege: async () => [],
     whiteboards: async () => [],
     rueckverweise: async () => [],
@@ -58,6 +64,7 @@ let wurzel: HTMLElement;
 
 beforeEach(() => {
   localStorage.clear();
+  geschrieben.length = 0;
   vi.mocked(invoke).mockClear();
   wurzel = document.createElement("div");
   document.body.append(wurzel);
@@ -112,6 +119,31 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     for (let i = 0; i < 100 && !wurzel.querySelector(".cm-content"); i++) await warte(20);
     const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
     act(() => view.dispatch({ changes: { from: 0, insert: "Neu. " } }));
-    expect(letzteDatei()).toEqual({ vault: "a", datei: datei("T3/Essay.md") });
+    expect(letzteDatei()).toEqual({ vault: "a", kennung: "id-T3/Essay.md" });
+  });
+
+  it("saves the typed text before the coach thinks it over, so the verdict is not stale at once", async () => {
+    await oeffne("Essay.md");
+    for (let i = 0; i < 100 && !wurzel.querySelector(".cm-content"); i++) await warte(20);
+    const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
+    act(() => view.dispatch({ changes: { from: 0, insert: "Neu. " } }));
+    expect(geschrieben).toEqual([]);
+    await klick(knopf("Überdenken"));
+    expect(geschrieben).toEqual(["Neu. Erster Satz."]);
+    const ueber = vi.mocked(invoke).mock.calls.findIndex((c) => String(c[0]).startsWith("schreiben_ueberdenken"));
+    expect(ueber).toBeGreaterThanOrEqual(0);
+  });
+
+  it("opens the remembered file under its new name after a rename", async () => {
+    const offen = () => wurzel.querySelector("article.explorer-md")?.getAttribute("aria-label");
+    // Remembered as "Essay.md" before he renamed it; only the ID was kept. Dateien not up yet:
+    oeffneInDateien("a", "K1");
+    await act(async () => root.render(<Explorer api={api()} />));
+    expect(offen()).toBe("Umbenannt.md");
+    // Dateien already up:
+    await act(async () => oeffneInDateien("a", "id-T3/Leer.md"));
+    expect(offen()).toBe("Leer.md");
+    await act(async () => oeffneInDateien("a", "weg"));
+    expect(offen()).toBeUndefined();
   });
 });

@@ -3488,3 +3488,22 @@ fn a_semicolon_inside_a_feynman_point_keeps_it_whole() {
         ["a; b", "c"]
     );
 }
+
+/// Prüfer #288, Kann 3: an exercise names its topic by the sheet, in the sheet's own Cortex when
+/// the wish carries none (NO7, „Messen“).
+#[test]
+fn an_exercise_finds_cortex_and_name_of_its_sheet_without_a_cortex_in_the_wish() {
+    let (_d, _drive, v, blatt) = vault();
+    let mut w = wunsch(&blatt, true, true);
+    assert_eq!(
+        cortex_und_name(&v, &w).unwrap(),
+        Some(("T3".into(), "Blatt 5".into()))
+    );
+    w.cortex = None;
+    assert_eq!(
+        cortex_und_name(&v, &w).unwrap().map(|(_, n)| n),
+        Some("Blatt 5".into())
+    );
+    w.blatt = Id::new().to_string();
+    assert_eq!(cortex_und_name(&v, &w).unwrap(), None);
+}

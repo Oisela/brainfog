@@ -9,5 +9,5 @@
 # Oberfläche aus dem UI-Entwicklermodus (3. und 4. 12.): bewusst so gebaut, er bessert dort nach.
 leer | einstellungen | akzent-punkt | Farbpunkte der Akzentfarbe: die Farbe ist das Symbol, der Name steht im aria-label
 ueberlappung | dateien-neu | notiz-info-link-knopf | Rückverweis-Knopf liegt neben „Zustimmen“ (Entwurf von Alessio), im Dev-Modus nachzumessen
-ueberlappung | dateien-neu | explorer-alle ↔ button[type="button"] | Das Fenster „Neu“ liegt gewollt über der Seite, auch über der Coach-Zeile der offenen Datei mit „Auftrag“ und „Üben“ (NO10)
-ueberlappung | dateien-neu | button ↔ button[type="button"].verweis | „Zustimmen“ im Fenster „Neu“ liegt über „Üben“ der Coach-Zeile darunter, wie oben (NO10)
+ueberlappung | dateien-neu | ↔ button[type="button"][data-testid="coach-stufe- | Das Fenster „Neu“ liegt gewollt über der Seite, auch über der Coach-Zeile der offenen Datei mit „Auftrag“ und „Üben“ (NO10)
+ueberlappung | dateien-neu | ↔ button[type="button"].verweis[data-testid="coach-ueben"] | „Zustimmen“ im Fenster „Neu“ liegt über „Üben“ der Coach-Zeile darunter, wie oben (NO10). Nur Knöpfe der Coach-Zeile, Überlappungen im Fenster selbst fallen weiter auf

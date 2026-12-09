@@ -67,7 +67,7 @@ export function CoachZeile({
       <span className="coach-name">Coach</span>
       <span className="auswahl" role="group" aria-label="Stufe">
         {COACH_STUFEN.map((s) => (
-          <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)}>
+          <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)} data-testid={`coach-stufe-${s.id}`}>
             {s.titel}
           </button>
         ))}
@@ -157,7 +157,7 @@ export function CoachZeile({
         </span>
       )}
       {onRand && (
-        <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")}>
+        <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")} data-testid="coach-ueben">
           Üben{uebenAnzahl ? ` (${uebenAnzahl})` : ""}
         </button>
       )}

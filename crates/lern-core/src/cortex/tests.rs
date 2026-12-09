@@ -326,3 +326,13 @@ fn an_unreadable_exam_folder_is_named_inside_the_vault_only() {
         d.hinweise
     );
 }
+
+#[test]
+fn the_vault_root_is_cut_from_error_texts_with_either_separator() {
+    let win = std::path::Path::new(r"C:\Users\x\vault");
+    let t = super::ohne_wurzel(r"C:\Users\x\vault\T3\pruefungen: Zugriff verweigert", win);
+    assert_eq!(t, r"T3\pruefungen: Zugriff verweigert");
+    let unix = std::path::Path::new("/home/x/vault");
+    let t = super::ohne_wurzel("/home/x/vault/T3/pruefungen: denied", unix);
+    assert_eq!(t, "T3/pruefungen: denied");
+}
