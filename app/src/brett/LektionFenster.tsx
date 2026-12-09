@@ -5,6 +5,7 @@ import {
   laufSpeicher,
   lektionApi,
   merkeAbspiel,
+  merkeBrettWunsch,
   lektionFenster,
   plan,
   planWeiter,
@@ -23,6 +24,7 @@ import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
+import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -464,6 +466,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       const b = await (runde.current = api.go(wunsch, v.plan, v.chat, id.current ?? undefined));
       begonnen.current = true;
       if (id.current) laufSpeicher.weg(id.current);
+      const w = wunsch as { cortex?: string | null; dateien?: string[]; blatt?: string; was?: string; aufgaben?: string };
+      merkeBrettWunsch(b.kopf.id, {
+        cortex: w.cortex ?? undefined,
+        ...(w.blatt ? { datei: w.blatt, uebung: true } : { dateien: w.dateien, was: w.was || b.kopf.titel, uebung: was === "Übung" }),
+      });
       tutorBrett.setze({ art: "brett", brett: b.kopf.id, titel: b.kopf.titel });
       await freiSteuerung.frisch();
       lektionFenster.schliesse(schluessel);
@@ -1150,6 +1157,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           {fehler && (
             <p className="fehler" role="alert">
               {fehler}
+              {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehler) && (
+                <>
+                  {" "}
+                  <a className="verweis" href={hashFuer("verbindungen")} onClick={ablegen}>
+                    Zu den Verbindungen
+                  </a>
+                </>
+              )}
             </p>
           )}
         </div>

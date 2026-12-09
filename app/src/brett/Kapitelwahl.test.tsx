@@ -59,6 +59,13 @@ it("ticking chapters shows what the window holds and reports the ranges", async 
     );
   await zeige();
   const boxen = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  // Top-level chapters start collapsed; clicking the arrow reveals subchapters.
+  expect(boxen().map((b) => b.parentElement!.textContent)).toEqual([
+    "Kapitel 1S. 1–3",
+    "Kapitel 2S. 4–5",
+    "Kapitel 3S. 6",
+  ]);
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Kapitel 1 aufklappen"]')!.click());
   expect(boxen().map((b) => b.parentElement!.textContent)).toEqual([
     "Kapitel 1S. 1–3",
     "1.1 LadungS. 2–3",
@@ -75,11 +82,11 @@ it("ticking chapters shows what the window holds and reports the ranges", async 
     { von: 1, bis: 3 },
     { von: 6, bis: 6 },
   ]);
-  // Mounted anew with the same choice (Weiter, Zurück): it shows ticked again.
+  // Mounted anew with the same choice (Weiter, Zurück): top-level chapters show ticked again.
   act(() => root.unmount());
   root = createRoot(host);
   await zeige();
-  expect(boxen().map((b) => b.checked)).toEqual([true, true, false, true]);
+  expect(boxen().map((b) => b.checked)).toEqual([true, false, true]);
 });
 
 it("without bookmarks only the pages", async () => {
@@ -130,7 +137,7 @@ it("QE2: without any outline a click lets the model read it, a failure shows its
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("keine Gliederung erkannt");
   await act(async () => knopf().click());
   expect(erkennen).toHaveBeenCalledWith("D");
-  expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(4);
+  expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(3);
   expect(host.textContent).toContain("vom Modell aus den ersten Seiten erkannt");
   // An outline is there: no second call to offer.
   expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("vom Modell erkennen"))).toBe(false);
@@ -153,6 +160,7 @@ it("VB1: adds hierarchical chapter numbers to unnumbered bookmarks while skippin
   await act(async () =>
     root.render(<Kapitelwahl datei="D" onWahl={() => {}} laden={async () => ohneNummern} />),
   );
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="1 Elektrostatik aufklappen"]')!.click());
   const eintraege = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(
     (b) => b.parentElement!.textContent,
   );

@@ -9,7 +9,7 @@ import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
 import { chat, spricht } from "./chat";
 import { halten } from "./halten";
-import { abonniereDran, LEKTION_WEITER, plan, planDran, planWeiter } from "./lektion";
+import { abonniereDran, halteBrett, istBrettGestoppt, LEKTION_WEITER, plan, planDran, planWeiter, starteBrett } from "./lektion";
 import { tempo } from "./tempo";
 import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatzMitTheorie } from "./uebung";
 import { werkzeug } from "./werkzeug";
@@ -187,7 +187,10 @@ export function BrettAbspielen({
     if (angehalten) lief.current = Date.now() - beginn.current;
   }, [angehalten]);
   useEffect(() => {
-    if (!akt || spiel.ruht || angehalten || gehalten) return;
+    if (istBrettGestoppt(echt.id)) chat.setze({ angehalten: true, halt: true });
+  }, [echt.id]);
+  useEffect(() => {
+    if (!akt || spiel.ruht || angehalten || gehalten || istBrettGestoppt(echt.id)) return;
     // The step stands until its sentence is said (`spricht`: the voice, or the time to read it) and
     // its line is written; the sentence waits for a line its signs point into, like the signs.
     const ende = new AbortController();
@@ -285,8 +288,8 @@ export function BrettAbspielen({
   const hoert = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [hinweis, setHinweis] = useState<string | null>(null);
   // A block plays and goes on by itself (LA1): while it plays or the tutor prepares the next one, the
-  // one button, Enter and Space say "Anhalten"; stopped, they say "Weiter".
-  const lauft = !!block && !halt && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
+  // one button, Enter and Space say "Anhalten" and pause playback/voice right away; paused, they say "Weiter".
+  const lauft = !!block && !halt && !angehalten && !gehalten && hoert && ((!fertig && !bestaetigt) || legt);
   const weiter = () => {
     // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
     // T6d, point 7: an open question comes first, the frame waits for its answer.
@@ -297,8 +300,16 @@ export function BrettAbspielen({
       return setHinweis("Beantworte zuerst die Frage.");
     }
     if (lauft) {
-      chat.setze({ halt: true });
+      halteBrett(stand.id);
+      freiSteuerung.gestoppt = freiSteuerung.runde();
+      chat.setze({ halt: true, angehalten: !fertig });
       if (legt && abbrechbar) freiSteuerung.abbrechen();
+      return;
+    }
+    if (angehalten && !fertig) {
+      starteBrett(stand.id);
+      freiSteuerung.gestoppt = null;
+      chat.setze({ angehalten: false, halt: false });
       return;
     }
     // Read now, not from the last render: a second Enter right after the first must not send again.
@@ -331,6 +342,8 @@ export function BrettAbspielen({
       else {
         setHinweis(null);
         // "Weiter" after a stop: the lesson runs by itself again.
+        starteBrett(stand.id);
+        freiSteuerung.gestoppt = null;
         if (halt) chat.setze({ halt: false });
         if (planDran(stand.id)) planWeiter(stand.id).catch((f) => setHinweis(String(f)));
         // Confirmed once, even if he asks for the next block again.
@@ -362,19 +375,19 @@ export function BrettAbspielen({
   const weiterJetzt = useRef(weiter);
   weiterJetzt.current = weiter;
   const los = useRef(() => weiterJetzt.current()).current;
-  const frei = fertig && !legt && hoert;
+  const frei = (fertig || angehalten) && !legt && hoert;
   // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.
   const selbst = useRef<string | null>(null);
   useEffect(() => {
-    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig) return;
+    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
     if (selbst.current === block.id || geschrieben.current === block.id) return;
     if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
     selbst.current = block.id;
     weiterJetzt.current();
-  }, [block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
+  }, [echt.id, block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
   useEffect(() => {
-    const titel = !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
+    const titel = angehalten && !fertig ? "Weiter abspielen" : !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
     chat.setze({
       weiter: fragtAnsatz
         ? null
@@ -392,7 +405,7 @@ export function BrettAbspielen({
               ? { frei: true, titel: "Die Frage auslassen", los }
               : null,
     });
-  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, lauft]);
+  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, angehalten, lauft]);
   // A step's circle and arrow stand on through the next step at the same tile ("circle, arrow,
   // insert, then gone", test point 6), unless that one circles there too (UZ1).
   const bleibt = (j: number) => !!akt && zeichenBleiben(akt.schritte, j);

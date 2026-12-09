@@ -76,22 +76,23 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     await rechts(raum());
     const menue = box.querySelector<HTMLElement>(".flaechen-menue")!;
     expect(menue.style.left).toBe("50px");
-    expect([...menue.querySelectorAll("[role=group]")].map((g) => g.getAttribute("aria-label"))).toEqual(["Hinzufügen", "Bearbeiten", "Ansicht"]);
-    expect(menue.querySelectorAll("[role=separator]")).toHaveLength(2);
+    expect([...menue.querySelectorAll("[role=group]")].map((g) => g.getAttribute("aria-label"))).toEqual(["Hinzufügen", "Starten", "Bearbeiten", "Ansicht"]);
+    expect(menue.querySelectorAll("[role=separator]")).toHaveLength(3);
     const zeilen = [...menue.querySelectorAll("[role^='menuitem']")];
     expect(zeilen.map((z) => z.textContent)).toEqual([
-      "Karte hinzufügen", "Notiz aus Cortex hinzufügen", "Medien aus Cortex hinzufügen", "Gruppe erstellen",
+      "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Notiz / MD-Datei hinzufügen", "PDF / Bild hinzufügen", "Gruppe erstellen",
+      "Lektion erstellen", "Übung erstellen",
       "Rückgängig", "Einfügen", "Am Raster ausrichten", "An Objekten ausrichten", "Nur Leseansicht",
     ]);
     expect(zeilen.every((z) => z.querySelector("svg"))).toBe(true);
     expect(box.textContent).not.toContain("Webseite");
     // Nothing to take back yet: "Rückgängig" is skipped by the arrow keys.
     expect(zeile("Rückgängig").disabled).toBe(true);
-    expect(document.activeElement).toBe(zeile("Karte hinzufügen"));
+    expect(document.activeElement).toBe(zeile("Text einfügen"));
     await taste("ArrowUp");
     expect(document.activeElement).toBe(zeile("Nur Leseansicht"));
     await taste("ArrowDown");
-    expect(document.activeElement).toBe(zeile("Karte hinzufügen"));
+    expect(document.activeElement).toBe(zeile("Text einfügen"));
     await taste("Escape");
     expect(box.querySelector(".flaechen-menue")).toBeNull();
     await rechts(raum());
@@ -119,8 +120,8 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
       : b === "dateien_baum" ? { dateien: [datei("N1", "T3/Wellen.md"), datei("N2", "T3/Optik.md"), datei("P1", "T3/blatt3.pdf"), datei("X", "T4/Fremd.md", "T4")], ordner: [], cortex: [], verschieben: [] }
       : null);
     await rechts(raum());
-    await klick(zeile("Notiz aus Cortex hinzufügen"));
-    const feld = box.querySelector<HTMLInputElement>('.flaechen-menue input[aria-label="Notiz aus Cortex"]')!;
+    await klick(zeile("Notiz / MD-Datei hinzufügen"));
+    const feld = box.querySelector<HTMLInputElement>('.flaechen-menue input[aria-label="Notiz / MD-Datei"]')!;
     const treffer = () => [...box.querySelectorAll("[role=option]")].map((t) => t.textContent);
     await vi.waitFor(() => expect(treffer()).toEqual(["Optik.md", "Wellen.md"]));
     await act(async () => {
@@ -140,13 +141,13 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
       : b === "whiteboards_liste" ? [{ id: "W2", titel: "Optik Übersicht", cortex: "T3", zuletzt: "" }, { id: STAND.id, titel: "Dieses", cortex: "T3", zuletzt: "" }]
       : null);
     await rechts(raum());
-    await klick(zeile("Medien aus Cortex hinzufügen"));
+    await klick(zeile("PDF / Bild hinzufügen"));
     const treffer = () => [...box.querySelectorAll<HTMLElement>("[role=option]")];
     await vi.waitFor(() => expect(treffer().map((t) => t.textContent)).toEqual(["blatt3.pdf", "Optik Übersicht"]));
     await klick(treffer()[1]);
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "brett", ziel: "W2" }) });
     await rechts(raum());
-    await klick(zeile("Medien aus Cortex hinzufügen"));
+    await klick(zeile("PDF / Bild hinzufügen"));
     await vi.waitFor(() => expect(treffer()).toHaveLength(2));
     await klick(treffer()[0]);
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "pdf", ziel: "P1" }) });

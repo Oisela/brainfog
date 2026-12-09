@@ -6,7 +6,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useKartenPlatz } from "../../brett/kontrollkarte";
 import { chat, type ChatStand } from "../../brett/chat";
 import { Text } from "../../brett/karten";
-import { planDran, wegBefehl } from "../../brett/lektion";
+import { halteBrett, planDran, starteBrett, wegBefehl } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
@@ -920,8 +920,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   // next answer meets nothing paused, because the pause ends with the voice.
                   if (nurStimme) return leiste.pausiere();
                   freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
-                  if (c.angehalten) chat.setze({ angehalten: false });
-                  else {
+                  const aktBrett = tutorBrett.zustand()?.brett;
+                  if (c.angehalten) {
+                    if (aktBrett) starteBrett(aktBrett);
+                    chat.setze({ angehalten: false, halt: false });
+                  } else {
+                    if (aktBrett) halteBrett(aktBrett);
                     chat.setze({ angehalten: true });
                     if (laeuft) freiSteuerung.abbrechen();
                   }

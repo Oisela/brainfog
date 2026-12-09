@@ -34,13 +34,18 @@ export function schreibtText(stand: AufnahmeZustand["stand"]): string {
   return `Wird aufgeschrieben … Teil ${stand.fertig + 1} von ${stand.gesamt}`;
 }
 
-/** The one sentence of a failure; a missing model comes with the way to fetch it. */
+/** The one sentence of a failure; a missing model or key comes with the direct link to its settings page. */
 export function SpracheFehler({ text, onSchliessen }: { text: string; onSchliessen?: () => void }) {
+  const ziel = fehltModell(text)
+    ? hashFuer("sprache")
+    : /Schlüssel|Verbindung zu ElevenLabs/i.test(text)
+      ? hashFuer("verbindungen")
+      : null;
   return (
     <span className="klein fehler" role="alert" data-testid="sprache-fehler">
       {text}{" "}
-      {fehltModell(text) && (
-        <a className="verweis" href={hashFuer("sprache")}>
+      {ziel && (
+        <a className="verweis" href={ziel}>
           Zu den Einstellungen
         </a>
       )}

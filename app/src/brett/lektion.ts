@@ -648,6 +648,27 @@ function halte(a: Abspiel) {
   a.lauf = undefined;
 }
 
+chat.abonniere(() => {
+  if (chat.zustand().angehalten) {
+    for (const a of abspiele.values()) halte(a);
+  }
+});
+
+/** Remembers the setup wish per created whiteboard so „Neu erstellen (anderes Modell …)“ pre-fills it. */
+const brettWuensche = new Map<string, LektionWo>();
+export const merkeBrettWunsch = (brett: string, wo: LektionWo) => void brettWuensche.set(brett, wo);
+export const brettWunsch = (brett: string): LektionWo | undefined => brettWuensche.get(brett);
+
+/** Boards whose playback stays paused when opened again (from Verlauf or after Anhalten) until „Weiter“. */
+const gestoppteBretter = new Set<string>();
+export const halteBrett = (brett: string) => {
+  gestoppteBretter.add(brett);
+  const a = abspiele.get(brett);
+  if (a) halte(a);
+};
+export const starteBrett = (brett: string) => void gestoppteBretter.delete(brett);
+export const istBrettGestoppt = (brett: string) => gestoppteBretter.has(brett);
+
 /**
  * T6k (decided 5. 12.): one „Weiter“ is one whole tile. From line `a.zeile` the section plays
  * through by itself, each sentence once the one before is said; then it waits for „Weiter“.
@@ -708,6 +729,7 @@ export const abspiel = {
     for (const a of abspiele.values()) halte(a);
     abspiele.clear();
     kacheln.clear();
+    gestoppteBretter.clear();
   },
 };
 

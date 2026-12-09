@@ -238,4 +238,20 @@ describe("PausenUhr in the shell", () => {
     });
     expect(shell().classList.contains("fokus")).toBe(false);
   });
+
+  it("opens the header Timer popup in document.body and switches to Pomodoro without error", async () => {
+    await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
+    const knopf = wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!;
+    await act(async () => knopf.click());
+    const feld = document.body.querySelector<HTMLElement>(".timer-feld");
+    expect(feld).not.toBeNull();
+    expect(feld?.parentElement).toBe(document.body);
+    const tabs = [...feld!.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const pomo = tabs.find((b) => b.textContent === "Pomodoro")!;
+    await act(async () => pomo.click());
+    expect(pomo.getAttribute("aria-selected")).toBe("true");
+    await act(async () => feld!.querySelector<HTMLButtonElement>('[aria-label="Starten"]')!.click());
+    expect(document.body.querySelector(".timer-feld")).not.toBeNull();
+    await act(async () => feld!.querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
+  });
 });

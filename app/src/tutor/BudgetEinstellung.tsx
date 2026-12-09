@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { lies, loesche } from "../einstellungen/speicher";
+import { stimmeGrenzeSetzen, stimmeKosten, type StimmeKosten } from "../sprache/api";
 import type { BudgetZeitraum } from "../../../typen/BudgetZeitraum";
 import { BUDGET_ZIEL_KEY, zeitraumText } from "./gefuehrt/BudgetLink";
 import { tutorBudget, tutorBudgetSetzen, tutorZeitraumStartSetzen } from "./api";
@@ -25,14 +26,21 @@ export function erneuertText(iso: string | null): string {
   return ` Erneuert am ${tag}.`;
 }
 
-/** The hard limit of the tutor, for all devices (`ki.json`). Stored when the field is left or a
- * period is picked, like every setting; there is no save button. */
+const STIMME_ANBIETER = [
+  { id: "elevenlabs", name: "ElevenLabs (Stimme & Hören)" },
+  { id: "gemini_live", name: "Gemini Live (Stimme)" },
+] as const;
+
+/** The hard limit of the tutor, for all devices (`ki.json`), plus monthly voice limits (ElevenLabs / Gemini Live). */
 export function BudgetEinstellung() {
   const { melde } = useGespeichert();
   const [stand, setStand] = useState<Budgetstand | null>(null);
   const [eingabe, setEingabe] = useState("");
   const [zeitraum, setZeitraum] = useState<BudgetZeitraum | null>(null);
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
+  const [stimmeStand, setStimmeStand] = useState<StimmeKosten | null>(null);
+  const [stimmeEingaben, setStimmeEingaben] = useState<Record<string, string>>({});
+  const [stimmeFehler, setStimmeFehler] = useState<Record<string, string | null>>({});
   const feld = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -51,6 +59,18 @@ export function BudgetEinstellung() {
             feld.current?.focus();
           }, 0);
         }
+      },
+      () => {},
+    );
+    stimmeKosten().then(
+      (k) => {
+        if (!aktiv || !k) return;
+        setStimmeStand(k);
+        const felder: Record<string, string> = {};
+        for (const { id } of STIMME_ANBIETER) {
+          if (k[id]) felder[id] = k[id].grenze_usd.toFixed(2);
+        }
+        setStimmeEingaben(felder);
       },
       () => {},
     );
@@ -90,69 +110,127 @@ export function BudgetEinstellung() {
     }
   }
 
+  async function speichereStimme(id: string) {
+    const usd = budgetAusEingabe(stimmeEingaben[id] ?? "");
+    if (usd === null) {
+      setStimmeFehler((f) => ({ ...f, [id]: "Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 12,50." }));
+      return;
+    }
+    if (stimmeStand?.[id] && usd === stimmeStand[id].grenze_usd) return;
+    try {
+      const neu = await stimmeGrenzeSetzen(id, usd);
+      setStimmeStand(neu);
+      if (neu[id]) setStimmeEingaben((g) => ({ ...g, [id]: neu[id].grenze_usd.toFixed(2) }));
+      setStimmeFehler((f) => ({ ...f, [id]: null }));
+      melde(`stimme-${id}`);
+    } catch (err) {
+      setStimmeFehler((f) => ({ ...f, [id]: String(err) }));
+    }
+  }
+
   return (
-    <div className="einstellung" data-testid="tutor-budget">
-      <div className="einstellung-text">
-        <Hilfe name="Budget des Tutors" text="Harte Grenze für alle Geräte, in Dollar, pro Woche, pro Monat oder insgesamt. Den Beginn wählst du selbst, sonst Montag oder der 1. Mit Woche oder Monat gilt sie zu Beginn jedes Zeitraums von vorn. Ein Aufruf, der nicht mehr hineinpasst, läuft nicht.">
-          <label className="einstellung-name" htmlFor="tutor-budget">
-            Budget des Tutors
-          </label>
-        </Hilfe>
-        <span className="klein gedaempft">{`Noch ${stand.rest_usd.toFixed(2)} $${zeitraumText(stand.zeitraum)}, ausgegeben ${stand.ausgegeben_usd.toFixed(2)} $.${erneuertText(stand.erneuert_am)}`}</span>
-        {meldung && (
-          <span className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role="status">
-            {meldung.text}
+    <>
+      <div className="einstellung" data-testid="tutor-budget">
+        <div className="einstellung-text">
+          <Hilfe name="Budget des Tutors" text="Harte Grenze für alle Geräte, in Dollar, pro Woche, pro Monat oder insgesamt. Den Beginn wählst du selbst, sonst Montag oder der 1. Mit Woche oder Monat gilt sie zu Beginn jedes Zeitraums von vorn. Ein Aufruf, der nicht mehr hineinpasst, läuft nicht.">
+            <label className="einstellung-name" htmlFor="tutor-budget">
+              Budget des Tutors
+            </label>
+          </Hilfe>
+          <span className="klein gedaempft">{`Noch ${stand.rest_usd.toFixed(2)} $${zeitraumText(stand.zeitraum)}, ausgegeben ${stand.ausgegeben_usd.toFixed(2)} $.${erneuertText(stand.erneuert_am)}`}</span>
+          {meldung && (
+            <span className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role="status">
+              {meldung.text}
+            </span>
+          )}
+        </div>
+        <div className="einstellung-wert zeile-knoepfe">
+          <GespeichertMarke zeile="budget" />
+          <span className="minuten-feld">
+            <input
+              id="tutor-budget"
+              ref={feld}
+              inputMode="decimal"
+              autoComplete="off"
+              value={eingabe}
+              onChange={(e) => {
+                setEingabe(e.target.value);
+                setMeldung(null);
+              }}
+              onBlur={() => void speichere(eingabe, zeitraum)}
+              onKeyDown={(e) => e.key === "Enter" && void speichere(eingabe, zeitraum)}
+            />
+            <span className="gedaempft">$</span>
           </span>
-        )}
-      </div>
-      <div className="einstellung-wert zeile-knoepfe">
-        <GespeichertMarke zeile="budget" />
-        <span className="minuten-feld">
-          <input
-            id="tutor-budget"
-            ref={feld}
-            inputMode="decimal"
-            autoComplete="off"
-            value={eingabe}
-            onChange={(e) => {
-              setEingabe(e.target.value);
-              setMeldung(null);
-            }}
-            onBlur={() => void speichere(eingabe, zeitraum)}
-            onKeyDown={(e) => e.key === "Enter" && void speichere(eingabe, zeitraum)}
-          />
-          <span className="gedaempft">$</span>
-        </span>
-        <select
-          aria-label="Zeitraum des Budgets"
-          value={zeitraum ?? ""}
-          onChange={(e) => {
-            const zr = (e.target.value || null) as BudgetZeitraum | null;
-            setZeitraum(zr);
-            setMeldung(null);
-            void speichere(eingabe, zr);
-          }}
-        >
-          <option value="woche">pro Woche</option>
-          <option value="monat">pro Monat</option>
-          <option value="">insgesamt</option>
-        </select>
-        {zeitraum && zeitraum === stand.zeitraum && (
           <select
-            aria-label="Beginn des Zeitraums"
-            value={String(stand.zeitraum_start)}
-            onChange={(e) => void speichereStart(e.target.value)}
+            aria-label="Zeitraum des Budgets"
+            value={zeitraum ?? ""}
+            onChange={(e) => {
+              const zr = (e.target.value || null) as BudgetZeitraum | null;
+              setZeitraum(zr);
+              setMeldung(null);
+              void speichere(eingabe, zr);
+            }}
           >
-            {zeitraum === "woche"
-              ? WOCHENTAGE.map((n, i) => (
-                  <option key={n} value={i + 1}>{`ab ${n}`}</option>
-                ))
-              : TAGE_IM_MONAT.map((t) => (
-                  <option key={t} value={t}>{`ab dem ${t}.`}</option>
-                ))}
+            <option value="woche">pro Woche</option>
+            <option value="monat">pro Monat</option>
+            <option value="">insgesamt</option>
           </select>
-        )}
+          {zeitraum && zeitraum === stand.zeitraum && (
+            <select
+              aria-label="Beginn des Zeitraums"
+              value={String(stand.zeitraum_start)}
+              onChange={(e) => void speichereStart(e.target.value)}
+            >
+              {zeitraum === "woche"
+                ? WOCHENTAGE.map((n, i) => (
+                    <option key={n} value={i + 1}>{`ab ${n}`}</option>
+                  ))
+                : TAGE_IM_MONAT.map((t) => (
+                    <option key={t} value={t}>{`ab dem ${t}.`}</option>
+                  ))}
+            </select>
+          )}
+        </div>
       </div>
-    </div>
+      {stimmeStand &&
+        STIMME_ANBIETER.map(({ id, name }) => {
+          const s = stimmeStand[id];
+          if (!s) return null;
+          return (
+            <div className="einstellung" key={id} data-testid={`verbindung-stimme-budget-${id}`}>
+              <div className="einstellung-text">
+                <label className="einstellung-name" htmlFor={`verbindung-stimme-${id}`}>
+                  {name}
+                </label>
+                <span className="klein gedaempft">{`diesen Monat ausgegeben ${s.ausgegeben_usd.toFixed(2)} $ (Monatsgrenze)`}</span>
+                {stimmeFehler[id] && (
+                  <span className="klein fehler" role="alert">
+                    {stimmeFehler[id]}
+                  </span>
+                )}
+              </div>
+              <div className="einstellung-wert zeile-knoepfe">
+                <GespeichertMarke zeile={`stimme-${id}`} />
+                <span className="minuten-feld">
+                  <input
+                    id={`verbindung-stimme-${id}`}
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={stimmeEingaben[id] ?? ""}
+                    onChange={(e) => {
+                      setStimmeEingaben((g) => ({ ...g, [id]: e.target.value }));
+                      setStimmeFehler((f) => ({ ...f, [id]: null }));
+                    }}
+                    onBlur={() => void speichereStimme(id)}
+                    onKeyDown={(e) => e.key === "Enter" && void speichereStimme(id)}
+                  />
+                  <span className="gedaempft">$ / Monat</span>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+    </>
   );
 }
