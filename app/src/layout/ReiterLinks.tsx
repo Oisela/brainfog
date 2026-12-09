@@ -34,7 +34,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   function schreiben() {
     const l = letzteDatei();
     if (!l) return onWaehle("schreiben");
-    oeffneInDateien(l.vault, l.datei);
+    oeffneInDateien(l.vault, l.kennung);
     onWaehle("dateien");
   }
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
