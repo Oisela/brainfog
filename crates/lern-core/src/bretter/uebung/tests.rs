@@ -3583,6 +3583,26 @@ fn an_exercise_finds_cortex_and_name_of_its_sheet_without_a_cortex_in_the_wish()
     assert_eq!(cortex_und_name(&v, &w).unwrap(), None);
 }
 
+/// #1621 (PR #309): preparation answer with `Blatt.Aufgabe` labels (`9.1`, `9.2`) and a valid
+/// fenced ```loesung JSON block.
+const BLATT_9_ANTWORT: &str = "\
+Titel: Blatt 9
+Thema: T3
+1. Aufgabe 9.1 – Feld
+   - a) Teil 1
+2. Aufgabe 9.2 – Potenzial
+   - a) Teil 2
+
+```loesung
+{\"sprache\": \"de\", \"abschnitte\": [\
+{\"aufgabe\": \"9.1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Teil 1\", \"zeilen\": [\
+  {\"art\": \"ergebnis\", \"formel\": \"$E = 0$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+{\"aufgabe\": \"9.2\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Teil 2\", \"zeilen\": [\
+  {\"art\": \"ergebnis\", \"formel\": \"$V = 0$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+]}
+```
+";
+
 /// #1621 (PR #309): `aufgabe_zahl` extracts the task number from `Blatt.Aufgabe` labels (`9.1`,
 /// `9.2`), and `plan_fuer` filters both steps and solution sections by that task number.
 #[test]
@@ -3596,25 +3616,7 @@ fn aufgabe_zahl_and_plan_fuer_filter_sheet_prefixed_tasks() {
     let (_d, _drive, v, blatt) = vault();
     let mut w = wunsch(&blatt, true, false);
     w.aufgaben = vec![2];
-    let text = "\
-Titel: Blatt 9
-Thema: T3
-1. Aufgabe 9.1 – Feld
-   - a) Teil 1
-2. Aufgabe 9.2 – Potenzial
-   - a) Teil 2
-
-<loesung>
-### Aufgabe 9.1
-#### a) Teil 1
-| Ansatz | $E = 0$ |
-
-### Aufgabe 9.2
-#### a) Teil 2
-| Ansatz | $V = 0$ |
-</loesung>
-";
-    let p = plan_fuer(&v, &w, text).unwrap();
+    let p = plan_fuer(&v, &w, BLATT_9_ANTWORT).unwrap();
     assert_eq!(p.schritte.len(), 1);
     assert!(p.schritte[0].titel.contains("9.2"));
     let loes = p.loesung.as_ref().expect("solution kept");
@@ -3629,25 +3631,7 @@ Thema: T3
 fn theory_on_sheet_prefixed_second_task_targets_9_2_and_stacks_narrow_tiles() {
     let (_d, _drive, v, blatt) = vault();
     let w = wunsch(&blatt, true, false);
-    let text = "\
-Titel: Blatt 9
-Thema: T3
-1. Aufgabe 9.1 – Feld
-   - a) Teil 1
-2. Aufgabe 9.2 – Potenzial
-   - a) Teil 2
-
-<loesung>
-### Aufgabe 9.1
-#### a) Teil 1
-| Ansatz | $E = 0$ |
-
-### Aufgabe 9.2
-#### a) Teil 2
-| Ansatz | $V = 0$ |
-</loesung>
-";
-    let p = plan_fuer(&v, &w, text).unwrap();
+    let p = plan_fuer(&v, &w, BLATT_9_ANTWORT).unwrap();
     let b = beginne(&v, &w, &p, um()).unwrap();
     let brett = b.kopf.id.as_str();
 
@@ -3688,10 +3672,12 @@ Thema: T3
     assert_eq!(weg.len(), 1);
     let platz_weg = weg[0].weg.as_ref().unwrap().platz;
     assert_eq!(platz_weg[1], y_9_2);
-    assert!(
-        platz_weg[0] > x_9_1 && platz_weg[0] + platz_weg[2] < x_9_2,
+    assert_eq!(
+        platz_weg[0],
+        x_9_2 - THEORIE_KACHEL[0] - SPALTEN_ABSTAND,
         "theory_weg anchored left of 9.2 (x={x_9_2}), not 9.1 (x={x_9_1}): {platz_weg:?}"
     );
+    assert_eq!(platz_weg[0] + platz_weg[2] + SPALTEN_ABSTAND, x_9_2);
 
     // Lay two narrow theory tiles (`b = 40 <= 48`) in one call with `anker.is_some()`.
     let mut ev = vec![
