@@ -7,19 +7,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::super::protokoll::{self, ThemaTreffer, ORDNER};
-use super::{schreibe, zeile, Was};
+use super::{zeile, Was};
 use crate::abdeckung::AbdeckungVerweis;
 use crate::bretter::plan::LektionWunsch;
 use crate::bretter::uebung::UebungWunsch;
 use crate::einstufung::{self, Einschaetzung, EinstufungsAntwort, EinstufungsFrage};
 use crate::error::Error;
 use crate::gehirn::Koennen;
-use crate::{log, objekte, Id, Result, Vault};
+use crate::{log, Id, Result, Vault};
 
 const MESSUNG: &str = "vb_messung";
 
@@ -83,8 +83,8 @@ pub fn noetig(was: Was, theorie_zuerst: bool, luecken: bool) -> bool {
     }
 }
 
-/// The topic a wish is about: of a lesson its „Was daraus?“, of an exercise the sheet's `thema`
-/// or its title, among the topics of the Cortex. `None` without one clear topic.
+/// The topic a wish is about: of a lesson its „Was daraus?“, of an exercise the sheet's name,
+/// among the topics of the Cortex. `None` without one clear topic.
 fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String, bool)> {
     let (cortex, text, theorie) = match was {
         Was::Lektion => {
@@ -93,13 +93,10 @@ fn thema_des_wunsches(vault: &Vault, was: Was, wunsch: &Value) -> Option<(String
         }
         Was::Uebung => {
             let w: UebungWunsch = serde_json::from_value(wunsch.clone()).ok()?;
-            let blatt = objekte::find(vault, w.blatt.parse().ok()?).ok()??;
-            let text = blatt
-                .doc
-                .get_str("thema")
-                .map(str::to_string)
-                .unwrap_or_else(|| blatt.titel().to_string());
-            (w.cortex?, text, w.theorie_zuerst)
+            // Prüfer #288, Kann 3: without a Cortex in the wish, the sheet's own, as the
+            // preparation finds it; the sheet is a file (`dateien`), its name names the topic.
+            let (cortex, name) = crate::bretter::uebung::cortex_und_name(vault, &w).ok()??;
+            (cortex, name, w.theorie_zuerst)
         }
         Was::Frage => return None,
     };
@@ -225,9 +222,18 @@ pub fn abgeben(
         ));
     }
     let r = einstufung::pruefen(vault, thema, antworten, jetzt)?;
-    for z in zeilen {
-        schreibe(vault, zeile(z), jetzt)?;
-    }
+    // One append for all: a crash midway must not leave half a measurement.
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let t = jetzt.to_rfc3339_opts(SecondsFormat::Millis, false);
+    let zeilen = zeilen
+        .into_iter()
+        .map(|z| {
+            let mut z = zeile(z);
+            z.insert("t".into(), t.clone().into());
+            z
+        })
+        .collect();
+    log::append_many(&vault.path(ORDNER), &geraet, zeilen)?;
     let verweis = |id: Id, titel: &str| AbdeckungVerweis {
         id: id.to_string(),
         titel: titel.to_string(),
