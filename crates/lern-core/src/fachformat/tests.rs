@@ -372,6 +372,9 @@ fn past_exams_carry_assessment_state_and_place_in_plan() {
         datei: None,
         seite: None,
         text: None,
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Weitere::new(),
     };
     let ab: chrono::NaiveDate = "2026-11-30".parse().unwrap();
@@ -511,6 +514,9 @@ fn learning_material_lists_sheets_exams_and_plan_files_with_decisions() {
         datei: Some(skript),
         seite: Some(3),
         text: None,
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Weitere::new(),
     };
     let plan = Plan {

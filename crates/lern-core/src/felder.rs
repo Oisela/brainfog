@@ -181,12 +181,15 @@ pub fn fach_pruefen(vault: &Vault, doc: &Document, text: &str) -> Vec<Feldfehler
     f.fehler
 }
 
+/// `#rrggbb` hex string, used on subjects and on individual plan points.
+pub(crate) fn farbe_ok(f: &str) -> bool {
+    f.len() == 7 && f.starts_with('#') && f[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// `farbe` of a subject (0.8.20): `#rrggbb`, so every view can use it as it is.
 pub fn farbe_fehler(doc: &Document) -> Option<String> {
     let farbe = gesetzt(doc, "farbe")?;
-    let gut = farbe.as_str().is_some_and(|f| {
-        f.len() == 7 && f.starts_with('#') && f[1..].chars().all(|c| c.is_ascii_hexdigit())
-    });
+    let gut = farbe.as_str().is_some_and(farbe_ok);
     (!gut)
         .then(|| "`farbe` ist eine Farbe `#rrggbb` in Anführungszeichen, z. B. `'#3a6ea5'`".into())
 }

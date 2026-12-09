@@ -308,7 +308,7 @@ function WocheBlock({
   const lerntage = Object.values(w.tage).reduce((s, a) => s + (a === "ganz" ? 1 : a === "halb" ? 0.5 : 0), 0);
   const wann = (tag: string) => `${KURZ[datum(tag).getDay()]} ${datum(tag).getDate()}.`;
   const fest = [
-    ...fristen.filter((f) => imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
+    ...fristen.filter((f) => f.art !== "posten" && imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
     ...(seite.plan?.meilensteine ?? [])
       .filter((m) => imWoche(m.tag))
       .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),

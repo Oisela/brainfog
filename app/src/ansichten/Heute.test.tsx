@@ -564,3 +564,20 @@ describe("Heute: Vergessenes holen am Abend (KW14b)", () => {
     expect(knopf()).toBeNull();
   });
 });
+
+describe("Home: datierte Wochen-Punkte nicht doppelt (WP1)", () => {
+  it("shows a dated posten in home-fristen but not a second time as a fest star in WocheZeile", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.heute!.fristen.unshift(
+      frist("P-2", "posten", "Blatt 3 · 3.1", "2026-12-12", 1, { fach: "F-T3", fach_titel: "T3", abhakbar: true }),
+    );
+    await zeige();
+    expect(abschnitt("home-fristen").textContent).toContain("Blatt 3 · 3.1");
+    const treffer = [...wurzel.querySelectorAll<HTMLElement>(".lk-licht")].filter((l) =>
+      (l.getAttribute("aria-label") ?? "").includes("Blatt 3 · 3.1"),
+    );
+    expect(treffer).toHaveLength(1);
+    expect(wurzel.querySelector(".home-fest")?.textContent ?? "").not.toContain("Blatt 3 · 3.1");
+  });
+});

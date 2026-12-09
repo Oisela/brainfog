@@ -536,6 +536,9 @@ mod tests {
             datei: None,
             seite: None,
             text: Some(text.into()),
+            tag: None,
+            farbe: None,
+            zeichen: None,
             weitere: Weitere::new(),
         }
     }

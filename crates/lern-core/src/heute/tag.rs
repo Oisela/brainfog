@@ -29,6 +29,7 @@ pub enum FristArt {
     Blatt,
     Todo,
     Termin,
+    Posten,
 }
 
 /// One deadline collected from exercise sheets, to-dos with `bis`, or subject exam dates.
@@ -253,6 +254,61 @@ pub(crate) fn fristen_aus(
             gesamt: None,
             abhakbar: false,
         });
+    }
+
+    // 4. Dated posten of the active plans (`plaene/` as single source of truth).
+    let (plaene, _) = plan::alle(vault)?;
+    let hat_datierte_posten = plaene.iter().any(|(_, p)| {
+        p.wochen.iter().any(|w| {
+            w.faecher
+                .iter()
+                .any(|fw| fw.posten.iter().any(|po| po.tag.is_some()))
+        })
+    });
+    if hat_datierte_posten {
+        let refs: Vec<&Plan> = plaene.iter().map(|(_, p)| p).collect();
+        let posten_titel = plan::posten_titel_von(vault, &refs)?;
+        let belege = plan::fortschritt::Belege::laden(vault)?;
+        let mut abgedeckt: Vec<std::ops::Range<NaiveDate>> = Vec::new();
+        for (_, plan) in plaene.iter().rev() {
+            let mut wochen_bereiche = Vec::new();
+            for w in &plan.wochen {
+                let ende = w.ab + Duration::days(7);
+                wochen_bereiche.push(w.ab..ende);
+                for fw in &w.faecher {
+                    if (fach.is_some() && Some(fw.fach) != fach) || ruht(Some(fw.fach)) {
+                        continue;
+                    }
+                    for p in &fw.posten {
+                        let Some(d) = p.tag else { continue };
+                        if abgedeckt.iter().any(|r| r.contains(&d))
+                            || belege.posten_stand(p) == plan::PostenStand::Allein
+                        {
+                            continue;
+                        }
+                        let titel = posten_titel
+                            .get(&p.id)
+                            .cloned()
+                            .unwrap_or_else(|| p.id.to_string());
+                        out.push(Frist {
+                            id: Some(p.id),
+                            art: FristArt::Posten,
+                            titel,
+                            tag: d,
+                            tage: (d - heute_tag).num_days(),
+                            bis: None,
+                            ab: None,
+                            fach: Some(fw.fach),
+                            fach_titel: fach_namen.get(&fw.fach).cloned(),
+                            fertig: None,
+                            gesamt: None,
+                            abhakbar: true,
+                        });
+                    }
+                }
+            }
+            abgedeckt.extend(wochen_bereiche);
+        }
     }
 
     out.sort_by(|a, b| {

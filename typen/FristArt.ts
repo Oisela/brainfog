@@ -3,4 +3,4 @@
 /**
  * Where a deadline comes from.
  */
-export type FristArt = "blatt" | "todo" | "termin";
+export type FristArt = "blatt" | "todo" | "termin" | "posten";

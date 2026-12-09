@@ -7,6 +7,9 @@ export type Tagesart = "ganz" | "halb" | "frei" | "reise";
 export interface Posten {
   id: string;
   text?: string;
+  tag?: string;
+  farbe?: string;
+  zeichen?: string;
 }
 
 export interface FachWoche {
@@ -62,7 +65,9 @@ export interface PlanFortschritt {
   wochen: {
     ab: string;
     status: "geplant" | "laeuft" | "geschafft";
-    faecher: { fach: string; soll_lerntage: number; ist_lerntage: number; posten: { id: string; stand: PostenStand; abgehakt: boolean }[] }[];
+    abgehakt?: boolean;
+    notiz?: string;
+    faecher: { fach: string; soll_lerntage: number; ist_lerntage: number; posten: { id: string; stand: PostenStand; abgehakt: boolean; notiz?: string }[] }[];
   }[];
   pausierte_faecher: string[];
 }

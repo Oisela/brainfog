@@ -220,6 +220,9 @@ fn posten(text: &str) -> Posten {
         datei: None,
         seite: None,
         text: Some(text.into()),
+        tag: None,
+        farbe: None,
+        zeichen: None,
         weitere: Default::default(),
     }
 }
