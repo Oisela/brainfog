@@ -8,6 +8,7 @@ use std::sync::Arc;
 use chrono::Local;
 use lern_core::bretter::abschluss::merken::{self, Entscheidung, Vorschlag};
 use lern_core::bretter::abschluss::{self, ErkannteNotiz, HandschriftNotiz, Mindmap};
+use lern_core::bretter::uebung::{self, FeynmanOffen};
 #[cfg(feature = "abo-motor")]
 use lern_core::verbindungen::ART_ABO;
 use lern_core::verbindungen::{Tutor, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
@@ -28,6 +29,15 @@ pub async fn abschluss_vorschlag(
     brett: String,
 ) -> Result<Option<Vorschlag>, String> {
     merken::vorschlag(&aktueller_vault(&state)?, &brett).map_err(|e| e.to_string())
+}
+
+/// NO9b: the Feynman points he named in no explanation, per task; the core counts, the window shows.
+#[tauri::command]
+pub async fn abschluss_feynman_offen(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<Vec<FeynmanOffen>, String> {
+    uebung::feynman_offen(&aktueller_vault(&state)?, &brett).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

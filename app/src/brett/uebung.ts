@@ -297,6 +297,23 @@ export function zuErklaeren(verlauf: BrettEreignis[], s: PlanStand | null): stri
   return verlauf.some((e) => von(e, "wb_erklaeren") && gleich(e)) ? null : `${s.plan}:${fertig.schritt}:${fertig.teil ?? ""}`;
 }
 
+/**
+ * NO9b: the Feynman points of the part he explained last, as the preparation laid them
+ * (`wb_plan.lehre`), and which of them he said himself (`wb_erklaeren.punkte`, from 1). Shown until
+ * his next start; `null` without points or when he skipped the explanation.
+ */
+export function feynmanStand(verlauf: BrettEreignis[], s: PlanStand | null): { punkt: string; gesagt: boolean }[] | null {
+  if (s?.ablauf !== "uebung") return null;
+  const von = (e: BrettEreignis, art: string) => e.art === art && e.plan === s.plan;
+  const i = verlauf.map((e) => von(e, "wb_erklaeren")).lastIndexOf(true);
+  const e = verlauf[i];
+  if (!e || e.urteil === "uebersprungen" || verlauf.slice(i).some((x) => von(x, "wb_ansatz"))) return null;
+  const lehre = verlauf.find((x) => von(x, "wb_plan"))?.lehre as { schritt: number; feynman?: string[] }[] | undefined;
+  const punkte = lehre?.find((l) => l.schritt === e.schritt)?.feynman ?? [];
+  const gesagt = (e.punkte as number[] | undefined) ?? [];
+  return punkte.length ? punkte.map((punkt, n) => ({ punkt, gesagt: gesagt.includes(n + 1) })) : null;
+}
+
 // The part whose explanation he began with „Ich erkläre den Schritt selbst“: the offer goes, the tutor logs the verdict.
 let erklaertGerade: string | null = null;
 const erklaerLauscher = new Set<() => void>();

@@ -11,7 +11,8 @@ import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { CoachZeile } from "../schreiben/CoachZeile";
-import { useCoach } from "../schreiben/useCoach";
+import { merkeDatei } from "../schreiben/letzteDatei";
+import { useSchreibRand } from "../schreiben/useSchreibRand";
 import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -107,9 +108,17 @@ export function MdDatei({
   pfad.current = datei.pfad;
   const ziele = useMemo(() => dateiVerweisZiele(dateien), [dateien]);
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
-  // The writing coach in every Markdown file (8. 12.), shared with "Schreiben": marks in the text,
-  // the line at the bottom. Assignment and "Üben" stay in "Schreiben" for now, they hang on a note's ID.
-  const coach = useCoach();
+  // The writing coach in every Markdown file (8. 12.), the same as in "Schreiben" with „Auftrag“
+  // and „Üben“ (NO10): the assignment hangs on the file's fixed ID, so renaming keeps it.
+  const { coach, randTeil, zeile: randZeile } = useSchreibRand(
+    { id: datei.kennung, dateiVault: vault, titel: stammVon(datei.pfad) },
+    (i) => {
+      const d = dateien.find((x) => x.kennung === i);
+      return d && stammVon(d.pfad);
+    },
+  );
+  // The symbol „Schreiben“ opens the Markdown file he last wrote in (NO10).
+  const gemerkt = useRef(false);
 
   useEffect(() => {
     if (kachelRef.current) return;
@@ -273,7 +282,13 @@ export function MdDatei({
             zieleStand={ziele}
             onLink={folge}
             bildLader={bildLader}
-            onAendern={(t) => speicher.current?.aendern(t)}
+            onAendern={(t) => {
+              speicher.current?.aendern(t);
+              if (!kachel && !gemerkt.current) {
+                gemerkt.current = true;
+                merkeDatei(vault, datei.kennung);
+              }
+            }}
             onSpeichern={() => void speicher.current?.sofort()}
             bearbeitet={kachel?.bearbeitet}
             griff={griff}
@@ -302,7 +317,12 @@ export function MdDatei({
       )}
       {!kachel && text !== null && (
         <div className="explorer-md-coach">
-          <CoachZeile {...coach.zeile} onUeberdenken={() => void coach.steuerung.ueberdenke(datei.kennung)} />
+          {/* The Schreiben page's margin, here above the line so it stays in view on a long file. */}
+          {randTeil}
+          <CoachZeile {...coach.zeile} {...randZeile} onUeberdenken={() =>
+              // Save first: the verdict belongs to the file as saved, else it counts as stale at once.
+              void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(datei.kennung))
+            } />
           {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
           {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
         </div>

@@ -529,6 +529,20 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     expect(aufrufe("abschluss_entscheiden")).toEqual([]);
   });
 
+  it("NO9b: shows the Feynman points the core counts as not named, and none without them", async () => {
+    befehle.abschluss_feynman_offen = () => [{ aufgabe: "Aufgabe 1: Gas", punkte: ["Q = -W", "dU = 0"] }];
+    await zeige();
+    expect(aufrufe("abschluss_feynman_offen")).toEqual([{ brett: "B1" }]);
+    const teil = host.querySelector('[data-testid="ende-feynman"]');
+    expect([...(teil?.querySelectorAll("strong") ?? [])].map((k) => k.textContent)).toEqual(["Q = -W", "dU = 0"]);
+    expect(teil?.textContent).toContain("Aufgabe 1: Gas");
+    act(() => root.unmount());
+    root = createRoot(host);
+    befehle.abschluss_feynman_offen = () => [];
+    await zeige();
+    expect(host.querySelector('[data-testid="ende-feynman"]')).toBeNull();
+  });
+
   it("keeps decisions editable when the core rejects them", async () => {
     await zeige();
     befehle.abschluss_entscheiden = () => Promise.reject("In diesem Fach ist kein Formelblatt erlaubt.");

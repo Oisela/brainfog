@@ -179,6 +179,11 @@ pub fn hakte_alle(vault: &Vault) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+/// NO7: told to the preparation only when he answers check questions meanwhile.
+pub const MESSEN_SATZ: &str = " Er beantwortet währenddessen zwei, drei Prüffragen: Bevor du \
+    die Abschnitte baust, hol mit `cortex_zettel` den Zettel neu. Unter „Nachgeprüft“ bekommt, \
+    was fehlt, eine Nebenkachel, und was sitzt, wird kürzer.";
+
 /// At most this many entries in the line „Hakte“.
 pub const MAX_HAKTE: usize = 3;
 /// His question is cut to this many characters in that line.
@@ -204,9 +209,18 @@ pub fn vorwissen(
     } else {
         ""
     };
+    // NO7: only when the app really asks him check questions on this topic (a lesson always
+    // measures, so: there is a question the core can check).
+    let gemessen = if crate::bretter::vorbereitung::messen::fragen(vault, &t.id, jetzt)
+        .is_ok_and(|m| !m.fragen.is_empty())
+    {
+        MESSEN_SATZ
+    } else {
+        ""
+    };
     Some(format!(
         "Vorwissen zum Thema (wie `lernstand`; `kann_er` überspringen, `nachfragen` kurz prüfen, \
-         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}\n{}\n",
+         `weiss_er_nicht` erklären; „Was wirkt“ ist ein Hinweis, kein Beweis):{oft}{gemessen}\n{}\n",
         datenblock("vorwissen", text.trim_end())
     ))
 }
@@ -271,8 +285,37 @@ pub fn zettel(
     if let Some(b) = beobachtet_zeile(vault, thema_id) {
         rest.push_str(&format!("Beobachtet: {b}\n"));
     }
+    // NO7: his answers to the check questions of the last preparation, checked by the core.
+    if let Some(n) = nachgeprueft_zeile(vault, thema_id, &tab.zeilen) {
+        rest.push_str(&format!("Nachgeprüft: {n}\n"));
+    }
     let text = zettel_aus(&format!("Thema: {titel}\n"), &zeilen, &rest);
     Some(schneide(text, MAX_ZETTEL))
+}
+
+/// „fehlt: A, B; sitzt: C“ from the last measurement of the topic (NO7), titles of the nodes.
+fn nachgeprueft_zeile(
+    vault: &Vault,
+    thema_id: &str,
+    tabelle: &[gehirn::TutorZeile],
+) -> Option<String> {
+    let (fehlt, sitzt) =
+        crate::bretter::vorbereitung::messen::nachgeprueft(vault, thema_id).ok()??;
+    let namen = |ids: &[crate::Id]| {
+        ids.iter()
+            .filter_map(|k| tabelle.iter().find(|z| z.knoten == *k))
+            .map(|z| z.titel.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut teile = Vec::new();
+    if !fehlt.is_empty() {
+        teile.push(format!("fehlt {}", namen(&fehlt)));
+    }
+    if !sitzt.is_empty() {
+        teile.push(format!("sitzt {}", namen(&sitzt)));
+    }
+    (!teile.is_empty()).then(|| teile.join("; "))
 }
 
 /// A topic by its ID or title (the rule of `lernstand`), among those of `fach` if given, with its
@@ -536,6 +579,8 @@ mod tests {
             t.contains("Thema: Fock-Zustände") && t.contains("Anfang allein"),
             "{t}"
         );
+        // NO7: no check question on the topic, so nothing is measured and nothing said of it.
+        assert!(!t.contains(MESSEN_SATZ), "{t}");
     }
 
     /// KW10: the line „Prüfung“ counts the sittings of the subject; one kept back adds only its

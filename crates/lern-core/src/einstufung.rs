@@ -306,7 +306,7 @@ fn auswahl(reihenfolge: &[Id], kandidaten: Vec<EinstufungsFrage>) -> Vec<Einstuf
         .collect()
 }
 
-fn laden(
+pub(crate) fn laden(
     vault: &Vault,
     thema: &str,
     jetzt: DateTime<FixedOffset>,
@@ -451,44 +451,7 @@ pub fn bewerte(
         let f = fragen
             .get(a.frage.as_str())
             .ok_or_else(|| fremde_frage(&a.frage))?;
-        // Code before AI: a choice or a typed result is checked here, never taken from the
-        // learner's word.
-        let urteil = if let Some(erwartet) = &f.erwartet {
-            let eingabe = a.eingabe.as_deref().ok_or_else(|| {
-                Error::Rejected(format!("Zu „{}“ fehlt die Eingabe (`eingabe`).", a.frage))
-            })?;
-            let g = geprueft(erwartet, eingabe);
-            let e = g.ergebnis.ok_or_else(|| {
-                Error::Rejected(format!(
-                    "Die Eingabe zu „{}“ ist nicht lesbar: {}",
-                    a.frage,
-                    g.meldung.unwrap_or_default()
-                ))
-            })?;
-            (e, true)
-        } else if f.optionen.is_empty() {
-            let e = a.einschaetzung.ok_or_else(|| {
-                Error::Rejected(format!("Zu „{}“ fehlt die Einschätzung.", a.frage))
-            })?;
-            (e, false)
-        } else {
-            let gewaehlt: BTreeSet<usize> = a
-                .gewaehlt
-                .as_ref()
-                .ok_or_else(|| {
-                    Error::Rejected(format!("Zu „{}“ fehlt die Auswahl (`gewaehlt`).", a.frage))
-                })?
-                .iter()
-                .copied()
-                .collect();
-            let richtig: BTreeSet<usize> = f.richtig.iter().copied().collect();
-            let e = if gewaehlt == richtig {
-                Einschaetzung::Gekonnt
-            } else {
-                Einschaetzung::Fehlt
-            };
-            (e, true)
-        };
+        let urteil = urteil(f, a)?;
         for k in &f.knoten {
             je.entry(*k).or_default().push(urteil);
         }
@@ -524,6 +487,51 @@ pub fn bewerte(
         thema,
         empfehlung: empfehlung(g, stand, thema, &knoten),
         knoten,
+    })
+}
+
+/// One answer's result and whether it was checked here (choice or input), not self-assessed.
+pub(crate) fn urteil(
+    f: &EinstufungsFrage,
+    a: &EinstufungsAntwort,
+) -> Result<(Einschaetzung, bool)> {
+    // Code before AI: a choice or a typed result is checked here, never taken from the
+    // learner's word.
+    Ok(if let Some(erwartet) = &f.erwartet {
+        let eingabe = a.eingabe.as_deref().ok_or_else(|| {
+            Error::Rejected(format!("Zu „{}“ fehlt die Eingabe (`eingabe`).", a.frage))
+        })?;
+        let g = geprueft(erwartet, eingabe);
+        let e = g.ergebnis.ok_or_else(|| {
+            Error::Rejected(format!(
+                "Die Eingabe zu „{}“ ist nicht lesbar: {}",
+                a.frage,
+                g.meldung.unwrap_or_default()
+            ))
+        })?;
+        (e, true)
+    } else if f.optionen.is_empty() {
+        let e = a
+            .einschaetzung
+            .ok_or_else(|| Error::Rejected(format!("Zu „{}“ fehlt die Einschätzung.", a.frage)))?;
+        (e, false)
+    } else {
+        let gewaehlt: BTreeSet<usize> = a
+            .gewaehlt
+            .as_ref()
+            .ok_or_else(|| {
+                Error::Rejected(format!("Zu „{}“ fehlt die Auswahl (`gewaehlt`).", a.frage))
+            })?
+            .iter()
+            .copied()
+            .collect();
+        let richtig: BTreeSet<usize> = f.richtig.iter().copied().collect();
+        let e = if gewaehlt == richtig {
+            Einschaetzung::Gekonnt
+        } else {
+            Einschaetzung::Fehlt
+        };
+        (e, true)
     })
 }
 

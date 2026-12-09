@@ -1,0 +1,84 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lektionFenster } from "../lektion";
+import { Kopfzeile } from "../../layout/Kopfzeile";
+import { messen } from "./messen";
+import type { Messung } from "../../../../typen/Messung";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig<object>()), invoke }));
+vi.mock("../../api", () => ({ autoSyncStand: async () => null, beiAutoSync: async () => () => {} }));
+vi.mock("../../update/VersionMarke", () => ({ default: () => <p>v0.0.0</p> }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const MESSUNG: Messung = {
+  thema: { id: "01THEMA", titel: "Linsen" },
+  luecken: true,
+  fragen: [
+    { id: "aufgabe:L#s-1", knoten: [], frage: "Wo entsteht das Bild?", optionen: [{ index: 0, text: "vor der Linse" }, { index: 1, text: "hinter der Linse" }], richtig: [1], eingabe: false, antwort: "Hinter der Linse." },
+  ],
+};
+
+describe("Messen (NO7)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  beforeEach(async () => {
+    invoke.mockReset();
+    // Other parts of the header ask the shell too; they simply get no answer here.
+    invoke.mockImplementation(() => new Promise(() => {}));
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+    await act(async () => root.render(<Kopfzeile aktiv="heute" onWaehle={() => {}} onFokus={() => {}} fokusKnopf={null} />));
+  });
+  afterEach(() => {
+    act(() => lektionFenster.leere());
+    act(() => root.unmount());
+    ziel.remove();
+  });
+
+  const marke = () => ziel.querySelector<HTMLButtonElement>(".kopf-mitte .kopf-marke")!;
+  const feldKnopf = (text: string) => [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === text)!;
+  const fenster = () => document.body.querySelector<HTMLElement>(".messen-fenster");
+  const knopf = (text: string) => [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
+
+  it("mark → „Beantworten“ → window → „Abgeben“ → the mark runs on and fits the tiles", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01LAUF", MESSUNG);
+      // The window's hook reports „wartet“ while questions are open (LektionFenster, `fragt`).
+      lektionFenster.melde({ was: "Lektion", art: "wartet" }, a);
+    });
+    expect(marke().getAttribute("aria-label")).toBe("Lektion 1 braucht dich");
+    act(() => marke().click());
+    act(() => feldKnopf("Beantworten").click());
+    expect(fenster()).not.toBeNull();
+    // The lesson window stays put away: only the questions come up.
+    expect(lektionFenster.klein(a)).toBe(true);
+
+    // Put away and fetched again: the questions are still there.
+    act(() => knopf("Später").click());
+    expect(fenster()).toBeNull();
+    expect(messen.wartet(a)).toBe(true);
+    act(() => marke().click());
+    act(() => feldKnopf("Beantworten").click());
+    expect(knopf("Abgeben").disabled).toBe(true);
+    act(() => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click());
+    expect(knopf("Abgeben").disabled).toBe(false);
+
+    const ergebnis = { fragen: [{ frage: "aufgabe:L#s-1", richtig: true, loesung: "Hinter der Linse." }], fehlt: [], sitzt: [] };
+    invoke.mockImplementation((befehl: string) => (befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {})));
+    await act(async () => knopf("Abgeben").click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_abgeben", { id: "01LAUF", thema: "01THEMA", antworten: [{ frage: "aufgabe:L#s-1", gewaehlt: [1] }] });
+    expect(fenster()).toBeNull();
+    expect(messen.wartet(a)).toBe(false);
+    act(() => lektionFenster.melde({ was: "Lektion", art: "laeuft" }, a));
+    expect(marke().getAttribute("aria-label")).toBe("Lektion 1 passt die Kacheln an");
+    act(() => messen.weg(a));
+  });
+});

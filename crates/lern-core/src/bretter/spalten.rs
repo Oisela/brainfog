@@ -97,6 +97,7 @@ mod tests {
             teile: teile.iter().map(|t| t.to_string()).collect(),
             merkmal: None,
             falle: None,
+            feynman: Vec::new(),
         }
     }
 

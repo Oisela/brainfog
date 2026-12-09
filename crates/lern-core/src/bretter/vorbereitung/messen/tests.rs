@@ -1,0 +1,252 @@
+use std::fs;
+
+use chrono::DateTime;
+
+use super::*;
+use crate::objekte::{self, Typ};
+
+fn jetzt() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-12-09T10:00:00+01:00").unwrap()
+}
+
+struct Welt {
+    _dir: tempfile::TempDir,
+    v: Vault,
+    thema: String,
+    /// Node with a multiple-choice task.
+    a: Id,
+    /// Node with a multiple-choice task, built on `p`.
+    b: Id,
+}
+
+fn datei(pfad: &std::path::Path, text: &str) {
+    fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+    fs::write(pfad, text).unwrap();
+}
+
+/// A topic with two nodes, each asked by a multiple-choice task, and one self-assessment card.
+fn welt() -> Welt {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let f = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+    let fach = f.id().unwrap();
+    let ordner = f.path.parent().unwrap().to_path_buf();
+    // The Cortex of the subject, so a wish can name the topic.
+    let text = fs::read_to_string(&f.path).unwrap();
+    fs::write(
+        &f.path,
+        text.replacen("---\n", "---\ncortex: 19-Optik\n", 1),
+    )
+    .unwrap();
+    let thema = objekte::create(&v, Typ::Thema, "Linsen", Some(fach))
+        .unwrap()
+        .id()
+        .unwrap();
+    let anderes = objekte::create(&v, Typ::Thema, "Brechung", Some(fach))
+        .unwrap()
+        .id()
+        .unwrap();
+    let (a, b, c, p) = (Id::new(), Id::new(), Id::new(), Id::new());
+    let knoten = |id: Id, titel: &str, rest: String| {
+        datei(
+            &v.path("knoten").join(format!("{id}.md")),
+            &format!(
+                "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\nfach: {fach}\n{rest}---\n"
+            ),
+        );
+    };
+    knoten(a, "Bildort", format!("art: methode\nthemen: [{thema}]\n"));
+    knoten(
+        b,
+        "Linsengleichung",
+        format!("art: methode\nthemen: [{thema}]\nfolgt_aus: [[{p}]]\n"),
+    );
+    // A card with only a statement: a self-assessment, never asked when measuring.
+    knoten(
+        c,
+        "Brennweite",
+        format!("art: begriff\nthemen: [{thema}]\naussage: Abstand des Brennpunkts\n"),
+    );
+    knoten(
+        p,
+        "Brechungsgesetz",
+        format!("art: formel\nthemen: [{anderes}]\naussage: n1 sin a = n2 sin b\n"),
+    );
+    let aufgabe = |knoten: Id, frage: &str| {
+        let id = Id::new();
+        datei(
+            &ordner.join("lektionen").join(format!("{id}.md")),
+            &format!(
+                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: Übung {frage}\nfach: {fach}\nthema: {thema}\nrolle: uebung\nknoten: [{knoten}]\n---\n## {frage} {{#s-1 lehrt={knoten}}}\n\n:::frage\n{frage}?\n- [ ] falsch\n- [x] richtig\n:::\n\n:::loesung\nDie zweite.\n:::\n"
+            ),
+        );
+    };
+    aufgabe(a, "Wo entsteht das Bild");
+    aufgabe(b, "Was gibt die Linsengleichung");
+    Welt {
+        _dir: dir,
+        v,
+        thema: thema.to_string(),
+        a,
+        b,
+    }
+}
+
+fn gewaehlt(frage: &str, i: usize) -> EinstufungsAntwort {
+    EinstufungsAntwort {
+        frage: frage.into(),
+        gewaehlt: Some(vec![i]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_lesson_always_measures_an_exercise_only_with_theory_or_a_gap() {
+    assert!(noetig(Was::Lektion, false, false));
+    assert!(!noetig(Was::Uebung, false, false));
+    assert!(noetig(Was::Uebung, true, false));
+    assert!(noetig(Was::Uebung, false, true));
+    assert!(!noetig(Was::Frage, true, true));
+}
+
+#[test]
+fn only_checked_questions_are_asked_at_most_three() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    assert_eq!(m.thema.titel, "Linsen");
+    assert!(m.luecken, "nothing sits yet");
+    assert_eq!(m.fragen.len(), 2, "{:?}", m.fragen);
+    assert!(m.fragen.len() <= MAX_FRAGEN);
+    // The statement card of „Brennweite“ is a self-assessment: not a check question.
+    assert!(m.fragen.iter().all(|f| !f.optionen.is_empty() || f.eingabe));
+    let knoten: BTreeSet<Id> = m.fragen.iter().flat_map(|f| f.knoten.clone()).collect();
+    assert_eq!(knoten, BTreeSet::from([w.a, w.b]));
+}
+
+#[test]
+fn answers_are_checked_here_and_appended_per_question() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = m.fragen.iter().find(|f| f.knoten == vec![w.a]).unwrap();
+    let fb = m.fragen.iter().find(|f| f.knoten == vec![w.b]).unwrap();
+    let lauf = Id::new().to_string();
+    let r = abgeben(
+        &w.v,
+        &lauf,
+        &w.thema,
+        &[gewaehlt(&fa.id, 1), gewaehlt(&fb.id, 0)],
+        jetzt(),
+    )
+    .unwrap();
+    // Code before AI: right and wrong come from the core, not from the learner's word.
+    assert_eq!(
+        r.fragen.iter().map(|f| f.richtig).collect::<Vec<_>>(),
+        vec![true, false]
+    );
+    assert_eq!(r.fragen[0].loesung, "Die zweite.");
+    let titel = |v: &[AbdeckungVerweis]| v.iter().map(|x| x.titel.clone()).collect::<Vec<_>>();
+    assert_eq!(titel(&r.sitzt), vec!["Bildort"]);
+    // The wrong node and its premise from another topic: missing prior knowledge, a side tile.
+    assert_eq!(titel(&r.fehlt), vec!["Linsengleichung", "Brechungsgesetz"]);
+
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen.len(), 2);
+    assert_eq!(zeilen[0].vorbereitung, lauf);
+    assert_eq!(zeilen[0].frage, fa.id);
+    assert_eq!(zeilen[0].antwort, "richtig");
+    assert!(zeilen[0].richtig);
+    assert_eq!(zeilen[1].antwort, "falsch");
+    assert_eq!(zeilen[1].ergebnis, Einschaetzung::Fehlt);
+    assert!(!zeilen[0].t.is_empty());
+    assert!(lesen(&w.v, Some(&Id::new().to_string()))
+        .unwrap()
+        .is_empty());
+
+    let (fehlt, sitzt) = nachgeprueft(&w.v, &w.thema).unwrap().unwrap();
+    assert_eq!((fehlt, sitzt), (vec![w.b], vec![w.a]));
+    // The preparation reads it on the Zettel: what is missing becomes a side tile.
+    let z = crate::lehrhinweise::zettel(&w.v, jetzt(), &w.thema, "Linsen", None).unwrap();
+    assert!(
+        z.contains("Nachgeprüft: fehlt Linsengleichung; sitzt Bildort"),
+        "{z}"
+    );
+}
+
+#[test]
+fn the_latest_run_counts_and_a_refused_answer_writes_nothing() {
+    let w = welt();
+    assert_eq!(nachgeprueft(&w.v, &w.thema).unwrap(), None);
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = &m.fragen[0];
+    let fremd = gewaehlt("karte:nichts", 0);
+    assert!(abgeben(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &[gewaehlt(&fa.id, 1), fremd],
+        jetzt()
+    )
+    .is_err());
+    let selbst = EinstufungsAntwort {
+        frage: einstufung::fragen(&w.v, &w.thema, jetzt())
+            .unwrap()
+            .fragen
+            .into_iter()
+            .find(|f| f.optionen.is_empty() && !f.eingabe)
+            .unwrap()
+            .id,
+        einschaetzung: Some(Einschaetzung::Gekonnt),
+        ..Default::default()
+    };
+    assert!(abgeben(&w.v, &Id::new().to_string(), &w.thema, &[selbst], jetzt()).is_err());
+    assert!(abgeben(&w.v, "kein-lauf", &w.thema, &[gewaehlt(&fa.id, 1)], jetzt()).is_err());
+    assert!(lesen(&w.v, None).unwrap().is_empty());
+
+    abgeben(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &[gewaehlt(&fa.id, 0)],
+        jetzt(),
+    )
+    .unwrap();
+    abgeben(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &[gewaehlt(&fa.id, 1)],
+        jetzt(),
+    )
+    .unwrap();
+    let (fehlt, sitzt) = nachgeprueft(&w.v, &w.thema).unwrap().unwrap();
+    assert!(fehlt.is_empty());
+    assert_eq!(sitzt, fa.knoten);
+}
+
+#[test]
+fn a_lesson_wish_measures_and_only_then_the_order_says_so() {
+    let w = welt();
+    let wunsch = json!({"cortex": "19-Optik", "was": "Linsen", "stil": {"sprache": "einfach", "naehe": "genau", "genauigkeit": "normal"}});
+    let m = fuer(&w.v, Was::Lektion, &wunsch, jetzt()).unwrap().unwrap();
+    assert_eq!(m.thema.id, w.thema);
+    let t = crate::lehrhinweise::vorwissen(&w.v, jetzt(), Some("19-Optik"), "Linsen").unwrap();
+    assert!(t.contains(crate::lehrhinweise::MESSEN_SATZ), "{t}");
+}
+
+#[test]
+fn one_hand_in_is_one_append() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let antworten: Vec<_> = m.fragen.iter().map(|f| gewaehlt(&f.id, 1)).collect();
+    abgeben(&w.v, &Id::new().to_string(), &w.thema, &antworten, jetzt()).unwrap();
+    // One file of this device holds both lines, written together.
+    let mit: Vec<String> = fs::read_dir(w.v.path(ORDNER))
+        .unwrap()
+        .flatten()
+        .filter_map(|d| fs::read_to_string(d.path()).ok())
+        .filter(|t| t.contains(MESSUNG))
+        .collect();
+    assert_eq!(mit.len(), 1);
+    assert_eq!(mit[0].lines().filter(|l| l.contains(MESSUNG)).count(), 2);
+}

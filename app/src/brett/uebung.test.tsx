@@ -13,7 +13,7 @@ import { lektionFenster, plan } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, uebungAngaben, uebungFrage, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -1015,6 +1015,25 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(zuErklaeren([fertig()], uebungStand(false, true))).toBe("P1:0:0");
     expect(zuErklaeren([fertig()], { ...s, ablauf: "lektion" })).toBeNull();
     expect(zuErklaeren([{ ...fertig(), plan: "P0" }], s)).toBeNull();
+  });
+
+  it("NO9b: after his explanation the points of the part show, said ✓ and missing ○, until his next start", async () => {
+    const s = uebungStand(true);
+    const lehre = { art: "wb_plan", plan: "P1", lehre: [{ schritt: 0, feynman: ["T bleibt fest", "Q = -W"] }] };
+    const mit = (p: number[]) => ({ ...erklaert("ohne_korrektur"), punkte: p });
+    expect(feynmanStand([lehre, fertig(), mit([2])], s)).toEqual([
+      { punkt: "T bleibt fest", gesagt: false },
+      { punkt: "Q = -W", gesagt: true },
+    ]);
+    // Skipped, without points, after his next start, or in another plan: nothing.
+    expect(feynmanStand([lehre, fertig(), erklaert("uebersprungen")], s)).toBeNull();
+    expect(feynmanStand([fertig(), mit([1])], s)).toBeNull();
+    expect(feynmanStand([lehre, fertig(), mit([1]), { art: "wb_ansatz", plan: "P1", schritt: 0, teil: 1, urteil: "allein" }], s)).toBeNull();
+    expect(feynmanStand([lehre, { ...mit([1]), plan: "P0" }], s)).toBeNull();
+
+    await zeige([lehre, schritt(), fertig(), mit([1])]);
+    const liste = document.querySelector('[data-testid="uebung-feynman"]');
+    expect([...(liste?.querySelectorAll("li") ?? [])].map((l) => l.textContent?.trim())).toEqual(["✓ T bleibt fest", "○ Q = -W"]);
   });
 
   it("test point 14: after a part „Ich erkläre den Schritt selbst“ comes first, the next question waits; it is a round with the core's order", async () => {

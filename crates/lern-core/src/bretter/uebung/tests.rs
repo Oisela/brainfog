@@ -2326,9 +2326,9 @@ fn he_explains_each_part_once_or_skips() {
         a.contains("keine Lösung") && a.contains("Dann halte an."),
         "{a}"
     );
-    assert!(erklaeren(&v, brett, "gut", um()).is_err());
-    erklaeren(&v, brett, "mit_korrektur", um()).unwrap();
-    assert!(fehler(erklaeren(&v, brett, "uebersprungen", um())).contains("schon erklärt"));
+    assert!(erklaeren(&v, brett, "gut", &[], um()).is_err());
+    erklaeren(&v, brett, "mit_korrektur", &[], um()).unwrap();
+    assert!(fehler(erklaeren(&v, brett, "uebersprungen", &[], um())).contains("schon erklärt"));
     let e: Vec<Event> = protokoll::lesen(&v, Some(brett))
         .unwrap()
         .into_iter()
@@ -2344,7 +2344,7 @@ fn he_explains_each_part_once_or_skips() {
 
     // Part b, then skipping its explanation.
     zeitdruck(&v, brett, um()).unwrap();
-    erklaeren(&v, brett, "uebersprungen", um()).unwrap();
+    erklaeren(&v, brett, "uebersprungen", &[], um()).unwrap();
     let st = teilaufgaben(&v, brett).unwrap();
     assert_eq!(st[1].erklaeren.as_deref(), Some("uebersprungen"));
 }
@@ -3386,6 +3386,84 @@ fn the_sheet_tile_is_one_column_per_task_wide() {
     assert_eq!(kachel.element["b"], json!(120.0));
 }
 
+/// NO9b: the preparation lays Feynman points per task; „Erklär es mir“ lists them for the tutor
+/// and logs the ones he said himself; the state of the part shows both.
+#[test]
+fn the_explanation_ticks_the_feynman_points_of_the_task() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    assert!(vorbereiten(&v, &w)
+        .unwrap()
+        .auftrag
+        .contains("Feynman: <2 bis 4"));
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Theorie: Skriptum S. 12; Feynman: T bleibt fest, also dU = 0 | Q = -W. Vorzeichen! | ",
+    );
+    let p = plan::plan_aus(&text).unwrap();
+    assert_eq!(
+        p.schritte[0].feynman,
+        ["T bleibt fest, also dU = 0", "Q = -W. Vorzeichen!"]
+    );
+    assert!(p.schritte[1].feynman.is_empty());
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let wb = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .find(|e| e["art"] == "wb_plan")
+        .unwrap();
+    assert_eq!(wb["lehre"][0]["feynman"][1], json!("Q = -W. Vorzeichen!"));
+    assert!(wb["schritte"][0].get("feynman").is_none());
+
+    weiter(&v, brett, um()).unwrap();
+    ansatz_ueberspringen(&v, brett, um()).unwrap();
+    block(&v, brett, &rechnung(&v, brett), "ergebnis");
+    weiter(&v, brett, um()).unwrap();
+    let a = erklaeren_auftrag(&v, brett).unwrap();
+    assert!(
+        a.contains("1. T bleibt fest, also dU = 0; 2. Q = -W. Vorzeichen!")
+            && a.contains("`punkte`"),
+        "{a}"
+    );
+    assert!(fehler(erklaeren(&v, brett, "ohne_korrektur", &[3], um())).contains("2 Feynman-Punkte"));
+    erklaeren(&v, brett, "ohne_korrektur", &[2, 2], um()).unwrap();
+    let e = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .find(|e| e["art"] == "wb_erklaeren")
+        .unwrap();
+    assert_eq!(e["punkte"], json!([2]));
+    let st = teilaufgaben(&v, brett).unwrap();
+    assert_eq!((st[0].feynman.len(), st[0].punkte.clone()), (2, vec![2]));
+    // The close names the point he said in no explanation of the task.
+    let offen = feynman_offen(&v, brett).unwrap();
+    assert_eq!(offen.len(), 1);
+    assert_eq!(offen[0].punkte, ["T bleibt fest, also dU = 0"]);
+    assert!(feynman_zeile(&offen).contains("nicht genannt (Feynman-Punkte): Aufgabe 1"));
+    assert_eq!(feynman_zeile(&[]), "");
+    // Per part the last explanation counts, not the union of all of them.
+    let plan = e["plan"].clone();
+    protokoll::schreibe(
+        &v,
+        json!({"art": "wb_erklaeren", "brett": brett, "plan": plan, "schritt": 0, "teil": 0,
+            "urteil": "mit_korrektur", "punkte": [1]})
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(
+        feynman_offen(&v, brett).unwrap()[0].punkte,
+        ["Q = -W. Vorzeichen!"]
+    );
+    // Without points the order stays as before and nothing is logged.
+    assert!(st[2..]
+        .iter()
+        .all(|t| t.feynman.is_empty() && t.punkte.is_empty()));
+}
+
 /// NO9 (Prüfer zu #279): core and app count the columns alike, also with sections without a
 /// task. The same table stands in `app/src/brett/kacheln/spalten.test.tsx`.
 #[test]
@@ -3403,4 +3481,45 @@ fn core_and_app_count_the_columns_alike() {
             "{aufgaben:?}"
         );
     }
+}
+
+/// NO9b (Main zu #284): a `;` inside a Feynman point does not cut it; only the next part's head
+/// ends the points.
+#[test]
+fn a_semicolon_inside_a_feynman_point_keeps_it_whole() {
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Theorie: Skriptum S. 12; Feynman: p, V; T fest | Q = -W; Falle: Vorzeichen",
+    );
+    let p = plan::plan_aus(&text).unwrap();
+    assert_eq!(p.schritte[0].feynman, ["p, V; T fest", "Q = -W"]);
+    assert_eq!(p.schritte[0].falle.as_deref(), Some("Vorzeichen"));
+    // Any later head ends them, also `Theorie`.
+    let text = PLAN.replace(
+        "Theorie: Skriptum S. 12",
+        "Feynman: a; b | c; Theorie: S. 12",
+    );
+    assert_eq!(
+        plan::plan_aus(&text).unwrap().schritte[0].feynman,
+        ["a; b", "c"]
+    );
+}
+
+/// Prüfer #288, Kann 3: an exercise names its topic by the sheet, in the sheet's own Cortex when
+/// the wish carries none (NO7, „Messen“).
+#[test]
+fn an_exercise_finds_cortex_and_name_of_its_sheet_without_a_cortex_in_the_wish() {
+    let (_d, _drive, v, blatt) = vault();
+    let mut w = wunsch(&blatt, true, true);
+    assert_eq!(
+        cortex_und_name(&v, &w).unwrap(),
+        Some(("T3".into(), "Blatt 5".into()))
+    );
+    w.cortex = None;
+    assert_eq!(
+        cortex_und_name(&v, &w).unwrap().map(|(_, n)| n),
+        Some("Blatt 5".into())
+    );
+    w.blatt = Id::new().to_string();
+    assert_eq!(cortex_und_name(&v, &w).unwrap(), None);
 }

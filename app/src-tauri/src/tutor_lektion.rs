@@ -349,6 +349,31 @@ pub fn tutor_vorbereitung_stand(
     vorbereitung::stand(&vault, &id, prozess()).map_err(|e| e.to_string())
 }
 
+/// NO7: the check questions of a run of `was` with his wish, or none when nothing is measured.
+#[tauri::command]
+pub fn tutor_messen_fragen(
+    state: State<'_, AppState>,
+    was: vorbereitung::Was,
+    wunsch: serde_json::Value,
+) -> Result<Option<vorbereitung::messen::Messung>, String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::messen::fuer(&vault, was, &wunsch, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// NO7, „Abgeben“: the core checks the answers and appends them to run `id`.
+#[tauri::command]
+pub fn tutor_messen_abgeben(
+    state: State<'_, AppState>,
+    id: String,
+    thema: String,
+    antworten: Vec<lern_core::einstufung::EinstufungsAntwort>,
+) -> Result<vorbereitung::messen::MessErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
 /// The runs the header brings back after a start or a reload, newest first (VH1).
 #[tauri::command]
 pub fn tutor_vorbereitungen(

@@ -3,6 +3,7 @@ import type { BrettEreignis } from "./api";
 import { EINHEIT, type Kiste } from "./geometrie";
 import { versetzt } from "./stand";
 import type { Entscheidung } from "../../../typen/AbschlussEntscheidung";
+import type { FeynmanOffen } from "../../../typen/FeynmanOffen";
 import type { Vorschlag } from "../../../typen/AbschlussVorschlag";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Mindmap } from "../../../typen/Mindmap";
@@ -181,6 +182,9 @@ export function latestProposal(history: BrettEreignis[]) {
 }
 
 export const readClosingProposal = (board: string) => invoke<Vorschlag | null>("abschluss_vorschlag", { brett: board });
+
+/** NO9b: the Feynman points he named in no explanation, per task, as the core counts them. */
+export const readFeynmanOffen = (board: string) => invoke<FeynmanOffen[]>("abschluss_feynman_offen", { brett: board });
 
 export const confirmClosing = (board: string, plan: string, decision: Entscheidung) =>
   invoke<string[]>("abschluss_entscheiden", { brett: board, plan, entscheidung: decision });

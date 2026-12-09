@@ -677,6 +677,7 @@ pub fn vorbereiten(
             teile: Vec::new(),
             merkmal: None,
             falle: None,
+            feynman: Vec::new(),
         }],
         fragen: Vec::new(),
         thema: None,
@@ -1255,16 +1256,20 @@ fn gliederung(text: &str) -> LektionPlan {
                 teile: Vec::new(),
                 merkmal: None,
                 falle: None,
+                feynman: Vec::new(),
             });
         }
     }
-    for (nr, merkmal, falle) in lehren {
+    for (nr, merkmal, falle, feynman) in lehren {
         for s in schritte
             .iter_mut()
             .filter(|s| erste_zahl(&s.titel) == Some(nr))
         {
             s.merkmal = merkmal.clone().or(s.merkmal.take());
             s.falle = falle.clone().or(s.falle.take());
+            if !feynman.is_empty() {
+                s.feynman = feynman.clone();
+            }
         }
     }
     let skizze = skizze.filter(|k| !k.ziel.is_empty()).map(|mut k| {
@@ -1306,10 +1311,19 @@ fn skizzen_zeile(z: &str) -> Option<(&'static str, String)> {
     })
 }
 
+/// The heads of the parts of a [`lehre_zeile`]; one of them ends the Feynman points.
+const LEHRE_KOEPFE: &[&str] = &[
+    "Angaben", "Hinweis", "Theorie", "Merkmal", "Falle", "Feynman",
+];
+
+/// Task number, Merkmal, Falle and Feynman points of a [`lehre_zeile`].
+type LehreZeile = (u32, Option<String>, Option<String>, Vec<String>);
+
 /// The line under an exercise plan per task (LK6): `Aufgabe <n>: Angaben …; Merkmal: …;
-/// Falle: …`. Either part may be missing (not both), each cut to [`MAX_SKIZZE_ZEILE`] characters; the rest of the
-/// line stays the tutor's own notes.
-fn lehre_zeile(z: &str) -> Option<(u32, Option<String>, Option<String>)> {
+/// Falle: …; Feynman: … | … | …`. Any part may be missing (not all), each cut to
+/// [`MAX_SKIZZE_ZEILE`] characters, the Feynman points (NO9b) split at `|`, at most
+/// [`protokoll::MAX_FEYNMAN`]; the rest of the line stays the tutor's own notes.
+fn lehre_zeile(z: &str) -> Option<LehreZeile> {
     let rest = z
         .get(..7)
         .filter(|k| k.eq_ignore_ascii_case("aufgabe"))
@@ -1326,9 +1340,43 @@ fn lehre_zeile(z: &str) -> Option<(u32, Option<String>, Option<String>)> {
             (!t.is_empty()).then_some(t)
         })
     };
-    // Without either part it is no such line: `### Aufgabe 3: …` may be a step.
+    // Without any part it is no such line: `### Aufgabe 3: …` may be a step.
     let (merkmal, falle) = (teil("Merkmal"), teil("Falle"));
-    (merkmal.is_some() || falle.is_some()).then_some((nr, merkmal, falle))
+    // NO9b: the points are short phrases split at `|`; a `. ` or `;` inside one does not end the
+    // part, only the next part's head (`; Falle: …`, `. Theorie: …`) does.
+    let grenzen = |t: &str| -> Vec<usize> {
+        t.match_indices(';')
+            .map(|(i, _)| i + 1)
+            .chain(t.match_indices(". ").map(|(i, _)| i + 2))
+            .collect()
+    };
+    let feynman: Vec<String> = std::iter::once(0)
+        .chain(grenzen(rest))
+        .find_map(|i| kopf(rest[i..].trim(), "Feynman"))
+        .map(|t| {
+            let mut ende: Vec<usize> = grenzen(t);
+            ende.sort_unstable();
+            let ende = ende
+                .into_iter()
+                .find(|&i| {
+                    LEHRE_KOEPFE
+                        .iter()
+                        .any(|k| kopf(t[i..].trim(), k).is_some())
+                })
+                .map_or(t.len(), |i| t[..i].trim_end_matches(['.', ' ']).len());
+            t[..ende].trim_end_matches(';')
+        })
+        .map(|t| {
+            t.split('|')
+                .map(|p| p.trim().trim_matches(['`', '<', '>', '.']).trim())
+                .filter(|p| !p.is_empty())
+                .map(|p| p.chars().take(MAX_SKIZZE_ZEILE).collect())
+                .take(protokoll::MAX_FEYNMAN)
+                .collect()
+        })
+        .unwrap_or_default();
+    (merkmal.is_some() || falle.is_some() || !feynman.is_empty())
+        .then_some((nr, merkmal, falle, feynman))
 }
 
 /// The first number in `t` (`Aufgabe 3: …` → 3).
@@ -1561,11 +1609,12 @@ pub(super) fn plan_ereignis(
     let lehre: Vec<WbLehre> = schritte
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.merkmal.is_some() || s.falle.is_some())
+        .filter(|(_, s)| s.merkmal.is_some() || s.falle.is_some() || !s.feynman.is_empty())
         .map(|(i, s)| WbLehre {
             schritt: i,
             merkmal: s.merkmal.clone(),
             falle: s.falle.clone(),
+            feynman: s.feynman.clone(),
         })
         .collect();
     let schritte: Vec<WbPlanSchritt> = schritte
@@ -1573,6 +1622,7 @@ pub(super) fn plan_ereignis(
         .map(|s| WbPlanSchritt {
             merkmal: None,
             falle: None,
+            feynman: Vec::new(),
             ..s.clone()
         })
         .collect();
@@ -1926,7 +1976,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
     };
     for l in serde_json::from_value::<Vec<WbLehre>>(lies("lehre")).unwrap_or_default() {
         if let Some(s) = schritte.get_mut(l.schritt) {
-            (s.merkmal, s.falle) = (l.merkmal, l.falle);
+            (s.merkmal, s.falle, s.feynman) = (l.merkmal, l.falle, l.feynman);
         }
     }
     let plan = lies("plan");

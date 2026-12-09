@@ -27,14 +27,31 @@ fn fehler(e: lern_core::Error) -> String {
     e.to_string()
 }
 
+/// `text` as a Markdown file of the Datei-Vault `datei_vault` (NO10), or `None` for a note.
+fn datei_text(datei_vault: Option<&str>, text: &str) -> Result<Option<auftrag::DateiText>, String> {
+    datei_vault
+        .map(|dv| {
+            Ok(auftrag::DateiText {
+                vault: id_von(dv)?,
+                datei: id_von(text)?,
+            })
+        })
+        .transpose()
+}
+
 /// The assignment of a text with the word count and where every point stands; `None` without one.
 #[tauri::command]
 pub fn schreiben_auftrag(
     app_state: State<'_, AppState>,
     text: String,
+    datei_vault: Option<String>,
 ) -> Result<Option<AuftragStand>, String> {
     let vault = aktueller_vault(&app_state)?;
-    auftrag::stand(&vault, id_von(&text)?).map_err(fehler)
+    match datei_text(datei_vault.as_deref(), &text)? {
+        Some(d) => auftrag::stand_datei(&vault, d),
+        None => auftrag::stand(&vault, id_von(&text)?),
+    }
+    .map_err(fehler)
 }
 
 /// Saves the assignment of a text. `stand` is the one the page read (`None` for a new one): if the
@@ -45,9 +62,14 @@ pub fn schreiben_auftrag_speichern(
     text: String,
     inhalt: AuftragInhalt,
     stand: Option<String>,
+    datei_vault: Option<String>,
 ) -> Result<Auftrag, String> {
     let vault = aktueller_vault(&app_state)?;
-    auftrag::schreiben(&vault, id_von(&text)?, &inhalt, stand.as_deref()).map_err(fehler)
+    match datei_text(datei_vault.as_deref(), &text)? {
+        Some(d) => auftrag::schreiben_datei(&vault, d, &inhalt, stand.as_deref()),
+        None => auftrag::schreiben(&vault, id_von(&text)?, &inhalt, stand.as_deref()),
+    }
+    .map_err(fehler)
 }
 
 /// „Aus einem anderen Text übernehmen“: the points and limits of `von` become the assignment of `zu`.
@@ -56,9 +78,14 @@ pub fn schreiben_auftrag_uebernehmen(
     app_state: State<'_, AppState>,
     von: String,
     zu: String,
+    datei_vault: Option<String>,
 ) -> Result<Auftrag, String> {
     let vault = aktueller_vault(&app_state)?;
-    auftrag::uebernehmen(&vault, id_von(&von)?, id_von(&zu)?).map_err(fehler)
+    match datei_text(datei_vault.as_deref(), &zu)? {
+        Some(d) => auftrag::uebernehmen_datei(&vault, id_von(&von)?, d),
+        None => auftrag::uebernehmen(&vault, id_von(&von)?, id_von(&zu)?),
+    }
+    .map_err(fehler)
 }
 
 /// The texts that have an assignment, to take the points from.

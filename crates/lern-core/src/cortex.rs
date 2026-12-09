@@ -427,7 +427,14 @@ fn zurueckgehalten(v: &Vault) -> Result<(Vec<String>, Vec<String>)> {
         let (pruefungen, kaputt) = match crate::altpruefung::lade_fach(dir) {
             Ok(g) => g,
             Err(e) => {
-                hinweise.push(format!("Prüfungen in {} nicht lesbar: {e}", dir.display()));
+                // Only the path inside the vault: the hint is shown and must not reveal the device.
+                // The error text carries the full path too, so the root is cut from it as well.
+                let rel = dir.strip_prefix(v.root()).unwrap_or(dir);
+                let grund = ohne_wurzel(&e.to_string(), v.root());
+                hinweise.push(format!(
+                    "Prüfungen in {} nicht lesbar: {grund}",
+                    rel.display()
+                ));
                 continue;
             }
         };
@@ -447,6 +454,15 @@ fn zurueckgehalten(v: &Vault) -> Result<(Vec<String>, Vec<String>)> {
         }
     }
     Ok((out, hinweise))
+}
+
+/// Cuts the vault root out of an error text. The text is no path, so `Path::strip_prefix` cannot
+/// do it; both separators are cut because Windows writes `\` and the root may end either way.
+fn ohne_wurzel(text: &str, root: &std::path::Path) -> String {
+    let r = root.display().to_string();
+    text.replace(&format!("{r}/"), "")
+        .replace(&format!("{r}\\"), "")
+        .replace(&r, "")
 }
 
 fn verborgen(gesperrt: &[String], pfad: &str) -> bool {
@@ -655,7 +671,11 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
         return Ok(None);
     }
-    let (gesperrt, _) = zurueckgehalten(v)?;
+    let (gesperrt, hinweise) = zurueckgehalten(v)?;
+    // An unreadable exam file might be a held-back one: name no past exam until all are readable.
+    if !hinweise.is_empty() {
+        c.angaben.altpruefungen.clear();
+    }
     let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
         .unwrap_or_default()
         .into_iter()

@@ -1,6 +1,6 @@
 import { SymbolBild } from "../design/SymbolBild";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { alteAnordnung, blattVon, confirmClosing, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, readClosingProposal, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
+import { alteAnordnung, blattVon, confirmClosing, readFeynmanOffen, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, readClosingProposal, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
 import { tauriBrettApi, useVerlauf } from "./api";
 import { chat } from "./chat";
 import { huelle, mitte, randpunkt } from "./geometrie";
@@ -9,6 +9,7 @@ import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import type { Vorschlag } from "../../../typen/AbschlussVorschlag";
+import type { FeynmanOffen } from "../../../typen/FeynmanOffen";
 import type { FormelMarke } from "../../../typen/FormelMarke";
 import { Dialog } from "../design/Dialog";
 import type { BrettEreignis } from "./api";
@@ -263,6 +264,13 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
   const [offen, setOffen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // NO9b: counted by the core, not written by the tutor, so no point he missed gets lost.
+  const [feynman, setFeynman] = useState<FeynmanOffen[]>([]);
+  useEffect(() => {
+    let weg = false;
+    readFeynmanOffen(board).then((f) => { if (!weg) setFeynman(f ?? []); }, () => {});
+    return () => void (weg = true);
+  }, [board]);
 
   async function confirm() {
     if (saving) return;
@@ -319,6 +327,20 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
                   <b>Gedankenbild</b> <Text text={abschluss.gedankenbild} />
                 </p>
               )}
+            </section>
+          )}
+          {feynman.length > 0 && (
+            <section className="ende-teil" data-testid="ende-feynman">
+              <h3>Beim Erklären nicht genannt <small>Feynman-Punkte</small></h3>
+              <ul className="ende-reihe">
+                {feynman.flatMap((f) => f.punkte.map((p) => (
+                  <li key={`${f.aufgabe}:${p}`} className="ende-kachel">
+                    <strong><Text text={p} /></strong>
+                    <i aria-hidden="true">○</i>
+                    <span className="ende-klein"><Text text={f.aufgabe} /></span>
+                  </li>
+                )))}
+              </ul>
             </section>
           )}
           {memory.length > 0 && (

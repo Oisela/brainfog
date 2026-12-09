@@ -169,7 +169,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
-         man den Ansatz erkennt>; Falle: <der typische Fehler>. Keine weiteren \
+         man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
+         die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}\n\
          {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
@@ -374,6 +375,23 @@ pub fn selbst_setzen(
     let e = json!({"art": "wb_selbst", "brett": brett, "plan": l.plan, "selbst": selbst});
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
     Ok(())
+}
+
+/// NO7: the Cortex of the sheet (as the preparation finds it) and the sheet's name without its
+/// ending, to name the topic of an exercise.
+pub(crate) fn cortex_und_name(vault: &Vault, w: &UebungWunsch) -> Result<Option<(String, String)>> {
+    let Some(cortex) = cortex_von(vault, w)? else {
+        return Ok(None);
+    };
+    let Some((pfad, _)) = plan::datei_von(vault, &w.blatt)? else {
+        return Ok(None);
+    };
+    let name = name_von(&pfad);
+    let ohne = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(n, _)| n)
+        .to_string();
+    Ok(Some((cortex, ohne)))
 }
 
 fn name_von(pfad: &str) -> String {
@@ -742,7 +760,71 @@ fn schluss(vault: &Vault, brett: &str) -> Result<String> {
         Some(_) => ENDE_VORAB,
         None => ENDE,
     };
-    Ok(format!("{ende}{}", plan::haengen_zeile(vault, brett)?))
+    Ok(format!(
+        "{ende}{}{}",
+        feynman_zeile(&feynman_offen(vault, brett)?),
+        plan::haengen_zeile(vault, brett)?
+    ))
+}
+
+/// NO9b: the Feynman points of one task he named in none of its parts' last explanations.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "FeynmanOffen.ts"))]
+pub struct FeynmanOffen {
+    /// The task's title in the plan.
+    pub aufgabe: String,
+    pub punkte: Vec<String>,
+}
+
+/// NO9b: per task he explained, the Feynman points he said in none of its parts, each part
+/// counted by its last explanation (as [`teilaufgaben`]); skipped parts and tasks without points
+/// are left out. Empty on a board without an exercise, so the close of a lesson can ask too.
+pub fn feynman_offen(vault: &Vault, brett: &str) -> Result<Vec<FeynmanOffen>> {
+    let Some(l) = plan::lauf(vault, brett)?.filter(|l| l.ablauf == "uebung") else {
+        return Ok(Vec::new());
+    };
+    let teile = teilaufgaben(vault, brett)?;
+    let mut offen = Vec::new();
+    for (s, schritt) in l.schritte.iter().enumerate() {
+        let hier: Vec<&TeilaufgabeStand> = teile
+            .iter()
+            .filter(|t| {
+                t.schritt == s
+                    && matches!(
+                        t.erklaeren.as_deref(),
+                        Some("ohne_korrektur" | "mit_korrektur")
+                    )
+            })
+            .collect();
+        let punkte: Vec<String> = (1..=schritt.feynman.len())
+            .filter(|n| !hier.iter().any(|t| t.punkte.contains(n)))
+            .map(|n| schritt.feynman[n - 1].clone())
+            .collect();
+        if !hier.is_empty() && !punkte.is_empty() {
+            offen.push(FeynmanOffen {
+                aufgabe: schritt.titel.clone(),
+                punkte,
+            });
+        }
+    }
+    Ok(offen)
+}
+
+/// The close's sentence on the missed Feynman points, empty without any.
+fn feynman_zeile(offen: &[FeynmanOffen]) -> String {
+    if offen.is_empty() {
+        return String::new();
+    }
+    let liste: Vec<String> = offen
+        .iter()
+        .map(|f| format!("{}: {}", f.aufgabe, f.punkte.join("; ")))
+        .collect();
+    format!(
+        " Beim Erklären nicht genannt (Feynman-Punkte): {}. Nimm sie im Zusammenfassen kurz auf; \
+         das Fenster des Abschlusses zeigt sie ihm selbst.",
+        liste.join(" | ")
+    )
 }
 
 /// The close when the solution stood on the sheet from the start (LZ1): no second one.
@@ -3192,22 +3274,41 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
 /// him explain the part just done. Writes nothing; [`erklaeren`] logs how it went.
 pub fn erklaeren_auftrag(vault: &Vault, brett: &str) -> Result<String> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;
+    let feynman = &l.schritte[s].feynman;
+    // NO9b: the points stay with the tutor; he ticks them, the app shows them as he says them.
+    let punkte = if feynman.is_empty() {
+        String::new()
+    } else {
+        let liste: Vec<String> = feynman
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{}. {p}", i + 1))
+            .collect();
+        format!(
+            " Diese Feynman-Punkte gehören in seine Erklärung: {}. Verrate sie ihm nicht vorher. \
+             Gib am Ende bei `uebung_erklaeren` in `punkte` die Nummern der Punkte an, die er \
+             selbst gesagt hat, ohne dein Nachfragen.",
+            liste.join("; ")
+        )
+    };
     Ok(format!(
         "Er erklärt jetzt {punkt} von seinem Blatt, als würde er sie vortragen. Du hörst zu und \
          unterbrichst nicht. Wenn er fertig ist, frag kurz nach, wo etwas fehlt oder unklar \
          blieb, und korrigiere erst ganz am Ende. Zeig dabei keine Lösung und erkläre keine \
-         Theorie. Dann halte an.",
+         Theorie. Dann halte an.{punkte}",
         punkt = punkt_name(&l, s, t),
     ))
 }
 
 /// How his explanation of the part just done went (0.8.21 K2, test points 14 and 15):
 /// `ohne_korrektur`, `mit_korrektur` or `uebersprungen`, as `wb_erklaeren`. Skipping is always
-/// fine and goes on without a word.
+/// fine and goes on without a word. `punkte` (NO9b): numbers, from 1, of the Feynman points of
+/// the task he said himself.
 pub fn erklaeren(
     vault: &Vault,
     brett: &str,
     urteil: &str,
+    punkte: &[usize],
     jetzt: DateTime<FixedOffset>,
 ) -> Result<()> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;
@@ -3217,8 +3318,20 @@ pub fn erklaeren(
             protokoll::ERKLAER_URTEILE.join(", ")
         )));
     }
-    let e = json!({"art": "wb_erklaeren", "brett": brett, "plan": l.plan, "schritt": s,
+    let n = l.schritte[s].feynman.len();
+    if let Some(p) = punkte.iter().find(|&&p| p == 0 || p > n) {
+        return Err(abgelehnt(format!(
+            "Punkt {p} gibt es nicht: Die Aufgabe hat {n} Feynman-Punkte."
+        )));
+    }
+    let mut punkte = punkte.to_vec();
+    punkte.sort_unstable();
+    punkte.dedup();
+    let mut e = json!({"art": "wb_erklaeren", "brett": brett, "plan": l.plan, "schritt": s,
         "urteil": urteil});
+    if !punkte.is_empty() {
+        e["punkte"] = json!(punkte);
+    }
     schreibe_mit_teil(vault, brett, &l, e, t, jetzt)
 }
 
@@ -3241,6 +3354,10 @@ pub struct TeilaufgabeStand {
     pub fertig: bool,
     /// His explanation (`wb_erklaeren`): `ohne_korrektur`, `mit_korrektur`, `uebersprungen`.
     pub erklaeren: Option<String>,
+    /// NO9b: the Feynman points of the task, from the preparation.
+    pub feynman: Vec<String>,
+    /// NO9b: numbers, from 1, of the points he said himself in his last explanation.
+    pub punkte: Vec<usize>,
     /// NO9: wrong starts before any help (`daneben`).
     pub daneben: u64,
     /// NO9: miscalculations pointed at (`rechenfehler`).
@@ -3290,6 +3407,7 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
             let zeitdruck =
                 wort(ansatz, "grund").as_deref() == Some("zeitdruck") || taten("zeitdruck") > 0;
             let ersetzt = taten("ersetzt");
+            let erklaert = log.iter().rev().find(|e| hier(e, "wb_erklaeren"));
             alle.push(TeilaufgabeStand {
                 schritt: s,
                 teil: t,
@@ -3305,7 +3423,11 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
                 hilfe,
                 zeitdruck,
                 fertig,
-                erklaeren: wort(log.iter().rev().find(|e| hier(e, "wb_erklaeren")), "urteil"),
+                erklaeren: wort(erklaert, "urteil"),
+                feynman: schritt.feynman.clone(),
+                punkte: erklaert
+                    .and_then(|e| serde_json::from_value(e.get("punkte")?.clone()).ok())
+                    .unwrap_or_default(),
                 daneben: taten("daneben"),
                 rechenfehler: taten("rechenfehler"),
                 ersetzt,
