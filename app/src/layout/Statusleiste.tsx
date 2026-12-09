@@ -55,6 +55,24 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
     setOffen(null);
     setNah(null);
   };
+  // NO2 follow-up: opened with a click or the keyboard, the field takes the focus on its first
+  // button (Los, Beantworten or Abbrechen); Esc closes it and gives the focus back to the mark.
+  const feld = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (offen) feld.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [offen]);
+  useEffect(() => {
+    if (!offen && !nah) return;
+    const taste = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const marke = offen ? document.querySelector<HTMLButtonElement>(`.kopf-marke[data-key="${offen}"]`) : null;
+      zu();
+      marke?.focus();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", taste, true);
+    return () => window.removeEventListener("keydown", taste, true);
+  }, [offen, nah]);
   const zeigeFenster = (key: string) => {
     zu();
     onWaehle("tutor");
@@ -72,6 +90,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
             <button
               type="button"
               className="kopf-marke"
+              data-key={lauf.key}
               data-art={art}
               aria-label={`${name} ${wo}`}
               aria-expanded={sichtbar}
@@ -88,7 +107,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
             </button>
             {sichtbar &&
               createPortal(
-                <div className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }} onMouseEnter={() => zeigeNah(lauf.key)} onMouseLeave={lassNah}>
+                <div ref={offen === lauf.key ? feld : undefined} className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }} onMouseEnter={() => zeigeNah(lauf.key)} onMouseLeave={lassNah}>
                   <strong>{name}</strong>
                   <p className="gedaempft">{wo}</p>
                   {lauf.schritte.length > 0 && (
