@@ -1169,13 +1169,20 @@ mod tests {
         // The silence of the exercise beats „jeder Beitrag endet mit genau einer Frage“.
         assert!(!t.contains("genau einer Frage"));
         // Sent on every turn of both tutors, after the lesson hour (0.8 K1 added his approach,
-        // 0.8.21 T1b „schau“).
-        assert!(t.chars().count() <= 2120, "{}", t.chars().count());
+        // 0.8.21 T1b „schau“, TA2 free approach, help into sheet, theory tile, Feynman).
+        assert!(t.chars().count() <= 2450, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 46);
+        assert_eq!(waehle(&["frei"])[0].version, 47);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
+        assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
+        assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
+        assert!(UEBUNGSBLATT.contains("ohne Multiple Choice"));
+        assert!(UEBUNGSBLATT.contains("Lösungszeile erst nach seinem Versuch"));
+        assert!(UEBUNGSBLATT.contains("ausführlicher direkt ins Lösungsblatt"));
+        assert!(UEBUNGSBLATT.contains("Theorie-Kachel"));
+        assert!(UEBUNGSBLATT.contains("Feynman-Erklärung"));
         assert!(UEBUNGSBLATT.contains("auf seinem Weg weiter"));
         assert!(UEBUNGSBLATT.contains("abbiegt"));
         assert!(werkzeug("schritt_vorrechnen")
