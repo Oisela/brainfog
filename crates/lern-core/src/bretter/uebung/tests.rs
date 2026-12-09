@@ -3439,9 +3439,25 @@ fn the_explanation_ticks_the_feynman_points_of_the_task() {
     // The close names the point he said in no explanation of the task.
     let offen = feynman_offen(&v, brett).unwrap();
     assert_eq!(offen.len(), 1);
-    assert_eq!(offen[0].1, ["T bleibt fest, also dU = 0"]);
+    assert_eq!(offen[0].punkte, ["T bleibt fest, also dU = 0"]);
     assert!(feynman_zeile(&offen).contains("nicht genannt (Feynman-Punkte): Aufgabe 1"));
     assert_eq!(feynman_zeile(&[]), "");
+    // Per part the last explanation counts, not the union of all of them.
+    let plan = e["plan"].clone();
+    protokoll::schreibe(
+        &v,
+        json!({"art": "wb_erklaeren", "brett": brett, "plan": plan, "schritt": 0, "teil": 0,
+            "urteil": "mit_korrektur", "punkte": [1]})
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    assert_eq!(
+        feynman_offen(&v, brett).unwrap()[0].punkte,
+        ["Q = -W. Vorzeichen!"]
+    );
     // Without points the order stays as before and nothing is logged.
     assert!(st[2..]
         .iter()

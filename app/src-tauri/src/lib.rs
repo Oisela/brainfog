@@ -1880,6 +1880,7 @@ pub fn run() {
             abschliessen::brett_alte_anordnung,
             abschliessen::brett_mindmap,
             abschliessen::abschluss_vorschlag,
+            abschliessen::abschluss_feynman_offen,
             abschliessen::abschluss_entscheiden,
             abschliessen::loesung_speichern,
             abschliessen::loesung_pdf_speichern,

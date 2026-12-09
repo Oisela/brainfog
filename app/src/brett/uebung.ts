@@ -314,24 +314,6 @@ export function feynmanStand(verlauf: BrettEreignis[], s: PlanStand | null): { p
   return punkte.length ? punkte.map((punkt, n) => ({ punkt, gesagt: gesagt.includes(n + 1) })) : null;
 }
 
-/**
- * NO9b, for the close: per task of the last exercise he explained, the Feynman points he said in
- * none of its explanations, as the core's `feynman_offen`. Skipped explanations do not count.
- */
-export function feynmanOffen(verlauf: BrettEreignis[]): { aufgabe: string; punkte: string[] }[] {
-  const p = [...verlauf].reverse().find((e) => e.art === "wb_plan" && e.ablauf === "uebung");
-  if (!p) return [];
-  const erklaert = verlauf.filter((e) => e.art === "wb_erklaeren" && e.plan === p.plan && e.urteil !== "uebersprungen");
-  const lehre = (p.lehre as { schritt: number; feynman?: string[] }[] | undefined) ?? [];
-  const titel = (s: number) => (p.schritte as { titel?: string }[] | undefined)?.[s]?.titel ?? `Aufgabe ${s + 1}`;
-  return lehre.flatMap(({ schritt, feynman = [] }) => {
-    const hier = erklaert.filter((e) => e.schritt === schritt);
-    const gesagt = new Set(hier.flatMap((e) => (e.punkte as number[] | undefined) ?? []));
-    const punkte = feynman.filter((_, n) => !gesagt.has(n + 1));
-    return hier.length && punkte.length ? [{ aufgabe: titel(schritt), punkte }] : [];
-  });
-}
-
 // The part whose explanation he began with „Ich erkläre den Schritt selbst“: the offer goes, the tutor logs the verdict.
 let erklaertGerade: string | null = null;
 const erklaerLauscher = new Set<() => void>();

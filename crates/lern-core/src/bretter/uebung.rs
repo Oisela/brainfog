@@ -767,41 +767,58 @@ fn schluss(vault: &Vault, brett: &str) -> Result<String> {
     ))
 }
 
-/// NO9b: per task he explained, the Feynman points he said in none of its explanations, in the
-/// order of the plan; tasks without points or never explained are left out.
-pub fn feynman_offen(vault: &Vault, brett: &str) -> Result<Vec<(String, Vec<String>)>> {
-    let teile = teilaufgaben(vault, brett)?;
-    let Some(l) = plan::lauf(vault, brett)? else {
+/// NO9b: the Feynman points of one task he named in none of its parts' last explanations.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "FeynmanOffen.ts"))]
+pub struct FeynmanOffen {
+    /// The task's title in the plan.
+    pub aufgabe: String,
+    pub punkte: Vec<String>,
+}
+
+/// NO9b: per task he explained, the Feynman points he said in none of its parts, each part
+/// counted by its last explanation (as [`teilaufgaben`]); skipped parts and tasks without points
+/// are left out. Empty on a board without an exercise, so the close of a lesson can ask too.
+pub fn feynman_offen(vault: &Vault, brett: &str) -> Result<Vec<FeynmanOffen>> {
+    let Some(l) = plan::lauf(vault, brett)?.filter(|l| l.ablauf == "uebung") else {
         return Ok(Vec::new());
     };
+    let teile = teilaufgaben(vault, brett)?;
     let mut offen = Vec::new();
     for (s, schritt) in l.schritte.iter().enumerate() {
-        let hier: Vec<&TeilaufgabeStand> = teile.iter().filter(|t| t.schritt == s).collect();
-        let erklaert = hier.iter().any(|t| {
-            matches!(
-                t.erklaeren.as_deref(),
-                Some("ohne_korrektur" | "mit_korrektur")
-            )
-        });
-        let fehlen: Vec<String> = (1..=schritt.feynman.len())
+        let hier: Vec<&TeilaufgabeStand> = teile
+            .iter()
+            .filter(|t| {
+                t.schritt == s
+                    && matches!(
+                        t.erklaeren.as_deref(),
+                        Some("ohne_korrektur" | "mit_korrektur")
+                    )
+            })
+            .collect();
+        let punkte: Vec<String> = (1..=schritt.feynman.len())
             .filter(|n| !hier.iter().any(|t| t.punkte.contains(n)))
             .map(|n| schritt.feynman[n - 1].clone())
             .collect();
-        if erklaert && !fehlen.is_empty() {
-            offen.push((schritt.titel.clone(), fehlen));
+        if !hier.is_empty() && !punkte.is_empty() {
+            offen.push(FeynmanOffen {
+                aufgabe: schritt.titel.clone(),
+                punkte,
+            });
         }
     }
     Ok(offen)
 }
 
 /// The close's sentence on the missed Feynman points, empty without any.
-fn feynman_zeile(offen: &[(String, Vec<String>)]) -> String {
+fn feynman_zeile(offen: &[FeynmanOffen]) -> String {
     if offen.is_empty() {
         return String::new();
     }
     let liste: Vec<String> = offen
         .iter()
-        .map(|(aufgabe, p)| format!("{aufgabe}: {}", p.join("; ")))
+        .map(|f| format!("{}: {}", f.aufgabe, f.punkte.join("; ")))
         .collect();
     format!(
         " Beim Erklären nicht genannt (Feynman-Punkte): {}. Nimm sie im Zusammenfassen kurz auf; \

@@ -1,6 +1,6 @@
 import { SymbolBild } from "../design/SymbolBild";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { alteAnordnung, blattVon, confirmClosing, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, readClosingProposal, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
+import { alteAnordnung, blattVon, confirmClosing, readFeynmanOffen, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, readClosingProposal, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
 import { tauriBrettApi, useVerlauf } from "./api";
 import { chat } from "./chat";
 import { huelle, mitte, randpunkt } from "./geometrie";
@@ -9,10 +9,10 @@ import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import type { Vorschlag } from "../../../typen/AbschlussVorschlag";
+import type { FeynmanOffen } from "../../../typen/FeynmanOffen";
 import type { FormelMarke } from "../../../typen/FormelMarke";
 import { Dialog } from "../design/Dialog";
 import type { BrettEreignis } from "./api";
-import { feynmanOffen } from "./uebung";
 import "./abschluss.css";
 
 /** "Aufräumen" in the head of the whiteboard (0.7, A6): the mind map, and "Alte Anordnung" back to before it. */
@@ -264,8 +264,13 @@ function ClosingDecision({ board, proposal, abschluss, titel, onSaved, onClose }
   const [offen, setOffen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // NO9b: computed from the log, not written by the tutor, so no point he missed gets lost.
-  const feynman = feynmanOffen(useVerlauf(board));
+  // NO9b: counted by the core, not written by the tutor, so no point he missed gets lost.
+  const [feynman, setFeynman] = useState<FeynmanOffen[]>([]);
+  useEffect(() => {
+    let weg = false;
+    readFeynmanOffen(board).then((f) => { if (!weg) setFeynman(f ?? []); }, () => {});
+    return () => void (weg = true);
+  }, [board]);
 
   async function confirm() {
     if (saving) return;
