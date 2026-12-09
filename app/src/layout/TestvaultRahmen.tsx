@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { version as BASIS_VERSION } from "../../package.json";
+import { DevFehlerfang } from "../dev/DevFehlerfang";
+import { DevLeiste } from "../dev/DevLeiste";
 import { VariantenLeiste } from "../dev/Variante";
 
 export const TESTVAULT_TAG_KEY = "testvault.tag";
@@ -26,32 +28,35 @@ export function TestvaultRahmen({ test, children }: { test?: boolean; children: 
         <span role="note">Test-Vault – hier wird nichts Echtes gespeichert</span>
         <span className="testvault-version">{version}</span>
         <VariantenLeiste />
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => oeffneTag("checkin")}
-          title="Morgen-Check-in im Test-Vault öffnen"
-        >
-          Check-in
-        </button>
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => oeffneTag("checkout")}
-          title="Abend-Check-out im Test-Vault öffnen"
-        >
-          Check-out
-        </button>
-        <button
-          type="button"
-          className="varianten-knopf testvault-neustart"
-          onClick={() => location.reload()}
-          title="App im Test-Vault neu laden (inkl. Start-Animation)"
-        >
-          ↻ Neu starten
-        </button>
+        <div className="testvault-knoepfe">
+          <button
+            type="button"
+            className="varianten-knopf testvault-neustart"
+            onClick={() => oeffneTag("checkin")}
+            title="Morgen-Check-in im Test-Vault öffnen"
+          >
+            Check-in
+          </button>
+          <button
+            type="button"
+            className="varianten-knopf testvault-neustart"
+            onClick={() => oeffneTag("checkout")}
+            title="Abend-Check-out im Test-Vault öffnen"
+          >
+            Check-out
+          </button>
+          <button
+            type="button"
+            className="varianten-knopf testvault-neustart"
+            onClick={() => location.reload()}
+            title="App im Test-Vault neu laden (inkl. Start-Animation)"
+          >
+            ↻ Neu starten
+          </button>
+        </div>
+        <DevLeiste />
       </div>
-      {children}
+      <DevFehlerfang>{children}</DevFehlerfang>
     </div>
   );
 }
