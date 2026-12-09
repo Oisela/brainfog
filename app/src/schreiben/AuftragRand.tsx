@@ -107,6 +107,8 @@ export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
 interface AnlegenProps {
   /** The text the assignment belongs to, and the title the others are listed with. */
   text: string;
+  /** Set when the text is a Markdown file of this Datei-Vault, not a note (NO10). */
+  dateiVault?: string;
   stand: SchreibAuftragStand | null;
   /** The titles by ID of the texts that can lend their points. */
   titelVon: (id: string) => string;
@@ -116,7 +118,7 @@ interface AnlegenProps {
 const zahl = (s: string): number | null => (s.trim() === "" ? null : Number(s));
 
 /** „Auftrag anlegen“: the task as he got it, the points (proposed, changed, removed), the limits. */
-export function AuftragAnlegen({ text, stand, titelVon, onFertig }: AnlegenProps) {
+export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: AnlegenProps) {
   const alt = stand?.auftrag ?? null;
   const [aufgabe, setAufgabe] = useState(alt?.aufgabe ?? "");
   const [punkte, setPunkte] = useState<string[]>(alt?.punkte ?? []);
@@ -151,7 +153,7 @@ export function AuftragAnlegen({ text, stand, titelVon, onFertig }: AnlegenProps
       faellig: faellig.trim() === "" ? null : faellig.trim(),
     };
     try {
-      await schreibenAuftragSpeichern(text, inhalt, alt?.stand ?? null);
+      await schreibenAuftragSpeichern(text, inhalt, alt?.stand ?? null, dateiVault);
       onFertig();
     } catch (e) {
       setFehler(String(e));
@@ -161,7 +163,7 @@ export function AuftragAnlegen({ text, stand, titelVon, onFertig }: AnlegenProps
   async function uebernehmen(von: string) {
     setFehler(null);
     try {
-      await schreibenAuftragUebernehmen(von, text);
+      await schreibenAuftragUebernehmen(von, text, dateiVault);
       onFertig();
     } catch (e) {
       setFehler(String(e));

@@ -1,0 +1,117 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { EditorView } from "@codemirror/view";
+import { createRoot, type Root } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Datei } from "../../../typen/Datei";
+import type { ExplorerApi } from "./api";
+import { Explorer } from "./Explorer";
+import { letzteDatei } from "../schreiben/letzteDatei";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => false,
+  invoke: vi.fn(async (befehl: string, args: Record<string, unknown>) => {
+    switch (befehl) {
+      case "schreiben_auftrag":
+        return args.text === "id-T3/Essay.md" && args.dateiVault === "a"
+          ? {
+              auftrag: { id: "A1", zu: "id-T3/Essay.md", titel: "Auftrag: Essay", pfad: "p", stand: "s", aufgabe: "", punkte: ["Einwand"], woerter_min: 300, woerter_max: 800, faellig: null },
+              woerter: { words: 2, without_references: 2 },
+              woerter_erfuellt: false,
+              punkte: [{ punkt: "Einwand", stand: null, frage: null, veraltet: false }],
+            }
+          : null;
+      case "schreiben_ueben":
+        return [{ falsch: "dan", richtig: "dann", mal: 2, mit_loesung: 0, schnell: 0, geuebt: 0 }];
+      case "schreiben_zaehlen": {
+        const n = String(args.text).split(/\s+/).filter(Boolean).length;
+        return { words: n, without_references: n };
+      }
+      default:
+        return null;
+    }
+  }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const datei = (pfad: string): Datei => ({ kennung: `id-${pfad}`, pfad, art: null, cortex: null, herkunft: null, da: true });
+
+function api(): ExplorerApi {
+  const feste: Record<string, unknown> = {
+    vaults: async () => [{ id: "a", name: "Studium", pfad: "/uni" }],
+    baum: async () => ({ dateien: [datei("T3/Essay.md"), datei("T3/Leer.md")], ordner: ["T3"], cortex: [], verschieben: ["T3"] }),
+    textLesen: async () => "Erster Satz.",
+    vorschlaege: async () => [],
+    whiteboards: async () => [],
+    rueckverweise: async () => [],
+    abwurf: () => () => {},
+  };
+  // Everything the test does not use answers like an empty core.
+  return new Proxy(feste, { get: (o, k: string) => o[k] ?? vi.fn(async () => null) }) as unknown as ExplorerApi;
+}
+
+let root: Root;
+let wurzel: HTMLElement;
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.mocked(invoke).mockClear();
+  wurzel = document.createElement("div");
+  document.body.append(wurzel);
+  root = createRoot(wurzel);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  wurzel.remove();
+  sessionStorage.clear();
+});
+
+const knopf = (text: string) =>
+  [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.startsWith(text) || b.getAttribute("aria-label") === text)!;
+const per = (id: string) => wurzel.querySelector(`[data-testid="${id}"]`);
+const klick = (el: Element) => act(async () => (el as HTMLElement).click());
+const warte = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+async function oeffne(name: string) {
+  await act(async () => root.render(<Explorer api={api()} />));
+  await klick(knopf("T3"));
+  await klick(knopf(name));
+  for (let i = 0; i < 50 && !per("coach-zeile"); i++) await warte(20);
+}
+
+describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
+  it("reads the assignment at the file's fixed ID and opens it and the words to practise at the same margin", async () => {
+    await oeffne("Essay.md");
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_auftrag", { text: "id-T3/Essay.md", dateiVault: "a" });
+    expect(per("auftrag")).toBeNull();
+    await klick(knopf("Auftrag"));
+    expect(per("auftrag")!.textContent).toContain("Einwand");
+    expect(per("auftrag")!.closest(".schreiben-rand")).not.toBeNull();
+    await klick(knopf("Üben (1)"));
+    expect(per("auftrag")).toBeNull();
+    expect(per("ueben")!.textContent).toContain("dan → dann");
+  });
+
+  it("saves a new assignment for the file with its vault", async () => {
+    await oeffne("Leer.md");
+    await klick(knopf("Auftrag"));
+    await klick(knopf("Auftrag anlegen"));
+    await klick(knopf("Speichern"));
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      "schreiben_auftrag_speichern",
+      expect.objectContaining({ text: "id-T3/Leer.md", dateiVault: "a" }),
+    );
+  });
+
+  it("remembers the file once he edits it, for the Schreiben symbol", async () => {
+    await oeffne("Essay.md");
+    expect(letzteDatei()).toBeNull();
+    for (let i = 0; i < 100 && !wurzel.querySelector(".cm-content"); i++) await warte(20);
+    const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
+    act(() => view.dispatch({ changes: { from: 0, insert: "Neu. " } }));
+    expect(letzteDatei()).toEqual({ vault: "a", datei: datei("T3/Essay.md") });
+  });
+});

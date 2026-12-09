@@ -116,9 +116,10 @@ export type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
 export type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
 export type { SchreibUebWort } from "../../../typen/SchreibUebWort";
 
-/** The assignment of a text with the count and where every point stands; `null` without one. */
-export function schreibenAuftrag(text: string): Promise<SchreibAuftragStand | null> {
-  return invoke<SchreibAuftragStand | null>("schreiben_auftrag", { text });
+/** `dateiVault` when the text is a Markdown file of Dateien (NO10), else it is a note.
+ * The assignment of a text with the count and where every point stands; `null` without one. */
+export function schreibenAuftrag(text: string, dateiVault?: string): Promise<SchreibAuftragStand | null> {
+  return invoke<SchreibAuftragStand | null>("schreiben_auftrag", { text, ...(dateiVault && { dateiVault }) });
 }
 
 /** `stand` is the one read before (`null` for a new assignment); a changed file is not overwritten. */
@@ -126,13 +127,14 @@ export function schreibenAuftragSpeichern(
   text: string,
   inhalt: SchreibAuftragInhalt,
   stand: string | null,
+  dateiVault?: string,
 ): Promise<SchreibAuftrag> {
-  return invoke<SchreibAuftrag>("schreiben_auftrag_speichern", { text, inhalt, stand });
+  return invoke<SchreibAuftrag>("schreiben_auftrag_speichern", { text, inhalt, stand, ...(dateiVault && { dateiVault }) });
 }
 
 /** The points and limits of the assignment of `von` become a new assignment of `zu`. */
-export function schreibenAuftragUebernehmen(von: string, zu: string): Promise<SchreibAuftrag> {
-  return invoke<SchreibAuftrag>("schreiben_auftrag_uebernehmen", { von, zu });
+export function schreibenAuftragUebernehmen(von: string, zu: string, dateiVault?: string): Promise<SchreibAuftrag> {
+  return invoke<SchreibAuftrag>("schreiben_auftrag_uebernehmen", { von, zu, ...(dateiVault && { dateiVault }) });
 }
 
 /** The IDs of the texts that have an assignment. */

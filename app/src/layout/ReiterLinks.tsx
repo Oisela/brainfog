@@ -6,6 +6,8 @@ import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { oeffneInDateien } from "../explorer/oeffnen";
+import { letzteDatei } from "../schreiben/letzteDatei";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
 
@@ -29,6 +31,12 @@ const ZU_KEY = "lern.reiter.zu";
  * newest first, one click opens it again; at the bottom feedback and the workshop places.
  */
 export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
+  function schreiben() {
+    const l = letzteDatei();
+    if (!l) return onWaehle("schreiben");
+    oeffneInDateien(l.vault, l.datei);
+    onWaehle("dateien");
+  }
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
     let aus = false;
@@ -76,9 +84,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
         </button>
       ))}
-      {/* Schreiben left the header (NO1); until the coach lives in Dateien (piece 10) its assignments
-          and „Üben“ are reached from here. */}
-      <button type="button" className="reiter-ort" title="Schreiben" aria-label="Schreiben" aria-current={aktiv === "schreiben" ? "page" : undefined} onClick={() => onWaehle("schreiben")}>
+      {/* Schreiben left the header (NO1). Since the coach with „Auftrag“ and „Üben“ lives in every
+          Markdown file of Dateien (NO10), this opens the one he last wrote in; without one, the
+          notes in „Schreiben“. */}
+      <button type="button" className="reiter-ort" title="Schreiben" aria-label="Schreiben" aria-current={aktiv === "schreiben" ? "page" : undefined} onClick={schreiben}>
         <SymbolBild name="text" />
       </button>
       {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
