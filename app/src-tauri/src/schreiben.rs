@@ -535,9 +535,12 @@ async fn ueberdenken_lauf<T: Transport>(
             // The verdicts belong to the version of the text that is saved; a failed log line must
             // not take the remarks away from him.
             if let Some(a) = auftrag.filter(|_| !r.ergebnis.punkte.is_empty()) {
-                let stand = lern_core::notizen::lesen(vault, notiz)
-                    .ok()
-                    .map(|s| s.stand);
+                // A file of Dateien is no note (NO10): its version is the text as it was sent.
+                let stand = Some(
+                    lern_core::notizen::lesen(vault, notiz)
+                        .map(|s| s.stand)
+                        .unwrap_or_else(|_| schreiben::auftrag::text_stand(text)),
+                );
                 let _ = schreiben::eintragen(
                     vault,
                     &Ereignis::AuftragGeprueft {

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { DATEI_OEFFNEN, EXPLORER_GEMERKT } from "./oeffnen";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
@@ -45,7 +46,7 @@ interface Gemerkt {
 }
 
 // Per session: the tree on disk may be different when the app starts again.
-const GEMERKT_KEY = "lern.explorer";
+const GEMERKT_KEY = EXPLORER_GEMERKT;
 
 function gemerkt(): Gemerkt {
   const leer: Gemerkt = { auf: [], offen: null, hier: null };
@@ -113,6 +114,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     proPx: () => -1,
     grenze: () => window.innerWidth / 2,
   });
+
+  useEffect(() => {
+    const oeffne = (e: Event) => setOffen((e as CustomEvent<{ vault: string; datei: Datei }>).detail);
+    window.addEventListener(DATEI_OEFFNEN, oeffne);
+    return () => window.removeEventListener(DATEI_OEFFNEN, oeffne);
+  }, []);
 
   useEffect(() => {
     sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));

@@ -249,21 +249,57 @@ fn setze_felder(doc: &mut Document, inhalt: &AuftragInhalt) {
     );
 }
 
-fn neu_anlegen(vault: &Vault, text: Id, inhalt: &AuftragInhalt) -> Result<Auftrag> {
+/// A Markdown file of Dateien as the text of an assignment (NO10). Its `datei` is the file's fixed
+/// ID, which survives renaming and moving, so `auftrag_zu` names it the way it names a note and the
+/// assignment goes along with the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateiText {
+    pub vault: Id,
+    pub datei: Id,
+}
+
+/// The file's title (its name without `.md`) and its text.
+fn datei_lesen(vault: &Vault, d: DateiText) -> Result<(String, String)> {
+    let text = crate::dateien::text_lesen(vault, d.vault, d.datei)?;
+    let pfad = crate::dateien::dateien(vault, d.vault)?
+        .into_iter()
+        .find(|x| x.kennung == d.datei)
+        .map(|x| x.pfad)
+        .unwrap_or_default();
+    let name = pfad.rsplit('/').next().unwrap_or_default();
+    let titel = name.strip_suffix(".md").unwrap_or(name).to_string();
+    Ok((titel, text))
+}
+
+/// Title and folder of a new assignment: next to a note, so the two travel together in Obsidian
+/// and the file tree; for a file of Dateien (another folder, maybe Drive) in `notizen/`.
+fn ort(vault: &Vault, text: Id, datei: Option<DateiText>) -> Result<(String, PathBuf)> {
+    if let Some(d) = datei {
+        return Ok((datei_lesen(vault, d)?.0, vault.path("notizen")));
+    }
     let seite = notizen::lesen(vault, text)?;
-    let titel = format!("Auftrag: {}", seite.titel);
-    let id = Id::new();
-    let mut doc = Document::new(id, "notiz", &titel);
-    doc.set("auftrag_zu", text.to_string());
-    setze_felder(&mut doc, inhalt);
-    doc.body = mit_abschnitten("", inhalt);
-    // Next to the text, so the two travel together in Obsidian and the file tree.
     let dir = vault
         .root()
         .join(&seite.pfad)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| vault.path("notizen"));
+    Ok((seite.titel, dir))
+}
+
+fn neu_anlegen(
+    vault: &Vault,
+    text: Id,
+    datei: Option<DateiText>,
+    inhalt: &AuftragInhalt,
+) -> Result<Auftrag> {
+    let (titel, dir) = ort(vault, text, datei)?;
+    let titel = format!("Auftrag: {titel}");
+    let id = Id::new();
+    let mut doc = Document::new(id, "notiz", &titel);
+    doc.set("auftrag_zu", text.to_string());
+    setze_felder(&mut doc, inhalt);
+    doc.body = mit_abschnitten("", inhalt);
     let path = dir.join(file_name(&id, &titel));
     frontmatter::write(&path, &doc)?;
     let roh = std::fs::read_to_string(&path).map_err(io(&path))?;
@@ -280,10 +316,30 @@ pub fn schreiben(
     inhalt: &AuftragInhalt,
     stand: Option<&str>,
 ) -> Result<Auftrag> {
+    schreiben_in(vault, text, None, inhalt, stand)
+}
+
+/// [`schreiben`] for a Markdown file of Dateien.
+pub fn schreiben_datei(
+    vault: &Vault,
+    datei: DateiText,
+    inhalt: &AuftragInhalt,
+    stand: Option<&str>,
+) -> Result<Auftrag> {
+    schreiben_in(vault, datei.datei, Some(datei), inhalt, stand)
+}
+
+fn schreiben_in(
+    vault: &Vault,
+    text: Id,
+    datei: Option<DateiText>,
+    inhalt: &AuftragInhalt,
+    stand: Option<&str>,
+) -> Result<Auftrag> {
     pruefe(inhalt)?;
     let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
     let Some((path, alt)) = finde(vault, text)? else {
-        return neu_anlegen(vault, text, inhalt);
+        return neu_anlegen(vault, text, datei, inhalt);
     };
     if stand != Some(alt.stand.as_str()) {
         return Err(Error::Rejected(format!(
@@ -307,6 +363,15 @@ pub fn schreiben(
 /// „Aus einem anderen Text übernehmen“: a new assignment for `zu` with the points and the
 /// countable fields of the assignment of `von`. The old one stays as it is.
 pub fn uebernehmen(vault: &Vault, von: Id, zu: Id) -> Result<Auftrag> {
+    uebernehmen_in(vault, von, zu, None)
+}
+
+/// [`uebernehmen`] into a Markdown file of Dateien.
+pub fn uebernehmen_datei(vault: &Vault, von: Id, zu: DateiText) -> Result<Auftrag> {
+    uebernehmen_in(vault, von, zu.datei, Some(zu))
+}
+
+fn uebernehmen_in(vault: &Vault, von: Id, zu: Id, datei: Option<DateiText>) -> Result<Auftrag> {
     let quelle = lesen(vault, von)?
         .ok_or_else(|| Error::Rejected(format!("the text {von} has no assignment")))?;
     let inhalt = AuftragInhalt {
@@ -316,7 +381,7 @@ pub fn uebernehmen(vault: &Vault, von: Id, zu: Id) -> Result<Auftrag> {
     pruefe(&inhalt)?;
     let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
     // Always a new file: its larger ID makes it the one that counts for `zu`.
-    neu_anlegen(vault, zu, &inhalt)
+    neu_anlegen(vault, zu, datei, &inhalt)
 }
 
 /// Where one point stands. `stand` `None`: not checked yet. `veraltet`: the verdict belongs to
@@ -365,6 +430,26 @@ pub fn stand(vault: &Vault, text: Id) -> Result<Option<AuftragStand>> {
         auftrag,
         &seite.text,
         &seite.stand,
+        &ereignisse,
+    )))
+}
+
+/// The version of a text that is no note (a file of Dateien), as `auftrag_geprueft` records it.
+pub fn text_stand(text: &str) -> String {
+    stand_von(text)
+}
+
+/// [`stand`] for a Markdown file of Dateien: the words are counted in the file as it is saved.
+pub fn stand_datei(vault: &Vault, datei: DateiText) -> Result<Option<AuftragStand>> {
+    let Some(auftrag) = lesen(vault, datei.datei)? else {
+        return Ok(None);
+    };
+    let (_, text) = datei_lesen(vault, datei)?;
+    let ereignisse = ereignisse::alle(vault)?;
+    Ok(Some(stand_aus(
+        auftrag,
+        &text,
+        &stand_von(&text),
         &ereignisse,
     )))
 }
@@ -647,6 +732,55 @@ mod tests {
         assert_eq!(s.punkte[1].stand, Some(PunktStand::Unklar));
         assert_eq!(s.punkte[1].frage.as_deref(), Some("Welcher?"));
         assert!(s.punkte[1].veraltet);
+    }
+
+    /// NO10: a Markdown file of Dateien has an assignment like a note, keyed by its fixed ID; it
+    /// goes along when the file is renamed and moved, and an assignment of a note stays as it was.
+    #[test]
+    fn a_file_of_dateien_keeps_its_assignment_through_renaming_and_moving() {
+        let (_d, v) = vault();
+        let notiz = text(&v, "Protokoll");
+        let alt = schreiben(&v, notiz, &inhalt(), None).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let dv = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        let datei = crate::dateien::notiz_anlegen(&v, dv, "Essay.md").unwrap();
+        crate::dateien::text_schreiben(&v, dv, datei, "", "eins zwei drei vier").unwrap();
+        let d = DateiText { vault: dv, datei };
+        assert_eq!(stand_datei(&v, d).unwrap(), None);
+
+        let a = schreiben_datei(&v, d, &inhalt(), None).unwrap();
+        assert_eq!(a.zu, datei);
+        assert_eq!(a.titel, "Auftrag: Essay");
+        assert!(a.pfad.starts_with("notizen/"), "{}", a.pfad);
+        let s = stand_datei(&v, d).unwrap().unwrap();
+        assert_eq!(s.woerter.without_references, 4);
+        assert_eq!(s.woerter_erfuellt, Some(true));
+
+        std::fs::create_dir(drive.path().join("Abgaben")).unwrap();
+        crate::dateien::verschieben(&v, dv, datei, "Abgaben/Essay neu.md").unwrap();
+        let s = stand_datei(&v, d).unwrap().unwrap();
+        assert_eq!(s.auftrag.id, a.id);
+        assert_eq!(s.woerter.without_references, 4);
+        // Saving again goes to the same file, with the version read.
+        let mut neu = inhalt();
+        neu.punkte.push("Fazit".into());
+        let b = schreiben_datei(&v, d, &neu, Some(&s.auftrag.stand)).unwrap();
+        assert_eq!(b.id, a.id);
+        // Taking the points of the note's assignment over into another file.
+        let zweite = crate::dateien::notiz_anlegen(&v, dv, "Zweites.md").unwrap();
+        let c = uebernehmen_datei(
+            &v,
+            notiz,
+            DateiText {
+                vault: dv,
+                datei: zweite,
+            },
+        )
+        .unwrap();
+        assert_eq!(c.zu, zweite);
+        assert_eq!(c.titel, "Auftrag: Zweites");
+        // The note's assignment is untouched.
+        assert_eq!(lesen(&v, notiz).unwrap(), Some(alt));
     }
 
     #[test]

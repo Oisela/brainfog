@@ -10,7 +10,7 @@ Eine Notiz nach [Notizen](notizen.md), `typ: notiz`, irgendwo unter `notizen/`. 
 ## Auftrag
 Was ein Text können muss: der Aufgabentext, die Punkte, auf die zu achten ist, und was sich zählen lässt. Eine eigene Datei, damit der Text sauber bleibt und Claude den Auftrag über `lern-mcp` lesen kann wie jede Notiz (`suche`, `lies`).
 
-Ort: im selben Ordner wie der Text, `notizen/…/<id>-<slug>.md`, als Notiz mit dem Feld `auftrag_zu`. Der Slug kommt wie immer aus dem Titel; die App nennt den Auftrag „Auftrag: <Titel des Texts>“.
+Ort: im selben Ordner wie der Text, `notizen/…/<id>-<slug>.md`, als Notiz mit dem Feld `auftrag_zu`. Der Slug kommt wie immer aus dem Titel; die App nennt den Auftrag „Auftrag: <Titel des Texts>“. Ist der Text eine Markdown-Datei in Dateien (NO10), liegt der Auftrag in `notizen/` und heißt nach dem Dateinamen ohne `.md`.
 
 ```markdown
 ---
@@ -35,7 +35,7 @@ Schreiben Sie einen wissenschaftlich argumentativen Text zu einem Thema Ihrer Wa
 ```
 
 Felder (Pflicht wie bei jeder Notiz: `id`, `typ`, `schema`, `titel`):
-- **`auftrag_zu`** (ID, Pflicht für einen Auftrag): die Notiz mit dem Text. Daran erkennen Programme einen Auftrag. Pro Text gilt ein Auftrag; liegen mehrere mit derselben `auftrag_zu`, gilt der mit der größten `id` (der jüngste), die anderen werden übergangen.
+- **`auftrag_zu`** (ID, Pflicht für einen Auftrag): die Notiz mit dem Text, oder die feste `kennung` einer Markdown-Datei in Dateien. Die Kennung bleibt beim Umbenennen und Verschieben gleich, darum wandert der Auftrag mit, ohne dass sich das Format ändert. Daran erkennen Programme einen Auftrag. Pro Text gilt ein Auftrag; liegen mehrere mit derselben `auftrag_zu`, gilt der mit der größten `id` (der jüngste), die anderen werden übergangen.
 - **`woerter_min`**, **`woerter_max`** (ganze Zahlen ≥ 0, optional): verlangte Länge. Fehlt eine Grenze, gilt sie nicht. Gezählt wird nur vom Kern, ohne KI und ohne einen Abschnitt „Literaturverzeichnis“ (welche Überschriften dazu zählen, legt der Kern fest).
 - **`faellig`** (`JJJJ-MM-TT`, optional): Abgabetermin.
 
