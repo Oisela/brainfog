@@ -19,7 +19,7 @@
   cursor: pointer;
 }
 .messen-frage {
-  border: 1px solid var(--rand, #ddd);
+  border: 1px solid var(--rule);
   border-radius: 8px;
   padding: 0.5rem 0.75rem;
   display: flex;
