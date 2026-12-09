@@ -145,9 +145,11 @@ pub(super) fn setze(
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            lebende(i, s)
-                .into_iter()
-                .next()
+            // NO8b: a tafel that became the tile is the main tile from then on.
+            gang.get(i)
+                .and_then(|g| g.fassung.clone())
+                .filter(|k| liegt.contains_key(k))
+                .or_else(|| lebende(i, s).into_iter().next())
                 .or_else(|| {
                     // The first tile of its first block, unless it is old.
                     let k = erste.get(&i)?;

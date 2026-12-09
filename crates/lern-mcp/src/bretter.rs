@@ -908,6 +908,9 @@ impl Werkzeuge {
         };
         self.nur_das_offene(id, w, jetzt)?;
         if w.trocken {
+            // NO8b: a dry run checks the number and the tafel as the real call does.
+            bretter::plan::gang::pruefen(&self.vault, id, nummer, tat, e["kachel"].as_str())
+                .map_err(fehler)?;
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
         let _sperre = self.sperre(w)?;
