@@ -254,7 +254,7 @@ pub fn tutor_uebung_erklaeren_ueberspringen(
     brett: String,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
-    uebung::erklaeren(&vault, &brett, "uebersprungen", Local::now().fixed_offset())
+    uebung::erklaeren(&vault, &brett, "uebersprungen", &[], Local::now().fixed_offset())
         .map_err(|e| e.to_string())
 }
 

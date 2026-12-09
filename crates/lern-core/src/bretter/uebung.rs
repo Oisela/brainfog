@@ -163,7 +163,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
-         man den Ansatz erkennt>; Falle: <der typische Fehler>. Keine weiteren \
+         man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
+         die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}\n\
          {notation}{lernprofil}{thema_liste}Das Blatt:\n{blatt}",
@@ -3167,22 +3168,41 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
 /// him explain the part just done. Writes nothing; [`erklaeren`] logs how it went.
 pub fn erklaeren_auftrag(vault: &Vault, brett: &str) -> Result<String> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;
+    let feynman = &l.schritte[s].feynman;
+    // NO9b: the points stay with the tutor; he ticks them, the app shows them as he says them.
+    let punkte = if feynman.is_empty() {
+        String::new()
+    } else {
+        let liste: Vec<String> = feynman
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{}. {p}", i + 1))
+            .collect();
+        format!(
+            " Diese Feynman-Punkte gehören in seine Erklärung: {}. Verrate sie ihm nicht vorher. \
+             Gib am Ende bei `uebung_erklaeren` in `punkte` die Nummern der Punkte an, die er \
+             selbst gesagt hat, ohne dein Nachfragen.",
+            liste.join("; ")
+        )
+    };
     Ok(format!(
         "Er erklärt jetzt {punkt} von seinem Blatt, als würde er sie vortragen. Du hörst zu und \
          unterbrichst nicht. Wenn er fertig ist, frag kurz nach, wo etwas fehlt oder unklar \
          blieb, und korrigiere erst ganz am Ende. Zeig dabei keine Lösung und erkläre keine \
-         Theorie. Dann halte an.",
+         Theorie. Dann halte an.{punkte}",
         punkt = punkt_name(&l, s, t),
     ))
 }
 
 /// How his explanation of the part just done went (0.8.21 K2, test points 14 and 15):
 /// `ohne_korrektur`, `mit_korrektur` or `uebersprungen`, as `wb_erklaeren`. Skipping is always
-/// fine and goes on without a word.
+/// fine and goes on without a word. `punkte` (NO9b): numbers, from 1, of the Feynman points of
+/// the task he said himself.
 pub fn erklaeren(
     vault: &Vault,
     brett: &str,
     urteil: &str,
+    punkte: &[usize],
     jetzt: DateTime<FixedOffset>,
 ) -> Result<()> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;
@@ -3192,8 +3212,20 @@ pub fn erklaeren(
             protokoll::ERKLAER_URTEILE.join(", ")
         )));
     }
-    let e = json!({"art": "wb_erklaeren", "brett": brett, "plan": l.plan, "schritt": s,
+    let n = l.schritte[s].feynman.len();
+    if let Some(p) = punkte.iter().find(|&&p| p == 0 || p > n) {
+        return Err(abgelehnt(format!(
+            "Punkt {p} gibt es nicht: Die Aufgabe hat {n} Feynman-Punkte."
+        )));
+    }
+    let mut punkte = punkte.to_vec();
+    punkte.sort_unstable();
+    punkte.dedup();
+    let mut e = json!({"art": "wb_erklaeren", "brett": brett, "plan": l.plan, "schritt": s,
         "urteil": urteil});
+    if !punkte.is_empty() {
+        e["punkte"] = json!(punkte);
+    }
     schreibe_mit_teil(vault, brett, &l, e, t, jetzt)
 }
 
@@ -3216,6 +3248,10 @@ pub struct TeilaufgabeStand {
     pub fertig: bool,
     /// His explanation (`wb_erklaeren`): `ohne_korrektur`, `mit_korrektur`, `uebersprungen`.
     pub erklaeren: Option<String>,
+    /// NO9b: the Feynman points of the task, from the preparation.
+    pub feynman: Vec<String>,
+    /// NO9b: numbers, from 1, of the points he said himself in his last explanation.
+    pub punkte: Vec<usize>,
     /// NO9: wrong starts before any help (`daneben`).
     pub daneben: u64,
     /// NO9: miscalculations pointed at (`rechenfehler`).
@@ -3265,6 +3301,7 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
             let zeitdruck =
                 wort(ansatz, "grund").as_deref() == Some("zeitdruck") || taten("zeitdruck") > 0;
             let ersetzt = taten("ersetzt");
+            let erklaert = log.iter().rev().find(|e| hier(e, "wb_erklaeren"));
             alle.push(TeilaufgabeStand {
                 schritt: s,
                 teil: t,
@@ -3280,7 +3317,11 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
                 hilfe,
                 zeitdruck,
                 fertig,
-                erklaeren: wort(log.iter().rev().find(|e| hier(e, "wb_erklaeren")), "urteil"),
+                erklaeren: wort(erklaert, "urteil"),
+                feynman: schritt.feynman.clone(),
+                punkte: erklaert
+                    .and_then(|e| serde_json::from_value(e.get("punkte")?.clone()).ok())
+                    .unwrap_or_default(),
                 daneben: taten("daneben"),
                 rechenfehler: taten("rechenfehler"),
                 ersetzt,

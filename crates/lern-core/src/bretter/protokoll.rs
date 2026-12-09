@@ -306,6 +306,11 @@ pub struct WbPlanSchritt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub falle: Option<String>,
+    /// Of an exercise task (NO9b): what he has to say when he explains it (Feynman points),
+    /// ticked off at „Erklär es mir“. In the log in `wb_plan.lehre`, as `merkmal`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub feynman: Vec<String>,
 }
 
 /// `merkmal` and `falle` of step `schritt` as `wb_plan.lehre` logs them (LK6). Not on the steps
@@ -318,7 +323,13 @@ pub struct WbLehre {
     pub merkmal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub falle: Option<String>,
+    /// NO9b: the Feynman points of the task, at most [`MAX_FEYNMAN`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feynman: Vec<String>,
 }
+
+/// Feynman points of one exercise task (NO9b): what he must say, a few, not a script.
+pub const MAX_FEYNMAN: usize = 5;
 
 /// A branch „Aufräumen“ moved (0.7, K5b): `ids` by `verschiebung`, so „Alte Anordnung“ can
 /// move it back.
@@ -747,7 +758,11 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("schritt", F::Index),
             ("urteil", F::Wahl(ERKLAER_URTEILE)),
         ],
-        &[("teil", F::Index), ("thema", F::Text(MAX_TITEL))],
+        &[
+            ("teil", F::Index),
+            ("thema", F::Text(MAX_TITEL)),
+            ("punkte", F::Eigen),
+        ],
     ),
     // 0.8.9, H1: preparing a lesson of Erklärkacheln, before Go without a board
     // (`docs/format/erklaerkachel.md`).
@@ -1091,7 +1106,7 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
         }
         if let Some(l) = e.get("lehre") {
             let lehre: Vec<WbLehre> = serde_json::from_value(l.clone()).map_err(|f| {
-                format!("`lehre` ist eine Liste von `{{schritt, merkmal?, falle?}}`: {f}")
+                format!("`lehre` ist eine Liste von `{{schritt, merkmal?, falle?, feynman?}}`: {f}")
             })?;
             for (i, l) in lehre.iter().enumerate() {
                 if l.schritt >= schritte.len() {
@@ -1101,6 +1116,14 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
                     if let Some(t) = t {
                         zeile(&format!("lehre[{i}].{feld}"), t, MAX_TITEL)?;
                     }
+                }
+                if l.feynman.len() > MAX_FEYNMAN {
+                    return Err(format!(
+                        "`lehre[{i}].feynman` hat höchstens {MAX_FEYNMAN} Punkte."
+                    ));
+                }
+                for (j, p) in l.feynman.iter().enumerate() {
+                    zeile(&format!("lehre[{i}].feynman[{j}]"), p, MAX_TITEL)?;
                 }
             }
         }
@@ -1191,6 +1214,19 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
     }
     if art == "wb_teilaufgabe" && e["hilfe"].as_u64().is_some_and(|h| h > MAX_HILFE) {
         return Err(format!("`hilfe` ist 0 bis {MAX_HILFE}."));
+    }
+    // NO9b: the Feynman points he said of himself, numbered from 1 as the order lists them.
+    if art == "wb_erklaeren" {
+        if let Some(p) = e.get("punkte") {
+            let gut = serde_json::from_value::<Vec<usize>>(p.clone()).is_ok_and(|p| {
+                p.iter().all(|n| (1..=MAX_FEYNMAN).contains(n)) && p.windows(2).all(|w| w[0] < w[1])
+            });
+            if !gut {
+                return Err(format!(
+                    "`punkte` sind die Nummern der Feynman-Punkte, 1 bis {MAX_FEYNMAN}, aufsteigend."
+                ));
+            }
+        }
     }
     if art == "wb_uebung" {
         if let Some(stufe) = e.get("stufe").and_then(Value::as_u64) {
@@ -2086,6 +2122,27 @@ mod tests {
 
     fn grund(v: &Vault, e: Value) -> String {
         schreibe(v, ev(e), jetzt()).unwrap_err().to_string()
+    }
+
+    /// NO9b: the points he said are numbers of the Feynman points, from 1, ascending.
+    #[test]
+    fn the_points_of_an_explanation_are_numbers_from_one() {
+        let (_d, v, brett, _) = tafel();
+        let e = |p: Value| {
+            json!({"art": "wb_erklaeren", "brett": brett, "plan": Id::new().to_string(),
+                "schritt": 0, "urteil": "ohne_korrektur", "punkte": p})
+        };
+        for p in [
+            json!([0]),
+            json!([2, 1]),
+            json!([1, 1]),
+            json!([6]),
+            json!(["a"]),
+        ] {
+            assert!(grund(&v, e(p.clone())).contains("Feynman-Punkte"), "{p}");
+        }
+        // A good list passes this check and meets the next one: the plan must be on the board.
+        assert!(grund(&v, e(json!([1, 5]))).contains("Plan"));
     }
 
     #[test]
