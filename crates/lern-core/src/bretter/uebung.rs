@@ -1353,9 +1353,7 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     if in_theorie(&seit) {
         return true;
     }
-    l.theorie_zuerst
-        && l.bei
-            .is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
+    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
 }
 
 /// KW7 + #1621: the tiles the tutor lays for the theory of a task stand in their own column
@@ -1406,12 +1404,7 @@ pub fn nebenkacheln_mit_platz(
         .elemente
         .iter()
         .find(|e| e.element.get("id").and_then(Value::as_str) == Some(blatt.as_str()))
-        .and_then(|e| {
-            Some((
-                e.element.get("x")?.as_f64()?,
-                e.element.get("y")?.as_f64()?,
-            ))
-        });
+        .and_then(|e| Some((e.element.get("x")?.as_f64()?, e.element.get("y")?.as_f64()?)));
     // Reuse an existing theory column for this task sheet (e.g. laid in an earlier sub-task).
     let mut vorige = log
         .iter()
@@ -1571,7 +1564,12 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
     let laeuft = in_theorie(&seit);
     let mut punkte = Vec::new();
     // #1621: theory column sits directly to the LEFT of the task's solution sheet.
-    let mut vorige: Kiste = [blatt[0] - THEORIE_KACHEL[0] - SPALTEN_ABSTAND, blatt[1], 0.0, 0.0];
+    let mut vorige: Kiste = [
+        blatt[0] - THEORIE_KACHEL[0] - SPALTEN_ABSTAND,
+        blatt[1],
+        0.0,
+        0.0,
+    ];
     for (i, (kachel, nummer)) in kacheln.iter().enumerate() {
         let platz = liegt.get(kachel).copied().unwrap_or([
             vorige[0],
@@ -2786,10 +2784,8 @@ fn skriptum_zeigen(
     } else {
         None
     };
-    let bereich_prefix: Option<String> = cortex
-        .as_deref()
-        .map(|c| format!("{c}/"))
-        .or(blatt_ordner);
+    let bereich_prefix: Option<String> =
+        cortex.as_deref().map(|c| format!("{c}/")).or(blatt_ordner);
     let darf = dateien::tutor_darf(vault)?;
     let mut skripte = Vec::new();
     let mut haupt_gefunden = false;

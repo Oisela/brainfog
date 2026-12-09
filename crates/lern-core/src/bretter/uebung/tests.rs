@@ -2953,7 +2953,10 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
                 assert_eq!(anker, Some([blatt_kiste[0], blatt_kiste[1], 0.0, 0.0]));
                 let verschoben = ev
                     .iter()
-                    .find(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(blatt_kachel.as_str()))
+                    .find(|e| {
+                        e["art"] == "brett_aendere"
+                            && e["id"].as_str() == Some(blatt_kachel.as_str())
+                    })
                     .expect("solution sheet shifts right");
                 assert!(
                     verschoben["felder"]["x"].as_f64().unwrap() > blatt_kiste[0],
