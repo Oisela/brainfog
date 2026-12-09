@@ -385,6 +385,14 @@ export const plan = {
   },
 };
 
+/** NO9c: task number of the active exercise step, matching the core's `aufgabe_nr` (first number in title, else 1-based index). */
+export function aktuelleAufgabeNr(s: PlanStand | null): string | undefined {
+  if (s?.ablauf !== "uebung" || s.fertig) return undefined;
+  const i = s.schritte.findIndex((p) => p.stand === "aktuell");
+  if (i < 0) return undefined;
+  return s.schritte[i].titel.match(/\d+/)?.[0] ?? String(i + 1);
+}
+
 /** The dots of board `brett`, read again whenever its events may have grown (a step, a block). */
 export function usePlanStand(brett: string | null, api: BrettApi = tauriBrettApi): PlanStand | null {
   useEffect(() => {

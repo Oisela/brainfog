@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrettKontext } from "../karten";
 import { halten } from "../halten";
 import { HaltenRahmen } from "../halten.platz";
-import { plan } from "../lektion";
+import { aktuelleAufgabeNr, plan } from "../lektion";
 import { pdfLeiste } from "../pdf-leiste";
 import { abschnitteFuerAufgabe, BlattInhalt, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { id } from "./loesungsblatt.beispiel";
@@ -170,5 +170,12 @@ describe("NO9c: Übung-Whiteboard mit eigener Lösungsblatt-Kachel je Aufgabe", 
       );
     });
     expect(box.querySelector('[data-testid="halten-rahmen"]')).toBeNull();
+  });
+
+  it("derives the active task number from the step title or falls back to 1-based index", () => {
+    const mit = (titel: string) => ({ plan: "P1", ablauf: "uebung", schritte: [{ titel: "Aufgabe 1", stand: "fertig" }, { titel, stand: "aktuell" }], fertig: false }) as never;
+    expect(aktuelleAufgabeNr(mit("Aufgabe 4: Fresnel"))).toBe("4");
+    expect(aktuelleAufgabeNr(mit("Reflexionsgrad"))).toBe("2");
+    expect(aktuelleAufgabeNr(null)).toBeUndefined();
   });
 });

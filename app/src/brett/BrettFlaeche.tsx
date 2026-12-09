@@ -11,7 +11,7 @@ import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
-import { abspiel, plan } from "./lektion";
+import { abspiel, aktuelleAufgabeNr, plan } from "./lektion";
 import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
@@ -228,8 +228,7 @@ export function BrettFlaeche({
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
   useEffect(() => {
     const zurueck = () => {
-      const s = plan.stand(stand.id);
-      const nr = s?.ablauf === "uebung" ? s.schritte.find((p) => p.stand === "aktuell")?.titel.match(/\d+/)?.[0] : undefined;
+      const nr = aktuelleAufgabeNr(plan.stand(stand.id));
       const blaetter = elemente.filter((e) => (e.art as string) === "loesungsblatt");
       const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
       if (!blatt) return;
@@ -404,8 +403,7 @@ export function BrettFlaeche({
         gerahmt.current = bild;
         gefahren.current = schritt;
         // An exercise opens at its active (or first) solution sheet in reading size, its last line in view (UI4, NO9c).
-        const s = plan.stand(stand.id);
-        const nr = s?.ablauf === "uebung" ? s.schritte.find((p) => p.stand === "aktuell")?.titel.match(/\d+/)?.[0] : undefined;
+        const nr = aktuelleAufgabeNr(plan.stand(stand.id));
         const blaetter = !alsKarte ? elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id)) : [];
         const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
         if (blatt) zeige([blatt.id], false, m, fahreUnten);

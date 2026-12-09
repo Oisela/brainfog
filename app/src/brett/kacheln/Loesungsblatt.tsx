@@ -1,13 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
-import { ladePdf } from "../../ansichten/pdf-laden";
-import { pdfLesen } from "../../api";
 import { Dialog } from "../../design/Dialog";
+import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
 import { EINHEIT } from "../geometrie";
-import { plan } from "../lektion";
+import { aktuelleAufgabeNr, plan } from "../lektion";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
@@ -187,7 +186,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         : blatt
     : null;
   const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
-  const aktuellNr = planStand?.ablauf === "uebung" && !planStand.fertig ? planStand.schritte.find((p) => p.stand === "aktuell")?.titel.match(/\d+/)?.[0] : undefined;
+  const aktuellNr = aktuelleAufgabeNr(planStand);
   const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
   // LZ1/NO9c: which stage the next click opens for this task's tile, asked of the core whenever the sheet changes.
@@ -371,42 +370,14 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   );
 }
 
-const SEITE_TEXTGROSS = 595 * 1.6;
-const HOECHSTENS_PX = 2400;
-
 /** Renders one PDF cut-out of the task statement directly on top of its solution sheet tile (NO9c). */
 function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: AufgabeAusschnitt; breite: number; ersatz?: string }) {
-  const [lage, setLage] = useState<"laedt" | "da" | "fehlt">("laedt");
-  const leinwand = useRef<HTMLCanvasElement>(null);
-  const { x, y, b, h } = ausschnitt.bereich;
-  useEffect(() => {
-    let aktuell = true;
-    let schliesse: (() => void) | undefined;
-    invoke<string>("brett_ausschnitt_pdf", { quelle: ausschnitt.quelle })
-      .then(async (datei) => {
-        if (!aktuell) return;
-        const d = await ladePdf(await pdfLesen(datei));
-        schliesse = d.schliesse;
-        try {
-          if (!aktuell) return;
-          if (ausschnitt.seite > d.seiten) throw new Error("Seite fehlt");
-          await d.zeichne(ausschnitt.seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
-        } finally {
-          d.schliesse();
-        }
-        if (aktuell) setLage("da");
-      })
-      .catch(() => aktuell && setLage("fehlt"));
-    return () => {
-      aktuell = false;
-      schliesse?.();
-    };
-  }, [ausschnitt.quelle, ausschnitt.seite, breite, x, y, b, h]);
+  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, breite);
 
   return (
     <div className="lb-angabe-bild">
-      <canvas ref={leinwand} hidden={lage !== "da"} />
-      {lage === "fehlt" && ersatz && (
+      <canvas ref={leinwand} hidden={lage.art !== "da"} />
+      {lage.art === "fehlt" && ersatz && (
         <div className="lb-angabe-text">
           {ersatz.split("\n").map((z, i) => (
             <p key={i}>
@@ -420,20 +391,9 @@ function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: Auf
 }
 
 /**
- * NO9/NO9c: the sections grouped by task, in order; a section without a task stays with the one
- * before it (or the first).
+ * NO9c: only the sections belonging to task `aufgabe`, in order; a section without `aufgabe` stays
+ * with the task before it.
  */
-export function spalten<T extends { aufgabe?: string }>(abschnitte: T[]): T[][] {
-  const gruppen: T[][] = [];
-  for (const a of abschnitte) {
-    const letzte = gruppen[gruppen.length - 1];
-    if (letzte && (a.aufgabe === undefined || letzte[0].aufgabe === a.aufgabe)) letzte.push(a);
-    else gruppen.push([a]);
-  }
-  return gruppen;
-}
-
-/** NO9c: only the sections belonging to task `aufgabe`, matching `spalten` grouping. */
 export function abschnitteFuerAufgabe<T extends { aufgabe?: string }>(abschnitte: T[], aufgabe: string): T[] {
   let an = false;
   const out: T[] = [];

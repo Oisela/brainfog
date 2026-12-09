@@ -23,7 +23,7 @@ type Block = {
 };
 type BlockSchritt = {
   kachel: string;        // diese Kachel erscheint …
-  zeile?: number;        // … oder, mit `zeile`, diese Zeile einer `rechnung`, `tabelle` oder `formel` mit `zeilen` (ab 0); beim `loesungsblatt` die n-te Zeile des Blatts von oben über alle Abschnitte (T6n, der Kern nennt die Nummern im Auftrag)
+  zeile?: number;        // … oder, mit `zeile`, diese Zeile einer `rechnung`, `tabelle` oder `formel` mit `zeilen` (ab 0); beim `loesungsblatt` die n-te Zeile der Aufgabe dieser Kachel von oben (T6n, NO9c: bei einer Kachel mit `aufgabe` nur deren Abschnitte; der Kern nennt die Nummern im Auftrag)
   satz?: string;         // was der Tutor zu diesem Schritt sagt
   zeiger?: Zeiger[];     // höchstens 5
   teil?: string;         // 0.7: welcher Teil der `art` dieser Schritt ist; nur mit `art`, dort Pflicht

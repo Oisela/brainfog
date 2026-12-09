@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { BrettElement } from "../../../typen/BrettElement";
+import type { Bereich } from "../../../typen/PdfBereich";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { ladePdf } from "../ansichten/pdf-laden";
 import { pdfLesen } from "../api";
@@ -15,13 +16,11 @@ type Ausschnitt = Extract<BrettElement, { art: "ausschnitt" }>;
 /** No page wider than this, however small the cut-out: pdf.js would be asked for an absurd zoom. */
 const HOECHSTENS_PX = 2400;
 
-type Lage = { art: "laedt"; datei?: string } | { art: "da"; datei: string } | { art: "fehlt"; titel: string; grund: string; datei?: string };
+export type AusschnittLage =
+  | { art: "laedt"; datei?: string }
+  | { art: "da"; datei: string }
+  | { art: "fehlt"; titel: string; grund: string; datei?: string };
 
-/**
- * Card `ausschnitt` (BRETT-K2): the page of the PDF through the app's one PDF path (`pdf_lesen`,
- * pdf.js), cut to `bereich`, with the source below and "Im PDF öffnen" (the PDF view, `PdfFenster`,
- * with the place framed; on the page "Tutor" the sidebar beside the board, A8). A PDF missing on this device or kept back shows the element's text.
- */
 /**
  * The width of a whole page at which its text reads as big as the board's formulas (7. 12.): an A4
  * page (595 pt) with body text of 10 pt at 1.6 px per pt. A wide tile no longer blows the text up.
@@ -29,13 +28,19 @@ type Lage = { art: "laedt"; datei?: string } | { art: "da"; datei: string } | { 
  */
 const SEITE_TEXTGROSS = 595 * 1.6;
 
-export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSProperties }) {
-  const [lage, setLage] = useState<Lage>({ art: "laedt" });
-  const [offen, setOffen] = useState(false);
-  const [pdfFehler, setPdfFehler] = useState<string | null>(null);
+/**
+ * Loads a PDF cut-out through the app's one PDF path (`brett_ausschnitt_pdf` + `pdf_lesen`, pdf.js),
+ * draws `bereich` onto `leinwand`, and closes the document right away so no worker stays around.
+ */
+export function usePdfAusschnitt(
+  quelle: string,
+  seite: number,
+  bereich: Bereich,
+  breite: number,
+): { lage: AusschnittLage; leinwand: RefObject<HTMLCanvasElement | null> } {
+  const [lage, setLage] = useState<AusschnittLage>({ art: "laedt" });
   const leinwand = useRef<HTMLCanvasElement>(null);
-  const { x, y, b, h } = el.bereich;
-  const breite = el.b * EINHEIT;
+  const { x, y, b, h } = bereich;
 
   // Drawn already: a new width (he resizes the tile, F38) keeps the picture, scaled, until he stops.
   const gezeigt = lage.art === "da";
@@ -45,7 +50,7 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
     let schliesse: (() => void) | undefined;
     if (!gezeigt) setLage({ art: "laedt" });
     const neu = () =>
-      invoke<string>("brett_ausschnitt_pdf", { quelle: el.quelle })
+      invoke<string>("brett_ausschnitt_pdf", { quelle })
         .then(
           async (datei) => {
             if (!aktuell) return;
@@ -56,9 +61,9 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
               // Closed as soon as the cut-out is drawn: no pdf.js document and worker per tile on the board.
               try {
                 if (!aktuell) return;
-                if (el.seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${el.seite}.`;
+                if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
                 // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
-                await d.zeichne(el.seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
+                await d.zeichne(seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
               } finally {
                 d.schliesse();
               }
@@ -79,7 +84,20 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
       clearTimeout(warte);
       schliesse?.();
     };
-  }, [el.quelle, el.seite, breite, x, y, b, h]);
+  }, [quelle, seite, breite, x, y, b, h]);
+
+  return { lage, leinwand };
+}
+
+/**
+ * Card `ausschnitt` (BRETT-K2): the page of the PDF through the app's one PDF path (`pdf_lesen`,
+ * pdf.js), cut to `bereich`, with the source below and "Im PDF öffnen" (the PDF view, `PdfFenster`,
+ * with the place framed; on the page "Tutor" the sidebar beside the board, A8). A PDF missing on this device or kept back shows the element's text.
+ */
+export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSProperties }) {
+  const [offen, setOffen] = useState(false);
+  const [pdfFehler, setPdfFehler] = useState<string | null>(null);
+  const { lage, leinwand } = usePdfAusschnitt(el.quelle, el.seite, el.bereich, el.b * EINHEIT);
 
   const datei = lage.datei;
   const pfad = datei ?? el.quelle;
