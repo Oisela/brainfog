@@ -403,7 +403,7 @@
   top: 50%;
   left: 0;
   z-index: var(--z-leiste);
-  width: 16px;
+  width: 24px;
   height: 56px;
   border: 1px solid var(--rule);
   border-left: 0;
@@ -421,6 +421,10 @@
 .reiter-links.reiter-zu .reiter-klapp:hover,
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf:hover {
   opacity: 1;
+}
+/* Keep the collapsed edge tab clear of the folder arrows in Dateien. */
+.shell:has(> .reiter-links.reiter-zu) .explorer-baum {
+  padding-left: var(--s8);
 }
 .shell:has(> .reiter-links.reiter-zu) .kopf-orte[aria-label="Werkstatt"] {
   display: flex;
