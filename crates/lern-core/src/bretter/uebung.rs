@@ -903,12 +903,33 @@ fn vorab_auftrag(
 /// A running exercise and its log since the part began.
 type Laufend = (Lauf, Vec<Event>);
 
-/// The stage a click would uncover (LZ1): the next one of the part the running exercise is at,
-/// else (no exercise, or the part all open) the next one of the whole sheet. With the running
-/// exercise and its log since the part began, for counting.
+/// Lines belonging to task `nr` on `b` (NO9c): sections with `aufgabe == Some(nr)` and any
+/// untagged sections directly following them, matching `blatt::aufgaben` and `Loesungsblatt.tsx`.
+fn aufgabe_zeilen<'a>(
+    b: &'a crate::loesungsblatt::Loesungsblatt,
+    nr: &str,
+) -> Vec<&'a crate::loesungsblatt::Zeile> {
+    let mut an = false;
+    let mut out = Vec::new();
+    for a in &b.abschnitte {
+        if let Some(a_nr) = a.aufgabe.as_deref() {
+            an = a_nr == nr;
+        }
+        if an {
+            out.extend(&a.zeilen);
+        }
+    }
+    out
+}
+
+/// The stage a click would uncover (LZ1, NO9c): when `aufgabe` names a task tile, the next stage
+/// of that task (preferring the running part when the exercise is on that task); otherwise the
+/// next stage of the running part, else of the whole sheet. With the running exercise and its log
+/// since the part began, for counting.
 fn klick_stufe(
     vault: &Vault,
     b: &crate::loesungsblatt::Loesungsblatt,
+    aufgabe: Option<&str>,
 ) -> Result<(Vec<crate::Id>, Option<Laufend>)> {
     let lauf = laufende(vault, &b.brett.to_string())
         .ok()
@@ -921,6 +942,25 @@ fn klick_stufe(
                 .collect::<Vec<_>>(),
         )
     };
+    if let Some(nr) = aufgabe {
+        let im_teil = match &lauf {
+            Some((l, _)) => {
+                let (s, t) = begonnen(l)?;
+                if aufgabe_nr(l, s).to_string() == nr {
+                    kern::naechste_stufe(&loesung::teil_zeilen(b, l, s, t, false))
+                } else {
+                    Vec::new()
+                }
+            }
+            None => Vec::new(),
+        };
+        let ids = if im_teil.is_empty() {
+            kern::naechste_stufe(&aufgabe_zeilen(b, nr))
+        } else {
+            im_teil
+        };
+        return Ok((ids, lauf));
+    }
     let ids = match &lauf {
         Some((l, _)) => {
             let (s, t) = begonnen(l)?;
@@ -938,8 +978,17 @@ fn klick_stufe(
 
 /// The lines the next click would uncover, for the label of the button (LZ1); writes nothing.
 pub fn aufdecken_vorschau(vault: &Vault, blatt_id: crate::Id) -> Result<Vec<crate::Id>> {
+    aufdecken_vorschau_aufgabe(vault, blatt_id, None)
+}
+
+/// NO9c: [`aufdecken_vorschau`] for a single task's tile when `aufgabe` is given.
+pub fn aufdecken_vorschau_aufgabe(
+    vault: &Vault,
+    blatt_id: crate::Id,
+    aufgabe: Option<&str>,
+) -> Result<Vec<crate::Id>> {
     match crate::loesungsblatt::kern::stand(vault, blatt_id)? {
-        Some(b) => klick_stufe(vault, &b).map(|(ids, _)| ids),
+        Some(b) => klick_stufe(vault, &b, aufgabe).map(|(ids, _)| ids),
         None => Ok(Vec::new()),
     }
 }
@@ -952,10 +1001,20 @@ pub fn aufdecken(
     blatt_id: crate::Id,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<crate::loesungsblatt::Loesungsblatt> {
+    aufdecken_aufgabe(vault, blatt_id, None, jetzt)
+}
+
+/// NO9c: [`aufdecken`] scoped to a single task's tile when `aufgabe` is given.
+pub fn aufdecken_aufgabe(
+    vault: &Vault,
+    blatt_id: crate::Id,
+    aufgabe: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<crate::loesungsblatt::Loesungsblatt> {
     let b = crate::loesungsblatt::kern::stand(vault, blatt_id)?
         .ok_or_else(|| abgelehnt(format!("Das Lösungsblatt {blatt_id} gibt es nicht.")))?;
     let brett = b.brett.to_string();
-    let (ids, lauf) = klick_stufe(vault, &b)?;
+    let (ids, lauf) = klick_stufe(vault, &b, aufgabe)?;
     if ids.is_empty() {
         return Err(abgelehnt(
             "Auf dem Lösungsblatt ist schon alles aufgedeckt.",
@@ -1145,13 +1204,24 @@ fn ist_neben(e: &Event, sorte: &str) -> bool {
         && e.get("sorte").and_then(Value::as_str) == Some(sorte)
 }
 
-/// The tile of the solution sheet on the board, the main tile of an exercise.
+/// The tile of the solution sheet on the board, preferring the current task's tile (NO9c).
 fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
-    Ok(super::lesen(vault, brett)?
-        .elemente
-        .iter()
-        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
-        .find_map(|e| e.element.get("id")?.as_str().map(str::to_string)))
+    let nr = plan::lauf(vault, brett)?
+        .filter(|l| l.ablauf == "uebung")
+        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s).to_string()));
+    let st = super::lesen(vault, brett)?;
+    let blaetter = || {
+        st.elemente
+            .iter()
+            .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+    };
+    Ok(nr
+        .as_deref()
+        .and_then(|nr| {
+            blaetter().find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+        })
+        .or_else(|| blaetter().next())
+        .and_then(|e| e.element.get("id")?.as_str().map(str::to_string)))
 }
 
 /// What the tutor reads with a question he types in an exercise (FX4).
@@ -1322,11 +1392,16 @@ pub fn theorie_weg(vault: &Vault, brett: &str) -> Result<Vec<plan::PlanPunkt>> {
             .into_iter()
             .map(|l| (l.id, l.kiste))
             .collect();
-    let Some(blatt) = st
-        .elemente
-        .iter()
-        .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
-        .find_map(|e| liegt.get(e.element.get("id")?.as_str()?).copied())
+    let nr = aufgabe_nr(&l, s).to_string();
+    let blaetter = || {
+        st.elemente
+            .iter()
+            .filter(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+    };
+    let Some(blatt) = blaetter()
+        .find(|e| e.element.get("aufgabe").and_then(Value::as_str) == Some(nr.as_str()))
+        .or_else(|| blaetter().next())
+        .and_then(|e| liegt.get(e.element.get("id")?.as_str()?).copied())
     else {
         return Ok(Vec::new());
     };
@@ -2681,7 +2756,16 @@ fn skriptum_zeigen(
     // NO9: beside the sheet as a column where it can lie there; a refusal keeps the side page.
     // The orders that ask for it carry no time, and a repeated order changes nothing.
     let jetzt = chrono::Local::now().fixed_offset();
-    let fehler = match spalte::skriptum_legen(vault, brett, &pfad, seite, zeile.as_deref(), jetzt) {
+    let nr = aufgabe_nr(l, s).to_string();
+    let fehler = match spalte::skriptum_legen(
+        vault,
+        brett,
+        &pfad,
+        seite,
+        zeile.as_deref(),
+        Some(&nr),
+        jetzt,
+    ) {
         Ok(true) => {
             return Ok(Some(SkriptGezeigt {
                 pfad,
@@ -2705,6 +2789,22 @@ fn skriptum_zeigen(
         spalte: false,
         fehler,
     }))
+}
+
+/// NO9c: opens (or turns) a script PDF as its own column tile on the exercise whiteboard,
+/// instead of in the right sidebar. Returns `true` if a PDF tile was laid or updated.
+pub fn skriptum_spalte(
+    vault: &Vault,
+    brett: &str,
+    quelle: &str,
+    seite: u32,
+    markiere: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<bool> {
+    let nr = plan::lauf(vault, brett)?
+        .filter(|l| l.ablauf == "uebung")
+        .and_then(|l| l.bei.map(|(s, _)| aufgabe_nr(&l, s).to_string()));
+    spalte::skriptum_legen(vault, brett, quelle, seite, markiere, nr.as_deref(), jetzt)
 }
 
 fn begonnen(l: &Lauf) -> Result<(usize, Option<usize>)> {
@@ -2886,21 +2986,29 @@ fn punkt_auftrag(
 ) -> Result<String> {
     let mut a = format!("{}. ", punkt_name(l, s, t));
     if t.unwrap_or(0) == 0 {
-        let pfad = match l.quellen.iter().find_map(|q| q.datei.as_deref()) {
-            Some(id) => plan::datei_von(vault, id)?.map(|(p, _)| p),
-            None => None,
-        };
-        let wie = pfad
-            .filter(|p| p.to_lowercase().ends_with(".pdf"))
-            .map_or("als `text`".to_string(), |p| {
-                ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
-            });
-        a.push_str(&format!(
-            "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben als `text` \
-             einen kurzen Merksatz mit dem Werkzeug, das man für die Aufgabe braucht (z. B. \
-             welcher Ansatz oder welche Formel trägt), nicht die Angaben wiederholen; einen \
-             Hinweis vom Blatt nur dann nennen, wenn auf dem Blatt wirklich einer steht. "
-        ));
+        if vorab(vault, brett)?.is_some() {
+            // NO9c: each task has its own solution sheet tile with statement/cut-out on top.
+            a.push_str(
+                "Die Aufgabe samt Angabe steht schon oben auf ihrem eigenen Lösungsblatt: leg \
+                 keine eigene Aufgaben-Kachel, keinen Ausschnitt und keinen Merksatz daneben. ",
+            );
+        } else {
+            let pfad = match l.quellen.iter().find_map(|q| q.datei.as_deref()) {
+                Some(id) => plan::datei_von(vault, id)?.map(|(p, _)| p),
+                None => None,
+            };
+            let wie = pfad
+                .filter(|p| p.to_lowercase().ends_with(".pdf"))
+                .map_or("als `text`".to_string(), |p| {
+                    ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
+                });
+            a.push_str(&format!(
+                "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben als `text` \
+                 einen kurzen Merksatz mit dem Werkzeug, das man für die Aufgabe braucht (z. B. \
+                 welcher Ansatz oder welche Formel trägt), nicht die Angaben wiederholen; einen \
+                 Hinweis vom Blatt nur dann nennen, wenn auf dem Blatt wirklich einer steht. "
+            ));
+        }
         // UE6: he reads the task first; theory and the first question come with his „Weiter“.
         a.push_str(&format!(
             "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
@@ -3101,26 +3209,40 @@ fn zeitdruck_weg(
     b: &crate::loesungsblatt::Loesungsblatt,
     zeilen: &[&crate::loesungsblatt::Zeile],
 ) -> Result<String> {
-    let alle: Vec<crate::Id> = b
-        .abschnitte
-        .iter()
-        .flat_map(|a| a.zeilen.iter().map(|z| z.id))
-        .collect();
+    let ziel = b.id.to_string();
+    let aufgabe = zeilen.first().and_then(|z| {
+        b.abschnitte
+            .iter()
+            .find(|a| a.zeilen.iter().any(|x| x.id == z.id))
+            .and_then(|a| a.aufgabe.as_deref())
+    });
+    let st = super::lesen(vault, brett)?;
+    let blaetter = || {
+        st.elemente.iter().filter(|l| {
+            l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
+                && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str())
+        })
+    };
+    let kachel_el = aufgabe
+        .and_then(|nr| {
+            blaetter().find(|l| l.element.get("aufgabe").and_then(Value::as_str) == Some(nr))
+        })
+        .or_else(|| blaetter().next());
+    let alle: Vec<crate::Id> =
+        match kachel_el.and_then(|l| l.element.get("aufgabe").and_then(Value::as_str)) {
+            Some(nr) => aufgabe_zeilen(b, nr).into_iter().map(|z| z.id).collect(),
+            None => b
+                .abschnitte
+                .iter()
+                .flat_map(|a| a.zeilen.iter().map(|z| z.id))
+                .collect(),
+        };
     let nummern: Vec<String> = zeilen
         .iter()
         .filter_map(|z| alle.iter().position(|id| *id == z.id))
         .map(|n| n.to_string())
         .collect();
-    let ziel = b.id.to_string();
-    let kachel = super::lesen(vault, brett)?
-        .elemente
-        .into_iter()
-        .find_map(|l| {
-            (l.element.get("art").and_then(Value::as_str) == Some("loesungsblatt")
-                && l.element.get("ziel").and_then(Value::as_str) == Some(ziel.as_str()))
-            .then(|| l.element.get("id")?.as_str().map(str::to_string))
-            .flatten()
-        });
+    let kachel = kachel_el.and_then(|l| l.element.get("id")?.as_str().map(str::to_string));
     Ok(match kachel {
         Some(k) if !nummern.is_empty() => format!(
             "Ein `brett_block` ohne neue Kachel, je Zeile ein Schritt: `kachel` „{k}“, `zeile` \

@@ -236,29 +236,58 @@ pub async fn loesungsblatt_pdf_speichern(
         .map_err(|e| e.to_string())
 }
 
-/// „Nächste Stufe aufdecken“ on a prepared sheet (LZ1): the core uncovers the next stage of the
-/// part the exercise is at and counts it as help; gives the sheet as written.
+/// „Nächste Stufe aufdecken“ on a prepared sheet (LZ1, NO9c): the core uncovers the next stage of
+/// the task's tile (or the running part) and counts it as help; gives the sheet as written.
 #[tauri::command]
 pub async fn loesungsblatt_aufdecken(
     state: State<'_, AppState>,
     id: String,
+    aufgabe: Option<String>,
 ) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
     let vault = aktueller_vault(&state)?;
-    lern_core::bretter::uebung::aufdecken(&vault, id_von(&id)?, chrono::Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    lern_core::bretter::uebung::aufdecken_aufgabe(
+        &vault,
+        id_von(&id)?,
+        aufgabe.as_deref(),
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
 }
 
-/// The lines the next click on „Nächste Stufe aufdecken“ would uncover (LZ1): of the part the
-/// exercise is at, for the button's label. Writes nothing.
+/// The lines the next click on „Nächste Stufe aufdecken“ would uncover (LZ1, NO9c): of the task's
+/// tile (or the running part), for the button's label. Writes nothing.
 #[tauri::command]
 pub async fn loesungsblatt_naechste_stufe(
     state: State<'_, AppState>,
     id: String,
+    aufgabe: Option<String>,
 ) -> Result<Vec<String>, String> {
     let vault = aktueller_vault(&state)?;
-    lern_core::bretter::uebung::aufdecken_vorschau(&vault, id_von(&id)?)
+    lern_core::bretter::uebung::aufdecken_vorschau_aufgabe(&vault, id_von(&id)?, aufgabe.as_deref())
         .map(|ids| ids.iter().map(ToString::to_string).collect())
         .map_err(|e| e.to_string())
+}
+
+/// NO9c: lays (or turns) a script PDF as its own column tile on the exercise whiteboard instead of
+/// opening the right sidebar. Returns `true` if a PDF tile was laid or updated.
+#[tauri::command]
+pub async fn uebung_skriptum_spalte(
+    state: State<'_, AppState>,
+    brett: String,
+    quelle: String,
+    seite: u32,
+    markiere: Option<String>,
+) -> Result<bool, String> {
+    let vault = aktueller_vault(&state)?;
+    lern_core::bretter::uebung::skriptum_spalte(
+        &vault,
+        &brett,
+        &quelle,
+        seite,
+        markiere.as_deref(),
+        chrono::Local::now().fixed_offset(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// His note at a line of the sheet (0.8.21, A2b, test point 10): text with LaTeX in `$…$`. The

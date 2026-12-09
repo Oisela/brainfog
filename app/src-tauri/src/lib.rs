@@ -1901,6 +1901,7 @@ pub fn run() {
             brett::loesungsblatt_pdf_speichern,
             brett::loesungsblatt_aufdecken,
             brett::loesungsblatt_naechste_stufe,
+            brett::uebung_skriptum_spalte,
             brett::loesungsblatt_notiz,
             brett::loesungsblatt_notiz_aendern,
             brett::wb_protokoll,

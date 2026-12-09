@@ -413,8 +413,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       const z = await zettelApi.stand(b.kopf.id).catch(() => null);
       // The slip's own buttons set Hans' sentence (ZettelKnoepfe).
       // SL2: from another page the tutor does not start to talk; it begins when he is on the page Tutor.
-      // BG1: after Go the first dot is a bigger preparation; once it takes long, it waits for „Start“.
-      if (!(z?.zettelart === "vorwissen" && z.offen)) await tutorWartet.starte(b.kopf.id, () => (halten.gross(b.kopf.id), planWeiter(b.kopf.id)));
+      // BG1: after Go the first dot of a lesson is a bigger preparation; exercises never show the old „Start“ box (NO9c).
+      const istUebung = plan.stand(b.kopf.id)?.ablauf === "uebung";
+      if (!(z?.zettelart === "vorwissen" && z.offen))
+        await tutorWartet.starte(b.kopf.id, () => {
+          if (!istUebung) halten.gross(b.kopf.id);
+          return planWeiter(b.kopf.id);
+        });
     } catch (e) {
       if (!offen.current) return;
       setLauf({ art: "bereit", v });

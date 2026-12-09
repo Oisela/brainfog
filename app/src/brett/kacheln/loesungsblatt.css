@@ -288,16 +288,19 @@
   cursor: pointer;
 }
 
-/* NO9: one column per task, side by side; the tile is as wide as its tasks (core, kachel_legen). */
-.lb-spalten {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 1.5em;
-  align-items: start;
+/* NO9c: task statement and PDF cut-out directly on top of its solution sheet tile, separated by a rule. */
+.lb-angabe {
+  margin-bottom: var(--s4);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--rule);
 }
-
-.lb-spalte + .lb-spalte {
-  border-left: 1px solid var(--rule);
-  padding-left: 1.5em;
+.lb-angabe-bild canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.lb-angabe-text p {
+  margin: var(--s1) 0 0;
+  font-size: var(--lesetext);
+  line-height: 1.5;
 }

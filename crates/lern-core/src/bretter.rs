@@ -68,9 +68,18 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
         "kasten" => &["x", "y", "b", "h", "titel"],
         "pfeil" => &["von", "nach", "spitze", "gestrichelt", "text"],
         "pfad" => &["x", "y", "b", "h", "d", "gestrichelt", "fuellen"],
-        "tafel" | "applet" | "lektion" | "notiz" | "brett" | "loesungsblatt" => {
-            &["x", "y", "b", "h", "ziel"]
-        }
+        "tafel" | "applet" | "lektion" | "notiz" | "brett" => &["x", "y", "b", "h", "ziel"],
+        "loesungsblatt" => &[
+            "x",
+            "y",
+            "b",
+            "h",
+            "ziel",
+            "aufgabe",
+            "titel",
+            "angabe",
+            "ausschnitte",
+        ],
         "pdf" => &["x", "y", "b", "h", "ziel", "seite", "markiere"],
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
@@ -161,6 +170,14 @@ pub struct BrettOption {
     pub text: String,
     #[cfg_attr(feature = "ts", ts(optional))]
     pub erklaerung: Option<String>,
+}
+
+/// A PDF cut-out of a task statement embedded at the top of its solution sheet tile (NO9c).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AufgabeAusschnitt {
+    pub quelle: String,
+    pub seite: u32,
+    pub bereich: crate::buehne::Bereich,
 }
 
 /// An element of a known `art`, the form the rules check. Only read: the state keeps the
@@ -284,10 +301,20 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// A solution sheet (0.8.21, A1): `ziel` is its ULID; the content is in its file under
-    /// `loesungsblaetter/`, the tile only holds the place.
+    /// `loesungsblaetter/`, the tile only holds the place. NO9c: one tile per task carries its
+    /// task number (`aufgabe`), heading (`titel`), statement (`angabe`) and PDF cut-outs
+    /// (`ausschnitte`) directly on top of the sheet.
     #[cfg_attr(feature = "ts", ts(skip))]
     Loesungsblatt {
         ziel: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aufgabe: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        titel: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angabe: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ausschnitte: Vec<AufgabeAusschnitt>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -1322,12 +1349,27 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         Form::Pdf {
             markiere: Some(t), ..
         } if laenge("markiere", t, 1, MAX_TEXT).is_err() => laenge("markiere", t, 1, MAX_TEXT)?,
+        Form::Loesungsblatt {
+            ziel,
+            ausschnitte,
+            rahmen: r,
+            ..
+        } => {
+            rahmen(r)?;
+            if ziel.parse::<Id>().is_err() {
+                return Err(format!("`ziel` „{ziel}“ ist keine ID (ULID)."));
+            }
+            for a in ausschnitte {
+                if a.seite == 0 {
+                    return Err("`ausschnitte[].seite` zählt ab 1.".into());
+                }
+            }
+        }
         Form::Notiz { ziel, rahmen: r }
         | Form::Pdf {
             ziel, rahmen: r, ..
         }
-        | Form::Brett { ziel, rahmen: r }
-        | Form::Loesungsblatt { ziel, rahmen: r } => {
+        | Form::Brett { ziel, rahmen: r } => {
             rahmen(r)?;
             if ziel.parse::<Id>().is_err() {
                 return Err(format!("`ziel` „{ziel}“ ist keine ID (ULID)."));

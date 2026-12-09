@@ -1,20 +1,39 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
+import { ladePdf } from "../../ansichten/pdf-laden";
+import { pdfLesen } from "../../api";
 import { Dialog } from "../../design/Dialog";
-import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi } from "../api";
+import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
+import { EINHEIT } from "../geometrie";
+import { plan } from "../lektion";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
 import { pdfLeiste } from "../pdf-leiste";
+import type { Bereich } from "../../../../typen/PdfBereich";
 import "./loesungsblatt.css";
+
+export interface AufgabeAusschnitt {
+  quelle: string;
+  seite: number;
+  bereich: Bereich;
+}
 
 // The core exposes this tile in the board state, although its generated TypeScript union skips it.
 export interface LoesungsblattEl {
   art: "loesungsblatt";
   id: string;
   ziel: string;
+  /** NO9c: task number this tile shows when the sheet holds several tasks. */
+  aufgabe?: string;
+  /** NO9c: task heading shown at the top of the tile. */
+  titel?: string;
+  /** NO9c: task statement shown on top of the sheet (fallback when no PDF cut-out is drawn). */
+  angabe?: string;
+  /** NO9c: PDF cut-outs of the task statement shown directly on top of the sheet. */
+  ausschnitte?: AufgabeAusschnitt[];
   x: number;
   y: number;
   b: number;
@@ -160,20 +179,30 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }, [el.ziel]);
 
   const blatt = lage.art === "da" ? lage.blatt : null;
+  const anzeige = blatt
+    ? el.aufgabe
+      ? { ...blatt, titel: el.titel ?? `Aufgabe ${el.aufgabe}`, abschnitte: abschnitteFuerAufgabe(blatt.abschnitte, el.aufgabe) }
+      : el.titel
+        ? { ...blatt, titel: el.titel }
+        : blatt
+    : null;
+  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+  const aktuellNr = planStand?.ablauf === "uebung" && !planStand.fertig ? planStand.schritte.find((p) => p.stand === "aktuell")?.titel.match(/\d+/)?.[0] : undefined;
+  const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
-  // LZ1: which stage the next click opens, asked of the core whenever the sheet changes.
-  const verdeckt = !!blatt && naechsteVerdeckte(blatt) !== null;
+  // LZ1/NO9c: which stage the next click opens for this task's tile, asked of the core whenever the sheet changes.
+  const verdeckt = !!anzeige && naechsteVerdeckte(anzeige) !== null;
   useEffect(() => {
     if (!blatt || !verdeckt) return setStufe(null);
     let weg = false;
-    loesungsblattNaechsteStufe(blatt.id).then(
+    loesungsblattNaechsteStufe(blatt.id, el.aufgabe).then(
       (ids) => !weg && setStufe(ids),
       () => {},
     );
     return () => {
       weg = true;
     };
-  }, [blatt, verdeckt]);
+  }, [blatt, verdeckt, el.aufgabe]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {
@@ -231,6 +260,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     try {
       const datei = await invoke<string>("brett_ausschnitt_pdf", { quelle: skript.quelle });
+      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar.
+      if (brett && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
       if (pdfLeiste.da()) pdfLeiste.zeige(datei, skript.seite, "ich");
       else setPdf({ datei, seite: skript.seite });
     } catch (e) {
@@ -238,7 +269,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     }
   };
 
-  if (!blatt) {
+  if (!blatt || !anzeige) {
     return (
       <div className="brett-el brett-loesungsblatt" data-id={el.id} style={style} role="group" aria-label="Lösungsblatt">
         <p className="gedaempft">{lage.art === "fehlt" ? lage.grund : "Lösungsblatt wird geladen …"}</p>
@@ -246,16 +277,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     );
   }
 
-  const naechste = naechsteVerdeckte(blatt, stufe);
+  const naechste = naechsteVerdeckte(anzeige, stufe);
   return (
     <div
       ref={flaeche}
       className="brett-el brett-loesungsblatt"
       data-id={el.id}
+      data-aufgabe={el.aufgabe}
       // The sheet grows with its lines (7. 12.): the board's height is the least, never a cut.
       style={{ ...style, height: "auto", minHeight: style.height }}
       role="group"
-      aria-label={`Lösungsblatt: ${blatt.titel}`}
+      aria-label={`Lösungsblatt: ${anzeige.titel}`}
     >
       <button
         type="button"
@@ -267,20 +299,43 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       >
         {gespeichert?.art === "laeuft" ? "PDF …" : "↓ PDF"}
       </button>
+      {(el.angabe || el.ausschnitte?.length) && (
+        <div className="lb-angabe">
+          <h2 className="lb-titel">
+            <Text text={anzeige.titel} />
+          </h2>
+          {el.ausschnitte?.length ? (
+            el.ausschnitte.map((a, i) => (
+              <AufgabeAusschnittBild key={`${a.quelle}:${a.seite}:${i}`} ausschnitt={a} breite={el.b * EINHEIT} ersatz={i === 0 ? el.angabe : undefined} />
+            ))
+          ) : (
+            el.angabe && (
+              <div className="lb-angabe-text">
+                {el.angabe.split("\n").map((z, i) => (
+                  <p key={i}>
+                    <Text text={z} />
+                  </p>
+                ))}
+              </div>
+            )
+          )}
+        </div>
+      )}
       <BlattInhalt
-        blatt={blatt}
+        blatt={anzeige}
+        ohneTitel={!!(el.angabe || el.ausschnitte?.length)}
         oeffne={oeffne}
         notiz={{
           neu: (zeile, text) => loesungsblattNotiz(blatt.id, zeile, text).then((b) => setLage({ art: "da", blatt: b })),
           aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => setLage({ art: "da", blatt: b })),
         }}
       />
-      {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the solution itself. */}
+      {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the active task's solution sheet. */}
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
-        <OrtMarke art="fuss" brett={brett} />
-        <Steckplatz platz="loesung" brett={brett} verdeckt={false} />
+        {istAktuell && <OrtMarke art="fuss" brett={brett} />}
+        {istAktuell && <Steckplatz platz="loesung" brett={brett} verdeckt={false} />}
         {naechste && (
-          // LZ1: the whole solution lies covered; one click opens the next stage and counts as help.
+          // LZ1/NO9c: one uncover button per task sheet tile, right below its own lines.
           <button
             type="button"
             className="lb-aufdecken"
@@ -290,7 +345,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             onClick={() => {
               setDeckt(true);
               setPdfFehler(null);
-              loesungsblattAufdecken(blatt.id)
+              loesungsblattAufdecken(blatt.id, el.aufgabe)
                 .then(
                   (b) => setLage({ art: "da", blatt: b }),
                   (e) => setPdfFehler(String(e)),
@@ -316,10 +371,57 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   );
 }
 
-/** The sheet's content without its frame: what the tile shows, also laid out alone in the layout test. */
+const SEITE_TEXTGROSS = 595 * 1.6;
+const HOECHSTENS_PX = 2400;
+
+/** Renders one PDF cut-out of the task statement directly on top of its solution sheet tile (NO9c). */
+function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: AufgabeAusschnitt; breite: number; ersatz?: string }) {
+  const [lage, setLage] = useState<"laedt" | "da" | "fehlt">("laedt");
+  const leinwand = useRef<HTMLCanvasElement>(null);
+  const { x, y, b, h } = ausschnitt.bereich;
+  useEffect(() => {
+    let aktuell = true;
+    let schliesse: (() => void) | undefined;
+    invoke<string>("brett_ausschnitt_pdf", { quelle: ausschnitt.quelle })
+      .then(async (datei) => {
+        if (!aktuell) return;
+        const d = await ladePdf(await pdfLesen(datei));
+        schliesse = d.schliesse;
+        try {
+          if (!aktuell) return;
+          if (ausschnitt.seite > d.seiten) throw new Error("Seite fehlt");
+          await d.zeichne(ausschnitt.seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
+        } finally {
+          d.schliesse();
+        }
+        if (aktuell) setLage("da");
+      })
+      .catch(() => aktuell && setLage("fehlt"));
+    return () => {
+      aktuell = false;
+      schliesse?.();
+    };
+  }, [ausschnitt.quelle, ausschnitt.seite, breite, x, y, b, h]);
+
+  return (
+    <div className="lb-angabe-bild">
+      <canvas ref={leinwand} hidden={lage !== "da"} />
+      {lage === "fehlt" && ersatz && (
+        <div className="lb-angabe-text">
+          {ersatz.split("\n").map((z, i) => (
+            <p key={i}>
+              <Text text={z} />
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * NO9: the sections grouped by task, in order; a section without a task stays with the one
- * before it (or the first). One group means one column, as before.
+ * NO9/NO9c: the sections grouped by task, in order; a section without a task stays with the one
+ * before it (or the first).
  */
 export function spalten<T extends { aufgabe?: string }>(abschnitte: T[]): T[][] {
   const gruppen: T[][] = [];
@@ -331,22 +433,34 @@ export function spalten<T extends { aufgabe?: string }>(abschnitte: T[]): T[][] 
   return gruppen;
 }
 
+/** NO9c: only the sections belonging to task `aufgabe`, matching `spalten` grouping. */
+export function abschnitteFuerAufgabe<T extends { aufgabe?: string }>(abschnitte: T[], aufgabe: string): T[] {
+  let an = false;
+  const out: T[] = [];
+  for (const a of abschnitte) {
+    if (a.aufgabe !== undefined) an = a.aufgabe === aufgabe;
+    if (an) out.push(a);
+  }
+  return out;
+}
+
 export function BlattInhalt({
   blatt,
   oeffne,
   notiz,
   druck,
+  ohneTitel,
 }: {
   blatt: Loesungsblatt;
   oeffne: (s: Skript) => void;
   notiz?: NotizSchreiben;
   druck?: boolean;
+  ohneTitel?: boolean;
 }) {
   const w = UEBERSCHRIFT[blatt.sprache] ?? UEBERSCHRIFT.de;
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
   const [schreibt, setSchreibt] = useState<{ zeile: string; alt?: Notiz } | null>(null);
-  const gruppen = spalten(blatt.abschnitte);
   const abschnitt = (a: Abschnitt) => (
       <section key={a.id} className="lb-abschnitt" data-art={a.art}>
         <h3 className="lb-ueberschrift">{a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}</h3>
@@ -397,21 +511,12 @@ export function BlattInhalt({
   );
   return (
     <>
-      <h2 className="lb-titel">
-        <Text text={blatt.titel} />
-      </h2>
-      {!druck && gruppen.length > 1 ? (
-        // NO9: one column per task, side by side, as the exercise's columns on the board.
-        <div className="lb-spalten">
-          {gruppen.map((g) => (
-            <div key={g[0].id} className="lb-spalte" data-aufgabe={g[0].aufgabe}>
-              {g.map(abschnitt)}
-            </div>
-          ))}
-        </div>
-      ) : (
-        blatt.abschnitte.map(abschnitt)
+      {!ohneTitel && (
+        <h2 className="lb-titel">
+          <Text text={blatt.titel} />
+        </h2>
       )}
+      {blatt.abschnitte.map(abschnitt)}
     </>
   );
 }
