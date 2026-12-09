@@ -112,6 +112,7 @@ function api(texte: Record<string, string> = {}) {
       baum.dateien.find((d) => d.pfad.endsWith(`/${ziel}.md`))?.kennung ?? null,
     ),
     rueckverweise: vi.fn(async (_v: string, _d: string): Promise<Datei[]> => []),
+    cortexLage: vi.fn(async (_v: string, o: string) => ({ ist_cortex: baum.cortex.includes(o), in_cortex: null, kann_cortex: !o.includes("/") && !baum.cortex.includes(o) })),
     cortexAn: vi.fn(async (_v: string, _o: string) => {}),
     cortexEntfernen: vi.fn(async (_v: string, _o: string) => {}),
     hineinlegen: vi.fn(async (_v: string, quelle: string, ordner: string) => {

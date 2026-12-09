@@ -4,7 +4,7 @@ import type { Id } from "./Id";
 /**
  * One past exam of a Cortex, as he confirmed or corrected it.
  */
-export type Altpruefung = { datei: Id, jahr?: number | null, 
+export type CortexAltpruefung = { datei: Id, jahr?: number | null, 
 /**
  * One of [`VON`]: same examiner as now, another, or unknown.
  */

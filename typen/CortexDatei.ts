@@ -4,4 +4,4 @@ import type { Id } from "./Id";
 /**
  * One file of the folder with what the look-through made of it.
  */
-export type DurchDatei = { kennung: Id, pfad: string, art: string, };
+export type CortexDatei = { kennung: Id, pfad: string, art: string, };

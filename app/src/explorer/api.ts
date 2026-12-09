@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { hoereBildAbwurf, koepfe } from "../api";
+import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Abgleich } from "../../../typen/Abgleich";
@@ -79,6 +80,8 @@ export const explorerApi = {
   verweis: (vault: string, von: string, ziel: string) => invoke<string | null>("dateien_verweis", { vault, von, ziel }),
   /** The Markdown files whose links lead to `datei`. */
   rueckverweise: (vault: string, datei: string) => invoke<Datei[]>("dateien_rueckverweise", { vault, datei }),
+  /** NO6: whether a folder is a Cortex, lies in one or can become one (the core decides). */
+  cortexLage: (vault: string, ordner: string) => invoke<CortexLage>("cortex_lage", { vault, ordner }),
   /** NO6: makes a top-level folder a Cortex (the set-up window with its questions follows). */
   cortexAn: (vault: string, ordner: string) => invoke<void>("dateien_schalter_setzen", { vault, ordner, schalter: "cortex", an: true }),
   /** NO6: takes the Cortex away; files, its answers and the learning state stay. */

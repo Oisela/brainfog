@@ -25,7 +25,14 @@ const ZEILE_MAX: usize = 120;
 /// One past exam of a Cortex, as he confirmed or corrected it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "CortexAltpruefung.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "CortexAltpruefung.ts",
+        rename = "CortexAltpruefung"
+    )
+)]
 pub struct Altpruefung {
     pub datei: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,7 +56,10 @@ fn unbekannt() -> String {
 /// The answers of the set-up. Exam fields are dropped for `projekt` and `forschung`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "CortexAngaben.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "CortexAngaben.ts", rename = "CortexAngaben")
+)]
 pub struct Angaben {
     /// One of [`ARTEN`].
     pub art: String,
@@ -284,7 +294,10 @@ pub fn entfernen(v: &Vault, vault: Id, ordner: &str) -> Result<()> {
 /// Where a folder stands: a Cortex itself, inside one, or able to become one (top level only).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "CortexLage.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "CortexLage.ts", rename = "CortexLage")
+)]
 pub struct Lage {
     pub ist_cortex: bool,
     /// The Cortex the folder lies in, when it is a subfolder of one.
@@ -373,7 +386,10 @@ pub fn nach_gewicht(a: &[Altpruefung], jetzt: i32) -> Vec<Altpruefung> {
 /// One file of the folder with what the look-through made of it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "CortexDatei.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "CortexDatei.ts", rename = "CortexDatei")
+)]
 pub struct DurchDatei {
     pub kennung: Id,
     pub pfad: String,
@@ -383,7 +399,10 @@ pub struct DurchDatei {
 /// What the look-through proposes; the window shows it, he corrects it, `einrichten` stores it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export, export_to = "CortexDurchsicht.ts"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "CortexDurchsicht.ts", rename = "CortexDurchsicht")
+)]
 pub struct Durchsicht {
     pub dateien: Vec<DurchDatei>,
     pub angaben: Angaben,
@@ -393,6 +412,31 @@ pub struct Durchsicht {
 
 const ZAEHLT: [&str; 3] = ["skript", "uebungsblatt", "altpruefung"];
 
+/// Where the held-back exams (`unberuehrt`) come from: their `quelle` and `link`, folded. A file
+/// whose name stands in one of them is never shown, proposed or named to the tutor.
+fn zurueckgehalten(v: &Vault) -> Result<Vec<String>> {
+    let (faecher, _) = crate::objekte::list(v, crate::objekte::Typ::Fach)?;
+    let mut out = Vec::new();
+    for f in faecher {
+        let Some(dir) = f.path.parent() else { continue };
+        let (pruefungen, _) = crate::altpruefung::lade_fach(dir)?;
+        for p in pruefungen.into_iter().filter(|p| p.unberuehrt) {
+            out.extend(
+                p.quelle
+                    .iter()
+                    .chain(p.link.iter())
+                    .map(|t| dateien::gefaltet(t)),
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn verborgen(gesperrt: &[String], pfad: &str) -> bool {
+    let name = dateien::gefaltet(pfad.rsplit('/').next().unwrap_or_default());
+    !name.is_empty() && gesperrt.iter().any(|q| q.contains(&name))
+}
+
 /// Reads the folder by rules (kind from the file name or the filing, year and examiner of past
 /// exams) and proposes main script and relevant files. Stored answers win; without them the
 /// matching subject's `fach.md` gives examiner, form, aids and main script (taking over old
@@ -401,9 +445,10 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     let cortexe = dateien::cortexe(v, vault)?;
     let refs: Vec<&str> = cortexe.iter().map(String::as_str).collect();
     let praefix = format!("{ordner}/");
+    let gesperrt = zurueckgehalten(v)?;
     let dateien: Vec<DurchDatei> = dateien::dateien(v, vault)?
         .into_iter()
-        .filter(|d: &Datei| d.da && d.pfad.starts_with(&praefix))
+        .filter(|d: &Datei| d.da && d.pfad.starts_with(&praefix) && !verborgen(&gesperrt, &d.pfad))
         .map(|d| {
             let art = d
                 .art
@@ -417,9 +462,15 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         })
         .collect();
     if let Some(c) = lesen(v, vault, ordner)? {
+        let mut angaben = c.angaben;
+        // Held back after it was set up: it leaves the answers shown, the file stays untouched.
+        let da = |id: &Id| dateien.iter().any(|d| d.kennung == *id);
+        angaben.altpruefungen.retain(|p| da(&p.datei));
+        angaben.relevant.retain(da);
+        angaben.hauptskriptum = angaben.hauptskriptum.filter(da);
         return Ok(Durchsicht {
             dateien,
-            angaben: c.angaben,
+            angaben,
             gespeichert: true,
         });
     }
@@ -576,12 +627,24 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
     t
 }
 
-/// The tutor's text for the Cortex named `ordner` in any Datei-Vault; `None` without answers.
+/// The tutor's text for the Cortex named `ordner` in any Datei-Vault; `None` without answers or
+/// when the Cortex was taken away. Files of held-back exams are never named.
 pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
-    let Some(c) = alle(v)?.into_iter().find(|c| c.ordner == ordner) else {
+    let Some(mut c) = alle(v)?.into_iter().find(|c| c.ordner == ordner) else {
         return Ok(None);
     };
-    let liste = dateien::dateien(v, c.datei_vault).unwrap_or_default();
+    if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
+        return Ok(None);
+    }
+    let gesperrt = zurueckgehalten(v)?;
+    let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !verborgen(&gesperrt, &d.pfad))
+        .collect();
+    let da = |id: &Id| liste.iter().any(|d| d.kennung == *id);
+    c.angaben.altpruefungen.retain(|p| da(&p.datei));
+    c.angaben.hauptskriptum = c.angaben.hauptskriptum.filter(da);
     let name = |id: Id| {
         liste
             .iter()

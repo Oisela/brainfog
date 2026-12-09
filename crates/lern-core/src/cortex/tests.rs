@@ -239,3 +239,54 @@ fn the_tutor_gets_the_answers_as_rules() {
     assert!(t.contains("nur Aufgaben 2, 3"), "{t}");
     assert!(fuer_tutor_nach_name(&v, "Andere").unwrap().is_none());
 }
+
+#[test]
+fn a_held_back_exam_is_neither_proposed_nor_named_to_the_tutor() {
+    let (_d, _dr, v, vault) = geraet();
+    let fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    let dir = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("geheim.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nart: pruefung\nunberuehrt: true\nquelle: Moodle Klausur 2019.pdf\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    let geheim = kennung(&v, vault, "T3/Klausur 2019.pdf");
+    let d = durchsehen(&v, vault, "T3").unwrap();
+    assert!(d.dateien.iter().all(|x| x.kennung != geheim));
+    assert!(d.angaben.altpruefungen.iter().all(|a| a.datei != geheim));
+    assert!(!d.angaben.relevant.contains(&geheim));
+
+    // Stored before it was held back: still never named, and the stored file stays as it is.
+    let mut a = d.angaben;
+    a.altpruefungen.push(Altpruefung {
+        datei: geheim,
+        jahr: Some(2019),
+        von: "gleich".into(),
+        pruefer: None,
+        aufgaben: vec![],
+        anmerkung: None,
+    });
+    einrichten(&v, vault, "T3", a).unwrap();
+    let t = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(!t.contains("Klausur 2019"), "{t}");
+    assert!(t.contains("Klausur WS23"), "{t}");
+    assert!(durchsehen(&v, vault, "T3")
+        .unwrap()
+        .angaben
+        .altpruefungen
+        .iter()
+        .all(|a| a.datei != geheim));
+}
+
+#[test]
+fn a_removed_cortex_no_longer_feeds_the_tutor() {
+    let (_d, _dr, v, vault) = geraet();
+    einrichten(&v, vault, "T3", Angaben::default()).unwrap();
+    assert!(fuer_tutor_nach_name(&v, "T3").unwrap().is_some());
+    entfernen(&v, vault, "T3").unwrap();
+    assert!(fuer_tutor_nach_name(&v, "T3").unwrap().is_none());
+}

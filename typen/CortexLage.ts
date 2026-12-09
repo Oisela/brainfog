@@ -3,7 +3,7 @@
 /**
  * Where a folder stands: a Cortex itself, inside one, or able to become one (top level only).
  */
-export type Lage = { ist_cortex: boolean, 
+export type CortexLage = { ist_cortex: boolean, 
 /**
  * The Cortex the folder lies in, when it is a subfolder of one.
  */
