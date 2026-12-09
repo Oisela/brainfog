@@ -514,13 +514,19 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     if (g.art === "pdf" && pdfLeiste.da() && seite !== "links") {
       // NO9c: in an exercise the script PDF opens as its own column on the whiteboard, not in the right sidebar.
       const brett = tutorBrett.zustand()?.brett ?? null;
-      if (brett && plan.stand(brett)?.ablauf === "uebung") {
+      const ablauf = brett ? plan.stand(brett)?.ablauf : null;
+      if (brett && ablauf === "uebung") {
         void uebungSkriptumSpalte(brett, g.datei, g.seite, g.markiere?.text).then(
           (gelegt) => {
             if (!gelegt) pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
           },
           () => pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere),
         );
+        if (!geteiltRef.current) setStelle(null);
+        return;
+      }
+      // In a lesson, never ambush-open a closed PDF sidebar (it squishes the whiteboard); only follow if already open.
+      if (ablauf === "lektion" && !pdfLeiste.zustand().offen) {
         if (!geteiltRef.current) setStelle(null);
         return;
       }
