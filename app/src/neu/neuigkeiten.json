@@ -1,4 +1,36 @@
 {
+  "0.8.31": [
+    {
+      "id": "vorbereitung-kein-pdf",
+      "titel": "Vorbereitung ohne PDF-Sprung",
+      "satz": "Beim Vorbereiten von Lektionen und Übungen öffnet die App kein PDF mehr ungefragt auf der Bühne."
+    },
+    {
+      "id": "uebung-kacheln-einzeln",
+      "titel": "Übung: eigene Kachel je Aufgabe",
+      "satz": "Jede Aufgabe einer Übung bekommt ein eigenes Lösungsblatt mit der Angabe oben drin; das Skriptum liegt als eigene Spalte auf dem Whiteboard."
+    },
+    {
+      "id": "rahmen-tutor-vorlage",
+      "titel": "Rahmen, Verlauf und Tutor-Leiste",
+      "satz": "Der Tutor steht fest rechts und lässt sich einklappen, der Verlauf-Knopf überlappt die Dateien nicht mehr, und die Symbole sitzen wieder an ihrem Platz."
+    },
+    {
+      "id": "start-marken-fehler",
+      "titel": "Start-Fenster und Fehler-Marke",
+      "satz": "Start-Fenster und Marken oben sind schlanker; schlägt eine Vorbereitung fehl, meldet es die Marke oben statt eines Fensters mittendrin."
+    },
+    {
+      "id": "home-kette-mitte",
+      "titel": "Home und Jahresplanung",
+      "satz": "Die Lichterkette sitzt mittig im Feld, das Info-Symbol ganz unten rechts."
+    },
+    {
+      "id": "modellwahl-fallback",
+      "titel": "Modellwahl und Fallback",
+      "satz": "Ein im Lektion- oder Übungsfenster gewähltes API-Modell greift zuverlässig; bei Limit oder Ausfall weicht die App sauber aus."
+    }
+  ],
   "0.8.30": [
     {
       "id": "oberflaeche-rahmen",
