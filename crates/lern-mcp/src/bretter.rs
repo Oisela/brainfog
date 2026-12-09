@@ -603,9 +603,12 @@ impl Werkzeuge {
                 let (u_neben, u_anker) =
                     bretter::uebung::nebenkacheln_mit_platz(&self.vault, id, &mut ereignisse)
                         .map_err(fehler)?;
-                legt_theorie = u_neben
-                    .iter()
-                    .any(|n| n.get("sorte").and_then(Value::as_str) == Some("vertiefung"));
+                legt_theorie = u_neben.iter().any(|n| {
+                    matches!(
+                        n.get("sorte").and_then(Value::as_str),
+                        Some("vertiefung" | "frage")
+                    )
+                });
                 neben.extend(u_neben);
                 if anker.is_none() {
                     anker = u_anker;

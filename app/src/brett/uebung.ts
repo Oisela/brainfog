@@ -202,6 +202,7 @@ export function theorieStand(seit: BrettEreignis[], plan: string): number | null
     if (e.art === "wb_ansatz") stand = null;
     const tat = e.art === "wb_uebung" && e.plan === plan ? e.tat : undefined;
     if (tat === "theorie_lektion") stand = (stand ?? 0) + 1;
+    else if (tat === "theorie_vorbereitet") stand = THEORIE_SCHRITTE;
     else if (tat === "theorie_ende" || tat === "weiter" || tat === "zeitdruck") stand = null;
   }
   return stand;

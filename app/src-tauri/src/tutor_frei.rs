@@ -2445,7 +2445,7 @@ mod tests {
             "x": 0, "y": 0, "b": 60, "h": 85}});
         bretter::anhaengen(&v, &brett, lege.as_object().unwrap().clone(), jetzt).unwrap();
         mitten_in_der_uebung(&v, &mut k, "Warum ist T fest?", jetzt);
-        assert!(frage_kontext(&v, &k, jetzt).contains("neben das Lösungsblatt"));
+        assert!(frage_kontext(&v, &k, jetzt).contains("links neben die Aufgabe"));
         let log = bretter::protokoll::lesen(&v, Some(&brett)).unwrap();
         let fragen: Vec<_> = log
             .iter()

@@ -13,7 +13,7 @@ use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
 use std::sync::Arc;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
@@ -64,9 +64,23 @@ async fn uebung_vorbereiten(
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
     }
-    lauf.planen(vault, None);
+    lauf.planen(vault, v.plan.as_deref());
     // Preparing draws nothing: no board in sight for this turn.
     kontext.brett = None;
+    // UE3: when „Erst Theorie“ is chosen, the tutor builds theory explanation tiles (`erklaer_bauen`)
+    // that the app must probe live during preparation, just like a lesson (H5).
+    let _wache = if v.plan.is_some() {
+        let ordner = vault.path(lern_core::bretter::protokoll::ORDNER);
+        let handle = app.clone();
+        std::fs::create_dir_all(&ordner).ok().and_then(|()| {
+            lern_core::sync::AenderungsWache::start(&ordner, move || {
+                let _ = handle.emit(crate::brett::VERLAUF_EREIGNIS, ());
+            })
+            .ok()
+        })
+    } else {
+        None
+    };
     let antwort = frage_runde(
         app,
         state,
@@ -84,8 +98,7 @@ async fn uebung_vorbereiten(
         gelesen: v.gelesen,
         antwort,
         chat: vorbereitungs_chat(&tutor),
-        // An exercise builds no sections.
-        abschnitte: None,
+        abschnitte: v.plan,
     })
 }
 
@@ -110,6 +123,18 @@ pub async fn tutor_uebung_go(
     }
     crate::tutor_lektion::lauf_weg(&vault, vorbereitung.as_deref());
     Ok(b)
+}
+
+/// UE3: starts the prepared theory section (`wb_abschnitt`) of the current task when „Erst
+/// Theorie“ was chosen, laying the prepared `tafel` left of the task's solution sheet.
+#[tauri::command]
+pub fn tutor_uebung_theorie_abschnitt(
+    state: State<'_, AppState>,
+    brett: String,
+) -> Result<Option<usize>, String> {
+    let vault = aktueller_vault(&state)?;
+    uebung::vorbereitete_theorie(&vault, &brett, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
 }
 
 /// „Weiter“ = „das habe ich gerechnet“: the next line, or the next part once one is solved.

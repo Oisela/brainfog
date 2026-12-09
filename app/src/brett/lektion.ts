@@ -860,6 +860,44 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
 }
 
 /**
+ * UE3: „Weiter“ in an exercise with prepared theory sections (`wb_abschnitt`). When a prepared
+ * theory tile is playing, finishes it and hands over to the exercise model (`theorie_ende` →
+ * „Wie fängst du an?“); otherwise asks the core whether the current task now starts its prepared
+ * theory (which lays the `tafel` left of the task sheet) and plays its Drehbuch with voice/pointer.
+ */
+async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"> {
+  const a = abspiele.get(brett)!;
+  const ab = abschnittVon(a);
+  if (ab) {
+    if (a.zeile + 1 < ab.drehbuch.length && !a.lauf) {
+      a.zeile++;
+      spieleKachel(a);
+      return "gespielt";
+    }
+    halte(a);
+    if (a.zeile < ab.drehbuch.length - 1) {
+      a.zeile = ab.drehbuch.length - 1;
+      sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
+    }
+    sende(a.tafel, [{ maus: false }]);
+    Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    return "modell";
+  }
+  const s = await invoke<number | null>("tutor_uebung_theorie_abschnitt", { brett });
+  if (s === null) return "modell";
+  Object.assign(a, { punkt: s, zeile: 0, tafel: null });
+  const neu = abschnittVon(a);
+  await plan.lies(brett);
+  if (!neu) {
+    Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    return "modell";
+  }
+  a.tafel = neu.tafel;
+  spieleKachel(a);
+  return "gespielt";
+}
+
+/**
  * "Weiter" of a plan: the next dot, as a round of the free tutor, so the tutor window shows it.
  * Never while a round runs (K4: it would cut that one off and swap the order). A round that failed
  * makes the next "Weiter" ask for the same dot. A proposal the core refuses rejects with its message.
@@ -882,7 +920,7 @@ export async function planWeiter(brett: string, api: BrettApi = tauriBrettApi): 
     const st = plan.stand(brett);
     if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
     if (abspiele.has(brett) && !nochmal) {
-      const r = await abspielWeiter(brett, api);
+      const r = st?.ablauf === "uebung" ? await uebungAbspielWeiter(brett) : await abspielWeiter(brett, api);
       if (r === "gespielt") return;
       nochmal = r === "nochmal";
     }
