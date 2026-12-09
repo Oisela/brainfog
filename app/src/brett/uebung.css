@@ -165,3 +165,19 @@
   color: var(--ink);
   font-size: var(--t-s);
 }
+
+/* NO9b: the Feynman points after his explanation; the ones he missed stay quiet, not red. */
+.uebung-feynman {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--brett-luft, var(--s1)) calc(3 * var(--brett-luft, var(--s1)));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--brett-schrift-mini, var(--t-xs));
+  pointer-events: auto;
+}
+.uebung-feynman .gesagt {
+  color: var(--accent);
+}

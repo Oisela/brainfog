@@ -218,8 +218,9 @@ impl Werkzeuge {
             let a = uebung::erklaeren_auftrag(&self.vault, &brett).map_err(fehler)?;
             return pretty(&json!({ "auftrag": a }));
         };
+        let punkte: Vec<usize> = feld(e, "punkte")?.unwrap_or_default();
         let r = self.uebung_schreiben("uebung_erklaeren", "sitzungen", &brett, w, || {
-            uebung::erklaeren(&self.vault, &brett, urteil, jetzt())
+            uebung::erklaeren(&self.vault, &brett, urteil, &punkte, jetzt())
         })?;
         pretty(&json!({ "gespeichert": r.is_some(), "trocken": r.is_none() }))
     }

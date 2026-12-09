@@ -4,7 +4,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, THEORIE_SCHRITTE, erklaeren, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste, zeigeBlockQuelle } from "./pdf-leiste";
 import type { Quelle } from "../../../typen/Quelle";
@@ -282,6 +282,26 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
 }
 
 /**
+ * NO9b: after his explanation, the Feynman points of the part: said by himself ✓, missing ○.
+ * The tutor never shows them before, so he explains first.
+ */
+export function UebungFeynman({ ansicht }: Plaetze["knoepfe"]) {
+  const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
+  const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+  const punkte = feynmanStand(useVerlauf(brett), s);
+  if (!brett || ansicht !== "tutor" || !punkte) return null;
+  return (
+    <ul className="uebung-feynman" data-testid="uebung-feynman" aria-label="Feynman-Punkte deiner Erklärung">
+      {punkte.map((p) => (
+        <li key={p.punkt} className={p.gesagt ? "gesagt" : undefined}>
+          <span aria-hidden="true">{p.gesagt ? "✓" : "○"}</span> {p.punkt}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * „Zurück zum Blatt“ (0.8.21, A2b, test point 11): the tutor explained on the board beside the
  * sheet and the view followed him; this glides back. The sheet's next line brings it back by itself.
  */
@@ -408,6 +428,7 @@ fuelle("marke", UebungMarke);
 fuelle("ebene", UebungAnsatzEbene);
 fuelle("loesung", UebungHilfe, 1);
 fuelle("knoepfe", UebungErklaeren, -1);
+fuelle("knoepfe", UebungFeynman, -1);
 fuelle("knoepfe", UebungZumBlatt, 1);
 fuelle("marke", UebungPdf);
 fuelle("loesung", UebungTheorie, 2);

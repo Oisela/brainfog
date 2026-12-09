@@ -321,6 +321,7 @@ fn schema_uebung_erklaeren() -> Value {
         "properties": {
             "brett": brett_der_uebung(),
             "urteil": {"type": "string", "enum": ["ohne_korrektur", "mit_korrektur", "uebersprungen"], "description": "erst wenn er fertig ist oder überspringt; ohne: der Auftrag zum Zuhören"},
+            "punkte": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "mit `urteil`: Nummern der Feynman-Punkte aus dem Auftrag, die er selbst gesagt hat"},
             "trocken": trocken(),
         },
     })
