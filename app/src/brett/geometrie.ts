@@ -73,6 +73,37 @@ export function fahreUnten(kiste: Kiste, b: number, h: number, rand = 32): Kamer
   return kam.k === 1 && kiste.h > h ? { ...kam, y: h - rand - (kiste.y + kiste.h) } : kam;
 }
 
+export const KACHEL_RAND = 24;
+export const KACHEL_ZOOM_MAX = 1.6;
+
+/**
+ * Camera for an active tile or column (WB2): fits comfortably to the available viewport without
+ * wide empty margins, bounded for small and large viewports. Landscape/regular tiles fit wholly in
+ * view; tall columns (like an A4 solution sheet) fit the width and align to the top (or bottom
+ * with `unten`) so they are never shrunk to an unreadable sliver.
+ */
+export function passeKachel(
+  kiste: Kiste,
+  b: number,
+  h: number,
+  rand = KACHEL_RAND,
+  maxK = KACHEL_ZOOM_MAX,
+  unten = false,
+): Kamera {
+  const r = Math.min(rand, Math.max(8, Math.floor(Math.min(b, h) / 10)));
+  const kB = (b - 2 * r) / Math.max(kiste.b, 1);
+  const kH = (h - 2 * r) / Math.max(kiste.h, 1);
+  const spalte = kiste.h > kiste.b && kiste.h * Math.min(maxK, kB) > h - 2 * r;
+  const k = begrenzt(spalte ? Math.min(maxK, kB) : Math.min(maxK, kB, kH));
+  const x = (b - kiste.b * k) / 2 - kiste.x * k;
+  const y = spalte ? (unten ? h - r - (kiste.y + kiste.h) * k : r - kiste.y * k) : (h - kiste.h * k) / 2 - kiste.y * k;
+  return { x, y, k };
+}
+
+/** Like `passeKachel`, aligning a tall column to its bottom where the next line is written (WB2). */
+export const passeKachelUnten = (kiste: Kiste, b: number, h: number, rand = KACHEL_RAND, maxK = KACHEL_ZOOM_MAX): Kamera =>
+  passeKachel(kiste, b, h, rand, maxK, true);
+
 /**
  * Camera to the tutor's step (overall view 0.6, finding 2; F10): the middle of the group (the
  * block's tiles shown so far) in the middle of `frei`, the part of the view the floating bars leave
@@ -276,7 +307,7 @@ export function beschriftung(p: [number, number], q: [number, number], [b, h]: [
 /** Least room between two tiles (BL1): arrows and their labels need it. */
 export const ABSTAND_MIN = 32;
 
-export const KACHEL = new Set(["text", "formel", "zeile", "rechnung", "graph", "tabelle", "dreid", "ausschnitt", "frage", "lektion", "tafel", "applet", "bild", "pdf"]);
+export const KACHEL = new Set(["text", "formel", "zeile", "rechnung", "graph", "tabelle", "dreid", "ausschnitt", "frage", "lektion", "tafel", "applet", "bild", "pdf", "loesungsblatt"]);
 
 /** How far the frame of a sketch reaches past what it holds, its title in the top (world pixels; the core keeps `platz.rs::KOPF`, `RAND` free). */
 export const SKIZZE_RAND = { links: 14, oben: 30, rechts: 14, unten: 12 };
