@@ -854,6 +854,10 @@ pub fn vorbereiten(
             format!("Hol zuerst von selbst mit `lernstand` (`fach`: `{id}`, `thema`) die Vorwissen-Tabelle zum Thema.\n")
         }))
         .unwrap_or_default();
+    let cortex_hinweis = cortex
+        .as_deref()
+        .and_then(|c| crate::cortex::fuer_tutor_nach_name(vault, c).ok().flatten())
+        .unwrap_or_default();
     let lernprofil = crate::lehrhinweise::block(vault);
     let auftrag = format!(
         "Bereite eine Lektion vor: Du baust sie jetzt ganz fertig, sie wird später nur noch \
@@ -862,7 +866,7 @@ pub fn vorbereiten(
          {fachtext}Thema: {was}\n{auswahl}Stil: {stil}\n\
          Nutze das vorgegebene Fach. Suche kein Fach nach Namen.\n\
          Steht bei einer Quelle „Weiter gewählt“, lies jedes Stück mit `datei_lesen`, bevor du den Plan schreibst.\n\
-         {vorwissen}{lernprofil}\
+         {cortex_hinweis}{vorwissen}{lernprofil}\
          Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\
          Ziel: <was er am Ende tun kann, als Infinitiv ohne „er“: „Energieerhaltung anwenden“; \

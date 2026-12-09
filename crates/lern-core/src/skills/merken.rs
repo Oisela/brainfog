@@ -70,6 +70,79 @@ fn schema_marker_erledigen() -> Value {
     })
 }
 
+fn schema_cortex_lernregeln() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "cortex": {"type": "string", "description": "Optional: Ordnername des Cortex; ohne: alle Cortices"},
+        },
+    })
+}
+
+fn schema_cortex_lernregel_speichern() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "cortex": {"type": "string", "description": "Ordnername des Cortex auf oberster Ebene"},
+            "text": {"type": "string", "description": "dauerhafte Lernregel für diesen Cortex, eine Zeile, höchstens 300 Zeichen"},
+            "quelle": {"type": "string", "description": "Optional: Herkunft der Rückmeldung, z. B. `chat` oder `tafel`"},
+            "trocken": trocken(),
+        },
+        "required": ["cortex", "text"],
+    })
+}
+
+fn schema_cortex_lernregel_entfernen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "ID der Lernregel aus `cortex_lernregeln`"},
+            "trocken": trocken(),
+        },
+        "required": ["id"],
+    })
+}
+
+fn schema_cortex_onboarding() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ordner": {"type": "string", "description": "Ordnername auf oberster Ebene (Cortex oder neuer Fach-Ordner)"},
+            "datei_vault": {"type": "string", "description": "Optional: ID des Datei-Vaults, falls es mehrere gibt"},
+        },
+        "required": ["ordner"],
+    })
+}
+
+fn schema_cortex_onboarding_speichern() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ordner": {"type": "string", "description": "Ordnername auf oberster Ebene"},
+            "datei_vault": {"type": "string", "description": "Optional: ID des Datei-Vaults"},
+            "art": {"type": "string", "description": "Optional: `fach`, `projekt` oder `forschung`"},
+            "hauptskriptum": {"type": "string", "description": "Optional: Datei-ID des Hauptskriptums (oder leer zum Löschen)"},
+            "pruefer": {"type": "string", "description": "Optional: Name der Prüferin oder des Prüfers"},
+            "form": {"type": "string", "description": "Optional: `schriftlich`, `muendlich` oder `beides`"},
+            "pruefungsstil": {"type": "string", "description": "Optional: Prüfungsstil, z. B. Rechnungen + Verständnisfragen"},
+            "hilfsmittel": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional: erlaubte Hilfsmittel (`taschenrechner`, `cheatsheet`, `formelsammlung`)"
+            },
+            "tiefe": {"type": "string", "description": "Optional: `auswendig`, `herleiten` oder `nachschauen`"},
+            "vorwissen": {"type": "string", "description": "Optional: Vorwissen für diesen Cortex"},
+            "verknuepft": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional: Ordnernamen verknüpfter Cortices"
+            },
+            "trocken": trocken(),
+        },
+        "required": ["ordner"],
+    })
+}
+
 pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "vorlesung_heute",
@@ -101,5 +174,35 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         beschreibung: "„Nimm das zurück“: nimmt eine gemerkte Regel zurück, ohne `id` die zuletzt \
                        gemerkte. Hatte sie eine andere abgelöst, gilt die wieder.",
         schema: schema_anleitung_zurueck,
+    },
+    Werkzeug {
+        name: "cortex_lernregeln",
+        klasse: Klasse::Lesen,
+        beschreibung: "Listet dauerhafte Lernregeln eines Cortex (oder aller Cortices) auf und liefert den Tutor-Kontext dieses Cortex.",
+        schema: schema_cortex_lernregeln,
+    },
+    Werkzeug {
+        name: "cortex_lernregel_speichern",
+        klasse: Klasse::Stunde,
+        beschreibung: "Speichert eine dauerhafte Lernregel für einen Cortex (z. B. aus Rückmeldungen im Chat oder auf Tafeln). Fließt automatisch in Vorbereitung und Tutor-Kontext ein.",
+        schema: schema_cortex_lernregel_speichern,
+    },
+    Werkzeug {
+        name: "cortex_lernregel_entfernen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Entfernt eine dauerhafte Lernregel eines Cortex anhand ihrer ID aus `cortex_lernregeln`.",
+        schema: schema_cortex_lernregel_entfernen,
+    },
+    Werkzeug {
+        name: "cortex_onboarding",
+        klasse: Klasse::Lesen,
+        beschreibung: "Zeigt den Onboarding-Stand eines Fach-/Cortex-Ordners: was gesetzt ist, was noch offen ist (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices) und welche PDFs/Cortices zur Auswahl stehen.",
+        schema: schema_cortex_onboarding,
+    },
+    Werkzeug {
+        name: "cortex_onboarding_speichern",
+        klasse: Klasse::Stunde,
+        beschreibung: "Speichert Angaben aus dem geführten Cortex-Onboarding (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices u. a.) und schaltet den Ordner als Cortex frei. Nicht angegebene Felder bleiben erhalten.",
+        schema: schema_cortex_onboarding_speichern,
     },
 ];

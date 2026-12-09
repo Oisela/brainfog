@@ -13,4 +13,8 @@ gespeichert: boolean,
 /**
  * Exam files skipped because they could not be read.
  */
-hinweise: Array<string>, };
+hinweise: Array<string>, 
+/**
+ * Other active Cortices that can be linked to this one (CX1).
+ */
+andere_cortexe?: Array<string>, };

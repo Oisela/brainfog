@@ -181,6 +181,10 @@ export function CortexEinrichten({ api, vault, ordner, onZu, onFertig }: { api: 
                 Prüfung
                 {chips(FORMEN, a.form, (form) => setze({ form }), "Prüfung")}
               </div>
+              <label className="cortex-start-feld">
+                Prüfungsstil
+                <input value={a.pruefungsstil ?? ""} onChange={(e) => setze({ pruefungsstil: e.target.value || undefined })} placeholder="z. B. viel Rechnen, kurze Verständnisfragen" />
+              </label>
               <div className="cortex-start-feld">
                 Was darfst du in der Prüfung verwenden? (Der Tutor verlangt dann nicht, dass du es im Kopf kannst.)
                 <div className="cortex-start-chips">
@@ -195,6 +199,25 @@ export function CortexEinrichten({ api, vault, ordner, onZu, onFertig }: { api: 
                 </div>
               </div>
             </>
+          )}
+          <label className="cortex-start-feld">
+            Vorwissen
+            <input value={a.vorwissen ?? ""} onChange={(e) => setze({ vorwissen: e.target.value || undefined })} placeholder="z. B. Mathe 1–2 sicher, Tensorrechnung unsicher" />
+          </label>
+          {(durch?.andere_cortexe?.length ?? 0) > 0 && (
+            <div className="cortex-start-feld">
+              Verknüpfte Cortices
+              <div className="cortex-start-chips">
+                {durch!.andere_cortexe!.map((c) => {
+                  const an = (a.verknuepft ?? []).includes(c);
+                  return (
+                    <button key={c} type="button" role="checkbox" aria-checked={an} onClick={() => setze({ verknuepft: an ? a.verknuepft!.filter((x) => x !== c) : [...(a.verknuepft ?? []), c] })}>
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </section>
       )}

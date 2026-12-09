@@ -9,6 +9,7 @@ mod archiv;
 mod bauen;
 mod begleitung;
 mod bretter;
+mod cortex_regeln;
 mod cortex_zettel;
 mod dateien;
 mod einstieg;

@@ -514,6 +514,77 @@ pub struct CortexZettelParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct CortexLernregelnParams {
+    #[schemars(description = "Optional: Ordnername des Cortex; ohne: alle Cortices.")]
+    pub cortex: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct CortexLernregelSpeichernParams {
+    #[schemars(description = "Ordnername des Cortex auf oberster Ebene.")]
+    pub cortex: String,
+    #[schemars(
+        description = "Dauerhafte Lernregel für diesen Cortex, eine Zeile, max. 300 Zeichen."
+    )]
+    pub text: String,
+    #[schemars(description = "Optional: Herkunft der Rückmeldung, z. B. `chat` oder `tafel`.")]
+    pub quelle: Option<String>,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct CortexLernregelEntfernenParams {
+    #[schemars(description = "ID der Lernregel aus `cortex_lernregeln`.")]
+    pub id: String,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct CortexOnboardingParams {
+    #[schemars(description = "Ordnername auf oberster Ebene (Cortex oder neuer Fach-Ordner).")]
+    pub ordner: String,
+    #[schemars(description = "Optional: ID des Datei-Vaults, falls es mehrere gibt.")]
+    pub datei_vault: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct CortexOnboardingSpeichernParams {
+    #[schemars(description = "Ordnername auf oberster Ebene.")]
+    pub ordner: String,
+    #[schemars(description = "Optional: ID des Datei-Vaults.")]
+    pub datei_vault: Option<String>,
+    #[schemars(description = "Optional: `fach`, `projekt` oder `forschung`.")]
+    pub art: Option<String>,
+    #[schemars(description = "Optional: Datei-ID des Hauptskriptums (oder leer zum Löschen).")]
+    pub hauptskriptum: Option<String>,
+    #[schemars(description = "Optional: Name der Prüferin oder des Prüfers.")]
+    pub pruefer: Option<String>,
+    #[schemars(description = "Optional: `schriftlich`, `muendlich` oder `beides`.")]
+    pub form: Option<String>,
+    #[schemars(description = "Optional: Prüfungsstil, z. B. Rechnungen + Verständnisfragen.")]
+    pub pruefungsstil: Option<String>,
+    #[schemars(
+        description = "Optional: erlaubte Hilfsmittel (`taschenrechner`, `cheatsheet`, `formelsammlung`)."
+    )]
+    pub hilfsmittel: Option<Vec<String>>,
+    #[schemars(description = "Optional: `auswendig`, `herleiten` oder `nachschauen`.")]
+    pub tiefe: Option<String>,
+    #[schemars(description = "Optional: Vorwissen für diesen Cortex.")]
+    pub vorwissen: Option<String>,
+    #[schemars(description = "Optional: Ordnernamen verknüpfter Cortices.")]
+    pub verknuepft: Option<Vec<String>>,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct VorlesungenParams {
     #[schemars(description = "ID oder Kürzel des Fachs; ohne: alle Fächer.")]
     pub fach: Option<String>,
@@ -2632,6 +2703,142 @@ impl LernServer {
         Parameters(p): Parameters<CortexZettelParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.cortex_zettel(&p.thema, None)).await
+    }
+
+    #[tool(
+        name = "cortex_lernregeln",
+        description = "Listet dauerhafte Lernregeln eines Cortex (oder aller Cortices) auf und liefert den Tutor-Kontext dieses Cortex.",
+        annotations(
+            title = "Cortex-Lernregeln",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_lernregeln(
+        &self,
+        Parameters(p): Parameters<CortexLernregelnParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.cortex_lernregeln(p.cortex.as_deref()))
+            .await
+    }
+
+    #[tool(
+        name = "cortex_lernregel_speichern",
+        description = "Speichert eine dauerhafte Lernregel für einen Cortex (z. B. aus Rückmeldungen im Chat oder auf Tafeln wie „erklär mir erst die Symbole“). Fließt automatisch in Vorbereitung und Tutor-Kontext ein. Braucht Freigabe; `trocken: true` prüft nur.",
+        annotations(
+            title = "Cortex-Lernregel speichern",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_lernregel_speichern(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<CortexLernregelSpeichernParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| {
+            w.cortex_lernregel_speichern(&p.cortex, &p.text, p.quelle.as_deref(), &wunsch)
+        })
+        .await
+    }
+
+    #[tool(
+        name = "cortex_lernregel_entfernen",
+        description = "Entfernt eine dauerhafte Lernregel eines Cortex anhand ihrer ID aus `cortex_lernregeln`. Braucht Freigabe; `trocken: true` prüft nur.",
+        annotations(
+            title = "Cortex-Lernregel entfernen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_lernregel_entfernen(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<CortexLernregelEntfernenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.cortex_lernregel_entfernen(&p.id, &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "cortex_onboarding",
+        description = "Zeigt den Onboarding-Stand eines Fach-/Cortex-Ordners: was bereits gesetzt ist, welche Punkte noch offen sind (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices) und welche PDFs/Cortices zur Auswahl stehen.",
+        annotations(
+            title = "Cortex-Onboarding prüfen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_onboarding(
+        &self,
+        Parameters(p): Parameters<CortexOnboardingParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.cortex_onboarding(&p.ordner, p.datei_vault.as_deref()))
+            .await
+    }
+
+    #[tool(
+        name = "cortex_onboarding_speichern",
+        description = "Speichert Angaben aus dem geführten Cortex-Onboarding (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices, Prüfungsform, Tiefe, Prüfer, Hilfsmittel) und schaltet den Ordner als Cortex frei. Nicht angegebene Felder bleiben erhalten. Braucht Freigabe; `trocken: true` prüft nur.",
+        annotations(
+            title = "Cortex-Onboarding speichern",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_onboarding_speichern(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<CortexOnboardingSpeichernParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        let mut e = serde_json::Map::new();
+        e.insert("ordner".into(), p.ordner.into());
+        if let Some(v) = p.datei_vault {
+            e.insert("datei_vault".into(), v.into());
+        }
+        if let Some(v) = p.art {
+            e.insert("art".into(), v.into());
+        }
+        if let Some(v) = p.hauptskriptum {
+            e.insert("hauptskriptum".into(), v.into());
+        }
+        if let Some(v) = p.pruefer {
+            e.insert("pruefer".into(), v.into());
+        }
+        if let Some(v) = p.form {
+            e.insert("form".into(), v.into());
+        }
+        if let Some(v) = p.pruefungsstil {
+            e.insert("pruefungsstil".into(), v.into());
+        }
+        if let Some(v) = p.hilfsmittel {
+            e.insert("hilfsmittel".into(), v.into());
+        }
+        if let Some(v) = p.tiefe {
+            e.insert("tiefe".into(), v.into());
+        }
+        if let Some(v) = p.vorwissen {
+            e.insert("vorwissen".into(), v.into());
+        }
+        if let Some(v) = p.verknuepft {
+            e.insert("verknuepft".into(), v.into());
+        }
+        let val = serde_json::Value::Object(e);
+        self.run(move |w| w.cortex_onboarding_speichern(&val, &wunsch))
+            .await
     }
 
     #[tool(
