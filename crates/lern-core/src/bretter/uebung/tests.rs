@@ -639,7 +639,8 @@ fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
     assert!(
         eins.contains("Schritt 1 von 4")
             && eins.contains("Isotherme Expansion")
-            && eins.contains("`zeige_pdf`")
+            && eins.contains("`erklaer_bauen`")
+            && eins.contains("Vorbereitung")
             && eins.contains("löst nichts"),
         "{eins}"
     );
@@ -2933,7 +2934,7 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     );
     assert!(p.hauptkachel.is_none());
     assert_eq!(p.platz[1], blatt_kiste[1]);
-    assert!(p.platz[0] > blatt_kiste[0] + blatt_kiste[2]);
+    assert!(p.platz[0] + p.platz[2] < blatt_kiste[0]);
     // T6d: no other tile of the core lands in that room (a „Merksatz“ lay in a1's frame).
     let frei = plan::freigehalten(&v, brett).unwrap();
     assert!(frei.iter().any(|l| l.kiste == p.platz), "{frei:?}");
@@ -2941,31 +2942,51 @@ fn the_theory_of_a_part_lies_beside_the_sheet_as_two_numbered_side_tiles() {
     let mut kacheln: Vec<String> = Vec::new();
     for t in ["Idee", "Gleichung"] {
         let mut ev = neu(t);
-        let n = nebenkacheln(&v, brett, &mut ev).unwrap();
+        let (n, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
         assert_eq!(n.len(), 1);
         let el = &ev[0]["element"];
         assert_eq!(el["farbe"], "blau");
         assert!(el.get("unter").is_none() || kacheln.len() == 1);
         match kacheln.last() {
             None => {
-                assert_eq!(el["neben"].as_str(), Some(blatt_kachel.as_str()));
-                assert_eq!(ev[1]["art"], "brett_verbinde");
-                assert_eq!(ev[1]["von"].as_str(), Some(blatt_kachel.as_str()));
+                // #1621: first theory tile goes LEFT of the task sheet and shifts the sheet right.
+                assert_eq!(anker, Some([blatt_kiste[0], blatt_kiste[1], 0.0, 0.0]));
+                let verschoben = ev
+                    .iter()
+                    .find(|e| e["art"] == "brett_aendere" && e["id"].as_str() == Some(blatt_kachel.as_str()))
+                    .expect("solution sheet shifts right");
+                assert!(
+                    verschoben["felder"]["x"].as_f64().unwrap() > blatt_kiste[0],
+                    "sheet shifted right: {verschoben:?}"
+                );
             }
             Some(vor) => {
                 assert_eq!(el["unter"].as_str(), Some(vor.as_str()));
-                assert_eq!(ev.len(), 1, "one line, to the first");
+                assert!(anker.is_none());
+                assert_eq!(ev.len(), 1, "one line, under the first");
             }
         }
         kacheln.push(el["id"].as_str().unwrap().to_string());
         let st = crate::bretter::lesen(&v, brett).unwrap();
-        let liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        for a in &ev {
+            if a["art"] == "brett_aendere" {
+                if let (Some(id), Some(nx)) = (a["id"].as_str(), a["felder"]["x"].as_f64()) {
+                    if let Some(l) = liegt.iter_mut().find(|l| l.id == id) {
+                        l.kiste[0] = nx;
+                    }
+                }
+            }
+        }
         let neue = ev
             .iter_mut()
             .filter(|e| e["art"] == "brett_lege")
             .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
             .collect();
-        crate::bretter::platz::lege(liegt, neue).unwrap();
+        match anker {
+            Some(p) => crate::bretter::platz::lege_am(liegt, neue, p).unwrap(),
+            None => crate::bretter::platz::lege(liegt, neue).unwrap(),
+        }
         for e in ev {
             crate::bretter::anhaengen(&v, brett, e, um()).unwrap();
         }

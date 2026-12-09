@@ -1436,7 +1436,15 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     if zweck != Zweck::Gespraech {
         return skills::FREI.to_vec();
     }
-    skills::fuer_lage(skills::lage(vault, &k.ansicht, k.blatt.is_some()))
+    let mut namen = skills::fuer_lage(skills::lage(vault, &k.ansicht, k.blatt.is_some()));
+    if k.brett
+        .as_ref()
+        .is_some_and(|b| bretter::uebung::ist_in_theorie(vault, &b.id))
+        && !namen.contains(&"erklaerung")
+    {
+        namen.push("erklaerung");
+    }
+    namen
 }
 
 /// Builds the tool box for a turn: preparation and background builds run without the stage (T6a).
