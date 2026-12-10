@@ -162,8 +162,10 @@ export function werteBargeInAus(
     }
   }
   const abgefallen = rmsVorher > schwelle && abfallMs !== null;
+  const status = abgefallen ? "ok" : rmsVorher > schwelle ? "fehler" : "nicht_geprueft";
   return {
     ok: abgefallen,
+    status,
     rmsVorher,
     rmsNachher,
     abfallMs,
@@ -399,9 +401,14 @@ async function fuehreLaufAus(opts) {
         let maxPegel = 0;
         const abspiel = spieleWavAb(opts.wavDiktat, opts.mikroBus);
         let laeuft = true;
-        abspiel.finally(() => {
-          laeuft = false;
-        });
+        abspiel.then(
+          () => {
+            laeuft = false;
+          },
+          () => {
+            laeuft = false;
+          },
+        );
         const frist = Date.now() + 4000;
         while ((laeuft || Date.now() < t0 + 1800) && Date.now() < frist) {
           const val = await exec(
@@ -514,16 +521,19 @@ async function fuehreLaufAus(opts) {
         `);
         await pause(600);
         const mitschnitt = starteMitschnitt(opts.kopfhoererMon, rawPfad);
-        await pause(150);
-        const testtonOk = await exec(`
-          const k = document.querySelector('[data-testid="geraet-testton"]');
-          if (!k || k.disabled) return false;
-          k.click();
-          return true;
-        `);
-        if (!testtonOk) throw new Error("Testton-Knopf nicht gefunden/aktiv");
-        await pause(1600);
-        await mitschnitt.stopp();
+        try {
+          await pause(150);
+          const testtonOk = await exec(`
+            const k = document.querySelector('[data-testid="geraet-testton"]');
+            if (!k || k.disabled) return false;
+            k.click();
+            return true;
+          `);
+          if (!testtonOk) throw new Error("Testton-Knopf nicht gefunden/aktiv");
+          await pause(1600);
+        } finally {
+          await mitschnitt.stopp();
+        }
 
         const pcm = wertePcmAus(fs.readFileSync(rawPfad));
         const ok = pcm.rms > 0 && pcm.ersterTonMs !== null;
@@ -577,20 +587,27 @@ async function fuehreLaufAus(opts) {
             });
           } else {
             const mitschnitt = starteMitschnitt(opts.kopfhoererMon, rawPfad);
-            await pause(1000);
-            await spieleWavAb(opts.wavBargein, opts.mikroBus);
-            await pause(1500);
-            await mitschnitt.stopp();
+            try {
+              await pause(1000);
+              await spieleWavAb(opts.wavBargein, opts.mikroBus);
+              await pause(1500);
+            } finally {
+              await mitschnitt.stopp();
+            }
             await exec("document.querySelector('[aria-label*=\"Live\"], [data-testid=\"live-knopf\"]')?.click();").catch(() => {});
 
             const bi = werteBargeInAus(fs.readFileSync(rawPfad), { einspielMs: 1000 });
+            const detail =
+              bi.status === "ok"
+                ? `rmsVorher=${bi.rmsVorher}, rmsNachher=${bi.rmsNachher}, abfallMs=${bi.abfallMs}`
+                : bi.status === "fehler"
+                  ? `Pegel nach Reinreden nicht abgefallen (rmsVorher=${bi.rmsVorher}, rmsNachher=${bi.rmsNachher})`
+                  : `kein Tutor-Ton vor Reinreden messbar (rmsVorher=${bi.rmsVorher}, rmsNachher=${bi.rmsNachher})`;
             schritte.push({
               name: "4. Reinreden (Barge-In)",
-              status: bi.ok ? "ok" : "nicht_geprueft",
+              status: bi.status,
               dauerMs: Date.now() - t0,
-              detail: bi.ok
-                ? `rmsVorher=${bi.rmsVorher}, rmsNachher=${bi.rmsNachher}, abfallMs=${bi.abfallMs}`
-                : `kein Tutor-Ton vor Reinreden messbar (rmsVorher=${bi.rmsVorher}, rmsNachher=${bi.rmsNachher})`,
+              detail,
               messwerte: bi,
             });
           }

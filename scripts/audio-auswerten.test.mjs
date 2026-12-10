@@ -59,13 +59,20 @@ test("werteBargeInAus: erkennt Abfall nach Reinreden und lehnt durchlaufenden To
 
   const okRes = werteBargeInAus(okMix, { einspielMs: 1000, fensterMs: 50 });
   assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, "ok");
   assert.ok(okRes.rmsVorher > 0.1);
   assert.ok(okRes.abfallMs >= 100 && okRes.abfallMs <= 200, `unerwarteter Abfall: ${okRes.abfallMs}`);
 
   const durchgehend = erzeugeSprachPcm({ dauerSek: 2.0, amplitude: 0.45 });
   const failRes = werteBargeInAus(durchgehend, { einspielMs: 1000, fensterMs: 50 });
   assert.equal(failRes.ok, false);
+  assert.equal(failRes.status, "fehler");
   assert.equal(failRes.abfallMs, null);
+
+  const nurStille = Buffer.alloc(2 * 16000 * 2);
+  const stillRes = werteBargeInAus(nurStille, { einspielMs: 1000, fensterMs: 50 });
+  assert.equal(stillRes.ok, false);
+  assert.equal(stillRes.status, "nicht_geprueft");
 });
 
 test("werteLiveLatenzAus: liest echte LiveRunde-Felder, überspringt kaputte Zeilen und fehlt-Datei", (t) => {
