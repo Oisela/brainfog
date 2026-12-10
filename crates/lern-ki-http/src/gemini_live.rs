@@ -299,6 +299,11 @@ impl LiveSender {
         self.sende(json!({"realtimeInput": {"text": text}})).await
     }
 
+    /// One JPEG frame for Gemini Live (`realtimeInput.video`), e.g. from camera or live view.
+    pub async fn sende_bild(&mut self, jpeg_bytes: &[u8]) -> Result<(), HttpFehler> {
+        self.sende(bild_nachricht(jpeg_bytes)).await
+    }
+
     /// Runs the tools through `kasten`, the same tools and limits as on every other way, and
     /// hands the results back.
     pub async fn antworte<K: Werkzeugkasten>(
@@ -331,6 +336,18 @@ impl LiveSender {
     pub async fn schliesse(mut self) -> Result<(), HttpFehler> {
         self.senke.close().await.map_err(ws_netz)
     }
+}
+
+/// JSON payload for [`LiveSender::sende_bild`]: base64 JPEG in `realtimeInput.video`.
+fn bild_nachricht(jpeg_bytes: &[u8]) -> Value {
+    json!({
+        "realtimeInput": {
+            "video": {
+                "data": B64.encode(jpeg_bytes),
+                "mimeType": "image/jpeg",
+            }
+        }
+    })
 }
 
 /// The receiving half; books the costs as they come.
@@ -963,5 +980,66 @@ mod tests {
             "{e}"
         );
         assert!(!format!("{live:?}").contains("\"g\""));
+    }
+
+    #[test]
+    fn sende_bild_payload_uses_realtime_input_video_jpeg_base64() {
+        let jpeg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        let payload = bild_nachricht(&jpeg);
+        assert_eq!(
+            payload,
+            json!({
+                "realtimeInput": {
+                    "video": {
+                        "data": B64.encode(jpeg),
+                        "mimeType": "image/jpeg",
+                    }
+                }
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn live_sender_sends_jpeg_frame_over_websocket() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            let bild = json_von(&mut ws).await;
+            ws.close(None).await.unwrap();
+            bild
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let (mut sender, _empfaenger) = live.verbinde(&v, &kasten, &wahl, "", &[]).await.unwrap();
+        let jpeg = [0xFFu8, 0xD8, 0xFF, 0xD9];
+        sender.sende_bild(&jpeg).await.unwrap();
+        let empfangen = dienst.await.unwrap();
+        assert_eq!(
+            empfangen["realtimeInput"]["video"]["mimeType"],
+            "image/jpeg"
+        );
+        assert_eq!(
+            empfangen["realtimeInput"]["video"]["data"],
+            B64.encode(jpeg)
+        );
     }
 }
