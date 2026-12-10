@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
 import { SeiteFeedback } from "../bau/SeiteFeedback";
 import { BrettProbe } from "../brett/BrettProbe";
@@ -601,7 +601,11 @@ function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   );
 }
 
-function SeitenInhalt({ seite, onSeite }: { seite: SeiteId; onSeite: (s: SeiteId) => void }) {
+const CortexWerkstattLazy = lazy(() =>
+  import("../gehirn/werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
+);
+
+function SeitenInhalt({ seite, onSeite, sprache }: { seite: SeiteId; onSeite: (s: SeiteId) => void; sprache: AppSprache }) {
   switch (seite) {
     case "darstellung":
       return <SeiteDarstellung />;
@@ -614,6 +618,12 @@ function SeitenInhalt({ seite, onSeite }: { seite: SeiteId; onSeite: (s: SeiteId
       );
     case "tutor":
       return <SeiteTutor onSeite={onSeite} />;
+    case "werkstatt":
+      return (
+        <Suspense fallback={<p className="klein gedaempft">{uebersetze(sprache, "Lade Tutor-Werkstatt …", "Loading Tutor Workshop …")}</p>}>
+          <CortexWerkstattLazy bereich="einstellungen" />
+        </Suspense>
+      );
     case "verbindungen":
       return (
         <>
@@ -778,7 +788,7 @@ export function Einstellungen() {
               <p className="einstellungen-untertitel">{aktuellText.kurz}</p>
             </header>
             <div className="einstellungen-spalten">
-              <SeitenInhalt seite={seite} onSeite={setSeite} />
+              <SeitenInhalt seite={seite} onSeite={setSeite} sprache={sprache} />
             </div>
           </GespeichertRahmen>
         </div>

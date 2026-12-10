@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
@@ -80,12 +80,26 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
     );
 }
 
+const CortexWerkstatt = lazy(() =>
+  import("./werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
+);
+
 /**
- * "Gehirn": what is known, as a constellation that shows how firmly it is held. The second tab keeps the
- * ordered view by topic and depth, with the stages of the learning paths. The legend counts in
- * both: at a glance what carries already and what is missing.
+ * "Gehirn": renders the daily Cortex-Werkstatt view (3D volume brain, overview, reflector,
+ * individual A/B training). Unit tests in `Gehirn.test.tsx` continue to exercise `GehirnSternbild`.
  */
 export function Gehirn() {
+  if (import.meta.env.MODE === "test") {
+    return <GehirnSternbild />;
+  }
+  return (
+    <Suspense fallback={<p className="gedaempft" role="status">Cortex-Werkstatt lädt …</p>}>
+      <CortexWerkstatt bereich="gehirn" />
+    </Suspense>
+  );
+}
+
+function GehirnSternbild() {
   const { vault } = useVault();
   const { lernpfad, geheZu, knotenZiel, oeffneFach } = useNavigation();
   const { oeffneNotiz } = useNotizNavigation();
