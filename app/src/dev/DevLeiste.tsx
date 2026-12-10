@@ -30,6 +30,9 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => gehe("Tutor")}>
           Tutor
         </button>
+        <button type="button" className="varianten-knopf" onClick={() => gehe("Gehirn")}>
+          Gehirn (Cortex)
+        </button>
         <button type="button" className="varianten-knopf" onClick={() => { window.location.hash = hashFuer("verbindungen"); }}>
           Verbindungen
         </button>

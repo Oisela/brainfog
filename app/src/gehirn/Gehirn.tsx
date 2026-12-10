@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { gehirnAnsicht, gehirnThemaAendern } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
+import { Varianten } from "../dev/Variante";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
@@ -80,12 +81,30 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
     );
 }
 
+// Interactive DEV prototype for the new Cortex & Tutor-Werkstatt; dropped completely in release builds.
+const CortexWerkstatt = /* @__PURE__ */ lazy(() =>
+  import("./werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
+);
+
 /**
- * "Gehirn": what is known, as a constellation that shows how firmly it is held. The second tab keeps the
- * ordered view by topic and depth, with the stages of the learning paths. The legend counts in
- * both: at a glance what carries already and what is missing.
+ * "Gehirn": in DEV mode switches between the new Cortex-Werkstatt prototype and the previous
+ * constellation via `<Varianten id="gehirn">` (Alt+1 / Alt+2). Release builds keep the constellation.
  */
 export function Gehirn() {
+  if (import.meta.env.DEV && import.meta.env.MODE !== "test") {
+    return (
+      <Varianten id="gehirn" namen={["Cortex-Werkstatt (Neu)", "Bisheriges Sternbild"]}>
+        <Suspense fallback={<p className="gedaempft" role="status">Cortex-Werkstatt lädt …</p>}>
+          <CortexWerkstatt />
+        </Suspense>
+        <GehirnSternbild />
+      </Varianten>
+    );
+  }
+  return <GehirnSternbild />;
+}
+
+function GehirnSternbild() {
   const { vault } = useVault();
   const { lernpfad, geheZu, knotenZiel, oeffneFach } = useNavigation();
   const { oeffneNotiz } = useNotizNavigation();

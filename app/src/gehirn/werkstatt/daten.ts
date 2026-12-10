@@ -1,0 +1,1468 @@
+export type Ebene = "gold" | "modus" | "fach" | "persoenlich" | "modell";
+export type Modus = "alle" | "lektion" | "uebung" | "vorlesung" | "zwischenfrage";
+export type BausteinTyp = "regel" | "denkschritt" | "beispiel_gut" | "beispiel_schlecht";
+export type ModellId = "alle" | "claude" | "gemini" | "gpt";
+export type FuehrungsGrad = "worked_example" | "fading" | "kompakt";
+
+export interface GedaechtnisInfo {
+  id: "G1" | "G2" | "G3" | "G4" | "G5" | "G6";
+  name: string;
+  kurz: string;
+  ort: string;
+  updateVerhalten: "app_release" | "vault_bleibt" | "logs_gerechnet";
+  cxBezug: string;
+  beschreibung: string;
+  beispielEintraege: string[];
+  budgetHinweis: string;
+}
+
+export interface ZugriffsZeile {
+  akteur: string;
+  rolle: string;
+  G1: string;
+  G2: string;
+  G3: string;
+  G4: string;
+  G5: string;
+  G6: string;
+}
+
+export interface DeltaBaustein {
+  id: string;
+  ebene: Ebene;
+  modus: Modus;
+  fach: string | null;
+  modell: ModellId;
+  typ: BausteinTyp;
+  titel: string;
+  text: string;
+  hilfreich: number;
+  geschadet: number;
+  aktiv: boolean;
+  quelle: string;
+  forschung?: string;
+  erstellt: string;
+}
+
+export interface VorlageGrundtyp {
+  key: string;
+  titel: string;
+  gruppe:
+    | "Funktionen & Änderung"
+    | "Raum, Felder & Vektoren"
+    | "Wellen, Phase & Komplexes"
+    | "Geometrie & Strahlen"
+    | "Herleitung & Struktur"
+    | "Energie & Zustände";
+  skizze: string;
+  wann: string;
+  stichwoerter: string[];
+  kopplung: string;
+  reglerMax: number;
+  prinzipien: string[];
+  probeQuote: number;
+  feedbackGut: number;
+  adminKalibriert: boolean;
+  beispielAuftrag: string;
+}
+
+export interface CortexThemaStand {
+  id: string;
+  fachId: string;
+  fachName: string;
+  titel: string;
+  pruefungsrelevanz: "hoch" | "mittel" | "niedrig";
+  altpruefungenText: string;
+  hauptskript: string;
+  pruefer: string;
+  hilfsmittel: string;
+  langzeit: {
+    sitzt: string[];
+    nachfragen: string[];
+    fehlt: string[];
+    wasWirkt: string;
+    wirktKacheln: string[];
+  };
+  kurzzeit7Tage: {
+    letzteEinheit: string;
+    geradeGeuebt: string[];
+    nachgeprueftSitzt: string[];
+    nachgeprueftFehlt: string[];
+    beobachtet: string[];
+  };
+  haenger: { text: string; vorlageKey: string; anzahl: number }[];
+  ursache: string | null;
+  kuerzenStreichen: string[];
+}
+
+export interface DiffVorschlag {
+  id: string;
+  aktion: "neu" | "schaerfen" | "zaehler" | "zusammenlegen";
+  zielEbene: Ebene;
+  zielFach: string | null;
+  zielModus: Modus;
+  zielModell: ModellId;
+  quelle: string;
+  reflectorGedanke: string;
+  altText: string | null;
+  neuTitel: string;
+  neuText: string;
+  zielBausteinId?: string;
+  budgetEffekt: string;
+  status: "offen" | "uebernommen" | "verworfen";
+  zeit: string;
+}
+
+export interface ReflectorEintrag {
+  id: string;
+  zeit: string;
+  ausloeser: string;
+  phase: "Reflector" | "Curator";
+  gedanke: string;
+  ergebnis: string;
+  aktion: "neu" | "schaerfen" | "zaehler" | "abgeloest" | "verworfen";
+  rueckgaengigMoeglich: boolean;
+}
+
+export interface AbVariante {
+  id: string;
+  label: string;
+  titel: string;
+  skizze: string;
+  formel: string;
+  reglerHinweis: string;
+  merkmale: string[];
+  sprecherSatz?: string;
+  schrittLabels?: string[];
+  istSchlechtBeispiel?: boolean;
+}
+
+export interface AbAdminFall {
+  id: string;
+  vorlageKey: string;
+  titel: string;
+  aufgabe: string;
+  kriterium: string;
+  runden: AbVariante[][];
+}
+
+export interface AbIndividuellFall {
+  id: string;
+  thema: string;
+  fach: string;
+  ausloeser: string;
+  frage: string;
+  regelBeiA: { titel: string; text: string; modus: Modus; fach: string | null };
+  regelBeiB: { titel: string; text: string; modus: Modus; fach: string | null };
+  runden: [AbVariante, AbVariante][];
+}
+
+export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
+  {
+    id: "G1",
+    name: "Haupt-Brain / Gold-Kern",
+    kurz: "Feste Didaktik & 5-Fragen-Check",
+    ort: "App-Code (crates/lern-core/src/skills/)",
+    updateVerhalten: "app_release",
+    cxBezug: "CX3 Schicht 1 (HAUPT_BRAIN_MODULE)",
+    beschreibung:
+      "Zentrale Lernregeln („Eigener Versuch zuerst“, Hilfeleiter), die 5-Fragen-Denkschleife vor jedem Block (Pedagogical CoT) und die Grund-Werkzeugverträge. Nie vom laufenden Tutor überschreibbar.",
+    beispielEintraege: [
+      "5-Fragen-Check: Diagnose → Cortex-Stufe → Darstellung → Mini-Zug → Aktivierungs-Frage",
+      "Eigener Versuch zuerst (Bastani 2025 / Kestin 2025)",
+      "Keine zwei Konzepte in einer Kachel (Sweller Cognitive Load)",
+    ],
+    budgetHinweis: "Fest im App-Release (~950 Token komprimiert je Lage)",
+  },
+  {
+    id: "G2",
+    name: "Vorlagen-Katalog & Top-3-Router",
+    kurz: "16 kognitive Grundmuster",
+    ort: "App-Code + bewährte Vault-Kacheln",
+    updateVerhalten: "app_release",
+    cxBezug: "Erweitert erklaer/vorlagen.rs (bisher 6 auf einmal im Prompt)",
+    beschreibung:
+      "Statt alle HTML-Vorlagen in den Prompt zu kippen (~30 KB), wählt der Rust-Kern deterministisch die Top 3 nach Stichwort, Kategorie und Erfolgsquote. Der Tutor lädt nur seine Wahl.",
+    beispielEintraege: [
+      "Komplexe Ebene & Konturintegral (DeFT: Weg ↔ Residuum)",
+      "Herleitung-Fluss (Term-Übergänge + Warum-Anker)",
+      "Strahlengang (Gegenstandsweite-Regler ↔ Bildlage)",
+    ],
+    budgetHinweis: "Katalog-Index ~350 Token · 1 geladene Vorlage ~1.100 Token",
+  },
+  {
+    id: "G3",
+    name: "Globales Nutzer-Gedächtnis",
+    kurz: "Dein Stil + kleiner Modell-Zusatz",
+    ort: "Vault: erfahrungen/*.jsonl (global) + profil/",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "CX3 Schicht 2 global (max. 15 aktive Regeln)",
+    beschreibung:
+      "Fachübergreifende Delta-Bausteine dazu, wie du am besten verstehst (aus A/B-Training & Feedback). 80 % modellübergreifend; max. 3–5 winzige Bausteine für echte Modell-Eigenheiten.",
+    beispielEintraege: [
+      "Erst Intuition + Skizze, dann formale Herleitung",
+      "Max. 2 Regler pro Kachel, immer Vorhersage vor dem Schieben",
+      "[Modell: Gemini] Kachel-Sätze unter 140 Zeichen halten",
+    ],
+    budgetHinweis: "Max. 15 aktive Bausteine (~420 Token), 1-Klick-Reset",
+  },
+  {
+    id: "G4",
+    name: "Fach-/Cortex-Gedächtnis",
+    kurz: "Fachregeln, Skript, Prüfer, Altprüfungen",
+    ort: "Vault: cortexe/*.md, lernregeln/*.jsonl, erfahrungen/ (pro Cortex)",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "CX1 (lernregeln/ + Onboarding) & CX3 (Pro-Cortex-Erfahrungen)",
+    beschreibung:
+      "Alles, was nur für ein konkretes Fach zählt: Hauptskriptum-Notation, Prüfer, Hilfsmittel, gewichtete Altprüfungen, dauerhafte Fach-Lernregeln und fachspezifische Erfahrungen.",
+    beispielEintraege: [
+      "Optik: Winkel immer im Bogenmaß (π), Strahlen und Normale farblich trennen",
+      "Analysis III: Analysis3-Skript.pdf ist Notation-Anker; Polstellen immer einzeichnen",
+      "T3 / QM: Ohne Formelsammlung → Kernformeln abfragen, Dirac-Notation",
+    ],
+    budgetHinweis: "Max. 15 Bausteine je Cortex (~380 Token nur fürs aktive Fach)",
+  },
+  {
+    id: "G5",
+    name: "Dynamischer Themen-Stand",
+    kurz: "Langzeit + 7-Tage-Kurzzeit + Hänger",
+    ort: "Berechnet aus sitzungen/*.jsonl (nie doppelt gespeichert)",
+    updateVerhalten: "logs_gerechnet",
+    cxBezug: "CX2 cortex_frage(thema) + KW8/KW9/KW13",
+    beschreibung:
+      "Schnelle Abfrage je Thema: Was sitzt langfristig, was wurde in den letzten 7 Tagen geübt oder in vb_messung nachgeprüft, wo gab es Hänger + Ursachen, und was darf gekürzt/gestrichen werden.",
+    beispielEintraege: [
+      "Führungs-Grad automatisch aus Stand (Worked Example / Fading / Kompakt)",
+      "Kürzen/Streichen: Snellius sitzt → direkt zum Brewster-Winkel",
+      "Hänger (3×): Residuensatz-Vorzeichen bei negativer Orientierung",
+    ],
+    budgetHinweis: "Kompakter Zettel < 2 KB (~450 Token) je aktivem Thema",
+  },
+  {
+    id: "G6",
+    name: "Pflege- & Trainings-Log",
+    kurz: "Reflector, Curator, Diffs, A/B-Verlauf",
+    ort: "Vault: Append-Only-Logs (pflege/ & training/)",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "Neu (ACE-Schleife + A/B-Training)",
+    beschreibung:
+      "Macht das Lernen des Tutors transparent und rückgängig machbar: jeder Lauf des Hintergrund-Reflectors, jeder Diff-Vorschlag, jede A/B-Entscheidung mit Confidence-Wert und jeder Reset-Punkt.",
+    beispielEintraege: [
+      "Curator-Diff #14: +1 Regel in Optik aus 2× Kachel-Feedback",
+      "Admin-A/B: Vorlage ‚komplexe-ebene‘ nach Runde 2 (92 % Confidence) kalibriert",
+      "Snapshot v4 gespeichert (1-Klick-Reset)",
+    ],
+    budgetHinweis: "Geht NICHT in den Tutor-Prompt (0 Token im Gespräch!)",
+  },
+];
+
+export const ZUGRIFFS_MATRIX: readonly ZugriffsZeile[] = [
+  {
+    akteur: "Laufender Tutor",
+    rolle: "Generator (Gespräch / Übung)",
+    G1: "Lesen (Briefing)",
+    G2: "Top 3 anfragen",
+    G3: "Lesen (gefiltert)",
+    G4: "Lesen (nur aktives Fach)",
+    G5: "cortex_frage(thema)",
+    G6: "Nur Feedback anhängen",
+  },
+  {
+    akteur: "Vorbereitungs-Tutor",
+    rolle: "Generator (Lektion / Kacheln)",
+    G1: "Lesen (Briefing)",
+    G2: "Top 3 + 1 Vorlage laden",
+    G3: "Lesen (gefiltert)",
+    G4: "Lesen (voll fürs Fach)",
+    G5: "Lesen (alle Plan-Themen)",
+    G6: "Probe-Befunde loggen",
+  },
+  {
+    akteur: "Reflector & Curator",
+    rolle: "Hintergrund-KI (wie Baumodell)",
+    G1: "Lesen (Kern-Schutz)",
+    G2: "Erfolgsquote lesen",
+    G3: "Delta-Diff vorschlagen",
+    G4: "Delta-Diff vorschlagen",
+    G5: "Logs & Hänger lesen",
+    G6: "Protokoll + Diff schreiben",
+  },
+  {
+    akteur: "Nutzer (du im Alltag)",
+    rolle: "Steuerung & Individuelles A/B",
+    G1: "Lesen",
+    G2: "Galerie & Favoriten",
+    G3: "Editieren / Diff / Reset",
+    G4: "Editieren / Diff / Reset",
+    G5: "Einsehen & prüfen",
+    G6: "Diff annehmen / Rollback",
+  },
+  {
+    akteur: "Admin (Entwicklermodus)",
+    rolle: "Standard-A/B & App-Update",
+    G1: "Editieren (Repo)",
+    G2: "Admin-A/B → Standard",
+    G3: "Im Test-Vault testen",
+    G4: "Im Test-Vault testen",
+    G5: "Simulieren",
+    G6: "Export für Release",
+  },
+];
+
+export const FAECHER_THEMEN: readonly CortexThemaStand[] = [
+  {
+    id: "optik-brewster",
+    fachId: "optik",
+    fachName: "Optik",
+    titel: "Brewster-Winkel & Polarisation durch Reflexion",
+    pruefungsrelevanz: "hoch",
+    altpruefungenText: "kam in 4 von 5 Altprüfungen vor (meist Herleitung + Skizze)",
+    hauptskript: "Optik-Skript.pdf (S. 41–48)",
+    pruefer: "Prof. Lindner",
+    hilfsmittel: "Taschenrechner, keine Formelsammlung",
+    langzeit: {
+      sitzt: ["Snellius-Brechungsgesetz", "Transversalität von EM-Wellen"],
+      nachfragen: ["Fresnel-Gleichungen (p- vs. s-Polarisation)", "Dipol-Abstrahlcharakteristik"],
+      fehlt: ["Phasensprung bei Reflexion am optisch dichteren Medium"],
+      wasWirkt: "Strahlengang-Skizze mit 90°-Winkel zwischen reflektiertem und gebrochenem Strahl",
+      wirktKacheln: ["Kachel #12: Polarisations-Dipol (Optik, 4. 12.)", "Kachel #08: Strahlengang Grenzfläche"],
+    },
+    kurzzeit7Tage: {
+      letzteEinheit: "vor 2 Tagen (Optik Blatt 9, Aufgabe 1b)",
+      geradeGeuebt: ["Brewster-Bedingung tan(θ_B) = n₂/n₁"],
+      nachgeprueftSitzt: ["Snellius-Anwendung"],
+      nachgeprueftFehlt: ["Warum verschwindet nur die p-Komponente?"],
+      beobachtet: ["Verwechselt p- und s-Ebene, wenn Einfallsebene nicht markiert ist."],
+    },
+    haenger: [
+      { text: "p- vs. s-Polarisation an Grenzfläche verwechselt", vorlageKey: "geometrie-schnitt", anzahl: 2 },
+      { text: "Vorzeichen / Phasensprung bei n₁ < n₂ unklar", vorlageKey: "herleitung-fluss", anzahl: 3 },
+    ],
+    ursache: "Voraussetzung ‚Dipol strahlt nicht entlang seiner Schwingungsachse‘ war nur als Text da, nie als Bild.",
+    kuerzenStreichen: ["Snellius-Herleitung überspringen (sitzt langfristig + vor 2 Tagen bestätigt)"],
+  },
+  {
+    id: "ana3-residuensatz",
+    fachId: "analysis-3",
+    fachName: "Analysis III",
+    titel: "Kurvenintegrale, Polstellen & Residuensatz",
+    pruefungsrelevanz: "hoch",
+    altpruefungenText: "kam in 5 von 5 Altprüfungen vor (Pflichtaufgabe)",
+    hauptskript: "Analysis3-Skript.pdf (S. 9–26)",
+    pruefer: "Prof. Brandt",
+    hilfsmittel: "1 A4 Cheat Sheet (beidseitig)",
+    langzeit: {
+      sitzt: ["Cauchy-Riemann-Gleichungen", "Parameterdarstellung von Kurven"],
+      nachfragen: ["Laurent-Reihe um isolierte Singularitäten"],
+      fehlt: ["Residuensatz bei Polen höherer Ordnung", "Jordan-Lemma-Abschätzung"],
+      wasWirkt: "Komplexe Ebene mit farbiger Kontur + markierten Polstellen drinnen vs. draußen",
+      wirktKacheln: ["Kachel #19: Kontur um z₀ = i (Analysis III, 6. 12.)"],
+    },
+    kurzzeit7Tage: {
+      letzteEinheit: "gestern (Kapitel 1.6–1.8 Lektion)",
+      geradeGeuebt: ["Cauchy-Integralsatz für einfach zusammenhängende Gebiete"],
+      nachgeprueftSitzt: ["Holomorphie-Test"],
+      nachgeprueftFehlt: ["Polordnung direkt aus Nenner ablesen"],
+      beobachtet: ["Bei negativer Orientierung fehlt oft das Minuszeichen im 2πi-Faktor."],
+    },
+    haenger: [
+      { text: "Herleitung von Pol 2. Ordnung zu schnell abgespult", vorlageKey: "herleitung-fluss", anzahl: 3 },
+      { text: "Kontur-Orientierung im Halbkreis übersehen", vorlageKey: "komplexe-ebene", anzahl: 2 },
+    ],
+    ursache: "Umlaufsinn war in der Skizze ohne Pfeilspitze eingezeichnet.",
+    kuerzenStreichen: ["Definition komplexe Differenzierbarkeit kurz halten (sitzt)"],
+  },
+  {
+    id: "qm-potentialtopf",
+    fachId: "qm",
+    fachName: "Theoretische Physik III (QM)",
+    titel: "Unendlicher & endlicher Potentialtopf, Tunneleffekt",
+    pruefungsrelevanz: "mittel",
+    altpruefungenText: "kam in 3 von 6 Altprüfungen vor (Rechen- + Verständnisfrage)",
+    hauptskript: "QM-Skript.pdf (S. 34–52)",
+    pruefer: "Prof. Weber",
+    hilfsmittel: "Keine Hilfsmittel erlaubt",
+    langzeit: {
+      sitzt: ["Stationäre Schrödinger-Gleichung", "Unendlicher Topf E_n ∝ n²", "Normierung"],
+      nachfragen: ["Stetigkeitsbedingungen an der Potentialstufe (ψ und ψ')"],
+      fehlt: ["Exponentieller Abfall κ im verbotenen Bereich"],
+      wasWirkt: "Potentialtopf V(x) mit live eingeblendeten Niveaus E_n und Krümmung von ψ(x)",
+      wirktKacheln: ["Kachel #24: Krümmung ↔ E − V(x)"],
+    },
+    kurzzeit7Tage: {
+      letzteEinheit: "vor 5 Tagen (T3 Blatt 4)",
+      geradeGeuebt: ["Randbedingungen ψ(0) = ψ(L) = 0"],
+      nachgeprueftSitzt: ["Knotenzahl des n-ten Zustands"],
+      nachgeprueftFehlt: [],
+      beobachtet: ["Kommt mit kompaktem Tempo gut klar, solange die 4 Randgleichungen sauber nummeriert sind."],
+    },
+    haenger: [],
+    ursache: null,
+    kuerzenStreichen: [
+      "Unendlicher Topf nur 1 Erinnerungs-Satz (sitzt komplett)",
+      "Normierungsintegral nicht vorrechnen",
+    ],
+  },
+];
+
+export const INITIAL_BAUSTEINE: DeltaBaustein[] = [
+  {
+    id: "g-cot-5",
+    ebene: "gold",
+    modus: "alle",
+    fach: null,
+    modell: "alle",
+    typ: "denkschritt",
+    titel: "5-Fragen-Denkschleife vor jedem Block",
+    text: "Vor dem Zeichnen still klären: (1) Welcher eine Gedanke/Fehlvorstellung fehlt? (2) Cortex-Führungsgrad? (3) Welche zwei Darstellungen koppeln? (4) Ein geschlossener Mini-Zug (Cognitive Load)? (5) Welche konstruktive Frage?",
+    hilfreich: 18,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "App-Kern (Gold-Standard)",
+    forschung: "Macina 2025 (MathTutorBench) · Maurya 2025 (MRBench)",
+    erstellt: "Standard",
+  },
+  {
+    id: "g-versuch",
+    ebene: "gold",
+    modus: "uebung",
+    fach: null,
+    modell: "alle",
+    typ: "regel",
+    titel: "Eigener Versuch zuerst & Hilfeleiter",
+    text: "Keine Lösung vor einem eigenen Versuch oder „Weiß ich nicht“. Hilfe immer gestuft (Anstoß → Hinweis → Teilschritt → Lösung), außer bei explizitem Wort „Zeitdruck“.",
+    hilfreich: 24,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "App-Kern (Gold-Standard)",
+    forschung: "Bastani 2025 (PNAS) · Kestin 2025 (Harvard Scientific Reports)",
+    erstellt: "Standard",
+  },
+  {
+    id: "g-spatial",
+    ebene: "gold",
+    modus: "alle",
+    fach: null,
+    modell: "alle",
+    typ: "regel",
+    titel: "Spatial & Temporal Contiguity",
+    text: "Beschriftungen und Formelsymbole direkt an Kurve/Pfeil setzen, nie in eine getrennte Legende. Gesprochener Satz und `zeige`-Markierung laufen synchron; Vergangenes bleibt stehen.",
+    hilfreich: 15,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "App-Kern (Gold-Standard)",
+    forschung: "Mayer (CTML) · Tversky · Sweller (Transient Information)",
+    erstellt: "Standard",
+  },
+  {
+    id: "m-lektion-vorhersage",
+    ebene: "modus",
+    modus: "lektion",
+    fach: null,
+    modell: "alle",
+    typ: "beispiel_gut",
+    titel: "Vorhersage vor dem Regler (ICAP Konstruktiv)",
+    text: "GUT: Erst fragen „Was passiert mit der Bildweite, wenn g Richtung f wandert?“ (`halt: true`), dann den Regler freigeben. SCHLECHT: Regler zeigen und sofort selbst die Lösung ansagen.",
+    hilfreich: 9,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Admin-A/B Runde 3",
+    forschung: "Chi 2009 (ICAP) · PhET Implicit Scaffolding",
+    erstellt: "08.12.",
+  },
+  {
+    id: "m-vorlesung-marker",
+    ebene: "modus",
+    modus: "vorlesung",
+    fach: null,
+    modell: "alle",
+    typ: "denkschritt",
+    titel: "Vorlesungs-Marker sauber abarbeiten",
+    text: "Ablauf: `vorlesung_stand` → Startkachel unverändert → nur die 2 Minuten um den offenen Marker lesen → Erklärung in die große Abschnittskachel → Kontrollfrage → erst nach OK mit `marker_erledigen` abhaken.",
+    hilfreich: 6,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Gold-Spur Vorlesung",
+    forschung: "VanLehn 2011 (Step-Based ITS)",
+    erstellt: "07.12.",
+  },
+  {
+    id: "f-optik-bogenmass",
+    ebene: "fach",
+    modus: "alle",
+    fach: "optik",
+    modell: "alle",
+    typ: "regel",
+    titel: "Optik: Bogenmaß & Einfallsebene farbig",
+    text: "Winkel und Phasen immer als Vielfache von π (Bogenmaß), nie nur Grad. Bei Grenzflächen Einfallslot gestrichelt grau, einfallenden/reflektierten Strahl in Akzentfarbe, p-/s-Polarisation als Pfeil vs. Punkt-Kreis.",
+    hilfreich: 7,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "CX1 Cortex-Lernregel (Optik)",
+    erstellt: "06.12.",
+  },
+  {
+    id: "f-ana3-polstellen",
+    ebene: "fach",
+    modus: "alle",
+    fach: "analysis-3",
+    modell: "alle",
+    typ: "regel",
+    titel: "Analysis III: Umlaufsinn & Polstellen-Kreuz",
+    text: "In der komplexen Ebene jede Polstelle als deutliches × mit Ordnung markieren, Kontur immer mit klarem Richtungspfeil (positiv = gegen Uhrzeiger) und Innengebiet leicht schattieren.",
+    hilfreich: 5,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Curator-Diff #11 (Analysis III)",
+    erstellt: "09.12.",
+  },
+  {
+    id: "f-qm-dirac",
+    ebene: "fach",
+    modus: "alle",
+    fach: "qm",
+    modell: "alle",
+    typ: "regel",
+    titel: "QM: Krümmung mit Energie-Potential koppeln",
+    text: "Bei Wellenfunktionen ψ(x) immer V(x) und Energieniveau E gemeinsam im selben Diagramm zeichnen, klassisch verbotene Zonen markieren und Notation wie im T3-Skript (Dirac-Kets |n⟩).",
+    hilfreich: 4,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "CX1 Cortex-Lernregel (QM)",
+    erstellt: "08.12.",
+  },
+  {
+    id: "p-grosse-kachel",
+    ebene: "persoenlich",
+    modus: "lektion",
+    fach: null,
+    modell: "alle",
+    typ: "regel",
+    titel: "Ein ganzer Abschnitt pro Kachel, erst Bild dann Formel",
+    text: "Lieber eine ruhige, vollständige Kachel für den Abschnitt statt 4 zerstückelte Mini-Schritte. Immer zuerst die visuelle Intuition/Skizze, danach erst die kompakte Formel daneben.",
+    hilfreich: 11,
+    geschadet: 1,
+    aktiv: true,
+    quelle: "Individuelles A/B-Training + Feedback 06.12.",
+    forschung: "Ainsworth (DeFT: Constraint-Funktion)",
+    erstellt: "06.12.",
+  },
+  {
+    id: "p-max-regler",
+    ebene: "persoenlich",
+    modus: "alle",
+    fach: null,
+    modell: "alle",
+    typ: "regel",
+    titel: "Höchstens 2 Regler, klare Einheiten",
+    text: "Nicht mehr als 2 Regler gleichzeitig in einer Kachel. Jeder Regler trägt Symbol, kurzen Namen und Einheit — sonst lenkt es vom Kern ab.",
+    hilfreich: 6,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Kachel-Feedback-Knopf",
+    forschung: "PhET (Productive Constraints)",
+    erstellt: "08.12.",
+  },
+  {
+    id: "p-herleitung-ziel",
+    ebene: "persoenlich",
+    modus: "alle",
+    fach: null,
+    modell: "alle",
+    typ: "beispiel_gut",
+    titel: "Herleitungen: Zielformel oben als Anker",
+    text: "Bei mehrstufigen Umformungen zuerst das Ziel in einer Zeile oben zeigen („Wohin wir wollen“), dann max. 4 Hauptschritte mit kurzem „Warum“ rechts daneben.",
+    hilfreich: 4,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Individuelles A/B-Training",
+    erstellt: "09.12.",
+  },
+  {
+    id: "mod-gemini-kurz",
+    ebene: "modell",
+    modus: "alle",
+    fach: null,
+    modell: "gemini",
+    typ: "regel",
+    titel: "[Gemini] Kachel-Texte knapper fassen",
+    text: "Gemini neigt zu ausführlichen Nebensätzen in Kacheln: Sätze im Drehbuch strikt unter 150 Zeichen halten und Formeln nicht doppelt im Fließtext wiederholen.",
+    hilfreich: 3,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Reflector-Analyse (Modell-Zusatz)",
+    erstellt: "09.12.",
+  },
+  {
+    id: "mod-claude-buendeln",
+    ebene: "modell",
+    modus: "lektion",
+    fach: null,
+    modell: "claude",
+    typ: "regel",
+    titel: "[Claude] Kleinschritte bündeln",
+    text: "Claude zerlegt manchmal einfache Umformungen in zu viele Einzelschritte: triviale Algebra-Schritte in einem Schritt zusammenfassen, wenn das Thema auf „Fading“ oder „Kompakt“ steht.",
+    hilfreich: 5,
+    geschadet: 0,
+    aktiv: true,
+    quelle: "Reflector-Analyse (Modell-Zusatz)",
+    erstellt: "09.12.",
+  },
+];
+
+export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
+  {
+    key: "funktion-regler",
+    titel: "Funktion mit Reglern",
+    gruppe: "Funktionen & Änderung",
+    skizze: "funktion",
+    wann: "Abhängigkeiten, Skalierung, Parameter-Einfluss auf Kurven f(x)",
+    stichwoerter: ["funktion", "graph", "parameter", "skalierung", "kurve", "amplitude", "frequenz", "grenzfall"],
+    kopplung: "Kurve f(x) ↔ Formel mit hervorgehobenem Parameter ↔ 1–2 Regler",
+    reglerMax: 2,
+    prinzipien: ["Spatial Contiguity", "DeFT: Complementarity", "PhET: 1–2 Regler"],
+    probeQuote: 96,
+    feedbackGut: 91,
+    adminKalibriert: true,
+    beispielAuftrag: "Zeig mir, wie sich Amplitude und Dämpfung einer gedämpften Schwingung auswirken.",
+  },
+  {
+    key: "ableitung-integral",
+    titel: "Ableitung & Integral gekoppelt",
+    gruppe: "Funktionen & Änderung",
+    skizze: "integral",
+    wann: "Tangente/Steigung oder orientierte Fläche unter einer Kurve visuell koppeln",
+    stichwoerter: ["integral", "ableitung", "flaeche", "tangente", "steigung", "stammfunktion", "hauptsatz", "grenzen"],
+    kopplung: "Obere Kurve f(x) + Fläche/Tangente ↔ untere Integralfunktion F(x) oder f'(x)",
+    reglerMax: 2,
+    prinzipien: ["DeFT: Construction", "Temporal Contiguity"],
+    probeQuote: 92,
+    feedbackGut: 88,
+    adminKalibriert: true,
+    beispielAuftrag: "Erkläre den Hauptsatz der Differential- und Integralrechnung mit bewegter Obergrenze.",
+  },
+  {
+    key: "verteilung-grenzwert",
+    titel: "Verteilung & Grenzwert",
+    gruppe: "Funktionen & Änderung",
+    skizze: "verteilung",
+    wann: "Wahrscheinlichkeitsdichten, Statistik, Konvergenz von Reihen oder N → ∞",
+    stichwoerter: ["verteilung", "gauss", "dichte", "wahrscheinlichkeit", "reihe", "konvergenz", "grenzwert", "statistik", "boltzmann"],
+    kopplung: "Diskrete Balken / Partialsumme ↔ glatte Grenzkurve + N-Regler",
+    reglerMax: 2,
+    prinzipien: ["Congruence", "Productive Constraints"],
+    probeQuote: 89,
+    feedbackGut: 84,
+    adminKalibriert: false,
+    beispielAuftrag: "Zeig, wie sich die Binomialverteilung für große N der Gauß-Glocke annähert.",
+  },
+  {
+    key: "vektoren-ebene",
+    titel: "Vektoren & Zerlegung (2D)",
+    gruppe: "Raum, Felder & Vektoren",
+    skizze: "vektoren",
+    wann: "Kräftezerlegung, Vektoraddition, Projektion, Skalar- und Kreuzprodukt",
+    stichwoerter: ["vektor", "kraft", "komponenten", "projektion", "parallelogramm", "winkel", "addition", "ebene"],
+    kopplung: "Vektorpfeile + Projektionslinien ↔ Komponentengleichung",
+    reglerMax: 2,
+    prinzipien: ["Spatial Contiguity", "Signaling"],
+    probeQuote: 95,
+    feedbackGut: 90,
+    adminKalibriert: true,
+    beispielAuftrag: "Zerlege das E-Feld in p- und s-Komponenten relativ zur Einfallsebene.",
+  },
+  {
+    key: "feldlinien-2d",
+    titel: "Feldlinien & Äquipotentiale",
+    gruppe: "Raum, Felder & Vektoren",
+    skizze: "feldlinien",
+    wann: "Elektrische/magnetische Felder, Dipol, Quellen/Senken, Divergenz/Rotation",
+    stichwoerter: ["feld", "feldlinien", "ladung", "dipol", "potential", "divergenz", "rotation", "coulomb", "gauss"],
+    kopplung: "Feldlinien + Ladungs-Regler ↔ Feldformel & Kraft auf Probeladung",
+    reglerMax: 2,
+    prinzipien: ["PhET: Unsichtbare Modelle sichtbar", "Productive Constraints"],
+    probeQuote: 91,
+    feedbackGut: 89,
+    adminKalibriert: true,
+    beispielAuftrag: "Vergleiche Punktladung und Dipol — wo fällt das Feld schneller ab?",
+  },
+  {
+    key: "3d-feld",
+    titel: "3D-Raum & Flussfläche",
+    gruppe: "Raum, Felder & Vektoren",
+    skizze: "dreid",
+    wann: "Drehbare 3D-Geometrie: Gauß-Zylinder, Kugel, Kreuzprodukt, Drehimpuls",
+    stichwoerter: ["3d", "raum", "zylinder", "kugel", "fluss", "gauss", "oberflaeche", "drehen", "kreuzprodukt"],
+    kopplung: "Drehbare 3D-Szene + Normalenvektor ↔ Flussintegral-Formel",
+    reglerMax: 1,
+    prinzipien: ["Apprehension", "Max. 1 Regler wegen 3D-Last"],
+    probeQuote: 84,
+    feedbackGut: 86,
+    adminKalibriert: false,
+    beispielAuftrag: "Zeige den Gauß-Zylinder um eine lange Linienladung und warum Deckel/Boden 0 liefern.",
+  },
+  {
+    key: "koordinaten-element",
+    titel: "Koordinaten- & Volumenelement",
+    gruppe: "Raum, Felder & Vektoren",
+    skizze: "koordinaten",
+    wann: "Zylinder-/Kugelkoordinaten, Jakobideterminante, dV = r² sin(θ) dr dθ dφ",
+    stichwoerter: ["koordinaten", "volumenelement", "flaechenelement", "kugelkoordinaten", "zylinderkoordinaten", "jacobi", "dv", "da"],
+    kopplung: "Hervorgehobenes Würfelchen dV mit Kantenlängen ↔ Produktformel",
+    reglerMax: 2,
+    prinzipien: ["Spatial Contiguity", "DeFT: Constraint"],
+    probeQuote: 88,
+    feedbackGut: 92,
+    adminKalibriert: false,
+    beispielAuftrag: "Leite geometrisch her, woher der Faktor r² sin(θ) im Kugel-Volumenelement kommt.",
+  },
+  {
+    key: "welle-phase",
+    titel: "Welle, Phase & Überlagerung",
+    gruppe: "Wellen, Phase & Komplexes",
+    skizze: "welle",
+    wann: "Interferenz, Gangunterschied, stehende Wellen, Gruppengeschwindigkeit",
+    stichwoerter: ["welle", "phase", "interferenz", "ueberlagerung", "gangunterschied", "optik", "kohaerenz", "stehend"],
+    kopplung: "Zwei Einzelwellen + Summenwelle ↔ Phasen-Regler Δφ in Vielfachen von π",
+    reglerMax: 2,
+    prinzipien: ["Transient Info vermeiden: Schritt-Stopp", "Bogenmaß π"],
+    probeQuote: 94,
+    feedbackGut: 93,
+    adminKalibriert: true,
+    beispielAuftrag: "Zeige konstruktive und destruktive Interferenz zweier Teilwellen mit Phasen-Regler.",
+  },
+  {
+    key: "phasor-komplex",
+    titel: "Phasor ↔ Zeitverlauf gekoppelt",
+    gruppe: "Wellen, Phase & Komplexes",
+    skizze: "phasor",
+    wann: "Komplexe Darstellung z = r·e^(iφ), Zeigeraddition ↔ reale Schwingung",
+    stichwoerter: ["phasor", "zeiger", "komplex", "euler", "polar", "wechselstrom", "amplitude", "winkel"],
+    kopplung: "Links rotierender Zeiger ↔ rechts Projektion auf Cosinus-Welle",
+    reglerMax: 2,
+    prinzipien: ["DeFT: Complementarity", "Temporal Contiguity"],
+    probeQuote: 93,
+    feedbackGut: 90,
+    adminKalibriert: true,
+    beispielAuftrag: "Kopple den Zeiger e^(iωt) direkt mit seinem Realteil cos(ωt).",
+  },
+  {
+    key: "komplexe-ebene",
+    titel: "Komplexe Ebene & Konturintegral",
+    gruppe: "Wellen, Phase & Komplexes",
+    skizze: "komplex",
+    wann: "Polstellen, Residuensatz, Integrationswege, konforme Abbildungen",
+    stichwoerter: ["komplex", "polstelle", "residuum", "residuensatz", "kontur", "kurvenintegral", "cauchy", "laurent", "analysis"],
+    kopplung: "ℂ-Ebene mit Kontur, Umlaufsinn & Polstellen-× ↔ Residuen-Summe 2πi Σ Res",
+    reglerMax: 1,
+    prinzipien: ["Signaling (Innen vs. Außen)", "Spatial Contiguity"],
+    probeQuote: 90,
+    feedbackGut: 94,
+    adminKalibriert: true,
+    beispielAuftrag: "Visualisiere das Halbkreis-Konturintegral mit zwei Polstellen (eine innen, eine außen).",
+  },
+  {
+    key: "strahlengang",
+    titel: "Strahlengang & Optik-System",
+    gruppe: "Geometrie & Strahlen",
+    skizze: "strahl",
+    wann: "Linsen, Spiegel, Brennpunkte, Abbildungsgleichung, Fernrohr/Mikroskop",
+    stichwoerter: ["strahl", "linse", "optik", "brennpunkt", "bild", "abbildung", "spiegel", "gegenstandsweite"],
+    kopplung: "Optische Achse + 3 Hauptstrahlen + g-Regler ↔ 1/f = 1/g + 1/b",
+    reglerMax: 2,
+    prinzipien: ["PhET: Live-Feedback", "Spatial Contiguity"],
+    probeQuote: 97,
+    feedbackGut: 95,
+    adminKalibriert: true,
+    beispielAuftrag: "Zeige den Übergang von reellem zu virtuellem Bild an einer Sammellinse.",
+  },
+  {
+    key: "geometrie-schnitt",
+    titel: "Grenzfläche & Winkel-Skizze",
+    gruppe: "Geometrie & Strahlen",
+    skizze: "grenzflaeche",
+    wann: "Snellius, Brewster-Winkel, Totalreflexion, Randbedingungen an einer Fläche",
+    stichwoerter: ["grenzflaeche", "brewster", "polarisation", "reflexion", "brechung", "snellius", "winkel", "totalreflexion", "optik"],
+    kopplung: "Medien n₁/n₂ + Einfallslot + Polarisations-Symbole ↔ Winkel-Regler θ₁",
+    reglerMax: 2,
+    prinzipien: ["Signaling (90°-Marker)", "DeFT: Constraint"],
+    probeQuote: 91,
+    feedbackGut: 87,
+    adminKalibriert: false,
+    beispielAuftrag: "Erkläre den Brewster-Winkel: Wann stehen reflektierter und gebrochener Strahl senkrecht?",
+  },
+  {
+    key: "herleitung-fluss",
+    titel: "Herleitung mit Term-Übergängen",
+    gruppe: "Herleitung & Struktur",
+    skizze: "herleitung",
+    wann: "Mehrstufige Gleichungsumformungen, Beweise, Zielformel-Anker",
+    stichwoerter: ["herleitung", "beweis", "umformung", "gleichung", "schritt", "ansatz", "einsetzen", "residuensatz", "formel"],
+    kopplung: "Zielformel oben + 3–5 Schritte mit farbigen Term-Marken ↔ „Warum“-Spalte rechts",
+    reglerMax: 0,
+    prinzipien: ["Worked Example + Fading", "Signaling (Term-Farben)"],
+    probeQuote: 86,
+    feedbackGut: 82,
+    adminKalibriert: false,
+    beispielAuftrag: "Leite die Brewster-Bedingung tan(θ_B) = n₂/n₁ aus Snellius und θ_B + θ_t = π/2 her.",
+  },
+  {
+    key: "vergleich-zwei-faelle",
+    titel: "2-Spalten-Vergleich / Grenzfälle",
+    gruppe: "Herleitung & Struktur",
+    skizze: "vergleich",
+    wann: "Gegenüberstellung zweier Konzepte (z. B. p vs. s, klassisch vs. quanten, offen vs. geschlossen)",
+    stichwoerter: ["vergleich", "unterschied", "gegenueberstellung", "grenzfall", "fallunterscheidung", "vs", "polarisation", "klassisch"],
+    kopplung: "Links Fall A ↔ Rechts Fall B mit identischer Zeilenstruktur + Kern-Unterschied",
+    reglerMax: 0,
+    prinzipien: ["Coherence", "Apprehension (Symmetrie)"],
+    probeQuote: 95,
+    feedbackGut: 91,
+    adminKalibriert: true,
+    beispielAuftrag: "Stelle s-Polarisation und p-Polarisation an einer dielektrischen Grenzfläche gegenüber.",
+  },
+  {
+    key: "prozess-system",
+    titel: "Prozess-, Block- & Kausalbild",
+    gruppe: "Herleitung & Struktur",
+    skizze: "prozess",
+    wann: "Methoden-Entscheidungsbaum, Regelkreis, Experimentaufbau, Ursache → Wirkung",
+    stichwoerter: ["prozess", "ablauf", "entscheidung", "methode", "aufbau", "experiment", "system", "kette", "ursache"],
+    kopplung: "3–5 nummerierte Blöcke mit Kausalketten ↔ Merksatz / Entscheidungspunkt",
+    reglerMax: 0,
+    prinzipien: ["Segmenting", "Congruence"],
+    probeQuote: 94,
+    feedbackGut: 85,
+    adminKalibriert: false,
+    beispielAuftrag: "Zeige den Entscheidungsbaum: Welches Integrationsverfahren nehme ich bei komplexen Integralen?",
+  },
+  {
+    key: "potential-niveaus",
+    titel: "Potentialtopf & Energieniveaus",
+    gruppe: "Energie & Zustände",
+    skizze: "potential",
+    wann: "Quantenmechanik V(x), Eigenzustände ψ_n(x), Tunneleffekt, Bandstruktur",
+    stichwoerter: ["potential", "quanten", "qm", "schroedinger", "wellenfunktion", "tunnel", "energie", "niveau", "topf", "zustand"],
+    kopplung: "Potentialverlauf V(x) + Niveau E_n + ψ_n(x) überlagert ↔ Regler für Breite/Tiefe",
+    reglerMax: 2,
+    prinzipien: ["PhET: Expertenmodell sichtbar", "Spatial Contiguity"],
+    probeQuote: 92,
+    feedbackGut: 93,
+    adminKalibriert: true,
+    beispielAuftrag: "Zeige den Unterschied zwischen unendlichem und endlichem Potentialtopf inkl. Eindringtiefe.",
+  },
+  {
+    key: "matrix-abbildung",
+    titel: "Matrix-Abbildung & Eigenvektoren",
+    gruppe: "Energie & Zustände",
+    skizze: "matrix",
+    wann: "Lineare Abbildungen, Eigenwerte, Basistransformation, Determinante als Fläche",
+    stichwoerter: ["matrix", "eigenwert", "eigenvektor", "linear", "transformation", "basis", "determinante", "operator"],
+    kopplung: "Verformtes 2D-Gitter + invariante Eigenrichtungen ↔ 2×2-Matrix & λ₁, λ₂",
+    reglerMax: 2,
+    prinzipien: ["DeFT: Complementarity", "Congruence"],
+    probeQuote: 90,
+    feedbackGut: 89,
+    adminKalibriert: false,
+    beispielAuftrag: "Zeige geometrisch, warum Eigenvektoren ihre Richtung unter A·v = λ·v behalten.",
+  },
+];
+
+export const INITIAL_DIFFS: DiffVorschlag[] = [
+  {
+    id: "diff-01",
+    aktion: "neu",
+    zielEbene: "fach",
+    zielFach: "optik",
+    zielModus: "lektion",
+    zielModell: "alle",
+    quelle: "Optik Blatt 9 + 2× Kachel-Feedback („p/s verwechselt“)",
+    reflectorGedanke:
+      "In zwei aufeinanderfolgenden Optik-Sitzungen wurden p- und s-Komponenten in der Skizze nur als Text genannt. Eine klare grafische Konvention (Doppelpfeil in Ebene vs. Punkt-im-Kreis aus Ebene) verhindert die Verwechslung direkt in der Vorlage.",
+    altText: null,
+    neuTitel: "Optik: p- vs. s-Polarisation visuell kodieren",
+    neuText:
+      "Bei jeder Reflexions-Skizze die Einfallsebene schattieren; p-Polarisation als Doppelpfeil in der Ebene, s-Polarisation als Kreis mit Punkt (⊙) zeichnen — nie nur als Textbuchstaben.",
+    budgetEffekt: "Optik-Cortex: 1 → 2 / 15 Bausteine",
+    status: "offen",
+    zeit: "Heute, 08:12",
+  },
+  {
+    id: "diff-02",
+    aktion: "schaerfen",
+    zielEbene: "persoenlich",
+    zielFach: null,
+    zielModus: "alle",
+    zielModell: "alle",
+    zielBausteinId: "p-herleitung-ziel",
+    quelle: "Analysis III Lektion (Kap. 1.7) + 3× Hänger bei ‚herleitung-fluss‘",
+    reflectorGedanke:
+      "Die Regel ‚Zielformel oben als Anker‘ hilft bereits (+4), aber bei Umformungen mit mehr als 3 Schritten fehlte die explizite Markierung, welcher Term von einer Zeile in die nächste wandert (Mayer: Signaling).",
+    altText:
+      "Bei mehrstufigen Umformungen zuerst das Ziel in einer Zeile oben zeigen („Wohin wir wollen“), dann max. 4 Hauptschritte mit kurzem „Warum“ rechts daneben.",
+    neuTitel: "Herleitungen: Zielformel oben + Term-Farbbrücke",
+    neuText:
+      "Bei mehrstufigen Umformungen zuerst das Ziel oben als Anker zeigen, dann max. 4 Hauptschritte mit kurzem „Warum“ rechts — und den ersetzten Term zwischen alter und neuer Zeile in derselben Akzentfarbe markieren.",
+    budgetEffekt: "Global-Persönlich: bleibt 3 / 15 (ersetzt bestehend)",
+    status: "offen",
+    zeit: "Gestern, 22:40",
+  },
+  {
+    id: "diff-03",
+    aktion: "zaehler",
+    zielEbene: "fach",
+    zielFach: "analysis-3",
+    zielModus: "alle",
+    zielModell: "alle",
+    zielBausteinId: "f-ana3-polstellen",
+    quelle: "Sitzung Analysis III (Konturintegral, Bewertung: 👍 gut)",
+    reflectorGedanke:
+      "Die Kachel mit farbigem Umlaufsinn-Pfeil und markierten Polstellen-× führte ohne Rückfrage zur richtigen Residuen-Summe. Bestehenden Baustein bestätigen (hilfreich +1), kein neuer Text nötig.",
+    altText:
+      "In der komplexen Ebene jede Polstelle als deutliches × mit Ordnung markieren, Kontur immer mit klarem Richtungspfeil (positiv = gegen Uhrzeiger) und Innengebiet leicht schattieren.",
+    neuTitel: "Analysis III: Umlaufsinn & Polstellen-Kreuz (hilfreich +1)",
+    neuText:
+      "In der komplexen Ebene jede Polstelle als deutliches × mit Ordnung markieren, Kontur immer mit klarem Richtungspfeil (positiv = gegen Uhrzeiger) und Innengebiet leicht schattieren.",
+    budgetEffekt: "Analysis III: unverändert (Zähler 5 → 6)",
+    status: "offen",
+    zeit: "Gestern, 21:15",
+  },
+];
+
+export const INITIAL_REFLECTOR_LOG: ReflectorEintrag[] = [
+  {
+    id: "log-1",
+    zeit: "Heute, 08:12",
+    ausloeser: "Abschluss-Bewertung Optik Blatt 9 (😐 mittel + Notiz)",
+    phase: "Reflector",
+    gedanke: "2× Verwechslung von p- und s-Polarisation in 48 h erkannt → Ursache: fehlende Symbol-Konvention.",
+    ergebnis: "Diff #diff-01 für Optik-Cortex erzeugt (wartet auf Bestätigung).",
+    aktion: "neu",
+    rueckgaengigMoeglich: false,
+  },
+  {
+    id: "log-2",
+    zeit: "Gestern, 22:40",
+    ausloeser: "3× Hänger-Cluster auf Vorlage ‚herleitung-fluss‘",
+    phase: "Curator",
+    gedanke: "Statt neuen Baustein anzuhängen (Brevity/Duplikat-Schutz): bestehenden Baustein p-herleitung-ziel gezielt schärfen + individuelles A/B-Training empfehlen.",
+    ergebnis: "Diff #diff-02 vorgeschlagen + proaktiver A/B-Hinweis in Cortex-Übersicht gesetzt.",
+    aktion: "schaerfen",
+    rueckgaengigMoeglich: false,
+  },
+  {
+    id: "log-3",
+    zeit: "Gestern, 19:05",
+    ausloeser: "Admin-A/B Runde 2 (Vorlage ‚komplexe-ebene‘, 92 % Confidence)",
+    phase: "Curator",
+    gedanke: "Variante B (Umlaufsinn-Pfeil + schattiertes Innengebiet) klar gewonnen; Duplikat-Prüfung gegen bestehende Analysis-III-Regeln bestanden.",
+    ergebnis: "Baustein f-ana3-polstellen angelegt (Standard-Katalog +1 kalibriert).",
+    aktion: "neu",
+    rueckgaengigMoeglich: true,
+  },
+  {
+    id: "log-4",
+    zeit: "08.12., 18:20",
+    ausloeser: "Auto-Hygiene (Budget-Prüfung Global-Persönlich)",
+    phase: "Curator",
+    gedanke: "Alter Baustein ‚Formeln nicht zu klein‘ (hilfreich: 0, seit 21 Tagen überholt durch FW1-Code-Fix) identifiziert.",
+    ergebnis: "Baustein als abgelöst archiviert (Budget 4 → 3 / 15).",
+    aktion: "abgeloest",
+    rueckgaengigMoeglich: true,
+  },
+];
+
+export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
+  {
+    id: "admin-brewster",
+    vorlageKey: "geometrie-schnitt",
+    titel: "Grenzfläche & Brewster-Winkel (Standard-Vorlage)",
+    aufgabe: "Zeige an einer Grenzfläche n₁ → n₂, warum beim Brewster-Winkel der reflektierte Strahl rein s-polarisiert ist.",
+    kriterium: "Prüfe: Spatial Contiguity (keine Legende), klarer 90°-Winkel, p-/s-Kodierung, max. 2 Regler.",
+    runden: [
+      [
+        {
+          id: "b-r1-a",
+          label: "Variante A",
+          titel: "Klassische Skizze + Legende unten",
+          skizze: "ab_brewster_a",
+          formel: "$\\tan(\\theta_B) = n_2 / n_1$",
+          reglerHinweis: "4 Regler (θ₁, n₁, n₂, λ)",
+          merkmale: ["Alle Winkel als Text-Legende unten (Split-Attention)", "Keine p-/s-Markierung am Strahl", "4 Regler gleichzeitig"],
+          istSchlechtBeispiel: true,
+        },
+        {
+          id: "b-r1-b",
+          label: "Variante B",
+          titel: "Direktbeschriftung + 90°-Marker",
+          skizze: "ab_brewster_b",
+          formel: "$\\theta_B + \\theta_t = \\tfrac{\\pi}{2} \\Rightarrow \\tan\\theta_B = \\tfrac{n_2}{n_1}$",
+          reglerHinweis: "1 Regler: Einfallswinkel θ₁ (in π)",
+          merkmale: ["Labels direkt am Strahl (Spatial Contiguity)", "90°-Bogen zwischen reflektiert & gebrochen", "p-Doppelpfeil vs. s-Kreispunkt ⊙ sichtbar"],
+        },
+        {
+          id: "b-r1-c",
+          label: "Variante C",
+          titel: "Gekoppelt: Grenzfläche + Dipol-Keule",
+          skizze: "ab_brewster_c",
+          formel: "$\\vec{E}_{\\text{refl}} \\perp \\vec{p} \\implies I_p(\\theta_B) = 0$",
+          reglerHinweis: "2 Regler: θ₁ (π) & Verhältnis n₂/n₁",
+          merkmale: ["Zeigt die Ursache (Dipol strahlt nicht in Achsenrichtung)", "Synchroner 90°-Einrastpunkt bei θ_B", "Direkte Beschriftung ohne Legende"],
+        },
+      ],
+      [
+        {
+          id: "b-r2-b",
+          label: "Nachbesserung A (Runde 2)",
+          titel: "Dipol-Keule + schrittweises Einblenden",
+          skizze: "ab_brewster_c",
+          formel: "$\\theta_B + \\theta_t = \\tfrac{\\pi}{2} \\;\\land\\; I_p(\\theta_B) = 0$",
+          reglerHinweis: "1 Regler: θ₁ mit Einrastmarke θ_B",
+          merkmale: ["Runde-1-Feedback eingebaut: Regler auf 1 reduziert", "Dipol-Abstrahlkeule erst ab Schritt 2", "p-Komponente fadet bei θ_B sichtbar auf 0"],
+        },
+        {
+          id: "b-r2-c",
+          label: "Nachbesserung B (Runde 2)",
+          titel: "2-Stufen-Split: Strahl links, I(θ)-Kurve rechts",
+          skizze: "ab_brewster_b",
+          formel: "$R_p(\\theta_B) = 0,\\quad R_s(\\theta_B) > 0$",
+          reglerHinweis: "1 Regler: θ₁ bewegt Punkt auf R_p/R_s-Kurve",
+          merkmale: ["DeFT-Kopplung: Geometrie ↔ Reflexionsgrad-Graph", "Einfallslot grau gestrichelt, Strahlen in Akzent", "Keine Textwand, max. 12 Wörter im Bild"],
+        },
+      ],
+      [
+        {
+          id: "b-r3-a",
+          label: "Finale Schärfung (Runde 3/3)",
+          titel: "Minimal-Kachel: Strahl + Dipol + Live-Nullstelle",
+          skizze: "ab_brewster_c",
+          formel: "$\\theta_B = \\arctan(n_2/n_1)$",
+          reglerHinweis: "1 Regler: θ₁ (0 … π/2) mit Vorhersage-Stopp",
+          merkmale: ["Alle Mayer-/PhET-Checks grün", "Null Überlappungen, Kontrast ≥ 4,5:1", "Falls Confidence noch < 75 % → als Code-/Vorlagen-Fix markieren"],
+        },
+        {
+          id: "b-r3-b",
+          label: "Alternative (Runde 3/3)",
+          titel: "2-Spalten-Grenzfall: θ < θ_B vs. θ = θ_B",
+          skizze: "vergleich",
+          formel: "$\\text{gemischt } (p+s) \\;\\longrightarrow\\; \\text{rein } s$",
+          reglerHinweis: "Kein Regler — direkter statischer Kontrast",
+          merkmale: ["Eliminiert Transient-Info-Last komplett", "Direkter Vorher/Nachher-Vergleich", "Ideal als Einstiegs-Kachel vor dem Regler"],
+        },
+      ],
+    ],
+  },
+  {
+    id: "admin-herleitung",
+    vorlageKey: "herleitung-fluss",
+    titel: "Herleitung-Fluss: Residuum am Pol 2. Ordnung",
+    aufgabe: "Zeige die Herleitung der Residuenformel für einen Pol m-ter Ordnung ohne den Lernenden mit Algebra zu erschlagen.",
+    kriterium: "Prüfe: Zielformel als Anker, Farb-Brücke zwischen Termen, max. 4 Schritte, klares „Warum“.",
+    runden: [
+      [
+        {
+          id: "h-r1-a",
+          label: "Variante A",
+          titel: "Klassische 7-Zeilen-Gleichungskette",
+          skizze: "ab_herl_a",
+          formel: "7 unmarkierte Zeilen untereinander",
+          reglerHinweis: "Kein Regler · alles sofort sichtbar",
+          merkmale: ["Hohe visuelle Dichte", "Kein Ziel-Anker oben", "Unklar, welcher Term sich ändert"],
+          istSchlechtBeispiel: true,
+        },
+        {
+          id: "h-r1-b",
+          label: "Variante B",
+          titel: "Ziel oben + 3 Schritte mit Term-Farbbrücke",
+          skizze: "ab_herl_b",
+          formel: "$\\text{Res}(f, z_0) = \\lim_{z\\to z_0} \\frac{d}{dz}\\big[(z-z_0)^2 f(z)\\big]$",
+          reglerHinweis: "Schrittweises Aufdecken + Warum-Spalte",
+          merkmale: ["Zielformel als fester Anker oben", "(z−z₀)² in derselben Farbe markiert", "Jede Zeile hat 3-Wort-Warum rechts"],
+        },
+      ],
+      [
+        {
+          id: "h-r2-a",
+          label: "Nachbesserung (Runde 2)",
+          titel: "Ziel oben + Fading-Lücke im 3. Schritt",
+          skizze: "ab_herl_b",
+          formel: "Schritt 3 fragt: „Was bleibt nach d/dz übrig?“",
+          reglerHinweis: "Worked Example → Fading (Sweller)",
+          merkmale: ["Aktiviert konstruktives Mitdenken (ICAP)", "Zeiger zeigt genau auf den wegfallenden Term", "Max. 3 Zeilen gleichzeitig im Fokus"],
+        },
+        {
+          id: "h-r2-b",
+          label: "Alternative (Runde 2)",
+          titel: "Links Laurent-Reihe ↔ Rechts Ableitungs-Trick",
+          skizze: "vergleich",
+          formel: "$\\frac{a_{-2}}{(z-z_0)^2} + \\frac{a_{-1}}{z-z_0} \\;\\leftrightarrow\\; a_{-1}$ isolieren",
+          reglerHinweis: "2-Spalten-Kopplung (Intuition ↔ Rechnung)",
+          merkmale: ["Zeigt sofort, WARUM man mit (z−z₀)² multipliziert", "Kein blinder Rechentrick", "Stark gegen Auswendiglernen"],
+        },
+      ],
+    ],
+  },
+];
+
+export const AB_INDIVIDUELL_FAELLE: readonly AbIndividuellFall[] = [
+  {
+    id: "ind-herleitung",
+    thema: "Herleitung-Fluss (Proaktiver Cortex-Trigger: 3× Hänger)",
+    fach: "analysis-3",
+    ausloeser: "Der Cortex hat in den letzten 7 Tagen 3× Hänger bei mehrstufigen Herleitungen erkannt. 60-Sekunden-Kalibrierung:",
+    frage: "Beide Mini-Lektionen erklären denselben Trick beim Residuensatz (1 Kachel + gesprochene Erklärung). Welche macht es dir schneller klar?",
+    regelBeiA: {
+      titel: "Herleitungen: Erst kleines Zahlen-/Term-Beispiel, dann allgemeine Formel",
+      text: "Bei abstrakten Herleitungen zuerst an einem konkreten Beispiel (z. B. m = 2) die Idee zeigen, erst danach die allgemeine Formel für beliebiges m hinschreiben.",
+      modus: "lektion",
+      fach: null,
+    },
+    regelBeiB: {
+      titel: "Herleitungen: Erst Zielformel + Struktur, dann direkt allgemein",
+      text: "Bei Herleitungen direkt mit der allgemeinen Zielformel oben starten und die 3 Umformungsschritte mit farbigen Term-Brücken und kurzem ‚Warum‘ durchziehen.",
+      modus: "lektion",
+      fach: null,
+    },
+    runden: [
+      [
+        {
+          id: "ind-1-a",
+          label: "Mini-Lektion A",
+          titel: "Konkret zuerst (Pol m = 2 → dann allgemein)",
+          skizze: "komplex",
+          formel: "$(z-z_0)^2 f(z) = a_{-2} + a_{-1}(z-z_0) + \\dots$",
+          reglerHinweis: "1 Kachel · 35 Sek. gesprochen",
+          sprecherSatz:
+            "Schau nur auf die zwei negativen Terme bei einem Pol zweiter Ordnung: Multiplizierst du mit (z − z₀)², rutscht a₋₂ nach vorn — einmal ableiten lässt genau a₋₁ stehen!",
+          schrittLabels: ["1. Pol m = 2 hinschreiben", "2. Mal (z−z₀)² schiebt a₋₂ frei", "3. Einmal ableiten → a₋₁ bleibt"],
+          merkmale: ["Startet an greifbarem Sonderfall", "Verallgemeinerung erst am Schluss", "Ruhiger, narrativer Ton"],
+        },
+        {
+          id: "ind-1-b",
+          label: "Mini-Lektion B",
+          titel: "Zielformel zuerst + 3-Schritte-Fluss",
+          skizze: "ab_herl_b",
+          formel: "$\\text{Res}(f,z_0) = \\frac{1}{(m-1)!} \\lim_{z\\to z_0} \\frac{d^{m-1}}{dz^{m-1}}[(z-z_0)^m f(z)]$",
+          reglerHinweis: "1 Kachel · 30 Sek. gesprochen",
+          sprecherSatz:
+            "Das hier oben ist unsere Zielformel. Warum stehen da drei Bausteine? Erstens: (z − z₀)^m killt den Nenner. Zweitens: (m−1)-mal ableiten löscht alles vor a₋₁. Drittens: durch (m−1)! teilen korrigiert den Vorfaktor.",
+          schrittLabels: ["1. Zielformel zerlegen (3 Farben)", "2. Nenner entfernen", "3. Ableiten & Vorfaktor normieren"],
+          merkmale: ["Sofort Big Picture oben", "Strukturierte 3-Punkte-Logik", "Kompakter, prüfungsorientierter Ton"],
+        },
+      ],
+      [
+        {
+          id: "ind-2-a",
+          label: "Verfeinerung A (Runde 2)",
+          titel: "Konkretes Beispiel + 1 eigene Lücke am Ende",
+          skizze: "komplex",
+          formel: "Du bist dran: Was passiert bei m = 3?",
+          reglerHinweis: "1 Kachel · mit 10-Sek.-Denkpause",
+          sprecherSatz:
+            "Bei m = 2 hat einmal ableiten gereicht. Sag mir kurz: Wenn der Pol Ordnung 3 hat, wie oft musst du ableiten — und welcher Vorfaktor taucht vor a₋₁ auf?",
+          schrittLabels: ["1. m = 2 vorgemacht", "2. Denkpause: m = 3 selbst schließen", "3. Allgemeine Formel abhaken"],
+          merkmale: ["Fading nach Sweller", "Aktiviert dich direkt im 2. Schritt", "Sehr hohe Behaltensquote"],
+        },
+        {
+          id: "ind-2-b",
+          label: "Verfeinerung B (Runde 2)",
+          titel: "Zielformel + geometrische Skizze gekoppelt",
+          skizze: "ab_herl_b",
+          formel: "Links Polstelle × (m=2) ↔ Rechts 3-Schritte-Rezept",
+          reglerHinweis: "1 Kachel · Bild + Rezept nebeneinander",
+          sprecherSatz:
+            "Links siehst du den Doppelpol im Kreis, rechts das 3-Schritte-Rezept genau für diesen Fall — jeder Schritt zeigt direkt auf die Stelle in der Formel.",
+          schrittLabels: ["1. Polstelle im Kreis markieren", "2. 3-Schritte-Rezept synchron zeigen", "3. Kurze Kontrollfrage"],
+          merkmale: ["DeFT-Kopplung Bild ↔ Formel", "Kein Umschalten nötig", "Direkt für Klausur-Checkliste"],
+        },
+      ],
+    ],
+  },
+];
+
+/** Deterministic Top-3 template router (Code vor KI). */
+export function routeTop3Vorlagen(
+  anfrage: string,
+  katalog: readonly VorlageGrundtyp[],
+): { vorlage: VorlageGrundtyp; score: number; treffer: string[] }[] {
+  const woerter = anfrage
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+
+  return katalog
+    .map((v) => {
+      const treffer: string[] = [];
+      let score = 0;
+      for (const w of woerter) {
+        if (v.stichwoerter.some((s) => s.includes(w) || w.includes(s))) {
+          score += 30;
+          if (!treffer.includes(w)) treffer.push(w);
+        } else if (v.titel.toLowerCase().includes(w) || v.wann.toLowerCase().includes(w)) {
+          score += 14;
+          if (!treffer.includes(w)) treffer.push(w);
+        }
+      }
+      // Slight tie-breaker from quality/calibration so proven templates win ties.
+      score += Math.round((v.probeQuote + v.feedbackGut) / 25) + (v.adminKalibriert ? 3 : 0);
+      return { vorlage: v, score, treffer };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+}
+
+/** Calculates Sweller's guidance level deterministically from Cortex state. */
+export function berechneFuehrungsGrad(thema: CortexThemaStand): {
+  grad: FuehrungsGrad;
+  titel: string;
+  begruendung: string;
+} {
+  if (thema.langzeit.fehlt.length >= 2 || thema.haenger.reduce((s, h) => s + h.anzahl, 0) >= 4) {
+    return {
+      grad: "worked_example",
+      titel: "Worked Example + klares Bild",
+      begruendung: `${thema.langzeit.fehlt.length} fehlende Kerne & ${thema.haenger.reduce((s, h) => s + h.anzahl, 0)} aktuelle Hänger → erst vollständig und visuell führen, dann Schritt für Schritt ausblenden (Sweller).`,
+    };
+  }
+  if (thema.langzeit.nachfragen.length > 0 || thema.langzeit.fehlt.length === 1) {
+    return {
+      grad: "fading",
+      titel: "Fading (Lücken selbst schließen)",
+      begruendung: `Grundlagen sitzen (${thema.langzeit.sitzt.length}), aber einzelne Übergänge wackeln → Ansatz zeigen, Kern-Übergang als Denkfrage offen lassen.`,
+    };
+  }
+  return {
+    grad: "kompakt",
+    titel: "Kompakt + Grenzfall (Expertise Reversal)",
+    begruendung: `Thema sitzt weitgehend → Kleinschritte kürzen/streichen, direkt zu Grenzfällen und Prüfungs-Varianten.`,
+  };
+}
+
+export interface AssemblerAuftrag {
+  themaId: string;
+  modus: Exclude<Modus, "alle">;
+  modell: Exclude<ModellId, "alle">;
+  wunsch: string;
+}
+
+export interface AssembledBriefing {
+  thema: CortexThemaStand;
+  fuehrung: ReturnType<typeof berechneFuehrungsGrad>;
+  schichten: {
+    gold: DeltaBaustein[];
+    modus: DeltaBaustein[];
+    fach: DeltaBaustein[];
+    persoenlich: DeltaBaustein[];
+    modell: DeltaBaustein[];
+  };
+  top3: ReturnType<typeof routeTop3Vorlagen>;
+  tokens: {
+    gold: number;
+    modus: number;
+    fach: number;
+    persoenlich: number;
+    modell: number;
+    themenStand: number;
+    top3Index: number;
+    gesamt: number;
+  };
+}
+
+const schaetzeTokens = (texte: string[]) => Math.max(40, Math.round(texte.join(" ").length / 4));
+
+/** Deterministic Cortex Assembler: builds the compact, task-specific Tutor briefing from all layers. */
+export function assembleCortexBriefing(
+  auftrag: AssemblerAuftrag,
+  bausteine: readonly DeltaBaustein[],
+  katalog: readonly VorlageGrundtyp[],
+  themen: readonly CortexThemaStand[],
+): AssembledBriefing {
+  const thema = themen.find((t) => t.id === auftrag.themaId) ?? themen[0];
+  const aktiv = bausteine.filter((b) => b.aktiv);
+
+  const passtModus = (b: DeltaBaustein) => b.modus === "alle" || b.modus === auftrag.modus;
+  const passtModell = (b: DeltaBaustein) => b.modell === "alle" || b.modell === auftrag.modell;
+
+  const gold = aktiv.filter((b) => b.ebene === "gold" && passtModus(b));
+  const modus = aktiv.filter((b) => b.ebene === "modus" && passtModus(b));
+  const fach = aktiv.filter((b) => b.ebene === "fach" && b.fach === thema.fachId && passtModus(b));
+  const persoenlich = aktiv.filter((b) => b.ebene === "persoenlich" && passtModus(b));
+  const modell = aktiv.filter((b) => b.ebene === "modell" && passtModell(b) && passtModus(b));
+
+  const suchtext = `${auftrag.wunsch} ${thema.titel} ${thema.fachName}`;
+  const top3 = routeTop3Vorlagen(suchtext, katalog);
+  const fuehrung = berechneFuehrungsGrad(thema);
+
+  const tGold = schaetzeTokens(gold.map((b) => `${b.titel} ${b.text}`));
+  const tModus = schaetzeTokens(modus.map((b) => `${b.titel} ${b.text}`));
+  const tFach = schaetzeTokens([
+    ...fach.map((b) => `${b.titel} ${b.text}`),
+    thema.hauptskript,
+    thema.pruefer,
+    thema.hilfsmittel,
+    thema.altpruefungenText,
+  ]);
+  const tPers = schaetzeTokens(persoenlich.map((b) => `${b.titel} ${b.text}`));
+  const tMod = modell.length > 0 ? schaetzeTokens(modell.map((b) => `${b.titel} ${b.text}`)) : 0;
+  const tStand = schaetzeTokens([
+    ...thema.langzeit.sitzt,
+    ...thema.langzeit.fehlt,
+    thema.langzeit.wasWirkt,
+    ...thema.kuerzenStreichen,
+    ...thema.haenger.map((h) => h.text),
+  ]);
+  const tTop3 = schaetzeTokens(top3.map((r) => `${r.vorlage.key} ${r.vorlage.titel} ${r.vorlage.kopplung}`));
+
+  return {
+    thema,
+    fuehrung,
+    schichten: { gold, modus, fach, persoenlich, modell },
+    top3,
+    tokens: {
+      gold: tGold,
+      modus: tModus,
+      fach: tFach,
+      persoenlich: tPers,
+      modell: tMod,
+      themenStand: tStand,
+      top3Index: tTop3,
+      gesamt: tGold + tModus + tFach + tPers + tMod + tStand + tTop3,
+    },
+  };
+}
+
+export interface FuenfFragenSchritt {
+  nr: number;
+  titel: string;
+  theorie: string;
+  antwort: string;
+}
+
+/** Concrete Pedagogical Chain-of-Thought filled in from the assembled Cortex briefing. */
+export function baue5FragenCheck(briefing: AssembledBriefing, modus: Exclude<Modus, "alle">): FuenfFragenSchritt[] {
+  const top1 = briefing.top3[0]?.vorlage;
+  const haenger = briefing.thema.haenger[0];
+  const fehlend = briefing.thema.langzeit.fehlt[0] ?? briefing.thema.langzeit.nachfragen[0] ?? "Grenzfall-Transfer";
+  const aktivierung =
+    modus === "uebung"
+      ? "Eigenen Ansatz fordern (‚Wie fängst du an?‘), bevor der erste Schritt aufs Lösungsblatt kommt."
+      : modus === "vorlesung"
+        ? "Nach der Erklärung des Markers eine kurze Kontrollfrage stellen; erst nach OK abhaken."
+        : modus === "zwischenfrage"
+          ? "Verwirrung auf dem Fragen-Zettel notieren, genau auf 1 Teil zeigen und mit kleiner Rückfrage prüfen."
+          : top1 && top1.reglerMax > 0
+            ? `Vorhersage-Stopp (halt: true) VOR dem Regler: „Was passiert im Bild, wenn du den Parameter verdoppelst?“`
+            : "Kurze Feynman-/Grenzfall-Frage am Ende des Abschnitts (ICAP Konstruktiv).";
+
+  return [
+    {
+      nr: 1,
+      titel: "Diagnose (Was fehlt genau?)",
+      theorie: "Macina 2025 · MRBench",
+      antwort: haenger
+        ? `Fokus auf „${fehlend}“ — bekannter Hänger: ${haenger.text} (${haenger.anzahl}×).${briefing.thema.ursache ? ` Ursache: ${briefing.thema.ursache}` : ""}`
+        : `Fokus auf „${fehlend}“ — keine offenen Hänger im 7-Tage-Fenster.`,
+    },
+    {
+      nr: 2,
+      titel: "Cortex-Stufe (Wie viel Führung?)",
+      theorie: "Sweller Expertise Reversal",
+      antwort: `${briefing.fuehrung.titel} — ${briefing.fuehrung.begruendung}`,
+    },
+    {
+      nr: 3,
+      titel: "Repräsentations-Wahl (Welches Bild trägt die Idee?)",
+      theorie: "Ainsworth DeFT · PhET",
+      antwort: top1
+        ? `Vorlage ‚${top1.key}‘ (${top1.titel}): ${top1.kopplung} (max. ${top1.reglerMax} Regler).`
+        : "Keine Grafik nötig — klare Herleitungs-Kachel reicht.",
+    },
+    {
+      nr: 4,
+      titel: "Minimaler Zug (Cognitive Load & Kürzen)",
+      theorie: "Mayer CTML · Sweller",
+      antwort:
+        briefing.thema.kuerzenStreichen.length > 0
+          ? `Überspringen/kürzen: ${briefing.thema.kuerzenStreichen.join(" · ")}. Genau 1 geschlossener Gedanke in diese Kachel.`
+          : "Genau 1 geschlossener Gedanke pro Kachel; Beschriftung direkt ans Objekt (keine Legende).",
+    },
+    {
+      nr: 5,
+      titel: "Aktivierungs-Zug (Konstruktiv statt passiv)",
+      theorie: "Chi ICAP · Bastani 2025",
+      antwort: aktivierung,
+    },
+  ];
+}
+
+/** Returns an existing Admin A/B case for a template key or synthesizes a realistic calibration pair. */
+export function holeOderGeneriereAdminFall(vorlage: VorlageGrundtyp): AbAdminFall {
+  const vorhanden = AB_ADMIN_FAELLE.find((f) => f.vorlageKey === vorlage.key);
+  if (vorhabenPassend(vorhanden)) return vorhanden;
+  return {
+    id: `admin-gen-${vorlage.key}`,
+    vorlageKey: vorlage.key,
+    titel: `${vorlage.titel} (Standard-Kalibrierung)`,
+    aufgabe: vorlage.beispielAuftrag,
+    kriterium: `Prüfe: ${vorlage.prinzipien.join(" · ")} · max. ${vorlage.reglerMax} Regler.`,
+    runden: [
+      [
+        {
+          id: `${vorlage.key}-r1-a`,
+          label: "Variante A",
+          titel: "Roh-Entwurf (Standard-LLM ohne Schärfung)",
+          skizze: vorlage.skizze,
+          formel: "Formel getrennt unter der Grafik",
+          reglerHinweis: `${Math.max(3, vorlage.reglerMax + 2)} Regler gleichzeitig`,
+          merkmale: [
+            "Beschriftung teilweise ausgelagert (Split-Attention)",
+            "Zu viele Freiheitsgrade auf einmal",
+            "Keine explizite Vorhersage-Pause",
+          ],
+          istSchlechtBeispiel: true,
+        },
+        {
+          id: `${vorlage.key}-r1-b`,
+          label: "Variante B",
+          titel: `DeFT/Mayer-optimiert: ${vorlage.titel}`,
+          skizze: vorlage.skizze,
+          formel: vorlage.kopplung,
+          reglerHinweis: vorlage.reglerMax > 0 ? `Max. ${vorlage.reglerMax} fokussierte Regler mit Einheit` : "Schrittweises Aufdecken ohne Regler",
+          merkmale: [
+            ...vorlage.prinzipien.map((p) => `Erfüllt: ${p}`),
+            "Direkte Objekt-Beschriftung ohne Legende",
+          ],
+        },
+      ],
+      [
+        {
+          id: `${vorlage.key}-r2-a`,
+          label: "Nachbesserung A (Runde 2)",
+          titel: `${vorlage.titel} · reduziert + Fokus-Signaling`,
+          skizze: vorlage.skizze,
+          formel: vorlage.kopplung,
+          reglerHinweis: vorlage.reglerMax > 0 ? "1 Hauptregler + Einrast-Grenzfall" : "Max. 3 Schritte im Fokus",
+          merkmale: ["Runde-1-Feedback eingebaut", "Nur 1 visueller Fokus-Punkt je Schritt", "Kontrast & Abstand geprüft"],
+        },
+        {
+          id: `${vorlage.key}-r2-b`,
+          label: "Nachbesserung B (Runde 2)",
+          titel: `${vorlage.titel} · gekoppelt mit Kontrast-Fall`,
+          skizze: "vergleich",
+          formel: "Normalfall links ↔ Grenzfall rechts",
+          reglerHinweis: "Direkter visueller Kontrast",
+          merkmale: ["Kein Transient-Information-Verlust", "Sofort prüfungsrelevant ablesbar", "Ideal als Einstiegs-Kachel"],
+        },
+      ],
+    ],
+  };
+}
+
+function vorhabenPassend(f: AbAdminFall | undefined): f is AbAdminFall {
+  return f !== undefined;
+}
+
