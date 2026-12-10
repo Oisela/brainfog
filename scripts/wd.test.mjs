@@ -1,0 +1,62 @@
+// Unit tests for scripts/wd.mjs: `node --test scripts/wd.test.mjs`.
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  basisUrl,
+  FEHLERFANG_SCRIPT,
+  FPS_MESS_SCRIPT,
+  parseArgs,
+  tasteZuZeichen,
+  werteFpsAus,
+  ZUSTAND_SCRIPT,
+} from "./wd.mjs";
+
+test("parseArgs: liest --port, --session, Befehl und Positionsargumente", () => {
+  const a = parseArgs(["--port", "4555", "--session=abc-1", "tippen", "input.suche", "Hallo", "Welt"]);
+  assert.equal(a.port, 4555);
+  assert.equal(a.session, "abc-1");
+  assert.equal(a.befehl, "tippen");
+  assert.deepEqual(a.args, ["input.suche", "Hallo", "Welt"]);
+
+  const b = parseArgs(["--port=4446", "fps", "2000"]);
+  assert.equal(b.port, 4446);
+  assert.equal(b.befehl, "fps");
+  assert.deepEqual(b.args, ["2000"]);
+});
+
+test("basisUrl: baut Localhost-URL und lehnt ungültige Ports ab", () => {
+  assert.equal(basisUrl(4444), "http://127.0.0.1:4444");
+  assert.throws(() => basisUrl(0), /Ungültiger Port/);
+  assert.throws(() => basisUrl(70000), /Ungültiger Port/);
+  assert.throws(() => basisUrl("abc"), /Ungültiger Port/);
+});
+
+test("tasteZuZeichen: übersetzt Sondertasten und Einzelzeichen", () => {
+  assert.equal(tasteZuZeichen("Escape"), "\uE00C");
+  assert.equal(tasteZuZeichen("Esc"), "\uE00C");
+  assert.equal(tasteZuZeichen("Enter"), "\uE007");
+  assert.equal(tasteZuZeichen("ArrowDown"), "\uE015");
+  assert.equal(tasteZuZeichen("a"), "a");
+  assert.throws(() => tasteZuZeichen(""), /Taste fehlt/);
+  assert.throws(() => tasteZuZeichen("NichtDa"), /Unbekannte Taste/);
+});
+
+test("werteFpsAus: berechnet FPS, p50, p95, max und Hänger > 100 ms", () => {
+  const leer = werteFpsAus([], 1000);
+  assert.deepEqual(leer, { frames: 0, dauerMs: 1000, fps: 0, p50Ms: 0, p95Ms: 0, maxMs: 0, haenger: 0 });
+
+  const deltas = [16.5, 16.7, 16.8, 17.0, 16.6, 16.9, 16.5, 16.7, 16.8, 125.0];
+  const erg = werteFpsAus(deltas, 275.5);
+  assert.equal(erg.frames, 10);
+  assert.equal(erg.haenger, 1);
+  assert.equal(erg.maxMs, 125);
+  assert.equal(erg.p50Ms, 16.7);
+  assert.ok(erg.p95Ms >= 17.0);
+  assert.ok(erg.fps > 35 && erg.fps < 37);
+});
+
+test("In-Page-Skripte sind gültiges JavaScript", () => {
+  assert.doesNotThrow(() => new Function(FEHLERFANG_SCRIPT));
+  assert.doesNotThrow(() => new Function(FPS_MESS_SCRIPT));
+  assert.doesNotThrow(() => new Function(ZUSTAND_SCRIPT));
+});
