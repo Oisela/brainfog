@@ -1,4 +1,36 @@
 {
+  "0.8.32": [
+    {
+      "id": "uebung-theorie-tafel",
+      "titel": "Übung mit vorbereiteter Theorie und Zwischenfragen",
+      "satz": "Übungen bringen vorbereitete Theorie-Lektionen links mit Vorwissen-Check und zeigen Zwischenfragen direkt als Tafel."
+    },
+    {
+      "id": "lektion-didaktik-abspielen",
+      "titel": "Fließendes Abspielen und geschärfte Lektions-Didaktik",
+      "satz": "Lektionen spielen ruhiger ab, reagieren auf Unterbrechungen beim Tippen, sammeln offene Fragen auf dem Fragen-Zettel und überspringen den Vorwissen-Check nicht mehr."
+    },
+    {
+      "id": "cortex-brain-regeln",
+      "titel": "Cortex-Lernregeln, Onboarding und 2-Schichten-Brain",
+      "satz": "Jeder Cortex merkt sich eigene Lernregeln und Erfahrungen; der Tutor nutzt Langzeit- und Kurzzeit-Stand gezielt über cortex_frage."
+    },
+    {
+      "id": "whiteboard-autozoom-recovery",
+      "titel": "Whiteboard Auto-Zoom und Vorbereitungs-Recovery",
+      "satz": "Whiteboard-Kacheln passen sich besser an den Ausschnitt an; Vorbereitungen erkennen Kapitelnummern sauber und erholen sich nach Abbrüchen."
+    },
+    {
+      "id": "dev-leiste-rekorder",
+      "titel": "Dev-Leiste und Sitzungsrekorder im Test-Vault",
+      "satz": "Im Test-Vault liegt rechts eine Dev-Leiste mit Basis-Version, Schnellstart, Fehlerfang und Sitzungsrekorder."
+    },
+    {
+      "id": "feedback-fixes-audit",
+      "titel": "Feedback-Korrekturen und Performance-Audit",
+      "satz": "Korrekturen aus den Rückmeldungen zu 0.8.31 (Statusleiste, Whiteboard, Lektion) sowie Aufräum- und Performance-Verbesserungen in Kern, MCP und App."
+    }
+  ],
   "0.8.31": [
     {
       "id": "vorbereitung-kein-pdf",
