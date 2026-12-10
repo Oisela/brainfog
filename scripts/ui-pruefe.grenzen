@@ -16,4 +16,5 @@ transition_all=0
 # 12: die schmale Lasche am Fensterrand (layout/reiter-links.css, NO1, 8. 12.) holt Verlauf und Tutor zurück, wenn sie zugeklappt sind
 # 13: Startbildschirm-Overlay (design/notizbuch.css .startbild, CW-1) liegt vollflächig über der App, damit native Scrollbars nicht durchscheinen
 # 14: Update-Pop-up-Vorschau-Dialog (einstellungen/update-popup.css .upv-backdrop, CW-1) legt sich vollflächig über das Fenster
-position_fixed=14
+# 15–18: Werkstatt-Vollbild-Overlays & Modal-Backdrop (gehirn/werkstatt/cortex-werkstatt.css: .cw-wb-vollbild, .cw-c3d-fs-portal, .cw-c3d-modal-backdrop, .cw-hflow-fs-portal, CW-4)
+position_fixed=18
