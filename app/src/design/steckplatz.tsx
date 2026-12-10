@@ -19,6 +19,8 @@ export interface Plaetze {
   ueber: Leiste;
   /** Tutor window, its content above the line: questions and the like. */
   inhalt: Leiste;
+  /** Tutor column top: compact collapsible overlays like the Vorwissen slip, directly above the chat. */
+  oben: Leiste;
   /** Tutor window, action buttons row below Hans' sentence and above the input row (0.8, A1: A2, I2). */
   knoepfe: Leiste;
   /** Tutor window, in what the gear opens. */

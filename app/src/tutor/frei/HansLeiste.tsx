@@ -775,7 +775,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </select>
               </label>
               <div className="hans-zahnrad-fuss">
-                <a href={hashFuer("sprache")} className="hans-zahnrad-link" onClick={() => setZahnradAuf(false)}>
+                <a href={hashFuer("tutor")} className="hans-zahnrad-link" onClick={() => setZahnradAuf(false)}>
                   <SymbolBild name="live" /> Sprache und Live-Modus
                 </a>
                 <details className="hans-guthaben">

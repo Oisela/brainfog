@@ -271,9 +271,9 @@
   --start-grund: #0f1113;
   --start-mitte: #1b1e21;
   --start-wort: #e9ebec;
-  --start-gruen: #a7c0ab;
-  --start-nebel: rgb(206 216 210 / 0.5);
-  --start-nebel-gruen: rgb(120 160 130 / 0.4);
+  --start-gruen: #e0b56c;
+  --start-nebel: rgb(224 210 184 / 0.44);
+  --start-nebel-gruen: rgb(224 181 108 / 0.42);
 }
 :root[data-theme="dunkel"] {
   /* Dark paper stays plain: only the dots, lighter than the sheet. */

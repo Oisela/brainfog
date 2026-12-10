@@ -44,10 +44,10 @@ interface Props {
  * The workshop place the address names (`#einstellungen/<seite>`, `#bau/<seite>` or an old
  * settings address of a Bau page), a link or a start with it.
  */
-function ortAusHash(): "einstellungen" | "bau" | null {
+function ortAusHash(): "einstellungen" | null {
   if (typeof location === "undefined") return null;
-  if (seiteAusHash(location.hash)) return "einstellungen";
-  return bauSeiteAusHash(location.hash) ? "bau" : null;
+  if (seiteAusHash(location.hash) || bauSeiteAusHash(location.hash)) return "einstellungen";
+  return null;
 }
 
 function startZustand(start: AnsichtId): ShellZustand {

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { wendeAppSpracheAn } from "./einstellungen/appSprache";
 import { folgeSystemThema, ladeDarstellung, wendeDarstellungAn } from "./einstellungen/darstellung";
 import { fangeKonsolenfehler } from "./feedback/konsole";
 import { geraeteAnwenden } from "./sprache/api";
@@ -21,8 +22,9 @@ import.meta.glob("./**/*.platz.tsx", { eager: true });
 // Before anything else runs, so feedback can carry errors from the very start.
 fangeKonsolenfehler();
 
-// Apply the look before the first render so nothing flashes in the wrong colors.
+// Apply the look and UI language before the first render so nothing flashes.
 wendeDarstellungAn(ladeDarstellung());
+wendeAppSpracheAn();
 folgeSystemThema();
 
 // The live mode (tauri dev) gets its own window title, so it is never mistaken for the installed app.

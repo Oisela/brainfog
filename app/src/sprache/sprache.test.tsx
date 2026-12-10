@@ -373,7 +373,7 @@ describe("on screen", () => {
       await klick(knopf());
       const fehler = ziel.querySelector('[data-testid="sprache-fehler"]')!;
       expect(fehler.textContent).toContain("Das Sprachmodell fehlt");
-      expect(fehler.querySelector("a")!.getAttribute("href")).toBe("#einstellungen/sprache");
+      expect(fehler.querySelector("a")!.getAttribute("href")).toBe("#einstellungen/tutor");
       await act(async () => vi.advanceTimersByTime(6000));
       expect(ziel.querySelector('[data-testid="sprache-fehler"]')).toBeNull();
     } finally {

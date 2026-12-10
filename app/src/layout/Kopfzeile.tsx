@@ -2,6 +2,7 @@ import appSymbol from "../../src-tauri/icons/128x128.png";
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
+import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { UpdateKnopf } from "../update/UpdateHinweis";
@@ -32,19 +33,23 @@ function loseFokus(e: MouseEvent<HTMLButtonElement>) {
   if (e.detail > 0) e.currentTarget.blur();
 }
 
-const ZEICHEN: Partial<Record<Ort["id"], SymbolName>> = { heute: "heute", tutor: "tutor", gehirn: "gehirn", faecher: "faecher", dateien: "ordner", tafel: "stift" };
+const ZEICHEN: Partial<Record<Ort["id"], SymbolName>> = { heute: "heute", tutor: "tutor", gehirn: "gehirn", faecher: "cortex", dateien: "ordner", tafel: "stift" };
 
-function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu?: boolean; onWaehle: (id: AnsichtId) => void }) {
-  const titel = ort.kuerzel ? `${ort.titel} (${ort.kuerzel})` : ort.titel;
+function OrtKnopf({ ort, aktiv, neu, sprache, onWaehle }: { ort: Ort; aktiv: boolean; neu?: boolean; sprache: AppSprache; onWaehle: (id: AnsichtId) => void }) {
+  const ortTitel = sprache === "en" ? (ORTE_EN[ort.id] ?? ort.titel) : ort.titel;
+  const kuerzel = sprache === "en" && ort.kuerzel ? ort.kuerzel.replace("Strg", "Ctrl") : ort.kuerzel;
+  const titel = kuerzel ? `${ortTitel} (${kuerzel})` : ortTitel;
+  const neueTafel = uebersetze(sprache, "neue Tafel", "new board");
   return (
     <button
       className="ort"
+      data-ort={ort.id}
       aria-current={aktiv ? "page" : undefined}
-      aria-label={ort.titel}
+      aria-label={ortTitel}
       aria-keyshortcuts={ort.kuerzel ? tastenName(ort.kuerzel) : undefined}
-      aria-description={neu ? "neue Tafel" : undefined}
+      aria-description={neu ? neueTafel : undefined}
       data-neu={neu ? "" : undefined}
-      title={neu ? `${titel}: neue Tafel` : titel}
+      title={neu ? `${titel}: ${neueTafel}` : titel}
       onClick={(e) => {
         onWaehle(ort.ansicht);
         loseFokus(e);
@@ -57,9 +62,9 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
           <SymbolBild name={ZEICHEN[ort.id]!} />
         </span>
       )}
-      <span className={ort.symbol ? "ort-titel ort-wort" : "ort-titel"}>{ort.titel}</span>
+      <span className={ort.symbol ? "ort-titel ort-wort" : "ort-titel"}>{ortTitel}</span>
       {neu && <span className="ort-punkt" aria-hidden="true" />}
-      {ort.kuerzel && <kbd>{ort.kuerzel}</kbd>}
+      {kuerzel && <kbd>{kuerzel}</kbd>}
     </button>
   );
 }
@@ -69,6 +74,8 @@ function OrtKnopf({ ort, aktiv, neu, onWaehle }: { ort: Ort; aktiv: boolean; neu
  * learn on the left, the workshop on the right behind a rule.
  */
 export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const ort = ortVon(aktiv);
   const kopf = useRef<HTMLElement>(null);
   // A tafel came while he was elsewhere: a dot on the tab, the app does not jump there (0.8.11, B3).
@@ -79,11 +86,11 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
     ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>
       o.id === "tafel" && ort === "tafel" ? (
         <span key={o.id} className="ort-gruppe">
-          <OrtKnopf ort={o} aktiv neu={false} onWaehle={onWaehle} />
+          <OrtKnopf ort={o} aktiv neu={false} sprache={sprache} onWaehle={onWaehle} />
           <button
             className="ort-zu"
-            aria-label="Tafel schließen"
-            title="Tafel schließen"
+            aria-label={t("Tafel schließen", "Close board")}
+            title={t("Tafel schließen", "Close board")}
             onClick={() => {
               tafelReiter.leere();
               onWaehle("tutor");
@@ -93,7 +100,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           </button>
         </span>
       ) : (
-        <OrtKnopf key={o.id} ort={o} aktiv={o.id === ort} neu={o.id === "tafel" && tafelNeu && ort !== "tafel"} onWaehle={onWaehle} />
+        <OrtKnopf key={o.id} ort={o} aktiv={o.id === ort} neu={o.id === "tafel" && tafelNeu && ort !== "tafel"} sprache={sprache} onWaehle={onWaehle} />
       ),
     );
 
@@ -119,7 +126,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
     <header className="kopfzeile tinte-unter" ref={kopf}>
       {/* The app symbol, not the word mark (3. 12.). */}
       <img className="kopf-symbol" src={appSymbol} alt="Brainfog" width={26} height={26} />
-      <nav className="kopf-orte" aria-label="Lernen">
+      <nav className="kopf-orte" data-bereich="lernen" aria-label={t("Lernen", "Learn")}>
         {orte("lernen")}
       </nav>
       <Statusleiste onWaehle={onWaehle} />
@@ -135,9 +142,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         {/* On every page: Hans' bar hides the round corner button (UI-FB-1). */}
         <button
           className="kopf-knopf"
-          aria-label="Feedback"
+          data-aktion="feedback"
+          aria-label={t("Feedback", ORTE_EN.feedback)}
           aria-keyshortcuts="Control+Shift+M"
-          title="Feedback (Strg+Umschalt+M)"
+          title={t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")}
           onClick={(e) => {
             fordereFeedbackAn();
             loseFokus(e);
@@ -146,16 +154,22 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           <SymbolBild name="feedback" />
         </button>
         {/* Wiederholen is a place of its own at the top, no longer a sub-view of Cortex (NO1, 8. 12.). */}
-        <button className="kopf-knopf kopf-wieder" aria-label="Karten wiederholen" title="Wiederholen" aria-pressed={aktiv === "wiederholen"} onClick={() => onWaehle("wiederholen")}>
+        <button
+          className="kopf-knopf kopf-wieder"
+          aria-label={t("Karten wiederholen", "Review cards")}
+          title={t("Wiederholen", ORTE_EN.wiederholen)}
+          aria-pressed={aktiv === "wiederholen"}
+          onClick={() => onWaehle("wiederholen")}
+        >
           <SymbolBild name="wiederholen" />
         </button>
         {/* Falls away with UI-G-12 (entwuerfe/gesamt: every place to learn is already the focus). */}
         <button
           ref={fokusKnopf}
           className="kopf-knopf"
-          aria-label="Fokus-Modus"
+          aria-label={t("Fokus-Modus", "Focus mode")}
           aria-keyshortcuts="Control+Shift+F"
-          title="Fokus-Modus (Strg+Umschalt+F)"
+          title={t("Fokus-Modus (Strg+Umschalt+F)", "Focus mode (Ctrl+Shift+F)")}
           onClick={(e) => {
             onFokus();
             loseFokus(e);
@@ -166,8 +180,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         {/* „Schluss für heute“ as the moon (NO1, 8. 12.): Home opens the evening on this event. */}
         <button
           className="kopf-knopf kopf-mond"
-          aria-label="Schluss für heute"
-          title="Schluss für heute"
+          aria-label={t("Schluss für heute", ORTE_EN.schluss)}
+          title={t("Schluss für heute", ORTE_EN.schluss)}
           onClick={() => {
             onWaehle("heute");
             window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
@@ -179,7 +193,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         </button>
       </div>
       <span className="kopf-teiler" aria-hidden="true" />
-      <nav className="kopf-orte" aria-label="Werkstatt">
+      <nav className="kopf-orte" data-bereich="werkstatt" aria-label={t("Werkstatt", "Workshop")}>
         {orte("werkstatt")}
       </nav>
     </header>

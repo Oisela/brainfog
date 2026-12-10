@@ -67,7 +67,7 @@ describe("the bar beside a recording", () => {
     await wirf(PEGEL_MS * 4);
     const hinweis = ort.querySelector('[data-testid="kein-ton"]');
     expect(hinweis?.textContent).toContain("Mikrofon liefert keinen Ton");
-    expect(hinweis?.querySelector("a")?.getAttribute("href")).toContain("sprache");
+    expect(hinweis?.querySelector("a")?.getAttribute("href")).toContain("tutor");
     act(() => wurzel.unmount());
   });
 

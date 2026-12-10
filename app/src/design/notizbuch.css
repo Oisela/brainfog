@@ -287,15 +287,35 @@ h1 > .logo {
 }
 .startbild {
   --ring: min(340px, 62vmin);
-  position: absolute;
+  position: fixed;
   inset: 0;
   /* Above everything, like the break: nothing of the app shows before the ring opens. */
   z-index: var(--z-pause);
   overflow: hidden;
   cursor: pointer;
   background: radial-gradient(ellipse at 50% 55%, var(--start-mitte), var(--start-grund) 75%);
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
-  mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
+}
+/* Prevent native GTK/WebKit scrollbars underneath from bleeding through the start animation. */
+:root:has(.startbild) {
+  overflow: hidden;
+}
+:root:has(.startbild) .hauptbereich,
+:root:has(.startbild) .home-aufbau,
+:root:has(.startbild) .ansicht,
+:root:has(.startbild) .testvault-streifen,
+:root:has(.startbild) .shell * {
+  scrollbar-width: none;
+}
+:root:has(.startbild) .hauptbereich::-webkit-scrollbar,
+:root:has(.startbild) .home-aufbau::-webkit-scrollbar,
+:root:has(.startbild) .testvault-streifen::-webkit-scrollbar,
+:root:has(.startbild) .shell *::-webkit-scrollbar {
+  display: none;
+}
+:root:has(.startbild:not(.oeffnet)) .shell,
+:root:has(.startbild:not(.oeffnet)) .mit-baendern {
+  overflow: hidden;
+  visibility: hidden;
 }
 .startbild-nebel {
   position: absolute;
@@ -403,6 +423,8 @@ h1 > .logo {
 }
 /* The end, once the app is ready (class set by Start.tsx): ring, then the page through it. */
 .startbild.oeffnet {
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
+  mask-image: radial-gradient(circle at 50% 50%, transparent calc(var(--loch) - 1px), black var(--loch));
   animation: start-oeffnen 0.9s 0.8s cubic-bezier(0.5, 0, 0.4, 1) both;
 }
 @keyframes start-oeffnen {
