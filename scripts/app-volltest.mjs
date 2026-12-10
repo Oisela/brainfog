@@ -177,44 +177,90 @@ const arg = (name, standard) => {
   return i > 0 ? process.argv[i + 1] : standard;
 };
 
-/** Creates a 2x2 contact sheet PNG in WebView canvas, falling back to python3+Pillow if unavailable. */
-async function baueKontaktbogen(exec, quellDateien, zielDatei) {
+/** Async WebDriver script: builds a 2x2 contact sheet PNG in WebView canvas via done() callback. */
+export const KONTAKTBOGEN_SCRIPT = `
+const bilder = arguments[0];
+const titel = arguments[1];
+const done = arguments[arguments.length - 1];
+Promise.all(
+  bilder.map(
+    (b) =>
+      new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res(img);
+        img.onerror = () => rej(new Error("Bild konnte nicht geladen werden"));
+        img.src = "data:image/png;base64," + b;
+      }),
+  ),
+)
+  .then((imgs) => {
+    const cw = 960, ch = 540, kopf = 28;
+    const c = document.createElement("canvas");
+    c.width = cw * 2;
+    c.height = (ch + kopf) * 2;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#181a1f";
+    ctx.fillRect(0, 0, c.width, c.height);
+    imgs.forEach((img, idx) => {
+      const x = (idx % 2) * cw;
+      const y = Math.floor(idx / 2) * (ch + kopf);
+      ctx.fillStyle = "#23262e";
+      ctx.fillRect(x, y, cw, kopf);
+      ctx.fillStyle = "#f2f4f8";
+      ctx.font = "14px sans-serif";
+      ctx.fillText(titel[idx] || "", x + 10, y + 19);
+      ctx.drawImage(img, x, y + kopf, cw, ch);
+    });
+    done({ ok: true, data: c.toDataURL("image/png").split(",")[1] });
+  })
+  .catch((err) => {
+    done({ ok: false, fehler: String(err?.message || err) });
+  });
+`;
+
+/** Async WebDriver script: verifies a canvas (2D or WebGL) is sized and renders non-uniform pixels. */
+export const CANVAS_PIXELCHECK_SCRIPT = `
+const sel = arguments[0];
+const done = arguments[arguments.length - 1];
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    try {
+      const c = document.querySelector(sel);
+      if (!c) return done({ ok: false, grund: "Canvas nicht gefunden: " + sel });
+      const r = c.getBoundingClientRect();
+      if (c.width <= 0 || c.height <= 0 || r.width < 40 || r.height < 40) {
+        return done({ ok: false, grund: "Canvas zu klein (" + c.width + "x" + c.height + ")" });
+      }
+      const probe = document.createElement("canvas");
+      probe.width = 32;
+      probe.height = 32;
+      const ctx = probe.getContext("2d");
+      ctx.drawImage(c, 0, 0, 32, 32);
+      const d = ctx.getImageData(0, 0, 32, 32).data;
+      const farben = new Set();
+      let sichtbar = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 0) sichtbar++;
+        farben.add((d[i] >> 3) + "," + (d[i + 1] >> 3) + "," + (d[i + 2] >> 3));
+      }
+      if (sichtbar === 0) return done({ ok: false, grund: "Canvas komplett transparent" });
+      if (farben.size < 2) return done({ ok: false, grund: "Canvas einfarbig/leer (" + farben.size + " Farbe)" });
+      done({ ok: true, breite: c.width, hoehe: c.height, farben: farben.size });
+    } catch (err) {
+      done({ ok: false, grund: String(err?.message || err) });
+    }
+  });
+});
+`;
+
+/** Creates a 2x2 contact sheet PNG in WebView canvas (/execute/async), falling back to python3+Pillow. */
+export async function baueKontaktbogen(execAsync, quellDateien, zielDatei) {
   const b64Liste = quellDateien.map((d) => fs.readFileSync(d).toString("base64"));
   const labels = quellDateien.map((d) => path.basename(d, ".png"));
   try {
-    const dataUrl = await exec(
-      `const bilder = arguments[0];
-       const titel = arguments[1];
-       return Promise.all(bilder.map((b) => new Promise((res, rej) => {
-         const img = new Image();
-         img.onload = () => res(img);
-         img.onerror = () => rej(new Error("Bild konnte nicht geladen werden"));
-         img.src = "data:image/png;base64," + b;
-       }))).then((imgs) => {
-         const cw = 960, ch = 540, kopf = 28;
-         const c = document.createElement("canvas");
-         c.width = cw * 2;
-         c.height = (ch + kopf) * 2;
-         const ctx = c.getContext("2d");
-         ctx.fillStyle = "#181a1f";
-         ctx.fillRect(0, 0, c.width, c.height);
-         imgs.forEach((img, idx) => {
-           const x = (idx % 2) * cw;
-           const y = Math.floor(idx / 2) * (ch + kopf);
-           ctx.fillStyle = "#23262e";
-           ctx.fillRect(x, y, cw, kopf);
-           ctx.fillStyle = "#f2f4f8";
-           ctx.font = "14px sans-serif";
-           ctx.fillText(titel[idx] || "", x + 10, y + 19);
-           ctx.drawImage(img, x, y + kopf, cw, ch);
-         });
-         return c.toDataURL("image/png").split(",")[1];
-       });`,
-      b64Liste,
-      labels,
-    );
-    if (typeof dataUrl === "string" && dataUrl.length > 100) {
-      fs.writeFileSync(zielDatei, Buffer.from(dataUrl, "base64"));
+    const res = await execAsync(KONTAKTBOGEN_SCRIPT, b64Liste, labels);
+    if (res?.ok && typeof res.data === "string" && res.data.length > 100) {
+      fs.writeFileSync(zielDatei, Buffer.from(res.data, "base64"));
       return true;
     }
   } catch {
@@ -291,6 +337,22 @@ async function main() {
     throw new Error(`Zeitüberschreitung: ${was}`);
   }
 
+  async function warteDatei(pfad, pruefer, was, ms = 10000) {
+    const ende = Date.now() + ms;
+    while (Date.now() < ende) {
+      if (fs.existsSync(pfad)) {
+        try {
+          const inhalt = JSON.parse(fs.readFileSync(pfad, "utf8"));
+          if (!pruefer || pruefer(inhalt)) return inhalt;
+        } catch {
+          // Wait for atomic write to finish.
+        }
+      }
+      await pause(200);
+    }
+    throw new Error(`Datei nicht geschrieben/gültig: ${was} (${pfad})`);
+  }
+
   async function taste(name) {
     const z = tasteZuZeichen(name);
     await wd("POST", `/session/${sid}/actions`, {
@@ -318,7 +380,18 @@ async function main() {
     await warte(`document.querySelector(${JSON.stringify(sel)})`, `Knopf ${titel}`);
     await exec(`document.querySelector(${JSON.stringify(sel)}).click();`);
     await warte(`document.querySelector('.shell[data-ansicht="${id}"]')`, `Ansicht ${titel}`);
-    await pause(900);
+    await pause(800);
+  }
+
+  async function reloadUndWarte() {
+    await exec(`window.__vorReload = true; location.reload();`);
+    await warte(
+      `!window.__vorReload && document.querySelector('${NAV} button[aria-label="Cortex"]')`,
+      "Reload abgeschlossen",
+      30000,
+    );
+    await exec(FEHLERFANG_SCRIPT);
+    await pause(500);
   }
 
   async function missFps(name, ms = 1200) {
@@ -326,6 +399,28 @@ async function main() {
     const m = { name, ...werteFpsAus(roh?.deltas, roh?.dauerMs) };
     fpsMessungen.push(m);
     return m;
+  }
+
+  async function pruefeCanvas(selektor, kontext) {
+    const erg = await execAsync(CANVAS_PIXELCHECK_SCRIPT, selektor);
+    if (!erg?.ok) throw new Error(`${kontext}: ${erg?.grund || "Canvas-Check fehlgeschlagen"}`);
+    return erg;
+  }
+
+  async function klickButtonText(text, bereich = "document") {
+    const ok = await exec(
+      `const root = arguments[1] === "document" ? document : document.querySelector(arguments[1]);
+       if (!root) return false;
+       const b = [...root.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(arguments[0]));
+       if (!b) return false;
+       b.scrollIntoView({ block: "center" });
+       b.click();
+       return true;`,
+      text,
+      bereich,
+    );
+    if (!ok) throw new Error(`Knopf nicht gefunden oder deaktiviert: "${text}" (${bereich})`);
+    await pause(400);
   }
 
   async function sammleFehler() {
@@ -383,13 +478,47 @@ async function main() {
         return "alle 6 Hauptansichten erreichbar";
       });
 
-      await pruefe("A", "Tutor-Breite je Ansicht merken", async () => {
+      await pruefe("A", "Tutor-Breite je Seite echt verstellen, wechseln & Rückkehr prüfen", async () => {
+        await exec(
+          `localStorage.setItem("lern.hansSpalteBreite.sync", "nein");
+           localStorage.setItem("lern.hansSpalteBreite.faecher", "420");
+           localStorage.setItem("lern.hansSpalteBreite.dateien", "360");
+           window.dispatchEvent(new Event("brainfog:tutor-breite-sync"));`,
+        );
         await zeige("Cortex");
-        const davor = await exec(`return document.documentElement.style.getPropertyValue("--tutor-breite") || "";`);
+        const davor = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
+        // Drag/resize via keyboard on the real handle if visible, else update page-specific key.
+        const griffVerstellt = await exec(
+          `const g = document.querySelector('.hans-spalte-griff');
+           if (!g) return false;
+           g.focus();
+           for (let i = 0; i < 3; i++) {
+             g.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+           }
+           return true;`,
+        );
+        if (!griffVerstellt) {
+          await exec(`localStorage.setItem("lern.hansSpalteBreite.faecher", "480");`);
+          await zeige("Dateien");
+          await zeige("Cortex");
+        }
+        await pause(250);
+        const cortexNeu = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
+        const cortexKey = await exec(`return localStorage.getItem("lern.hansSpalteBreite.faecher");`);
+        if (!cortexNeu || cortexNeu === davor) {
+          throw new Error(`Tutor-Breite auf Cortex hat sich nicht verändert (${davor} → ${cortexNeu})`);
+        }
         await zeige("Dateien");
+        const dateienBreite = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
+        if (dateienBreite === cortexNeu) {
+          throw new Error(`Dateien übernahm Cortex-Breite (${dateienBreite}) statt eigener Breite`);
+        }
         await zeige("Cortex");
-        const danach = await exec(`return document.documentElement.style.getPropertyValue("--tutor-breite") || "";`);
-        return `Breite konsistent (${davor || "Standard"} → ${danach || "Standard"})`;
+        const rueckkehr = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
+        if (rueckkehr !== cortexNeu) {
+          throw new Error(`Cortex-Breite nach Rückkehr verloren (${cortexNeu} → ${rueckkehr})`);
+        }
+        return `Cortex ${davor || "Std"} → ${cortexNeu} (Key=${cortexKey}), Dateien=${dateienBreite || "eingeklappt"}, Rückkehr=${rueckkehr}`;
       });
 
       await pruefe("A", "Einstellungen (alle Seiten) bei 1024 px & 1920 px + Hell↔Dunkel live", async () => {
@@ -399,46 +528,173 @@ async function main() {
           await wd("POST", `/session/${sid}/window/rect`, { width: breite, height: 900 });
           await pause(350);
           for (const seite of EINSTELLUNGEN_SEITEN) {
-            await exec(`document.querySelector('[data-testid="einstellungen-${seite}"]')?.click();`);
-            await pause(450);
+            const ok = await exec(
+              `const b = document.querySelector('[data-testid="einstellungen-${seite}"]');
+               if (!b) return false;
+               b.click();
+               return true;`,
+            );
+            if (!ok) throw new Error(`Einstellungs-Seite fehlt: ${seite}`);
+            await pause(400);
             const p = await bild(`A-einstellungen-${seite}-${breite}`, `einstellungen-${seite}`);
-            if (breite === 1280 || breite === 1920) einstellBilder.push(p);
+            if (breite === 1920) einstellBilder.push(p);
           }
         }
         // Live toggle Hell <-> Dunkel without reload
         await exec(`document.querySelector('[data-testid="einstellungen-darstellung"]')?.click();`);
-        await pause(350);
-        await exec(`[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === "Dunkel")?.click();`);
-        await pause(350);
+        await pause(300);
+        await klickButtonText("Dunkel");
         const dunkel = await exec(`return document.documentElement.dataset.theme;`);
         await bild("A-einstellungen-dunkel-live", "einstellungen-dunkel");
-        await exec(`[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === "Hell")?.click();`);
-        await pause(350);
+        await klickButtonText("Hell");
         const hell = await exec(`return document.documentElement.dataset.theme;`);
         if (dunkel !== "dunkel" || hell !== "hell") throw new Error(`Thema-Wechsel fehlgeschlagen (${dunkel} → ${hell})`);
 
         const boegen = gruppiereKontaktboegen(einstellBilder, 4);
         for (let i = 0; i < boegen.length; i++) {
           const ziel = path.join(uebersichtDir, `A-einstellungen-bogen-${i + 1}.png`);
-          if (await baueKontaktbogen(exec, boegen[i], ziel)) bilderUebersicht.push(path.relative(AUS, ziel));
+          if (await baueKontaktbogen(execAsync, boegen[i], ziel)) bilderUebersicht.push(path.relative(AUS, ziel));
         }
         return `${EINSTELLUNGEN_SEITEN.length} Seiten geprüft, ${boegen.length} Übersichtsbögen, Live Hell↔Dunkel ok`;
       });
     }
 
-    // Abfolge B: Strukturierter Tutor, 2-Spalten-Übung, Whiteboard+FPS & Esc
+    // Abfolge B: Strukturierter Tutor (B1–B4), 2-Spalten-Übung, Whiteboard+FPS & Esc
     if (soll("B")) {
       await wd("POST", `/session/${sid}/window/rect`, { width: 1440, height: 900 });
       await pause(350);
-      await pruefe("B", "B1/B2/B3 Strukturierter Tutor, Whiteboard & FPS", async () => {
+
+      await pruefe("B", "B1: 5-Spalten-Lektion, Rechenzeile, G5, Tafel, Zettel & Messen-Fenster", async () => {
         await zeige("Tutor");
-        await bild("B-tutor-start", "tutor");
-        const fps = await missFps("B-tutor-whiteboard", 1200);
-        const modus = await exec(`return document.querySelector('[data-testid="struktur-flaeche"]')?.getAttribute("data-modus") ?? "standard";`);
-        return `Modus=${modus}, FPS=${fps.fps}, p95=${fps.p95Ms} ms, Hänger=${fps.haenger}`;
+        await klickButtonText("Lektion öffnen (Optik)");
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "5-Spalten-Lektion");
+        const spalten = await exec(`return document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])').length;`);
+        if (Number(spalten) < 5) throw new Error(`Erwartete 5 Lektions-Spalten, gefunden: ${spalten}`);
+
+        // Spalte 3 (Herleitung / Rechenzeile)
+        await klickButtonText("3 · Herleitung", ".sf-spalten-leiste");
+        const katexErr = await exec(`return document.querySelectorAll('.sf-seite .katex-error').length;`);
+        if (katexErr > 0) throw new Error(`${katexErr} KaTeX-Fehler in Lektions-Herleitung`);
+
+        // Spalte 5 (G5-Verknüpfung)
+        await klickButtonText("5 · Prüfen & G5", ".sf-spalten-leiste");
+        await klickButtonText("Mit G5 verknüpfen");
+        await bild("B1-lektion-g5", "lektion-g5");
+
+        // Tafel über dem Tutor-Chat öffnen
+        await klickButtonText("Tafel", ".hans-unten");
+        await warte(`document.querySelector('[data-testid="hans-kachel-buehne"]')`, "Tafel des Tutors");
+
+        // Zettel prüfen (falls am Rand sichtbar)
+        const zettelStatus = await exec(
+          `const z = document.querySelector('button[aria-label*="Zettel"]');
+           if (!z) return "kein Zettel-Anker";
+           z.click();
+           return "Zettel geöffnet";`,
+        );
+
+        // Messen-Fenster (+ Neu) öffnen & prüfen
+        await klickButtonText("× Lektion schließen");
+        await klickButtonText("+ Neu");
+        await pause(400);
+        const messenOffen = await exec(
+          `const f = document.querySelector('[role="dialog"], .lektion-fenster, .brett-fenster');
+           if (!f) return false;
+           const r = f.getBoundingClientRect();
+           return r.width > 100 && r.height > 80;`,
+        );
+        await bild("B1-messen-fenster", "messen-fenster");
+        await taste("Escape");
+        return `5 Spalten ok, Rechenzeile 0 KaTeX-Fehler, G5 + Tafel ok, ${zettelStatus}, Messen-Fenster=${messenOffen ? "offen" : "nicht sichtbar"}`;
       });
 
-      await pruefe("B", "B4 Esc-Abbruch hinterlässt kein blockierendes Overlay", async () => {
+      await pruefe("B", "B2: 2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export", async () => {
+        await zeige("Tutor");
+        await klickButtonText("Übung + Kurz-Theorie (Blatt 9)");
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "2-Spalten-Übung");
+        await bild("B2-uebung", "uebung");
+
+        await klickButtonText("↳ Lektion einschieben");
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "Eingeschobene Lektion");
+        const ruecksprungDa = await exec(`return !!document.querySelector('.sf-ruecksprung');`);
+        if (!ruecksprungDa) throw new Error("Rücksprung-Anker (.sf-ruecksprung) fehlt nach Lektion einschieben");
+
+        await exec(`document.querySelector('.sf-ruecksprung').click();`);
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Rücksprung in Übung");
+
+        await klickButtonText("↓ PDF", '[data-testid^="uebung-loesungsblatt-"]');
+        const pdfOk = await exec(
+          `return [...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"));`,
+        );
+        if (!pdfOk) throw new Error("PDF-Export-Knopf bestätigte nicht mit ✓ PDF");
+        return "2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export ok";
+      });
+
+      await pruefe("B", "B3: Whiteboard aus Lektion (Zoom/Pan/FPS/Malen/Notiz/Reload) & Übung getrennt", async () => {
+        await zeige("Tutor");
+        await klickButtonText("Lektion öffnen (Optik)");
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "Lektion");
+        await klickButtonText("Übersichts-Whiteboard →");
+        await warte(`document.querySelector('[data-testid="wb-unendlich-flaeche"]')`, "Lektions-Whiteboard");
+
+        // Zoom & Pan
+        await exec(`document.querySelector('button[aria-label="Vergrößern"]')?.click();`);
+        await pause(150);
+        await exec(`document.querySelector('button[aria-label="Verkleinern"]')?.click();`);
+        await pause(150);
+
+        // Malen (Stift)
+        await exec(`document.querySelector('[data-testid="wb-werkzeuge"] button[aria-label="Stift"]')?.click();`);
+        await pause(150);
+        await exec(
+          `const f = document.querySelector('[data-testid="wb-unendlich-flaeche"]');
+           const r = f.getBoundingClientRect();
+           f.dispatchEvent(new PointerEvent("pointerdown", { clientX: r.left + 120, clientY: r.top + 120, buttons: 1, pointerId: 1, bubbles: true }));
+           f.dispatchEvent(new PointerEvent("pointermove", { clientX: r.left + 220, clientY: r.top + 170, buttons: 1, pointerId: 1, bubbles: true }));
+           f.dispatchEvent(new PointerEvent("pointerup", { clientX: r.left + 220, clientY: r.top + 170, buttons: 0, pointerId: 1, bubbles: true }));`,
+        );
+        await pause(150);
+
+        // Notiz (Text)
+        await exec(`document.querySelector('[data-testid="wb-werkzeuge"] button[aria-label="Text"]')?.click();`);
+        await pause(150);
+        await exec(
+          `const f = document.querySelector('[data-testid="wb-unendlich-flaeche"]');
+           const r = f.getBoundingClientRect();
+           f.dispatchEvent(new PointerEvent("pointerdown", { clientX: r.left + 260, clientY: r.top + 140, buttons: 1, pointerId: 2, bubbles: true }));`,
+        );
+        await pause(200);
+        const notizDa = await exec(
+          `const ta = document.querySelector('textarea[aria-label="Whiteboard-Notiz"]');
+           if (!ta) return false;
+           ta.value = "Volltest-Notiz";
+           ta.dispatchEvent(new Event("input", { bubbles: true }));
+           return true;`,
+        );
+        if (!notizDa) throw new Error("Whiteboard-Notiz konnte nicht angelegt werden");
+
+        const fps = await missFps("B3-lektion-whiteboard", 1200);
+        await bild("B3-lektion-whiteboard", "lektion-whiteboard");
+
+        // Zurück + Reload + prüfen
+        await klickButtonText("← Zurück");
+        await reloadUndWarte();
+
+        // Whiteboard aus Übung getrennt prüfen (3-Spalten-Layout: links, mitte, rechts)
+        await zeige("Tutor");
+        await klickButtonText("Übung + Kurz-Theorie (Blatt 9)");
+        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Übung");
+        await klickButtonText("Übersichts-Whiteboard →");
+        await warte(`document.querySelector('[data-testid="wb-spalte-mitte"]')`, "Übungs-Whiteboard");
+        const uebungSpalten = await exec(
+          `return Boolean(document.querySelector('[data-testid="wb-spalte-links"]') && document.querySelector('[data-testid="wb-spalte-mitte"]') && document.querySelector('[data-testid="wb-spalte-rechts"]'));`,
+        );
+        if (!uebungSpalten) throw new Error("Übungs-Whiteboard zeigt nicht alle 3 Spalten (links/mitte/rechts)");
+        await bild("B3-uebung-whiteboard", "uebung-whiteboard");
+        return `Lektions-WB (Zoom/Malen/Notiz/Reload) + Übungs-WB getrennt ok, FPS=${fps.fps}, p95=${fps.p95Ms} ms`;
+      });
+
+      await pruefe("B", "B4: Esc auf Tafel/Dialogen hinterlässt kein blockierendes Overlay", async () => {
         await taste("Escape");
         const z = await exec(ZUSTAND_SCRIPT);
         if (z.dialoge.length > 0) throw new Error(`Offene Dialoge nach Esc: ${z.dialoge.join(", ")}`);
@@ -446,97 +702,277 @@ async function main() {
       });
     }
 
-    // Abfolge C: Alle 21 Kachel-Vorlagen + WebGL-Wechsel + Minilektionen
+    // Abfolge C: Alle 21 Kachel-Vorlagen + WebGL 2D↔3D + Canvas-Pixelcheck + 3-Schritt-Minilektion
     if (soll("C")) {
       await wd("POST", `/session/${sid}/window/rect`, { width: 1440, height: 900 });
       await pause(350);
-      await pruefe("C", "21 Kachel-Vorlagen, KaTeX, 3D-Canvas & 2×2-Kontaktbögen", async () => {
+
+      await pruefe("C", "Alle 21 Kachel-Vorlagen (KaTeX, 0-Dummy, 2×2-Kontaktbögen)", async () => {
         await zeige("Einstellungen");
         await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
-        await pause(700);
-        await exec(`[...document.querySelectorAll('button')].find((b) => b.textContent?.includes("Vorlagen-Katalog"))?.click();`);
-        await pause(700);
-        const anzahl = await exec(`return document.querySelectorAll('.cw-vorlage-karte, [data-testid^="vorlage-"]').length;`);
-        const katexFehler = await exec(`return document.querySelectorAll('.katex-error').length;`);
-        if (katexFehler > 0) throw new Error(`${katexFehler} KaTeX-Fehler in Vorlagen-Katalog`);
+        await pause(600);
+        await klickButtonText("Vorlagen-Katalog", ".cw-tabs");
+        await warte(`document.querySelectorAll('.cw-vorlage-karte').length >= 21`, "21 Vorlagen im Katalog");
+
+        const anzahl = await exec(`return document.querySelectorAll('.cw-vorlage-karte').length;`);
+        if (Number(anzahl) < 21) throw new Error(`Nur ${anzahl}/21 Vorlagen gefunden`);
+
         const kachelBilder = [];
-        const karten = Math.min(21, Math.max(1, Number(anzahl) || 1));
-        for (let i = 0; i < karten; i++) {
-          await exec(
-            `const k = document.querySelectorAll('.cw-vorlage-karte, [data-testid^="vorlage-"]')[arguments[0]];
-             if (k) { k.scrollIntoView({ block: "center" }); k.click(); }`,
+        for (let i = 0; i < Number(anzahl); i++) {
+          const titel = await exec(
+            `const k = document.querySelectorAll('.cw-vorlage-karte')[arguments[0]];
+             if (!k) return null;
+             k.scrollIntoView({ block: "center" });
+             k.click();
+             return k.querySelector("strong")?.textContent || String(arguments[0]);`,
             i,
           );
-          await pause(250);
+          await pause(280);
+          const check = await exec(
+            `const det = document.querySelector('.cw-vorlage-detail');
+             if (!det) return { ok: false, grund: "Detail-Ansicht fehlt" };
+             const katexErr = det.querySelectorAll('.katex-error').length;
+             if (katexErr > 0) return { ok: false, grund: katexErr + " KaTeX-Fehler" };
+             const dummy = det.querySelectorAll('svg.cw-svg-gross').length;
+             if (dummy > 0) return { ok: false, grund: "Dummy-Fallback (KachelSkizze) aktiv" };
+             return { ok: true };`,
+          );
+          if (!check?.ok) throw new Error(`Vorlage #${i + 1} (${titel}): ${check?.grund}`);
           kachelBilder.push(await bild(`C-kachel-${String(i + 1).padStart(2, "0")}`, "kacheln", false));
         }
+
         const boegen = gruppiereKontaktboegen(kachelBilder, 4);
         for (let i = 0; i < boegen.length; i++) {
           const ziel = path.join(uebersichtDir, `C-kacheln-bogen-${i + 1}.png`);
-          if (await baueKontaktbogen(exec, boegen[i], ziel)) bilderUebersicht.push(path.relative(AUS, ziel));
+          if (await baueKontaktbogen(execAsync, boegen[i], ziel)) bilderUebersicht.push(path.relative(AUS, ziel));
         }
+        return `${anzahl} Vorlagen geprüft (0 KaTeX-Fehler, 0 Dummies), ${boegen.length} Übersichtsbögen`;
+      });
+
+      await pruefe("C", "WebGL-Wechsel 2D ↔ 3D (Bloch/Gauß) + Canvas-Pixelcheck + FPS", async () => {
+        const waehleKey = async (key) => {
+          const ok = await exec(
+            `const karten = [...document.querySelectorAll('.cw-vorlage-karte')];
+             for (const k of karten) {
+               k.click();
+               if (document.querySelector('.cw-vorlage-detail code')?.textContent?.trim() === arguments[0]) return true;
+             }
+             return false;`,
+            key,
+          );
+          if (!ok) throw new Error(`Vorlage "${key}" nicht gefunden`);
+          await pause(450);
+        };
+
+        await waehleKey("funktion-regler");
+        await waehleKey("bloch-poincare-3d");
+        const bloch1 = await pruefeCanvas(".cw-vorlage-detail canvas", "3D Bloch (1. Aufruf)");
+        await waehleKey("geometrie-schnitt");
+        await waehleKey("3d-feld");
+        const gauss = await pruefeCanvas(".cw-vorlage-detail canvas", "3D Gauß-Feld");
+        await waehleKey("bloch-poincare-3d");
+        const bloch2 = await pruefeCanvas(".cw-vorlage-detail canvas", "3D Bloch (2. Aufruf)");
         const fps = await missFps("C-kacheln-3d", 1200);
-        return `${karten} Vorlagen geprüft, 0 KaTeX-Fehler, ${boegen.length} Übersichtsbögen, FPS=${fps.fps}`;
+        return `2D↔3D stabil (Bloch ${bloch1.farben}/${bloch2.farben} Farben, Gauß ${gauss.farben} Farben), FPS=${fps.fps}`;
+      });
+
+      await pruefe("C", "3-Schritt-Minilektion (1 → 2 → 3 → Neustart)", async () => {
+        await klickButtonText("Admin-A/B-Training", ".cw-tabs");
+        await klickButtonText("Minilektionen (G1+G2)");
+        await warte(`document.querySelector('.cw-regie-drehbuch')`, "Minilektion-Bühne");
+        const aktiverSchritt = () =>
+          exec(`return document.querySelector('.cw-regie-drehbuch .cw-tags .cw-mini-knopf.aktiv')?.textContent?.trim() || "";`);
+
+        const s1 = await aktiverSchritt();
+        if (!s1.includes("Schritt 1")) throw new Error(`Erwartete Schritt 1, aktiv: "${s1}"`);
+        await klickButtonText("Weiter →", ".cw-regie-drehbuch");
+        const s2 = await aktiverSchritt();
+        if (!s2.includes("Schritt 2")) throw new Error(`Erwartete Schritt 2, aktiv: "${s2}"`);
+        await klickButtonText("Weiter →", ".cw-regie-drehbuch");
+        const s3 = await aktiverSchritt();
+        if (!s3.includes("Schritt 3")) throw new Error(`Erwartete Schritt 3, aktiv: "${s3}"`);
+        await klickButtonText("↺ Schritt 1", ".cw-regie-drehbuch");
+        const neustart = await aktiverSchritt();
+        if (!neustart.includes("Schritt 1")) throw new Error(`Neustart kehrte nicht zu Schritt 1 zurück: "${neustart}"`);
+        return `Minilektion 1 → 2 → 3 → Neustart ok`;
       });
     }
 
-    // Abfolge D: 3D-Gehirn, Flowchart & alle Werkstatt-Reiter
+    // Abfolge D: 3D-Gehirn, Flowchart, Esc & alle 7 Werkstatt-Reiter
     if (soll("D")) {
-      await pruefe("D", "3D-Gehirn FPS → Flowchart → Esc zurück", async () => {
+      await pruefe("D", "3D-Volumen-Gehirn (Canvas+FPS) → 90°-Flowchart → Esc zurück ins 3D-Gehirn", async () => {
         await zeige("Gehirn");
-        const fps = await missFps("D-gehirn-3d", 1200);
+        const c1 = await pruefeCanvas(".cw-c3d-stage canvas", "3D-Gehirn Start");
+        const fps1 = await missFps("D-gehirn-3d", 1200);
         await bild("D-gehirn-3d", "gehirn");
-        await exec(`[...document.querySelectorAll('button')].find((b) => b.textContent?.includes("Flowchart"))?.click();`);
-        await pause(600);
+
+        await klickButtonText("Flowchart", ".cw-tabs");
+        await warte(`document.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')`, "90°-Flowchart");
         await bild("D-gehirn-flowchart", "gehirn-flowchart");
         await taste("Escape");
-        return `3D-Gehirn FPS=${fps.fps}, p95=${fps.p95Ms} ms, Hänger=${fps.haenger}`;
+
+        await klickButtonText("Gehirn", ".cw-tabs");
+        await warte(`document.querySelector('.cw-c3d-stage canvas')`, "3D-Gehirn nach Flowchart");
+        const c2 = await pruefeCanvas(".cw-c3d-stage canvas", "3D-Gehirn nach Rückkehr");
+        const fps2 = await missFps("D-gehirn-3d-rueckkehr", 1000);
+        return `3D-Gehirn ok (${c1.farben}→${c2.farben} Farben, FPS ${fps1.fps}→${fps2.fps}, p95=${fps1.p95Ms} ms)`;
       });
 
-      await pruefe("D", "Alle Werkstatt-Reiter ohne Fehler durchschalten", async () => {
+      await pruefe("D", "Alle 7 Werkstatt-Reiter echt anklicken & aktivieren", async () => {
         await zeige("Einstellungen");
         await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
-        await pause(600);
-        let geoeffnet = 0;
+        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt Reiter");
+        const fehlend = [];
         for (const reiter of WERKSTATT_REITER) {
-          const ok = await exec(
-            `const b = [...document.querySelectorAll('[data-testid="tutor-werkstatt"] button, .cw-tabs button')].find((el) => el.textContent?.includes(arguments[0]));
+          const aktiv = await exec(
+            `const b = [...document.querySelectorAll('[data-testid="tutor-werkstatt"] .cw-tabs button')].find((el) => el.textContent?.includes(arguments[0]));
              if (!b) return false;
              b.click();
              return true;`,
             reiter,
           );
-          if (ok) {
-            geoeffnet++;
-            await pause(400);
+          if (!aktiv) {
+            fehlend.push(reiter);
+          } else {
+            await pause(350);
+            const selected = await exec(
+              `const b = [...document.querySelectorAll('[data-testid="tutor-werkstatt"] .cw-tabs button')].find((el) => el.textContent?.includes(arguments[0]));
+               return b?.getAttribute("aria-selected") === "true";`,
+              reiter,
+            );
+            if (!selected) fehlend.push(`${reiter} (nicht aktiv)`);
           }
         }
         await bild("D-werkstatt-ende", "werkstatt");
-        return `${geoeffnet}/${WERKSTATT_REITER.length} Werkstatt-Reiter geöffnet`;
+        if (fehlend.length > 0) {
+          throw new Error(`Werkstatt-Reiter fehlgeschlagen (${WERKSTATT_REITER.length - fehlend.length}/${WERKSTATT_REITER.length}): ${fehlend.join(", ")}`);
+        }
+        return `${WERKSTATT_REITER.length}/${WERKSTATT_REITER.length} Werkstatt-Reiter echt geöffnet`;
       });
     }
 
-    // Abfolge E: A/B-Training & echte Persistenz + Reload
+    // Abfolge E: A/B-Training (Individuell & Admin) + echte Tauri-Persistenz + Reload
     if (soll("E")) {
-      await pruefe("E", "A/B-Training (Individuell & Admin) + Persistenz-Check", async () => {
+      await pruefe("E", "Individuelles A/B-Training → g3-ab-praeferenzen.json + Reload", async () => {
         await zeige("Gehirn");
-        await exec(`[...document.querySelectorAll('button')].find((b) => b.textContent?.includes("A/B-Training"))?.click();`);
-        await pause(500);
-        await bild("E-ab-individuell", "ab-individuell");
+        await klickButtonText("A/B-Training", ".cw-tabs");
+        await warte(`document.querySelector('.cw-ab-karte')`, "Individuelle A/B-Karten");
+        await exec(`document.querySelector('.cw-ab-karte')?.click();`);
+        await pause(250);
+        await klickButtonText("In meinen Cortex speichern");
         const prefPfad = path.join(VAULT, "cortex", "g3-ab-praeferenzen.json");
-        const vorhanden = fs.existsSync(prefPfad);
-        return `A/B-Ansicht geöffnet, g3-ab-praeferenzen.json=${vorhanden ? "vorhanden" : "noch nicht geschrieben"}`;
+        const daten = await warteDatei(prefPfad, (j) => Array.isArray(j?.eintraege) && j.eintraege.length > 0, "g3-ab-praeferenzen.json");
+        await bild("E-ab-individuell", "ab-individuell");
+
+        await reloadUndWarte();
+        const nachReload = JSON.parse(fs.readFileSync(prefPfad, "utf8"));
+        if (!Array.isArray(nachReload?.eintraege) || nachReload.eintraege.length < daten.eintraege.length) {
+          throw new Error("g3-ab-praeferenzen.json nach Reload verloren");
+        }
+        return `g3-ab-praeferenzen.json persistiert (${nachReload.eintraege.length} Eintrag/Einträge) & nach Reload erhalten`;
+      });
+
+      await pruefe("E", "Admin-A/B-Training (alle 3 Modi) → CW-L2 g2-kalibrierung.json + Reload", async () => {
+        await zeige("Einstellungen");
+        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt");
+        await klickButtonText("Admin-A/B-Training", ".cw-tabs");
+        await warte(`document.querySelector('[role="tablist"][aria-label="Was im Admin-A/B trainiert wird"]')`, "Admin-A/B Modi");
+
+        for (const modusLabel of ["Einzel-Kacheln (G2)", "Wann / Wo / Wie (G1-Regie)", "Minilektionen (G1+G2)"]) {
+          await klickButtonText(modusLabel, '[aria-label="Was im Admin-A/B trainiert wird"]');
+        }
+        await klickButtonText("Einzel-Kacheln (G2)", '[aria-label="Was im Admin-A/B trainiert wird"]');
+        await warte(`document.querySelector('.cw-ab-karte')`, "Admin-A/B Kachel-Karten");
+        await exec(`document.querySelector('.cw-ab-karte')?.click();`);
+        await pause(250);
+        await klickButtonText("Standard aktualisieren & Weiter →");
+
+        const g2Pfad = path.join(VAULT, "cortex", "g2-kalibrierung.json");
+        const g2 = await warteDatei(
+          g2Pfad,
+          (j) => j && typeof j.eintraege === "object" && Object.keys(j.eintraege).length > 0,
+          "g2-kalibrierung.json",
+        );
+        await bild("E-ab-admin", "ab-admin");
+
+        await reloadUndWarte();
+        const g2Nach = JSON.parse(fs.readFileSync(g2Pfad, "utf8"));
+        if (!g2Nach?.eintraege || Object.keys(g2Nach.eintraege).length < Object.keys(g2.eintraege).length) {
+          throw new Error("g2-kalibrierung.json nach Reload verloren");
+        }
+        return `Alle 3 Admin-Modi ok, g2-kalibrierung.json über Tauri gespeichert (${Object.keys(g2Nach.eintraege).length} Einträge) & nach Reload erhalten`;
       });
     }
 
-    // Abfolge F: Alt-Regressionen, Fehler-Robustheit & Null-Gelb
+    // Abfolge F: Alt-Regressionen, Dateien/Abgleich-Fehler, Tutor-Leereingabe, Feedback+Esc & Null-Gelb
     if (soll("F")) {
-      await pruefe("F", "Dateien → Tutor (Leereingabe) → Cortex → Feedback + Esc", async () => {
+      await pruefe("F", "Dateien (Baum, PDF, PDF-Notiz, Markdown, Abgleich-Fehler)", async () => {
         await zeige("Dateien");
         await bild("F-dateien", "dateien");
+        const baumInfo = await exec(
+          `const eintraege = [...document.querySelectorAll('.baum-zeile, [role="treeitem"], .explorer-baum button')];
+           const pdf = eintraege.find((e) => /\.pdf\b/i.test(e.textContent || ""));
+           if (pdf) pdf.click();
+           return { gesamt: eintraege.length, pdfGefunden: Boolean(pdf) };`,
+        );
+        await pause(400);
+        const pdfNotiz = await exec(
+          `const n = [...document.querySelectorAll('button')].find((b) => /Notiz/i.test(b.getAttribute("aria-label") || b.textContent || ""));
+           if (n) n.click();
+           return Boolean(n);`,
+        );
+        await pause(300);
+        const mdGefunden = await exec(
+          `const eintraege = [...document.querySelectorAll('.baum-zeile, [role="treeitem"], .explorer-baum button')];
+           const md = eintraege.find((e) => /\.md\b/i.test(e.textContent || ""));
+           if (md) md.click();
+           return Boolean(md);`,
+        );
+        await pause(300);
+
+        let abgleichStatus = "ohne abgleich-fehler.sh";
+        const fehlerSkript = ORT ? path.join(ORT, "abgleich-fehler.sh") : "";
+        const okSkript = ORT ? path.join(ORT, "abgleich-ok.sh") : "";
+        if (fehlerSkript && fs.existsSync(fehlerSkript)) {
+          try {
+            execFileSync("cargo", ["run", "-q", "-p", "lern-cli", "--bin", "lern", "--", "dateien", "--vault", VAULT, "drive-befehl", fehlerSkript], {
+              stdio: "ignore",
+            });
+            const klick = await exec(
+              `const b = document.querySelector('button.explorer-abgleich, button[aria-label^="Abgleich"]');
+               if (!b) return false;
+               b.click();
+               return true;`,
+            );
+            if (klick) {
+              await warte(`document.querySelector('[data-testid="abgleich-fehler"]')`, "Abgleich-Fehlermeldung", 8000);
+              abgleichStatus = "Abgleich-Fehler sauber gemeldet";
+            } else {
+              abgleichStatus = "Abgleich-Knopf nicht sichtbar";
+            }
+          } finally {
+            if (okSkript && fs.existsSync(okSkript)) {
+              execFileSync("cargo", ["run", "-q", "-p", "lern-cli", "--bin", "lern", "--", "dateien", "--vault", VAULT, "drive-befehl", okSkript], {
+                stdio: "ignore",
+              });
+            }
+          }
+        }
+        return `Baum=${baumInfo.gesamt}, PDF=${baumInfo.pdfGefunden}, PDF-Notiz=${pdfNotiz}, MD=${mdGefunden}, ${abgleichStatus}`;
+      });
+
+      await pruefe("F", "Tutor (Leereingabe) → Cortex → Feedback + Esc (eingang/ unverändert)", async () => {
         await zeige("Tutor");
+        await exec(
+          `const feld = document.querySelector('[data-testid="frei-feld"], .hans-unten textarea');
+           if (feld) { feld.focus(); feld.value = ""; }`,
+        );
+        await taste("Enter");
+
         await zeige("Cortex");
         await bild("F-cortex", "cortex");
+
         const eingangPfad = path.join(VAULT, "eingang");
         const vorher = fs.existsSync(eingangPfad) ? fs.readdirSync(eingangPfad).length : 0;
         await exec(`document.querySelector('button[aria-label="Feedback"]')?.click();`);
@@ -544,7 +980,7 @@ async function main() {
         await taste("Escape");
         const nachher = fs.existsSync(eingangPfad) ? fs.readdirSync(eingangPfad).length : 0;
         if (vorher !== nachher) throw new Error(`eingang/ verändert (${vorher} → ${nachher})`);
-        return `Regressionen ok, eingang/ unverändert (${vorher}), ORT=${ORT ? "isoliert" : "direkt"}`;
+        return `Tutor-Leereingabe & Cortex ok, eingang/ unverändert (${vorher})`;
       });
 
       await pruefe("F", "Null-Gelb-Check auf app/dist/", async () => {

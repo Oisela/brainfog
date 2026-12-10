@@ -16,7 +16,7 @@ NULL_GELB_REGEX='DevLeiste|DevPfade|DEMO ·|sf-dev-demo|data-kachel-grenze'
 
 # Guard: never allow a non-empty vault without "test": true in vault.json.
 nur_testvault() {
-  [ -z "$(ls -A "$1" 2>/dev/null)" ] || grep -q '"test": true' "$1/vault.json" 2>/dev/null \
+  [ -z "$(ls -A "$1" 2>/dev/null)" ] || grep -qE '"test"[[:space:]]*:[[:space:]]*true' "$1/vault.json" 2>/dev/null \
     || { echo "$1 ist kein Test-Vault, Abbruch." >&2; return 2; }
 }
 
@@ -48,11 +48,13 @@ selbsttest() {
   t=$(mktemp -d)
   trap 'rm -rf "$t"' RETURN
 
-  # 1. Vault guard: empty & test vault pass, real vault rejected.
+  # 1. Vault guard: empty, spaced & compact test vaults pass; real vault rejected.
   nur_testvault "$t/leer" || { echo "Selbsttest: leerer Ordner abgelehnt" >&2; return 1; }
-  mkdir -p "$t/testvault" "$t/echtvault"
+  mkdir -p "$t/testvault" "$t/testvault-kompakt" "$t/echtvault"
   echo '{"test": true}' >"$t/testvault/vault.json"
   nur_testvault "$t/testvault" || { echo "Selbsttest: Test-Vault abgelehnt" >&2; return 1; }
+  printf '{"id":"post-release-test","name":"Post-Release-Test","test":true}\n' >"$t/testvault-kompakt/vault.json"
+  nur_testvault "$t/testvault-kompakt" || { echo "Selbsttest: kompakter Test-Vault abgelehnt" >&2; return 1; }
   echo '{"id": "real"}' >"$t/echtvault/vault.json"
   ! nur_testvault "$t/echtvault" 2>/dev/null || { echo "Selbsttest: echter Vault angenommen" >&2; return 1; }
 
@@ -148,7 +150,7 @@ command -v xvfb-run >/dev/null || { echo "xvfb-run fehlt: sudo apt install xvfb"
 
 mkdir -p "$TMP/vault" "$TMP/daten" "$TMP/xdg/data" "$TMP/xdg/config" "$TMP/xdg/cache" "$TMP/xdg/runtime"
 chmod 700 "$TMP/xdg/runtime"
-printf '{"id":"post-release-test","name":"Post-Release-Test","test":true}\n' >"$TMP/vault/vault.json"
+printf '{"id":"post-release-test","name":"Post-Release-Test","test": true}\n' >"$TMP/vault/vault.json"
 nur_testvault "$TMP/vault"
 
 LOG="$TMP/app-stderr.log"

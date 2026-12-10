@@ -60,3 +60,20 @@ test("In-Page-Skripte sind gültiges JavaScript", () => {
   assert.doesNotThrow(() => new Function(FPS_MESS_SCRIPT));
   assert.doesNotThrow(() => new Function(ZUSTAND_SCRIPT));
 });
+
+test("FEHLERFANG_SCRIPT: zyklische Objekte in console.error crashen nicht", () => {
+  const mockWin = { addEventListener() {} };
+  const origCalls = [];
+  const mockConsole = { error: (...args) => origCalls.push(args) };
+  const init = new Function("window", "console", FEHLERFANG_SCRIPT);
+  init(mockWin, mockConsole);
+
+  const zyklisch = { name: "dom" };
+  zyklisch.self = zyklisch;
+  assert.doesNotThrow(() => mockConsole.error("kaputt", zyklisch, new Error("boom"), null));
+  assert.equal(mockWin.__lernTestFehler.length, 1);
+  assert.equal(mockWin.__lernTestFehler[0].quelle, "console.error");
+  assert.match(mockWin.__lernTestFehler[0].nachricht, /kaputt .*\[object Object\] boom null/);
+  assert.equal(origCalls.length, 1);
+});
+

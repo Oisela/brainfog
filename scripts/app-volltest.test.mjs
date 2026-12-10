@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  baueKontaktbogen,
+  CANVAS_PIXELCHECK_SCRIPT,
   erstelleBericht,
   formatiereBerichtMd,
   gruppiereKontaktboegen,
+  KONTAKTBOGEN_SCRIPT,
   pruefeNullGelb,
 } from "./app-volltest.mjs";
 
@@ -67,3 +70,39 @@ test("erstelleBericht & formatiereBerichtMd: fasst Erfolg/Fehler, FPS, Geometrie
   assert.equal(fehlerBericht.zusammenfassung.fehlgeschlagen, 1);
   assert.match(formatiereBerichtMd(fehlerBericht), /FEHLGESCHLAGEN/);
 });
+
+test("KONTAKTBOGEN_SCRIPT & CANVAS_PIXELCHECK_SCRIPT: gültiges JS mit WebDriver-Async-Callback", () => {
+  assert.doesNotThrow(() => new Function(KONTAKTBOGEN_SCRIPT));
+  assert.match(KONTAKTBOGEN_SCRIPT, /arguments\[arguments\.length - 1\]/);
+  assert.match(KONTAKTBOGEN_SCRIPT, /done\(\{\s*ok:\s*false/);
+  assert.doesNotThrow(() => new Function(CANVAS_PIXELCHECK_SCRIPT));
+  assert.match(CANVAS_PIXELCHECK_SCRIPT, /arguments\[arguments\.length - 1\]/);
+});
+
+test("baueKontaktbogen: nutzt execAsync-Callback und schreibt PNG-Datei", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "volltest-kb-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const q1 = path.join(dir, "a.png");
+  const ziel = path.join(dir, "bogen.png");
+  fs.writeFileSync(q1, Buffer.from("fake-png"));
+
+  const payload = Buffer.alloc(128, 0x42).toString("base64");
+  let aufrufSkript = "";
+  let aufrufLabels = [];
+  const ok = await baueKontaktbogen(
+    async (script, bilder, labels) => {
+      aufrufSkript = script;
+      aufrufLabels = labels;
+      assert.equal(bilder.length, 1);
+      return { ok: true, data: payload };
+    },
+    [q1],
+    ziel,
+  );
+  assert.equal(ok, true);
+  assert.equal(aufrufSkript, KONTAKTBOGEN_SCRIPT);
+  assert.deepEqual(aufrufLabels, ["a"]);
+  assert.equal(fs.readFileSync(ziel).toString("base64"), payload);
+});
+

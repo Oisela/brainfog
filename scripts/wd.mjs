@@ -114,8 +114,15 @@ export const FEHLERFANG_SCRIPT = `
     });
   };
   const origError = console.error.bind(console);
+  const sicherText = (a) => {
+    if (a instanceof Error) return a.message;
+    if (typeof a === "object" && a !== null) {
+      try { return JSON.stringify(a); } catch { return String(a); }
+    }
+    return String(a);
+  };
   console.error = (...args) => {
-    log("console.error", args.map((a) => (a instanceof Error ? a.message : typeof a === "object" ? JSON.stringify(a) : String(a))).join(" "));
+    log("console.error", args.map(sicherText).join(" "));
     return origError(...args);
   };
   window.addEventListener("error", (ev) => {
