@@ -1033,7 +1033,7 @@
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
 @media (min-width: 1000px) {
-  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button,
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button:not(.hans-kachel-knopf),
   .shell:has(> .hans-unten.hans-seite) .hans-antwort-zeigen {
     display: none;
   }
@@ -1054,4 +1054,523 @@
   height: var(--knopf-h-klein);
   min-height: 0;
   padding: 0;
+}
+
+/* ---- HTML-Kachel-Bühne directly inside the top half of the real Tutor side column ---- */
+.hans-kachel-knopf {
+  min-height: 0;
+  height: 24px;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hans-kachel-knopf:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.hans-kachel-knopf.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.hans-kachel-buehne {
+  flex: 0 0 var(--hans-kachel-h, 62%);
+  width: 100%;
+  min-height: 210px;
+  max-height: 82%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  overflow: hidden;
+}
+.hans-kachel-buehne.fokus {
+  flex: 1 1 auto;
+  max-height: none;
+}
+.hans-unten:has(> .hans-kachel-buehne) .hans-karte {
+  flex: 1 1 0;
+  min-height: 110px;
+}
+/* Voice/Focus mode: shrink the chat below to a slim ~84 px strip so the Tutor's last 1–2 sentences stay readable. */
+.hans-unten:has(> .hans-kachel-buehne.fokus) .hans-karte {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: 86px;
+}
+.hans-unten:has(> .hans-kachel-buehne.fokus) .hans-karte-kopf {
+  display: none;
+}
+@media (min-width: 1000px) {
+  .shell:has(> .hans-unten.hans-seite) .hans-unten:has(> .hans-kachel-buehne) .hans-karte-kopf {
+    padding-left: var(--s3);
+  }
+}
+
+.hans-kachel-kopf {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-height: calc(var(--knopf-h-klein) + var(--s2));
+  padding: var(--s2) var(--s2) var(--s2) calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+.hans-kachel-titelgruppe {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.hans-kachel-kontext {
+  flex: none;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--faint);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hans-kachel-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  color: var(--ink);
+}
+.hans-kachel-zaehler {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.hans-kachel-aktionen {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.hans-kachel-mini {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 0;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-s);
+  line-height: 1;
+  cursor: pointer;
+}
+.hans-kachel-mini:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.hans-kachel-mini:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.hans-kachel-pill {
+  min-height: 0;
+  height: 24px;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hans-kachel-pill:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.hans-kachel-pill.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.hans-kachel-mitte {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.hans-kachel-flaeche {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--s2) var(--s3);
+}
+/* Brainfog's real Tutor mouse (`brett/Zeichen.tsx` polygon) gliding smoothly across PDF ↔ Kachel */
+.hans-tutor-maus-schicht {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-schwebend);
+  pointer-events: none;
+  overflow: hidden;
+}
+.hans-tutor-maus-ort {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transition: transform 600ms ease;
+}
+.hans-tutor-kreis {
+  position: absolute;
+  left: -46px;
+  top: -22px;
+  overflow: visible;
+}
+.hans-tutor-kreis ellipse {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  animation: hans-kreis-zeichnen 500ms ease-out;
+}
+@keyframes hans-kreis-zeichnen {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+.hans-tutor-maus-svg {
+  position: relative;
+  display: block;
+  overflow: visible;
+  color: var(--due);
+}
+.hans-tutor-maus-svg polygon {
+  fill: currentColor;
+  stroke: var(--sheet);
+  stroke-width: 1.1;
+}
+.hans-kachel-zeiger-text {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  background: var(--accent-soft);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 35%, var(--rule));
+  font-size: var(--t-xs);
+  color: var(--ink);
+}
+.hans-kachel-iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+
+/* Vertical step dots along the right edge of the HTML tile stage */
+.hans-kachel-punkte {
+  flex: none;
+  width: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5625rem;
+  padding: var(--s2) 0;
+  border-left: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.hans-kachel-punkt {
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.hans-kachel-punkt:hover {
+  border-color: var(--accent);
+  transform: scale(1.2);
+}
+.hans-kachel-punkt.loesung {
+  border-radius: 3px;
+}
+.hans-kachel-punkt.aktiv {
+  height: 18px;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* Horizontal draggable splitter between HTML tile stage (top) and real Tutor chat (bottom) */
+.hans-kachel-trenner {
+  flex: none;
+  height: 9px;
+  cursor: row-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  background: var(--sheet);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+.hans-kachel-trenner::after {
+  content: "";
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--rule);
+}
+.hans-kachel-trenner:hover::after,
+.hans-kachel-trenner:focus-visible::after {
+  background: var(--accent);
+}
+
+/* Uniform, calm, compact tiles inside the stage (no oversized cards) */
+.hans-kachel-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+}
+.hans-kachel-karte h4 {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+.hans-kachel-badge-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-height: 24px;
+}
+.hans-kachel-badge {
+  padding: 0.125rem var(--s2);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+.hans-kachel-meta {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.hans-kachel-schritte {
+  margin: 0;
+  padding-left: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.hans-kachel-schritte li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.hans-kachel-schritte code {
+  display: block;
+  padding: 0.1875rem var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--ink);
+}
+.hans-kachel-ergebnis {
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+  font-size: var(--t-xs);
+  color: var(--ink);
+}
+.hans-kachel-formel {
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  text-align: center;
+  color: var(--ink);
+}
+.hans-kachel-punkte-liste {
+  margin: 0;
+  padding-left: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  color: var(--ink);
+}
+.hans-kachel-mc-voll {
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  color: var(--ink);
+}
+.hans-kachel-mc-frage {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ink);
+}
+.hans-kachel-mc-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.hans-kachel-mc-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 0;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  border-left-width: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-s);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.hans-kachel-mc-opt:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+}
+.hans-kachel-mc-opt.richtig {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 13%, var(--sheet));
+}
+.hans-kachel-mc-opt.falsch {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 13%, var(--sheet));
+}
+.hans-kachel-mc-nr {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule-stark);
+  background: var(--sheet);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.hans-kachel-mc-opt.richtig .hans-kachel-mc-nr {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.hans-kachel-mc-opt.falsch .hans-kachel-mc-nr {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-accent);
+}
+.hans-kachel-mc-feedback {
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  line-height: 1.35;
+}
+.hans-kachel-mc-feedback.richtig {
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.hans-kachel-mc-feedback.falsch {
+  color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--rule));
+  background: color-mix(in srgb, var(--bad) 10%, var(--paper));
+}
+
+/* Slim live context bar at the top of the Tutor column (shows active Lektion/Übung + return anchor) */
+.hans-kontext-leiste {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  padding: 0.3125rem 0.625rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--faint);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.hans-kontext-ort strong {
+  color: var(--ink);
+}
+
+.hans-kontext-zurueck {
+  min-height: 0;
+  min-width: 0;
+  height: 24px;
+  padding: 0 0.4375rem;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hans-kontext-zurueck:hover {
+  background: var(--accent);
+  color: var(--on-accent);
 }

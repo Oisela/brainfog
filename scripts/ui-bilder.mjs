@@ -100,6 +100,16 @@ async function bild(name, ansicht, breite, thema) {
 
 /** Hans' bar with its commands open: "/" typed into the field like a key, closed again with Escape. */
 async function befehleBild(name, ansicht, breite, thema) {
+  const geoeffnet = await js(
+    `const k = document.querySelector('[data-testid="dateien-tutor-klappen"][aria-expanded="false"]');
+     if (!k) return false;
+     k.click();
+     return true;`,
+  );
+  if (geoeffnet) {
+    await warte(`(document.querySelector('[data-testid="frei-feld"]')?.getBoundingClientRect().height ?? 0) > 0`, "Tutor-Feld sichtbar");
+    await pause(200);
+  }
   const feld = Object.values(await wd("POST", `/session/${sid}/element`, { using: "css selector", value: '[data-testid="frei-feld"]' }))[0];
   await wd("POST", `/session/${sid}/element/${feld}/value`, { text: "/" });
   await warte(`document.querySelector('.hans-befehle')`, "Befehle der Leiste");
@@ -114,6 +124,7 @@ async function befehleBild(name, ansicht, breite, thema) {
   console.log(`${name}: ${lage}`);
   await bild(name, ansicht, breite, thema);
   await wd("POST", `/session/${sid}/element/${feld}/value`, { text: "\uE00C" });
+  if (geoeffnet) await js(`document.querySelector('[data-testid="dateien-tutor-klappen"][aria-expanded="true"]')?.click();`);
 }
 
 /** Only the header, for before/after pictures of its parts. */
