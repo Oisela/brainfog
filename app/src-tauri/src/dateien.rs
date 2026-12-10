@@ -176,6 +176,28 @@ pub struct Abgleichstand {
     pub gesamt: usize,
 }
 
+fn abgleich_log_text(a: &Abgleich) -> String {
+    let mut text = a
+        .zeiten
+        .iter()
+        .map(|z| format!("{} {} ms", z.schritt, z.ms))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !a.fehler.is_empty() {
+        let fehler = a
+            .fehler
+            .iter()
+            .map(|f| format!("{}: {}", f.schritt, f.text))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if !text.is_empty() {
+            text.push_str(" — ");
+        }
+        text.push_str(&format!("Fehler: {fehler}"));
+    }
+    text
+}
+
 #[tauri::command]
 pub async fn dateien_abgleichen(
     app: tauri::AppHandle,
@@ -206,8 +228,8 @@ pub async fn dateien_abgleichen(
         )
     })
     .await?;
-    // Where the time of a slow sync goes (SY1): one line per run in the app log, which a release
-    // build can send (no console there).
+    // Where the time of a slow sync goes (SY1) and what failed (GF1): one line per run in the app
+    // log, which a release build can send (no console there).
     if let Ok(v) = crate::aktueller_vault(&app.state::<AppState>()) {
         lern_core::applog::schreibe(
             &v,
@@ -216,11 +238,7 @@ pub async fn dateien_abgleichen(
             } else {
                 "Abgleich"
             },
-            &a.zeiten
-                .iter()
-                .map(|z| format!("{} {} ms", z.schritt, z.ms))
-                .collect::<Vec<_>>()
-                .join(", "),
+            &abgleich_log_text(&a),
         );
     }
     // Like "Jetzt abgleichen": the sign shows the memory step's outcome instead of an old error.
@@ -514,6 +532,35 @@ mod tests {
     use super::*;
     use crate::open_vault;
     use lern_core::Vault;
+
+    #[test]
+    fn sync_log_line_includes_timings_and_failures() {
+        let mut a = Abgleich {
+            zeit: "2026-12-07T10:00:00+01:00".into(),
+            neu: vec![],
+            fehler: vec![],
+            gedaechtnis_aus: None,
+            zeiten: vec![
+                lern_core::dateien::AbgleichZeit {
+                    schritt: "drive".into(),
+                    ms: 4,
+                },
+                lern_core::dateien::AbgleichZeit {
+                    schritt: "gedaechtnis".into(),
+                    ms: 3266,
+                },
+            ],
+        };
+        assert_eq!(abgleich_log_text(&a), "drive 4 ms, gedaechtnis 3266 ms");
+        a.fehler.push(lern_core::dateien::fehler_einordnen(
+            "drive",
+            "no such host",
+        ));
+        assert_eq!(
+            abgleich_log_text(&a),
+            "drive 4 ms, gedaechtnis 3266 ms — Fehler: drive: no such host"
+        );
+    }
 
     #[test]
     fn lists_top_level_folders_without_hidden_ones() {

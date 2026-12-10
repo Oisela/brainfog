@@ -502,12 +502,20 @@ describe("Explorer", () => {
     expect(a.uebernehmen).toHaveBeenCalledWith("a", "id-00_Inbox/Blatt 5.pdf", "altpruefung", null);
   });
 
-  it("shows a failed step red beside the symbol and keeps the tree", async () => {
+  it("shows a failed step with plain reason, next step, collapsed Details and retry button, keeping the tree", async () => {
     const a = api();
     a.abgleichen.mockResolvedValueOnce({
       zeit: "2026-11-13T10:00:00",
       neu: [],
-      fehler: [{ schritt: "drive", text: "kein Netz" }],
+      fehler: [
+        {
+          schritt: "drive",
+          text: "dial tcp: lookup www.googleapis.com: no such host",
+          ursache: "kein_netz",
+          grund: "Keine Verbindung zum Internet.",
+          schritt_danach: "Verbindung prüfen und erneut versuchen.",
+        },
+      ],
       gedaechtnis_aus: null,
       zeiten: [],
     });
@@ -516,8 +524,73 @@ describe("Explorer", () => {
     const zeile = wurzel.querySelector("[data-testid=abgleich-zeile]")!;
     expect(zeile.textContent).toBe("Fehler: Google Drive");
     expect(zeile.className).toContain("fehler");
-    expect(zeile.getAttribute("title")).toBe("Google Drive: kein Netz");
+    expect(zeile.getAttribute("title")).toBe("Google Drive: dial tcp: lookup www.googleapis.com: no such host");
+    const box = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
+    expect(box.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Keine Verbindung zum Internet.");
+    expect(box.querySelector(".explorer-abgleich-schritt")?.textContent).toBe("Verbindung prüfen und erneut versuchen.");
+    const details = box.querySelector<HTMLDetailsElement>("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.querySelector("pre")?.textContent).toContain("dial tcp");
     expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
+    await klick(knopf("Erneut versuchen"));
+    expect(a.abgleichen).toHaveBeenCalledTimes(2);
+    expect(wurzel.querySelector("[data-testid=abgleich-fehler]")).toBeNull();
+  });
+
+  it("links to Einstellungen › Dateien when Google sign-in expired and keeps Details available", async () => {
+    const a = api();
+    a.abgleichen.mockResolvedValueOnce({
+      zeit: "2026-11-13T10:00:00",
+      neu: [],
+      fehler: [
+        {
+          schritt: "drive",
+          text: "invalid_grant",
+          ursache: "anmeldung_abgelaufen",
+          grund: "Anmeldung bei Google abgelaufen.",
+          schritt_danach: "In Einstellungen › Dateien neu verbinden.",
+        },
+      ],
+      gedaechtnis_aus: null,
+      zeiten: [],
+    });
+    await render(a);
+    await klick(knopf("Abgleich"));
+    const box = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
+    expect(box.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Anmeldung bei Google abgelaufen.");
+    const link = box.querySelector<HTMLAnchorElement>("a[href='#einstellungen/dateien']")!;
+    expect(link).not.toBeNull();
+    expect(link.textContent).toBe("Einstellungen › Dateien");
+    const authDetails = box.querySelector<HTMLDetailsElement>("details")!;
+    expect(authDetails).not.toBeNull();
+    expect(authDetails.open).toBe(false);
+    expect(authDetails.querySelector("pre")?.textContent).toContain("invalid_grant");
+
+    a.abgleichen.mockResolvedValueOnce({
+      zeit: "2026-11-13T10:01:00",
+      neu: [],
+      fehler: [
+        {
+          schritt: "drive",
+          text: "Job for rclone-gdrive-bisync.service failed",
+          ursache: "unbekannt",
+          grund: "Google Drive konnte nicht abgeglichen werden.",
+          schritt_danach: "Erneut versuchen oder Details ansehen.",
+        },
+      ],
+      gedaechtnis_aus: null,
+      zeiten: [],
+    });
+    await klick(knopf("Erneut versuchen"));
+    const unbekannt = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
+    expect(unbekannt.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Google Drive konnte nicht abgeglichen werden.");
+    expect(unbekannt.querySelector(".explorer-abgleich-schritt")?.textContent).toBe("Erneut versuchen oder Details ansehen.");
+    const details = unbekannt.querySelector<HTMLDetailsElement>("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")?.textContent).toBe("Details");
+    expect(details.querySelector("pre")?.textContent).toContain("Job for rclone-gdrive-bisync.service failed");
   });
 
   /** Opens the right-click menu of the tree row holding `name`. */

@@ -974,6 +974,19 @@ pub fn drive_befehl_setzen(v: &Vault, befehl: &[String]) -> Result<()> {
     write_json(&abgleich_datei(v), &d)
 }
 
+/// Classified cause of an [`AbgleichFehler`] so the UI can show a plain German reason and next step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AbgleichUrsache.ts"))]
+#[serde(rename_all = "snake_case")]
+pub enum AbgleichUrsache {
+    KeinNetz,
+    AnmeldungAbgelaufen,
+    OrdnerFehlt,
+    Zeitueberschreitung,
+    Unbekannt,
+}
+
 /// A step of [`abgleichen`] that failed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -981,7 +994,136 @@ pub fn drive_befehl_setzen(v: &Vault, befehl: &[String]) -> Result<()> {
 pub struct AbgleichFehler {
     /// `drive`, `gedaechtnis`, `einlesen` or `zeit`.
     pub schritt: String,
+    /// Raw error text (for expandable details and the app log).
     pub text: String,
+    pub ursache: AbgleichUrsache,
+    /// Plain German reason (one short sentence, no raw stderr).
+    pub grund: String,
+    /// Plain German next step for the user.
+    pub schritt_danach: String,
+}
+
+/// Classifies a raw sync error (`rclone`, `git`, `systemctl`, or folder scan) into a known cause
+/// with a plain German sentence and next step.
+pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
+    let t = text.to_lowercase();
+    let hat = |muster: &[&str]| muster.iter().any(|m| t.contains(m));
+
+    // Timeout before network so `dial tcp ... i/o timeout` is not reported as offline.
+    let ursache = if hat(&[
+        "timed out",
+        "timeout",
+        "deadline exceeded",
+        "zeitüberschreitung",
+        "zeitueberschreitung",
+        "operation too slow",
+        "low speed",
+    ]) {
+        AbgleichUrsache::Zeitueberschreitung
+    } else if hat(&[
+        "invalid_grant",
+        "token has been expired",
+        "token expired",
+        "oauth2: cannot fetch token",
+        "couldn't fetch token",
+        "failed to refresh token",
+        "re-authenticate",
+        "rclone config reconnect",
+        "unauthenticated",
+        "unauthorized",
+        "error: 401",
+        "error 401",
+        "http 401",
+        "authentication failed",
+        "could not read username",
+        "permission denied (publickey)",
+        "anmeldung abgelaufen",
+        "anmeldung fehlgeschlagen",
+    ]) {
+        AbgleichUrsache::AnmeldungAbgelaufen
+    } else if hat(&[
+        "no such host",
+        "temporary failure in name resolution",
+        "could not resolve host",
+        "failed to resolve",
+        "name or service not known",
+        "network is unreachable",
+        "network unreachable",
+        "no route to host",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "dial tcp",
+        "failed to connect",
+        "kein netz",
+        "keine verbindung",
+        "nicht erreichbar",
+    ]) {
+        AbgleichUrsache::KeinNetz
+    } else if !hat(&["shared object", "shared libraries", "unit "])
+        && hat(&[
+            "directory not found",
+            "dir not found",
+            "not a directory",
+            "no such file or directory",
+            "cannot find the path",
+            "path does not exist",
+            "directory does not exist",
+            "ordner fehlt",
+            "ordner nicht gefunden",
+            "ordner existiert nicht",
+            "object not found",
+        ])
+    {
+        AbgleichUrsache::OrdnerFehlt
+    } else {
+        AbgleichUrsache::Unbekannt
+    };
+
+    let (grund, schritt_danach) = match ursache {
+        AbgleichUrsache::KeinNetz => (
+            "Keine Verbindung zum Internet.",
+            "Verbindung prüfen und erneut versuchen.",
+        ),
+        AbgleichUrsache::AnmeldungAbgelaufen => match schritt {
+            "drive" => (
+                "Anmeldung bei Google abgelaufen.",
+                "In Einstellungen › Dateien neu verbinden.",
+            ),
+            "gedaechtnis" => (
+                "Anmeldung für das Gedächtnis abgelaufen.",
+                "In Einstellungen › Daten neu anmelden.",
+            ),
+            _ => (
+                "Anmeldung abgelaufen.",
+                "In Einstellungen › Dateien prüfen und erneut versuchen.",
+            ),
+        },
+        AbgleichUrsache::OrdnerFehlt => (
+            "Ein eingerichteter Ordner wurde nicht gefunden.",
+            "In Einstellungen › Dateien prüfen.",
+        ),
+        AbgleichUrsache::Zeitueberschreitung => {
+            ("Der Abgleich hat zu lange gedauert.", "Erneut versuchen.")
+        }
+        AbgleichUrsache::Unbekannt => {
+            let g = match schritt {
+                "drive" => "Google Drive konnte nicht abgeglichen werden.",
+                "gedaechtnis" => "Das Gedächtnis konnte nicht abgeglichen werden.",
+                "einlesen" => "Die Ordner konnten nicht eingelesen werden.",
+                _ => "Der Abgleich konnte nicht abgeschlossen werden.",
+            };
+            (g, "Erneut versuchen oder Details ansehen.")
+        }
+    };
+
+    AbgleichFehler {
+        schritt: schritt.to_string(),
+        text: text.to_string(),
+        ursache,
+        grund: grund.to_string(),
+        schritt_danach: schritt_danach.to_string(),
+    }
 }
 
 /// Result of [`abgleichen`].
@@ -1016,7 +1158,13 @@ fn drive_abgleichen(befehl: &[String]) -> std::result::Result<(), String> {
     let out = crate::sync::ohne_konsole(&mut std::process::Command::new(programm))
         .args(args)
         .output()
-        .map_err(|e| format!("{programm}: {e}"))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!("Befehl „{programm}“ nicht gefunden")
+            } else {
+                format!("{programm}: {e}")
+            }
+        })?;
     if out.status.success() {
         return Ok(());
     }
@@ -1064,12 +1212,7 @@ pub fn abgleichen_mit(
     melde: &mut dyn FnMut(&str, usize, usize),
 ) -> Abgleich {
     let mut fehler = Vec::new();
-    let mut fehlt = |schritt: &str, text: String| {
-        fehler.push(AbgleichFehler {
-            schritt: schritt.to_string(),
-            text,
-        })
-    };
+    let mut fehlt = |schritt: &str, text: String| fehler.push(fehler_einordnen(schritt, &text));
     // Drive (a folder outside the vault) and the memory (Git in the vault) do not touch each other,
     // so they run side by side: a slow Drive no longer holds the Git sync back, or the other way round.
     // One report for both: the app words it "Google Drive und Gedächtnis".
@@ -2358,6 +2501,149 @@ mod tests {
             .fehler
             .iter()
             .all(|f| f.schritt != "drive"));
+    }
+
+    #[test]
+    fn sync_errors_are_classified_and_translated_into_plain_german() {
+        let f = fehler_einordnen(
+            "drive",
+            "Get \"https://www.googleapis.com/drive/v3/files\": dial tcp: lookup www.googleapis.com: no such host",
+        );
+        assert_eq!(f.ursache, AbgleichUrsache::KeinNetz);
+        assert_eq!(f.grund, "Keine Verbindung zum Internet.");
+        assert!(f.text.contains("no such host"));
+
+        assert_eq!(
+            fehler_einordnen(
+                "gedaechtnis",
+                "fatal: unable to access 'https://github.com/example/repo.git/': Could not resolve host: github.com"
+            )
+            .ursache,
+            AbgleichUrsache::KeinNetz
+        );
+        assert_eq!(
+            fehler_einordnen("drive", "kein Netz").ursache,
+            AbgleichUrsache::KeinNetz
+        );
+
+        let abgelaufen = fehler_einordnen(
+            "drive",
+            "oauth2: cannot fetch token: invalid_grant: Token has been expired or revoked.",
+        );
+        assert_eq!(abgelaufen.ursache, AbgleichUrsache::AnmeldungAbgelaufen);
+        assert_eq!(abgelaufen.grund, "Anmeldung bei Google abgelaufen.");
+        assert!(abgelaufen
+            .schritt_danach
+            .contains("Einstellungen › Dateien"));
+
+        assert_eq!(
+            fehler_einordnen("drive", "googleapi: Error 401: Invalid Credentials").ursache,
+            AbgleichUrsache::AnmeldungAbgelaufen
+        );
+        assert_eq!(
+            fehler_einordnen("gedaechtnis", "The requested URL returned error: 401").ursache,
+            AbgleichUrsache::AnmeldungAbgelaufen
+        );
+
+        let git_auth = fehler_einordnen("gedaechtnis", "fatal: Authentication failed for remote");
+        assert_eq!(git_auth.ursache, AbgleichUrsache::AnmeldungAbgelaufen);
+        assert!(git_auth.schritt_danach.contains("Einstellungen › Daten"));
+
+        let fehlt = fehler_einordnen(
+            "drive",
+            "ERROR : : error reading destination root directory: directory not found",
+        );
+        assert_eq!(fehlt.ursache, AbgleichUrsache::OrdnerFehlt);
+        assert_eq!(
+            fehlt.grund,
+            "Ein eingerichteter Ordner wurde nicht gefunden."
+        );
+        assert!(fehlt.schritt_danach.contains("Einstellungen › Dateien"));
+
+        assert_eq!(
+            fehler_einordnen(
+                "einlesen",
+                "Studium: No such file or directory (os error 2)"
+            )
+            .ursache,
+            AbgleichUrsache::OrdnerFehlt
+        );
+        assert_eq!(
+            fehler_einordnen("drive", "The system cannot find the path specified.").ursache,
+            AbgleichUrsache::OrdnerFehlt
+        );
+
+        // Timeout wins over `dial tcp` so a hanging connection is not reported as offline.
+        let zeit = fehler_einordnen("drive", "dial tcp 142.250.185.10:443: i/o timeout");
+        assert_eq!(zeit.ursache, AbgleichUrsache::Zeitueberschreitung);
+        assert_eq!(zeit.grund, "Der Abgleich hat zu lange gedauert.");
+
+        assert_eq!(
+            fehler_einordnen("drive", "context deadline exceeded").ursache,
+            AbgleichUrsache::Zeitueberschreitung
+        );
+        assert_eq!(
+            fehler_einordnen(
+                "gedaechtnis",
+                "fatal: unable to access '...': Operation too slow. Less than 1000 bytes/sec"
+            )
+            .ursache,
+            AbgleichUrsache::Zeitueberschreitung
+        );
+
+        // Unknown errors stay unknown (and keep raw stderr for Details), never misclassified.
+        for (schritt, roh, grund) in [
+            (
+                "drive",
+                "Failed to start rclone-gdrive-bisync.service: Unit rclone-gdrive-bisync.service not found.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "systemctl: error while loading shared libraries: libcrypto.so.3: cannot open shared object file: No such file or directory",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "Job for rclone-gdrive-bisync.service failed because the control process exited with error code.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Bisync critical error: Must run --resync to recover.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "gedaechtnis",
+                "fatal: unable to access 'https://github.com/example/repo.git/': SSL certificate problem: unable to get local issuer certificate",
+                "Das Gedächtnis konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : T3/Blatt_401.pdf: corrupted on transfer",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Anmeldung.pdf: checksum mismatch",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Offline_Notizen.md: permission denied",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "gedaechtnis",
+                "fatal: remote origin does not exist",
+                "Das Gedächtnis konnte nicht abgeglichen werden.",
+            ),
+        ] {
+            let u = fehler_einordnen(schritt, roh);
+            assert_eq!(u.ursache, AbgleichUrsache::Unbekannt, "{roh}");
+            assert_eq!(u.grund, grund);
+            assert_eq!(u.text, roh);
+        }
     }
 
     #[test]

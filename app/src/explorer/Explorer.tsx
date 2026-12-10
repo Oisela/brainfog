@@ -11,6 +11,7 @@ import { useNavigation } from "../layout/navigation";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
+import { hashFuer } from "../einstellungen/seiten";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./abgleich";
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
@@ -925,9 +926,32 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           )}
         </div>
         {zeile?.fehler && (
-          <p className="explorer-abgleich-zeile fehler" role="status" title={zeile.titel} data-testid="abgleich-zeile">
-            {zeile.text}
-          </p>
+          <div className="explorer-abgleich-fehler" role="status" data-testid="abgleich-fehler">
+            <p className="explorer-abgleich-zeile fehler" title={zeile.titel} data-testid="abgleich-zeile">
+              {zeile.text}
+            </p>
+            {zeile.gruende?.map((g) => (
+              <p key={g} className="explorer-abgleich-grund">
+                {g}
+              </p>
+            ))}
+            {(zeile.schritt || zeile.einstellungen) && (
+              <p className="explorer-abgleich-schritt">
+                {zeile.einstellungen ? schrittMitLink(zeile.schritt, zeile.einstellungen) : zeile.schritt}
+              </p>
+            )}
+            <div className="explorer-abgleich-aktionen">
+              <button type="button" onClick={() => void abgleichKlick()} disabled={abgleich.laeuft}>
+                Erneut versuchen
+              </button>
+            </div>
+            {zeile.details && (
+              <details className="explorer-abgleich-details">
+                <summary>Details</summary>
+                <pre>{zeile.details}</pre>
+              </details>
+            )}
+          </div>
         )}
         {baum}
       </nav>
@@ -947,5 +971,25 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         />
       )}
     </div>
+  );
+}
+
+/** Turns "Einstellungen › Dateien" / "Daten" inside a core hint into a clickable settings link. */
+function schrittMitLink(text: string | undefined, seite: "dateien" | "daten") {
+  const ziel = seite === "dateien" ? "Einstellungen › Dateien" : "Einstellungen › Daten";
+  const link = (
+    <a className="verweis" href={hashFuer(seite)}>
+      {ziel}
+    </a>
+  );
+  if (!text) return link;
+  const i = text.indexOf(ziel);
+  if (i < 0) return <>{text} {link}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      {link}
+      {text.slice(i + ziel.length)}
+    </>
   );
 }
