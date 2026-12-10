@@ -133,6 +133,9 @@
   border-top: 1px solid var(--rule);
   background: var(--paper);
 }
+.coach-zeile button.verweis {
+  min-height: 1.5rem;
+}
 /* UI5: the controls and the state, each one row that never wraps; what does not fit ends in an
    ellipsis (full text in the title), so the page above never moves when a message comes or goes. */
 .coach-teil {
