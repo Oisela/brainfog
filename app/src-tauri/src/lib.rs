@@ -1701,37 +1701,173 @@ fn fenster_farbe(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", test))]
+const WEB_PROCESS_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WebProcessAction {
+    Reload,
+    ShowErrorPage,
+    GiveUp,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ErrorPageState {
+    #[default]
+    Inactive,
+    Pending,
+    Shown,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct WebProcessRecovery {
+    last_reload: Option<std::time::Instant>,
+    error_page: ErrorPageState,
+    last_uri: Option<String>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl WebProcessRecovery {
+    fn is_reloadable_uri(uri: &str) -> bool {
+        (uri.starts_with("tauri://") || uri.starts_with("http://") || uri.starts_with("https://"))
+            && !uri.chars().any(char::is_control)
+    }
+
+    fn note_uri(&mut self, uri: &str) {
+        if Self::is_reloadable_uri(uri) {
+            self.last_uri = Some(uri.to_string());
+        }
+    }
+
+    fn on_load_event(&mut self, started: bool, uri: Option<&str>) {
+        let reloadable = uri.is_some_and(Self::is_reloadable_uri);
+        if reloadable {
+            self.last_uri = uri.map(str::to_string);
+        }
+        match (started, reloadable, self.error_page) {
+            (false, false, ErrorPageState::Pending) => self.error_page = ErrorPageState::Shown,
+            (false, true, _) => self.error_page = ErrorPageState::Inactive,
+            (true, true, ErrorPageState::Shown) => self.error_page = ErrorPageState::Inactive,
+            _ => {}
+        }
+    }
+
+    fn on_terminated(&mut self, now: std::time::Instant) -> WebProcessAction {
+        if self.error_page != ErrorPageState::Inactive {
+            return WebProcessAction::GiveUp;
+        }
+        if self
+            .last_reload
+            .is_some_and(|last| now.duration_since(last) < WEB_PROCESS_COOLDOWN)
+        {
+            self.error_page = ErrorPageState::Pending;
+            return WebProcessAction::ShowErrorPage;
+        }
+        self.last_reload = Some(now);
+        WebProcessAction::Reload
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn escape_html_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn web_process_error_html(reload_uri: Option<&str>) -> String {
+    let valid_uri = reload_uri.filter(|u| WebProcessRecovery::is_reloadable_uri(u));
+    let action = match valid_uri {
+        Some(uri) => format!(
+            r#"<a class="btn" href="{}">Neu laden</a><p class="hint">Hilft das nicht, schließe Brainfog und öffne die App neu.</p>"#,
+            escape_html_attr(uri),
+        ),
+        None => r#"<p class="hint">Bitte schließe Brainfog und öffne die App neu.</p>"#.to_string(),
+    };
+    format!(
+        r#"<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Brainfog – Ansicht beendet</title><style>
+:root{{color-scheme:light dark;--bg:#f2f3f3;--card:#fff;--ink:#1d2024;--muted:#5d636b;--accent:#2b55a3;--rule:#d3d6d0}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#181a1d;--card:#212428;--ink:#e9ecef;--muted:#9aa1aa;--accent:#3b6fd4;--rule:#343940}}}}
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}}
+main{{max-width:460px;padding:28px;border:1px solid var(--rule);border-radius:12px;background:var(--card)}}
+h1{{margin:0 0 10px;font-size:20px}}p{{margin:0 0 16px;color:var(--muted)}}
+.btn{{display:inline-block;padding:10px 18px;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}}
+.hint{{margin:16px 0 0;font-size:14px}}
+</style></head><body><main role="alert"><h1>Ansicht wurde unerwartet beendet</h1><p>Die Darstellung ist mehrfach hintereinander abgestürzt. Deine Dateien im Vault sind nicht betroffen.</p>{action}</main></body></html>"#
+    )
+}
+
 #[cfg(target_os = "linux")]
 fn recover_web_process(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    use std::{cell::Cell, time::Instant};
-    use webkit2gtk::{glib, WebViewExt};
+    use std::{cell::RefCell, rc::Rc, time::Instant};
+    use webkit2gtk::{glib, LoadEvent, WebViewExt};
 
     #[cfg(feature = "sprache")]
     let app = window.app_handle().clone();
     window.with_webview(move |platform| {
-        let last_reload = Cell::new(None::<Instant>);
-        platform
-            .inner()
-            .connect_web_process_terminated(move |view, reason| {
-                eprintln!("WebKitWebProcess beendet: {reason:?}");
-                // The renderer's IPC channel is gone, so its live session must stop here.
-                #[cfg(feature = "sprache")]
-                live::stop_session(&app.state::<live::LiveState>());
-                let now = Instant::now();
-                if last_reload
-                    .get()
-                    .is_some_and(|last| now.duration_since(last).as_secs() < 10)
-                {
-                    eprintln!(
-                        "WebKitWebProcess erneut beendet: automatisches Neuladen übersprungen"
-                    );
-                    return;
+        let webview = platform.inner();
+        let recovery = Rc::new(RefCell::new(WebProcessRecovery::default()));
+        if let Some(uri) = webview.uri() {
+            recovery.borrow_mut().note_uri(uri.as_str());
+        }
+        let load_recovery = Rc::clone(&recovery);
+        webview.connect_load_changed(move |view, event| {
+            let started = match event {
+                LoadEvent::Started => true,
+                LoadEvent::Committed => false,
+                _ => return,
+            };
+            let uri = view.uri();
+            load_recovery
+                .borrow_mut()
+                .on_load_event(started, uri.as_deref());
+        });
+        webview.connect_web_process_terminated(move |view, reason| {
+            eprintln!("WebKitWebProcess beendet: {reason:?}");
+            // The renderer's IPC channel is gone, so its live session must stop here.
+            #[cfg(feature = "sprache")]
+            live::stop_session(&app.state::<live::LiveState>());
+            let mut state = recovery.borrow_mut();
+            if let Some(uri) = view.uri() {
+                state.note_uri(uri.as_str());
+            }
+            let action = state.on_terminated(Instant::now());
+            let reload_uri = state.last_uri.clone();
+            drop(state);
+            match action {
+                WebProcessAction::Reload => {
+                    let view = view.clone();
+                    // Let WebKit finish handling the termination before it starts a new process.
+                    glib::idle_add_local_once(move || view.reload());
                 }
-                last_reload.set(Some(now));
-                let view = view.clone();
-                // Let WebKit finish handling the termination before it starts a new process.
-                glib::idle_add_local_once(move || view.reload());
-            });
+                WebProcessAction::ShowErrorPage => {
+                    eprintln!(
+                        "WebKitWebProcess erneut beendet: zeige Fehlerseite statt leerem Fenster"
+                    );
+                    let html = web_process_error_html(reload_uri.as_deref());
+                    let view = view.clone();
+                    glib::idle_add_local_once(move || view.load_html(&html, None));
+                }
+                WebProcessAction::GiveUp => {
+                    eprintln!(
+                        "WebKitWebProcess auf der Fehlerseite beendet: automatische Wiederherstellung gestoppt"
+                    );
+                }
+            }
+        });
     })
 }
 
@@ -3724,5 +3860,85 @@ herkunft: x
             heute_woche_am(&state, jetzt).unwrap(),
             vec![NaiveDate::from_ymd_opt(2026, 11, 24).unwrap()]
         );
+    }
+
+    #[test]
+    fn web_process_recovery_reloads_first_then_shows_error_page_and_stops_loops() {
+        use std::time::{Duration, Instant};
+
+        let t0 = Instant::now();
+        let mut r = WebProcessRecovery::default();
+        r.on_load_event(true, Some("tauri://localhost/"));
+        r.on_load_event(false, Some("tauri://localhost/"));
+        assert_eq!(r.last_uri.as_deref(), Some("tauri://localhost/"));
+
+        // First crash reloads automatically.
+        assert_eq!(r.on_terminated(t0), WebProcessAction::Reload);
+
+        // Second crash within 10 s shows the fallback error page instead of a dead window.
+        assert_eq!(
+            r.on_terminated(t0 + Duration::from_secs(3)),
+            WebProcessAction::ShowErrorPage
+        );
+
+        // A stale LoadEvent::Started or note_uri with the old URI before load_html commits must not unlock a loop.
+        r.note_uri("about:blank");
+        assert_eq!(r.last_uri.as_deref(), Some("tauri://localhost/"));
+        r.note_uri("http://localhost:1420/");
+        assert_eq!(r.last_uri.as_deref(), Some("http://localhost:1420/"));
+        r.on_load_event(true, Some("tauri://localhost/"));
+        assert_eq!(
+            r.on_terminated(t0 + Duration::from_secs(4)),
+            WebProcessAction::GiveUp
+        );
+
+        // Once the error page commits (about:blank), crashing on the error page itself still gives up.
+        r.on_load_event(false, Some("about:blank"));
+        assert_eq!(
+            r.on_terminated(t0 + Duration::from_secs(5)),
+            WebProcessAction::GiveUp
+        );
+
+        // User clicks "Neu laden" on the shown error page -> navigating to app URI resets error state.
+        r.on_load_event(true, Some("tauri://localhost/"));
+        assert_eq!(
+            r.on_terminated(t0 + Duration::from_secs(6)),
+            WebProcessAction::ShowErrorPage
+        );
+
+        // After the 10 s cooldown, a new crash after app navigation reloads normally again.
+        r.on_load_event(false, Some("about:blank"));
+        r.on_load_event(true, Some("tauri://localhost/"));
+        r.on_load_event(false, Some("tauri://localhost/"));
+        assert_eq!(
+            r.on_terminated(t0 + WEB_PROCESS_COOLDOWN),
+            WebProcessAction::Reload
+        );
+    }
+
+    #[test]
+    fn web_process_error_html_includes_hint_and_escapes_only_safe_reload_uris() {
+        let with_uri = web_process_error_html(Some("tauri://localhost/?a=1&b=\"x\""));
+        assert!(with_uri.contains("Ansicht wurde unerwartet beendet"));
+        assert!(with_uri.contains("Neu laden"));
+        assert!(with_uri.contains(r#"href="tauri://localhost/?a=1&amp;b=&quot;x&quot;""#));
+        assert!(!with_uri.contains("<script"));
+
+        let without_uri = web_process_error_html(None);
+        assert!(without_uri.contains("Brainfog"));
+        assert!(!without_uri.contains("href="));
+
+        // Unsafe or non-app URIs must never become clickable links.
+        for bad in [
+            "javascript:alert(1)",
+            "about:blank",
+            "file:///etc/passwd",
+            "tauri://localhost/\nfoo",
+        ] {
+            assert!(
+                !web_process_error_html(Some(bad)).contains("href="),
+                "unexpected href for {bad:?}"
+            );
+        }
     }
 }

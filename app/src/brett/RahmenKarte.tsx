@@ -123,7 +123,14 @@ export function RahmenKarte({
     if (!r) return;
     if (typeof IntersectionObserver === "undefined") return setImBlick(true);
     // Let the browser include both the board and any outer clipping of the view, with a half-screen buffer (AB1).
-    const io = new IntersectionObserver(([e]) => setImBlick(e.isIntersecting), { rootMargin: "50%" });
+    // Read the latest batched entry so rapid edge transitions do not unmount a card that is back in view (AB2).
+    const io = new IntersectionObserver(
+      (e) => {
+        const letzter = e[e.length - 1];
+        if (letzter) setImBlick(letzter.isIntersecting);
+      },
+      { rootMargin: "50%" },
+    );
     io.observe(r);
     return () => io.disconnect();
   }, []);
