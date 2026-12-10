@@ -4,6 +4,7 @@
 //! transport so Claude API, Claude-Abo, OpenAI API, ChatGPT-Abo, and Gemini API all work with
 //! the same budget/cost accounting as the tutor.
 
+use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
@@ -28,6 +29,9 @@ use crate::{aktueller_vault, AppState};
 const AB_MAX_TOKENS: u32 = 16_384;
 const WERKZEUG_NAME: &str = "ab_varianten_setzen";
 const PERSOENLICH_DATEI: &str = "cortex/g3-ab-praeferenzen.json";
+const G2_KALIBRIERUNG_DATEI: &str = "cortex/g2-kalibrierung.json";
+const G2_VORLAGEN_ORDNER: &str = "cortex/g2-vorlagen";
+const MAX_VORLAGE_KEY_LEN: usize = 128;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AbAnfrage {
@@ -388,6 +392,107 @@ pub async fn ab_persoenlich_speichern(
     Ok(PERSOENLICH_DATEI.into())
 }
 
+fn pruefe_vorlage_key(key: &str) -> Result<&str, String> {
+    if key.is_empty()
+        || key.len() > MAX_VORLAGE_KEY_LEN
+        || key.starts_with('-')
+        || key.ends_with('-')
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(format!("Ungültige Vorlage-ID: {key:?}"));
+    }
+    Ok(key)
+}
+
+fn g2_kalibrierung_laden_aus(root: &Path) -> Result<Value, String> {
+    let pfad = root.join(G2_KALIBRIERUNG_DATEI);
+    if !pfad.exists() {
+        return Ok(json!({ "version": 1, "eintraege": {}, "neueVorlagen": [] }));
+    }
+    let inhalt = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+    serde_json::from_str(&inhalt)
+        .map_err(|e| format!("Ungültige G2-Kalibrierungsdatei im Vault: {e}"))
+}
+
+fn g2_kalibrierung_speichern_in(root: &Path, daten: &Value) -> Result<String, String> {
+    if !daten.is_object() {
+        return Err("G2-Kalibrierung muss ein JSON-Objekt sein.".into());
+    }
+    let pfad = root.join(G2_KALIBRIERUNG_DATEI);
+    if let Some(eltern) = pfad.parent() {
+        std::fs::create_dir_all(eltern).map_err(|e| e.to_string())?;
+    }
+    let mut text = serde_json::to_string_pretty(daten).map_err(|e| e.to_string())?;
+    text.push('\n');
+    lern_core::atomic::write_atomic(&pfad, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(G2_KALIBRIERUNG_DATEI.into())
+}
+
+fn g2_vorlage_laden_aus(root: &Path, key: &str) -> Result<Option<String>, String> {
+    let key = pruefe_vorlage_key(key)?;
+    let pfad = root.join(G2_VORLAGEN_ORDNER).join(format!("{key}.html"));
+    if !pfad.exists() {
+        return Ok(None);
+    }
+    let inhalt = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+    if inhalt.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(inhalt))
+}
+
+fn g2_vorlage_speichern_in(root: &Path, key: &str, html: &str) -> Result<String, String> {
+    let key = pruefe_vorlage_key(key)?;
+    if html.trim().is_empty() {
+        return Err("Vorlagen-HTML darf nicht leer sein.".into());
+    }
+    let ordner = root.join(G2_VORLAGEN_ORDNER);
+    std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
+    let pfad = ordner.join(format!("{key}.html"));
+    lern_core::atomic::write_atomic(&pfad, html.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!("{G2_VORLAGEN_ORDNER}/{key}.html"))
+}
+
+/// Loads saved Admin G2 calibration data from the open Vault (`cortex/g2-kalibrierung.json`).
+#[tauri::command]
+pub async fn g2_kalibrierung_laden(state: State<'_, AppState>) -> Result<Value, String> {
+    let vault = aktueller_vault(&state)?;
+    g2_kalibrierung_laden_aus(vault.root())
+}
+
+/// Atomically persists Admin G2 calibration data into the open Vault (`cortex/g2-kalibrierung.json`).
+#[tauri::command]
+pub async fn g2_kalibrierung_speichern(
+    state: State<'_, AppState>,
+    daten: Value,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    g2_kalibrierung_speichern_in(vault.root(), &daten)
+}
+
+/// Loads a saved Admin G2 winning HTML template from `<vault>/cortex/g2-vorlagen/<key>.html`.
+#[tauri::command]
+pub async fn g2_vorlage_laden(
+    state: State<'_, AppState>,
+    key: String,
+) -> Result<Option<String>, String> {
+    let vault = aktueller_vault(&state)?;
+    g2_vorlage_laden_aus(vault.root(), &key)
+}
+
+/// Atomically persists an Admin G2 winning HTML template under `<vault>/cortex/g2-vorlagen/<key>.html`.
+#[tauri::command]
+pub async fn g2_vorlage_speichern(
+    state: State<'_, AppState>,
+    key: String,
+    html: String,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    g2_vorlage_speichern_in(vault.root(), &key, &html)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +530,95 @@ mod tests {
             "variante_b": { "titel": "B", "html": "<div>ok</div>", "merkmale": [], "kommentar": "" }
         });
         assert!(extrahiere_varianten(&kaputt).is_err());
+    }
+
+    #[test]
+    fn g2_kalibrierung_fehlend_liefert_standard_und_roundtrip_speichert_atomar() {
+        let dir = tempfile::tempdir().unwrap();
+        let leer = g2_kalibrierung_laden_aus(dir.path()).unwrap();
+        assert_eq!(
+            leer,
+            json!({ "version": 1, "eintraege": {}, "neueVorlagen": [] })
+        );
+
+        let daten = json!({
+            "version": 1,
+            "eintraege": {
+                "geometrie-schnitt": {
+                    "vorlageKey": "geometrie-schnitt",
+                    "titel": "Brewster-Winkel",
+                    "gewinnerVariante": "B",
+                    "confidence": 80
+                }
+            },
+            "neueVorlagen": [
+                { "key": "eigene-kachel", "titel": "Eigene Kachel", "gruppe": "Optik" }
+            ]
+        });
+        let pfad = g2_kalibrierung_speichern_in(dir.path(), &daten).unwrap();
+        assert_eq!(pfad, G2_KALIBRIERUNG_DATEI);
+        assert!(dir.path().join(G2_KALIBRIERUNG_DATEI).is_file());
+
+        let geladen = g2_kalibrierung_laden_aus(dir.path()).unwrap();
+        assert_eq!(geladen, daten);
+
+        assert!(g2_kalibrierung_speichern_in(dir.path(), &json!(["kein-objekt"])).is_err());
+    }
+
+    #[test]
+    fn g2_kalibrierung_kaputtes_json_gibt_fehler() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join(G2_KALIBRIERUNG_DATEI);
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pfad, "{kaputt").unwrap();
+        assert!(g2_kalibrierung_laden_aus(dir.path()).is_err());
+    }
+
+    #[test]
+    fn g2_vorlage_roundtrip_und_fehlende_datei() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            g2_vorlage_laden_aus(dir.path(), "geometrie-schnitt").unwrap(),
+            None
+        );
+
+        let html = "<style>.box{color:var(--ink)}</style><div class=\"box\">Test</div>";
+        let pfad = g2_vorlage_speichern_in(dir.path(), "geometrie-schnitt", html).unwrap();
+        assert_eq!(pfad, "cortex/g2-vorlagen/geometrie-schnitt.html");
+        assert_eq!(
+            g2_vorlage_laden_aus(dir.path(), "geometrie-schnitt").unwrap(),
+            Some(html.to_string())
+        );
+
+        assert!(g2_vorlage_speichern_in(dir.path(), "geometrie-schnitt", "   ").is_err());
+    }
+
+    #[test]
+    fn g2_vorlage_lehnt_ungueltige_ids_und_path_traversal_ab() {
+        let dir = tempfile::tempdir().unwrap();
+        let zu_lang = "a".repeat(MAX_VORLAGE_KEY_LEN + 1);
+        for schlecht in [
+            "",
+            ".",
+            "..",
+            "../geheim",
+            "a/b",
+            "a\\b",
+            "foo.html",
+            "-vorne",
+            "hinten-",
+            "mit leerzeichen",
+            "mit\0null",
+            zu_lang.as_str(),
+        ] {
+            assert!(
+                g2_vorlage_laden_aus(dir.path(), schlecht).is_err(),
+                "laden hätte {schlecht:?} ablehnen müssen"
+            );
+            assert!(
+                g2_vorlage_speichern_in(dir.path(), schlecht, "<div>x</div>").is_err(),
+                "speichern hätte {schlecht:?} ablehnen müssen"
+            );
+        }
     }
 }
