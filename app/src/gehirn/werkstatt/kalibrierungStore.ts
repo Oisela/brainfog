@@ -76,7 +76,7 @@ const STORAGE_KEY = "brainfog.g2.kalibrierung.v1";
 const PERSOENLICH_KEY = "brainfog.g3.ab.persoenlich.v1";
 
 export function hatTauriBackend(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && import.meta.env.MODE !== "test";
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 function leseLokal(): G2KalibrierDatei {
@@ -106,14 +106,10 @@ export async function erzeugeLiveAbVarianten(anfrage: LiveAbAnfrage): Promise<Li
 }
 
 export async function ladeG2VorlageHtml(key: string): Promise<string | null> {
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || typeof fetch === "undefined") {
-    return null;
-  }
+  if (!hatTauriBackend()) return null;
   try {
-    const res = await fetch(`/__dev/g2-vorlage?key=${encodeURIComponent(key)}`);
-    if (!res.ok) return null;
-    const daten = (await res.json()) as { ok?: boolean; html?: string | null };
-    return typeof daten.html === "string" && daten.html.trim() ? daten.html : null;
+    const html = await invoke<string | null>("g2_vorlage_laden", { key });
+    return typeof html === "string" && html.trim() ? html : null;
   } catch {
     return null;
   }
@@ -123,18 +119,10 @@ export async function speichereG2VorlageHtml(
   key: string,
   html: string,
 ): Promise<{ gespeichert: boolean; pfad?: string }> {
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || typeof fetch === "undefined") {
-    return { gespeichert: false };
-  }
+  if (!hatTauriBackend()) return { gespeichert: false };
   try {
-    const res = await fetch("/__dev/g2-vorlage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, html }),
-    });
-    if (!res.ok) return { gespeichert: false };
-    const daten = (await res.json()) as { ok?: boolean; pfad?: string };
-    return { gespeichert: Boolean(daten.ok), pfad: daten.pfad };
+    const pfad = await invoke<string>("g2_vorlage_speichern", { key, html });
+    return { gespeichert: Boolean(pfad), pfad };
   } catch {
     return { gespeichert: false };
   }
@@ -172,24 +160,20 @@ export async function speicherePersoenlichAb(
 
 export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   const lokal = leseLokal();
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || typeof fetch === "undefined") {
-    return lokal;
-  }
+  if (!hatTauriBackend()) return lokal;
   try {
-    const res = await fetch("/__dev/g2-kalibrierung");
-    if (!res.ok) return lokal;
-    const repo = (await res.json()) as G2KalibrierDatei;
-    if (repo && typeof repo.eintraege === "object") {
+    const vault = await invoke<G2KalibrierDatei>("g2_kalibrierung_laden");
+    if (vault && typeof vault.eintraege === "object") {
       const vereint: G2KalibrierDatei = {
         version: 1,
-        eintraege: { ...lokal.eintraege, ...repo.eintraege },
-        neueVorlagen: repo.neueVorlagen ?? lokal.neueVorlagen,
+        eintraege: { ...lokal.eintraege, ...vault.eintraege },
+        neueVorlagen: vault.neueVorlagen ?? lokal.neueVorlagen,
       };
       schreibeLokal(vereint);
       return vereint;
     }
   } catch {
-    // Fall back to local cache outside Vite dev server.
+    // Fall back to local cache when no vault is open or IPC fails.
   }
   return lokal;
 }
@@ -205,16 +189,10 @@ export async function speichereG2Kalibrierung(
   };
   schreibeLokal(neu);
 
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || typeof fetch === "undefined") {
-    return { repoGespeichert: false, daten: neu };
-  }
+  if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
   try {
-    const res = await fetch("/__dev/g2-kalibrierung", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(neu),
-    });
-    return { repoGespeichert: res.ok, daten: neu };
+    await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
+    return { repoGespeichert: true, daten: neu };
   } catch {
     return { repoGespeichert: false, daten: neu };
   }
@@ -231,16 +209,11 @@ export async function speichereNeueVorlage(
     neueVorlagen: [...vorhanden, wunsch],
   };
   schreibeLokal(neu);
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || typeof fetch === "undefined") {
-    return { repoGespeichert: false, daten: neu };
-  }
+
+  if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
   try {
-    const res = await fetch("/__dev/g2-kalibrierung", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(neu),
-    });
-    return { repoGespeichert: res.ok, daten: neu };
+    await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
+    return { repoGespeichert: true, daten: neu };
   } catch {
     return { repoGespeichert: false, daten: neu };
   }
