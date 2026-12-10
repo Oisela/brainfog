@@ -1,6 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { usePdfAusschnitt } from "../brett/AusschnittKarte";
-import { loesungSpeichern } from "../brett/abschluss";
 import {
   loesungsblattAufdecken,
   loesungsblattLesen,
@@ -10,10 +10,10 @@ import {
 } from "../brett/api";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { Text } from "../brett/karten";
-import { kontext as brettKontext, lektionFenster, usePlanStand } from "../brett/lektion";
+import { lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
-import { uebungApi } from "../brett/uebung";
+import { uebungFrage } from "../brett/uebung";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -879,12 +879,22 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }));
   }
 
-  function exportierePdf(key: string, aufg?: UebungAufgabeBlatt) {
-    if (brettId) {
-      const kachel = aufg?.brettKachelId ?? aufg?.blatt.id ?? uebungAufgaben[0]?.brettKachelId ?? uebungAufgaben[0]?.blatt.id;
-      if (kachel) {
-        void loesungSpeichern(brettId, kachel, pdfLeiste.zustand().pdf?.kennung ?? null, true).catch(() => {});
+  async function exportierePdf(key: string, aufg?: UebungAufgabeBlatt) {
+    const ziel = aufg ?? uebungAufgaben[0];
+    if (ziel?.vaultBlattId) {
+      try {
+        const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
+        const seiten = await seitenAlsJpeg(ziel.blatt);
+        await invoke<string>("loesungsblatt_pdf_speichern", {
+          id: ziel.vaultBlattId,
+          seiten,
+          blatt: pdfLeiste.zustand().pdf?.kennung ?? null,
+        });
+        setPdfExportiert((p) => ({ ...p, [key]: true }));
+      } catch {
+        // Export fehlgeschlagen: nicht als exportiert markieren.
       }
+      return;
     }
     setPdfExportiert((p) => ({ ...p, [key]: true }));
   }
@@ -2092,7 +2102,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 e.stopPropagation();
                                 const naechsteHilfe = Math.min(3, (hilfeIndex[aufg.id] ?? 0) + 1);
                                 if (brettId) {
-                                  void uebungApi.hilfeWaehlen(brettId, naechsteHilfe, brettKontext(brettId), () => {}).catch(() => {});
+                                  void uebungFrage(brettId, { stufe: naechsteHilfe }).catch(() => {});
                                 }
                                 setHilfeIndex((p) => ({ ...p, [aufg.id]: naechsteHilfe }));
                               }}
@@ -2106,7 +2116,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 if (brettId) {
-                                  void uebungApi.theorie(brettId, brettKontext(brettId), () => {}).catch(() => {});
+                                  void uebungFrage(brettId, "theorie").catch(() => {});
                                 }
                                 strukturBus.setzeAufgabe(0);
                               }}
@@ -2121,7 +2131,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (brettId) {
-                                    void uebungApi.zeitdruck(brettId, brettKontext(brettId), () => {}).catch(() => {});
+                                    void uebungFrage(brettId, "zeitdruck").catch(() => {});
                                   }
                                   setOffeneStufen((p) => ({ ...p, [aufg.id]: 3 }));
                                 }}

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
+import { freiSteuerung } from "./frei/steuerung";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
 import { strukturBus, strukturKontextText } from "./strukturBus";
 
@@ -13,6 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
     onmessage: ((m: unknown) => void) | null = null;
   },
+}));
+
+vi.mock("../brett/kacheln/loesungsblatt-pdf", () => ({
+  seitenAlsJpeg: vi.fn(async () => ["SEITE1"]),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -224,10 +229,15 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
           })),
         };
       }
-      if (cmd === "loesung_pdf_speichern") return "Elektrodynamik/Aufgabe 3a Lösung.pdf";
+      if (cmd === "loesungsblatt_pdf_speichern") return "Elektrodynamik/Aufgabe 3a Lösung.pdf";
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      if (cmd === "tutor_uebung_hilfe_waehlen") {
+        return { text: "Schau dir zuerst die Geometrie an.", karten: [], vorhaben: [], warnungen: [], abgelehnt: false, meldung: null };
+      }
       return null;
     });
 
+    await freiSteuerung.lade();
     tutorBrett.setze({ art: "brett", brett: "B-UEB", titel: "Übung Blatt 4" });
     await act(async () => {
       root.render(
@@ -245,21 +255,27 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(karte).toBeTruthy();
     expect(karte.textContent).toContain("Aufgabe 3a · Kondensator-Kapazität");
 
-    // PDF-Export ruft echtes loesung_pdf_speichern auf
+    // PDF-Export ruft echtes loesungsblatt_pdf_speichern auf und markiert erst nach Erfolg
     const pdfBtn = Array.from(karte.querySelectorAll("button")).find((b) => /PDF/.test(b.textContent ?? ""))!;
+    expect(pdfBtn.textContent?.trim()).toBe("↓ PDF");
     await act(async () => {
       pdfBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith("loesung_pdf_speichern", {
-      brett: "B-UEB",
-      kachel: "K-LB1",
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("loesungsblatt_pdf_speichern", {
+      id: "LB-VAULT-1",
+      seiten: ["SEITE1"],
       blatt: null,
     });
+    expect(pdfBtn.textContent?.trim()).toBe("✓ PDF");
 
-    // Hilfe ruft tutor_uebung_hilfe_waehlen auf
+    // Hilfe läuft über uebungFrage -> tutor_uebung_hilfe_waehlen
     const hilfeBtn = Array.from(karte.querySelectorAll("button")).find((b) => /^Hilfe/.test(b.textContent?.trim() ?? ""))!;
     await act(async () => {
       hilfeBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_uebung_hilfe_waehlen")).toBe(true);
 
@@ -271,5 +287,59 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       aufdeckenBtn.click();
     });
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("loesungsblatt_aufdecken", { id: "LB-VAULT-1", aufgabe: "3a" });
+  });
+
+  it("markiert Vault-PDF-Export bei Fehler nicht als exportiert (CW-L1)", async () => {
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-VAULT-ERR",
+      titel: "Aufgabe 4 · Fehlerfall",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [{ id: "g1", art: "gegeben", zeilen: [{ id: "z1", art: "satz", text: "Test.", herkunft: "blatt" }] }],
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-ERR",
+          titel: "Übung Fehler",
+          elemente: [{ art: "loesungsblatt", id: "K-ERR", ziel: "LB-VAULT-ERR", aufgabe: "4", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return vaultBlatt;
+      if (cmd === "loesungsblatt_pdf_speichern") throw new Error("Speichern fehlgeschlagen");
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-ERR", titel: "Übung Fehler" });
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const karte = host.querySelector('[data-testid="uebung-loesungsblatt-4"]')!;
+    const pdfBtn = Array.from(karte.querySelectorAll("button")).find((b) => /PDF/.test(b.textContent ?? ""))!;
+    await act(async () => {
+      pdfBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("loesungsblatt_pdf_speichern", {
+      id: "LB-VAULT-ERR",
+      seiten: ["SEITE1"],
+      blatt: null,
+    });
+    expect(pdfBtn.textContent?.trim()).toBe("↓ PDF");
   });
 });
