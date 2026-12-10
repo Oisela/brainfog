@@ -1238,3 +1238,82 @@
   max-width: min(560px, 80%);
   z-index: var(--z-leiste);
 }
+
+/* Calm centered Tutor start surface (no empty dotted board until "Whiteboard öffnen" or a board opens) */
+.tutor-start-mitte {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-inhalt);
+  display: grid;
+  place-items: center;
+  padding: var(--s5) var(--s4);
+  background: var(--paper);
+}
+.tutor-start-karte {
+  width: min(540px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.tutor-start-eyebrow {
+  align-self: flex-start;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.tutor-start-karte h2 {
+  margin: 0;
+  font-size: var(--t-l);
+  color: var(--ink);
+}
+.tutor-start-titelzeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+.tutor-start-text {
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: 1.45;
+  color: var(--muted);
+}
+.tutor-start-aktionen {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--s2);
+  overflow-x: auto;
+}
+.tutor-start-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  height: 30px;
+  padding: 0 0.75rem;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.tutor-start-btn:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+}
+.tutor-start-btn.primaer {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}

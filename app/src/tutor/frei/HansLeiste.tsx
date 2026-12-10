@@ -21,7 +21,7 @@ import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../..
 import { hashFuer } from "../../einstellungen/seiten";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { fordereFeedbackAn } from "../../feedback/anfrage";
-import type { AnsichtId } from "../../layout/ansichten";
+import { ortVon, type AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
 import { istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
@@ -40,6 +40,9 @@ import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
 import { ChatFrage } from "./ChatFrage";
 import { useTutorBelegt, useTutorFensterOffen, useTutorStartOffen } from "./belegt";
 import { Angebote } from "./FreiPanel";
+import { HansKachelBuehne } from "./HansKachelBuehne";
+import { hansKachelBus } from "./hansKachelBus";
+import { strukturBus, strukturKontextText } from "../strukturBus";
 import { Startkarte } from "./Startkarte";
 import { offeneDatei, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
@@ -186,6 +189,16 @@ export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach: string | null; blatt: string | null }) {
   const z = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const c = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand);
+  const kachelStand = useSyncExternalStore(
+    hansKachelBus.abonniere,
+    () => hansKachelBus.standFuer(ansicht),
+    () => hansKachelBus.standFuer(ansicht),
+  );
+  useEffect(() => {
+    hansKachelBus.setzeAktivenKontext(ansicht);
+  }, [ansicht]);
+  const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+  const strukturKontext = ansicht === "tutor" ? strukturKontextText(strukturStand) : null;
   // KW4, point 6: a check question that lies as a card on the board is answered there.
   const kartenPlatz = useKartenPlatz(c.frage?.frage);
   const pausiert = () => leiste.zustand().pausiert;
@@ -213,18 +226,27 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     document.addEventListener("pointerdown", zu, true);
     return () => document.removeEventListener("pointerdown", zu, true);
   }, [zahnradAuf]);
-  // Kept per page (8. 12.); Dateien keeps its old key.
+  // Kept per page: default open on Tutor, Home, Dateien; collapsed on Gehirn & Cortex (faecher).
+  const ort = ortVon(ansicht);
   const zuKey = ansicht === "dateien" ? DATEIEN_TUTOR_ZU_KEY : `${DATEIEN_TUTOR_ZU_KEY}.${ansicht}`;
   const [, zuNeu] = useState(0);
-  const spalteZu = lies(zuKey) === "1";
+  const zuWert = lies(zuKey);
+  const standardTutorZu = ort === "gehirn" || ort === "faecher";
+  const spalteZu = zuWert ? zuWert === "1" : standardTutorZu;
   const klappeSpalte = (zu: boolean) => {
     schreib(zuKey, zu ? "1" : "0");
     zuNeu((n) => n + 1);
   };
   // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
   const [, neuLesen] = useState(0);
+  useEffect(() => {
+    const syncEvent = () => neuLesen((n) => n + 1);
+    window.addEventListener("brainfog:tutor-breite-sync", syncEvent);
+    return () => window.removeEventListener("brainfog:tutor-breite-sync", syncEvent);
+  }, []);
   // One place for every page, or one per page (setting in the gear).
   const ueberall = lies(`${TUTOR_SEITE_KEY}.ueberall`) === "ja";
+  const breiteSync = lies("lern.hansSpalteBreite.sync") === "ja";
   // Hans can be switched off in the gear.
   const mitHans = lies("lern.hansZeigen") !== "nein";
   const platzKey = `${TUTOR_SEITE_KEY}.${ueberall ? "alle" : ansicht}`;
@@ -240,8 +262,24 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const dateienSpalteZu = spalteZu && seite;
   // As a column he drags its inner edge: screens differ.
   const spalte = seite && !dateienSpalteZu;
+  useEffect(() => {
+    if (!kachelStand.offen) return;
+    let geaendert = false;
+    if (lies(zuKey) === "1") {
+      schreib(zuKey, "0");
+      geaendert = true;
+    }
+    if (lies(platzKey) === "unten") {
+      schreib(platzKey, "seite");
+      geaendert = true;
+    }
+    if (geaendert) {
+      zuNeu((n) => n + 1);
+      neuLesen((n) => n + 1);
+    }
+  }, [kachelStand.offen, platzKey, zuKey]);
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
-    key: "lern.hansSpalteBreite",
+    key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
     standard: Math.round(Math.min(440, Math.max(400, window.innerWidth * 0.32))),
     min: 300,
     max: 1200,
@@ -283,7 +321,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt;
   // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
-  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte);
+  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && kachelStand.offen);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
   const voll = gross || spalte || ansicht === "tutor";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
@@ -557,6 +595,28 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           <SymbolBild name={spalteZu ? "ausklappen" : "einklappen"} />
         </button>
       )}
+      {/* Live context anchor so the Tutor always knows which Lektion/Übung is active and lets you jump back to a paused one. */}
+      {spalte && strukturKontext && (
+        <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste">
+          <span className="hans-kontext-ort">
+            <strong>Kontext:</strong> {strukturKontext}
+          </span>
+          {strukturStand.pausiert && (
+            <button
+              type="button"
+              className="hans-kontext-zurueck"
+              title="Direkt an die pausierte Stelle zurückspringen"
+              onClick={() => strukturBus.zurueckZumPausierten()}
+            >
+              ↩ {strukturStand.pausiert.titel}
+            </button>
+          )}
+        </div>
+      )}
+      {/* Resizable HTML tile stage in the top half of the real Tutor side column, scoped per view (PDF vs. Lektion). */}
+      {spalte && kachelStand.offen && <HansKachelBuehne stand={kachelStand} kontext={ansicht} />}
+      {/* Compact collapsible Tutor overlays (e.g. Vorwissen slip) directly above the chat, never cluttering the whiteboard. */}
+      <Steckplatz platz="oben" ansicht={ansicht} />
       {/* An answer that came up (a sheet given at the start) takes the place until it folds away. */}
       {/* An open tutor window needs the height; the card is back when it closes. */}
       {startOffen && stunde && !fensterOffen && !zeigeKarte && (
@@ -581,6 +641,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         >
           <header className="hans-karte-kopf">
             <h2>Tutor</h2>
+            {spalte && (
+              <button
+                type="button"
+                className={`hans-kachel-knopf${kachelStand.offen ? " aktiv" : ""}`}
+                aria-pressed={kachelStand.offen}
+                title={kachelStand.offen ? "Tafel ausblenden" : "Tafel über dem Tutor-Chat einblenden"}
+                onClick={() => hansKachelBus.umschalten(ansicht)}
+              >
+                Tafel
+              </button>
+            )}
             {/* Concept 8. 12.: the helps stand beside the title, always in the same place, as signs, while a board is open. */}
             {spalte && brettDa && (
               <span className="hans-hilfen" role="group" aria-label="Hilfen">
@@ -713,6 +784,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             {!karteAuf && hatKarte && (
               <button type="button" className="hans-antwort-zeigen" title="Antwort zeigen" aria-expanded={false} onClick={() => setKarteAuf(true)}>
                 Antwort zeigen
+              </button>
+            )}
+            {spalte && !zeigeKarte && (
+              <button
+                type="button"
+                className="hans-kachel-knopf"
+                aria-pressed={false}
+                title="Tafel über dem Tutor-Chat einblenden"
+                onClick={() => hansKachelBus.oeffne(undefined, { kontext: ansicht })}
+              >
+                Tafel
               </button>
             )}
             <Steckplatz platz="ueber" ansicht={ansicht} />

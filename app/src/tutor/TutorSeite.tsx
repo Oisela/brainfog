@@ -5,7 +5,7 @@ import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
 import { chat } from "../brett/chat";
-import { usePlanStand } from "../brett/lektion";
+import { lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
@@ -19,6 +19,8 @@ import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
+import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
+import { strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
 /** Before the tutor sent a board: an empty plane, nothing is saved yet. */
@@ -62,6 +64,9 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const wahl = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
   const tiefe = useSyncExternalStore(werkzeug.abonniere, () => (brett ? werkzeug.tiefe(brett.brett) : 0));
   const [fehler, setFehler] = useState<string | null>(null);
+  // Start with calm Tutor start card + suggestion instead of an empty dotted whiteboard;
+  // clicking "Whiteboard öffnen" (or opening any board) reveals the full interactive board immediately.
+  const [whiteboardManuellOffen, setWhiteboardManuellOffen] = useState(false);
   // After emptying: how long he can still take it back (WB1), for a few seconds.
   const [leerHinweis, setLeerHinweis] = useState(false);
   useEffect(() => {
@@ -96,13 +101,70 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     if (!laeuft && vs?.stand.id === "" && vorher.current === (brett?.brett ?? null)) vorschau.setze(null);
   }, [laeuft, vs, brett]);
   const pdf = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
+  const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   // A lesson or exercise has its overview at the very top; free mode has its dots in the tutor window (0.7, A5).
   const plan = usePlanStand(brett?.brett ?? null);
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
+  if (struktur.modus !== null) {
+    return (
+      <section className="tutor-whiteboard" aria-label="Strukturierter Tutor">
+        <StrukturArbeitsflaeche stand={struktur} />
+      </section>
+    );
+  }
+  const zeigeStartKarte = !neues && !brett && !whiteboardManuellOffen;
   return (
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
       {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
       {neues ? <BrettAbspielen stand={neues.stand} /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
+      {zeigeStartKarte && (
+        <div className="tutor-start-mitte" data-testid="tutor-start-karte">
+          <div className="tutor-start-karte">
+            <span className="tutor-start-eyebrow">Vorschlag für jetzt</span>
+            <div className="tutor-start-titelzeile">
+              <h2>Optik · Brewster-Winkel &amp; Polarisation</h2>
+              <button
+                type="button"
+                className="tutor-start-btn primaer"
+                onClick={() => strukturBus.oeffne("lektion", { kapitelIdx: 0 })}
+              >
+                Diesen Punkt starten →
+              </button>
+            </div>
+            <p className="tutor-start-text">
+              Starte direkt in die strukturierte Lektion, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.
+            </p>
+            <div className="tutor-start-aktionen">
+              <button
+                type="button"
+                className="tutor-start-btn"
+                onClick={() => {
+                  setWhiteboardManuellOffen(true);
+                  window.setTimeout(() => {
+                    document.querySelector<HTMLButtonElement>('button[aria-label="Neu oder öffnen"]')?.click();
+                  }, 30);
+                }}
+              >
+                Whiteboard öffnen
+              </button>
+              <button
+                type="button"
+                className="tutor-start-btn"
+                onClick={() => lektionFenster.oeffne({})}
+              >
+                Lektion erstellen
+              </button>
+              <button
+                type="button"
+                className="tutor-start-btn"
+                onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
+              >
+                Übung + Theorie
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <WhiteboardKopf
         api={api}
         mitte={
