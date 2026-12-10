@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "eintraege": {
+    "geometrie-schnitt": {
+      "vorlageKey": "geometrie-schnitt",
+      "titel": "Grenzfläche & Brewster-Winkel (Standard-Vorlage)",
+      "verbindung": "api",
+      "modell": "claude-opus-5-5",
+      "aufwand": "medium",
+      "gewinnerVariante": "B",
+      "gewinnerTitel": "Direktbeschriftung + 90°-Marker",
+      "confidence": 80,
+      "runde": 1,
+      "codeFixNoetig": false,
+      "feedback": "Gewinner: Direktbeschriftung + 90°-Marker",
+      "stammbaum": [],
+      "gespeichertAm": "2026-12-10T17:20:41.653Z"
+    },
+    "verteilung-grenzwert": {
+      "vorlageKey": "verteilung-grenzwert",
+      "titel": "Verteilung & Grenzwert (Standard-Kalibrierung)",
+      "verbindung": "api",
+      "modell": "claude-opus-5-5",
+      "aufwand": "medium",
+      "gewinnerVariante": "B",
+      "gewinnerTitel": "DeFT/Mayer-optimiert: Verteilung & Grenzwert",
+      "confidence": 40,
+      "runde": 1,
+      "codeFixNoetig": false,
+      "feedback": "Gewinner: DeFT/Mayer-optimiert: Verteilung & Grenzwert",
+      "stammbaum": [],
+      "gespeichertAm": "2026-12-10T17:37:40.486Z"
+    },
+    "herleitung-fluss": {
+      "vorlageKey": "herleitung-fluss",
+      "titel": "Herleitung-Fluss: Residuum am Pol 2. Ordnung",
+      "verbindung": "api",
+      "modell": "claude-opus-5-5",
+      "aufwand": "medium",
+      "gewinnerVariante": "B",
+      "gewinnerTitel": "Ziel oben + 3 Schritte mit Term-Farbbrücke",
+      "confidence": 40,
+      "runde": 1,
+      "codeFixNoetig": false,
+      "feedback": "Gewinner: Ziel oben + 3 Schritte mit Term-Farbbrücke",
+      "stammbaum": [],
+      "gespeichertAm": "2026-12-10T18:46:30.727Z"
+    }
+  },
+  "neueVorlagen": []
+}
