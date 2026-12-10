@@ -222,9 +222,8 @@ describe("Explorer", () => {
     );
     await klick(knopf("T3"));
     await klick(knopf("alt.md"));
-    // Outside a Cortex there is no lesson to start, and a sentence says why (0.7, Z3-A, point 1).
+    // Markdown files keep the compact writing coach free of redundant Lektion/Übung buttons (available via right-click).
     expect(knopf("Lektion daraus")).toBeUndefined();
-    expect(wurzel.querySelector(".explorer-inhalt")?.textContent).toContain("Cortex");
     await klick(knopf("Blatt 5.pdf"));
     // In the PDF's bar they are symbols only, the name is the label.
     expect(knopf("Lektion daraus").textContent).toBe("");
@@ -645,7 +644,7 @@ describe("Explorer", () => {
     expect(knopf("Blatt 6.pdf")).toBeDefined();
   });
 
-  it("puts the writing coach under every Markdown file, below Verlinkt von, with Lektion at its right (NO4)", async () => {
+  it("puts the compact writing coach under every Markdown file, below Verlinkt von, without redundant Lektion buttons", async () => {
     const a = api({ "id-T3/alt.md": "Ein Satz." });
     const b = await a.baum("a");
     b.dateien = b.dateien.map((d) => (d.pfad === "T3/alt.md" ? { ...d, art: "skript", cortex: "T3" } : d));
@@ -660,8 +659,8 @@ describe("Explorer", () => {
     // The line is the last thing on the page; "Verlinkt von" stands above it.
     expect(md.lastElementChild).toBe(coach);
     expect(md.querySelector(".explorer-md-zurueck")!.compareDocumentPosition(coach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // "Lektion" of this file sits at the right end of the line, not in the head any more.
-    expect(coach.querySelector(".explorer-md-coach-rechts")?.textContent).toContain("Lektion");
+    // Lektion/Übung are triggered via right-click menu, not duplicated inside the compact coach bar.
+    expect(coach.querySelector(".explorer-md-coach-rechts")).toBeNull();
     expect(md.querySelector(".explorer-md-kopf")?.textContent).not.toContain("Lektion");
   });
 

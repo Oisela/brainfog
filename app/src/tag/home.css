@@ -10,13 +10,15 @@
   max-width: none;
   width: 100%;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 .home-gitter {
-  flex: 1;
+  flex: 1 0 auto;
   display: grid;
-  /* The week or the year takes the height that is left; deadlines and exams sit below it (8. 12.). */
+  /* Row 1 never shrinks smaller than its content, so Lichterkette can never overlap Fristen & Prüfungen. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(max-content, 1fr) auto;
   gap: 0;
   align-items: stretch;
 }
@@ -69,12 +71,12 @@
 .home-rechts > .home-karte + .home-karte {
   border-left: 1px solid var(--rule);
 }
-/* Deadlines keep their width whatever the window does; the exams take the rest. */
+/* Deadlines scale down calmly on narrower windows instead of squeezing the week away. */
 .home-rechts > .home-karte[data-testid="home-fristen"] {
-  flex: 0 0 340px;
+  flex: 0 1 clamp(240px, 42%, 340px);
 }
 .home-rechts > .home-karte[data-testid="home-pruefungen"] {
-  flex: 1 1 0;
+  flex: 1 1 220px;
 }
 /* Stacked in a narrow window the 340 px would become a height (NA1): there they take what they need. */
 @media (max-width: 860px) {
@@ -496,13 +498,36 @@ button.home-kal-tag:hover {
   padding: 0;
 }
 
-/* Home in one piece (8. 12.): nothing scrolls as a whole, each pane scrolls in itself. */
-.ansicht.heute :is(.home-aufbau, .home-gitter) {
+/* Home scales as ONE calm scrollable page when the window gets smaller, so the week never hides under Fristen & Prüfungen. */
+.ansicht.heute .home-aufbau {
   min-height: 0;
+  overflow-y: auto;
+}
+.ansicht.heute .home-gitter {
+  min-height: 100%;
+  grid-template-rows: minmax(260px, 1fr) auto;
 }
 .ansicht.heute :is(.home-links, .home-rechts) {
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
+}
+.home-pruefungen li {
+  padding: var(--s2) var(--s2);
+  border-radius: 8px;
+  border-bottom: 1px solid var(--faint);
+}
+.home-pruefungen li:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+/* Compact calendar cells so Fristen scales gently on smaller windows. */
+@media (max-width: 1120px) {
+  .home-rechts > .home-karte {
+    padding: var(--s3) var(--s4);
+  }
+  .home-kal-tag {
+    height: 26px;
+    font-size: 11px;
+  }
 }
 /* The numbers of the week as labels; the line in the middle of its room. */
 .home-schilder {
@@ -529,7 +554,7 @@ button.home-kal-tag:hover {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: max(340px, calc(100vh - 620px));
+  min-height: clamp(210px, calc(100vh - 540px), 340px);
 }
 .home-woche-kette:has(> .home-gruss) {
   justify-content: flex-start;

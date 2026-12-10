@@ -107,7 +107,8 @@ function inhalt(art: string, p: number) {
         </>
       );
     }
-    case "dreid": {
+    case "dreid":
+    case "3d-feld": {
       const rx = 24 + p * 22;
       return (
         <>
@@ -330,6 +331,203 @@ function inhalt(art: string, p: number) {
         </>
       );
     }
+    case "ab_kurve_a": {
+      const amp = 12 + p * 18;
+      return (
+        <>
+          <line x1="20" y1="68" x2="200" y2="68" stroke="var(--rule-stark)" strokeWidth="1" />
+          <line x1="30" y1="78" x2="30" y2="16" stroke="var(--rule-stark)" strokeWidth="1" />
+          <path d={`M 30 46 Q 55 ${46 - amp}, 80 46 Q 105 ${46 + amp}, 130 46 Q 155 ${46 - amp}, 180 46`} fill="none" stroke="var(--muted)" strokeWidth="1.8" />
+          <rect x="18" y="82" width="184" height="14" rx="3" fill="var(--faint)" stroke="var(--rule)" />
+          <text x="24" y="92" fontSize="7.5" fill="var(--muted)">Legende: f(x)=A·sin(ωx+φ)+c  |  4 Regler</text>
+          {[22, 68, 114, 160].map((x) => (
+            <g key={x}>
+              <rect x={x} y="102" width="38" height="3.5" rx="2" fill="var(--rule)" />
+              <circle cx={x + 14 + p * 14} cy="103.8" r="3" fill="var(--muted)" />
+            </g>
+          ))}
+        </>
+      );
+    }
+    case "ab_kurve_b": {
+      const amp = 14 + p * 22;
+      const yPeak = 56 - amp;
+      const yTrough = 56 + amp;
+      return (
+        <>
+          <line x1="22" y1="56" x2="202" y2="56" stroke="var(--muted)" strokeWidth="1.2" />
+          <line x1="34" y1="96" x2="34" y2="14" stroke="var(--muted)" strokeWidth="1.2" />
+          <path d={`M 34 56 Q 59 ${yPeak}, 84 56 Q 109 ${yTrough}, 134 56 Q 159 ${yPeak}, 184 56`} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
+          <line x1="59" y1="56" x2="59" y2={yPeak} stroke="var(--due)" strokeWidth="1.6" strokeDasharray="3 2" />
+          <circle cx="59" cy={yPeak} r="3.5" fill="var(--due)" />
+          <text x="64" y={yPeak + 9} fontSize="8.5" fill="var(--due)">A = {(0.6 + p * 1.8).toFixed(1)}</text>
+          <line x1="34" y1="88" x2="134" y2="88" stroke="var(--x1)" strokeWidth="1.4" />
+          <text x="64" y="84" fontSize="8" fill="var(--x1)">T = 2π/ω</text>
+          <text x="192" y="65" fontSize="8.5" fill="var(--muted)">x</text>
+          <text x="24" y="20" fontSize="8.5" fill="var(--muted)">f(x)</text>
+          <rect x="34" y="103" width="146" height="4" rx="2" fill="var(--faint)" />
+          <circle cx={42 + p * 130} cy="105" r="4.2" fill="var(--accent)" />
+        </>
+      );
+    }
+    case "ab_kurve_r2_a": {
+      const amp = 22;
+      const x0 = 54 + p * 98;
+      const phase = ((x0 - 34) / 100) * Math.PI * 2;
+      const y0 = 58 - Math.sin(phase) * amp;
+      const slope = -Math.cos(phase) * (amp * (Math.PI * 2) / 100);
+      return (
+        <>
+          <line x1="22" y1="58" x2="202" y2="58" stroke="var(--muted)" strokeWidth="1.1" />
+          <line x1="34" y1="96" x2="34" y2="14" stroke="var(--muted)" strokeWidth="1.1" />
+          <path d="M 34 58 Q 59 30, 84 58 Q 109 86, 134 58 Q 159 30, 184 58" fill="none" stroke="var(--accent)" strokeWidth="2.4" />
+          <line x1={x0 - 24} y1={y0 - slope * 24} x2={x0 + 24} y2={y0 + slope * 24} stroke="var(--due)" strokeWidth="2" />
+          <circle cx={x0} cy={y0} r="4.5" fill="var(--due)" stroke="var(--sheet)" strokeWidth="1.5" />
+          {[34, 84, 134, 184].map((zx) => (
+            <circle key={zx} cx={zx} cy="58" r="2.6" fill="var(--ok)" />
+          ))}
+          <text x="116" y="22" fontSize="8.5" fill="var(--due)">Tangente f&apos;(x₀)</text>
+          <text x="20" y="108" fontSize="8" fill="var(--ok)">● Nullstellen markiert · 1 Fokus-Regler x₀</text>
+        </>
+      );
+    }
+    case "ab_kurve_r2_b": {
+      const theta = p * Math.PI * 2;
+      const cx = 52;
+      const cy = 58;
+      const r = 26;
+      const px = cx + Math.cos(theta) * r;
+      const py = cy - Math.sin(theta) * r;
+      return (
+        <>
+          <rect x="12" y="12" width="80" height="92" rx="6" fill="var(--faint)" stroke="var(--rule)" />
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--muted)" strokeWidth="1.2" />
+          <line x1={cx} y1={cy} x2={px} y2={py} stroke="var(--accent)" strokeWidth="2.2" />
+          <circle cx={px} cy={py} r="3.5" fill="var(--due)" />
+          <text x="20" y="24" fontSize="8" fill="var(--ink)">Zeiger e^(iωt)</text>
+          <line x1={px} y1={py} x2="108" y2={py} stroke="var(--due)" strokeWidth="1.2" strokeDasharray="3 2" />
+          <line x1="104" y1="58" x2="206" y2="58" stroke="var(--muted)" strokeWidth="1.1" />
+          <path d="M 108 58 Q 130 26, 152 58 Q 174 90, 196 58" fill="none" stroke="var(--accent)" strokeWidth="2.3" />
+          <circle cx="108" cy={py} r="3.8" fill="var(--due)" />
+          <text x="114" y="24" fontSize="8" fill="var(--accent)">Projektion sin(ωt)</text>
+        </>
+      );
+    }
+    case "ab_brewster_r2_dipol": {
+      const shift = (p - 0.5) * 18;
+      return (
+        <>
+          <rect x="8" y="60" width="204" height="50" rx="4" fill="var(--accent-soft)" opacity="0.55" />
+          <line x1="8" y1="60" x2="212" y2="60" stroke="var(--ink)" strokeWidth="1.8" />
+          <line x1="110" y1="12" x2="110" y2="108" stroke="var(--muted)" strokeWidth="1.2" strokeDasharray="4 3" />
+          <line x1={48 - shift} y1="18" x2="110" y2="60" stroke="var(--accent)" strokeWidth="2.4" />
+          <line x1="110" y1="60" x2={172 + shift} y2="18" stroke="var(--accent)" strokeWidth="2.2" strokeDasharray="5 3" />
+          <line x1="110" y1="60" x2="146" y2="102" stroke="var(--x1)" strokeWidth="2.4" />
+          <ellipse cx="122" cy="74" rx="18" ry="8" transform="rotate(-48 122 74)" fill="none" stroke="var(--due)" strokeWidth="1.5" />
+          <path d="M 122 50 A 15 15 0 0 1 124 72" fill="none" stroke="var(--ok)" strokeWidth="2" />
+          <text x="128" y="57" fontSize="8.5" fill="var(--ok)">90° · Einrast θ_B</text>
+          <text x="16" y="76" fontSize="8" fill="var(--ink)">n₂ = 1,5 (Glas)</text>
+          <text x="16" y="52" fontSize="8" fill="var(--muted)">n₁ = 1,0 (Luft)</text>
+          <text x="148" y="20" fontSize="8" fill="var(--due)">I_p → 0 (rein s ⊙)</text>
+        </>
+      );
+    }
+    case "ab_brewster_r2_split": {
+      const dotX = 128 + p * 66;
+      const rpY = 82 - Math.pow(Math.abs(p - 0.56) * 1.9, 1.6) * 42;
+      return (
+        <>
+          <rect x="10" y="60" width="96" height="46" rx="4" fill="var(--accent-soft)" opacity="0.5" />
+          <line x1="10" y1="60" x2="106" y2="60" stroke="var(--ink)" strokeWidth="1.5" />
+          <line x1="58" y1="18" x2="58" y2="102" stroke="var(--muted)" strokeDasharray="3 2" />
+          <line x1="22" y1="24" x2="58" y2="60" stroke="var(--accent)" strokeWidth="2.1" />
+          <line x1="58" y1="60" x2="94" y2="24" stroke="var(--accent)" strokeWidth="2.1" />
+          <line x1="58" y1="60" x2="78" y2="96" stroke="var(--x1)" strokeWidth="2.1" />
+          <text x="14" y="20" fontSize="8" fill="var(--ink)">Grenzfläche</text>
+          <line x1="116" y1="14" x2="116" y2="104" stroke="var(--rule)" />
+          <line x1="124" y1="88" x2="206" y2="88" stroke="var(--muted)" strokeWidth="1.1" />
+          <line x1="124" y1="94" x2="124" y2="24" stroke="var(--muted)" strokeWidth="1.1" />
+          <path d="M 124 72 Q 152 88, 165 88 Q 186 78, 202 28" fill="none" stroke="var(--due)" strokeWidth="2.2" />
+          <path d="M 124 66 Q 166 54, 202 24" fill="none" stroke="var(--x1)" strokeWidth="1.7" strokeDasharray="3 2" />
+          <circle cx={dotX} cy={Math.min(88, Math.max(24, rpY))} r="3.8" fill="var(--due)" />
+          <text x="150" y="100" fontSize="8" fill="var(--ok)">θ_B: R_p = 0</text>
+          <text x="128" y="22" fontSize="8" fill="var(--ink)">R_p / R_s (θ)</text>
+        </>
+      );
+    }
+    case "bloch": {
+      const ang = (p * 1.4 - 0.3) * Math.PI * 0.5;
+      const vx = 110 + Math.sin(ang) * 32;
+      const vy = 60 - Math.cos(ang) * 32;
+      return (
+        <>
+          <circle cx="110" cy="60" r="40" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.4" />
+          <ellipse cx="110" cy="60" rx="40" ry="13" fill="none" stroke="var(--muted)" strokeDasharray="3 2" strokeWidth="1.1" />
+          <ellipse cx="110" cy="60" rx="14" ry="40" fill="none" stroke="var(--rule)" strokeWidth="1" />
+          <line x1="110" y1="14" x2="110" y2="106" stroke="var(--muted)" strokeWidth="1" />
+          <line x1="66" y1="60" x2="154" y2="60" stroke="var(--muted)" strokeWidth="1" />
+          <line x1="110" y1="60" x2={vx} y2={vy} stroke="var(--accent)" strokeWidth="2.6" />
+          <circle cx={vx} cy={vy} r="4" fill="var(--accent)" />
+          <text x="115" y="18" fontSize="8.5" fill="var(--ink)">|0⟩ / H</text>
+          <text x="115" y="109" fontSize="8.5" fill="var(--muted)">|1⟩ / V</text>
+          <text x="156" y="63" fontSize="8.5" fill="var(--x1)">|+⟩</text>
+        </>
+      );
+    }
+    case "abfrage-sortieren":
+      return (
+        <>
+          {[0, 1, 2, 3].map((i) => (
+            <g key={i}>
+              <rect
+                x="18"
+                y={16 + i * 22}
+                width="184"
+                height="16"
+                rx="3"
+                fill="var(--sheet)"
+                stroke={i === 1 ? "var(--accent)" : i === 0 ? "var(--ok)" : "var(--rule)"}
+                strokeWidth="1.2"
+              />
+              <text x="26" y={27 + i * 22} fontSize="8" fill="var(--ink)">
+                {i + 1}. Schritt {["α_B+β=90°", "Snellius", "tan(α_B)=n₂/n₁", "Probe"][i]}
+              </text>
+              <text x="184" y={27 + i * 22} fontSize="8" fill="var(--muted)">↑↓</text>
+            </g>
+          ))}
+        </>
+      );
+    case "abfrage-abgleich":
+      return (
+        <>
+          <line x1="18" y1="60" x2="202" y2="60" stroke="var(--rule)" strokeWidth="1" />
+          <path d="M 18 60 Q 52 16, 86 60 T 154 60 T 202 60" fill="none" stroke="var(--muted)" strokeDasharray="4 3" strokeWidth="1.5" />
+          <path d="M 18 60 Q 52 24, 86 60 T 154 60 T 202 60" fill="none" stroke="var(--ok)" strokeWidth="2.3" />
+          <text x="20" y="20" fontSize="8.5" fill="var(--ok)">Ziel treffen · 94 %</text>
+        </>
+      );
+    case "abfrage-fehler":
+      return (
+        <>
+          {[0, 1, 2].map((i) => (
+            <g key={i}>
+              <rect
+                x="18"
+                y={20 + i * 26}
+                width="184"
+                height="20"
+                rx="3"
+                fill="var(--sheet)"
+                stroke={i === 1 ? "var(--bad)" : "var(--rule)"}
+                strokeWidth="1.3"
+              />
+              <text x="26" y={33 + i * 26} fontSize="8" fill={i === 1 ? "var(--bad)" : "var(--ink)"}>
+                {["1. α_B + β = 90°", "2. sin(β) = −cos(α_B)  ✗", "3. tan(α_B) = n₂/n₁"][i]}
+              </text>
+            </g>
+          ))}
+        </>
+      );
     default:
       return <text x="20" y="60" fontSize="11" fill="var(--muted)">{art}</text>;
   }

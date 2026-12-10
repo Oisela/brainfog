@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
+import { hashFuer } from "../../einstellungen/seiten";
 import { AbTrainingTab } from "./AbTrainingTab";
+import type { AdminAbBereich } from "./AdminRegieDaten";
 import { AssemblerTab } from "./AssemblerTab";
 import {
   FAECHER_THEMEN,
@@ -13,38 +16,106 @@ import {
   type Ebene,
   type ReflectorEintrag,
 } from "./daten";
+import { GehirnVisualTab } from "./GehirnVisualTab";
+import { ladeG2Kalibrierung, speichereG2Kalibrierung } from "./kalibrierungStore";
 import { PlaybookTab } from "./PlaybookTab";
+import { PruefstandTab } from "./PruefstandTab";
 import { ReflectorTab } from "./ReflectorTab";
 import { UebersichtTab } from "./UebersichtTab";
 import { VorlagenTab } from "./VorlagenTab";
+import { WhiteboardTab } from "./WhiteboardTab";
 import "./cortex-werkstatt.css";
 
-type TabId = "uebersicht" | "assembler" | "playbook" | "vorlagen" | "reflector" | "ab";
+type TabId =
+  | "gehirn"
+  | "whiteboard"
+  | "uebersicht"
+  | "assembler"
+  | "playbook"
+  | "vorlagen"
+  | "reflector"
+  | "ab"
+  | "pruefstand";
 
 /**
- * Interactive DEV prototype for the new Cortex & Tutor-Werkstatt inside the "Gehirn" view (Strg+3).
- * Demonstrates all 6 memory layers, live Cortex-Assembler, 5-question Pedagogical CoT, ACE delta playbook
- * with snapshot & reset, 17 cognitive template archetypes with Top-3 code router, Reflector/Curator diffs,
- * and both A/B trainings (Admin Standard vs. Individual User Style).
+ * Interactive DEV prototype split cleanly into two areas:
+ * - `bereich="gehirn"` (default, Strg+3): 4 calm daily user tabs (Gehirn-Visualisierung, Übersicht, Curator & Rückfragen, Individuelles A/B-Training).
+ * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 6 deep engineering/admin tabs (Flowchart, Live-Assembler, Playbook, Vorlagen, Admin-A/B, System-Prüfstand).
  */
-export function CortexWerkstatt() {
-  const [tab, setTab] = useState<TabId>("uebersicht");
+export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "einstellungen" } = {}) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const istWerkstatt = bereich === "einstellungen";
+  const [tab, setTab] = useState<TabId>(istWerkstatt ? "uebersicht" : "gehirn");
   const [bausteine, setBausteine] = useState<DeltaBaustein[]>(INITIAL_BAUSTEINE);
   const [resetSnapshot, setResetSnapshot] = useState<DeltaBaustein[] | null>(null);
   const [playbookFilter, setPlaybookFilter] = useState<Ebene | "alle">("alle");
   const [diffs, setDiffs] = useState<DiffVorschlag[]>(INITIAL_DIFFS);
   const [log, setLog] = useState<ReflectorEintrag[]>(INITIAL_REFLECTOR_LOG);
   const [kalibriertKeys, setKalibriertKeys] = useState<Set<string>>(() => new Set());
-  const [abStartModus, setAbStartModus] = useState<"admin" | "individuell">("admin");
   const [abFokusVorlage, setAbFokusVorlage] = useState<string | null>(null);
+  const [abStartBereich, setAbStartBereich] = useState<AdminAbBereich>("kacheln");
   const [meldung, setMeldung] = useState<string | null>(null);
+
+  useEffect(() => {
+    let aktiv = true;
+    void ladeG2Kalibrierung().then((daten) => {
+      if (!aktiv) return;
+      const fertige = Object.values(daten.eintraege)
+        .filter((e) => !e.codeFixNoetig)
+        .map((e) => e.vorlageKey);
+      if (fertige.length > 0) {
+        setKalibriertKeys((prev) => new Set([...prev, ...fertige]));
+      }
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, []);
 
   const [auftrag, setAuftrag] = useState<AssemblerAuftrag>({
     themaId: FAECHER_THEMEN[0].id,
     modus: "lektion",
-    modell: "claude",
+    modell: "claude-sonnet",
     wunsch: "Erkläre den Brewster-Winkel an der Grenzfläche mit Polarisation und Herleitung von tan(θ_B)",
+    tiefe: "auto",
+    skriptum: "auto",
   });
+
+  function oeffneWerkstattInEinstellungen() {
+    if (typeof window === "undefined") return;
+    window.location.hash = hashFuer("werkstatt");
+  }
+
+  function oeffneIndividuellAbImGehirn() {
+    if (typeof window === "undefined") return;
+    window.sessionStorage.setItem("brainfog.gehirn.startTab", "ab");
+    const gehirnBtn = document.querySelector<HTMLButtonElement>(
+      ':is(.reiter-ort, .kopf-orte button)[data-ort="gehirn"]',
+    );
+    if (gehirnBtn) {
+      gehirnBtn.click();
+    } else {
+      window.location.hash = "";
+    }
+    window.dispatchEvent(new CustomEvent("brainfog:gehirn-tab", { detail: "ab" }));
+  }
+
+  useEffect(() => {
+    const key = istWerkstatt ? "brainfog.werkstatt.startTab" : "brainfog.gehirn.startTab";
+    const evName = istWerkstatt ? "brainfog:werkstatt-tab" : "brainfog:gehirn-tab";
+    const gemerkt = typeof window !== "undefined" ? window.sessionStorage.getItem(key) : null;
+    if (gemerkt === "ab") {
+      window.sessionStorage.removeItem(key);
+      setTab("ab");
+    }
+    const lausche = (ev: Event) => {
+      const ziel = (ev as CustomEvent<string>).detail;
+      if (ziel === "ab") setTab("ab");
+    };
+    window.addEventListener(evName, lausche);
+    return () => window.removeEventListener(evName, lausche);
+  }, [istWerkstatt]);
 
   const offeneDiffs = diffs.filter((d) => d.status === "offen").length;
 
@@ -283,46 +354,72 @@ export function CortexWerkstatt() {
     zeigeHinweis("Eintrag als zurückgerollt markiert (im echten Vault: Append-Only-Rücknahme-Event).");
   }
 
-  const tabs: { id: TabId; name: string; badge?: string }[] = [
-    { id: "uebersicht", name: "1. Cortex & Gedächtnisse" },
-    { id: "assembler", name: "2. Live-Assembler" },
-    { id: "playbook", name: "3. Regeln & Playbook", badge: String(bausteine.filter((b) => b.aktiv).length) },
-    { id: "vorlagen", name: "4. Vorlagen-Katalog", badge: String(VORLAGEN_KATALOG.length) },
-    { id: "reflector", name: "5. Reflector & Curator", badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
-    { id: "ab", name: "6. A/B-Training" },
-  ];
+  const tabs: { id: TabId; name: string; badge?: string }[] = istWerkstatt
+    ? [
+        { id: "uebersicht", name: t("Übersicht", "Overview") },
+        { id: "assembler", name: t("Live-Assembler", "Live Assembler") },
+        { id: "playbook", name: t("Regeln & Playbook", "Rules & Playbook"), badge: String(bausteine.filter((b) => b.aktiv).length) },
+        { id: "vorlagen", name: t("Vorlagen-Katalog", "Template Catalog"), badge: String(VORLAGEN_KATALOG.length) },
+        { id: "ab", name: t("Admin-A/B-Training", "Admin A/B Training") },
+        { id: "reflector", name: t("Curator-Test", "Curator Simulator"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
+        { id: "pruefstand", name: t("System-Prüfstand", "System Diagnostics"), badge: "5" },
+      ]
+    : [
+        { id: "gehirn", name: t("Gehirn", "Brain") },
+        { id: "whiteboard", name: t("Flowchart", "Flowchart") },
+        { id: "reflector", name: t("Curator & Rückfragen", "Curator & Prompts"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
+        { id: "ab", name: t("A/B-Training", "A/B Training") },
+      ];
 
   return (
-    <section className="cw-seite" data-testid="cortex-werkstatt">
+    <section
+      className={`cw-seite${istWerkstatt ? " cw-seite-eingebettet" : ""}`}
+      data-testid={istWerkstatt ? "tutor-werkstatt" : "cortex-werkstatt"}
+    >
       <header className="cw-kopfzeile">
         <div>
           <div className="cw-tags">
-            <span className="cw-pille cw-pille-info">DEV-Prototyp · Neues Gehirn / Cortex</span>
-            <span className="cw-pille cw-pille-neutral">Basis: CX1–CX3 (v0.8.32) + ACE / Mayer / Sweller</span>
+            <span className="cw-pille cw-pille-info">
+              {istWerkstatt
+                ? t("Einstellungen · Tutor-Werkstatt (Tiefe & Admin)", "Settings · Tutor Workshop (Deep & Admin)")
+                : t("Neues Gehirn · Cortex (Alltags-Ansicht)", "New Brain · Cortex (Daily View)")}
+            </span>
+            <span className="cw-pille cw-pille-neutral">
+              {t("Basis: CX1–CX3 (v0.8.32) + ACE / Mayer / Sweller", "Base: CX1–CX3 (v0.8.32) + ACE / Mayer / Sweller")}
+            </span>
           </div>
-          <h1>Cortex &amp; Tutor-Werkstatt</h1>
+          <h1>{istWerkstatt ? t("Tutor-Werkstatt", "Tutor Workshop") : t("Gehirn & Cortex", "Brain & Cortex")}</h1>
           <p className="cw-klein cw-muted">
-            Grafische Übersicht über alle 6 Gedächtnisse, den Live-Assembler + 5-Fragen-Check, atomare Delta-Bausteine,
-            17 Kachel-Grundmuster, Reflector/Curator-Diffs und beide A/B-Trainings. Alle Änderungen wirken sofort live.
+            {istWerkstatt
+              ? t(
+                  "Aufklappbarer Schritt-für-Schritt-Flowchart (wer fragt was mit welchem Befehl), Live-Assembler mit Auto-Modus & Modell-IDs, Playbook, 17 Vorlagen + echte Kacheln, Admin-A/B und System-Prüfstand.",
+                  "Expandable step-by-step flowchart (who asks what with which command), Live Assembler with auto mode & model IDs, playbook, 17 templates + live tiles, admin A/B, and system diagnostics.",
+                )
+              : t(
+                  "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
+                  "See at a glance what your Cortex just learned, which subjects are solid, what was updated automatically (with 1-click undo), and calibrate your learning style in A/B training.",
+                )}
           </p>
         </div>
-        <div className="cw-aktionen">
-          <button type="button" className="cw-knopf" onClick={handleAllesZuruecksetzen}>
-            Beispieldaten zurücksetzen
-          </button>
-        </div>
+        {istWerkstatt && (
+          <div className="cw-aktionen">
+            <button type="button" className="cw-knopf" onClick={handleAllesZuruecksetzen}>
+              {t("Beispieldaten zurücksetzen", "Reset sample data")}
+            </button>
+          </div>
+        )}
       </header>
 
       {meldung && (
         <div className="cw-toast" role="status">
           <span>{meldung}</span>
           <button type="button" className="cw-mini-knopf" onClick={() => setMeldung(null)}>
-            Schließen
+            {t("Schließen", "Close")}
           </button>
         </div>
       )}
 
-      <nav className="cw-tabs" role="tablist" aria-label="Cortex-Werkstatt Bereiche">
+      <nav className="cw-tabs" role="tablist" aria-label={t("Cortex-Werkstatt Bereiche", "Cortex Workshop sections")}>
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -339,6 +436,28 @@ export function CortexWerkstatt() {
       </nav>
 
       <div className="cw-inhalt">
+        {tab === "gehirn" && (
+          <GehirnVisualTab
+            onStartAb={() => {
+              setTab("ab");
+            }}
+          />
+        )}
+
+        {tab === "whiteboard" && (
+          <WhiteboardTab
+            onWechsleTab={(ziel) => {
+              if (!istWerkstatt && (ziel === "assembler" || ziel === "playbook" || ziel === "vorlagen")) {
+                oeffneWerkstattInEinstellungen();
+                return;
+              }
+              setTab(ziel);
+            }}
+          />
+        )}
+
+        {tab === "pruefstand" && <PruefstandTab />}
+
         {tab === "uebersicht" && (
           <UebersichtTab
             bausteine={bausteine}
@@ -346,19 +465,33 @@ export function CortexWerkstatt() {
             themen={FAECHER_THEMEN}
             offeneDiffs={offeneDiffs}
             onStartIndividuellAb={() => {
-              setAbStartModus("individuell");
+              if (istWerkstatt) oeffneIndividuellAbImGehirn();
+              else setTab("ab");
+            }}
+            onStartAdminAb={() => {
+              setAbStartBereich("kacheln");
+              setTab("ab");
+            }}
+            onStartAdminAbBereich={(zielBereich) => {
+              setAbFokusVorlage(null);
+              setAbStartBereich(zielBereich);
               setTab("ab");
             }}
             onOeffneAssemblerFuer={(themaId) => {
               setAuftrag((a) => ({ ...a, themaId }));
-              setTab("assembler");
+              if (istWerkstatt) setTab("assembler");
+              else oeffneWerkstattInEinstellungen();
             }}
             onOeffneReflector={() => setTab("reflector")}
             onOeffnePlaybookEbene={(ebene) => {
               setPlaybookFilter(ebene);
-              setTab("playbook");
+              if (istWerkstatt) setTab("playbook");
+              else oeffneWerkstattInEinstellungen();
             }}
-            onOeffneVorlagen={() => setTab("vorlagen")}
+            onOeffneVorlagen={() => {
+              if (istWerkstatt) setTab("vorlagen");
+              else oeffneWerkstattInEinstellungen();
+            }}
           />
         )}
 
@@ -391,7 +524,6 @@ export function CortexWerkstatt() {
             katalog={VORLAGEN_KATALOG}
             kalibriertKeys={kalibriertKeys}
             onStarteAdminAb={(key) => {
-              setAbStartModus("admin");
               setAbFokusVorlage(key);
               setTab("ab");
             }}
@@ -402,6 +534,7 @@ export function CortexWerkstatt() {
           <ReflectorTab
             diffs={diffs}
             log={log}
+            zeigeSimulator={istWerkstatt}
             onDiffUebernehmen={handleDiffUebernehmen}
             onDiffVerwerfen={handleDiffVerwerfen}
             onAbschlussFeedback={handleAbschlussFeedback}
@@ -411,14 +544,38 @@ export function CortexWerkstatt() {
 
         {tab === "ab" && (
           <AbTrainingTab
-            key={`${abStartModus}-${abFokusVorlage ?? "default"}`}
-            startModus={abStartModus}
+            key={`${istWerkstatt ? "admin" : "individuell"}-${abStartBereich}-${abFokusVorlage ?? "default"}`}
+            startModus={istWerkstatt ? "admin" : "individuell"}
+            modusFest
+            startAdminBereich={abStartBereich}
             fokusVorlage={abFokusVorlage}
             kalibriertKeys={kalibriertKeys}
             onAdminAbgeschlossen={(info) => {
               if (!info.codeFixNoetig) {
                 setKalibriertKeys((prev) => new Set(prev).add(info.vorlageKey));
               }
+              void speichereG2Kalibrierung({
+                vorlageKey: info.vorlageKey,
+                titel: info.titel,
+                verbindung: info.verbindung,
+                modell: info.modell,
+                aufwand: info.aufwand,
+                gewinnerVariante: info.gewinnerVariante ?? null,
+                gewinnerTitel: info.gewinnerTitel ?? info.titel,
+                gewinnerHtmlPfad: info.gewinnerHtmlPfad,
+                confidence: info.confidence,
+                runde: info.runde,
+                codeFixNoetig: info.codeFixNoetig,
+                feedback: info.feedback,
+                stammbaum: info.stammbaum ?? [],
+                gespeichertAm: new Date().toISOString(),
+              }).then(({ repoGespeichert }) => {
+                if (repoGespeichert) {
+                  zeigeHinweis(
+                    `✓ Dauerhaft im Repo gespeichert: cortex/g2-kalibrierung.json (${info.vorlageKey}, ${info.confidence} %)`,
+                  );
+                }
+              });
               setLog((prev) => [
                 {
                   id: `log-${Date.now()}`,

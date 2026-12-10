@@ -1,13 +1,27 @@
 export type Ebene = "gold" | "modus" | "fach" | "persoenlich" | "modell";
 export type Modus = "alle" | "lektion" | "uebung" | "vorlesung" | "zwischenfrage";
 export type BausteinTyp = "regel" | "denkschritt" | "beispiel_gut" | "beispiel_schlecht";
-export type ModellId = "alle" | "claude" | "gemini" | "gpt";
+export type ModellId =
+  | "alle"
+  | "claude"
+  | "claude-sonnet"
+  | "claude-opus"
+  | "gemini"
+  | "gemini-flash"
+  | "gemini-pro"
+  | "gpt";
+export type TiefeWahl = "auto" | "knapp" | "standard" | "ausfuehrlich";
+export type SkriptumWahl = "auto" | "unter" | "genau" | "ueber";
 export type FuehrungsGrad = "worked_example" | "fading" | "kompakt";
 
 export interface GedaechtnisInfo {
   id: "G1" | "G2" | "G3" | "G4" | "G5" | "G6";
   name: string;
   kurz: string;
+  /** Plain-German everyday summary: what exact behavior or knowledge lives here? */
+  alltagKurz: string;
+  /** Where the user or admin trains, edits, or inspects this memory. */
+  woTrainieren: string;
   ort: string;
   updateVerhalten: "app_release" | "vault_bleibt" | "logs_gerechnet";
   cxBezug: string;
@@ -53,7 +67,11 @@ export interface VorlageGrundtyp {
     | "Wellen, Phase & Komplexes"
     | "Geometrie & Strahlen"
     | "Herleitung & Struktur"
-    | "Energie & Zustände";
+    | "Energie & Zustände"
+    | "3D & Simulation"
+    | "Abfrage & Überprüfen";
+  /** Wachsende Untertypen innerhalb dieses Grundtyps (z. B. Bloch-Kugel, Poincaré-Kugel) */
+  untertypen?: readonly string[];
   skizze: string;
   wann: string;
   stichwoerter: string[];
@@ -160,45 +178,54 @@ export interface AbIndividuellFall {
 export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
   {
     id: "G1",
-    name: "Haupt-Brain / Gold-Kern",
-    kurz: "Feste Didaktik & 5-Fragen-Check",
+    name: "Haupt-Brain / Gold-Kern (Regie: Wann · Wo · Wie)",
+    kurz: "Ablauf-Regeln & Didaktik für alle",
+    alltagKurz:
+      "Hier steht, WANN, WO und WIE der Tutor handelt: z. B. erst deinen Ansatz fordern statt vorrechnen, wann etwas in die Lektion links vs. auf die temporäre Tafel rechts gehört, wann er nachfragt und wie die 5-Fragen-Denkschleife läuft.",
+    woTrainieren: "Tutor-Werkstatt → Admin-A/B-Training → „Wann / Wo / Wie (G1-Regie)“ & „Minilektionen (G1+G2)“ sowie Playbook (Gold-Kern).",
     ort: "App-Code (crates/lern-core/src/skills/)",
     updateVerhalten: "app_release",
     cxBezug: "CX3 Schicht 1 (HAUPT_BRAIN_MODULE)",
     beschreibung:
-      "Zentrale Lernregeln („Eigener Versuch zuerst“, Hilfeleiter), die 5-Fragen-Denkschleife vor jedem Block (Pedagogical CoT) und die Grund-Werkzeugverträge. Nie vom laufenden Tutor überschreibbar.",
+      "Zentrale Lern- und Regie-Regeln („Eigener Versuch zuerst“, Hilfeleiter, Lektion links vs. Tafel rechts), die 5-Fragen-Denkschleife vor jedem Block (Pedagogical CoT) und die Grund-Werkzeugverträge. Nie vom laufenden Tutor überschreibbar.",
     beispielEintraege: [
+      "Regie: Erst Ansatz fordern, Hilfeleiter 1→3, Lösung erst nach eigenem Versuch",
+      "Ort: Lektion links = bleibender Kern · Tafel rechts = temporäre Nachfrage / MC / Skizze",
       "5-Fragen-Check: Diagnose → Cortex-Stufe → Darstellung → Mini-Zug → Aktivierungs-Frage",
-      "Eigener Versuch zuerst (Bastani 2025 / Kestin 2025)",
-      "Keine zwei Konzepte in einer Kachel (Sweller Cognitive Load)",
     ],
     budgetHinweis: "Fest im App-Release (~950 Token komprimiert je Lage)",
   },
   {
     id: "G2",
-    name: "Vorlagen-Katalog & Top-3-Router",
-    kurz: "16 kognitive Grundmuster",
+    name: "Vorlagen-Katalog (Tafeln: Simulation, Mathe & Checks)",
+    kurz: "21+ Grundmuster (Bild, Formel, Herleitung, Abfrage)",
+    alltagKurz:
+      "Hier steckt, WIE einzelne Tafeln/Kacheln aufgebaut sind — sowohl interaktive Simulationen, gekoppelte Formel+Graph-Tafeln (Formel links ↔ Kurve rechts), reine Mathe-Herleitungen (Term-Übergänge) als auch aktive Abfragen.",
+    woTrainieren: "Tutor-Werkstatt → Admin-A/B-Training → „Einzel-Kacheln (G2)“ & Vorlagen-Katalog.",
     ort: "App-Code + bewährte Vault-Kacheln",
     updateVerhalten: "app_release",
-    cxBezug: "Erweitert erklaer/vorlagen.rs (bisher 6 auf einmal im Prompt)",
+    cxBezug: "Erweitert erklaer/vorlagen.rs (Top-3-Router statt alle im Prompt)",
     beschreibung:
-      "Statt alle HTML-Vorlagen in den Prompt zu kippen (~30 KB), wählt der Rust-Kern deterministisch die Top 3 nach Stichwort, Kategorie und Erfolgsquote. Der Tutor lädt nur seine Wahl.",
+      "Statt alle HTML-Vorlagen in den Prompt zu kippen (~30 KB), wählt der Rust-Kern deterministisch die Top 3 nach Stichwort, Kategorie und Erfolgsquote. Pro Kachel trägt 1 klares Muster 1 Gedanken (z. B. erst Funktion+Formel gekoppelt, dann nächste Kachel Herleitung).",
     beispielEintraege: [
-      "Komplexe Ebene & Konturintegral (DeFT: Weg ↔ Residuum)",
-      "Herleitung-Fluss (Term-Übergänge + Warum-Anker)",
-      "Strahlengang (Gegenstandsweite-Regler ↔ Bildlage)",
+      "Funktion + Formel gekoppelt (f(x) ↔ Parameter-Regler ↔ Kurve in einer Kachel)",
+      "Herleitung-Fluss (reine Mathematik: Zielformel oben + Term-Farbbrücken + Warum-Spalte)",
+      "Strahlengang / 3D-Bloch-Kugel (Simulation + Direktbeschriftung) & Abfragen (Sortieren, Fehler finden)",
     ],
     budgetHinweis: "Katalog-Index ~350 Token · 1 geladene Vorlage ~1.100 Token",
   },
   {
     id: "G3",
-    name: "Globales Nutzer-Gedächtnis",
-    kurz: "Dein Stil + kleiner Modell-Zusatz",
+    name: "Globales Nutzer-Gedächtnis (Dein persönlicher Stil)",
+    kurz: "Wie DU persönlich am besten verstehst (alle Fächer)",
+    alltagKurz:
+      "Hier steht NUR, wie DU persönlich am schnellsten verstehst (über alle Fächer hinweg) — z. B. „bei mir erst konkretes Beispiel, dann allgemeine Formel“ oder „max. 2 Regler“. Bleibt bei App-Updates in deinem Vault erhalten.",
+    woTrainieren: "Gehirn → A/B-Training (Individuell) · automatisch über Reflector/Curator (+ 1-Klick-Undo) · Playbook (Persönlich).",
     ort: "Vault: erfahrungen/*.jsonl (global) + profil/",
     updateVerhalten: "vault_bleibt",
     cxBezug: "CX3 Schicht 2 global (max. 15 aktive Regeln)",
     beschreibung:
-      "Fachübergreifende Delta-Bausteine dazu, wie du am besten verstehst (aus A/B-Training & Feedback). 80 % modellübergreifend; max. 3–5 winzige Bausteine für echte Modell-Eigenheiten.",
+      "Fachübergreifende Delta-Bausteine zu deinem Lernstil (aus individuellem A/B-Training & Feedback). 80 % modellübergreifend; max. 3–5 winzige Bausteine für echte Modell-Eigenheiten (z. B. Gemini kürzer, Claude Schritte bündeln).",
     beispielEintraege: [
       "Erst Intuition + Skizze, dann formale Herleitung",
       "Max. 2 Regler pro Kachel, immer Vorhersage vor dem Schieben",
@@ -208,8 +235,11 @@ export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
   },
   {
     id: "G4",
-    name: "Fach-/Cortex-Gedächtnis",
-    kurz: "Fachregeln, Skript, Prüfer, Altprüfungen",
+    name: "Fach-/Cortex-Gedächtnis (1 konkretes Fach)",
+    kurz: "Skriptum-Notation, Prüfer, Hilfsmittel, Altprüfungen",
+    alltagKurz:
+      "Alles, was NUR für ein einzelnes Fach gilt (z. B. Optik oder Analysis III): welches Skript die Notation vorgibt, was in Altprüfungen drankam, welche Hilfsmittel erlaubt sind und fachspezifische Stolpersteine.",
+    woTrainieren: "Cortex-Seite (Onboarding & Fach-Einstellungen) · Playbook (Fach-Cortex) · automatisch nach Fach-Feedback.",
     ort: "Vault: cortexe/*.md, lernregeln/*.jsonl, erfahrungen/ (pro Cortex)",
     updateVerhalten: "vault_bleibt",
     cxBezug: "CX1 (lernregeln/ + Onboarding) & CX3 (Pro-Cortex-Erfahrungen)",
@@ -224,8 +254,11 @@ export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
   },
   {
     id: "G5",
-    name: "Dynamischer Themen-Stand",
-    kurz: "Langzeit + 7-Tage-Kurzzeit + Hänger",
+    name: "Dynamischer Themen-Stand (Was du kannst & wo es hakt)",
+    kurz: "Langzeit + 7-Tage-Kurzzeit + Hänger (live berechnet)",
+    alltagKurz:
+      "Dein aktueller Wissensstand je Thema: Was sitzt schon sicher (darf der Tutor kürzen/streichen!), was hast du in den letzten 7 Tagen geübt und wo hattest du Hänger. Wird live aus deinen Sitzungen & Messen-Checks berechnet.",
+    woTrainieren: "Automatisch durch Messen (MC & Feynman), Lektionen & Übungen — einsehbar im 3D-Gehirn & Live-Assembler.",
     ort: "Berechnet aus sitzungen/*.jsonl (nie doppelt gespeichert)",
     updateVerhalten: "logs_gerechnet",
     cxBezug: "CX2 cortex_frage(thema) + KW8/KW9/KW13",
@@ -240,8 +273,11 @@ export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
   },
   {
     id: "G6",
-    name: "Pflege- & Trainings-Log",
-    kurz: "Reflector, Curator, Diffs, A/B-Verlauf",
+    name: "Pflege- & Trainings-Log (Verlauf & 1-Klick-Undo)",
+    kurz: "Reflector, Curator, Diffs & A/B-Verlauf (0 Chat-Token)",
+    alltagKurz:
+      "Das reine Protokoll im Hintergrund: Welche Änderungen Reflector & Curator vorgeschlagen oder angewendet haben, deine A/B-Entscheidungen und 1-Klick-Rückgängig. Verbraucht 0 Token im Tutor-Gespräch!",
+    woTrainieren: "Gehirn → Curator & Rückfragen (Alltag) · Tutor-Werkstatt → Curator-Test.",
     ort: "Vault: Append-Only-Logs (pflege/ & training/)",
     updateVerhalten: "vault_bleibt",
     cxBezug: "Neu (ACE-Schleife + A/B-Training)",
@@ -855,6 +891,7 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     key: "matrix-abbildung",
     titel: "Matrix-Abbildung & Eigenvektoren",
     gruppe: "Energie & Zustände",
+    untertypen: ["2×2-Scherung & Streckung", "Drehmatrix & Orthogonalität", "SVD-Zerlegung"],
     skizze: "matrix",
     wann: "Lineare Abbildungen, Eigenwerte, Basistransformation, Determinante als Fläche",
     stichwoerter: ["matrix", "eigenwert", "eigenvektor", "linear", "transformation", "basis", "determinante", "operator"],
@@ -865,6 +902,70 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     feedbackGut: 89,
     adminKalibriert: false,
     beispielAuftrag: "Zeige geometrisch, warum Eigenvektoren ihre Richtung unter A·v = λ·v behalten.",
+  },
+  {
+    key: "bloch-poincare-3d",
+    titel: "3D Bloch- & Poincaré-Kugel",
+    gruppe: "3D & Simulation",
+    untertypen: ["Bloch-Kugel (Qubit / Spin-½)", "Poincaré-Kugel (Polarisation / Stokes)", "Riemann-Kugel"],
+    skizze: "bloch",
+    wann: "Zweizustandssysteme in 3D: Qubit-Superposition, Spin-Präzession, Polarisationszustände (H/V/D/R/L)",
+    stichwoerter: ["bloch", "poincare", "kugel", "qubit", "spin", "stokes", "polarisation", "3d", "phase", "superposition"],
+    kopplung: "Drehbare 3D-Kugel + θ/φ-Regler ↔ Live-Zustand |ψ⟩ bzw. Stokes-Vektor (S₁, S₂, S₃)",
+    reglerMax: 2,
+    prinzipien: ["PhET: 3D-Expertenmodell", "Spatial Contiguity"],
+    probeQuote: 93,
+    feedbackGut: 94,
+    adminKalibriert: false,
+    beispielAuftrag: "Visualisiere |ψ⟩ = cos(θ/2)|0⟩ + e^{iφ}sin(θ/2)|1⟩ auf der 3D Bloch-Kugel und schalte auf die Poincaré-Kugel um.",
+  },
+  {
+    key: "abfrage-sortieren",
+    titel: "Abfrage · Schritte sortieren (Parsons)",
+    gruppe: "Abfrage & Überprüfen",
+    untertypen: ["Herleitungs-Schritte ordnen", "Kausalkette sortieren", "Algorithmus-Blöcke ordnen"],
+    skizze: "abfrage-sortieren",
+    wann: "Überprüfen von Beweis-, Rechen- oder Prozess-Reihenfolgen ohne passives Auswendiglernen",
+    stichwoerter: ["abfrage", "sortieren", "reihenfolge", "parsons", "schritte", "pruefen", "kausal"],
+    kopplung: "4 gemischte Schritte mit ↑/↓-Tasten ↔ sofortiges Rot/Grün-Feedback pro Position",
+    reglerMax: 0,
+    prinzipien: ["Retrieval Practice", "ICAP Konstruktiv"],
+    probeQuote: 96,
+    feedbackGut: 92,
+    adminKalibriert: false,
+    beispielAuftrag: "Lass den Nutzer die 4 Herleitungsschritte des Brewster-Winkels in die richtige Reihenfolge sortieren.",
+  },
+  {
+    key: "abfrage-regler-abgleich",
+    titel: "Abfrage · Wellen-/Regler-Abgleich",
+    gruppe: "Abfrage & Überprüfen",
+    untertypen: ["Wellen-Überlagerung treffen", "Phasenverschiebung abgleichen", "Funktionsfit per Regler"],
+    skizze: "abfrage-abgleich",
+    wann: "Aktives Abprüfen physikalischer Intuition: Parameter so einstellen, dass das System das Zielverhalten trifft",
+    stichwoerter: ["abfrage", "regler", "abgleich", "ueberlagerung", "welle", "frequenz", "phase", "zielkurve"],
+    kopplung: "Gestrichelte Zielkurve + 2 Regler ↔ Live-Übereinstimmung in % + Prüf-Check",
+    reglerMax: 2,
+    prinzipien: ["PhET: Ziel-Herausforderung", "Immediate Feedback"],
+    probeQuote: 95,
+    feedbackGut: 95,
+    adminKalibriert: false,
+    beispielAuftrag: "Stelle Amplitude und Phase Δφ so ein, dass deine Welle die vorgegebene Überlagerungskurve trifft.",
+  },
+  {
+    key: "abfrage-fehler-finden",
+    titel: "Abfrage · Fehler in Herleitung finden",
+    gruppe: "Abfrage & Überprüfen",
+    untertypen: ["Vorzeichenfehler finden", "Einheiten-Check", "Grenzfall-Widerspruch erkennen"],
+    skizze: "abfrage-fehler",
+    wann: "Fehlkonzepte direkt aufdecken: 1 gezielt eingebauter Fehler in einer kurzen Rechnung muss angetippt werden",
+    stichwoerter: ["abfrage", "fehler", "bug", "herleitung", "vorzeichen", "fehlkonzept", "pruefen"],
+    kopplung: "4 anklickbare Rechenzeilen ↔ sofortiges Rot/Grün-Urteil + Begründung",
+    reglerMax: 0,
+    prinzipien: ["Error-Based Learning", "Self-Explanation"],
+    probeQuote: 97,
+    feedbackGut: 93,
+    adminKalibriert: false,
+    beispielAuftrag: "Finde den versteckten Vorzeichenfehler in der 4-schrittigen Brewster-Herleitung.",
   },
 ];
 
@@ -1015,16 +1116,16 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
           id: "b-r2-b",
           label: "Nachbesserung A (Runde 2)",
           titel: "Dipol-Keule + schrittweises Einblenden",
-          skizze: "ab_brewster_c",
+          skizze: "ab_brewster_r2_dipol",
           formel: "$\\theta_B + \\theta_t = \\tfrac{\\pi}{2} \\;\\land\\; I_p(\\theta_B) = 0$",
           reglerHinweis: "1 Regler: θ₁ mit Einrastmarke θ_B",
-          merkmale: ["Runde-1-Feedback eingebaut: Regler auf 1 reduziert", "Dipol-Abstrahlkeule erst ab Schritt 2", "p-Komponente fadet bei θ_B sichtbar auf 0"],
+          merkmale: ["Runde-1-Feedback eingebaut: Regler auf 1 reduziert", "n₁/n₂ direkt ins Medium geschrieben", "p-Komponente fadet bei θ_B sichtbar auf 0"],
         },
         {
           id: "b-r2-c",
           label: "Nachbesserung B (Runde 2)",
-          titel: "2-Stufen-Split: Strahl links, I(θ)-Kurve rechts",
-          skizze: "ab_brewster_b",
+          titel: "2-Stufen-Split: Strahl links, R_p/R_s-Kurve rechts",
+          skizze: "ab_brewster_r2_split",
           formel: "$R_p(\\theta_B) = 0,\\quad R_s(\\theta_B) > 0$",
           reglerHinweis: "1 Regler: θ₁ bewegt Punkt auf R_p/R_s-Kurve",
           merkmale: ["DeFT-Kopplung: Geometrie ↔ Reflexionsgrad-Graph", "Einfallslot grau gestrichelt, Strahlen in Akzent", "Keine Textwand, max. 12 Wörter im Bild"],
@@ -1098,6 +1199,72 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
           formel: "$\\frac{a_{-2}}{(z-z_0)^2} + \\frac{a_{-1}}{z-z_0} \\;\\leftrightarrow\\; a_{-1}$ isolieren",
           reglerHinweis: "2-Spalten-Kopplung (Intuition ↔ Rechnung)",
           merkmale: ["Zeigt sofort, WARUM man mit (z−z₀)² multipliziert", "Kein blinder Rechentrick", "Stark gegen Auswendiglernen"],
+        },
+      ],
+    ],
+  },
+  {
+    id: "admin-funktion-regler",
+    vorlageKey: "funktion-regler",
+    titel: "Funktion mit Reglern (Standard-Vorlage · echte Varianten)",
+    aufgabe: "Zeige $f(x) = A \\sin(\\omega x)$ so, dass Amplitude, Periode und Regler-Wirkung sofort ohne Legende erfassbar sind.",
+    kriterium: "Prüfe: Direktbeschriftung an der Kurve, max. 2 Regler mit Einheit, Live-Kopplung beim Ziehen.",
+    runden: [
+      [
+        {
+          id: "k-r1-a",
+          label: "Variante A",
+          titel: "Roh-Entwurf: Grauer Graph + 4 Regler + Legende unten",
+          skizze: "ab_kurve_a",
+          formel: "$f(x) = A \\sin(\\omega x + \\varphi) + c$ (unten im Kasten)",
+          reglerHinweis: "4 Regler gleichzeitig (A, ω, φ, c)",
+          merkmale: [
+            "Keine Beschriftung direkt an Kurve oder Achsen",
+            "Formel vom Graphen getrennt (Split-Attention)",
+            "4 Regler überfrachten das Arbeitsgedächtnis",
+          ],
+          istSchlechtBeispiel: true,
+        },
+        {
+          id: "k-r1-b",
+          label: "Variante B",
+          titel: "Direktbeschriftung: Amplitude A & Periode T direkt an der Kurve",
+          skizze: "ab_kurve_b",
+          formel: "$f(x) = A \\sin(\\omega x),\\quad T = \\tfrac{2\\pi}{\\omega}$",
+          reglerHinweis: "1–2 Regler: Amplitude A & Kreisfrequenz ω",
+          merkmale: [
+            "Amplitude A als senkrechter Maßpfeil am Peak",
+            "Periode T = 2π/ω direkt als Klammer an der Achse",
+            "Klare Kontraste & sauberer Fokus auf 1 Gedanken",
+          ],
+        },
+      ],
+      [
+        {
+          id: "k-r2-a",
+          label: "Verzweigt B.1 (Runde 2)",
+          titel: "Fokus-Signaling: Live-Tangente am Punkt P(x₀) + Nullstellen",
+          skizze: "ab_kurve_r2_a",
+          formel: "$f'(x_0) = A\\omega\\cos(\\omega x_0)$",
+          reglerHinweis: "1 Fokus-Regler: x₀ bewegt Tangente live",
+          merkmale: [
+            "Aus deinem Gewinner weiterentwickelt: Nullstellen als grüne Punkte",
+            "Tangente direkt am bewegten Punkt P(x₀)",
+            "Vorbereitet für Schritt-5-Tool regler_aufgabe",
+          ],
+        },
+        {
+          id: "k-r2-b",
+          label: "Verzweigt B.2 (Runde 2)",
+          titel: "DeFT-Kopplung: Einheitskreis-Zeiger links ↔ Sinuswelle rechts",
+          skizze: "ab_kurve_r2_b",
+          formel: "$\\operatorname{Im}(e^{i\\omega t}) = \\sin(\\omega t)$",
+          reglerHinweis: "1 Regler: Phase ωt dreht Zeiger & Welle synchron",
+          merkmale: [
+            "Aus deinem Gewinner weiterentwickelt: gestrichelte Projektionslinie",
+            "Zeigt geometrisch, WARUM die Welle periodisch ist",
+            "Stark gegen reines Formel-Auswendiglernen",
+          ],
         },
       ],
     ],
@@ -1247,11 +1414,15 @@ export interface AssemblerAuftrag {
   modus: Exclude<Modus, "alle">;
   modell: Exclude<ModellId, "alle">;
   wunsch: string;
+  tiefe?: TiefeWahl;
+  skriptum?: SkriptumWahl;
 }
 
 export interface AssembledBriefing {
   thema: CortexThemaStand;
   fuehrung: ReturnType<typeof berechneFuehrungsGrad>;
+  skriptGrenze: string;
+  istOverride: boolean;
   schichten: {
     gold: DeltaBaustein[];
     modus: DeltaBaustein[];
@@ -1285,7 +1456,8 @@ export function assembleCortexBriefing(
   const aktiv = bausteine.filter((b) => b.aktiv);
 
   const passtModus = (b: DeltaBaustein) => b.modus === "alle" || b.modus === auftrag.modus;
-  const passtModell = (b: DeltaBaustein) => b.modell === "alle" || b.modell === auftrag.modell;
+  const passtModell = (b: DeltaBaustein) =>
+    b.modell === "alle" || b.modell === auftrag.modell || auftrag.modell.startsWith(`${b.modell}-`);
 
   const gold = aktiv.filter((b) => b.ebene === "gold" && passtModus(b));
   const modus = aktiv.filter((b) => b.ebene === "modus" && passtModus(b));
@@ -1295,7 +1467,45 @@ export function assembleCortexBriefing(
 
   const suchtext = `${auftrag.wunsch} ${thema.titel} ${thema.fachName}`;
   const top3 = routeTop3Vorlagen(suchtext, katalog);
-  const fuehrung = berechneFuehrungsGrad(thema);
+
+  const tiefe = auftrag.tiefe ?? "auto";
+  const skriptum = auftrag.skriptum ?? "auto";
+  const autoFuehrung = berechneFuehrungsGrad(thema);
+  const fuehrung =
+    tiefe === "knapp"
+      ? {
+          grad: "kompakt" as FuehrungsGrad,
+          titel: "Kompakt (Sitzungs-Override: Knapp)",
+          begruendung: "Manuelle Einstellung ‚Knapp‘ überschreibt Auto für diese Sitzung — Herleitungen gekürzt, G1/G3/G5 bleiben unverändert.",
+        }
+      : tiefe === "ausfuehrlich"
+        ? {
+            grad: "worked_example" as FuehrungsGrad,
+            titel: "Worked Example (Sitzungs-Override: Ausführlich)",
+            begruendung: "Manuelle Einstellung ‚Ausführlich‘ überschreibt Auto für diese Sitzung — vollständiger Rechenweg + Zwischenschritte.",
+          }
+        : tiefe === "standard"
+          ? {
+              grad: "fading" as FuehrungsGrad,
+              titel: "Fading (Sitzungs-Override: Standard)",
+              begruendung: "Manuelle Einstellung ‚Standard‘ — ausgewogener Führungs-Grad für diese Sitzung.",
+            }
+          : autoFuehrung;
+
+  const skriptGrenze =
+    skriptum === "unter"
+      ? "Unter Skriptum (Intuition & Vorstufe · Override)"
+      : skriptum === "genau"
+        ? `Genau Skriptum (${thema.hauptskript} · Override)`
+        : skriptum === "ueber"
+          ? "Über Skriptum (Vertiefung & Prüfungs-Grenzfall · Override)"
+          : autoFuehrung.grad === "worked_example"
+            ? `Auto → Intuition & Grundlagen (${thema.hauptskript})`
+            : autoFuehrung.grad === "fading"
+              ? `Auto → Genau Skriptum (${thema.hauptskript})`
+              : `Auto → Über Skriptum / Prüfungs-Grenzfall (${thema.hauptskript})`;
+
+  const istOverride = tiefe !== "auto" || skriptum !== "auto";
 
   const tGold = schaetzeTokens(gold.map((b) => `${b.titel} ${b.text}`));
   const tModus = schaetzeTokens(modus.map((b) => `${b.titel} ${b.text}`));
@@ -1320,6 +1530,8 @@ export function assembleCortexBriefing(
   return {
     thema,
     fuehrung,
+    skriptGrenze,
+    istOverride,
     schichten: { gold, modus, fach, persoenlich, modell },
     top3,
     tokens: {

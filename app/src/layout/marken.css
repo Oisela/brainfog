@@ -21,8 +21,8 @@
   color: var(--ok);
 }
 .kopf-marke[data-art="wartet"] {
-  border-color: var(--due);
-  color: var(--due);
+  border-color: var(--x3);
+  color: var(--x3);
 }
 .kopf-marke[data-art="fehler"] {
   border-color: var(--bad);
@@ -35,7 +35,7 @@
   width: 0.55rem;
   height: 0.55rem;
   border-radius: 50%;
-  background: var(--due);
+  background: var(--x3);
   animation: kopf-ruft 1s ease-in-out infinite alternate;
 }
 .kopf-fehler {

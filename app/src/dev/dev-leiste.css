@@ -7,6 +7,10 @@
   /* Keeps fixed edge tabs inside the app column instead of overlapping the orange dev bar. */
   transform: translate(0);
 }
+.testvault-streifen {
+  position: relative;
+  z-index: var(--z-entwicklung);
+}
 .testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) > .testvault-streifen {
   flex: 0 0 280px;
   box-sizing: border-box;
@@ -17,6 +21,10 @@
   padding: var(--s3);
   overflow: auto;
   text-align: left;
+}
+/* Keep the right-side orange Dev Dashboard ALWAYS bright, uncovered & clickable above dialogs, fullscreen & Start. */
+body:has(.testvault-streifen) :is(.dialog-schleier, .startbild, .cw-c3d-fs-portal, .cw-hflow-fs-portal) {
+  inset: 0 280px 0 0;
 }
 .testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-streifen > [role="note"] {
   order: 9;
@@ -166,5 +174,17 @@
   width: 100%;
   height: auto;
   border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+/* DEV-only vivid red boundary around every actual Kachel so Kachel vs. outer App chrome is 100% unmistakable. */
+.varianten-knopf.kachel-rahmen-aktiv {
+  border-color: var(--pdf-rahmen);
+  box-shadow: inset 0 0 0 1px var(--pdf-rahmen);
+}
+
+:root[data-dev-kachel-rahmen="an"] [data-kachel-grenze] {
+  box-sizing: border-box;
+  border: 2px solid var(--pdf-rahmen);
   border-radius: var(--r-sm);
 }

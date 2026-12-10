@@ -190,6 +190,138 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
   );
 }
 
+/**
+ * Right whiteboard drawer slot: renders only the question slip (`frage`).
+ * Prior knowledge (`vorwissen`) lives compact & collapsible inside the Tutor column (`ZettelImTutor`).
+ */
+export function ZettelRandAmBrett({ brett }: Plaetze["rand"]) {
+  const s = useZettel(brett);
+  if (!brett || !s?.offen || s.zettelart === "vorwissen") return null;
+  return <ZettelRand brett={brett} />;
+}
+
+const devDemoHoerer = new Set<() => void>();
+let devDemoVorwissen: ZettelStand | null = null;
+
+/** DEV-only preview hook so the Dashboard check item can display `ZettelImTutor` even without a running lesson. */
+export const devZettelVorschau = {
+  abonniere(fn: () => void): () => void {
+    devDemoHoerer.add(fn);
+    return () => {
+      devDemoHoerer.delete(fn);
+    };
+  },
+  stand(): ZettelStand | null {
+    return devDemoVorwissen;
+  },
+  setze(neu: ZettelStand | null) {
+    devDemoVorwissen = neu;
+    for (const h of devDemoHoerer) h();
+  },
+  tippe(eintragId: string) {
+    if (!devDemoVorwissen) return;
+    const reihe: readonly ("neu" | "unsicher" | "sitzt")[] = ["neu", "unsicher", "sitzt"];
+    devDemoVorwissen = {
+      ...devDemoVorwissen,
+      eintraege: devDemoVorwissen.eintraege.map((e) => {
+        if (e.eintrag !== eintragId) return e;
+        const akt = e.abgehakt ? "sitzt" : (e.stand ?? "neu");
+        const naechst = reihe[(reihe.indexOf(akt) + 1) % reihe.length];
+        return { ...e, stand: naechst, abgehakt: naechst === "sitzt" };
+      }),
+    };
+    for (const h of devDemoHoerer) h();
+  },
+};
+
+/**
+ * Compact collapsible Vorwissen slip right at the top of the Tutor column (above the chat).
+ * Can be folded to a slim 1-line bar at any time and disappears automatically once Vorwissen finishes.
+ */
+export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
+  const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
+  const brettId = ansicht === "tutor" ? (brett?.brett ?? null) : null;
+  const echtStand = useZettel(brettId);
+  const demoStand = useSyncExternalStore(
+    devZettelVorschau.abonniere,
+    devZettelVorschau.stand,
+    devZettelVorschau.stand,
+  );
+  const s = echtStand?.offen && echtStand.zettelart === "vorwissen" ? echtStand : import.meta.env.DEV ? demoStand : null;
+  const istDemo = s === demoStand && s !== null;
+  const [eingeklappt, setEingeklappt] = useState(false);
+
+  useEffect(() => {
+    setEingeklappt(false);
+  }, [brettId, s?.zettelart, istDemo]);
+
+  if (ansicht !== "tutor" || !s?.offen || s.zettelart !== "vorwissen") return null;
+
+  return (
+    <section
+      className={`zettel-tutor${eingeklappt ? " zu" : ""}`}
+      style={farbe(s)}
+      aria-label="Vorwissen im Tutor"
+      data-testid="zettel-tutor"
+    >
+      <button
+        type="button"
+        className="zettel-tutor-kopf"
+        aria-expanded={!eingeklappt}
+        onClick={() => setEingeklappt((v) => !v)}
+      >
+        <span className="zettel-tutor-titel">
+          <span className="zettel-tutor-punkt" aria-hidden="true" />
+          Vorwissen
+        </span>
+        <span className="zettel-tutor-meta">
+          <span className="zettel-zahl">
+            {abgehakt(s)} / {s.eintraege.length}
+          </span>
+          <span className="zettel-tutor-pfeil" aria-hidden="true">
+            {eingeklappt ? "▸" : "▾"}
+          </span>
+        </span>
+      </button>
+      {!eingeklappt && (
+        <div className="zettel-tutor-koerper">
+          <ul>
+            {s.eintraege.map((e) => {
+              const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+              return (
+                <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
+                  <button
+                    type="button"
+                    className="zettel-zeichen"
+                    aria-label={`${e.text}: ${wie}`}
+                    onClick={() => {
+                      if (istDemo) devZettelVorschau.tippe(e.eintrag);
+                      else if (brettId) void zettelApi.tippen(brettId, e.eintrag).catch(() => {});
+                    }}
+                  >
+                    <Zeichen s={s} e={e} />
+                  </button>
+                  <span className="zettel-text">
+                    {e.text}
+                    {e.stand && (
+                      <small>
+                        {e.hinweis
+                          ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                          : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                      </small>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="zettel-hinweis">Antippen ändert den Stand · zum Ausblenden oben einklappen.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Starts dictation; the text field only gets focus when the microphone is unavailable. */
 function sagen() {
   const mik = document.querySelector<HTMLButtonElement>(

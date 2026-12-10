@@ -18,15 +18,29 @@ import { hashFuer, SEITEN, seiteAusHash, seiteFuerTaste, startSeite } from "./se
 const JETZT = new Date(2026, 9, 30, 15, 0); // 30. 10. 2026, local time
 
 describe("Seiten", () => {
-  it("has the eight pages in order, the workshop pages moved to Bau", () => {
-    expect(SEITEN.map((s) => s.titel)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Schreiben", "Verbindungen", "Tutor", "MCP", "Über"]);
+  it("has all 8 consolidated settings pages in order", () => {
+    expect(SEITEN.map((s) => s.titel)).toEqual([
+      "Darstellung",
+      "Lernen & Schreiben",
+      "Tutor & Stimme",
+      "Tutor-Werkstatt",
+      "Verbindungen & MCP",
+      "Dateien & Daten",
+      "Feedback",
+      "Über & Updates",
+    ]);
   });
 
-  it("takes the address first, then the remembered page, else the first", () => {
-    expect(startSeite("#einstellungen/daten", "sprache")).toBe("daten");
-    expect(startSeite("", "sprache")).toBe("sprache");
-    // Pages that moved to Bau are no settings page any more.
-    expect(startSeite("#einstellungen/feedback", "ideen")).toBe("darstellung");
+  it("takes the address first, resolves legacy aliases, then remembered page, else the first", () => {
+    expect(startSeite("#einstellungen/daten", "sprache")).toBe("dateien");
+    expect(startSeite("", "sprache")).toBe("tutor");
+    expect(startSeite("#einstellungen/schreiben", "darstellung")).toBe("lernen");
+    expect(startSeite("#einstellungen/mcp", "darstellung")).toBe("verbindungen");
+    expect(startSeite("#einstellungen/neuerungen", "darstellung")).toBe("ueber");
+    expect(startSeite("#einstellungen/feedback", "darstellung")).toBe("feedback");
+    expect(startSeite("#bau/feedback", "darstellung")).toBe("feedback");
+    expect(startSeite("#bau/neuerungen", "darstellung")).toBe("ueber");
+    expect(startSeite("#bau/stand", "darstellung")).toBe("werkstatt");
     expect(startSeite("#einstellungen/gibtsnicht", "auch-nicht")).toBe("darstellung");
     expect(startSeite("#spielwiese", null)).toBe("darstellung");
     expect(seiteAusHash(hashFuer("ueber"))).toBe("ueber");
@@ -36,19 +50,19 @@ describe("Seiten", () => {
     expect(seiteFuerTaste("darstellung", "ArrowDown", SEITEN)).toBe("lernen");
     expect(seiteFuerTaste("darstellung", "ArrowUp", SEITEN)).toBe("ueber");
     expect(seiteFuerTaste("ueber", "ArrowDown", SEITEN)).toBe("darstellung");
-    expect(seiteFuerTaste("daten", "Home", SEITEN)).toBe("darstellung");
-    expect(seiteFuerTaste("daten", "End", SEITEN)).toBe("ueber");
-    expect(seiteFuerTaste("daten", "Enter", SEITEN)).toBeNull();
+    expect(seiteFuerTaste("dateien", "Home", SEITEN)).toBe("darstellung");
+    expect(seiteFuerTaste("dateien", "End", SEITEN)).toBe("ueber");
+    expect(seiteFuerTaste("dateien", "Enter", SEITEN)).toBeNull();
   });
 
   it("calculates arrow keys over a filtered list of pages", () => {
-    const gefiltert = SEITEN.filter((s) => s.id === "daten" || s.id === "ueber");
-    expect(seiteFuerTaste("daten", "ArrowDown", gefiltert)).toBe("ueber");
-    expect(seiteFuerTaste("ueber", "ArrowDown", gefiltert)).toBe("daten");
-    expect(seiteFuerTaste("ueber", "ArrowUp", gefiltert)).toBe("daten");
+    const gefiltert = SEITEN.filter((s) => s.id === "dateien" || s.id === "ueber");
+    expect(seiteFuerTaste("dateien", "ArrowDown", gefiltert)).toBe("ueber");
+    expect(seiteFuerTaste("ueber", "ArrowDown", gefiltert)).toBe("dateien");
+    expect(seiteFuerTaste("ueber", "ArrowUp", gefiltert)).toBe("dateien");
     // Falls back to the first visible page when the active one is filtered out
     expect(seiteFuerTaste("darstellung", "ArrowDown", gefiltert)).toBe("ueber");
-    expect(seiteFuerTaste("darstellung", "Home", gefiltert)).toBe("daten");
+    expect(seiteFuerTaste("darstellung", "Home", gefiltert)).toBe("dateien");
   });
 });
 

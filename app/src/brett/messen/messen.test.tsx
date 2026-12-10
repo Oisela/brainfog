@@ -81,4 +81,29 @@ describe("Messen (NO7)", () => {
     expect(marke().getAttribute("aria-label")).toBe("Lektion 1 passt die Kacheln an");
     act(() => messen.weg(a));
   });
+
+  it("supports the fast Feynman-Modus tab inside MessenFenster", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01FEYN", MESSUNG);
+      messen.zeige(a, true);
+    });
+    expect(fenster()).not.toBeNull();
+    const feynmanTab = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Feynman-Modus"),
+    )!;
+    act(() => feynmanTab.click());
+    expect(fenster()!.querySelector('[data-testid="messen-feynman"]')).not.toBeNull();
+    const stimmeBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Per Stimme erklären"),
+    )!;
+    act(() => stimmeBtn.click());
+    const abgebenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Auswerten"),
+    )!;
+    expect(abgebenBtn.disabled).toBe(false);
+    act(() => messen.weg(a));
+  });
 });

@@ -30,6 +30,12 @@ export function useZiehBreite(g: ZiehGrenzen) {
   const [breite, setBreite] = useState(() => Math.min(gemerkteBreite(lies(g.key), g), oben()));
   const breiteRef = useRef(breite);
   breiteRef.current = breite;
+  // When the storage key switches (e.g. per-page Tutor widths), load that page's saved width.
+  useEffect(() => {
+    const neu = Math.min(gemerkteBreite(lies(g.key), g), oben());
+    breiteRef.current = neu;
+    setBreite(neu);
+  }, [g.key]);
   const ziehen = useRef<{ x: number; start: number } | null>(null);
   // Over an iframe (applet, board, PDF) the pointer events go to the frame, not the handle; the
   // class takes the frames out of the way while dragging (base.css).

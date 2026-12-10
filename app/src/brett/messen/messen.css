@@ -1,41 +1,438 @@
-.messen-fenster {
-  width: min(32rem, 92vw);
+.dialog.messen-fenster {
+  width: min(38rem, calc(100% - 2 * var(--s4)));
+  min-width: min(20rem, 90vw);
+  max-width: calc(100% - 2 * var(--s4));
+  min-height: 16rem;
+  max-height: calc(100vh - 2 * var(--s4));
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--s3);
+  overflow: auto;
+  resize: both;
+}
+.dialog.messen-fenster.feynman-breit {
+  width: min(54rem, calc(100% - 2 * var(--s4)));
+  max-width: calc(100% - 2 * var(--s4));
 }
 .messen-kopf {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: var(--s3);
+}
+.messen-kopf-links {
+  min-width: 0;
+  flex: 1;
+}
+.messen-kopf-rechts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
 }
 .messen-kopf h2 {
   margin: 0;
+  font-size: var(--t-l);
+}
+.messen-untertitel {
+  margin: var(--s1) 0 0;
+  font-size: var(--t-s);
+  color: var(--muted);
 }
 .messen-zu {
+  flex: none;
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0;
   background: none;
-  border: none;
-  font-size: 1.25rem;
+  border: 0;
+  color: var(--muted);
+  font-size: 1.35rem;
+  line-height: 1;
   cursor: pointer;
 }
-.messen-frage {
+.messen-zu:hover {
+  color: var(--ink);
+}
+
+/* Segmented switch + top-right G5 synapse pill */
+.messen-modus-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.messen-modus {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 0.5rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+.messen-modus-knopf {
+  min-height: 0;
+  height: 26px;
+  padding: 0 var(--s3);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-weight: 500;
+  cursor: pointer;
+}
+.messen-modus-knopf:hover {
+  color: var(--ink);
+}
+.messen-modus-knopf.aktiv {
+  background: var(--sheet);
+  border-color: var(--rule-stark);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.messen-liste {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: var(--s4);
 }
-.messen-frage legend {
-  padding: 0 0.25rem;
+.messen-frage {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.messen-frage-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: 0;
+  margin-bottom: var(--s1);
+  font-size: var(--t-m);
+  font-weight: 600;
+  color: var(--ink);
+}
+.messen-frage-nr {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+/* Calm, crisp notebook choice rows with clear Red/Green status & left accent stripe */
+.messen-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .messen-option {
+  position: relative;
   display: flex;
-  gap: 0.5rem;
-  align-items: baseline;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--rule);
+  border-left-width: 3px;
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+  line-height: 1.38;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.messen-option:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+}
+.messen-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.messen-option.aktiv {
+  border-color: var(--accent);
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+.messen-option.richtig {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--rule));
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+}
+.messen-option.falsch {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--rule));
+  border-left-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 12%, var(--sheet));
+}
+.messen-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  margin: 0;
+  pointer-events: none;
+}
+.messen-option-nr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-xs);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--paper);
+}
+.messen-option.aktiv .messen-option-nr {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.messen-option.richtig .messen-option-nr {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.messen-option.falsch .messen-option-nr {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-accent);
+}
+.messen-mc-hinweis {
+  margin: 2px 0 0;
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-left-width: 3px;
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--paper);
+}
+.messen-mc-hinweis.richtig {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.messen-mc-hinweis.richtig strong {
+  color: var(--ok);
+}
+.messen-mc-hinweis.falsch {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--rule));
+  border-left-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--paper));
+}
+.messen-mc-hinweis.falsch strong {
+  color: var(--bad);
+}
+.messen-option-text {
+  flex: 1;
+  min-width: 0;
+}
+.messen-textfeld {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+}
+
+/* Feynman-Modus: clean Left (checklist + sub-questions) / Right (voice+text + summary) split */
+.messen-feynman-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: var(--s4);
+  align-items: start;
+}
+@media (max-width: 720px) {
+  .messen-feynman-split {
+    grid-template-columns: 1fr;
+  }
+}
+.messen-feynman-links,
+.messen-feynman-rechts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.messen-spalten-titel {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.messen-feynman-checkliste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.messen-check-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-size: var(--t-s);
+}
+.messen-check-item.z-ok {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 8%, var(--paper));
+}
+.messen-check-item.z-frage {
+  border-color: color-mix(in srgb, var(--x3) 65%, var(--rule));
+}
+.messen-check-zeile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.messen-haken {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--rule-stark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--sheet);
+}
+.messen-haken.z-ok {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.messen-haken.z-frage {
+  border-color: var(--x3);
+  background: color-mix(in srgb, var(--x3) 20%, var(--sheet));
+  color: var(--x3);
+}
+.messen-check-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.messen-unterfrage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding-top: var(--s1);
+  border-top: 1px dashed var(--rule);
+}
+.messen-unterfrage-label {
+  font-size: var(--t-xs);
+  color: var(--x3);
+  line-height: 1.35;
+}
+.messen-unterfrage-feld {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-xs);
+}
+
+.messen-feynman-werkzeuge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.messen-stimme-knopf {
+  min-height: 0;
+  height: 26px;
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  border: 1px solid var(--rule-stark);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.messen-stimme-knopf.aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.messen-feynman-feld {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-s);
+  resize: vertical;
+}
+.messen-zusammenfassung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-size: var(--t-xs);
+}
+.messen-zusammenfassung-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.messen-zusammenfassung ul {
+  margin: 0;
+  padding-left: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--ink);
+}
+.messen-zusammenfassung p {
+  margin: 0;
+  line-height: 1.4;
+}
+.messen-woerter {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.messen-fehler {
+  margin: 0;
+  color: var(--bad);
+  font-size: var(--t-s);
 }
 .messen-fuss {
   display: flex;
   justify-content: flex-end;
+  gap: var(--s2);
+  flex-wrap: wrap;
 }

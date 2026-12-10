@@ -1,20 +1,93 @@
+import { useEffect, useState } from "react";
 import { lektionFenster } from "../brett/lektion";
 import { hashFuer } from "../einstellungen/seiten";
+import { explorerApi } from "../explorer/api";
+import { oeffneInDateien } from "../explorer/oeffnen";
+import { hansKachelBus } from "../tutor/frei/hansKachelBus";
+import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
 import "./dev-leiste.css";
 
 const gehe = (ort: string) =>
-  document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[aria-label="${ort}"]`)?.click();
+  (
+    document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${ort}"]`) ??
+    document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[aria-label="${ort}"]`)
+  )?.click();
+
+/**
+ * Opens a real PDF from the active Datei-Vault inside Brainfog's real `Explorer` (`PdfFenster`)
+ * and opens the real `HansKachelBuehne` directly in the top half of Brainfog's real Tutor column.
+ */
+export async function oeffneEchtesPdfMitKachel(kachelIndex = 1): Promise<void> {
+  gehe("dateien");
+  hansKachelBus.oeffne(kachelIndex, { kontext: "dateien" });
+  try {
+    const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+    for (const v of vaults) {
+      const baum = await explorerApi.baum(v.id);
+      const optikPdf = baum.dateien.find((d) => d.pfad.toLowerCase().endsWith("blatt-optik.pdf"));
+      const irgendeinPdf = optikPdf ?? baum.dateien.find((d) => d.pfad.toLowerCase().endsWith(".pdf"));
+      if (irgendeinPdf) {
+        oeffneInDateien(v.id, irgendeinPdf.kennung);
+        return;
+      }
+    }
+  } catch {
+    // Ignore when running outside Tauri / without vault backend.
+  }
+}
+
+const oeffneAdminAb = () => {
+  window.sessionStorage.setItem("brainfog.werkstatt.startTab", "ab");
+  window.location.hash = hashFuer("werkstatt");
+  window.dispatchEvent(new CustomEvent("brainfog:werkstatt-tab", { detail: "ab" }));
+};
+
+const KACHEL_RAHMEN_KEY = "dev.kachelRahmen";
 
 /**
  * DEV-only quick-start and session-recorder controls inside the right-side Test-Vault sidebar.
  */
 export function DevLeiste() {
+  const [kachelRahmen, setKachelRahmen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(KACHEL_RAHMEN_KEY) !== "aus";
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || import.meta.env.MODE === "test") return;
+    const html = document.documentElement;
+    if (kachelRahmen) html.setAttribute("data-dev-kachel-rahmen", "an");
+    else html.removeAttribute("data-dev-kachel-rahmen");
+    try {
+      window.localStorage.setItem(KACHEL_RAHMEN_KEY, kachelRahmen ? "an" : "aus");
+    } catch {
+      // Ignore storage errors.
+    }
+    return () => {
+      html.removeAttribute("data-dev-kachel-rahmen");
+    };
+  }, [kachelRahmen]);
+
   if (!import.meta.env.DEV || import.meta.env.MODE === "test") return null;
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
       <div className="dev-gruppe">
         <h4>Schnellstart</h4>
+        <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
+          ★ Admin-A/B-Test
+        </button>
+        <button
+          type="button"
+          className={`varianten-knopf${kachelRahmen ? " kachel-rahmen-aktiv" : ""}`}
+          title="Zeigt einen klaren roten Rahmen exakt um jede Kachel (trennt Kachel vom Rest der App)"
+          onClick={() => setKachelRahmen((v) => !v)}
+        >
+          {kachelRahmen ? "■ Kachel-Rand (Rot): AN" : "□ Kachel-Rand (Rot): AUS"}
+        </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({ uebung: true, theorie: true })}>
           ▶ Übung + Theorie
         </button>
@@ -24,19 +97,32 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({})}>
           ▶ Lektion
         </button>
-        <button type="button" className="varianten-knopf" onClick={() => gehe("Dateien")}>
+        <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
+          ▶ PDF &amp; Tafel
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.setzeZeiger(hansKachelBus.stand().zeigerSchritt === null ? 0 : null)}>
+          ▶ Tutor-Maus
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.verbindeG5()}>
+          ▶ G5-Synapse
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => gehe("dateien")}>
           Dateien
         </button>
-        <button type="button" className="varianten-knopf" onClick={() => gehe("Tutor")}>
+        <button type="button" className="varianten-knopf" onClick={() => gehe("tutor")}>
           Tutor
         </button>
-        <button type="button" className="varianten-knopf" onClick={() => gehe("Gehirn")}>
+        <button type="button" className="varianten-knopf" onClick={() => gehe("gehirn")}>
           Gehirn (Cortex)
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => { window.location.hash = hashFuer("werkstatt"); }}>
+          Tutor-Werkstatt
         </button>
         <button type="button" className="varianten-knopf" onClick={() => { window.location.hash = hashFuer("verbindungen"); }}>
           Verbindungen
         </button>
       </div>
+      <DevPfade />
       <DevRekorder />
     </div>
   );

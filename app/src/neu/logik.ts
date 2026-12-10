@@ -1,6 +1,6 @@
 import { istBauSeite, merkeBauSeite, type BauSeiteId } from "../bau/seiten";
 import { lies, schreib } from "../einstellungen/speicher";
-import { istSeite, merkeSeite, type SeiteId } from "../einstellungen/seiten";
+import { merkeSeite, normalisiereSeite, type SeiteId } from "../einstellungen/seiten";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { zielAusElement } from "../feedback/markierung";
 import { istAnsicht, type AnsichtId } from "../layout/ansichten";
@@ -80,7 +80,11 @@ export function zielAuf(ziel: string | undefined): Ziel | null {
   if (!istAnsicht(ansicht) || rest.length > 0) return null;
   if (seite === undefined) return { ansicht };
   if (ansicht === "bau") return istBauSeite(seite) ? { ansicht, bauSeite: seite } : null;
-  return ansicht === "einstellungen" && istSeite(seite) ? { ansicht, seite } : null;
+  if (ansicht === "einstellungen") {
+    const norm = normalisiereSeite(seite);
+    return norm ? { ansicht, seite: norm } : null;
+  }
+  return null;
 }
 
 /**

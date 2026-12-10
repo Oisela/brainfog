@@ -1,9 +1,19 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
+import { SeiteFeedback } from "../bau/SeiteFeedback";
 import { BrettProbe } from "../brett/BrettProbe";
+import { UpdatePopupVorschau } from "../einstellungen/UpdatePopupVorschau";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
+import {
+  APP_WOERTERBUCH,
+  EINSTELLUNGEN_EN,
+  GRUPPEN_TITEL,
+  uebersetze,
+  useAppSprache,
+  type AppSprache,
+} from "../einstellungen/appSprache";
 import {
   AKZENTE,
   akzentHex,
@@ -19,6 +29,7 @@ import {
   type Darstellung,
 } from "../einstellungen/darstellung";
 import { GespeichertKopf, GespeichertRahmen, useGespeichert } from "../einstellungen/gespeichert";
+import { lies, schreib } from "../einstellungen/speicher";
 import { SeiteDaten } from "../einstellungen/SeiteDaten";
 import { SeiteDateien } from "../einstellungen/SeiteDateien";
 import { GeraetEinstellung } from "../einstellungen/GeraetEinstellung";
@@ -31,7 +42,7 @@ import { KartenGrenzenEinstellung, PausenEinstellung, Tagesgrenze } from "../ein
 import { LernstandZuruecksetzen } from "../einstellungen/Zuruecksetzen";
 import { LernzeitJeTag, StufenZahlen } from "../cortex/CortexEinstellungen";
 import { NachrichtenEinstellung } from "../nachrichten/NachrichtenEinstellung";
-import { gemerkteSeite, merkeSeite, SEITEN, seiteAusHash, seiteFuerTaste, vergissHash, type SeiteId } from "../einstellungen/seiten";
+import { gemerkteSeite, merkeSeite, SEITEN, seiteAusHash, seiteFuerTaste, vergissHash, type Seite, type SeiteId } from "../einstellungen/seiten";
 import { setzeKontext } from "../feedback/kontext";
 import { WasIstNeu } from "../neu/WasIstNeu";
 import { ChatGptAnmeldung } from "./ChatGptAnmeldung";
@@ -159,8 +170,15 @@ function Pruefungstermine() {
   );
 }
 
+function seitenText(s: Seite, sprache: AppSprache): { titel: string; kurz: string } {
+  return sprache === "en" ? EINSTELLUNGEN_EN[s.id] : { titel: s.titel, kurz: s.kurz };
+}
+
 function SeiteDarstellung() {
   const [d, setzeDarstellung] = useDarstellung();
+  const [sprache, setzeAppSprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const [tutorBreiteSync, setTutorBreiteSync] = useState(() => lies("lern.hansSpalteBreite.sync") === "ja");
   const { melde } = useGespeichert();
   const [bearbeiteModus, setBearbeiteModus] = useState<"hell" | "dunkel">(() => aufgeloestesThema(d.thema));
   const aendere = (teil: Partial<Darstellung>) => {
@@ -173,19 +191,37 @@ function SeiteDarstellung() {
   const grundListe = bearbeiteModus === "dunkel" ? GRUND_DUNKEL : GRUND_HELL;
   const grundWert = bearbeiteModus === "dunkel" ? d.grundDunkel : d.grundHell;
   const grundAktiv = grundListe.find((g) => g.id === grundWert) ?? grundListe[0];
+  const modusLabel = bearbeiteModus === "dunkel" ? t("Dunkel", "Dark") : t("Hell", "Light");
 
   return (
     <>
       <section id="e-aussehen" aria-labelledby="h-aussehen">
-        <h2 id="h-aussehen">Aussehen</h2>
-        <Zeile name="Farbschema" hilfe="System folgt hell oder dunkel dem Betriebssystem.">
+        <h2 id="h-aussehen">{t("Aussehen", "Appearance")}</h2>
+        <Zeile
+          name={t("App-Sprache", "App language")}
+          hilfe={t("Sprache der Benutzeroberfläche. Gilt für dieses Gerät, wirkt sofort.", "Interface language. Applies to this device and takes effect immediately.")}
+        >
           <Wahl
-            name="Farbschema"
+            name={t("App-Sprache", "App language")}
+            wert={sprache}
+            optionen={[
+              { wert: "de", titel: "Deutsch" },
+              { wert: "en", titel: "English" },
+            ]}
+            onWahl={(s) => {
+              setzeAppSprache(s);
+              melde("darstellung");
+            }}
+          />
+        </Zeile>
+        <Zeile name={t("Farbschema", "Color scheme")} hilfe={t("System folgt hell oder dunkel dem Betriebssystem.", "System follows light or dark mode from the operating system.")}>
+          <Wahl
+            name={t("Farbschema", "Color scheme")}
             wert={d.thema}
             optionen={[
-              { wert: "system", titel: "System" },
-              { wert: "hell", titel: "Hell" },
-              { wert: "dunkel", titel: "Dunkel" },
+              { wert: "system", titel: t("System", "System") },
+              { wert: "hell", titel: t("Hell", "Light") },
+              { wert: "dunkel", titel: t("Dunkel", "Dark") },
             ]}
             onWahl={(thema) => {
               aendere({ thema });
@@ -195,22 +231,22 @@ function SeiteDarstellung() {
         </Zeile>
 
         <Zeile
-          name="Farben bearbeiten für"
-          hilfe="Hell und Dunkel merken sich Hintergrund und Akzentfarbe getrennt."
+          name={t("Farben bearbeiten für", "Edit colors for")}
+          hilfe={t("Hell und Dunkel merken sich Hintergrund und Akzentfarbe getrennt.", "Light and Dark remember background and accent color separately.")}
         >
           <Wahl
-            name="Modus für Farben"
+            name={t("Modus für Farben", "Color mode")}
             wert={bearbeiteModus}
             optionen={[
-              { wert: "hell", titel: "Hell" },
-              { wert: "dunkel", titel: "Dunkel" },
+              { wert: "hell", titel: t("Hell", "Light") },
+              { wert: "dunkel", titel: t("Dunkel", "Dark") },
             ]}
             onWahl={setBearbeiteModus}
           />
         </Zeile>
 
-        <Zeile name={`Hintergrund (${bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})`}>
-          <div className="farbwahl-reihe" role="group" aria-label="Hintergrund">
+        <Zeile name={`${t("Hintergrund", "Background")} (${modusLabel})`}>
+          <div className="farbwahl-reihe" role="group" aria-label={t("Hintergrund", "Background")}>
             {grundListe.map((g) => (
               <button
                 key={g.id}
@@ -230,8 +266,8 @@ function SeiteDarstellung() {
           </div>
         </Zeile>
 
-        <Zeile name={`Akzentfarbe (${bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})`}>
-          <div className="farbwahl-reihe" role="group" aria-label="Akzentfarbe">
+        <Zeile name={`${t("Akzentfarbe", "Accent color")} (${modusLabel})`}>
+          <div className="farbwahl-reihe" role="group" aria-label={t("Akzentfarbe", "Accent color")}>
             {AKZENTE.map((a) => {
               const hex = a[bearbeiteModus];
               return (
@@ -249,18 +285,18 @@ function SeiteDarstellung() {
             })}
             <label
               className={`akzent-eigen${istEigenAkzent ? " an" : ""}`}
-              title="Eigene Akzentfarbe wählen"
+              title={t("Eigene Akzentfarbe wählen", "Choose custom accent color")}
             >
               <input
                 type="color"
-                aria-label="Eigene Akzentfarbe"
+                aria-label={t("Eigene Akzentfarbe", "Custom accent color")}
                 value={akzentFarbe}
                 onChange={(e) =>
                   aendere(bearbeiteModus === "dunkel" ? { akzentDunkel: e.target.value } : { akzentHell: e.target.value })
                 }
               />
               <span className="akzent-eigen-punkt" style={{ background: akzentFarbe }} aria-hidden="true" />
-              Eigene
+              {t("Eigene", "Custom")}
             </label>
           </div>
         </Zeile>
@@ -280,51 +316,54 @@ function SeiteDarstellung() {
               borderColor: bearbeiteModus === "dunkel" ? "#2d3238" : "#dce0e3",
             }}
           >
-            <span>Vorschau ({bearbeiteModus === "dunkel" ? "Dunkel" : "Hell"})</span>
+            <span>{t("Vorschau", "Preview")} ({modusLabel})</span>
             <span className="farben-vorschau-knopf" style={{ background: akzentFarbe, color: bearbeiteModus === "dunkel" ? "#16181a" : "#fff" }}>
-              Akzent
+              {t("Akzent", "Accent")}
             </span>
           </span>
         </div>
 
-        <Zeile name="Dichte" hilfe="Kompakt rückt alles enger zusammen, die Schrift bleibt gleich.">
+        <Zeile name={t("Dichte", "Density")} hilfe={t("Kompakt rückt alles enger zusammen, die Schrift bleibt gleich.", "Compact pulls spacing tighter while keeping font sizes unchanged.")}>
           <Wahl
-            name="Dichte"
+            name={t("Dichte", "Density")}
             wert={d.dichte}
             optionen={[
-              { wert: "normal", titel: "Normal" },
-              { wert: "kompakt", titel: "Kompakt" },
+              { wert: "normal", titel: t("Normal", "Normal") },
+              { wert: "kompakt", titel: t("Kompakt", "Compact") },
             ]}
             onWahl={(dichte) => aendere({ dichte })}
           />
         </Zeile>
-        <Zeile name="Weniger Bewegung" hilfe="Ohne Start-Animation und ohne Bewegung auf den Seiten. Die App fragt dafür nicht das Betriebssystem, nur diesen Schalter.">
+        <Zeile
+          name={t("Weniger Bewegung", "Reduced motion")}
+          hilfe={t("Ohne Start-Animation und ohne Bewegung auf den Seiten. Die App fragt dafür nicht das Betriebssystem, nur diesen Schalter.", "Disables startup and page animations. Controlled only by this switch, not OS settings.")}
+        >
           <Schalter an={d.wenigerBewegung} onWechsel={(wenigerBewegung) => aendere({ wenigerBewegung })}>
-            Weniger Bewegung
+            {t("Weniger Bewegung", "Reduced motion")}
           </Schalter>
         </Zeile>
       </section>
 
       <section id="e-schrift" aria-labelledby="h-schrift">
-        <h2 id="h-schrift">Schrift</h2>
-        <Zeile name="Textschrift" hilfe="Für Lesetext und Lektionen. Die Bedienung bleibt in Inter.">
+        <h2 id="h-schrift">{t("Schrift", "Typography")}</h2>
+        <Zeile name={t("Textschrift", "Reading font")} hilfe={t("Für Lesetext und Lektionen. Die Bedienung bleibt in Inter.", "For reading text and lessons. UI controls stay in Inter.")}>
           <Wahl
-            name="Textschrift"
+            name={t("Textschrift", "Reading font")}
             wert={d.schrift}
             optionen={[
               { wert: "sans", titel: "Inter" },
               { wert: "atkinson", titel: "Atkinson" },
-              { wert: "serif", titel: "Mit Serifen" },
+              { wert: "serif", titel: t("Mit Serifen", "Serif") },
             ]}
             onWahl={(schrift) => aendere({ schrift })}
           />
         </Zeile>
-        <Zeile name="Lesemodus" hilfe="Ohne Serifen und zwei Pixel größer, für müde Augen.">
+        <Zeile name={t("Lesemodus", "Reading mode")} hilfe={t("Ohne Serifen und zwei Pixel größer, für müde Augen.", "Sans-serif and two pixels larger for tired eyes.")}>
           <Schalter an={d.lesemodus} onWechsel={(lesemodus) => aendere({ lesemodus })}>
-            Lesemodus
+            {t("Lesemodus", "Reading mode")}
           </Schalter>
         </Zeile>
-        <Zeile name="Schriftgröße">
+        <Zeile name={t("Schriftgröße", "Font size")}>
           <label className="regler">
             <input
               type="range"
@@ -332,7 +371,7 @@ function SeiteDarstellung() {
               max={LESETEXT_MAX}
               step={1}
               value={d.lesetext}
-              aria-label="Schriftgröße"
+              aria-label={t("Schriftgröße", "Font size")}
               onChange={(e) => aendere({ lesetext: Number(e.target.value) })}
             />
             <span className="regler-wert">{d.lesetext} px</span>
@@ -345,45 +384,68 @@ function SeiteDarstellung() {
       </section>
 
       <section id="e-anordnung" aria-labelledby="h-anordnung">
-        <h2 id="h-anordnung">Anordnung</h2>
-        <Zeile name="Breite der Seiten" hilfe="Wie weit Seiten mit dem Fenster mitwachsen. Fließtext behält immer eine lesbare Breite.">
+        <h2 id="h-anordnung">{t("Anordnung", "Layout")}</h2>
+        <Zeile name={t("Breite der Seiten", "Page width")} hilfe={t("Wie weit Seiten mit dem Fenster mitwachsen. Fließtext behält immer eine lesbare Breite.", "How wide pages grow with the window. Body text always keeps a readable line length.")}>
           <Wahl
-            name="Breite der Seiten"
+            name={t("Breite der Seiten", "Page width")}
             wert={d.breite}
             optionen={[
-              { wert: "voll", titel: "Ganzes Fenster" },
-              { wert: "breit", titel: "Breit" },
-              { wert: "mittel", titel: "Mittel" },
+              { wert: "voll", titel: t("Ganzes Fenster", "Full window") },
+              { wert: "breit", titel: t("Breit", "Wide") },
+              { wert: "mittel", titel: t("Mittel", "Medium") },
             ]}
             onWahl={(breite) => aendere({ breite })}
           />
         </Zeile>
+        <Zeile
+          name={t("Tutor-Breite", "Tutor width")}
+          hilfe={t(
+            "Getrennt: jede Seite (Home, Tutor, Dateien) merkt sich ihre eigene Tutor-Breite. Synchronisiert: eine gemeinsame Breite für alle Seiten.",
+            "Separate: each page remembers its own tutor width. Synced: one shared width across all pages.",
+          )}
+        >
+          <Wahl
+            name={t("Tutor-Breite", "Tutor width")}
+            wert={tutorBreiteSync ? "sync" : "pro-seite"}
+            optionen={[
+              { wert: "pro-seite", titel: t("Pro Seite getrennt", "Per page") },
+              { wert: "sync", titel: t("Synchronisiert", "Synced") },
+            ]}
+            onWahl={(wahl) => {
+              const sync = wahl === "sync";
+              setTutorBreiteSync(sync);
+              schreib("lern.hansSpalteBreite.sync", sync ? "ja" : "nein");
+              window.dispatchEvent(new Event("brainfog:tutor-breite-sync"));
+              melde(t("Tutor-Breite", "Tutor width"));
+            }}
+          />
+        </Zeile>
         <details className="einst-alt">
-          <summary className="klein gedaempft">Alter Lektionsspieler (veraltet – nur noch für frühere Lektionen)</summary>
-          <Zeile name="Applet in der Lektion" hilfe="Das Applet ist die Bühne; hier steht es.">
+          <summary className="klein gedaempft">{t("Alter Lektionsspieler (veraltet – nur noch für frühere Lektionen)", "Legacy lesson player (deprecated — only for older lessons)")}</summary>
+          <Zeile name={t("Applet in der Lektion", "Applet in lesson")} hilfe={t("Das Applet ist die Bühne; hier steht es.", "The applet is the stage; choose where it sits.")}>
             <Wahl
-              name="Lage des Applets"
+              name={t("Lage des Applets", "Applet position")}
               wert={d.appletLage}
               optionen={[
-                { wert: "links", titel: "Links" },
-                { wert: "mitte", titel: "Mitte" },
-                { wert: "rechts", titel: "Rechts" },
+                { wert: "links", titel: t("Links", "Left") },
+                { wert: "mitte", titel: t("Mitte", "Center") },
+                { wert: "rechts", titel: t("Rechts", "Right") },
               ]}
               onWahl={(appletLage) => aendere({ appletLage })}
             />
           </Zeile>
-          <Zeile name="Denkfeld" hilfe="Unten: Schritte und Denkfeld teilen sich eine Spalte, das Applet wird größer.">
+          <Zeile name={t("Denkfeld", "Scratchpad")} hilfe={t("Unten: Schritte und Denkfeld teilen sich eine Spalte, das Applet wird größer.", "Bottom: steps and scratchpad share one column, giving the applet more space.")}>
             <Wahl
-              name="Lage des Denkfelds"
+              name={t("Lage des Denkfelds", "Scratchpad position")}
               wert={d.denkfeld}
               optionen={[
-                { wert: "rechts", titel: "Eigene Spalte" },
-                { wert: "unten", titel: "Unter den Schritten" },
+                { wert: "rechts", titel: t("Eigene Spalte", "Own column") },
+                { wert: "unten", titel: t("Unter den Schritten", "Below steps") },
               ]}
               onWahl={(denkfeld) => aendere({ denkfeld })}
             />
           </Zeile>
-          <Zeile name="Breite des Applets" hilfe="Im Verhältnis zur Spalte mit den Schritten.">
+          <Zeile name={t("Breite des Applets", "Applet width")} hilfe={t("Im Verhältnis zur Spalte mit den Schritten.", "Relative to the steps column.")}>
             <label className="regler">
               <input
                 type="range"
@@ -391,7 +453,7 @@ function SeiteDarstellung() {
                 max={APPLET_BREITE_MAX}
                 step={0.1}
                 value={d.appletBreite}
-                aria-label="Breite des Applets"
+                aria-label={t("Breite des Applets", "Applet width")}
                 onChange={(e) => aendere({ appletBreite: Number(e.target.value) })}
               />
               <span className="regler-wert">{d.appletBreite.toFixed(1).replace(".", ",")} : 1</span>
@@ -400,7 +462,7 @@ function SeiteDarstellung() {
           <SpielerSkizze d={d} />
         </details>
         <p className="zuruecksetzen">
-          <button onClick={() => aendere({ ...STANDARD })}>Darstellung zurücksetzen</button>
+          <button onClick={() => aendere({ ...STANDARD })}>{t("Darstellung zurücksetzen", "Reset appearance")}</button>
         </p>
       </section>
     </>
@@ -480,8 +542,7 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       <TutorModelle
         onVerbindungen={() => onSeite("verbindungen")}
         onLiveModus={() => {
-          onSeite("sprache");
-          setTimeout(() => document.getElementById("e-sprache-live")?.scrollIntoView?.(), 0);
+          document.getElementById("e-sprache-live")?.scrollIntoView?.();
         }}
       />
       <section id="e-tutor" aria-labelledby="h-tutor">
@@ -490,10 +551,11 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
         <RedemengeEinstellung />
         <Zeile name="Verbindung" hilfe="Schlüssel, Abos und welche Verbindung ein Tutor nutzt.">
           <button type="button" className="verweis" onClick={() => onSeite("verbindungen")}>
-            Unter Verbindungen
+            Unter Verbindungen & MCP
           </button>
         </Zeile>
       </section>
+      <SeiteSprache />
     </>
   );
 }
@@ -501,7 +563,7 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
 function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   const { vault } = useVault();
   function geheZuDatenUpdate() {
-    onSeite("daten");
+    onSeite("dateien");
     setTimeout(() => {
       const ziel = document.getElementById("e-update");
       if (ziel) {
@@ -512,6 +574,7 @@ function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   }
   return (
     <>
+      <UpdatePopupVorschau />
       <section id="e-ueber" aria-labelledby="h-ueber">
         <h2 id="h-ueber">Über die App</h2>
         <VersionInfo />
@@ -521,8 +584,8 @@ function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       <section id="e-geraet" aria-labelledby="h-geraet">
         <h2 id="h-geraet">Vault und Gerät</h2>
         <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
-          <button type="button" className="verweis" onClick={() => onSeite("daten")}>
-            Wechseln unter Daten
+          <button type="button" className="verweis" onClick={() => onSeite("dateien")}>
+            Wechseln unter Dateien & Daten
           </button>
         </Zeile>
         <p className="mono pfad" data-testid="vault-pfad">
@@ -538,26 +601,45 @@ function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   );
 }
 
-function SeitenInhalt({ seite, onSeite }: { seite: SeiteId; onSeite: (s: SeiteId) => void }) {
+const CortexWerkstattLazy = lazy(() =>
+  import("../gehirn/werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
+);
+
+function SeitenInhalt({ seite, onSeite, sprache }: { seite: SeiteId; onSeite: (s: SeiteId) => void; sprache: AppSprache }) {
   switch (seite) {
     case "darstellung":
       return <SeiteDarstellung />;
     case "lernen":
-      return <SeiteLernen />;
-    case "verbindungen":
-      return <SeiteVerbindungen />;
+      return (
+        <>
+          <SeiteLernen />
+          <SeiteSchreiben />
+        </>
+      );
     case "tutor":
       return <SeiteTutor onSeite={onSeite} />;
-    case "sprache":
-      return <SeiteSprache />;
-    case "schreiben":
-      return <SeiteSchreiben />;
+    case "werkstatt":
+      return (
+        <Suspense fallback={<p className="klein gedaempft">{uebersetze(sprache, "Lade Tutor-Werkstatt …", "Loading Tutor Workshop …")}</p>}>
+          <CortexWerkstattLazy bereich="einstellungen" />
+        </Suspense>
+      );
+    case "verbindungen":
+      return (
+        <>
+          <SeiteVerbindungen />
+          <SeiteMcp />
+        </>
+      );
     case "dateien":
-      return <SeiteDateien />;
-    case "daten":
-      return <SeiteDaten />;
-    case "mcp":
-      return <SeiteMcp />;
+      return (
+        <>
+          <SeiteDateien />
+          <SeiteDaten />
+        </>
+      );
+    case "feedback":
+      return <SeiteFeedback />;
     case "ueber":
       return <SeiteUeber onSeite={onSeite} />;
   }
@@ -578,13 +660,15 @@ export function SeitenNavigation({
   filter?: string;
   onFilter?: (f: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const knoepfe = useRef(new Map<SeiteId, HTMLButtonElement>());
-  const treffer = filter.trim()
-    ? SEITEN.filter(
-        (s) =>
-          s.titel.toLowerCase().includes(filter.toLowerCase()) ||
-          s.kurz.toLowerCase().includes(filter.toLowerCase()),
-      )
+  const nadel = filter.trim().toLowerCase();
+  const treffer = nadel
+    ? SEITEN.filter((s) => {
+        const { titel, kurz } = seitenText(s, sprache);
+        return titel.toLowerCase().includes(nadel) || kurz.toLowerCase().includes(nadel);
+      })
     : SEITEN;
 
   const seiten = SEITEN.filter((s) => s.id === seite || treffer.includes(s));
@@ -597,10 +681,10 @@ export function SeitenNavigation({
     knoepfe.current.get(ziel)?.focus();
   }
   return (
-    <aside className="einstellungen-index" aria-label="Einstellungsgruppen">
-      <h1 className="einstellungen-titel">Einstellungen</h1>
+    <aside className="einstellungen-index" aria-label={t("Einstellungsgruppen", "Settings sections")}>
+      <h1 className="einstellungen-titel">{APP_WOERTERBUCH.einstellungen[sprache]}</h1>
       <label htmlFor="esuche" className="visuell-verborgen">
-        Einstellungen durchsuchen
+        {t("Einstellungen durchsuchen", "Search settings")}
       </label>
       <div className="einstellungen-suche">
         <span className="einstellungen-suche-symbol" aria-hidden="true">
@@ -612,38 +696,49 @@ export function SeitenNavigation({
         <input
           id="esuche"
           type="search"
-          placeholder="Suchen"
+          placeholder={APP_WOERTERBUCH.suchen[sprache]}
           value={filter}
           onChange={(e) => onFilter(e.target.value)}
         />
       </div>
-      <div role="tablist" aria-orientation="vertical" aria-label="Einstellungen" onKeyDown={onKey}>
-        {seiten.map((s) => (
-          <button
-            key={s.id}
-            ref={(el) => {
-              if (el) knoepfe.current.set(s.id, el);
-              else knoepfe.current.delete(s.id);
-            }}
-            type="button"
-            role="tab"
-            id={`tab-${s.id}`}
-            aria-selected={s.id === seite}
-            aria-controls="einstellungen-seite"
-            tabIndex={s.id === seite ? 0 : -1}
-            data-testid={`einstellungen-${s.id}`}
-            onClick={() => onSeite(s.id)}
-          >
-            <span className={`einstellungen-symbol-huelle symbol-${s.id}`} aria-hidden="true">
-              <SymbolBild name={s.symbol} groesse={18} />
-            </span>
-            {s.titel}
-          </button>
-        ))}
+      <div role="tablist" aria-orientation="vertical" aria-label={APP_WOERTERBUCH.einstellungen[sprache]} onKeyDown={onKey}>
+        {seiten.map((s, idx) => {
+          const { titel } = seitenText(s, sprache);
+          const vorher = idx > 0 ? seiten[idx - 1].gruppe : undefined;
+          const zeigeGruppe = !nadel && s.gruppe && s.gruppe !== vorher;
+          return (
+            <div key={s.id} className="einstellungen-reiter-eintrag">
+              {zeigeGruppe && s.gruppe && (
+                <span className="einstellungen-gruppe-titel" aria-hidden="true">
+                  {GRUPPEN_TITEL[s.gruppe][sprache]}
+                </span>
+              )}
+              <button
+                ref={(el) => {
+                  if (el) knoepfe.current.set(s.id, el);
+                  else knoepfe.current.delete(s.id);
+                }}
+                type="button"
+                role="tab"
+                id={`tab-${s.id}`}
+                aria-selected={s.id === seite}
+                aria-controls="einstellungen-seite"
+                tabIndex={s.id === seite ? 0 : -1}
+                data-testid={`einstellungen-${s.id}`}
+                onClick={() => onSeite(s.id)}
+              >
+                <span className={`einstellungen-symbol-huelle symbol-${s.id}`} aria-hidden="true">
+                  <SymbolBild name={s.symbol} groesse={16} />
+                </span>
+                {titel}
+              </button>
+            </div>
+          );
+        })}
       </div>
       {filter.trim() && treffer.length === 0 && (
         <p className="klein gedaempft" role="status">
-          Keine Treffer
+          {APP_WOERTERBUCH.keineTreffer[sprache]}
         </p>
       )}
     </aside>
@@ -651,9 +746,11 @@ export function SeitenNavigation({
 }
 
 export function Einstellungen() {
+  const [sprache] = useAppSprache();
   const [seite, setSeite] = useState<SeiteId>(gemerkteSeite);
   const [filter, setFilter] = useState("");
   const aktuell = SEITEN.find((s) => s.id === seite) ?? SEITEN[0];
+  const aktuellText = seitenText(aktuell, sprache);
 
   useEffect(() => {
     merkeSeite(seite);
@@ -685,13 +782,13 @@ export function Einstellungen() {
           <GespeichertRahmen>
             <header className="einstellungen-seite-kopf">
               <div className="einstellungen-seite-titel">
-                <h2>{aktuell.titel}</h2>
+                <h2>{aktuellText.titel}</h2>
                 <GespeichertKopf />
               </div>
-              <p className="einstellungen-untertitel">{aktuell.kurz}</p>
+              <p className="einstellungen-untertitel">{aktuellText.kurz}</p>
             </header>
             <div className="einstellungen-spalten">
-              <SeitenInhalt seite={seite} onSeite={setSeite} />
+              <SeitenInhalt seite={seite} onSeite={setSeite} sprache={sprache} />
             </div>
           </GespeichertRahmen>
         </div>

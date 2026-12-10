@@ -138,6 +138,11 @@ export interface DevRekorderTeile {
   nimmSnapshot: () => Promise<{ dataUrl: string | null; hinweis: string | null }>;
   beobachte: (cb: DevRekorderBeobachter) => () => void;
   speicher: { lies(k: string): string | null; schreib(k: string, v: string): void; loesche(k: string): void };
+  /**
+   * When false (default in the live app), clicks/zooms/navigation log fast JSON events only
+   * instead of cloning the full DOM with `html-to-image` on every interaction.
+   */
+  autoScreenshots?: boolean;
 }
 
 /** True whenever the tutor or another dictation button currently owns the microphone. */
@@ -358,11 +363,12 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
       logs: [...fehler()],
       meldung: "Aufnahme läuft.",
     });
+    const autoSnaps = teile.autoScreenshots !== false;
     abmelden = beobachte({
       onEreignis: async (art, text) => {
         if (z.phase !== "laeuft") return;
         const t = jetzt();
-        if (art === "ort" || t - letzterEventSnapMs >= SNAPSHOT_PAUSE_MS) {
+        if (autoSnaps && (art === "ort" || t - letzterEventSnapMs >= SNAPSHOT_PAUSE_MS)) {
           letzterEventSnapMs = t;
           const ausloeser: SnapshotAusloeser = art === "zoom" ? "zoom" : "klick";
           await erfasseSnapshot(ausloeser, text);
@@ -372,8 +378,12 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
       },
       onTutorSchritt: async (beschreibung) => {
         if (z.phase !== "laeuft") return;
-        letzterEventSnapMs = jetzt();
-        await erfasseSnapshot("tutor_schritt", beschreibung);
+        if (autoSnaps) {
+          letzterEventSnapMs = jetzt();
+          await erfasseSnapshot("tutor_schritt", beschreibung);
+        } else {
+          setze({ ereignisse: [...z.ereignisse, { sek: sekunde(), art: "tutor_schritt", text: beschreibung }] });
+        }
       },
       onFehler: (zeile) => {
         if (z.phase !== "laeuft") return;
@@ -383,7 +393,11 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
         });
       },
     });
-    await erfasseSnapshot("start", `Start, ${ortZeile(kontext())}`);
+    if (autoSnaps) {
+      await erfasseSnapshot("start", `Start, ${ortZeile(kontext())}`);
+    } else {
+      setze({ ereignisse: [...z.ereignisse, { sek: 0, art: "start", text: `Start, ${ortZeile(kontext())}` }] });
+    }
   }
 
   async function sende(): Promise<DevRekorderPaket | null> {
@@ -568,6 +582,8 @@ export function leseMikrofonLage(): MikrofonLage {
   };
 }
 
+let captureLaeuft = false;
+
 export const devRekorder = neuerDevRekorder({
   jetzt: () => Date.now(),
   kontext: leseKontext,
@@ -577,9 +593,16 @@ export const devRekorder = neuerDevRekorder({
   },
   fehler: leseFehler,
   mikroLage: leseMikrofonLage,
+  autoScreenshots: false,
   nimmSnapshot: async () => {
-    const b = await nimmBildschirm();
-    return { dataUrl: b.dataUrl, hinweis: b.hinweis };
+    if (captureLaeuft) return { dataUrl: null, hinweis: "Vorherige Aufnahme läuft noch." };
+    captureLaeuft = true;
+    try {
+      const b = await nimmBildschirm();
+      return { dataUrl: b.dataUrl, hinweis: b.hinweis };
+    } finally {
+      captureLaeuft = false;
+    }
   },
   beobachte: beobachteDevApp,
   speicher: {

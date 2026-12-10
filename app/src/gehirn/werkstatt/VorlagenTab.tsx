@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
 import { routeTop3Vorlagen, type VorlageGrundtyp } from "./daten";
+import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import { KachelSkizze } from "./KachelSkizze";
+import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
+import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
+import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
+import { speichereNeueVorlage } from "./kalibrierungStore";
 
 export function VorlagenTab({
   katalog,
@@ -12,33 +17,185 @@ export function VorlagenTab({
   onStarteAdminAb: (vorlageKey: string) => void;
 }) {
   const [suchtext, setSuchtext] = useState("Konturintegral Polstelle komplexe Ebene Residuum");
+  const [typKategorie, setTypKategorie] = useState<"alle" | "tafeln" | "3d" | "abfragen" | "struktur">("alle");
+  const [sortierung, setSortierung] = useState<"standard" | "offen" | "az">("standard");
   const [gruppe, setGruppe] = useState<string>("alle");
   const [detailKey, setDetailKey] = useState<string>(katalog[0]?.key ?? "");
   const [probeWert, setProbeWert] = useState<number>(50);
+  const [neuOffen, setNeuOffen] = useState(false);
+  const [neuTitel, setNeuTitel] = useState("");
+  const [neuGruppe, setNeuGruppe] = useState<VorlageGrundtyp["gruppe"]>("3D & Simulation");
+  const [neuUntertypen, setNeuUntertypen] = useState("");
+  const [neuBeschreibung, setNeuBeschreibung] = useState("");
+  const [eigeneVorlagen, setEigeneVorlagen] = useState<VorlageGrundtyp[]>([]);
+  const [neuStatus, setNeuStatus] = useState<string | null>(null);
 
-  const gruppen = useMemo(() => Array.from(new Set(katalog.map((v) => v.gruppe))), [katalog]);
-  const top3 = useMemo(() => (suchtext.trim() ? routeTop3Vorlagen(suchtext, katalog) : []), [suchtext, katalog]);
+  const gesamtKatalog = useMemo(() => [...katalog, ...eigeneVorlagen], [katalog, eigeneVorlagen]);
+  const gruppen = useMemo(() => Array.from(new Set(gesamtKatalog.map((v) => v.gruppe))), [gesamtKatalog]);
+  const top3 = useMemo(() => (suchtext.trim() ? routeTop3Vorlagen(suchtext, gesamtKatalog) : []), [suchtext, gesamtKatalog]);
   const top3Keys = useMemo(() => new Set(top3.map((t) => t.vorlage.key)), [top3]);
-  const gefiltert = katalog.filter((v) => gruppe === "alle" || v.gruppe === gruppe);
-  const detail = katalog.find((v) => v.key === detailKey) ?? katalog[0];
+  const passtKategorie = (v: VorlageGrundtyp) => {
+    if (typKategorie === "alle") return true;
+    if (typKategorie === "3d") return v.gruppe === "3D & Simulation" || v.key === "3d-feld";
+    if (typKategorie === "abfragen") return v.gruppe === "Abfrage & Überprüfen";
+    if (typKategorie === "struktur") return v.gruppe === "Herleitung & Struktur";
+    return v.gruppe !== "Abfrage & Überprüfen" && v.gruppe !== "3D & Simulation" && v.gruppe !== "Herleitung & Struktur";
+  };
+  const gefiltert = useMemo(() => {
+    const basis = gesamtKatalog.filter((v) => passtKategorie(v) && (gruppe === "alle" || v.gruppe === gruppe));
+    if (sortierung === "az") return [...basis].sort((a, b) => a.titel.localeCompare(b.titel, "de"));
+    if (sortierung === "offen") {
+      return [...basis].sort((a, b) => {
+        const aOk = a.adminKalibriert || kalibriertKeys.has(a.key) ? 1 : 0;
+        const bOk = b.adminKalibriert || kalibriertKeys.has(b.key) ? 1 : 0;
+        return aOk - bOk;
+      });
+    }
+    return basis;
+  }, [gesamtKatalog, typKategorie, gruppe, sortierung, kalibriertKeys]);
+  const detail = gesamtKatalog.find((v) => v.key === detailKey) ?? gesamtKatalog[0];
 
-  const kalibriertGesamt = katalog.filter((v) => v.adminKalibriert || kalibriertKeys.has(v.key)).length;
+  const kalibriertGesamt = gesamtKatalog.filter((v) => v.adminKalibriert || kalibriertKeys.has(v.key)).length;
+
+  async function speichereNeuenTyp() {
+    const sauberTitel = neuTitel.trim();
+    if (!sauberTitel) return;
+    const key = sauberTitel
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const unter = neuUntertypen
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const eintrag: VorlageGrundtyp = {
+      key: key || `custom-${Date.now()}`,
+      titel: sauberTitel,
+      gruppe: neuGruppe,
+      untertypen: unter.length > 0 ? unter : undefined,
+      skizze: "3d-feld",
+      wann: neuBeschreibung.trim() || "Neuer wachsender Grund-/Untertyp aus dem Admin-Katalog.",
+      stichwoerter: [key, ...unter.map((u) => u.toLowerCase())].filter(Boolean),
+      kopplung: "Wird im Admin-A/B-Training & Code-Router als neues Ziel-Schema verankert",
+      reglerMax: 2,
+      prinzipien: ["Wachsender Katalog", "O(1)-Tag-Routing"],
+      probeQuote: 90,
+      feedbackGut: 90,
+      adminKalibriert: false,
+      beispielAuftrag: neuBeschreibung.trim() || `Erstelle eine interaktive Kachel zu „${sauberTitel}“.`,
+    };
+    setEigeneVorlagen((prev) => [...prev.filter((v) => v.key !== eintrag.key), eintrag]);
+    setDetailKey(eintrag.key);
+    const res = await speichereNeueVorlage({
+      key: eintrag.key,
+      titel: eintrag.titel,
+      gruppe: eintrag.gruppe,
+      untertypen: unter,
+      beschreibung: eintrag.wann,
+      erstelltAm: new Date().toISOString(),
+    });
+    setNeuTitel("");
+    setNeuUntertypen("");
+    setNeuBeschreibung("");
+    setNeuOffen(false);
+    setNeuStatus(
+      res.repoGespeichert
+        ? `✓ „${eintrag.titel}“ direkt in cortex/g2-kalibrierung.json gespeichert!`
+        : `✓ „${eintrag.titel}“ lokal im Katalog angelegt.`,
+    );
+  }
 
   return (
     <div className="cw-stapel">
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Vorlagen-Katalog: {katalog.length} kognitive Grundmuster (Code-Router → Top 3)</h3>
+            <h3>Wachsender Vorlagen-Katalog: {gesamtKatalog.length} Grundtypen + Untertypen (O(1) Code-Router → Top 3)</h3>
             <p className="cw-klein cw-muted">
-              Statt 100 fachspezifische Sonderfälle zu sammeln, decken {katalog.length} scharf getrennte visuelle Grundtypen
-              fast alle Uni-Vorlesungen ab (Mayer · Ainsworth DeFT · PhET).
+              Stabile Parent-Engines + beliebig wachsende Untertypen (z. B. 3D Bloch-/Poincaré-Kugel, Abfrage-Kacheln
+              wie Sortieren, Regler-Abgleich &amp; Fehler-Finden). Der Code-Router schickt dem Tutor immer nur die Top 3
+              (&lt; 3.000 Token — wächst ohne Prompt-Bloat).
             </p>
           </div>
-          <span className="cw-pille cw-pille-ok">
-            Admin-kalibriert: {kalibriertGesamt} / {katalog.length}
-          </span>
+          <div className="cw-aktionen">
+            <span className="cw-pille cw-pille-ok">
+              Kalibriert: {kalibriertGesamt} / {gesamtKatalog.length}
+            </span>
+            <button
+              type="button"
+              className="cw-knopf cw-knopf-primaer"
+              onClick={() => setNeuOffen((v) => !v)}
+            >
+              {neuOffen ? "Abbrechen" : "+ Neue Vorlage / Untertyp"}
+            </button>
+          </div>
         </div>
+
+        {neuStatus && (
+          <div className="cw-subkarte cw-subkarte-fokus">
+            <span className="cw-klein">{neuStatus}</span>
+          </div>
+        )}
+
+        {neuOffen && (
+          <div className="cw-subkarte">
+            <strong className="cw-klein">Neue Vorlage / Untertyp direkt ins Repo (cortex/g2-kalibrierung.json)</strong>
+            <div className="cw-spalten-2">
+              <label className="cw-feld">
+                <span className="cw-klein cw-muted">Name (z. B. Feynman-Diagramm, Molekül-3D, Bilanz-Waage)</span>
+                <input
+                  type="text"
+                  value={neuTitel}
+                  onChange={(e) => setNeuTitel(e.target.value)}
+                  placeholder="z. B. 3D-Molekül & Orbitale"
+                />
+              </label>
+              <label className="cw-feld">
+                <span className="cw-klein cw-muted">Übergeordnete Gruppe</span>
+                <select
+                  value={neuGruppe}
+                  onChange={(e) => setNeuGruppe(e.target.value as VorlageGrundtyp["gruppe"])}
+                >
+                  {gruppen.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="cw-feld">
+              <span className="cw-klein cw-muted">Untertypen (kommagetrennt, z. B. s/p/d-Orbital, Hybridisierung)</span>
+              <input
+                type="text"
+                value={neuUntertypen}
+                onChange={(e) => setNeuUntertypen(e.target.value)}
+                placeholder="Untertyp 1, Untertyp 2 …"
+              />
+            </label>
+            <label className="cw-feld">
+              <span className="cw-klein cw-muted">Was soll die Kachel zeigen / abfragen?</span>
+              <input
+                type="text"
+                value={neuBeschreibung}
+                onChange={(e) => setNeuBeschreibung(e.target.value)}
+                placeholder="Kurzbeschreibung für den Builder & Code-Router …"
+              />
+            </label>
+            <div className="cw-aktionen">
+              <button
+                type="button"
+                className="cw-knopf cw-knopf-primaer"
+                disabled={!neuTitel.trim()}
+                onClick={() => void speichereNeuenTyp()}
+              >
+                In Repo-Katalog aufnehmen
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Live Top-3-Router-Test */}
         <div className="cw-router-test">
@@ -68,6 +225,45 @@ export function VorlagenTab({
           )}
         </div>
 
+        {/* Haupt-Typ-Filter (Tafeln · 3D · Abfragen · Struktur/Feedback) + Sortierung */}
+        <div className="cw-zeile-abstand">
+          <div className="cw-tags" role="group" aria-label="Vorlagen-Art">
+            {(
+              [
+                ["alle", "Alle Arten"],
+                ["tafeln", "Erklär-Tafeln"],
+                ["3d", "3D & Simulation"],
+                ["abfragen", "Abfragen & Checks"],
+                ["struktur", "Struktur & Feedback"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`cw-filter-chip${typKategorie === id ? " aktiv" : ""}`}
+                onClick={() => {
+                  setTypKategorie(id);
+                  setGruppe("alle");
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <label className="cw-tags">
+            <span className="cw-klein cw-muted">Sortieren:</span>
+            <select
+              aria-label="Vorlagen sortieren"
+              value={sortierung}
+              onChange={(e) => setSortierung(e.target.value as "standard" | "offen" | "az")}
+            >
+              <option value="standard">Standard</option>
+              <option value="offen">Offen zuerst</option>
+              <option value="az">A–Z</option>
+            </select>
+          </label>
+        </div>
+
         {/* Gruppen-Filter */}
         <div className="cw-tags" role="group" aria-label="Vorlagen-Gruppen">
           <button
@@ -75,7 +271,7 @@ export function VorlagenTab({
             className={`cw-filter-chip${gruppe === "alle" ? " aktiv" : ""}`}
             onClick={() => setGruppe("alle")}
           >
-            Alle ({katalog.length})
+            Alle ({gesamtKatalog.length})
           </button>
           {gruppen.map((g) => (
             <button
@@ -95,20 +291,35 @@ export function VorlagenTab({
         <section className="cw-karte cw-vorlage-detail">
           <div className="cw-spalten-2">
             <div className="cw-stapel-eng">
-              <KachelSkizze art={detail.skizze} gross parameter={probeWert} />
-              {detail.reglerMax > 0 && (
-                <label className="cw-feld cw-regler-probe">
-                  <span className="cw-klein cw-muted">
-                    Live-Regler-Probe (PhET-Prinzip · max. {detail.reglerMax} Regler): <strong>{probeWert} %</strong>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={probeWert}
-                    onChange={(e) => setProbeWert(Number(e.target.value))}
-                  />
-                </label>
+              {detail.key === "geometrie-schnitt" ? (
+                <EchteKachelVorschau typ="brewster" />
+              ) : detail.key === "funktion-regler" ? (
+                <EchteKachelVorschau typ="funktion" />
+              ) : (
+                (renderVorlagenKachelA(detail.key, "B", probeWert) ??
+                  renderVorlagenKachelB(detail.key, "B", probeWert, {
+                    thema: detail.key === "herleitung-fluss" ? "brewster" : undefined,
+                  }) ??
+                  renderVorlagenKachelErweitert(detail.key, "B", probeWert) ?? (
+                    <>
+                      <KachelSkizze art={detail.skizze} gross parameter={probeWert} />
+                      {detail.reglerMax > 0 && (
+                        <label className="cw-feld cw-regler-probe">
+                          <span className="cw-klein cw-muted">
+                            Live-Regler-Probe (PhET-Prinzip · max. {detail.reglerMax} Regler):{" "}
+                            <strong>{probeWert} %</strong>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={probeWert}
+                            onChange={(e) => setProbeWert(Number(e.target.value))}
+                          />
+                        </label>
+                      )}
+                    </>
+                  ))
               )}
             </div>
             <div className="cw-stapel-eng">
@@ -133,6 +344,14 @@ export function VorlagenTab({
                 <strong>Max. Regler:</strong> {detail.reglerMax} · <strong>Probe bestanden:</strong> {detail.probeQuote} % ·{" "}
                 <strong>Feedback gut:</strong> {detail.feedbackGut} %
               </p>
+              {detail.untertypen && detail.untertypen.length > 0 && (
+                <div className="cw-tags">
+                  <span className="cw-klein cw-muted">Untertypen:</span>
+                  {detail.untertypen.map((u) => (
+                    <span key={u} className="cw-pille cw-pille-ok">{u}</span>
+                  ))}
+                </div>
+              )}
               <div className="cw-tags">
                 {detail.prinzipien.map((p) => (
                   <span key={p} className="cw-pille cw-pille-info">{p}</span>

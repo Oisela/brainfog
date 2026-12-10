@@ -791,7 +791,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           onLink={(link) => folge(vault, datei, link)}
           onOeffne={(d) => oeffne(vault, d)}
           onUmbenennen={(name) => verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitMd(name)))}
-          kopf={kopf}
         />
       );
     }

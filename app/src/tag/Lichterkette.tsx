@@ -273,8 +273,12 @@ export function Lichterkette({
           role="dialog"
           aria-label={g.titel}
           key={g.id}
-          // Right below its point and tied to it, laid over what is underneath.
-          style={{ borderColor: g.farbe, left: `clamp(150px, ${(go.x / weite) * 100}%, calc(100% - 150px))`, top: `${((go.y + karteAbstand) / hoehe) * 100}%` }}
+          // Centered directly under its point (even on the rightmost dot).
+          style={{
+            borderColor: g.farbe,
+            left: `${(go.x / weite) * 100}%`,
+            top: `${((go.y + karteAbstand) / hoehe) * 100}%`,
+          }}
         >
           <div className="lk-karte-kopf">
             {g.fach && (

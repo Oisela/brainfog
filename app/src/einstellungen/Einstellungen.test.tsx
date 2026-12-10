@@ -144,19 +144,28 @@ describe("Einstellungen als Seiten", () => {
 
   it("opens the first page, remembers the chosen one in storage and address", async () => {
     await zeige();
-    expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Lernen", "Daten", "Dateien", "Sprache", "Schreiben", "Verbindungen", "Tutor", "MCP", "Über"]);
+    expect(reiter().map((r) => r.textContent)).toEqual([
+      "Darstellung",
+      "Lernen & Schreiben",
+      "Tutor & Stimme",
+      "Tutor-Werkstatt",
+      "Verbindungen & MCP",
+      "Dateien & Daten",
+      "Feedback",
+      "Über & Updates",
+    ]);
     expect(gewaehlt()).toBe("Darstellung");
     expect(ziel.textContent).toContain("Farbschema");
     expect(ziel.querySelector('[role="switch"]')).not.toBeNull();
 
-    await act(async () => reiter()[2].click());
+    await act(async () => reiter()[5].click());
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(gewaehlt()).toBe("Daten");
-    expect(localStorage.getItem(SEITE_KEY)).toBe("daten");
-    expect(location.hash).toBe("#einstellungen/daten");
-    expect(leseKontext().ansicht).toBe("einstellungen/daten");
+    expect(gewaehlt()).toBe("Dateien & Daten");
+    expect(localStorage.getItem(SEITE_KEY)).toBe("dateien");
+    expect(location.hash).toBe("#einstellungen/dateien");
+    expect(leseKontext().ansicht).toBe("einstellungen/dateien");
     expect(ziel.textContent).toContain("Git ist nicht installiert");
     expect(ziel.textContent).not.toContain("Farbschema");
   });
@@ -184,11 +193,11 @@ describe("Einstellungen als Seiten", () => {
   it("starts on the page named in the address and is keyboard operable", async () => {
     history.replaceState(null, "", "/#einstellungen/lernen");
     await zeige();
-    expect(gewaehlt()).toBe("Lernen");
+    expect(gewaehlt()).toBe("Lernen & Schreiben");
     expect(ziel.textContent).toContain("heute 35 von 60 min");
     expect((ziel.querySelector("#tagesgrenze") as HTMLInputElement).value).toBe("60");
     // Only the chosen tab is in the tab order.
-    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1, -1, -1, -1]);
+    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1, -1]);
 
     const liste = ziel.querySelector('[role="tablist"]')!;
     await act(async () => {
@@ -198,15 +207,13 @@ describe("Einstellungen als Seiten", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(gewaehlt()).toBe("Daten");
-    expect(document.activeElement?.textContent).toBe("Daten");
-    expect(ziel.textContent).toContain("Git ist nicht installiert");
-    expect(ziel.textContent).toContain("Noch kein Backup");
+    expect(gewaehlt()).toBe("Tutor & Stimme");
+    expect(document.activeElement?.textContent).toBe("Tutor & Stimme");
 
     await act(async () => {
       liste.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
     });
-    expect(gewaehlt()).toBe("Über");
+    expect(gewaehlt()).toBe("Über & Updates");
     expect(ziel.querySelector('[data-testid="vault-pfad"]')?.textContent).toBe("C:/vault");
   });
 
@@ -228,8 +235,8 @@ describe("Einstellungen als Seiten", () => {
       setter?.call(suche, "Daten");
       suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
     });
-    // "Darstellung" bleibt als gewählte Seite, "Daten" als Suchtreffer
-    expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Daten"]);
+    // "Darstellung" bleibt als gewählte Seite, "Dateien & Daten" als Suchtreffer
+    expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Dateien & Daten"]);
   });
 
   it("keeps tabIndex 0 and aria-selected on the active page even when search filters others", async () => {
@@ -244,7 +251,7 @@ describe("Einstellungen als Seiten", () => {
     });
 
     const sichtbare = reiter();
-    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Daten"]);
+    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Dateien & Daten"]);
     expect(sichtbare[0].tabIndex).toBe(0);
     expect(sichtbare[0].getAttribute("aria-selected")).toBe("true");
   });
@@ -254,7 +261,7 @@ describe("Einstellungen als Seiten", () => {
     expect(gewaehlt()).toBe("Darstellung");
     const suche = ziel.querySelector("#esuche") as HTMLInputElement;
 
-    // Filter to "Vault" which matches only "Daten", "Dateien" and "Über"
+    // Filter to "Vault" which matches only "Dateien & Daten" and "Über & Updates"
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(suche, "Vault");
@@ -263,7 +270,7 @@ describe("Einstellungen als Seiten", () => {
 
     const sichtbare = reiter();
     // "Darstellung" bleibt als gewählte Seite sichtbar neben den Treffern
-    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Daten", "Dateien", "Über"]);
+    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Dateien & Daten", "Über & Updates"]);
     expect(sichtbare[0].tabIndex).toBe(0);
 
     const liste = ziel.querySelector('[role="tablist"]')!;
@@ -271,25 +278,20 @@ describe("Einstellungen als Seiten", () => {
       sichtbare[0].focus();
       liste.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     });
-    expect(gewaehlt()).toBe("Daten");
-    expect(document.activeElement?.textContent).toBe("Daten");
+    expect(gewaehlt()).toBe("Dateien & Daten");
+    expect(document.activeElement?.textContent).toBe("Dateien & Daten");
 
     await act(async () => {
       liste.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     });
-    expect(gewaehlt()).toBe("Dateien");
+    expect(gewaehlt()).toBe("Über & Updates");
+    expect(document.activeElement?.textContent).toBe("Über & Updates");
 
     await act(async () => {
       liste.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     });
-    expect(gewaehlt()).toBe("Über");
-    expect(document.activeElement?.textContent).toBe("Über");
-
-    await act(async () => {
-      liste.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    });
-    expect(gewaehlt()).toBe("Daten");
-    expect(document.activeElement?.textContent).toBe("Daten");
+    expect(gewaehlt()).toBe("Dateien & Daten");
+    expect(document.activeElement?.textContent).toBe("Dateien & Daten");
   });
 
   it("keeps the chosen page in seiten when filtered out by search, keeping aria-selected and aria-labelledby valid", async () => {
@@ -297,15 +299,15 @@ describe("Einstellungen als Seiten", () => {
     expect(gewaehlt()).toBe("Darstellung");
     const suche = ziel.querySelector("#esuche") as HTMLInputElement;
 
-    // Filter auf "Sprache", was nur "Sprache" trifft
+    // Filter auf "Stimme", was nur "Tutor & Stimme" trifft
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(suche, "Sprache");
+      setter?.call(suche, "Stimme");
       suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
     });
 
     const sichtbare = reiter();
-    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Sprache"]);
+    expect(sichtbare.map((r) => r.textContent)).toEqual(["Darstellung", "Tutor & Stimme"]);
 
     // Genau ein Reiter hat aria-selected="true"
     const ausgewaehlt = sichtbare.find((r) => r.getAttribute("aria-selected") === "true");
@@ -343,18 +345,18 @@ describe("Einstellungen als Seiten", () => {
     expect(ziel.textContent).not.toContain("Keine Treffer");
   });
 
-  it("does not render the vault states list on page 'Über'", async () => {
+  it("does not render the vault states list on page 'Über & Updates'", async () => {
     history.replaceState(null, "", "/#einstellungen/ueber");
     await zeige();
-    expect(gewaehlt()).toBe("Über");
+    expect(gewaehlt()).toBe("Über & Updates");
     expect(ziel.querySelector(".ub-liste")).toBeNull();
     expect(ziel.textContent).toContain("Zu den Vault-Ständen unter Daten …");
   });
 
-  it("scrolls to #e-update and focuses it when clicking the link button on 'Über'", async () => {
+  it("scrolls to #e-update and focuses it when clicking the link button on 'Über & Updates'", async () => {
     history.replaceState(null, "", "/#einstellungen/ueber");
     await zeige();
-    expect(gewaehlt()).toBe("Über");
+    expect(gewaehlt()).toBe("Über & Updates");
 
     const knopf = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent?.includes("Zu den Vault-Ständen unter Daten"),
@@ -371,7 +373,7 @@ describe("Einstellungen als Seiten", () => {
         await new Promise((r) => setTimeout(r, 10));
       });
 
-      expect(gewaehlt()).toBe("Daten");
+      expect(gewaehlt()).toBe("Dateien & Daten");
       const updateSection = ziel.querySelector("#e-update");
       expect(updateSection).not.toBeNull();
       expect(document.activeElement).toBe(updateSection);
@@ -390,10 +392,10 @@ describe("Einstellungen als Seiten", () => {
     expect(label?.textContent).toContain("Einstellungen durchsuchen");
   });
 
-  it("shows the default model and effort section on Einstellungen › Tutor (0.8.22, VB1)", async () => {
+  it("shows the default model and effort section on Einstellungen › Tutor & Stimme (0.8.22, VB1)", async () => {
     history.replaceState(null, "", "/#einstellungen/tutor");
     await zeige();
-    expect(gewaehlt()).toBe("Tutor");
+    expect(gewaehlt()).toBe("Tutor & Stimme");
     expect(ziel.querySelector('[data-testid="tutor-modelle"]')).not.toBeNull();
   });
 });

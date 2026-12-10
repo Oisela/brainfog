@@ -19,8 +19,10 @@ const MODI: readonly { id: Exclude<Modus, "alle">; name: string }[] = [
 ];
 
 const MODELLE: readonly { id: Exclude<ModellId, "alle">; name: string }[] = [
-  { id: "claude", name: "Claude" },
-  { id: "gemini", name: "Gemini" },
+  { id: "claude-sonnet", name: "Claude Sonnet" },
+  { id: "claude-opus", name: "Claude Opus" },
+  { id: "gemini-flash", name: "Gemini Flash" },
+  { id: "gemini-pro", name: "Gemini Pro" },
   { id: "gpt", name: "GPT" },
 ];
 
@@ -113,9 +115,9 @@ export function AssemblerTab({
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Aktives Modell</span>
+            <span className="cw-klein cw-muted">Aktives Modell (konkrete Version)</span>
             <select
-              value={auftrag.modell}
+              value={auftrag.modell === "claude" ? "claude-sonnet" : auftrag.modell === "gemini" ? "gemini-flash" : auftrag.modell}
               onChange={(e) => onAuftrag({ ...auftrag, modell: e.target.value as AssemblerAuftrag["modell"] })}
             >
               {MODELLE.map((m) => (
@@ -123,6 +125,32 @@ export function AssemblerTab({
                   {m.name}
                 </option>
               ))}
+            </select>
+          </label>
+
+          <label className="cw-feld">
+            <span className="cw-klein cw-muted">Lektions-Tiefe (Sitzung)</span>
+            <select
+              value={auftrag.tiefe ?? "auto"}
+              onChange={(e) => onAuftrag({ ...auftrag, tiefe: e.target.value as AssemblerAuftrag["tiefe"] })}
+            >
+              <option value="auto">Auto (Standard · aus G5)</option>
+              <option value="knapp">Knapp (Override)</option>
+              <option value="standard">Standard (Override)</option>
+              <option value="ausfuehrlich">Ausführlich (Override)</option>
+            </select>
+          </label>
+
+          <label className="cw-feld">
+            <span className="cw-klein cw-muted">Skriptum-Niveau (Sitzung)</span>
+            <select
+              value={auftrag.skriptum ?? "auto"}
+              onChange={(e) => onAuftrag({ ...auftrag, skriptum: e.target.value as AssemblerAuftrag["skriptum"] })}
+            >
+              <option value="auto">Auto (Standard · G4 + G5)</option>
+              <option value="unter">Unter Skriptum (Intuition)</option>
+              <option value="genau">Genau Skriptum</option>
+              <option value="ueber">Über Skriptum (Vertiefung)</option>
             </select>
           </label>
 
@@ -135,6 +163,17 @@ export function AssemblerTab({
               placeholder="z. B. Zeige mir Konturintegral, Strahlengang oder Potentialtopf …"
             />
           </label>
+        </div>
+
+        <div className="cw-subkarte">
+          <div className="cw-zeile-abstand">
+            <span className="cw-klein">
+              <strong>Stoff-Grenze:</strong> {briefing.skriptGrenze}
+            </span>
+            <span className={`cw-pille ${briefing.istOverride ? "cw-pille-warn" : "cw-pille-ok"}`}>
+              {briefing.istOverride ? "Sitzungs-Override (G1/G3/G5 bleiben unberührt)" : "Auto aktiv (G5/G4 steuern)"}
+            </span>
+          </div>
         </div>
 
         {/* Token-Aufteilung */}

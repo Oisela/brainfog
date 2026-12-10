@@ -10,6 +10,9 @@ import {
   routeTop3Vorlagen,
   VORLAGEN_KATALOG,
 } from "./daten";
+import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
+import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
+import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,101 +40,330 @@ const klickText = async (muster: RegExp) => {
   });
 };
 
-describe("CortexWerkstatt Prototyp", () => {
-  it("zeigt alle 6 Gedächtnisse und die Zugriffsmatrix in der Übersicht", async () => {
+describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)", () => {
+  it("zeigt im Gehirn die 4 Nutzer-Bereiche inkl. Live-Lern-Visualisierung, 1-Klick-Undo und verschiebbarem Flowchart", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="gehirn" />);
     });
     expect(host.querySelector('[data-testid="cortex-werkstatt"]')).toBeTruthy();
-    expect(host.textContent).toContain("Die 6 Gedächtnisse des Cortex");
-    expect(host.textContent).toContain("Zugriffsmatrix");
-    expect(host.textContent).toContain("Proaktiver Cortex-Trigger");
-  });
+    expect(host.textContent).toContain("Was hat mein Gehirn / Cortex gerade von mir gelernt?");
+    await klickText(/^Abschließen$/);
+    expect(host.textContent).toContain("Optik +1");
+    expect(host.textContent).toContain("3 Bereiche");
+    expect(host.textContent).toContain("Fertig ✓");
 
-  it("routet deterministisch Top-3-Vorlagen passend zum Auftrag", () => {
-    const top = routeTop3Vorlagen("Konturintegral Polstelle komplexe Ebene Residuensatz", VORLAGEN_KATALOG);
-    expect(top).toHaveLength(3);
-    expect(top[0].vorlage.key).toBe("komplexe-ebene");
-  });
-
-  it("zieht im Live-Assembler nur aktive Bausteine fürs gewählte Fach und Modell ein", () => {
-    const optik = assembleCortexBriefing(
-      { themaId: "optik-brewster", modus: "lektion", modell: "gemini", wunsch: "Brewster-Winkel" },
-      INITIAL_BAUSTEINE,
-      VORLAGEN_KATALOG,
-      FAECHER_THEMEN,
+    // 6-Region Focus Bar (G1–G6), Neuron-Inspektor, 1-Klick-Undo & Vollbild
+    await klickText(/G2 Vorlagen/);
+    expect(host.textContent).toContain("G2 · OKZIPITALLAPPEN");
+    expect(host.textContent).toContain("Vorlagen-Router (G2)");
+    await klickText(/1-Klick-Undo/);
+    expect(host.textContent).toContain("Wiederherstellen");
+    await klickText(/^Vollbild$/);
+    const fsSchliessen = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      /^Schließen$/.test(b.textContent ?? ""),
     );
-    expect(optik.schichten.fach.every((b) => b.fach === "optik")).toBe(true);
-    expect(optik.schichten.modell.some((b) => b.modell === "gemini")).toBe(true);
-    expect(optik.schichten.modell.some((b) => b.modell === "claude")).toBe(false);
-    expect(optik.tokens.gesamt).toBeLessThan(3000);
+    expect(fsSchliessen).toBeTruthy();
+    await act(async () => {
+      fsSchliessen!.click();
+    });
+
+    // 60-Sek-A/B starten wechselt in den A/B-Training-Tab
+    await klickText(/60-Sek-A\/B starten/);
+    expect(host.textContent).toContain("Variante A hat mir mehr geholfen");
+    await klickText(/^Gehirn$/);
+
+    await klickText(/^Flowchart$/);
+    expect(host.textContent).toContain("▶ START HIER");
+    expect(host.textContent).toContain("cortex_frage(vault, thema)");
+    await klickText(/Manuell „Knapp & Genau Skriptum“/);
+    expect(host.textContent).toContain("Override: Knapp + Genau Skriptum");
+    await klickText(/Großansicht/);
+    expect(host.textContent).toContain("Vollbild schließen");
   });
 
-  it("übernimmt einen Reflector-Diff live in das Playbook", async () => {
+  it("rendert den 90°-Flowchart mit streng orthogonalen SVG-Kanten, anklickbaren G1–G6-Boxen, Zoom und Esc-Vollbild", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="gehirn" />);
     });
-    await klickText(/Reflector & Curator/);
-    expect(host.textContent).toContain("Optik: p- vs. s-Polarisation visuell kodieren");
+    await klickText(/^Flowchart$/);
 
+    // Streng 90°-orthogonale SVG-Kanten (nur M/L, keine Kurven C/Q/A)
+    const pfade = Array.from(host.querySelectorAll(".cw-hflow-svg > path")).map((p) => p.getAttribute("d") ?? "");
+    expect(pfade.length).toBeGreaterThanOrEqual(10);
+    for (const d of pfade) {
+      expect(d).toMatch(/^M\s+\d+\s+\d+(?:\s+L\s+\d+\s+\d+)+$/);
+    }
+
+    // Klick auf einzelne G1–G6-Box öffnet deren Details im Inspector
+    await klickText(/G1 Gold-Kern/);
+    expect(host.querySelector(".cw-hflow-inspector")?.textContent).toContain("lade_haupt_brain(modus)");
+    await klickText(/G5 Stand \(Logs\)/);
+    expect(host.querySelector(".cw-hflow-inspector")?.textContent).toContain("cortex_frage(vault, thema)");
+
+    // Szenarien heben passende Pfade hervor
+    await klickText(/Auto · Analysis III \(Hänger\)/);
+    expect(host.textContent).toContain("Sweller: stark geführt");
+    await klickText(/Nach Abschluss \(Reflector → Curator\)/);
+    expect(host.textContent).toContain("Auto · G3–G5 (+ Undo)");
+
+    // Zoom lässt sich sauber bis 45 % verkleinern und per Vollbild + Esc steuern
+    const minus = host.querySelector<HTMLButtonElement>('button[aria-label="Verkleinern"]')!;
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        minus.click();
+      });
+    }
+    expect(host.querySelector(".cw-hflow-zoom-wert")?.textContent).toBe("45 %");
+
+    await klickText(/Alles sehen/);
+    await klickText(/Vollbild/);
+    expect(document.body.querySelector('[role="dialog"][aria-label="Cortex-Flowchart Vollbild"]')).toBeTruthy();
+    // 1. Esc schließt zuerst nur die offene Kachel-Detailkarte — Vollbild bleibt offen!
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(document.body.querySelector('[role="dialog"][aria-label="Cortex-Flowchart Vollbild"]')).toBeTruthy();
+    expect(document.body.querySelector(".cw-hflow-inspector")).toBeNull();
+    // 2. Esc (ohne offene Kachel) schließt das Vollbild
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(document.body.querySelector('[role="dialog"][aria-label="Cortex-Flowchart Vollbild"]')).toBeNull();
+  });
+
+  it("zeigt im Gehirn nur Rückfragen + Protokoll und den Abschluss-Feedback-Simulator in Tutor-Werkstatt", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="gehirn" />);
+    });
+    await klickText(/Curator & Rückfragen/);
+    expect(host.textContent).not.toContain("Abschluss-Feedback testen");
+    expect(host.textContent).toContain("Optik: p- vs. s-Polarisation visuell kodieren");
     await klickText(/^In Cortex übernehmen$/);
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Optik: p- vs. s-Polarisation");
 
-    await klickText(/Regeln & Playbook/);
-    expect(host.textContent).toContain("Optik: p- vs. s-Polarisation visuell kodieren");
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Curator-Test/);
+    expect(host.textContent).toContain("Abschluss-Feedback testen");
+    await klickText(/Reflector-Lauf auslösen/);
+    expect(host.textContent).toContain("QM: Rückmeldung aus Übung umsetzen");
   });
 
-  it("startet im Admin-A/B-Training bei Confidence < 75 % automatisch die Nachbesserungs-Runde", async () => {
+  it("erzeugt im individuellen A/B-Training (Gehirn) einen persönlichen Cortex-Baustein ohne Admin-Umschalter", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="gehirn" />);
     });
-    await klickText(/A\/B-Training/);
+    await klickText(/^A\/B-Training$/);
+    expect(host.textContent).not.toContain("A · Allgemein (Admin / Standard");
+    await klickText(/Variante A hat mir mehr geholfen/);
+    await klickText(/In meinen Cortex speichern/);
+    expect(host.textContent).toContain("Persönlicher Cortex-Baustein gespeichert");
+  });
+
+  it("zeigt in der Tutor-Werkstatt (Einstellungen) wieder die vollständige alte Cortex-Übersicht", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    expect(host.querySelector('[data-testid="tutor-werkstatt"]')).toBeTruthy();
+    expect(host.textContent).toContain("Wie der Cortex als System arbeitet");
+    expect(host.textContent).toContain("Wie der Cortex kategorisiert");
+    expect(host.textContent).toContain("Die 6 Gedächtnisse im Detail (G1–G6)");
+    expect(host.textContent).toContain("Wer darf was fragen & ändern?");
+  });
+
+  it("rendert echte interaktive Erklärkacheln (vorhersage_stopp & regler_aufgabe) im Vorlagen-Katalog", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Vorlagen-Katalog/);
+    expect(host.textContent).toContain("Vorhersage-Stopp testen");
+    await klickText(/Vorhersage-Stopp testen/);
+    await klickText(/T halbiert sich/);
+    expect(host.textContent).toContain("Bestätigt!");
+
+    await klickText(/Grenzfläche & Winkel-Skizze/);
+    expect(host.textContent).toContain("Wert prüfen (Rust-Check)");
+    await klickText(/Wert prüfen \(Rust-Check\)/);
+    expect(host.textContent).toContain("Zu klein");
+  });
+
+  it("startet im Admin-A/B-Training bei Confidence < 75 % den Verzweigungs-Verlauf ohne Individuell-Umschalter", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Admin-A\/B-Training/);
+    expect(host.textContent).not.toContain("B · Individuell (Nutzer / Stil");
     await klickText(/Direktbeschriftung \+ 90°-Marker/);
 
-    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const slider = host.querySelector<HTMLInputElement>('input[aria-label="Confidence-Level"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
-      setter.call(slider, "50");
+      setter.call(slider, "60");
       slider.dispatchEvent(new Event("input", { bubbles: true }));
       slider.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
-    await klickText(/Nachbessern/);
+    await klickText(/Mit Feedback verbessern/);
     expect(host.textContent).toContain("Runde 2 / 3");
+    expect(host.textContent).toContain("Verlauf dieser Kachel");
   });
 
-  it("erzeugt im individuellen A/B-Training einen persönlichen Cortex-Baustein", async () => {
+  it("arbeitet im Admin-A/B erst alle offenen Fälle durch und wiederholt erst nach bewusster neuer Runde", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/A\/B-Training/);
-    await klickText(/Individuell/);
-    await klickText(/Variante A hat mir mehr geholfen/);
-    await klickText(/In meinen Cortex speichern/);
-    expect(host.textContent).toContain("Persönlicher Cortex-Baustein angelegt");
+    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Wann \/ Wo \/ Wie/);
+
+    // Fall 1 speichern → springt zu Fall 2
+    await klickText(/Wählen: Lektion = Kern/);
+    await klickText(/Standard aktualisieren & Weiter/);
+    expect(host.textContent).toContain("Weiter zu „Wann stoppt der Tutor");
+    expect(host.textContent).toContain("1 offen");
+
+    // Fall 2 speichern → alle durch, kein stilles Zurückspringen auf Fall 1
+    await klickText(/Wählen: Aktiv alle 2 Kacheln/);
+    await klickText(/Standard aktualisieren & Weiter/);
+    expect(host.textContent).toContain("Alle Fälle in diesem Bereich sind durch");
+    expect(host.textContent).toContain("Neue Durchgangsrunde starten");
   });
 
-  it("zeigt die 5-Fragen-Denkschleife im Live-Assembler und unterstützt Gold-Reset mit Snapshot-Restore", async () => {
+  it("zeigt Live-Assembler mit 5-Fragen-Check, Playbook-Gold-Reset und System-Prüfstand", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
     await klickText(/Live-Assembler/);
     expect(host.textContent).toContain("5-Fragen-Denkschleife des Tutors");
-    expect(host.textContent).toContain("1. Diagnose (Was fehlt genau?)");
+    expect(host.textContent).toContain("Auto aktiv (G5/G4 steuern)");
 
     await klickText(/Regeln & Playbook/);
     await klickText(/1-Klick-Reset auf Gold-Standard/);
     expect(host.textContent).toContain("Stand vor Reset wiederherstellen");
     await klickText(/Stand vor Reset wiederherstellen/);
     expect(host.querySelector('[role="status"]')?.textContent).toContain("wiederhergestellt");
+
+    await klickText(/System-Prüfstand/);
+    await klickText(/Alle 5 Checks ausführen/);
+    expect(host.textContent).toContain("5 / 5");
   });
 
-  it("erzeugt aus dem Abschluss-Feedback im Reflector-Tab einen neuen Diff-Vorschlag", async () => {
+  it("routet deterministisch Top-3-Vorlagen und wendet Modell-ID + Sitzungs-Override im Assembler an", () => {
+    const top = routeTop3Vorlagen("Konturintegral Polstelle komplexe Ebene Residuensatz", VORLAGEN_KATALOG);
+    expect(top).toHaveLength(3);
+    expect(top[0].vorlage.key).toBe("komplexe-ebene");
+
+    const optik = assembleCortexBriefing(
+      {
+        themaId: "optik-brewster",
+        modus: "lektion",
+        modell: "gemini-flash",
+        wunsch: "Brewster-Winkel",
+        tiefe: "knapp",
+        skriptum: "genau",
+      },
+      INITIAL_BAUSTEINE,
+      VORLAGEN_KATALOG,
+      FAECHER_THEMEN,
+    );
+    expect(optik.schichten.fach.every((b) => b.fach === "optik")).toBe(true);
+    expect(optik.schichten.modell.some((b) => b.modell === "gemini")).toBe(true);
+    expect(optik.istOverride).toBe(true);
+    expect(optik.fuehrung.grad).toBe("kompakt");
+    expect(optik.tokens.gesamt).toBeLessThan(3000);
+  });
+
+  it("liefert für alle 21 Vorlagen echte A/B-Kacheln ohne KachelSkizze-Fallback und mit sauberem KaTeX", async () => {
+    expect(VORLAGEN_KATALOG).toHaveLength(21);
+    for (const v of VORLAGEN_KATALOG) {
+      for (const ab of ["A", "B"] as const) {
+        const kachel =
+          renderVorlagenKachelA(v.key, ab, 56, { varianteId: `${v.key}-r1-${ab.toLowerCase()}` }) ??
+          renderVorlagenKachelB(v.key, ab, 56, {
+            varianteId: `${v.key}-r1-${ab.toLowerCase()}`,
+            thema: v.key === "herleitung-fluss" ? "residuum" : undefined,
+          }) ??
+          renderVorlagenKachelErweitert(v.key, ab, 56, { varianteId: `${v.key}-r1-${ab.toLowerCase()}` });
+        expect(kachel, `Fehlende echte Kachel für ${v.key} (${ab})`).not.toBeNull();
+        await act(async () => {
+          root.render(<>{kachel}</>);
+        });
+        expect(host.querySelector(".cw-svg"), `Dummy KachelSkizze in ${v.key} (${ab})`).toBeNull();
+        expect(host.querySelector(".brett-formel-kaputt"), `Kaputtes KaTeX in ${v.key} (${ab})`).toBeNull();
+        expect(host.querySelector(".brett-rz-kaputt"), `Kaputte Rechenzeile in ${v.key} (${ab})`).toBeNull();
+        expect(host.querySelector(".katex-error"), `KaTeX-Fehler in ${v.key} (${ab})`).toBeNull();
+      }
+    }
+  });
+
+  it("repariert herleitung-fluss mit .brett-el.brett-rechnung als direktem Grid-Parent und echter A/B-Didaktik", async () => {
     await act(async () => {
-      root.render(<CortexWerkstatt />);
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Reflector & Curator/);
-    await klickText(/Reflector-Lauf auslösen/);
-    expect(host.textContent).toContain("QM: Rückmeldung aus Übung umsetzen");
+    await klickText(/Admin-A\/B-Training/);
+
+    const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(sel, "herleitung-fluss");
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const karten = Array.from(host.querySelectorAll(".cw-ab-karte"));
+    expect(karten).toHaveLength(2);
+
+    // Beide Karten nutzen .brett-el.brett-rechnung als direkten Grid-Parent für .brett-rz (subgrid!)
+    for (const karte of karten) {
+      const rechnung = karte.querySelector(".brett-el.brett-rechnung.cw-rechnung-wrap")!;
+      expect(rechnung).toBeTruthy();
+      const zeilen = Array.from(rechnung.children).filter((c) => c.classList.contains("brett-rz"));
+      expect(zeilen.length).toBeGreaterThanOrEqual(2);
+      for (const z of zeilen) {
+        expect([...z.children].map((c) => c.className)).toEqual([
+          "brett-rz-l",
+          "brett-rz-q",
+          "brett-rz-r",
+          "brett-rz-w",
+        ]);
+      }
+    }
+
+    // Variante A hat keinen Ziel-Anker & --rz-warum: 0px (ohne-warum), Variante B hat Ziel-Anker & Nächster Schritt
+    expect(karten[0].querySelector(".cw-herl-ziel")).toBeNull();
+    expect(karten[0].querySelector(".ohne-warum")).toBeTruthy();
+    expect(karten[1].querySelector(".cw-herl-ziel")).toBeTruthy();
+    const vorherB = karten[1].querySelectorAll(".brett-rz").length;
+    expect(vorherB).toBe(3);
+
+    await klickText(/Nächster Schritt/);
+    expect(karten[1].querySelectorAll(".brett-rz").length).toBe(4);
+  });
+
+  it("zeigt bei Wann/Wo/Wie (G1), Minilektionen (G1+G2) und Individuell interaktive Szenen + echte Kacheln", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Admin-A\/B-Training/);
+
+    // 1. Wann / Wo / Wie (G1-Regie): Arbeitsflächen-Vorschau + KaTeX
+    await klickText(/Wann \/ Wo \/ Wie/);
+    expect(host.querySelector(".cw-regie-mini-layout")).toBeTruthy();
+    expect(host.querySelectorAll(".cw-ab-buehne .katex").length).toBeGreaterThan(0);
+
+    // 2. Minilektionen (G1+G2): echte Kacheln eingebettet & Schrittwechsel
+    await klickText(/Minilektionen/);
+    expect(host.textContent).toContain("Schritt 2 · Tafel rechts");
+    expect(host.querySelector(".cw-ab-buehne .cw-echte-kachel")).toBeTruthy();
+    await klickText(/Schritt 3 · Lektion links/);
+    expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
+
+    // 3. Individuelles A/B im Gehirn: kein KachelSkizze-Dummy mehr
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="gehirn" />);
+    });
+    await klickText(/^A\/B-Training$/);
+    expect(host.querySelector(".cw-ab-buehne .cw-svg")).toBeNull();
+    expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
+    expect(host.querySelectorAll(".cw-ab-buehne .katex").length).toBeGreaterThan(2);
   });
 });

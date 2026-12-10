@@ -1,0 +1,2103 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { usePdfAusschnitt } from "../brett/AusschnittKarte";
+import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
+import { Text } from "../brett/karten";
+import { lektionFenster } from "../brett/lektion";
+import type { Bereich } from "../../../typen/PdfBereich";
+import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
+import { renderVorlagenKachelA } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
+import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
+import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
+import { hansKachelBus } from "./frei/hansKachelBus";
+import { strukturBus, type StrukturStand } from "./strukturBus";
+import { UebersichtsWhiteboard, type WbKachelItem, type WbKante } from "./UebersichtsWhiteboard";
+import "./struktur-flaeche.css";
+
+interface LektionKachelDef {
+  id: string;
+  titel: string;
+  erklaerung: string;
+  vorlageKey: string | "merken";
+  tafelIndex: number;
+}
+
+interface LektionKapitelSpalte {
+  nr: number;
+  kurz: string;
+  titel: string;
+  kacheln: readonly LektionKachelDef[];
+}
+
+const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
+  {
+    nr: 1,
+    kurz: "1 · Grenzfläche",
+    titel: "Spalte 1: Brechung & Grenzfläche (4 Kacheln)",
+    kacheln: [
+      {
+        id: "k1-1",
+        titel: "1.1 Strahlengang an der Grenzfläche",
+        erklaerung: "Verfolge einfallenden, reflektierten und gebrochenen Strahl beim Übergang Luft → Glas.",
+        vorlageKey: "strahlengang",
+        tafelIndex: 0,
+      },
+      {
+        id: "k1-2",
+        titel: "1.2 Brewster-Geometrie & 90°-Bedingung",
+        erklaerung: "Zieh θ₁ auf 56,3°: Bei exakt 90° zwischen reflektiertem und gebrochenem Strahl fällt R_p auf 0 %.",
+        vorlageKey: "geometrie-schnitt",
+        tafelIndex: 1,
+      },
+      {
+        id: "k1-3",
+        titel: "1.3 Reflexionsverlauf R_p(θ) & R_s(θ) live",
+        erklaerung: "Beobachte im Live-Plot, wie R_p am Brewster-Winkel auf exakt 0 % abfällt, während R_s steigt.",
+        vorlageKey: "funktion-regler",
+        tafelIndex: 0,
+      },
+      {
+        id: "k1-4",
+        titel: "1.4 Feldvektoren & Einfallsebene zerlegen",
+        erklaerung: "Zerlege das elektrische Feld in p-Anteil (in der Ebene) und s-Anteil (senkrecht dazu).",
+        vorlageKey: "vektoren-ebene",
+        tafelIndex: 4,
+      },
+    ],
+  },
+  {
+    nr: 2,
+    kurz: "2 · Polarisation",
+    titel: "Spalte 2: Polarisation s vs. p & 3D-Zustand",
+    kacheln: [
+      {
+        id: "k2-1",
+        titel: "2.1 Warum nur p-Polarisation verschwindet",
+        erklaerung: "Dipole im Glas strahlen nicht entlang ihrer eigenen Achse — s-Polarisation (⊙) bleibt reflektiert.",
+        vorlageKey: "vergleich-zwei-faelle",
+        tafelIndex: 4,
+      },
+      {
+        id: "k2-2",
+        titel: "2.2 3D Poincaré- & Bloch-Kugel",
+        erklaerung: "Dreh den Polarisationszustand auf der 3D-Kugel zwischen linear (H/V), diagonal und zirkular.",
+        vorlageKey: "bloch-poincare-3d",
+        tafelIndex: 1,
+      },
+      {
+        id: "k2-3",
+        titel: "2.3 Zeigerbild & Phasenverschiebung",
+        erklaerung: "Sieh im Phasor-Diagramm, wie Phasenverschiebungen bei Reflexion die Polarisation kippen.",
+        vorlageKey: "phasor-komplex",
+        tafelIndex: 0,
+      },
+    ],
+  },
+  {
+    nr: 3,
+    kurz: "3 · Herleitung",
+    titel: "Spalte 3: Herleitung tan(α_B) = n₂ / n₁",
+    kacheln: [
+      {
+        id: "k3-1",
+        titel: "3.1 Herleitung aus Snellius + 90°-Bedingung",
+        erklaerung: "Zielformel oben als Anker — jeder Schritt ersetzt direkt β = 90° − α_B in Snellius.",
+        vorlageKey: "herleitung-fluss",
+        tafelIndex: 2,
+      },
+      {
+        id: "k3-2",
+        titel: "3.2 Wirkungskette: Einfallswinkel → Dipol → Reflexion",
+        erklaerung: "Verbinde Geometrie, Dipolstrahlung und Fresnel-Formel in einem klaren Ablauf.",
+        vorlageKey: "prozess-system",
+        tafelIndex: 2,
+      },
+      {
+        id: "k3-3",
+        titel: "3.3 Fehler-Check in der Herleitung",
+        erklaerung: "Klicke die fehlerhafte Umformungszeile an — sofortige Rot/Grün-Kontrolle.",
+        vorlageKey: "abfrage-fehler-finden",
+        tafelIndex: 4,
+      },
+    ],
+  },
+  {
+    nr: 4,
+    kurz: "4 · Wellen & Grenzen",
+    titel: "Spalte 4: Wellenbild & Parameter-Abgleich",
+    kacheln: [
+      {
+        id: "k4-1",
+        titel: "4.1 Überlagerung & Phasenlage im Wellenbild",
+        erklaerung: "Prüfe mit Δφ, wie konstruktive und destruktive Überlagerung das reflektierte Feld prägen.",
+        vorlageKey: "welle-phase",
+        tafelIndex: 0,
+      },
+      {
+        id: "k4-2",
+        titel: "4.2 Zielkurve treffen (Regler-Abgleich)",
+        erklaerung: "Stell Amplitude und Phase so ein, dass deine Welle die Zielkurve exakt überdeckt.",
+        vorlageKey: "abfrage-regler-abgleich",
+        tafelIndex: 4,
+      },
+      {
+        id: "k4-3",
+        titel: "4.3 Feldlinien am Übergang zweier Medien",
+        erklaerung: "Vergleiche Feldrichtung und Dichte diesseits und jenseits der Grenzfläche.",
+        vorlageKey: "feldlinien-2d",
+        tafelIndex: 1,
+      },
+    ],
+  },
+  {
+    nr: 5,
+    kurz: "5 · Prüfen & G5",
+    titel: "Spalte 5: Aktiver Check & Wissens-Knoten (G5)",
+    kacheln: [
+      {
+        id: "k5-1",
+        titel: "5.1 Aktive Überprüfung: Herleitung ordnen",
+        erklaerung: "Bring die 4 Herleitungsschritte in die richtige Reihenfolge und prüfe dein Ergebnis.",
+        vorlageKey: "abfrage-sortieren",
+        tafelIndex: 4,
+      },
+      {
+        id: "k5-2",
+        titel: "5.2 3D-Feld-Übersicht im Raum",
+        erklaerung: "Sieh E-Feld, B-Feld und Ausbreitungsrichtung k gemeinsam im 3D-Raum.",
+        vorlageKey: "3d-feld",
+        tafelIndex: 1,
+      },
+      {
+        id: "k5-3",
+        titel: "5.3 Merken · Brewster-Winkel (G5-Verknüpfung)",
+        erklaerung: "Erst am Abschluss der Lektion wird der Kern im G5-Gehirn verknüpft.",
+        vorlageKey: "merken",
+        tafelIndex: 3,
+      },
+    ],
+  },
+];
+
+interface UebungTheorieKachel {
+  id: string;
+  titel: string;
+  badge: string;
+  badgeArt: "ok" | "warn";
+  erklaerung: string;
+  vorlageKey: string;
+  tafelIndex: number;
+}
+
+const UEBUNG_THEORIE_KACHELN: readonly UebungTheorieKachel[] = [
+  {
+    id: "ut-1",
+    titel: "1.1 Snellius & Strahlengang an der Grenzfläche",
+    badge: "Sitzt · kurz",
+    badgeArt: "ok",
+    erklaerung:
+      "Aus deinem Vorwissen (Messen): n₁·sin(α) = n₂·sin(β) sitzt sicher — hier kompakt als Referenz für alle 3 Aufgaben.",
+    vorlageKey: "strahlengang",
+    tafelIndex: 0,
+  },
+  {
+    id: "ut-2",
+    titel: "1.2 Brewster-Geometrie & 90°-Bedingung",
+    badge: "Lücke · vertieft",
+    badgeArt: "warn",
+    erklaerung:
+      "Im Vorwissen war noch offen, warum R_p genau bei α_B + β = 90° verschwindet — zieh θ₁ auf 56,3° und prüfe den 90°-Marker.",
+    vorlageKey: "geometrie-schnitt",
+    tafelIndex: 1,
+  },
+  {
+    id: "ut-3",
+    titel: "1.3 Herleitung tan(α_B) = n₂ / n₁ (Formel-Anker)",
+    badge: "Anker für 1a–2",
+    badgeArt: "ok",
+    erklaerung:
+      "Kompakte 3-Schritt-Herleitung aus Snellius + β = 90° − α_B — jederzeit aus dem Lösungsblatt per ‚Theorie‘ nachschlagbar.",
+    vorlageKey: "herleitung-fluss",
+    tafelIndex: 2,
+  },
+];
+
+interface UebungAufgabeBlatt {
+  id: string;
+  kurz: string;
+  titel: string;
+  angabe: string;
+  ausschnitt: { quelle: string; seite: number; bereich: Bereich };
+  hilfen: readonly [string, string, string];
+  tafelIndex: number;
+  blatt: Loesungsblatt;
+}
+
+const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
+  {
+    id: "1a",
+    kurz: "Aufgabe 1a",
+    titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
+    angabe:
+      "Berechne den Brewster-Winkel $\\alpha_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Kronglas ($n_2 = 1{,}52$) und gib den zugehörigen Brechungswinkel $\\beta$ an.",
+    ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.14, b: 0.9, h: 0.24 } },
+    hilfen: [
+      "Impuls: Welche Winkelbeziehung gilt zwischen reflektiertem und gebrochenem Strahl beim Brewster-Winkel?",
+      "Ansatz: Aus $\\alpha_B + \\beta = 90^\\circ$ und Snellius folgt direkt $\\tan(\\alpha_B) = n_2 / n_1$.",
+      "Erster Schritt: Setze $n_1 = 1{,}00$ und $n_2 = 1{,}52$ in $\\tan(\\alpha_B) = n_2/n_1$ ein und nimm $\\arctan$.",
+    ],
+    tafelIndex: 1,
+    blatt: {
+      id: "lb-optik-1a",
+      titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "1a-geg",
+          art: "gegeben",
+          zeilen: [
+            { id: "1a-z1", art: "satz", text: "Übergang Luft $\\to$ Kronglas mit Brechungsindizes:", herkunft: "blatt" },
+            { id: "1a-z2", art: "formel", formel: "$n_1 = 1{,}00, \\quad n_2 = 1{,}52$", herkunft: "blatt" },
+          ],
+        },
+        {
+          id: "1a-ges",
+          art: "gesucht",
+          zeilen: [{ id: "1a-z3", art: "satz", text: "Brewster-Winkel $\\alpha_B$ und Brechungswinkel $\\beta$", herkunft: "blatt" }],
+        },
+        {
+          id: "1a-s1",
+          art: "schritt",
+          titel: "1. Ansatz (90°-Bedingung & Snellius)",
+          zeilen: [
+            {
+              id: "1a-z4",
+              art: "satz",
+              text: "Reflektierter und gebrochener Strahl stehen senkrecht aufeinander:",
+              herkunft: "angesagt",
+              schicht: "ansatz",
+              verdeckt: true,
+            },
+            {
+              id: "1a-z5",
+              art: "formel",
+              formel: "$\\alpha_B + \\beta = 90^\\circ \\;\\Rightarrow\\; \\tan(\\alpha_B) = \\frac{n_2}{n_1}$",
+              nr: "1",
+              herkunft: "angesagt",
+              skript: { quelle: "Optik-Skript.pdf", seite: 42 },
+              schicht: "ansatz",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "1a-s2",
+          art: "schritt",
+          titel: "2. Einsetzen & Brechungswinkel berechnen",
+          zeilen: [
+            {
+              id: "1a-z6",
+              art: "kette",
+              formeln: [
+                "$\\tan(\\alpha_B) = \\frac{1{,}52}{1{,}00} = 1{,}52$",
+                "$\\alpha_B = \\arctan(1{,}52) \\approx 56{,}66^\\circ$",
+              ],
+              herkunft: "angesagt",
+              schicht: "zwischen",
+              verdeckt: true,
+            },
+            {
+              id: "1a-z7",
+              art: "ergebnis",
+              formel: "$\\beta = 90^\\circ - 56{,}66^\\circ = 33{,}34^\\circ$",
+              stufe: "zwischen",
+              herkunft: "angesagt",
+              schicht: "zwischen",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "1a-s3",
+          art: "schritt",
+          titel: "3. Ergebnis (Probe: $56{,}7^\\circ + 33{,}3^\\circ = 90^\\circ$)",
+          zeilen: [
+            {
+              id: "1a-z8",
+              art: "ergebnis",
+              formel: "$\\alpha_B \\approx 56{,}7^\\circ, \\quad \\beta \\approx 33{,}3^\\circ$",
+              stufe: "schluss",
+              herkunft: "angesagt",
+              schicht: "ergebnis",
+              verdeckt: true,
+            },
+          ],
+        },
+      ],
+      symbole: [
+        { zeichen: "$n_1$", bedeutung: "Brechungsindex Medium 1 (Luft)" },
+        { zeichen: "$n_2$", bedeutung: "Brechungsindex Medium 2 (Kronglas)" },
+        { zeichen: "$\\alpha_B$", bedeutung: "Brewster-Winkel", einheit: "°" },
+        { zeichen: "$\\beta$", bedeutung: "Brechungswinkel im Glas", einheit: "°" },
+      ],
+    },
+  },
+  {
+    id: "1b",
+    kurz: "Aufgabe 1b",
+    titel: "Aufgabe 1b · Rückweg Glas → Luft (innerer Brewster-Winkel)",
+    angabe:
+      "Welcher Einfallswinkel $\\alpha'_B$ ergibt sich, wenn der Strahl aus Kronglas ($n_1 = 1{,}52$) zurück in Luft ($n_2 = 1{,}00$) tritt? Vergleiche mit 1a.",
+    ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.38, b: 0.9, h: 0.22 } },
+    hilfen: [
+      "Impuls: Was ändert sich in $\\tan(\\alpha_B) = n_2 / n_1$, wenn Medium 1 und 2 vertauscht werden?",
+      "Ansatz: $\\tan(\\alpha'_B) = 1 / 1{,}52 = 1 / \\tan(\\alpha_B) = \\cot(\\alpha_B)$.",
+      "Erster Schritt: $\\alpha'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$ — vergleiche mit $\\beta$ aus 1a!",
+    ],
+    tafelIndex: 2,
+    blatt: {
+      id: "lb-optik-1b",
+      titel: "Aufgabe 1b · Rückweg Glas → Luft",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "1b-geg",
+          art: "gegeben",
+          zeilen: [{ id: "1b-z1", art: "formel", formel: "$n_1 = 1{,}52\\;(\\text{Glas}), \\quad n_2 = 1{,}00\\;(\\text{Luft})$", herkunft: "blatt" }],
+        },
+        {
+          id: "1b-ges",
+          art: "gesucht",
+          zeilen: [{ id: "1b-z2", art: "satz", text: "Innerer Brewster-Winkel $\\alpha'_B$ und Vergleich mit $\\beta$ aus 1a", herkunft: "blatt" }],
+        },
+        {
+          id: "1b-s1",
+          art: "schritt",
+          titel: "1. Ansatz (Medien vertauschen)",
+          zeilen: [
+            {
+              id: "1b-z3",
+              art: "formel",
+              formel: "$\\tan(\\alpha'_B) = \\frac{n_2}{n_1} = \\frac{1}{1{,}52} = \\frac{1}{\\tan(\\alpha_B)} = \\cot(\\alpha_B)$",
+              nr: "2",
+              herkunft: "angesagt",
+              skript: { quelle: "Optik-Skript.pdf", seite: 43 },
+              schicht: "ansatz",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "1b-s2",
+          art: "schritt",
+          titel: "2. Ausrechnen & Vergleich mit 1a",
+          zeilen: [
+            {
+              id: "1b-z4",
+              art: "kette",
+              formeln: [
+                "$\\alpha'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$",
+                "$\\alpha'_B = 90^\\circ - \\alpha_B = \\beta$",
+              ],
+              herkunft: "angesagt",
+              schicht: "zwischen",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "1b-s3",
+          art: "schritt",
+          titel: "3. Ergebnis",
+          zeilen: [
+            {
+              id: "1b-z5",
+              art: "ergebnis",
+              formel: "$\\alpha'_B \\approx 33{,}3^\\circ = \\beta \\quad (\\text{Umkehrbarkeit des Lichtwegs})$",
+              stufe: "schluss",
+              herkunft: "angesagt",
+              schicht: "ergebnis",
+              verdeckt: true,
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: "2",
+    kurz: "Aufgabe 2",
+    titel: "Aufgabe 2 · Unpolarisierte Welle an planparalleler Glasplatte",
+    angabe:
+      "Unpolarisiertes Licht der Intensität $I_0$ trifft unter dem Brewster-Winkel auf eine planparallele Glasplatte. Welche Polarisation hat der reflektierte Strahl?",
+    ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.6, b: 0.9, h: 0.24 } },
+    hilfen: [
+      "Impuls: Zerlege $I_0$ in $50\\,\\%$ p-Polarisation und $50\\,\\%$ s-Polarisation.",
+      "Ansatz: Prüfe mit Aufgabe 1b, unter welchem Winkel der gebrochene Strahl auf die Rückseite trifft!",
+      "Erster Schritt: An Vorder- UND Rückseite gilt $R_p = 0$ — nur die s-Komponente wird reflektiert.",
+    ],
+    tafelIndex: 4,
+    blatt: {
+      id: "lb-optik-2",
+      titel: "Aufgabe 2 · Polarisation an der Glasplatte",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "2-geg",
+          art: "gegeben",
+          zeilen: [{ id: "2-z1", art: "satz", text: "Unpolarisiertes Licht ($50\\,\\%$ p-Anteil, $50\\,\\%$ s-Anteil), Einfall unter $\\alpha_B$", herkunft: "blatt" }],
+        },
+        {
+          id: "2-ges",
+          art: "gesucht",
+          zeilen: [{ id: "2-z2", art: "satz", text: "Polarisationszustand des reflektierten Strahls (Vorder- & Rückseite)", herkunft: "blatt" }],
+        },
+        {
+          id: "2-s1",
+          art: "schritt",
+          titel: "1. Ansatz (Vorder- & Rückseite koppeln)",
+          zeilen: [
+            {
+              id: "2-z3",
+              art: "satz",
+              text: "Nach Aufgabe 1b trifft der gebrochene Strahl auf die parallele Rückseite exakt unter $\\alpha'_B = \\beta$:",
+              herkunft: "angesagt",
+              schicht: "ansatz",
+              verdeckt: true,
+            },
+            {
+              id: "2-z4",
+              art: "formel",
+              formel: "$R_p(\\alpha_B) = 0 \\quad \\land \\quad R_p(\\alpha'_B) = 0$",
+              nr: "3",
+              herkunft: "angesagt",
+              skript: { quelle: "Optik-Skript.pdf", seite: 44 },
+              schicht: "ansatz",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "2-s2",
+          art: "schritt",
+          titel: "2. Physikalische Folgerung",
+          zeilen: [
+            {
+              id: "2-z5",
+              art: "satz",
+              text: "Die p-Komponente wird an beiden Grenzflächen vollständig transmittiert; reflektiert wird ausschließlich die s-Komponente.",
+              herkunft: "angesagt",
+              schicht: "zwischen",
+              verdeckt: true,
+            },
+          ],
+        },
+        {
+          id: "2-s3",
+          art: "schritt",
+          titel: "3. Ergebnis",
+          zeilen: [
+            {
+              id: "2-z6",
+              art: "ergebnis",
+              formel: "$\\text{Reflektierter Strahl: } 100\\,\\%\\;\\text{s-polarisiert} \\; (I_{p,\\text{refl}} = 0)$",
+              stufe: "schluss",
+              herkunft: "angesagt",
+              schicht: "ergebnis",
+              verdeckt: true,
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+
+const SCHICHT_STUFE: Record<"ansatz" | "zwischen" | "ergebnis", number> = {
+  ansatz: 1,
+  zwischen: 2,
+  ergebnis: 3,
+};
+
+const SCHICHT_LABEL: Record<"ansatz" | "zwischen" | "ergebnis", string> = {
+  ansatz: "Ansatz",
+  zwischen: "Zwischenschritt",
+  ergebnis: "Ergebnis",
+};
+
+function blattMitStufe(
+  basis: Loesungsblatt,
+  offeneStufe: number,
+  extraNotizen: readonly { id: string; anker: { zeile: string }; text: string }[] = [],
+): { blatt: Loesungsblatt; naechste: BlattZeile | null } {
+  let naechste: BlattZeile | null = null;
+  const abschnitte = basis.abschnitte.map((a) => ({
+    ...a,
+    zeilen: a.zeilen.map((z) => {
+      if (!z.verdeckt) return z;
+      const bedarf = z.schicht ? SCHICHT_STUFE[z.schicht] : 1;
+      const bleibtVerdeckt = offeneStufe < bedarf;
+      if (bleibtVerdeckt && !naechste) naechste = z;
+      return { ...z, verdeckt: bleibtVerdeckt };
+    }),
+  }));
+  return {
+    blatt: {
+      ...basis,
+      abschnitte,
+      notizen: [...(basis.notizen ?? []), ...extraNotizen],
+    },
+    naechste,
+  };
+}
+
+const CHAT_VERLAUF = [
+  { id: "c1", titel: "Optik · Brewster-Winkel", zeit: "Heute", modus: "lektion" as const },
+  { id: "c2", titel: "Übung Blatt 9 (Aufg. 1a–2)", zeit: "Heute", modus: "uebung" as const },
+  { id: "c3", titel: "Analysis III · Residuensatz", zeit: "Gestern", modus: "lektion" as const },
+];
+
+interface EinkreisMarkierung {
+  kachelId: string;
+  titel: string;
+  punkte: Array<{ x: number; y: number }>;
+}
+
+function pfadAusPunkten(punkte: Array<{ x: number; y: number }>): string {
+  if (punkte.length === 0) return "";
+  if (punkte.length === 1) {
+    const p = punkte[0];
+    // Clean chalk ellipse around a single click
+    return `M ${p.x - 10} ${p.y} a 10 7 0 1 0 20 0 a 10 7 0 1 0 -20 0`;
+  }
+  const start = `M ${punkte[0].x.toFixed(1)} ${punkte[0].y.toFixed(1)}`;
+  const rest = punkte.slice(1).map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  return `${start} ${rest}`;
+}
+
+function springeInsGehirn() {
+  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="gehirn"]');
+  btn?.click();
+}
+
+function springeZuDateienPdf() {
+  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="dateien"]');
+  btn?.click();
+}
+
+/** Renders the real cropped PDF exercise sheet cut-out on top of a Lösungsblatt tile (NO9c), falling back cleanly outside Tauri. */
+function UebungPdfAusschnitt({
+  ausschnitt,
+  ersatz,
+}: {
+  ausschnitt: { quelle: string; seite: number; bereich: Bereich };
+  ersatz: string;
+}) {
+  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, 680);
+  return (
+    <div className="lb-angabe-bild sf-lb-ausschnitt">
+      <div className="sf-lb-ausschnitt-meta">
+        <span>
+          Ausschnitt · {ausschnitt.quelle} (S. {ausschnitt.seite})
+        </span>
+      </div>
+      <canvas ref={leinwand} hidden={lage.art !== "da"} />
+      {lage.art !== "da" && (
+        <div className="lb-angabe-text">
+          <p>
+            <Text text={ersatz} />
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function kachelFuer(key: string) {
+  return (
+    renderVorlagenKachelB(key, "B", 56, { thema: key === "herleitung-fluss" ? "brewster" : undefined }) ??
+    renderVorlagenKachelA(key, "B", 56) ??
+    renderVorlagenKachelErweitert(key, "B", 56)
+  );
+}
+
+/**
+ * Structured Tutor workspace:
+ * - Top bar shows ONLY the chapter columns (1, 2, 3, 4, 5) — zoomed 100% onto the active column
+ * - Active column stacks multiple real interactive tiles vertically (top ↕ bottom)
+ * - Right-edge sticky vertical dot rail navigates tile-by-tile (`↑` / dots / `↓ Kachel weiter`)
+ * - `◎ Zeigen` lets the learner circle (freehand lasso or tap) any formula/region directly on a tile
+ * - Temporary Tafel above the Tutor handles Multiple Choice, follow-up questions & scratch sketches
+ */
+export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
+  const [zeigenAktiv, setZeigenAktiv] = useState(false);
+  const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
+  const zeichnetRef = useRef<boolean>(false);
+  const [aktKachelIdx, setAktKachelIdx] = useState(0);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [offeneStufen, setOffeneStufen] = useState<Record<string, number>>({});
+  const [hilfeIndex, setHilfeIndex] = useState<Record<string, number>>({});
+  const [blattNotizen, setBlattNotizen] = useState<
+    Record<string, Array<{ id: string; anker: { zeile: string }; text: string }>>
+  >({});
+  const [skriptHinweis, setSkriptHinweis] = useState<string | null>(null);
+  const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
+  const [g5Gemerk, setG5Gemerk] = useState(0);
+
+  function punktRelativ(e: ReactPointerEvent<HTMLElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(1, Math.min(99, ((e.clientX - r.left) / Math.max(1, r.width)) * 100)),
+      y: Math.max(1, Math.min(99, ((e.clientY - r.top) / Math.max(1, r.height)) * 100)),
+    };
+  }
+
+  function starteEinkreisen(e: ReactPointerEvent<HTMLElement>, kachelId: string, titel: string) {
+    if (!zeigenAktiv) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    zeichnetRef.current = true;
+    setEingekreist({ kachelId, titel, punkte: [punktRelativ(e)] });
+  }
+
+  function bewegeEinkreisen(e: ReactPointerEvent<HTMLElement>, kachelId: string) {
+    if (!zeigenAktiv || !zeichnetRef.current) return;
+    const p = punktRelativ(e);
+    setEingekreist((alt) => {
+      if (!alt || alt.kachelId !== kachelId) return alt;
+      const letzter = alt.punkte[alt.punkte.length - 1];
+      if (letzter && Math.hypot(p.x - letzter.x, p.y - letzter.y) < 1.2) return alt;
+      return { ...alt, punkte: [...alt.punkte, p] };
+    });
+  }
+
+  function beendeEinkreisen() {
+    zeichnetRef.current = false;
+  }
+
+  // Sync active vertical tile index when switching chapters or exercise columns
+  useEffect(() => {
+    if (stand.modus === "uebung" && stand.aufgabeIdx >= 1) {
+      setAktKachelIdx(Math.min(UEBUNG_LOESUNGSBLAETTER.length - 1, stand.aufgabeIdx - 1));
+    } else {
+      setAktKachelIdx(0);
+    }
+  }, [stand.kapitelIdx, stand.aufgabeIdx, stand.modus]);
+
+  // Allow DevPfade workflow steps to jump directly to a tile, uncover a Lösungsblatt stage, or demo-circle
+  useEffect(() => {
+    const lauscheLektion = (ev: Event) => {
+      const d = (ev as CustomEvent<{ kachelIdx?: number; demoKreis?: boolean }>).detail;
+      if (typeof d?.kachelIdx === "number") {
+        setAktKachelIdx(d.kachelIdx);
+        const kap = LEKTION_KAPITEL[Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx))];
+        const k = kap?.kacheln[d.kachelIdx];
+        if (k) {
+          document.getElementById(`sf-kachel-${k.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+      if (d?.demoKreis) {
+        const kap = LEKTION_KAPITEL[Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx))];
+        const k = kap?.kacheln[d.kachelIdx ?? 1] ?? kap?.kacheln[0];
+        if (k) {
+          setZeigenAktiv(true);
+          const punkte = Array.from({ length: 18 }, (_, i) => {
+            const w = (i / 17) * Math.PI * 2;
+            return {
+              x: 48 + Math.cos(w) * 18,
+              y: 54 + Math.sin(w) * 14,
+            };
+          });
+          setEingekreist({ kachelId: k.id, titel: k.titel, punkte });
+        }
+      }
+    };
+
+    const lauscheUebung = (ev: Event) => {
+      const d = (
+        ev as CustomEvent<{
+          kachelIdx?: number;
+          aufgabeId?: string;
+          stufe?: number;
+          hilfe?: number;
+          demoKreis?: boolean;
+        }>
+      ).detail;
+      if (typeof d?.kachelIdx === "number") {
+        setAktKachelIdx(d.kachelIdx);
+        const zielId =
+          stand.aufgabeIdx === 0
+            ? UEBUNG_THEORIE_KACHELN[d.kachelIdx]?.id
+            : UEBUNG_LOESUNGSBLAETTER[d.kachelIdx]?.id;
+        if (zielId) {
+          document.getElementById(`sf-ueb-${zielId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+      if (d?.aufgabeId && typeof d.stufe === "number") {
+        setOffeneStufen((p) => ({ ...p, [d.aufgabeId!]: d.stufe! }));
+      }
+      if (d?.aufgabeId && typeof d.hilfe === "number") {
+        setHilfeIndex((p) => ({ ...p, [d.aufgabeId!]: d.hilfe! }));
+      }
+      if (d?.demoKreis) {
+        const ziel =
+          stand.aufgabeIdx === 0
+            ? UEBUNG_THEORIE_KACHELN[d.kachelIdx ?? 1] ?? UEBUNG_THEORIE_KACHELN[0]
+            : UEBUNG_LOESUNGSBLAETTER[d.kachelIdx ?? 0] ?? UEBUNG_LOESUNGSBLAETTER[0];
+        if (ziel) {
+          setZeigenAktiv(true);
+          const punkte = Array.from({ length: 18 }, (_, i) => {
+            const w = (i / 17) * Math.PI * 2;
+            return { x: 48 + Math.cos(w) * 18, y: 52 + Math.sin(w) * 14 };
+          });
+          setEingekreist({ kachelId: ziel.id, titel: ziel.titel, punkte });
+        }
+      }
+    };
+
+    window.addEventListener("brainfog:lektion-aktion", lauscheLektion);
+    window.addEventListener("brainfog:uebung-aktion", lauscheUebung);
+    return () => {
+      window.removeEventListener("brainfog:lektion-aktion", lauscheLektion);
+      window.removeEventListener("brainfog:uebung-aktion", lauscheUebung);
+    };
+  }, [stand.kapitelIdx, stand.aufgabeIdx]);
+
+  if (stand.modus === null) return null;
+
+  if (stand.modus === "chat") {
+    return (
+      <section className="sf-seite" data-testid="struktur-flaeche" data-modus="chat" aria-label="Tutor-Start">
+        <aside className="sf-verlauf" aria-label="Gesprächsverlauf">
+          <div className="sf-verlauf-kopf">
+            <strong>Verlauf</strong>
+            <button type="button" className="sf-btn" onClick={() => lektionFenster.oeffne({})}>
+              + Neu
+            </button>
+          </div>
+          <ul className="sf-verlauf-liste">
+            {CHAT_VERLAUF.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className="sf-verlauf-item"
+                  onClick={() => strukturBus.oeffne(c.modus)}
+                >
+                  <strong>{c.titel}</strong>
+                  <span>{c.zeit}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        <div className="sf-mitte-chat">
+          <div className="sf-chat-karte">
+            <span className="sf-pille">Tutor · Strukturierte Ansicht</span>
+            <h2>Womit möchtest du heute arbeiten?</h2>
+            <p className="sf-muted">
+              Links liegen deine strukturierten Lektions-Spalten (1–5) mit echten interaktiven Kacheln von oben nach
+              unten. Rechts oben bleibt die temporäre Tafel für Nachfragen, Multiple Choice und Skizzen — getrennt von
+              der Lektion.
+            </p>
+            <div className="sf-aktionen">
+              <button
+                type="button"
+                className="sf-btn primaer"
+                onClick={() => {
+                  strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+                }}
+              >
+                Lektion öffnen (Optik)
+              </button>
+              <button
+                type="button"
+                className="sf-btn"
+                onClick={() => {
+                  strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
+                }}
+              >
+                Übung + Kurz-Theorie (Blatt 9)
+              </button>
+              <button type="button" className="sf-btn" onClick={springeZuDateienPdf}>
+                PDF aus Dateien holen →
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (stand.modus === "lektion") {
+    const kapIdx = Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx));
+    const kap = LEKTION_KAPITEL[kapIdx];
+    const extras = stand.uebernommen[kapIdx] ?? [];
+    const alleKacheln = [
+      ...kap.kacheln.map((k) => ({ id: k.id, titel: k.titel })),
+      ...extras.map((ex) => ({ id: ex.id, titel: ex.titel })),
+    ];
+    const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
+    const istLetztes = kapIdx >= LEKTION_KAPITEL.length - 1;
+
+    function springeZuKachel(idx: number) {
+      const begrenzt = Math.max(0, Math.min(alleKacheln.length - 1, idx));
+      setAktKachelIdx(begrenzt);
+      const ziel = alleKacheln[begrenzt];
+      if (ziel) {
+        document.getElementById(`sf-kachel-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    return (
+      <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="lektion" aria-label="Strukturierte Lektion">
+        {/* Oben NUR die Spalten (1 · 2 · 3 · 4 · 5) + Werkzeuge */}
+        <header className="sf-kopf">
+          <div className="sf-kopf-links">
+            <span className="sf-pille">Lektion · Optik</span>
+
+            <nav className="sf-spalten-leiste" aria-label="Lektions-Spalten">
+              <button
+                type="button"
+                className="sf-mini"
+                aria-label="Vorherige Spalte"
+                title="Spalte nach links"
+                disabled={kapIdx <= 0}
+                onClick={() => strukturBus.setzeKapitel(kapIdx - 1)}
+              >
+                ‹
+              </button>
+              {LEKTION_KAPITEL.map((k, idx) => (
+                <button
+                  key={k.nr}
+                  type="button"
+                  className={`sf-tab${idx === kapIdx ? " aktiv" : ""}${idx < kapIdx ? " fertig" : ""}`}
+                  aria-current={idx === kapIdx ? "step" : undefined}
+                  title={k.titel}
+                  onClick={() => strukturBus.setzeKapitel(idx)}
+                >
+                  {k.nr}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="sf-mini"
+                aria-label="Nächste Spalte"
+                title="Spalte nach rechts"
+                disabled={istLetztes}
+                onClick={() => strukturBus.setzeKapitel(kapIdx + 1)}
+              >
+                ›
+              </button>
+              <strong className="sf-kapitel-name">{kap.kurz}</strong>
+            </nav>
+          </div>
+
+          <div className="sf-kopf-rechts">
+            <button
+              type="button"
+              className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
+              aria-pressed={zeigenAktiv}
+              title="Zeigen-Werkzeug: Ziehe auf einer Kachel einen Kreis um eine Formel oder Stelle"
+              onClick={() => {
+                setZeigenAktiv((v) => !v);
+                if (zeigenAktiv) setEingekreist(null);
+              }}
+            >
+              ◎ Zeigen (Einkreisen)
+            </button>
+
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                className="sf-btn sf-dev-demo"
+                title="Temporärer Demo-Knopf (im echten Betrieb öffnet der Tutor die Tafel selbst)"
+                onClick={() =>
+                  hansKachelBus.oeffne(4, {
+                    kontext: "tutor",
+                    kontextLabel: `Tafel-Nachfrage · ${kap.kurz}`,
+                  })
+                }
+              >
+                DEMO · Tafel: MC
+              </button>
+            )}
+
+            {stand.pausiert && (
+              <button
+                type="button"
+                className="sf-btn sf-ruecksprung"
+                title="Zurück an deine pausierte Stelle — dein Fortschritt und der Tutor-Verlauf bleiben erhalten"
+                onClick={() => strukturBus.zurueckZumPausierten()}
+              >
+                ↩ Zurück: {stand.pausiert.titel}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="sf-btn primaer"
+              onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
+            >
+              Übersichts-Whiteboard →
+            </button>
+
+            <button
+              type="button"
+              className="sf-btn"
+              title="Lektion schließen und zurück zum Tutor-Start"
+              onClick={() => {
+                hansKachelBus.schliesse("tutor");
+                strukturBus.schliesse();
+              }}
+            >
+              × Lektion schließen
+            </button>
+          </div>
+        </header>
+
+        {/* Zentrierte Zoom-Leiste wie beim PDF-Viewer */}
+        <div className="sf-zoom-leiste" aria-label="Kachel-Zoom">
+          <button
+            type="button"
+            className="sf-mini"
+            aria-label="Verkleinern"
+            disabled={zoomPct <= 75}
+            onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="sf-zoom-wert"
+            title="Auf 100 % zurücksetzen"
+            onClick={() => setZoomPct(100)}
+          >
+            {zoomPct} %
+          </button>
+          <button
+            type="button"
+            className="sf-mini"
+            aria-label="Vergrößern"
+            disabled={zoomPct >= 135}
+            onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
+          >
+            +
+          </button>
+        </div>
+
+        {eingekreist && (
+          <div className="sf-zeigen-balken" role="status">
+            <span>
+              <strong>◎ Eingekreist:</strong> {eingekreist.titel} — der Tutor sieht genau diese Stelle und kann sie
+              auf der Tafel rechts erklären.
+            </span>
+            <button type="button" className="sf-mini" onClick={() => setEingekreist(null)} aria-label="Markierung entfernen">
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* Voller Fokus auf EINE Spalte (links), rechts am Rand vertikale Kachel-Punkte zum Kachel-für-Kachel-Weiterklicken */}
+        <div className="sf-lektion-buehne">
+          <div className="sf-koerper">
+            <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
+              <div className="sf-kapitel-kopf">
+                <strong>{kap.titel}</strong>
+                <span className="sf-meta">
+                  Spalte {kapIdx + 1} / {LEKTION_KAPITEL.length} · Kachel {sicherKachelIdx + 1} / {alleKacheln.length}
+                </span>
+              </div>
+
+              <div className="sf-kacheln-vertikal">
+                {kap.kacheln.map((k, kIdx) => {
+                  const markiert = eingekreist?.kachelId === k.id;
+                  const istAktuell = kIdx === sicherKachelIdx;
+                  return (
+                    <article
+                      key={k.id}
+                      id={`sf-kachel-${k.id}`}
+                      className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                      onClick={() => {
+                        if (!zeigenAktiv) setAktKachelIdx(kIdx);
+                      }}
+                      onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
+                      onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
+                      onPointerUp={beendeEinkreisen}
+                      onPointerCancel={beendeEinkreisen}
+                    >
+                      <div className="sf-karte-kopf">
+                        <strong>{k.titel}</strong>
+                        {k.vorlageKey === "merken" ? (
+                          <SynapseVerknuepfung
+                            inline
+                            rechtsLabel="G5"
+                            verknuepft={g5Gemerk > 0}
+                            ausloeser={g5Gemerk}
+                            statusText="Im G5-Gehirn verknüpft"
+                          />
+                        ) : import.meta.env.DEV ? (
+                          <button
+                            type="button"
+                            className="sf-btn sf-dev-demo"
+                            title="Temporärer Demo-Knopf (im echten Betrieb öffnet der Tutor die Tafel selbst)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              hansKachelBus.oeffne(k.tafelIndex, {
+                                kontext: "tutor",
+                                kontextLabel: `Temporäre Tafel · ${k.titel.slice(0, 18)}`,
+                              });
+                            }}
+                          >
+                            DEMO · Auf Tafel klären
+                          </button>
+                        ) : null}
+                      </div>
+                      <p className="sf-text">{k.erklaerung}</p>
+                      {k.vorlageKey === "merken" ? (
+                        <div className="sf-stapel">
+                          <p className="sf-antwort">
+                            <strong>Kern:</strong> <code>α_B + β = 90° ⇒ tan(α_B) = n₂ / n₁</code> (Luft → Glas:
+                            α_B ≈ 56,3°, R_p = 0 %).
+                          </p>
+                          <div className="sf-aktionen">
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setG5Gemerk((n) => n + 1);
+                              }}
+                            >
+                              Mit G5 verknüpfen
+                            </button>
+                            <button
+                              type="button"
+                              className="sf-btn primaer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setG5Gemerk((n) => n + 1);
+                                strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx });
+                              }}
+                            >
+                              Übersichts-Whiteboard erstellen →
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+                      )}
+                      {markiert && eingekreist && (
+                        <svg
+                          className="sf-zeigen-svg"
+                          viewBox="0 0 100 100"
+                          preserveAspectRatio="none"
+                          aria-hidden="true"
+                        >
+                          <path d={pfadAusPunkten(eingekreist.punkte)} />
+                        </svg>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {/* Kacheln, die von der temporären Tafel rechts unten in diese Spalte übernommen wurden */}
+                {extras.map((ex, eIdx) => {
+                  const gesamtIdx = kap.kacheln.length + eIdx;
+                  return (
+                    <article
+                      key={ex.id}
+                      id={`sf-kachel-${ex.id}`}
+                      className={`sf-karte sf-karte-uebernommen${gesamtIdx === sicherKachelIdx ? " aktuell" : ""}`}
+                      onClick={() => setAktKachelIdx(gesamtIdx)}
+                    >
+                      <div className="sf-karte-kopf">
+                        <strong>{ex.titel}</strong>
+                        <span className="sf-badge ok">{ex.quelleHinweis}</span>
+                      </div>
+                      <div className="sf-kachel-box">{kachelFuer(ex.vorlageKey)}</div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Spalten-Wechsel am Fuß (links ↔ rechts) */}
+              <div className="sf-kapitel-fuss">
+                <button
+                  type="button"
+                  className="sf-btn"
+                  disabled={kapIdx <= 0}
+                  onClick={() => strukturBus.setzeKapitel(kapIdx - 1)}
+                >
+                  ← {kapIdx > 0 ? LEKTION_KAPITEL[kapIdx - 1].kurz : "Spalte 1"}
+                </button>
+                {!istLetztes ? (
+                  <button
+                    type="button"
+                    className="sf-btn primaer"
+                    onClick={() => strukturBus.setzeKapitel(kapIdx + 1)}
+                  >
+                    Weiter nach rechts: {LEKTION_KAPITEL[kapIdx + 1].kurz} →
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="sf-btn primaer"
+                    onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
+                  >
+                    Übersichts-Whiteboard erstellen →
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Vertikale Kachel-Punkte-Steuerung am rechten Rand (direkt neben dem Tutor) */}
+          <nav className="sf-kachel-rail" aria-label="Kacheln von oben nach unten wechseln">
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Kachel zurück"
+              title="Vorherige Kachel (oben)"
+              disabled={sicherKachelIdx <= 0}
+              onClick={() => springeZuKachel(sicherKachelIdx - 1)}
+            >
+              ↑
+            </button>
+            <div className="sf-kachel-rail-punkte">
+              {alleKacheln.map((k, idx) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  className={`sf-kachel-dot${idx === sicherKachelIdx ? " aktiv" : ""}${idx < sicherKachelIdx ? " fertig" : ""}`}
+                  aria-label={`Kachel ${idx + 1}: ${k.titel}`}
+                  aria-current={idx === sicherKachelIdx ? "step" : undefined}
+                  title={`${idx + 1}. ${k.titel}`}
+                  onClick={() => springeZuKachel(idx)}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Kachel weiter"
+              title="Nächste Kachel (unten)"
+              disabled={sicherKachelIdx >= alleKacheln.length - 1}
+              onClick={() => springeZuKachel(sicherKachelIdx + 1)}
+            >
+              ↓
+            </button>
+          </nav>
+        </div>
+      </section>
+    );
+  }
+
+  // modus === "mindmap": Echtes, unendliches, zoom- & bemalbares Lektions-Whiteboard mit allen 5 Spalten in voller Kachelgröße
+  if (stand.modus === "mindmap") {
+    const lektionItems: WbKachelItem[] = LEKTION_KAPITEL.map((kap, idx) => {
+      const spalteX = idx < 3 ? 40 + idx * 540 : 300 + (idx - 3) * 580;
+      const spalteY = idx < 3 ? 40 : 620;
+      const hauptKachel = kap.kacheln.find((c) => c.vorlageKey !== "merken") ?? kap.kacheln[0];
+      return {
+        id: `lek-sp-${kap.nr}`,
+        titel: kap.titel,
+        untertitel: `${kap.kacheln.length} echte Kacheln · Spalte ${kap.nr} / 5`,
+        gruppe: "spalte",
+        x: spalteX,
+        y: spalteY,
+        breite: 490,
+        hervorgehoben: idx === stand.kapitelIdx,
+        oeffnenLabel: `Spalte ${kap.nr} →`,
+        onOeffnen: () => strukturBus.oeffne("lektion", { kapitelIdx: idx }),
+        inhalt: (
+          <div className="sf-stapel">
+            <div className="sf-wb-chips-zeile">
+              {kap.kacheln.map((c) => (
+                <span key={c.id} className="sf-pille">
+                  {c.titel}
+                </span>
+              ))}
+            </div>
+            {hauptKachel && hauptKachel.vorlageKey !== "merken" && (
+              <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey)}</div>
+            )}
+            {kap.nr === 5 && (
+              <div className="sf-wb-notiz-box">
+                <strong>Merksatz (G5):</strong>{" "}
+                <Text text={"$\\alpha_B + \\beta = 90^\\circ \\iff \\tan(\\alpha_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."} />
+              </div>
+            )}
+          </div>
+        ),
+      };
+    });
+
+    const lektionKanten: WbKante[] = [
+      { id: "lk-1-2", von: "lek-sp-1", nach: "lek-sp-2", label: "Geometrie → Polarisation" },
+      { id: "lk-2-3", von: "lek-sp-2", nach: "lek-sp-3", label: "Dipol → Herleitung" },
+      { id: "lk-3-4", von: "lek-sp-3", nach: "lek-sp-4", label: "Formel → Wellenbild" },
+      { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → G5" },
+    ];
+
+    return (
+      <UebersichtsWhiteboard
+        titel="Whiteboard · Lektion Optik (Brewster-Winkel)"
+        untertitel="Alle 5 Lektions-Spalten in voller Kachelgröße"
+        modus="mindmap"
+        items={lektionItems}
+        kanten={lektionKanten}
+        kopfRechts={
+          <>
+            <SynapseVerknuepfung
+              inline
+              rechtsLabel="G5"
+              verknuepft={g5Gemerk > 0}
+              ausloeser={g5Gemerk}
+              statusText="Lektion im G5-Gehirn verknüpft"
+            />
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => strukturBus.oeffne("lektion", { kapitelIdx: stand.kapitelIdx })}
+            >
+              ← Zurück in Lektion
+            </button>
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => {
+                hansKachelBus.schliesse("tutor");
+                strukturBus.schliesse();
+              }}
+            >
+              × Schließen
+            </button>
+            <button
+              type="button"
+              className="sf-btn primaer"
+              onClick={() => {
+                setG5Gemerk((n) => n + 1);
+                hansKachelBus.schliesse("tutor");
+                strukturBus.schliesse();
+                springeInsGehirn();
+              }}
+            >
+              ✓ Abschließen → Gehirn
+            </button>
+          </>
+        }
+      />
+    );
+  }
+
+  // modus === "uebung_mindmap": Echtes, unendliches, zoom- & bemalbares Übungs-Whiteboard in voller Kachelgröße
+  // Links: Lösungsplan & echte Theorie-Kacheln · Mitte: Fertiges Lösungsblatt (1a → 1b → 2) · Rechts: Tafel-Graphen & Merken (G5)
+  if (stand.modus === "uebung_mindmap") {
+    const alleNotizen = UEBUNG_LOESUNGSBLAETTER.flatMap((a) =>
+      (blattNotizen[a.id] ?? []).map((n) => ({ aufgabe: a.kurz, text: n.text })),
+    );
+    const uebergaenge: Record<string, string> = {
+      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt β ≈ 33,3° als neuen Einfallswinkel α'_B.",
+      "1b": "Übergang 1b → 2 · Planparallele Glasplatte: Vorderseite (1a) und Rückseite (1b) erfüllen beide R_p = 0.",
+    };
+    const tafelGraphen = [
+      {
+        id: "wb-graph-rp",
+        titel: "Tafel-Graph · Reflexion R_p(θ) & R_s(θ) live",
+        meta: "Aus Tafel · Erklärung zu 1a & 2",
+        vorlageKey: "funktion-regler",
+      },
+      {
+        id: "wb-graph-pol",
+        titel: "Tafel-Vergleich · s- vs. p-Polarisation (Dipol)",
+        meta: "Aus Tafel · Warum R_p = 0",
+        vorlageKey: "vergleich-zwei-faelle",
+      },
+    ] as const;
+
+    const uebungItems: WbKachelItem[] = [
+      {
+        id: "wb-spalte-links",
+        titel: "Links · Lösungsplan & Theorie",
+        untertitel: "Formel-Anker & echte Theorie-Kacheln (volle Größe)",
+        gruppe: "links",
+        x: 40,
+        y: 40,
+        breite: 490,
+        oeffnenLabel: "Spalte 1 →",
+        onOeffnen: () => strukturBus.oeffne("uebung", { aufgabeIdx: 0 }),
+        inhalt: (
+          <div className="sf-stapel" data-testid="wb-spalte-links">
+            <ol className="sf-wb-plan-schritte">
+              <li>
+                <strong>1. Geometrie prüfen:</strong>{" "}
+                <Text text={"Strahlengang & 90°-Bedingung ($\\alpha_B + \\beta = 90^\\circ$)"} />
+              </li>
+              <li>
+                <strong>2. Formel anwenden:</strong>{" "}
+                <Text text={"Snellius $\\Rightarrow \\tan(\\alpha_B) = n_2 / n_1$ für Aufgabe 1a"} />
+              </li>
+              <li>
+                <strong>3. Übergang nutzen:</strong>{" "}
+                <Text text={"Umkehrbarkeit $\\alpha'_B = \\beta$ koppelt 1a → 1b → 2"} />
+              </li>
+            </ol>
+            {UEBUNG_THEORIE_KACHELN.map((k) => (
+              <article key={k.id} className="sf-karte sf-wb-kachel">
+                <header className="sf-karte-kopf">
+                  <strong>{k.titel}</strong>
+                  <span className={k.badgeArt === "ok" ? "sf-pille sf-pille-ok" : "sf-pille"}>{k.badge}</span>
+                </header>
+                <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+              </article>
+            ))}
+          </div>
+        ),
+      },
+      {
+        id: "wb-spalte-mitte",
+        titel: "Mitte · Übung (Fertiges Lösungsblatt)",
+        untertitel: "Aufgaben 1a → 1b → 2 komplett mit Übergängen & Rand-Notizen",
+        gruppe: "mitte",
+        x: 590,
+        y: 40,
+        breite: 600,
+        hervorgehoben: true,
+        oeffnenLabel: "Lösungsblatt →",
+        onOeffnen: () => strukturBus.oeffne("uebung", { aufgabeIdx: 1 }),
+        inhalt: (
+          <div className="sf-stapel" data-testid="wb-spalte-mitte">
+            {UEBUNG_LOESUNGSBLAETTER.map((aufg, idx) => {
+              const { blatt } = blattMitStufe(aufg.blatt, 3, blattNotizen[aufg.id] ?? []);
+              const uebergang = uebergaenge[aufg.id];
+              return (
+                <div key={aufg.id} className="sf-wb-aufgabe-block">
+                  <article className="brett-el brett-loesungsblatt sf-lb-kachel sf-wb-blatt-karte">
+                    <div className="sf-lb-kopf-aktionen">
+                      <span className="sf-pille sf-pille-ok">{aufg.kurz} · gelöst</span>
+                      <button
+                        type="button"
+                        className="sf-btn"
+                        onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: idx + 1 })}
+                      >
+                        Bearbeiten →
+                      </button>
+                    </div>
+                    <BlattInhalt
+                      blatt={blatt}
+                      oeffne={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
+                      notiz={{
+                        neu: async (zeile, text) => {
+                          setBlattNotizen((prev) => ({
+                            ...prev,
+                            [aufg.id]: [
+                              ...(prev[aufg.id] ?? []),
+                              { id: `n-${Date.now()}`, anker: { zeile }, text },
+                            ],
+                          }));
+                        },
+                        aendern: async (notizId, text) => {
+                          setBlattNotizen((prev) => ({
+                            ...prev,
+                            [aufg.id]:
+                              text === null
+                                ? (prev[aufg.id] ?? []).filter((n) => n.id !== notizId)
+                                : (prev[aufg.id] ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)),
+                          }));
+                        },
+                      }}
+                    />
+                  </article>
+                  {uebergang && (
+                    <div className="sf-wb-uebergang" role="note">
+                      <span>↓</span>
+                      <span>{uebergang}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ),
+      },
+      {
+        id: "wb-spalte-rechts",
+        titel: "Rechts · Tafel-Graphen & Merken",
+        untertitel: "Erklär-Graphen von der Tafel & G5-Notizen (volle Größe)",
+        gruppe: "rechts",
+        x: 1250,
+        y: 40,
+        breite: 490,
+        oeffnenLabel: g5Gemerk > 0 ? "✓ Gemerkt (G5)" : "In G5 merken",
+        onOeffnen: () => setG5Gemerk((n) => n + 1),
+        inhalt: (
+          <div className="sf-stapel" data-testid="wb-spalte-rechts">
+            {tafelGraphen.map((g) => (
+              <article key={g.id} className="sf-karte sf-wb-kachel">
+                <header className="sf-karte-kopf">
+                  <strong>{g.titel}</strong>
+                  <span className="sf-meta">{g.meta}</span>
+                </header>
+                <div className="sf-kachel-box">{kachelFuer(g.vorlageKey)}</div>
+              </article>
+            ))}
+            <article className="sf-karte sf-wb-kachel">
+              <header className="sf-karte-kopf">
+                <strong>Merksätze &amp; deine Rand-Notizen (G5)</strong>
+                <span className="sf-pille">{alleNotizen.length || 2} Einträge</span>
+              </header>
+              <ul className="sf-wb-notizen-liste">
+                {alleNotizen.length > 0 ? (
+                  alleNotizen.map((n, i) => (
+                    <li key={`${n.aufgabe}-${i}`}>
+                      <strong>{n.aufgabe}:</strong> {n.text}
+                    </li>
+                  ))
+                ) : (
+                  <>
+                    <li>
+                      <strong>Kernaussage:</strong>{" "}
+                      <Text text={"Am Brewster-Winkel gilt $\\alpha_B + \\beta = 90^\\circ$ und $R_p = 0$."} />
+                    </li>
+                    <li>
+                      <strong>Übergang 1a → 1b → 2:</strong>{" "}
+                      <Text text={"$\\alpha'_B = \\beta \\approx 33{,}3^\\circ$ macht jede planparallele Glasplatte beidseitig reflexionsfrei für p-Licht."} />
+                    </li>
+                  </>
+                )}
+              </ul>
+            </article>
+          </div>
+        ),
+      },
+    ];
+
+    const uebungKanten: WbKante[] = [
+      { id: "uk-l-m", von: "wb-spalte-links", nach: "wb-spalte-mitte", label: "Theorie → Lösung" },
+      { id: "uk-r-m", von: "wb-spalte-rechts", nach: "wb-spalte-mitte", label: "Tafel-Graphen" },
+    ];
+
+    return (
+      <UebersichtsWhiteboard
+        titel="Übungs-Whiteboard · Optik Blatt 9"
+        untertitel="Links: Lösungsplan · Mitte: Übung · Rechts: Tafel-Graphen & Merken"
+        modus="uebung_mindmap"
+        items={uebungItems}
+        kanten={uebungKanten}
+        kopfRechts={
+          <>
+            <SynapseVerknuepfung
+              inline
+              rechtsLabel="G5"
+              verknuepft={g5Gemerk > 0}
+              ausloeser={g5Gemerk}
+              statusText="Übung im G5-Gehirn verknüpft"
+            />
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: 1 })}
+            >
+              ← Zurück ins Lösungsblatt
+            </button>
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => setPdfExportiert((p) => ({ ...p, gesamt: true }))}
+            >
+              {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
+            </button>
+            <button
+              type="button"
+              className="sf-btn primaer"
+              onClick={() => {
+                setG5Gemerk((n) => n + 1);
+                hansKachelBus.schliesse("tutor");
+                strukturBus.schliesse();
+                springeInsGehirn();
+              }}
+            >
+              ✓ Abschließen → Gehirn
+            </button>
+          </>
+        }
+      />
+    );
+  }
+
+  // modus === "uebung": 2 Spalten — Spalte 1 = Theorie (wie Lektion), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
+  const istTheorieSpalte = stand.aufgabeIdx === 0;
+  const uebKacheln = istTheorieSpalte
+    ? UEBUNG_THEORIE_KACHELN.map((k) => ({ id: k.id, titel: k.titel, fertig: false }))
+    : UEBUNG_LOESUNGSBLAETTER.map((a) => ({
+        id: a.id,
+        titel: a.kurz,
+        fertig: (offeneStufen[a.id] ?? 0) >= 3,
+      }));
+  const sicherUebIdx = Math.max(0, Math.min(uebKacheln.length - 1, aktKachelIdx));
+
+  function springeZuUebKachel(idx: number) {
+    const begrenzt = Math.max(0, Math.min(uebKacheln.length - 1, idx));
+    setAktKachelIdx(begrenzt);
+    const ziel = uebKacheln[begrenzt];
+    if (ziel) {
+      document.getElementById(`sf-ueb-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  return (
+    <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="uebung" aria-label="Strukturierte Übung">
+      {/* Oben genau die 2 Spalten (1 · Theorie · 2 · Lösungsblatt) + Werkzeuge wie in der Lektion */}
+      <header className="sf-kopf">
+        <div className="sf-kopf-links">
+          <span className="sf-pille">Übung · Optik Blatt 9</span>
+
+          <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Vorherige Spalte"
+              title="Spalte nach links (Theorie)"
+              disabled={istTheorieSpalte}
+              onClick={() => strukturBus.setzeAufgabe(0)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
+              aria-current={istTheorieSpalte ? "step" : undefined}
+              title="Spalte 1: Theorie (wie in der Lektion)"
+              onClick={() => strukturBus.setzeAufgabe(0)}
+            >
+              1 · Theorie
+            </button>
+            <button
+              type="button"
+              className={`sf-tab${!istTheorieSpalte ? " aktiv" : ""}`}
+              aria-current={!istTheorieSpalte ? "step" : undefined}
+              title="Spalte 2: Lösungsblatt (Aufgabe 1a, 1b, 2 — Stufe für Stufe)"
+              onClick={() => strukturBus.setzeAufgabe(1)}
+            >
+              2 · Lösungsblatt
+            </button>
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Nächste Spalte"
+              title="Spalte nach rechts (Lösungsblatt)"
+              disabled={!istTheorieSpalte}
+              onClick={() => strukturBus.setzeAufgabe(1)}
+            >
+              ›
+            </button>
+            <strong className="sf-kapitel-name">
+              {istTheorieSpalte ? "1 · Theorie (3 Kacheln)" : "2 · Lösungsblatt (1a · 1b · 2)"}
+            </strong>
+          </nav>
+        </div>
+
+        <div className="sf-kopf-rechts">
+          <button
+            type="button"
+            className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
+            aria-pressed={zeigenAktiv}
+            title="Zeigen-Werkzeug: Ziehe auf einer Kachel oder Lösung einen Kreis um eine Formel"
+            onClick={() => {
+              setZeigenAktiv((v) => !v);
+              if (zeigenAktiv) setEingekreist(null);
+            }}
+          >
+            ◎ Zeigen (Einkreisen)
+          </button>
+
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              className="sf-btn sf-dev-demo"
+              title="Temporärer Demo-Knopf (im echten Betrieb öffnet der Tutor die Tafel selbst)"
+              onClick={() =>
+                hansKachelBus.oeffne(4, {
+                  kontext: "tutor",
+                  kontextLabel: istTheorieSpalte ? "Tafel-Hilfe · Theorie" : "Tafel-Hilfe · Übung Blatt 9",
+                })
+              }
+            >
+              DEMO · Tafel: MC
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="sf-btn"
+            title="Pausiert die Übung genau hier und öffnet die passende Lektion — 1 Klick bringt dich zurück"
+            onClick={() => strukturBus.wechsleMitRuecksprung("lektion", { kapitelIdx: 0 })}
+          >
+            ↳ Lektion einschieben
+          </button>
+
+          <button
+            type="button"
+            className="sf-btn primaer"
+            title="Öffnet erst das Übungs-Whiteboard (fertige Datei, Übergänge, Merken-Kacheln & Notizen) vor dem Gehirn"
+            onClick={() => strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: stand.aufgabeIdx })}
+          >
+            Übersichts-Whiteboard →
+          </button>
+
+          <button
+            type="button"
+            className="sf-btn"
+            onClick={() => {
+              hansKachelBus.schliesse("tutor");
+              strukturBus.schliesse();
+            }}
+          >
+            × Übung schließen
+          </button>
+        </div>
+      </header>
+
+      {/* Zentrierte Zoom-Leiste wie in der Lektion */}
+      <div className="sf-zoom-leiste" aria-label="Übungs-Zoom">
+        <button
+          type="button"
+          className="sf-mini"
+          aria-label="Verkleinern"
+          disabled={zoomPct <= 75}
+          onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="sf-zoom-wert"
+          title="Auf 100 % zurücksetzen"
+          onClick={() => setZoomPct(100)}
+        >
+          {zoomPct} %
+        </button>
+        <button
+          type="button"
+          className="sf-mini"
+          aria-label="Vergrößern"
+          disabled={zoomPct >= 135}
+          onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
+        >
+          +
+        </button>
+      </div>
+
+      {eingekreist && (
+        <div className="sf-zeigen-balken" role="status">
+          <span>
+            <strong>◎ Eingekreist:</strong> {eingekreist.titel} — der Tutor sieht genau diese Stelle und kann sie auf
+            der Tafel rechts erklären.
+          </span>
+          <button type="button" className="sf-mini" onClick={() => setEingekreist(null)} aria-label="Markierung entfernen">
+            ×
+          </button>
+        </div>
+      )}
+
+      {skriptHinweis && (
+        <div className="sf-zeigen-balken" role="status">
+          <span>
+            <strong>Skriptum-Verweis:</strong> {skriptHinweis}
+          </span>
+          <div className="sf-aktionen">
+            <button
+              type="button"
+              className="sf-btn"
+              onClick={() => {
+                setSkriptHinweis(null);
+                strukturBus.setzeAufgabe(0);
+              }}
+            >
+              In Theorie-Spalte öffnen
+            </button>
+            <button type="button" className="sf-mini" onClick={() => setSkriptHinweis(null)} aria-label="Hinweis schließen">
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Voller Fokus auf die aktive Spalte + vertikale Punkte-Leiste am rechten Rand */}
+      <div className="sf-lektion-buehne">
+        <div className="sf-koerper">
+          <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
+            {istTheorieSpalte ? (
+              <>
+                <div className="sf-kapitel-kopf">
+                  <strong>Spalte 1 · Theorie (wie in der Lektion · vor &amp; während dem Rechnen)</strong>
+                  <span className="sf-meta">
+                    Spalte 1 / 2 · Kachel {sicherUebIdx + 1} / {UEBUNG_THEORIE_KACHELN.length}
+                  </span>
+                </div>
+
+                <div className="sf-kacheln-vertikal">
+                  {UEBUNG_THEORIE_KACHELN.map((k, kIdx) => {
+                    const markiert = eingekreist?.kachelId === k.id;
+                    const istAktuell = kIdx === sicherUebIdx;
+                    return (
+                      <article
+                        key={k.id}
+                        id={`sf-ueb-${k.id}`}
+                        className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        onClick={() => {
+                          if (!zeigenAktiv) setAktKachelIdx(kIdx);
+                        }}
+                        onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
+                        onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
+                        onPointerUp={beendeEinkreisen}
+                        onPointerCancel={beendeEinkreisen}
+                      >
+                        <div className="sf-karte-kopf">
+                          <div className="sf-aktionen">
+                            <strong>{k.titel}</strong>
+                            <span className={`sf-badge ${k.badgeArt}`}>{k.badge}</span>
+                          </div>
+                          {import.meta.env.DEV && (
+                            <button
+                              type="button"
+                              className="sf-btn sf-dev-demo"
+                              title="Temporärer Demo-Knopf (im echten Betrieb öffnet der Tutor die Tafel selbst)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                hansKachelBus.oeffne(k.tafelIndex, {
+                                  kontext: "tutor",
+                                  kontextLabel: `Temporäre Tafel · ${k.titel.slice(0, 18)}`,
+                                });
+                              }}
+                            >
+                              DEMO · Auf Tafel klären
+                            </button>
+                          )}
+                        </div>
+                        <p className="sf-text">{k.erklaerung}</p>
+                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+                        {markiert && eingekreist && (
+                          <svg
+                            className="sf-zeigen-svg"
+                            viewBox="0 0 100 100"
+                            preserveAspectRatio="none"
+                            aria-hidden="true"
+                          >
+                            <path d={pfadAusPunkten(eingekreist.punkte)} />
+                          </svg>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="sf-kapitel-fuss">
+                  <span className="sf-meta">Theorie sitzt? Weiter nach rechts zum Lösungsblatt.</span>
+                  <button
+                    type="button"
+                    className="sf-btn primaer"
+                    onClick={() => strukturBus.setzeAufgabe(1)}
+                  >
+                    Weiter nach rechts: 2 · Lösungsblatt (1a–2) →
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="sf-kapitel-kopf">
+                  <strong>Spalte 2 · Lösungsblatt (Aufgabe 1a–2 · öffnet sich Stufe für Stufe)</strong>
+                  <span className="sf-meta">
+                    Spalte 2 / 2 · {UEBUNG_LOESUNGSBLAETTER[sicherUebIdx]?.kurz ?? "Aufgabe 1a"} ({sicherUebIdx + 1} /{" "}
+                    {UEBUNG_LOESUNGSBLAETTER.length})
+                  </span>
+                </div>
+
+                <div className="sf-kacheln-vertikal">
+                  {UEBUNG_LOESUNGSBLAETTER.map((aufg, aIdx) => {
+                    const stufe = offeneStufen[aufg.id] ?? 0;
+                    const aktHilfe = hilfeIndex[aufg.id] ?? 0;
+                    const extraNotizen = blattNotizen[aufg.id] ?? [];
+                    const { blatt: anzeigeBlatt, naechste } = blattMitStufe(aufg.blatt, stufe, extraNotizen);
+                    const markiert = eingekreist?.kachelId === aufg.id;
+                    const istAktuell = aIdx === sicherUebIdx;
+                    const komplettOffen = naechste === null;
+
+                    return (
+                      <article
+                        key={aufg.id}
+                        id={`sf-ueb-${aufg.id}`}
+                        data-testid={`uebung-loesungsblatt-${aufg.id}`}
+                        className={`brett-el brett-loesungsblatt sf-lb-kachel${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        onClick={() => {
+                          if (!zeigenAktiv) setAktKachelIdx(aIdx);
+                        }}
+                        onPointerDown={(e) => starteEinkreisen(e, aufg.id, aufg.titel)}
+                        onPointerMove={(e) => bewegeEinkreisen(e, aufg.id)}
+                        onPointerUp={beendeEinkreisen}
+                        onPointerCancel={beendeEinkreisen}
+                      >
+                        {/* Kopfzeile der Lösungsblatt-Kachel: Angabe + PDF (+ temporärer Demo-Knopf) */}
+                        <div className="sf-lb-kopf-aktionen" onPointerDown={(e) => e.stopPropagation()}>
+                          {komplettOffen && <span className="sf-badge ok">✓ Aufgedeckt</span>}
+                          {import.meta.env.DEV && (
+                            <button
+                              type="button"
+                              className="sf-btn sf-dev-demo"
+                              title="Temporärer Demo-Knopf (im echten Betrieb öffnet der Tutor die Tafel selbst)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                hansKachelBus.oeffne(aufg.tafelIndex, {
+                                  kontext: "tutor",
+                                  kontextLabel: `Tafel-Hilfe · ${aufg.kurz}`,
+                                });
+                              }}
+                            >
+                              DEMO · Auf Tafel klären
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="sf-btn"
+                            title="Als PDF (A4) neben das Übungsblatt speichern"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPdfExportiert((p) => ({ ...p, [aufg.id]: true }));
+                            }}
+                          >
+                            {pdfExportiert[aufg.id] ? "✓ PDF" : "↓ PDF"}
+                          </button>
+                        </div>
+
+                        <div className="lb-angabe">
+                          <h2 className="lb-titel">
+                            <Text text={aufg.titel} />
+                          </h2>
+                          <UebungPdfAusschnitt ausschnitt={aufg.ausschnitt} ersatz={aufg.angabe} />
+                        </div>
+
+                        {/* Echter Brainfog Loesungsblatt-Inhalt (Gegeben, Gesucht, verdeckte Balken → Stufe für Stufe) */}
+                        <BlattInhalt
+                          blatt={anzeigeBlatt}
+                          ohneTitel
+                          oeffne={(skript) =>
+                            setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
+                          }
+                          notiz={{
+                            neu: async (zeile, text) => {
+                              setBlattNotizen((p) => ({
+                                ...p,
+                                [aufg.id]: [
+                                  ...(p[aufg.id] ?? []),
+                                  { id: `n-${Date.now()}`, anker: { zeile }, text },
+                                ],
+                              }));
+                            },
+                            aendern: async (notizId, text) => {
+                              setBlattNotizen((p) => ({
+                                ...p,
+                                [aufg.id]:
+                                  text === null
+                                    ? (p[aufg.id] ?? []).filter((n) => n.id !== notizId)
+                                    : (p[aufg.id] ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)),
+                              }));
+                            },
+                          }}
+                        />
+
+                        {aktHilfe > 0 && (
+                          <div className="sf-lb-hilfe-box" onPointerDown={(e) => e.stopPropagation()}>
+                            <div className="sf-karte-kopf">
+                              <strong>Hilfe {aktHilfe} / 3</strong>
+                              <button
+                                type="button"
+                                className="sf-mini"
+                                aria-label="Hilfe schließen"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setHilfeIndex((p) => ({ ...p, [aufg.id]: 0 }));
+                                }}
+                              >
+                                ×
+                              </button>
+                            </div>
+                            <p className="sf-text">
+                              <Text text={aufg.hilfen[aktHilfe - 1]} />
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Fußleiste direkt am Lösungsblatt: Ansatz sagen · Hilfe · Nächste Stufe aufdecken · Theorie · Zeitdruck */}
+                        <div className="lb-uebung sf-lb-fuss" onPointerDown={(e) => e.stopPropagation()}>
+                          <div className="sf-aktionen">
+                            <button
+                              type="button"
+                              className="sf-btn primaer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus();
+                              }}
+                            >
+                              Ansatz sagen
+                            </button>
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              title="Gibt den nächsten Impuls, ohne die ganze Lösung zu verraten"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHilfeIndex((p) => ({ ...p, [aufg.id]: Math.min(3, (p[aufg.id] ?? 0) + 1) }));
+                              }}
+                            >
+                              Hilfe {aktHilfe > 0 ? `(${aktHilfe}/3)` : ""}
+                            </button>
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              title="Zurück in Spalte 1 · Theorie springen"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                strukturBus.setzeAufgabe(0);
+                              }}
+                            >
+                              Theorie
+                            </button>
+                            {!komplettOffen && (
+                              <button
+                                type="button"
+                                className="sf-btn"
+                                title="Deckt die gesamte Lösung dieser Aufgabe sofort auf"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOffeneStufen((p) => ({ ...p, [aufg.id]: 3 }));
+                                }}
+                              >
+                                Zeitdruck
+                              </button>
+                            )}
+                          </div>
+
+                          {naechste ? (
+                            <button
+                              type="button"
+                              className="lb-aufdecken sf-lb-aufdecken"
+                              title="Deckt die nächste Stufe der Lösung auf (Ansatz → Zwischenschritt → Ergebnis)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
+                                setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
+                              }}
+                            >
+                              Nächste Stufe aufdecken ({SCHICHT_LABEL[naechste.schicht ?? "zwischen"]})
+                            </button>
+                          ) : (
+                            <div className="sf-aktionen">
+                              {aIdx + 1 < UEBUNG_LOESUNGSBLAETTER.length ? (
+                                <button
+                                  type="button"
+                                  className="sf-btn primaer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    springeZuUebKachel(aIdx + 1);
+                                  }}
+                                >
+                                  Weiter zu {UEBUNG_LOESUNGSBLAETTER[aIdx + 1].kurz} ↓
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="sf-btn primaer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: stand.aufgabeIdx });
+                                  }}
+                                >
+                                  ✓ Alle Aufgaben durch → Übersichts-Whiteboard →
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {markiert && eingekreist && (
+                          <svg
+                            className="sf-zeigen-svg"
+                            viewBox="0 0 100 100"
+                            preserveAspectRatio="none"
+                            aria-hidden="true"
+                          >
+                            <path d={pfadAusPunkten(eingekreist.punkte)} />
+                          </svg>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="sf-kapitel-fuss">
+                  <button
+                    type="button"
+                    className="sf-btn"
+                    onClick={() => strukturBus.setzeAufgabe(0)}
+                  >
+                    ← 1 · Theorie
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-btn primaer"
+                    onClick={() => strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: stand.aufgabeIdx })}
+                  >
+                    Übersichts-Whiteboard erstellen →
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Vertikale Punkte-Steuerung am rechten Rand (Theorie-Kacheln in Spalte 1 · Aufgaben 1a–2 in Spalte 2) */}
+        <nav
+          className="sf-kachel-rail"
+          aria-label={istTheorieSpalte ? "Theorie-Kacheln wechseln" : "Aufgaben auf dem Lösungsblatt wechseln"}
+        >
+          <button
+            type="button"
+            className="sf-mini"
+            aria-label="Zurück nach oben"
+            title="Vorherige Kachel (oben)"
+            disabled={sicherUebIdx <= 0}
+            onClick={() => springeZuUebKachel(sicherUebIdx - 1)}
+          >
+            ↑
+          </button>
+          <div className="sf-kachel-rail-punkte">
+            {uebKacheln.map((k, idx) => (
+              <button
+                key={k.id}
+                type="button"
+                className={`sf-kachel-dot${idx === sicherUebIdx ? " aktiv" : ""}${k.fertig || idx < sicherUebIdx ? " fertig" : ""}`}
+                aria-label={`${idx + 1}. ${k.titel}`}
+                aria-current={idx === sicherUebIdx ? "step" : undefined}
+                title={`${idx + 1}. ${k.titel}`}
+                onClick={() => springeZuUebKachel(idx)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className="sf-mini"
+            aria-label="Weiter nach unten"
+            title="Nächste Kachel (unten)"
+            disabled={sicherUebIdx >= uebKacheln.length - 1}
+            onClick={() => springeZuUebKachel(sicherUebIdx + 1)}
+          >
+            ↓
+          </button>
+        </nav>
+      </div>
+    </section>
+  );
+}

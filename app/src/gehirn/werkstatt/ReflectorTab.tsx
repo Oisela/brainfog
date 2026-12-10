@@ -11,6 +11,7 @@ const AKTION_LABEL: Record<DiffVorschlag["aktion"], string> = {
 export function ReflectorTab({
   diffs,
   log,
+  zeigeSimulator = false,
   onDiffUebernehmen,
   onDiffVerwerfen,
   onAbschlussFeedback,
@@ -18,6 +19,8 @@ export function ReflectorTab({
 }: {
   diffs: readonly DiffVorschlag[];
   log: readonly ReflectorEintrag[];
+  /** Shown only in Einstellungen → Tutor-Werkstatt; hidden in the daily Gehirn view. */
+  zeigeSimulator?: boolean;
   onDiffUebernehmen: (id: string) => void;
   onDiffVerwerfen: (id: string) => void;
   onAbschlussFeedback: (eingabe: {
@@ -40,7 +43,8 @@ export function ReflectorTab({
 
   return (
     <div className="cw-stapel">
-      {/* Abschluss-Feedback-Simulator (wie am Ende einer Lektion/Übung) */}
+      {/* Abschluss-Feedback-Simulator: ausschließlich in Einstellungen → Tutor-Werkstatt */}
+      {zeigeSimulator && (
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
@@ -115,15 +119,17 @@ export function ReflectorTab({
           </label>
         </div>
       </section>
+      )}
 
       {/* Offene Diff-Vorschläge */}
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Offene Curator-Diffs ({offen.length}): Erst dein Klick ändert den Cortex</h3>
+            <h3>Rückfragen an Gold-Kern &amp; Standard ({offen.length}) — Persönliches läuft automatisch</h3>
             <p className="cw-klein cw-muted">
-              Entkoppelt vom laufenden Tutor (wie das Baumodell): Der <strong>Reflector</strong> diagnostiziert, der{" "}
-              <strong>Curator</strong> schlägt kleine Delta-Änderungen statt Komplett-Rewrites vor (ACE-Prinzip).
+              Persönliche &amp; fachliche Deltas (<strong>G3/G4</strong>) pflegt der Curator automatisch im Hintergrund
+              (mit 1-Klick-Rückgängig im Protokoll darunter). Nur wenn er eine Änderung am geschützten{" "}
+              <strong>Gold-Kern (G1)</strong> oder an <strong>Standard-Vorlagen (G2)</strong> vorschlägt, fragt er hier aktiv nach deinem OK.
             </p>
           </div>
         </div>

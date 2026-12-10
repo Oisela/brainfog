@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { AdminAbBereich } from "./AdminRegieDaten";
 import {
   berechneFuehrungsGrad,
   GEDAECHTNISSE,
@@ -10,18 +11,41 @@ import {
   type VorlageGrundtyp,
 } from "./daten";
 
-const UPDATE_LABEL: Record<GedaechtnisInfo["updateVerhalten"], { text: string; klasse: string }> = {
-  app_release: { text: "App-Release (Repo)", klasse: "cw-pille-info" },
-  vault_bleibt: { text: "Vault (überlebt Updates)", klasse: "cw-pille-ok" },
-  logs_gerechnet: { text: "Aus Logs gerechnet", klasse: "cw-pille-neutral" },
+const GRUPPEN_REIHENFOLGE: readonly VorlageGrundtyp["gruppe"][] = [
+  "Funktionen & Änderung",
+  "Raum, Felder & Vektoren",
+  "Wellen, Phase & Komplexes",
+  "Geometrie & Strahlen",
+  "Herleitung & Struktur",
+  "Energie & Zustände",
+  "3D & Simulation",
+  "Abfrage & Überprüfen",
+];
+
+const PFEIL_INFOS: Record<string, string> = {
+  "g-zu-assembler":
+    "Gedächtnisse → Rust-Assembler: Deterministischer Code zieht nur relevante Bausteine aus G1–G5 + Top-3-Vorlagen (< 3.000 Token).",
+  "assembler-zu-tutor":
+    "Rust-Assembler → Tutor: Übergibt ein fertiges kompaktes Briefing inkl. Sweller-Führungsgrad & 5-Fragen-Checkliste.",
+  "feedback-zu-reflector":
+    "Feedback & A/B → Reflector (Hintergrund-KI): Läuft erst nach Sitzungsende mit 0 Chat-Token; wertet Hänger, Messen-Stand & A/B-Urteile aus.",
+  "curator-zu-g":
+    "Curator → G3/G4 (Auto + 1-Klick-Undo) · G1/G2 nur nach deiner Freigabe: Hält den Gold-Kern stabil und verhindert Prompt-Drift.",
 };
 
+/**
+ * Full Tutor-Werkstatt overview inside Einstellungen (original Cortex architecture view):
+ * clickable 4-stage architecture map, 2-column categorization (Playbook + 17 Template types),
+ * G1–G6 memory inspector, subject mastery tabs (G5), and actor access matrix.
+ */
 export function UebersichtTab({
   bausteine,
   katalog,
   themen,
   offeneDiffs,
   onStartIndividuellAb,
+  onStartAdminAb,
+  onStartAdminAbBereich,
   onOeffneAssemblerFuer,
   onOeffneReflector,
   onOeffnePlaybookEbene,
@@ -32,26 +56,30 @@ export function UebersichtTab({
   themen: readonly CortexThemaStand[];
   offeneDiffs: number;
   onStartIndividuellAb: () => void;
+  onStartAdminAb?: () => void;
+  onStartAdminAbBereich?: (bereich: AdminAbBereich) => void;
   onOeffneAssemblerFuer: (themaId: string) => void;
   onOeffneReflector: () => void;
   onOeffnePlaybookEbene: (ebene: Ebene | "alle") => void;
   onOeffneVorlagen: () => void;
 }) {
-  const [aktivG, setAktivG] = useState<GedaechtnisInfo["id"]>("G1");
-  const [aktivThema, setAktivThema] = useState<string>(themen[0]?.id ?? "");
+  const [gewaehltG, setGewaehltG] = useState<GedaechtnisInfo["id"]>("G1");
+  const [gewaehltThemaId, setGewaehltThemaId] = useState<string>(themen[0]?.id ?? "");
+  const [gewaehltPfeil, setGewaehltPfeil] = useState<string | null>(null);
 
-  const gewaehltG = GEDAECHTNISSE.find((g) => g.id === aktivG) ?? GEDAECHTNISSE[0];
-  const thema = themen.find((t) => t.id === aktivThema) ?? themen[0];
-  const fuehrung = berechneFuehrungsGrad(thema);
+  const aktivGold = bausteine.filter((b) => b.aktiv && b.ebene === "gold").length;
+  const aktivModus = bausteine.filter((b) => b.aktiv && b.ebene === "modus").length;
+  const aktivFach = bausteine.filter((b) => b.aktiv && b.ebene === "fach").length;
+  const aktivPers = bausteine.filter((b) => b.aktiv && b.ebene === "persoenlich").length;
+  const aktivModell = bausteine.filter((b) => b.aktiv && b.ebene === "modell").length;
 
-  const zaehleEbene = (ebene: Ebene) => bausteine.filter((b) => b.aktiv && b.ebene === ebene).length;
-  const gruppenZahlen = Array.from(
-    katalog.reduce((m, v) => m.set(v.gruppe, (m.get(v.gruppe) ?? 0) + 1), new Map<string, number>()),
-  );
+  const gInfo = GEDAECHTNISSE.find((g) => g.id === gewaehltG) ?? GEDAECHTNISSE[0];
+  const thema = themen.find((t) => t.id === gewaehltThemaId) ?? themen[0];
+  const fuehrung = thema ? berechneFuehrungsGrad(thema) : null;
 
   return (
     <div className="cw-stapel">
-      {/* Proaktive Hinweise (Cortex-Trigger + offene Diffs) */}
+      {/* Proaktiver Trigger + Reflector-Status */}
       <div className="cw-banner-zeile">
         <div className="cw-banner cw-banner-warn">
           <div>
@@ -61,148 +89,224 @@ export function UebersichtTab({
               Statt blind Regeln anzuhängen: kurzes individuelles A/B-Training (60 Sek.) kalibriert deinen Herleitungs-Stil.
             </div>
           </div>
-          <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-            Individuelles A/B starten
-          </button>
+          <div className="cw-aktionen">
+            <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
+              Individuelles A/B (im Gehirn) →
+            </button>
+            {onStartAdminAb && (
+              <button type="button" className="cw-knopf" onClick={onStartAdminAb}>
+                Admin-A/B hier öffnen
+              </button>
+            )}
+          </div>
         </div>
 
-        {offeneDiffs > 0 && (
-          <div className="cw-banner">
-            <div>
-              <strong>Reflector &amp; Curator:</strong> {offeneDiffs} offene Delta-Vorschläge warten auf dein OK.
-              <div className="cw-klein cw-muted">
-                Keine stillen Überschreibungen — jeder neue oder geschärfte Baustein läuft über Diff &amp; Verlauf.
-              </div>
+        <div className="cw-banner">
+          <div>
+            <strong>Reflector &amp; Curator:</strong> {offeneDiffs} offene Delta-Vorschläge warten auf dein OK.
+            <div className="cw-klein cw-muted">
+              Keine stillen Überschreibungen am Gold-Kern — jeder neue oder geschärfte Baustein läuft über Diff &amp; Verlauf.
             </div>
-            <button type="button" className="cw-knopf" onClick={onOeffneReflector}>
-              Diffs ansehen ({offeneDiffs})
-            </button>
           </div>
-        )}
+          <button type="button" className="cw-knopf" onClick={onOeffneReflector}>
+            Diffs ansehen ({offeneDiffs})
+          </button>
+        </div>
       </div>
 
-      {/* Interaktive grafische Architektur-Flusskarte */}
+      {/* Anklickbare Architektur-Karte (exakt das 4-Spalten-Systembild) */}
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
             <h3>Wie der Cortex als System arbeitet (anklickbare Architektur-Karte)</h3>
             <p className="cw-klein cw-muted">
-              Auf einen Blick: <strong>Code sammelt</strong> aus 6 Gedächtnissen ein schlankes Paket →{" "}
-              <strong>Tutor erklärt</strong> → <strong>Hintergrund-Reflector &amp; Curator</strong> schlagen kleine
-              Delta-Updates vor → <strong>du bestätigst</strong>. Klick auf jeden Block öffnet den Bereich.
+              Auf einen Blick: <strong>Code sammelt aus 6 Gedächtnissen ein schlankes Paket</strong> →{" "}
+              <strong>Tutor erklärt</strong> → <strong>Hintergrund-Reflector &amp; Curator schlagen kleine Delta-Updates vor</strong> →{" "}
+              <strong>du bestätigst</strong>. Klick auf jeden Block öffnet den passenden Bereich.
             </p>
           </div>
         </div>
 
-        <svg className="cw-arch-svg" viewBox="0 0 920 230" role="img" aria-label="Cortex System-Architektur">
+        <svg
+          className="cw-arch-svg"
+          viewBox="0 0 980 286"
+          role="img"
+          aria-label="Architektur-Karte: 6 Gedächtnisse, Rust-Cortex-Assembler, Lernstunde und Hintergrund-Pflege"
+        >
           <defs>
-            <marker id="cw-pfeil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
-            </marker>
-            <marker id="cw-pfeil-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />
+            <marker id="cw-arch-pfeil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 1 1 L 9 5 L 1 9 z" fill="var(--muted)" />
             </marker>
           </defs>
 
-          {/* Zonen-Rahmen */}
-          <rect x="8" y="8" width="236" height="214" rx="10" fill="var(--paper)" stroke="var(--rule)" strokeDasharray="4 3" />
-          <text x="18" y="25" fontSize="10.5" fontWeight="600" fill="var(--muted)">6 GEDÄCHTNISSE (REPO / VAULT / LOGS)</text>
+          {/* Spalte 1: 6 Gedächtnisse */}
+          <rect x="8" y="12" width="268" height="238" rx="4" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.2" />
+          <text x="22" y="34" fontSize="11" fontWeight="700" fill="var(--muted)" letterSpacing="0.04em">
+            6 GEDÄCHTNISSE (REPO / VAULT / LOGS)
+          </text>
 
-          <rect x="266" y="8" width="190" height="214" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" />
-          <text x="278" y="25" fontSize="10.5" fontWeight="600" fill="var(--accent)">CODE VOR KI (RUST-KERN)</text>
-
-          <rect x="478" y="8" width="186" height="214" rx="10" fill="var(--paper)" stroke="var(--rule)" />
-          <text x="490" y="25" fontSize="10.5" fontWeight="600" fill="var(--muted)">LERNSTUNDE (GENERATOR)</text>
-
-          <rect x="686" y="8" width="226" height="214" rx="10" fill="var(--paper)" stroke="var(--due)" strokeDasharray="4 3" />
-          <text x="698" y="25" fontSize="10.5" fontWeight="600" fill="var(--due)">HINTERGRUND-PFLEGE (ACE)</text>
-
-          {/* Linke Boxen (Gedächtnisse) */}
-          <g className="cw-svg-klick" onClick={() => { setAktivG("G1"); onOeffnePlaybookEbene("gold"); }}>
-            <rect x="18" y="36" width="104" height="50" rx="7" fill="var(--sheet)" stroke="var(--x1)" />
-            <text x="26" y="53" fontSize="10.5" fontWeight="700" fill="var(--x1)">G1 Gold-Kern</text>
-            <text x="26" y="68" fontSize="9" fill="var(--muted)">{zaehleEbene("gold")} fest · Repo</text>
+          <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("gold")}>
+            <rect x="20" y="48" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--x1)" strokeWidth="1.3" />
+            <text x="30" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">G1 Gold-Kern</text>
+            <text x="30" y="88" fontSize="10.5" fill="var(--muted)">{aktivGold} fest · Repo</text>
           </g>
+
           <g className="cw-svg-klick" onClick={onOeffneVorlagen}>
-            <rect x="130" y="36" width="104" height="50" rx="7" fill="var(--sheet)" stroke="var(--x1)" />
-            <text x="138" y="53" fontSize="10.5" fontWeight="700" fill="var(--x1)">G2 Vorlagen</text>
-            <text x="138" y="68" fontSize="9" fill="var(--muted)">{katalog.length} Typen → Top 3</text>
+            <rect x="146" y="48" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--x1)" strokeWidth="1.3" />
+            <text x="156" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">G2 Vorlagen</text>
+            <text x="156" y="88" fontSize="10.5" fill="var(--muted)">{katalog.length}+ Typen → Top 3</text>
           </g>
-          <g className="cw-svg-klick" onClick={() => { setAktivG("G3"); onOeffnePlaybookEbene("persoenlich"); }}>
-            <rect x="18" y="96" width="104" height="50" rx="7" fill="var(--sheet)" stroke="var(--ok)" />
-            <text x="26" y="113" fontSize="10.5" fontWeight="700" fill="var(--ok)">G3 Global</text>
-            <text x="26" y="128" fontSize="9" fill="var(--muted)">{zaehleEbene("persoenlich")}/15 · Vault</text>
+
+          <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("persoenlich")}>
+            <rect x="20" y="112" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.3" />
+            <text x="30" y="134" fontSize="12" fontWeight="700" fill="var(--ink)">G3 Global</text>
+            <text x="30" y="152" fontSize="10.5" fill="var(--muted)">{aktivPers}/15 · Vault</text>
           </g>
-          <g className="cw-svg-klick" onClick={() => { setAktivG("G4"); onOeffnePlaybookEbene("fach"); }}>
-            <rect x="130" y="96" width="104" height="50" rx="7" fill="var(--sheet)" stroke="var(--ok)" />
-            <text x="138" y="113" fontSize="10.5" fontWeight="700" fill="var(--ok)">G4 Fach</text>
-            <text x="138" y="128" fontSize="9" fill="var(--muted)">{zaehleEbene("fach")} Regeln · Vault</text>
+
+          <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("fach")}>
+            <rect x="146" y="112" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.3" />
+            <text x="156" y="134" fontSize="12" fontWeight="700" fill="var(--ink)">G4 Fach</text>
+            <text x="156" y="152" fontSize="10.5" fill="var(--muted)">{aktivFach} Regeln · Vault</text>
           </g>
-          <g className="cw-svg-klick" onClick={() => setAktivG("G5")}>
-            <rect x="18" y="156" width="104" height="54" rx="7" fill="var(--sheet)" stroke="var(--x2)" />
-            <text x="26" y="173" fontSize="10.5" fontWeight="700" fill="var(--x2)">G5 Stand</text>
-            <text x="26" y="188" fontSize="9" fill="var(--muted)">Lang-/Kurzzeit</text>
-            <text x="26" y="200" fontSize="8.5" fill="var(--muted)">cortex_frage</text>
+
+          <g className="cw-svg-klick" onClick={() => setGewaehltG("G5")}>
+            <rect x="20" y="176" width="118" height="58" rx="4" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.2" />
+            <text x="30" y="196" fontSize="12" fontWeight="700" fill="var(--ink)">G5 Stand</text>
+            <text x="30" y="212" fontSize="10" fill="var(--muted)">Lang-/Kurzzeit</text>
+            <text x="30" y="226" fontSize="10" fill="var(--muted)">cortex_frage</text>
           </g>
+
           <g className="cw-svg-klick" onClick={onOeffneReflector}>
-            <rect x="130" y="156" width="104" height="54" rx="7" fill="var(--sheet)" stroke="var(--due)" />
-            <text x="138" y="173" fontSize="10.5" fontWeight="700" fill="var(--due)">G6 Pflege</text>
-            <text x="138" y="188" fontSize="9" fill="var(--muted)">{offeneDiffs} offene Diffs</text>
-            <text x="138" y="200" fontSize="8.5" fill="var(--muted)">0 Token im Chat</text>
+            <rect x="146" y="176" width="118" height="58" rx="4" fill="var(--sheet)" stroke="var(--due)" strokeWidth="1.3" />
+            <text x="156" y="196" fontSize="12" fontWeight="700" fill="var(--due)">G6 Pflege</text>
+            <text x="156" y="212" fontSize="10" fill="var(--muted)">{offeneDiffs} offene Diffs</text>
+            <text x="156" y="226" fontSize="10" fill="var(--muted)">0 Token im Chat</text>
           </g>
 
-          {/* Mitte: Cortex-Assembler */}
-          <g className="cw-svg-klick" onClick={() => onOeffneAssemblerFuer(thema.id)}>
-            <rect x="278" y="48" width="166" height="148" rx="9" fill="var(--sheet)" stroke="var(--accent)" strokeWidth="2" />
-            <text x="292" y="72" fontSize="12" fontWeight="700" fill="var(--ink)">Cortex-Assembler</text>
-            <text x="292" y="90" fontSize="9.5" fill="var(--muted)">• Filtert nach Fach &amp; Modus</text>
-            <text x="292" y="106" fontSize="9.5" fill="var(--muted)">• Top-3-Vorlagen-Router</text>
-            <text x="292" y="122" fontSize="9.5" fill="var(--muted)">• Sweller Führungs-Grad</text>
-            <text x="292" y="138" fontSize="9.5" fill="var(--muted)">• 5-Fragen-Checkliste</text>
-            <text x="292" y="154" fontSize="9.5" fill="var(--muted)">• Kürzen / Streichen</text>
-            <rect x="292" y="166" width="138" height="20" rx="5" fill="var(--accent-soft)" />
-            <text x="302" y="180" fontSize="9.5" fontWeight="600" fill="var(--accent)">Paket &lt; 3.000 Token</text>
+          {/* Pfeil 1 → 2 (klickbar, 90°) */}
+          <g className="cw-svg-klick" onClick={() => setGewaehltPfeil("g-zu-assembler")}>
+            <path d="M 276 130 L 306 130" fill="none" stroke="transparent" strokeWidth="14" />
+            <path
+              d="M 276 130 L 306 130"
+              fill="none"
+              stroke={gewaehltPfeil === "g-zu-assembler" ? "var(--accent)" : "var(--muted)"}
+              strokeWidth={gewaehltPfeil === "g-zu-assembler" ? "2.4" : "1.6"}
+              markerEnd="url(#cw-arch-pfeil)"
+            />
           </g>
 
-          {/* Tutor (Generator) */}
-          <g className="cw-svg-klick" onClick={() => onOeffneAssemblerFuer(thema.id)}>
-            <rect x="490" y="48" width="162" height="72" rx="9" fill="var(--sheet)" stroke="var(--ink)" strokeWidth="1.5" />
-            <text x="504" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">Tutor (Generator)</text>
-            <text x="504" y="88" fontSize="9.5" fill="var(--muted)">Denkt 5 Fragen durch,</text>
-            <text x="504" y="103" fontSize="9.5" fill="var(--muted)">baut Kachel &amp; Drehbuch</text>
-          </g>
-          <g className="cw-svg-klick" onClick={onStartIndividuellAb}>
-            <rect x="490" y="134" width="162" height="62" rx="9" fill="var(--sheet)" stroke="var(--ok)" />
-            <text x="504" y="155" fontSize="11" fontWeight="700" fill="var(--ok)">Feedback &amp; A/B</text>
-            <text x="504" y="172" fontSize="9" fill="var(--muted)">Abschluss-Rating, Hänger,</text>
-            <text x="504" y="185" fontSize="9" fill="var(--muted)">Admin- &amp; Nutzer-A/B</text>
+          {/* Spalte 2: Code vor KI (Rust-Kern) */}
+          <g className="cw-svg-klick" onClick={() => thema && onOeffneAssemblerFuer(thema.id)}>
+            <rect x="310" y="12" width="206" height="238" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.5" />
+            <text x="324" y="34" fontSize="11" fontWeight="700" fill="var(--accent)" letterSpacing="0.04em">
+              CODE VOR KI (RUST-KERN)
+            </text>
+            <rect x="322" y="48" width="182" height="186" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.1" />
+            <text x="334" y="72" fontSize="13" fontWeight="700" fill="var(--ink)">Cortex-Assembler</text>
+            <text x="334" y="96" fontSize="11" fill="var(--muted)">• Filtert nach Fach &amp; Modus</text>
+            <text x="334" y="114" fontSize="11" fill="var(--muted)">• Top-3-Vorlagen-Router</text>
+            <text x="334" y="132" fontSize="11" fill="var(--muted)">• Sweller Führungs-Grad</text>
+            <text x="334" y="150" fontSize="11" fill="var(--muted)">• 5-Fragen-Checkliste</text>
+            <text x="334" y="168" fontSize="11" fill="var(--muted)">• Kürzen / Streichen</text>
+            <rect x="334" y="192" width="158" height="26" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />
+            <text x="413" y="209" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--accent)">
+              Paket &lt; 3.000 Token
+            </text>
           </g>
 
-          {/* Reflector & Curator */}
+          {/* Pfeil 2 → 3 (klickbar, 90°) */}
+          <g className="cw-svg-klick" onClick={() => setGewaehltPfeil("assembler-zu-tutor")}>
+            <path d="M 516 90 L 544 90" fill="none" stroke="transparent" strokeWidth="14" />
+            <path
+              d="M 516 90 L 544 90"
+              fill="none"
+              stroke={gewaehltPfeil === "assembler-zu-tutor" ? "var(--accent)" : "var(--muted)"}
+              strokeWidth={gewaehltPfeil === "assembler-zu-tutor" ? "2.4" : "1.6"}
+              markerEnd="url(#cw-arch-pfeil)"
+            />
+          </g>
+
+          {/* Spalte 3: Lernstunde (Generator) */}
+          <rect x="548" y="12" width="186" height="238" rx="4" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.2" />
+          <text x="562" y="34" fontSize="11" fontWeight="700" fill="var(--muted)" letterSpacing="0.04em">
+            LERNSTUNDE (GENERATOR)
+          </text>
+
+          <g className="cw-svg-klick" onClick={() => thema && onOeffneAssemblerFuer(thema.id)}>
+            <rect x="560" y="48" width="162" height="84" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.1" />
+            <text x="572" y="72" fontSize="12.5" fontWeight="700" fill="var(--ink)">Tutor (Generator)</text>
+            <text x="572" y="92" fontSize="10.5" fill="var(--muted)">Denkt 5 Fragen durch,</text>
+            <text x="572" y="108" fontSize="10.5" fill="var(--muted)">baut Kachel &amp; Drehbuch</text>
+          </g>
+
+          <g className="cw-svg-klick" onClick={onStartAdminAb ?? onStartIndividuellAb}>
+            <rect x="560" y="144" width="162" height="90" rx="4" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.2" />
+            <text x="572" y="168" fontSize="12.5" fontWeight="700" fill="var(--ink)">Feedback &amp; A/B</text>
+            <text x="572" y="188" fontSize="10.5" fill="var(--muted)">Abschluss-Rating, Hänger,</text>
+            <text x="572" y="204" fontSize="10.5" fill="var(--muted)">Admin- &amp; Nutzer-A/B</text>
+          </g>
+
+          {/* Pfeil 3 → 4 (sauber 90°-orthogonal & klickbar!) */}
+          <g className="cw-svg-klick" onClick={() => setGewaehltPfeil("feedback-zu-reflector")}>
+            <path d="M 734 188 L 750 188 L 750 92 L 762 92" fill="none" stroke="transparent" strokeWidth="14" />
+            <path
+              d="M 734 188 L 750 188 L 750 92 L 762 92"
+              fill="none"
+              stroke={gewaehltPfeil === "feedback-zu-reflector" ? "var(--accent)" : "var(--muted)"}
+              strokeWidth={gewaehltPfeil === "feedback-zu-reflector" ? "2.4" : "1.6"}
+              markerEnd="url(#cw-arch-pfeil)"
+            />
+          </g>
+
+          {/* Spalte 4: Hintergrund-Pflege (ACE) */}
+          <rect x="766" y="12" width="206" height="238" rx="4" fill="var(--paper)" stroke="var(--due)" strokeWidth="1.2" strokeDasharray="5 4" />
+          <text x="780" y="34" fontSize="11" fontWeight="700" fill="var(--due)" letterSpacing="0.04em">
+            HINTERGRUND-PFLEGE (ACE)
+          </text>
+
           <g className="cw-svg-klick" onClick={onOeffneReflector}>
-            <rect x="698" y="48" width="202" height="64" rx="9" fill="var(--sheet)" stroke="var(--due)" />
-            <text x="710" y="69" fontSize="11.5" fontWeight="700" fill="var(--due)">Reflector (Hintergrund-KI)</text>
-            <text x="710" y="86" fontSize="9.2" fill="var(--muted)">Liest Logs, Hänger &amp; Feedback →</text>
-            <text x="710" y="100" fontSize="9.2" fill="var(--muted)">diagnostiziert konkrete Ursache</text>
-          </g>
-          <g className="cw-svg-klick" onClick={onOeffneReflector}>
-            <rect x="698" y="128" width="202" height="68" rx="9" fill="var(--sheet)" stroke="var(--accent)" />
-            <text x="710" y="149" fontSize="11.5" fontWeight="700" fill="var(--accent)">Curator (Delta-Diff)</text>
-            <text x="710" y="166" fontSize="9.2" fill="var(--muted)">Erzeugt kleines Delta (+ / ~ / ↑),</text>
-            <text x="710" y="180" fontSize="9.2" fill="var(--muted)">prüft Budget &amp; Kern-Schutz → OK</text>
+            <rect x="778" y="48" width="182" height="86" rx="4" fill="var(--sheet)" stroke="var(--due)" strokeWidth="1.2" />
+            <text x="790" y="70" fontSize="12" fontWeight="700" fill="var(--due)">Reflector (Hintergrund-KI)</text>
+            <text x="790" y="90" fontSize="10.5" fill="var(--muted)">Liest Logs, Hänger &amp; Feedback</text>
+            <text x="790" y="106" fontSize="10.5" fill="var(--muted)">→ diagnostiziert Ursache</text>
           </g>
 
-          {/* Pfeile */}
-          <line x1="244" y1="115" x2="274" y2="115" stroke="var(--accent)" strokeWidth="2" markerEnd="url(#cw-pfeil)" />
-          <line x1="444" y1="84" x2="486" y2="84" stroke="var(--accent)" strokeWidth="2" markerEnd="url(#cw-pfeil)" />
-          <line x1="571" y1="120" x2="571" y2="132" stroke="var(--muted)" strokeWidth="1.6" markerEnd="url(#cw-pfeil-muted)" />
-          <path d="M 652 162 L 674 162 L 674 80 L 694 80" fill="none" stroke="var(--accent)" strokeWidth="1.8" markerEnd="url(#cw-pfeil)" />
-          <line x1="798" y1="112" x2="798" y2="124" stroke="var(--accent)" strokeWidth="1.8" markerEnd="url(#cw-pfeil)" />
-          <path d="M 798 196 L 798 214 L 182 214 L 182 211" fill="none" stroke="var(--muted)" strokeWidth="1.4" strokeDasharray="4 3" markerEnd="url(#cw-pfeil-muted)" />
+          <g className="cw-svg-klick" onClick={onOeffneReflector}>
+            <rect x="778" y="144" width="182" height="90" rx="4" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.2" />
+            <text x="790" y="166" fontSize="12" fontWeight="700" fill="var(--ink)">Curator (Delta-Diff)</text>
+            <text x="790" y="186" fontSize="10.5" fill="var(--muted)">G3/G4 auto (+ Undo),</text>
+            <text x="790" y="202" fontSize="10.5" fill="var(--muted)">prüft Budget &amp; G1-Schutz</text>
+          </g>
+
+          {/* Rückkopplungs-Linie unten (90°-orthogonal & klickbar!) */}
+          <g className="cw-svg-klick" onClick={() => setGewaehltPfeil("curator-zu-g")}>
+            <path d="M 868 250 L 868 274 L 142 274 L 142 252" fill="none" stroke="transparent" strokeWidth="14" />
+            <path
+              d="M 868 250 L 868 274 L 142 274 L 142 252"
+              fill="none"
+              stroke={gewaehltPfeil === "curator-zu-g" ? "var(--accent)" : "var(--muted)"}
+              strokeWidth={gewaehltPfeil === "curator-zu-g" ? "2.4" : "1.4"}
+              strokeDasharray="4 4"
+              markerEnd="url(#cw-arch-pfeil)"
+            />
+          </g>
+          <text x="505" y="269" textAnchor="middle" fontSize="10" fill="var(--muted)">
+            Delta-Rückfluss in G3 / G4 (Auto + Undo) · G1/G2 nur nach OK (Pfeile anklickbar)
+          </text>
         </svg>
+        {gewaehltPfeil && PFEIL_INFOS[gewaehltPfeil] && (
+          <div className="cw-subkarte cw-subkarte-fokus">
+            <div className="cw-zeile-abstand">
+              <span className="cw-klein">{PFEIL_INFOS[gewaehltPfeil]}</span>
+              <button type="button" className="cw-mini-knopf" onClick={() => setGewaehltPfeil(null)}>
+                ×
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Kategorien-Übersicht: Wie der Cortex kategorisiert */}
+      {/* Wie der Cortex kategorisiert (exakt die 2-spaltige Live-Bestands-Ansicht) */}
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
@@ -212,237 +316,260 @@ export function UebersichtTab({
             </p>
           </div>
         </div>
+
         <div className="cw-spalten-2">
           <div className="cw-subkarte">
             <h4>Playbook-Kategorien (Delta-Bausteine)</h4>
             <div className="cw-kat-grid">
-              {(
-                [
-                  ["gold", "G1 Gold-Kern (fest)", zaehleEbene("gold"), "App-Release"],
-                  ["modus", "Modus-Bausteine", zaehleEbene("modus"), "Lektion/Übung/VO"],
-                  ["fach", "G4 Fach-Cortex", zaehleEbene("fach"), "Optik · Ana3 · QM"],
-                  ["persoenlich", "G3 Persönlicher Stil", zaehleEbene("persoenlich"), "global · Vault"],
-                  ["modell", "G3 Modell-Zusatz", zaehleEbene("modell"), "Claude · Gemini"],
-                ] as const
-              ).map(([eb, name, zahl, hinweis]) => (
-                <button
-                  key={eb}
-                  type="button"
-                  className="cw-kat-chip"
-                  onClick={() => onOeffnePlaybookEbene(eb)}
-                >
-                  <div className="cw-zeile-abstand">
-                    <strong>{name}</strong>
-                    <span className="cw-pille cw-pille-info">{zahl} aktiv</span>
-                  </div>
-                  <span className="cw-klein cw-muted">{hinweis}</span>
-                </button>
-              ))}
+              <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("gold")}>
+                <div className="cw-zeile-abstand">
+                  <strong>G1 Gold-Kern (fest)</strong>
+                  <span className="cw-pille cw-pille-info">{aktivGold} aktiv</span>
+                </div>
+                <span className="cw-klein cw-muted">App-Release</span>
+              </button>
+              <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("modus")}>
+                <div className="cw-zeile-abstand">
+                  <strong>Modus-Bausteine</strong>
+                  <span className="cw-pille cw-pille-info">{aktivModus} aktiv</span>
+                </div>
+                <span className="cw-klein cw-muted">Lektion/Übung/VO</span>
+              </button>
+              <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("fach")}>
+                <div className="cw-zeile-abstand">
+                  <strong>G4 Fach-Cortex</strong>
+                  <span className="cw-pille cw-pille-info">{aktivFach} aktiv</span>
+                </div>
+                <span className="cw-klein cw-muted">Optik · Ana3 · QM</span>
+              </button>
+              <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("persoenlich")}>
+                <div className="cw-zeile-abstand">
+                  <strong>G3 Persönlicher Stil</strong>
+                  <span className="cw-pille cw-pille-ok">{aktivPers} aktiv</span>
+                </div>
+                <span className="cw-klein cw-muted">global · Vault</span>
+              </button>
+              <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("modell")}>
+                <div className="cw-zeile-abstand">
+                  <strong>G3 Modell-Zusatz</strong>
+                  <span className="cw-pille cw-pille-info">{aktivModell} aktiv</span>
+                </div>
+                <span className="cw-klein cw-muted">Claude · Gemini</span>
+              </button>
             </div>
           </div>
 
           <div className="cw-subkarte">
             <h4>Kachel-Vorlagen nach kognitiver Funktion ({katalog.length} Grundmuster)</h4>
             <div className="cw-kat-grid">
-              {gruppenZahlen.map(([gruppeName, anzahl]) => (
-                <button key={gruppeName} type="button" className="cw-kat-chip" onClick={onOeffneVorlagen}>
-                  <div className="cw-zeile-abstand">
-                    <strong>{gruppeName}</strong>
-                    <span className="cw-pille cw-pille-ok">{anzahl} Typen</span>
-                  </div>
-                  <span className="cw-klein cw-muted">Top-3-Code-Router fähig</span>
-                </button>
-              ))}
+              {GRUPPEN_REIHENFOLGE.map((gruppe) => {
+                const anzahl = katalog.filter((v) => v.gruppe === gruppe).length;
+                return (
+                  <button key={gruppe} type="button" className="cw-kat-chip" onClick={onOeffneVorlagen}>
+                    <div className="cw-zeile-abstand">
+                      <strong>{gruppe}</strong>
+                      <span className="cw-pille cw-pille-ok">{anzahl} Typen</span>
+                    </div>
+                    <span className="cw-klein cw-muted">Top-3-Code-Router fähig</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Abschnitt 1: Die 6 Gedächtnisse im Detail */}
+      {/* Die 6 Gedächtnisse im Detail (G1–G6) + Inspektor */}
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Die 6 Gedächtnisse des Cortex (Detail-Inspektor)</h3>
+            <h3>Die 6 Gedächtnisse im Detail (G1–G6)</h3>
             <p className="cw-klein cw-muted">
-              Statt eines großen Prompts trennt der Cortex festes App-Wissen (Repo), persönliches Gedächtnis (Vault) und
-              live gerechnete Lernstände (Logs). Klicke eine Schicht an, um Speicherort, Budget und CX-Anbindung zu sehen.
+              Klick auf eine Kachel zeigt Speicherort, Update-Verhalten, CX-Bezug und echte Beispiele.
             </p>
           </div>
         </div>
 
         <div className="cw-g-grid">
-          {GEDAECHTNISSE.map((g) => {
-            const u = UPDATE_LABEL[g.updateVerhalten];
-            return (
-              <button
-                key={g.id}
-                type="button"
-                className={`cw-g-kachel${aktivG === g.id ? " aktiv" : ""}`}
-                onClick={() => setAktivG(g.id)}
-              >
-                <div className="cw-g-oben">
-                  <span className="cw-g-id">{g.id}</span>
-                  <span className={`cw-pille ${u.klasse}`}>{u.text}</span>
-                </div>
-                <strong>{g.name}</strong>
-                <span className="cw-klein cw-muted">{g.kurz}</span>
-              </button>
-            );
-          })}
+          {GEDAECHTNISSE.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              className={`cw-g-kachel${gewaehltG === g.id ? " aktiv" : ""}`}
+              onClick={() => setGewaehltG(g.id)}
+            >
+              <div className="cw-g-oben">
+                <span className="cw-g-id">{g.id}</span>
+                <span className="cw-pille cw-pille-neutral">{g.cxBezug}</span>
+              </div>
+              <strong>{g.name}</strong>
+              <span className="cw-klein cw-muted">{g.kurz}</span>
+            </button>
+          ))}
         </div>
 
         <div className="cw-inspektor">
           <div className="cw-inspektor-kopf">
             <h4>
-              {gewaehltG.id} · {gewaehltG.name}
+              {gInfo.id} — {gInfo.name}
             </h4>
-            <code className="cw-code-chip">{gewaehltG.cxBezug}</code>
+            <span className="cw-pille cw-pille-info">{gInfo.ort}</span>
           </div>
-          <p>{gewaehltG.beschreibung}</p>
-          <div className="cw-meta-zeile">
-            <span>
-              <strong>Ort:</strong> <code>{gewaehltG.ort}</code>
-            </span>
-            <span>
-              <strong>Budget:</strong> {gewaehltG.budgetHinweis}
-            </span>
+          <p className="cw-klein">
+            <strong>Kurz gesagt (Alltag):</strong> {gInfo.alltagKurz}
+          </p>
+          <p className="cw-klein cw-muted">
+            <strong>Wo trainiere / ändere ich das?</strong> {gInfo.woTrainieren}
+          </p>
+          <div className="cw-aktionen">
+            {gInfo.id === "G1" && onStartAdminAbBereich && (
+              <>
+                <button
+                  type="button"
+                  className="cw-knopf cw-knopf-primaer"
+                  onClick={() => onStartAdminAbBereich("regie")}
+                >
+                  In Admin-A/B: Wann / Wo / Wie trainieren →
+                </button>
+                <button
+                  type="button"
+                  className="cw-knopf"
+                  onClick={() => onStartAdminAbBereich("minilektion")}
+                >
+                  Minilektionen (G1+G2) trainieren →
+                </button>
+              </>
+            )}
+            {gInfo.id === "G2" && (
+              <>
+                {onStartAdminAbBereich && (
+                  <button
+                    type="button"
+                    className="cw-knopf cw-knopf-primaer"
+                    onClick={() => onStartAdminAbBereich("kacheln")}
+                  >
+                    In Admin-A/B: Einzel-Kacheln trainieren →
+                  </button>
+                )}
+                <button type="button" className="cw-knopf" onClick={onOeffneVorlagen}>
+                  Vorlagen-Katalog ansehen →
+                </button>
+              </>
+            )}
+            {gInfo.id === "G3" && (
+              <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
+                Im Gehirn: Individuelles A/B (Dein Stil) öffnen →
+              </button>
+            )}
+            {gInfo.id === "G4" && (
+              <button type="button" className="cw-knopf" onClick={() => onOeffnePlaybookEbene("fach")}>
+                Fach-Regeln im Playbook ansehen →
+              </button>
+            )}
+            {gInfo.id === "G5" && thema && (
+              <button type="button" className="cw-knopf" onClick={() => onOeffneAssemblerFuer(thema.id)}>
+                Aktuellen Stand im Live-Assembler prüfen →
+              </button>
+            )}
+            {gInfo.id === "G6" && (
+              <button type="button" className="cw-knopf" onClick={onOeffneReflector}>
+                Curator-Diffs &amp; Verlauf öffnen →
+              </button>
+            )}
+          </div>
+          <p className="cw-klein">{gInfo.beschreibung}</p>
+          <div className="cw-klein cw-muted">
+            <strong>Budget / Schutz:</strong> {gInfo.budgetHinweis}
           </div>
           <ul className="cw-liste">
-            {gewaehltG.beispielEintraege.map((e) => (
+            {gInfo.beispielEintraege.map((e) => (
               <li key={e}>{e}</li>
             ))}
           </ul>
         </div>
       </section>
 
-      {/* Abschnitt 2: Wie der Cortex nach Fach & Thema gruppiert (CX2 cortex_frage) */}
-      <section className="cw-karte">
-        <div className="cw-kopf">
-          <div>
-            <h3>Themen- &amp; Hänger-Gruppierung (Langzeit · 7-Tage-Kurzzeit · Kürzen/Streichen)</h3>
-            <p className="cw-klein cw-muted">
-              Deterministisch im Rust-Kern aus <code>cortex_frage(thema)</code> (CX2) und <code>cortexe/</code> (CX1) gerechnet.
-              Kein Knoten-Spinnennetz, sondern direkte Lern-Steuerung für den Tutor.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="cw-knopf cw-knopf-primaer"
-            onClick={() => onOeffneAssemblerFuer(thema.id)}
-          >
-            Im Live-Assembler testen →
-          </button>
-        </div>
-
-        <div className="cw-themen-tabs" role="tablist" aria-label="Cortex-Themen">
-          {themen.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={t.id === thema.id}
-              className={`cw-thema-chip${t.id === thema.id ? " aktiv" : ""}`}
-              onClick={() => setAktivThema(t.id)}
-            >
-              <span className="cw-klein cw-muted">{t.fachName}</span>
-              <strong>{t.titel}</strong>
-              <span className={`cw-pille cw-prio-${t.pruefungsrelevanz}`}>Prüfung: {t.pruefungsrelevanz}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="cw-thema-detail">
-          <div className="cw-thema-meta">
-            <span><strong>Hauptskript:</strong> {thema.hauptskript}</span>
-            <span><strong>Prüfer:</strong> {thema.pruefer}</span>
-            <span><strong>Hilfsmittel:</strong> {thema.hilfsmittel}</span>
-            <span><strong>Altprüfungen:</strong> {thema.altpruefungenText}</span>
-          </div>
-
-          <div className="cw-fuehrung-box">
+      {/* Themen-Stand (G5) + Direkt-Sprung in Live-Assembler */}
+      {thema && fuehrung && (
+        <section className="cw-karte">
+          <div className="cw-kopf">
             <div>
-              <span className="cw-klein cw-muted">Automatischer Führungs-Grad (Sweller Expertise Reversal)</span>
-              <strong>{fuehrung.titel}</strong>
+              <h3>Fächer &amp; aktueller Themen-Stand (G4 + G5)</h3>
+              <p className="cw-klein cw-muted">
+                Langzeit-Stand, 7-Tage-Kurzzeit-Check, Hänger und daraus berechneter Sweller-Führungsgrad.
+              </p>
             </div>
-            <p className="cw-klein">{fuehrung.begruendung}</p>
+            <button type="button" className="cw-knopf cw-knopf-primaer" onClick={() => onOeffneAssemblerFuer(thema.id)}>
+              Im Live-Assembler prüfen →
+            </button>
           </div>
 
-          <div className="cw-spalten-3">
-            <div className="cw-subkarte">
-              <h4>Langzeit-Stand</h4>
-              <div className="cw-klein"><strong>Sitzt ({thema.langzeit.sitzt.length}):</strong></div>
-              <ul className="cw-liste cw-liste-ok">
-                {thema.langzeit.sitzt.map((s) => <li key={s}>{s}</li>)}
-              </ul>
-              <div className="cw-klein"><strong>Wackelt / Nachfragen:</strong></div>
-              <ul className="cw-liste">
-                {thema.langzeit.nachfragen.map((s) => <li key={s}>{s}</li>)}
-              </ul>
-              <div className="cw-klein"><strong>Fehlt noch:</strong></div>
-              <ul className="cw-liste cw-liste-warn">
-                {thema.langzeit.fehlt.map((s) => <li key={s}>{s}</li>)}
-              </ul>
+          <div className="cw-themen-tabs">
+            {themen.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`cw-thema-chip${t.id === thema.id ? " aktiv" : ""}`}
+                onClick={() => setGewaehltThemaId(t.id)}
+              >
+                <div className="cw-zeile-abstand">
+                  <strong>{t.fachName}</strong>
+                  <span className={`cw-pille cw-prio-${t.pruefungsrelevanz}`}>{t.pruefungsrelevanz}</span>
+                </div>
+                <span className="cw-klein cw-muted">{t.titel}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="cw-thema-detail">
+            <div className="cw-thema-meta">
+              <span><strong>Skriptum:</strong> {thema.hauptskript}</span>
+              <span><strong>Altprüfungen:</strong> {thema.altpruefungenText}</span>
+              <span><strong>Hilfsmittel:</strong> {thema.hilfsmittel}</span>
             </div>
 
-            <div className="cw-subkarte">
-              <h4>Kurzzeit (letzte 7 Tage)</h4>
-              <p className="cw-klein cw-muted">{thema.kurzzeit7Tage.letzteEinheit}</p>
-              <div className="cw-klein"><strong>Gerade geübt:</strong></div>
-              <ul className="cw-liste">
-                {thema.kurzzeit7Tage.geradeGeuebt.map((s) => <li key={s}>{s}</li>)}
-              </ul>
-              <div className="cw-klein"><strong>Nachgeprüft fehlt (vb_messung):</strong></div>
-              <ul className="cw-liste cw-liste-warn">
-                {thema.kurzzeit7Tage.nachgeprueftFehlt.length > 0 ? (
-                  thema.kurzzeit7Tage.nachgeprueftFehlt.map((s) => <li key={s}>{s}</li>)
-                ) : (
-                  <li className="cw-muted">Keine offenen Lücken</li>
-                )}
-              </ul>
-              <div className="cw-klein"><strong>Beobachtung:</strong></div>
-              <ul className="cw-liste">
-                {thema.kurzzeit7Tage.beobachtet.map((s) => <li key={s}>{s}</li>)}
-              </ul>
+            <div className="cw-fuehrung-box">
+              <strong>Sweller-Führungsgrad (Auto): {fuehrung.titel}</strong>
+              <span className="cw-klein">{fuehrung.begruendung}</span>
             </div>
 
-            <div className="cw-subkarte">
-              <h4>Was wirkt · Hänger · Kürzen</h4>
-              <div className="cw-klein"><strong>Was wirkt:</strong></div>
-              <p className="cw-klein">{thema.langzeit.wasWirkt}</p>
-              <div className="cw-klein"><strong>Hänger:</strong></div>
-              {thema.haenger.length > 0 ? (
-                <ul className="cw-liste cw-liste-warn">
-                  {thema.haenger.map((h) => (
-                    <li key={h.text}>
-                      {h.text} <span className="cw-pille cw-pille-warn">{h.anzahl}× · {h.vorlageKey}</span>
-                    </li>
+            <div className="cw-spalten-3">
+              <div className="cw-subkarte">
+                <h4>Sitzt sicher (Langzeit)</h4>
+                <ul className="cw-liste cw-liste-ok">
+                  {thema.langzeit.sitzt.map((s) => (
+                    <li key={s}>{s}</li>
                   ))}
                 </ul>
-              ) : (
-                <p className="cw-klein cw-muted">Keine aktuellen Hänger.</p>
-              )}
-              {thema.ursache && (
-                <p className="cw-klein">
-                  <strong>Ursache (KW13):</strong> {thema.ursache}
-                </p>
-              )}
-              <div className="cw-klein"><strong>Kürzen / Streichen:</strong></div>
-              <ul className="cw-liste cw-liste-ok">
-                {thema.kuerzenStreichen.map((k) => <li key={k}>{k}</li>)}
-              </ul>
+              </div>
+              <div className="cw-subkarte">
+                <h4>Fehlt / nachfragen</h4>
+                <ul className="cw-liste cw-liste-warn">
+                  {thema.langzeit.fehlt.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="cw-subkarte">
+                <h4>Kürzen / Streichen</h4>
+                <ul className="cw-liste">
+                  {thema.kuerzenStreichen.map((k) => (
+                    <li key={k}>{k}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Abschnitt 3: Zugriffsmatrix */}
+      {/* Zugriffs-Matrix */}
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Zugriffsmatrix: Wer darf welches Gedächtnis lesen, vorschlagen oder ändern?</h3>
+            <h3>Wer darf was fragen &amp; ändern? (Zugriffs-Matrix)</h3>
             <p className="cw-klein cw-muted">
-              Harte Grenze im Code: Der laufende Tutor darf nie sein eigenes Playbook umschreiben — Pflege passiert immer
-              entkoppelt über Reflector/Curator + Diff.
+              Klare Rollentrennung zwischen Rust-Assembler, Tutor-KI, Reflector/Curator und dir.
             </p>
           </div>
         </div>
@@ -456,7 +583,7 @@ export function UebersichtTab({
                 <th>G3 Global</th>
                 <th>G4 Fach</th>
                 <th>G5 Stand</th>
-                <th>G6 Pflege-Log</th>
+                <th>G6 Pflege</th>
               </tr>
             </thead>
             <tbody>

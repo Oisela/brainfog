@@ -265,10 +265,10 @@
   border-radius: var(--r-xs);
 }
 
-/* UI5: the solution after a miss is the word he types off; it stands in reading size, not as a label. */
+/* Compact word-replacement tooltip above a misspelling (slim & calm, not oversized). */
 .cm-tooltip.schreib-tipp:not(.frage) {
-  padding: var(--s1) var(--s3);
-  font: 600 var(--t-xl) / var(--lh-xl) var(--sans);
+  padding: 2px 7px;
+  font: 600 var(--t-s) / var(--lh-s) var(--sans);
 }
 
 /* ---- The margin (A5): the assignment and the words to practise, beside the page ---- */
@@ -350,13 +350,13 @@
   color: var(--muted);
 }
 
-/* UI5: the word to practise in reading size, as on the page after a miss. */
+/* Compact practice word sizing inside the writing coach sidebar. */
 .ueben-wort {
   margin: 0;
-  font: 600 var(--t-xl) / var(--lh-xl) var(--sans);
+  font: 600 var(--t-m) / var(--lh-m) var(--sans);
 }
 .ueben-eingabe {
   flex: 1;
   min-width: 0;
-  font-size: var(--t-xl);
+  font-size: var(--t-m);
 }

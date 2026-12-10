@@ -95,11 +95,11 @@ describe("which entries the list shows", () => {
     expect(offeneAusgaben(null, nichts, DATEN).map((a) => a.version)).toEqual(["0.4.0", "0.2.0"]);
   });
 
-  it("knows views and settings pages as targets, nothing else", () => {
-    expect(zielAuf("einstellungen/mcp")).toEqual({ ansicht: "einstellungen", seite: "mcp" });
+  it("knows views and settings pages as targets (including legacy aliases), nothing else", () => {
+    expect(zielAuf("einstellungen/mcp")).toEqual({ ansicht: "einstellungen", seite: "verbindungen" });
     expect(zielAuf("bau/ideen")).toEqual({ ansicht: "bau", bauSeite: "ideen" });
-    expect(zielAuf("einstellungen/feedback")).toBeNull();
-    expect(zielAuf("#einstellungen/daten")).toEqual({ ansicht: "einstellungen", seite: "daten" });
+    expect(zielAuf("einstellungen/feedback")).toEqual({ ansicht: "einstellungen", seite: "feedback" });
+    expect(zielAuf("#einstellungen/daten")).toEqual({ ansicht: "einstellungen", seite: "dateien" });
     expect(zielAuf("faecher")).toEqual({ ansicht: "faecher" });
     expect(zielAuf(undefined)).toBeNull();
     expect(zielAuf("einstellungen/gibtsnicht")).toBeNull();
@@ -336,7 +336,7 @@ describe("Was ist neu under Einstellungen › Über", () => {
     await einstellungen();
     await act(async () => zeigen("Feedback überall").click());
     await warte();
-    expect(ziel.querySelector('[role="tabpanel"]')!.getAttribute("data-seite")).toBe("daten");
+    expect(ziel.querySelector('[role="tabpanel"]')!.getAttribute("data-seite")).toBe("dateien");
     expect(geheZu).not.toHaveBeenCalled();
 
     await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="einstellungen-ueber"]')!.click());
