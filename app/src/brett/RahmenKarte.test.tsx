@@ -30,13 +30,20 @@ const KAPUTT = "01KAPVTTAFE0000000000000KK";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The camera is the browser's business; the test says which card is in view.
-const imBlick = new Map<Element, (ja: boolean) => void>();
+const imBlick = new Map<Element, (eintraege: boolean | { isIntersecting: boolean }[]) => void>();
+const beobachterOptionen = new Map<Element, IntersectionObserverInit | undefined>();
 vi.stubGlobal(
   "IntersectionObserver",
   class {
-    constructor(private melde: (e: { isIntersecting: boolean }[]) => void) {}
+    constructor(
+      private melde: (e: { isIntersecting: boolean }[]) => void,
+      private optionen?: IntersectionObserverInit,
+    ) {}
     observe(el: Element) {
-      imBlick.set(el, (ja) => this.melde([{ isIntersecting: ja }]));
+      beobachterOptionen.set(el, this.optionen);
+      imBlick.set(el, (eintraege) =>
+        this.melde(typeof eintraege === "boolean" ? [{ isIntersecting: eintraege }] : eintraege),
+      );
     }
     disconnect() {}
   },
@@ -63,6 +70,7 @@ describe("Karten tafel und applet", () => {
     await act(async () => root.unmount());
     box.remove();
     imBlick.clear();
+    beobachterOptionen.clear();
   });
 
   const zeige = (elemente: BrettLiegend[]) => act(async () => root.render(<BrettFlaeche stand={brett(elemente)} />));
@@ -175,5 +183,20 @@ describe("Karten tafel und applet", () => {
     expect(down.defaultPrevented).toBe(true);
     expect(aux.defaultPrevented).toBe(true);
     expect(welt.style.transform).not.toBe(vor);
+  });
+
+  it("keeps a half-screen rootMargin buffer and uses the latest batched entry at the viewport edge (AB2)", async () => {
+    await zeige([karte("tafel", "k1", "01T1")]);
+    expect(beobachterOptionen.get(k("k1"))).toEqual({ rootMargin: "50%" });
+    await sicht("k1", true);
+    const rahmenVorher = k("k1").querySelector("[data-testid=rahmen]");
+    expect(rahmenVorher).not.toBeNull();
+    // Batched edge jitter (out then immediately back in) must use the latest entry and keep the frame mounted.
+    await act(async () => imBlick.get(k("k1"))!([{ isIntersecting: false }, { isIntersecting: true }]));
+    expect(lebend()).toEqual(["k1"]);
+    expect(k("k1").querySelector("[data-testid=rahmen]")).toBe(rahmenVorher);
+    // Out-of-view batched transition (in then out) must still rest the card.
+    await act(async () => imBlick.get(k("k1"))!([{ isIntersecting: true }, { isIntersecting: false }]));
+    expect(lebend()).toEqual([]);
   });
 });
