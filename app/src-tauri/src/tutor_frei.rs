@@ -70,6 +70,8 @@ pub struct FreiKontext {
     pub stift: Option<StiftBild>,
     /// What "Frage dazu" points at: element ID and place, never shown to him (finding 6).
     pub bezug: Option<String>,
+    /// Active structured Tutor workspace location (Lektion column, Übung Lösungsblatt, or Whiteboard).
+    pub struktur: Option<String>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -212,6 +214,17 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
             "Bezug seiner Frage (zeile ab 0 gezählt): {}\n",
             b.trim()
         ));
+    }
+    if let Some(s) = &k.struktur {
+        let s: String = s
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_STIFT_ORT)
+            .collect();
+        let s = s.trim();
+        if !s.is_empty() {
+            t.push_str(&format!("Struktur-Ansicht: {s}\n"));
+        }
     }
     t
 }
@@ -1907,6 +1920,7 @@ mod tests {
             zwischenfrage: None,
             stift: None,
             bezug: None,
+            struktur: None,
             modell: None,
         };
         let t = kontext_text(&v, &k);
@@ -3080,5 +3094,19 @@ mod tests {
             lern_core::buehne::befehle_nach(&vault, None).unwrap().len(),
             1
         );
+    }
+
+    #[test]
+    fn kontext_text_includes_sanitized_struktur_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let k = FreiKontext {
+            ansicht: "tutor".into(),
+            struktur: Some("Lektion · Optik · Spalte 2/5\n\x07".into()),
+            ..Default::default()
+        };
+        let text = kontext_text(&vault, &k);
+        assert!(text.contains("Struktur-Ansicht: Lektion · Optik · Spalte 2/5\n"));
+        assert!(!text.contains('\x07'));
     }
 }

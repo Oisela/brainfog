@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+import { neueId, tauriBrettApi, type BrettApi, type BrettEreignis } from "../brett/api";
+import { EINHEIT } from "../brett/geometrie";
 import { Text } from "../brett/karten";
+import { eigenerText } from "../brett/stand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
-import type { Werkzeug } from "../brett/werkzeug";
+import { eigeneFormel, strich, type Werkzeug } from "../brett/werkzeug";
 
 export interface WbKachelItem {
   id: string;
@@ -84,6 +87,8 @@ export function UebersichtsWhiteboard({
   items,
   kanten = [],
   kopfRechts,
+  brettId = null,
+  api = tauriBrettApi,
 }: {
   titel: string;
   untertitel: string;
@@ -91,8 +96,17 @@ export function UebersichtsWhiteboard({
   items: readonly WbKachelItem[];
   kanten?: readonly WbKante[];
   kopfRechts: ReactNode;
+  brettId?: string | null;
+  api?: Pick<BrettApi, "anhaengen">;
 }) {
   const flaecheRef = useRef<HTMLDivElement>(null);
+  const schreibeBrett = useCallback(
+    (ereignis: BrettEreignis | null) => {
+      if (!brettId || !ereignis) return;
+      void api.anhaengen(brettId, ereignis).catch(() => {});
+    },
+    [api, brettId],
+  );
   const [werkzeug, setWerkzeug] = useState<Werkzeug>("schieben");
   const [cam, setCam] = useState<{ x: number; y: number; zoom: number }>({ x: 32, y: 28, zoom: 0.65 });
   const [pos, setPos] = useState<Record<string, { x: number; y: number }>>(() =>
@@ -240,7 +254,7 @@ export function UebersichtsWhiteboard({
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
-      setAktSpur({ id: `sp-${Date.now()}`, art: werkzeug, punkte: [p] });
+      setAktSpur({ id: neueId(), art: werkzeug, punkte: [p] });
       return;
     }
 
@@ -248,24 +262,29 @@ export function UebersichtsWhiteboard({
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
-      setAktPfeil({ id: `pf-${Date.now()}`, x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+      setAktPfeil({ id: neueId(), x1: p.x, y1: p.y, x2: p.x, y2: p.y });
       return;
     }
 
     if ((werkzeug === "text" || werkzeug === "formel") && !ziel?.closest("input, textarea, button")) {
       e.preventDefault();
       const p = zuWelt(e.clientX, e.clientY);
+      const id = neueId();
+      const inhalt = werkzeug === "formel" ? "\\tan(\\alpha_B) = \\frac{n_2}{n_1}" : "Eigene Notiz …";
       merkeSnapshot();
       setNotizen((prev) => [
         ...prev,
         {
-          id: `nt-${Date.now()}`,
+          id,
           art: werkzeug,
           x: p.x,
           y: p.y,
-          inhalt: werkzeug === "formel" ? "\\tan(\\alpha_B) = \\frac{n_2}{n_1}" : "Eigene Notiz …",
+          inhalt,
         },
       ]);
+      schreibeBrett(
+        werkzeug === "formel" ? eigeneFormel(inhalt, p.x, p.y, id) : eigenerText(inhalt, p.x, p.y, id),
+      );
       setWerkzeug("schieben");
     }
   };
@@ -303,12 +322,29 @@ export function UebersichtsWhiteboard({
     if (aktSpur) {
       merkeSnapshot();
       setSpuren((prev) => [...prev, aktSpur]);
+      schreibeBrett(
+        strich(
+          aktSpur.punkte.map((pt) => [pt.x, pt.y]),
+          aktSpur.id,
+        ),
+      );
       setAktSpur(null);
     }
     if (aktPfeil) {
       if (Math.hypot(aktPfeil.x2 - aktPfeil.x1, aktPfeil.y2 - aktPfeil.y1) > 12) {
         merkeSnapshot();
         setPfeile((prev) => [...prev, aktPfeil]);
+        schreibeBrett({
+          art: "brett_lege",
+          wer: "ich",
+          element: {
+            art: "pfeil",
+            id: aktPfeil.id,
+            von: [Math.round(aktPfeil.x1 / EINHEIT), Math.round(aktPfeil.y1 / EINHEIT)],
+            nach: [Math.round(aktPfeil.x2 / EINHEIT), Math.round(aktPfeil.y2 / EINHEIT)],
+            spitze: true,
+          },
+        });
       }
       setAktPfeil(null);
     }
@@ -328,18 +364,21 @@ export function UebersichtsWhiteboard({
     if (werkzeug !== "radierer") return;
     merkeSnapshot();
     setSpuren((prev) => prev.filter((s) => s.id !== id));
+    schreibeBrett({ art: "brett_weg", wer: "ich", id });
   };
 
   const loeschePfeil = (id: string) => {
     if (werkzeug !== "radierer") return;
     merkeSnapshot();
     setPfeile((prev) => prev.filter((p) => p.id !== id));
+    schreibeBrett({ art: "brett_weg", wer: "ich", id });
   };
 
   const loescheNotiz = (id: string) => {
     if (werkzeug !== "radierer") return;
     merkeSnapshot();
     setNotizen((prev) => prev.filter((n) => n.id !== id));
+    schreibeBrett({ art: "brett_weg", wer: "ich", id });
   };
 
   const zoomProzent = Math.round(cam.zoom * 100);
@@ -520,6 +559,10 @@ export function UebersichtsWhiteboard({
                     onChange={(e) =>
                       setNotizen((prev) => prev.map((x) => (x.id === n.id ? { ...x, inhalt: e.target.value } : x)))
                     }
+                    onBlur={(e) => {
+                      const t = e.target.value.trim().replace(/^\$([^]*)\$$/, "$1").trim();
+                      if (t) schreibeBrett({ art: "brett_aendere", wer: "ich", id: n.id, felder: { formel: `$${t}$` } });
+                    }}
                   />
                 </>
               ) : (
@@ -530,6 +573,10 @@ export function UebersichtsWhiteboard({
                   onChange={(e) =>
                     setNotizen((prev) => prev.map((x) => (x.id === n.id ? { ...x, inhalt: e.target.value } : x)))
                   }
+                  onBlur={(e) => {
+                    const t = e.target.value.trim();
+                    if (t) schreibeBrett({ art: "brett_aendere", wer: "ich", id: n.id, felder: { text: t } });
+                  }}
                 />
               )}
             </div>

@@ -307,7 +307,18 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const vorlage = useRef<{ text: string; kennung: string } | null>(null);
   const listeId = useId();
   // Read when sent: the step on the board moves without this bar rendering.
-  const kontext = (stift: StiftBild | null) => ({ ansicht, fach, blatt, brett: gezeigtesBrett(), datei: offeneDatei(), stift });
+  const kontext = (stift: StiftBild | null) => {
+    const struktur = ansicht === "tutor" ? strukturKontextText(strukturBus.stand()) : null;
+    return {
+      ansicht,
+      fach,
+      blatt,
+      brett: gezeigtesBrett(),
+      datei: offeneDatei(),
+      stift,
+      ...(struktur ? { struktur } : {}),
+    };
+  };
   const stand = z.stand;
   const bereit = !!stand?.bereit;
   const laeuft = z.frage !== null;

@@ -46,6 +46,8 @@ export interface FreiKontext {
   stift?: StiftBild | null;
   /** What "Frage dazu" points at (`kennung`), sent unseen beside the question (finding 6). */
   bezug?: string;
+  /** Active structured Tutor workspace location (`strukturKontextText`). */
+  struktur?: string | null;
 }
 
 let offen: string | null = null;
