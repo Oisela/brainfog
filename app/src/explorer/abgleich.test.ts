@@ -19,13 +19,117 @@ describe("abgleichText", () => {
   });
 
   it("is red for failed steps and for a sync that could not start", () => {
-    const zwei = { ...ergebnis, fehler: [{ schritt: "drive", text: "x" }, { schritt: "gedaechtnis", text: "y" }] };
+    const zwei = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "x",
+          ursache: "unbekannt" as const,
+          grund: "Google Drive konnte nicht abgeglichen werden.",
+          schritt_danach: "Erneut versuchen oder Details ansehen.",
+        },
+        {
+          schritt: "gedaechtnis",
+          text: "y",
+          ursache: "unbekannt" as const,
+          grund: "Das Gedächtnis konnte nicht abgeglichen werden.",
+          schritt_danach: "Erneut versuchen oder Details ansehen.",
+        },
+      ],
+    };
     expect(abgleichText({ laeuft: false, ergebnis: zwei, fehler: null }, jetzt)).toMatchObject({
       text: "Fehler: Google Drive, Gedächtnis",
       fehler: true,
+      gruende: ["Google Drive konnte nicht abgeglichen werden.", "Das Gedächtnis konnte nicht abgeglichen werden."],
+      details: "Google Drive: x\nGedächtnis: y",
     });
-    expect(abgleichText({ laeuft: false, ergebnis: null, fehler: "Kein Vault" }, jetzt)).toMatchObject({ fehler: true, titel: "Kein Vault" });
+    expect(abgleichText({ laeuft: false, ergebnis: null, fehler: "Kein Vault" }, jetzt)).toMatchObject({
+      fehler: true,
+      titel: "Kein Vault",
+      gruende: ["Der Abgleich konnte nicht gestartet werden."],
+      details: "Kein Vault",
+    });
     expect(abgleichText({ laeuft: true, ergebnis: null, fehler: "alt" }, jetzt)?.text).toBe("Gleicht ab …");
+  });
+
+  it("exposes plain reasons, settings target, and hides Details for known causes", () => {
+    const offline = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "no such host",
+          ursache: "kein_netz" as const,
+          grund: "Keine Verbindung zum Internet.",
+          schritt_danach: "Verbindung prüfen und erneut versuchen.",
+        },
+        {
+          schritt: "gedaechtnis",
+          text: "Could not resolve host",
+          ursache: "kein_netz" as const,
+          grund: "Keine Verbindung zum Internet.",
+          schritt_danach: "Verbindung prüfen und erneut versuchen.",
+        },
+      ],
+    };
+    const rOffline = abgleichText({ laeuft: false, ergebnis: offline, fehler: null }, jetzt);
+    expect(rOffline).toMatchObject({
+      text: "Fehler: Google Drive, Gedächtnis",
+      fehler: true,
+      gruende: ["Keine Verbindung zum Internet."],
+      schritt: "Verbindung prüfen und erneut versuchen.",
+    });
+    expect(rOffline?.einstellungen).toBeUndefined();
+    expect(rOffline?.details).toBeUndefined();
+
+    const authDrive = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "invalid_grant",
+          ursache: "anmeldung_abgelaufen" as const,
+          grund: "Anmeldung bei Google abgelaufen.",
+          schritt_danach: "In Einstellungen › Dateien neu verbinden.",
+        },
+      ],
+    };
+    const rAuthDrive = abgleichText({ laeuft: false, ergebnis: authDrive, fehler: null }, jetzt);
+    expect(rAuthDrive).toMatchObject({
+      gruende: ["Anmeldung bei Google abgelaufen."],
+      schritt: "In Einstellungen › Dateien neu verbinden.",
+      einstellungen: "dateien",
+    });
+    expect(rAuthDrive?.details).toBeUndefined();
+
+    const authGit = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "gedaechtnis",
+          text: "Authentication failed",
+          ursache: "anmeldung_abgelaufen" as const,
+          grund: "Anmeldung für das Gedächtnis abgelaufen.",
+          schritt_danach: "In Einstellungen › Daten neu anmelden.",
+        },
+      ],
+    };
+    expect(abgleichText({ laeuft: false, ergebnis: authGit, fehler: null }, jetzt)?.einstellungen).toBe("daten");
+
+    const ordner = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "directory not found",
+          ursache: "ordner_fehlt" as const,
+          grund: "Ein eingerichteter Ordner wurde nicht gefunden.",
+          schritt_danach: "In Einstellungen › Dateien prüfen.",
+        },
+      ],
+    };
+    expect(abgleichText({ laeuft: false, ergebnis: ordner, fehler: null }, jetzt)?.einstellungen).toBe("dateien");
   });
 
   it("shows the running step and how many files are read", () => {

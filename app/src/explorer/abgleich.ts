@@ -65,17 +65,58 @@ export async function abgleichen(api: Pick<ExplorerApi, "abgleichen">, beimStart
   window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
 }
 
+/** What the Explorer shows for the sync symbol and (on failure) the box below it. */
+export interface AbgleichHinweis {
+  text: string;
+  titel: string;
+  fehler: boolean;
+  /** Plain German reason(s) shown below the red line, never raw stderr. */
+  gruende?: string[];
+  /** Plain German next step(s) from the core. */
+  schritt?: string;
+  /** Settings page that fixes the cause, if any. */
+  einstellungen?: "dateien" | "daten";
+  /** Raw error text for the expandable "Details" (unknown or unstarted errors only). */
+  details?: string;
+}
+
+function einstellungenZiel(fehler: Abgleich["fehler"]): "dateien" | "daten" | undefined {
+  if (fehler.some((f) => f.ursache === "ordner_fehlt" || (f.ursache === "anmeldung_abgelaufen" && f.schritt !== "gedaechtnis"))) {
+    return "dateien";
+  }
+  if (fehler.some((f) => f.ursache === "anmeldung_abgelaufen" && f.schritt === "gedaechtnis")) {
+    return "daten";
+  }
+  return undefined;
+}
+
 /** The line beside the symbol: `fehler` is shown red. `null`: nothing synced yet. */
-export function abgleichText(s: AbgleichStand, jetzt: Date): { text: string; titel: string; fehler: boolean } | null {
+export function abgleichText(s: AbgleichStand, jetzt: Date): AbgleichHinweis | null {
   if (s.laeuft) return { text: laufText(s.schritt), titel: "Google Drive, Gedächtnis, Ordner", fehler: false };
-  if (s.fehler) return { text: "Abgleich fehlgeschlagen", titel: s.fehler, fehler: true };
+  if (s.fehler) {
+    return {
+      text: "Abgleich fehlgeschlagen",
+      titel: s.fehler,
+      fehler: true,
+      gruende: ["Der Abgleich konnte nicht gestartet werden."],
+      schritt: "Erneut versuchen oder Details ansehen.",
+      details: s.fehler,
+    };
+  }
   const a = s.ergebnis;
   if (!a) return null;
   if (a.fehler.length) {
+    const unbekannte = a.fehler.filter((f) => f.ursache === "unbekannt");
     return {
       text: `Fehler: ${a.fehler.map((f) => SCHRITTE[f.schritt] ?? f.schritt).join(", ")}`,
       titel: a.fehler.map((f) => `${SCHRITTE[f.schritt] ?? f.schritt}: ${f.text}`).join("\n"),
       fehler: true,
+      gruende: [...new Set(a.fehler.map((f) => f.grund))],
+      schritt: [...new Set(a.fehler.map((f) => f.schritt_danach))].join(" "),
+      einstellungen: einstellungenZiel(a.fehler),
+      details: unbekannte.length
+        ? unbekannte.map((f) => `${SCHRITTE[f.schritt] ?? f.schritt}: ${f.text}`).join("\n")
+        : undefined,
     };
   }
   return {
