@@ -84,19 +84,75 @@ export function Rechenzeile({
   const cursor = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const c = cursor.current, r = reihe.current;
-    const bahn = phase && (phase !== "neu" || u?.cursor) ? r?.querySelector(BAHN[phase] ?? ":not(*)") : null;
     if (!c || !r || !phase) return;
     c.className = "brett-rz-cursor";
+
+    const timers: number[] = [];
+    const faktor = tempo.wert();
+    const gesamtMs = MS[phase] / faktor;
+    const a = r.getBoundingClientRect();
+    const k = a.width / r.offsetWidth || 1;
+
+    const lauf = (el: Element, dauerMs: number) => {
+      const b = el.getBoundingClientRect();
+      c.style.cssText = `left: ${(b.left - a.left) / k}px; top: ${(b.top - a.top) / k}px; height: ${b.height / k}px`;
+      c.getBoundingClientRect(); // lay out start before transitioning
+      c.style.transition = `left ${Math.max(80, dauerMs)}ms linear`;
+      c.style.left = `${(b.right - a.left) / k}px`;
+    };
+
+    // Sequential term-by-term marking: cursor sweeps each `.f-weg` one after another and highlights only what it touches.
+    if (phase === "markiert") {
+      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-weg"));
+      if (teile.length === 0) return void (c.style.cssText = "opacity: 0");
+      const proTeil = gesamtMs / teile.length;
+      teile.forEach((el, idx) => {
+        const starte = () => {
+          el.classList.add("f-aktiv");
+          lauf(el, proTeil);
+        };
+        if (idx === 0) starte();
+        else timers.push(window.setTimeout(starte, idx * proTeil));
+      });
+      return () => timers.forEach((t) => window.clearTimeout(t));
+    }
+
+    // Sequential term-by-term deletion: each `.f-weg` fades out one after another instead of vanishing all at once.
+    if (phase === "weg") {
+      c.style.cssText = "opacity: 0";
+      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-weg"));
+      if (teile.length === 0) return;
+      const proTeil = gesamtMs / teile.length;
+      teile.forEach((el, idx) => {
+        el.classList.add("f-aktiv");
+        el.style.animationDelay = `${Math.round(idx * proTeil)}ms`;
+        el.style.animationDuration = `${Math.max(120, Math.round(proTeil))}ms`;
+      });
+      return;
+    }
+
+    // Sequential term-by-term writing: each `.f-neu` writes smoothly left-to-right one after another with the cursor.
+    if (phase === "neu") {
+      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-neu"));
+      if (teile.length === 0) return void (c.style.cssText = "opacity: 0");
+      const proTeil = gesamtMs / teile.length;
+      teile.forEach((el, idx) => {
+        el.style.animationDelay = `${Math.round(idx * proTeil)}ms`;
+        el.style.animationDuration = `${Math.max(160, Math.round(proTeil))}ms`;
+        if (u?.cursor) {
+          const starte = () => lauf(el, proTeil);
+          if (idx === 0) starte();
+          else timers.push(window.setTimeout(starte, idx * proTeil));
+        }
+      });
+      if (!u?.cursor) c.style.cssText = "opacity: 0";
+      return () => timers.forEach((t) => window.clearTimeout(t));
+    }
+
+    const bahn = r.querySelector(BAHN[phase] ?? ":not(*)");
     if (!bahn) return void (c.style.cssText = "opacity: 0");
-    // Measured on screen, at whatever zoom, and set in the line's own pixels.
-    const a = r.getBoundingClientRect(), b = bahn.getBoundingClientRect(), k = a.width / r.offsetWidth || 1;
-    c.style.cssText = `left: ${(b.left - a.left) / k}px; top: ${(b.top - a.top) / k}px; height: ${b.height / k}px`;
-    // Before the new term it waits and blinks; else it runs along what is typed or marked.
-    if (phase === "neu") return void c.classList.add("blinkt");
-    c.getBoundingClientRect(); // the start has to be laid out before it runs
-    c.style.transition = `left ${MS[phase] / tempo.wert()}ms linear`;
-    c.style.left = `${(b.right - a.left) / k}px`;
-  }, [phase]);
+    lauf(bahn, gesamtMs);
+  }, [phase, u]);
 
   if (fehler) {
     return (
