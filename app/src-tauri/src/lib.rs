@@ -30,6 +30,7 @@ use tauri::{Manager, State};
 
 use crate::selbsttest::{Nachweis, Selbsttest};
 
+mod ab_training;
 mod ablage;
 mod anlegen;
 mod aussen;
@@ -2012,6 +2013,9 @@ pub fn run() {
             buehne::anschauen,
             buehne::anschauen_zeigen,
             buehne::ablage_befehl,
+            ab_training::ab_varianten_erzeugen,
+            ab_training::ab_persoenlich_laden,
+            ab_training::ab_persoenlich_speichern,
             abschliessen::brett_aufraeumen,
             abschliessen::brett_alte_anordnung,
             abschliessen::brett_mindmap,
