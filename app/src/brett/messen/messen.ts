@@ -51,6 +51,12 @@ export const messen = {
   async abgeben(key: string, antworten: EinstufungsAntwort[]) {
     const o = offene.find((x) => x.key === key);
     if (!o) return null;
+    if (import.meta.env.DEV && o.id.startsWith("dev-demo-")) {
+      offene = offene.filter((x) => x.key !== key);
+      abgegeben = new Set([...abgegeben, key]);
+      melde();
+      return { fragen: [], fehlt: [], sitzt: [] };
+    }
     const r = await messenApi.abgeben(o.id, o.messung.thema.id, antworten);
     offene = offene.filter((x) => x.key !== key);
     abgegeben = new Set([...abgegeben, key]);

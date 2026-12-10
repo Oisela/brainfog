@@ -7,7 +7,7 @@ import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { plan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { hoereTutorAnfragen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
-import { ZettelAntworten, ZettelKnoepfe, ZettelMarke, ZettelRand } from "./Zettel";
+import { ZettelAntworten, ZettelImTutor, ZettelKnoepfe, ZettelMarke, ZettelRand, ZettelRandAmBrett } from "./Zettel";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { ZettelStand } from "../../../typen/ZettelStand";
@@ -346,5 +346,33 @@ describe("Fragen-Zettel bei Verwirrung (0.8, I2)", () => {
     expect(reiter.textContent).toContain("0 / 1");
     await act(async () => reiter.click());
     expect(wo.querySelector("[data-testid=zettel]")).not.toBeNull();
+  });
+
+  it("moves Vorwissen out of the whiteboard drawer into the collapsible Tutor header", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+        eintrag(2, "Brennweite", { stand: "unsicher" }),
+      ],
+    };
+    tutorBrett.setze({ brett: "B" } as never);
+    await zeige(
+      <>
+        <ZettelRandAmBrett brett="B" />
+        <ZettelImTutor ansicht="tutor" />
+      </>,
+    );
+    expect(wo.querySelector("[data-testid=zettel]")).toBeNull();
+    const imTutor = wo.querySelector("[data-testid=zettel-tutor]")!;
+    expect(imTutor).not.toBeNull();
+    expect(imTutor.textContent).toContain("Vorwissen");
+    expect(imTutor.textContent).toContain("1 / 2");
+    expect(imTutor.querySelector(".zettel-tutor-koerper")).not.toBeNull();
+
+    await act(async () => imTutor.querySelector<HTMLButtonElement>(".zettel-tutor-kopf")!.click());
+    expect(imTutor.querySelector(".zettel-tutor-koerper")).toBeNull();
+    tutorBrett.setze(null);
   });
 });

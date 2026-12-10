@@ -95,13 +95,13 @@
   }
 }
 
-/* A changed line: what goes away is marked (with the cursor), turns red and fades; what is new
-   fades in. Formulas are black, color only for this moment. */
+/* A changed line: each removed term is highlighted as the cursor sweeps it, then fades out sequentially;
+   each new term writes smoothly left-to-right in accent before settling to ink. */
 .brett-rz .f-weg,
 .brett-rz .f-neu {
   border-radius: 4px;
 }
-.ph-markiert .f-weg,
+.ph-markiert .f-weg.f-aktiv,
 .ph-weg .f-weg {
   background: var(--accent-soft);
 }
@@ -109,7 +109,9 @@
   animation: formel-aus calc(400ms * var(--tempo-k, 1)) ease forwards;
 }
 .ph-neu .f-neu {
-  animation: formel-ein calc(600ms * var(--tempo-k, 1)) ease both;
+  display: inline-block;
+  vertical-align: baseline;
+  animation: formel-ein calc(600ms * var(--tempo-k, 1)) linear both;
 }
 @keyframes formel-aus {
   to {
@@ -119,8 +121,12 @@
 }
 @keyframes formel-ein {
   from {
-    opacity: 0;
+    clip-path: inset(-12px 100% -12px 0);
     color: var(--accent);
+  }
+  to {
+    clip-path: inset(-12px 0 -12px 0);
+    color: inherit;
   }
 }
 
