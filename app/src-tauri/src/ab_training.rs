@@ -382,8 +382,9 @@ pub async fn ab_persoenlich_speichern(
     if let Some(eltern) = pfad.parent() {
         std::fs::create_dir_all(eltern).map_err(|e| e.to_string())?;
     }
-    let text = serde_json::to_string_pretty(&daten).map_err(|e| e.to_string())?;
-    std::fs::write(&pfad, format!("{text}\n")).map_err(|e| e.to_string())?;
+    let mut text = serde_json::to_string_pretty(&daten).map_err(|e| e.to_string())?;
+    text.push('\n');
+    lern_core::atomic::write_atomic(&pfad, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(PERSOENLICH_DATEI.into())
 }
 
