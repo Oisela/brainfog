@@ -5,7 +5,16 @@ import { lies, schreib } from "./speicher";
 // remembered per device and shows in the address (`#einstellungen/<seite>`), so a link or a
 // reload lands on it again.
 
-export type SeiteId = "darstellung" | "lernen" | "daten" | "dateien" | "sprache" | "schreiben" | "verbindungen" | "tutor" | "mcp" | "ueber";
+export type SeiteId =
+  | "darstellung"
+  | "lernen"
+  | "tutor"
+  | "verbindungen"
+  | "dateien"
+  | "feedback"
+  | "ueber";
+
+export type SeitenGruppe = "lernen" | "system" | "app";
 
 /** A page of the settings, or (with its own ids) of the workshop place "Bau". */
 export interface Seite<T extends string = SeiteId> {
@@ -14,33 +23,98 @@ export interface Seite<T extends string = SeiteId> {
   symbol: SymbolName;
   /** One line under the title of the page. */
   kurz: string;
+  /** Optional grouping for the left settings navigation. */
+  gruppe?: SeitenGruppe;
 }
 
 export const SEITEN: readonly Seite[] = [
-  { id: "darstellung", titel: "Darstellung", symbol: "darstellung", kurz: "Aussehen, Schrift und Anordnung. Gilt für dieses Gerät, wirkt sofort." },
-  { id: "lernen", titel: "Lernen", symbol: "lernen", kurz: "Pausen, Tagesobergrenze, Wetter und Kalender, Nachrichten und Prüfungstermine." },
-  { id: "daten", titel: "Daten", symbol: "daten", kurz: "Lern-Vault (alt), Backup und Sync." },
-  { id: "dateien", titel: "Dateien", symbol: "notizen", kurz: "Deine Vaults, was in jedem Ordner gilt, und Ordner von Claude einordnen lassen." },
-  { id: "sprache", titel: "Sprache", symbol: "mikrofon", kurz: "Spracherkennung, Stimme, Live-Modus und was die Stimme kostet." },
-  { id: "schreiben", titel: "Schreiben", symbol: "stift", kurz: "Der Schreib-Coach: Sprungtaste, Hinweis, Stufe beim Öffnen, ß oder ss. Gilt für dieses Gerät." },
-  { id: "verbindungen", titel: "Verbindungen", symbol: "verbindung", kurz: "Schlüssel und Abos, je mit Modellen, das Budget und welcher Tutor welche nimmt." },
-  { id: "tutor", titel: "Tutor", symbol: "tutor", kurz: "Standard-Modell, Aufwand, wie viel er redet, Sitzungen und welche Verbindung der Tutor nutzt." },
-  { id: "mcp", titel: "MCP", symbol: "bruecke", kurz: "Die Brücke für Claude und andere KIs: eintragen und Schreiben freigeben." },
-  { id: "ueber", titel: "Über", symbol: "info", kurz: "Version, Neuigkeiten und Vault dieser App." },
+  {
+    id: "darstellung",
+    titel: "Darstellung",
+    symbol: "darstellung",
+    gruppe: "lernen",
+    kurz: "Aussehen, App-Sprache (DE/EN), Schrift und Anordnung. Gilt für dieses Gerät, wirkt sofort.",
+  },
+  {
+    id: "lernen",
+    titel: "Lernen & Schreiben",
+    symbol: "lernen",
+    gruppe: "lernen",
+    kurz: "Pausen, Tagesobergrenze, Kalender, Nachrichten, Prüfungstermine und Schreib-Coach.",
+  },
+  {
+    id: "tutor",
+    titel: "Tutor & Stimme",
+    symbol: "tutor",
+    gruppe: "lernen",
+    kurz: "Standard-Modell, Aufwand, Redemenge, Sitzungen, Spracherkennung, Stimme und Live-Modus.",
+  },
+  {
+    id: "verbindungen",
+    titel: "Verbindungen & MCP",
+    symbol: "verbindung",
+    gruppe: "system",
+    kurz: "Schlüssel und Abos, Budget, Modellzuordnung und die MCP-Brücke für Claude & andere KIs.",
+  },
+  {
+    id: "dateien",
+    titel: "Dateien & Daten",
+    symbol: "ordner",
+    gruppe: "system",
+    kurz: "Deine Vaults, Ordner-Regeln, Lern-Vault, Backup und Sync.",
+  },
+  {
+    id: "feedback",
+    titel: "Feedback",
+    symbol: "feedback",
+    gruppe: "app",
+    kurz: "Was du eingereicht hast und was die Leitung dazu sagt.",
+  },
+  {
+    id: "ueber",
+    titel: "Über & Updates",
+    symbol: "info",
+    gruppe: "app",
+    kurz: "Version, Update-Pop-up, Neuigkeiten und Vault-Infos dieser App.",
+  },
 ];
 
 export const SEITE_KEY = "lern.einstellungenSeite";
 const HASH_PREFIX = "#einstellungen/";
 
+/** Maps removed/merged legacy settings ids to their consolidated target page. */
+const ALT_SEITE_ZU: Readonly<Record<string, SeiteId>> = {
+  schreiben: "lernen",
+  sprache: "tutor",
+  mcp: "verbindungen",
+  daten: "dateien",
+  neuerungen: "ueber",
+};
+
 export function istSeite(wert: string | null | undefined): wert is SeiteId {
   return SEITEN.some((s) => s.id === wert);
 }
 
-/** The page named in the address, if any. */
+/** Resolves current and legacy settings page ids (`daten` → `dateien`, `sprache` → `tutor`, etc.). */
+export function normalisiereSeite(wert: string | null | undefined): SeiteId | null {
+  if (!wert) return null;
+  if (istSeite(wert)) return wert;
+  return ALT_SEITE_ZU[wert] ?? null;
+}
+
+/** The page named in the address (also legacy `#einstellungen/*` and `#bau/<seite>` links), if any. */
 export function seiteAusHash(hash: string): SeiteId | null {
-  if (!hash.startsWith(HASH_PREFIX)) return null;
-  const id = decodeURIComponent(hash.slice(HASH_PREFIX.length));
-  return istSeite(id) ? id : null;
+  if (hash.startsWith(HASH_PREFIX)) {
+    const id = decodeURIComponent(hash.slice(HASH_PREFIX.length));
+    return normalisiereSeite(id);
+  }
+  if (hash.startsWith("#bau/")) {
+    const id = decodeURIComponent(hash.slice("#bau/".length));
+    if (id === "feedback") return "feedback";
+    if (id === "neuerungen") return "ueber";
+    return null;
+  }
+  return null;
 }
 
 export function hashFuer(seite: SeiteId): string {
@@ -49,7 +123,7 @@ export function hashFuer(seite: SeiteId): string {
 
 /** Address first (a link), then the last page on this device, else the first page. */
 export function startSeite(hash: string, gemerkt: string | null): SeiteId {
-  return seiteAusHash(hash) ?? (istSeite(gemerkt) ? gemerkt : SEITEN[0].id);
+  return seiteAusHash(hash) ?? normalisiereSeite(gemerkt) ?? SEITEN[0].id;
 }
 
 export function gemerkteSeite(): SeiteId {

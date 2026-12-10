@@ -94,29 +94,44 @@
 .einstellungen-index [role="tab"]:active:not(:disabled) {
   transform: none;
 }
+.einstellungen-reiter-eintrag {
+  display: flex;
+  flex-direction: column;
+}
+.einstellungen-gruppe-titel {
+  display: block;
+  margin: var(--s3) 0 var(--s1) var(--s2);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.einstellungen-reiter-eintrag:first-child .einstellungen-gruppe-titel {
+  margin-top: var(--s1);
+}
 .einstellungen-symbol-huelle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 calc(var(--knopf-h-klein) + 2px);
-  height: calc(var(--knopf-h-klein) + 2px);
-  border-radius: var(--r-xs);
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  color: var(--muted);
   box-sizing: border-box;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.symbol-darstellung { background: var(--accent); color: var(--on-accent); }
-.symbol-lernen { background: var(--x2); color: var(--on-accent); }
-.symbol-daten { background: var(--ok); color: var(--on-accent); }
-.symbol-dateien { background: var(--x1); color: var(--on-accent); }
-.symbol-feedback { background: var(--x4); color: var(--on-accent); }
-.symbol-ideen { background: var(--st1); color: var(--on-accent); }
-.symbol-stand { background: var(--x1); color: var(--on-accent); }
-.symbol-sprache { background: var(--x3); color: var(--on-accent); }
-.symbol-schreiben { background: var(--x4); color: var(--on-accent); }
-.symbol-tutor { background: var(--x5); color: var(--on-accent); }
-.symbol-mcp { background: var(--due); color: var(--on-accent); }
-.symbol-einblick { background: var(--muted); color: var(--on-accent); }
-.symbol-features { background: var(--x2); color: var(--on-accent); }
-.symbol-ueber { background: var(--accent-soft); color: var(--accent); }
+.einstellungen-index [role="tab"]:hover .einstellungen-symbol-huelle {
+  background: var(--sheet);
+  color: var(--ink);
+}
+.einstellungen-index [role="tab"][aria-selected="true"] .einstellungen-symbol-huelle {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
 
 .einstellungen-inhalt {
   min-width: 0;
@@ -151,6 +166,9 @@
 /* Settings (not Bau): one column with a readable width, so cards of unequal height leave no holes. */
 #einstellungen-seite {
   max-width: 56rem;
+}
+#einstellungen-seite[data-seite="werkstatt"] {
+  max-width: 100%;
 }
 #einstellungen-seite .einstellungen-spalten {
   grid-template-columns: minmax(0, 1fr);
@@ -347,7 +365,7 @@
   font-size: var(--t-s);
 }
 .farben-vorschau-knopf {
-  padding: 3px var(--s3);
+  padding: 0.1875rem var(--s3);
   border-radius: var(--r-sm);
   font-size: var(--t-xs);
   font-weight: 600;

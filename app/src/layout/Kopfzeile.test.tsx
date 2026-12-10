@@ -235,14 +235,13 @@ describe("Kopfzeile", () => {
       "Cortex",
       "Dateien",
     ]);
-    expect([...werkstatt.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Bau", "Einstellungen"]);
+    expect([...werkstatt.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Einstellungen"]);
     expect(ziel.querySelector(".kopf-teiler")).not.toBeNull();
     for (const o of ORTE.filter((o) => o.kuerzel)) {
       expect(knopf(o.titel).querySelector("kbd")?.textContent).toBe(o.kuerzel);
       expect(knopf(o.titel).getAttribute("title")).toContain(o.kuerzel!);
     }
     expect(knopf("Einstellungen").getAttribute("aria-keyshortcuts")).toBe("Control+,");
-    expect(knopf("Bau").querySelector('svg[data-symbol="aufgaben"]')).not.toBeNull();
   });
 
   it.each([
@@ -256,7 +255,7 @@ describe("Kopfzeile", () => {
     ["ablage", "Dateien"],
     ["notizen", "Dateien"],
     ["tafel", "Tafel"],
-    ["bau", "Bau"],
+    ["bau", "Einstellungen"],
     ["einstellungen", "Einstellungen"],
   ] as const)("marks the place of %s (%s) with aria-current, and only that one", async (ansicht, ort) => {
     await zeige(ansicht);
@@ -286,7 +285,6 @@ describe("Kopfzeile", () => {
       "faecher",
       "dateien",
       "tafel",
-      "bau",
       "einstellungen",
     ]);
   });

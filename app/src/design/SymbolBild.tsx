@@ -58,8 +58,17 @@ const FORMEN = {
       <path d="M6.8 10.5h6.4M6.8 13.5h4.2" />
     </>
   ),
-  // The knowledge graph of the "Gehirn" view: nodes and what follows from what.
+  // Minimalist small brain icon (two hemispheres with subtle folds) for "Gehirn" / "Brain".
   gehirn: (
+    <>
+      <path d="M10 4.5v11.5" />
+      <path d="M10 5.5c-.6-1.3-2.5-1.6-3.5-.6-.9.8-.9 2-.5 2.7-1.2.4-2 1.6-1.7 3 .2 1 .9 1.7 1.7 2-.5 1.1-.1 2.5 1.1 3.1 1.1.5 2.4.1 2.9-.9" />
+      <path d="M10 5.5c.6-1.3 2.5-1.6 3.5-.6.9.8.9 2 .5 2.7 1.2.4 2 1.6 1.7 3-.2 1-.9 1.7-1.7 2 .5 1.1.1 2.5-1.1 3.1-1.1.5-2.4.1-2.9-.9" />
+      <path d="M7.6 8.3c-.7.2-1.2.7-1.3 1.4M12.4 8.3c.7.2 1.2.7 1.3 1.4M7.7 12.2c.6.2 1 .6 1.2 1.1M12.3 12.2c-.6.2-1 .6-1.2 1.1" />
+    </>
+  ),
+  // Connected knowledge network for "Cortex" (subjects & topic graph).
+  cortex: (
     <>
       <circle cx="5" cy="6" r="2" />
       <circle cx="14.5" cy="4.8" r="1.7" />
@@ -138,8 +147,19 @@ const FORMEN = {
   ),
   darstellung: (
     <>
-      <circle cx="10" cy="10" r="6.5" />
-      <path d="M10 3.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="10" r="4.2" />
+      <path d="M10 5.8v8.4" />
+      <path d="M10 2.5v1.4M10 16.1v1.4M2.5 10h1.4M16.1 10h1.4M4.7 4.7l1 1M14.3 14.3l1 1M15.3 4.7l-1 1M5.7 14.3l-1 1" />
+    </>
+  ),
+  // Neural workbench: connected Cortex nodes inside a tidy frame.
+  werkstatt: (
+    <>
+      <rect x="3" y="3.5" width="14" height="13" rx="2.4" />
+      <circle cx="7" cy="10" r="1.4" />
+      <circle cx="13" cy="7.5" r="1.4" />
+      <circle cx="13" cy="12.5" r="1.4" />
+      <path d="m8.3 9.4 3.4-1.4M8.3 10.6l3.4 1.4" />
     </>
   ),
   daten: (

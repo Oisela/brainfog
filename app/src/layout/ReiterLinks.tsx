@@ -5,6 +5,7 @@ import { tutorBrett } from "../brett/seite";
 import { halteBrett } from "../brett/lektion";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
+import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import "../explorer/explorer.css";
@@ -30,6 +31,8 @@ const ZU_KEY = "lern.reiter.zu";
  * newest first, one click opens it again; at the bottom feedback and the workshop places.
  */
 export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
@@ -79,30 +82,35 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
-  // Folded or not is kept per page (8. 12.): in Dateien he may never want the history, on Home always.
-  const zuKey = `${ZU_KEY}.${ortVon(aktiv)}`;
-  // Not set for this page yet: folded on a narrow window, where the rail and the tutor would squeeze
-  // the page between them (1024 px in the geometry check, NO1).
+  // Folded or not is kept per page: default open ONLY on Tutor, collapsed on Home/Gehirn/Cortex/Dateien.
+  const ort = ortVon(aktiv);
+  const zuKey = `${ZU_KEY}.${ort}`;
   const zuWert = lies(zuKey);
-  const zu = zuWert ? zuWert === "1" : typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches;
+  const standardZu =
+    ort !== "tutor" ||
+    (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
+  const zu = zuWert ? zuWert === "1" : standardZu;
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
   const orte = (
     <div className="reiter-unten">
-      {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => (
-        <button key={o.id} type="button" className="reiter-ort" title={o.titel} aria-label={o.titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
-          {o.symbol ? <SymbolBild name={o.symbol} /> : o.titel}
-        </button>
-      ))}
+      {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => {
+        const titel = sprache === "en" ? (ORTE_EN[o.id] ?? o.titel) : o.titel;
+        return (
+          <button key={o.id} type="button" className="reiter-ort" title={titel} aria-label={titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+            {o.symbol ? <SymbolBild name={o.symbol} /> : titel}
+          </button>
+        );
+      })}
       {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
-      <button type="button" className="reiter-ort" title="Feedback (Strg+Umschalt+M)" aria-label="Feedback" onClick={() => fordereFeedbackAn()}>
+      <button type="button" className="reiter-ort" title={t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")} aria-label={t("Feedback", ORTE_EN.feedback)} onClick={() => fordereFeedbackAn()}>
         <SymbolBild name="feedback" />
       </button>
     </div>
   );
   if (zu)
     return (
-      <nav className="reiter-links reiter-zu" aria-label="Verlauf">
-        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label="Verlauf ausklappen" title="Verlauf ausklappen" onClick={() => merke(zuKey, "0")}>
+      <nav className="reiter-links reiter-zu" aria-label={APP_WOERTERBUCH.verlauf[sprache]}>
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label={t("Verlauf ausklappen", "Expand history")} title={t("Verlauf ausklappen", "Expand history")} onClick={() => merke(zuKey, "0")}>
           <SymbolBild name="ausklappen" />
         </button>
       </nav>
@@ -112,18 +120,18 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const fest = treffer.filter((w) => pins.includes(w.id));
   // Without a search only the newest few: the rail is no archive.
   const rest = treffer.filter((w) => !pins.includes(w.id)).slice(0, anfrage || nachCortex ? undefined : 12);
-  const gruppen: [string, Whiteboard[]][] = fest.length ? [["Angepinnt", fest]] : [];
+  const gruppen: [string, Whiteboard[]][] = fest.length ? [[t("Angepinnt", "Pinned"), fest]] : [];
   if (nachCortex) {
     const namen = [...new Set(rest.map((w) => w.cortex || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
-    for (const n of namen) gruppen.push([n || "Frei", rest.filter((w) => (w.cortex || "") === n)]);
-  } else if (rest.length) gruppen.push([fest.length ? "Zuletzt" : "", rest]);
+    for (const n of namen) gruppen.push([n || t("Frei", "Free"), rest.filter((w) => (w.cortex || "") === n)]);
+  } else if (rest.length) gruppen.push([fest.length ? t("Zuletzt", "Recent") : "", rest]);
   return (
-    <nav className="reiter-links" aria-label="Verlauf">
+    <nav className="reiter-links" aria-label={APP_WOERTERBUCH.verlauf[sprache]}>
       {/* He drags the rail wider or narrower; a double click sets it back. */}
       <div
         className="reiter-griff"
-        aria-label="Breite der Leiste anpassen"
-        title="Ziehen, Doppelklick: wie vorher"
+        aria-label={t("Breite der Leiste anpassen", "Adjust sidebar width")}
+        title={t("Ziehen, Doppelklick: wie vorher", "Drag, double-click: reset")}
         onDoubleClick={() => setzeBreite(null)}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -133,36 +141,36 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
         }}
       />
       <div className="reiter-verlauf-kopf">
-        <h2 className="reiter-verlauf-titel">Verlauf</h2>
+        <h2 className="reiter-verlauf-titel">{APP_WOERTERBUCH.verlauf[sprache]}</h2>
         {/* One sign for sorting, filtering and grouping (8. 12.); the choices fold out below it. */}
         <details className="reiter-sort">
-          <summary aria-label="Sortieren und gruppieren" title="Sortieren und gruppieren">
+          <summary aria-label={t("Sortieren und gruppieren", "Sort and group")} title={t("Sortieren und gruppieren", "Sort and group")}>
             <SymbolBild name="inhalt" />
           </summary>
           <div className="reiter-sort-wahl">
-            <span>Sortieren</span>
+            <span>{t("Sortieren", "Sort")}</span>
             <button type="button" aria-pressed={!altZuerst} onClick={() => merke(ALT_KEY, "")}>
-              Neu zuerst
+              {t("Neu zuerst", "Newest first")}
             </button>
             <button type="button" aria-pressed={altZuerst} onClick={() => merke(ALT_KEY, "1")}>
-              Alt zuerst
+              {t("Alt zuerst", "Oldest first")}
             </button>
-            <span>Gruppieren</span>
+            <span>{t("Gruppieren", "Group")}</span>
             <button type="button" aria-pressed={!nachCortex} onClick={() => merke(SORT_KEY, "")}>
-              Keine
+              {t("Keine", "None")}
             </button>
             <button type="button" aria-pressed={nachCortex} onClick={() => merke(SORT_KEY, "1")}>
-              Nach Cortex
+              {t("Nach Cortex", "By Cortex")}
             </button>
           </div>
         </details>
-        <button type="button" className="reiter-klapp" aria-expanded aria-label="Verlauf einklappen" title="Verlauf einklappen" onClick={() => merke(zuKey, "1")}>
+        <button type="button" className="reiter-klapp" aria-expanded aria-label={t("Verlauf einklappen", "Collapse history")} title={t("Verlauf einklappen", "Collapse history")} onClick={() => merke(zuKey, "1")}>
           <SymbolBild name="einklappen" />
         </button>
       </div>
-      <input type="search" className="reiter-suche" placeholder="⌕ Suchen" aria-label="Im Verlauf suchen" value={suche} onChange={(e) => setSuche(e.target.value)} />
+      <input type="search" className="reiter-suche" placeholder={t("⌕ Suchen", "⌕ Search")} aria-label={t("Im Verlauf suchen", "Search history")} value={suche} onChange={(e) => setSuche(e.target.value)} />
       <div className="reiter-verlauf">
-        {gruppen.length === 0 && <p className="gedaempft">{suche ? "Nichts gefunden." : "Noch nichts."}</p>}
+        {gruppen.length === 0 && <p className="gedaempft">{suche ? t("Nichts gefunden.", "Nothing found.") : t("Noch nichts.", "Nothing yet.")}</p>}
         {gruppen.map(([name, liste]) => (
           <section key={name}>
             {name && <h3>{name}</h3>}
@@ -189,8 +197,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                     type="button"
                     className="reiter-pin"
                     aria-pressed={pins.includes(w.id)}
-                    aria-label={pins.includes(w.id) ? `${w.titel} lösen` : `${w.titel} anpinnen`}
-                    title={pins.includes(w.id) ? "Lösen" : "Anpinnen"}
+                    aria-label={pins.includes(w.id) ? t(`${w.titel} lösen`, `Unpin ${w.titel}`) : t(`${w.titel} anpinnen`, `Pin ${w.titel}`)}
+                    title={pins.includes(w.id) ? t("Lösen", "Unpin") : t("Anpinnen", "Pin")}
                     onClick={() => pinne(w.id)}
                   >
                     <SymbolBild name="pin" />
@@ -203,7 +211,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       </div>
       {menue && (
         // The same menu as on a file in Dateien (explorer.css), so a right click looks alike everywhere.
-        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${menue.w.titel}`} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="explorer-menue explorer-kontext" role="menu" aria-label={t(`Menü für ${menue.w.titel}`, `Menu for ${menue.w.titel}`)} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             role="menuitem"
@@ -214,16 +222,16 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
               setMenue(null);
             }}
           >
-            <SymbolBild name="oeffnen" /> Öffnen
+            <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}
           </button>
           {menue.name === undefined ? (
             <button type="button" role="menuitem" onClick={() => setMenue({ ...menue, name: menue.w.titel })}>
-              <SymbolBild name="stift" /> Umbenennen
+              <SymbolBild name="stift" /> {t("Umbenennen", "Rename")}
             </button>
           ) : (
             <input
               autoFocus
-              aria-label="Neuer Name"
+              aria-label={t("Neuer Name", "New name")}
               value={menue.name}
               onChange={(e) => setMenue({ ...menue, name: e.target.value })}
               onKeyDown={(e) => {
@@ -247,7 +255,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
               setMenue(null);
             }}
           >
-            <SymbolBild name="pin" /> {pins.includes(menue.w.id) ? "Lösen" : "Anpinnen"}
+            <SymbolBild name="pin" /> {pins.includes(menue.w.id) ? t("Lösen", "Unpin") : t("Anpinnen", "Pin")}
           </button>
           <hr />
           <button
@@ -263,7 +271,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                 .catch(() => {});
             }}
           >
-            <SymbolBild name="papierkorb" /> {menue.sicher ? "Wirklich löschen?" : "Löschen"}
+            <SymbolBild name="papierkorb" /> {menue.sicher ? t("Wirklich löschen?", "Really delete?") : t("Löschen", "Delete")}
           </button>
         </div>
       )}

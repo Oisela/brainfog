@@ -37,7 +37,7 @@ export function schreibtText(stand: AufnahmeZustand["stand"]): string {
 /** The one sentence of a failure; a missing model or key comes with the direct link to its settings page. */
 export function SpracheFehler({ text, onSchliessen }: { text: string; onSchliessen?: () => void }) {
   const ziel = fehltModell(text)
-    ? hashFuer("sprache")
+    ? hashFuer("tutor")
     : /Schlüssel|Verbindung zu ElevenLabs/i.test(text)
       ? hashFuer("verbindungen")
       : null;

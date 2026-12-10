@@ -792,7 +792,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           onLink={(link) => folge(vault, datei, link)}
           onOeffne={(d) => oeffne(vault, d)}
           onUmbenennen={(name) => verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitMd(name)))}
-          kopf={kopf}
         />
       );
     }
@@ -978,7 +977,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 function schrittMitLink(text: string | undefined, seite: "dateien" | "daten") {
   const ziel = seite === "dateien" ? "Einstellungen › Dateien" : "Einstellungen › Daten";
   const link = (
-    <a className="verweis" href={hashFuer(seite)}>
+    <a className="verweis" href={hashFuer("dateien")}>
       {ziel}
     </a>
   );

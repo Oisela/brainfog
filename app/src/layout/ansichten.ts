@@ -41,7 +41,6 @@ export const ORTE: readonly Ort[] = [
   { id: "dateien", titel: "Dateien", kuerzel: "Strg+5", ansicht: "dateien", bereich: "lernen" },
   // No shortcut: Ctrl+6 would have to go into the app's help skill and the tutor's prompt (crates/) too.
   { id: "tafel", titel: "Tafel", ansicht: "tafel", bereich: "lernen" },
-  { id: "bau", titel: "Bau", symbol: "aufgaben", kuerzel: "Strg+9", ansicht: "bau", bereich: "werkstatt" },
   { id: "einstellungen", titel: "Einstellungen", symbol: "einstellungen", kuerzel: "Strg+,", ansicht: "einstellungen", bereich: "werkstatt" },
 ];
 
@@ -51,6 +50,7 @@ const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] = [
   { id: "lernen", titel: "Lernen", ort: "faecher" },
   { id: "ablage", titel: "Ablage", ort: "dateien" },
   { id: "notizen", titel: "Notizen", ort: "dateien" },
+  { id: "bau", titel: "Bau", ort: "einstellungen" },
 ];
 
 /** Every view with its name (feedback lists, links in "Was ist neu"). */

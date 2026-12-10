@@ -26,7 +26,7 @@ export function MikrofonPegel({ aktiv = true, lies }: { aktiv?: boolean; lies?: 
       {keinTon && (
         <span className="klein fehler" role="alert" data-testid="kein-ton">
           Mikrofon liefert keinen Ton.{" "}
-          <a className="verweis" href={hashFuer("sprache")}>
+          <a className="verweis" href={hashFuer("tutor")}>
             Zur Gerätewahl
           </a>
         </span>

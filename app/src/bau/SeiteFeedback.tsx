@@ -7,6 +7,7 @@ import { SEITEN } from "../einstellungen/seiten";
 import { neuigkeitTitel } from "../neu/logik";
 import { BAU_SEITEN } from "./seiten";
 import { rang, SortKopf, sortiert, zeitwert, type Sortierung } from "./tabelle";
+import "./bau.css";
 
 function titelVon(id: string): string | undefined {
   return ANSICHTEN.find((a) => a.id === id)?.titel ?? SEITEN.find((s) => s.id === id)?.titel ?? BAU_SEITEN.find((s) => s.id === id)?.titel;

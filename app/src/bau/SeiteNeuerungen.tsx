@@ -6,6 +6,7 @@ import { useAppVersion } from "../update/appVersion";
 import { checkReleases, type CheckResult } from "../update/releaseCheck";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import { updateLage, type UpdateLage } from "./neuerungen";
+import "./bau.css";
 import "../neu/neu.css";
 import "../update/update.css";
 

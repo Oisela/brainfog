@@ -37,12 +37,12 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     ziel.remove();
   });
 
-  const zeige = (aktiv: "heute" | "dateien") => act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
+  const zeige = (aktiv: "heute" | "tutor" | "dateien") => act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
   const eintraege = () => [...ziel.querySelectorAll(".reiter-verlauf-eintrag")].map((e) => e.textContent);
   const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 
   it("lists the history newest first, finds by search and opens an entry in the tutor", async () => {
-    await zeige("heute");
+    await zeige("tutor");
     expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
     const suche = ziel.querySelector<HTMLInputElement>(".reiter-suche")!;
     await act(async () => {
@@ -55,15 +55,16 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
   });
 
   it("puts pinned ones first", async () => {
-    await zeige("heute");
+    await zeige("tutor");
     await act(async () => knopf("Gitter anpinnen").click());
     expect([...ziel.querySelectorAll(".reiter-verlauf h3")].map((h) => h.textContent)).toEqual(["Angepinnt", "Zuletzt"]);
     expect(eintraege()).toEqual(["Gitter", "Fresnel"]);
   });
 
-  it("folds per page and keeps only feedback, bau and einstellungen at the bottom", async () => {
-    await zeige("heute");
-    for (const name of ["Feedback", "Bau", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
+  it("folds per page (open by default on Tutor, folded on Home/Dateien) and keeps feedback and einstellungen at the bottom", async () => {
+    await zeige("tutor");
+    for (const name of ["Feedback", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
+    expect(knopf("Bau")).toBeNull();
     expect(knopf("Schreiben")).toBeNull();
     await act(async () => knopf("Einstellungen").click());
     expect(onWaehle).toHaveBeenCalledWith("einstellungen");
@@ -71,16 +72,18 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     // Folded, only the slim unfold tab stays in the rail (workshop signs move back into the header).
     expect(ziel.querySelector(".reiter-unten")).toBeNull();
-    await zeige("dateien");
-    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    // Home & Dateien start collapsed by default until unfolded.
     await zeige("heute");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => knopf("Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    await zeige("dateien");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
   });
 
   it("starts folded on a narrow window until he opens it", async () => {
     vi.mocked(window.matchMedia).mockImplementation((q: string) => ({ matches: q.includes("max-width"), media: q }) as MediaQueryList);
-    await zeige("heute");
+    await zeige("tutor");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => knopf("Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();

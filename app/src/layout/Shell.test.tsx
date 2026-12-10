@@ -97,16 +97,16 @@ describe("address #einstellungen/<seite>", () => {
     expect(location.hash).toBe("#einstellungen/ueber");
   });
 
-  it("leads the old settings addresses of the Bau pages and #bau/<seite> to Bau", async () => {
+  it("leads legacy Bau addresses and #bau/<seite> cleanly into Einstellungen", async () => {
     history.replaceState(null, "", "/#einstellungen/feedback");
     await zeige();
-    expect(ansicht()).toBe("bau");
+    expect(ansicht()).toBe("einstellungen");
     await klick("Tutor");
     await setzeHash("#bau/ideen");
-    expect(ansicht()).toBe("bau");
+    expect(ansicht()).toBe("einstellungen");
     await klick("Tutor");
     await setzeHash("#einstellungen/einblick");
-    expect(ansicht()).toBe("bau");
+    expect(ansicht()).toBe("einstellungen");
   });
 
   it("without a page in the address opens at Home, whatever was open last", async () => {
@@ -150,7 +150,6 @@ describe("address #einstellungen/<seite>", () => {
       ["Cortex", "faecher"],
       ["Dateien", "dateien"],
       ["Tafel", "tafel"],
-      ["Bau", "bau"],
       ["Einstellungen", "einstellungen"],
       ["Home", "heute"],
     ]) {
@@ -171,7 +170,6 @@ describe("address #einstellungen/<seite>", () => {
       ["Dateien", true],
       // The tab Tafel is for the tutor outside the app: no tutor of the app beside it (0.8.11, B3).
       ["Tafel", false],
-      ["Bau", false],
       ["Einstellungen", false],
     ] as const) {
       await klick(name);
@@ -181,14 +179,13 @@ describe("address #einstellungen/<seite>", () => {
     }
   });
 
-  it("switches the places with Ctrl+1..5, Ctrl+9 and Ctrl+comma", async () => {
+  it("switches the places with Ctrl+1..5 and Ctrl+comma", async () => {
     await zeige();
     for (const [key, id, name] of [
       ["2", "tutor", "Tutor"],
       ["3", "gehirn", "Gehirn"],
       ["4", "faecher", "Cortex"],
       ["5", "dateien", "Dateien"],
-      ["9", "bau", "Bau"],
       [",", "einstellungen", "Einstellungen"],
       ["1", "heute", "Home"],
     ]) {
@@ -220,18 +217,23 @@ describe("address #einstellungen/<seite>", () => {
     const symbolRoot = createRoot(symbolBox);
     const weg = hoereFeedbackAnfragen(() => {});
     const sichtbar = () =>
-      [...document.querySelectorAll<HTMLElement>('button[aria-label="Feedback"]')].filter(
-        (b) => getComputedStyle(b).display !== "none",
-      );
+      [...document.querySelectorAll<HTMLElement>('button[aria-label="Feedback"]')].filter((b) => {
+        // happy-dom caches computed style on the element until an attribute on it mutates.
+        b.setAttribute("data-css-check", String(Math.random()));
+        return getComputedStyle(b).display !== "none";
+      });
     await zeige();
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     await act(async () => symbolRoot.render(<FeedbackSymbol />));
 
-    for (const o of ORTE) {
+    // Check Tutor (open rail) before folded places so happy-dom doesn't carry a stale :has(.reiter-zu) cache.
+    const reihenfolge = [...ORTE.filter((o) => o.id === "tutor"), ...ORTE.filter((o) => o.id !== "tutor")];
+    for (const o of reihenfolge) {
       await klick(o.titel);
       expect(sichtbar(), o.titel).toHaveLength(1);
-      // With the rail open it sits at its bottom, with the settings (NO1, 8. 12.).
-      expect(sichtbar()[0].closest(".reiter-links"), o.titel).not.toBeNull();
+      // Tutor starts with the rail open (feedback in .reiter-links); other places start folded (feedback in .kopfzeile).
+      const ortContainer = o.id === "tutor" ? ".reiter-links" : ".kopfzeile";
+      expect(sichtbar()[0].closest(ortContainer), o.titel).not.toBeNull();
     }
     const probe = document.createElement("div");
     probe.className = "probe";
