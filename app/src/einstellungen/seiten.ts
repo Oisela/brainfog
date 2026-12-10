@@ -9,6 +9,7 @@ export type SeiteId =
   | "darstellung"
   | "lernen"
   | "tutor"
+  | "werkstatt"
   | "verbindungen"
   | "dateien"
   | "feedback"
@@ -48,6 +49,13 @@ export const SEITEN: readonly Seite[] = [
     symbol: "tutor",
     gruppe: "lernen",
     kurz: "Standard-Modell, Aufwand, Redemenge, Sitzungen, Spracherkennung, Stimme und Live-Modus.",
+  },
+  {
+    id: "werkstatt",
+    titel: "Tutor-Werkstatt",
+    symbol: "werkstatt",
+    gruppe: "system",
+    kurz: "Flowchart, Live-Assembler, Delta-Playbook, 17 Vorlagen, Admin-A/B und System-Prüfstand.",
   },
   {
     id: "verbindungen",
@@ -112,7 +120,7 @@ export function seiteAusHash(hash: string): SeiteId | null {
     const id = decodeURIComponent(hash.slice("#bau/".length));
     if (id === "feedback") return "feedback";
     if (id === "neuerungen") return "ueber";
-    return null;
+    return "werkstatt";
   }
   return null;
 }

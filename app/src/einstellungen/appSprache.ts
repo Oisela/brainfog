@@ -62,6 +62,10 @@ export const EINSTELLUNGEN_EN: Record<SeiteId, { titel: string; kurz: string }> 
     titel: "Tutor & Voice",
     kurz: "Default model, reasoning effort, verbosity, sessions, speech recognition, voice, and live mode.",
   },
+  werkstatt: {
+    titel: "Tutor Workshop",
+    kurz: "Flowchart, Live Assembler, delta playbook, 17 templates, admin A/B, and system diagnostics.",
+  },
   verbindungen: {
     titel: "Connections & MCP",
     kurz: "API keys, subscriptions, budget, tutor assignments, and the MCP bridge for Claude & other AIs.",

@@ -18,11 +18,12 @@ import { hashFuer, SEITEN, seiteAusHash, seiteFuerTaste, startSeite } from "./se
 const JETZT = new Date(2026, 9, 30, 15, 0); // 30. 10. 2026, local time
 
 describe("Seiten", () => {
-  it("has all 7 consolidated settings pages in order", () => {
+  it("has all 8 consolidated settings pages in order", () => {
     expect(SEITEN.map((s) => s.titel)).toEqual([
       "Darstellung",
       "Lernen & Schreiben",
       "Tutor & Stimme",
+      "Tutor-Werkstatt",
       "Verbindungen & MCP",
       "Dateien & Daten",
       "Feedback",
@@ -39,7 +40,7 @@ describe("Seiten", () => {
     expect(startSeite("#einstellungen/feedback", "darstellung")).toBe("feedback");
     expect(startSeite("#bau/feedback", "darstellung")).toBe("feedback");
     expect(startSeite("#bau/neuerungen", "darstellung")).toBe("ueber");
-    expect(startSeite("#bau/stand", "darstellung")).toBe("darstellung");
+    expect(startSeite("#bau/stand", "darstellung")).toBe("werkstatt");
     expect(startSeite("#einstellungen/gibtsnicht", "auch-nicht")).toBe("darstellung");
     expect(startSeite("#spielwiese", null)).toBe("darstellung");
     expect(seiteAusHash(hashFuer("ueber"))).toBe("ueber");

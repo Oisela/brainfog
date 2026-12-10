@@ -148,6 +148,7 @@ describe("Einstellungen als Seiten", () => {
       "Darstellung",
       "Lernen & Schreiben",
       "Tutor & Stimme",
+      "Tutor-Werkstatt",
       "Verbindungen & MCP",
       "Dateien & Daten",
       "Feedback",
@@ -157,7 +158,7 @@ describe("Einstellungen als Seiten", () => {
     expect(ziel.textContent).toContain("Farbschema");
     expect(ziel.querySelector('[role="switch"]')).not.toBeNull();
 
-    await act(async () => reiter()[4].click());
+    await act(async () => reiter()[5].click());
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
@@ -196,7 +197,7 @@ describe("Einstellungen als Seiten", () => {
     expect(ziel.textContent).toContain("heute 35 von 60 min");
     expect((ziel.querySelector("#tagesgrenze") as HTMLInputElement).value).toBe("60");
     // Only the chosen tab is in the tab order.
-    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1]);
+    expect(reiter().map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1, -1, -1]);
 
     const liste = ziel.querySelector('[role="tablist"]')!;
     await act(async () => {
