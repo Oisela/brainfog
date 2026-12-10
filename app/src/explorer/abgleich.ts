@@ -76,7 +76,7 @@ export interface AbgleichHinweis {
   schritt?: string;
   /** Settings page that fixes the cause, if any. */
   einstellungen?: "dateien" | "daten";
-  /** Raw error text for the expandable "Details" (unknown or unstarted errors only). */
+  /** Raw error text for the expandable "Details", whenever any raw text is present. */
   details?: string;
 }
 
@@ -106,7 +106,7 @@ export function abgleichText(s: AbgleichStand, jetzt: Date): AbgleichHinweis | n
   const a = s.ergebnis;
   if (!a) return null;
   if (a.fehler.length) {
-    const unbekannte = a.fehler.filter((f) => f.ursache === "unbekannt");
+    const mitText = a.fehler.filter((f) => f.text.trim());
     return {
       text: `Fehler: ${a.fehler.map((f) => SCHRITTE[f.schritt] ?? f.schritt).join(", ")}`,
       titel: a.fehler.map((f) => `${SCHRITTE[f.schritt] ?? f.schritt}: ${f.text}`).join("\n"),
@@ -114,8 +114,8 @@ export function abgleichText(s: AbgleichStand, jetzt: Date): AbgleichHinweis | n
       gruende: [...new Set(a.fehler.map((f) => f.grund))],
       schritt: [...new Set(a.fehler.map((f) => f.schritt_danach))].join(" "),
       einstellungen: einstellungenZiel(a.fehler),
-      details: unbekannte.length
-        ? unbekannte.map((f) => `${SCHRITTE[f.schritt] ?? f.schritt}: ${f.text}`).join("\n")
+      details: mitText.length
+        ? mitText.map((f) => `${SCHRITTE[f.schritt] ?? f.schritt}: ${f.text}`).join("\n")
         : undefined,
     };
   }

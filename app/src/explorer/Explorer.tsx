@@ -935,8 +935,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                 {g}
               </p>
             ))}
-            {zeile.einstellungen && (
-              <p className="explorer-abgleich-schritt">{schrittMitLink(zeile.schritt, zeile.einstellungen)}</p>
+            {(zeile.schritt || zeile.einstellungen) && (
+              <p className="explorer-abgleich-schritt">
+                {zeile.einstellungen ? schrittMitLink(zeile.schritt, zeile.einstellungen) : zeile.schritt}
+              </p>
             )}
             <div className="explorer-abgleich-aktionen">
               <button type="button" onClick={() => void abgleichKlick()} disabled={abgleich.laeuft}>

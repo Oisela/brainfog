@@ -1031,12 +1031,14 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
         "rclone config reconnect",
         "unauthenticated",
         "unauthorized",
-        "401",
+        "error: 401",
+        "error 401",
+        "http 401",
         "authentication failed",
         "could not read username",
         "permission denied (publickey)",
-        "anmeldung",
-        "abgelaufen",
+        "anmeldung abgelaufen",
+        "anmeldung fehlgeschlagen",
     ]) {
         AbgleichUrsache::AnmeldungAbgelaufen
     } else if hat(&[
@@ -1053,8 +1055,6 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
         "broken pipe",
         "dial tcp",
         "failed to connect",
-        "unable to access",
-        "offline",
         "kein netz",
         "keine verbindung",
         "nicht erreichbar",
@@ -1068,7 +1068,7 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
             "no such file or directory",
             "cannot find the path",
             "path does not exist",
-            "does not exist",
+            "directory does not exist",
             "ordner fehlt",
             "ordner nicht gefunden",
             "ordner existiert nicht",
@@ -2514,7 +2514,11 @@ mod tests {
         assert!(f.text.contains("no such host"));
 
         assert_eq!(
-            fehler_einordnen("gedaechtnis", "fatal: Could not resolve host: github.com").ursache,
+            fehler_einordnen(
+                "gedaechtnis",
+                "fatal: unable to access 'https://github.com/example/repo.git/': Could not resolve host: github.com"
+            )
+            .ursache,
             AbgleichUrsache::KeinNetz
         );
         assert_eq!(
@@ -2531,6 +2535,15 @@ mod tests {
         assert!(abgelaufen
             .schritt_danach
             .contains("Einstellungen › Dateien"));
+
+        assert_eq!(
+            fehler_einordnen("drive", "googleapi: Error 401: Invalid Credentials").ursache,
+            AbgleichUrsache::AnmeldungAbgelaufen
+        );
+        assert_eq!(
+            fehler_einordnen("gedaechtnis", "The requested URL returned error: 401").ursache,
+            AbgleichUrsache::AnmeldungAbgelaufen
+        );
 
         let git_auth = fehler_einordnen("gedaechtnis", "fatal: Authentication failed for remote");
         assert_eq!(git_auth.ursache, AbgleichUrsache::AnmeldungAbgelaufen);
@@ -2578,16 +2591,57 @@ mod tests {
             AbgleichUrsache::Zeitueberschreitung
         );
 
-        // Unknown errors stay unknown (and keep raw stderr for Details), never misclassified as missing folder.
-        for roh in [
-            "Failed to start rclone-gdrive-bisync.service: Unit rclone-gdrive-bisync.service not found.",
-            "systemctl: error while loading shared libraries: libcrypto.so.3: cannot open shared object file: No such file or directory",
-            "Job for rclone-gdrive-bisync.service failed because the control process exited with error code.",
-            "ERROR : Bisync critical error: Must run --resync to recover.",
+        // Unknown errors stay unknown (and keep raw stderr for Details), never misclassified.
+        for (schritt, roh, grund) in [
+            (
+                "drive",
+                "Failed to start rclone-gdrive-bisync.service: Unit rclone-gdrive-bisync.service not found.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "systemctl: error while loading shared libraries: libcrypto.so.3: cannot open shared object file: No such file or directory",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "Job for rclone-gdrive-bisync.service failed because the control process exited with error code.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Bisync critical error: Must run --resync to recover.",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "gedaechtnis",
+                "fatal: unable to access 'https://github.com/example/repo.git/': SSL certificate problem: unable to get local issuer certificate",
+                "Das Gedächtnis konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : T3/Blatt_401.pdf: corrupted on transfer",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Anmeldung.pdf: checksum mismatch",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "drive",
+                "ERROR : Offline_Notizen.md: permission denied",
+                "Google Drive konnte nicht abgeglichen werden.",
+            ),
+            (
+                "gedaechtnis",
+                "fatal: remote origin does not exist",
+                "Das Gedächtnis konnte nicht abgeglichen werden.",
+            ),
         ] {
-            let u = fehler_einordnen("drive", roh);
+            let u = fehler_einordnen(schritt, roh);
             assert_eq!(u.ursache, AbgleichUrsache::Unbekannt, "{roh}");
-            assert_eq!(u.grund, "Google Drive konnte nicht abgeglichen werden.");
+            assert_eq!(u.grund, grund);
             assert_eq!(u.text, roh);
         }
     }

@@ -53,7 +53,7 @@ describe("abgleichText", () => {
     expect(abgleichText({ laeuft: true, ergebnis: null, fehler: "alt" }, jetzt)?.text).toBe("Gleicht ab …");
   });
 
-  it("exposes plain reasons, settings target, and hides Details for known causes", () => {
+  it("exposes plain reasons, settings target, and Details whenever raw text is present", () => {
     const offline = {
       ...ergebnis,
       fehler: [
@@ -79,9 +79,9 @@ describe("abgleichText", () => {
       fehler: true,
       gruende: ["Keine Verbindung zum Internet."],
       schritt: "Verbindung prüfen und erneut versuchen.",
+      details: "Google Drive: no such host\nGedächtnis: Could not resolve host",
     });
     expect(rOffline?.einstellungen).toBeUndefined();
-    expect(rOffline?.details).toBeUndefined();
 
     const authDrive = {
       ...ergebnis,
@@ -100,8 +100,8 @@ describe("abgleichText", () => {
       gruende: ["Anmeldung bei Google abgelaufen."],
       schritt: "In Einstellungen › Dateien neu verbinden.",
       einstellungen: "dateien",
+      details: "Google Drive: invalid_grant",
     });
-    expect(rAuthDrive?.details).toBeUndefined();
 
     const authGit = {
       ...ergebnis,
@@ -130,6 +130,20 @@ describe("abgleichText", () => {
       ],
     };
     expect(abgleichText({ laeuft: false, ergebnis: ordner, fehler: null }, jetzt)?.einstellungen).toBe("dateien");
+
+    const ohneText = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "   ",
+          ursache: "unbekannt" as const,
+          grund: "Google Drive konnte nicht abgeglichen werden.",
+          schritt_danach: "Erneut versuchen oder Details ansehen.",
+        },
+      ],
+    };
+    expect(abgleichText({ laeuft: false, ergebnis: ohneText, fehler: null }, jetzt)?.details).toBeUndefined();
   });
 
   it("shows the running step and how many files are read", () => {

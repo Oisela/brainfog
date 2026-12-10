@@ -502,7 +502,7 @@ describe("Explorer", () => {
     expect(a.uebernehmen).toHaveBeenCalledWith("a", "id-00_Inbox/Blatt 5.pdf", "altpruefung", null);
   });
 
-  it("shows a failed step with plain reason and retry button, keeping the tree", async () => {
+  it("shows a failed step with plain reason, next step, collapsed Details and retry button, keeping the tree", async () => {
     const a = api();
     a.abgleichen.mockResolvedValueOnce({
       zeit: "2026-11-13T10:00:00",
@@ -526,16 +526,19 @@ describe("Explorer", () => {
     expect(zeile.className).toContain("fehler");
     expect(zeile.getAttribute("title")).toBe("Google Drive: dial tcp: lookup www.googleapis.com: no such host");
     const box = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
-    expect(box.textContent).toContain("Keine Verbindung zum Internet.");
-    expect(box.textContent).not.toContain("dial tcp");
-    expect(box.querySelector("details")).toBeNull();
+    expect(box.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Keine Verbindung zum Internet.");
+    expect(box.querySelector(".explorer-abgleich-schritt")?.textContent).toBe("Verbindung prüfen und erneut versuchen.");
+    const details = box.querySelector<HTMLDetailsElement>("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.querySelector("pre")?.textContent).toContain("dial tcp");
     expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
     await klick(knopf("Erneut versuchen"));
     expect(a.abgleichen).toHaveBeenCalledTimes(2);
     expect(wurzel.querySelector("[data-testid=abgleich-fehler]")).toBeNull();
   });
 
-  it("links to Einstellungen › Dateien when Google sign-in expired and shows expandable Details for unknown errors", async () => {
+  it("links to Einstellungen › Dateien when Google sign-in expired and keeps Details available", async () => {
     const a = api();
     a.abgleichen.mockResolvedValueOnce({
       zeit: "2026-11-13T10:00:00",
@@ -555,11 +558,14 @@ describe("Explorer", () => {
     await render(a);
     await klick(knopf("Abgleich"));
     const box = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
-    expect(box.textContent).toContain("Anmeldung bei Google abgelaufen.");
+    expect(box.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Anmeldung bei Google abgelaufen.");
     const link = box.querySelector<HTMLAnchorElement>("a[href='#einstellungen/dateien']")!;
     expect(link).not.toBeNull();
     expect(link.textContent).toBe("Einstellungen › Dateien");
-    expect(box.querySelector("details")).toBeNull();
+    const authDetails = box.querySelector<HTMLDetailsElement>("details")!;
+    expect(authDetails).not.toBeNull();
+    expect(authDetails.open).toBe(false);
+    expect(authDetails.querySelector("pre")?.textContent).toContain("invalid_grant");
 
     a.abgleichen.mockResolvedValueOnce({
       zeit: "2026-11-13T10:01:00",
@@ -578,7 +584,8 @@ describe("Explorer", () => {
     });
     await klick(knopf("Erneut versuchen"));
     const unbekannt = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
-    expect(unbekannt.textContent).toContain("Google Drive konnte nicht abgeglichen werden.");
+    expect(unbekannt.querySelector(".explorer-abgleich-grund")?.textContent).toBe("Google Drive konnte nicht abgeglichen werden.");
+    expect(unbekannt.querySelector(".explorer-abgleich-schritt")?.textContent).toBe("Erneut versuchen oder Details ansehen.");
     const details = unbekannt.querySelector<HTMLDetailsElement>("details")!;
     expect(details).not.toBeNull();
     expect(details.open).toBe(false);
