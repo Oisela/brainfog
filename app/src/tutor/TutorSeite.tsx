@@ -112,7 +112,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       </section>
     );
   }
-  const zeigeStartKarte = !neues && !brett && !whiteboardManuellOffen;
+  const zeigeStartKarte = !neues && !brett && !whiteboardManuellOffen && !pdf.offen;
   return (
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
       {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
