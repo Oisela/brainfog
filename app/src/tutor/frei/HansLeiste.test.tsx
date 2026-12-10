@@ -19,6 +19,7 @@ import { fuelle } from "../../design/steckplatz";
 import { HansLeiste, ersterSatz, frageAmEnde, kurzeZeile, mehrDa, schildVon, statusZeile } from "./HansLeiste";
 import { meldeOffeneDatei } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
+import { strukturBus, strukturKontextText } from "../strukturBus";
 import { WEITER_BLOCK } from "../../brett/stand";
 import { plan } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
@@ -1217,6 +1218,25 @@ describe("Hans' bar", () => {
     } finally {
       window.removeEventListener("keydown", amFenster);
       await act(async () => chat.setze({ weiter: null }));
+    }
+  });
+
+  it("sends strukturKontextText in FreiKontext when structured Tutor mode is active (CW-L1)", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    strukturBus.schliesse();
+    try {
+      strukturBus.oeffne("lektion", { kapitelIdx: 2 });
+      await zeige(null, "tutor");
+      await tippe("Erklär mir diesen Schritt");
+      await sende();
+      expect(frage).toHaveBeenCalledTimes(1);
+      expect(frage.mock.calls[0][1]).toMatchObject({
+        ansicht: "tutor",
+        struktur: strukturKontextText(strukturBus.stand()),
+      });
+    } finally {
+      strukturBus.schliesse();
+      frage.mockRestore();
     }
   });
 });

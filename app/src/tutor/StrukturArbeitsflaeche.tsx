@@ -1,9 +1,22 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { usePdfAusschnitt } from "../brett/AusschnittKarte";
+import { loesungSpeichern } from "../brett/abschluss";
+import {
+  loesungsblattAufdecken,
+  loesungsblattLesen,
+  loesungsblattNotiz,
+  loesungsblattNotizAendern,
+  tauriBrettApi,
+} from "../brett/api";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { Text } from "../brett/karten";
-import { lektionFenster } from "../brett/lektion";
+import { kontext as brettKontext, lektionFenster, usePlanStand } from "../brett/lektion";
+import { pdfLeiste } from "../brett/pdf-leiste";
+import { tutorBrett } from "../brett/seite";
+import { uebungApi } from "../brett/uebung";
+import type { BrettStand } from "../../../typen/BrettStand";
 import type { Bereich } from "../../../typen/PdfBereich";
+import type { PlanStand } from "../../../typen/PlanStand";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
 import { renderVorlagenKachelA } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
@@ -230,6 +243,10 @@ interface UebungAufgabeBlatt {
   hilfen: readonly [string, string, string];
   tafelIndex: number;
   blatt: Loesungsblatt;
+  /** Live Vault bindings when backed by a real board tile (`loesungsblatt`). */
+  vaultBlattId?: string;
+  brettKachelId?: string;
+  aufgabeName?: string;
 }
 
 const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
@@ -623,6 +640,113 @@ function kachelFuer(key: string) {
   );
 }
 
+const LIVE_VORLAGEN = [
+  "strahlengang",
+  "geometrie-schnitt",
+  "funktion-regler",
+  "vektoren-ebene",
+  "vergleich-zwei-faelle",
+  "herleitung-fluss",
+  "prozess-system",
+  "welle-phase",
+  "abfrage-sortieren",
+] as const;
+
+type VaultLoesungsblattEintrag = { kachelId: string; aufgabe?: string; blatt: Loesungsblatt };
+
+function kapitelAusPlan(plan: PlanStand | null, brettStand: BrettStand | null): readonly LektionKapitelSpalte[] {
+  if (!plan || plan.ablauf !== "lektion" || plan.schritte.length === 0) return LEKTION_KAPITEL;
+  const textNachId = new Map(
+    (brettStand?.elemente ?? [])
+      .filter((e): e is Extract<BrettStand["elemente"][number], { art: "text" }> => e.art === "text")
+      .map((e) => [e.id, e.text]),
+  );
+  return plan.schritte.map((schritt, idx) => {
+    const basis: LektionKachelDef[] =
+      schritt.teile.length > 0
+        ? schritt.teile.map((teil, tIdx) => ({
+            id: `plan-${idx + 1}-${tIdx + 1}`,
+            titel: `${idx + 1}.${tIdx + 1} ${teil.titel}`,
+            erklaerung: teil.titel,
+            vorlageKey: LIVE_VORLAGEN[(idx * 3 + tIdx) % LIVE_VORLAGEN.length],
+            tafelIndex: (idx + tIdx) % 5,
+          }))
+        : [
+            {
+              id: `plan-${idx + 1}-1`,
+              titel: `${idx + 1}.1 ${schritt.titel}`,
+              erklaerung:
+                schritt.kacheln?.map((id) => textNachId.get(id)).find((t): t is string => Boolean(t)) ?? schritt.titel,
+              vorlageKey: LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
+              tafelIndex: idx % 5,
+            },
+          ];
+    if (idx === plan.schritte.length - 1) {
+      basis.push({
+        id: `plan-${idx + 1}-merken`,
+        titel: `${idx + 1}.${basis.length + 1} Merken · ${brettStand?.titel ?? schritt.titel} (G5-Verknüpfung)`,
+        erklaerung: "Kern der Lektion im G5-Gehirn verknüpfen.",
+        vorlageKey: "merken",
+        tafelIndex: 3,
+      });
+    }
+    return {
+      nr: idx + 1,
+      kurz: `${idx + 1} · ${schritt.titel}`,
+      titel: `Spalte ${idx + 1}: ${schritt.titel}`,
+      kacheln: basis,
+    };
+  });
+}
+
+function theorieAusPlan(plan: PlanStand | null): readonly UebungTheorieKachel[] {
+  if (!plan?.theorie || plan.theorie.length === 0) return UEBUNG_THEORIE_KACHELN;
+  return plan.theorie.map((p, idx) => ({
+    id: `plan-th-${idx + 1}`,
+    titel: `${idx + 1}. ${p.titel}`,
+    badge: p.stand === "besucht" ? "Sitzt · kurz" : "Lücke · vertieft",
+    badgeArt: p.stand === "besucht" ? "ok" : "warn",
+    erklaerung: p.titel,
+    vorlageKey: LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
+    tafelIndex: idx % 5,
+  }));
+}
+
+function aufgabenAusVault(
+  blaetter: readonly VaultLoesungsblattEintrag[],
+  brettStand: BrettStand | null,
+): readonly UebungAufgabeBlatt[] {
+  if (blaetter.length === 0) return UEBUNG_LOESUNGSBLAETTER;
+  const ausschnitte = (brettStand?.elemente ?? []).filter(
+    (e): e is Extract<BrettStand["elemente"][number], { art: "ausschnitt" }> => e.art === "ausschnitt",
+  );
+  return blaetter.map((eintrag, idx) => {
+    const ersteZeile = eintrag.blatt.abschnitte
+      .flatMap((a) => a.zeilen)
+      .find((z): z is Extract<BlattZeile, { art: "satz" }> => z.art === "satz");
+    const a = ausschnitte[idx] ?? ausschnitte[0];
+    return {
+      id: eintrag.aufgabe || eintrag.blatt.id,
+      kurz: eintrag.aufgabe ? `Aufgabe ${eintrag.aufgabe}` : eintrag.blatt.titel,
+      titel: eintrag.blatt.titel,
+      angabe: ersteZeile?.text ?? eintrag.blatt.titel,
+      ausschnitt: a
+        ? { quelle: a.quelle, seite: a.seite, bereich: a.bereich }
+        : { quelle: `${eintrag.blatt.titel}.pdf`, seite: 1, bereich: { x: 0.05, y: 0.14, b: 0.9, h: 0.24 } },
+      hilfen: [
+        "Impuls: Welche Größe ist gesucht und welche Gesetze verbinden sie mit den gegebenen Werten?",
+        "Ansatz: Nutze die passenden Formeln aus Spalte 1 (Theorie) und stelle nach der gesuchten Größe um.",
+        "Erster Schritt: Setze die gegebenen Werte ein und prüfe die Einheiten.",
+      ] as const,
+      tafelIndex: idx % 5,
+      blatt: eintrag.blatt,
+      vaultBlattId: eintrag.blatt.id,
+      brettKachelId: eintrag.kachelId,
+      aufgabeName: eintrag.aufgabe,
+    };
+  });
+}
+
 /**
  * Structured Tutor workspace:
  * - Top bar shows ONLY the chapter columns (1, 2, 3, 4, 5) — zoomed 100% onto the active column
@@ -632,6 +756,12 @@ function kachelFuer(key: string) {
  * - Temporary Tafel above the Tutor handles Multiple Choice, follow-up questions & scratch sketches
  */
 export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
+  const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
+  const brettId = aktBrett?.brett ?? null;
+  const plan = usePlanStand(brettId);
+  const [brettStand, setBrettStand] = useState<BrettStand | null>(null);
+  const [vaultBlaetter, setVaultBlaetter] = useState<VaultLoesungsblattEintrag[]>([]);
+
   const [zeigenAktiv, setZeigenAktiv] = useState(false);
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
   const zeichnetRef = useRef<boolean>(false);
@@ -645,6 +775,119 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [skriptHinweis, setSkriptHinweis] = useState<string | null>(null);
   const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
   const [g5Gemerk, setG5Gemerk] = useState(0);
+
+  useEffect(() => {
+    if (!brettId) {
+      setBrettStand(null);
+      setVaultBlaetter([]);
+      return;
+    }
+    let aktiv = true;
+    tauriBrettApi
+      .lesen(brettId)
+      .then(async (s) => {
+        if (!aktiv) return;
+        setBrettStand(s);
+        const kacheln = s.elemente.filter(
+          (e): e is (typeof s.elemente)[number] & { ziel: string; aufgabe?: string } =>
+            (e.art as string) === "loesungsblatt" && typeof (e as { ziel?: unknown }).ziel === "string",
+        );
+        if (kacheln.length === 0) {
+          setVaultBlaetter([]);
+          return;
+        }
+        const geladen = await Promise.allSettled(
+          kacheln.map(async (el): Promise<VaultLoesungsblattEintrag> => ({
+            kachelId: el.id,
+            aufgabe: el.aufgabe,
+            blatt: await loesungsblattLesen(el.ziel),
+          })),
+        );
+        if (!aktiv) return;
+        setVaultBlaetter(
+          geladen
+            .filter((r): r is PromiseFulfilledResult<VaultLoesungsblattEintrag> => r.status === "fulfilled")
+            .map((r) => r.value),
+        );
+      })
+      .catch(() => {
+        if (!aktiv) return;
+        setBrettStand(null);
+        setVaultBlaetter([]);
+      });
+    return () => {
+      aktiv = false;
+    };
+  }, [brettId]);
+
+  const lektionKapitel = useMemo(() => kapitelAusPlan(plan, brettStand), [plan, brettStand]);
+  const uebungTheorie = useMemo(() => theorieAusPlan(plan), [plan]);
+  const uebungAufgaben = useMemo(() => aufgabenAusVault(vaultBlaetter, brettStand), [vaultBlaetter, brettStand]);
+  const lektionTitel = brettStand?.titel || aktBrett?.titel || "Optik";
+  const uebungTitel = brettStand?.titel || aktBrett?.titel || "Optik Blatt 9";
+
+  useEffect(() => {
+    if (!brettId) return;
+    const aktAufg =
+      stand.modus === "uebung" && stand.aufgabeIdx >= 1
+        ? uebungAufgaben[Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1)]?.kurz.replace(/^Aufgabe\s+/i, "") ?? null
+        : null;
+    strukturBus.setzeKontext({
+      brettId,
+      titel: stand.modus === "uebung" || stand.modus === "uebung_mindmap" ? uebungTitel : lektionTitel,
+      kapitelAnzahl: lektionKapitel.length,
+      aufgabeKurz: aktAufg,
+    });
+  }, [brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, lektionKapitel.length, uebungAufgaben]);
+
+  function aktualisiereVaultBlatt(vaultBlattId: string, neu: Loesungsblatt) {
+    setVaultBlaetter((prev) => prev.map((e) => (e.blatt.id === vaultBlattId ? { ...e, blatt: neu } : e)));
+  }
+
+  async function speichereNotizNeu(aufg: UebungAufgabeBlatt, zeile: string, text: string) {
+    if (aufg.vaultBlattId) {
+      try {
+        const neu = await loesungsblattNotiz(aufg.vaultBlattId, zeile, text);
+        aktualisiereVaultBlatt(aufg.vaultBlattId, neu);
+        return;
+      } catch {
+        // Fallback to local state when outside Tauri.
+      }
+    }
+    setBlattNotizen((p) => ({
+      ...p,
+      [aufg.id]: [...(p[aufg.id] ?? []), { id: `n-${Date.now()}`, anker: { zeile }, text }],
+    }));
+  }
+
+  async function speichereNotizAendern(aufg: UebungAufgabeBlatt, notizId: string, text: string | null) {
+    if (aufg.vaultBlattId) {
+      try {
+        const neu = await loesungsblattNotizAendern(aufg.vaultBlattId, notizId, text);
+        aktualisiereVaultBlatt(aufg.vaultBlattId, neu);
+        return;
+      } catch {
+        // Fallback to local state when outside Tauri.
+      }
+    }
+    setBlattNotizen((p) => ({
+      ...p,
+      [aufg.id]:
+        text === null
+          ? (p[aufg.id] ?? []).filter((n) => n.id !== notizId)
+          : (p[aufg.id] ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)),
+    }));
+  }
+
+  function exportierePdf(key: string, aufg?: UebungAufgabeBlatt) {
+    if (brettId) {
+      const kachel = aufg?.brettKachelId ?? aufg?.blatt.id ?? uebungAufgaben[0]?.brettKachelId ?? uebungAufgaben[0]?.blatt.id;
+      if (kachel) {
+        void loesungSpeichern(brettId, kachel, pdfLeiste.zustand().pdf?.kennung ?? null, true).catch(() => {});
+      }
+    }
+    setPdfExportiert((p) => ({ ...p, [key]: true }));
+  }
 
   function punktRelativ(e: ReactPointerEvent<HTMLElement>) {
     const r = e.currentTarget.getBoundingClientRect();
@@ -680,11 +923,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   // Sync active vertical tile index when switching chapters or exercise columns
   useEffect(() => {
     if (stand.modus === "uebung" && stand.aufgabeIdx >= 1) {
-      setAktKachelIdx(Math.min(UEBUNG_LOESUNGSBLAETTER.length - 1, stand.aufgabeIdx - 1));
+      setAktKachelIdx(Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1));
     } else {
       setAktKachelIdx(0);
     }
-  }, [stand.kapitelIdx, stand.aufgabeIdx, stand.modus]);
+  }, [stand.kapitelIdx, stand.aufgabeIdx, stand.modus, uebungAufgaben.length]);
 
   // Allow workflow events to jump directly to a tile, uncover a Lösungsblatt stage, or demo-circle
   useEffect(() => {
@@ -692,14 +935,14 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       const d = (ev as CustomEvent<{ kachelIdx?: number; demoKreis?: boolean }>).detail;
       if (typeof d?.kachelIdx === "number") {
         setAktKachelIdx(d.kachelIdx);
-        const kap = LEKTION_KAPITEL[Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx))];
+        const kap = lektionKapitel[Math.max(0, Math.min(lektionKapitel.length - 1, stand.kapitelIdx))];
         const k = kap?.kacheln[d.kachelIdx];
         if (k) {
           document.getElementById(`sf-kachel-${k.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
       }
       if (d?.demoKreis) {
-        const kap = LEKTION_KAPITEL[Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx))];
+        const kap = lektionKapitel[Math.max(0, Math.min(lektionKapitel.length - 1, stand.kapitelIdx))];
         const k = kap?.kacheln[d.kachelIdx ?? 1] ?? kap?.kacheln[0];
         if (k) {
           setZeigenAktiv(true);
@@ -729,8 +972,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         setAktKachelIdx(d.kachelIdx);
         const zielId =
           stand.aufgabeIdx === 0
-            ? UEBUNG_THEORIE_KACHELN[d.kachelIdx]?.id
-            : UEBUNG_LOESUNGSBLAETTER[d.kachelIdx]?.id;
+            ? uebungTheorie[d.kachelIdx]?.id
+            : uebungAufgaben[d.kachelIdx]?.id;
         if (zielId) {
           document.getElementById(`sf-ueb-${zielId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
@@ -744,8 +987,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       if (d?.demoKreis) {
         const ziel =
           stand.aufgabeIdx === 0
-            ? UEBUNG_THEORIE_KACHELN[d.kachelIdx ?? 1] ?? UEBUNG_THEORIE_KACHELN[0]
-            : UEBUNG_LOESUNGSBLAETTER[d.kachelIdx ?? 0] ?? UEBUNG_LOESUNGSBLAETTER[0];
+            ? uebungTheorie[d.kachelIdx ?? 1] ?? uebungTheorie[0]
+            : uebungAufgaben[d.kachelIdx ?? 0] ?? uebungAufgaben[0];
         if (ziel) {
           setZeigenAktiv(true);
           const punkte = Array.from({ length: 18 }, (_, i) => {
@@ -763,7 +1006,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       window.removeEventListener("brainfog:lektion-aktion", lauscheLektion);
       window.removeEventListener("brainfog:uebung-aktion", lauscheUebung);
     };
-  }, [stand.kapitelIdx, stand.aufgabeIdx]);
+  }, [stand.kapitelIdx, stand.aufgabeIdx, lektionKapitel, uebungTheorie, uebungAufgaben]);
 
   if (stand.modus === null) return null;
 
@@ -832,15 +1075,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   }
 
   if (stand.modus === "lektion") {
-    const kapIdx = Math.max(0, Math.min(LEKTION_KAPITEL.length - 1, stand.kapitelIdx));
-    const kap = LEKTION_KAPITEL[kapIdx];
+    const kapIdx = Math.max(0, Math.min(lektionKapitel.length - 1, stand.kapitelIdx));
+    const kap = lektionKapitel[kapIdx];
     const extras = stand.uebernommen[kapIdx] ?? [];
     const alleKacheln = [
       ...kap.kacheln.map((k) => ({ id: k.id, titel: k.titel })),
       ...extras.map((ex) => ({ id: ex.id, titel: ex.titel })),
     ];
     const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
-    const istLetztes = kapIdx >= LEKTION_KAPITEL.length - 1;
+    const istLetztes = kapIdx >= lektionKapitel.length - 1;
 
     function springeZuKachel(idx: number) {
       const begrenzt = Math.max(0, Math.min(alleKacheln.length - 1, idx));
@@ -856,7 +1099,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         {/* Oben NUR die Spalten (1 · 2 · 3 · 4 · 5) + Werkzeuge */}
         <header className="sf-kopf">
           <div className="sf-kopf-links">
-            <span className="sf-pille">Lektion · Optik</span>
+            <span className="sf-pille">Lektion · {lektionTitel}</span>
 
             <nav className="sf-spalten-leiste" aria-label="Lektions-Spalten">
               <button
@@ -869,7 +1112,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               >
                 ‹
               </button>
-              {LEKTION_KAPITEL.map((k, idx) => (
+              {lektionKapitel.map((k, idx) => (
                 <button
                   key={k.nr}
                   type="button"
@@ -991,7 +1234,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               <div className="sf-kapitel-kopf">
                 <strong>{kap.titel}</strong>
                 <span className="sf-meta">
-                  Spalte {kapIdx + 1} / {LEKTION_KAPITEL.length} · Kachel {sicherKachelIdx + 1} / {alleKacheln.length}
+                  Spalte {kapIdx + 1} / {lektionKapitel.length} · Kachel {sicherKachelIdx + 1} / {alleKacheln.length}
                 </span>
               </div>
 
@@ -1100,7 +1343,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   disabled={kapIdx <= 0}
                   onClick={() => strukturBus.setzeKapitel(kapIdx - 1)}
                 >
-                  ← {kapIdx > 0 ? LEKTION_KAPITEL[kapIdx - 1].kurz : "Spalte 1"}
+                  ← {kapIdx > 0 ? lektionKapitel[kapIdx - 1].kurz : "Spalte 1"}
                 </button>
                 {!istLetztes ? (
                   <button
@@ -1108,7 +1351,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     className="sf-btn primaer"
                     onClick={() => strukturBus.setzeKapitel(kapIdx + 1)}
                   >
-                    Weiter nach rechts: {LEKTION_KAPITEL[kapIdx + 1].kurz} →
+                    Weiter nach rechts: {lektionKapitel[kapIdx + 1].kurz} →
                   </button>
                 ) : (
                   <button
@@ -1166,14 +1409,14 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   // modus === "mindmap": Echtes, unendliches, zoom- & bemalbares Lektions-Whiteboard mit allen 5 Spalten in voller Kachelgröße
   if (stand.modus === "mindmap") {
-    const lektionItems: WbKachelItem[] = LEKTION_KAPITEL.map((kap, idx) => {
+    const lektionItems: WbKachelItem[] = lektionKapitel.map((kap, idx) => {
       const spalteX = idx < 3 ? 40 + idx * 540 : 300 + (idx - 3) * 580;
       const spalteY = idx < 3 ? 40 : 620;
       const hauptKachel = kap.kacheln.find((c) => c.vorlageKey !== "merken") ?? kap.kacheln[0];
       return {
         id: `lek-sp-${kap.nr}`,
         titel: kap.titel,
-        untertitel: `${kap.kacheln.length} echte Kacheln · Spalte ${kap.nr} / 5`,
+        untertitel: `${kap.kacheln.length} echte Kacheln · Spalte ${kap.nr} / ${lektionKapitel.length}`,
         gruppe: "spalte",
         x: spalteX,
         y: spalteY,
@@ -1193,7 +1436,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             {hauptKachel && hauptKachel.vorlageKey !== "merken" && (
               <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey)}</div>
             )}
-            {kap.nr === 5 && (
+            {idx === lektionKapitel.length - 1 && (
               <div className="sf-wb-notiz-box">
                 <strong>Merksatz (G5):</strong>{" "}
                 <Text text={"$\\alpha_B + \\beta = 90^\\circ \\iff \\tan(\\alpha_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."} />
@@ -1204,20 +1447,28 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       };
     });
 
-    const lektionKanten: WbKante[] = [
-      { id: "lk-1-2", von: "lek-sp-1", nach: "lek-sp-2", label: "Geometrie → Polarisation" },
-      { id: "lk-2-3", von: "lek-sp-2", nach: "lek-sp-3", label: "Dipol → Herleitung" },
-      { id: "lk-3-4", von: "lek-sp-3", nach: "lek-sp-4", label: "Formel → Wellenbild" },
-      { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → G5" },
-    ];
+    const lektionKanten: WbKante[] =
+      lektionKapitel === LEKTION_KAPITEL
+        ? [
+            { id: "lk-1-2", von: "lek-sp-1", nach: "lek-sp-2", label: "Geometrie → Polarisation" },
+            { id: "lk-2-3", von: "lek-sp-2", nach: "lek-sp-3", label: "Dipol → Herleitung" },
+            { id: "lk-3-4", von: "lek-sp-3", nach: "lek-sp-4", label: "Formel → Wellenbild" },
+            { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → G5" },
+          ]
+        : lektionKapitel.slice(0, -1).map((kap, idx) => ({
+            id: `lk-${kap.nr}-${lektionKapitel[idx + 1].nr}`,
+            von: `lek-sp-${kap.nr}`,
+            nach: `lek-sp-${lektionKapitel[idx + 1].nr}`,
+          }));
 
     return (
       <UebersichtsWhiteboard
-        titel="Whiteboard · Lektion Optik (Brewster-Winkel)"
-        untertitel="Alle 5 Lektions-Spalten in voller Kachelgröße"
+        titel={lektionKapitel === LEKTION_KAPITEL ? "Whiteboard · Lektion Optik (Brewster-Winkel)" : `Whiteboard · Lektion ${lektionTitel}`}
+        untertitel={`Alle ${lektionKapitel.length} Lektions-Spalten in voller Kachelgröße`}
         modus="mindmap"
         items={lektionItems}
         kanten={lektionKanten}
+        brettId={brettId}
         kopfRechts={
           <>
             <SynapseVerknuepfung
@@ -1265,8 +1516,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   // modus === "uebung_mindmap": Echtes, unendliches, zoom- & bemalbares Übungs-Whiteboard in voller Kachelgröße
   // Links: Lösungsplan & echte Theorie-Kacheln · Mitte: Fertiges Lösungsblatt (1a → 1b → 2) · Rechts: Tafel-Graphen & Merken (G5)
   if (stand.modus === "uebung_mindmap") {
-    const alleNotizen = UEBUNG_LOESUNGSBLAETTER.flatMap((a) =>
-      (blattNotizen[a.id] ?? []).map((n) => ({ aufgabe: a.kurz, text: n.text })),
+    const alleNotizen = uebungAufgaben.flatMap((a) =>
+      [...(a.blatt.notizen ?? []), ...(blattNotizen[a.id] ?? [])].map((n) => ({ aufgabe: a.kurz, text: n.text })),
     );
     const uebergaenge: Record<string, string> = {
       "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt β ≈ 33,3° als neuen Einfallswinkel α'_B.",
@@ -1314,7 +1565,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 <Text text={"Umkehrbarkeit $\\alpha'_B = \\beta$ koppelt 1a → 1b → 2"} />
               </li>
             </ol>
-            {UEBUNG_THEORIE_KACHELN.map((k) => (
+            {uebungTheorie.map((k) => (
               <article key={k.id} className="sf-karte sf-wb-kachel">
                 <header className="sf-karte-kopf">
                   <strong>{k.titel}</strong>
@@ -1339,7 +1590,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         onOeffnen: () => strukturBus.oeffne("uebung", { aufgabeIdx: 1 }),
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-mitte">
-            {UEBUNG_LOESUNGSBLAETTER.map((aufg, idx) => {
+            {uebungAufgaben.map((aufg, idx) => {
               const { blatt } = blattMitStufe(aufg.blatt, 3, blattNotizen[aufg.id] ?? []);
               const uebergang = uebergaenge[aufg.id];
               return (
@@ -1359,24 +1610,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       blatt={blatt}
                       oeffne={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
                       notiz={{
-                        neu: async (zeile, text) => {
-                          setBlattNotizen((prev) => ({
-                            ...prev,
-                            [aufg.id]: [
-                              ...(prev[aufg.id] ?? []),
-                              { id: `n-${Date.now()}`, anker: { zeile }, text },
-                            ],
-                          }));
-                        },
-                        aendern: async (notizId, text) => {
-                          setBlattNotizen((prev) => ({
-                            ...prev,
-                            [aufg.id]:
-                              text === null
-                                ? (prev[aufg.id] ?? []).filter((n) => n.id !== notizId)
-                                : (prev[aufg.id] ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)),
-                          }));
-                        },
+                        neu: (zeile, text) => speichereNotizNeu(aufg, zeile, text),
+                        aendern: (notizId, text) => speichereNotizAendern(aufg, notizId, text),
                       }}
                     />
                   </article>
@@ -1451,11 +1686,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
     return (
       <UebersichtsWhiteboard
-        titel="Übungs-Whiteboard · Optik Blatt 9"
+        titel={`Übungs-Whiteboard · ${uebungTitel}`}
         untertitel="Links: Lösungsplan · Mitte: Übung · Rechts: Tafel-Graphen & Merken"
         modus="uebung_mindmap"
         items={uebungItems}
         kanten={uebungKanten}
+        brettId={brettId}
         kopfRechts={
           <>
             <SynapseVerknuepfung
@@ -1475,7 +1711,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => setPdfExportiert((p) => ({ ...p, gesamt: true }))}
+              onClick={() => exportierePdf("gesamt", uebungAufgaben[0])}
             >
               {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
             </button>
@@ -1500,8 +1736,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   // modus === "uebung": 2 Spalten — Spalte 1 = Theorie (wie Lektion), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
   const istTheorieSpalte = stand.aufgabeIdx === 0;
   const uebKacheln = istTheorieSpalte
-    ? UEBUNG_THEORIE_KACHELN.map((k) => ({ id: k.id, titel: k.titel, fertig: false }))
-    : UEBUNG_LOESUNGSBLAETTER.map((a) => ({
+    ? uebungTheorie.map((k) => ({ id: k.id, titel: k.titel, fertig: false }))
+    : uebungAufgaben.map((a) => ({
         id: a.id,
         titel: a.kurz,
         fertig: (offeneStufen[a.id] ?? 0) >= 3,
@@ -1522,7 +1758,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       {/* Oben genau die 2 Spalten (1 · Theorie · 2 · Lösungsblatt) + Werkzeuge wie in der Lektion */}
       <header className="sf-kopf">
         <div className="sf-kopf-links">
-          <span className="sf-pille">Übung · Optik Blatt 9</span>
+          <span className="sf-pille">Übung · {uebungTitel}</span>
 
           <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
             <button
@@ -1688,12 +1924,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 <div className="sf-kapitel-kopf">
                   <strong>Spalte 1 · Theorie (wie in der Lektion · vor &amp; während dem Rechnen)</strong>
                   <span className="sf-meta">
-                    Spalte 1 / 2 · Kachel {sicherUebIdx + 1} / {UEBUNG_THEORIE_KACHELN.length}
+                    Spalte 1 / 2 · Kachel {sicherUebIdx + 1} / {uebungTheorie.length}
                   </span>
                 </div>
 
                 <div className="sf-kacheln-vertikal">
-                  {UEBUNG_THEORIE_KACHELN.map((k, kIdx) => {
+                  {uebungTheorie.map((k, kIdx) => {
                     const markiert = eingekreist?.kachelId === k.id;
                     const istAktuell = kIdx === sicherUebIdx;
                     return (
@@ -1748,13 +1984,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 <div className="sf-kapitel-kopf">
                   <strong>Spalte 2 · Lösungsblatt (Aufgabe 1a–2 · öffnet sich Stufe für Stufe)</strong>
                   <span className="sf-meta">
-                    Spalte 2 / 2 · {UEBUNG_LOESUNGSBLAETTER[sicherUebIdx]?.kurz ?? "Aufgabe 1a"} ({sicherUebIdx + 1} /{" "}
-                    {UEBUNG_LOESUNGSBLAETTER.length})
+                    Spalte 2 / 2 · {uebungAufgaben[sicherUebIdx]?.kurz ?? "Aufgabe 1a"} ({sicherUebIdx + 1} /{" "}
+                    {uebungAufgaben.length})
                   </span>
                 </div>
 
                 <div className="sf-kacheln-vertikal">
-                  {UEBUNG_LOESUNGSBLAETTER.map((aufg, aIdx) => {
+                  {uebungAufgaben.map((aufg, aIdx) => {
                     const stufe = offeneStufen[aufg.id] ?? 0;
                     const aktHilfe = hilfeIndex[aufg.id] ?? 0;
                     const extraNotizen = blattNotizen[aufg.id] ?? [];
@@ -1786,7 +2022,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             title="Als PDF (A4) neben das Übungsblatt speichern"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setPdfExportiert((p) => ({ ...p, [aufg.id]: true }));
+                              exportierePdf(aufg.id, aufg);
                             }}
                           >
                             {pdfExportiert[aufg.id] ? "✓ PDF" : "↓ PDF"}
@@ -1808,24 +2044,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
                           }
                           notiz={{
-                            neu: async (zeile, text) => {
-                              setBlattNotizen((p) => ({
-                                ...p,
-                                [aufg.id]: [
-                                  ...(p[aufg.id] ?? []),
-                                  { id: `n-${Date.now()}`, anker: { zeile }, text },
-                                ],
-                              }));
-                            },
-                            aendern: async (notizId, text) => {
-                              setBlattNotizen((p) => ({
-                                ...p,
-                                [aufg.id]:
-                                  text === null
-                                    ? (p[aufg.id] ?? []).filter((n) => n.id !== notizId)
-                                    : (p[aufg.id] ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)),
-                              }));
-                            },
+                            neu: (zeile, text) => speichereNotizNeu(aufg, zeile, text),
+                            aendern: (notizId, text) => speichereNotizAendern(aufg, notizId, text),
                           }}
                         />
 
@@ -1870,7 +2090,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               title="Gibt den nächsten Impuls, ohne die ganze Lösung zu verraten"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setHilfeIndex((p) => ({ ...p, [aufg.id]: Math.min(3, (p[aufg.id] ?? 0) + 1) }));
+                                const naechsteHilfe = Math.min(3, (hilfeIndex[aufg.id] ?? 0) + 1);
+                                if (brettId) {
+                                  void uebungApi.hilfeWaehlen(brettId, naechsteHilfe, brettKontext(brettId), () => {}).catch(() => {});
+                                }
+                                setHilfeIndex((p) => ({ ...p, [aufg.id]: naechsteHilfe }));
                               }}
                             >
                               Hilfe {aktHilfe > 0 ? `(${aktHilfe}/3)` : ""}
@@ -1881,6 +2105,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               title="Zurück in Spalte 1 · Theorie springen"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (brettId) {
+                                  void uebungApi.theorie(brettId, brettKontext(brettId), () => {}).catch(() => {});
+                                }
                                 strukturBus.setzeAufgabe(0);
                               }}
                             >
@@ -1893,6 +2120,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 title="Deckt die gesamte Lösung dieser Aufgabe sofort auf"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (brettId) {
+                                    void uebungApi.zeitdruck(brettId, brettKontext(brettId), () => {}).catch(() => {});
+                                  }
                                   setOffeneStufen((p) => ({ ...p, [aufg.id]: 3 }));
                                 }}
                               >
@@ -1908,6 +2138,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               title="Deckt die nächste Stufe der Lösung auf (Ansatz → Zwischenschritt → Ergebnis)"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (aufg.vaultBlattId) {
+                                  void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
+                                    .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
+                                    .catch(() => {});
+                                }
                                 const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
                                 setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
                               }}
@@ -1916,7 +2151,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             </button>
                           ) : (
                             <div className="sf-aktionen">
-                              {aIdx + 1 < UEBUNG_LOESUNGSBLAETTER.length ? (
+                              {aIdx + 1 < uebungAufgaben.length ? (
                                 <button
                                   type="button"
                                   className="sf-btn primaer"
@@ -1925,7 +2160,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                     springeZuUebKachel(aIdx + 1);
                                   }}
                                 >
-                                  Weiter zu {UEBUNG_LOESUNGSBLAETTER[aIdx + 1].kurz} ↓
+                                  Weiter zu {uebungAufgaben[aIdx + 1].kurz} ↓
                                 </button>
                               ) : (
                                 <button
