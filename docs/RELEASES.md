@@ -24,6 +24,18 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.32 (10. Dezember 2026)
+
+Ausbau-Welle für Übung, Lektion, Cortex-Brain und Dev-Werkzeuge (Linux und Windows, 15 PRs: `#306`–`#320`).
+
+### Neu
+- **Übung mit Theorie & Zwischenfragen (`#309`, `#317`):** Vorbereitete Theorie-Lektion links mit Vorwissen-Check und `ab_punkt`, Zwischenfragen direkt als Tafel.
+- **Lektion & Abspielen (`#315`, `#316`, `#307`):** Fließendes Abspielen mit Tipp-Unterbrechung, ruhiger Kamera und Fragen-Zettel; geschärfte Lektions-Didaktik und Tutor-Prompts, Vorwissen-Check wird nie übersprungen.
+- **Cortex-Lernregeln & 2-Schichten-Tutor-Brain (`#314`, `#318`, `#319`):** Geführtes Cortex-Onboarding mit eigenen Lernregeln, `cortex_frage` für Langzeit-/Kurzzeit-Stand und Log-Rückfütterung sowie Pro-Cortex-Erfahrungen.
+- **Whiteboard & Vorbereitung (`#311`, `#312`, `#308`):** Besserer Auto-Zoom für Kacheln, Vorbereitungs-Recovery, PDF-Kapitelnummern, Start-Timing und Feedback-Fixes zu 0.8.31 (Statusleiste, Whiteboard, Lektion).
+- **Dev-Leiste & Sitzungsrekorder (`#306`, `#310`, `#313`):** Test-Vault-Streifen rechts als Dev-Leiste mit Basis-Version, Schnellstart, Fehlerfang, Sitzungsrekorder und Rückkanal.
+- **Performance- & Code-Audit (`#320`):** Aufräum- und Performance-Verbesserungen in Kern, MCP und App nach der Ausbau-Welle.
+
 ## v0.8.31 (9. Dezember 2026)
 
 Korrektur-Welle nach 0.8.30 (Linux und Windows): 1:1-Angleichung der neuen Oberfläche an die Vorlage sowie Fehlerbehebungen beim Vorbereiten und in der Übung (`#297`, `#299`–`#304`).
