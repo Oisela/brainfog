@@ -68,12 +68,16 @@ const ANSICHT_IDS = {
 
 const knopf = (t) => `document.querySelector('${NAV} button[aria-label="${t}"]')`;
 
-/** Opens a view from the header. */
+/** Opens a view from the header (or Ctrl+9 for Bau, which left the header in CW-1). */
 async function zeige(titel) {
   const id = ANSICHT_IDS[titel];
-  // Waits instead of clicking blindly: right after a reload the header is still being built (#809).
-  await warte(knopf(titel), `Knopf ${titel}`);
-  await js(`${knopf(titel)}.click();`);
+  if (titel === "Bau") {
+    await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "9", ctrlKey: true }));`);
+  } else {
+    // Waits instead of clicking blindly: right after a reload the header is still being built (#809).
+    await warte(knopf(titel), `Knopf ${titel}`);
+    await js(`${knopf(titel)}.click();`);
+  }
   await warte(`document.querySelector('.shell[data-ansicht="${id}"]')`, `Ansicht ${titel} (${id})`);
   // Views load their data from the core after mounting; give them a moment to fill.
   await pause(1200);
@@ -200,15 +204,11 @@ async function durchgang(thema) {
       await befehleBild(n("5-leiste-befehle"), "leiste-befehle", breite, thema);
       await zeige("Einstellungen");
       await bild(n("6-einstellungen"), "einstellungen", breite, thema);
-      // The two longest pages, where cards of unequal height once left holes (EINST-1).
-      for (const [seite, name] of [["daten", "6b-einstellungen-daten"], ["verbindungen", "6c-einstellungen-verbindungen"]]) {
-        await js(`document.querySelector('[data-testid="einstellungen-${seite}"]').click();`);
-        await pause(800);
-        await bild(n(name), "einstellungen", breite, thema);
-      }
-      // One connection open with "Verbindung testen" and its answer (0.5, D8); without a keychain here it says why not.
+      // Verbindungen & MCP (Daten merged into Dateien below, CW-1).
       await js(`document.querySelector('[data-testid="einstellungen-verbindungen"]').click();`);
       await pause(800);
+      await bild(n("6c-einstellungen-verbindungen"), "einstellungen", breite, thema);
+      // One connection open with "Verbindung testen" and its answer (0.5, D8); without a keychain here it says why not.
       await js(`document.querySelector('.vliste .vzeile')?.click();`);
       await pause(300);
       await js(`[...document.querySelectorAll('.vdetail button')].find((b) => b.textContent === "Verbindung testen")?.click();`);
