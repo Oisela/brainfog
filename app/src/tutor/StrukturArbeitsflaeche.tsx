@@ -256,7 +256,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
     titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
     angabe:
       "Berechne den Brewster-Winkel $\\alpha_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Kronglas ($n_2 = 1{,}52$) und gib den zugehörigen Brechungswinkel $\\beta$ an.",
-    ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.14, b: 0.9, h: 0.24 } },
+    ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.085, b: 0.9, h: 0.075 } },
     hilfen: [
       "Impuls: Welche Winkelbeziehung gilt zwischen reflektiertem und gebrochenem Strahl beim Brewster-Winkel?",
       "Ansatz: Aus $\\alpha_B + \\beta = 90^\\circ$ und Snellius folgt direkt $\\tan(\\alpha_B) = n_2 / n_1$.",

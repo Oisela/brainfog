@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
@@ -341,5 +342,29 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       blatt: null,
     });
     expect(pdfBtn.textContent?.trim()).toBe("↓ PDF");
+  });
+
+  it("schneidet die erste Textzeile des PDF-Ausschnitts für Aufgabe 1a in blatt-optik.pdf oben nicht ab", async () => {
+    const spy = vi.spyOn(ausschnittKarte, "usePdfAusschnitt");
+    try {
+      await act(async () => {
+        root.render(
+          <StrukturArbeitsflaeche
+            stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          />,
+        );
+      });
+      const aufruf1a = spy.mock.calls.find(([quelle, seite]) => quelle === "blatt-optik.pdf" && seite === 1);
+      expect(aufruf1a).toBeTruthy();
+      const bereich = aufruf1a![2];
+      // In blatt-optik.pdf (A4, 842 pt): title ends at y_top≈0.078, line 1a starts at y_top≈0.099,
+      // second line ("Unter welchem Winkel...") ends at y_top≈0.148, line 1b starts at y_top≈0.170.
+      expect(bereich.y).toBeGreaterThan(0.078);
+      expect(bereich.y).toBeLessThanOrEqual(0.095);
+      expect(bereich.y + bereich.h).toBeGreaterThanOrEqual(0.155);
+      expect(bereich.y + bereich.h).toBeLessThanOrEqual(0.168);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

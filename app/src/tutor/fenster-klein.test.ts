@@ -104,4 +104,44 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(win.getComputedStyle(doc.querySelector(".hans-knoepfe")!).justifyContent).toBe("flex-start");
     expect(win.getComputedStyle(doc.querySelector(".hans-knopf-leise")!).marginLeft).toBe("auto");
   });
+
+  it("keeps Hans (.hans-ecke) clear of the open history rail's bottom icons at desktop and narrow widths", () => {
+    const baue = (breite: number, opts: { reiter?: "offen" | "zu" | "ohne"; hansLinks?: boolean; seite?: boolean; reiterBreite?: number } = {}) => {
+      const win = new Window({ innerWidth: breite, innerHeight: 700 });
+      const doc = win.document;
+      const s = doc.createElement("style");
+      const rb = opts.reiterBreite ? `--reiter-breite: ${opts.reiterBreite}px;` : "";
+      s.textContent = `:root { --s2: 8px; --s3: 12px; --s4: 16px; ${rb} } ${css}`;
+      doc.head.appendChild(s);
+      const reiterHtml =
+        opts.reiter === "offen"
+          ? `<nav class="reiter-links"><div class="reiter-unten"><button class="reiter-ort"></button><button class="reiter-ort"></button></div></nav>`
+          : opts.reiter === "zu"
+            ? `<nav class="reiter-links reiter-zu"></nav>`
+            : "";
+      const hansKlassen = `hans-unten${opts.seite ? " hans-seite" : ""}${opts.hansLinks ? " hans-links" : ""}`;
+      doc.body.innerHTML =
+        `<div class="shell">${reiterHtml}<main class="hauptbereich"><div class="tutor-whiteboard"></div></main>` +
+        `<div class="${hansKlassen}"><section class="hans-leiste"><div class="hans-rechts"><div class="hans-ecke"><img class="hans-pose" alt="" /></div></div></section></div></div>`;
+      return {
+        ecke: win.getComputedStyle(doc.querySelector(".hans-ecke")!),
+        unten: win.getComputedStyle(doc.querySelector(".hans-unten")!),
+      };
+    };
+
+    // Open history rail: Hans shifts past --reiter-breite (default 172px + --s3) so the bottom icons stay unobstructed.
+    expect(baue(1280, { reiter: "offen", seite: true }).ecke.left).toBe("calc(172px + 12px)");
+    // Custom dragged rail width: Hans tracks --reiter-breite.
+    expect(baue(1280, { reiter: "offen", seite: true, reiterBreite: 240 }).ecke.left).toBe("calc(240px + 12px)");
+    // Collapsed rail or no rail: Hans stays in the outer bottom-left corner.
+    expect(baue(1280, { reiter: "zu", seite: true }).ecke.left).toBe("12px");
+    expect(baue(1280, { reiter: "ohne", seite: true }).ecke.left).toBe("12px");
+    // Tutor column on the left: Hans stays in the bottom-right corner.
+    expect(baue(1280, { reiter: "offen", seite: true, hansLinks: true }).ecke.left).toBe("auto");
+    expect(baue(1280, { reiter: "offen", seite: true, hansLinks: true }).ecke.right).toBe("12px");
+    // Narrow width with open rail & floating bar: Hans clears the rail and the floating bar clears both rail and Hans.
+    const schmal = baue(860, { reiter: "offen", seite: false });
+    expect(schmal.ecke.left).toBe("calc(172px + 12px)");
+    expect(schmal.unten.left).toContain("172px");
+  });
 });
