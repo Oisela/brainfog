@@ -345,7 +345,7 @@ function StrahlengangKachel({ variante, parameter }: KachelProps) {
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Gegenstandsweite <Text text="$g$" />:</strong> {g.toFixed(1)} cm (<Text text="$f = 2{,}0\\text{ cm}$" />)
+            <strong>Gegenstandsweite <Text text="$g$" />:</strong> {g.toFixed(1)} cm (<Text text="$f = 2{,}0\text{ cm}$" />)
           </span>
           <input
             type="range"
