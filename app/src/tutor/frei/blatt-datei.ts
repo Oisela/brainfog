@@ -8,8 +8,15 @@ const MAX_SEITEN = 4;
 const SEITE_BREITE = 900;
 const QUALITAET = 0.85;
 
+const BILD_ENDUNG = /\.(png|jpe?g|webp|gif|bmp|svg|avif|heic|heif|tiff?)$/i;
+const NICHT_UNTERSTUETZT = "Bitte ein Bild oder PDF anhängen.";
+
 export function istPdf(datei: { name: string; type: string }): boolean {
   return datei.type === "application/pdf" || datei.name.toLowerCase().endsWith(".pdf");
+}
+
+export function istBild(datei: { name: string; type: string }): boolean {
+  return datei.type ? datei.type.startsWith("image/") : BILD_ENDUNG.test(datei.name);
 }
 
 /** A page of a scan as base64 JPEG. Stays in memory. */
@@ -31,7 +38,14 @@ async function seitenbilder(daten: ArrayBuffer): Promise<string[]> {
 
 /** What goes to the tutor: the text of a PDF, the pictures of a scan, or the photo. */
 export async function blattDatei(datei: File): Promise<BlattDatei> {
-  if (!istPdf(datei)) return { name: datei.name, text: null, fotos: [await fotoAlsBase64(datei)] };
+  if (!istPdf(datei)) {
+    if (!istBild(datei)) throw new Error(NICHT_UNTERSTUETZT);
+    try {
+      return { name: datei.name, text: null, fotos: [await fotoAlsBase64(datei)] };
+    } catch {
+      throw new Error(`Das Bild konnte nicht gelesen werden. ${NICHT_UNTERSTUETZT}`);
+    }
+  }
   const daten = await datei.arrayBuffer();
   // pdf.js takes the buffer over, so the second reading gets a copy.
   const seiten = await pdfTexte(daten.slice(0));

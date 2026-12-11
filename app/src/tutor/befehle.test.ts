@@ -25,8 +25,11 @@ describe("slash commands", () => {
     expect(namen("")).toEqual([]);
   });
 
-  it("has unique names, and only the board's commands lack a handling", () => {
+  it("has unique names and every listed command has a working handling (#1725)", () => {
     expect(new Set(BEFEHLE.map((b) => b.name)).size).toBe(BEFEHLE.length);
-    expect(BEFEHLE.filter((b) => !b.handlung).map((b) => b.name)).toEqual(["/vorrechnen", "/tafel", "/unterlage"]);
+    expect(BEFEHLE.every((b) => b.handlung !== null)).toBe(true);
+    for (const alt of ["/vorrechnen", "/tafel", "/unterlage"]) {
+      expect(BEFEHLE.map((b) => b.name)).not.toContain(alt);
+    }
   });
 });

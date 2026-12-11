@@ -27,7 +27,7 @@ export function zeichenFuer(s: AutoStand | null, jetzt: Date): Zeichen | null {
         case "schalter":
           return {
             text: "Auto-Sync aus",
-            titel: "Auf diesem Gerät ausgeschaltet (Einstellungen › Daten). Von Hand abgleichen geht weiter.",
+            titel: "Auf diesem Gerät ausgeschaltet (Einstellungen › Dateien & Daten). Von Hand abgleichen geht weiter.",
             art: "ruhig",
           };
         case "testinstanz":
@@ -65,7 +65,7 @@ export function zeichenFuer(s: AutoStand | null, jetzt: Date): Zeichen | null {
       const n = s.dateien.length;
       return {
         text: n === 1 ? "Konflikt in 1 Datei" : `Konflikt in ${n} Dateien`,
-        titel: `Konflikt in: ${s.dateien.join(", ")}. Automatisch wird nichts abgeglichen, bis er gelöst ist: die Datei bereinigen, dann in Einstellungen › Daten „Jetzt abgleichen“.`,
+        titel: `Konflikt in: ${s.dateien.join(", ")}. Automatisch wird nichts abgeglichen, bis er gelöst ist: die Datei bereinigen, dann in Einstellungen › Dateien & Daten „Jetzt abgleichen“.`,
         art: "warnung",
       };
     }

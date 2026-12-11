@@ -387,6 +387,10 @@
   min-width: 16ch;
   font: inherit;
 }
+textarea.brett-eigen {
+  resize: none;
+  overflow: hidden;
+}
 .schreibbar .brett-text,
 .schreibbar .brett-formel,
 .schreibbar .brett-zeile,

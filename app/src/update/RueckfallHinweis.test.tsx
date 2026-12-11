@@ -51,6 +51,8 @@ describe("RueckfallHinweis", () => {
   it("shows the way back, reports it once as feedback and forgets it", async () => {
     const w = await zeige();
     expect(w.textContent).toContain("v0.8.16 startete nicht, zurück auf v0.8.15");
+    expect(w.textContent).toContain("unter Dateien & Daten");
+    expect(w.textContent).not.toContain("unter Daten");
     expect(w.textContent).toContain("Ins Feedback eingetragen.");
     aufraeumen?.();
     await zeige();

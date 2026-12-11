@@ -59,7 +59,7 @@ export function akzentHex(wert: string, modus: "hell" | "dunkel"): string {
 }
 
 /** High-contrast foreground (white or dark ink) for any `#rrggbb` accent background. */
-function aufAkzent(hex: string): string {
+export function aufAkzent(hex: string): string {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
   const g = parseInt(hex.slice(3, 5), 16) / 255;
   const b = parseInt(hex.slice(5, 7), 16) / 255;

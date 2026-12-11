@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BrettAbspielen } from "./BrettAbspielen";
+import { BrettFenster } from "./BrettFenster";
 import { BrettFlaeche } from "./BrettFlaeche";
+import type { BrettApi } from "./api";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BrettKontext } from "./karten";
 import { RechnungKachel } from "./kacheln/Rechnung";
@@ -1150,5 +1152,96 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
     expect(abspiel.tafel("B1")).toBeNull();
     abspiel.leere();
+  });
+
+  it("keeps focus on the uncovered Loesungsblatt instead of jumping back to an older example tile (#1715)", async () => {
+    const blattEvent = { art: "wb_blatt_aufgedeckt", brett: "B1", loesungsblatt: "LB1", zeilen: ["z2"] };
+    const blockEvent = { art: "wb_block", brett: "B1", block: "BL_ALT", kacheln: ["BSP"], schritte: [{ kachel: "BSP", satz: "Beispiel" }] };
+    expect(nebenDemBlatt([blattEvent, blockEvent])).toBe(true);
+    expect(nebenDemBlatt([blockEvent, blattEvent])).toBe(false);
+
+    let zeileVerdeckt = true;
+    const blattDaten = () => ({
+      id: "LB1",
+      titel: "Aufgabe 1",
+      sprache: "de",
+      fassung: 2,
+      abschnitte: [
+        {
+          id: "A1",
+          aufgabe: "1",
+          art: "schritt",
+          titel: "Lösung",
+          zeilen: [
+            { id: "z1", herkunft: "vorbereitet", art: "satz", text: "Bekannt", schicht: "ansatz", verdeckt: false },
+            { id: "z2", herkunft: "vorbereitet", art: "satz", text: "Aufgedeckt!", schicht: "zwischen", verdeckt: zeileVerdeckt },
+          ],
+        },
+      ],
+    });
+    const stand: BrettStand = {
+      id: "B1",
+      titel: "Übung",
+      elemente: [
+        { art: "text", id: "BSP", text: "Beispiel", wer: "tutor", x: 120, y: 0 },
+        { art: "loesungsblatt", id: "L_KACHEL", ziel: "LB1", aufgabe: "1", titel: "Aufgabe 1", angabe: "Berechne.", x: 0, y: 0, b: 50, h: 80, wer: "tutor" } as unknown as BrettLiegend,
+      ],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    };
+    let verlauf: Record<string, unknown>[] = [blockEvent, { art: "wb_weiter", brett: "B1", block: "BL_ALT" }];
+    let beiVerlaufCb: (() => void) | undefined;
+    const eig = {
+      offsetLeft: (n: HTMLElement) => parseFloat(n.style.left) || 0,
+      offsetTop: (n: HTMLElement) => parseFloat(n.style.top) || 0,
+      offsetWidth: (n: HTMLElement) => (n.dataset.id === "L_KACHEL" ? 500 : 200),
+      offsetHeight: (n: HTMLElement) => (n.dataset.id === "L_KACHEL" ? 800 : 120),
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    befehle.loesungsblatt_lesen = () => blattDaten();
+    befehle.loesungsblatt_naechste_stufe = () => (zeileVerdeckt ? ["z2"] : []);
+    const blattZeigen = vi.fn();
+    document.addEventListener(BLATT_ZEIGEN, blattZeigen);
+    const api: BrettApi = {
+      liste: async () => [],
+      lesen: async () => stand,
+      anlegen: async () => ({ id: "B1", titel: "Übung" }) as never,
+      anhaengen: async () => stand,
+      wache: async () => {},
+      bei: async () => () => {},
+      verlauf: async () => verlauf as never,
+      beiVerlauf: async (cb) => {
+        beiVerlaufCb = cb;
+        return () => {};
+      },
+    };
+    try {
+      await act(async () => root.render(<BrettFenster id="B1" api={api} />));
+      await act(async () => {});
+      expect(blattZeigen).not.toHaveBeenCalled();
+
+      // Now uncover line z2 via tutor event: log gets wb_blatt_aufgedeckt after wb_block.
+      zeileVerdeckt = false;
+      verlauf = [...verlauf, blattEvent];
+      await act(async () => beiVerlaufCb?.());
+      for (const [, hoere] of vi.mocked(listen).mock.calls as unknown as [string, () => void][]) await act(async () => hoere());
+      await act(async () => {});
+      expect(blattZeigen).toHaveBeenCalled();
+      const kamM = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(ziel.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      const kam = { x: Number(kamM[1]), y: Number(kamM[2]), k: Number(kamM[3]) };
+      // L_KACHEL sits at x: 0..500; BSP is at x: 1200..1400 -> sheet middle (250) stays centered in 800 px viewport.
+      expect(250 * kam.k + kam.x).toBeCloseTo(400, 0);
+    } finally {
+      document.removeEventListener(BLATT_ZEIGEN, blattZeigen);
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
   });
 });

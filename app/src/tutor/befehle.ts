@@ -22,11 +22,11 @@ export type Handlung =
 export interface Befehl {
   name: string;
   text: string;
-  /** `null`: shown in the design, but the handling comes with the board (UI-G-3 and later). */
+  /** `null`: disabled command that stays inert in the menu. */
   handlung: Handlung | null;
 }
 
-export const KOMMT_SPAETER = "kommt mit dem Brett";
+export const KOMMT_SPAETER = "derzeit nicht verfügbar";
 
 /** The one table: command → handling that exists today. Order as in the design. */
 export const BEFEHLE: readonly Befehl[] = [
@@ -56,9 +56,6 @@ export const BEFEHLE: readonly Befehl[] = [
   { name: "/hell", text: "helles Thema", handlung: { art: "thema", thema: "hell" } },
   { name: "/einstellungen", text: "Verbindungen, Tutor, Darstellung", handlung: { art: "ort", ansicht: "einstellungen" } },
   { name: "/bau", text: "Bau-Stand, Ideen, Feedback", handlung: { art: "ort", ansicht: "bau" } },
-  { name: "/vorrechnen", text: "einen Schritt vorrechnen lassen", handlung: null },
-  { name: "/tafel", text: "Tafel wiederholen, Felder verdeckt", handlung: null },
-  { name: "/unterlage", text: "Abschnitte und Seiten der Unterlage", handlung: null },
 ];
 
 /** Umlauts typed plain still match: `/ue` finds `/üben`. */

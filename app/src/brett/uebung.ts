@@ -357,6 +357,6 @@ export function useErklaerAngebot(brett: string | null): string | null {
  */
 export const nebenDemBlatt = (verlauf: BrettEreignis[]): boolean => {
   const zuletzt = (art: string) => verlauf.map((e) => e.art).lastIndexOf(art);
-  const blatt = zuletzt("wb_blatt_geaendert");
+  const blatt = Math.max(zuletzt("wb_blatt_geaendert"), zuletzt("wb_blatt_aufgedeckt"));
   return blatt >= 0 && zuletzt("wb_block") > blatt;
 };

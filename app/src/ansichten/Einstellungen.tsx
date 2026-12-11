@@ -20,6 +20,7 @@ import {
   akzentHex,
   APPLET_BREITE_MAX,
   APPLET_BREITE_MIN,
+  aufAkzent,
   aufgeloestesThema,
   GRUND_DUNKEL,
   GRUND_HELL,
@@ -380,7 +381,7 @@ function SeiteDarstellung() {
             }}
           >
             <span>{t("Vorschau", "Preview")} ({modusLabel})</span>
-            <span className="farben-vorschau-knopf" style={{ background: akzentFarbe, color: bearbeiteModus === "dunkel" ? "#16181a" : "#fff" }}>
+            <span className="farben-vorschau-knopf" style={{ background: akzentFarbe, color: aufAkzent(akzentFarbe) }}>
               {t("Akzent", "Accent")}
             </span>
           </span>
@@ -909,7 +910,7 @@ export function Einstellungen() {
           aria-label={hatTab ? undefined : aktuellText.titel}
           data-seite={seite}
         >
-          <GespeichertRahmen>
+          <GespeichertRahmen key={seite}>
             <header className="einstellungen-seite-kopf">
               <div className="einstellungen-seite-titel">
                 <h2>{aktuellText.titel}</h2>

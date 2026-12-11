@@ -59,7 +59,7 @@ export default function RueckfallHinweis() {
       </h2>
       <p>
         Die App kam zweimal nicht bis zu diesem Fenster. Darum hat sie selbst <span className="mono">v{nach}</span>{" "}
-        wieder installiert. Vorher hat sie deinen Vault gesichert, soweit das ging (Stand „vor Update“ unter Daten).
+        wieder installiert. Vorher hat sie deinen Vault gesichert, soweit das ging (Stand „vor Update“ unter Dateien &amp; Daten).
       </p>
       <p className="ub-leise">
         {m.gemeldet ? "Ins Feedback eingetragen." : "Ins Feedback kommt es, sobald ein Vault offen ist."}
