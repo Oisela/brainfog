@@ -248,7 +248,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const ueberall = lies(`${TUTOR_SEITE_KEY}.ueberall`) === "ja";
   const breiteSync = lies("lern.hansSpalteBreite.sync") === "ja";
   // Hans can be switched off in the gear.
-  const mitHans = lies("lern.hansZeigen") !== "nein";
+  const mitHans = lies("lern.hansZeigen") === "ja";
   const platzKey = `${TUTOR_SEITE_KEY}.${ueberall ? "alle" : ansicht}`;
   const gemerkt = lies(platzKey);
   // The key only goes between the middle and the side; which side is set once in the gear (3. 12.).

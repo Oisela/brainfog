@@ -41,6 +41,30 @@ function aktualisiereProjektionen(
 ) {
   const w = host.clientWidth || 260;
   const h = host.clientHeight || 225;
+  const PAD = 4;
+  const GAP = 4;
+  camera.updateMatrixWorld();
+
+  const hudEl = host.querySelector<HTMLElement>(".cw-3d-hud-tip");
+  const hudW = hudEl?.offsetWidth || 108;
+  const hudH = hudEl?.offsetHeight || 20;
+  const hudLeft = hudEl?.offsetWidth ? hudEl.offsetLeft : w - hudW - 8;
+  const hudTop = hudEl?.offsetHeight ? hudEl.offsetTop : 6;
+  const hud = { left: hudLeft, top: hudTop, right: hudLeft + hudW, bottom: hudTop + hudH };
+
+  interface LabelBox {
+    el: HTMLSpanElement;
+    x: number;
+    y: number;
+    bw: number;
+    bh: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  }
+
+  const boxen: LabelBox[] = [];
   const v = new THREE.Vector3();
   for (const p of projektionen) {
     if (!p.el) continue;
@@ -49,11 +73,63 @@ function aktualisiereProjektionen(
       p.el.style.opacity = "0";
       continue;
     }
-    const sx = Math.max(26, Math.min(w - 26, ((v.x + 1) * 0.5) * w));
-    const sy = Math.max(16, Math.min(h - 14, ((-v.y + 1) * 0.5) * h));
-    p.el.style.opacity = "1";
-    p.el.style.left = `${sx.toFixed(1)}px`;
-    p.el.style.top = `${sy.toFixed(1)}px`;
+    const bw = p.el.offsetWidth || Math.max(40, (p.el.textContent?.length ?? 4) * 6.8 + 12);
+    const bh = p.el.offsetHeight || 18;
+    const minX = Math.min(w * 0.5, bw * 0.5 + PAD);
+    const maxX = Math.max(w * 0.5, w - bw * 0.5 - PAD);
+    const minY = Math.min(h * 0.5, bh * 0.5 + PAD);
+    const maxY = Math.max(h * 0.5, h - bh * 0.5 - PAD);
+    const sx = Math.max(minX, Math.min(maxX, (v.x + 1) * 0.5 * w));
+    const sy = Math.max(minY, Math.min(maxY, (-v.y + 1) * 0.5 * h));
+    boxen.push({ el: p.el, x: sx, y: sy, bw, bh, minX, maxX, minY, maxY });
+  }
+
+  const weicheHudAus = (b: LabelBox) => {
+    const l = b.x - b.bw * 0.5;
+    const r = b.x + b.bw * 0.5;
+    const t = b.y - b.bh * 0.5;
+    const bt = b.y + b.bh * 0.5;
+    if (r > hud.left - GAP && l < hud.right + GAP && bt > hud.top - GAP && t < hud.bottom + GAP) {
+      const nachUnten = Math.min(b.maxY, hud.bottom + GAP + b.bh * 0.5);
+      const nachLinks = hud.left - GAP - b.bw * 0.5;
+      if (nachLinks >= b.minX && Math.abs(nachLinks - b.x) < Math.abs(nachUnten - b.y)) {
+        b.x = nachLinks;
+      } else {
+        b.y = nachUnten;
+      }
+    }
+  };
+
+  for (let runde = 0; runde < 10; runde++) {
+    for (const b of boxen) weicheHudAus(b);
+    for (let i = 0; i < boxen.length; i++) {
+      for (let j = i + 1; j < boxen.length; j++) {
+        const a = boxen[i];
+        const b = boxen[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const ox = (a.bw + b.bw) * 0.5 + GAP - Math.abs(dx);
+        const oy = (a.bh + b.bh) * 0.5 + GAP - Math.abs(dy);
+        if (ox > 0 && oy > 0) {
+          if (oy <= ox) {
+            const s = dy >= 0 ? 1 : -1;
+            a.y = Math.max(a.minY, Math.min(a.maxY, a.y - s * oy * 0.5));
+            b.y = Math.max(b.minY, Math.min(b.maxY, b.y + s * oy * 0.5));
+          } else {
+            const s = dx >= 0 ? 1 : -1;
+            a.x = Math.max(a.minX, Math.min(a.maxX, a.x - s * ox * 0.5));
+            b.x = Math.max(b.minX, Math.min(b.maxX, b.x + s * ox * 0.5));
+          }
+        }
+      }
+    }
+    for (const b of boxen) weicheHudAus(b);
+  }
+
+  for (const b of boxen) {
+    b.el.style.opacity = "1";
+    b.el.style.left = `${b.x.toFixed(1)}px`;
+    b.el.style.top = `${b.y.toFixed(1)}px`;
   }
 }
 
@@ -122,14 +198,14 @@ export function EchteBloch3dBuehne({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 40);
-    camera.position.set(2.15, 1.45, 2.35);
+    camera.position.set(2.65, 1.75, 2.9);
     camera.lookAt(0, 0, 0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = false;
     controls.enablePan = false;
-    controls.minDistance = 2.1;
-    controls.maxDistance = 5.4;
+    controls.minDistance = 2.4;
+    controls.maxDistance = 6.2;
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.92));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
@@ -202,10 +278,10 @@ export function EchteBloch3dBuehne({
       renderer.render(scene, camera);
       aktualisiereProjektionen(
         [
-          { pos: new THREE.Vector3(0, 1.34, 0), el: nordRef.current },
-          { pos: new THREE.Vector3(0, -1.28, 0), el: suedRef.current },
-          { pos: new THREE.Vector3(0, -0.06, 1.32), el: xRef.current },
-          { pos: new THREE.Vector3(1.32, -0.06, 0), el: yRef.current },
+          { pos: new THREE.Vector3(0, 1.3, 0), el: nordRef.current },
+          { pos: new THREE.Vector3(0, -1.26, 0), el: suedRef.current },
+          { pos: new THREE.Vector3(0, -0.06, 1.28), el: xRef.current },
+          { pos: new THREE.Vector3(1.28, -0.06, 0), el: yRef.current },
           { pos: tipPosRef.current, el: tipRef.current },
         ],
         camera,
@@ -416,14 +492,14 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 40);
-    camera.position.set(2.8, 1.9, 3.0);
+    camera.position.set(3.5, 2.3, 3.75);
     camera.lookAt(0, 0, 0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = false;
     controls.enablePan = false;
-    controls.minDistance = 2.3;
-    controls.maxDistance = 6.8;
+    controls.minDistance = 2.8;
+    controls.maxDistance = 7.6;
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.95));
     const key = new THREE.DirectionalLight(0xffffff, 1.2);
@@ -565,9 +641,9 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
       }
     }
 
-    // Normal vector on lid (perpendicular to E -> Φ = 0)
+    // Normal vector on lid (perpendicular to E -> Φ = 0), offset left on the lid to stay clear of the wire label
     s.dynGruppe.add(
-      dreiPfeil(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-rVis * 0.35, hVis / 2, rVis * 0.2), 0.5, s.farben.ok, 0.15, 0.07),
+      dreiPfeil(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-rVis * 0.55, hVis / 2, rVis * 0.28), 0.5, s.farben.ok, 0.15, 0.07),
     );
     // Normal vector on mantle (parallel to E -> full flux)
     s.dynGruppe.add(
@@ -576,7 +652,7 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
 
     dynAnkerRef.current = {
       ePos: new THREE.Vector3(Math.cos(Math.PI / 3) * (rVis + pfeilLen + 0.14), hVis * 0.28, Math.sin(Math.PI / 3) * (rVis + pfeilLen + 0.14)),
-      deckelPos: new THREE.Vector3(-rVis * 0.35, hVis / 2 + 0.58, rVis * 0.2),
+      deckelPos: new THREE.Vector3(-rVis * 0.55, hVis / 2 + 0.56, rVis * 0.28),
       mantelPos: new THREE.Vector3(rVis + 0.65, 0, 0),
       rPos: new THREE.Vector3(0, -hVis / 2 - 0.12, rVis * 0.55),
     };
