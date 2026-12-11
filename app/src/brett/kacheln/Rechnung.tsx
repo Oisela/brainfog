@@ -19,6 +19,9 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
   // Detail "kurz" leaves out the in-between steps; the next line then comes from the one before.
   const kurz = useSyncExternalStore(formelWahl.abonniere, formelWahl.detail) === "kurz";
   const zeigt = (i: number) => !(kurz && el.zeilen[i].ausfuehrlich);
+  // The last line shown is the result: doubly underlined once no block writes in this tile.
+  const letzte = el.zeilen.reduce((l, _, i) => (zeigt(i) ? i : l), -1);
+  const ergebnis = spiel?.kachel !== el.id && el.zeilen.length > 1 ? letzte : -1;
   const davor = (i: number) => {
     for (let j = i - 1; j >= 0; j--) if (zeigt(j)) return el.zeilen[j];
     return undefined;
@@ -45,7 +48,7 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
         zeigt(i) && (
         <Fragment key={i}>
           {/* A new key when the block starts or stops writing the line: its phases start over. */}
-          <Rechenzeile key={schreibt(i) ? `${i}:${spiel!.schritt}` : i} nr={i} zeile={z} vorher={davor(i)} spielt={schreibt(i)} ort={bezug(el as BrettLiegend)} kennung={kennung(el as BrettLiegend)} titel={i === 0 ? el.titel : undefined} antippen={tippe ? () => tippe(el.id, i) : undefined} />
+          <Rechenzeile key={schreibt(i) ? `${i}:${spiel!.schritt}` : i} nr={i} zeile={z} vorher={davor(i)} spielt={schreibt(i)} ort={bezug(el as BrettLiegend)} kennung={kennung(el as BrettLiegend)} titel={i === 0 ? el.titel : undefined} antippen={tippe ? () => tippe(el.id, i) : undefined} ergebnis={i === ergebnis} />
           <Herkunft kachel={el.id} zeile={i} herkunft={z.herkunft} marke={z.marke} />
         </Fragment>
         ),

@@ -70,6 +70,7 @@ export function Rechenzeile({
   kennung,
   titel,
   antippen,
+  ergebnis,
 }: {
   nr: number;
   zeile: BrettRechenzeile;
@@ -79,6 +80,8 @@ export function Rechenzeile({
   kennung: string;
   titel?: string;
   antippen?: () => void;
+  /** The result of the calculation: doubly underlined. */
+  ergebnis?: boolean;
 }) {
   const fehler = useMemo(() => zeilenFehler(zeile), [zeile]);
   // Re-planned when the style is changed in the settings.
@@ -117,7 +120,7 @@ export function Rechenzeile({
   const zeichenWartet = !!bild && !vorher && bild.caret !== null && bild.caret <= mitte;
   return (
     <div
-      className={bild ? `brett-rz spielt${lauf!.stil === "blend" ? " blend" : ""}` : "brett-rz"}
+      className={bild ? `brett-rz spielt${lauf!.stil === "blend" ? " blend" : ""}` : ergebnis ? "brett-rz ergebnis" : "brett-rz"}
       data-zeile={nr}
       {...(antippen && {
         role: "button",

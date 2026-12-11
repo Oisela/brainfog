@@ -122,6 +122,8 @@ describe("Kachel Rechnung", () => {
     expect(tex(reihe(0))[1]).toBe("=");
     expect(tex(reihe(2))[1]).toBe(String.raw`\approx`);
     expect(reihe(1).querySelector(".brett-rz-w")!.textContent).toBe("E vors Integral");
+    // The result, doubly underlined: the last line, once nothing writes in the tile.
+    expect([0, 1, 2].map((n) => reihe(n).classList.contains("ergebnis"))).toEqual([false, false, true]);
     // The term mark stays in the markup; nothing of the engine's own marks is left.
     expect(reihe(1).querySelector(".t-e")).not.toBeNull();
     expect(kachel.querySelector(BEWEGT + ", .katex-error")).toBeNull();

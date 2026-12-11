@@ -83,6 +83,24 @@
   color: var(--muted);
 }
 
+/* The result (last line of a finished calculation): doubly underlined, from the left side to the right. */
+.brett-rz.ergebnis > .brett-rz-l,
+.brett-rz.ergebnis > .brett-rz-q,
+.brett-rz.ergebnis > .brett-rz-r {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-bottom: 3px;
+  border-bottom: 3px double var(--ink);
+}
+.brett-rz.ergebnis > .brett-rz-l {
+  justify-self: stretch;
+  justify-content: flex-end;
+}
+.brett-rz.ergebnis > .brett-rz-q {
+  justify-content: center;
+}
+
 /* How a line comes (Testfeld "Umformung"): the engine draws frame by frame (tippen.ts). With the
    cursor: it walks between the pieces, selects, deletes and types; what is typed stays in the
    accent until the line stands. Fading: what goes turns red and fades, what comes fades in blue
