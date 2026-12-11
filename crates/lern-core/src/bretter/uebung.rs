@@ -78,14 +78,18 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         std::fs::read_to_string(&ort).ok()
     }
     .filter(|t| !t.trim().is_empty());
+    let lese_hinweis = if w.blatt.parse::<crate::Id>().is_ok() {
+        format!("`datei_lesen` (`datei` {})", w.blatt)
+    } else {
+        format!("`lies` (`quelle` {pfad})")
+    };
     let (blatt, gelesen) = match text {
         Some(t) => {
             let mut chars = t.chars();
             let mut inhalt: String = chars.by_ref().take(MAX_KONTEXT_ZEICHEN).collect();
             if chars.next().is_some() {
                 inhalt.push_str(&format!(
-                    "\n[Abgeschnitten: lies den Rest mit `datei_lesen` (`datei` {}).]",
-                    w.blatt
+                    "\n[Abgeschnitten: lies den Rest mit {lese_hinweis}.]"
                 ));
                 (inhalt, format!("{name} gelesen (gekürzt)"))
             } else {
@@ -93,10 +97,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             }
         }
         None => (
-            format!(
-                "Der Text ist noch nicht gelesen: lies es mit `datei_lesen` (`datei` {}).",
-                w.blatt
-            ),
+            format!("Der Text ist noch nicht gelesen: lies es mit {lese_hinweis}."),
             format!("{name}: Text noch nicht gelesen, er liest selbst"),
         ),
     };
@@ -632,9 +633,16 @@ pub fn beginne(
         ),
         None => None,
     };
-    let quellen = [Quelle {
-        datei: Some(w.blatt.clone()),
-        ..Quelle::default()
+    let quellen = [if w.blatt.parse::<crate::Id>().is_ok() {
+        Quelle {
+            datei: Some(w.blatt.clone()),
+            ..Quelle::default()
+        }
+    } else {
+        Quelle {
+            pdf: Some(pfad.clone()),
+            ..Quelle::default()
+        }
     }];
     plan::pruefe(plan, &quellen, None).map_err(abgelehnt)?;
     pruefe_plan(plan).map_err(abgelehnt)?;
@@ -2733,7 +2741,7 @@ fn blatt_text_ohne_kopf_fuss(seiten: &[crate::quelltext::SeitenText]) -> String 
 /// Explicit script page named on the exercise sheet for task `s` / part `t`: a page on the part's
 /// own line beats one on the task header, and other parts' pages are ignored.
 fn blatt_seite(vault: &Vault, l: &Lauf, s: usize, t: Option<usize>) -> Result<Option<u32>> {
-    let Some(id) = l.quellen.iter().find_map(|q| q.datei.as_deref()) else {
+    let Some(id) = l.quellen.iter().find_map(plan::quelle_ort) else {
         return Ok(None);
     };
     let Some((pfad, ort)) = plan::datei_von(vault, id)? else {
@@ -3004,7 +3012,7 @@ fn skriptum_zeigen(
     let blatt_ordner: Option<String> = if cortex.is_none() {
         l.quellen
             .iter()
-            .find_map(|q| q.datei.as_deref())
+            .find_map(plan::quelle_ort)
             .and_then(|id| plan::datei_von(vault, id).ok().flatten())
             .and_then(|(p, _)| p.split_once('/').map(|(erster, _)| format!("{erster}/")))
     } else {
@@ -3380,7 +3388,7 @@ fn punkt_auftrag(
                  keine eigene Aufgaben-Kachel, keinen Ausschnitt und keinen Merksatz daneben. ",
             );
         } else {
-            let pfad = match l.quellen.iter().find_map(|q| q.datei.as_deref()) {
+            let pfad = match l.quellen.iter().find_map(plan::quelle_ort) {
                 Some(id) => plan::datei_von(vault, id)?.map(|(p, _)| p),
                 None => None,
             };

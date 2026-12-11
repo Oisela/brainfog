@@ -1256,12 +1256,7 @@ export function AbTrainingTab({
             <div className={`cw-ab-grid cw-ab-${adminVarianten.length}`}>
               {adminVarianten.map((v, idx) => {
                 const zeigeGespeichert = idx === 0 && Boolean(gespeichertesHtml);
-                const echteArt =
-                  !zeigeGespeichert && v.id === "b-r1-b"
-                    ? "brewster"
-                    : !zeigeGespeichert && v.id === "k-r1-b"
-                      ? "funktion"
-                      : null;
+                const echteArt = !zeigeGespeichert && v.id === "k-r1-b" ? "funktion" : null;
                 const abTyp: "A" | "B" = adminRunde === 0 && idx === 0 ? "A" : "B";
                 const kontext = {
                   varianteId: v.id,

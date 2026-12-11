@@ -1,0 +1,300 @@
+<!--
+  Ableitung: Die Sekante durch P₀ = (x₀, f(x₀)) und P = (x₀ + Δx, f(x₀ + Δx)) wird zur Tangente, wenn Δx
+  gegen 0 geht. Der Differenzenquotient m wird zum Differentialquotienten f′(x₀).
+  Bedienung: Der Lernende zieht P₀ und P auf der Kurve (Maus oder Pfeiltasten links/rechts, Umschalt = fein).
+  Die Regler x0 und dx zeigen dieselben zwei Größen und folgen den Griffen; über sie stellt der Tutor
+  Δx gegen 0. Regler „funktion“: 1 = x³/3 − x, 2 = |x| (Knick bei 0).
+  Farben (eine Größe, eine Farbe): Kurve f blau, Sekante und m rot, Tangente und f′ grün, Δx ocker, Δy violett.
+  Vier gekoppelte Ansichten: Kurve mit Steigungsdreieck, darunter f′(x) mit dem Punkt bei x₀ (grün) und dem
+  Wert m (roter Ring), rechts m als Funktion von Δx (Loch bei Δx = 0, dort der Grenzwert) und die Lupe um P₀
+  (ihr Ausschnitt schrumpft mit Δx: eine differenzierbare Kurve wird darin gerade, der Knick bleibt Knick).
+  Schritte: 1 Kurve mit P₀, 2 zweiter Punkt, Sekante und Steigungsdreieck, 3 Differenzenquotient als Formel,
+  m über Δx und Lupe, 4 Tangente und Grenzwert, 5 f′(x) als zweite Kurve, 6 Marken: Extremum von f ↔
+  Nullstelle von f′, Wendepunkt ↔ Extremum von f′.
+  Gegenfälle (erst fragen, dann stellen): „Extremum“ (x₀ = 1), „Wendepunkt“ (x₀ = 0: die Sekante schneidet
+  die Kurve), „Knick“ (|x| bei 0: von links m = −1, von rechts m = +1, kein Grenzwert), „von links“ (Δx < 0),
+  „Δx = 0“ (Grenzfall: m selbst ist 0/0, es bleibt der Grenzwert).
+-->
+<h2 class="bild-titel">
+  Von der Sekante zur Tangente
+  <span class="bild-unter">$f'(x_0) = \lim\limits_{\Delta x \to 0} \frac{\Delta y}{\Delta x}$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"funktion": 1, "x0": 1, "dx": 0.5}'>Extremum</button>
+    <button type="button" data-fall='{"funktion": 1, "x0": 0, "dx": 0.5}'>Wendepunkt</button>
+    <button type="button" data-fall='{"funktion": 2, "x0": 0, "dx": 0.5}'>Knick</button>
+    <button type="button" data-fall='{"dx": -0.5}'>von links</button>
+    <button type="button" data-fall='{"dx": 0}'>Δx = 0</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Kurve mit Sekante und Tangente, darunter die Ableitung, daneben der Differenzenquotient über Δx und eine Lupe"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-dreieck" id="wert-dreieck"></span>
+  <span data-schritt="4" data-teil="wert-tangente" id="wert-tangente"></span>
+  <span data-schritt="4" data-teil="wert-abstand" id="wert-abstand"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // The limits keep both points inside the drawn part of the curve.
+  const X0MAX = 1.5, DXMAX = 0.9, XR = 2.6, YR = 2.5;
+  const KURVEN = [
+    { name: "f(x) = x³/3 − x", f: (x) => (x * x * x) / 3 - x, ab: (x) => x * x - 1 },
+    // No value at the kink: left and right limits of the difference quotient differ there.
+    { name: "f(x) = |x|", f: (x) => Math.abs(x), ab: (x) => (Math.abs(x) < 1e-9 ? NaN : Math.sign(x)) },
+  ];
+  let art = 0, x0 = 0.5, dx = 0.7;
+  // While a handle writes its place into the mirrored sliders, their functions must not write it back.
+  let vonGriff = false;
+  const runde = (v, raster) => Math.round(v / raster) * raster;
+  function spiegle() {
+    vonGriff = true;
+    Bild.stelle({ x0: x0, dx: dx });
+    vonGriff = false;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const f = KURVEN[art].f, ab = KURVEN[art].ab;
+      const y0 = f(x0), x1 = x0 + dx, y1 = f(x1), dy = y1 - y0;
+      const null0 = Math.abs(dx) < 1e-9;
+      const m = null0 ? NaN : dy / dx;
+      const steigung = ab(x0), glatt = isFinite(steigung);
+      const quot = (d) => (f(x0 + d) - f(x0)) / d;
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.62, 0.38], 10, [0.6, 0.4]);
+      const [rKurve, rAbl] = g.zeilen(links, [1.5, 1], 8);
+      const [rQuot, rLupe] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1, 1], 8);
+
+      // ---- the curve with both points, the secant and the tangent ----
+      const pk = g.feld(rKurve, "");
+      const ax = g.achsen(pk, { x: [-XR, XR], y: [-YR, YR], yMarken: [-2, -1, 1, 2], xMarken: [-2, -1, 1, 2], links: 30, unten: 8, gitter: true, fmt: () => "" });
+      [-2, -1, 1, 2].forEach((v) => {
+        g.text(zahl(v, 0), ax.X(v), ax.Y(0) + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+        g.text(zahl(v, 0), ax.p.x - 6, ax.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" });
+      });
+      g.text("x", ax.p.x + ax.p.b - 4, ax.Y(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+      // The view of the magnifier: the same shape as its panel, so lines keep their look.
+      const pl = g.feld(rLupe, "");
+      const lupe = { x: pl.x, y: pl.y + 18, b: pl.b, h: pl.h - 18 };
+      const wx = Math.max(1.4 * Math.abs(dx), 0.03);
+      const wy = wx * (ax.p.b / (2 * XR)) / (ax.p.h / (2 * YR)) * (lupe.h / lupe.b);
+      const gerade = (achse, px, py, st, farbe, breite, strich) => {
+        g.ausschnitt(achse.p, () => g.linie(achse.X(px - 9), achse.Y(py - 9 * st), achse.X(px + 9), achse.Y(py + 9 * st), farbe, breite, strich));
+      };
+      g.kurve(ax, f, -XR, XR, F.blau, 2.4, { n: 260 });
+      if (g.ab(3)) {
+        g.ausschnitt(ax.p, () => g.rechteck(ax.X(x0 - wx), ax.Y(y0 + wy), ax.X(x0 + wx) - ax.X(x0 - wx), ax.Y(y0 - wy) - ax.Y(y0 + wy), { rand: blass(F.grau, 0.8), strich: [3, 3], r: 3 }));
+      }
+      if (g.ab(4) && glatt) {
+        gerade(ax, x0, y0, steigung, F.gruen, 2.2);
+      }
+      if (g.ab(2) && !null0) {
+        gerade(ax, x0, y0, m, F.rot, 2);
+        // Slope triangle: run and rise of the secant.
+        g.linie(ax.X(x0), ax.Y(y0), ax.X(x1), ax.Y(y0), F.ocker, 2.4);
+        g.linie(ax.X(x1), ax.Y(y0), ax.X(x1), ax.Y(y1), F.violett, 2.4);
+        if (Math.abs(ax.X(x1) - ax.X(x0)) > 34) {
+          g.text("Δx", (ax.X(x0) + ax.X(x1)) / 2, ax.Y(y0) + (dy >= 0 ? 15 : -7), { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        }
+        if (Math.abs(ax.Y(y1) - ax.Y(y0)) > 22) {
+          g.text("Δy", ax.X(x1) + (dx >= 0 ? 7 : -7), (ax.Y(y0) + ax.Y(y1)) / 2 + 4, { groesse: 12, farbe: F.violett, fett: true, bei: dx >= 0 ? "links" : "rechts", hof: true });
+        }
+        g.teil("dreieck", { x: Math.min(ax.X(x0), ax.X(x1)), y: Math.min(ax.Y(y0), ax.Y(y1)), b: Math.abs(ax.X(x1) - ax.X(x0)), h: Math.abs(ax.Y(y1) - ax.Y(y0)) });
+        const sx = klemme(x0 + dx / 2 + (dx >= 0 ? 0.9 : -0.9), -XR + 0.3, XR - 0.3), sy = klemme(y0 + m * (sx - x0), -YR + 0.2, YR - 0.2);
+        g.teil("sekante", { x: ax.X(sx) - 9, y: ax.Y(sy) - 9, b: 18, h: 18 });
+      }
+      g.linie(ax.X(x0), ax.Y(y0), ax.X(x0), ax.Y(0), blass(F.grau, 0.8), 1, [3, 3]);
+      g.text("x₀", ax.X(x0), ax.Y(0) + (y0 >= 0 ? 27 : -8), { groesse: 12, farbe: F.tinte, kursiv: true, bei: "mitte", hof: true });
+      g.text("P₀", ax.X(x0) - 13, ax.Y(y0) - 11, { groesse: 12, farbe: F.blau, fett: true, bei: "rechts", hof: true });
+      if (g.ab(2)) {
+        g.text("P", ax.X(x1) + 13, ax.Y(y1) - 11, { groesse: 12, farbe: F.rot, fett: true, hof: true });
+      }
+      g.text(KURVEN[art].name, rKurve.x + 12, rKurve.y + 20, { groesse: 12, farbe: F.blau, fett: true, hof: true });
+      if (g.ab(2) && pk.h > 150) {
+        g.legende(rKurve.x + 150, rKurve.y + 16, g.ab(4) && glatt ? [[F.rot, "Sekante"], [F.gruen, "Tangente"]] : [[F.rot, "Sekante"]]);
+      }
+      g.teil("kurve", rKurve);
+      g.teil("p0", { x: ax.X(x0) - 11, y: ax.Y(y0) - 11, b: 22, h: 22 });
+      if (g.ab(4) && glatt) {
+        const tx = klemme(x0 - 0.8, -XR + 0.3, XR - 0.3), ty = klemme(y0 + steigung * (tx - x0), -YR + 0.2, YR - 0.2);
+        g.teil("tangente", { x: ax.X(tx) - 9, y: ax.Y(ty) - 9, b: 18, h: 18 });
+      }
+      g.griff("x0", ax.X(x0), ax.Y(y0), {
+        titel: "P₀ auf der Kurve ziehen",
+        farbe: F.blau,
+        schritt: ax.X(0.2) - ax.X(0),
+        zieh: (px) => {
+          x0 = klemme(runde(ax.xVon(px), 0.05), -X0MAX, X0MAX);
+          spiegle();
+        },
+      });
+      if (g.ab(2)) {
+        g.teil("p", { x: ax.X(x1) - 11, y: ax.Y(y1) - 11, b: 22, h: 22 });
+        g.griff("dx", ax.X(x1), ax.Y(y1), {
+          titel: "P auf der Kurve ziehen: ändert Δx",
+          farbe: F.rot,
+          schritt: ax.X(0.2) - ax.X(0),
+          zieh: (px) => {
+            dx = klemme(runde(ax.xVon(px) - x0, 0.01), -DXMAX, DXMAX);
+            spiegle();
+          },
+        });
+      }
+
+      // ---- the derivative as a second curve; the slope at x0 is a point on it ----
+      const pa = g.feld(rAbl, "");
+      if (g.ab(5)) {
+        const aa = g.achsen(pa, { x: [-XR, XR], y: [-1.7, 3.1], yMarken: [-1, 1, 2], xMarken: [-2, -1, 1, 2], links: 30, unten: 8, fmt: () => "" });
+        [-1, 1, 2].forEach((v) => {
+          if (aa.p.h > 90 || v !== 2) {
+            g.text(zahl(v, 0), aa.p.x - 6, aa.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" });
+          }
+        });
+        if (art === 0) {
+          g.kurve(aa, ab, -XR, XR, F.gruen, 2.4, { n: 200 });
+        } else {
+          g.kurve(aa, () => -1, -XR, 0, F.gruen, 2.4, { n: 2 });
+          g.kurve(aa, () => 1, 0, XR, F.gruen, 2.4, { n: 2 });
+          g.kreis(aa.X(0), aa.Y(-1), 4.5, F.blatt, F.gruen, 1.8);
+          g.kreis(aa.X(0), aa.Y(1), 4.5, F.blatt, F.gruen, 1.8);
+        }
+        // One line through both views: the same x0 above and below.
+        g.linie(aa.X(x0), aa.p.y, aa.X(x0), aa.p.y + aa.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+        if (g.ab(6)) {
+          const marken = art === 0 ? [[-1, 0, "f′ = 0: Hochpunkt von f"], [1, 0, "f′ = 0: Tiefpunkt von f"], [0, -1, "f′ am kleinsten: Wendepunkt von f"]] : [[0, 0, "bei 0 kein Wert: Knick von f"]];
+          marken.forEach((q, i) => {
+            g.linie(aa.X(q[0]), aa.p.y, aa.X(q[0]), aa.p.y + aa.p.h, blass(F.gruen, 0.45), 1, [2, 4]);
+            g.linie(ax.X(q[0]), ax.p.y, ax.X(q[0]), ax.p.y + ax.p.h, blass(F.gruen, 0.45), 1, [2, 4]);
+            if (art === 0) {
+              g.kreis(aa.X(q[0]), aa.Y(q[1]), 3.5, F.blatt, F.gruen, 1.5);
+            }
+            if (aa.p.h > 110) {
+              const lx = art === 0 ? [aa.X(-1) - 8, aa.X(1) + 8, aa.X(0)][i] : aa.X(0) + 10;
+              const ly = art === 0 ? [aa.Y(0) + 16, aa.Y(0) + 16, aa.Y(-1) + 16][i] : aa.Y(0) - 8;
+              g.text(q[2], lx, ly, { groesse: 11, farbe: F.gruen, bei: art === 0 ? ["rechts", "links", "mitte"][i] : "links", hof: true });
+            }
+          });
+          g.teil("marken", { x: aa.X(-1) - 10, y: aa.p.y, b: aa.X(1) - aa.X(-1) + 20, h: aa.p.h });
+        }
+        if (!null0) {
+          const ym = klemme(m, -1.7, 3.1);
+          if (glatt) {
+            g.linie(aa.X(x0), aa.Y(steigung), aa.X(x0), aa.Y(ym), F.rot, 1.6);
+          }
+          g.kreis(aa.X(x0), aa.Y(ym), 6, F.blatt, F.rot, 2.2);
+          g.teil("steigung-sekante", { x: aa.X(x0) - 9, y: aa.Y(ym) - 9, b: 18, h: 18 });
+        }
+        if (glatt) {
+          g.kreis(aa.X(x0), aa.Y(steigung), 5, F.gruen, F.blatt, 1.5);
+          g.teil("steigung-punkt", { x: aa.X(x0) - 9, y: aa.Y(steigung) - 9, b: 18, h: 18 });
+        }
+        g.text(art === 0 ? "f′(x) = x² − 1" : "f′(x) = −1 links, +1 rechts", rAbl.x + 12, rAbl.y + 20, { groesse: 12, farbe: F.gruen, fett: true, hof: true });
+        if (pa.h > 100) {
+          g.legende(rAbl.x + (art === 0 ? 130 : 200), rAbl.y + 16, [[F.gruen, "Steigung der Tangente"], [F.rot, "der Sekante (Ring)"]]);
+        }
+        g.teil("ableitung", rAbl);
+      }
+
+      // ---- the difference quotient as a function of the step: a hole at 0, and what it tends to ----
+      const pq = g.feld(rQuot, "");
+      if (g.ab(3)) {
+        const aq = g.achsen(pq, { x: [-1, 1], y: [-1.7, 3.1], xMarken: [-0.5, 0.5], yMarken: [-1, 1, 2, 3], xTitel: "Δx", links: 30, unten: 18, fmt: () => "" });
+        [-0.5, 0.5].forEach((v) => g.text(zahl(v, 1), aq.X(v), aq.Y(0) + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true }));
+        [-1, 1, 2, 3].forEach((v) => {
+          if (aq.p.h > 90 || v !== 2) {
+            g.text(zahl(v, 0), aq.X(0) - 6, aq.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        });
+        if (g.ab(4) && glatt) {
+          g.linie(aq.p.x, aq.Y(steigung), aq.p.x + aq.p.b, aq.Y(steigung), blass(F.gruen, 0.7), 1.4, [5, 4]);
+        }
+        g.kurve(aq, quot, -DXMAX, -0.004, F.rot, 2.2, { n: 90 });
+        g.kurve(aq, quot, 0.004, DXMAX, F.rot, 2.2, { n: 90 });
+        if (g.ab(4)) {
+          // Open rings: the quotient has no value at 0, only the value it tends to from each side.
+          const linksW = quot(-1e-6), rechtsW = quot(1e-6);
+          g.kreis(aq.X(0), aq.Y(linksW), 5.5, F.blatt, F.gruen, 2);
+          g.kreis(aq.X(0), aq.Y(rechtsW), 5.5, F.blatt, F.gruen, 2);
+          g.teil("grenzwert", { x: aq.X(0) - 10, y: aq.Y(Math.max(linksW, rechtsW)) - 10, b: 20, h: Math.abs(aq.Y(linksW) - aq.Y(rechtsW)) + 20 });
+        } else {
+          g.kreis(aq.X(0), aq.Y(quot(1e-6)), 4.5, F.blatt, F.rot, 1.6);
+          g.kreis(aq.X(0), aq.Y(quot(-1e-6)), 4.5, F.blatt, F.rot, 1.6);
+        }
+        if (!null0) {
+          g.linie(aq.X(dx), aq.Y(0), aq.X(dx), aq.Y(m), blass(F.ocker, 0.9), 1.2, [3, 3]);
+          g.kreis(aq.X(dx), aq.Y(m), 5.5, F.rot, F.blatt, 1.6);
+          g.teil("quotient-punkt", { x: aq.X(dx) - 9, y: aq.Y(m) - 9, b: 18, h: 18 });
+        }
+        g.text("m über Δx", rQuot.x + 12, rQuot.y + 20, { groesse: 12, farbe: F.rot, fett: true, hof: true });
+        if (g.ab(4) && pq.h > 120) {
+          g.text(glatt ? "Ring: Grenzwert f′(x₀)" : "zwei Ringe: kein Grenzwert", rQuot.x + rQuot.b - 12, rQuot.y + 20, { groesse: 11, farbe: F.gruen, bei: "rechts", hof: true });
+        }
+        g.teil("quotient", rQuot);
+
+        // ---- the magnifier: a differentiable curve turns straight in it, a kink stays a kink ----
+        const al = { X: (v) => lupe.x + ((v - (x0 - wx)) / (2 * wx)) * lupe.b, Y: (v) => lupe.y + lupe.h - ((v - (y0 - wy)) / (2 * wy)) * lupe.h, p: lupe };
+        g.rechteck(lupe.x, lupe.y, lupe.b, lupe.h, { rand: blass(F.grau, 0.8), strich: [3, 3], r: 3 });
+        if (g.ab(4) && glatt) {
+          gerade(al, x0, y0, steigung, F.gruen, 2.2);
+        }
+        if (!null0) {
+          gerade(al, x0, y0, m, F.rot, 2);
+        }
+        g.kurve(al, f, x0 - wx, x0 + wx, F.blau, 2.4, { n: 120 });
+        g.kreis(al.X(x0), al.Y(y0), 5, F.blau, F.blatt, 1.5);
+        if (!null0) {
+          g.kreis(al.X(x1), al.Y(y1), 5, F.rot, F.blatt, 1.5);
+        }
+        g.text("Lupe um P₀", rLupe.x + 12, rLupe.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        g.text("Ausschnitt x₀ ± " + zahl(wx), rLupe.x + rLupe.b - 12, rLupe.y + 20, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        g.teil("lupe", rLupe);
+      }
+
+      // ---- the quotient with the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const klammer = (v) => (v < 0 && zahl(v) !== zahl(0) ? "(" + zahlTex(v) + ")" : zahlTex(v));
+      const grenz = glatt
+        ? tex(F.gruen, "f'(x_0) = " + zahlTex(steigung))
+        : "\\text{links } " + tex(F.gruen, "-1") + " \\neq \\text{rechts } " + tex(F.gruen, "+1");
+      if (null0) {
+        Bild.formel("#formel", tex(F.rot, "m") + " = \\frac{" + tex(F.violett, "0") + "}{" + tex(F.ocker, "0") + "}\\ \\text{hat keinen Wert}"
+          + (g.ab(4) ? ",\\quad \\lim\\limits_{\\Delta x \\to 0} " + tex(F.rot, "m") + (glatt ? " = " : ":\\ ") + grenz : ""));
+      } else {
+        Bild.formel("#formel", tex(F.rot, "m") + " = \\frac{" + tex(F.violett, "f(x_0 + \\Delta x) - f(x_0)") + "}{" + tex(F.ocker, "\\Delta x") + "} = \\frac{"
+          + tex(F.violett, zahlTex(y1) + " - " + klammer(y0)) + "}{" + tex(F.ocker, zahlTex(dx)) + "} = " + tex(F.rot, zahlTex(m))
+          + (g.ab(4) ? "\\ \\xrightarrow{\\Delta x \\to 0}\\ " + grenz : ""));
+      }
+      Bild.text("#wert-dreieck", "x₀ = " + zahl(x0) + ", Δx = " + zahl(dx) + ", Δy = " + zahl(dy));
+      Bild.text("#wert-tangente", glatt ? "Steigung der Tangente bei x₀: " + zahl(steigung) : "Bei x₀ = 0 hat |x| einen Knick: keine Tangente, nicht differenzierbar");
+      if (!glatt) {
+        Bild.text("#wert-abstand", null0 ? "" : "Die Sekante hat " + (dx > 0 ? "von rechts immer m = 1" : "von links immer m = −1"));
+      } else if (null0) {
+        Bild.text("#wert-abstand", "");
+      } else {
+        Bild.text("#wert-abstand", "Sekante minus Tangente: " + zahl(m - steigung) + (art === 0 ? " = x₀·Δx + Δx²/3" : ""));
+      }
+    },
+  });
+
+  Erklaer.regler("x0", { titel: "$x_0$", von: -X0MAX, bis: X0MAX, wert: x0, schritt: 0.05 }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    x0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("dx", { titel: "$\\Delta x$", von: -DXMAX, bis: DXMAX, wert: dx, schritt: 0.01 }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    dx = v;
+    bild.neu();
+  });
+  Erklaer.regler("funktion", { titel: "Funktion", von: 1, bis: 2, wert: 1, schritt: 1 }, (v) => {
+    art = v >= 1.5 ? 1 : 0;
+    bild.neu();
+  });
+</script>

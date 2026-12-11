@@ -1,0 +1,372 @@
+<!--
+  Carnot-Zyklus eines idealen Gases: Kolben am heißen und am kalten Wärmebad, gekoppelt mit P-V- und
+  T-S-Diagramm; ein Punkt läuft A → B → C → D → A. Dazu Wärme und Arbeit je Teilschritt und der
+  Wirkungsgrad mit eingesetzten Zahlen.
+  Modell (eigene Zahlen): 1 mol einatomiges ideales Gas, V_A = 10 L. A → B isotherm bei T_h (Expansion
+  auf V_B), B → C adiabatisch bis T_c, C → D isotherm bei T_c, D → A adiabatisch. Vorzeichen wie üblich
+  in der Energiebilanz des Gases: Q ist zugeführte Wärme, W am Gas verrichtete Arbeit (Expansion: W < 0).
+  Farben (eine Größe, eine Farbe): heißes Bad, T_h und Q_AB rot; kaltes Bad, T_c und Q_CD blau;
+  Arbeit W ocker; Zustand des Gases Tinte; Adiabaten Tinte.
+  Schritte: 1 Kolben mit Bädern (läuft schon); 2 P-V-Diagramm mit laufendem Punkt; 3 T-S-Diagramm;
+  4 Flächen: eingeschlossene Fläche = Arbeit, Flächen unter AB und CD = Wärmen; 5 Bilanz je Teilschritt
+  und Balken (seit A); 6 Wirkungsgrad als Formel mit Zahlen und als Höhenverhältnis im T-S-Diagramm.
+  Gegenfälle (erst fragen, dann stellen): „kaltes Bad kälter“, „heißes Bad heißer“, „längerer Hub“
+  (mehr Arbeit, gleicher Wirkungsgrad), „Bäder gleich warm“ (Grenzfall: der Zyklus fällt zu einer Linie
+  zusammen, keine Arbeit), „Ausgang“.
+  Der Tutor nutzt: „tempo“ 0 hält an, „stelle“ setzt den Punkt (0 = A, 1 = B, 2 = C, 3 = D, 1,5 = Mitte
+  der ersten Adiabate). Die Achsen des P-V-Diagramms passen sich den Reglern an, die des T-S-Diagramms
+  stehen fest, damit sich Flächen zwischen den Fällen vergleichen lassen.
+-->
+<h2 class="bild-titel">
+  Carnot-Zyklus
+  <span class="bild-unter">$\varepsilon_W = 1 - T_c/T_h$: zwei Isothermen, zwei Adiabaten</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"th": 600, "tc": 300, "hub": 2}'>Ausgang</button>
+    <button type="button" data-fall='{"th": 600, "tc": 200, "hub": 2}'>kaltes Bad kälter</button>
+    <button type="button" data-fall='{"th": 800, "tc": 300, "hub": 2}'>heißes Bad heißer</button>
+    <button type="button" data-fall='{"th": 600, "tc": 300, "hub": 3}'>längerer Hub</button>
+    <button type="button" data-fall='{"th": 500, "tc": 500, "hub": 2}'>Bäder gleich warm</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Kolben mit Gas an zwei Wärmebädern, P-V-Diagramm, T-S-Diagramm und Bilanz von Wärme und Arbeit"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="6" data-teil="formel" id="formel"></span>
+  <span data-schritt="1" data-teil="wert-schritt" id="wert-schritt"></span>
+  <span data-schritt="2" data-teil="wert-zustand" id="wert-zustand"></span>
+  <span data-schritt="4" data-teil="wert-flaeche" id="wert-flaeche"></span>
+</div>
+<script>
+  const { TAU, blass, misch, zahl, zahlTex, klemme } = Bild;
+  // n R of one mole in J/K, the smallest volume in litres, seconds for one of the four pieces.
+  const NR = 8.314, VA = 10, DAUER = 3;
+  let th = 600, tc = 300, hub = 2, anfang = 0;
+
+  const N = 36, teilchen = [];
+  let saat = 5;
+  const zufall = () => {
+    saat = (saat * 16807) % 2147483647;
+    return saat / 2147483647;
+  };
+  for (let i = 0; i < N; i++) {
+    const w = zufall() * TAU;
+    teilchen.push({ x: zufall(), y: zufall(), vx: Math.cos(w), vy: Math.sin(w) });
+  }
+
+  // Round end and marks of an axis that has to follow the sliders.
+  const schoen = (max) => {
+    const roh = max / 5, zehn = Math.pow(10, Math.floor(Math.log10(roh)));
+    let weite = 10 * zehn;
+    [5, 2.5, 2, 1].forEach((f) => {
+      if (f * zehn >= roh) {
+        weite = f * zehn;
+      }
+    });
+    const marken = [];
+    for (let v = 0; v < max + weite * 0.999; v += weite) {
+      marken.push(Math.round(v * 1000) / 1000);
+    }
+    return { bis: marken[marken.length - 1], marken: marken };
+  };
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const VB = VA * hub, k = Math.pow(th / tc, 1.5), VC = VB * k, VD = VA * k;
+      // State on the cycle: s counts the pieces, 0 = A, 1 = B, 2 = C, 3 = D. On an isotherm the
+      // volume grows by equal factors in equal times, so the point in the T-S diagram runs evenly.
+      const bei = (s) => {
+        const i = Math.floor(s) % 4, u = s - Math.floor(s);
+        let V = VA, T = th;
+        if (i === 0) {
+          V = VA * Math.pow(hub, u);
+        } else if (i === 1) {
+          T = th + (tc - th) * u;
+          V = VB * Math.pow(th / T, 1.5);
+        } else if (i === 2) {
+          T = tc;
+          V = VC * Math.pow(VD / VC, u);
+        } else {
+          T = tc + (th - tc) * u;
+          V = VA * Math.pow(th / T, 1.5);
+        }
+        // V in litres gives kPa; S counts from A.
+        return { i: i, V: V, T: T, P: (NR * T) / V / 100, S: NR * (Math.log(V / VA) + 1.5 * Math.log(T / th)) };
+      };
+      const s = (((anfang + t / DAUER) % 4) + 4) % 4;
+      const z = bei(s);
+      const dS = NR * Math.log(hub);
+      // Per piece in kJ: heat given to the gas and work done on the gas.
+      const QAB = (th * dS) / 1000, QCD = (-tc * dS) / 1000, WAD = (1.5 * NR * (th - tc)) / 1000;
+      const Q = [QAB, 0, QCD, 0], W = [-QAB, -WAD, -QCD, WAD];
+      const arbeit = QAB + QCD;      // work given off per cycle, -W
+      // Since A in this round.
+      const qAuf = z.i === 0 ? (th * z.S) / 1000 : QAB;
+      const qAb = z.i < 2 ? 0 : z.i === 2 ? (tc * (dS - z.S)) / 1000 : -QCD;
+      const wAb = qAuf - qAb - (1.5 * NR * (z.T - th)) / 1000;
+
+      const vAchse = schoen(VC * 1.06), pAchse = schoen(((NR * th) / VA / 100) * 1.04);
+      const gasFarbe = misch(F.blau, F.rot, th > tc ? (z.T - tc) / (th - tc) : 1);
+
+      // A name with a lowered index, as the canvas has no formula type: odd entries are set low.
+      const marke = (teile, x, y, o) => {
+        const c = g.ctx, gr = o.groesse || 12;
+        let w = 0;
+        c.save();
+        teile.forEach((st, i) => {
+          c.font = (o.fett ? 650 : 400) + " " + (i % 2 ? gr - 3 : gr) + "px " + g.schrift;
+          w += c.measureText(st).width;
+        });
+        c.restore();
+        let xx = o.bei === "mitte" ? x - w / 2 : o.bei === "rechts" ? x - w : x;
+        teile.forEach((st, i) => {
+          xx += g.text(st, xx, y + (i % 2 ? 3 : 0), { groesse: i % 2 ? gr - 3 : gr, farbe: o.farbe, fett: o.fett, hof: o.hof });
+        });
+        return w;
+      };
+
+      const alles = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const hUnten = klemme(g.H * 0.24, 92, 150);
+      const oben = { x: alles.x, y: alles.y, b: alles.b, h: alles.h - hUnten - 8 };
+      const unten = { x: alles.x, y: alles.y + alles.h - hUnten, b: alles.b, h: hUnten };
+      const [rZyl, rPV, rTS] = g.spalten(oben, [0.22, 0.44, 0.34], 10);
+
+      // ---- the piston: volume on the scale of the P-V diagram, bath under the cylinder ----
+      const zf = g.feld(rZyl, "Gas im Zylinder");
+      g.text("T = " + zahl(z.T, 0) + " K", zf.x + zf.b, rZyl.y + 20, { groesse: 12, farbe: gasFarbe, fett: true, bei: "rechts" });
+      const breit = Math.min(zf.b - 56, 150), xl = zf.x + 40 + (zf.b - 56 - breit) / 2, xr = xl + breit, cx = (xl + xr) / 2;
+      const yBad = zf.y + zf.h - 26, yb = yBad - 5, yo = zf.y + 44, hoehe = yb - yo;
+      const h = (hoehe * z.V) / vAchse.bis, yk = yb - h;
+      vAchse.marken.forEach((m) => {
+        const y = yb - (hoehe * m) / vAchse.bis;
+        g.linie(xl - 7, y, xl - 1, y, F.grau, 1);
+        g.text(zahl(m, 0), xl - 10, y, { groesse: 11, farbe: F.grau, bei: "rechts", grund: "mitte" });
+      });
+      g.text("V in L", xl - 2, yo - 12, { groesse: 11, farbe: F.grau, kursiv: true, bei: "rechts" });
+      g.rechteck(xl, yk, breit, h, { fuellung: blass(gasFarbe, 0.22) });
+      teilchen.forEach((q) => {
+        const v = 0.45 * Math.sqrt(z.T / 300) * dt;
+        q.x += (q.vx * v * 120) / breit;
+        q.y += (q.vy * v * 120) / Math.max(30, h);
+        if (q.x < 0 || q.x > 1) {
+          q.vx = -q.vx;
+          q.x = klemme(q.x, 0, 1);
+        }
+        if (q.y < 0 || q.y > 1) {
+          q.vy = -q.vy;
+          q.y = klemme(q.y, 0, 1);
+        }
+        g.kreis(xl + 6 + q.x * (breit - 12), yk + 5 + q.y * Math.max(0, h - 10), 2.6, gasFarbe);
+      });
+      g.zug([[xl, yo - 6], [xl, yb], [xr, yb], [xr, yo - 6]], F.tinte, 3);
+      g.rechteck(xl + 2, yk - 9, breit - 4, 9, { fuellung: F.grau, r: 2 });
+      g.linie(cx, yk - 9, cx, yk - 30, F.grau, 5);
+      const isotherm = z.i === 0 || z.i === 2, badFarbe = z.i === 0 ? F.rot : F.blau;
+      if (isotherm) {
+        g.rechteck(xl - 12, yBad, breit + 24, 24, { fuellung: badFarbe, r: 4 });
+        g.text("Wärmebad " + zahl(z.i === 0 ? th : tc, 0) + " K", cx, yBad + 12, { groesse: 12, farbe: F.blatt, fett: true, bei: "mitte", grund: "mitte" });
+        // Heat goes through the bottom: up out of the hot bath, down into the cold one.
+        const ya = yBad + 3, ye = yb - Math.max(10, Math.min(26, h * 0.7));
+        if (z.i === 0) {
+          g.pfeil(cx, ya, cx, ye, F.rot, 5, 12);
+        } else {
+          g.pfeil(cx, ye, cx, ya, F.blau, 5, 12);
+        }
+        // In a thin layer of gas the name would lie on the piston; the arrow alone says it there.
+        if (h > 34) {
+          g.text(z.i === 0 ? "Q > 0" : "Q < 0", cx + 12, yb - 8, { groesse: 12, farbe: badFarbe, fett: true, hof: true });
+        }
+      } else {
+        g.rechteck(xl - 12, yBad, breit + 24, 24, { fuellung: F.feld, rand: F.linieStark, r: 4, strich: [4, 3] });
+        g.text("isoliert", cx, yBad + 12, { groesse: 12, farbe: F.grau, fett: true, bei: "mitte", grund: "mitte" });
+      }
+      // Work at the piston rod: outward while the gas expands.
+      const aus = z.i < 2;
+      if (th > tc || isotherm) {
+        if (aus) {
+          g.pfeil(cx + 16, yk - 12, cx + 16, yk - 40, F.ocker, 4, 11);
+        } else {
+          g.pfeil(cx + 16, yk - 40, cx + 16, yk - 12, F.ocker, 4, 11);
+        }
+        g.text(aus ? "W < 0" : "W > 0", cx - 9, yk - 22, { groesse: 12, farbe: F.ocker, fett: true, bei: "rechts" });
+      }
+      g.teil("zylinder", rZyl);
+      g.teil("kolben", { x: xl, y: yk - 12, b: breit, h: 14 });
+      g.teil("waermebad", { x: xl - 12, y: yBad, b: breit + 24, h: 24 });
+      g.teil("gas", { x: xl, y: yk, b: breit, h: Math.max(12, h) });
+
+      // The four pieces as point lists, drawn in both diagrams.
+      const stueck = (i, fx, fy) => {
+        const punkte = [];
+        for (let j = 0; j <= 40; j++) {
+          const q = bei(i + (j / 40) * 0.999999);
+          punkte.push([fx(q), fy(q)]);
+        }
+        return punkte;
+      };
+      const farbe = [F.rot, F.tinte, F.blau, F.tinte], dick = [3.2, 2.2, 3.2, 2.2];
+      const ecken = [bei(0), bei(1), bei(2), bei(3)], namen = ["A", "B", "C", "D"];
+      // With equal baths the cycle is one line gone to and fro: C lies on B and D on A.
+      const eins = th <= tc, schild = eins ? ["A, D", "B, C", "", ""] : namen;
+      const strich = [null, null, eins ? [7, 6] : null, null];
+
+      // ---- P-V diagram ----
+      const pf = g.feld(rPV, g.ab(2) ? "P-V-Diagramm" : "");
+      if (g.ab(2)) {
+        const ax = g.achsen(pf, { x: [0, vAchse.bis], y: [0, pAchse.bis], xMarken: vAchse.marken, yMarken: pAchse.marken, xTitel: "V in L", yTitel: "P in bar" });
+        const pl = ax.p;
+        [[th, F.rot], [tc, F.blau]].forEach((e) => {
+          g.kurve(ax, (V) => (NR * e[0]) / V / 100, (NR * e[0]) / pAchse.bis / 100, vAchse.bis, blass(e[1], 0.4), 1.2);
+        });
+        const zuege = [0, 1, 2, 3].map((i) => stueck(i, (q) => ax.X(q.V), (q) => ax.Y(q.P)));
+        if (g.ab(4) && th > tc) {
+          g.zug(zuege[0].concat(zuege[1], zuege[2], zuege[3]), null, 0, { fuellung: blass(F.ocker, 0.3), zu: true });
+          g.teil("arbeit-flaeche", { x: ax.X(VA), y: ax.Y(ecken[0].P), b: ax.X(VC) - ax.X(VA), h: ax.Y(ecken[2].P) - ax.Y(ecken[0].P) });
+        }
+        zuege.forEach((punkte, i) => g.zug(punkte, farbe[i], dick[i], { strich: strich[i] }));
+        const versatz = [[9, -7], [9, -7], [8, -8], [-14, 16]];
+        ecken.forEach((e, i) => {
+          g.kreis(ax.X(e.V), ax.Y(e.P), 4, F.tinte, F.blatt, 1.5);
+          g.text(schild[i], ax.X(e.V) + versatz[i][0], ax.Y(e.P) + versatz[i][1], { groesse: 13, fett: true, hof: true });
+          g.teil("ecke-" + namen[i].toLowerCase(), { x: ax.X(e.V) - 9, y: ax.Y(e.P) - 9, b: 18, h: 18 });
+        });
+        g.linie(ax.X(z.V), ax.Y(z.P), ax.X(z.V), pl.y + pl.h, blass(F.grau, 0.9), 1, [3, 3]);
+        g.linie(pl.x, ax.Y(z.P), ax.X(z.V), ax.Y(z.P), blass(F.grau, 0.9), 1, [3, 3]);
+        g.kreis(ax.X(z.V), ax.Y(z.P), 6.5, F.tinte, F.blatt, 2);
+        g.teil("punkt-pv", { x: ax.X(z.V) - 11, y: ax.Y(z.P) - 11, b: 22, h: 22 });
+        // The legend lies in the corner no cycle reaches: high pressure at large volume.
+        const lx = pl.x + pl.b - 132, ly = pl.y + 12;
+        const zeilen = [[F.rot, "Isotherme " + zahl(th, 0) + " K"], [F.blau, "Isotherme " + zahl(tc, 0) + " K"], [F.tinte, "Adiabate, S fest"]];
+        zeilen.forEach((e, i) => {
+          g.linie(lx, ly + i * 16, lx + 16, ly + i * 16, e[0], 3);
+          g.text(e[1], lx + 22, ly + i * 16, { groesse: 11, farbe: F.grau, grund: "mitte" });
+        });
+        if (g.ab(4)) {
+          g.rechteck(lx, ly + 42, 16, 11, { fuellung: blass(F.ocker, 0.4), rand: F.ocker });
+          g.text("Fläche = −W", lx + 22, ly + 48, { groesse: 11, farbe: F.ocker, fett: true, grund: "mitte" });
+        }
+        g.teil("pv", rPV);
+      }
+
+      // ---- T-S diagram: fixed axes, so the areas of two cases can be compared ----
+      const tf = g.feld(rTS, g.ab(3) ? "T-S-Diagramm" : "");
+      if (g.ab(3)) {
+        const ax = g.achsen(tf, { x: [-3, 10], y: [0, 1000], xMarken: [0, 3, 6, 9], yMarken: [0, 200, 400, 600, 800], xTitel: "S − S(A) in J/K", yTitel: "T in K" });
+        const X = ax.X, Y = ax.Y;
+        if (g.ab(4)) {
+          g.rechteck(X(0), Y(tc), X(dS) - X(0), Y(0) - Y(tc), { fuellung: blass(F.blau, 0.22) });
+          g.rechteck(X(0), Y(th), X(dS) - X(0), Y(tc) - Y(th), { fuellung: blass(F.ocker, 0.3) });
+          marke(["−Q", "CD"], X(dS / 2), (Y(tc) + Y(0)) / 2 + 4, { farbe: F.blau, fett: true, bei: "mitte" });
+          if (Y(tc) - Y(th) > 20) {
+            g.text("−W", X(dS / 2), (Y(th) + Y(tc)) / 2 + 4, { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte" });
+          }
+          marke(["Fläche unter AB = Q", "AB"], ax.p.x + ax.p.b, ax.p.y + 11, { farbe: F.rot, fett: true, bei: "rechts", hof: true });
+          g.teil("waerme-flaeche", { x: X(0), y: Y(th), b: X(dS) - X(0), h: Y(0) - Y(th) });
+        }
+        [0, 1, 2, 3].forEach((i) => g.zug(stueck(i, (q) => X(q.S), (q) => Y(q.T)), farbe[i], dick[i], { strich: strich[i] }));
+        const versatz = [[0, -8], [9, 4], [9, 5], [8, 16]];
+        ecken.forEach((e, i) => {
+          g.kreis(X(e.S), Y(e.T), 4, F.tinte, F.blatt, 1.5);
+          g.text(schild[i], X(e.S) + versatz[i][0], Y(e.T) + versatz[i][1], { groesse: 13, fett: true, hof: true, bei: i === 0 ? "mitte" : "links" });
+        });
+        if (g.ab(6)) {
+          // The efficiency as a ratio of two heights: the work's share of the heat taken in.
+          const klammer = (x, ya, ye, f, teile) => {
+            g.linie(x, ya, x, ye, f, 2.5);
+            g.linie(x - 4, ya, x + 4, ya, f, 2.5);
+            g.linie(x - 4, ye, x + 4, ye, f, 2.5);
+            if (Math.abs(ye - ya) > 46) {
+              const c = g.ctx;
+              c.save();
+              c.translate(x - 7, (ya + ye) / 2);
+              c.rotate(-Math.PI / 2);
+              marke(teile, 0, 0, { groesse: 11, farbe: f, fett: true, bei: "mitte" });
+              c.restore();
+            }
+          };
+          klammer(X(-0.75), Y(tc), Y(th), F.ocker, ["T", "h", " − T", "c"]);
+          klammer(X(-2), Y(0), Y(th), F.rot, ["T", "h"]);
+          g.teil("hoehen", { x: X(-2.6), y: Y(th), b: X(-0.3) - X(-2.6), h: Y(0) - Y(th) });
+        }
+        g.kreis(X(z.S), Y(z.T), 6.5, F.tinte, F.blatt, 2);
+        g.teil("punkt-ts", { x: X(z.S) - 11, y: Y(z.T) - 11, b: 22, h: 22 });
+        g.teil("ts", rTS);
+      }
+
+      // ---- balance: the four pieces, and what has gone over since A ----
+      const hoch = unten.h >= 120;
+      const bf = g.feld(unten, g.ab(5) && hoch ? "Wärme Q und Arbeit W am Gas (in kJ): je Teilschritt, und rechts aufgelaufen seit A" : "");
+      if (g.ab(5)) {
+        const [rZellen, rBalken] = g.spalten(bf, [0.5, 0.5], 18);
+        const zellen = g.spalten(rZellen, [1, 1, 1, 1], 6);
+        const art = ["isotherm", "adiabatisch", "isotherm", "adiabatisch"];
+        const abstand = Math.min(19, (rZellen.h - 8) / 3);
+        zellen.forEach((c, i) => {
+          const an = i === z.i;
+          g.rechteck(c.x, c.y, c.b, c.h, { fuellung: an ? F.feld : null, rand: an ? F.tinte : F.linie, breite: an ? 1.5 : 1, r: 6 });
+          const yy = c.y + (c.h - 3 * abstand) / 2 + abstand - 5, paar = namen[i] + namen[(i + 1) % 4];
+          const breite = g.text(namen[i] + " → " + namen[(i + 1) % 4], c.x + 8, yy, { groesse: 12, fett: true });
+          if (c.b > 132) {
+            g.text(art[i], c.x + 14 + breite, yy, { groesse: 11, farbe: F.grau });
+          }
+          marke(["Q", paar, " = " + zahl(Q[i])], c.x + 8, yy + abstand, { farbe: i === 0 ? F.rot : i === 2 ? F.blau : F.grau, fett: i % 2 === 0 });
+          marke(["W", paar, " = " + zahl(W[i])], c.x + 8, yy + 2 * abstand, { farbe: F.ocker, fett: true });
+          g.teil("schritt-" + paar.toLowerCase(), c);
+        });
+        const reihe = Math.min(22, (rBalken.h - 2) / 3 - 4), y0 = rBalken.y + (rBalken.h - 3 * reihe - 8) / 2;
+        const x0 = rBalken.x + 44, lang = rBalken.b - 44 - 62;
+        const voll = Math.max(QAB + WAD, 0.1);
+        const balken = [[["Q", "AB"], qAuf, QAB, F.rot, "balken-qab"], [["−Q", "CD"], qAb, -QCD, F.blau, "balken-qcd"], [["−W"], wAb, arbeit, F.ocker, "balken-w"]];
+        balken.forEach((e, i) => {
+          const y = y0 + i * (reihe + 4);
+          marke(e[0], rBalken.x, y + reihe / 2 + 4, { farbe: e[3], fett: true });
+          g.rechteck(x0, y, lang, reihe, { fuellung: blass(F.linieStark, 0.25), r: 3 });
+          g.rechteck(x0, y, (lang * Math.max(0, e[1])) / voll, reihe, { fuellung: e[3], r: 3 });
+          // The mark is where the bar stands when the round is done.
+          const xm = x0 + (lang * e[2]) / voll;
+          g.linie(xm, y - 2, xm, y + reihe + 2, F.tinte, 2);
+          g.text(zahl(e[1]) + " kJ", x0 + lang + 60, y + reihe / 2, { groesse: 12, farbe: e[3], fett: true, bei: "rechts", grund: "mitte" });
+          g.teil(e[4], { x: x0, y: y, b: lang, h: reihe });
+        });
+        g.teil("bilanz", unten);
+      }
+
+      // ---- formula and the numbers that run along ----
+      const tex = (f, st) => "\\textcolor{" + f + "}{" + st + "}";
+      Bild.formel("#formel", "\\varepsilon_W = \\frac{" + tex(F.ocker, "-W") + "}{" + tex(F.rot, "Q_{AB}") + "} = \\frac{" + tex(F.ocker, zahlTex(arbeit) + "\\,\\mathrm{kJ}") + "}{"
+        + tex(F.rot, zahlTex(QAB) + "\\,\\mathrm{kJ}") + "} = 1 - \\frac{" + tex(F.blau, "T_c") + "}{" + tex(F.rot, "T_h") + "} = 1 - \\frac{" + tex(F.blau, zahlTex(tc, 0) + "\\,\\mathrm{K}") + "}{"
+        + tex(F.rot, zahlTex(th, 0) + "\\,\\mathrm{K}") + "} = " + zahlTex(1 - tc / th));
+      const worte = [
+        "A → B: isotherme Expansion am heißen Bad, das Gas nimmt Wärme auf",
+        "B → C: adiabatische Expansion, das Gas kühlt ab",
+        "C → D: isotherme Kompression am kalten Bad, das Gas gibt Wärme ab",
+        "D → A: adiabatische Kompression, das Gas wird heiß",
+      ];
+      Bild.text("#wert-schritt", worte[z.i]);
+      Bild.text("#wert-zustand", "V = " + zahl(z.V, 1) + " L, P = " + zahl(z.P) + " bar, T = " + zahl(z.T, 0) + " K");
+      Bild.text("#wert-flaeche", "Eingeschlossene Fläche: −W = " + zahl(arbeit) + " kJ je Umlauf");
+    },
+  });
+
+  Erklaer.regler("th", { titel: "$T_h$", von: 500, bis: 800, wert: 600, schritt: 10, einheit: "K" }, (v) => {
+    th = v;
+    bild.neu();
+  });
+  Erklaer.regler("tc", { titel: "$T_c$", von: 200, bis: 500, wert: 300, schritt: 10, einheit: "K" }, (v) => {
+    tc = v;
+    bild.neu();
+  });
+  Erklaer.regler("hub", { titel: "$V_B/V_A$", von: 1.5, bis: 3, wert: 2, schritt: 0.1 }, (v) => {
+    hub = v;
+    bild.neu();
+  });
+  // Where on the cycle the point starts; with tempo 0 this slider moves the point by hand.
+  Erklaer.regler("stelle", { titel: "Stelle", von: 0, bis: 4, wert: 0.4, schritt: 0.05 }, (v) => {
+    anfang = v;
+    bild.zeit = 0;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

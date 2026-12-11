@@ -1,0 +1,331 @@
+<!--
+  Besetzung im kanonischen Ensemble: 48 unabhängige Atome im Wärmebad der Temperatur T. Jeder Zustand
+  mit Energie E_n ist mit p_n = e^{−βE_n}/Z besetzt, β = 1/k_BT, Z = Σ e^{−βE_n} (Zustandssumme).
+  Drei Systeme (Regler „system“): 0 zwei Niveaus (0 und ε), 1 Leiter (0, ε, 2ε, … ohne Ende),
+  2 entartet (unten ein Zustand, bei ε drei Zustände gleicher Energie: Zahl der Zustände mal
+  Boltzmannfaktor).
+  Farben (eine Größe, eine Farbe): Besetzung p_n und die Atome blau; thermische Energie k_BT ocker;
+  mittlere Energie ⟨E⟩ rot; Wärmekapazität C grün; Mittel der 48 Atome (schwankt) Tinte.
+  Schritte: 1 Niveaus mit springenden Atomen und der Marke k_BT, 2 Balken p_n neben den Niveaus
+  (Strich: Anteil der 48 Atome gerade jetzt; ab hier die Fälle), 3 Formel Z und p_1 mit Zahlen,
+  4 ⟨E⟩ über k_BT/ε mit dem aktuellen Punkt, 5 C darunter mit derselben Achse,
+  6 Schwankung: Band ⟨E⟩ ± σ für das Mittel der 48 Atome, σ_E² = C k_B T².
+  Gegenfälle (erst fragen, dann stellen): „k_BT ≪ ε“ (fast alles unten, nichts springt, C ≈ 0),
+  „k_BT = ε“, „k_BT ≫ ε“ (zwei Niveaus: gleich besetzt, ⟨E⟩ → ε/2, C → 0; Leiter: ⟨E⟩ ≈ k_BT − ε/2,
+  C → k_B; entartet: oben 3/4), „kleiner Abstand“ (ε kleiner bei gleichem T: wirkt wie höhere
+  Temperatur, es zählt nur k_BT/ε).
+  Der Tutor nutzt: „kt“ ist k_BT in meV, „eps“ der Niveauabstand ε in meV, „system“ 0 bis 2,
+  „tempo“ 0 hält die Sprünge an. Nach jeder Änderung stehen die Atome so nah an p_n, wie 48 Atome es
+  können; danach schwanken sie von selbst.
+-->
+<h2 class="bild-titel">
+  Boltzmann-Besetzung
+  <span class="bild-unter">$p_n = e^{-\beta E_n}/Z$, $\;\beta = 1/k_BT$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"kt": 5, "eps": 25}'>$k_BT \ll \varepsilon$</button>
+    <button type="button" data-fall='{"kt": 25, "eps": 25}'>$k_BT = \varepsilon$</button>
+    <button type="button" data-fall='{"kt": 100, "eps": 25}'>$k_BT \gg \varepsilon$</button>
+    <button type="button" data-fall='{"kt": 25, "eps": 15}'>kleiner Abstand</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Energieniveaus mit Atomen und Besetzungsbalken, mittlere Energie und Wärmekapazität über der Temperatur"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="4" data-teil="wert-energie" id="wert-energie"></span>
+  <span data-schritt="5" data-teil="wert-waerme" id="wert-waerme"></span>
+  <span data-schritt="6" data-teil="wert-schwankung" id="wert-schwankung"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const M = 48, G = 3, RATE = 0.6;     // atoms, degeneracy of the upper level, tried jumps per atom and second
+  const NAMEN = ["zwei Niveaus", "Leiter aus Niveaus", "entartetes Niveau"];
+  let kt = 25, eps = 25, sys = 0, tempo = 1;   // energies in meV
+  const wuerfel = Bild.zufall(5);
+
+  // All of it as functions of x = ε/k_BT. Energies in ε, heat capacity in k_B, per atom.
+  const zSumme = (x) => (sys === 1 ? 1 / (1 - Math.exp(-x)) : 1 + (sys === 2 ? G : 1) * Math.exp(-x));
+  const pNiveau = (n, x) => (sys === 1 ? Math.exp(-n * x) * (1 - Math.exp(-x)) : n > 1 ? 0 : (n === 0 ? 1 : (sys === 2 ? G : 1) * Math.exp(-x)) / zSumme(x));
+  const energie = (x) => (sys === 1 ? 1 / Math.expm1(x) : (sys === 2 ? G : 1) / (Math.exp(x) + (sys === 2 ? G : 1)));
+  const waerme = (x) => {
+    const g = sys === 2 ? G : 1, e = Math.exp(x);
+    // Far below ε the exponential overflows; the heat capacity is zero there.
+    return x > 500 ? 0 : sys === 1 ? (x * x * e) / ((e - 1) * (e - 1)) : (x * x * g * e) / ((e + g) * (e + g));
+  };
+
+  // Each atom keeps a quantile: after a change of T or ε it takes the level of that quantile, so the
+  // 48 atoms show p_n as well as 48 can, and a warmer bath lifts single atoms instead of reshuffling.
+  const quantil = [];
+  for (let i = 0; i < M; i++) {
+    quantil.push((i + 0.5) / M);
+  }
+  for (let i = M - 1; i > 0; i--) {
+    const j = Math.floor(wuerfel.gleich() * (i + 1));
+    const q = quantil[i];
+    quantil[i] = quantil[j];
+    quantil[j] = q;
+  }
+  // State of an atom: its level n; in the degenerate system 0 or one of the three states 1, 2, 3.
+  const zustand = new Int16Array(M), hoehe = new Float32Array(M);
+  const niveau = (z) => (sys === 2 ? Math.min(z, 1) : z);
+  function verteile() {
+    const x = eps / kt;
+    for (let i = 0; i < M; i++) {
+      let n = 0, summe = pNiveau(0, x);
+      while (summe < quantil[i] && n < 400) {
+        n++;
+        summe += pNiveau(n, x);
+      }
+      zustand[i] = sys === 2 && n === 1 ? 1 + (i % G) : n;
+      if (tempo === 0) {
+        hoehe[i] = niveau(zustand[i]);
+      }
+    }
+  }
+  verteile();
+  for (let i = 0; i < M; i++) {
+    hoehe[i] = niveau(zustand[i]);
+  }
+  let offen = 0;
+
+  // One tried jump (Metropolis): downhill always, uphill with the Boltzmann factor of the step.
+  function springe(x) {
+    const i = Math.floor(wuerfel.gleich() * M), z = zustand[i];
+    let neu;
+    if (sys === 0) {
+      neu = 1 - z;
+    } else if (sys === 1) {
+      neu = z + (wuerfel.gleich() < 0.5 ? -1 : 1);
+    } else {
+      neu = (z + 1 + Math.floor(wuerfel.gleich() * G)) % (G + 1);
+    }
+    if (neu < 0) {
+      return;
+    }
+    const dE = niveau(neu) - niveau(z);
+    if (dE <= 0 || wuerfel.gleich() < Math.exp(-dE * x)) {
+      zustand[i] = neu;
+    }
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      const x = eps / kt, v = kt / eps;      // ε/k_BT and k_BT/ε
+      const Z = zSumme(x), E = energie(x), C = waerme(x);
+
+      if (dt > 0) {
+        offen += dt * RATE * M;
+        while (offen >= 1) {
+          offen -= 1;
+          springe(x);
+        }
+      }
+      const zug = dt > 0 ? 1 - Math.exp(-dt * 16) : g.still || tempo === 0 ? 1 : 0;
+      let summeE = 0;
+      for (let i = 0; i < M; i++) {
+        hoehe[i] += (niveau(zustand[i]) - hoehe[i]) * zug;
+        summeE += niveau(zustand[i]);
+      }
+      const mittel = summeE / M;             // energy per atom of the 48 right now, in ε
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.45, 0.55], 10, [0.5, 0.5]);
+      const [rE, rC] = g.zeilen(rechts, [0.54, 0.46], 8);
+
+      // ---- levels, atoms and the occupation bars ----
+      const pl = g.feld(links, M + " Atome im Wärmebad: " + NAMEN[sys]);
+      const eOben = sys === 1 ? 215 : 36;       // top of the energy axis in meV
+      const yNull = pl.y + pl.h - 22, yHoch = pl.y + 14;
+      const Y = (meV) => yNull - (meV / eOben) * (yNull - yHoch);
+      const lx = pl.x + 58, lb = (pl.b - 58) * (g.ab(2) ? 0.56 : 1) - 8;   // the ladder
+      const bx = lx + lb + 22, bb = pl.x + pl.b - bx - 78;                // the bars
+      const stufen = sys === 1 ? Math.floor(eOben / eps) : 1;
+      const abstand = Y(0) - Y(eps);
+      // Thermal energy as a length on the energy axis: what a jump can cost without being rare.
+      const yKt = Math.max(yHoch, Y(kt)), kx = pl.x + 12;
+      g.linie(kx, Y(0), kx, yKt, F.ocker, 4);
+      g.linie(kx - 5, Y(0), kx + 5, Y(0), F.ocker, 1.5);
+      if (kt <= eOben) {
+        g.linie(kx - 5, yKt, kx + 5, yKt, F.ocker, 1.5);
+      } else {
+        g.pfeil(kx, yKt + 14, kx, yKt - 2, F.ocker, 2, 8);
+      }
+      g.marke("k_BT", kx - 6, Math.max(yHoch + 4, yKt - 8), { groesse: 12, farbe: F.ocker, fett: true, hof: true });
+      g.teil("kt-marke", { x: kx - 8, y: yKt, b: 16, h: Y(0) - yKt });
+
+      const zaehler = [];
+      for (let n = 0; n <= stufen; n++) {
+        zaehler.push(0);
+        const y = Y(n * eps);
+        if (sys === 2 && n === 1) {
+          for (let k = -1; k <= 1; k++) {
+            g.linie(lx, y + k * 5, lx + lb, y + k * 5, F.grau, 1.2);
+          }
+          g.text(flach ? "3 Zustände" : "3 Zustände gleicher Energie", lx + lb, y - 12, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        } else {
+          g.linie(lx, y, lx + lb, y, F.grau, 1.2);
+        }
+        if (abstand >= 13 || n % 2 === 0) {
+          g.text(n === 0 ? "0" : n === 1 ? "ε" : n + "ε", lx - 8, y, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", grund: "mitte" });
+        }
+      }
+      let drueber = 0;
+      for (let i = 0; i < M; i++) {
+        const n = niveau(zustand[i]);
+        if (n <= stufen) {
+          zaehler[n]++;
+        } else {
+          drueber++;
+        }
+        const versatz = sys === 2 && zustand[i] > 0 ? (zustand[i] - 2) * 5 * Math.min(1, hoehe[i]) : 0;
+        const ax = lx + ((i + 0.5) / M) * lb, ay = Y(hoehe[i] * eps) + versatz;
+        if (ay >= yHoch - 2) {
+          g.kreis(ax, ay, flach ? 3 : 4, F.blau, F.blatt, 1);
+        } else {
+          // Higher than the picture reaches: a mark at the upper edge.
+          g.zug([[ax - 4, yHoch + 3], [ax, yHoch - 4], [ax + 4, yHoch + 3]], F.blau, 0, { fuellung: F.blau, zu: true });
+        }
+      }
+      g.teil("leiter", { x: lx - 30, y: yHoch - 6, b: lb + 34, h: yNull - yHoch + 14 });
+      g.teil("niveau-0", { x: lx, y: Y(0) - 8, b: lb, h: 16 });
+      g.teil("niveau-1", { x: lx, y: Y(eps) - 9, b: lb, h: 18 });
+      g.text("Energie", pl.x + 2, pl.y + pl.h - 2, { groesse: 11, farbe: F.grau, kursiv: true });
+
+      if (g.ab(2)) {
+        const dick = klemme(abstand * 0.45, 5, 16);
+        g.linie(bx, yHoch - 4, bx, yNull + 6, F.grau, 1.2);
+        for (let n = 0; n <= stufen; n++) {
+          const y = Y(n * eps), p = pNiveau(n, x);
+          g.rechteck(bx, y - dick / 2, bb * p, dick, { fuellung: blass(F.blau, 0.8), r: 2 });
+          const xs = bx + (bb * zaehler[n]) / M;
+          g.linie(xs, y - dick / 2 - 3, xs, y + dick / 2 + 3, F.tinte, 2);
+          if (abstand >= 15 && (n < 2 || p >= 0.005)) {
+            g.marke("p_" + (n > 9 ? "{" + n + "}" : n) + " = " + zahl(p), bx + bb + 12, y, { groesse: 12, farbe: F.blau, fett: n < 2, grund: "mitte" });
+          }
+        }
+        g.text("0", bx, yNull + 18, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        g.text("1", bx + bb, yNull + 18, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        if (!flach) {
+          g.text("Balken: pₙ, Strich: Anteil der Atome jetzt", links.x + links.b - 12, links.y + 20, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        }
+        g.teil("besetzung", { x: bx - 4, y: yHoch - 6, b: pl.x + pl.b - bx + 4, h: yNull - yHoch + 14 });
+        g.teil("balken-0", { x: bx, y: Y(0) - dick / 2 - 3, b: bb, h: dick + 6 });
+        g.teil("balken-1", { x: bx, y: Y(eps) - dick / 2 - 3, b: bb, h: dick + 6 });
+      }
+
+      // ---- mean energy and heat capacity over k_BT/ε, one axis for both ----
+      const pe = g.feld(rE, g.ab(4) ? "Mittlere Energie je Atom" : "");
+      const pc = g.feld(rC, g.ab(5) ? "Wärmekapazität je Atom" : "");
+      const eMax = [0.62, 4, 0.9][sys], cMax = [0.55, 1.15, 1.2][sys];
+      // In a low tile the axis title takes the place of the last tick label.
+      const xm = flach ? [0, 1, 2, 3] : [0, 1, 2, 3, 4];
+      const axE = g.achsen(pe, { x: [0, 4.15], y: [0, eMax], xMarken: xm, yMarken: [[0, 0.25, 0.5], [0, 1, 2, 3], [0, 0.25, 0.5, 0.75]][sys], yFmt: (w) => zahl(w, w % 1 ? 2 : 0), links: 46, unten: 20, still: !g.ab(4) });
+      const axC = g.achsen(pc, { x: [0, 4.15], y: [0, cMax], xMarken: xm, yMarken: [[0, 0.2, 0.4], [0, 0.5, 1], [0, 0.5, 1]][sys], links: 46, unten: flach ? 20 : 30, still: !g.ab(5) });
+      // With a small ε the ratio can leave the axis: the point then waits at the right edge.
+      const px = axE.X(Math.min(v, 4.15)), weit = v > 4.15;
+      const eVon = (w) => (w <= 0 ? 0 : energie(1 / w));
+      const cVon = (w) => (w <= 0 ? 0 : waerme(1 / w));
+      // Standard deviation of the mean energy of M atoms, in ε: σ_E² = C k_B T² for one atom.
+      const sigma = (w) => (Math.sqrt(cVon(w)) * w) / Math.sqrt(M);
+
+      if (g.ab(4)) {
+        if (!flach) {
+          g.marke("⟨E⟩ / ε", axE.p.x + 6, axE.p.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        }
+        // What the energy tends to when k_BT is far above ε.
+        if (sys === 1) {
+          g.kurve(axE, (w) => w - 0.5, 0.5, 4.15, blass(F.grau, 0.8), 1, { strich: [3, 4] });
+          g.marke("k_BT − ε/2", axE.X(4.1), axE.Y(3.1) + 18, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        } else {
+          const grenze = sys === 2 ? G / (G + 1) : 0.5;
+          g.linie(axE.p.x, axE.Y(grenze), axE.p.x + axE.p.b, axE.Y(grenze), blass(F.grau, 0.8), 1, [3, 4]);
+          g.text(sys === 2 ? "¾ ε" : "ε/2", axE.p.x + axE.p.b - 2, axE.Y(grenze) - 5, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        }
+        if (g.ab(6)) {
+          const oben = [], unten = [];
+          for (let k = 0; k <= 80; k++) {
+            const w = 0.02 + (4.13 * k) / 80, e = eVon(w), s = sigma(w);
+            oben.push([axE.X(w), axE.Y(e + s)]);
+            unten.push([axE.X(w), axE.Y(e - s)]);
+          }
+          g.ausschnitt(axE.p, () => {
+            g.zug(oben.concat(unten.reverse()), null, 0, { fuellung: blass(F.rot, 0.16), zu: true });
+          });
+        }
+        g.linie(px, axE.p.y, px, axE.p.y + axE.p.h, blass(F.ocker, 0.7), 1.2, [4, 3]);
+        g.kurve(axE, eVon, 0.001, 4.15, F.rot, 2.2);
+        if (g.ab(6)) {
+          const ym = klemme(axE.Y(mittel), axE.p.y + 4, axE.p.y + axE.p.h);
+          g.linie(px - 10, ym, px + 10, ym, F.tinte, 1.4);
+          g.kreis(px, ym, 4.5, F.blatt, F.tinte, 1.8);
+          if (!flach) {
+            // A fixed side for each range of T: the mark itself jitters, its caption must not jump.
+            const nachLinks = sys === 1 ? v > 1.2 : v >= 2.6;
+            g.text("Mittel der " + M + " Atome", px + (nachLinks ? -14 : 14), ym + (sys === 1 && nachLinks ? -10 : 18), { groesse: 11, farbe: F.tinte, bei: nachLinks ? "rechts" : "links", hof: true });
+          }
+          g.teil("schwankung", { x: px - 14, y: axE.Y(E + sigma(v)) - 6, b: 28, h: Math.max(12, axE.Y(E - sigma(v)) - axE.Y(E + sigma(v)) + 12) });
+        }
+        g.kreis(px, axE.Y(E), 5.5, F.rot, F.blatt, 1.5);
+        if (weit) {
+          g.pfeil(px - 26, axE.Y(E), px - 8, axE.Y(E), F.rot, 2, 7);
+        }
+        g.teil("punkt-e", { x: px - 10, y: axE.Y(E) - 10, b: 20, h: 20 });
+        g.teil("energie", rE);
+      }
+      if (g.ab(5)) {
+        if (!flach) {
+          g.marke("C / k_B", axC.p.x + 6, axC.p.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        }
+        g.marke("k_BT / ε", axC.p.x + axC.p.b, axC.p.y + axC.p.h + (flach ? 16 : 27), { groesse: 12, farbe: F.ocker, kursiv: true, bei: "rechts" });
+        if (sys === 1) {
+          g.linie(axC.p.x, axC.Y(1), axC.p.x + axC.p.b, axC.Y(1), blass(F.grau, 0.8), 1, [3, 4]);
+        }
+        g.linie(px, axC.p.y, px, axC.p.y + axC.p.h, blass(F.ocker, 0.7), 1.2, [4, 3]);
+        g.kurve(axC, cVon, 0.001, 4.15, F.gruen, 2.2);
+        g.kreis(px, axC.Y(C), 5.5, F.gruen, F.blatt, 1.5);
+        if (weit) {
+          g.pfeil(px - 26, axC.Y(C) - 9, px - 8, axC.Y(C) - 9, F.gruen, 2, 7);
+        }
+        g.teil("punkt-c", { x: px - 10, y: axC.Y(C) - 10, b: 20, h: 20 });
+        g.teil("waerme", rC);
+      }
+
+      // ---- the partition function and p_1 with the numbers of this setting ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const boltz = Math.exp(-x), gew = sys === 2 ? G : 1;
+      const hoch = "e^{-" + eps + "/" + farbTex(F.ocker, kt) + "}";
+      const zTex = sys === 1
+        ? "Z = \\sum_{n=0}^{\\infty} e^{-n\\varepsilon/" + farbTex(F.ocker, "k_BT") + "} = \\frac{1}{1-" + hoch + "} = " + zahlTex(Z)
+        : "Z = 1 + " + (sys === 2 ? "3\\," : "") + "e^{-\\varepsilon/" + farbTex(F.ocker, "k_BT") + "} = 1 + " + (sys === 2 ? "3\\," : "") + hoch + " = " + zahlTex(Z);
+      Bild.formel("#formel", zTex + ",\\quad " + farbTex(F.blau, "p_1") + " = \\frac{" + (sys === 2 ? "3\\," : "") + "e^{-\\beta\\varepsilon}}{Z} = \\frac{"
+        + zahlTex(gew * boltz) + "}{" + zahlTex(Z) + "} = " + farbTex(F.blau, zahlTex(pNiveau(1, x))));
+      Bild.formel("#wert-energie", farbTex(F.rot, "\\langle E\\rangle") + " = -\\frac{\\partial \\ln Z}{\\partial\\beta} = " + farbTex(F.rot, zahlTex(E) + "\\,\\varepsilon"));
+      Bild.formel("#wert-waerme", farbTex(F.gruen, "C") + " = \\frac{\\partial\\langle E\\rangle}{\\partial T} = " + farbTex(F.gruen, zahlTex(C) + "\\,k_B"));
+      Bild.formel("#wert-schwankung", "\\sigma_E = \\sqrt{" + farbTex(F.gruen, "C") + "\\,k_BT^2} = " + zahlTex(Math.sqrt(C) * kt, 1) + "\\ \\text{meV}");
+    },
+  });
+
+  Erklaer.regler("kt", { titel: "$k_BT$", von: 1, bis: 100, wert: 25, schritt: 1, einheit: "meV" }, (w) => {
+    kt = w;
+    verteile();
+    bild.neu();
+  });
+  Erklaer.regler("eps", { titel: "$\\varepsilon$", von: 15, bis: 30, wert: 25, schritt: 1, einheit: "meV" }, (w) => {
+    eps = w;
+    verteile();
+    bild.neu();
+  });
+  Bild.wahl("system", { titel: "$E_n$", stufen: ["zwei", "Leiter", "entartet"] }, (i) => {
+    sys = i;
+    verteile();
+    for (let k = 0; k < M; k++) {
+      hoehe[k] = niveau(zustand[k]);
+    }
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (w) => {
+    tempo = w;
+    bild.tempo = w;
+  });
+</script>

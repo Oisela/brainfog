@@ -2,10 +2,12 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import * as api from "../api";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { Altpruefungen, type ProbeZiel } from "./Altpruefungen";
 
 const teil = { nr: "1", punkte: 5, typ: null, familie: null, hauptknoten: null, themen: [] };
-const pruefung = (id: string, extra: object = {}) => ({
+const pruefung = (id: string, extra: Partial<api.PruefungKurz> = {}): api.PruefungKurz => ({
   id, titel: `Prüfung ${id}`, datum: "2025-03-01", art: "pruefung", dauer_min: 90, max: 5, unberuehrt: false, teilaufgaben: [teil], ...extra,
 });
 
@@ -40,5 +42,65 @@ describe("Altpruefungen: setting a frame without a mock exam (FX3b)", () => {
     await act(async () => knoepfe[0].click());
     expect(ziele).toHaveLength(1);
     expect(ziele[0]).toMatchObject({ art: "rahmen", pruefung: { id: "P1" } });
+  });
+
+  it("scrolls directly to the evaluation section once when opened via Auswerten (#1699)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.mocked(api.altpruefungen).mockResolvedValueOnce({
+      pruefungen: [pruefung("P1")],
+      heatmap: {
+        familien: [{ familie: "Spin", punkte: 10, anteil: 1, teilaufgaben: 1, antritte: 1, zuletzt: null }],
+        kapitel: [],
+        ohne_familie_punkte: 0,
+        ohne_familie_teilaufgaben: 0,
+      },
+      vorschlag: null,
+      kaputt: [],
+      angaben: null,
+    });
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const nav = {
+      lernpfad: () => {},
+      lernZiel: null,
+      alleLektionen: () => {},
+      oeffneFach: () => {},
+      fachZiel: { fach: "F", reiter: "probe", bereich: "auswertung" },
+      oeffneKnoten: () => {},
+      knotenZiel: null,
+      geheZu: () => {},
+      leistenKlick: 0,
+    } satisfies Navigation;
+    try {
+      const root = createRoot(w);
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={nav}>
+            <Altpruefungen fachId="F" onProbe={() => {}} version={0} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(w.querySelector('[data-testid="pruefung-auswertung"]'));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+
+      // Re-rendering with the same consumed target object does not jump again.
+      scrollIntoView.mockClear();
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={nav}>
+            <Altpruefungen fachId="F" onProbe={() => {}} version={1} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      act(() => root.unmount());
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+      w.remove();
+    }
   });
 });

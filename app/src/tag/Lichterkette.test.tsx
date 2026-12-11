@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { Lichterkette, ort, radius, type Licht } from "./Lichterkette";
+import { Lichterkette, klemmeKarte, nummer, ort, radius, type Licht } from "./Lichterkette";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,4 +66,73 @@ it("places the popup card below the counter line in the year view (NO5b)", async
   expect(karteTopPx).toBeGreaterThanOrEqual(textY + 30);
   act(() => root.unmount());
   box.remove();
+});
+
+it("extracts distinguishing task numbers from sheet titles instead of the sheet number (#1697)", async () => {
+  expect(nummer("QM Blatt 1, 1.3")).toBe("1.3");
+  expect(nummer("QM Blatt 1, 1.4")).toBe("1.4");
+  expect(nummer("Übungsblatt 1 (Test) · 1.3")).toBe("1.3");
+  expect(nummer("Jänner-Prüfung, Aufgabe 1 (aufgespart, nur ansehen)")).toBe("1");
+  expect(nummer("Übungsblatt 3.1 rechnen")).toBe("3.1");
+  expect(nummer("Blatt 2, 1a")).toBe("1a");
+
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  await act(async () =>
+    root.render(
+      <Lichterkette
+        lichter={[
+          licht("a", { fach: "QM", titel: "QM Blatt 1, 1.3" }),
+          licht("b", { fach: "QM", titel: "QM Blatt 1, 1.4" }),
+          licht("c", { fach: "QM", titel: "Jänner-Prüfung, Aufgabe 1 (aufgespart, nur ansehen)" }),
+        ]}
+        onOeffne={vi.fn()}
+      />,
+    ),
+  );
+  const marken = [...box.querySelectorAll(".lk-marke")].map((el) => el.textContent);
+  expect(marken).toEqual(["QM · 1.3", "QM · 1.4", "QM · 1"]);
+  act(() => root.unmount());
+  box.remove();
+});
+
+it("clamps the popover card horizontally so the leftmost and rightmost nodes stay inside viewport margins (#1744)", async () => {
+  expect(klemmeKarte(50, 290, 8, 800)).toBe(103);
+  expect(klemmeKarte(760, 290, 8, 800)).toBe(-105);
+  expect(klemmeKarte(400, 290, 8, 800)).toBe(0);
+
+  const origBreite = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 100, height: 100, x: left, y: 0, toJSON: () => {} }) as DOMRect;
+  const origRect = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this.classList.contains("lichterkette")) return rect(0, 800);
+    if (this.classList.contains("lk-flaeche")) return rect(0, 768);
+    if (this.classList.contains("lk-karte")) return rect(-55, 290);
+    return origRect.call(this);
+  };
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  try {
+    const acht = Array.from({ length: 8 }, (_, i) => licht(`l-${i}`));
+    await act(async () => root.render(<Lichterkette lichter={acht} hier="l-0" onOeffne={vi.fn()} />));
+    const karteLinks = box.querySelector<HTMLElement>(".lk-karte")!;
+    // First dot sits at x = 90 inside 768px width: unshifted card [-55..235] shifts by +63px -> [8..298].
+    expect(parseFloat(karteLinks.style.getPropertyValue("--lk-schub"))).toBe(63);
+
+    // Clicking the rightmost node clamps from the right edge cleanly.
+    await act(async () => box.querySelectorAll<SVGGElement>(".lk-licht")[7].dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const karteRechts = box.querySelector<HTMLElement>(".lk-karte")!;
+    // Dot 7 sits at x = 90 + 7*84 = 678: unshifted card [533..823] shifts to stay <= 800 - 8 = 792 -> -31px.
+    expect(parseFloat(karteRechts.style.getPropertyValue("--lk-schub"))).toBe(-31);
+
+    const css = readFileSync("src/tag/lichterkette.css", "utf8");
+    expect(css).toContain("calc(-50% + var(--lk-schub, 0px))");
+    expect(css).toContain("clamp(12px, calc(50% - 7px - var(--lk-schub, 0px)), calc(100% - 24px))");
+  } finally {
+    Element.prototype.getBoundingClientRect = origRect;
+    Object.defineProperty(window, "innerWidth", { value: origBreite, configurable: true });
+    act(() => root.unmount());
+    box.remove();
+  }
 });

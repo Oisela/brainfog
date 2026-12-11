@@ -7,6 +7,7 @@ import { legeVor } from "../anfrage";
 import type { KlickKarte, Vorhaben } from "./api";
 import { BlattBereich, useFreiStand } from "./BlattBereich";
 import type { FreiSteuerung } from "./steuerung";
+import { istVerdeckteRunde } from "./verdeckt";
 import "../tutor.css";
 import "./frei.css";
 
@@ -69,13 +70,14 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
   const bereit = !!stand?.bereit;
   const laeuft = z.frage !== null;
   const gespraech = useRef<HTMLOListElement>(null);
-  const hatWas = !!stand && stand.verlauf.length + (laeuft ? 1 : 0) + z.karten.length + z.vorhaben.length > 0;
+  const sichtbar = (stand?.verlauf ?? []).map((a, i) => ({ a, i })).filter(({ a }) => !istVerdeckteRunde(a.frage));
+  const hatWas = !!stand && sichtbar.length + (laeuft ? 1 : 0) + z.karten.length + z.vorhaben.length > 0;
 
   // The newest answer stays in view, cards included.
   useEffect(() => {
     const ol = gespraech.current;
     if (ol) ol.scrollTop = ol.scrollHeight;
-  }, [stand?.verlauf.length, z.frage, z.live, z.karten.length, z.vorhaben.length]);
+  }, [sichtbar.length, z.frage, z.live, z.karten.length, z.vorhaben.length]);
 
   return (
     <section className={`${bereit ? "tutor" : "tutor grau"} tutor-seite`} aria-label="Tutor frei fragen">
@@ -102,14 +104,14 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
       )}
       {stand && hatWas && (
         <ol className="tutor-verlauf" ref={gespraech}>
-          {stand.verlauf.map((a, i) => (
+          {sichtbar.map(({ a, i }, idx) => (
             <Fragment key={i}>
               <li>
                 <p className="tutor-frage">{a.frage}</p>
                 <TutorAntwort text={a.antwort} />
               </li>
               {/* MA2: every answer names its model, also after a restart; the newest one from this run if the log has none yet. */}
-              <ModellZeile meldung={stand.meldungen?.[i] ?? (i === stand.verlauf.length - 1 ? z.meldung : null)} />
+              <ModellZeile meldung={stand.meldungen?.[i] ?? (idx === sichtbar.length - 1 && i === stand.verlauf.length - 1 ? z.meldung : null)} />
             </Fragment>
           ))}
           {laeuft && (

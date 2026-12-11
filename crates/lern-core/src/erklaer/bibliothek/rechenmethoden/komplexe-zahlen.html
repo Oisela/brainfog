@@ -1,0 +1,428 @@
+<!--
+  Komplexe Zahlen: zwei Zahlen z₁ und z₂ als Zeiger in der Gaußschen Ebene, ihre Summe und ihr Produkt.
+  Bedienung: Der Lernende zieht die Spitzen von z₁ und z₂ (Maus oder Pfeiltasten, Umschalt = fein).
+  Die Regler stellen nur, was sich nicht ziehen lässt: Summe oder Produkt, Betrag und Winkel von z₂
+  einzeln (reine Streckung, reine Drehung), die Kopplung z₂ = z₁* und die Zahl n der Einheitswurzeln.
+  Farben (eine Größe, eine Farbe): z₁ blau, z₂ rot, Ergebnis Tinte, Einheitskreis und Wurzeln der Eins
+  ocker, das konjugiert Komplexe z₁* türkis.
+  Schritte: 1 Ebene mit z₁ = x₁ + i y₁, 2 Betrag, Winkel und Einheitskreis (e^{iφ} = cos φ + i sin φ),
+  3 zweite Zahl z₂, 4 Ergebnis (Summe: Zeiger aneinander, Produkt: Winkelbogen von z₂ an den von z₁)
+  mit Formel, 5 dieselben Winkel am Einheitskreis und die Zahlen-Sätze, 6 z₁* als Spiegelbild.
+  Gegenfälle (erst fragen, dann stellen): „mal i“ (reine Drehung um π/2), „mal reell“ (reine Streckung),
+  „konjugiert“ (z₂ = z₁*, Produkt reell = |z₁|², mit produkt 0 die Summe 2·Re z₁),
+  „Wurzeln der Eins“ (n = 5, z₂ = w₁: z₁ auf eine Ecke ziehen, das Produkt springt zur nächsten).
+  Regler „produkt“: 0 = Summe, 1 = Produkt. Regler „konj“: 1 koppelt z₂ an z₁*. Winkel in Vielfachen von π.
+-->
+<h2 class="bild-titel">
+  Komplexe Zahlen
+  <span class="bild-unter">$z = x + iy = |z|\,e^{i\varphi}$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"produkt": 1, "konj": 0, "n": 1, "betrag2": 1, "phi2": 0.5}'>mal i</button>
+    <button type="button" data-fall='{"produkt": 1, "konj": 0, "n": 1, "betrag2": 1.5, "phi2": 0}'>mal reell</button>
+    <button type="button" data-fall='{"produkt": 1, "n": 1, "konj": 1}'>konjugiert</button>
+    <button type="button" data-fall='{"produkt": 1, "konj": 0, "n": 5, "betrag2": 1, "phi2": 0.4}'>Wurzeln der Eins</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Gaußsche Zahlenebene mit zwei ziehbaren komplexen Zahlen, Einheitskreis und beide Schreibweisen"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-rechnung" id="wert-rechnung"></span>
+  <span data-schritt="5" data-teil="wert-winkel" id="wert-winkel"></span>
+  <span data-schritt="6" data-teil="wert-sonder" id="wert-sonder"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // RY: half height of the plane in units. The limits of the two numbers keep the product inside it.
+  const RY = 3.3, R1 = 2, R2 = 1.6, RASTER = 0.05;
+  let z1 = [1.5, 0.5], z2 = [0.6, 1.2];
+  // Polar state of z2 on its own: at |z2| = 0 the angle slider would else have nothing to turn.
+  let r2 = Math.hypot(z2[0], z2[1]), w2 = Math.atan2(z2[1], z2[0]);
+  let ansicht = 2, konj = 0, n = 1;
+  // While a handle writes its place into the mirrored sliders, their functions must not write it back.
+  let vonGriff = false;
+
+  const betrag = (z) => Math.hypot(z[0], z[1]);
+  // The phase in 0 <= phi < 2 pi.
+  const winkel = (z) => {
+    const w = Math.atan2(z[1], z[0]);
+    return w < -1e-12 ? w + TAU : Math.max(0, w);
+  };
+  const rund = (v) => Math.round(v / RASTER) * RASTER;
+  const begrenze = (z, R) => {
+    const b = betrag(z);
+    return b > R ? [(z[0] * R) / b, (z[1] * R) / b] : z;
+  };
+  const mal = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const komplex = (z) => zahl(z[0]) + (z[1] < 0 && zahl(z[1]) !== zahl(0) ? " − " : " + ") + zahl(Math.abs(z[1])) + " i";
+  const komplexTex = (z) => zahlTex(z[0]) + (z[1] < 0 && zahl(z[1]) !== zahl(0) ? " - " : " + ") + zahlTex(Math.abs(z[1])) + "\\,i";
+
+  // A dragged number snaps onto a root of unity that is near, so the n-gon can be walked exactly.
+  function fange(z) {
+    if (n < 2) {
+      return z;
+    }
+    for (let k = 0; k < n; k++) {
+      const w = [Math.cos((TAU * k) / n), Math.sin((TAU * k) / n)];
+      if (Math.hypot(z[0] - w[0], z[1] - w[1]) < 0.13) {
+        return w;
+      }
+    }
+    return z;
+  }
+  function spiegle() {
+    r2 = betrag(z2);
+    if (r2 > 1e-9) {
+      w2 = winkel(z2);
+    }
+    vonGriff = true;
+    Bild.stelle({ betrag2: r2, phi2: w2 / Math.PI });
+    vonGriff = false;
+  }
+  // With the coupling on, the number that was not moved follows as the mirror image.
+  function kopple(quelle) {
+    if (!konj) {
+      return;
+    }
+    if (quelle === 1) {
+      z1 = begrenze(z1, R2);
+      z2 = [z1[0], -z1[1]];
+    } else {
+      z1 = [z2[0], -z2[1]];
+    }
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const produkt = ansicht === 2;
+      const erg = produkt ? mal(z1, z2) : [z1[0] + z2[0], z1[1] + z2[1]];
+      const b1 = betrag(z1), b2 = betrag(z2), p1 = winkel(z1), p2 = winkel(z2);
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.63, 0.37], 10, [0.6, 0.4]);
+      const bogen = (cx, cy, rad, von, bis, farbe, breite, strich) => {
+        const punkte = [], teile = Math.max(2, Math.ceil(Math.abs(bis - von) * 12));
+        for (let i = 0; i <= teile; i++) {
+          const a = von + ((bis - von) * i) / teile;
+          punkte.push([cx + rad * Math.cos(a), cy - rad * Math.sin(a)]);
+        }
+        g.zug(punkte, farbe, breite, { strich: strich });
+      };
+      // Pieces of text one after another; a raised piece is an exponent.
+      const reihe = (teile, x, y, groesse) => {
+        teile.forEach((q) => {
+          x += g.text(q[0], x, q[2] ? y - groesse * 0.4 : y, { groesse: q[2] ? groesse * 0.8 : groesse, farbe: q[1] || F.tinte, fett: !!q[3] });
+        });
+        return x;
+      };
+
+      // ---- the plane: one unit is as long on both axes, so angles are true ----
+      const e = g.feld(links, "");
+      const s = Math.min(e.h / (2 * RY), e.b / (2 * RY));
+      const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+      const X = (v) => cx + v * s, Y = (v) => cy - v * s;
+      const hx = e.b / (2 * s);
+      g.ausschnitt(e, () => {
+        for (let k = -Math.floor(hx); k <= Math.floor(hx); k++) {
+          g.linie(X(k), e.y, X(k), e.y + e.h, blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), X(k), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        }
+        for (let k = -Math.floor(RY); k <= Math.floor(RY); k++) {
+          g.linie(e.x, Y(k), e.x + e.b, Y(k), blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), cx - 7, Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+        g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+      });
+      g.text("Re", e.x + e.b - 4, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+      g.text("Im", cx + 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true });
+      g.text("Gaußsche Zahlenebene", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      g.teil("ebene", links);
+
+      // The name of a pointer sits just beyond its tip, kept inside the view.
+      // Beside a tip that points sideways the name starts after the handle, else it is centred.
+      const marke = (name, z, farbe) => {
+        const b = betrag(z) || 1, c = z[0] / b, seite = Math.abs(c) > 0.5;
+        const x = klemme(X(z[0]) + (seite ? Math.sign(c) * 15 : 0), e.x + 22, e.x + e.b - 22);
+        const y = klemme(Y(z[1]) - (z[1] / b) * (seite ? 8 : 19) + 4, e.y + 14, e.y + e.h - 6);
+        g.text(name, x, y, { groesse: 13, farbe: farbe, fett: true, bei: seite ? (c > 0 ? "links" : "rechts") : "mitte", hof: true });
+      };
+      const stelle = (z) => ({ x: klemme(X(z[0]), e.x + 10, e.x + e.b - 10) - 10, y: klemme(Y(z[1]), e.y + 10, e.y + e.h - 10) - 10, b: 20, h: 20 });
+
+      g.ausschnitt(e, () => {
+        if (g.ab(2)) {
+          g.kreis(cx, cy, s, null, blass(F.ocker, 0.75), 1.4);
+        }
+        // Roots of unity: the corners of a regular n-gon on the unit circle.
+        if (n >= 2) {
+          const ecken = [];
+          for (let k = 0; k < n; k++) {
+            ecken.push([X(Math.cos((TAU * k) / n)), Y(Math.sin((TAU * k) / n))]);
+          }
+          g.zug(ecken, blass(F.ocker, 0.8), 1.2, { zu: true });
+          ecken.forEach((q, k) => {
+            g.kreis(q[0], q[1], 4, F.ocker, F.blatt, 1.2);
+            if (n <= 8) {
+              const a = (TAU * k) / n;
+              g.text("w" + "₀₁₂₃₄₅₆₇"[k], cx + Math.cos(a) * (s + 15), cy - Math.sin(a) * (s + 15) + 4, { groesse: 11, farbe: F.ocker, bei: "mitte", hof: true });
+            }
+          });
+        }
+        // Step 6: the conjugate is the mirror image at the real axis.
+        if (g.ab(6) && !konj) {
+          g.linie(X(z1[0]), Y(z1[1]), X(z1[0]), Y(-z1[1]), blass(F.tuerkis, 0.6), 1, [2, 4]);
+          g.zug([[cx, cy], [X(z1[0]), Y(-z1[1])]], F.tuerkis, 1.8, { strich: [6, 4] });
+          g.kreis(X(z1[0]), Y(-z1[1]), 4, F.tuerkis, F.blatt, 1.2);
+        }
+        // z1 with its two parts: x along the real axis, y parallel to the imaginary one.
+        if (!g.ab(3)) {
+          g.linie(cx, cy, X(z1[0]), cy, F.blau, 3);
+          g.linie(X(z1[0]), cy, X(z1[0]), Y(z1[1]), blass(F.blau, 0.85), 1.4, [4, 3]);
+        }
+        if (g.ab(2) && b1 > 0.02) {
+          bogen(cx, cy, 0.55 * s, 0, p1, F.blau, 2);
+        }
+        if (g.ab(3) && b2 > 0.02) {
+          bogen(cx, cy, 0.34 * s, 0, p2, F.rot, 2);
+        }
+        if (g.ab(4)) {
+          if (produkt) {
+            // The arc of z2 once more, set at the end of the arc of z1: it ends at the product.
+            if (b1 > 0.02 && b2 > 0.02) {
+              bogen(cx, cy, 0.55 * s, p1, p1 + p2, F.rot, 2);
+              g.linie(cx, cy, cx + 0.62 * s * Math.cos(p1), cy - 0.62 * s * Math.sin(p1), blass(F.blau, 0.5), 1);
+            }
+          } else {
+            g.zug([[X(z1[0]), Y(z1[1])], [X(erg[0]), Y(erg[1])]], F.rot, 1.8, { strich: [6, 4] });
+            g.zug([[X(z2[0]), Y(z2[1])], [X(erg[0]), Y(erg[1])]], F.blau, 1.8, { strich: [6, 4] });
+          }
+          g.pfeil(cx, cy, X(erg[0]), Y(erg[1]), F.tinte, 3.2, 12);
+        }
+        g.pfeil(cx, cy, X(z1[0]), Y(z1[1]), F.blau, 3, 11);
+        if (g.ab(3)) {
+          g.pfeil(cx, cy, X(z2[0]), Y(z2[1]), F.rot, 3, 11);
+        }
+      });
+      if (!g.ab(3)) {
+        g.text("x₁", (cx + X(z1[0])) / 2, cy + (z1[1] >= 0 ? 30 : -10), { groesse: 12, farbe: F.blau, kursiv: true, bei: "mitte", hof: true });
+        g.text("y₁", X(z1[0]) + (z1[0] >= 0 ? 8 : -8), (cy + Y(z1[1])) / 2 + 4, { groesse: 12, farbe: F.blau, kursiv: true, bei: z1[0] >= 0 ? "links" : "rechts", hof: true });
+      }
+      if (g.ab(2) && b1 > 0.3) {
+        const m = p1 / 2;
+        g.text("φ₁", cx + 0.74 * s * Math.cos(m), cy - 0.74 * s * Math.sin(m) + 4, { groesse: 12, farbe: F.blau, kursiv: true, bei: "mitte", hof: true });
+        g.teil("winkel1", { x: cx + 0.55 * s * Math.cos(m) - 9, y: cy - 0.55 * s * Math.sin(m) - 9, b: 18, h: 18 });
+        if (!g.ab(3)) {
+          const q = p1 + Math.PI / 2;
+          g.text("|z₁|", (cx + X(z1[0])) / 2 + 15 * Math.cos(q), (cy + Y(z1[1])) / 2 - 15 * Math.sin(q) + 4, { groesse: 12, farbe: F.blau, kursiv: true, bei: "mitte", hof: true });
+        }
+      }
+      if (g.ab(6) && !konj) {
+        marke("z₁*", [z1[0], -z1[1]], F.tuerkis);
+        g.teil("konjugiert", stelle([z1[0], -z1[1]]));
+      }
+      marke("z₁", z1, F.blau);
+      g.teil("z1", stelle(z1));
+      if (g.ab(3)) {
+        marke(konj ? "z₂ = z₁*" : "z₂", z2, F.rot);
+        g.teil("z2", stelle(z2));
+      }
+      if (g.ab(4)) {
+        marke(produkt ? "z₁z₂" : "z₁ + z₂", erg, F.tinte);
+        g.teil("ergebnis", stelle(erg));
+      }
+      g.griff("z1", X(z1[0]), Y(z1[1]), {
+        titel: "z₁ ziehen",
+        farbe: F.blau,
+        schritt: 0.2 * s,
+        zieh: (px, py) => {
+          z1 = fange(begrenze([rund((px - cx) / s), rund((cy - py) / s)], konj ? R2 : R1));
+          kopple(1);
+          spiegle();
+        },
+      });
+      if (g.ab(3)) {
+        g.griff("z2", X(z2[0]), Y(z2[1]), {
+          titel: "z₂ ziehen",
+          farbe: F.rot,
+          schritt: 0.2 * s,
+          zieh: (px, py) => {
+            z2 = fange(begrenze([rund((px - cx) / s), rund((cy - py) / s)], R2));
+            kopple(2);
+            spiegle();
+          },
+        });
+      }
+
+      // ---- the unit circle: only the angles, e^{i phi} = cos phi + i sin phi ----
+      // The table takes what its rows need, the circle the rest.
+      const th = klemme(rechts.h * 0.34, 126, 178);
+      const [rOben, rUnten] = g.schmal ? g.spalten(rechts, [1, 1.3], 8) : g.zeilen(rechts, [rechts.h - 8 - th, th], 8);
+      const k = g.feld(rOben, "");
+      if (g.ab(2)) {
+        const kx = k.x + k.b / 2, ky = k.y + k.h / 2 + 12;
+        const R = Math.max(20, Math.min(k.b / 2 - 46, k.h / 2 - 34));
+        reihe([["Einheitskreis: e", F.grau, false, true], ["iφ", F.grau, true, true], [" = cos φ + i sin φ", F.grau, false, true]], rOben.x + 12, rOben.y + 20, 12);
+        g.linie(kx - R - 14, ky, kx + R + 14, ky, blass(F.grau, 0.6), 1);
+        g.linie(kx, ky - R - 12, kx, ky + R + 12, blass(F.grau, 0.6), 1);
+        g.kreis(kx, ky, R, null, F.ocker, 1.6);
+        g.text("1", kx + R + 6, ky + 14, { groesse: 11, farbe: F.grau });
+        g.text("i", kx + 6, ky - R - 3, { groesse: 11, farbe: F.grau, kursiv: true });
+        const spitze = (a) => [kx + R * Math.cos(a), ky - R * Math.sin(a)];
+        if (n >= 2) {
+          const ecken = [];
+          for (let j = 0; j < n; j++) {
+            ecken.push(spitze((TAU * j) / n));
+          }
+          g.zug(ecken, blass(F.ocker, 0.8), 1.2, { zu: true });
+          ecken.forEach((q) => g.kreis(q[0], q[1], 3.5, F.ocker, F.blatt, 1.2));
+        }
+        const a1 = spitze(p1), a2 = spitze(p2);
+        if (b1 > 0.02) {
+          // The two legs of the blue pointer are cos and sin of its angle.
+          g.linie(kx, ky, a1[0], ky, F.blau, 3);
+          g.linie(a1[0], ky, a1[0], a1[1], blass(F.blau, 0.85), 1.4, [4, 3]);
+          bogen(kx, ky, 0.5 * R, 0, p1, F.blau, 2);
+          if (g.ab(5) && produkt && b2 > 0.02) {
+            bogen(kx, ky, 0.5 * R, p1, p1 + p2, F.rot, 2);
+            const a3 = spitze(p1 + p2);
+            g.pfeil(kx, ky, a3[0], a3[1], F.tinte, 2.6, 9);
+            g.kreis(a3[0], a3[1], 4, F.tinte, F.blatt, 1.2);
+            g.teil("kreis-ergebnis", { x: a3[0] - 9, y: a3[1] - 9, b: 18, h: 18 });
+          } else if (g.ab(5) && !produkt && betrag(erg) > 0.02) {
+            const a3 = spitze(winkel(erg));
+            g.zug([[kx, ky], a3], F.tinte, 1.8, { strich: [5, 4] });
+            g.kreis(a3[0], a3[1], 4, F.tinte, F.blatt, 1.2);
+            g.teil("kreis-ergebnis", { x: a3[0] - 9, y: a3[1] - 9, b: 18, h: 18 });
+          }
+          g.pfeil(kx, ky, a1[0], a1[1], F.blau, 2.6, 9);
+          if (!g.ab(3) && R > 40) {
+            g.text("cos φ₁", (kx + a1[0]) / 2, ky + (Math.sin(p1) >= 0 ? 15 : -7), { groesse: 11, farbe: F.blau, bei: "mitte", hof: true });
+            g.text("sin φ₁", a1[0] + (Math.cos(p1) >= 0 ? 6 : -6), (ky + a1[1]) / 2 + 4, { groesse: 11, farbe: F.blau, bei: Math.cos(p1) >= 0 ? "links" : "rechts", hof: true });
+          }
+        }
+        if (g.ab(3) && b2 > 0.02) {
+          bogen(kx, ky, 0.3 * R, 0, p2, F.rot, 2);
+          g.pfeil(kx, ky, a2[0], a2[1], F.rot, 2.6, 9);
+        }
+        // Names beyond the tips; one that would lie on another moves further out.
+        const namen = [];
+        if (b1 > 0.02 && k.h > 150) {
+          namen.push([p1, "iφ₁", F.blau]);
+        }
+        if (g.ab(3) && b2 > 0.02 && k.h > 150) {
+          namen.push([p2, "iφ₂", F.rot]);
+        }
+        if (g.ab(5) && b1 > 0.02 && b2 > 0.02 && produkt && k.h > 150) {
+          namen.push([(p1 + p2) % TAU, "i(φ₁+φ₂)", F.tinte]);
+        }
+        namen.forEach((q, i) => {
+          let aussen = 15;
+          for (let j = 0; j < i; j++) {
+            const d = Math.abs(q[0] - namen[j][0]);
+            if (Math.min(d, TAU - d) < 0.42) {
+              aussen += 15;
+            }
+          }
+          const lx = kx + (R + aussen) * Math.cos(q[0]), ly = ky - (R + aussen) * Math.sin(q[0]) + 5;
+          const breit = 7 + q[1].length * 5.2;
+          reihe([["e", q[2], false, true], [q[1], q[2], true, true]], klemme(lx - breit / 2, k.x, k.x + k.b - breit), klemme(ly, k.y + 30, k.y + k.h), 12);
+        });
+        g.teil("einheitskreis", rOben);
+      }
+
+      // ---- both ways of writing each number, with the numbers of this moment ----
+      const tf = g.feld(rUnten, g.ab(1) ? "Zwei Schreibweisen" : "");
+      const zeilen = [["z₁", F.blau, z1]];
+      if (g.ab(3)) {
+        zeilen.push([konj ? "z₁*" : "z₂", F.rot, z2]);
+      }
+      if (g.ab(4)) {
+        zeilen.push([produkt ? "z₁z₂" : "z₁+z₂", F.tinte, erg]);
+      }
+      if (g.ab(6) && !konj && tf.h > 110) {
+        zeilen.push(["z₁*", F.tuerkis, [z1[0], -z1[1]]]);
+      }
+      const zh = klemme((tf.h - 16) / zeilen.length, 15, 26), gr = tf.b < 300 ? 11 : 12;
+      const sp1 = tf.x + (tf.b < 300 ? 44 : 58), sp2 = tf.x + tf.b * (tf.b < 300 ? 0.56 : 0.54);
+      g.text("x + i y", sp1, tf.y + 9, { groesse: 11, farbe: F.grau, kursiv: true });
+      if (g.ab(2)) {
+        reihe([["|z| · e", F.grau], ["iφ", F.grau, true]], sp2, tf.y + 9, 11);
+      }
+      zeilen.forEach((q, i) => {
+        const y = tf.y + 16 + zh * (i + 0.7);
+        g.text(q[0], tf.x + 2, y, { groesse: gr, farbe: q[1], fett: true });
+        g.text(komplex(q[2]), sp1, y, { groesse: gr, farbe: q[1] });
+        if (g.ab(2)) {
+          reihe([[zahl(betrag(q[2])) + " · e", q[1]], ["i·" + zahl(winkel(q[2]) / Math.PI) + "π", q[1], true]], sp2, y, gr);
+        }
+      });
+      g.teil("schreibweisen", rUnten);
+
+      // ---- the rule of this view with the numbers put in ----
+      const blau = (t) => "\\textcolor{" + F.blau + "}{" + t + "}", rot = (t) => "\\textcolor{" + F.rot + "}{" + t + "}";
+      const plus = (v, f) => (v < 0 && zahl(v) !== zahl(0) ? " - " : " + ") + f(zahlTex(Math.abs(v)));
+      const pi = (w) => zahlTex(w / Math.PI) + "\\pi";
+      if (produkt) {
+        Bild.formel("#formel", blau("z_1") + rot("z_2") + " = " + blau("|z_1|") + rot("|z_2|") + "\\,e^{i(" + blau("\\varphi_1") + "+" + rot("\\varphi_2") + ")} = "
+          + blau(zahlTex(b1)) + "\\cdot" + rot(zahlTex(b2)) + "\\;e^{\\,i(" + blau(pi(p1)) + "+" + rot(pi(p2)) + ")} = " + zahlTex(b1 * b2) + "\\,e^{\\,i\\," + pi(p1 + p2) + "}");
+        Bild.text("#wert-rechnung", "Kartesisch gerechnet: (x₁x₂ − y₁y₂) + i (x₁y₂ + x₂y₁) = " + komplex(erg));
+        Bild.text("#wert-winkel", p1 + p2 >= TAU - 1e-9
+          ? "Winkel " + zahl((p1 + p2) / Math.PI) + "π zeigt wie " + zahl((p1 + p2 - TAU) / Math.PI) + "π (eine volle Drehung weniger)"
+          : "Betrag " + zahl(b1) + " · " + zahl(b2) + " = " + zahl(b1 * b2) + ", Winkel " + zahl(p1 / Math.PI) + "π + " + zahl(p2 / Math.PI) + "π");
+      } else {
+        Bild.formel("#formel", blau("z_1") + " + " + rot("z_2") + " = (" + blau(zahlTex(z1[0])) + plus(z2[0], rot) + ") + i\\,(" + blau(zahlTex(z1[1])) + plus(z2[1], rot) + ") = " + komplexTex(erg));
+        Bild.text("#wert-rechnung", "Betrag der Summe " + zahl(betrag(erg)) + ", höchstens |z₁| + |z₂| = " + zahl(b1 + b2));
+        Bild.text("#wert-winkel", "Winkel der Summe " + zahl(winkel(erg) / Math.PI) + "π: dafür gibt es keine einfache Regel");
+      }
+      if (konj) {
+        Bild.text("#wert-sonder", produkt ? "z₁ · z₁* = x₁² + y₁² = |z₁|² = " + zahl(b1 * b1) + " (reell)" : "z₁ + z₁* = 2 · Re(z₁) = " + zahl(2 * z1[0]) + " (reell)");
+      } else if (n >= 2) {
+        // de Moivre: the n-th power has the n-fold angle and the modulus to the n-th power.
+        const bn = Math.pow(b2, n), hoch = [bn * Math.cos(n * p2), bn * Math.sin(n * p2)];
+        const eins = Math.abs(hoch[0] - 1) < 1e-6 && Math.abs(hoch[1]) < 1e-6;
+        Bild.text("#wert-sonder", "z₂ hoch " + n + " = " + komplex(hoch) + (eins ? ": z₂ ist eine " + n + "-te Wurzel der Eins" : ""));
+      } else {
+        Bild.text("#wert-sonder", "z₁* = " + komplex([z1[0], -z1[1]]) + " ist z₁, gespiegelt an der reellen Achse");
+      }
+    },
+  });
+
+  Erklaer.regler("produkt", { titel: "Produkt", von: 0, bis: 1, wert: 1, schritt: 1 }, (v) => {
+    ansicht = v >= 0.5 ? 2 : 1;
+    bild.neu();
+  });
+  Erklaer.regler("betrag2", { titel: "$|z_2|$", von: 0, bis: R2, wert: r2, schritt: 0.01 }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    r2 = v;
+    z2 = [r2 * Math.cos(w2), r2 * Math.sin(w2)];
+    kopple(2);
+    bild.neu();
+  });
+  Erklaer.regler("phi2", { titel: "$\\varphi_2$", von: 0, bis: 2, wert: w2 / Math.PI, schritt: 0.01, einheit: "π" }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    w2 = v * Math.PI;
+    z2 = [r2 * Math.cos(w2), r2 * Math.sin(w2)];
+    kopple(2);
+    bild.neu();
+  });
+  Erklaer.regler("konj", { titel: "$z_2 = z_1^*$", von: 0, bis: 1, wert: 0, schritt: 1 }, (v) => {
+    konj = v >= 0.5 ? 1 : 0;
+    if (konj) {
+      kopple(1);
+      spiegle();
+    }
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "$n$-te Wurzeln", von: 1, bis: 12, wert: 1, schritt: 1 }, (v) => {
+    n = Math.round(v);
+    bild.neu();
+  });
+</script>

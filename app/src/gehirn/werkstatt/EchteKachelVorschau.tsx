@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Text } from "../../brett/karten";
+import { mitIndex } from "./kacheln/tief";
+import { de, deTex } from "./kacheln/zahl";
 import "./cortex-werkstatt.css";
 
 interface Props {
@@ -23,7 +25,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
   const [schritt, setSchritt] = useState<1 | 2 | 3>(3);
   const [thetaDeg, setThetaDeg] = useState<number>(38);
   const [n2, setN2] = useState<number>(1.5);
-  const [pruefErgebnis, setPruefErgebnis] = useState<{ typ: "ok" | "klein" | "gross"; text: string } | null>(null);
+  const [pruefErgebnis, setPruefErgebnis] = useState<{ typ: "ok" | "klein" | "gross"; text: ReactNode } | null>(null);
   const [versuche, setVersuche] = useState<number>(0);
 
   const n1 = 1.0;
@@ -33,7 +35,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
   const brewsterRad = Math.atan(n2 / n1);
   const brewsterDeg = (brewsterRad * 180) / Math.PI;
   const summeDeg = thetaDeg + thetaTDeg;
-  const istBrewster = Math.abs(thetaDeg - brewsterDeg) <= 1.5;
+  const istBrewster = Math.abs(thetaDeg - brewsterDeg) <= 0.5;
 
   // Fresnel-Reflexionsgrade R_p und R_s (echte Physik)
   const diff = thetaRad - thetaT;
@@ -57,22 +59,25 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
   function pruefeReglerAufgabe() {
     const neuVersuch = versuche + 1;
     setVersuche(neuVersuch);
-    const min = brewsterDeg - 1.5;
-    const max = brewsterDeg + 1.5;
+    const min = brewsterDeg - 0.5;
+    const max = brewsterDeg + 0.5;
     if (thetaDeg >= min && thetaDeg <= max) {
       setPruefErgebnis({
         typ: "ok",
-        text: `✓ Getroffen (Versuch ${neuVersuch}): θ₁ = ${thetaDeg.toFixed(1)}° ≈ θ_B = ${brewsterDeg.toFixed(1)}° → R_p = ${(rpClamped * 100).toFixed(1)} %, reflektierter Strahl rein s-polarisiert!`,
+        text: mitIndex(
+          `✓ Getroffen (Versuch ${neuVersuch}): θ₁ = ${de(thetaDeg)}° ≈ θ_B = ${de(brewsterDeg)}° → R_p = ${de(rpClamped * 100)} %, reflektierter Strahl rein s-polarisiert!`,
+          "html",
+        ),
       });
     } else if (thetaDeg < min) {
       setPruefErgebnis({
         typ: "klein",
-        text: `↑ Zu klein (Versuch ${neuVersuch}): θ₁ + θ_t = ${summeDeg.toFixed(1)}° (< 90°). Flacher einfallen lassen (θ₁ erhöhen).`,
+        text: mitIndex(`↑ Zu klein (Versuch ${neuVersuch}): θ₁ + θ_t = ${de(summeDeg)}° (< 90°). Flacher einfallen lassen (θ₁ erhöhen).`, "html"),
       });
     } else {
       setPruefErgebnis({
         typ: "gross",
-        text: `↓ Zu groß (Versuch ${neuVersuch}): θ₁ + θ_t = ${summeDeg.toFixed(1)}° (> 90°). Steiler einfallen lassen (θ₁ verringern).`,
+        text: mitIndex(`↓ Zu groß (Versuch ${neuVersuch}): θ₁ + θ_t = ${de(summeDeg)}° (> 90°). Steiler einfallen lassen (θ₁ verringern).`, "html"),
       });
     }
   }
@@ -83,7 +88,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
         <div>
           <strong>Brewster-Winkel</strong>{" "}
           <span className="cw-klein">
-            <Text text={`$\\theta_B = \\arctan(${n2.toFixed(2)}) = ${brewsterDeg.toFixed(1)}^\\circ$`} />
+            <Text text={`$\\theta_B = \\arctan(${deTex(n2, 2)}) = ${deTex(brewsterDeg)}^\\circ$`} />
           </span>
         </div>
         {!kompakt && (
@@ -111,7 +116,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
         <rect x="6" y="105" width="348" height="94" rx="6" fill="var(--accent-soft)" opacity="0.5" />
         <line x1="6" y1="105" x2="354" y2="105" stroke="var(--ink)" strokeWidth="1.8" />
         <text x="16" y="24" fontSize="10.5" fill="var(--muted)">Medium 1: Luft (n₁ = 1,00)</text>
-        <text x="16" y="122" fontSize="10.5" fill="var(--ink)">Medium 2: Glas (n₂ = {n2.toFixed(2)})</text>
+        <text x="16" y="122" fontSize="10.5" fill="var(--ink)">Medium 2: Glas (n₂ = {de(n2, 2)})</text>
 
         {/* Einfallslot (ab Schritt 1) */}
         <line x1={cx} y1="16" x2={cx} y2="192" stroke="var(--muted)" strokeWidth="1.3" strokeDasharray="5 4" />
@@ -132,8 +137,12 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
             />
             <line x1={cx} y1={cy} x2={gebX} y2={gebY} stroke="var(--x1)" strokeWidth="2.6" />
 
-            <text x={einX - 4} y={einY + 14} fontSize="10" fill="var(--accent)">θ₁ = {thetaDeg.toFixed(0)}°</text>
-            <text x={gebX + 6} y={gebY - 4} fontSize="10" fill="var(--x1)">θ_t = {thetaTDeg.toFixed(1)}°</text>
+            <text x={Math.max(60, einX - 6)} y={einY + 4} textAnchor="end" fontSize="10" fill="var(--accent)">
+              θ₁ = {thetaDeg.toFixed(0)}°
+            </text>
+            <text x={gebX + 6} y={gebY - 4} fontSize="10" fill="var(--x1)">
+              {mitIndex(`θ_t = ${de(thetaTDeg)}°`)}
+            </text>
 
             {/* Zwischenwinkel reflektiert ↔ gebrochen */}
             <path
@@ -143,7 +152,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
               strokeWidth={istBrewster ? 2.6 : 1.7}
             />
             <text x={cx + 31} y={cy - 2} fontSize="10.5" fontWeight="600" fill={istBrewster ? "var(--ok)" : "var(--due)"}>
-              {istBrewster ? "90° (Brewster!)" : `${(180 - summeDeg).toFixed(0)}°`}
+              {istBrewster ? "≈ 90° (Brewster!)" : `${(180 - summeDeg).toFixed(0)}°`}
             </text>
           </>
         )}
@@ -171,12 +180,12 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
             <rect x="256" y="14" width="90" height="78" rx="6" fill="var(--paper)" stroke="var(--rule)" />
             <text x="264" y="29" fontSize="9.5" fontWeight="600" fill="var(--ink)">Reflexion R(θ₁)</text>
             <text x="264" y="46" fontSize="9" fill={istBrewster ? "var(--ok)" : "var(--due)"}>
-              R_p: {(rpClamped * 100).toFixed(1)} %
+              {mitIndex(`R_p: ${de(rpClamped * 100)} %`)}
             </text>
             <rect x="264" y="50" width="72" height="6" rx="3" fill="var(--faint)" />
             <rect x="264" y="50" width={Math.max(2, rpClamped * 72)} height="6" rx="3" fill={istBrewster ? "var(--ok)" : "var(--due)"} />
             <text x="264" y="70" fontSize="9" fill="var(--x1)">
-              R_s: {(rsClamped * 100).toFixed(1)} %
+              {mitIndex(`R_s: ${de(rsClamped * 100)} %`)}
             </text>
             <rect x="264" y="74" width="72" height="6" rx="3" fill="var(--faint)" />
             <rect x="264" y="74" width={Math.max(2, rsClamped * 72)} height="6" rx="3" fill="var(--x1)" />
@@ -188,7 +197,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
         <label className="cw-feld">
           <span className="cw-klein">
             <strong>Einfallswinkel <Text text="$\theta_1$" />:</strong>{" "}
-            <Text text={`$${thetaDeg.toFixed(0)}^\\circ\\;(${(thetaDeg / 180).toFixed(2)}\\pi)$`} />
+            <Text text={`$${thetaDeg.toFixed(0)}^\\circ\\;(${deTex(thetaDeg / 180, 2)}\\pi)$`} />
           </span>
           <input
             type="range"
@@ -205,7 +214,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
         <label className="cw-feld">
           <span className="cw-klein">
             <strong>Brechungsindex <Text text="$n_2$" />:</strong>{" "}
-            <Text text={`$${n2.toFixed(2)}\\;(\\theta_B = ${brewsterDeg.toFixed(1)}^\\circ)$`} />
+            <Text text={`$${deTex(n2, 2)}\\;(\\theta_B = ${deTex(brewsterDeg)}^\\circ)$`} />
           </span>
           <input
             type="range"
@@ -225,7 +234,7 @@ function BrewsterKachel({ kompakt }: { kompakt: boolean }) {
         <div className="cw-echte-tool" onClick={(e) => e.stopPropagation()}>
           <div className="cw-zeile-abstand">
             <span className="cw-klein">
-              <strong>Schritt-5-Tool (`regler_aufgabe`):</strong> Stelle <Text text="$\theta_1$" /> so ein, dass der reflektierte Strahl rein s-polarisiert ist (<Text text="$R_p = 0$" />).
+              <strong>Schritt-5-Tool (Regler-Aufgabe):</strong> Stelle <Text text="$\theta_1$" /> so ein, dass der reflektierte Strahl rein s-polarisiert ist (<Text text="$R_p = 0$" />).
             </span>
             <button type="button" className="cw-knopf cw-knopf-primaer" onClick={pruefeReglerAufgabe}>
               Wert prüfen (Rust-Check)

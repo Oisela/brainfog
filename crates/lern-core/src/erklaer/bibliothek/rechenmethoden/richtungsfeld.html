@@ -1,0 +1,375 @@
+<!--
+  Richtungsfeld einer Differentialgleichung erster Ordnung y′ = f(x, y): Die Gleichung gibt an jedem Punkt
+  die Steigung vor, die Anfangsbedingung (x₀, y₀) wählt aus der Lösungsschar eine Kurve aus. Das
+  Euler-Verfahren folgt den Richtungen in geraden Schritten der Weite h: y₁ = y₀ + h·f(x₀, y₀).
+  Bedienung: Der Lernende zieht den Startpunkt (Maus, Finger oder Pfeiltasten, Umschalt = fein). Die Regler
+  x0 und y0 zeigen dieselben zwei Größen und folgen dem Griff; über sie stellt der Tutor den Startpunkt.
+  Regler „gleichung“: 0 = y′ = −λy (Zerfall, λ < 0: Wachstum), 1 = y′ = λxy (trennbar, Lösung
+  y₀·exp(λ(x² − x₀²)/2)), 2 = y′ = 1 − λy (linear, inhomogen: Gleichgewicht bei y = 1/λ). „lambda“ ist λ,
+  „h“ die Schrittweite.
+  Farben (eine Größe, eine Farbe): Richtungen grau, Lösung y(x) blau, Euler rot, Schrittweite h ocker,
+  Gleichgewicht (konstante Lösung) grün, Fehler Tinte.
+  Vier gekoppelte Ansichten: Richtungsfeld mit Lösung und Euler-Zug; darunter auf derselben x-Achse die
+  Steigung längs der Lösung (blau) und die Steigung, die Euler je Schritt festhält (rote Treppe); rechts die
+  Lupe auf den ersten Schritt (h, h·f und die Lücke zur Lösung) und der Fehler Euler − Lösung über x.
+  Schritte: 1 Richtungsfeld mit Startpunkt, 2 Lösung durch den Startpunkt und Gleichgewicht, 3 ein
+  Euler-Schritt mit Lupe und Formel, 4 alle Schritte und die Treppe der Steigungen, 5 Fehler über x und
+  Zahlen, 6 Lösungsschar (keine zwei Kurven schneiden sich).
+  Gegenfälle (erst fragen, dann stellen): „Gleichgewicht“ (Start auf y = 1/λ: y′ = 0, Euler ist dort genau),
+  „darüber“ und „darunter“ (beide laufen auf das Gleichgewicht zu), „grobe Schritte“ (λh = 2,5: Euler
+  springt über das Gleichgewicht und schaukelt sich auf), „feine Schritte“ (Grenzfall h → 0: Euler legt sich
+  auf die Lösung, der Fehler schrumpft etwa wie h).
+-->
+<h2 class="bild-titel">
+  Richtungsfeld und Euler-Schritte
+  <span class="bild-unter">$y' = f(x, y)$, Schritt: $y_{n+1} = y_n + h\,f(x_n, y_n)$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"gleichung": 2, "lambda": 1, "x0": -1.5, "y0": 1, "h": 0.5}'>Gleichgewicht</button>
+    <button type="button" data-fall='{"gleichung": 2, "lambda": 1, "x0": -1.5, "y0": 2.5, "h": 0.5}'>darüber</button>
+    <button type="button" data-fall='{"gleichung": 2, "lambda": 1, "x0": -1.5, "y0": -1.5, "h": 0.5}'>darunter</button>
+    <button type="button" data-fall='{"gleichung": 0, "lambda": 2, "x0": -1.5, "y0": 0.6, "h": 1.25}'>grobe Schritte</button>
+    <button type="button" data-fall='{"h": 0.05}'>feine Schritte</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Richtungsfeld mit Lösungskurve und Euler-Schritten, darunter die Steigung längs der Lösung, daneben die Lupe auf einen Schritt und der Fehler"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="1" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-ende" id="wert-ende"></span>
+  <span data-schritt="5" data-teil="wert-fehler" id="wert-fehler"></span>
+  <span data-schritt="5" data-teil="wert-gleich" id="wert-gleich"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // Window of the plane; the start point stays so far from the right edge that one step always fits.
+  const XL = -2, XR = 4, YR = 3, X0MIN = -1.5, X0MAX = 2.5, Y0MAX = 2.8, RASTER = 0.05;
+  // Each equation: slope f, the solution through (a, b), and its constant solution (or null).
+  const GLEICHUNGEN = [
+    {
+      name: "y′ = −λ·y",
+      f: (x, y, l) => -l * y,
+      y: (x, a, b, l) => b * Math.exp(-l * (x - a)),
+      // lambda = 0 makes every horizontal line a solution, so no single one is marked as the equilibrium.
+      ruhe: (l) => (Math.abs(l) < 1e-9 ? null : 0),
+    },
+    {
+      name: "y′ = λ·x·y",
+      f: (x, y, l) => l * x * y,
+      y: (x, a, b, l) => b * Math.exp((l * (x * x - a * a)) / 2),
+      ruhe: (l) => (Math.abs(l) < 1e-9 ? null : 0),
+    },
+    {
+      name: "y′ = 1 − λ·y",
+      f: (x, y, l) => 1 - l * y,
+      // lambda = 0 leaves y' = 1: a straight line, and no constant solution.
+      y: (x, a, b, l) => (Math.abs(l) < 1e-9 ? b + (x - a) : 1 / l + (b - 1 / l) * Math.exp(-l * (x - a))),
+      ruhe: (l) => (Math.abs(l) < 1e-9 ? null : 1 / l),
+    },
+  ];
+  const STUFEN = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+  let art = 0, lambda = 0.7, h = 0.5, x0 = -1, y0 = 2;
+  // While the handle writes its place into the mirrored sliders, their functions must not write it back.
+  let vonGriff = false;
+  const runde = (v) => Math.round(v / RASTER) * RASTER;
+  // Far outside the window a value only has to stay a number the canvas can draw.
+  const zahm = (v) => (isFinite(v) ? klemme(v, -1e4, 1e4) : NaN);
+  function spiegle() {
+    vonGriff = true;
+    Bild.stelle({ x0: x0, y0: y0 });
+    vonGriff = false;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const G = GLEICHUNGEN[art];
+      const f = (x, y) => G.f(x, y, lambda);
+      const lsg = (x) => zahm(G.y(x, x0, y0, lambda));
+      const ruhe = G.ruhe(lambda);
+      // Euler from the start point to the right edge, in whole steps.
+      const N = Math.max(1, Math.floor((XR - x0) / h + 1e-9));
+      const ex = [x0], ey = [y0], es = [];
+      for (let n = 0; n < N; n++) {
+        const st = f(ex[n], ey[n]);
+        es.push(st);
+        ex.push(x0 + (n + 1) * h);
+        ey.push(klemme(ey[n] + h * st, -1e6, 1e6));
+      }
+      const st0 = es[0], x1 = ex[1], y1 = ey[1], genau1 = lsg(x1);
+      // Compared where the solution is still in the window: further right the numbers say nothing.
+      let nv = 1;
+      for (let n = 1; n <= N; n++) {
+        if (Math.abs(lsg(ex[n])) <= YR) {
+          nv = n;
+        }
+      }
+      const fehler = ex.map((x, n) => ey[n] - lsg(x));
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.63, 0.37], 10, [0.62, 0.38]);
+      const [rFeld, rSteig] = g.zeilen(links, [1.9, 1], 8);
+      const [rLupe, rFehler] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1.1, 1], 8);
+
+      // ---- the plane: directions, the solution through the start point, Euler's polygon ----
+      const pk = g.feld(rFeld, "");
+      const ax = g.achsen(pk, { x: [XL, XR], y: [-YR, YR], xMarken: [-2, -1, 0, 1, 2, 3, 4], yMarken: [-2, -1, 0, 1, 2], links: 30, unten: 22, gitter: false });
+      const ux = ax.X(1) - ax.X(0), uy = ax.Y(0) - ax.Y(1);
+      // One short stroke per grid point, all the same length on the screen whatever the slope.
+      const strich = (x, y, lang, farbe, breite) => {
+        const m = f(x, y), dx = ux, dy = -m * uy, l = Math.hypot(dx, dy);
+        g.linie(ax.X(x) - (dx / l) * lang, ax.Y(y) - (dy / l) * lang, ax.X(x) + (dx / l) * lang, ax.Y(y) + (dy / l) * lang, farbe, breite);
+      };
+      g.ausschnitt(ax.p, () => {
+        for (let i = 0; i <= 20; i++) {
+          for (let j = 0; j <= 14; j++) {
+            strich(XL + (i * (XR - XL)) / 20, -2.8 + (j * 5.6) / 14, 6.5, blass(F.grau, 0.55), 1.3);
+          }
+        }
+      });
+      const zeigeRuhe = g.ab(2) && ruhe != null && Math.abs(ruhe) <= YR;
+      if (zeigeRuhe) {
+        g.linie(ax.p.x, ax.Y(ruhe), ax.p.x + ax.p.b, ax.Y(ruhe), F.gruen, 1.8, [7, 5]);
+        g.teil("gleichgewicht", { x: ax.p.x + ax.p.b - 150, y: ax.Y(ruhe) - 9, b: 150, h: 18 });
+      }
+      if (g.ab(6)) {
+        // The family: one curve through every half unit at the start's x. None meets another.
+        for (let c = -6; c <= 6; c++) {
+          if (Math.abs(c * 0.5 - y0) > 0.2) {
+            g.kurve(ax, (x) => zahm(G.y(x, x0, c * 0.5, lambda)), XL, XR, blass(F.blau, 0.3), 1.2, { n: 120 });
+          }
+        }
+        g.teil("schar", { x: ax.X(x0) - 10, y: ax.p.y, b: 20, h: ax.p.h });
+      }
+      if (g.ab(3)) {
+        // The band of the first step, the same in the view below.
+        g.rechteck(ax.X(x0), ax.p.y, ax.X(x1) - ax.X(x0), ax.p.h, { fuellung: blass(F.ocker, 0.1) });
+      }
+      if (g.ab(2)) {
+        g.kurve(ax, lsg, XL, XR, F.blau, 2.6, { n: 260 });
+        const xm = klemme(x0 + 1.2, XL + 0.3, XR - 0.3);
+        g.teil("loesung", { x: ax.X(xm) - 10, y: klemme(ax.Y(lsg(xm)), ax.p.y, ax.p.y + ax.p.h) - 10, b: 20, h: 20 });
+      }
+      if (g.ab(3)) {
+        g.ausschnitt(ax.p, () => {
+          const bis = g.ab(4) ? N : 1;
+          const zug = [];
+          for (let n = 0; n <= bis; n++) {
+            zug.push([ax.X(ex[n]), ax.Y(klemme(ey[n], -50, 50))]);
+          }
+          g.zug(zug, F.rot, 2.2);
+          if (ux * h >= 9) {
+            for (let n = 1; n <= bis; n++) {
+              g.kreis(zug[n][0], zug[n][1], 3.2, F.rot, F.blatt, 1.2);
+            }
+          }
+          g.linie(ax.X(x0), ax.Y(y0), ax.X(x1), ax.Y(y0), F.ocker, 2.4);
+          if (g.ab(5) && nv > 0) {
+            // The gap that the view on the right plots: Euler minus solution at the compared place.
+            g.linie(ax.X(ex[nv]), ax.Y(klemme(ey[nv], -50, 50)), ax.X(ex[nv]), ax.Y(lsg(ex[nv])), F.tinte, 3);
+          }
+        });
+        if (ux * h > 30) {
+          g.text("h", (ax.X(x0) + ax.X(x1)) / 2, ax.Y(y0) + (st0 > 0 ? 15 : -7), { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        }
+        g.teil("schritt", { x: ax.X(x0), y: Math.min(ax.Y(y0), ax.Y(klemme(y1, -YR, YR))) - 6, b: Math.max(12, ax.X(x1) - ax.X(x0)), h: Math.abs(ax.Y(klemme(y1, -YR, YR)) - ax.Y(y0)) + 12 });
+        if (g.ab(4)) {
+          const ne = Math.min(N, nv);
+          g.teil("euler", { x: ax.X(ex[ne]) - 10, y: klemme(ax.Y(klemme(ey[ne], -50, 50)), ax.p.y, ax.p.y + ax.p.h) - 10, b: 20, h: 20 });
+        }
+      }
+      // The direction at the start point itself: this is the number the formula puts in.
+      g.ausschnitt(ax.p, () => strich(x0, y0, 20, F.tinte, 2.2));
+      g.text(G.name, rFeld.x + 12, rFeld.y + 20, { groesse: 13, farbe: F.tinte, fett: true, hof: true });
+      if (pk.h > 150) {
+        const leg = [];
+        if (g.ab(2)) {
+          leg.push([F.blau, "Lösung"]);
+        }
+        if (g.ab(3)) {
+          leg.push([F.rot, "Euler"]);
+        }
+        if (zeigeRuhe) {
+          leg.push([F.gruen, "Gleichgewicht"]);
+        }
+        g.legende(rFeld.x + 118, rFeld.y + 16, leg);
+      }
+      g.text("y", ax.p.x + 6, ax.p.y + 26, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      g.text("x", ax.p.x + ax.p.b - 2, ax.Y(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      g.text("(x₀, y₀)", ax.X(x0) - 13, ax.Y(y0) + (st0 > 0 ? -12 : 20), { groesse: 12, farbe: F.tinte, fett: true, bei: "rechts", hof: true });
+      g.teil("feld", rFeld);
+      g.teil("start", { x: ax.X(x0) - 12, y: ax.Y(y0) - 12, b: 24, h: 24 });
+      g.griff("start", ax.X(x0), ax.Y(y0), {
+        titel: "Startpunkt (x₀, y₀) ziehen",
+        farbe: F.tinte,
+        // Four fine steps (Shift) make one coarse one, and a fine step is one place of the raster in x.
+        schritt: 4 * RASTER * ux,
+        zieh: (px, py) => {
+          x0 = klemme(runde(ax.xVon(px)), X0MIN, X0MAX);
+          y0 = klemme(runde(ax.yVon(py)), -Y0MAX, Y0MAX);
+          spiegle();
+        },
+      });
+
+      // ---- below, on the same x: the slope along the solution, and the slope Euler holds per step ----
+      const pa = g.feld(rSteig, "");
+      if (g.ab(4)) {
+        const aa = g.achsen(pa, { x: [XL, XR], y: [-3.2, 3.2], yMarken: pa.h > 90 ? [-2, 0, 2] : [0], xMarken: [-2, -1, 0, 1, 2, 3, 4], links: 30, unten: 8, fmt: () => "" });
+        (pa.h > 90 ? [-2, 2] : []).forEach((v) => g.text(zahl(v, 0), aa.p.x - 6, aa.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" }));
+        g.rechteck(aa.X(x0), aa.p.y, aa.X(x1) - aa.X(x0), aa.p.h, { fuellung: blass(F.ocker, 0.1) });
+        g.kurve(aa, (x) => zahm(f(x, lsg(x))), XL, XR, F.blau, 2.2, { n: 240 });
+        const treppe = [];
+        for (let n = 0; n < N; n++) {
+          const v = klemme(es[n], -50, 50);
+          treppe.push([aa.X(ex[n]), aa.Y(v)], [aa.X(ex[n + 1]), aa.Y(v)]);
+        }
+        g.ausschnitt(aa.p, () => g.zug(treppe, F.rot, 2));
+        // One line through both views: the start's x above and below.
+        g.linie(aa.X(x0), aa.p.y, aa.X(x0), aa.p.y + aa.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+        g.kreis(aa.X(x0), aa.Y(klemme(st0, -3.2, 3.2)), 4.5, F.tinte, F.blatt, 1.5);
+        g.text("Steigung y′", rSteig.x + 12, rSteig.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        if (pa.h > 70) {
+          g.legende(rSteig.x + 100, rSteig.y + 16, [[F.blau, "längs der Lösung"], [F.rot, g.B > 1000 ? "bei Euler: je Schritt fest" : "bei Euler"]]);
+        }
+        g.teil("steigung", rSteig);
+        g.teil("treppe", { x: aa.X(x0), y: klemme(aa.Y(klemme(st0, -3.2, 3.2)), aa.p.y, aa.p.y + aa.p.h) - 8, b: Math.max(12, aa.X(x1) - aa.X(x0)), h: 16 });
+      }
+
+      // ---- the magnifier on the first step: h, the rise h·f, and how far the line misses the curve ----
+      const pl = g.feld(rLupe, "");
+      if (g.ab(3)) {
+        const box = { x: pl.x + 4, y: pl.y + 20, b: pl.b - 8, h: pl.h - 24 };
+        let lo = Math.min(y0, y1, genau1), hi = Math.max(y0, y1, genau1);
+        for (let i = 0; i <= 20; i++) {
+          const v = lsg(x0 + (h * i) / 20);
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+        // A start on the constant solution has no height to show: any span will do.
+        const spanne = Math.max(hi - lo, 1e-6) < 1e-5 ? h : hi - lo;
+        const mitte = (lo + hi) / 2;
+        const LX = (x) => box.x + box.b * (0.16 + (0.5 * (x - x0)) / h);
+        const LY = (y) => box.y + box.h * (0.5 - (0.68 * (y - mitte)) / spanne);
+        g.rechteck(box.x, box.y, box.b, box.h, { rand: blass(F.grau, 0.8), strich: [3, 3], r: 3 });
+        g.ausschnitt(box, () => {
+          const kurve = [];
+          // The curve ends just behind x1: to the right of it stand the two values.
+          for (let i = -8; i <= 43; i++) {
+            const x = x0 + (h * i) / 40;
+            kurve.push([LX(x), LY(lsg(x))]);
+          }
+          g.zug(kurve, F.blau, 2.6);
+          g.linie(LX(x0), LY(y0), LX(x1), LY(y0), F.ocker, 2.6);
+          g.linie(LX(x1), LY(y0), LX(x1), LY(y1), F.rot, 1.6, [4, 3]);
+          g.pfeil(LX(x0), LY(y0), LX(x1), LY(y1), F.rot, 2.4, 9);
+          if (Math.abs(LY(y1) - LY(genau1)) > 2) {
+            g.linie(LX(x1) + 7, LY(y1), LX(x1) + 7, LY(genau1), F.tinte, 3);
+          }
+          g.kreis(LX(x0), LY(y0), 5, F.tinte, F.blatt, 1.5);
+          g.kreis(LX(x1), LY(genau1), 4.5, F.blau, F.blatt, 1.5);
+          g.kreis(LX(x1), LY(y1), 4.5, F.rot, F.blatt, 1.5);
+        });
+        const oben = st0 > 0;
+        g.text("h = " + zahl(h), (LX(x0) + LX(x1)) / 2, LY(y0) + (oben ? 16 : -8), { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        if (Math.abs(LY(y1) - LY(y0)) > 26) {
+          g.text("h·f", LX(x1) - 7, (LY(y0) + LY(y1)) / 2 + 4, { groesse: 12, farbe: F.rot, fett: true, bei: "rechts", hof: true });
+        }
+        // The two values at x1 sit to the right; where they come close the upper one moves up.
+        const yr = LY(y1) + 4, yb = LY(genau1) + 4;
+        const eng = Math.abs(yr - yb) < 15;
+        const rotOben = yr <= yb;
+        g.text("Euler " + zahl(y1), LX(x1) + 14, yr + (eng ? (rotOben ? -8 : 8) : 0), { groesse: 12, farbe: F.rot, fett: true, hof: true });
+        g.text("Lösung " + zahl(genau1), LX(x1) + 14, yb + (eng ? (rotOben ? 8 : -8) : 0), { groesse: 12, farbe: F.blau, fett: true, hof: true });
+        g.text("Lupe: ein Schritt", rLupe.x + 12, rLupe.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        g.text("von x₀ = " + zahl(x0) + " bis x₁ = " + zahl(x1), rLupe.x + rLupe.b - 12, rLupe.y + 20, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        g.teil("lupe", rLupe);
+        g.teil("lupe-luecke", { x: LX(x1) - 6, y: Math.min(LY(y1), LY(genau1)) - 8, b: 26, h: Math.abs(LY(y1) - LY(genau1)) + 16 });
+      }
+
+      // ---- the error over x: what the gap between the red and the blue line adds up to ----
+      const pf = g.feld(rFehler, "");
+      if (g.ab(5)) {
+        let groesst = 0;
+        for (let n = 0; n <= nv; n++) {
+          groesst = Math.max(groesst, Math.abs(fehler[n]));
+        }
+        const S = STUFEN.find((s) => s >= groesst) || 10;
+        const af = g.achsen({ x: pf.x, y: pf.y + 10, b: pf.b, h: pf.h - 10 }, { x: [XL, XR], y: [-S, S], xMarken: [-2, 0, 2, 4], yMarken: [-S, 0, S], xTitel: "x", links: 44, unten: 30, yFmt: (v) => zahl(v, S < 0.1 ? 2 : S < 1 ? 1 : 0) });
+        const zug = [];
+        for (let n = 0; n <= N; n++) {
+          zug.push([af.X(ex[n]), af.Y(klemme(fehler[n], -50 * S, 50 * S))]);
+        }
+        g.ausschnitt(af.p, () => {
+          g.zug(zug, F.tinte, 2);
+          if ((af.X(1) - af.X(0)) * h >= 8) {
+            for (let n = 0; n <= N; n++) {
+              g.kreis(zug[n][0], zug[n][1], 2.6, F.tinte);
+            }
+          }
+          g.kreis(zug[nv][0], zug[nv][1], 5.5, F.blatt, F.tinte, 2.2);
+        });
+        g.text("Fehler: Euler − Lösung", rFehler.x + 12, rFehler.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        g.teil("fehler", rFehler);
+        g.teil("fehler-ende", { x: zug[nv][0] - 9, y: klemme(zug[nv][1], af.p.y, af.p.y + af.p.h) - 9, b: 18, h: 18 });
+      }
+
+      // ---- the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const kl = (v) => (v < 0 && zahl(v) !== zahl(0) ? "(" + zahlTex(v) + ")" : zahlTex(v));
+      if (!g.ab(3)) {
+        const eingesetzt = [
+          "-\\lambda\\,y_0 = -" + kl(lambda) + "\\cdot " + kl(y0),
+          "\\lambda\\,x_0\\,y_0 = " + zahlTex(lambda) + "\\cdot " + kl(x0) + "\\cdot " + kl(y0),
+          "1 - \\lambda\\,y_0 = 1 - " + kl(lambda) + "\\cdot " + kl(y0),
+        ][art];
+        Bild.formel("#formel", "y'(x_0) = f(x_0, y_0) = " + eingesetzt + " = " + zahlTex(st0));
+      } else {
+        Bild.formel("#formel", tex(F.rot, "y_1") + " = y_0 + " + tex(F.ocker, "h") + "\\,f(x_0, y_0) = " + zahlTex(y0) + " + " + tex(F.ocker, zahlTex(h)) + "\\cdot " + kl(st0)
+          + " = " + tex(F.rot, zahlTex(y1)) + ",\\qquad " + tex(F.blau, "y(x_1) = " + zahlTex(genau1)));
+      }
+      Bild.text("#wert-ende", "Bei x = " + zahl(ex[nv]) + ": Euler " + zahl(zahm(ey[nv])) + ", Lösung " + zahl(lsg(ex[nv])));
+      Bild.text("#wert-fehler", "Fehler dort " + zahl(zahm(fehler[nv])) + " nach " + nv + (nv === 1 ? " Schritt" : " Schritten"));
+      let satz;
+      if (ruhe == null) {
+        satz = art === 2 ? "λ = 0: y′ = 1 überall, kein Gleichgewicht" : "λ = 0: y′ = 0 überall, jede Waagrechte ist eine Lösung";
+      } else if (Math.abs(y0 - ruhe) < 1e-9) {
+        satz = "Start auf der konstanten Lösung y = " + zahl(ruhe) + ": dort ist y′ = 0";
+      } else if (art === 1) {
+        satz = "Konstante Lösung y = 0: keine andere Lösung erreicht sie";
+      } else if (g.ab(4)) {
+        // For both linear equations one Euler step multiplies the distance to the constant solution by this.
+        const q = 1 - lambda * h;
+        satz = "Euler: Abstand zu y = " + zahl(ruhe) + " mal 1 − λh = " + zahl(q) + " je Schritt" + (Math.abs(q) > 1 && lambda > 0 ? " (Betrag über 1)" : "");
+      } else {
+        satz = "Konstante Lösung (Gleichgewicht) y = " + zahl(ruhe);
+      }
+      Bild.text("#wert-gleich", satz);
+    },
+  });
+
+  Bild.wahl("gleichung", { titel: "Gleichung", stufen: ["Zerfall", "trennbar", "linear"] }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("lambda", { titel: "$\\lambda$", von: -2, bis: 2, wert: lambda, schritt: 0.1 }, (v) => {
+    lambda = v;
+    bild.neu();
+  });
+  Erklaer.regler("h", { titel: "$h$", von: 0.05, bis: 1.5, wert: h, schritt: 0.05 }, (v) => {
+    h = v;
+    bild.neu();
+  });
+  Erklaer.regler("x0", { titel: "$x_0$", von: X0MIN, bis: X0MAX, wert: x0, schritt: RASTER }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    x0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("y0", { titel: "$y_0$", von: -Y0MAX, bis: Y0MAX, wert: y0, schritt: RASTER }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    y0 = v;
+    bild.neu();
+  });
+</script>

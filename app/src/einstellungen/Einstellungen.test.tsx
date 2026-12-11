@@ -334,16 +334,20 @@ describe("Einstellungen als Seiten", () => {
     expect(ziel.textContent).toContain("Keine Treffer");
     const status = ziel.querySelector('[role="status"]');
     expect(status?.textContent).toBe("Keine Treffer");
-    // Gewählte Seite bleibt dennoch sichtbar
-    expect(gewaehlt()).toBe("Darstellung");
+    // Keine Treffer zeigt links keine nicht-treffende Seite mehr (#1701)
+    expect(reiter()).toEqual([]);
+    const panel = ziel.querySelector("#einstellungen-seite")!;
+    expect(panel.getAttribute("aria-labelledby")).toBeNull();
+    expect(panel.getAttribute("aria-label")).toBe("Darstellung");
 
-    // Suche leeren entfernt Hinweis wieder
+    // Suche leeren entfernt Hinweis wieder und zeigt gewählte Seite
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(suche, "");
       suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
     });
     expect(ziel.textContent).not.toContain("Keine Treffer");
+    expect(gewaehlt()).toBe("Darstellung");
   });
 
   it("does not render the vault states list on page 'Über & Updates'", async () => {

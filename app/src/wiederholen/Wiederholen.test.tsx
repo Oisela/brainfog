@@ -4,10 +4,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VaultSummary } from "../api";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
+import { offeneKarte, tauriFreiApi } from "../tutor/frei/api";
 import { VaultContext } from "../vault";
 import type { Karte, KartenEntwurf, McAntwort, SitzungsWirkung, Wiederholen as Heute, WiederholenApi } from "./api";
 import { Wiederholen } from "./Wiederholen";
 import { WiederholenZeile } from "./WiederholenZeile";
+
+const tauriInvoke = vi.hoisted(() => vi.fn(async () => ({ text: "ok", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] })));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: tauriInvoke,
+  Channel: class {
+    onmessage: ((m: unknown) => void) | null = null;
+  },
+}));
 
 // CodeMirror needs real layout; here a plain field stands in for it.
 vi.mock("../notizen/SeitenEditor", () => ({
@@ -700,5 +709,44 @@ describe("WiederholenZeile", () => {
     kaputt.heute.mockRejectedValue("kaputt");
     await zeige(<WiederholenZeile api={kaputt} />);
     expect(wurzel.textContent).toBe("");
+  });
+});
+
+describe("Offene Karte für den Tutor (#1716)", () => {
+  it("meldet die aktive Karte inkl. Aufdeck-Status und hängt sie im Modus wiederholen an", async () => {
+    tauriInvoke.mockClear();
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+
+    expect(offeneKarte()).toMatchObject({
+      id: "K1",
+      art: "Formel",
+      frage: SCHNELL.frage,
+      antwort: SCHNELL.antwort,
+      thema_titel: "Drude",
+      aufgedeckt: false,
+    });
+
+    await tauriFreiApi.frage("Erkläre", { ansicht: "wiederholen", fach: null, blatt: null }, () => {});
+    expect(tauriInvoke).toHaveBeenLastCalledWith(
+      "tutor_frei_frage",
+      expect.objectContaining({
+        kontext: expect.objectContaining({
+          ansicht: "wiederholen",
+          karte: expect.objectContaining({ id: "K1", frage: SCHNELL.frage, aufgedeckt: false }),
+        }),
+      }),
+    );
+
+    await tauriFreiApi.frage("Erkläre", { ansicht: "tutor", fach: null, blatt: null }, () => {});
+    const letzterAufruf = tauriInvoke.mock.calls.at(-1) as unknown as [string, { kontext: { karte?: unknown } }];
+    expect(letzterAufruf[1].kontext.karte).toBeUndefined();
+
+    await taste(" ");
+    expect(offeneKarte()?.aufgedeckt).toBe(true);
+
+    await taste("3");
+    await act(async () => {});
+    expect(offeneKarte()).toBeNull();
   });
 });

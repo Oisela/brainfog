@@ -12,6 +12,7 @@ import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
 import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import { stueckOderVorschau, type Vorschau } from "./vorschau";
 import type { LektionAngebot } from "../../../typen/LektionAngebot";
@@ -538,7 +539,11 @@ export const vorschlagSchritte = (antwort: string): string[] =>
     return m ? [m[1].trim()] : [];
   });
 
-const letzteAntwort = () => freiSteuerung.zustand().stand?.verlauf?.at(-1)?.antwort ?? "";
+const letzteAntwort = () =>
+  freiSteuerung
+    .zustand()
+    .stand?.verlauf?.filter((e) => !istVerdeckteRunde(e.frage))
+    .at(-1)?.antwort ?? "";
 
 /**
  * What "Weiter" on board `brett` does now: `plan` goes to the next dot of the running plan,

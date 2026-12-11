@@ -234,6 +234,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
         ref={hauptRef}
         tabIndex={-1}
       >
+        {/* In focus mode the round feedback button (feedback/FeedbackSymbol) stays reachable. */}
+        <NavigationKontext.Provider value={navigation}>
+          <NotizNavigationKontext.Provider value={notizNavigation}>
+            <Buehne ansicht={z.ansicht}>{inhalt(z.ansicht)}</Buehne>
+          </NotizNavigationKontext.Provider>
+        </NavigationKontext.Provider>
         {z.fokus && (
           <button
             className="fokus-ende"
@@ -243,12 +249,6 @@ export function Shell({ inhalt, start = "heute" }: Props) {
             Esc
           </button>
         )}
-        {/* In focus mode the round feedback button (feedback/FeedbackSymbol) stays reachable. */}
-        <NavigationKontext.Provider value={navigation}>
-          <NotizNavigationKontext.Provider value={notizNavigation}>
-            <Buehne ansicht={z.ansicht}>{inhalt(z.ansicht)}</Buehne>
-          </NotizNavigationKontext.Provider>
-        </NavigationKontext.Provider>
       </main>
       {/* Hans' bar at the side of every place to learn (including Tafel and active stage tafeln, AT1669),
           not in the workshop (UI-G-2). Keep the real learning view so Tutor mode stays intact beside a stage tafel. */}

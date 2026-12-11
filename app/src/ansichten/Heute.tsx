@@ -156,6 +156,8 @@ export function Heute() {
 
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 
+  const vorlesung = uhrStunde >= ABEND_AB && !inRuhe ? <VorlesungHeute /> : null;
+
   const seite = (inhalt: ReactNode) => (
     <section className="ansicht heute">
       <header className="heute-kopf">
@@ -198,7 +200,6 @@ export function Heute() {
           <span id="home-kw-platz" />
         </span>
       </header>
-      {uhrStunde >= ABEND_AB && !inRuhe && <VorlesungHeute />}
       {inhalt}
     </section>
   );
@@ -270,6 +271,7 @@ export function Heute() {
       bereit={bereit}
       karten={karten}
       vorschlaege={vorschlaege}
+      vorlesung={vorlesung}
       onPlan={() => setReiter("plan")}
       ansicht={reiter === "monat" ? "monat" : "woche"}
       onGeaendert={async () => setHeute(await heuteLaden())}

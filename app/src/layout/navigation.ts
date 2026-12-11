@@ -48,6 +48,8 @@ export interface FachZiel {
   nr?: string;
   kapitel?: string;
   thema?: string;
+  /** Optional section inside the tab to jump to (e.g. "auswertung" on "probe"). */
+  bereich?: "auswertung";
 }
 
 /** The subject that is open, as the sidebar needs it. */

@@ -93,11 +93,6 @@
   background: var(--faint);
   color: var(--ink);
 }
-.tutor-fuss {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: var(--s2);
-}
 .tutor-schleier {
   display: none;
 }
@@ -205,12 +200,16 @@
   background: var(--accent-soft);
   color: var(--ink);
 }
-.tutor-eingabe input {
-  flex: 1 1 0;
+/* Full-width input on its own row so the placeholder is never cut off, with all icon controls on one row below. */
+.tutor-eingabe input[type="text"] {
+  flex: 1 1 100%;
   min-width: 0;
   box-sizing: border-box;
   padding: 0 var(--s3);
   border-radius: var(--r-md);
+}
+.tutor-eingabe > [aria-label="Blatt geben"] {
+  margin-right: auto;
 }
 .tutor-applet .tutor-zu {
   margin-top: var(--s2);

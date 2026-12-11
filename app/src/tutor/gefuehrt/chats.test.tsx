@@ -208,4 +208,16 @@ describe("frühere Chats auf der Seite Tutor", () => {
     expect(ort.querySelector(".tutor-start")).not.toBeNull();
     expect(offen).toBe(false);
   });
+
+  it("verdeckt interne Karten-Verbesserungs-Aufträge in imGespraech und Frühere Sitzungen (#1726)", async () => {
+    const thema = "Diese Karten hat er beim Lernen als schlecht markiert; bei jeder steht, was…";
+    hinten.verlauf = [{ frage: thema, antwort: '[{"karte":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}]' }];
+    hinten.liste = [{ ...ALT, id: "C-VERB", thema }, ALT];
+    await zeige();
+    expect(ort.querySelector(".im-gespraech")).toBeNull();
+    expect(ort.textContent).toContain("Frühere Sitzungen");
+    expect(ort.textContent).toContain("Was ist ein Gitter?");
+    expect(ort.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    expect(ort.textContent).not.toContain("schlecht markiert");
+  });
 });
