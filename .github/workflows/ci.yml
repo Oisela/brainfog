@@ -38,12 +38,9 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.dateien.outputs.code }}
-      nur_doku: ${{ steps.dateien.outputs.nur_doku }}
     steps:
       # code: same patterns as `paths` under `push` (scripts/plattform-freigabe.py reads that line too).
       # In `case`, * also matches /, hence scripts/*/* first. Renames count with their old name too.
-      # nur_doku: only Markdown under docs/ (not docs/beispiel), the rule of nur_doku() in
-      # plattform-freigabe.py; only then `pruefer` turns green without a verdict (see `fertig`).
       - id: dateien
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,16 +48,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then printf 'code=true\nnur_doku=false\n' >>"$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo code=true >>"$GITHUB_OUTPUT"; exit 0; fi
           dateien=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
           code=false
-          nur_doku=true
           while IFS= read -r f; do
-            case "$f" in
-              docs/beispiel/*) nur_doku=false ;;
-              docs/*.md) ;;
-              *) nur_doku=false ;;
-            esac
             case "$f" in
               docs/beispiel/*|crates/*/src/*.md) code=true ;;
               *.md|docs/*) ;;
@@ -69,18 +60,18 @@ jobs:
               *) code=true ;;
             esac
           done <<<"$dateien"
-          printf 'code=%s\nnur_doku=%s\n' "$code" "$nur_doku" | tee -a "$GITHUB_OUTPUT"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: aendert
     if: needs.aendert.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -109,7 +100,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: CSS-Wächter (UI-PRUEFE)
         working-directory: .
         shell: bash
@@ -127,15 +118,15 @@ jobs:
           echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev xvfb webkit2gtk-driver
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: app/src-tauri
       - run: npm ci
@@ -190,14 +181,14 @@ jobs:
           scripts/ui-bilder.sh --geometrie --app app/src-tauri/target/debug/lern-app
       - name: UI-Geometrie-Bilder aufbewahren
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ui-geometrie
           path: ui-bilder/
           if-no-files-found: ignore
       - name: Nachweis aufbewahren
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sandbox-nachweis
           path: sandbox-nachweis.json
@@ -211,8 +202,8 @@ jobs:
       run:
         working-directory: scripts/katex
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -231,12 +222,12 @@ jobs:
   # The one required check besides `pruefer`: green when every job above is green, or skipped on a
   # text PR. With code, a skipped job is red: otherwise a draft (test and app skip) would show green
   # and auto-merge could merge unchecked code the moment it is marked ready. Runs always.
+  # It sets no status: this file runs as the PR wrote it, so nothing here may write `pruefer`. A text
+  # PR gets its green `pruefer` from main's scripts/urteil-status.py (urteil-status.yml).
   fertig:
     if: always()
     needs: [aendert, test, app, katex]
     runs-on: ubuntu-latest
-    permissions:
-      statuses: write
     steps:
       - name: Nötige Jobs grün (bei Text-PRs übersprungen)?
         env:
@@ -249,15 +240,3 @@ jobs:
           [ "$AENDERT" = success ] || exit 1
           case " $JOBS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
           if [ "$CODE" = true ]; then case " $JOBS " in *" skipped "*) echo "Code geändert, aber ein Job übersprungen (Entwurf?)"; exit 1 ;; esac; fi
-      # Text PRs need no verdict (4. 12.: "Ja, automatisch grün"), but branch protection
-      # requires `pruefer`. Only Markdown under docs/: agent and reviewer instructions (.claude/**,
-      # AGENTS.md, CLAUDE.md) and .ps1 still need a verdict. Only on the PR's head SHA: a later
-      # commit has no status and needs a verdict again.
-      - name: Text-PR, Status pruefer grün
-        # Never for a PR from a fork: a stranger's text PR still needs a verdict.
-        if: github.event_name == 'pull_request' && needs.aendert.outputs.nur_doku == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=pruefer -f description=Text-PR
