@@ -75,7 +75,11 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         setKalibriertKeys((prev) => new Set([...prev, ...fertige]));
       }
       if (Array.isArray(daten.neueVorlagen) && daten.neueVorlagen.length > 0) {
-        setEigeneVorlagen(daten.neueVorlagen.map(vorlageWunschZuGrundtyp));
+        const geladen = daten.neueVorlagen.map(vorlageWunschZuGrundtyp);
+        setEigeneVorlagen((bisher) => {
+          const lokalKeys = new Set(bisher.map((v) => v.key));
+          return [...geladen.filter((v) => !lokalKeys.has(v.key)), ...bisher];
+        });
       }
     });
     return () => {

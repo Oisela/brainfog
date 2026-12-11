@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { routeTop3Vorlagen, type VorlageGrundtyp } from "./daten";
+import { routeTop3Vorlagen, VORLAGEN_KATALOG, type VorlageGrundtyp } from "./daten";
 import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import { KachelSkizze } from "./KachelSkizze";
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
-import { speichereNeueVorlage, vorlageWunschZuGrundtyp } from "./kalibrierungStore";
+import { eindeutigerVorlagenKey, speichereNeueVorlage, vorlageWunschZuGrundtyp } from "./kalibrierungStore";
 
 export function VorlagenTab({
   katalog,
@@ -65,20 +65,17 @@ export function VorlagenTab({
   async function speichereNeuenTyp() {
     const sauberTitel = neuTitel.trim();
     if (!sauberTitel) return;
-    const key = sauberTitel
-      .toLowerCase()
-      .replace(/ä/g, "ae")
-      .replace(/ö/g, "oe")
-      .replace(/ü/g, "ue")
-      .replace(/ß/g, "ss")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
+    const belegteKeys = new Set([
+      ...VORLAGEN_KATALOG.map((v) => v.key),
+      ...gesamtKatalog.map((v) => v.key),
+    ]);
+    const key = eindeutigerVorlagenKey(sauberTitel, belegteKeys);
     const unter = neuUntertypen
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     const wunsch = {
-      key: key || `custom-${Date.now()}`,
+      key,
       titel: sauberTitel,
       gruppe: neuGruppe,
       untertypen: unter,

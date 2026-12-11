@@ -253,6 +253,80 @@ requestAnimationFrame(() => {
 });
 `;
 
+/** Sync WebDriver script: checks a specific resizable dialog (.dialog.messen-fenster / .dialog.lektion-fenster) for visibility and actual resize. */
+export const FENSTER_ZIEH_PRUEF_SCRIPT = `
+const sel = arguments[0];
+const f = document.querySelector(sel);
+if (!f || f.closest("[hidden]")) return { ok: false, grund: "Fenster nicht gefunden: " + sel };
+const cs = getComputedStyle(f);
+if (cs.display === "none" || cs.visibility === "hidden") return { ok: false, grund: "Fenster versteckt: " + sel };
+const r0 = f.getBoundingClientRect();
+if (r0.width <= 100 || r0.height <= 80) {
+  return { ok: false, grund: "Fenster zu klein (" + Math.round(r0.width) + "x" + Math.round(r0.height) + ")" };
+}
+if (cs.resize !== "both") return { ok: false, grund: "resize ist '" + cs.resize + "' statt 'both'" };
+const altW = f.style.width;
+const altH = f.style.height;
+const zielW = r0.width + 40 <= window.innerWidth - 40 ? r0.width + 40 : Math.max(200, r0.width - 40);
+const zielH = r0.height + 30 <= window.innerHeight - 40 ? r0.height + 30 : Math.max(160, r0.height - 30);
+try {
+  f.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  f.style.width = Math.round(zielW) + "px";
+  f.style.height = Math.round(zielH) + "px";
+  const r1 = f.getBoundingClientRect();
+  window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  const dw = Math.abs(r1.width - r0.width);
+  const dh = Math.abs(r1.height - r0.height);
+  if (dw < 10 || dh < 10) {
+    return {
+      ok: false,
+      grund: "Größenänderung wirkte nicht (" + Math.round(r0.width) + "x" + Math.round(r0.height) + " → " + Math.round(r1.width) + "x" + Math.round(r1.height) + ")",
+    };
+  }
+  return {
+    ok: true,
+    breiteVorher: Math.round(r0.width),
+    hoeheVorher: Math.round(r0.height),
+    breiteNachher: Math.round(r1.width),
+    hoeheNachher: Math.round(r1.height),
+    resize: cs.resize,
+  };
+} finally {
+  f.style.width = altW;
+  f.style.height = altH;
+}
+`;
+
+/** Opens MessenFenster (preferred when trigger exists) or LektionFenster, verifies visibility & resize, throws on failure. */
+export async function pruefeZiehbaresFenster(exec, pauseFn = async () => {}) {
+  const ziel = await exec(
+    `const klick = (texte) => {
+       for (const text of texte) {
+         const b = [...document.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(text));
+         if (b) { b.scrollIntoView({ block: "center" }); b.click(); return text; }
+       }
+       return null;
+     };
+     if (document.querySelector('.dialog.messen-fenster[aria-label="Messen"]')) {
+       return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
+     }
+     if (klick(["Messen", "Beantworten"])) {
+       return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
+     }
+     if (klick(["Lektion erstellen", "+ Neu"])) {
+       return { art: "Lektion-Fenster", selektor: '.dialog.lektion-fenster[aria-label="Lektion erstellen"]' };
+     }
+     return null;`,
+  );
+  if (!ziel) throw new Error("Kein Messen- oder Lektion-Fenster-Knopf gefunden");
+  await pauseFn(400);
+  const erg = await exec(FENSTER_ZIEH_PRUEF_SCRIPT, ziel.selektor);
+  if (!erg?.ok) {
+    throw new Error(`${ziel.art} (${ziel.selektor}) fehlgeschlagen: ${erg?.grund || "nicht sichtbar oder nicht ziehbar"}`);
+  }
+  return { art: ziel.art, ...erg };
+}
+
 /** Creates a 2x2 contact sheet PNG in WebView canvas (/execute/async), falling back to python3+Pillow. */
 export async function baueKontaktbogen(execAsync, quellDateien, zielDatei) {
   const b64Liste = quellDateien.map((d) => fs.readFileSync(d).toString("base64"));
@@ -651,19 +725,12 @@ async function main() {
            return "Zettel geöffnet";`,
         );
 
-        // Lektion erstellen / Messen-Fenster öffnen & prüfen
+        // Ziehbares Messen- bzw. Lektion-Fenster gezielt öffnen, Sichtbarkeit + Größe-Ziehen prüfen
         await klickButtonText("× Lektion schließen");
-        await klickEinenButton(["Lektion erstellen", "+ Neu"]);
-        await pause(400);
-        const fensterOffen = await exec(
-          `const f = document.querySelector('[role="dialog"], .lektion-fenster, .brett-fenster');
-           if (!f) return false;
-           const r = f.getBoundingClientRect();
-           return r.width > 100 && r.height > 80;`,
-        );
+        const fenster = await pruefeZiehbaresFenster(exec, pause);
         await bild("B1-messen-fenster", "messen-fenster");
         await taste("Escape");
-        return `5 Spalten ok, Rechenzeile 0 KaTeX-Fehler, G5 + Tafel ok, ${zettelStatus}, Lektion-Fenster=${fensterOffen ? "offen" : "nicht sichtbar"}`;
+        return `5 Spalten ok, Rechenzeile 0 KaTeX-Fehler, G5 + Tafel ok, ${zettelStatus}, ${fenster.art} ziehbar (${fenster.breiteVorher}x${fenster.hoeheVorher}→${fenster.breiteNachher}x${fenster.hoeheNachher})`;
       });
 
       await pruefe("B", "B2: 2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export", async () => {

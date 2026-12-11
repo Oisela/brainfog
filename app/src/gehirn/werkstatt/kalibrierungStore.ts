@@ -165,10 +165,15 @@ export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   try {
     const vault = await invoke<G2KalibrierDatei>("g2_kalibrierung_laden");
     if (vault && typeof vault.eintraege === "object") {
+      const aktuellLokal = leseLokal();
+      const lokalVorlagen = aktuellLokal.neueVorlagen ?? [];
+      const lokalKeys = new Set(lokalVorlagen.map((v) => v.key));
+      const vaultVorlagen = vault.neueVorlagen ?? [];
+      const vereinteVorlagen = [...vaultVorlagen.filter((v) => !lokalKeys.has(v.key)), ...lokalVorlagen];
       const vereint: G2KalibrierDatei = {
         version: 1,
-        eintraege: { ...lokal.eintraege, ...vault.eintraege },
-        neueVorlagen: vault.neueVorlagen ?? lokal.neueVorlagen,
+        eintraege: { ...aktuellLokal.eintraege, ...vault.eintraege },
+        neueVorlagen: vereinteVorlagen.length > 0 ? vereinteVorlagen : vault.neueVorlagen ?? aktuellLokal.neueVorlagen,
       };
       schreibeLokal(vereint);
       return vereint;
@@ -176,7 +181,7 @@ export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   } catch {
     // Fall back to local cache when no vault is open or IPC fails.
   }
-  return lokal;
+  return leseLokal();
 }
 
 export async function speichereG2Kalibrierung(
@@ -255,3 +260,22 @@ export function vorlageWunschZuGrundtyp(w: VorlageWunsch): VorlageGrundtyp {
     beispielAuftrag: beschreibung,
   };
 }
+
+/** Generates a collision-free slug key against built-in and existing custom templates (`-2`, `-3`, …). */
+export function eindeutigerVorlagenKey(titel: string, belegteKeys: ReadonlySet<string>): string {
+  const basis =
+    titel
+      .trim()
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || `custom-${Date.now()}`;
+  if (!belegteKeys.has(basis)) return basis;
+  let nr = 2;
+  while (belegteKeys.has(`${basis}-${nr}`)) nr += 1;
+  return `${basis}-${nr}`;
+}
+
