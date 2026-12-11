@@ -834,9 +834,13 @@ export function HomeHeute({
           <select
             className="home-kw-wahl"
             aria-label="Kalenderwoche wählen"
-            value={kw ?? kommend[0]?.ab ?? ""}
-            onChange={(e) => setKw(ansicht === "woche" && e.target.value === kommend[0]?.ab ? null : e.target.value)}
+            value={ansicht === "monat" ? (kw ?? "") : (kw ?? kommend[0]?.ab ?? "")}
+            onChange={(e) => {
+              const wert = e.target.value;
+              setKw(wert === "" || (ansicht === "woche" && wert === kommend[0]?.ab) ? null : wert);
+            }}
           >
+            {ansicht === "monat" && <option value="">Alle Wochen</option>}
             {wochen.map((w) => (
               <option key={w.ab} value={w.ab}>
                 KW {kwNr(w.ab)} · {wochenText(w.ab)}
