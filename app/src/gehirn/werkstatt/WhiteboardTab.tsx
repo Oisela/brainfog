@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { VORLAGEN_KATALOG } from "./daten";
 
 type ZielTab = "assembler" | "playbook" | "vorlagen" | "reflector" | "ab";
 type KnotenStatus = "Im Code" | "Teilweise" | "Im Plan";
@@ -369,11 +370,11 @@ const KNOTEN_DETAILS: Record<string, KnotenDetail> = {
     kuerzel: "G2",
     cortexFarbe: "g2",
     gruppe: "Spalte 1 · 6 Gedächtnisse",
-    titel: "G2 Vorlagen (21 Typen · Repo)",
+    titel: `G2 Vorlagen (${VORLAGEN_KATALOG.length} Typen · Repo)`,
     untertitel: "Top-3-Router + wb_probe-geprüftes Referenz-HTML",
     status: "Im Code",
     erklaerung:
-      "21 geprüfte Erklärkachel-Typen mit // ANPASSEN:-Markern. Der Assembler wählt 3 passende Kandidaten vor; der Tutor lädt per erklaer_vorlagen(key) das exakte HTML.",
+      `${VORLAGEN_KATALOG.length} geprüfte Erklärkachel-Typen mit // ANPASSEN:-Markern. Der Assembler wählt 3 passende Kandidaten vor; der Tutor lädt per erklaer_vorlagen(key) das exakte HTML.`,
     datei: "crates/lern-core/src/erklaer/vorlagen/*.html",
     datenstruktur: "Vorlage { key, tags[], kategorie, html, wb_probe_ok }",
     befehle: [
@@ -738,7 +739,7 @@ const KNOTEN_DETAILS: Record<string, KnotenDetail> = {
 
 const GEDAECHTNIS_KARTEN: readonly { id: CortexId; titel: string; sub: string }[] = [
   { id: "g1", titel: "G1 Gold-Kern 🔒", sub: "5-Fragen · Repo" },
-  { id: "g2", titel: "G2 Vorlagen (17)", sub: "Top-3 · HTML" },
+  { id: "g2", titel: `G2 Vorlagen (${VORLAGEN_KATALOG.length})`, sub: "Top-3 · HTML" },
   { id: "g3", titel: "G3 Stil & Modell", sub: "pro Modell-ID (Sonnet / Opus / Flash)" },
   { id: "g4", titel: "G4 Fach-Cortex", sub: "Optik / Ana III" },
   { id: "g5", titel: "G5 Stand (Logs)", sub: "cortex_frage" },

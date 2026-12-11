@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,6 +98,8 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     }
 
     // Klick auf einzelne G1–G6-Box öffnet deren Details im Inspector
+    expect(host.textContent).toContain(`G2 Vorlagen (${VORLAGEN_KATALOG.length})`);
+    expect(host.textContent).not.toContain("G2 Vorlagen (17)");
     await klickText(/G1 Gold-Kern/);
     expect(host.querySelector(".cw-hflow-inspector")?.textContent).toContain("lade_haupt_brain(modus)");
     await klickText(/G5 Stand \(Logs\)/);
@@ -532,6 +536,27 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       ladeSpy.mockRestore();
       localStorage.clear();
     }
+  });
+
+  it("verhindert abgeschnittene Texte & Überläufe in Vorlagen-Katalog, A/B-Rechnung und Tutor-Werkstatt (<= 1100 px)", () => {
+    const css = readFileSync(resolve(__dirname, "cortex-werkstatt.css"), "utf8");
+
+    // 1. Vorlagen-Katalog & eingebettete Karten-Buttons überschreiben einstellungen.css (`white-space: nowrap`)
+    expect(css).toMatch(/\.cw-seite\.cw-seite-eingebettet\s+button:is\([^)]*\.cw-vorlage-karte[^)]*\)\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.cw-vorlage-karte\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+
+    // 2. A/B-Rechenzeilen nutzen kein `min-width: max-content` oder `white-space: nowrap`, sondern sauberen Umbruch
+    const rechnungBlock = css.match(/\.brett-el\.brett-rechnung\.cw-rechnung-wrap\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rechnungBlock).not.toContain("min-width: max-content");
+    expect(rechnungBlock).not.toContain("white-space: nowrap");
+    expect(rechnungBlock).toMatch(/min-width:\s*0;/);
+    expect(css).toMatch(/\.cw-rechnung-scroll\s*\{[^}]*container-type:\s*inline-size;/s);
+    expect(css).toMatch(/@container\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.brett-rz-w\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/);
+
+    // 3. Tutor-Werkstatt bricht Banner & Steuerleiste bei <= 1100 px ohne Überlauf um
+    expect(css).toMatch(/\.cw-banner\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner-zeile\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner\s*\{[^}]*flex-direction:\s*column;/s);
   });
 });
 
