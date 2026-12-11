@@ -49,7 +49,7 @@ const TRAUT: Record<Vertrauen, (klasse: string) => boolean> = {
   keins: () => false,
   marken: (k) => MARKE.test(k),
   // A line of a calculation while it changes: the formula engine marks what goes and what comes.
-  umformung: (k) => MARKE.test(k) || k === "f-weg" || k === "f-neu",
+  umformung: (k) => MARKE.test(k) || ["f-weg", "f-neu", "f-sel", "f-del", "f-caret"].includes(k),
 };
 
 function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen = "neu"): KatexOptions {

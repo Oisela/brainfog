@@ -13,4 +13,9 @@ herkunft?: FormelHerkunft,
 /**
  * How the learner should handle this formula (0.8, G1).
  */
-marke?: FormelMarke, };
+marke?: FormelMarke, 
+/**
+ * An in-between step: shown only with the detail "ausführlich"; with "kurz" the next line
+ * comes straight from the one before (Testfeld `lvl: 2`).
+ */
+ausfuehrlich?: boolean, };

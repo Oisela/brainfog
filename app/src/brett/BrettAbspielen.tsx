@@ -4,7 +4,7 @@ import { protokolliere, type BrettEreignis } from "./api";
 import { imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { KACHEL_FAHREN, type Kiste } from "./geometrie";
-import { FORMEL_DAUER, FormelSpiel, ZeileAntippen } from "./formel/Rechenzeile";
+import { FORMEL_DAUER, FormelSpiel, rechnungDauer, ZeileAntippen } from "./formel/Rechenzeile";
 import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
 import { chat, spricht } from "./chat";
@@ -171,8 +171,8 @@ export function BrettAbspielen({
   // its signs wait for that line, so a circle never stands around an empty place (overall view 0.6, finding 3).
   const zeitVon = (i: number) => {
     const st = akt?.schritte[i - 1];
-    const zeile =
-      st?.zeile !== undefined && akt!.kacheln.includes(st.kachel) && ganz.elemente.some((e) => e.id === st.kachel && e.art === "rechnung") && !stillGewuenscht() ? FORMEL_DAUER / faktor : 0;
+    const r = st?.zeile !== undefined && akt!.kacheln.includes(st.kachel) ? ganz.elemente.find((e) => e.id === st.kachel && e.art === "rechnung") : undefined;
+    const zeile = r?.art === "rechnung" && !stillGewuenscht() ? rechnungDauer(r.zeilen, st!.zeile!) / faktor : 0;
     const vorlauf = st?.zeiger?.length ? zeile : 0;
     return { vorlauf, zeile, dauer: vorlauf + Math.max(lesezeit(st?.satz, faktor), zeile - vorlauf) };
   };

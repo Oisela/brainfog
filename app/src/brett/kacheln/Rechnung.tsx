@@ -1,7 +1,8 @@
-import { Fragment, useContext, type CSSProperties } from "react";
+import { Fragment, useContext, useSyncExternalStore, type CSSProperties } from "react";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import { Herkunft } from "../formel/Herkunft";
 import { FormelSpiel, Rechenzeile, ZeileAntippen } from "../formel/Rechenzeile";
+import { formelWahl } from "../formel/wahl";
 import { BrettKontext, Text } from "../karten";
 import { bezug, kennung } from "../stand";
 import { UebungSelbst } from "../UebungSelbst";
@@ -15,13 +16,19 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
   // Only the latest solution tile carries „Rechnen: selbst / nur zeigen“, in its header flow (0.8, F5, point 3).
   const letzteRechnung = stand ? [...stand.elemente].reverse().find((e) => e.art === "rechnung")?.id === el.id : false;
   const schreibt = (i: number) => spiel?.kachel === el.id && spiel.zeile === i;
+  // Detail "kurz" leaves out the in-between steps; the next line then comes from the one before.
+  const kurz = useSyncExternalStore(formelWahl.abonniere, formelWahl.detail) === "kurz";
+  const zeigt = (i: number) => !(kurz && el.zeilen[i].ausfuehrlich);
+  const davor = (i: number) => {
+    for (let j = i - 1; j >= 0; j--) if (zeigt(j)) return el.zeilen[j];
+    return undefined;
+  };
   return (
     <div
       className="brett-el brett-rechnung"
       data-id={el.id}
       // As wide as its widest line, at least `b`: the tutor does not know how wide a formula sets.
-      // The note's column only where a line has a note, the same in every line, wide enough for a
-      // few words.
+      // The note's column only where a line has a note, the same in every line, always far right.
       style={{ ...style, width: "max-content", minWidth: style.width, "--rz-warum": el.zeilen.some((z) => z.warum) ? "minmax(110px, 220px)" : "0px" } as CSSProperties}
     >
       {(el.titel || letzteRechnung) && (
@@ -34,13 +41,15 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
           {letzteRechnung && stand && <UebungSelbst brett={stand.id} />}
         </div>
       )}
-      {el.zeilen.map((z, i) => (
+      {el.zeilen.map((z, i) =>
+        zeigt(i) && (
         <Fragment key={i}>
           {/* A new key when the block starts or stops writing the line: its phases start over. */}
-          <Rechenzeile key={schreibt(i) ? `${i}:${spiel!.schritt}` : i} nr={i} zeile={z} vorher={el.zeilen[i - 1]} spielt={schreibt(i)} ort={bezug(el as BrettLiegend)} kennung={kennung(el as BrettLiegend)} titel={i === 0 ? el.titel : undefined} antippen={tippe ? () => tippe(el.id, i) : undefined} />
+          <Rechenzeile key={schreibt(i) ? `${i}:${spiel!.schritt}` : i} nr={i} zeile={z} vorher={davor(i)} spielt={schreibt(i)} ort={bezug(el as BrettLiegend)} kennung={kennung(el as BrettLiegend)} titel={i === 0 ? el.titel : undefined} antippen={tippe ? () => tippe(el.id, i) : undefined} />
           <Herkunft kachel={el.id} zeile={i} herkunft={z.herkunft} marke={z.marke} />
         </Fragment>
-      ))}
+        ),
+      )}
     </div>
   );
 }

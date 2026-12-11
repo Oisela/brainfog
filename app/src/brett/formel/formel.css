@@ -58,7 +58,8 @@
 .brett-rz-q {
   text-align: center;
 }
-/* The note: grey, never the accent color. */
+/* The note (Rechenanweisung): always in its own column far right, grey; in the accent while its
+   line is being written (Testfeld). */
 .brett-rz-w {
   padding-left: calc(3 * var(--brett-luft));
   font-size: var(--brett-schrift-notiz);
@@ -72,75 +73,70 @@
   overflow-wrap: break-word;
   hyphens: auto;
 }
+.brett-rz.spielt .brett-rz-w {
+  color: var(--accent);
+  animation: formel-ein calc(350ms * var(--tempo-k, 1)) ease-out both;
+}
 .brett-rz-kaputt,
 .brett-formel-kaputt {
   font-size: var(--brett-schrift-notiz);
   color: var(--muted);
 }
 
-/* The first line is typed: each side is uncovered from the left, the cursor runs along. */
+/* How a line comes (Testfeld "Umformung"): the engine draws frame by frame (tippen.ts). With the
+   cursor: it walks between the pieces, selects, deletes and types; what is typed stays in the
+   accent until the line stands. Fading: what goes turns red and fades, what comes fades in blue
+   at the same place. */
 .brett-rz .verborgen {
   visibility: hidden;
 }
-.brett-rz .tippt .katex {
+.brett-rz .f-caret {
+  position: relative;
   display: inline-block;
-  animation: formel-tippt calc(700ms * var(--tempo-k, 1)) linear both;
 }
-@keyframes formel-tippt {
-  from {
-    clip-path: inset(-12px 100% -12px 0);
-  }
-  to {
-    clip-path: inset(-12px 0 -12px 0);
-  }
-}
-
-/* A changed line: each removed term is highlighted as the cursor sweeps it, then fades out sequentially;
-   each new term writes smoothly left-to-right in accent before settling to ink. */
-.brett-rz .f-weg,
-.brett-rz .f-neu {
-  border-radius: 4px;
-}
-.ph-markiert .f-weg.f-aktiv,
-.ph-weg .f-weg {
-  background: var(--accent-soft);
-}
-.ph-weg .f-weg {
-  animation: formel-aus calc(400ms * var(--tempo-k, 1)) ease forwards;
-}
-.ph-neu .f-neu {
-  display: inline-block;
-  vertical-align: baseline;
-  animation: formel-ein calc(600ms * var(--tempo-k, 1)) linear both;
-}
-@keyframes formel-aus {
-  to {
-    opacity: 0;
-    color: var(--bad);
-  }
-}
-@keyframes formel-ein {
-  from {
-    clip-path: inset(-12px 100% -12px 0);
-    color: var(--accent);
-  }
-  to {
-    clip-path: inset(-12px 0 -12px 0);
-    color: inherit;
-  }
-}
-
-.brett-rz-cursor {
+.brett-rz .f-caret::after {
+  content: "";
   position: absolute;
-  width: 2px;
+  left: -1px;
+  top: -0.05em;
+  bottom: -0.15em;
+  width: 2.5px;
+  border-radius: 2px;
   background: var(--accent);
-  pointer-events: none;
-}
-.brett-rz-cursor.blinkt {
-  animation: formel-blinkt 0.7s steps(2) infinite;
+  animation: formel-blinkt 1s steps(1) infinite;
 }
 @keyframes formel-blinkt {
   50% {
+    opacity: 0;
+  }
+}
+.brett-rz .f-sel {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.brett-rz.blend .f-sel {
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+}
+.brett-rz .f-neu {
+  color: var(--accent);
+}
+.brett-rz.blend .f-neu {
+  animation: formel-ein calc(600ms * var(--tempo-k, 1)) ease-out both;
+}
+.brett-rz .f-del {
+  color: var(--bad);
+  animation: formel-aus calc(480ms * var(--tempo-k, 1)) ease-in forwards;
+}
+@keyframes formel-ein {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes formel-aus {
+  to {
     opacity: 0;
   }
 }
