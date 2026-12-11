@@ -366,4 +366,68 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
     expect(host.querySelectorAll(".cw-ab-buehne .katex").length).toBeGreaterThan(2);
   });
+
+  it("behält neu angelegte Vorlagen über Tab-Wechsel & Reload und setzt beim Sprung ins Admin-A/B auf Einzel-Kacheln zurück", async () => {
+    localStorage.clear();
+    try {
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      expect(host.textContent).toContain("21 Vorlagen");
+
+      // Zuerst Admin-A/B auf Regie (G1) stellen
+      await klickText(/Admin-A\/B-Training/);
+      await klickText(/Wann \/ Wo \/ Wie/);
+      expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
+        "Wann / Wo / Wie",
+      );
+
+      // Im Vorlagen-Katalog neue Vorlage anlegen
+      await klickText(/Vorlagen-Katalog/);
+      await klickText(/\+ Neue Vorlage \/ Untertyp/);
+      const titelFeld = host.querySelector<HTMLInputElement>('input[placeholder*="3D-Molekül"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(titelFeld, "Feynman-Diagramm");
+        titelFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await klickText(/In Repo-Katalog aufnehmen/);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const vorlagenTab = host.querySelector('button[role="tab"][aria-selected="true"]');
+      expect(vorlagenTab?.textContent).toContain("Vorlagen-Katalog");
+      expect(vorlagenTab?.querySelector(".cw-tab-badge")?.textContent).toBe("22");
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("feynman-diagramm");
+
+      // Sprung ins Admin-A/B-Training muss trotz vorherigem Regie-Tab wieder auf Einzel-Kacheln (G2) landen
+      await klickText(/Im Admin-A\/B-Training kalibrieren/);
+      expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
+        "Einzel-Kacheln (G2)",
+      );
+      expect(host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')?.value).toBe(
+        "feynman-diagramm",
+      );
+
+      // Nach komplettem Unmount + Remount bleibt die neue Vorlage aus localStorage/Vault erhalten
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await klickText(/Vorlagen-Katalog/);
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("Feynman-Diagramm");
+    } finally {
+      localStorage.clear();
+    }
+  });
 });

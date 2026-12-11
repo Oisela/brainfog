@@ -369,11 +369,11 @@ const KNOTEN_DETAILS: Record<string, KnotenDetail> = {
     kuerzel: "G2",
     cortexFarbe: "g2",
     gruppe: "Spalte 1 · 6 Gedächtnisse",
-    titel: "G2 Vorlagen (17 Typen · Repo)",
+    titel: "G2 Vorlagen (21 Typen · Repo)",
     untertitel: "Top-3-Router + wb_probe-geprüftes Referenz-HTML",
     status: "Im Code",
     erklaerung:
-      "17 geprüfte Erklärkachel-Typen mit // ANPASSEN:-Markern. Der Assembler wählt 3 passende Kandidaten vor; der Tutor lädt per erklaer_vorlagen(key) das exakte HTML.",
+      "21 geprüfte Erklärkachel-Typen mit // ANPASSEN:-Markern. Der Assembler wählt 3 passende Kandidaten vor; der Tutor lädt per erklaer_vorlagen(key) das exakte HTML.",
     datei: "crates/lern-core/src/erklaer/vorlagen/*.html",
     datenstruktur: "Vorlage { key, tags[], kategorie, html, wb_probe_ok }",
     befehle: [

@@ -18,6 +18,17 @@ function dreiPfeil(
   return new THREE.ArrowHelper(dir.clone().normalize(), origin, length, color, headLength, headWidth);
 }
 
+function disposeObjekt(o: THREE.Object3D) {
+  if (o instanceof THREE.ArrowHelper) {
+    o.dispose();
+    return;
+  }
+  const m = o as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+  m.geometry?.dispose();
+  if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
+  else m.material?.dispose();
+}
+
 interface PunktProjektion {
   pos: THREE.Vector3;
   el: HTMLSpanElement | null;
@@ -84,7 +95,12 @@ export function EchteBloch3dBuehne({
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: "high-performance",
+      });
     } catch {
       setKeinWebgl(true);
       return;
@@ -225,12 +241,8 @@ export function EchteBloch3dBuehne({
       ro?.disconnect();
       controls.removeEventListener("change", renderJetzt);
       controls.dispose();
-      scene.traverse((o) => {
-        const m = o as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
-        m.geometry?.dispose();
-        if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-        else m.material?.dispose();
-      });
+      scene.traverse(disposeObjekt);
+      renderer.forceContextLoss?.();
       renderer.dispose();
       renderer.domElement.remove();
       szeneRef.current = null;
@@ -241,11 +253,7 @@ export function EchteBloch3dBuehne({
     const s = szeneRef.current;
     if (!s) return;
     while (s.vektorGruppe.children.length > 0) {
-      const c = s.vektorGruppe.children.pop()!;
-      const m = c as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
-      m.geometry?.dispose();
-      if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-      else m.material?.dispose();
+      disposeObjekt(s.vektorGruppe.children.pop()!);
     }
 
     const th = (thetaDeg * Math.PI) / 180;
@@ -382,7 +390,12 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: "high-performance",
+      });
     } catch {
       setKeinWebgl(true);
       return;
@@ -477,12 +490,8 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
       ro?.disconnect();
       controls.removeEventListener("change", renderJetzt);
       controls.dispose();
-      scene.traverse((o) => {
-        const m = o as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
-        m.geometry?.dispose();
-        if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-        else m.material?.dispose();
-      });
+      scene.traverse(disposeObjekt);
+      renderer.forceContextLoss?.();
       renderer.dispose();
       renderer.domElement.remove();
       szeneRef.current = null;
@@ -493,11 +502,7 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
     const s = szeneRef.current;
     if (!s) return;
     while (s.dynGruppe.children.length > 0) {
-      const c = s.dynGruppe.children.pop()!;
-      const m = c as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
-      m.geometry?.dispose();
-      if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-      else m.material?.dispose();
+      disposeObjekt(s.dynGruppe.children.pop()!);
     }
 
     const rVis = 0.42 + radius * 0.36;

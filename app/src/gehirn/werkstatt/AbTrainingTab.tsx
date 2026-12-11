@@ -175,6 +175,7 @@ export function AbTrainingTab({
   modusFest = false,
   startAdminBereich = "kacheln",
   fokusVorlage,
+  katalog = VORLAGEN_KATALOG,
   kalibriertKeys,
   onAdminAbgeschlossen,
   onIndividuellAbgeschlossen,
@@ -183,6 +184,7 @@ export function AbTrainingTab({
   modusFest?: boolean;
   startAdminBereich?: AdminAbBereich;
   fokusVorlage: string | null;
+  katalog?: readonly VorlageGrundtyp[];
   kalibriertKeys: ReadonlySet<string>;
   onAdminAbgeschlossen: (info: {
     vorlageKey: string;
@@ -275,16 +277,16 @@ export function AbTrainingTab({
     if (fokusVorlage) return fokusVorlage;
     const laufendKeys = new Set(bg.laufend.map((j) => j.key));
     if (bg.letzterAdminKey) {
-      const gemerkt = VORLAGEN_KATALOG.find(
+      const gemerkt = katalog.find(
         (v) => v.key === bg.letzterAdminKey && !v.adminKalibriert && !kalibriertKeys.has(v.key) && !laufendKeys.has(v.key),
       );
       if (gemerkt) return gemerkt.key;
     }
-    const standard = VORLAGEN_KATALOG.find((v) => v.key === "geometrie-schnitt");
+    const standard = katalog.find((v) => v.key === "geometrie-schnitt");
     if (standard && !standard.adminKalibriert && !kalibriertKeys.has(standard.key) && !laufendKeys.has(standard.key)) {
       return standard.key;
     }
-    const ersteOffene = VORLAGEN_KATALOG.find((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key) && !laufendKeys.has(v.key));
+    const ersteOffene = katalog.find((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key) && !laufendKeys.has(v.key));
     return ersteOffene?.key ?? "geometrie-schnitt";
   });
   const [adminRunde, setAdminRunde] = useState(0);
@@ -310,12 +312,12 @@ export function AbTrainingTab({
   const [spieltId, setSpieltId] = useState<string | null>(null);
 
   const gefilterteVorlagen = useMemo(
-    () => VORLAGEN_KATALOG.filter((v) => passtAbKategorie(v, abKategorie)),
-    [abKategorie],
+    () => katalog.filter((v) => passtAbKategorie(v, abKategorie)),
+    [katalog, abKategorie],
   );
   const gewaehlteVorlage = useMemo(
-    () => gefilterteVorlagen.find((v) => v.key === adminVorlageKey) ?? gefilterteVorlagen[0] ?? VORLAGEN_KATALOG[0],
-    [gefilterteVorlagen, adminVorlageKey],
+    () => gefilterteVorlagen.find((v) => v.key === adminVorlageKey) ?? gefilterteVorlagen[0] ?? katalog[0],
+    [gefilterteVorlagen, adminVorlageKey, katalog],
   );
   const adminFall = useMemo(() => holeOderGeneriereAdminFall(gewaehlteVorlage), [gewaehlteVorlage]);
   const adminVarianten = adminFall.runden[Math.min(adminRunde, adminFall.runden.length - 1)];
@@ -368,10 +370,10 @@ export function AbTrainingTab({
     }
   }, [kalibriertKeys, fokusVorlage, adminBereich, gefilterteVorlagen, adminVorlageKey, regieListe, adminRegieKey, adminWahl, adminRunde]);
 
-  const kalibriertGesamt = VORLAGEN_KATALOG.filter((v) => v.adminKalibriert || kalibriertKeys.has(v.key)).length;
-  const kalibriertPct = Math.round((kalibriertGesamt / VORLAGEN_KATALOG.length) * 100);
+  const kalibriertGesamt = katalog.filter((v) => v.adminKalibriert || kalibriertKeys.has(v.key)).length;
+  const kalibriertPct = Math.round((kalibriertGesamt / Math.max(1, katalog.length)) * 100);
   const offenInKachelnAnsicht = gefilterteVorlagen.filter((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key)).length;
-  const offenInAlleKacheln = VORLAGEN_KATALOG.filter((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key)).length;
+  const offenInAlleKacheln = katalog.filter((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key)).length;
   const regieFertig = regieListe.filter((f) => kalibriertKeys.has(f.key)).length;
   const regieOffen = regieListe.length - regieFertig;
   const aktIstKalibriert =
@@ -674,7 +676,7 @@ export function AbTrainingTab({
       } else {
         setRundeKomplett(true);
         if (adminBereich === "kacheln") {
-          const nochInAlle = VORLAGEN_KATALOG.filter((v) => !v.adminKalibriert && !erledigt.has(v.key)).length;
+          const nochInAlle = katalog.filter((v) => !v.adminKalibriert && !erledigt.has(v.key)).length;
           naechsterHinweis =
             abKategorie !== "alle" && nochInAlle > 0
               ? ` · Alle in dieser Kategorie durch ✓ (noch ${nochInAlle} offen in ‚Alle‘)`
@@ -848,7 +850,7 @@ export function AbTrainingTab({
             <span className="cw-klein cw-muted">
               {modus === "admin"
                 ? adminBereich === "kacheln"
-                  ? `Fortschritt: ${kalibriertGesamt} / ${VORLAGEN_KATALOG.length} (${kalibriertPct} %) · ${offenInKachelnAnsicht} offen · Runde ${adminRunde + 1}`
+                  ? `Fortschritt: ${kalibriertGesamt} / ${katalog.length} (${kalibriertPct} %) · ${offenInKachelnAnsicht} offen · Runde ${adminRunde + 1}`
                   : `Fortschritt: ${regieFertig} / ${regieListe.length} · ${regieOffen} offen · Runde ${adminRunde + 1}`
                 : `Runde ${indRunde + 1} · landet dauerhaft in deinem Vault`}
               {modus === "admin" && aktIstKalibriert && " · ✓ Bereits gespeichert"}
@@ -952,7 +954,7 @@ export function AbTrainingTab({
                     className={`cw-mini-knopf${abKategorie === kat ? " aktiv" : ""}`}
                     onClick={() => {
                       setAbKategorie(kat);
-                      const passend = VORLAGEN_KATALOG.filter((v) => passtAbKategorie(v, kat));
+                      const passend = katalog.filter((v) => passtAbKategorie(v, kat));
                       const ersteOffene = passend.find((v) => !v.adminKalibriert && !kalibriertKeys.has(v.key)) ?? passend[0];
                       if (ersteOffene) wechselAdminVorlage(ersteOffene.key);
                     }}
@@ -1063,7 +1065,7 @@ export function AbTrainingTab({
                           className="cw-mini-knopf aktiv"
                           onClick={() => {
                             setAbKategorie("alle");
-                            const naechste = VORLAGEN_KATALOG.find(
+                            const naechste = katalog.find(
                               (v) => !v.adminKalibriert && !kalibriertKeys.has(v.key),
                             );
                             if (naechste) wechselAdminVorlage(naechste.key);

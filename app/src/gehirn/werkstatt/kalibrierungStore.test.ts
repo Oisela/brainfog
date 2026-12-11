@@ -13,6 +13,7 @@ import {
   speichereG2Kalibrierung,
   speichereG2VorlageHtml,
   speichereNeueVorlage,
+  vorlageWunschZuGrundtyp,
 } from "./kalibrierungStore";
 
 const tauriWindow = window as unknown as Record<string, unknown>;
@@ -105,5 +106,30 @@ describe("kalibrierungStore", () => {
     const geladen = await ladeG2Kalibrierung();
     expect(geladen.eintraege["welle-phase"]?.confidence).toBe(90);
     expect(invokeMock).toHaveBeenLastCalledWith("g2_kalibrierung_laden");
+  });
+
+  it("converts persisted VorlageWunsch into VorlageGrundtyp with group fallback", () => {
+    const bekannt = vorlageWunschZuGrundtyp({
+      key: "orbital-3d",
+      titel: "Orbital 3D",
+      gruppe: "Geometrie & Strahlen",
+      untertypen: ["s-Orbital", "p-Orbital"],
+      beschreibung: "Zeigt Atomorbitale",
+      erstelltAm: "2026-12-10T12:00:00.000Z",
+    });
+    expect(bekannt.gruppe).toBe("Geometrie & Strahlen");
+    expect(bekannt.untertypen).toEqual(["s-Orbital", "p-Orbital"]);
+    expect(bekannt.stichwoerter).toContain("s-orbital");
+
+    const fallback = vorlageWunschZuGrundtyp({
+      key: "unbekannt",
+      titel: "Unbekannt",
+      gruppe: "AlteGruppe",
+      untertypen: [],
+      beschreibung: "",
+      erstelltAm: "2026-12-10T12:00:00.000Z",
+    });
+    expect(fallback.gruppe).toBe("3D & Simulation");
+    expect(fallback.untertypen).toBeUndefined();
   });
 });

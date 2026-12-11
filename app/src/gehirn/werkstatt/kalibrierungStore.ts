@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { VorlageGrundtyp } from "./daten";
 
 export interface G2KalibrierEintrag {
   vorlageKey: string;
@@ -217,4 +218,40 @@ export async function speichereNeueVorlage(
   } catch {
     return { repoGespeichert: false, daten: neu };
   }
+}
+
+const ERLAUBTE_GRUPPEN: readonly VorlageGrundtyp["gruppe"][] = [
+  "Funktionen & Änderung",
+  "Raum, Felder & Vektoren",
+  "Wellen, Phase & Komplexes",
+  "Geometrie & Strahlen",
+  "Herleitung & Struktur",
+  "Energie & Zustände",
+  "3D & Simulation",
+  "Abfrage & Überprüfen",
+];
+
+/** Converts a persisted custom template request into a catalog entry for UI & routing. */
+export function vorlageWunschZuGrundtyp(w: VorlageWunsch): VorlageGrundtyp {
+  const gruppe = ERLAUBTE_GRUPPEN.includes(w.gruppe as VorlageGrundtyp["gruppe"])
+    ? (w.gruppe as VorlageGrundtyp["gruppe"])
+    : "3D & Simulation";
+  const unter = Array.isArray(w.untertypen) ? w.untertypen.filter(Boolean) : [];
+  const beschreibung = w.beschreibung?.trim() || "Neuer wachsender Grund-/Untertyp aus dem Admin-Katalog.";
+  return {
+    key: w.key,
+    titel: w.titel,
+    gruppe,
+    untertypen: unter.length > 0 ? unter : undefined,
+    skizze: "3d-feld",
+    wann: beschreibung,
+    stichwoerter: [w.key, ...unter.map((u) => u.toLowerCase())].filter(Boolean),
+    kopplung: "Wird im Admin-A/B-Training & Code-Router als neues Ziel-Schema verankert",
+    reglerMax: 2,
+    prinzipien: ["Wachsender Katalog", "O(1)-Tag-Routing"],
+    probeQuote: 90,
+    feedbackGut: 90,
+    adminKalibriert: false,
+    beispielAuftrag: beschreibung,
+  };
 }

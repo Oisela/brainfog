@@ -423,6 +423,36 @@ async function main() {
     await pause(400);
   }
 
+  async function klickEinenButton(texte, bereich = "document") {
+    const ok = await exec(
+      `const root = arguments[1] === "document" ? document : document.querySelector(arguments[1]);
+       if (!root) return false;
+       for (const text of arguments[0]) {
+         const b = [...root.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(text));
+         if (b) {
+           b.scrollIntoView({ block: "center" });
+           b.click();
+           return true;
+         }
+       }
+       return false;`,
+      texte,
+      bereich,
+    );
+    if (!ok) throw new Error(`Keiner der Knöpfe gefunden: ${texte.join(" / ")} (${bereich})`);
+    await pause(400);
+  }
+
+  async function schliesseStrukturFallsOffen() {
+    await exec(
+      `for (const label of ["× Lektion schließen", "× Übung schließen", "× Schließen"]) {
+         const b = [...document.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(label));
+         if (b) { b.click(); break; }
+       }`,
+    );
+    await pause(300);
+  }
+
   async function sammleFehler() {
     const liste = await exec("const f = window.__lernTestFehler || []; window.__lernTestFehler = []; return f;").catch(() => []);
     for (const e of liste) konsolenFehler.push(e);
@@ -486,6 +516,13 @@ async function main() {
            window.dispatchEvent(new Event("brainfog:tutor-breite-sync"));`,
         );
         await zeige("Cortex");
+        const warEingeklappt = await exec(
+          `const kl = document.querySelector('[data-testid="dateien-tutor-klappen"][aria-expanded="false"]');
+           if (!kl) return false;
+           kl.click();
+           return true;`,
+        );
+        if (warEingeklappt) await pause(250);
         const davor = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
         // Drag/resize via keyboard on the real handle if visible, else update page-specific key.
         const griffVerstellt = await exec(
@@ -517,6 +554,10 @@ async function main() {
         const rueckkehr = await exec(`return document.documentElement.style.getPropertyValue("--hans-spalte");`);
         if (rueckkehr !== cortexNeu) {
           throw new Error(`Cortex-Breite nach Rückkehr verloren (${cortexNeu} → ${rueckkehr})`);
+        }
+        if (warEingeklappt) {
+          await exec(`document.querySelector('[data-testid="dateien-tutor-klappen"][aria-expanded="true"]')?.click();`);
+          await pause(200);
         }
         return `Cortex ${davor || "Std"} → ${cortexNeu} (Key=${cortexKey}), Dateien=${dateienBreite || "eingeklappt"}, Rückkehr=${rueckkehr}`;
       });
@@ -564,20 +605,37 @@ async function main() {
       await wd("POST", `/session/${sid}/window/rect`, { width: 1440, height: 900 });
       await pause(350);
 
-      await pruefe("B", "B1: 5-Spalten-Lektion, Rechenzeile, G5, Tafel, Zettel & Messen-Fenster", async () => {
+      await pruefe("B", "B1: 5-Spalten-Lektion, Rechenzeile, G5, Tafel, Zettel & Lektion-Fenster", async () => {
         await zeige("Tutor");
-        await klickButtonText("Lektion öffnen (Optik)");
+        await schliesseStrukturFallsOffen();
+        await klickEinenButton(["Diesen Punkt starten →", "Lektion öffnen (Optik)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "5-Spalten-Lektion");
         const spalten = await exec(`return document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])').length;`);
         if (Number(spalten) < 5) throw new Error(`Erwartete 5 Lektions-Spalten, gefunden: ${spalten}`);
 
         // Spalte 3 (Herleitung / Rechenzeile)
-        await klickButtonText("3 · Herleitung", ".sf-spalten-leiste");
+        const s3Ok = await exec(
+          `const b = document.querySelector('.sf-spalten-leiste button[title^="Spalte 3"]') ||
+                     [...document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])')].find((el) => el.textContent?.trim() === "3");
+           if (!b) return false;
+           b.click();
+           return true;`,
+        );
+        if (!s3Ok) throw new Error("Lektions-Spalte 3 nicht gefunden");
+        await pause(300);
         const katexErr = await exec(`return document.querySelectorAll('.sf-seite .katex-error').length;`);
         if (katexErr > 0) throw new Error(`${katexErr} KaTeX-Fehler in Lektions-Herleitung`);
 
         // Spalte 5 (G5-Verknüpfung)
-        await klickButtonText("5 · Prüfen & G5", ".sf-spalten-leiste");
+        const s5Ok = await exec(
+          `const b = document.querySelector('.sf-spalten-leiste button[title^="Spalte 5"]') ||
+                     [...document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])')].find((el) => el.textContent?.trim() === "5");
+           if (!b) return false;
+           b.click();
+           return true;`,
+        );
+        if (!s5Ok) throw new Error("Lektions-Spalte 5 nicht gefunden");
+        await pause(300);
         await klickButtonText("Mit G5 verknüpfen");
         await bild("B1-lektion-g5", "lektion-g5");
 
@@ -593,11 +651,11 @@ async function main() {
            return "Zettel geöffnet";`,
         );
 
-        // Messen-Fenster (+ Neu) öffnen & prüfen
+        // Lektion erstellen / Messen-Fenster öffnen & prüfen
         await klickButtonText("× Lektion schließen");
-        await klickButtonText("+ Neu");
+        await klickEinenButton(["Lektion erstellen", "+ Neu"]);
         await pause(400);
-        const messenOffen = await exec(
+        const fensterOffen = await exec(
           `const f = document.querySelector('[role="dialog"], .lektion-fenster, .brett-fenster');
            if (!f) return false;
            const r = f.getBoundingClientRect();
@@ -605,12 +663,13 @@ async function main() {
         );
         await bild("B1-messen-fenster", "messen-fenster");
         await taste("Escape");
-        return `5 Spalten ok, Rechenzeile 0 KaTeX-Fehler, G5 + Tafel ok, ${zettelStatus}, Messen-Fenster=${messenOffen ? "offen" : "nicht sichtbar"}`;
+        return `5 Spalten ok, Rechenzeile 0 KaTeX-Fehler, G5 + Tafel ok, ${zettelStatus}, Lektion-Fenster=${fensterOffen ? "offen" : "nicht sichtbar"}`;
       });
 
       await pruefe("B", "B2: 2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export", async () => {
         await zeige("Tutor");
-        await klickButtonText("Übung + Kurz-Theorie (Blatt 9)");
+        await schliesseStrukturFallsOffen();
+        await klickEinenButton(["Übung + Theorie", "Übung + Kurz-Theorie (Blatt 9)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "2-Spalten-Übung");
         await bild("B2-uebung", "uebung");
 
@@ -623,16 +682,18 @@ async function main() {
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Rücksprung in Übung");
 
         await klickButtonText("↓ PDF", '[data-testid^="uebung-loesungsblatt-"]');
-        const pdfOk = await exec(
-          `return [...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"));`,
+        await warte(
+          `[...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"))`,
+          "PDF-Export-Bestätigung",
+          4000,
         );
-        if (!pdfOk) throw new Error("PDF-Export-Knopf bestätigte nicht mit ✓ PDF");
         return "2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export ok";
       });
 
       await pruefe("B", "B3: Whiteboard aus Lektion (Zoom/Pan/FPS/Malen/Notiz/Reload) & Übung getrennt", async () => {
         await zeige("Tutor");
-        await klickButtonText("Lektion öffnen (Optik)");
+        await schliesseStrukturFallsOffen();
+        await klickEinenButton(["Diesen Punkt starten →", "Lektion öffnen (Optik)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "Lektion");
         await klickButtonText("Übersichts-Whiteboard →");
         await warte(`document.querySelector('[data-testid="wb-unendlich-flaeche"]')`, "Lektions-Whiteboard");
@@ -682,7 +743,8 @@ async function main() {
 
         // Whiteboard aus Übung getrennt prüfen (3-Spalten-Layout: links, mitte, rechts)
         await zeige("Tutor");
-        await klickButtonText("Übung + Kurz-Theorie (Blatt 9)");
+        await schliesseStrukturFallsOffen();
+        await klickEinenButton(["Übung + Theorie", "Übung + Kurz-Theorie (Blatt 9)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Übung");
         await klickButtonText("Übersichts-Whiteboard →");
         await warte(`document.querySelector('[data-testid="wb-spalte-mitte"]')`, "Übungs-Whiteboard");
@@ -696,6 +758,7 @@ async function main() {
 
       await pruefe("B", "B4: Esc auf Tafel/Dialogen hinterlässt kein blockierendes Overlay", async () => {
         await taste("Escape");
+        await schliesseStrukturFallsOffen();
         const z = await exec(ZUSTAND_SCRIPT);
         if (z.dialoge.length > 0) throw new Error(`Offene Dialoge nach Esc: ${z.dialoge.join(", ")}`);
         return "0 blockierende Overlays nach Esc";
