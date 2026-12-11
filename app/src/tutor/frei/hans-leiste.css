@@ -1012,17 +1012,23 @@
   }
   .shell:has(> .hans-unten.hans-links) > .hans-unten {
     grid-column: 1;
-    border-left: 0;
-    border-right: 1px solid var(--rule);
   }
-  .hans-links > .hans-spalte-griff {
-    left: auto;
-    right: 0;
-  }
-  .hans-links > .hans-spalte-griff:hover,
-  .hans-links > .hans-spalte-griff:focus-visible {
-    background-position: right;
-  }
+}
+/* Border, drag handle and collapse sign mirroring apply at all widths (reiter-links.css keeps the column active below 760 px too). */
+.shell:has(> .hans-unten.hans-links) > .hans-unten {
+  border-left: 0;
+  border-right: 1px solid var(--rule);
+}
+.hans-links > .hans-spalte-griff {
+  left: auto;
+  right: 0;
+}
+.hans-links > .hans-spalte-griff:hover,
+.hans-links > .hans-spalte-griff:focus-visible {
+  background-position: right;
+}
+.hans-unten.hans-links > .hans-spalte-knopf svg {
+  transform: scaleX(-1);
 }
 
 /* Concept 8. 12.: in the column the title „Tutor“ stands at the top, the talk at the bottom above
