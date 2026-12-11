@@ -410,9 +410,9 @@ describe("Einstellungen als Seiten", () => {
     const css = readFileSync("src/einstellungen/update-popup.css", "utf8");
     const backdrop = /\.upv-backdrop\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
     const dialog = /\.upv-dialog\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
-    expect(backdrop).toContain("rgba(0, 0, 0,");
+    expect(backdrop).toContain("color-mix(in srgb, black");
     expect(backdrop).not.toContain("--ink");
-    expect(dialog).toMatch(/box-shadow:[^;]*rgba\(0,\s*0,\s*0,/);
+    expect(dialog).toMatch(/box-shadow:[^;]*color-mix\(in srgb, black/);
     expect(dialog).not.toMatch(/box-shadow:[^;]*--ink/);
   });
 
