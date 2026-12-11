@@ -336,6 +336,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const stand = z.stand;
   const bereit = !!stand?.bereit;
   const laeuft = z.frage !== null;
+  const hintergrundLaeuft = !!z.hintergrund;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
   const verlauf = (stand?.verlauf ?? [])
@@ -575,7 +576,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const schild = schildVon(z, c);
   const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
-  const kannAnhalten = (laeuft && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
+  const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
   // The tempo belongs to the whiteboard; elsewhere the gear shows only once a piece fills it.
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
   // The button shows what plays (VP1): an answer read aloud while the board is held (a question in
@@ -1049,6 +1050,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   // Only the voice to hold (VP1): it pauses on its word and goes on from there; the
                   // next answer meets nothing paused, because the pause ends with the voice.
                   if (nurStimme) return leiste.pausiere();
+                  // BG2 (#1747): a background preparation with nothing playing on a board stops directly
+                  // without toggling the board into a stuck paused state.
+                  if (!c.angehalten && !laeuft && hintergrundLaeuft && !c.spielt && !c.satz) {
+                    freiSteuerung.abbrechen();
+                    return;
+                  }
                   freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
                   const aktBrett = tutorBrett.zustand()?.brett;
                   if (c.angehalten) {

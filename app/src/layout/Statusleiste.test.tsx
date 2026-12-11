@@ -7,6 +7,7 @@ import { Statusleiste } from "./Statusleiste";
 import { useStatusPlatz } from "./statusPlatz";
 import { sprachFeedback } from "../feedback/sprachFeedback";
 import { tutorBrett } from "../brett/seite";
+import { halten } from "../brett/halten";
 import { plan, lektionFenster } from "../brett/lektion";
 import { LektionFenster } from "../brett/LektionFenster";
 import { messen } from "../brett/messen/messen";
@@ -311,5 +312,23 @@ describe("Statusleiste", () => {
     expect(lektionFenster.klein(key)).toBe(false);
     expect(document.body.querySelector(".lektion-fragen")).not.toBeNull();
     act(() => lektionFenster.leere());
+  });
+
+  it("offers a cancel button on the free background preparation status pill (#1747)", async () => {
+    const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      act(() => halten.hintergrund("bg-42"));
+      const pill = el.querySelector<HTMLElement>('[data-testid="status-halten"]')!;
+      expect(pill).not.toBeNull();
+      expect(pill.querySelector('[role="status"]')?.textContent).toBe("Tutor bereitet vor");
+      const abbruch = pill.querySelector<HTMLButtonElement>('button[aria-label="Vorbereitung abbrechen"]')!;
+      expect(abbruch).not.toBeNull();
+      act(() => abbruch.click());
+      expect(abbrechen).toHaveBeenCalledWith("bg-42");
+    } finally {
+      halten.leere();
+      abbrechen.mockRestore();
+    }
   });
 });

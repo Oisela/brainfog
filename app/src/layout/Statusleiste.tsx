@@ -11,6 +11,7 @@ import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
@@ -338,12 +339,43 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         </button>
       </span>
     );
+  if (h.brett === "")
+    return (
+      <span
+        className="kopf-lauf"
+        role="group"
+        data-testid="status-halten"
+        title="Der Tutor antwortet im Hintergrund, du kannst weiterreden"
+      >
+        <button
+          type="button"
+          className="kopf-knopf"
+          onClick={(e) => {
+            halten.zeige();
+            onWaehle("tutor");
+            loseFokus(e);
+          }}
+        >
+          {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : null}
+          <span role="status">{HALT_TEXT[h.art]}</span>
+        </button>
+        <button
+          type="button"
+          className="kopf-knopf"
+          aria-label="Vorbereitung abbrechen"
+          title="Vorbereitung abbrechen"
+          onClick={() => freiSteuerung.abbrechen(h.id)}
+        >
+          ×
+        </button>
+      </span>
+    );
   return (
     <button
       type="button"
       className="kopf-lauf"
       data-testid="status-halten"
-      title={h.brett === "" ? "Der Tutor antwortet im Hintergrund, du kannst weiterreden" : "Du kannst weggehen, ich sage Bescheid"}
+      title="Du kannst weggehen, ich sage Bescheid"
       onClick={(e) => {
         halten.zeige();
         onWaehle("tutor");

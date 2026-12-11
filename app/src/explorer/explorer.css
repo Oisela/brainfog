@@ -297,13 +297,46 @@
   scrollbar-gutter: stable;
   padding: var(--s3) var(--s4) var(--explorer-unten);
 }
-/* A PDF fills the whole height and scrolls through its pages on its own. */
+.explorer-fehler {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+.explorer-fehler > .fehler {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.explorer-fehler-zu {
+  flex: none;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-color: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+.explorer-fehler-zu:hover {
+  color: var(--ink);
+}
+/* A PDF fills the remaining height and scrolls through its pages on its own. */
 .explorer-inhalt:has(> .pdf-fenster) {
+  display: flex;
+  flex-direction: column;
   padding: 0;
   overflow: hidden;
 }
+.explorer-inhalt:has(> .pdf-fenster) > .explorer-fehler {
+  flex: none;
+  margin: var(--s3) var(--s4) 0;
+}
 .explorer-inhalt > .pdf-fenster {
-  height: 100%;
+  flex: 1;
   min-height: 0;
   border: 0;
   border-radius: 0;

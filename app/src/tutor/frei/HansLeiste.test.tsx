@@ -1419,4 +1419,18 @@ describe("Hans' bar", () => {
     expect(verlaufEl.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
     expect(verlaufEl.textContent).not.toContain("schlecht markiert");
   });
+
+  it("keeps || enabled during free background preparation and cancels it without pausing the board (#1747)", async () => {
+    const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
+    zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: null, hintergrund: "bg-1" };
+    await zeige(null, "dateien");
+    const stopp = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(stopp).not.toBeNull();
+    expect(stopp.disabled).toBe(false);
+
+    await act(async () => stopp.click());
+    expect(abbrechen).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(false);
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).toBeNull();
+  });
 });

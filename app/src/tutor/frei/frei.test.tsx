@@ -15,6 +15,7 @@ import { statusZeile } from "./HansLeiste";
 import { hoereVorlagen } from "../anfrage";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
+import { halten } from "../../brett/halten";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
@@ -461,6 +462,39 @@ describe("Abbrechen", () => {
     fertig("Abgebrochen.");
     expect(await laufend).toBe(false);
     expect(s.zustand().zeile).toBe("Abgebrochen.");
+  });
+
+  it("bricht auch eine freie Hintergrund-Vorbereitung sauber ab (#1747)", async () => {
+    const abbrechen = vi.fn(async () => {});
+    let abbrecheVorbereitung: (e: unknown) => void = () => {};
+    const s = new FreiSteuerung(
+      api({
+        hintergrundAnsage: async () => "Das dauert einen Moment.",
+        vorbereiten: () => new Promise((_, nein) => (abbrecheVorbereitung = nein)),
+        abbrechen,
+      }),
+    );
+    try {
+      await s.lade();
+      const lauf = s.frage("Erkläre den Satz von Gauß ausführlich", KONTEXT);
+      await tick();
+
+      const id = s.zustand().hintergrund;
+      expect(typeof id).toBe("string");
+      expect(s.laeuft()).toBe(false);
+      expect(halten.zustand()).toMatchObject({ id, brett: "", art: "laeuft" });
+
+      s.abbrechen();
+      expect(abbrechen).toHaveBeenCalledWith(id);
+
+      abbrecheVorbereitung("Abgebrochen.");
+      expect(await lauf).toBe(false);
+      expect(s.zustand().hintergrund).toBeNull();
+      expect(s.zustand().zeile).toBe("Abgebrochen.");
+      expect(halten.zustand()).toBeNull();
+    } finally {
+      halten.leere();
+    }
   });
 });
 

@@ -245,6 +245,14 @@ pub(crate) fn lauf_tutor(id: Option<&str>) -> Arc<TutorState> {
 
 /// The run is put away: what still runs in it ends, and its state is gone.
 pub(crate) fn lauf_beenden(id: &str) {
+    if let Some(lauf) = FREIE_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id)
+    {
+        lauf.abbruch.send_replace(true);
+        lauf.tutor.frei_abbrechen();
+    }
     let eigener = LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     if let Some(t) = eigener {
         t.frei_abbrechen();
@@ -499,25 +507,104 @@ pub fn tutor_hintergrund_ansage(frage: String) -> Option<String> {
     vorbereitung::hintergrund_ansage(&frage).map(str::to_string)
 }
 
-struct FreiLaufGuard(Option<(Vault, String)>);
+struct FreiVorbereitungLauf {
+    tutor: Arc<TutorState>,
+    abbruch: tokio::sync::watch::Sender<bool>,
+}
+
+/// BG2 (#1747): running free background preparations (`Was::Frage`) tracked apart from lessons/
+/// exercises so `tutor_frei_abbrechen` stops only free runs without disturbing `Was::Lektion`.
+static FREIE_LAEUFE: LazyLock<Mutex<HashMap<String, Arc<FreiVorbereitungLauf>>>> =
+    LazyLock::new(Default::default);
+
+fn frei_lauf_registrieren(id: &str, tutor: &Arc<TutorState>) -> Arc<FreiVorbereitungLauf> {
+    let (abbruch, _) = tokio::sync::watch::channel(false);
+    let eintrag = Arc::new(FreiVorbereitungLauf {
+        tutor: Arc::clone(tutor),
+        abbruch,
+    });
+    FREIE_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string(), Arc::clone(&eintrag));
+    eintrag
+}
+
+fn frei_lauf_entfernen(id: &str) {
+    FREIE_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
+}
+
+/// Signals one free background preparation (or all running ones when `id` is `None`) to stop.
+pub(crate) fn frei_vorbereitungen_abbrechen(id: Option<&str>) -> bool {
+    let ziele: Vec<Arc<FreiVorbereitungLauf>> = {
+        let alle = FREIE_LAEUFE.lock().unwrap_or_else(|e| e.into_inner());
+        match id {
+            Some(id) => alle.get(id).cloned().into_iter().collect(),
+            None => alle.values().cloned().collect(),
+        }
+    };
+    if ziele.is_empty() {
+        return false;
+    }
+    for lauf in ziele {
+        lauf.abbruch.send_replace(true);
+        lauf.tutor.frei_abbrechen();
+    }
+    true
+}
+
+struct FreiLaufGuard {
+    lauf_id: String,
+    vault_lauf: Option<(Vault, String)>,
+}
 
 impl FreiLaufGuard {
-    fn neu(vault: &Vault, id: Option<&str>) -> Self {
-        Self(id.map(|id| (vault.clone(), id.to_string())))
+    fn neu(vault: &Vault, lauf_id: &str, id: Option<&str>) -> Self {
+        Self {
+            lauf_id: lauf_id.to_string(),
+            vault_lauf: id.map(|id| (vault.clone(), id.to_string())),
+        }
     }
 
     fn nimm(&mut self) {
-        self.0 = None;
+        self.vault_lauf = None;
+        frei_lauf_entfernen(&self.lauf_id);
     }
 }
 
 impl Drop for FreiLaufGuard {
     fn drop(&mut self) {
-        if let Some((vault, id)) = self.0.take() {
+        frei_lauf_entfernen(&self.lauf_id);
+        if let Some((vault, id)) = self.vault_lauf.take() {
             lauf_weg(&vault, Some(&id));
             lauf_beenden(&id);
         }
     }
+}
+
+async fn frei_vorbereitung_ausfuehren(
+    frist: std::time::Duration,
+    tutor: &TutorState,
+    abbruch: &mut tokio::sync::watch::Receiver<bool>,
+    runde: impl std::future::Future<Output = Result<FreiErgebnis, String>>,
+) -> Result<FreiErgebnis, String> {
+    if *abbruch.borrow() {
+        tutor.frei_abbrechen();
+        return Err(crate::tutor_frei::ABGEBROCHEN.into());
+    }
+    let abbrechbar = async {
+        tokio::select! {
+            r = runde => r,
+            Ok(_) = abbruch.wait_for(|&v| v) => {
+                tutor.frei_abbrechen();
+                Err(crate::tutor_frei::ABGEBROCHEN.into())
+            }
+        }
+    };
+    bis_frist(frist, abbrechbar, || tutor.frei_abbrechen()).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -572,8 +659,13 @@ pub async fn tutor_frei_vorbereiten(
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
     let id = vorbereitung.clone();
+    let lauf_id = id
+        .clone()
+        .unwrap_or_else(|| lern_core::Id::new().to_string());
     let tutor = lauf_tutor(vorbereitung.as_deref());
-    let mut schutz = FreiLaufGuard::neu(&vault, id.as_deref());
+    let eintrag = frei_lauf_registrieren(&lauf_id, &tutor);
+    let mut abbruch = eintrag.abbruch.subscribe();
+    let mut schutz = FreiLaufGuard::neu(&vault, &lauf_id, id.as_deref());
     // The talk he has open gets the announcement now and the answer later, so both stay in it and
     // the tutor knows them on his next turn (a reload of the chat shows the same).
     let stand = offen.frei_stand.load(std::sync::atomic::Ordering::SeqCst);
@@ -605,7 +697,7 @@ pub async fn tutor_frei_vorbereiten(
         true,
         Zweck::Vorbereiten,
     );
-    let r = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await;
+    let r = frei_vorbereitung_ausfuehren(VORBEREITEN_FRIST, &tutor, &mut abbruch, runde).await;
     schutz.nimm();
     frei_vorbereitung_abschliessen(
         &vault,
@@ -1140,5 +1232,100 @@ mod tests {
             .unwrap()
             .iter()
             .all(|o| o.id != err_id));
+    }
+
+    /// #1747: cancelling a free background preparation (`Was::Frage`) stops its pending future,
+    /// clears `FREIE_LAEUFE`/`LAEUFE`/`vb_*`, and leaves unrelated lesson runs in `LAEUFE` intact.
+    #[test]
+    fn free_background_preparation_can_be_cancelled_while_leaving_lessons_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let bg_id = lern_core::Id::new().to_string();
+        let lektion_id = lern_core::Id::new().to_string();
+        let bg_tutor = lauf_tutor(Some(&bg_id));
+        let lektion_tutor = lauf_tutor(Some(&lektion_id));
+        let mut bg_rx = bg_tutor.frei_abbruch.subscribe();
+        let mut lektion_rx = lektion_tutor.frei_abbruch.subscribe();
+
+        let lauf = Lauf::beginnt(
+            &v,
+            Some(bg_id.clone()),
+            Was::Frage,
+            &serde_json::json!({ "frage": "Erkläre Feldlinien" }),
+        )
+        .unwrap();
+        let eintrag = frei_lauf_registrieren(&bg_id, &bg_tutor);
+        let mut abbruch = eintrag.abbruch.subscribe();
+        let mut schutz = FreiLaufGuard::neu(&v, &bg_id, Some(&bg_id));
+
+        let erg = tauri::async_runtime::block_on(async {
+            let fut = frei_vorbereitung_ausfuehren(
+                VORBEREITEN_FRIST,
+                &bg_tutor,
+                &mut abbruch,
+                std::future::pending::<Result<FreiErgebnis, String>>(),
+            );
+            tokio::pin!(fut);
+            assert!(frei_vorbereitungen_abbrechen(Some(&bg_id)));
+            (&mut fut).await
+        });
+        assert_eq!(erg.as_ref().unwrap_err(), crate::tutor_frei::ABGEBROCHEN);
+        assert!(bg_rx.has_changed().unwrap());
+        assert!(!lektion_rx.has_changed().unwrap());
+        let _ = (bg_rx.borrow_and_update(), lektion_rx.borrow_and_update());
+
+        schutz.nimm();
+        let offen = TutorState::default();
+        let stand = offen.frei_stand.load(Ordering::SeqCst);
+        frei_vorbereitung_abschliessen(
+            &v,
+            &offen,
+            stand,
+            jetzt,
+            "Erkläre Feldlinien",
+            &lauf,
+            Some(&bg_id),
+            &erg,
+        )
+        .unwrap();
+        assert!(!frei_vorbereitungen_abbrechen(Some(&bg_id)));
+        assert!(vorbereitung::offene(&v, prozess(), jetzt)
+            .unwrap()
+            .iter()
+            .all(|o| o.id != bg_id));
+        assert!(!Arc::ptr_eq(&bg_tutor, &lauf_tutor(Some(&bg_id))));
+        assert!(Arc::ptr_eq(&lektion_tutor, &lauf_tutor(Some(&lektion_id))));
+
+        // Dropping the guard mid-flight (before completion) also cleans up Vault + registries.
+        let drop_id = lern_core::Id::new().to_string();
+        let drop_tutor = lauf_tutor(Some(&drop_id));
+        let _drop_lauf = Lauf::beginnt(
+            &v,
+            Some(drop_id.clone()),
+            Was::Frage,
+            &serde_json::json!({ "frage": "Mit `None` abbrechen" }),
+        )
+        .unwrap();
+        let drop_eintrag = frei_lauf_registrieren(&drop_id, &drop_tutor);
+        let mut drop_abbruch = drop_eintrag.abbruch.subscribe();
+        assert!(frei_vorbereitungen_abbrechen(None));
+        let vor_start = tauri::async_runtime::block_on(frei_vorbereitung_ausfuehren(
+            VORBEREITEN_FRIST,
+            &drop_tutor,
+            &mut drop_abbruch,
+            std::future::pending::<Result<FreiErgebnis, String>>(),
+        ));
+        assert_eq!(vor_start.unwrap_err(), crate::tutor_frei::ABGEBROCHEN);
+        drop(FreiLaufGuard::neu(&v, &drop_id, Some(&drop_id)));
+        assert!(!frei_vorbereitungen_abbrechen(Some(&drop_id)));
+        assert!(vorbereitung::offene(&v, prozess(), jetzt)
+            .unwrap()
+            .iter()
+            .all(|o| o.id != drop_id));
+        lauf_beenden(&bg_id);
+        lauf_beenden(&lektion_id);
     }
 }

@@ -144,8 +144,8 @@ export interface FreiApi {
   vorhabenVerwerfen(id: string): Promise<void>;
   blattLesen(datei: BlattDatei): Promise<BlattGelesen>;
   blattEintragen(schluessel: string, wahl: BlattWahl): Promise<BlattEingetragen>;
-  /** Ends a running question on the Claude subscription. */
-  abbrechen(): Promise<void>;
+  /** Ends a running question (or a specific free background preparation) on the tutor. */
+  abbrechen(vorbereitung?: string): Promise<void>;
 }
 
 export const tauriFreiApi: FreiApi = {
@@ -170,5 +170,5 @@ export const tauriFreiApi: FreiApi = {
   vorhabenVerwerfen: (id) => invoke<void>("tutor_vorhaben_verwerfen", { id }),
   blattLesen: (datei) => invoke<BlattGelesen>("tutor_blatt_lesen", { datei }),
   blattEintragen: (schluessel, wahl) => invoke<BlattEingetragen>("tutor_blatt_eintragen", { schluessel, wahl }),
-  abbrechen: () => invoke<void>("tutor_frei_abbrechen"),
+  abbrechen: (vorbereitung) => invoke<void>("tutor_frei_abbrechen", { vorbereitung: vorbereitung ?? null }),
 };

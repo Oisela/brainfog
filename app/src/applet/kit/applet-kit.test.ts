@@ -13,16 +13,16 @@ type Msg = Record<string, unknown>;
 let gesendet: Msg[];
 let eltern: { postMessage: (n: Msg, o: string) => void };
 
-// The kit registers a window listener per start; drop them so tests do not hear each other.
-const listener: EventListener[] = [];
+// The kit registers window listeners per start; drop them so tests do not hear each other.
+const listener: [string, EventListener][] = [];
 
 function startKit(meta: unknown = testFeder.meta, extra: Record<string, unknown> = {}): void {
   // A second start in the same test (Kit 2 tests with their own meta) replaces the first kit.
-  for (const l of listener.splice(0)) window.removeEventListener("message", l);
+  for (const [typ, l] of listener.splice(0)) window.removeEventListener(typ, l);
   document.body.innerHTML = "";
   const original = window.addEventListener.bind(window);
   window.addEventListener = ((typ: string, l: EventListener, o?: unknown) => {
-    if (typ === "message") listener.push(l);
+    if (typ === "message" || typ === "keydown") listener.push([typ, l]);
     original(typ, l, o as boolean);
   }) as typeof window.addEventListener;
   delete (window as unknown as Record<string, unknown>).Kit;
@@ -67,7 +67,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
-  for (const l of listener.splice(0)) window.removeEventListener("message", l);
+  for (const [typ, l] of listener.splice(0)) window.removeEventListener(typ, l);
 });
 
 describe("init", () => {
@@ -595,5 +595,40 @@ describe("bild (BUEHNE-8)", () => {
     vomHost({ typ: "bild", nr: 7 });
     vomHost({ typ: "bild" }); // no nr: no answer
     expect(gesendet).toEqual([{ protokoll: 1, typ: "bild", nr: 7, png: "data:image/png;base64,1568x500" }]);
+  });
+});
+
+describe("taste (#1765)", () => {
+  it("forwards Escape and Alt+T to the parent frame unless consumed or in fullscreen", () => {
+    gesendet = [];
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    vi.runAllTimers();
+    expect(gesendet).toContainEqual({ protokoll: 1, typ: "taste", taste: "Escape" });
+
+    gesendet = [];
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", altKey: true, cancelable: true }));
+    vi.runAllTimers();
+    expect(gesendet).toContainEqual({ protokoll: 1, typ: "taste", taste: "Alt+T" });
+
+    // An Escape already handled inside the applet is not forwarded.
+    gesendet = [];
+    const e = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    e.preventDefault();
+    window.dispatchEvent(e);
+    vi.runAllTimers();
+    expect(gesendet).toEqual([]);
+
+    // In fullscreen, Escape leaves fullscreen instead of closing the host stage.
+    const desc = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => document.documentElement });
+    try {
+      gesendet = [];
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      vi.runAllTimers();
+      expect(gesendet).toEqual([]);
+    } finally {
+      if (desc) Object.defineProperty(document, "fullscreenElement", desc);
+      else delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
   });
 });

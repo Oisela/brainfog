@@ -34,6 +34,8 @@ export interface FreiZustand {
   zeile: string | null;
   /** The model that answered the last question (MA1). */
   meldung?: Modellmeldung | null;
+  /** Active free background preparation ID (`tutor_frei_vorbereiten`), if one is running. */
+  hintergrund?: string | null;
   /** `zeile` is only a hint or warning, not a failure. */
   hinweis?: boolean;
 }
@@ -60,6 +62,8 @@ export class FreiSteuerung {
   private lauscher = new Set<() => void>();
   /** Counts the questions: one cut off by the next leaves the state to that one. */
   private lauf = 0;
+  /** Running BG2 background preparation IDs in start order. */
+  private hintergrundLaeufe = new Set<string>();
 
   constructor(private readonly api: FreiApi) {}
 
@@ -171,6 +175,10 @@ export class FreiSteuerung {
     }
   }
 
+  private naechsterHintergrund(): string | null {
+    return [...this.hintergrundLaeufe].at(-1) ?? null;
+  }
+
   /**
    * BG2: a bigger question without a board runs in a run of its own. The tutor's announcement
    * stands in the talk at once and the input stays free; „bereitet vor“ stands in the status bar
@@ -180,11 +188,15 @@ export class FreiSteuerung {
     const id = neueId();
     const dazu = (f: string, antwort: string) =>
       this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage: f, antwort }] };
-    this.setze({ stand: dazu(frage, ansage), zeile: null, meldung: null });
+    this.hintergrundLaeufe.add(id);
+    this.setze({ hintergrund: id, stand: dazu(frage, ansage), zeile: null, meldung: null });
     halten.hintergrund(id);
     try {
       const a = await this.api.vorbereiten(id, frage, kontext);
+      this.hintergrundLaeufe.delete(id);
+      halten.hintergrundEnde(id);
       this.setze({
+        hintergrund: this.naechsterHintergrund(),
         stand: dazu(`Fertig: ${frage}`, a.text),
         karten: a.karten,
         vorhaben: [...this.z.vorhaben, ...a.vorhaben],
@@ -195,17 +207,31 @@ export class FreiSteuerung {
       await this.lade();
       return true;
     } catch (e) {
-      this.setze({ zeile: text(e) });
+      this.hintergrundLaeufe.delete(id);
+      halten.hintergrundEnde(id);
+      this.setze({ hintergrund: this.naechsterHintergrund(), zeile: text(e) });
       await this.lade();
       return false;
     } finally {
+      if (this.hintergrundLaeufe.delete(id)) {
+        this.setze({ hintergrund: this.naechsterHintergrund() });
+      }
       halten.hintergrundEnde(id);
     }
   }
 
-  /** The question in flight ends with its own calm line. */
-  abbrechen(): void {
-    if (this.z.frage !== null) void this.api.abbrechen().catch(() => {});
+  /** The question (or free background preparation) in flight ends with its own calm line. */
+  abbrechen(id?: string): void {
+    if (id !== undefined) {
+      if (this.hintergrundLaeufe.has(id)) void this.api.abbrechen(id).catch(() => {});
+      return;
+    }
+    if (this.z.frage !== null) {
+      void this.api.abbrechen().catch(() => {});
+      return;
+    }
+    const hintergrundId = this.z.hintergrund;
+    if (hintergrundId) void this.api.abbrechen(hintergrundId).catch(() => {});
   }
 
   async leeren(): Promise<void> {
