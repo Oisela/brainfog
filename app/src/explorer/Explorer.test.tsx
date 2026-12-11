@@ -1082,4 +1082,54 @@ describe("Explorer", () => {
     expect(a.textLesen).toHaveBeenCalledWith("a", ohneKopf.kennung);
     expect(wurzel.querySelector(".cm-editor")).not.toBeNull();
   });
+
+  it("shows a real error instead of 'kein Whiteboard' when textLesen fails and opens .whiteboard on dblclick even before art is set (#1691)", async () => {
+    const a = api({ "id-T3/Whiteboards/Ungeordnet.whiteboard": '{"brett":"B1","schema":1}' });
+    const b = await a.baum("a");
+    b.dateien = [
+      ...b.dateien,
+      {
+        ...datei("T3/Whiteboards/Ungeordnet.whiteboard"),
+        kennung: "id-T3/Whiteboards/Ungeordnet.whiteboard",
+        art: null,
+        cortex: "T3",
+      },
+      {
+        ...datei("T3/Whiteboards/Defekt.whiteboard"),
+        kennung: "id-T3/Whiteboards/Defekt.whiteboard",
+        art: "whiteboard",
+        cortex: "T3",
+      },
+    ];
+    b.ordner = [...b.ordner, "T3/Whiteboards"];
+    a.baum.mockResolvedValue(b);
+    a.textLesen.mockImplementation(async (_v: string, d: string) => {
+      if (d === "id-T3/Whiteboards/Defekt.whiteboard") throw new Error("Lesen fehlgeschlagen");
+      return '{"brett":"B1","schema":1}';
+    });
+    const geheZu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <Explorer api={a} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick(knopf("T3"));
+    await klick(knopf("Whiteboards"));
+
+    await klick(knopf("Defekt.whiteboard"));
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Lesen fehlgeschlagen");
+    expect(wurzel.textContent).not.toContain("kein Whiteboard");
+
+    await act(async () => {
+      knopf("Ungeordnet.whiteboard").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    await warte(10);
+    expect(a.brettOeffnen).toHaveBeenCalledWith("B1");
+    expect(geheZu).toHaveBeenCalledWith("tutor");
+  });
 });

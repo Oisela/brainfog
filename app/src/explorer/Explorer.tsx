@@ -528,7 +528,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             }}
             onDragEnd={zugEnde}
             onClick={() => oeffne(vault, d)}
-            onDoubleClick={() => d.da && d.art === "whiteboard" && void brettOeffnen(vault, d)}
+            onDoubleClick={() =>
+              d.da &&
+              (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
+              void brettOeffnen(vault, d)
+            }
           >
             <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
             {name}

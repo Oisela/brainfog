@@ -35,7 +35,37 @@ export interface StrukturStand {
   aufgabeKurz?: string | null;
 }
 
+export interface WbSpur {
+  id: string;
+  art: "stift" | "zeigen";
+  punkte: Array<{ x: number; y: number }>;
+}
+
+export interface WbPfeil {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface WbNotiz {
+  id: string;
+  art: "text" | "formel";
+  x: number;
+  y: number;
+  inhalt: string;
+}
+
+export interface WbZeichnungen {
+  pos: Record<string, { x: number; y: number }>;
+  spuren: WbSpur[];
+  pfeile: WbPfeil[];
+  notizen: WbNotiz[];
+}
+
 const SPEICHER_KEY = "brainfog.strukturStand";
+const WB_SPEICHER_KEY = "brainfog.wbZeichnungen";
 
 const LEER: StrukturStand = {
   modus: null,
@@ -85,10 +115,33 @@ function speichereStand(s: StrukturStand) {
   }
 }
 
+function liesWbZeichnungen(): Record<string, WbZeichnungen> {
+  try {
+    if (typeof sessionStorage === "undefined") return {};
+    const roh = sessionStorage.getItem(WB_SPEICHER_KEY);
+    if (!roh) return {};
+    const p = JSON.parse(roh) as Record<string, WbZeichnungen>;
+    return p && typeof p === "object" ? p : {};
+  } catch {
+    return {};
+  }
+}
+
+function speichereWbZeichnungen(w: Record<string, WbZeichnungen>) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (Object.keys(w).length === 0) sessionStorage.removeItem(WB_SPEICHER_KEY);
+    else sessionStorage.setItem(WB_SPEICHER_KEY, JSON.stringify(w));
+  } catch {
+    // Storage unavailable in restricted contexts; in-memory state still works.
+  }
+}
+
 type Hoerer = () => void;
 const hoerer = new Set<Hoerer>();
 
 let stand: StrukturStand = liesGespeichert();
+let wbZeichnungen: Record<string, WbZeichnungen> = liesWbZeichnungen();
 
 function melde() {
   speichereStand(stand);
@@ -127,7 +180,22 @@ export const strukturBus = {
   /** Reloads persisted anchor state from sessionStorage (e.g. after a view remount or in tests). */
   neuLaden() {
     stand = liesGespeichert();
+    wbZeichnungen = liesWbZeichnungen();
     for (const h of hoerer) h();
+  },
+  wbStand(schluessel: string): WbZeichnungen | null {
+    return wbZeichnungen[schluessel] ?? null;
+  },
+  setzeWbStand(schluessel: string, wert: WbZeichnungen | null) {
+    if (!wert) {
+      if (!(schluessel in wbZeichnungen)) return;
+      const neu = { ...wbZeichnungen };
+      delete neu[schluessel];
+      wbZeichnungen = neu;
+    } else {
+      wbZeichnungen = { ...wbZeichnungen, [schluessel]: wert };
+    }
+    speichereWbZeichnungen(wbZeichnungen);
   },
   setzeKontext(daten: {
     brettId?: string | null;
@@ -226,6 +294,8 @@ export const strukturBus = {
     melde();
   },
   schliesse() {
+    wbZeichnungen = {};
+    speichereWbZeichnungen(wbZeichnungen);
     if (stand.modus === null && !stand.pausiert) {
       speichereStand(LEER);
       return;

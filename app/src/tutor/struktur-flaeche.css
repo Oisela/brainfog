@@ -847,7 +847,7 @@
   gap: 0.375rem;
 }
 
-.sf-lb-ausschnitt canvas {
+.sf-lb-ausschnitt canvas:not([hidden]) {
   width: 100%;
   height: auto;
   display: block;
@@ -1158,6 +1158,21 @@
   fill: var(--muted);
   font-family: var(--mono);
   font-size: 0.75rem;
+}
+
+.sf-wb-kante-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: var(--z-leiste);
+  padding: 0.125rem 0.4375rem;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .sf-wb-pfeil-fill {

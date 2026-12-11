@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { EchteKachelVorschau } from "../../gehirn/werkstatt/EchteKachelVorschau";
@@ -230,6 +230,13 @@ function EchteTutorMaus({
  * - Voice/Focus toggle (`Fokus`) that shrinks the chat below so the tile fills the column while talking
  */
 export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; kontext?: string }) {
+  const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+  const aktiveLektion = strukturStand.modus === "lektion" || strukturStand.modus === "mindmap";
+  const aktiveUebung = strukturStand.modus === "uebung" || strukturStand.modus === "uebung_mindmap";
+  const strukturAktiv = aktiveLektion || aktiveUebung;
+  const kontextLabel =
+    stand.kontextLabel ?? (kontext === "tutor" && strukturAktiv ? (aktiveLektion ? "Lektion" : "Übung") : undefined);
+
   const [hoehe, setHoehe] = useState<number>(ladeHoehe);
   const [uebernommenHinweis, setUebernommenHinweis] = useState(false);
   const buehneRef = useRef<HTMLElement>(null);
@@ -302,78 +309,82 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
       style={{ "--hans-kachel-h": `${hoehe}%` } as CSSProperties}
     >
       <header className="hans-kachel-kopf">
-        <div className="hans-kachel-titelgruppe">
-          {stand.kontextLabel && <span className="hans-kachel-kontext">{stand.kontextLabel}</span>}
-          <strong className="hans-kachel-titel">{akt.titel}</strong>
-          <span className="hans-kachel-zaehler">
-            {stand.index + 1} / {gesamt}
-          </span>
-        </div>
-        <div className="hans-kachel-aktionen">
-          {aktZeiger && (
+        <div className="hans-kachel-kopf-oben">
+          <div className="hans-kachel-titelgruppe">
+            {kontextLabel && <span className="hans-kachel-kontext">{kontextLabel}</span>}
+            <span className="hans-kachel-zaehler">
+              {stand.index + 1} / {gesamt}
+            </span>
+          </div>
+          <div className="hans-kachel-aktionen">
+            {aktZeiger && (
+              <button
+                type="button"
+                className="hans-kachel-pill aktiv"
+                title="Tutor-Maus stoppen"
+                onClick={() => hansKachelBus.setzeZeiger(null, kontext)}
+              >
+                ■ Stop
+              </button>
+            )}
+            {kontext === "tutor" && aktiveLektion && (
+              <button
+                type="button"
+                className={`hans-kachel-pill${uebernommenHinweis ? " aktiv" : ""}`}
+                title="Diese temporäre Tafel-Kachel unten in das aktive Kapitel der Lektion übernehmen"
+                onClick={() => {
+                  const vorlageMap: Record<string, string> = {
+                    funktion: "funktion-regler",
+                    brewster: "geometrie-schnitt",
+                    loesung: "herleitung-fluss",
+                    merksatz: "vergleich-zwei-faelle",
+                  };
+                  strukturBus.uebernehmeVonTafel({
+                    titel: akt.titel,
+                    vorlageKey: vorlageMap[akt.art] ?? "geometrie-schnitt",
+                    quelleHinweis: "Von temporärer Tafel übernommen",
+                  });
+                  setUebernommenHinweis(true);
+                  window.setTimeout(() => setUebernommenHinweis(false), 1800);
+                }}
+              >
+                {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}
+              </button>
+            )}
             <button
               type="button"
-              className="hans-kachel-pill aktiv"
-              title="Tutor-Maus stoppen"
-              onClick={() => hansKachelBus.setzeZeiger(null, kontext)}
+              className="hans-kachel-mini"
+              aria-label="Vorherige Kachel"
+              title="Zurück"
+              disabled={stand.index <= 0}
+              onClick={() => hansKachelBus.waehle(stand.index - 1, kontext)}
             >
-              ■ Stop
+              ‹
             </button>
-          )}
-          {kontext === "tutor" && (
             <button
               type="button"
-              className={`hans-kachel-pill${uebernommenHinweis ? " aktiv" : ""}`}
-              title="Diese temporäre Tafel-Kachel unten in das aktive Kapitel der Lektion übernehmen"
-              onClick={() => {
-                const vorlageMap: Record<string, string> = {
-                  funktion: "funktion-regler",
-                  brewster: "geometrie-schnitt",
-                  loesung: "herleitung-fluss",
-                  merksatz: "vergleich-zwei-faelle",
-                };
-                strukturBus.uebernehmeVonTafel({
-                  titel: akt.titel,
-                  vorlageKey: vorlageMap[akt.art] ?? "geometrie-schnitt",
-                  quelleHinweis: "Von temporärer Tafel übernommen",
-                });
-                setUebernommenHinweis(true);
-                window.setTimeout(() => setUebernommenHinweis(false), 1800);
-              }}
+              className="hans-kachel-mini"
+              aria-label="Nächste Kachel"
+              title="Weiter"
+              disabled={stand.index >= gesamt - 1}
+              onClick={() => hansKachelBus.waehle(stand.index + 1, kontext)}
             >
-              {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}
+              ›
             </button>
-          )}
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Vorherige Kachel"
-            title="Zurück"
-            disabled={stand.index <= 0}
-            onClick={() => hansKachelBus.waehle(stand.index - 1, kontext)}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Nächste Kachel"
-            title="Weiter"
-            disabled={stand.index >= gesamt - 1}
-            onClick={() => hansKachelBus.waehle(stand.index + 1, kontext)}
-          >
-            ›
-          </button>
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Kachel-Bühne schließen"
-            title="Tafel schließen"
-            onClick={() => hansKachelBus.schliesse(kontext)}
-          >
-            ×
-          </button>
+            <button
+              type="button"
+              className="hans-kachel-mini"
+              aria-label="Kachel-Bühne schließen"
+              title="Tafel schließen"
+              onClick={() => hansKachelBus.schliesse(kontext)}
+            >
+              ×
+            </button>
+          </div>
         </div>
+        <strong className="hans-kachel-titel" title={akt.titel}>
+          {akt.titel}
+        </strong>
       </header>
 
       <div className="hans-kachel-mitte">
