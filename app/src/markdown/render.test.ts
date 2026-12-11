@@ -55,6 +55,27 @@ describe("Formeln", () => {
     expect(html).toContain("<em>kursiv</em>");
   });
 
+  it("keeps unclosed __, _, * or ~~ before inline math from breaking KaTeX (#1708)", () => {
+    for (const quelle of [
+      "__unclosed $\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx$",
+      "_unclosed $\\int_{-\\infty}^{\\infty} f(x)\\,dx$",
+      "*unclosed $a * b$",
+      "~~unclosed $\\tilde{a} ~~ b$",
+    ]) {
+      const html = renderMarkdown(quelle);
+      expect(html, quelle).toContain('class="katex"');
+      expect(html, quelle).not.toContain(FEHLER);
+      expect(html, quelle).not.toContain("<em>");
+      expect(html, quelle).not.toContain("<del>");
+    }
+    const bold = renderMarkdown("__fett $\\int_{-\\infty}^{\\infty} dx$__");
+    expect(bold).toContain("<strong>");
+    expect(bold).toContain('class="katex"');
+    const klammern = renderMarkdown("__unclosed \\(\\int_{-\\infty}^{\\infty} dx\\)", { latexKlammern: true });
+    expect(klammern).toContain('class="katex"');
+    expect(klammern).not.toContain("<em>");
+  });
+
   it("treats $ in code spans and code blocks as text", () => {
     const span = renderMarkdown("Schreibe `$x$` und `$$y$$`.");
     expect(span).toContain("<code>$x$</code>");

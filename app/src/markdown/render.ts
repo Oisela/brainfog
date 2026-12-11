@@ -1,5 +1,5 @@
 import katex, { type KatexOptions } from "katex";
-import { Marked, type Tokens, type TokenizerAndRendererExtension } from "marked";
+import { Marked, Tokenizer, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import { dateiname, istAnhangPfad } from "../bild/bild";
 import { MAKROS } from "../latex-makros";
 import { LruCache } from "./cache";
@@ -118,6 +118,31 @@ const TEIL_MUSTER_LATEX = new RegExp(
   "g",
 );
 const BLOCK = /^ {0,3}\$\$[ \t]*\n?((?:[^$]|\$(?!\$))+?)\n?[ \t]*\$\$[ \t]*(?:\n|$)/;
+// Mask math spans at equal length when marked scans for emphasis/strikethrough delimiters so an
+// unclosed `_`/`__`/`*`/`~~` before inline math cannot pair with symbols inside `$...$` (#1708).
+const MASKE_BASIS = String.raw`(\`+)[\s\S]*?\1|\\(?:\\|\$)`;
+const MASKE_MATH = new RegExp(`${MASKE_BASIS}|${TEIL_MUSTER.source}`, "g");
+const MASKE_MATH_LATEX = new RegExp(`${MASKE_BASIS}|${TEIL_MUSTER_LATEX.source}`, "g");
+
+function maskeMatheFuerInline(src: string, maskedSrc: string, latexKlammern?: boolean): string {
+  if (!src.includes("$") && !(latexKlammern && (src.includes("\\(") || src.includes("\\[")))) {
+    return maskedSrc;
+  }
+  const basis = maskedSrc.length - src.length;
+  if (basis < 0) return maskedSrc;
+  const muster = latexKlammern ? MASKE_MATH_LATEX : MASKE_MATH;
+  const teile: string[] = [];
+  let pos = 0;
+  for (const m of src.matchAll(muster)) {
+    if (m[1] || m[0].length < 3) continue;
+    const start = basis + m.index;
+    teile.push(maskedSrc.slice(pos, start), `[${"a".repeat(m[0].length - 2)}]`);
+    pos = start + m[0].length;
+  }
+  if (pos === 0) return maskedSrc;
+  teile.push(maskedSrc.slice(pos));
+  return teile.join("");
+}
 
 /** A title or bar line cut into plain text and formulas (`$…$`, `$$…$$`; `\(...\)` and `\[...\]` only with `latexKlammern`). */
 export function formelTeile(text: string, latexKlammern = false): { formel: boolean; wert: string }[] {
@@ -215,9 +240,18 @@ function verweis(titelVon: RenderOptionen["titelVon"]): TokenizerAndRendererExte
 }
 
 export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
+  const latex = optionen.latexKlammern;
+  let maskCache: { roh: string; ab: number; wert: string } | null = null;
+  const maskiert = (src: string, maskedSrc: string): string => {
+    const ab = maskedSrc.length - src.length;
+    if (maskCache && maskCache.roh === maskedSrc && maskCache.ab <= ab) return maskCache.wert;
+    const wert = maskeMatheFuerInline(src, maskedSrc, latex);
+    maskCache = { roh: maskedSrc, ab, wert };
+    return wert;
+  };
   return new Marked({
     gfm: true,
-    extensions: [matheBlock, matheInline(optionen.latexKlammern), neuerBegriff, verweis(optionen.titelVon)],
+    extensions: [matheBlock, matheInline(latex), neuerBegriff, verweis(optionen.titelVon)],
     renderer: {
       html: ({ text: roh }) => esc(roh),
       link({ href, title, tokens }) {
@@ -235,6 +269,17 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
         istAnhangPfad(href)
           ? `<span class="anhang-bild" data-anhang="${esc(href)}" data-alt="${esc(alt)}">${esc(alt || dateiname(href))}</span>`
           : `<span class="gedaempft">${esc(alt)}</span>`,
+    },
+  }).use({
+    tokenizer: {
+      emStrong(src, maskedSrc, prevChar) {
+        if (src[0] !== "*" && src[0] !== "_") return undefined;
+        return Tokenizer.prototype.emStrong.call(this, src, maskiert(src, maskedSrc), prevChar);
+      },
+      del(src, maskedSrc, prevChar) {
+        if (src[0] !== "~") return undefined;
+        return Tokenizer.prototype.del.call(this, src, maskiert(src, maskedSrc), prevChar);
+      },
     },
   });
 }

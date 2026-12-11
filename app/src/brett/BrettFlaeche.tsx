@@ -52,6 +52,15 @@ const DOCK_RADIUS = 28;
 const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
 const anschluesse = ({ x, y, b, h }: Kiste): [number, number][] =>
   [[x + b / 2, y], [x + b, y + h / 2], [x + b / 2, y + h], [x, y + h / 2]];
+/** WebKit throws `NotFoundError` when `setPointerCapture` is called on a synthetic or ended pointer. */
+function fangeZeiger(el: Element | null | undefined, pointerId: number): void {
+  try {
+    el?.setPointerCapture?.(pointerId);
+  } catch {
+    // Synthetic or cancelled pointers carry no active OS capture.
+  }
+}
+
 /** Where grip `s` lies on box `k`, `t` world pixels thick: a corner square, or the edge between two corners. */
 const griffLage = (s: string, k: Kiste, t: number) => {
   const [left, width] = s.includes("w") ? [k.x - t / 2, t] : s.includes("e") ? [k.x + k.b - t / 2, t] : [k.x + t / 2, k.b - t];
@@ -782,7 +791,7 @@ export function BrettFlaeche({
     // Middle mouse button pans the surface and never triggers Linux primary-selection paste (0.7, Z5-A).
     if (e.button === 1) {
       e.preventDefault();
-      raum.current?.setPointerCapture?.(e.pointerId);
+      fangeZeiger(raum.current, e.pointerId);
       zeiger.current.set(e.pointerId, [e.clientX, e.clientY]);
       return;
     }
@@ -795,7 +804,7 @@ export function BrettFlaeche({
     if (griff && wz === "schieben" && aendern) {
       if (spurJetzt.current && !spurJetzt.current.fertig) return;
       e.preventDefault();
-      raum.current?.setPointerCapture?.(e.pointerId);
+      fangeZeiger(raum.current, e.pointerId);
       setWahl(null);
       const p: [number, number] = [Number(griff.getAttribute("cx")), Number(griff.getAttribute("cy"))];
       const vonSeite = ANSCHLUSS_SEITEN.find((s) => s === griff.dataset.seite);
@@ -805,7 +814,7 @@ export function BrettFlaeche({
     const gross = seite && wz === "schieben" && aendern ? elemente.find((x) => x.id === wahl) : undefined;
     if (seite && gross && griffe(gross).includes(seite)) {
       e.preventDefault();
-      raum.current?.setPointerCapture?.(e.pointerId);
+      fangeZeiger(raum.current, e.pointerId);
       const el = amPlatz(gross);
       const p = el as BrettLiegend & Partial<Box>;
       // A text without a width written is as wide as its content is drawn: `b` is the CSS width, and
@@ -825,7 +834,7 @@ export function BrettFlaeche({
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
     // Keep a double click on a note or a whiteboard tile targeted at its tile, even while the pointer is captured.
     const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard") ? ziel : raum.current;
-    fang?.setPointerCapture?.(e.pointerId);
+    fangeZeiger(fang, e.pointerId);
     druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
     if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
       // A second finger does not start a second stroke.
