@@ -355,6 +355,7 @@ export function BrettFlaeche({
   useEffect(() => () => waechst?.disconnect(), [waechst]);
   // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
   useLayoutEffect(() => {
+    let blattLaedt: MutationObserver | undefined;
     const messen = () => {
       const m = new Map<string, Kiste>();
       // A calculation or table still playing takes the room of all its lines, each as high as its
@@ -462,6 +463,13 @@ export function BrettFlaeche({
         const id = wartetBlatt.current;
         wartetBlatt.current = null;
         if (folgt.current && m.has(id) && wBlatt.querySelector(".lb-verdeckt")) zeige([id], false, m, passeKachel);
+      } else if (wBlatt) {
+        // The loaded sheet can have the same size as its placeholder.
+        blattLaedt = new MutationObserver(() => {
+          blattLaedt?.disconnect();
+          messen();
+        });
+        blattLaedt.observe(wBlatt, { attributes: true, attributeFilter: ["aria-busy"] });
       }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.
@@ -477,6 +485,7 @@ export function BrettFlaeche({
       }
     };
     messen();
+    return () => blattLaedt?.disconnect();
   }, [elemente, schriften]);
 
   // Reframe once when the „Verdeckt“ cover mounts or moves after measuring, so it stays in view beside the PDF and at 1000 px (0.8, F5, point 1).
