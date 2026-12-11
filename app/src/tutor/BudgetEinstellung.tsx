@@ -23,7 +23,7 @@ export function erneuertText(iso: string | null): string {
   if (!iso) return "";
   const [j, m, t] = iso.split("-").map(Number);
   const tag = new Date(j, m - 1, t, 12).toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "numeric" });
-  return ` Erneuert am ${tag}.`;
+  return ` Erneuert am ${tag.endsWith(".") ? tag : `${tag}.`}`;
 }
 
 const STIMME_ANBIETER = [
@@ -95,17 +95,23 @@ export function BudgetEinstellung() {
   async function speichere(betrag: string, zr: BudgetZeitraum | null) {
     const usd = budgetAusEingabe(betrag);
     if (usd === null) {
+      setZeitraum(vorher.zeitraum);
       setMeldung({ text: "Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 12,50.", fehler: true });
       return;
     }
-    if (usd === vorher.budget_usd && zr === vorher.zeitraum) return;
+    if (usd === vorher.budget_usd && zr === vorher.zeitraum) {
+      setZeitraum(vorher.zeitraum);
+      return;
+    }
     try {
       const neu = await tutorBudgetSetzen(usd, zr);
       setStand(neu);
       setEingabe(neu.budget_usd.toFixed(2));
+      setZeitraum(neu.zeitraum);
       setMeldung(null);
       melde("budget");
     } catch (err) {
+      setZeitraum(vorher.zeitraum);
       setMeldung({ text: String(err), fehler: true });
     }
   }
@@ -167,7 +173,6 @@ export function BudgetEinstellung() {
             value={zeitraum ?? ""}
             onChange={(e) => {
               const zr = (e.target.value || null) as BudgetZeitraum | null;
-              setZeitraum(zr);
               setMeldung(null);
               void speichere(eingabe, zr);
             }}

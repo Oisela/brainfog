@@ -489,6 +489,7 @@ export function HomeHeute({
   bereit,
   karten,
   vorschlaege,
+  vorlesung,
   onGeaendert,
   onPlan,
   api = tauriTagApi,
@@ -500,6 +501,8 @@ export function HomeHeute({
   bereit: Record<string, Bereit>;
   karten: number;
   vorschlaege: number;
+  /** Optional evening lecture card rendered inside the scrollable Home container. */
+  vorlesung?: ReactNode;
   /** Reads Home anew after a tick or a new deadline: the core decides what is done. */
   onGeaendert: () => Promise<void>;
   /** Opens the tab behind this one: why the plan is as it is. */
@@ -633,6 +636,7 @@ export function HomeHeute({
 
   return (
     <div className="home-aufbau">
+      {vorlesung}
       <div className="home-gitter">
         {/* Left: the weeks of the plan from this one on, each subject with its single posten. */}
         <div className="home-links" data-testid="home-tag">
@@ -763,6 +767,7 @@ export function HomeHeute({
               <FristNeu
                 key={fristTag ?? ""}
                 tag={fristTag ?? undefined}
+                startOffen={Boolean(fristTag) && gewaehlteFristen.length === 0}
                 faecher={faecher}
                 lerntag={heute.lerntag}
                 onAngelegt={async (bis) => {
@@ -855,15 +860,17 @@ export function FristNeu({
   onAngelegt,
   fachVorgabe = "",
   tag,
+  startOffen = Boolean(tag),
 }: {
   /** The day picked in the calendar: the form stands open and the deadline falls on it. */
   tag?: string;
+  startOffen?: boolean;
   faecher: readonly FachZeile[];
   lerntag: string;
   onAngelegt: (bis?: string) => Promise<void>;
   fachVorgabe?: string;
 }) {
-  const [offen, setOffen] = useState(Boolean(tag));
+  const [offen, setOffen] = useState(startOffen);
   const [eingabe, setEingabe] = useState("");
   const [fach, setFach] = useState(fachVorgabe);
   const [hinweis, setHinweis] = useState<string | null>(null);
@@ -876,7 +883,15 @@ export function FristNeu({
     if (!geradeGeoeffnet.current) return;
     geradeGeoeffnet.current = false;
     formRef.current?.scrollIntoView?.({ block: "nearest" });
+    feldRef.current?.focus();
   }, [offen]);
+
+  function schliesse() {
+    setOffen(false);
+    setEingabe("");
+    setFach(fachVorgabe);
+    setHinweis(null);
+  }
 
   if (!offen) {
     return (
@@ -909,7 +924,7 @@ export function FristNeu({
     setHinweis(null);
     try {
       await todoAnlegen(text, bis, fach || null);
-      setEingabe("");
+      schliesse();
       await onAngelegt(bis);
     } catch (err) {
       setHinweis(String(err));
@@ -919,7 +934,18 @@ export function FristNeu({
   }
 
   return (
-    <form ref={formRef} className="home-frist-form" onSubmit={(e) => void absenden(e)}>
+    <form
+      ref={formRef}
+      className="home-frist-form"
+      onSubmit={(e) => void absenden(e)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          schliesse();
+        }
+      }}
+    >
       <input
         ref={feldRef}
         data-testid="frist-eingabe"
@@ -940,6 +966,9 @@ export function FristNeu({
       <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={speichert} />
       <button type="submit" disabled={speichert || !eingabe.trim()}>
         Anlegen
+      </button>
+      <button type="button" onClick={schliesse} disabled={speichert}>
+        Abbrechen
       </button>
       {hinweis && (
         <p className="klein gedaempft" role="status">

@@ -512,6 +512,9 @@ button.home-kal-tag:hover {
   min-height: 100%;
   grid-template-rows: minmax(260px, 1fr) auto;
 }
+.ansicht.heute .home-aufbau:has(> .heute-vorlesung) > .home-gitter {
+  min-height: 0;
+}
 .ansicht.heute :is(.home-links, .home-rechts) {
   min-height: 0;
   overflow: visible;

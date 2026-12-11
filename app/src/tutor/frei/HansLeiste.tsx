@@ -11,7 +11,8 @@ import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
 import { TempoRegler } from "../../brett/TempoRegler";
-import { chatFrage, istAnsatzRunde, istVorbereitung, uebungFrage, useAnsatz } from "../../brett/uebung";
+import { chatFrage, istAnsatzRunde, uebungFrage, useAnsatz } from "../../brett/uebung";
+import { istVerdeckteRunde } from "./verdeckt";
 import { gezeigtesBrett } from "../../buehne/zustand";
 import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
@@ -67,19 +68,17 @@ export function frageAmEnde(text: string): string | null {
   return satz.endsWith("?") ? satz : null;
 }
 
-/** A preparation holds its results and its asides (F1, finding 2; R6: „Ich lese noch die letzten Seiten …“ stood as his line after the lesson's): never in the bar. */
-const ausVorbereitung = (frage: string) => istVorbereitung(frage) || frage.startsWith("Bereite eine Lektion vor");
-
 /** The one line of what the tutor is doing; calm when nothing happens. */
 export function statusZeile(z: FreiZustand, satz: string | null = null): string {
   if (!z.stand) return "Tutor lädt …";
   if (z.blatt?.art === "liest") return z.blatt.name ? `${z.blatt.name} wird gelesen …` : "Blatt wird gelesen …";
+  const sichtbar = z.stand.verlauf.filter((e) => !istVerdeckteRunde(e.frage));
   // A failed or refused round must still be seen while a block plays; a mere hint must not hide the sentence.
   if (satz) {
     if (!z.hinweis && z.zeile) return z.zeile;
     // The verdict on his start and the ladder's „Weißt du jetzt …?“ stood only in the folded chat,
     // behind the sentence of the block (F1, finding 7); so did „Wie fängst du an?“ of the round that begins a part.
-    const runde = z.frage === null ? z.stand.verlauf.at(-1) : undefined;
+    const runde = z.frage === null ? sichtbar.at(-1) : undefined;
     if (!runde || !/`ansatz_bewerten`|wo du anfangen könntest|Wie fängst du an\?/.test(runde.frage)) return satz;
     const text = trenneWerkzeuge(runde.antwort).text;
     const urteil = istAnsatzRunde(runde.frage) ? ersterSatz(text) : "";
@@ -88,7 +87,7 @@ export function statusZeile(z: FreiZustand, satz: string | null = null): string 
   if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || "Hans denkt nach …";
   if (z.zeile) return z.zeile;
   if (!z.stand.bereit) return z.stand.grund ?? "Der Tutor ist gerade nicht bereit.";
-  const letzte = trenneWerkzeuge(z.stand.verlauf.filter((e) => !ausVorbereitung(e.frage)).at(-1)?.antwort ?? "").text;
+  const letzte = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
   // The first sentence answers; the last is often a remark on what he did with his tools (finding 6),
   // unless it asks him something ("Soll ich mir das merken?", N4).
   const antwortSatz = ersterSatz(letzte);
@@ -326,7 +325,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const laeuft = z.frage !== null;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
-  const verlauf = (stand?.verlauf ?? []).filter((e) => !ausVorbereitung(e.frage));
+  const verlauf = (stand?.verlauf ?? [])
+    .map((e, i) => ({ ...e, meldung: stand?.meldungen?.[i] ?? null }))
+    .filter((e) => !istVerdeckteRunde(e.frage));
   const letzte = verlauf.at(-1) ?? null;
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
@@ -751,7 +752,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </li>
               )
             )}
-            {!laeuft && <ModellZeile meldung={z.meldung ?? z.stand?.meldungen?.at(-1)} />}
+            {!laeuft && <ModellZeile meldung={z.meldung ?? verlauf.at(-1)?.meldung} />}
             <Angebote steuerung={freiSteuerung} />
           </ol>
           <BlattBereich steuerung={freiSteuerung} />

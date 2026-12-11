@@ -240,8 +240,10 @@
   position: absolute;
   top: var(--s3);
   right: var(--s3);
+  z-index: var(--z-schwebend);
+  background: var(--sheet);
   color: var(--gedaempft);
-  border-color: transparent;
+  border-color: var(--rule);
 }
 
 .start {
