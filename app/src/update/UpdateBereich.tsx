@@ -37,10 +37,10 @@ export default function UpdateBereich({
         <div className="ub-teil">
           <h3>Vault-Stand wiederherstellen</h3>
           <p className="ub-leise">
-            Frühere Stände und Backups deines Vaults kannst du unter Daten wiederherstellen.
+            Frühere Stände und Backups deines Vaults kannst du unter Dateien &amp; Daten wiederherstellen.
           </p>
           <button type="button" onClick={onSeiteDaten}>
-            Zu den Vault-Ständen unter Daten …
+            Zu den Vault-Ständen unter Dateien &amp; Daten …
           </button>
         </div>
       ) : null}

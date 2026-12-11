@@ -498,4 +498,135 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(spalte1.textContent).toContain("Brechung & Verlauf interaktiv");
     expect(spalte1.textContent).toContain("Nachfrage · Warum fällt R_p auf 0 %?");
   });
+
+  it("zeigt in Brewster-Winkel Kachel 1.1 eine Grenzflächen-Visualisierung Luft → Glas statt Sammellinse (#1707)", async () => {
+    for (const stand of [
+      { modus: "lektion" as const, kapitelIdx: 0, aufgabeIdx: 0, pdfOffen: false, pausiert: null, uebernommen: {} },
+      { modus: "uebung" as const, kapitelIdx: 0, aufgabeIdx: 0, pdfOffen: false, pausiert: null, uebernommen: {} },
+      { modus: "mindmap" as const, kapitelIdx: 0, aufgabeIdx: 0, pdfOffen: false, pausiert: null, uebernommen: {} },
+    ]) {
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={stand} />);
+      });
+      const erste = host.querySelector<HTMLElement>(
+        stand.modus === "lektion"
+          ? "#sf-kachel-k1-1"
+          : stand.modus === "uebung"
+            ? "#sf-ueb-ut-1"
+            : '[data-testid="wb-karte-lek-sp-1"]',
+      )!;
+      expect(erste).not.toBeNull();
+      expect(erste.querySelector('[data-testid="kachel-grenzflaeche-snellius"]')).not.toBeNull();
+      expect(erste.textContent).toContain("Luft");
+      expect(erste.textContent).toContain("Glas");
+      expect(erste.textContent).not.toContain("Sammellinse");
+      expect(erste.textContent).not.toContain("Brennpunkt");
+
+      const winkelRegler = erste.querySelector<HTMLInputElement>('input[type="range"]')!;
+      expect(winkelRegler.value).toBe("40");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(winkelRegler, "50");
+        winkelRegler.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(erste.textContent).toContain("θ₁ = 50°");
+    }
+  });
+
+  it("behält nachträgliche MC-Antwort und Reglerwerte in übernommenen Kacheln nach Spaltenwechsel, Whiteboard und Reload (#1733)", async () => {
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+
+    const renderBeides = () =>
+      act(async () => {
+        root.render(
+          <>
+            <StrukturArbeitsflaeche stand={strukturBus.stand()} />
+            <HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />
+          </>,
+        );
+      });
+
+    await renderBeides();
+
+    const buehne = () => host.querySelector<HTMLElement>('[data-testid="hans-kachel-buehne"]')!;
+    const inLektionBtn = () =>
+      [...buehne().querySelectorAll<HTMLButtonElement>("button")].find((b) => /In Lektion/.test(b.textContent ?? ""))!;
+
+    // Sinus-Kachel (Amplitude 2.2) übernehmen
+    const ampVor = buehne().querySelectorAll<HTMLInputElement>('input[type="range"]')[0];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(ampVor, "2.2");
+      ampVor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      inLektionBtn().click();
+    });
+
+    // MC-Kachel wechseln -> in der temporären Tafel steht weiterhin "Temporär · ganze Tafel" -> übernehmen
+    await act(async () => {
+      hansKachelBus.waehle(4, "tutor");
+    });
+    await renderBeides();
+    expect(buehne().textContent).toContain("Temporär · ganze Tafel");
+    await act(async () => {
+      inLektionBtn().click();
+    });
+    await renderBeides();
+
+    const karten = () => [...host.querySelectorAll<HTMLElement>(".sf-karte-uebernommen")];
+    expect(karten()).toHaveLength(2);
+    // Doppelter Hinweis "Temporär · ganze Tafel" ist in der übernommenen Kachel ausgeblendet
+    expect(karten()[1].textContent).toContain("Von temporärer Tafel übernommen");
+    expect(karten()[1].textContent).not.toContain("Temporär · ganze Tafel");
+
+    // Nachträglich in der übernommenen Sinus-Kachel Amplitude 2.2 -> 1.6 ändern (max=2.4)
+    const ampUebernommen = karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(ampUebernommen, "1.6");
+      ampUebernommen.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Nachträglich in der übernommenen MC-Kachel Antwort B wählen
+    const optB = [...karten()[1].querySelectorAll<HTMLButtonElement>(".hans-kachel-mc-opt")][1];
+    await act(async () => {
+      optB.click();
+    });
+    expect(strukturBus.stand().uebernommen[0]?.[0]?.tafel?.regler?.[0]).toBe(1.6);
+    expect(strukturBus.stand().uebernommen[0]?.[1]?.tafel?.mcWahl).toBe("b");
+
+    // 1. Spaltenwechsel: Spalte 2 -> zurück nach Spalte 1
+    await act(async () => {
+      strukturBus.setzeKapitel(1);
+    });
+    await renderBeides();
+    expect(karten()).toHaveLength(0);
+
+    await act(async () => {
+      strukturBus.setzeKapitel(0);
+    });
+    await renderBeides();
+    expect(karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0].value).toBe("1.6");
+    expect(karten()[0].textContent).toContain("1.6");
+    expect(karten()[1].querySelectorAll<HTMLButtonElement>(".hans-kachel-mc-opt")[1].className).toContain("aktiv richtig");
+
+    // 2. Übersichts-Whiteboard -> zurück in Lektion
+    await act(async () => {
+      strukturBus.oeffne("mindmap", { kapitelIdx: 0 });
+    });
+    await renderBeides();
+    await act(async () => {
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    });
+    await renderBeides();
+    expect(karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0].value).toBe("1.6");
+    expect(karten()[1].querySelectorAll<HTMLButtonElement>(".hans-kachel-mc-opt")[1].className).toContain("aktiv richtig");
+
+    // 3. Reload (aus sessionStorage)
+    await act(async () => {
+      strukturBus.neuLaden();
+    });
+    await renderBeides();
+    expect(karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0].value).toBe("1.6");
+    expect(karten()[1].querySelectorAll<HTMLButtonElement>(".hans-kachel-mc-opt")[1].className).toContain("aktiv richtig");
+  });
 });

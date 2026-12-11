@@ -12,6 +12,7 @@ describe("zeichenFuer", () => {
 
   it("says why it is off for the switch, test instances and the live copy", () => {
     expect(zeichenFuer({ art: "aus", grund: "schalter" }, jetzt)?.text).toBe("Auto-Sync aus");
+    expect(zeichenFuer({ art: "aus", grund: "schalter" }, jetzt)?.titel).toContain("Einstellungen › Dateien & Daten");
     expect(zeichenFuer({ art: "aus", grund: "testinstanz" }, jetzt)?.text).toBe("Kein Auto-Sync · Test");
     const kopie = zeichenFuer({ art: "aus", grund: "live_kopie" }, jetzt);
     expect(kopie?.text).toBe("Kein Auto-Sync · Kopie");

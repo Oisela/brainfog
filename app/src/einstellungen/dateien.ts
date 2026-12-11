@@ -41,5 +41,5 @@ export const SCHALTER: readonly { schalter: Schalter; titel: string; text: strin
   { schalter: "cortex", titel: "Ist ein Cortex", text: "Aus: bleibt sichtbar, wird aber nicht gelernt. An legt Whiteboards, Applets und Lektionen an." },
   { schalter: "lesen", titel: "Tutor darf hier lesen", text: "Aus: Der Tutor sieht diese Dateien nicht." },
   { schalter: "ablegen", titel: "Tutor darf hier ablegen", text: "Notizen, Whiteboards und Applets hier speichern." },
-  { schalter: "verschieben", titel: "Verschieben erlaubt", text: "In 0.5 nur auf deinen Klick." },
+  { schalter: "verschieben", titel: "Verschieben erlaubt", text: "Verschiebt Dateien nur auf deinen Klick." },
 ];
