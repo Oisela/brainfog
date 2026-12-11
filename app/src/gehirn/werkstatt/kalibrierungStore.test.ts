@@ -8,11 +8,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  eindeutigerVorlagenKey,
   ladeG2Kalibrierung,
   ladeG2VorlageHtml,
   speichereG2Kalibrierung,
   speichereG2VorlageHtml,
   speichereNeueVorlage,
+  vorlageWunschZuGrundtyp,
 } from "./kalibrierungStore";
 
 const tauriWindow = window as unknown as Record<string, unknown>;
@@ -106,4 +108,77 @@ describe("kalibrierungStore", () => {
     expect(geladen.eintraege["welle-phase"]?.confidence).toBe(90);
     expect(invokeMock).toHaveBeenLastCalledWith("g2_kalibrierung_laden");
   });
+
+  it("converts persisted VorlageWunsch into VorlageGrundtyp with group fallback", () => {
+    const bekannt = vorlageWunschZuGrundtyp({
+      key: "orbital-3d",
+      titel: "Orbital 3D",
+      gruppe: "Geometrie & Strahlen",
+      untertypen: ["s-Orbital", "p-Orbital"],
+      beschreibung: "Zeigt Atomorbitale",
+      erstelltAm: "2026-12-10T12:00:00.000Z",
+    });
+    expect(bekannt.gruppe).toBe("Geometrie & Strahlen");
+    expect(bekannt.untertypen).toEqual(["s-Orbital", "p-Orbital"]);
+    expect(bekannt.stichwoerter).toContain("s-orbital");
+
+    const fallback = vorlageWunschZuGrundtyp({
+      key: "unbekannt",
+      titel: "Unbekannt",
+      gruppe: "AlteGruppe",
+      untertypen: [],
+      beschreibung: "",
+      erstelltAm: "2026-12-10T12:00:00.000Z",
+    });
+    expect(fallback.gruppe).toBe("3D & Simulation");
+    expect(fallback.untertypen).toBeUndefined();
+  });
+
+  it("generates collision-free keys against built-in and existing custom templates", () => {
+    const belegt = new Set(["geometrie-schnitt", "geometrie-schnitt-2"]);
+    expect(eindeutigerVorlagenKey("Geometrie Schnitt", new Set(["geometrie-schnitt"]))).toBe("geometrie-schnitt-2");
+    expect(eindeutigerVorlagenKey("Geometrie Schnitt", belegt)).toBe("geometrie-schnitt-3");
+    expect(eindeutigerVorlagenKey("Feynman-Diagramm", belegt)).toBe("feynman-diagramm");
+  });
+
+  it("merges delayed IPC load with locally created templates instead of dropping them", async () => {
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    let resolveLaden!: (wert: unknown) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveLaden = res;
+        }),
+    );
+    const ladePromise = ladeG2Kalibrierung();
+
+    invokeMock.mockResolvedValueOnce("cortex/g2-kalibrierung.json");
+    await speichereNeueVorlage({
+      key: "lokal-neu",
+      titel: "Lokal Neu",
+      gruppe: "3D & Simulation",
+      untertypen: [],
+      beschreibung: "Während IPC angelegt",
+      erstelltAm: "2026-12-10T12:05:00.000Z",
+    });
+
+    resolveLaden({
+      version: 1,
+      eintraege: {},
+      neueVorlagen: [
+        {
+          key: "vault-alt",
+          titel: "Vault Alt",
+          gruppe: "Geometrie & Strahlen",
+          untertypen: [],
+          beschreibung: "Aus Vault",
+          erstelltAm: "2026-12-10T11:00:00.000Z",
+        },
+      ],
+    });
+
+    const erg = await ladePromise;
+    expect(erg.neueVorlagen?.map((v) => v.key)).toEqual(["vault-alt", "lokal-neu"]);
+  });
 });
+

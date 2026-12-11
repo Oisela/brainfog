@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CortexWerkstatt } from "./CortexWerkstatt";
+import * as kalibrierungStore from "./kalibrierungStore";
 import {
   assembleCortexBriefing,
   FAECHER_THEMEN,
@@ -366,4 +367,171 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
     expect(host.querySelectorAll(".cw-ab-buehne .katex").length).toBeGreaterThan(2);
   });
+
+  it("behält neu angelegte Vorlagen über Tab-Wechsel & Reload und setzt beim Sprung ins Admin-A/B auf Einzel-Kacheln zurück", async () => {
+    localStorage.clear();
+    try {
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      expect(host.textContent).toContain("21 Vorlagen");
+
+      // Zuerst Admin-A/B auf Regie (G1) stellen
+      await klickText(/Admin-A\/B-Training/);
+      await klickText(/Wann \/ Wo \/ Wie/);
+      expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
+        "Wann / Wo / Wie",
+      );
+
+      // Im Vorlagen-Katalog neue Vorlage anlegen
+      await klickText(/Vorlagen-Katalog/);
+      await klickText(/\+ Neue Vorlage \/ Untertyp/);
+      const titelFeld = host.querySelector<HTMLInputElement>('input[placeholder*="3D-Molekül"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(titelFeld, "Feynman-Diagramm");
+        titelFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await klickText(/In Repo-Katalog aufnehmen/);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const vorlagenTab = host.querySelector('button[role="tab"][aria-selected="true"]');
+      expect(vorlagenTab?.textContent).toContain("Vorlagen-Katalog");
+      expect(vorlagenTab?.querySelector(".cw-tab-badge")?.textContent).toBe("22");
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("feynman-diagramm");
+
+      // Sprung ins Admin-A/B-Training muss trotz vorherigem Regie-Tab wieder auf Einzel-Kacheln (G2) landen
+      await klickText(/Im Admin-A\/B-Training kalibrieren/);
+      expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
+        "Einzel-Kacheln (G2)",
+      );
+      expect(host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')?.value).toBe(
+        "feynman-diagramm",
+      );
+
+      // Nach komplettem Unmount + Remount bleibt die neue Vorlage aus localStorage/Vault erhalten
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await klickText(/Vorlagen-Katalog/);
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("Feynman-Diagramm");
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("vergibt bei Kollision mit eingebautem Schlüssel (Geometrie Schnitt) einen freien Key und behält ihn nach Reload", async () => {
+    localStorage.clear();
+    try {
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await klickText(/Vorlagen-Katalog/);
+      await klickText(/\+ Neue Vorlage \/ Untertyp/);
+
+      const titelFeld = host.querySelector<HTMLInputElement>('input[placeholder*="3D-Molekül"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(titelFeld, "Geometrie Schnitt");
+        titelFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await klickText(/In Repo-Katalog aufnehmen/);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("geometrie-schnitt-2");
+
+      // Unmount + Remount (Reload): neuer Eintrag bleibt erhalten und wird nicht weggefiltert
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await klickText(/Vorlagen-Katalog/);
+      expect(host.textContent).toContain("22 Grundtypen");
+      await klickText(/Geometrie Schnitt/);
+      expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("geometrie-schnitt-2");
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("behält während verspäteter IPC-Ladeantwort lokal angelegte Vorlagen per Merge nach Key", async () => {
+    localStorage.clear();
+    let resolveLaden!: (daten: kalibrierungStore.G2KalibrierDatei) => void;
+    const ladeSpy = vi.spyOn(kalibrierungStore, "ladeG2Kalibrierung").mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveLaden = res;
+        }),
+    );
+    try {
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await klickText(/Vorlagen-Katalog/);
+      await klickText(/\+ Neue Vorlage \/ Untertyp/);
+
+      const titelFeld = host.querySelector<HTMLInputElement>('input[placeholder*="3D-Molekül"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(titelFeld, "Lokal Schnell");
+        titelFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await klickText(/In Repo-Katalog aufnehmen/);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("lokal-schnell");
+
+      // Jetzt trifft die verspätete IPC-Antwort mit einem älteren Eintrag aus dem Vault ein
+      await act(async () => {
+        resolveLaden({
+          version: 1,
+          eintraege: {},
+          neueVorlagen: [
+            {
+              key: "vault-vorlage",
+              titel: "Vault Vorlage",
+              gruppe: "3D & Simulation",
+              untertypen: [],
+              beschreibung: "Verspätet geladen",
+              erstelltAm: "2026-12-10T10:00:00.000Z",
+            },
+          ],
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(host.textContent).toContain("23 Grundtypen");
+      expect(host.textContent).toContain("Lokal Schnell");
+      expect(host.textContent).toContain("Vault Vorlage");
+    } finally {
+      ladeSpy.mockRestore();
+      localStorage.clear();
+    }
+  });
 });
+

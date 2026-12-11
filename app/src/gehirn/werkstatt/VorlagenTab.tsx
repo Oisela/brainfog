@@ -1,20 +1,22 @@
 import { useMemo, useState } from "react";
-import { routeTop3Vorlagen, type VorlageGrundtyp } from "./daten";
+import { routeTop3Vorlagen, VORLAGEN_KATALOG, type VorlageGrundtyp } from "./daten";
 import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import { KachelSkizze } from "./KachelSkizze";
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
-import { speichereNeueVorlage } from "./kalibrierungStore";
+import { eindeutigerVorlagenKey, speichereNeueVorlage, vorlageWunschZuGrundtyp } from "./kalibrierungStore";
 
 export function VorlagenTab({
   katalog,
   kalibriertKeys,
   onStarteAdminAb,
+  onNeueVorlage,
 }: {
   katalog: readonly VorlageGrundtyp[];
   kalibriertKeys: ReadonlySet<string>;
   onStarteAdminAb: (vorlageKey: string) => void;
+  onNeueVorlage?: (vorlage: VorlageGrundtyp) => void;
 }) {
   const [suchtext, setSuchtext] = useState("Konturintegral Polstelle komplexe Ebene Residuum");
   const [typKategorie, setTypKategorie] = useState<"alle" | "tafeln" | "3d" | "abfragen" | "struktur">("alle");
@@ -30,7 +32,10 @@ export function VorlagenTab({
   const [eigeneVorlagen, setEigeneVorlagen] = useState<VorlageGrundtyp[]>([]);
   const [neuStatus, setNeuStatus] = useState<string | null>(null);
 
-  const gesamtKatalog = useMemo(() => [...katalog, ...eigeneVorlagen], [katalog, eigeneVorlagen]);
+  const gesamtKatalog = useMemo(() => {
+    const bekannt = new Set(katalog.map((v) => v.key));
+    return [...katalog, ...eigeneVorlagen.filter((v) => !bekannt.has(v.key))];
+  }, [katalog, eigeneVorlagen]);
   const gruppen = useMemo(() => Array.from(new Set(gesamtKatalog.map((v) => v.gruppe))), [gesamtKatalog]);
   const top3 = useMemo(() => (suchtext.trim() ? routeTop3Vorlagen(suchtext, gesamtKatalog) : []), [suchtext, gesamtKatalog]);
   const top3Keys = useMemo(() => new Set(top3.map((t) => t.vorlage.key)), [top3]);
@@ -60,44 +65,28 @@ export function VorlagenTab({
   async function speichereNeuenTyp() {
     const sauberTitel = neuTitel.trim();
     if (!sauberTitel) return;
-    const key = sauberTitel
-      .toLowerCase()
-      .replace(/ä/g, "ae")
-      .replace(/ö/g, "oe")
-      .replace(/ü/g, "ue")
-      .replace(/ß/g, "ss")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
+    const belegteKeys = new Set([
+      ...VORLAGEN_KATALOG.map((v) => v.key),
+      ...gesamtKatalog.map((v) => v.key),
+    ]);
+    const key = eindeutigerVorlagenKey(sauberTitel, belegteKeys);
     const unter = neuUntertypen
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const eintrag: VorlageGrundtyp = {
-      key: key || `custom-${Date.now()}`,
+    const wunsch = {
+      key,
       titel: sauberTitel,
       gruppe: neuGruppe,
-      untertypen: unter.length > 0 ? unter : undefined,
-      skizze: "3d-feld",
-      wann: neuBeschreibung.trim() || "Neuer wachsender Grund-/Untertyp aus dem Admin-Katalog.",
-      stichwoerter: [key, ...unter.map((u) => u.toLowerCase())].filter(Boolean),
-      kopplung: "Wird im Admin-A/B-Training & Code-Router als neues Ziel-Schema verankert",
-      reglerMax: 2,
-      prinzipien: ["Wachsender Katalog", "O(1)-Tag-Routing"],
-      probeQuote: 90,
-      feedbackGut: 90,
-      adminKalibriert: false,
-      beispielAuftrag: neuBeschreibung.trim() || `Erstelle eine interaktive Kachel zu „${sauberTitel}“.`,
-    };
-    setEigeneVorlagen((prev) => [...prev.filter((v) => v.key !== eintrag.key), eintrag]);
-    setDetailKey(eintrag.key);
-    const res = await speichereNeueVorlage({
-      key: eintrag.key,
-      titel: eintrag.titel,
-      gruppe: eintrag.gruppe,
       untertypen: unter,
-      beschreibung: eintrag.wann,
+      beschreibung: neuBeschreibung.trim(),
       erstelltAm: new Date().toISOString(),
-    });
+    };
+    const eintrag = vorlageWunschZuGrundtyp(wunsch);
+    setEigeneVorlagen((prev) => [...prev.filter((v) => v.key !== eintrag.key), eintrag]);
+    onNeueVorlage?.(eintrag);
+    setDetailKey(eintrag.key);
+    const res = await speichereNeueVorlage(wunsch);
     setNeuTitel("");
     setNeuUntertypen("");
     setNeuBeschreibung("");

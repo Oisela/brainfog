@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { VorlageGrundtyp } from "./daten";
 
 export interface G2KalibrierEintrag {
   vorlageKey: string;
@@ -164,10 +165,15 @@ export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   try {
     const vault = await invoke<G2KalibrierDatei>("g2_kalibrierung_laden");
     if (vault && typeof vault.eintraege === "object") {
+      const aktuellLokal = leseLokal();
+      const lokalVorlagen = aktuellLokal.neueVorlagen ?? [];
+      const lokalKeys = new Set(lokalVorlagen.map((v) => v.key));
+      const vaultVorlagen = vault.neueVorlagen ?? [];
+      const vereinteVorlagen = [...vaultVorlagen.filter((v) => !lokalKeys.has(v.key)), ...lokalVorlagen];
       const vereint: G2KalibrierDatei = {
         version: 1,
-        eintraege: { ...lokal.eintraege, ...vault.eintraege },
-        neueVorlagen: vault.neueVorlagen ?? lokal.neueVorlagen,
+        eintraege: { ...aktuellLokal.eintraege, ...vault.eintraege },
+        neueVorlagen: vereinteVorlagen.length > 0 ? vereinteVorlagen : vault.neueVorlagen ?? aktuellLokal.neueVorlagen,
       };
       schreibeLokal(vereint);
       return vereint;
@@ -175,7 +181,7 @@ export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   } catch {
     // Fall back to local cache when no vault is open or IPC fails.
   }
-  return lokal;
+  return leseLokal();
 }
 
 export async function speichereG2Kalibrierung(
@@ -218,3 +224,58 @@ export async function speichereNeueVorlage(
     return { repoGespeichert: false, daten: neu };
   }
 }
+
+const ERLAUBTE_GRUPPEN: readonly VorlageGrundtyp["gruppe"][] = [
+  "Funktionen & Änderung",
+  "Raum, Felder & Vektoren",
+  "Wellen, Phase & Komplexes",
+  "Geometrie & Strahlen",
+  "Herleitung & Struktur",
+  "Energie & Zustände",
+  "3D & Simulation",
+  "Abfrage & Überprüfen",
+];
+
+/** Converts a persisted custom template request into a catalog entry for UI & routing. */
+export function vorlageWunschZuGrundtyp(w: VorlageWunsch): VorlageGrundtyp {
+  const gruppe = ERLAUBTE_GRUPPEN.includes(w.gruppe as VorlageGrundtyp["gruppe"])
+    ? (w.gruppe as VorlageGrundtyp["gruppe"])
+    : "3D & Simulation";
+  const unter = Array.isArray(w.untertypen) ? w.untertypen.filter(Boolean) : [];
+  const beschreibung = w.beschreibung?.trim() || "Neuer wachsender Grund-/Untertyp aus dem Admin-Katalog.";
+  return {
+    key: w.key,
+    titel: w.titel,
+    gruppe,
+    untertypen: unter.length > 0 ? unter : undefined,
+    skizze: "3d-feld",
+    wann: beschreibung,
+    stichwoerter: [w.key, ...unter.map((u) => u.toLowerCase())].filter(Boolean),
+    kopplung: "Wird im Admin-A/B-Training & Code-Router als neues Ziel-Schema verankert",
+    reglerMax: 2,
+    prinzipien: ["Wachsender Katalog", "O(1)-Tag-Routing"],
+    probeQuote: 90,
+    feedbackGut: 90,
+    adminKalibriert: false,
+    beispielAuftrag: beschreibung,
+  };
+}
+
+/** Generates a collision-free slug key against built-in and existing custom templates (`-2`, `-3`, …). */
+export function eindeutigerVorlagenKey(titel: string, belegteKeys: ReadonlySet<string>): string {
+  const basis =
+    titel
+      .trim()
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || `custom-${Date.now()}`;
+  if (!belegteKeys.has(basis)) return basis;
+  let nr = 2;
+  while (belegteKeys.has(`${basis}-${nr}`)) nr += 1;
+  return `${basis}-${nr}`;
+}
+

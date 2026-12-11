@@ -8,10 +8,12 @@ import {
   baueKontaktbogen,
   CANVAS_PIXELCHECK_SCRIPT,
   erstelleBericht,
+  FENSTER_ZIEH_PRUEF_SCRIPT,
   formatiereBerichtMd,
   gruppiereKontaktboegen,
   KONTAKTBOGEN_SCRIPT,
   pruefeNullGelb,
+  pruefeZiehbaresFenster,
 } from "./app-volltest.mjs";
 
 test("gruppiereKontaktboegen: teilt 21 Kacheln in 6 Bögen (5×4 + 1×1)", () => {
@@ -105,4 +107,40 @@ test("baueKontaktbogen: nutzt execAsync-Callback und schreibt PNG-Datei", async 
   assert.deepEqual(aufrufLabels, ["a"]);
   assert.equal(fs.readFileSync(ziel).toString("base64"), payload);
 });
+
+test("FENSTER_ZIEH_PRUEF_SCRIPT & pruefeZiehbaresFenster: prüft gezielt Messen-/Lektion-Fenster, Größe-Ziehen und scheitert bei Fehler", async () => {
+  assert.doesNotThrow(() => new Function(FENSTER_ZIEH_PRUEF_SCRIPT));
+  assert.doesNotMatch(FENSTER_ZIEH_PRUEF_SCRIPT, /\[role="dialog"\]/);
+  assert.match(FENSTER_ZIEH_PRUEF_SCRIPT, /cs\.resize !== "both"/);
+
+  // Erfolgsfall: Messen-Fenster offen, sichtbar und ziehbar
+  const aufrufe = [];
+  const ok = await pruefeZiehbaresFenster(async (script, arg) => {
+    aufrufe.push({ script, arg });
+    if (aufrufe.length === 1) {
+      return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
+    }
+    assert.equal(script, FENSTER_ZIEH_PRUEF_SCRIPT);
+    assert.equal(arg, '.dialog.messen-fenster[aria-label="Messen"]');
+    return { ok: true, breiteVorher: 520, hoeheVorher: 380, breiteNachher: 560, hoeheNachher: 410, resize: "both" };
+  });
+  assert.equal(ok.art, "Messen-Fenster");
+  assert.equal(ok.breiteNachher, 560);
+
+  // Fehlerfall 1: Kein Öffnen-Knopf gefunden -> wirft (B1 scheitert mit ok: false)
+  await assert.rejects(() => pruefeZiehbaresFenster(async () => null), /Kein Messen- oder Lektion-Fenster-Knopf/);
+
+  // Fehlerfall 2: Fenster nicht sichtbar / nicht ziehbar -> wirft (B1 scheitert mit ok: false)
+  let schritt = 0;
+  await assert.rejects(
+    () =>
+      pruefeZiehbaresFenster(async () => {
+        schritt += 1;
+        if (schritt === 1) return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
+        return { ok: false, grund: "Fenster nicht gefunden" };
+      }),
+    /Messen-Fenster.*fehlgeschlagen/,
+  );
+});
+
 

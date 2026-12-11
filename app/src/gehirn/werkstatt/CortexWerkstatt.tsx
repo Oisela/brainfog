@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { hashFuer } from "../../einstellungen/seiten";
 import { AbTrainingTab } from "./AbTrainingTab";
@@ -15,9 +15,10 @@ import {
   type DiffVorschlag,
   type Ebene,
   type ReflectorEintrag,
+  type VorlageGrundtyp,
 } from "./daten";
 import { GehirnVisualTab } from "./GehirnVisualTab";
-import { ladeG2Kalibrierung, speichereG2Kalibrierung } from "./kalibrierungStore";
+import { ladeG2Kalibrierung, speichereG2Kalibrierung, vorlageWunschZuGrundtyp } from "./kalibrierungStore";
 import { PlaybookTab } from "./PlaybookTab";
 import { PruefstandTab } from "./PruefstandTab";
 import { ReflectorTab } from "./ReflectorTab";
@@ -53,9 +54,15 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
   const [diffs, setDiffs] = useState<DiffVorschlag[]>(INITIAL_DIFFS);
   const [log, setLog] = useState<ReflectorEintrag[]>(INITIAL_REFLECTOR_LOG);
   const [kalibriertKeys, setKalibriertKeys] = useState<Set<string>>(() => new Set());
+  const [eigeneVorlagen, setEigeneVorlagen] = useState<VorlageGrundtyp[]>([]);
   const [abFokusVorlage, setAbFokusVorlage] = useState<string | null>(null);
   const [abStartBereich, setAbStartBereich] = useState<AdminAbBereich>("kacheln");
   const [meldung, setMeldung] = useState<string | null>(null);
+
+  const vorlagenKatalog = useMemo(() => {
+    const bekannt = new Set(VORLAGEN_KATALOG.map((v) => v.key));
+    return [...VORLAGEN_KATALOG, ...eigeneVorlagen.filter((v) => !bekannt.has(v.key))];
+  }, [eigeneVorlagen]);
 
   useEffect(() => {
     let aktiv = true;
@@ -66,6 +73,13 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         .map((e) => e.vorlageKey);
       if (fertige.length > 0) {
         setKalibriertKeys((prev) => new Set([...prev, ...fertige]));
+      }
+      if (Array.isArray(daten.neueVorlagen) && daten.neueVorlagen.length > 0) {
+        const geladen = daten.neueVorlagen.map(vorlageWunschZuGrundtyp);
+        setEigeneVorlagen((bisher) => {
+          const lokalKeys = new Set(bisher.map((v) => v.key));
+          return [...geladen.filter((v) => !lokalKeys.has(v.key)), ...bisher];
+        });
       }
     });
     return () => {
@@ -359,7 +373,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         { id: "uebersicht", name: t("Übersicht", "Overview") },
         { id: "assembler", name: t("Live-Assembler", "Live Assembler") },
         { id: "playbook", name: t("Regeln & Playbook", "Rules & Playbook"), badge: String(bausteine.filter((b) => b.aktiv).length) },
-        { id: "vorlagen", name: t("Vorlagen-Katalog", "Template Catalog"), badge: String(VORLAGEN_KATALOG.length) },
+        { id: "vorlagen", name: t("Vorlagen-Katalog", "Template Catalog"), badge: String(vorlagenKatalog.length) },
         { id: "ab", name: t("Admin-A/B-Training", "Admin A/B Training") },
         { id: "reflector", name: t("Curator-Test", "Curator Simulator"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
         { id: "pruefstand", name: t("System-Prüfstand", "System Diagnostics"), badge: "5" },
@@ -392,8 +406,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
           <p className="cw-klein cw-muted">
             {istWerkstatt
               ? t(
-                  "Aufklappbarer Schritt-für-Schritt-Flowchart (wer fragt was mit welchem Befehl), Live-Assembler mit Auto-Modus & Modell-IDs, Playbook, 17 Vorlagen + echte Kacheln, Admin-A/B und System-Prüfstand.",
-                  "Expandable step-by-step flowchart (who asks what with which command), Live Assembler with auto mode & model IDs, playbook, 17 templates + live tiles, admin A/B, and system diagnostics.",
+                  `Aufklappbarer Schritt-für-Schritt-Flowchart (wer fragt was mit welchem Befehl), Live-Assembler mit Auto-Modus & Modell-IDs, Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, Admin-A/B und System-Prüfstand.`,
+                  `Expandable step-by-step flowchart (who asks what with which command), Live Assembler with auto mode & model IDs, playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, admin A/B, and system diagnostics.`,
                 )
               : t(
                   "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
@@ -461,7 +475,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         {tab === "uebersicht" && (
           <UebersichtTab
             bausteine={bausteine}
-            katalog={VORLAGEN_KATALOG}
+            katalog={vorlagenKatalog}
             themen={FAECHER_THEMEN}
             offeneDiffs={offeneDiffs}
             onStartIndividuellAb={() => {
@@ -500,7 +514,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             auftrag={auftrag}
             onAuftrag={setAuftrag}
             bausteine={bausteine}
-            katalog={VORLAGEN_KATALOG}
+            katalog={vorlagenKatalog}
             themen={FAECHER_THEMEN}
           />
         )}
@@ -521,9 +535,13 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
 
         {tab === "vorlagen" && (
           <VorlagenTab
-            katalog={VORLAGEN_KATALOG}
+            katalog={vorlagenKatalog}
             kalibriertKeys={kalibriertKeys}
+            onNeueVorlage={(neu) =>
+              setEigeneVorlagen((prev) => [...prev.filter((v) => v.key !== neu.key), neu])
+            }
             onStarteAdminAb={(key) => {
+              setAbStartBereich("kacheln");
               setAbFokusVorlage(key);
               setTab("ab");
             }}
@@ -549,6 +567,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             modusFest
             startAdminBereich={abStartBereich}
             fokusVorlage={abFokusVorlage}
+            katalog={vorlagenKatalog}
             kalibriertKeys={kalibriertKeys}
             onAdminAbgeschlossen={(info) => {
               if (!info.codeFixNoetig) {
