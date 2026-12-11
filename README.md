@@ -1,4 +1,4 @@
-# Brain Fog
+# Brain Fog (In Progress)
 
 **A study app that makes you think first.** A tutor that asks before it tells, a whiteboard that builds the explanation step by step, and all your data as plain files on your own machine.
 
