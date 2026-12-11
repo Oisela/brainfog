@@ -349,6 +349,11 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
         )}
       </span>
       <span className="lektion-zeile-ende">
+        {l.abgeschlossen && (
+          <span className="lektion-zeile-erledigt" aria-label="Erledigt" title="Erledigt">
+            ✓
+          </span>
+        )}
         {umbenennbar && !aendern && (
           <button
             ref={stiftRef}

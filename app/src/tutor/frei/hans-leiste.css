@@ -840,9 +840,9 @@
 /* Moved here from explorer.css (8. 12.): that file loads only with the page "Dateien" (lazy), so
    on every other page the column had no rules until he had been there once. */
 /* The tutor stands as a column on the right (docs/versionen/v0.5.md), his card above his field
-   instead of over the file. Below 1000 px the column would leave the file too little room, so there
+   instead of over the file. Below 760 px the column would leave the file too little room, so there
    he stays the bar at the bottom as on every other page. */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:has(> .hans-unten.hans-seite):not(.fokus) {
     display: grid;
     /* --hans-spalte: the width he dragged it to (HansLeiste.tsx). */
@@ -982,7 +982,7 @@
   position: relative;
 }
 /* The tutor column on the left (HansLeiste.tsx): the same as on the right, mirrored. */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:not(.fokus):has(> .hans-unten.hans-links) {
     grid-template-columns: var(--hans-spalte, clamp(400px, 32vw, 440px)) minmax(0, 1fr);
   }
@@ -1009,7 +1009,7 @@
 
 /* Concept 8. 12.: in the column the title „Tutor“ stands at the top, the talk at the bottom above
    the field, like a chat. The handle to drag the width shows as a thin line, so he finds it. */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:has(> .hans-unten.hans-seite) .hans-karte {
     flex: 1 1 auto;
     min-height: 0;
@@ -1056,7 +1056,7 @@
 }
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button:not(.hans-kachel-knopf),
   .shell:has(> .hans-unten.hans-seite) .hans-antwort-zeigen {
     display: none;
@@ -1133,7 +1133,7 @@
 .hans-unten:has(> .hans-kachel-buehne.fokus) .hans-karte-kopf {
   display: none;
 }
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:has(> .hans-unten.hans-seite) .hans-unten:has(> .hans-kachel-buehne) .hans-karte-kopf {
     padding-left: var(--s3);
   }

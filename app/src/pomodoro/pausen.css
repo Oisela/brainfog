@@ -175,10 +175,13 @@
   border-radius: 50%;
   background: var(--accent);
 }
-/* Portalled to document.body so .kopfzeile's stacking context never places it behind the tutor bar. */
+/* Portalled to document.body so .kopfzeile's stacking context never places it behind the tutor bar;
+   isolated compositor layer stops WebKitGTK overlay scrollbars from painting through. */
 .timer-feld {
   position: fixed;
-  z-index: calc(var(--z-schwebend) + 5);
+  z-index: var(--z-schwebend);
+  isolation: isolate;
+  transform: translateZ(0);
   width: 248px;
   display: flex;
   flex-direction: column;

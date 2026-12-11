@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { faecherUebersicht, kapitelTitelSetzen, prioSetzen, themenTauschen, type AnschauenThema, type AppletZeile, type FachZeile, type Stufe } from "../api";
 import type { FachZiel, LernZiel } from "../layout/navigation";
-import { fachFarbeSetzen, type ThemenBlock } from "../cortex/fachApi";
+import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
 import { Faecher, FachAnsicht } from "./Faecher";
 
 // Past exams load through Tauri; the list view itself is not tested here.
@@ -44,6 +44,7 @@ vi.mock("../api", async (original) => ({
     return leseDaten.plan;
   }),
   themenTauschen: vi.fn(async () => {}),
+  blattNeu: vi.fn(async () => "B-NEU"),
   prioSetzen: vi.fn(async () => {}),
   kapitelTitelSetzen: vi.fn(async () => {}),
   altpruefungen: vi.fn(async () => ({
@@ -775,6 +776,53 @@ describe("FachAnsicht: Bearbeiten, Priorität und Pause", () => {
     await act(async () => knopf(wurzel, "Bearbeiten").click());
     expect(wurzel.textContent).not.toContain("Dieses Fach hat noch keine Themen.");
     expect(wurzel.textContent).toContain("In diesem Fach gibt es noch keine Themen.");
+    await ende();
+  });
+
+  it("reloads FachKopf deadlines live when a new sheet is created (#1758)", async () => {
+    vi.mocked(fristenLaden).mockResolvedValue([]);
+    const { wurzel, ende } = await zeige(
+      <FachAnsicht
+        fach={fach}
+        index={0}
+        start={{ fach: fach.id }}
+        onZurueck={() => {}}
+        onLernpfad={() => {}}
+        onProbe={() => {}}
+        version={0}
+      />,
+    );
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="fach-fristen"]')).toBeNull();
+
+    vi.mocked(fristenLaden).mockResolvedValue([
+      {
+        id: "B-NEU",
+        art: "blatt",
+        titel: "Blatt 9",
+        tag: "2026-12-20",
+        tage: 4,
+        bis: null,
+        ab: null,
+        fach: fach.id,
+        fach_titel: fach.titel,
+        fertig: 0,
+        gesamt: 2,
+        abhakbar: false,
+      },
+    ]);
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="blatt-anlegen"]')!.click());
+    const name = wurzel.querySelector<HTMLInputElement>('input[aria-label="Name des Blatts"]')!;
+    const abgabe = wurzel.querySelector<HTMLInputElement>('input[aria-label="Abgabe"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Blatt 9");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(abgabe, "2026-12-20");
+      abgabe.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf(wurzel.querySelector('[data-testid="blatt-neu"]')!, "Anlegen").click());
+    expect(wurzel.querySelector('[data-testid="fach-fristen"]')?.textContent).toContain("Blatt 9");
+    vi.mocked(fristenLaden).mockResolvedValue([]);
     await ende();
   });
 });

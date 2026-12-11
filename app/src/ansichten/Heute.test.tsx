@@ -673,3 +673,30 @@ describe("Home: Fristen-Detail & + Frist scrollen in den sichtbaren Bereich (#16
     }
   });
 });
+
+describe("Home: Jahresplanung-Reset und KW-Auswahl (#1755)", () => {
+  it("resets selected week when switching to Jahresplanung and lets picking the current week explicitly", async () => {
+    basisZustand();
+    mitPlan();
+    await zeige();
+    const wahl = () => wurzel.querySelector<HTMLSelectElement>(".heute-kopf .home-kw-wahl")!;
+
+    // Pick week 2 in Week view, then switch to Jahresplanung: must show the full chain, not week 2.
+    await act(async () => {
+      wahl().value = wahl().options[1].value;
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(wahl().value).toBe(wahl().options[1].value);
+    await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
+    expect(abschnitt("home-woche").querySelector(".home-woche-kette .lichterkette")).toBeTruthy();
+
+    // Selecting the current week in Jahresplanung opens that week instead of staying on "Alle Wochen".
+    await act(async () => {
+      wahl().value = wahl().options[0].value;
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(knopfIn(abschnitt("home-woche"), "Alle Wochen")).toBeTruthy();
+    expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeNull();
+    expect(abschnitt("home-woche").querySelector(`[data-woche="${wahl().options[0].value}"]`)).toBeTruthy();
+  });
+});

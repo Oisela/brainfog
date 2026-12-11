@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loesche } from "../einstellungen/speicher";
+import { loesche, schreib } from "../einstellungen/speicher";
 import { vorlesungAufnahme, type VorlesungZustand } from "./aufnahme";
 import { AufnahmeFenster, EINVERSTAENDNIS_KEY, VorlesungAufnehmen } from "./VorlesungAufnehmen";
 
@@ -50,6 +50,26 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();
     await klick(q('[data-testid="vorlesung-starten"]')!);
     expect(start).toHaveBeenCalledWith("F1");
+    expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
+  });
+
+  it("wires the Datei source option to the existing file import when onDatei is given (#1758)", async () => {
+    schreib(EINVERSTAENDNIS_KEY, "ja");
+    const start = vi.spyOn(vorlesungAufnahme, "start").mockResolvedValue();
+    const onDatei = vi.fn();
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" onDatei={onDatei} />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    const quellen = [...document.body.querySelectorAll<HTMLInputElement>('input[name="vl-quelle"]')];
+    expect(quellen.map((r) => r.disabled)).toEqual([false, true, false]);
+    const dateiKarte = quellen[2].closest("label")!;
+    expect(dateiKarte.textContent).not.toContain("kommt noch");
+    await act(async () => {
+      quellen[2].click();
+    });
+    expect(q('[data-testid="vorlesung-starten"]')!.textContent).toBe("Datei wählen");
+    await klick(q('[data-testid="vorlesung-starten"]')!);
+    expect(onDatei).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
     expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
   });
 

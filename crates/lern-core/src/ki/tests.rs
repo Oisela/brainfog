@@ -493,7 +493,6 @@ fn context_shows_only_what_is_open() {
     s.auswahl(&[0], None).unwrap();
     kein_leck(&TutorKern::kontext(&s));
     s.weiter().unwrap();
-    s.weiter().unwrap();
     assert_eq!(s.ansicht().phase, Phase::Kernaussage);
     assert!(!TutorKern::kontext(&s).contains(KERNAUSSAGE));
     s.ende("T hängt von m und D ab.").unwrap();

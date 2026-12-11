@@ -303,7 +303,7 @@ fn applet_in_h_shows_the_drawing_only() {
 fn applet_in_a_is_off_and_gets_no_messages() {
     let mut s = beispiel(Stufe::A);
     assert_eq!(s.ansicht().applet, Some(AppletModus::AusDemKopf));
-    for _ in 0..5 {
+    for _ in 0..4 {
         s.ueberspringen().unwrap();
     }
     assert!(befehle(&mut s).is_empty());
@@ -1066,12 +1066,13 @@ fn escape_during_a_measurement_keeps_the_prediction() {
 #[test]
 fn end_shows_the_key_statement_only_after_the_own_sentence() {
     let mut s = beispiel(Stufe::A);
-    bis_zu(&mut s, "s-abschluss");
+    bis_zu(&mut s, "s-auswahl");
     assert!(s.ende("zu früh").is_err());
-    // The last step has no gate, so it can be left normally.
-    s.weiter().unwrap();
+    // Skipping s-auswahl skips the empty closing step straight to the key statement (#1719).
+    s.ueberspringen().unwrap();
     let a = s.ansicht();
     assert_eq!(a.phase, Phase::Kernaussage);
+    assert!(a.schritte.iter().all(|schritt| schritt.id != "s-abschluss"));
     assert_eq!(a.kernaussage, None);
     assert!(s.weiter().is_err());
     assert!(s.ende("  ").is_err());
@@ -1091,6 +1092,22 @@ fn end_shows_the_key_statement_only_after_the_own_sentence() {
     assert!(a.kernaussage.unwrap().contains("nicht von der Amplitude"));
     assert!(matches!(s.ueberspringen(), Err(AblaufFehler::Beendet)));
     assert!(matches!(s.abbruch(), Err(AblaufFehler::Beendet)));
+}
+
+#[test]
+fn closing_step_with_content_stays_visible_before_kernaussage() {
+    let mut s = eigene(
+        "## Schritt {#s-eins}\n\nText.\n\n## Abschluss {#s-abschluss}\n\nNoch ein Gedanke.\n\n:::kernaussage\nMerksatz.\n:::\n",
+        Stufe::C,
+    );
+    s.weiter().unwrap();
+    assert_eq!(aktuell(&s).id, "s-eins");
+    s.weiter().unwrap();
+    assert_eq!(aktuell(&s).id, "s-abschluss");
+    s.weiter().unwrap();
+    assert_eq!(s.ansicht().phase, Phase::Kernaussage);
+    s.ende("Mein Satz.").unwrap();
+    assert_eq!(s.ansicht().kernaussage.as_deref(), Some("Merksatz."));
 }
 
 #[test]
@@ -1126,7 +1143,7 @@ fn whole_example_lesson_in_c() {
     assert_eq!(aktuell(&s).tor, Tor::Zu);
     s.auswahl(&[1], None).unwrap();
     s.weiter().unwrap();
-    s.weiter().unwrap();
+    assert_eq!(s.ansicht().phase, Phase::Kernaussage);
     s.ende("Die Periode hängt nicht von der Amplitude ab.")
         .unwrap();
 

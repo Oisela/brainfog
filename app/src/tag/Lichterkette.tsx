@@ -165,6 +165,7 @@ export function Lichterkette({
   useLayoutEffect(() => {
     if (lichter.length === 0 || !go) return;
     const goX = go.x;
+    const spalteEl = rahmen?.closest?.(".home-links, .ansicht.heute, .hauptbereich") ?? null;
     const aktualisiere = () => {
       const flaeche = flaecheRef.current;
       const karte = karteRef.current;
@@ -173,16 +174,33 @@ export function Lichterkette({
       const k = karte.getBoundingClientRect();
       if (f.width <= 0 || k.width <= 0) return;
       const r = rahmen?.getBoundingClientRect();
+      const spalte = spalteEl?.getBoundingClientRect();
       const vw = window.innerWidth || f.right;
       const punktX = f.left + (goX / weite) * f.width;
-      const randLinks = r && r.width > 0 ? Math.max(8, r.left + 8) : 8;
-      const randRechts = r && r.width > 0 ? Math.min(vw - 8, r.right - 8) : vw - 8;
+      const randLinks = Math.max(
+        8,
+        r && r.width > 0 ? r.left + 8 : 8,
+        spalte && spalte.width > 0 ? spalte.left + 8 : 8,
+      );
+      const randRechts = Math.min(
+        vw - 8,
+        r && r.width > 0 ? r.right - 8 : vw - 8,
+        spalte && spalte.width > 0 ? spalte.right - 8 : vw - 8,
+      );
       const schub = klemmeKarte(punktX, k.width, randLinks, randRechts);
       karte.style.setProperty("--lk-schub", `${schub}px`);
     };
     aktualisiere();
     window.addEventListener("resize", aktualisiere);
-    return () => window.removeEventListener("resize", aktualisiere);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(aktualisiere) : null;
+    if (ro) {
+      if (rahmen) ro.observe(rahmen);
+      if (spalteEl && spalteEl !== rahmen) ro.observe(spalteEl);
+    }
+    return () => {
+      window.removeEventListener("resize", aktualisiere);
+      ro?.disconnect();
+    };
   }, [lichter.length, offen, breit, g?.id, go?.x, weite, rahmen]);
   if (lichter.length === 0) return null;
   const gr = g ? (g.fest ? 18 : radius(g.gewicht, zuTun)) : 0;

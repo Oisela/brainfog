@@ -1396,4 +1396,16 @@ describe("Hans' bar", () => {
     expect(verlaufEl.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
     expect(verlaufEl.textContent).not.toContain("schlecht markiert");
   });
+
+  it("activates the tutor side-column wrapping and composer rules already from 760 px instead of 1000 px (#1752)", () => {
+    const hansCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const explorerCss = readFileSync("src/explorer/explorer.css", "utf8");
+    expect(hansCss).not.toContain("@media (min-width: 1000px)");
+    expect(explorerCss).not.toContain("@media (min-width: 1000px)");
+    const spalteBlock = hansCss.slice(hansCss.indexOf("@media (min-width: 760px)"));
+    expect(spalteBlock).toMatch(/justify-content:\s*flex-end;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld > textarea\s*\{[^}]*flex-basis:\s*100%;\s*order:\s*-1;/);
+    expect(explorerCss).toMatch(/@media\s*\(min-width:\s*760px\)\s*\{\s*\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-eingabe/);
+  });
 });

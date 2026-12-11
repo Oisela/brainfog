@@ -396,6 +396,17 @@ function BlattOffen({
   );
 }
 
+function blattFehlerText(fehler: unknown, pdfName: string): string {
+  const text = String(fehler);
+  if (text.includes("Bitte den Nutzer um einen Screenshot") || text.includes("Durchsucht:")) {
+    const name = pdfName.trim();
+    return name
+      ? `Das PDF „${name}“ wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.`
+      : "Das PDF wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.";
+  }
+  return text;
+}
+
 /** A sheet by hand: name, deadline, parts. Everything else can come later. With a PDF the core
  * reads name and numbers from it (0.8.21, T1b); what is typed counts over what it reads. */
 export function BlattNeu({
@@ -434,7 +445,7 @@ export function BlattNeu({
     try {
       await tun();
     } catch (x) {
-      setFehler(String(x));
+      setFehler(blattFehlerText(x, pdf));
     } finally {
       legtAnRef.current = false;
       setLegtAn(false);

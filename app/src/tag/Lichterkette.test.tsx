@@ -136,3 +136,36 @@ it("clamps the popover card horizontally so the leftmost and rightmost nodes sta
     box.remove();
   }
 });
+
+it("clamps the right edge against the enclosing Home column container instead of leaking into the Tutor column (#1756)", async () => {
+  const origBreite = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 960, configurable: true });
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 100, height: 100, x: left, y: 0, toJSON: () => {} }) as DOMRect;
+  const origRect = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    // 400 px Tutor column occupies [560..960], so Home's pane ends at x = 560.
+    if (this.classList.contains("home-links")) return rect(172, 388);
+    if (this.classList.contains("lichterkette")) return rect(172, 520);
+    if (this.classList.contains("lk-flaeche")) return rect(172, 388);
+    if (this.classList.contains("lk-karte")) return rect(400, 290);
+    return origRect.call(this);
+  };
+  const homeLinks = document.body.appendChild(document.createElement("div"));
+  homeLinks.className = "home-links";
+  const root = createRoot(homeLinks);
+  try {
+    const fuenf = Array.from({ length: 5 }, (_, i) => licht(`w-${i}`));
+    await act(async () => root.render(<Lichterkette lichter={fuenf} hier="w-4" onOeffne={vi.fn()} />));
+    const karte = homeLinks.querySelector<HTMLElement>(".lk-karte")!;
+    // Point 4 (weite = 90*2 + 4*84 = 516, goX = 426) maps to punktX = 172 + (426/516)*388 = 492.3;
+    // unshifted card right = 492.3 + 145 = 637.3 -> clamped against homeLinks.right - 8 = 552 -> ~ -85.3 px.
+    const schub = parseFloat(karte.style.getPropertyValue("--lk-schub"));
+    const geklemmtRechts = 172 + (426 / 516) * 388 + 145 + schub;
+    expect(geklemmtRechts).toBeCloseTo(552, 1);
+  } finally {
+    Element.prototype.getBoundingClientRect = origRect;
+    Object.defineProperty(window, "innerWidth", { value: origBreite, configurable: true });
+    act(() => root.unmount());
+    homeLinks.remove();
+  }
+});
