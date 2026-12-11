@@ -6,7 +6,9 @@ import { mitFeedbackKontext } from "../feedback/spielerKontext";
 import { tauriLernApi, type LernApi } from "./api";
 import { laufendeLektion, lektionenZumThema, lernpfadSchritt } from "./lernpfad";
 import { faecherUebersicht, titelSetzen, type FachZeile } from "../api";
-import { steuerungLage, type SteuerLage } from "../steuerung/api";
+import { steuerungLage, type SteuerLage, type SteuerZiel } from "../steuerung/api";
+import { gemischtQueue } from "../steuerung/gemischt";
+import { useZielOeffnen, zielKnopf, zielName } from "../steuerung/ziel";
 import { naechstesThema, themaNummer } from "../ansichten/faecher-darstellung";
 import { Lektionsliste } from "./Lektionsliste";
 import { Spieler, type AppletLage, type Empfehlung } from "./Spieler";
@@ -48,6 +50,12 @@ interface Props {
   api?: LernApi;
 }
 
+function passtZuGemischt(aktuell: SteuerZiel, lektionId: string, liste: readonly LektionKurz[] | null): boolean {
+  if (aktuell.art === "lektion") return aktuell.lektion === lektionId;
+  if (aktuell.art === "thema") return !!liste?.some((l) => l.id === lektionId && l.thema === aktuell.thema);
+  return false;
+}
+
 /**
  * "Lernen": pick a lesson, choose how to learn it (C, H or A), then play it. A running lesson
  * survives switching views.
@@ -55,11 +63,13 @@ interface Props {
 export function Lernen({ api = tauriLernApi }: Props) {
   const steuerung = useMemo(() => new Steuerung(mitFeedbackKontext(api)), [api]);
   const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
+  const gemischt = useSyncExternalStore(gemischtQueue.abonniere, gemischtQueue.zustand, gemischtQueue.zustand);
   const [liste, setListe] = useState<LektionKurz[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [waehlen, setWaehlen] = useState(false);
   const [applet, setApplet] = useState<AppletLage>({ art: "laedt" });
   const { lernZiel, alleLektionen, lernpfad, oeffneKnoten } = useNavigation();
+  const { weiterGemischt } = useZielOeffnen();
   const [empfehlung, setEmpfehlung] = useState<Empfehlung | null>(null);
   // Set once the core said whether a lesson is running; only then a topic may start one.
   const [fortgesetzt, setFortgesetzt] = useState(false);
@@ -160,7 +170,20 @@ export function Lernen({ api = tauriLernApi }: Props) {
 
   useEffect(() => {
     setEmpfehlung(null);
-    if (!beendet || !liste || !lektionId) return;
+    if (!beendet || !lektionId) return;
+    if (gemischt && gemischt.rest.length > 0 && passtZuGemischt(gemischt.aktuell, lektionId, liste)) {
+      const naechstes = gemischt.rest[0];
+      setEmpfehlung({
+        titel: zielName(naechstes) ?? zielKnopf(naechstes),
+        onStart: () => {
+          void weiterGemischt().then(async (schrittOffen) => {
+            if (schrittOffen && (await steuerung.fortsetzen())) weiter();
+          });
+        },
+      });
+      return;
+    }
+    if (!liste) return;
     const thema = liste.find((l) => l.id === lektionId)?.thema;
     if (!thema) return;
     let aktuell = true;
@@ -168,7 +191,7 @@ export function Lernen({ api = tauriLernApi }: Props) {
       .then((u) => {
         const fach = u.faecher.find((f) => f.themen.some((t) => t.id === thema));
         if (!fach || !aktuell) return;
-        const vorn = lage?.uebungen.find((a) => a.vorn && a.lektion !== lektionId);
+        const vorn = lage?.uebungen.find((a) => a.vorn && a.lektion !== lektionId && liste.some((l) => l.id === a.lektion));
         if (vorn) {
           setEmpfehlung({
             titel: vorn.titel,
@@ -177,18 +200,39 @@ export function Lernen({ api = tauriLernApi }: Props) {
           return;
         }
         const i = fach.themen.findIndex((t) => t.id === thema);
-        const naechstes = naechstesThema(fach.themen.slice(i + 1));
-        if (!naechstes) return;
-        setEmpfehlung({
-          titel: `${themaNummer(naechstes)} ${naechstes.titel}`.trim(),
-          onStart: () => lernpfad({ thema: naechstes.id, titel: naechstes.titel }),
-        });
+        // Only recommend a topic that actually has at least one lesson (avoids empty-topic dead end, #1728).
+        const mitLektionen = fach.themen.slice(i + 1).filter((t) => lektionenZumThema(liste, t.id).length > 0);
+        const naechstes = naechstesThema(mitLektionen);
+        if (naechstes) {
+          setEmpfehlung({
+            titel: `${themaNummer(naechstes)} ${naechstes.titel}`.trim(),
+            onStart: () => lernpfad({ thema: naechstes.id, titel: naechstes.titel }),
+          });
+          return;
+        }
+        const fallbackAufgabe = lage?.uebungen.find(
+          (a) =>
+            a.lektion !== lektionId &&
+            (!a.thema || fach.themen.some((t) => t.id === a.thema)) &&
+            liste.some((l) => l.id === a.lektion),
+        );
+        if (fallbackAufgabe) {
+          setEmpfehlung({
+            titel: fallbackAufgabe.titel,
+            onStart: () =>
+              lernpfad({
+                thema: fallbackAufgabe.thema ?? "",
+                titel: fallbackAufgabe.titel,
+                lektion: fallbackAufgabe.lektion,
+              }),
+          });
+        }
       })
       .catch(() => {});
     return () => {
       aktuell = false;
     };
-  }, [beendet, liste, lektionId, lage]);
+  }, [beendet, liste, lektionId, lage, gemischt, weiterGemischt, steuerung, lernpfad]);
 
   // On a refusal the picker stays and shows the core's reason as the one quiet line.
   async function starte(id: string, stufe: Stufe, tiefe?: Tiefe) {
@@ -243,7 +287,15 @@ export function Lernen({ api = tauriLernApi }: Props) {
   const laeuft = z.stand && z.stand.ansicht.phase !== "bereit" && !waehlen;
   if (laeuft) {
     return (
-      <Spieler steuerung={steuerung} applet={applet} onZurueck={() => setWaehlen(true)} empfehlung={empfehlung} />
+      <Spieler
+        steuerung={steuerung}
+        applet={applet}
+        onZurueck={() => {
+          gemischtQueue.leere();
+          setWaehlen(true);
+        }}
+        empfehlung={empfehlung}
+      />
     );
   }
 
@@ -257,7 +309,13 @@ export function Lernen({ api = tauriLernApi }: Props) {
       {lernZiel && (
         <p className="lernpfad-filter klein">
           <span>Lektionen zu „{lernZiel.titel}“</span>
-          <button className="verweis" onClick={alleLektionen}>
+          <button
+            className="verweis"
+            onClick={() => {
+              gemischtQueue.leere();
+              alleLektionen();
+            }}
+          >
             Alle Lektionen
           </button>
         </p>
@@ -272,7 +330,10 @@ export function Lernen({ api = tauriLernApi }: Props) {
             liste={faecher === null ? null : gezeigt}
             faecher={faecher}
             laufend={laufend}
-            onWaehle={(l) => setWahl(l)}
+            onWaehle={(l) => {
+              gemischtQueue.leere();
+              setWahl(l);
+            }}
             onWeiter={weiter}
             zuerst={lernZiel ? [] : lage?.uebungen.filter((u) => u.vorn)}
             onUmbenennen={async (l, titel) => {

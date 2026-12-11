@@ -255,19 +255,19 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
   {
     id: "1a",
     kurz: "Aufgabe 1a",
-    titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
+    titel: "Aufgabe 1a · Brewster-Winkel Luft → Glas",
     angabe:
-      "Berechne den Brewster-Winkel $\\theta_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Kronglas ($n_2 = 1{,}52$) und gib den zugehörigen Brechungswinkel $\\theta_t$ an.",
+      "Berechne den Brewster-Winkel $\\theta_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Glas ($n_2 = 1{,}50$) und gib den zugehörigen Brechungswinkel $\\theta_t$ an.",
     ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.085, b: 0.9, h: 0.075 } },
     hilfen: [
       "Impuls: Welche Winkelbeziehung gilt zwischen reflektiertem und gebrochenem Strahl beim Brewster-Winkel?",
       "Ansatz: Aus $\\theta_B + \\theta_t = 90^\\circ$ und Snellius folgt direkt $\\tan(\\theta_B) = n_2 / n_1$.",
-      "Erster Schritt: Setze $n_1 = 1{,}00$ und $n_2 = 1{,}52$ in $\\tan(\\theta_B) = n_2/n_1$ ein und nimm $\\arctan$.",
+      "Erster Schritt: Setze $n_1 = 1{,}00$ und $n_2 = 1{,}50$ in $\\tan(\\theta_B) = n_2/n_1$ ein und nimm $\\arctan$.",
     ],
     tafelIndex: 1,
     blatt: {
       id: "lb-optik-1a",
-      titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
+      titel: "Aufgabe 1a · Brewster-Winkel Luft → Glas",
       sprache: "de",
       fassung: 1,
       abschnitte: [
@@ -275,8 +275,8 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
           id: "1a-geg",
           art: "gegeben",
           zeilen: [
-            { id: "1a-z1", art: "satz", text: "Übergang Luft $\\to$ Kronglas mit Brechungsindizes:", herkunft: "blatt" },
-            { id: "1a-z2", art: "formel", formel: "$n_1 = 1{,}00, \\quad n_2 = 1{,}52$", herkunft: "blatt" },
+            { id: "1a-z1", art: "satz", text: "Übergang Luft $\\to$ Glas mit Brechungsindizes:", herkunft: "blatt" },
+            { id: "1a-z2", art: "formel", formel: "$n_1 = 1{,}00, \\quad n_2 = 1{,}50$", herkunft: "blatt" },
           ],
         },
         {
@@ -318,8 +318,8 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
               id: "1a-z6",
               art: "kette",
               formeln: [
-                "$\\tan(\\theta_B) = \\frac{1{,}52}{1{,}00} = 1{,}52$",
-                "$\\theta_B = \\arctan(1{,}52) \\approx 56{,}66^\\circ$",
+                "$\\tan(\\theta_B) = \\frac{1{,}50}{1{,}00} = 1{,}50$",
+                "$\\theta_B = \\arctan(1{,}50) \\approx 56{,}31^\\circ$",
               ],
               herkunft: "angesagt",
               schicht: "zwischen",
@@ -328,7 +328,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1a-z7",
               art: "ergebnis",
-              formel: "$\\theta_t = 90^\\circ - 56{,}66^\\circ = 33{,}34^\\circ$",
+              formel: "$\\theta_t = 90^\\circ - 56{,}31^\\circ = 33{,}69^\\circ$",
               stufe: "zwischen",
               herkunft: "angesagt",
               schicht: "zwischen",
@@ -344,7 +344,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1a-z8",
               art: "ergebnis",
-              formel: "$\\theta_B \\approx 56{,}7^\\circ, \\quad \\theta_t \\approx 33{,}3^\\circ$",
+              formel: "$\\theta_B \\approx 56{,}3^\\circ, \\quad \\theta_t \\approx 33{,}7^\\circ$",
               stufe: "schluss",
               herkunft: "angesagt",
               schicht: "ergebnis",
@@ -355,7 +355,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
       ],
       symbole: [
         { zeichen: "$n_1$", bedeutung: "Brechungsindex Medium 1 (Luft)" },
-        { zeichen: "$n_2$", bedeutung: "Brechungsindex Medium 2 (Kronglas)" },
+        { zeichen: "$n_2$", bedeutung: "Brechungsindex Medium 2 (Glas)" },
         { zeichen: "$\\theta_B$", bedeutung: "Brewster-Winkel", einheit: "°" },
         { zeichen: "$\\theta_t$", bedeutung: "Brechungswinkel im Glas", einheit: "°" },
       ],
@@ -366,12 +366,12 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
     kurz: "Aufgabe 1b",
     titel: "Aufgabe 1b · Rückweg Glas → Luft (innerer Brewster-Winkel)",
     angabe:
-      "Welcher Einfallswinkel $\\theta'_B$ ergibt sich, wenn der Strahl aus Kronglas ($n_1 = 1{,}52$) zurück in Luft ($n_2 = 1{,}00$) tritt? Vergleiche mit 1a.",
+      "Welcher Einfallswinkel $\\theta'_B$ ergibt sich, wenn der Strahl aus Glas ($n_1 = 1{,}50$) zurück in Luft ($n_2 = 1{,}00$) tritt? Vergleiche mit 1a.",
     ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.38, b: 0.9, h: 0.22 } },
     hilfen: [
       "Impuls: Was ändert sich in $\\tan(\\theta_B) = n_2 / n_1$, wenn Medium 1 und 2 vertauscht werden?",
-      "Ansatz: $\\tan(\\theta'_B) = 1 / 1{,}52 = 1 / \\tan(\\theta_B) = \\cot(\\theta_B)$.",
-      "Erster Schritt: $\\theta'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$ — vergleiche mit $\\theta_t$ aus 1a!",
+      "Ansatz: $\\tan(\\theta'_B) = 1 / 1{,}50 = 1 / \\tan(\\theta_B) = \\cot(\\theta_B)$.",
+      "Erster Schritt: $\\theta'_B = \\arctan(0{,}667) \\approx 33{,}69^\\circ$ — vergleiche mit $\\theta_t$ aus 1a!",
     ],
     tafelIndex: 2,
     blatt: {
@@ -383,7 +383,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
         {
           id: "1b-geg",
           art: "gegeben",
-          zeilen: [{ id: "1b-z1", art: "formel", formel: "$n_1 = 1{,}52\\;(\\text{Glas}), \\quad n_2 = 1{,}00\\;(\\text{Luft})$", herkunft: "blatt" }],
+          zeilen: [{ id: "1b-z1", art: "formel", formel: "$n_1 = 1{,}50\\;(\\text{Glas}), \\quad n_2 = 1{,}00\\;(\\text{Luft})$", herkunft: "blatt" }],
         },
         {
           id: "1b-ges",
@@ -398,7 +398,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1b-z3",
               art: "formel",
-              formel: "$\\tan(\\theta'_B) = \\frac{n_2}{n_1} = \\frac{1}{1{,}52} = \\frac{1}{\\tan(\\theta_B)} = \\cot(\\theta_B)$",
+              formel: "$\\tan(\\theta'_B) = \\frac{n_2}{n_1} = \\frac{1}{1{,}50} = \\frac{1}{\\tan(\\theta_B)} = \\cot(\\theta_B)$",
               nr: "2",
               herkunft: "angesagt",
               skript: { quelle: "Optik-Skript.pdf", seite: 43 },
@@ -416,7 +416,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
               id: "1b-z4",
               art: "kette",
               formeln: [
-                "$\\theta'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$",
+                "$\\theta'_B = \\arctan(0{,}667) \\approx 33{,}69^\\circ$",
                 "$\\theta'_B = 90^\\circ - \\theta_B = \\theta_t$",
               ],
               herkunft: "angesagt",
@@ -433,7 +433,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1b-z5",
               art: "ergebnis",
-              formel: "$\\theta'_B \\approx 33{,}3^\\circ = \\theta_t \\quad (\\text{Umkehrbarkeit des Lichtwegs})$",
+              formel: "$\\theta'_B \\approx 33{,}7^\\circ = \\theta_t \\quad (\\text{Umkehrbarkeit des Lichtwegs})$",
               stufe: "schluss",
               herkunft: "angesagt",
               schicht: "ergebnis",
@@ -1558,7 +1558,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       [...(a.blatt.notizen ?? []), ...(blattNotizen[a.id] ?? [])].map((n) => ({ aufgabe: a.kurz, text: n.text })),
     );
     const uebergaenge: Record<string, string> = {
-      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt θ_t ≈ 33,3° als neuen Einfallswinkel θ'_B.",
+      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt θ_t ≈ 33,7° als neuen Einfallswinkel θ'_B.",
       "1b": "Übergang 1b → 2 · Planparallele Glasplatte: Vorderseite (1a) und Rückseite (1b) erfüllen beide R_p = 0.",
     };
     const tafelGraphen = [
@@ -1706,7 +1706,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     </li>
                     <li>
                       <strong>Übergang 1a → 1b → 2:</strong>{" "}
-                      <Text text={"$\\theta'_B = \\theta_t \\approx 33{,}3^\\circ$ macht jede planparallele Glasplatte beidseitig reflexionsfrei für p-Licht."} />
+                      <Text text={"$\\theta'_B = \\theta_t \\approx 33{,}7^\\circ$ macht jede planparallele Glasplatte beidseitig reflexionsfrei für p-Licht."} />
                     </li>
                   </>
                 )}

@@ -683,6 +683,11 @@
   font-size: 0.72rem;
   line-height: 1;
 }
+.explorer-md-coach button.coach-wort {
+  display: inline-block;
+  line-height: 1.5rem;
+  white-space: nowrap;
+}
 .explorer-md-coach .auswahl {
   padding: 0.0625rem;
   gap: 0.0625rem;

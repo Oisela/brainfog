@@ -3,6 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NavigationKontext, type LernZiel, type Navigation } from "../layout/navigation";
+import { faecherUebersicht } from "../api";
+import { gemischtQueue } from "../steuerung/gemischt";
+import type { SteuerZiel } from "../steuerung/api";
 import type { LernApi } from "./api";
 import { appZustand } from "../buehne/zustand";
 import { Lernen } from "./Lernen";
@@ -64,22 +67,25 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  gemischtQueue.leere();
   await act(async () => root?.unmount());
   root = null;
   wurzel.remove();
 });
 
-async function zeige(fake: Fake, lernZiel: LernZiel) {
+const lernpfadMock = vi.fn();
+
+async function zeige(fake: Fake, lernZiel: LernZiel, onPfad: (z: LernZiel) => void = lernpfadMock) {
   wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
   root = createRoot(wurzel);
-  await zeigeZiel(fake, lernZiel);
+  await zeigeZiel(fake, lernZiel, onPfad);
 }
 
 /** A new target while "Lernen" stays mounted, as the stage or "Heute" send one. */
-async function zeigeZiel(fake: Fake, lernZiel: LernZiel) {
+async function zeigeZiel(fake: Fake, lernZiel: LernZiel, onPfad: (z: LernZiel) => void = lernpfadMock) {
   const nav: Navigation = {
-    lernpfad: () => {},
+    lernpfad: onPfad,
     lernZiel,
     alleLektionen: () => {},
     oeffneFach: () => {},
@@ -175,5 +181,112 @@ describe("Lernen opened from a topic", () => {
     await act(async () => fake.liefereListe());
     expect(fake.starts).toEqual([]);
     expect(spieler()).not.toBeNull();
+  });
+
+  const beendetStand = (lektionId: string) => {
+    const s = stand({ lektion: lektionId, applet: null }, []);
+    return { ...s, ansicht: { ...s.ansicht, phase: "beendet" as const, weiter_moeglich: false } };
+  };
+
+  function fakeBeendetApi(): Fake {
+    const fake = fakeApi(null);
+    fake.api.start = async (id, stufe) => {
+      fake.starts.push({ lektion: id, stufe });
+      return beendetStand(id);
+    };
+    return fake;
+  }
+
+  it("advances to the next queued mixed task instead of finishing after the first (#1728)", async () => {
+    const t1: SteuerZiel = { art: "lektion", lektion: FEDER, titel: "Erste Aufgabe", thema: "T-SCHWINGUNG", schritt: null, aufgabe: true };
+    const t2: SteuerZiel = { art: "lektion", lektion: "L-KETTE", titel: "Zweite Aufgabe", thema: "T-KETTE", schritt: null, aufgabe: true };
+    gemischtQueue.starte([t1, t2]);
+    const pfad = vi.fn();
+    const fake = fakeBeendetApi();
+    await zeige(fake, { thema: "T-SCHWINGUNG", titel: "Erste Aufgabe", lektion: FEDER, stufe: "C" }, pfad);
+    await act(async () => fake.liefereListe());
+
+    const knopf = [...wurzel.querySelectorAll<HTMLButtonElement>("button.primaer")].find((b) =>
+      b.textContent?.includes("Weiter mit Zweite Aufgabe"),
+    );
+    expect(knopf).toBeDefined();
+    await act(async () => {
+      knopf!.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(pfad).toHaveBeenCalledWith({ thema: "T-KETTE", titel: "Zweite Aufgabe", lektion: "L-KETTE" });
+    expect(gemischtQueue.zustand()).toEqual({ aktuell: t2, rest: [] });
+  });
+
+  it("skips topics without lessons at end of lesson and avoids empty dead-end target (#1728)", async () => {
+    const leerThema = (id: string, titel: string, nr: string) => ({
+      id,
+      titel,
+      kapitel: 1,
+      kapitel_titel: "Grundlagen",
+      nr,
+      verteilung: { c: 0, h: 0, a_vorlaeufig: 0, a: 0, offen: 1 },
+      stufe: null,
+    });
+    vi.mocked(faecherUebersicht).mockResolvedValue({
+      faecher: [
+        {
+          id: "F-E1",
+          titel: "Optik",
+          kurz: "Optik",
+          datum: null,
+          tage_bis: null,
+          themen: [
+            leerThema("T-SCHWINGUNG", "Schwingungen", "1"),
+            leerThema("T-LEER", "Ungelegte Lektion", "2"),
+            leerThema("T-KETTE", "Lineare Kette", "3"),
+          ],
+        },
+      ],
+      kaputt: [],
+    });
+    const fake = fakeBeendetApi();
+    await zeige(fake, { thema: "T-SCHWINGUNG", titel: "Schwingungen", lektion: FEDER, stufe: "C" });
+    await act(async () => fake.liefereListe());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // T-LEER has no lesson in LEKTIONEN, so T-KETTE (1.3 Lineare Kette) is offered instead.
+    const knopf = [...wurzel.querySelectorAll<HTMLButtonElement>("button.primaer")].find((b) =>
+      b.textContent?.includes("Weiter mit"),
+    );
+    expect(knopf?.textContent).toBe("Weiter mit 1.3 Lineare Kette");
+
+    // When all remaining topics have no lessons at all, fallback is 'Andere Lektion' as primary button.
+    vi.mocked(faecherUebersicht).mockResolvedValue({
+      faecher: [
+        {
+          id: "F-E1",
+          titel: "Optik",
+          kurz: "Optik",
+          datum: null,
+          tage_bis: null,
+          themen: [leerThema("T-SCHWINGUNG", "Schwingungen", "1"), leerThema("T-LEER", "Ungelegte Lektion", "2")],
+        },
+      ],
+      kaputt: [],
+    });
+    await act(async () => root?.unmount());
+    wurzel.remove();
+    const ohneWeiteres = fakeBeendetApi();
+    await zeige(ohneWeiteres, { thema: "T-SCHWINGUNG", titel: "Schwingungen", lektion: FEDER, stufe: "C" });
+    await act(async () => ohneWeiteres.liefereListe());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const weiterKnoepfe = [...wurzel.querySelectorAll("button")].filter((b) => b.textContent?.includes("Weiter mit"));
+    expect(weiterKnoepfe).toHaveLength(0);
+    const andere = [...wurzel.querySelectorAll<HTMLButtonElement>("button.primaer")].find((b) =>
+      b.textContent?.includes("Andere Lektion"),
+    );
+    expect(andere).toBeDefined();
+    vi.mocked(faecherUebersicht).mockResolvedValue({ faecher: [], kaputt: [] });
   });
 });

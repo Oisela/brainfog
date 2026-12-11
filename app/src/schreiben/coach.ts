@@ -99,7 +99,17 @@ const leereSchnell = StateEffect.define<null>();
 const schnellFeld = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(set, tr) {
-    let s = set.map(tr.changes);
+    let s = set;
+    if (tr.docChanged && tr.isUserEvent("undo")) {
+      const rueck: { from: number; to: number }[] = [];
+      tr.changes.iterChangedRanges((fromA, toA) => void rueck.push({ from: fromA, to: toA }));
+      if (rueck.length > 0) {
+        s = s.update({
+          filter: (from, to) => !rueck.some((r) => (r.from < r.to ? from < r.to && r.from < to : from <= r.from && r.from <= to)),
+        });
+      }
+    }
+    s = s.map(tr.changes);
     for (const e of tr.effects) {
       if (e.is(merkeSchnell) && e.value.to > e.value.from) {
         s = s.update({ add: [Decoration.mark({ class: "schreib-schnell" }).range(e.value.from, e.value.to)] });
@@ -212,6 +222,8 @@ export interface UeberStand {
 export interface CoachSteuerung {
   /** Goes into the editor's `erweiterungen`. */
   erweiterung: Extension;
+  /** Jumps to the next (or previous) mark in the editor, just like the jump key. */
+  springe(): Promise<void>;
   /** „Überdenken“ of the open text `id`: the whole text goes to the AI, only on this call. */
   ueberdenke(id: string): Promise<void>;
   /** „Das Wort stimmt“ for the misspelling that is selected: it joins the own words. */
@@ -802,6 +814,12 @@ export function coach(
       // With the coach on, the browser's spelling would draw a second underline (feature 2).
       Prec.highest(EditorView.contentAttributes.of(() => (aus() ? null : { spellcheck: "false" }))),
     ],
+    async springe() {
+      const c = aktiv;
+      if (!c) return;
+      await c.springe(Boolean(c.rep && !c.rep.typed));
+      if (c.rep) c.view.focus();
+    },
     async ueberdenke(id) {
       await aktiv?.ueberdenke(id);
     },

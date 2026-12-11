@@ -586,18 +586,8 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   );
 }
 
-function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
+function SeiteUeber({ onSeite, onDatenUpdate }: { onSeite: (s: SeiteId) => void; onDatenUpdate: () => void }) {
   const { vault } = useVault();
-  function geheZuDatenUpdate() {
-    onSeite("dateien");
-    setTimeout(() => {
-      const ziel = document.getElementById("e-update");
-      if (ziel) {
-        ziel.scrollIntoView?.();
-        ziel.focus?.();
-      }
-    }, 0);
-  }
   return (
     <>
       <UpdatePopupVorschau />
@@ -605,7 +595,7 @@ function SeiteUeber({ onSeite }: { onSeite: (s: SeiteId) => void }) {
         <h2 id="h-ueber">Über die App</h2>
         <VersionInfo />
         <WasIstNeu onSeite={onSeite} />
-        <UpdateBereich mitStaenden={false} onSeiteDaten={geheZuDatenUpdate} />
+        <UpdateBereich mitStaenden={false} onSeiteDaten={onDatenUpdate} />
       </section>
       <section id="e-geraet" aria-labelledby="h-geraet">
         <h2 id="h-geraet">Vault und Gerät</h2>
@@ -631,7 +621,17 @@ const CortexWerkstattLazy = lazy(() =>
   import("../gehirn/werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
 );
 
-function SeitenInhalt({ seite, onSeite, sprache }: { seite: SeiteId; onSeite: (s: SeiteId) => void; sprache: AppSprache }) {
+function SeitenInhalt({
+  seite,
+  onSeite,
+  onDatenUpdate,
+  sprache,
+}: {
+  seite: SeiteId;
+  onSeite: (s: SeiteId) => void;
+  onDatenUpdate: () => void;
+  sprache: AppSprache;
+}) {
   switch (seite) {
     case "darstellung":
       return <SeiteDarstellung />;
@@ -667,7 +667,7 @@ function SeitenInhalt({ seite, onSeite, sprache }: { seite: SeiteId; onSeite: (s
     case "feedback":
       return <SeiteFeedback />;
     case "ueber":
-      return <SeiteUeber onSeite={onSeite} />;
+      return <SeiteUeber onSeite={onSeite} onDatenUpdate={onDatenUpdate} />;
   }
 }
 
@@ -782,6 +782,8 @@ export function Einstellungen() {
   const [sprache] = useAppSprache();
   const [seite, setSeite] = useState<SeiteId>(gemerkteSeite);
   const [filter, setFilter] = useState("");
+  const [sprungZiel, setSprungZiel] = useState<string | null>(null);
+  const spaltenRef = useRef<HTMLDivElement>(null);
   const aktuell = SEITEN.find((s) => s.id === seite) ?? SEITEN[0];
   const aktuellText = seitenText(aktuell, sprache);
   const hatTab = einstellungenSuche(seite, filter, sprache).seiten.some((s) => s.id === seite);
@@ -790,6 +792,7 @@ export function Einstellungen() {
     merkeSeite(seite);
     // A feedback written here says which page it was about.
     setzeKontext({ ansicht: `einstellungen/${seite}` });
+    if (seite !== "dateien") setSprungZiel(null);
   }, [seite]);
   useEffect(() => vergissHash, []);
   // A link that sets `#einstellungen/<seite>` while the settings are open switches the page.
@@ -801,6 +804,60 @@ export function Einstellungen() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  // Re-scroll to `#e-update` once asynchronous sections above it (`SeiteDateien`, `SeiteDaten`)
+  // finish loading and expand the column, stopping immediately if the user interacts (#1712).
+  useEffect(() => {
+    if (seite !== "dateien" || !sprungZiel) return;
+    let aktiv = true;
+    let fokussiert = false;
+    let nachlauf = 0;
+    const spalten = spaltenRef.current;
+    let groesse: ResizeObserver | null = null;
+    let dom: MutationObserver | null = null;
+    const zumZiel = () => {
+      if (!aktiv) return;
+      const ziel = document.getElementById(sprungZiel);
+      if (!ziel) return;
+      ziel.scrollIntoView?.({ block: "start" });
+      if (!fokussiert) {
+        ziel.focus?.({ preventScroll: true });
+        fokussiert = true;
+      }
+    };
+    const nachziehen = () => {
+      if (!aktiv) return;
+      window.clearTimeout(nachlauf);
+      nachlauf = window.setTimeout(zumZiel, 0);
+    };
+    const beenden = () => {
+      aktiv = false;
+      window.clearTimeout(nachlauf);
+      window.clearTimeout(halt);
+      groesse?.disconnect();
+      dom?.disconnect();
+      setSprungZiel(null);
+    };
+    zumZiel();
+    const halt = window.setTimeout(beenden, 1500);
+    groesse = typeof ResizeObserver !== "undefined" && spalten ? new ResizeObserver(nachziehen) : null;
+    groesse?.observe(spalten!);
+    dom = typeof MutationObserver !== "undefined" && spalten ? new MutationObserver(nachziehen) : null;
+    if (spalten) dom?.observe(spalten, { childList: true, subtree: true });
+    for (const ev of ["wheel", "pointerdown", "touchstart", "keydown"] as const) {
+      window.addEventListener(ev, beenden, { once: true, passive: true });
+    }
+    return () => {
+      aktiv = false;
+      window.clearTimeout(nachlauf);
+      window.clearTimeout(halt);
+      groesse?.disconnect();
+      dom?.disconnect();
+      for (const ev of ["wheel", "pointerdown", "touchstart", "keydown"] as const) {
+        window.removeEventListener(ev, beenden);
+      }
+    };
+  }, [seite, sprungZiel]);
 
   return (
     <section className="ansicht einstellungen">
@@ -822,8 +879,16 @@ export function Einstellungen() {
               </div>
               <p className="einstellungen-untertitel">{aktuellText.kurz}</p>
             </header>
-            <div className="einstellungen-spalten">
-              <SeitenInhalt seite={seite} onSeite={setSeite} sprache={sprache} />
+            <div className="einstellungen-spalten" ref={spaltenRef}>
+              <SeitenInhalt
+                seite={seite}
+                onSeite={setSeite}
+                onDatenUpdate={() => {
+                  setSeite("dateien");
+                  setSprungZiel("e-update");
+                }}
+                sprache={sprache}
+              />
             </div>
           </GespeichertRahmen>
         </div>
