@@ -18,6 +18,7 @@ pub mod backup;
 pub mod baustand;
 pub mod bearbeiten;
 pub mod blatt;
+pub mod blick;
 pub mod bretter;
 pub mod bruecke;
 pub mod buehne;
