@@ -1295,4 +1295,27 @@ describe("Hans' bar", () => {
     expect(localStorage.getItem("lern.dateienTutorZu.faecher")).toBe("0");
     expect(box.querySelector('[data-testid="hans-karte"]')?.textContent).toContain("Neue Aufgabe");
   });
+
+  it("closes the tutor gear popover on Escape even when focus stays on body or the trigger button (#1708)", async () => {
+    zustand = { ...LEER, stand: STAND };
+    await zeige(null, "tutor");
+    const zahnrad = box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!;
+    await act(async () => zahnrad.click());
+    expect(box.querySelector(".hans-zahnrad")).not.toBeNull();
+    // Focus stays on document.body after clicking the trigger: Escape still closes the popover.
+    expect(await taste("Escape", document.body)).toBe(true);
+    expect(box.querySelector(".hans-zahnrad")).toBeNull();
+
+    // Also closes before collapsing the side-column tutor card underneath.
+    localStorage.setItem("lern.tutorSeite.tutor", "seite");
+    zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Frage", antwort: "Antwort." }] } };
+    await zeige(null, "tutor");
+    const zahnrad2 = box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!;
+    await act(async () => zahnrad2.click());
+    expect(box.querySelector(".hans-zahnrad")).not.toBeNull();
+    expect(box.querySelector('[data-testid="hans-karte"]')).not.toBeNull();
+    await taste("Escape", zahnrad2);
+    expect(box.querySelector(".hans-zahnrad")).toBeNull();
+    expect(box.querySelector('[data-testid="hans-karte"]')).not.toBeNull();
+  });
 });

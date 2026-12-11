@@ -79,6 +79,10 @@
 .teil-stand .segment {
   border-radius: 0;
   margin-left: -1px;
+  color: var(--muted);
+}
+.teil-stand .segment:hover {
+  color: var(--ink);
 }
 .teil-stand .segment:first-child {
   border-radius: var(--r-sm) 0 0 var(--r-sm);
@@ -87,9 +91,17 @@
 .teil-stand .segment:last-child {
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
 }
+.teil-stand .segment:focus-visible {
+  position: relative;
+  z-index: var(--z-inhalt);
+}
 .teil-stand .segment[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  position: relative;
+  z-index: var(--z-inhalt);
 }
 .hilfeleiter {
   display: grid;

@@ -218,15 +218,28 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [karteAuf, setKarteAuf] = useState(false);
   const [gross, setGross] = useState(false);
   const [zahnradAuf, setZahnradAuf] = useState(false);
-  // A click outside the gear's panel closes it again.
+  const zahnradRef = useRef<HTMLDivElement>(null);
+  const zahnradKnopfRef = useRef<HTMLButtonElement>(null);
+  // A click outside or Escape anywhere (even when focus stayed on body or the trigger) closes the gear popover.
   useEffect(() => {
     if (!zahnradAuf) return;
     const zu = (e: PointerEvent) => {
       const t = e.target as Element;
       if (!t.closest?.(".hans-zahnrad, .hans-zahnrad-knopf")) setZahnradAuf(false);
     };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || obersterDialog()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setZahnradAuf(false);
+      if (zahnradRef.current?.contains(document.activeElement)) zahnradKnopfRef.current?.focus();
+    };
     document.addEventListener("pointerdown", zu, true);
-    return () => document.removeEventListener("pointerdown", zu, true);
+    window.addEventListener("keydown", esc, true);
+    return () => {
+      document.removeEventListener("pointerdown", zu, true);
+      window.removeEventListener("keydown", esc, true);
+    };
   }, [zahnradAuf]);
   // Kept per page: default open on Tutor, Home, Dateien; collapsed on Gehirn & Cortex (faecher).
   const ort = ortVon(ansicht);
@@ -826,16 +839,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           </div>
           {zahnradAuf && hatZahnrad && (
             <div
+              ref={zahnradRef}
               className="hans-zahnrad"
               id={zahnradId}
               role="group"
               aria-label="Einstellungen des Tutors"
-              onKeyDown={(e) => {
-                if (e.key !== "Escape") return;
-                e.preventDefault();
-                e.stopPropagation();
-                setZahnradAuf(false);
-              }}
             >
               {/* Model, thinking level, then tempo, as in the design. */}
               <Steckplatz platz="zahnrad" ansicht={ansicht} />
@@ -996,6 +1004,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               </button>
               {hatZahnrad && (
                 <button
+                  ref={zahnradKnopfRef}
                   type="button"
                   className="tutor-symbol hans-zahnrad-knopf"
                   aria-label="Einstellungen des Tutors"

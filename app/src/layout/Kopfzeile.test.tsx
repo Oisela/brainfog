@@ -364,4 +364,18 @@ describe("Kopfzeile", () => {
     await act(async () => k.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
     expect(document.activeElement).not.toBe(k);
   });
+
+  it("drops focus after mouse click on Wiederholen, Schluss für heute and Tafel schließen so Space belongs to the view (#1709)", async () => {
+    await zeige("heute");
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
+    await zeige("tafel");
+    for (const label of ["Karten wiederholen", "Schluss für heute", "Tafel schließen"]) {
+      const btn = knopf(label);
+      act(() => btn.focus());
+      await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+      expect(document.activeElement, `${label} keyboard`).toBe(btn);
+      await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(document.activeElement, `${label} mouse`).not.toBe(btn);
+    }
+  });
 });
