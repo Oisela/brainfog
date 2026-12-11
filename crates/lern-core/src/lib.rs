@@ -56,6 +56,7 @@ pub mod karten;
 pub mod ki;
 pub mod kiprobe;
 pub mod korrektur;
+pub mod latex;
 pub mod learnharness;
 pub mod lehrhinweise;
 pub mod lektion;

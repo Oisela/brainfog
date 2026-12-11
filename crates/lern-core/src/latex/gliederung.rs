@@ -1,0 +1,262 @@
+//! Compact LaTeX outline extractor (`\section`, `\subsection`, …) and compiler log parser
+//! (errors and warnings with file/line numbers) for the LaTeX workspace (0.9, L1/L2).
+
+use serde::{Deserialize, Serialize};
+
+/// One heading entry in the document outline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Abschnitt {
+    /// Hierarchy level: `0` = chapter/part, `1` = section, `2` = subsection, `3` = subsubsection.
+    pub ebene: u8,
+    pub titel: String,
+    /// 1-based line number in the `.tex` file.
+    pub zeile: u32,
+    pub byte_offset: usize,
+}
+
+/// Extracts `\part`, `\chapter`, `\section`, `\subsection`, `\subsubsection` (including `*` and
+/// optional `[short]` titles), skipping commented `%` text.
+pub fn gliederung(tex: &str) -> Vec<Abschnitt> {
+    const BEFEHLE: &[(&str, u8)] = &[
+        ("\\part", 0),
+        ("\\chapter", 0),
+        ("\\subsubsection", 3),
+        ("\\subsection", 2),
+        ("\\section", 1),
+    ];
+
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for (idx, rohe_zeile) in tex.split_inclusive('\n').enumerate() {
+        let zeile_nr = (idx + 1) as u32;
+        let sichtbar = ohne_kommentar(rohe_zeile);
+        let mut pos = 0usize;
+        while let Some(rel) = sichtbar[pos..].find('\\') {
+            let start = pos + rel;
+            let rest = &sichtbar[start..];
+            if rest.starts_with(r"\\") {
+                pos = start + 2;
+                continue;
+            }
+            let mut gefunden = false;
+            for &(befehl, ebene) in BEFEHLE {
+                if let Some(nach) = rest.strip_prefix(befehl) {
+                    // Ensure command boundary (not a longer command name like `\sectionfoo`).
+                    let nach = nach.strip_prefix('*').unwrap_or(nach);
+                    let nach_trim = nach.trim_start();
+                    if nach_trim.starts_with('[') || nach_trim.starts_with('{') {
+                        if let Some(titel) = extrahiere_titel(nach_trim) {
+                            out.push(Abschnitt {
+                                ebene,
+                                titel,
+                                zeile: zeile_nr,
+                                byte_offset: offset + start,
+                            });
+                        }
+                        pos = start + befehl.len();
+                        gefunden = true;
+                        break;
+                    }
+                }
+            }
+            if !gefunden {
+                pos = start + 1;
+            }
+        }
+        offset += rohe_zeile.len();
+    }
+    out
+}
+
+fn ohne_kommentar(zeile: &str) -> &str {
+    let mut escaped = false;
+    for (i, c) in zeile.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+        } else if c == '%' {
+            return &zeile[..i];
+        }
+    }
+    zeile
+}
+
+fn extrahiere_titel(mut s: &str) -> Option<String> {
+    if s.starts_with('[') {
+        let ende = finde_klammer(s, '[', ']')?;
+        s = s[ende + 1..].trim_start();
+    }
+    if !s.starts_with('{') {
+        return None;
+    }
+    let ende = finde_klammer(s, '{', '}')?;
+    Some(s[1..ende].trim().to_string())
+}
+
+fn finde_klammer(s: &str, auf: char, zu: char) -> Option<usize> {
+    let mut tiefe = 0u32;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if c == auf {
+            tiefe += 1;
+        } else if c == zu {
+            tiefe = tiefe.saturating_sub(1);
+            if tiefe == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSchwere {
+    Fehler,
+    Warnung,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogMeldung {
+    pub schwere: LogSchwere,
+    pub datei: Option<String>,
+    pub zeile: Option<u32>,
+    pub text: String,
+}
+
+/// Parses classic TeX `! ...` + `l.<line>`, file-line-error (`file.tex:42: msg`), and
+/// `LaTeX Warning: ...` messages from compiler output.
+pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
+    let zeilen: Vec<&str> = log.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < zeilen.len() {
+        let z = zeilen[i].trim_end_matches('\r');
+        if let Some(msg) = z.strip_prefix("! ") {
+            let mut zeile_nr = None;
+            let mut j = i + 1;
+            while j < zeilen.len() && j <= i + 6 {
+                let folge = zeilen[j].trim_end_matches('\r');
+                if let Some(rest) = folge.strip_prefix("l.") {
+                    let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    zeile_nr = num.parse::<u32>().ok();
+                    break;
+                }
+                if folge.starts_with("! ") {
+                    break;
+                }
+                j += 1;
+            }
+            out.push(LogMeldung {
+                schwere: LogSchwere::Fehler,
+                datei: None,
+                zeile: zeile_nr,
+                text: msg.trim().to_string(),
+            });
+        } else if let Some((datei, zeile_nr, msg)) = parse_file_line_error(z) {
+            out.push(LogMeldung {
+                schwere: LogSchwere::Fehler,
+                datei: Some(datei),
+                zeile: Some(zeile_nr),
+                text: msg,
+            });
+        } else if let Some(msg) = z.strip_prefix("LaTeX Warning: ") {
+            out.push(LogMeldung {
+                schwere: LogSchwere::Warnung,
+                datei: None,
+                zeile: parse_input_line(msg),
+                text: msg.trim().to_string(),
+            });
+        }
+        i += 1;
+    }
+    out
+}
+
+fn parse_file_line_error(zeile: &str) -> Option<(String, u32, String)> {
+    let idx = zeile.find(".tex:")?;
+    let datei = zeile[..idx + 4].trim();
+    if datei.is_empty() || datei.contains(' ') {
+        return None;
+    }
+    let rest = &zeile[idx + 5..];
+    let (nr_s, msg) = rest.split_once(':')?;
+    let zeile_nr = nr_s.trim().parse::<u32>().ok()?;
+    let msg = msg.trim();
+    if msg.is_empty() {
+        return None;
+    }
+    Some((datei.to_string(), zeile_nr, msg.to_string()))
+}
+
+fn parse_input_line(text: &str) -> Option<u32> {
+    let idx = text.find("on input line ")?;
+    let rest = &text[idx + "on input line ".len()..];
+    let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num.parse::<u32>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_extracts_sections_and_skips_comments() {
+        let tex = "\
+% \\section{Auskommentiert}
+\\section{Einleitung}
+Text mit \\% Prozent \\subsection*{Herleitung}
+\\subsubsection[Kurz]{Detaillierte {Formel}-Herleitung}
+";
+        let liste = gliederung(tex);
+        assert_eq!(liste.len(), 3);
+        assert_eq!(liste[0].ebene, 1);
+        assert_eq!(liste[0].titel, "Einleitung");
+        assert_eq!(liste[0].zeile, 2);
+        assert_eq!(liste[1].ebene, 2);
+        assert_eq!(liste[1].titel, "Herleitung");
+        assert_eq!(liste[1].zeile, 3);
+        assert_eq!(liste[2].ebene, 3);
+        assert_eq!(liste[2].titel, "Detaillierte {Formel}-Herleitung");
+        assert_eq!(liste[2].zeile, 4);
+    }
+
+    #[test]
+    fn outline_ignores_section_after_double_backslash_linebreak() {
+        let tex = "Text \\\\section{Kein Titel}\nText \\\\\\section{Echter Titel}\n";
+        let liste = gliederung(tex);
+        assert_eq!(liste.len(), 1, "{liste:?}");
+        assert_eq!(liste[0].titel, "Echter Titel");
+        assert_eq!(liste[0].zeile, 2);
+    }
+
+    #[test]
+    fn log_parser_finds_classic_errors_file_line_errors_and_warnings() {
+        let log = "\
+This is XeTeX
+! Undefined control sequence.
+l.42 \\unknowncmd
+main.tex:55: Missing $ inserted.
+LaTeX Warning: Reference `eq:foo' on page 1 undefined on input line 18.
+";
+        let meldungen = log_parsen(log);
+        assert_eq!(meldungen.len(), 3);
+        assert_eq!(meldungen[0].schwere, LogSchwere::Fehler);
+        assert_eq!(meldungen[0].zeile, Some(42));
+        assert_eq!(meldungen[1].datei.as_deref(), Some("main.tex"));
+        assert_eq!(meldungen[1].zeile, Some(55));
+        assert_eq!(meldungen[2].schwere, LogSchwere::Warnung);
+        assert_eq!(meldungen[2].zeile, Some(18));
+    }
+}
