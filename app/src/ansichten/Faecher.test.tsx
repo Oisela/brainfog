@@ -756,4 +756,25 @@ describe("FachAnsicht: Bearbeiten, Priorität und Pause", () => {
     ]);
     await ende();
   });
+
+  it("shows only one empty-topic message in stufen tab when subject has no topics", async () => {
+    const leer: FachZeile = { ...fach, themen: [] };
+    const { wurzel, ende } = await zeige(
+      <FachAnsicht
+        fach={leer}
+        index={0}
+        start={{ fach: leer.id, reiter: "stufen" }}
+        onZurueck={() => {}}
+        onLernpfad={() => {}}
+        onProbe={() => {}}
+        version={0}
+      />,
+    );
+    expect(wurzel.textContent).toContain("Dieses Fach hat noch keine Themen.");
+    expect(wurzel.textContent).not.toContain("In diesem Fach gibt es noch keine Themen.");
+    await act(async () => knopf(wurzel, "Bearbeiten").click());
+    expect(wurzel.textContent).not.toContain("Dieses Fach hat noch keine Themen.");
+    expect(wurzel.textContent).toContain("In diesem Fach gibt es noch keine Themen.");
+    await ende();
+  });
 });

@@ -122,6 +122,7 @@ export function TutorLeiste(props: PanelProps) {
         {/* The field has to be visible before it can take the focus. */}
         <TutorPanel
           {...props}
+          anhang={<BlattKnopf steuerung={freiSteuerung} aus={false} />}
           onOeffne={() => {
             const neu = !offen;
             flushSync(() => setze(neu));
@@ -129,9 +130,6 @@ export function TutorLeiste(props: PanelProps) {
           }}
         />
         <BlattBereich steuerung={freiSteuerung} mitZeile />
-        <div className="tutor-fuss">
-          <BlattKnopf steuerung={freiSteuerung} aus={false} />
-        </div>
       </aside>
     </>
   );

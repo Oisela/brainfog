@@ -28,6 +28,7 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
 import { BlattUebung } from "../cortex/BlattUebung";
 import "./blatt.css";
+import "./faecher.css";
 
 const STAENDE: readonly TeilStand[] = ["allein", "hilfe", "offen"];
 
@@ -39,6 +40,7 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
   const [meldung, setMeldung] = useState<string | null>(null);
 
   async function zeige(link: string) {
+    setMeldung(null);
     try {
       const s = await pdfStand(link);
       if (s?.vorhanden) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
@@ -58,7 +60,16 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
         </button>
       )}
       {meldung && <p className="klein gedaempft">{meldung}</p>}
-      {pdf && <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />}
+      {pdf && (
+        <div className="blatt-skript-pdf">
+          <div className="blatt-pdf-kopf">
+            <button className="klein" onClick={() => setPdf(null)}>
+              Schließen
+            </button>
+          </div>
+          <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />
+        </div>
+      )}
     </>
   );
 }
@@ -596,15 +607,17 @@ function BlattKachel({
     if (!naechste) return;
     const nr = naechste.nr;
     const direkt = () => {
+      setFehler(null);
       setTeilUebung({ nr });
       onOffen();
     };
     const lektion = naechste.lektionen[0];
     if (lektion) {
+      setFehler(null);
       onLektion(lektion, naechste.titel ?? `Teilaufgabe ${nr}`);
       return;
     }
-    const nummer = /^(\d+)([a-z]?)$/i.exec(nr.trim());
+    const nummer = /^(?:\d+\.)?(\d+)([a-z]?)$/i.exec(nr.trim());
     if (link && nummer && Number(nummer[1]) > 0) {
       void aktion(async (signal) => {
         const quelle = await blattDatei(link);
@@ -612,6 +625,17 @@ function BlattKachel({
         if (quelle && /\.(pdf|md)$/i.test(quelle.datei.pfad)) {
           setUebung({
             datei: quelle.datei.kennung,
+            nr,
+            aufgabe: Number(nummer[1]),
+            buchstabe: nummer[2].toLowerCase(),
+          });
+          return;
+        }
+        const s = await pdfStand(link).catch(() => null);
+        if (signal.aborted) return;
+        if (s?.vorhanden && /\.pdf$/i.test(s.datei)) {
+          setUebung({
+            datei: s.datei,
             nr,
             aufgabe: Number(nummer[1]),
             buchstabe: nummer[2].toLowerCase(),
@@ -670,11 +694,22 @@ function BlattKachel({
               })}>PDF</button>
               <button className="klein" disabled={wartet} onClick={() => void aktion(async (signal) => {
                 const quelle = await blattDatei(link);
-                const brett = quelle && await blattWhiteboard(quelle.datei.kennung, signal);
+                const s = quelle ? null : await pdfStand(link).catch(() => null);
+                const ziele = [
+                  ...new Set(
+                    [
+                      quelle?.datei.kennung,
+                      quelle?.datei.pfad,
+                      s?.vorhanden ? s.datei : undefined,
+                      link.split("#", 1)[0].trim(),
+                    ].filter((x): x is string => Boolean(x)),
+                  ),
+                ];
+                const brett = await blattWhiteboard(ziele, signal, blatt.id);
                 if (signal.aborted) return;
                 if (!brett) throw new Error("Zu diesem Blatt gibt es noch kein Übungs-Whiteboard.");
-                const s = await whiteboardOeffnen(brett.id);
-                tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
+                const wb = await whiteboardOeffnen(brett.id);
+                tutorBrett.setze({ art: "brett", brett: wb.id, titel: wb.titel });
                 await freiSteuerung.frisch();
                 if (!signal.aborted) geheZu("tutor");
               })}>Whiteboard</button>
@@ -691,7 +726,9 @@ function BlattKachel({
       )}
       {pdf && (
         <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>
-          <button onClick={() => setPdf(null)}>Schließen</button>
+          <div className="blatt-pdf-kopf">
+            <button onClick={() => setPdf(null)}>Schließen</button>
+          </div>
           <PdfFenster
             datei={pdf.datei}
             seite={pdf.seite}

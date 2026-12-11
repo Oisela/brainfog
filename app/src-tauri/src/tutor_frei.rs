@@ -39,6 +39,8 @@ use lern_core::verbindungen::{Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO,
 
 const MAX_ANSICHT: usize = 30;
 const MAX_STIFT_ORT: usize = 300;
+const MAX_KARTE_TEXT: usize = 1500;
+const MAX_KARTE_LISTE: usize = 12;
 /// The newest elements of the open board that go along with each question.
 // shortcut: the last few elements stand for the last blocks; upgrade if blocks get long.
 const BRETT_ZULETZT: usize = 8;
@@ -49,6 +51,26 @@ const BRETT_ZULETZT: usize = 8;
 pub struct StiftBild {
     pub bild: String,
     pub ort: String,
+}
+
+/// Flashcard currently shown in "Wiederholen", sent by the window so the tutor knows front and back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct OffeneKarte {
+    pub id: String,
+    pub art: String,
+    pub frage: String,
+    pub auftrag: String,
+    pub antwort: String,
+    pub optionen: Vec<String>,
+    pub luecke: Option<String>,
+    pub thema: Option<String>,
+    pub thema_titel: Option<String>,
+    pub quelle: Option<String>,
+    pub gueltig_wenn: Option<String>,
+    pub grenzfaelle: Vec<String>,
+    pub fallen: Vec<String>,
+    pub aufgedeckt: bool,
 }
 
 /// What the panel knows about where the learner is. Comes from the window, so it is read like
@@ -72,6 +94,8 @@ pub struct FreiKontext {
     pub bezug: Option<String>,
     /// Active structured Tutor workspace location (Lektion column, Übung Lösungsblatt, or Whiteboard).
     pub struktur: Option<String>,
+    /// Active flashcard in "Wiederholen".
+    pub karte: Option<OffeneKarte>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -226,7 +250,103 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
             t.push_str(&format!("Struktur-Ansicht: {s}\n"));
         }
     }
+    if ansicht == "wiederholen" {
+        if let Some(karte) = &k.karte {
+            let frage = sauber_karte(&karte.frage, MAX_KARTE_TEXT);
+            if !frage.is_empty() {
+                let art = sauber_karte(&karte.art, 40);
+                let stand = if karte.aufgedeckt {
+                    "Antwort aufgedeckt"
+                } else {
+                    "Rückseite noch verdeckt"
+                };
+                t.push_str(&format!(
+                    "Offene Karte im Wiederholen ({}, {stand}): {frage}\n",
+                    if art.is_empty() { "Karte" } else { &art }
+                ));
+                let id = sauber_karte(&karte.id, 80);
+                if !id.is_empty() {
+                    t.push_str(&format!("Karten-ID: {id}\n"));
+                }
+                let titel = karte
+                    .thema_titel
+                    .as_deref()
+                    .map(|s| sauber_karte(s, MAX_STIFT_ORT))
+                    .unwrap_or_default();
+                let thema_id = karte
+                    .thema
+                    .as_deref()
+                    .map(|s| sauber_karte(s, 80))
+                    .unwrap_or_default();
+                match (titel.is_empty(), thema_id.is_empty()) {
+                    (false, false) => {
+                        t.push_str(&format!("Thema der Karte: {titel} ({thema_id})\n"))
+                    }
+                    (false, true) => t.push_str(&format!("Thema der Karte: {titel}\n")),
+                    (true, false) => t.push_str(&format!("Thema der Karte: {thema_id}\n")),
+                    (true, true) => {}
+                }
+                let auftrag = sauber_karte(&karte.auftrag, MAX_STIFT_ORT);
+                if !auftrag.is_empty() {
+                    t.push_str(&format!("Auftrag: {auftrag}\n"));
+                }
+                if let Some(luecke) = &karte.luecke {
+                    let luecke = sauber_karte(luecke, MAX_KARTE_TEXT);
+                    if !luecke.is_empty() {
+                        t.push_str(&format!("Lückentext: {luecke}\n"));
+                    }
+                }
+                for (etikett, eintraege) in [
+                    ("Antwort-Optionen", &karte.optionen),
+                    ("Grenzfälle", &karte.grenzfaelle),
+                    ("Fallen", &karte.fallen),
+                ] {
+                    let werte: Vec<String> = eintraege
+                        .iter()
+                        .take(MAX_KARTE_LISTE)
+                        .map(|x| sauber_karte(x, MAX_STIFT_ORT))
+                        .filter(|x| !x.is_empty())
+                        .collect();
+                    if !werte.is_empty() {
+                        t.push_str(&format!("{etikett}: {}\n", werte.join(" | ")));
+                    }
+                }
+                let antwort = sauber_karte(&karte.antwort, MAX_KARTE_TEXT);
+                if !antwort.is_empty() {
+                    t.push_str(&format!("Rückseite / Antwort: {antwort}\n"));
+                }
+                if let Some(g) = &karte.gueltig_wenn {
+                    let g = sauber_karte(g, MAX_KARTE_TEXT);
+                    if !g.is_empty() {
+                        t.push_str(&format!("Gilt, wenn: {g}\n"));
+                    }
+                }
+                if let Some(q) = &karte.quelle {
+                    let q = sauber_karte(q, MAX_STIFT_ORT);
+                    if !q.is_empty() {
+                        t.push_str(&format!("Quelle der Karte: {q}\n"));
+                    }
+                }
+            }
+        }
+    }
     t
+}
+
+fn sauber_karte(s: &str, max: usize) -> String {
+    s.chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// [`kontext_text`] with what goes along with every question: the open PDF in the Explorer or
@@ -1921,6 +2041,7 @@ mod tests {
             stift: None,
             bezug: None,
             struktur: None,
+            karte: None,
             modell: None,
         };
         let t = kontext_text(&v, &k);
@@ -3108,5 +3229,60 @@ mod tests {
         let text = kontext_text(&vault, &k);
         assert!(text.contains("Struktur-Ansicht: Lektion · Optik · Spalte 2/5\n"));
         assert!(!text.contains('\x07'));
+    }
+
+    #[test]
+    fn kontext_text_includes_sanitized_wiederholen_card_only_in_wiederholen() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let karte = OffeneKarte {
+            id: "01K1".into(),
+            art: "Formel".into(),
+            frage: "Wie lautet die Formel für „Kreisfrequenz“?\n\x07".into(),
+            auftrag: "Einheit nennen".into(),
+            antwort: "$\\omega = \\sqrt{D/m}$".into(),
+            optionen: vec!["$\\sqrt{D/m}$".into(), "$\\sqrt{m/D}$".into()],
+            luecke: Some("$$\\omega = \\text{…}$$".into()),
+            thema: Some("T1".into()),
+            thema_titel: Some("Federpendel".into()),
+            quelle: Some("Skript S. 12".into()),
+            gueltig_wenn: Some("kleine Auslenkung".into()),
+            grenzfaelle: vec!["D → 0".into()],
+            fallen: vec!["m und D nicht vertauschen".into()],
+            aufgedeckt: false,
+        };
+        let k = FreiKontext {
+            ansicht: "wiederholen".into(),
+            karte: Some(karte.clone()),
+            ..Default::default()
+        };
+        let text = kontext_text(&vault, &k);
+        assert!(text.contains(
+            "Offene Karte im Wiederholen (Formel, Rückseite noch verdeckt): Wie lautet die Formel für „Kreisfrequenz“?"
+        ));
+        assert!(text.contains("Karten-ID: 01K1\n"));
+        assert!(text.contains("Thema der Karte: Federpendel (T1)\n"));
+        assert!(text.contains("Rückseite / Antwort: $\\omega = \\sqrt{D/m}$\n"));
+        assert!(text.contains("Gilt, wenn: kleine Auslenkung\n"));
+        assert!(text.contains("Grenzfälle: D → 0\n"));
+        assert!(text.contains("Fallen: m und D nicht vertauschen\n"));
+        assert!(!text.contains('\x07'));
+
+        let aufgedeckt = FreiKontext {
+            ansicht: "wiederholen".into(),
+            karte: Some(OffeneKarte {
+                aufgedeckt: true,
+                ..karte.clone()
+            }),
+            ..Default::default()
+        };
+        assert!(kontext_text(&vault, &aufgedeckt).contains("(Formel, Antwort aufgedeckt)"));
+
+        let woanders = FreiKontext {
+            ansicht: "tutor".into(),
+            karte: Some(karte),
+            ..Default::default()
+        };
+        assert!(!kontext_text(&vault, &woanders).contains("Offene Karte im Wiederholen"));
     }
 }
