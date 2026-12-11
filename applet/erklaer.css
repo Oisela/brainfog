@@ -1,0 +1,139 @@
+/* Grundgerüst of an explanation tile (erklaer.js, 0.8.9): steps, pointer layer, slider bar and
+   the notice of a stopped tile, in the app's tokens. Times follow the whiteboard's tempo
+   (`--erklaer-k`, set from `init`), as `--tempo-k` does in the app. */
+[data-schritt] {
+  transition:
+    opacity calc(450ms * var(--erklaer-k, 1)) ease,
+    visibility calc(450ms * var(--erklaer-k, 1));
+}
+[data-schritt]:not(.erklaer-an) {
+  opacity: 0;
+  visibility: hidden;
+}
+/* Only the app's own setting stills the tile, never the system's wish for less motion: the moving
+   mouse is the lesson (30. 11.). */
+[data-bewegung="aus"] [data-schritt],
+[data-bewegung="aus"] .erklaer-zeige * {
+  transition: none;
+}
+
+/* Hans's colour: red-orange, apart from the blue of the formulas.
+   shortcut: lives here while only the tile has his mouse; it belongs into tokens.css once the
+   whiteboard draws it too (H5). */
+:root {
+  --maus: #dc3a12;
+}
+:root[data-theme="dunkel"] {
+  --maus: #ff7a45;
+}
+
+/* Over the whole page, never in the way of the mouse; drawn only by erklaer.js. */
+.erklaer-zeige {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 10;
+}
+.erklaer-zeige g[data-art] {
+  transition: opacity calc(600ms * var(--erklaer-k, 1)) ease;
+}
+.erklaer-zeige g.erklaer-geht {
+  opacity: 0;
+}
+/* Frame, arrow and strike are lines; the marker is a stroke as high as its part (its width is set
+   by erklaer.js), light enough to read through. */
+.erklaer-linie,
+.erklaer-strich,
+.erklaer-farbe {
+  fill: none;
+  stroke: var(--maus);
+}
+.erklaer-linie,
+.erklaer-strich {
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+.erklaer-farbe {
+  opacity: 0.24;
+}
+/* The one mouse of the tile, moved only by transform; the tip is its origin. */
+.erklaer-maus {
+  will-change: transform;
+}
+.erklaer-maus polygon {
+  fill: var(--maus);
+  stroke: var(--sheet);
+  stroke-width: 1;
+}
+
+/* Sliders at a fixed place: a bar at the bottom of the tile, in the flow, so nothing lies under it. */
+.erklaer-leiste {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) 0;
+  background: var(--paper);
+  border-top: 1px solid var(--rule);
+}
+.erklaer-regler {
+  flex: 1 1 260px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+}
+.erklaer-regler input[type="range"] {
+  min-width: 0;
+  width: 100%;
+}
+.erklaer-regler output {
+  font-variant-numeric: tabular-nums;
+}
+
+.erklaer-angehalten {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: center;
+}
+.erklaer-angehalten p {
+  margin: 0;
+}
+
+/* The writing cursor of a typed line and the copy the mouse carries into a gap (rules 5, 12);
+   moved by transform only. */
+.erklaer-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+.erklaer-cursor.an {
+  opacity: 1;
+}
+.erklaer-geist {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  color: var(--accent);
+  pointer-events: none;
+  z-index: 11;
+}

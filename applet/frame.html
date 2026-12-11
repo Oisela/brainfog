@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Host page of every applet iframe. It is a normal file of the app, so the app CSP applies
+      (no 'unsafe-inline' for scripts), and this meta tag tightens it further: no network, no
+      images except data URLs, scripts only from the app itself. 'self' is spelled out as the
+      app origins too (tauri://localhost on Linux, http://tauri.localhost on Windows): in a
+      sandboxed frame (opaque origin) WebKitGTK does not match 'self' against tauri://localhost
+      (seen in the release gate, app/README.md), so on Linux the app CSP names it as well
+      (tauri.linux.conf.json). This tag only tightens, so naming an origin here allows nothing
+      the app CSP does not.
+      `asset:` / http://asset.localhost: applet.js of the vault, through the asset protocol
+      whose scope in tauri.conf.json allows only `applets/*/applet.js` and `tafeln/*/tafel.js`.
+      No frames and no workers: on Windows every fresh child document gets Tauri's injection
+      again, after haertung.js has run in this one. `default-src 'none'` already implies this;
+      it is spelled out so that a later loosening of default-src does not open it silently.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' tauri://localhost http://tauri.localhost asset: http://asset.localhost; style-src 'self' tauri://localhost http://tauri.localhost; font-src 'self' tauri://localhost http://tauri.localhost; img-src data:; frame-src 'none'; child-src 'none'; worker-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Applet</title>
+  </head>
+  <body>
+    <!-- Order matters: the hardening runs before frame.js inserts kit and applet. -->
+    <script src="haertung.js"></script>
+    <script src="frame.js"></script>
+  </body>
+</html>
