@@ -24,6 +24,7 @@ import {
   GRUND_HELL,
   LESETEXT_MAX,
   LESETEXT_MIN,
+  OPTIK_THEMA,
   STANDARD,
   useDarstellung,
   type Darstellung,
@@ -228,6 +229,31 @@ function SeiteDarstellung() {
               if (thema === "hell" || thema === "dunkel") setBearbeiteModus(thema);
             }}
           />
+        </Zeile>
+
+        <Zeile
+          name={t("Farbthema", "Color theme")}
+          hilfe={t(
+            "Übernimmt die Farben der Optik-Seite: dunkles Blatt mit Punkten und Grün. Danach lässt sich alles einzeln weiter ändern.",
+            "Takes the colors of the optics page: dark dotted sheet and green. Everything can still be changed one by one afterwards.",
+          )}
+        >
+          <div className="farbwahl-reihe" role="group" aria-label={t("Farbthema", "Color theme")}>
+            <button
+              type="button"
+              className="grund-knopf"
+              aria-pressed={d.grundDunkel === "optik" && d.akzentDunkel === "optik" && d.akzentHell === "optik"}
+              onClick={() => {
+                aendere({ ...OPTIK_THEMA, thema: "dunkel" });
+                setBearbeiteModus("dunkel");
+              }}
+            >
+              <span className="grund-muster" style={{ background: "#141618" }} aria-hidden="true">
+                <i style={{ background: "#9fd0ad" }} />
+              </span>
+              Optik
+            </button>
+          </div>
         </Zeile>
 
         <Zeile

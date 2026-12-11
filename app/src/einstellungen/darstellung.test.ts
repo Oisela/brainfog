@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { aktuelleAnimationen, aufgeloestesThema, ladeDarstellung, parseDarstellung, STANDARD, wendeDarstellungAn, wenigerBewegung } from "./darstellung";
+import { aktuelleAnimationen, aufgeloestesThema, ladeDarstellung, OPTIK_THEMA, parseDarstellung, STANDARD, wendeDarstellungAn, wenigerBewegung } from "./darstellung";
 
 describe("parseDarstellung", () => {
   it("falls back to the defaults for missing or broken data", () => {
@@ -52,6 +52,18 @@ describe("parseDarstellung", () => {
     expect(d.thema).toBe("hell");
     expect(d.lesetext).toBe(18);
     expect(parseDarstellung('{"thema":"dunkel"}', { thema: "hell" }).thema).toBe("dunkel");
+  });
+});
+
+describe("Optik theme", () => {
+  it("survives a reload and puts the optics green and dark sheet on the root", () => {
+    const d = parseDarstellung(JSON.stringify({ ...STANDARD, ...OPTIK_THEMA, thema: "dunkel" }));
+    expect(d.grundDunkel).toBe("optik");
+    expect(d.akzentDunkel).toBe("optik");
+    const wurzel = document.createElement("div");
+    wendeDarstellungAn(d, wurzel);
+    expect(wurzel.dataset.grundDunkel).toBe("optik");
+    expect(wurzel.style.getPropertyValue("--accent")).toBe("#9fd0ad");
   });
 });
 
