@@ -385,6 +385,22 @@ describe("Blatt aus dem PDF", () => {
     expect(fertig).toHaveBeenCalledWith("B10");
     await ende();
   });
+
+  it("shows a clean user-facing German error without MCP agent hints or paths when PDF is missing (#1758)", async () => {
+    vi.mocked(api.blattAusPdf).mockRejectedValueOnce(
+      "Das PDF „Blatt99.pdf“ gibt es auf diesem Gerät nicht. Durchsucht: vault/quellen/dateien. Liegt die Datei woanders oder ist der Abgleich noch nicht durch? Bitte den Nutzer um einen Screenshot oder darum, sie in einen dieser Ordner zu legen.",
+    );
+    const { wurzel, ende } = await zeige(<BlattNeu fachId="F1" onFertig={() => {}} onAbbrechen={() => {}} />);
+    await tippe(wurzel.querySelector<HTMLInputElement>('input[aria-label="PDF des Blatts"]')!, "Blatt99.pdf");
+    await act(async () => knopf(wurzel, "Anlegen").click());
+    const alert = wurzel.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alert).toContain("Blatt99.pdf");
+    expect(alert).toContain("wurde in keinem PDF-Ordner gefunden");
+    expect(alert).not.toContain("Screenshot");
+    expect(alert).not.toContain("Durchsucht:");
+    expect(alert).not.toContain("quellen/dateien");
+    await ende();
+  });
 });
 
 describe("Abgabe auf Heute", () => {

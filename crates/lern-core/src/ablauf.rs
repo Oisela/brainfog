@@ -543,6 +543,17 @@ fn hat_tor(s: &Schritt, stufe: Stufe) -> bool {
     s.frage.is_some() || s.ist_verdeckt(stufe)
 }
 
+fn schritt_inhaltsleer(s: &Schritt) -> bool {
+    s.erklaerung.trim().is_empty()
+        && s.bilder.is_empty()
+        && s.szene.is_none()
+        && s.wette.is_none()
+        && s.frage.is_none()
+        && s.hinweise.is_none()
+        && s.loesung.is_none()
+        && s.kontrolle.is_none()
+}
+
 /// With a gate: the answer is compared by the learner, not by a checker.
 fn ist_selbstvergleich(s: &Schritt) -> bool {
     matches!(
@@ -1612,10 +1623,13 @@ impl<B: Bewerter, S: Senke> Sitzung<B, S> {
     /// A step with a bet but nothing to answer only says „look at the
     /// applet“. Without a running applet (A, or no `bereit`) the bet is
     /// dropped and the text would point at nothing, so the step is not shown
-    /// and gets no `schritt` event.
+    /// and gets no `schritt` event. Likewise, a closing step that holds only
+    /// `:::kernaussage` and no body content leads straight to the key
+    /// statement instead of showing an empty step.
     fn ausgelassen(&self, j: usize) -> bool {
         let s = &self.lektion.schritte[j];
-        s.wette.is_some() && !hat_tor(s, self.stufe) && !self.applet_an()
+        (s.wette.is_some() && !hat_tor(s, self.stufe) && !self.applet_an())
+            || (s.kernaussage.is_some() && schritt_inhaltsleer(s))
     }
 
     /// Sends `sperre` only when it changes.

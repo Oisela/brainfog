@@ -143,19 +143,19 @@ fn vault() -> (tempfile::TempDir, Vault) {
     (dir, v)
 }
 
-/// The example lesson on its last step (Abschluss: no bet, no question), the
-/// only place where the tutor may offer an applet at level C.
+/// The example lesson at the key statement after the last question (no bet,
+/// no open question), where the tutor may offer an applet at level C.
 fn ohne_frage(v: &Vault, stufe: Stufe) -> Lernsitzung {
     let mut s = lektion(v, stufe);
     for _ in 0..6 {
         let stand = s
             .aktion(Aktion::Ueberspringen, std::time::Duration::ZERO)
             .unwrap();
-        if stand.ansicht.schritte.last().unwrap().id == "s-abschluss" {
+        if stand.ansicht.phase == lern_core::ablauf::Phase::Kernaussage {
             return s;
         }
     }
-    panic!("the example lesson has no step s-abschluss");
+    panic!("the example lesson did not reach Phase::Kernaussage");
 }
 
 /// The example lesson on its second step (Bewegungsgleichung: no bet, an

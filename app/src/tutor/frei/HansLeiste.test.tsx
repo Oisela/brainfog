@@ -1436,6 +1436,23 @@ describe("Hans' bar", () => {
     expect(verlaufEl.textContent).not.toContain("schlecht markiert");
   });
 
+  it("activates the tutor side-column grid from 760 px and keeps inner wrapping and min-width rules below 1000 px (#1752, AT1668)", () => {
+    const hansCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const explorerCss = readFileSync("src/explorer/explorer.css", "utf8");
+    expect(hansCss).not.toContain("@media (min-width: 1000px)");
+    expect(explorerCss).not.toContain("@media (min-width: 1000px)");
+    const spalteBlock = hansCss.slice(hansCss.indexOf("@media (min-width: 760px)"));
+    expect(spalteBlock).toMatch(/@media\s*\(min-width:\s*760px\)\s*\{\s*\.shell:has\(> \.hans-unten\.hans-seite\):not\(\.fokus\)/);
+    expect(spalteBlock).toMatch(/@media\s*\(min-width:\s*760px\)\s*\{\s*\.shell:not\(\.fokus\):has\(> \.hans-unten\.hans-links\)/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) > \.hans-unten\s*\{[^}]*justify-content:\s*flex-end;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld\s*\{[^}]*min-width:\s*0;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld > textarea\s*\{[^}]*flex-basis:\s*100%;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld > textarea\s*\{[^}]*min-width:\s*0;/);
+    expect(spalteBlock).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-feld > textarea\s*\{[^}]*order:\s*-1;/);
+    expect(explorerCss).toMatch(/@media\s*\(min-width:\s*760px\)\s*\{\s*\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-eingabe/);
+  });
+
   it("opens the right tutor chat with full opening sentence c.satz on lesson step 1 without prior history (#1718)", async () => {
     const eroeffnung = "Wir betrachten das Gaußsche Gesetz in Kugelkoordinaten. Welche Fläche schmiegt sich hier am besten an?";
     zustand = { ...LEER, stand: STAND };

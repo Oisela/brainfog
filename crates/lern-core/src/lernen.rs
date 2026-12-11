@@ -277,8 +277,20 @@ impl Lernsitzung {
                 .iter()
                 .position(|s| s.id == ab)
         });
-        if let Some(ziel) = ziel {
-            for _ in 0..=ziel {
+        if let Some(ab_id) = ab.filter(|_| ziel.is_some()) {
+            while matches!(
+                neu.sitzung.ansicht().phase,
+                Phase::Einleitung | Phase::Schritt
+            ) {
+                if neu
+                    .sitzung
+                    .ansicht()
+                    .schritte
+                    .last()
+                    .is_some_and(|s| s.id == ab_id)
+                {
+                    break;
+                }
                 neu.sitzung.ueberspringen()?;
             }
         }

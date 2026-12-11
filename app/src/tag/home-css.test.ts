@@ -50,8 +50,21 @@ describe("Home CSS (NA1)", () => {
     expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /order:\s*([^;]+);/)).toBe("1");
     expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /flex:\s*([^;]+);/)).toBe("1 0 100%");
     expect(heute).toMatch(
-      /\.heute-kopf\s*>\s*\.home-reiter\s*\{[^}]*flex:\s*0 0 auto;[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap;/,
+      /\.heute-kopf\s*>\s*\.home-reiter\s*\{[^}]*flex:\s*0 0 auto;[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap;[^}]*overflow-x:\s*auto;\s*overflow-y:\s*hidden;/,
     );
+    expect(heute).toMatch(/\.heute-kopf\s*>\s*\.home-reiter\s*>\s*button\s*\{\s*margin-bottom:\s*0;/);
     expect(heute).toMatch(/\.home-kw-zeile\s*\{[^}]*white-space:\s*nowrap;/);
+  });
+
+  it("gives PlanTutor the same padding as Plan and keeps collapsed rail clear (#1756)", () => {
+    const heute = css("src/ansichten/heute.css");
+    const reiter = css("src/layout/reiter-links.css");
+    expect(heute).toMatch(/\.ansicht\.heute\s*>\s*\.plan,\s*\.ansicht\.heute\s*>\s*\.plan-tutor,\s*\.ansicht\.heute\s*>\s*p\s*\{[^}]*padding:\s*var\(--s5\)\s+var\(--s6\);/);
+    expect(reiter).toMatch(/\.shell:has\(>\s*\.reiter-links\.reiter-zu\)\s*\.ansicht\.heute\s*>\s*:is\(\.plan,\s*\.plan-tutor\)\s*\{[^}]*padding-left:\s*calc\(var\(--reiter-klapp-breite\)\s*\+\s*var\(--s2\)\);/);
+  });
+
+  it("isolates .timer-feld with design z-index and opaque background above scrollbars (#1756)", () => {
+    const pausen = css("src/pomodoro/pausen.css");
+    expect(pausen).toMatch(/\.timer-feld\s*\{[^}]*z-index:\s*var\(--z-schwebend\);[^}]*isolation:\s*isolate;[^}]*background:\s*var\(--sheet\);/s);
   });
 });

@@ -23,7 +23,7 @@ export function TimerKnopf() {
   useEffect(() => {
     setArbeit(String(s.arbeitMin));
     setPause(String(s.pauseMin));
-  }, [s.arbeitMin, s.pauseMin]);
+  }, [offen, s.arbeitMin, s.pauseMin]);
 
   useEffect(() => {
     if (!offen) return;
@@ -74,9 +74,12 @@ export function TimerKnopf() {
   function uebernimmLaengen() {
     const a = Number(arbeit);
     const p = Number(pause);
-    if (Number.isFinite(a) && Number.isFinite(p) && a >= 1 && p >= 1) {
+    if (arbeit.trim() !== "" && pause.trim() !== "" && Number.isFinite(a) && Number.isFinite(p) && a >= 1 && p >= 1) {
       timerStore.setzeLaengen(a, p);
     }
+    const aktuell = timerStore.zustand();
+    setArbeit(String(aktuell.arbeitMin));
+    setPause(String(aktuell.pauseMin));
   }
 
   function stoppeUndPause() {

@@ -55,6 +55,25 @@ pub fn blatt_neu_von(
     )
 }
 
+fn pdf_nicht_gefunden_ui(gesucht: &str) -> String {
+    let name = gesucht.trim();
+    if name.is_empty() {
+        "Das PDF wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.".to_string()
+    } else {
+        format!(
+            "Das PDF „{name}“ wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner."
+        )
+    }
+}
+
+fn aus_pdf_err(e: lern_core::Error, gesucht: &str) -> String {
+    let text = e.to_string();
+    if text.contains("Bitte den Nutzer um einen Screenshot") || text.contains("Durchsucht:") {
+        return pdf_nicht_gefunden_ui(gesucht);
+    }
+    bearbeiten_err(e)
+}
+
 /// A sheet from its PDF, the same rule as `blatt_aus_pdf` of the bridge (0.8.21, T1b).
 pub fn aus_pdf_von(
     state: &AppState,
@@ -62,7 +81,7 @@ pub fn aus_pdf_von(
     heute: NaiveDate,
 ) -> Result<BlattAusPdfErgebnis, String> {
     let vault = aktueller_vault(state)?;
-    aus_pdf::anlegen(&vault, eingabe, heute).map_err(bearbeiten_err)
+    aus_pdf::anlegen(&vault, eingabe, heute).map_err(|e| aus_pdf_err(e, &eingabe.pdf))
 }
 
 pub fn stand_setzen_von(
@@ -266,5 +285,17 @@ mod tests {
         prio_setzen_von(&state, &fach, Some(Prio::Hoch)).unwrap();
         prio_setzen_von(&state, &fach, None).unwrap();
         assert!(prio_setzen_von(&state, "x", None).is_err());
+
+        let fehlt = BlattAusPdf {
+            fach: fach.clone(),
+            pdf: "fehlt.pdf".into(),
+            trocken: true,
+            ..BlattAusPdf::default()
+        };
+        let err = aus_pdf_von(&state, &fehlt, heute).unwrap_err();
+        assert!(err.contains("fehlt.pdf"), "{err}");
+        assert!(!err.contains("Screenshot"), "{err}");
+        assert!(!err.contains("Durchsucht:"), "{err}");
+        assert!(!err.contains(&dir.path().display().to_string()), "{err}");
     }
 }
