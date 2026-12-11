@@ -8,6 +8,12 @@ const AKTION_LABEL: Record<DiffVorschlag["aktion"], string> = {
   zusammenlegen: "⇄ Zusammenlegen",
 };
 
+const STATUS_LABEL: Record<DiffVorschlag["status"], string> = {
+  offen: "offen",
+  uebernommen: "übernommen",
+  verworfen: "verworfen",
+};
+
 export function ReflectorTab({
   diffs,
   log,
@@ -188,7 +194,7 @@ export function ReflectorTab({
 
         {erledigt.length > 0 && (
           <div className="cw-erledigt-zeile cw-klein cw-muted">
-            In dieser Sitzung entschieden: {erledigt.map((d) => `${d.neuTitel} (${d.status})`).join(" · ")}
+            In dieser Sitzung entschieden: {erledigt.map((d) => `${d.neuTitel} (${STATUS_LABEL[d.status]})`).join(" · ")}
           </div>
         )}
       </section>

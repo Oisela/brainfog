@@ -140,12 +140,17 @@ export function Einstieg({
     <section className={imGespraech ? "ansicht gefuehrt tutor-start im-gespraech" : "ansicht gefuehrt tutor-start"} aria-labelledby="gefuehrt-titel">
       <div className="tutor-start-kopf">
         <h1 id="gefuehrt-titel">Tutor</h1>
-        {imGespraech ? <button onClick={onNeu}>+ Neuer Chat</button> : onZu && <button onClick={onZu}>Schließen</button>}
+        {(imGespraech || onZu) && (
+          <div className="tutor-start-knoepfe">
+            {imGespraech && <button onClick={onNeu}>+ Neuer Chat</button>}
+            {onZu && <button onClick={onZu}>Schließen</button>}
+          </div>
+        )}
       </div>
       {frei}
       {!stand && !z.zeile && <p className="gedaempft">Tutor lädt …</p>}
       {/* Errors and the connection stand once, in the status line of Hans' bar (UI-G-3b). */}
-      {stand && !imGespraech && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} />}
+      {stand && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} />}
       {z.liest && (
         <p className="gedaempft klein" role="status">
           Die PDF wird gelesen, das passiert nur beim ersten Mal und kostet nichts.

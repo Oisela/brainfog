@@ -298,6 +298,7 @@ function KorrekturZeile({
     setPunkte(zahlText(v.punkte ?? 0));
     if (v.fehler) setFehlertyp(v.fehler as Fehlertyp);
     setUebernommen(v.id);
+    setMeldung(null);
     setGespeichert(false);
     punkteFeld.current?.focus();
   }
@@ -332,10 +333,12 @@ function KorrekturZeile({
     const typ = fehlertypFuerTaste(e.key);
     if (typ) {
       setFehlertyp((alt) => (alt === typ ? null : typ));
+      setMeldung(null);
       setGespeichert(false);
       e.preventDefault();
     } else if (e.key === "Backspace" || e.key === "Delete" || e.key === "0") {
       setFehlertyp(null);
+      setMeldung(null);
       setGespeichert(false);
       e.preventDefault();
     }
@@ -360,6 +363,7 @@ function KorrekturZeile({
           value={punkte}
           onChange={(e) => {
             setPunkte(e.target.value);
+            setMeldung(null);
             setGespeichert(false);
           }}
         />
@@ -380,6 +384,7 @@ function KorrekturZeile({
             title={`${f.text} (${f.taste})`}
             onClick={() => {
               setFehlertyp((alt) => (alt === f.typ ? null : f.typ));
+              setMeldung(null);
               setGespeichert(false);
             }}
           >
@@ -394,6 +399,7 @@ function KorrekturZeile({
         value={notiz}
         onChange={(e) => {
           setNotiz(e.target.value);
+          setMeldung(null);
           setGespeichert(false);
         }}
       />
@@ -884,7 +890,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               <kbd>Esc</kbd> verlassen · {phase === "rahmen" ? "gesetzte Rahmen sind schon gespeichert" : "die Probeprüfung bleibt erhalten"}
             </span>
           </div>
-          {phase === "rechnen" && (
+          {phase === "rechnen" ? (
             <div className="probe-uhr">
               <p className="rest" aria-live="off">
                 {uhr ? (pausiert ? `${restText(uhr.rest_s)} · pausiert` : restText(uhr.rest_s)) : "…"}
@@ -900,6 +906,10 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                 </button>
               </div>
             </div>
+          ) : (
+            <button type="button" className="probe-schliessen" data-testid="probe-schliessen" onClick={onEnde}>
+              {phase === "nach" && auswertung?.vollstaendig ? "Fertig" : "Schließen"}
+            </button>
           )}
         </div>
         {phase === "rechnen" && uhr && (

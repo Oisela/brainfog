@@ -57,7 +57,7 @@ export function KaestchenReihe({
 }
 
 /** The line under the title and the subject's deadlines (0.8.20, S4: "Fristen des Fachs oben"). */
-export function FachKopf({ fach }: { fach: FachZeile }) {
+export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: number }) {
   const [woche, setWoche] = useState<string | null>(null);
   const [fristen, setFristen] = useState<Frist[]>([]);
   const [stand, setStand] = useState(0);
@@ -80,7 +80,7 @@ export function FachKopf({ fach }: { fach: FachZeile }) {
     return () => {
       lebt = false;
     };
-  }, [fach.id, stand]);
+  }, [fach, stand, version]);
 
   async function abhaken(id: string) {
     try {

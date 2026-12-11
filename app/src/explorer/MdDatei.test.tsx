@@ -136,4 +136,42 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     await act(async () => oeffneInDateien("a", "weg"));
     expect(offen()).toBeUndefined();
   });
+
+  it("toggles between Schreiben, Lesen (rendering GFM tables & checkboxes) and Quelltext (#1763)", async () => {
+    const mdText = "# Liste\n\n- [ ] Offen\n- [x] Erledigt\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+    const a = api();
+    a.textLesen = vi.fn(async () => mdText);
+    await act(async () => root.render(<Explorer api={a} />));
+    await klick(knopf("T3"));
+    await klick(knopf("Essay.md"));
+    for (let i = 0; i < 50 && !per("coach-zeile"); i++) await warte(20);
+
+    expect(per("md-schreiben")?.getAttribute("aria-pressed")).toBe("true");
+    expect(per("md-vorschau")).toBeNull();
+
+    await klick(per("md-lesen")!);
+    expect(per("md-lesen")?.getAttribute("aria-pressed")).toBe("true");
+    const vorschau = per("md-vorschau")!;
+    expect(vorschau).not.toBeNull();
+    const boxen = [...vorschau.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxen).toHaveLength(2);
+    expect(boxen.map((b) => b.checked)).toEqual([false, true]);
+    expect(vorschau.querySelector("table")).not.toBeNull();
+    expect(vorschau.querySelectorAll("td")).toHaveLength(2);
+    expect(wurzel.querySelector<HTMLElement>(".explorer-md-editor")?.hidden).toBe(true);
+
+    // Switching to Quelltext exits Lesen and switches the editor out of live preview.
+    await klick(per("md-quelltext")!);
+    expect(per("md-vorschau")).toBeNull();
+    expect(per("md-quelltext")?.getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector<HTMLElement>(".explorer-md-editor")?.hidden).toBe(false);
+
+    // Clicking Lesen again and pressing Escape returns to Schreiben.
+    await klick(per("md-lesen")!);
+    expect(per("md-vorschau")).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(per("md-vorschau")).toBeNull();
+  });
 });

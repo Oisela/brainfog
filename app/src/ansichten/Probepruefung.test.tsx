@@ -325,4 +325,54 @@ describe("Probepruefung", () => {
     await act(async () => knopf(w, "Weiter")!.click());
     expect(w.textContent).toContain("Rechne auf Papier. Die Uhr läuft.");
   });
+
+  it("clears stale validation error on input change in self-correction and provides clickable Fertig button (#1763)", async () => {
+    abgegeben = true;
+    vi.mocked(api.probeUhr).mockResolvedValueOnce({
+      gerechnet_s: 10,
+      pausiert_s: 0,
+      limit_s: 5400,
+      rest_s: 5390,
+      ueberzogen_s: 0,
+      laeuft: false,
+      abgegeben: true,
+    });
+    const onEnde = vi.fn();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const root = createRoot(w);
+    await act(async () =>
+      root.render(
+        <BildKontext.Provider value={async () => new ArrayBuffer(0)}>
+          <Probepruefung ziel={{ art: "weiter", probe: "PR1", titel: "Altprüfung 2023" }} onEnde={onEnde} />
+        </BildKontext.Provider>,
+      ),
+    );
+    await act(async () => {});
+
+    const feld = w.querySelector<HTMLInputElement>('input[aria-label="Punkte für Teilaufgabe 7"]')!;
+    const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setze.call(feld, "12");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(w.textContent).toContain("0 bis 10 in halben Punkten");
+
+    await act(async () => {
+      setze.call(feld, "6");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(w.textContent).not.toContain("0 bis 10 in halben Punkten");
+
+    const fertig = w.querySelector<HTMLButtonElement>('[data-testid="probe-schliessen"]')!;
+    expect(fertig.textContent).toBe("Fertig");
+    await act(async () => fertig.click());
+    expect(onEnde).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    w.remove();
+  });
 });

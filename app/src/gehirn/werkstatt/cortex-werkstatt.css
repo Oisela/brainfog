@@ -208,6 +208,9 @@
 .cw-pille {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0.0625rem 0.375rem;
   border-radius: var(--r-xs);
   font-size: 0.72rem;
@@ -435,9 +438,20 @@
 
 .cw-g-oben {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.375rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cw-g-oben > .cw-pille,
+.cw-inspektor-kopf > .cw-pille {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 1;
+  text-align: left;
 }
 
 .cw-g-id {
