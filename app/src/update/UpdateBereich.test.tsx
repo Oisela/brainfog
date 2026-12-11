@@ -282,10 +282,11 @@ describe("UpdateBereich", () => {
   it("links to data instead of rendering the list when mitStaenden=false", async () => {
     const onDaten = vi.fn();
     const w = await zeige(<UpdateBereich mitStaenden={false} onSeiteDaten={onDaten} />);
-    expect(w.textContent).toContain("Zu den Vault-Ständen unter Daten …");
+    expect(w.textContent).toContain("Zu den Vault-Ständen unter Dateien & Daten …");
+    expect(w.textContent).not.toContain("unter Daten");
     expect(w.querySelector(".ub-liste")).toBeNull();
 
-    await klick(w, "Zu den Vault-Ständen unter Daten …");
+    await klick(w, "Zu den Vault-Ständen unter Dateien & Daten …");
     expect(onDaten).toHaveBeenCalledOnce();
   });
 });

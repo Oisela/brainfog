@@ -90,9 +90,11 @@ const TAFEL_MC_OPTIONEN = [
 function NachfrageMcKachelInhalt({
   initialWahl = null,
   onWahl,
+  zeigTafelHinweis = true,
 }: {
   initialWahl?: string | null;
   onWahl?: (id: string) => void;
+  zeigTafelHinweis?: boolean;
 }) {
   const [wahl, setWahl] = useState<string | null>(initialWahl);
   useEffect(() => {
@@ -104,7 +106,7 @@ function NachfrageMcKachelInhalt({
     <div className="hans-kachel-mc-voll" data-testid="hans-kachel-mc">
       <div className="hans-kachel-badge-zeile">
         <span className="hans-kachel-badge">Tafel-Nachfrage · Multiple Choice</span>
-        <span className="hans-kachel-meta">Temporär · ganze Tafel</span>
+        {zeigTafelHinweis && <span className="hans-kachel-meta">Temporär · ganze Tafel</span>}
       </div>
       <h4 className="hans-kachel-mc-frage">Warum verschwindet beim Brewster-Winkel nur der p-polarisierte Anteil?</h4>
       <div className="hans-kachel-mc-liste">
@@ -138,24 +140,60 @@ function NachfrageMcKachelInhalt({
   );
 }
 
-/** Syncs initial slider values once onto mounted EchteKachelVorschau range inputs (which live under protected gehirn/). */
-function ReglerSync({ werte, children }: { werte?: readonly number[]; children: ReactNode }) {
+function gleicheWerte(a?: readonly number[], b?: readonly number[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+}
+
+/** Syncs initial slider values onto mounted EchteKachelVorschau range inputs and forwards user edits back (#1733). */
+function ReglerSync({
+  werte,
+  onRegler,
+  children,
+}: {
+  werte?: readonly number[];
+  onRegler?: (neu: readonly number[]) => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const gesetztRef = useRef<readonly number[] | undefined>(undefined);
+  const syncLaeuftRef = useRef(false);
+
   useLayoutEffect(() => {
-    if (!werte?.length || gesetztRef.current === werte) return;
+    if (!werte?.length || gleicheWerte(gesetztRef.current, werte)) return;
     gesetztRef.current = werte;
     const felder = ref.current?.querySelectorAll<HTMLInputElement>('input[type="range"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (!felder || !setter) return;
-    werte.forEach((wert, idx) => {
-      const el = felder[idx];
-      if (!el || !Number.isFinite(wert) || Math.abs(Number(el.value) - wert) < 1e-6) return;
-      setter.call(el, String(wert));
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    syncLaeuftRef.current = true;
+    try {
+      werte.forEach((wert, idx) => {
+        const el = felder[idx];
+        if (!el || !Number.isFinite(wert) || Math.abs(Number(el.value) - wert) < 1e-6) return;
+        setter.call(el, String(wert));
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    } finally {
+      syncLaeuftRef.current = false;
+    }
   }, [werte]);
-  return <div ref={ref}>{children}</div>;
+
+  const meldeRegler = () => {
+    if (syncLaeuftRef.current || !onRegler) return;
+    const aktuell = [...(ref.current?.querySelectorAll<HTMLInputElement>('input[type="range"]') ?? [])]
+      .map((el) => Number(el.value))
+      .filter((n) => Number.isFinite(n));
+    if (aktuell.length === 0 || gleicheWerte(gesetztRef.current, aktuell)) return;
+    gesetztRef.current = aktuell;
+    onRegler(aktuell);
+  };
+
+  return (
+    <div ref={ref} onInput={meldeRegler} onChange={meldeRegler}>
+      {children}
+    </div>
+  );
 }
 
 export function TafelKachelInhalt({
@@ -164,12 +202,16 @@ export function TafelKachelInhalt({
   initialWahl,
   onWahl,
   initialRegler,
+  onRegler,
+  zeigTafelHinweis = true,
 }: {
   kachel: HansKachelEintrag;
   g5Trigger?: number;
   initialWahl?: string | null;
   onWahl?: (id: string) => void;
   initialRegler?: readonly number[];
+  onRegler?: (werte: readonly number[]) => void;
+  zeigTafelHinweis?: boolean;
 }) {
   if (kachel.art === "html" && kachel.html) {
     return (
@@ -183,10 +225,22 @@ export function TafelKachelInhalt({
   }
   if (kachel.art === "funktion" || kachel.art === "brewster") {
     const vorschau = <EchteKachelVorschau typ={kachel.art} kompakt />;
-    return initialRegler?.length ? <ReglerSync werte={initialRegler}>{vorschau}</ReglerSync> : vorschau;
+    return initialRegler?.length || onRegler ? (
+      <ReglerSync werte={initialRegler} onRegler={onRegler}>
+        {vorschau}
+      </ReglerSync>
+    ) : (
+      vorschau
+    );
   }
   if (kachel.art === "mc") {
-    return <NachfrageMcKachelInhalt initialWahl={initialWahl} onWahl={onWahl} />;
+    return (
+      <NachfrageMcKachelInhalt
+        initialWahl={initialWahl}
+        onWahl={onWahl}
+        zeigTafelHinweis={zeigTafelHinweis}
+      />
+    );
   }
   if (kachel.art === "loesung") {
     return <LoesungsKachelInhalt />;

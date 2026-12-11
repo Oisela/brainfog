@@ -252,7 +252,7 @@ export function SeiteDaten() {
     <>
       <section id="e-vault" aria-labelledby="h-vault">
         <h2 id="h-vault">Lern-Vault (alt)</h2>
-        <p className="klein gedaempft">Lektionen, Karten und Fortschritt. Mit 0.6 ziehen diese Inhalte in die Cortex-Ordner deiner Vaults (Einstellungen › Dateien).</p>
+        <p className="klein gedaempft">Bisheriger Speicherort für Lektionen, Karten und Fortschritt. Neue Inhalte liegen in den Cortex-Ordnern deiner Vaults (Einstellungen › Dateien &amp; Daten).</p>
         <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
           <button onClick={wechsle}>Anderen Vault öffnen</button>
         </Zeile>

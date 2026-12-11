@@ -1,6 +1,16 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { aktuelleAnimationen, aufgeloestesThema, ladeDarstellung, OPTIK_THEMA, parseDarstellung, STANDARD, wendeDarstellungAn, wenigerBewegung } from "./darstellung";
+import {
+  aktuelleAnimationen,
+  aufAkzent,
+  aufgeloestesThema,
+  ladeDarstellung,
+  OPTIK_THEMA,
+  parseDarstellung,
+  STANDARD,
+  wendeDarstellungAn,
+  wenigerBewegung,
+} from "./darstellung";
 
 describe("parseDarstellung", () => {
   it("falls back to the defaults for missing or broken data", () => {
@@ -124,5 +134,14 @@ describe("wendeDarstellungAn", () => {
       window.matchMedia = vorher;
       wendeDarstellungAn(STANDARD, document.createElement("div"));
     }
+  });
+});
+
+describe("aufAkzent", () => {
+  it("picks dark ink on bright accents and white on dark accents (#1737)", () => {
+    expect(aufAkzent("#ffee00")).toBe("#16181a");
+    expect(aufAkzent("#ffffff")).toBe("#16181a");
+    expect(aufAkzent("#102a5c")).toBe("#ffffff");
+    expect(aufAkzent("#000000")).toBe("#ffffff");
   });
 });

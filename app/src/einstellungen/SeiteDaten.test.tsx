@@ -137,6 +137,8 @@ describe("SeiteDaten: Update und Backups", () => {
     expect(updateKnopf).toBeDefined();
     // Not the same word as the Datei-Vaults of Settings › Dateien (14. 11.).
     expect(ziel.querySelector("#h-vault")?.textContent).toBe("Lern-Vault (alt)");
+    expect(ziel.textContent).toContain("Einstellungen › Dateien & Daten");
+    expect(ziel.textContent).not.toContain("Mit 0.6");
   });
 
   it("reloads the backups list when 'Jetzt sichern' runs", async () => {

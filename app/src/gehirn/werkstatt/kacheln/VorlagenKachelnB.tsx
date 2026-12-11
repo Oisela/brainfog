@@ -572,6 +572,105 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
     );
   }
 
+  // Pure Snellius + reflection at Luft → Glas interface (without spoiling θ_B / R_p from tile 1.2)
+  if (vid === "snellius") {
+    const cx = 120;
+    const cy = 86;
+    const len = 66;
+    const einX = cx - Math.sin(thetaRad) * len;
+    const einY = cy - Math.cos(thetaRad) * len;
+    const refX = cx + Math.sin(thetaRad) * len;
+    const refY = cy - Math.cos(thetaRad) * len;
+    const gebX = cx + Math.sin(thetaT) * len;
+    const gebY = cy + Math.cos(thetaT) * len;
+
+    return (
+      <div className="cw-echte-kachel kompakt" data-testid="kachel-grenzflaeche-snellius">
+        <div className="cw-zeile-abstand">
+          <strong className="cw-klein">
+            <Text text={`$n_1\\sin(\\theta_1) = n_2\\sin(\\theta_t) \\quad (\\theta_r = \\theta_1)$`} />
+          </strong>
+          <span className="cw-pille cw-pille-info">
+            <span>{mitIndex(`θ₁ = ${thetaDeg}° → θ_t = ${de(thetaTDeg)}°`, "html")}</span>
+          </span>
+        </div>
+        <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Strahlengang an der Grenzfläche Luft zu Glas">
+          <rect x="4" y="4" width="332" height="82" rx="5" fill="var(--sheet)" />
+          <rect x="4" y="86" width="332" height="75" rx="5" fill="var(--accent-soft)" opacity="0.5" />
+          <line x1="4" y1={cy} x2="336" y2={cy} stroke="var(--ink)" strokeWidth="1.6" />
+          <text x="12" y="18" fontSize="9" fill="var(--muted)">n₁ = 1,00 (Luft)</text>
+          <text x="12" y="102" fontSize="9" fill="var(--ink)">n₂ = {de(n2, 2)} (Glas)</text>
+
+          <line x1={cx} y1="12" x2={cx} y2="156" stroke="var(--muted)" strokeWidth="1.2" strokeDasharray="4 3" />
+          <text x={cx + 4} y="20" fontSize="8.5" fill="var(--muted)">Lot</text>
+
+          {/* Einfallender, reflektierter und gebrochener Strahl */}
+          <line x1={einX} y1={einY} x2={cx} y2={cy} stroke="var(--accent)" strokeWidth="2.2" />
+          <polygon points={pfeilPolygon(einX, einY, (einX + cx) / 2, (einY + cy) / 2, 5.5)} fill="var(--accent)" />
+          <line x1={cx} y1={cy} x2={refX} y2={refY} stroke="var(--due)" strokeWidth="2.0" />
+          <polygon points={pfeilPolygon(cx, cy, (cx + refX) / 2, (cy + refY) / 2, 5.5)} fill="var(--due)" />
+          <line x1={cx} y1={cy} x2={gebX} y2={gebY} stroke="var(--x1)" strokeWidth="2.2" />
+          <polygon points={pfeilPolygon(cx, cy, (cx + gebX) / 2, (cy + gebY) / 2, 5.5)} fill="var(--x1)" />
+
+          {/* Winkelbögen am Einfallslot */}
+          <path
+            d={`M ${cx - Math.sin(thetaRad) * 22} ${cy - Math.cos(thetaRad) * 22} A 22 22 0 0 1 ${cx} ${cy - 22}`}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth="1.5"
+          />
+          <path
+            d={`M ${cx} ${cy - 22} A 22 22 0 0 1 ${cx + Math.sin(thetaRad) * 22} ${cy - Math.cos(thetaRad) * 22}`}
+            fill="none"
+            stroke="var(--due)"
+            strokeWidth="1.5"
+          />
+          <path
+            d={`M ${cx} ${cy + 22} A 22 22 0 0 0 ${cx + Math.sin(thetaT) * 22} ${cy + Math.cos(thetaT) * 22}`}
+            fill="none"
+            stroke="var(--x1)"
+            strokeWidth="1.5"
+          />
+
+          <text x={Math.max(46, einX - 5)} y={einY + 4} textAnchor="end" fontSize="8.8" fill="var(--accent)">
+            θ₁ = {thetaDeg}°
+          </text>
+          <text x={Math.min(226, refX + 5)} y={refY + 4} fontSize="8.8" fill="var(--due)">
+            {mitIndex(`θ_r = ${thetaDeg}°`)}
+          </text>
+          <text x={gebX + 5} y={gebY - 2} fontSize="8.8" fill="var(--x1)">
+            {mitIndex(`θ_t = ${de(thetaTDeg)}°`)}
+          </text>
+
+          {/* Strahlen-Übersicht rechts */}
+          <rect x="234" y="10" width="98" height="68" rx="5" fill="var(--paper)" stroke="var(--rule)" />
+          <text x="242" y="23" fontSize="8.8" fontWeight="600" fill="var(--ink)">Grenzfläche</text>
+          <text x="242" y="38" fontSize="8.3" fill="var(--accent)">Einfall: θ₁ = {thetaDeg}°</text>
+          <text x="242" y="52" fontSize="8.3" fill="var(--due)">{mitIndex(`Reflex: θ_r = ${thetaDeg}°`)}</text>
+          <text x="242" y="66" fontSize="8.3" fill="var(--x1)">{mitIndex(`Brechung: θ_t = ${de(thetaTDeg)}°`)}</text>
+        </svg>
+        <div className="cw-echte-regler-grid" onClick={stoppEvent}>
+          <label className="cw-feld">
+            <span className="cw-klein">
+              <strong>Einfallswinkel <Text text="$\theta_1$" />:</strong> {thetaDeg}° (
+              <Text text={`$\\theta_t = ${deTex(thetaTDeg)}^\\circ$`} />)
+            </span>
+            <input
+              type="range"
+              min={10}
+              max={82}
+              step={1}
+              value={thetaDeg}
+              onClick={stoppEvent}
+              onPointerDown={stoppEvent}
+              onChange={(e) => setThetaDeg(Number(e.target.value))}
+            />
+          </label>
+        </div>
+      </div>
+    );
+  }
+
   // Dipol-Keule variants (b-r1-c, b-r2-b, b-r3-a) AND standard interactive Variant B
   const zeigeDipol = vid === "b-r1-c" || vid === "b-r2-b" || vid === "b-r3-a";
   const cx = 136;
