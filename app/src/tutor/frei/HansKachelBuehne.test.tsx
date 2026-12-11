@@ -127,4 +127,42 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(css).toMatch(/\.hans-kachel-kopf\s*\{[^}]*flex-direction:\s*column;/s);
     expect(css).toMatch(/\.hans-kachel-titel\s*\{[^}]*display:\s*block;/s);
   });
+
+  it("transfers funktion slider state and mc tile type accurately via '↓ In Lektion' (#1705)", async () => {
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+    const render = () =>
+      act(async () => {
+        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+      });
+
+    await render();
+    const regler = box.querySelectorAll<HTMLInputElement>('input[type="range"]');
+    expect(regler.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(regler[0], "2.2");
+      regler[0].dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const inLektion = () =>
+      [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => /In Lektion/.test(b.textContent ?? ""))!;
+    await act(async () => {
+      inLektion().click();
+    });
+
+    // Switch to tile 5/5 (MC) and transfer too
+    await act(async () => {
+      hansKachelBus.waehle(4, "tutor");
+    });
+    await render();
+    await act(async () => {
+      inLektion().click();
+    });
+
+    const uebernommen = strukturBus.stand().uebernommen[0] ?? [];
+    expect(uebernommen).toHaveLength(2);
+    expect(uebernommen[0].id).not.toBe(uebernommen[1].id);
+    expect(uebernommen[0].tafel?.art).toBe("funktion");
+    expect(uebernommen[0].tafel?.regler?.[0]).toBe(2.2);
+    expect(uebernommen[1].tafel?.art).toBe("mc");
+  });
 });

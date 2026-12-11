@@ -1,12 +1,21 @@
 import { tutorBrett } from "../brett/seite";
+import type { HansKachelArt } from "./frei/hansKachelBus";
 
 export type StrukturModus = "chat" | "lektion" | "mindmap" | "uebung" | "uebung_mindmap" | null;
+
+export interface UebernommeneTafelDaten {
+  art: HansKachelArt;
+  html?: string;
+  regler?: readonly number[];
+  mcWahl?: string | null;
+}
 
 export interface UebernommeneKachel {
   id: string;
   titel: string;
   vorlageKey: string;
   quelleHinweis: string;
+  tafel?: UebernommeneTafelDaten;
 }
 
 export interface PausierterAnker {
@@ -140,6 +149,7 @@ function speichereWbZeichnungen(w: Record<string, WbZeichnungen>) {
 type Hoerer = () => void;
 const hoerer = new Set<Hoerer>();
 
+let uebernommenSeq = 0;
 let stand: StrukturStand = liesGespeichert();
 let wbZeichnungen: Record<string, WbZeichnungen> = liesWbZeichnungen();
 
@@ -285,7 +295,7 @@ export const strukturBus = {
   uebernehmeVonTafel(kachel: Omit<UebernommeneKachel, "id">) {
     const kap = stand.kapitelIdx;
     const bisher = stand.uebernommen[kap] ?? [];
-    const neu: UebernommeneKachel = { ...kachel, id: `tafel-${Date.now()}` };
+    const neu: UebernommeneKachel = { ...kachel, id: `tafel-${Date.now()}-${++uebernommenSeq}` };
     stand = {
       ...stand,
       modus: stand.modus ?? "lektion",

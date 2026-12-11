@@ -124,4 +124,35 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     await act(async () => tafelReiter.setzeOffen(true));
     expect(knopf("Einstellungen").getAttribute("aria-current")).toBeNull();
   });
+
+  it("clamps the history right-click menu inside the viewport when triggered near the bottom edge (#1704)", async () => {
+    const origW = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origH = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList?.contains("explorer-kontext")) {
+        return { x: 0, y: 0, left: 0, top: 0, right: 180, bottom: 200, width: 180, height: 200, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    });
+
+    try {
+      await zeige("tutor");
+      const eintrag = ziel.querySelector<HTMLButtonElement>(".reiter-verlauf-eintrag")!;
+      await act(async () => {
+        eintrag.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 820, clientY: 660 }));
+      });
+      const menue = ziel.querySelector<HTMLElement>(".explorer-kontext")!;
+      expect(menue).not.toBeNull();
+      expect(Number.parseFloat(menue.style.top)).toBe(660 - 200);
+      expect(Number.parseFloat(menue.style.top) + 200).toBeLessThanOrEqual(700 - 8);
+      expect(Number.parseFloat(menue.style.left)).toBe(900 - 180 - 8);
+    } finally {
+      vi.restoreAllMocks();
+      if (origW) Object.defineProperty(window, "innerWidth", origW);
+      if (origH) Object.defineProperty(window, "innerHeight", origH);
+    }
+  });
 });

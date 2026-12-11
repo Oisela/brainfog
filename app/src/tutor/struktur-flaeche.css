@@ -43,6 +43,11 @@
   font-weight: 600;
 }
 
+.sf-pille.sf-pille-uebernommen {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+}
+
 .sf-schritte {
   display: flex;
   align-items: center;
@@ -516,6 +521,13 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+.sf-kachel-box .hans-kachel-mc-voll {
+  min-height: 0;
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
 }
 
 .sf-kachel-box .cw-kachel-grid {
