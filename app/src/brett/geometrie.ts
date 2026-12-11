@@ -141,7 +141,7 @@ export function folge(kam: Kamera, kern: Kiste, gruppe: Kiste, frei: Kiste, rand
  */
 export function ueberFenster(frei: Kiste, oben?: number, frage = false): Kiste {
   const h = oben === undefined ? frei.h : oben - frei.y;
-  return h < frei.h && (frage || h >= frei.h / 3) ? { ...frei, h: Math.max(h, 1) } : frei;
+  return h > 0 && h < frei.h && (frage || h >= frei.h / 3) ? { ...frei, h } : frei;
 }
 
 /** Smallest box around all boxes, null for none. */

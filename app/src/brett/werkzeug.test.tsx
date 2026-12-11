@@ -633,7 +633,7 @@ describe("Werkzeuge auf dem Brett", () => {
   it("writes a text where he clicks with the text tool", async () => {
     await nimm("text");
     await act(async () => void raum().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
-    const feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+    const feld = box.querySelector<HTMLTextAreaElement>(".brett-eigen")!;
     expect(feld.getAttribute("aria-label")).toBe("Eigener Text");
     feld.value = "Notiz";
     await act(async () => feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));

@@ -14,6 +14,12 @@ import type { BrettStand } from "../../../typen/BrettStand";
 
 const KEINE = new Map<string, Set<number>>();
 
+function blattZuletzt(v: BrettEreignis[]): boolean {
+  const zuletzt = (art: string) => v.map((e) => e.art).lastIndexOf(art);
+  const blatt = Math.max(zuletzt("wb_blatt_geaendert"), zuletzt("wb_blatt_aufgedeckt"));
+  return blatt >= 0 && blatt > zuletzt("wb_block");
+}
+
 /**
  * A board on the page "Tutor" (stage command `brett`, B6; 0.6): live through the shell's watch, so what
  * the tutor lays next shows up here, and played step by step. What he writes or moves goes into its log.
@@ -56,16 +62,16 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
 
   // The log is read only when `sitzungen/` changed, not with each state (audit finding 5):
   // BrettAbspielen holds a block's tiles back until its line comes, and its line before its tiles.
-  const [lage, setLage] = useState<{ id: string; block: Block | null; bestaetigt: boolean; teile?: Map<string, string>; haken?: Map<string, Set<number>> } | null>(null);
+  const [lage, setLage] = useState<{ id: string; block: Block | null; bestaetigt: boolean; aufBlatt?: boolean; teile?: Map<string, string>; haken?: Map<string, Set<number>> } | null>(null);
   useEffect(() => {
     let aus = false;
     // The same block keeps its object, so reading again does not start its step anew.
-    const setze = (l: ReturnType<typeof letzterBlock>, teile?: Map<string, string>, haken?: Map<string, Set<number>>) =>
-      aus || setLage((alt) => ({ id, block: alt?.id === id && alt.block?.id === l?.block.id ? alt.block : (l?.block ?? null), bestaetigt: !!l?.bestaetigt, teile, haken }));
+    const setze = (l: ReturnType<typeof letzterBlock>, teile?: Map<string, string>, haken?: Map<string, Set<number>>, aufBlatt = false) =>
+      aus || setLage((alt) => ({ id, block: alt?.id === id && alt.block?.id === l?.block.id ? alt.block : (l?.block ?? null), bestaetigt: !!l?.bestaetigt, aufBlatt, teile, haken }));
     // The board is worth more than its playing: without the log it shows whole.
     api.verlauf(id).then(
       (v) => {
-        setze(letzterBlock(v), teileDerKacheln(v), abgehakt(v));
+        setze(letzterBlock(v), teileDerKacheln(v), abgehakt(v), blattZuletzt(v));
         if (aus) return;
         const f = offeneFrage(v);
         chat.setze({ frage: f ? { ...f, brett: id } : null });
@@ -115,7 +121,7 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   return gezeigt?.id === id && lage?.id === id ? (
     <AbgehaktKontext.Provider value={lage.haken ?? KEINE}>
       {/* Read only as a map: a tile dragged there would write its place in the map into the log. */}
-      <BrettAbspielen stand={gezeigt} block={lage.block} bestaetigt={lage.bestaetigt} aendern={karte ? undefined : aendern} teile={lage.teile} />
+      <BrettAbspielen stand={gezeigt} block={lage.block} bestaetigt={lage.bestaetigt} aufBlatt={lage.aufBlatt} aendern={karte ? undefined : aendern} teile={lage.teile} />
     </AbgehaktKontext.Provider>
   ) : (
     <p className="gedaempft">Brett lädt …</p>

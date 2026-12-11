@@ -9,6 +9,7 @@ import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfr
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
 import { BEFEHLE } from "../befehle";
+import * as befehle from "../befehle";
 import type { AnsichtId } from "../../layout/ansichten";
 import type { Stunde } from "../../steuerung/api";
 import { useTutorBelegen, useTutorFensterZeigen, useTutorStartZeigen } from "./belegt";
@@ -183,7 +184,8 @@ describe("Hans' bar", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    chat.setze({ satz: null, frage: null, angehalten: false });
+    chat.setze({ satz: null, frage: null, angehalten: false, spielt: null, weiter: null, stimme: null, halt: false });
+    freiSteuerung.gestoppt = null;
     leereStiftGesendet();
     meldeBrettStand(null);
     vi.mocked(invoke).mockReset();
@@ -200,7 +202,8 @@ describe("Hans' bar", () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
-    chat.setze({ satz: null, frage: null, angehalten: false });
+    chat.setze({ satz: null, frage: null, angehalten: false, spielt: null, weiter: null, stimme: null, halt: false });
+    freiSteuerung.gestoppt = null;
     leereStiftGesendet();
     meldeBrettStand(null);
     box.remove();
@@ -394,14 +397,25 @@ describe("Hans' bar", () => {
     expect(frage.mock.calls[0][0]).toBe("Wie geht das?\nZeig ein Beispiel.");
   });
 
-  it("a command without a handling is grey and only says so", async () => {
+  it("does not list obsolete whiteboard placeholders and ignores disabled commands on click or Enter (#1725)", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     await zeige();
     await tippe("/vorr");
-    expect(box.querySelector('[role="option"]')?.getAttribute("aria-disabled")).toBe("true");
-    await sende();
+    expect(optionen()).toEqual([]);
+
+    vi.spyOn(befehle, "treffer").mockReturnValue([
+      { name: "/gesperrt", text: "Nur zur Ansicht", handlung: null },
+    ]);
+    await tippe("/gesp");
+    const opt = box.querySelector<HTMLElement>('[role="option"]')!;
+    expect(opt.getAttribute("aria-disabled")).toBe("true");
+    expect(box.querySelector<HTMLButtonElement>(".hans-senden")!.disabled).toBe(true);
+    await act(async () => opt.click());
+    expect(feld().value).toBe("/gesp");
+    expect(box.querySelector('[role="status"]')?.textContent).toBe("Bereit.");
+    await taste("Enter");
+    expect(feld().value).toBe("/gesp");
     expect(frage).not.toHaveBeenCalled();
-    expect(box.querySelector('[role="status"]')?.textContent).toBe("/vorrechnen kommt mit dem Brett.");
   });
 
   it("prepares a question for /erklären and opens feedback for /feedback", async () => {
@@ -948,10 +962,11 @@ describe("Hans' bar", () => {
     }
   });
 
-  it("pauses and resumes on button click, aborts a running round, and resumes on sending a message", async () => {
+  it("pauses and resumes on button click while a board plays, aborts a running round, and resumes on sending a message", async () => {
     const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Laufend", live: "" };
+    chat.setze({ spielt: { brett: "B1", block: "BL1", kachel: "K1" } });
     await zeige(null, "tutor");
     const pause = () => box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
     const weiter = () => box.querySelector<HTMLButtonElement>('button[aria-label="Weiter abspielen"]')!;
@@ -969,6 +984,7 @@ describe("Hans' bar", () => {
     await act(async () => pause().click());
     expect(chat.zustand().angehalten).toBe(true);
     zustand = { ...LEER, stand: STAND };
+    chat.setze({ spielt: null });
     await zeige(null, "tutor");
     await tippe("Weiter geht's");
     await sende();
@@ -1418,5 +1434,76 @@ describe("Hans' bar", () => {
     expect(verlaufEl.textContent).toContain("Eine periodische Struktur.");
     expect(verlaufEl.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
     expect(verlaufEl.textContent).not.toContain("schlecht markiert");
+  });
+
+  it("opens the right tutor chat with full opening sentence c.satz on lesson step 1 without prior history (#1718)", async () => {
+    const eroeffnung = "Wir betrachten das Gaußsche Gesetz in Kugelkoordinaten. Welche Fläche schmiegt sich hier am besten an?";
+    zustand = { ...LEER, stand: STAND };
+    chat.setze({ satz: eroeffnung, spielt: null });
+    await zeige(null, "tutor");
+    const karte = box.querySelector('[data-testid="hans-karte"]');
+    expect(karte).not.toBeNull();
+    const satzEl = karte!.querySelector("li.hans-verlauf-satz");
+    expect(satzEl?.textContent).toBe(eroeffnung);
+    // Not duplicated or clipped in the status line once shown in the right tutor chat.
+    expect(box.querySelector(".hans-status-text")).toBeNull();
+  });
+
+  it("uses a subject placeholder on Cortex (faecher) instead of Dateien (#1715)", async () => {
+    localStorage.setItem("lern.dateienTutorZu.faecher", "0");
+    try {
+      zustand = { ...LEER, stand: STAND };
+      await zeige(null, "faecher");
+      expect(feld().placeholder).toBe("Frag etwas zu diesem Fach, oder / für Befehle");
+      expect(feld().placeholder).not.toContain("Dateien");
+    } finally {
+      localStorage.removeItem("lern.dateienTutorZu.faecher");
+    }
+  });
+
+  it("aborts a free text question without leaving angehalten badge or Weiter button when no whiteboard plays (#1753)", async () => {
+    const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
+    zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Erkläre Polarisation", live: "" };
+    chat.setze({ spielt: null, satz: null, angehalten: false });
+    await zeige(null, "faecher");
+    const pause = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    await act(async () => pause.click());
+    expect(abbrechen).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(false);
+    expect(freiSteuerung.gestoppt).toBeNull();
+    expect(box.querySelector('[data-testid="hans-schild"]')?.textContent).not.toBe("angehalten");
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).toBeNull();
+  });
+
+  it("scrolls selected slash command into view on ArrowDown/ArrowUp (#1725)", async () => {
+    const orig = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      await zeige(null, "tutor");
+      await tippe("/");
+      scrollIntoView.mockClear();
+      await taste("ArrowDown");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      const gewaehlt = box.querySelector('.hans-befehle li[aria-selected="true"]');
+      expect(scrollIntoView.mock.instances.at(-1)).toBe(gewaehlt);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it("shows header helps (info, hint, step calculation) on open whiteboard even while chat is empty (#1725)", async () => {
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    try {
+      zustand = { ...LEER, stand: STAND };
+      chat.setze({ satz: null, spielt: null });
+      await zeige(null, "tutor");
+      const karte = box.querySelector('[data-testid="hans-karte"]')!;
+      expect(karte).not.toBeNull();
+      const hilfen = [...karte.querySelectorAll('.hans-hilfen button')].map((b) => b.getAttribute("aria-label"));
+      expect(hilfen).toEqual(["Verstehe ich nicht", "Hinweis", "Schritt vorrechnen"]);
+    } finally {
+      tutorBrett.setze(null);
+    }
   });
 });

@@ -73,6 +73,7 @@ export function BrettAbspielen({
   stand: echt,
   block: echterBlock = null,
   bestaetigt: echtBestaetigt = false,
+  aufBlatt = false,
   aendern,
   teile,
 }: {
@@ -83,6 +84,8 @@ export function BrettAbspielen({
   block?: Block | null;
   /** "Weiter" confirmed it already (`wb_weiter` in the log): nothing plays, it waits for the next. */
   bestaetigt?: boolean;
+  /** A solution sheet line changed/uncovered more recently than the last block (#1715). */
+  aufBlatt?: boolean;
   aendern?: (e: BrettEreignis) => Promise<unknown>;
 }) {
   const [pos, setPos] = useState(0);
@@ -500,7 +503,7 @@ export function BrettAbspielen({
           if (el) legeVor(bezug(el, stelle), kennung(el, stelle));
           protokolliere({ art: "wb_gezeigt", brett: stand.id, wer: "ich", stelle }).catch((f) => setHinweis(String(f)));
         }}
-        blick={bs && { id: bs.kachel, schritt: `${akt?.id}:${spiel.n}`, mit: spiel.ruht ? undefined : bs.zeiger?.flatMap((z) => [z.stelle.kachel, ...(z.nach ? [z.nach.kachel] : [])]), gruppe: akt?.kacheln }}
+        blick={!aufBlatt && bs ? { id: bs.kachel, schritt: `${akt?.id}:${spiel.n}`, mit: spiel.ruht ? undefined : bs.zeiger?.flatMap((z) => [z.stelle.kachel, ...(z.nach ? [z.nach.kachel] : [])]), gruppe: akt?.kacheln } : undefined}
         leiste={<ImTutor>{(imTutor) =>
           block ? (
             // "Weiter" stands in the tutor bar; here only what the round does and a notice.

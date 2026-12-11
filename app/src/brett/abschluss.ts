@@ -61,8 +61,11 @@ export const zugeklappt = (karte: Mindmap, auf: string[]) => karte.aeste.filter(
 /** A box of the map (board units) in world pixels. */
 export const inPixeln = ([x, y, b, h]: number[]): Kiste => ({ x: x * EINHEIT, y: y * EINHEIT, b: b * EINHEIT, h: h * EINHEIT });
 
-/** The middle and every branch, also the folded ones no tile shows: what the view has to hold. */
-export const kistenDerKarte = (karte: Mindmap): [string, Kiste][] => [["mitte", inPixeln(karte.kiste)], ...karte.aeste.map((a, i): [string, Kiste] => [`ast-${i}`, inPixeln(a.kiste)])];
+/** The middle and every branch (restricted to `sichtbar` when stepping), also folded ones: what the view holds. */
+export const kistenDerKarte = (karte: Mindmap, sichtbar?: ReadonlySet<string>): [string, Kiste][] => [
+  ["mitte", inPixeln(karte.kiste)],
+  ...(sichtbar ? karte.aeste.filter((a) => a.ids.some((id) => sichtbar.has(id))) : karte.aeste).map((a, i): [string, Kiste] => [`ast-${i}`, inPixeln(a.kiste)]),
+];
 
 /** The board as the map shows it: every branch moved, scribble and folded branches not drawn. `stand` stays as it is. */
 export function aufgeraeumt(stand: BrettStand, karte: Mindmap, auf: string[]): BrettStand {

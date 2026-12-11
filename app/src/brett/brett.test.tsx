@@ -751,7 +751,7 @@ describe("BrettFlaeche", () => {
     await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} />));
     await act(async () => werkzeug.setze("text"));
     await act(async () => box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    const feld = () => box.querySelector<HTMLInputElement>(".brett-eigen");
+    const feld = () => box.querySelector<HTMLTextAreaElement>(".brett-eigen");
     feld()!.value = "mein Text";
     await act(async () => feld()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
     expect(feld()?.value).toBe("mein Text");
@@ -931,6 +931,133 @@ describe("BrettFlaeche", () => {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
       }
+    }
+  });
+
+  it("ignores side-docked tutor overlays (.hans-seite) so follow-up questions never crush zoom to 10 % (#1722)", async () => {
+    expect(ueberFenster({ x: 0, y: 50, b: 900, h: 600 }, 20, true)).toEqual({ x: 0, y: 50, b: 900, h: 600 });
+
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const host = document.createElement("div");
+    wb.append(host);
+    const seite = document.createElement("div");
+    seite.className = "hans-unten hans-seite";
+    const karte = document.createElement("section");
+    karte.className = "hans-karte";
+    const leiste = document.createElement("section");
+    leiste.className = "hans-leiste";
+    const rechts = document.createElement("div");
+    rechts.className = "hans-rechts";
+    const frage = document.createElement("div");
+    frage.className = "chat-frage";
+    rechts.append(frage);
+    leiste.append(rechts);
+    seite.append(karte, leiste);
+    // Side-docked column sits beside the board (x: 820..1240 while board is 0..800), yet starts at top = 0.
+    karte.getBoundingClientRect = () => ({ top: 0, bottom: 500, left: 820, right: 1240, width: 420, height: 500, x: 820, y: 0, toJSON: () => ({}) });
+    frage.getBoundingClientRect = () => ({ top: 500, bottom: 600, left: 820, right: 1240, width: 420, height: 100, x: 820, y: 500, toJSON: () => ({}) });
+    document.body.append(wb, seite);
+
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 450,
+      offsetHeight: () => 280,
+      clientWidth: () => 800,
+      clientHeight: () => 700,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const wbRoot = createRoot(host);
+    try {
+      const k1: BrettLiegend = { art: "text", id: "K1", text: "Gauß", x: 0, y: 0, wer: "tutor" };
+      const k2: BrettLiegend = { art: "text", id: "K2", text: "Q_in", x: 100, y: 56, wer: "tutor" };
+      const stand: BrettStand = { id: "GC1722", titel: "Gauß und Coulomb", elemente: [k1, k2], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={stand} blick={{ id: "K2", schritt: "BL1:1", gruppe: ["K1", "K2"] }} />));
+      const m = /scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      expect(Number(m[1])).toBeGreaterThan(0.4);
+    } finally {
+      await act(async () => wbRoot.unmount());
+      wb.remove();
+      seite.remove();
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("handles Ctrl+Z undo globally when focus sits outside .brett, supports Shift+Enter newlines in text tool, and frames custom boards on Z (#1761)", async () => {
+    werkzeug.leere();
+    const ausserhalb = document.createElement("button");
+    ausserhalb.textContent = "Whiteboard leeren";
+    document.body.append(ausserhalb);
+    const aendern = vi.fn(async (e: Record<string, unknown>) => ({ ...BEISPIEL, elemente: BEISPIEL.elemente, id: BEISPIEL.id, felder: e }));
+    try {
+      const eigen: BrettStand = {
+        id: "EIGEN",
+        titel: "Eigenes Whiteboard",
+        elemente: [
+          { art: "text", id: "E1", text: "Eins", x: 0, y: 0, wer: "ich" },
+          { art: "text", id: "E2", text: "Zwei", x: 80, y: 0, wer: "ich" },
+        ],
+        fremde: [],
+        verbindungen: [],
+        schritte: [],
+        gemeldet: [],
+      };
+      const eig = {
+        offsetLeft: (n: HTMLElement) => parseFloat(n.style.left) || 0,
+        offsetTop: (n: HTMLElement) => parseFloat(n.style.top) || 0,
+        offsetWidth: () => 200,
+        offsetHeight: () => 100,
+      };
+      const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+      for (const [k, f] of Object.entries(eig)) {
+        Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+      }
+      try {
+        await act(async () => root.render(<BrettFlaeche stand={eigen} aendern={aendern} />));
+        // #1761(d): Z frames all visible elements on a custom board without step numbers.
+        const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+        const startM = /scale\(([\d.]+)\)/.exec(welt.style.transform)!;
+        await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Vergrößern"]')!.click());
+        expect(Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1])).toBeGreaterThan(Number(startM[1]));
+        await act(async () => void box.querySelector<HTMLElement>(".brett-raum")!.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true })));
+        expect(Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1])).toBeCloseTo(Number(startM[1]), 2);
+
+        // #1761(c): Text tool renders textarea; Shift+Enter stays in draft, plain Enter submits multiline text.
+        await act(async () => werkzeug.setze("text"));
+        await act(async () => void box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+        const feld = box.querySelector<HTMLTextAreaElement>("textarea.brett-eigen")!;
+        expect(feld).not.toBeNull();
+        feld.value = "Zeile 1";
+        await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true })));
+        expect(box.querySelector("textarea.brett-eigen")).not.toBeNull();
+        expect(aendern).not.toHaveBeenCalled();
+        feld.value = "Zeile 1\nZeile 2";
+        await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+        await act(async () => void feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+        expect(aendern).toHaveBeenCalledWith(expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "text", text: "Zeile 1\nZeile 2" }) }));
+
+        // #1761(b): Ctrl+Z triggers undo even when focus is on a toolbar button outside `.brett`.
+        aendern.mockClear();
+        ausserhalb.focus();
+        await act(async () => void ausserhalb.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })));
+        expect(aendern).toHaveBeenCalledWith(expect.objectContaining({ art: "brett_weg", wer: "ich" }));
+      } finally {
+        for (const [k, d] of alt) {
+          if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+          else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+        }
+      }
+    } finally {
+      ausserhalb.remove();
+      werkzeug.leere();
     }
   });
 });

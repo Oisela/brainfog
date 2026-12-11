@@ -58,8 +58,9 @@ function MindmapEbene({ stand, kisten }: Plaetze["ebene"]) {
       <svg className="mindmap-linien" aria-hidden="true">
         {karte.aeste.map((a, i) => {
           if (zu.includes(a)) return null;
-          // Where the tiles are drawn (measured), else where the core guessed them.
-          const k = huelle(a.ids.flatMap((id) => kisten.get(id) ?? [])) ?? inPixeln(a.kiste);
+          const sichtbare = a.ids.flatMap((id) => kisten.get(id) ?? []);
+          if (!sichtbare.length) return null;
+          const k = huelle(sichtbare)!;
           const [x1, y1] = randpunkt(kern, mitte(k));
           const [x2, y2] = randpunkt(k, mitte(kern));
           return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} style={{ stroke: astfarbe(i) }} />;
