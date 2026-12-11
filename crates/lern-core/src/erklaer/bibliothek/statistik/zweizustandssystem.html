@@ -1,0 +1,337 @@
+<!--
+  Zweizustandssystem im mikrokanonischen Ensemble: N Atome, jedes im Grundzustand (Energie 0) oder
+  angeregt (Energie ε). Fest vorgegeben sind E = N₁ε und N; gezählt wird Ω = N!/(N₁!(N−N₁)!),
+  daraus S = k_B ln Ω und aus der Steigung von S(E) die Temperatur: 1/T = (∂S/∂E)_N.
+  Farben (eine Größe, eine Farbe): Energie E, N₁ und angeregte Atome rot; Entropie S blau (Punkte:
+  ln Ω genau, Linie: Stirling-Näherung); Temperatur, 1/T und Tangente ocker; Grundzustand grau.
+  Schritte: 1 die Atome (Anregungen wandern, E bleibt fest), 2 Besetzung der beiden Zustände und Ω,
+  3 S(E) genau aus ln Ω mit dem aktuellen Punkt (ab hier die Fälle), 4 Stirling-Kurve mit Tangente,
+  Steigung = 1/T (ab hier der Griff auf der Kurve), 5 T(E) darunter mit derselben Energie-Achse,
+  6 Bereich E > Nε/2: Besetzungsinversion, T < 0.
+  Gegenfälle (erst fragen, dann stellen): „Grundzustand“ (Ω = 1, S = 0, T = 0), „Hälfte angeregt“
+  (S maximal, Tangente waagrecht, T → ∞), „Besetzungsinversion“ (Steigung negativ, T < 0),
+  „N = 10“ gegen „N = 400“ bei gleichem E/Nε (die genauen Punkte liegen bei kleinem N klar unter der
+  Stirling-Kurve, bei großem N darauf).
+  Der Tutor nutzt: Regler „anteil“ ist E/Nε = N₁/N (gerundet auf ganze Atome), „n“ die Zahl der Atome,
+  „tempo“ 0 hält das Wandern der Anregungen an. Der Griff auf der Entropie-Kurve stellt „anteil“.
+  Die Temperatur kommt aus der Stirling-Formel 1/T = −(k_B/ε) ln(E/(Nε − E)); darum sitzt die
+  Tangente auf der Linie, nicht auf den Punkten.
+-->
+<h2 class="bild-titel">
+  Zweizustandssystem
+  <span class="bild-unter">$S = k_B \ln \Omega$, $\;1/T = \partial S/\partial E$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"anteil": 0}'>Grundzustand</button>
+    <button type="button" data-fall='{"anteil": 0.5}'>Hälfte angeregt</button>
+    <button type="button" data-fall='{"anteil": 0.75}'>Besetzungsinversion</button>
+    <button type="button" data-fall='{"n": 10, "anteil": 0.3}'>N = 10</button>
+    <button type="button" data-fall='{"n": 400, "anteil": 0.3}'>N = 400</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Atome mit zwei Zuständen, Entropie über der Energie mit Tangente und Temperatur über der Energie"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-entropie" id="wert-entropie"></span>
+  <span data-schritt="4" data-teil="wert-temperatur" id="wert-temperatur"></span>
+  <span data-schritt="5" data-teil="wert-lage" id="wert-lage"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const NMAX = 400, FLUG = 0.7;      // largest system; seconds one excitation takes to its new atom
+  let N = 40, anteil = 0.25, N1 = 10;
+  // State of each atom: 0 ground, 1 excited, 2 ground with an excitation on its way to it.
+  const atome = new Uint8Array(NMAX);
+  let fluege = [], warte = 0;
+  const wuerfel = Bild.zufall(11);
+
+  // ln(k!) as a table: 400! itself overflows a double.
+  const LNFAK = [0];
+  for (let i = 1; i <= NMAX; i++) {
+    LNFAK.push(LNFAK[i - 1] + Math.log(i));
+  }
+  const lnOmega = (n, k) => LNFAK[n] - LNFAK[k] - LNFAK[n - k];
+  // Entropy per atom in k_B after Stirling, and its slope ε/k_BT, both as functions of x = E/Nε.
+  const sStirling = (x) => (x <= 0 || x >= 1 ? 0 : -(x * Math.log(x) + (1 - x) * Math.log(1 - x)));
+  const betaEps = (x) => Math.log((1 - x) / x);
+
+  function waehle(zustand) {
+    const liste = [];
+    for (let i = 0; i < N; i++) {
+      if (atome[i] === zustand) {
+        liste.push(i);
+      }
+    }
+    return liste.length ? liste[Math.floor(wuerfel.gleich() * liste.length)] : -1;
+  }
+  // Brings the atoms to N₁ excited ones. Only the difference is changed, so dragging the energy
+  // adds or removes single excitations and the rest of the picture stays.
+  function besetze(ganzNeu) {
+    fluege.forEach((f) => {
+      atome[f.nach] = 1;
+    });
+    fluege = [];
+    if (ganzNeu) {
+      atome.fill(0);
+    }
+    let zahlAn = 0;
+    for (let i = 0; i < N; i++) {
+      zahlAn += atome[i];
+    }
+    while (zahlAn < N1) {
+      atome[waehle(0)] = 1;
+      zahlAn++;
+    }
+    while (zahlAn > N1) {
+      atome[waehle(1)] = 0;
+      zahlAn--;
+    }
+  }
+  besetze(true);
+
+  // Ω as text: whole number while it can be read, else mantissa and power of ten.
+  function omegaTex(ln) {
+    if (ln < Math.log(1e7)) {
+      return String(Math.round(Math.exp(ln))).replace(/\B(?=(\d{3})+$)/g, "\\,");
+    }
+    const lg = ln / Math.LN10, hoch = Math.floor(lg);
+    return zahlTex(Math.pow(10, lg - hoch)) + "\\cdot 10^{" + hoch + "}";
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      const x = N1 / N, b = betaEps(x);            // b = ε/k_BT, ±Infinity at the ends
+      const kT = x === 0 || x === 1 ? 0 : 1 / b;   // in ε; ±Infinity at x = 1/2
+      const lnO = lnOmega(N, N1);
+
+      // ---- excitations wander: the microstate changes, E stays ----
+      if (dt > 0 && N1 > 0 && N1 < N) {
+        warte += dt * Math.min(9, 0.6 + 0.3 * Math.min(N1, N - N1));
+        while (warte >= 1) {
+          warte -= 1;
+          const von = waehle(1), nach = waehle(0);
+          if (von >= 0 && nach >= 0) {
+            atome[von] = 0;
+            atome[nach] = 2;
+            fluege.push({ von: von, nach: nach, a: 0 });
+          }
+        }
+        fluege.forEach((f) => {
+          f.a += dt / FLUG;
+          if (f.a >= 1) {
+            atome[f.nach] = 1;
+          }
+        });
+        fluege = fluege.filter((f) => f.a < 1);
+      }
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.4, 0.6], 10, [0.45, 0.55]);
+      const [rAtome, rNiveau] = g.zeilen(links, flach ? [0.6, 0.4] : [0.66, 0.34], 8);
+      const [rS, rT] = g.zeilen(rechts, [0.57, 0.43], 8);
+
+      // ---- the atoms ----
+      const pa = g.feld(rAtome, "N = " + N + " Atome, N₁ = " + N1 + " angeregt");
+      // The number of columns that gives the largest cells in this field.
+      let spalten = 1, zelle = 0;
+      for (let c = 1; c <= N; c++) {
+        const z = Math.min(pa.b / c, pa.h / Math.ceil(N / c));
+        if (z > zelle) {
+          zelle = z;
+          spalten = c;
+        }
+      }
+      const zeilen = Math.ceil(N / spalten);
+      const ax0 = pa.x + (pa.b - spalten * zelle) / 2, ay0 = pa.y + (pa.h - zeilen * zelle) / 2;
+      const leiter = zelle >= 30;                  // room for a small level scheme in each atom
+      const hub = leiter ? zelle * 0.2 : 0;
+      const ort = (i) => [ax0 + ((i % spalten) + 0.5) * zelle, ay0 + (Math.floor(i / spalten) + 0.5) * zelle];
+      const rad = leiter ? klemme(zelle * 0.11, 3, 6) : klemme(zelle * 0.34, 2, 8);
+      for (let i = 0; i < N; i++) {
+        const o = ort(i), an = atome[i] === 1;
+        if (leiter) {
+          const halb = zelle * 0.28;
+          g.linie(o[0] - halb, o[1] + hub, o[0] + halb, o[1] + hub, F.grau, 1.2);
+          g.linie(o[0] - halb, o[1] - hub, o[0] + halb, o[1] - hub, an ? F.rot : blass(F.grau, 0.55), 1.2);
+          g.kreis(o[0], o[1] + (an ? -hub : hub), rad, an ? F.rot : F.blatt, an ? F.rot : F.grau, 1.3);
+        } else {
+          g.kreis(o[0], o[1], rad, an ? F.rot : null, an ? F.rot : blass(F.grau, 0.75), 1);
+        }
+      }
+      fluege.forEach((f) => {
+        // One quantum ε on its way: it leaves the upper level of one atom and lifts another.
+        const p = ort(f.von), q = ort(f.nach), s = f.a * f.a * (3 - 2 * f.a);
+        g.linie(p[0], p[1] - hub, q[0], q[1] - hub, blass(F.rot, 0.22), 1, [2, 3]);
+        g.kreis(p[0] + (q[0] - p[0]) * s, p[1] - hub + (q[1] - p[1]) * s, Math.max(2, rad * 0.7), F.rot);
+      });
+      g.teil("atome", rAtome);
+
+      // ---- how many atoms sit in each of the two states ----
+      const pn = g.feld(rNiveau, g.ab(2) ? "Besetzung der zwei Zustände, E = N₁ε = " + N1 + " ε" : "");
+      if (g.ab(2)) {
+        const yOben = pn.y + pn.h * 0.24, yUnten = pn.y + pn.h * 0.74;
+        const bx = pn.x + 26, bb = pn.b - 26 - (g.schmal ? 96 : 150), dick = klemme(pn.h * 0.2, 8, 20);
+        const reihe = (y, name, anz, farbe, teil, zeichen) => {
+          g.text(name, pn.x + 8, y, { groesse: 13, farbe: F.grau, kursiv: true, grund: "mitte", bei: "mitte" });
+          g.linie(bx, y + dick / 2 + 2, bx + bb, y + dick / 2 + 2, F.grau, 1.2);
+          g.rechteck(bx, y - dick / 2, (bb * anz) / N, dick, { fuellung: farbe, r: 3 });
+          g.text(zeichen + " = " + anz, bx + bb + 10, y - 2, { groesse: 12, farbe: farbe, fett: true, grund: "mitte" });
+          if (pn.h > 70) {
+            g.text("Anteil " + zahl(anz / N), bx + bb + 10, y + 13, { groesse: 11, farbe: F.grau, grund: "mitte" });
+          }
+          g.teil(teil, { x: bx, y: y - dick / 2 - 2, b: bb, h: dick + 6 });
+        };
+        reihe(yOben, "ε", N1, F.rot, "niveau-oben", "N₁");
+        reihe(yUnten, "0", N - N1, F.grau, "niveau-unten", "N − N₁");
+        g.teil("besetzung", rNiveau);
+      }
+
+      // ---- entropy over energy, and below it temperature over the same axis ----
+      const ps = g.feld(rS, g.ab(3) ? "Entropie je Atom über der Energie" : "");
+      const pt = g.feld(rT, g.ab(5) ? "Temperatur über der Energie" : "");
+      const marken = [0, 0.25, 0.5, 0.75, 1];
+      const xFmt = (v) => zahl(v, v % 0.5 ? 2 : v % 1 ? 1 : 0);
+      const axS = g.achsen(ps, { x: [0, 1], y: [0, 0.8], xMarken: marken, yMarken: [0, 0.2, 0.4, 0.6], xFmt: xFmt, links: 44, unten: 20, still: !g.ab(3) });
+      const TMAX = 3.2;
+      const axT = g.achsen(pt, { x: [0, 1], y: [-TMAX, TMAX], xMarken: marken, yMarken: [-2, 0, 2], xFmt: xFmt, xTitel: "E / Nε", links: 44, unten: flach ? 20 : 30, still: !g.ab(5) });
+      const px = axS.X(x);
+
+      if (g.ab(3)) {
+        if (g.ab(6)) {
+          // More than half excited: the slope of S is negative there, and so is T.
+          [axS, axT].forEach((a, i) => {
+            if (i === 0 || g.ab(5)) {
+              g.rechteck(a.X(0.5), a.p.y, a.X(1) - a.X(0.5), a.p.h, { fuellung: blass(F.ocker, 0.1) });
+            }
+          });
+          // Under the dome, where neither the tangent nor a point ever comes.
+          const yLage = axS.p.y + axS.p.h - (flach ? 28 : 58);
+          g.text("T > 0", axS.X(0.5) - 10, yLage, { groesse: 12, farbe: F.ocker, fett: true, bei: "rechts", hof: true });
+          g.text(flach ? "T < 0" : "T < 0: Besetzungsinversion", axS.X(0.5) + 10, yLage, { groesse: 12, farbe: F.ocker, fett: true, hof: true });
+          g.teil("inversion", { x: axS.X(0.5), y: axS.p.y, b: axS.X(1) - axS.X(0.5), h: axS.p.h });
+        }
+        if (!flach) {
+          g.marke("S / N k_B", axS.p.x + 6, axS.p.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        }
+        // The same energy in both diagrams.
+        g.linie(px, axS.p.y, px, axS.p.y + axS.p.h, blass(F.rot, 0.55), 1.2, [4, 3]);
+        g.linie(axS.p.x, axS.Y(Math.LN2), axS.p.x + axS.p.b, axS.Y(Math.LN2), blass(F.grau, 0.6), 1, [2, 4]);
+        g.text("ln 2", axS.p.x + axS.p.b - 2, axS.Y(Math.LN2) - 5, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        if (g.ab(4)) {
+          g.kurve(axS, sStirling, 0, 1, blass(F.blau, 0.75), 1.6, { n: 200 });
+        }
+        // Exact values ln Ω / N, one for every possible energy.
+        if (N <= 80) {
+          for (let k = 0; k <= N; k++) {
+            g.kreis(axS.X(k / N), axS.Y(lnOmega(N, k) / N), N <= 40 ? 2.6 : 2, F.blau);
+          }
+        } else {
+          const punkte = [];
+          for (let k = 0; k <= N; k++) {
+            punkte.push([axS.X(k / N), axS.Y(lnOmega(N, k) / N)]);
+          }
+          g.zug(punkte, F.blau, 2.4);
+        }
+        const yGenau = axS.Y(lnO / N);
+        g.kreis(px, yGenau, 5.5, F.blau, F.blatt, 1.5);
+        g.teil("punkt-s", { x: px - 10, y: yGenau - 10, b: 20, h: 20 });
+        g.teil("maximum", { x: axS.X(0.5) - 12, y: axS.Y(Math.LN2) - 12, b: 24, h: 24 });
+        g.teil("entropie", rS);
+
+        if (g.ab(4)) {
+          const ys = axS.Y(sStirling(x));
+          g.ausschnitt(axS.p, () => {
+            if (isFinite(b)) {
+              const e = 0.2;
+              g.linie(axS.X(x - e), axS.Y(sStirling(x) - b * e), axS.X(x + e), axS.Y(sStirling(x) + b * e), F.ocker, 2.4);
+            } else {
+              g.linie(px, axS.Y(0), px, axS.Y(0.3), F.ocker, 2.4);
+            }
+          });
+          g.teil("tangente", { x: px - 40, y: ys - 30, b: 80, h: 60 });
+          g.teil("stirling", { x: axS.X(0.5) - 60, y: axS.Y(Math.LN2) - 8, b: 120, h: 20 });
+          // The two captions sit under the dome, where no curve runs.
+          const yText = axS.p.y + axS.p.h - (flach ? 8 : 12);
+          const steigung = isFinite(b) ? zahl(b) + " k_B/ε" : x === 0 ? "+∞" : "−∞";
+          g.marke("Steigung der Tangente: 1/T = " + steigung, axS.X(0.5), yText, { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+          if (!flach) {
+            const lx = axS.X(0.5) - 122, ly = yText - 22;
+            g.kreis(lx, ly, 2.6, F.blau);
+            const breit = g.text("Punkte: ln Ω / N genau", lx + 8, ly, { groesse: 12, farbe: F.grau, grund: "mitte" });
+            g.legende(lx + breit + 24, ly, [[blass(F.blau, 0.75), "Linie: Stirling"]]);
+          }
+          g.griff("energie", px, ys, {
+            titel: "Energie E", farbe: F.rot, schritt: axS.p.b / 50,
+            zieh: (qx) => {
+              Bild.stelle({ anteil: Math.round(klemme(axS.xVon(qx), 0, 1) * 100) / 100 });
+            },
+          });
+        }
+      }
+
+      if (g.ab(5)) {
+        const tVon = (v) => 1 / betaEps(v);
+        if (!flach) {
+          g.marke("k_BT / ε", axT.p.x + 6, axT.p.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        }
+        g.linie(px, axT.p.y, px, axT.p.y + axT.p.h, blass(F.rot, 0.55), 1.2, [4, 3]);
+        g.linie(axT.X(0.5), axT.p.y, axT.X(0.5), axT.p.y + axT.p.h, blass(F.grau, 0.7), 1, [2, 4]);
+        g.kurve(axT, tVon, 0.0005, 0.4995, F.ocker, 2.2, { n: 240 });
+        g.kurve(axT, tVon, 0.5005, 0.9995, F.ocker, 2.2, { n: 240 });
+        g.teil("pol", { x: axT.X(0.5) - 10, y: axT.p.y, b: 20, h: axT.p.h });
+        g.teil("temperatur", rT);
+        // The point leaves the picture near the pole; an arrow at the edge says where it went.
+        const draussen = !isFinite(kT) || Math.abs(kT) > TMAX;
+        const hoch = x <= 0.5;
+        const py = draussen ? (hoch ? axT.p.y + 12 : axT.p.y + axT.p.h - 12) : axT.Y(kT);
+        if (draussen) {
+          g.pfeil(px, py + (hoch ? 10 : -10), px, py + (hoch ? -8 : 8), F.ocker, 2.4, 8);
+          if (x === 0.5) {
+            g.pfeil(px, axT.p.y + axT.p.h - 22, px, axT.p.y + axT.p.h - 4, F.ocker, 2.4, 8);
+          }
+        } else {
+          g.kreis(px, py, 5.5, F.ocker, F.blatt, 1.5);
+        }
+        const wert = x === 0.5 ? "T → ±∞" : draussen ? "k_BT = " + zahl(kT, 1) + " ε" : "k_BT = " + zahl(kT) + " ε";
+        const rechtsDavon = x < 0.7;
+        g.marke(wert, px + (rechtsDavon ? 12 : -12), klemme(py + (kT < 0 ? -14 : 19), axT.p.y + 12, axT.p.y + axT.p.h - 6), { groesse: 12, farbe: F.ocker, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+        g.teil("punkt-t", { x: px - 10, y: py - 10, b: 20, h: 20 });
+      }
+
+      // ---- the formulas with the numbers of this setting ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!g.ab(4)) {
+        Bild.formel("#formel", "\\Omega = \\frac{N!}{" + farbTex(F.rot, "N_1") + "!\\,(N-" + farbTex(F.rot, "N_1") + ")!} = \\frac{" + N + "!}{"
+          + farbTex(F.rot, N1) + "!\\;" + (N - N1) + "!} = " + omegaTex(lnO) + ",\\quad " + farbTex(F.blau, "S") + " = k_B\\ln\\Omega = "
+          + farbTex(F.blau, zahlTex(lnO) + "\\,k_B"));
+      } else {
+        const kopf = farbTex(F.ocker, "\\frac{1}{T}") + " = \\left(\\frac{\\partial " + farbTex(F.blau, "S") + "}{\\partial " + farbTex(F.rot, "E") + "}\\right)_{\\!N} = -\\frac{k_B}{\\varepsilon}\\ln\\frac{"
+          + farbTex(F.rot, "E") + "}{N\\varepsilon-" + farbTex(F.rot, "E") + "} = -\\frac{k_B}{\\varepsilon}\\ln\\frac{" + farbTex(F.rot, N1) + "}{" + (N - N1) + "}";
+        const schluss = isFinite(b) ? farbTex(F.ocker, zahlTex(b) + "\\,\\frac{k_B}{\\varepsilon}") : farbTex(F.ocker, (x === 0 ? "+" : "-") + "\\infty");
+        Bild.formel("#formel", kopf + " = " + schluss);
+      }
+      Bild.text("#wert-entropie", "ln Ω / N = " + zahl(lnO / N, 3) + (g.ab(4) ? ", Stirling: " + zahl(sStirling(x), 3) : ""));
+      Bild.formel("#wert-temperatur", x === 0 ? "T \\to 0^+" : x === 1 ? "T \\to 0^-" : x === 0.5 ? "1/T = 0,\\; T \\to \\pm\\infty" : "k_BT = " + zahlTex(kT) + "\\,\\varepsilon");
+      Bild.text("#wert-lage", x < 0.5 ? "Grundzustand stärker besetzt: T > 0" : x > 0.5 ? "angeregter Zustand stärker besetzt: T < 0" : "beide Zustände gleich besetzt");
+    },
+  });
+
+  Erklaer.regler("anteil", { titel: "$E/N\\varepsilon$", von: 0, bis: 1, wert: 0.25, schritt: 0.01 }, (v) => {
+    anteil = v;
+    N1 = klemme(Math.round(anteil * N), 0, N);
+    besetze(false);
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "$N$", von: 10, bis: 400, wert: 40, schritt: 10 }, (v) => {
+    const neu = klemme(Math.round(v / 10) * 10, 10, NMAX);
+    const anders = neu !== N;
+    N = neu;
+    N1 = klemme(Math.round(anteil * N), 0, N);
+    besetze(anders);
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

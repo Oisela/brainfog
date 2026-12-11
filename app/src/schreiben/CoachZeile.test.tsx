@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -69,5 +70,40 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     );
     expect(el.querySelector('[data-testid="coach-ki"]')).toBeNull();
     expect(el.querySelector('[data-testid="coach-ueber-fehler"]')).toBeNull();
+  });
+
+  it("keeps verlangt free of negative left margin when wrapped inside Dateien (#1689)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/design/base.css", "src/schreiben/schreiben.css", "src/explorer/explorer.css"]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    el.className = "explorer-md";
+    const huelle = document.createElement("div");
+    huelle.className = "explorer-md-coach";
+    el.appendChild(huelle);
+    const subRoot = createRoot(huelle);
+    try {
+      await act(async () =>
+        subRoot.render(
+          <CoachZeile
+            stufe="woerter"
+            onStufe={() => {}}
+            zaehlung={ZAEHLUNG}
+            marken={null}
+            onRand={() => {}}
+            verlangt="150 bis 400 Wörter ohne Literaturverzeichnis"
+          />,
+        ),
+      );
+      const woerter = huelle.querySelector<HTMLElement>(".coach-woerter")!;
+      const verlangt = huelle.querySelector<HTMLElement>(".coach-verlangt")!;
+      expect(getComputedStyle(woerter).display).toBe("inline-flex");
+      expect(getComputedStyle(verlangt).marginLeft).toMatch(/^(|0(px)?)$/);
+      expect(readFileSync("src/schreiben/schreiben.css", "utf8")).not.toMatch(/\.coach-verlangt\s*\{[^}]*margin-left/);
+    } finally {
+      act(() => subRoot.unmount());
+      stil.remove();
+    }
   });
 });

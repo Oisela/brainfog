@@ -80,8 +80,56 @@ describe("Beginn des Budget-Zeitraums", () => {
     expect(ohne.textContent).not.toContain("Erneuert am");
   });
 
-  it("schreibt den Tag des Erneuerns aus dem Datum des Kerns", () => {
-    expect(erneuertText("2026-12-07")).toMatch(/^ Erneuert am .*7\.12\.\.$/);
+  it("schreibt den Tag des Erneuerns aus dem Datum des Kerns ohne doppelten Punkt (#1738)", () => {
+    const dez7 = erneuertText("2026-12-07");
+    expect(dez7).toMatch(/^ Erneuert am .*7\.12\.$/);
+    expect(dez7).not.toContain("..");
+    const dez15 = erneuertText("2026-12-15");
+    expect(dez15).toMatch(/^ Erneuert am .*15\.12\.$/);
+    expect(dez15).not.toContain("..");
     expect(erneuertText(null)).toBe("");
+  });
+
+  it("lässt das Zeitraum-Dropdown bei ungültigem Betrag oder Speicherfehler nicht hängen (#1738)", async () => {
+    const div = await zeige();
+    const feld = div.querySelector<HTMLInputElement>("#tutor-budget")!;
+    const zr = div.querySelector<HTMLSelectElement>("[aria-label='Zeitraum des Budgets']")!;
+    expect(zr.value).toBe("woche");
+
+    // Invalid amount: changing period must reject and keep saved period & start picker.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "abc");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      zr.value = "monat";
+      zr.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(api.tutorBudgetSetzen).not.toHaveBeenCalled();
+    expect(zr.value).toBe("woche");
+    expect(div.querySelector("[aria-label='Beginn des Zeitraums']")).not.toBeNull();
+    expect(div.textContent).toContain("Bitte einen Betrag in Dollar eintragen");
+
+    // Valid amount, backend error: period reverts cleanly.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "12,50");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    api.tutorBudgetSetzen.mockRejectedValueOnce("Speichern fehlgeschlagen");
+    await act(async () => {
+      zr.value = "monat";
+      zr.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(api.tutorBudgetSetzen).toHaveBeenCalledWith(12.5, "monat");
+    expect(zr.value).toBe("woche");
+    expect(div.textContent).toContain("Speichern fehlgeschlagen");
+
+    // Valid amount and successful save: period updates to "monat".
+    api.tutorBudgetSetzen.mockResolvedValueOnce({ ...WOCHE, budget_usd: 12.5, zeitraum: "monat", erneuert_am: "2026-12-15", zeitraum_start: 15 });
+    await act(async () => {
+      zr.value = "monat";
+      zr.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(zr.value).toBe("monat");
   });
 });

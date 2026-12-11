@@ -11,7 +11,8 @@ import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
 import { TempoRegler } from "../../brett/TempoRegler";
-import { chatFrage, istAnsatzRunde, istVorbereitung, uebungFrage, useAnsatz } from "../../brett/uebung";
+import { chatFrage, istAnsatzRunde, uebungFrage, useAnsatz } from "../../brett/uebung";
+import { istVerdeckteRunde } from "./verdeckt";
 import { gezeigtesBrett } from "../../buehne/zustand";
 import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
@@ -33,7 +34,7 @@ import { leiste } from "../../sprache/LeisteKnoepfe";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
-import { frageAusAuswahl, hoereTutorAnfragen, hoereVorlagen } from "../anfrage";
+import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
 import { KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
@@ -67,19 +68,17 @@ export function frageAmEnde(text: string): string | null {
   return satz.endsWith("?") ? satz : null;
 }
 
-/** A preparation holds its results and its asides (F1, finding 2; R6: „Ich lese noch die letzten Seiten …“ stood as his line after the lesson's): never in the bar. */
-const ausVorbereitung = (frage: string) => istVorbereitung(frage) || frage.startsWith("Bereite eine Lektion vor");
-
 /** The one line of what the tutor is doing; calm when nothing happens. */
 export function statusZeile(z: FreiZustand, satz: string | null = null): string {
   if (!z.stand) return "Tutor lädt …";
   if (z.blatt?.art === "liest") return z.blatt.name ? `${z.blatt.name} wird gelesen …` : "Blatt wird gelesen …";
+  const sichtbar = z.stand.verlauf.filter((e) => !istVerdeckteRunde(e.frage));
   // A failed or refused round must still be seen while a block plays; a mere hint must not hide the sentence.
   if (satz) {
     if (!z.hinweis && z.zeile) return z.zeile;
     // The verdict on his start and the ladder's „Weißt du jetzt …?“ stood only in the folded chat,
     // behind the sentence of the block (F1, finding 7); so did „Wie fängst du an?“ of the round that begins a part.
-    const runde = z.frage === null ? z.stand.verlauf.at(-1) : undefined;
+    const runde = z.frage === null ? sichtbar.at(-1) : undefined;
     if (!runde || !/`ansatz_bewerten`|wo du anfangen könntest|Wie fängst du an\?/.test(runde.frage)) return satz;
     const text = trenneWerkzeuge(runde.antwort).text;
     const urteil = istAnsatzRunde(runde.frage) ? ersterSatz(text) : "";
@@ -88,7 +87,7 @@ export function statusZeile(z: FreiZustand, satz: string | null = null): string 
   if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || "Hans denkt nach …";
   if (z.zeile) return z.zeile;
   if (!z.stand.bereit) return z.stand.grund ?? "Der Tutor ist gerade nicht bereit.";
-  const letzte = trenneWerkzeuge(z.stand.verlauf.filter((e) => !ausVorbereitung(e.frage)).at(-1)?.antwort ?? "").text;
+  const letzte = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
   // The first sentence answers; the last is often a remark on what he did with his tools (finding 6),
   // unless it asks him something ("Soll ich mir das merken?", N4).
   const antwortSatz = ersterSatz(letzte);
@@ -166,7 +165,9 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
   if (!bereit) return "/ für Befehle";
   // As in the design, also for his start: Hans' question says what; a longer text was cut at 1000 px (F5, point 5).
   if (ansatz || ansicht === "tutor") return "oder schreib hier …";
+  if (ansicht === "tafel") return "Frag etwas zur Tafel, oder / für Befehle";
   if (ansicht === "notizen") return "Frag etwas zu deinen Notizen, oder / für Befehle";
+  if (ansicht === "wiederholen") return "Frag etwas zu deinen Karten, oder / für Befehle";
   return "Frag etwas zu deinen Dateien, oder / für Befehle";
 }
 
@@ -324,7 +325,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const laeuft = z.frage !== null;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
-  const verlauf = (stand?.verlauf ?? []).filter((e) => !ausVorbereitung(e.frage));
+  const verlauf = (stand?.verlauf ?? [])
+    .map((e, i) => ({ ...e, meldung: stand?.meldungen?.[i] ?? null }))
+    .filter((e) => !istVerdeckteRunde(e.frage));
   const letzte = verlauf.at(-1) ?? null;
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
@@ -334,7 +337,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
   const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && kachelStand.offen);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
-  const voll = gross || spalte || ansicht === "tutor";
+  const voll = gross || spalte || ansicht === "tutor" || ansicht === "tafel";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).
@@ -357,11 +360,18 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [startOffen]);
 
+  const oeffneSpalte = () => {
+    setKarteAuf(true);
+    if (ref.current.dateienSpalteZu) klappeSpalte(false);
+  };
+
   // Whatever started a sheet—or a question outside the Tutor page—its answer comes up;
   // on Tutor a running question shows its current sentence in the bar instead.
   useEffect(() => {
-    if (z.blatt || (laeuft && ansicht !== "tutor")) setKarteAuf(true);
+    if (z.blatt || (laeuft && ansicht !== "tutor")) ref.current.oeffneSpalte();
   }, [laeuft, z.blatt, ansicht]);
+
+  useEffect(() => hoereTutorOeffnen(() => ref.current.oeffneSpalte()), []);
 
   // A check question on the whiteboard asks about the block above: the card folds so the window
   // leaves it in view (test Z1d, E1, E6: card and question reached over the block, at 800 × 600 over the top).
@@ -388,8 +398,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();
@@ -742,7 +752,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </li>
               )
             )}
-            {!laeuft && <ModellZeile meldung={z.meldung ?? z.stand?.meldungen?.at(-1)} />}
+            {!laeuft && <ModellZeile meldung={z.meldung ?? verlauf.at(-1)?.meldung} />}
             <Angebote steuerung={freiSteuerung} />
           </ol>
           <BlattBereich steuerung={freiSteuerung} />

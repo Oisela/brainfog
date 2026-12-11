@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use lern_core::bretter::protokoll;
 use lern_core::bruecke::{self, SpurNeu};
-use lern_core::erklaer::{self, vorlagen::VORLAGEN, DrehbuchSchritt, Probe, ProbeStand};
+use lern_core::erklaer::{
+    self, bibliothek, vorlagen::VORLAGEN, DrehbuchSchritt, Probe, ProbeStand,
+};
 use lern_core::tafeln::{self, Quelle};
 use lern_core::Id;
 use serde_json::{json, Value};
@@ -22,7 +24,8 @@ pub(crate) const WARTEN: Duration = Duration::from_secs(20);
 const MAX_RUNDEN: usize = 2;
 
 impl Werkzeuge {
-    /// The templates of the Erklärkachel: the list, with `key` the page of one.
+    /// The templates of the Erklärkachel and the library of finished tiles: the lists, with
+    /// `key` the page of one.
     pub fn erklaer_vorlagen(&self, e: &Value) -> ToolResult {
         let liste: Vec<Value> = VORLAGEN
             .iter()
@@ -30,14 +33,34 @@ impl Werkzeuge {
             .collect();
         let mut aus = json!({
             "vorlagen": liste,
-            "hinweis": "Mit `key` kommt die Seite einer Vorlage. Ändere sie frei (auch Teile herausnehmen) und schick sie mit `erklaer_bauen`; jede Kachel beginnt mit dem Grundgerüst `geruest`.",
+            "hinweis": "Mit `key` kommt die Seite einer Vorlage oder einer Kachel der Bibliothek. Eine Kachel der Bibliothek schickst du unverändert oder angepasst mit `erklaer_bauen` (1280 × 800). Eine Vorlage änderst du frei (auch Teile herausnehmen); jede eigene Kachel beginnt mit dem Grundgerüst `geruest`.",
         });
-        if let Some(key) = e["key"].as_str() {
-            let v = VORLAGEN.iter().find(|v| v.key == key).ok_or_else(|| {
-                let keys: Vec<&str> = VORLAGEN.iter().map(|v| v.key).collect();
-                format!("Fehler: Keine Vorlage „{key}“, nur {}.", keys.join(", "))
-            })?;
-            aus["html"] = json!(v.html);
+        match e["key"].as_str() {
+            Some(key) => {
+                let html = VORLAGEN
+                    .iter()
+                    .find(|v| v.key == key)
+                    .map(|v| v.html)
+                    .or_else(|| bibliothek::kachel(key).map(|k| k.html))
+                    .ok_or_else(|| {
+                        let keys: Vec<&str> = VORLAGEN.iter().map(|v| v.key).collect();
+                        // The library is too long for one line of an error.
+                        format!(
+                            "Fehler: Keine Vorlage und keine Kachel der Bibliothek „{key}“. Vorlagen: {}. Die Kacheln der Bibliothek listet `erklaer_vorlagen` ohne `key`.",
+                            keys.join(", ")
+                        )
+                    })?;
+                aus["html"] = json!(html);
+            }
+            // Only without `key`: next to a page of some 18 kB the tutor has no use for the list
+            // of all the others.
+            None => {
+                let kacheln: Vec<Value> = bibliothek::BIBLIOTHEK
+                    .iter()
+                    .map(|k| json!({"key": k.key, "fach": k.fach, "titel": k.titel, "beschreibung": k.beschreibung}))
+                    .collect();
+                aus["bibliothek"] = json!(kacheln);
+            }
         }
         pretty(&aus)
     }
@@ -339,11 +362,35 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
         let a = parse(&w.erklaer_vorlagen(&json!({"key": "3d"})).unwrap());
         let seite = VORLAGEN.iter().find(|v| v.key == "3d").unwrap().html;
         assert_eq!(a["html"], seite);
-        let f = w.erklaer_vorlagen(&json!({"key": "pendel"})).unwrap_err();
+        // No key of a tile either, whatever the library grows to: a key has no `_`.
+        let f = w.erklaer_vorlagen(&json!({"key": "gibt_es_nicht"}));
+        let f = f.unwrap_err();
         assert!(
-            f.contains("„pendel“") && f.contains("geruest, funktion"),
+            f.contains("„gibt_es_nicht“") && f.contains("geruest, funktion"),
             "{f}"
         );
+        // The error names the templates and, for the library, where its list is.
+        assert!(f.contains("ohne `key`"), "{f}");
+        assert!(!f.contains(bibliothek::BIBLIOTHEK[0].key), "{f}");
+    }
+
+    #[test]
+    fn the_library_comes_as_a_list_with_subject_and_one_tile_with_its_page() {
+        let (_d, w) = beispiel();
+        let a = parse(&w.erklaer_vorlagen(&json!({})).unwrap());
+        let liste = a["bibliothek"].as_array().unwrap();
+        assert_eq!(liste.len(), bibliothek::BIBLIOTHEK.len());
+        let erste = &bibliothek::BIBLIOTHEK[0];
+        assert_eq!(
+            liste[0],
+            json!({"key": erste.key, "fach": erste.fach, "titel": erste.titel, "beschreibung": erste.beschreibung})
+        );
+        // Every key of the list gives its page, and next to a page the list stays away.
+        for k in bibliothek::BIBLIOTHEK {
+            let a = parse(&w.erklaer_vorlagen(&json!({"key": k.key})).unwrap());
+            assert_eq!(a["html"], k.html, "{}", k.key);
+            assert!(a.get("bibliothek").is_none(), "{}", k.key);
+        }
     }
 
     /// Test point 2 (core): the tile is written, the app is asked, and the probe comes back with

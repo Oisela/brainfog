@@ -49,6 +49,7 @@ export function hoereTutorAnfragen(h: TutorHoerer): () => void {
 /** `kennung`: what goes unseen with the question begun by `text` ("Frage dazu" on the board, finding 6). */
 type VorlageHoerer = (text: string, kennung?: string) => void;
 const vorlagen = new Set<VorlageHoerer>();
+const oeffner = new Set<() => void>();
 
 /** Puts a question into the field of Hans' bar without sending it (the suggestions on the page). */
 export function legeVor(text: string, kennung?: string): void {
@@ -59,6 +60,18 @@ export function hoereVorlagen(h: VorlageHoerer): () => void {
   vorlagen.add(h);
   return () => {
     vorlagen.delete(h);
+  };
+}
+
+/** Unfolds Hans' bar when a tutor turn starts outside the bar (e.g. Nachübung on Cortex). */
+export function oeffneTutorLeiste(): void {
+  for (const h of oeffner) h();
+}
+
+export function hoereTutorOeffnen(h: () => void): () => void {
+  oeffner.add(h);
+  return () => {
+    oeffner.delete(h);
   };
 }
 
@@ -76,4 +89,5 @@ export function setzeTutorAnfragenZurueck(): void {
   hoerer.clear();
   beobachter.clear();
   vorlagen.clear();
+  oeffner.clear();
 }

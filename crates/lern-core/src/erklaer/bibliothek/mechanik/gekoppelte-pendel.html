@@ -1,0 +1,290 @@
+<!--
+  Gekoppelte Pendel: kleine Schwingungen eines gekoppelten Systems und ihre Normalkoordinaten.
+  Zwei gleiche Pendel (m = 1 kg, l = 1 m, g = 9,81 m/s²), die Körper durch eine Feder k verbunden.
+  q_1, q_2 sind die Auslenkungen aus der Ruhelage. V = ½(mg/l)(q_1² + q_2²) + ½k(q_1 − q_2)², also
+  M = m·E und K = ((mg/l + k, −k), (−k, mg/l + k)). M⁻¹K hat die Eigenwerte λ_1 = g/l (Eigenvektor (1, 1),
+  gleichsinnig) und λ_2 = g/l + 2k/m (Eigenvektor (1, −1), gegensinnig), ω_i = √λ_i.
+  Normalkoordinaten Q = R_F M^{1/2} q: Q_1 = √(m/2)(q_1 + q_2), Q_2 = √(m/2)(q_1 − q_2), jede mit
+  Q̈_i = −λ_i Q_i. Start immer aus der Ruhe, darum Q_i(t) = a_i cos ω_i t.
+  Farben (eine Größe, eine Farbe): Pendel 1 und q_1 blau, Pendel 2 und q_2 rot, Mode 1 (Q_1, ω_1,
+  gleichsinnig) grün, Mode 2 (Q_2, ω_2, gegensinnig) ocker, Feder grau.
+  Schritte: 1 die Pendel mit Feder und Auslenkungen, 2 Zeitverlauf q_1(t), q_2(t) und die Knöpfe,
+  3 Normalkoordinaten Q_1(t), Q_2(t) mit ihren Amplituden, dazu unter jedem Pendel die Zerlegung der
+  Auslenkung in die Anteile der zwei Moden, 4 Formel, Hüllkurve und Schwebungsdauer T_S,
+  5 Energie je Pendel (wandert) und je Mode (bleibt), 6 Zahlen.
+  Gegenfälle (erst fragen, dann stellen): gleichsinnig und gegensinnig (reine Moden, nichts wandert),
+  eines ausgelenkt (Schwebung), ohne Kopplung (Pendel 2 bleibt stehen), starke Kopplung (schneller Wechsel).
+  Der Regler „tempo“ auf 0 hält das Bild an. Jede Änderung von Kopplung oder Start beginnt bei t = 0.
+-->
+<h2 class="bild-titel">
+  Gekoppelte Pendel
+  <span class="bild-unter">$\ddot Q_i = -\lambda_i Q_i$: zwei unabhängige Schwingungen</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"start": 0, "kopplung": 2}'>gleichsinnig</button>
+    <button type="button" data-fall='{"start": 1, "kopplung": 2}'>gegensinnig</button>
+    <button type="button" data-fall='{"start": 2, "kopplung": 2}'>eines ausgelenkt</button>
+    <button type="button" data-fall='{"start": 2, "kopplung": 0}'>ohne Kopplung</button>
+    <button type="button" data-fall='{"start": 2, "kopplung": 10}'>starke Kopplung</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei Pendel mit Feder, ihre Auslenkungen und Normalkoordinaten über der Zeit und die Energie je Pendel und je Mode"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-moden" id="wert-moden"></span>
+  <span data-schritt="6" data-teil="wert-energie" id="wert-energie"></span>
+  <span data-schritt="6" data-teil="wert-zeit" id="wert-zeit"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex } = Bild;
+  // SI units. The start amplitude is small against the length, so the linear equations hold.
+  const G = 9.81, LAENGE = 1, MASSE = 1, A0 = 0.2, ABSTAND = 0.8, FENSTER = 24;
+  const STARTS = [[A0, A0], [A0, -A0], [A0, 0]];
+  let k = 2, start = 2, zeit = 0;
+
+  // Frequencies and amplitudes of the two normal modes for a start from rest.
+  function moden() {
+    const s = Math.sqrt(MASSE / 2), q0 = STARTS[start];
+    return {
+      w1: Math.sqrt(G / LAENGE),
+      w2: Math.sqrt(G / LAENGE + (2 * k) / MASSE),
+      a1: s * (q0[0] + q0[1]),
+      a2: s * (q0[0] - q0[1]),
+    };
+  }
+  // Everything at time s: normal coordinates, the two displacements, velocities and energies.
+  function lage(M, s) {
+    const Q1 = M.a1 * Math.cos(M.w1 * s), Q2 = M.a2 * Math.cos(M.w2 * s);
+    const P1 = -M.a1 * M.w1 * Math.sin(M.w1 * s), P2 = -M.a2 * M.w2 * Math.sin(M.w2 * s);
+    const f = 1 / Math.sqrt(2 * MASSE);
+    const q1 = f * (Q1 + Q2), q2 = f * (Q1 - Q2), v1 = f * (P1 + P2), v2 = f * (P1 - P2);
+    const d = (MASSE * G) / LAENGE;
+    return {
+      Q1, Q2, q1, q2,
+      e1: 0.5 * MASSE * v1 * v1 + 0.5 * d * q1 * q1,
+      e2: 0.5 * MASSE * v2 * v2 + 0.5 * d * q2 * q2,
+      ef: 0.5 * k * (q1 - q2) * (q1 - q2),
+      m1: 0.5 * (P1 * P1 + M.w1 * M.w1 * Q1 * Q1),
+      m2: 0.5 * (P2 * P2 + M.w2 * M.w2 * Q2 * Q2),
+    };
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      zeit += dt;
+      const M = moden();
+      const L = lage(M, zeit);
+      const fq = 1 / Math.sqrt(2 * MASSE);
+      // With animations off nothing builds up, so the whole window is shown at once.
+      const bis = g.still ? FENSTER : zeit;
+      const t0 = Math.max(0, zeit - 0.85 * FENSTER);
+      const schwebt = k > 0 && Math.abs(M.a1 * M.a2) > 1e-9;
+      const TS = k > 0 ? TAU / (M.w2 - M.w1) : Infinity;
+
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [links, rechts] = g.teilung(voll, [0.4, 0.6], 10, [0.5, 0.5]);
+      const [rPendel, rEnergie] = g.zeilen(links, g.schmal ? [1, 0.0001] : [0.68, 0.32], g.schmal ? 0 : 8);
+      const [rq, rQ] = g.zeilen(rechts, [1, 1], 8);
+
+      // ---- the two pendulums with the spring between the bobs ----
+      const p = g.feld(rPendel, "Pendel");
+      const rk = p.h < 200 ? 9 : 13;
+      const S = Math.max(40, Math.min((p.h - 12 - rk - 46) / LAENGE, (p.b - 2 * rk - 104) / (ABSTAND + 2 * A0)));
+      const cx = p.x + p.b / 2, y0 = p.y + 6;
+      const xr = [cx - (ABSTAND / 2) * S, cx + (ABSTAND / 2) * S];
+      const q = [L.q1, L.q2], farbe = [F.blau, F.rot];
+      const ort = q.map((v, i) => [xr[i] + v * S, y0 + Math.sqrt(LAENGE * LAENGE - v * v) * S]);
+      const yb = y0 + LAENGE * S;
+      g.linie(xr[0] - 0.42 * S, y0, xr[1] + 0.42 * S, y0, F.grau, 2);
+      for (let x = xr[0] - 0.42 * S + 4; x < xr[1] + 0.42 * S; x += 9) {
+        g.linie(x, y0, x + 5, y0 - 5, blass(F.grau, 0.6), 1);
+      }
+      // Spring: a zigzag whose turns keep their number, so stretching shows.
+      const a = [ort[0][0] + rk, ort[0][1]], b = [ort[1][0] - rk, ort[1][1]];
+      const feder = [a];
+      const N = 14, hub = Math.min(7, rk * 0.6);
+      for (let i = 1; i < N; i++) {
+        const u = i / N;
+        feder.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u + (i % 2 ? -hub : hub)]);
+      }
+      feder.push(b);
+      if (k > 0) {
+        g.zug(feder, F.grau, 1.6);
+        g.teil("feder", { x: a[0], y: Math.min(a[1], b[1]) - 9, b: b[0] - a[0], h: Math.abs(a[1] - b[1]) + 18 });
+      }
+      ort.forEach((o, i) => {
+        g.linie(xr[i], y0, xr[i], yb + rk + (g.ab(3) ? 44 : 18), blass(F.grau, 0.6), 1, [3, 3]);
+        g.linie(xr[i], y0, o[0], o[1], F.tinte, 1.6);
+        g.kreis(xr[i], y0, 2.5, F.grau);
+        g.kreis(o[0], o[1], rk, farbe[i], F.blatt, 2);
+        g.teil("pendel-" + (i + 1), { x: o[0] - rk - 3, y: o[1] - rk - 3, b: 2 * rk + 6, h: 2 * rk + 6 });
+        // The displacement as an arrow from the rest position.
+        const ya = yb + rk + 12;
+        g.pfeil(xr[i], ya, o[0], ya, farbe[i], 2.2, 7);
+        if (g.ab(3)) {
+          // q_i = (Q_1 ± Q_2)/√(2m): the share of mode 1, then the share of mode 2, tip to tail.
+          const xm = xr[i] + fq * L.Q1 * S;
+          g.pfeil(xr[i], ya + 13, xm, ya + 13, F.gruen, 2.2, 7);
+          g.pfeil(xm, ya + 26, o[0], ya + 26, F.ocker, 2.2, 7);
+          g.linie(xm, ya + 9, xm, ya + 30, blass(F.grau, 0.7), 1);
+          g.linie(o[0], o[1] + rk, o[0], ya + 30, blass(farbe[i], 0.45), 1, [2, 3]);
+        }
+      });
+      // Names of the rows of arrows, left of the swing of pendulum 1.
+      const xn = xr[0] - A0 * S - rk - 8, yn = yb + rk + 16;
+      g.marke("q_1", xn, yn, { groesse: 12, farbe: F.blau, fett: true, kursiv: true, bei: "rechts" });
+      g.marke("q_2", xr[1] + A0 * S + rk + 8, yn, { groesse: 12, farbe: F.rot, fett: true, kursiv: true });
+      if (g.ab(3)) {
+        g.text("Mode 1", xn, yn + 13, { groesse: 11, farbe: F.gruen, fett: true, bei: "rechts" });
+        g.text("Mode 2", xn, yn + 26, { groesse: 11, farbe: F.ocker, fett: true, bei: "rechts" });
+        g.teil("zerlegung", { x: xn - 44, y: yn - 12, b: xr[1] + A0 * S + rk + 30 - (xn - 44), h: 46 });
+      }
+      g.teil("pendel", rPendel);
+
+      // ---- the two plots over the same time: displacements, and normal coordinates ----
+      const marken = [];
+      for (let m = Math.ceil(t0 / 4) * 4; m <= t0 + FENSTER + 1e-9; m += 4) {
+        marken.push(m);
+      }
+      const zeitfeld = (r, titel, hoch, yM) => {
+        const pp = g.feld(r, titel);
+        return g.achsen(pp, { x: [t0, t0 + FENSTER], y: [-hoch, hoch], xMarken: marken, yMarken: yM, links: 34, unten: 20, still: !titel });
+      };
+      const verlauf = (ax, f, farb, breite, strich) => {
+        const punkte = [];
+        const n = Math.max(2, Math.round(((bis - t0) / FENSTER) * ax.p.b / 1.5));
+        if (bis <= t0) {
+          return;
+        }
+        for (let i = 0; i <= n; i++) {
+          const s = t0 + ((bis - t0) * i) / n;
+          punkte.push([ax.X(s), ax.Y(f(s))]);
+        }
+        g.ausschnitt(ax.p, () => g.zug(punkte, farb, breite, strich ? { strich } : {}));
+      };
+      const axq = zeitfeld(rq, g.ab(2) ? "Auslenkungen" : "", 0.26, [-0.2, 0, 0.2]);
+      if (g.ab(2)) {
+        g.legende(rq.x + 108, rq.y + 16, [[F.blau, "q₁"], [F.rot, "q₂"]]);
+        g.text("t in s", axq.p.x + axq.p.b, rq.y + 20, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        if (g.ab(4) && schwebt) {
+          // Envelopes: the slow exchange between the two pendulums.
+          const h1 = (s) => fq * Math.sqrt(Math.max(0, M.a1 * M.a1 + M.a2 * M.a2 + 2 * M.a1 * M.a2 * Math.cos((M.w2 - M.w1) * s)));
+          const h2 = (s) => fq * Math.sqrt(Math.max(0, M.a1 * M.a1 + M.a2 * M.a2 - 2 * M.a1 * M.a2 * Math.cos((M.w2 - M.w1) * s)));
+          verlauf(axq, h1, blass(F.blau, 0.55), 1.3, [5, 4]);
+          verlauf(axq, (s) => -h1(s), blass(F.blau, 0.55), 1.3, [5, 4]);
+          verlauf(axq, h2, blass(F.rot, 0.55), 1.3, [5, 4]);
+          verlauf(axq, (s) => -h2(s), blass(F.rot, 0.55), 1.3, [5, 4]);
+          // One beat: from one largest swing of pendulum 1 to the next. Marked as soon as it fits the
+          // window, also ahead of the curve: the formula names the time before it has passed.
+          const n = Math.ceil(t0 / TS - 1e-9);
+          if ((n + 1) * TS <= t0 + FENSTER + 1e-9) {
+            const xa = axq.X(n * TS), xb = axq.X((n + 1) * TS), yy = axq.p.y + 5;
+            g.pfeil(xa + 8, yy, xb, yy, F.tinte, 1.4, 7);
+            g.pfeil(xb - 8, yy, xa, yy, F.tinte, 1.4, 7);
+            g.marke("T_S", (xa + xb) / 2, yy + 4, { groesse: 12, farbe: F.tinte, fett: true, kursiv: true, bei: "mitte", hof: true });
+            g.teil("schwebung", { x: xa, y: yy - 8, b: xb - xa, h: 18 });
+          }
+        }
+        verlauf(axq, (s) => lage(M, s).q1, F.blau, 2);
+        verlauf(axq, (s) => lage(M, s).q2, F.rot, 2);
+        g.kreis(axq.X(zeit), axq.Y(L.q1), 4.5, F.blau, F.blatt, 1.5);
+        g.kreis(axq.X(zeit), axq.Y(L.q2), 4.5, F.rot, F.blatt, 1.5);
+        g.teil("zeitverlauf", rq);
+      }
+      const hochQ = 0.34;
+      const axQ = zeitfeld(rQ, g.ab(3) ? "Normalkoordinaten" : "", hochQ, [-0.2, 0, 0.2]);
+      if (g.ab(3)) {
+        g.legende(rQ.x + 142, rQ.y + 16, [[F.gruen, g.B < 1000 ? "Q₁" : "Q₁ gleichsinnig"], [F.ocker, g.B < 1000 ? "Q₂" : "Q₂ gegensinnig"]]);
+        // The amplitudes stay: each normal coordinate is one harmonic oscillation.
+        const xe = axQ.p.x + axQ.p.b;
+        [[M.a1, F.gruen, 0, "a_1"], [M.a2, F.ocker, 6, "a_2"]].forEach(([amp, farb, versatz, name], i) => {
+          const hoehe = Math.abs(amp);
+          if (hoehe < 1e-9) {
+            return;
+          }
+          // Shifted dashes, so two equal amplitudes show both colours.
+          g.linie(axQ.p.x + versatz, axQ.Y(hoehe), xe, axQ.Y(hoehe), farb, 1.3, [6, 6]);
+          g.linie(axQ.p.x + versatz, axQ.Y(-hoehe), xe, axQ.Y(-hoehe), farb, 1.3, [6, 6]);
+          g.marke(name, xe - 4 - (i ? 0 : 22), axQ.Y(hoehe) - 5, { groesse: 11, farbe: farb, fett: true, kursiv: true, bei: "rechts", hof: true });
+          g.teil("amplitude-" + (i + 1), { x: axQ.p.x, y: axQ.Y(hoehe) - 6, b: axQ.p.b, h: 12 });
+        });
+        verlauf(axQ, (s) => M.a1 * Math.cos(M.w1 * s), F.gruen, 2);
+        verlauf(axQ, (s) => M.a2 * Math.cos(M.w2 * s), F.ocker, 2);
+        g.kreis(axQ.X(zeit), axQ.Y(L.Q1), 4.5, F.gruen, F.blatt, 1.5);
+        g.kreis(axQ.X(zeit), axQ.Y(L.Q2), 4.5, F.ocker, F.blatt, 1.5);
+        g.teil("normalkoordinaten", rQ);
+      }
+      if (g.ab(2)) {
+        // One moment in both plots.
+        const yu = g.ab(3) ? axQ.p.y + axQ.p.h : axq.p.y + axq.p.h;
+        g.linie(axq.X(zeit), axq.p.y, axq.X(zeit), yu, blass(F.grau, 0.8), 1, [3, 3]);
+        g.teil("zeitmarke", { x: axq.X(zeit) - 8, y: axq.p.y, b: 16, h: yu - axq.p.y });
+      }
+
+      // ---- where the energy is: per pendulum it wanders, per mode it stays ----
+      const eges = L.m1 + L.m2;
+      if (!g.schmal) {
+        const pe = g.feld(rEnergie, g.ab(5) ? "Energie" : "");
+        if (g.ab(5)) {
+          const kurz = pe.h < 80;
+          const xl = pe.x + 66, bb = pe.b - 70;
+          const hb = Math.max(10, Math.min(30, (pe.h - (kurz ? 8 : 40)) / 2 - 2));
+          const y1 = pe.y + (kurz ? 2 : 16), y2 = y1 + hb + (kurz ? 6 : 24);
+          const balken = (y, teile, titel) => {
+            g.text(titel, xl - 8, y + hb / 2, { groesse: 11, farbe: F.grau, bei: "rechts", grund: "mitte" });
+            let x = xl;
+            teile.forEach(([wert, farb, name]) => {
+              const w = (wert / eges) * bb;
+              g.rechteck(x, y, w, hb, { fuellung: blass(farb, 0.8) });
+              if (!kurz && w > 34) {
+                g.marke(name, x + w / 2, y - 4, { groesse: 11, farbe: farb, fett: true, bei: "mitte" });
+              }
+              x += w;
+            });
+            g.rechteck(xl, y, bb, hb, { rand: F.linieStark });
+          };
+          balken(y1, [[L.e1, F.blau, "Pendel 1"], [L.ef, F.grau, "Feder"], [L.e2, F.rot, "Pendel 2"]], "je Pendel");
+          balken(y2, [[L.m1, F.gruen, "Mode 1"], [L.m2, F.ocker, "Mode 2"]], "je Mode");
+          g.teil("energie", rEnergie);
+          g.teil("energie-pendel", { x: xl, y: y1, b: bb, h: hb });
+          g.teil("energie-moden", { x: xl, y: y2, b: bb, h: hb });
+        }
+      }
+
+      // ---- the formula with the numbers of this setting, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const gl = G / LAENGE;
+      Bild.formel("#formel", farbTex(F.gruen, "\\omega_1") + " = \\sqrt{\\tfrac{g}{l}} = " + farbTex(F.gruen, zahlTex(M.w1) + "\\,\\mathrm{s^{-1}}")
+        + ",\\quad " + farbTex(F.ocker, "\\omega_2") + " = \\sqrt{\\tfrac{g}{l} + \\tfrac{2k}{m}} = \\sqrt{" + zahlTex(gl) + " + " + zahlTex((2 * k) / MASSE) + "}\\,\\mathrm{s^{-1}} = "
+        + farbTex(F.ocker, zahlTex(M.w2) + "\\,\\mathrm{s^{-1}}")
+        + ",\\quad T_S = \\frac{2\\pi}{" + farbTex(F.ocker, "\\omega_2") + " - " + farbTex(F.gruen, "\\omega_1") + "} = "
+        + (k > 0 ? "\\frac{2\\pi}{" + zahlTex(M.w2 - M.w1) + "\\,\\mathrm{s^{-1}}} = " + zahlTex(TS, 1) + "\\,\\mathrm{s}" : "\\infty"));
+      const a1 = Math.abs(M.a1), a2 = Math.abs(M.a2);
+      if (a2 < 1e-9) {
+        Bild.text("#wert-moden", "Nur Mode 1 (gleichsinnig) schwingt: a₁ = " + zahl(a1) + ", a₂ = 0");
+      } else if (a1 < 1e-9) {
+        Bild.text("#wert-moden", "Nur Mode 2 (gegensinnig) schwingt: a₁ = 0, a₂ = " + zahl(a2));
+      } else {
+        Bild.text("#wert-moden", "Beide Moden schwingen: a₁ = " + zahl(a1) + ", a₂ = " + zahl(a2));
+      }
+      const pz = (v) => zahl((100 * v) / eges, 0) + " %";
+      Bild.text("#wert-energie", "Energie: Pendel 1 " + pz(L.e1) + ", Pendel 2 " + pz(L.e2) + ", Feder " + pz(L.ef));
+      Bild.text("#wert-zeit", "t = " + zahl(zeit, 1) + " s");
+    },
+  });
+
+  Erklaer.regler("kopplung", { titel: "Kopplung $k$", von: 0, bis: 12, wert: 2, schritt: 0.5, einheit: "N/m" }, (v) => {
+    k = v;
+    zeit = 0;
+    bild.neu();
+  });
+  Bild.wahl("start", { titel: "Start", stufen: ["gleichsinnig", "gegensinnig", "nur Pendel 1"], wert: 2 }, (i) => {
+    start = i;
+    zeit = 0;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

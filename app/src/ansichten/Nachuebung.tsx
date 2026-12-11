@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { kanal } from "../brett/lektion";
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
+import { oeffneTutorLeiste } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { Fehlertyp } from "../api";
 import { fehlertypText, zahlText } from "./pruefungen-darstellung";
@@ -54,8 +55,10 @@ export function Nachuebung({ probe, korrektur, onStart }: { probe: string; korre
     const ok = await freiSteuerung.frage(`Nachübung zu Teilaufgabe ${t.nr}.`, KONTEXT, (_f, k, stueck) =>
       nachuebungApi.frage(probe, t.nr, k, stueck),
     );
-    if (ok) onStart();
-    else setFehler("Der Tutor ist gerade nicht bereit.");
+    if (ok) {
+      oeffneTutorLeiste();
+      onStart();
+    } else setFehler("Der Tutor ist gerade nicht bereit.");
   }
 
   return (

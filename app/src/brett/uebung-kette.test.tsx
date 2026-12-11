@@ -289,6 +289,47 @@ describe("UebungFenster startet eine Karten-Kette (0.8.5, A2, Testpunkt 4)", () 
     expect(knopf("Runde starten").disabled).toBe(true);
     expect(document.body.textContent).toContain(OHNE_BRETT);
   });
+
+  it("fällt bei 0 Treffern im aktuellen Cortex auf alle Fächer zurück (0.8.33, AT1676)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Mechanik", quellen: [] });
+    befehle.kette_themen = (a) => (a.fach === null ? themen() : []);
+    befehle.steuerung_kette = () => beispielKette();
+
+    await act(async () => root.render(<UebungFenster wo={{ cortex: "Mechanik", uebung: true }} brett="B1" />));
+    await klick("Thema mit Karten");
+
+    expect(aufrufe("kette_themen")).toEqual([{ fach: "Mechanik" }, { fach: null }]);
+    expect(document.body.textContent).toContain("Abbildung durch Linsen");
+    expect(document.body.textContent).toContain("anderen Fächern");
+    expect(document.body.textContent).not.toContain("Noch kein Thema da");
+    await klick("Runde starten");
+
+    expect(aufrufe("steuerung_kette")[0]).toEqual({ thema: "T-LINSEN" });
+    expect(ketteStore.zustand()?.brett).toBe("B1");
+  });
+
+  it("zeigt „Noch kein Thema da“, wenn auch der Fallback leer ist, und fragt bei cortex = null nur einmal", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Mechanik", quellen: [] });
+    befehle.kette_themen = () => [];
+
+    await act(async () => root.render(<UebungFenster wo={{ cortex: "Mechanik", uebung: true }} brett="B1" />));
+    await klick("Thema mit Karten");
+
+    expect(aufrufe("kette_themen")).toEqual([{ fach: "Mechanik" }, { fach: null }]);
+    expect(document.body.textContent).toContain("Noch kein Thema da");
+    expect(document.body.textContent).not.toContain("anderen Fächern");
+    expect(knopf("Runde starten").disabled).toBe(true);
+
+    ruf.mockClear();
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    await act(async () => root.render(<UebungFenster wo={{ uebung: true }} brett="B1" />));
+    await klick("Thema mit Karten");
+
+    expect(aufrufe("kette_themen")).toEqual([{ fach: null }]);
+    expect(document.body.textContent).toContain("Noch kein Thema da");
+  });
 });
 
 describe("Karten-Kette auf dem Brett (PR #870, Befund 1)", () => {

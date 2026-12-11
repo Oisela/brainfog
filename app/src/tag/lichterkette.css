@@ -67,7 +67,7 @@
   top: 100%;
   left: 50%;
   z-index: var(--z-schwebend);
-  transform: translateX(-50%);
+  transform: translateX(calc(-50% + var(--lk-schub, 0px)));
   display: flex;
   flex-direction: column;
   gap: var(--s1);
@@ -400,7 +400,7 @@
 .lichterkette .lk-karte::before {
   content: "";
   position: absolute;
-  left: calc(50% - 7px);
+  left: clamp(12px, calc(50% - 7px - var(--lk-schub, 0px)), calc(100% - 24px));
   bottom: calc(100% - 6px);
   width: 12px;
   height: 12px;

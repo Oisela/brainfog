@@ -6,6 +6,7 @@ import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
 import { eindeutigerVorlagenKey, speichereNeueVorlage, vorlageWunschZuGrundtyp } from "./kalibrierungStore";
+import { geruestFuer } from "./vorlagenGeruest";
 
 export function VorlagenTab({
   katalog,
@@ -280,9 +281,7 @@ export function VorlagenTab({
         <section className="cw-karte cw-vorlage-detail">
           <div className="cw-spalten-2">
             <div className="cw-stapel-eng">
-              {detail.key === "geometrie-schnitt" ? (
-                <EchteKachelVorschau typ="brewster" />
-              ) : detail.key === "funktion-regler" ? (
+              {detail.key === "funktion-regler" ? (
                 <EchteKachelVorschau typ="funktion" />
               ) : (
                 (renderVorlagenKachelA(detail.key, "B", probeWert) ??
@@ -354,6 +353,22 @@ export function VorlagenTab({
               <p className="cw-klein cw-muted">
                 <strong>Beispiel-Auftrag:</strong> „{detail.beispielAuftrag}“
               </p>
+              <div className="cw-subkarte" aria-label="Erklär-Ablauf für den Tutor">
+                <h4>Erklär-Ablauf für den Tutor</h4>
+                <ol className="cw-liste">
+                  {geruestFuer(detail.key).schritte.map((schritt) => (
+                    <li key={schritt.wo}>
+                      <strong>{schritt.wo}:</strong> {schritt.tun}
+                    </li>
+                  ))}
+                </ol>
+                <p className="cw-klein">
+                  <strong>Nie überspringen:</strong> {geruestFuer(detail.key).nieUeberspringen}
+                </p>
+                <p className="cw-klein">
+                  <strong>Kontrollfrage:</strong> {geruestFuer(detail.key).kontrollfrage}
+                </p>
+              </div>
               <div>
                 <button type="button" className="cw-knopf cw-knopf-primaer" onClick={() => onStarteAdminAb(detail.key)}>
                   Im Admin-A/B-Training kalibrieren →

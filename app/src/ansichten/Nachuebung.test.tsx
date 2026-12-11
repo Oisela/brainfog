@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { Nachuebung, type NachuebungTeil } from "./Nachuebung";
 
@@ -43,11 +44,14 @@ async function zeige(antwort: () => Promise<NachuebungTeil[]>, onStart = vi.fn()
 
 afterEach(() => {
   document.body.innerHTML = "";
+  setzeTutorAnfragenZurueck();
   vi.restoreAllMocks();
 });
 
 describe("Fehler nachüben", () => {
   it("lists the parts with lost points and asks the tutor for the chosen one", async () => {
+    const geoeffnet = vi.fn();
+    const weg = hoereTutorOeffnen(geoeffnet);
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     const { host, onStart } = await zeige(async () => [teil("2", 8), teil("1", 3, { nachuebt: "nachfrage" })]);
     const zeilen = host.querySelectorAll("[data-testid=nachuebung] li");
@@ -59,7 +63,23 @@ describe("Fehler nachüben", () => {
     });
     expect(frage).toHaveBeenCalledTimes(1);
     expect(frage.mock.calls[0][0]).toContain("Teilaufgabe 2");
+    expect(geoeffnet).toHaveBeenCalledTimes(1);
     expect(onStart).toHaveBeenCalled();
+    weg();
+  });
+
+  it("keeps the tutor bar untouched when the tutor is not ready", async () => {
+    const geoeffnet = vi.fn();
+    const weg = hoereTutorOeffnen(geoeffnet);
+    vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
+    const { host, onStart } = await zeige(async () => [teil("2", 8)]);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-testid=nachuebung] button")!.click();
+    });
+    expect(geoeffnet).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Der Tutor ist gerade nicht bereit.");
+    weg();
   });
 
   it("shows nothing when nothing was lost or the list is refused", async () => {

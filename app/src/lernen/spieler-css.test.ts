@@ -37,4 +37,13 @@ describe("bottom space of the lesson player", () => {
     expect(css).not.toContain("var(--feedback-symbol-unten)");
     expect(css.match(/var\(--feedback-symbol-platz\)/g)).toHaveLength(3);
   });
+
+  it("lets the outer container scroll without clipping steps or applet when stacked (< 1000 px)", () => {
+    const css = readFileSync("src/lernen/lernen.css", "utf8");
+    const block999 = css.match(/@container\s*\(max-width:\s*999px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+    expect(block999).toMatch(/height:\s*auto;/);
+    expect(block999).toMatch(/\.spieler-schritte,\s*\.spieler-applet\s*\{\s*overflow:\s*visible;/s);
+    expect(block999).toMatch(/\.spieler-feld\s*\{[^}]*position:\s*sticky;/s);
+    expect(block999).toMatch(/iframe\s*\{[^}]*min-height:\s*440px;/s);
+  });
 });

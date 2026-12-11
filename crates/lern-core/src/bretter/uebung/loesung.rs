@@ -80,7 +80,7 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
         abschnitte: Vec<RohAbschnitt>,
     }
     let roh: Roh = serde_json::from_str(json.trim())
-        .map_err(|e| format!("Die Lösung im Block ```loesung ist kein gültiges JSON: {e}"))?;
+        .map_err(|_| "Das Lösungsformat ist ungültig (kein gültiges JSON).".to_string())?;
     if roh.abschnitte.is_empty() {
         return Err("Die Lösung hat keinen Abschnitt.".into());
     }
@@ -116,8 +116,12 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
     // Every rule of the sheet, on a sheet of its own, before anything is kept.
     let mut probe = Loesungsblatt::neu("Lösung", Id::new(), roh.sprache);
     probe.abschnitte = abschnitte.clone();
-    probe.pruefe()?;
+    probe
+        .pruefe()
+        .map_err(|_| "Die Lösung enthält ungültige Abschnitte oder Formeln.".to_string())?;
     // Each part ends in exactly one final value, so „solved“ is a fact of the sheet.
+    // A shared header section `(Some(aufg), None)` of a multi-part task carries no final value
+    // of its own; each sub-task carries its own.
     let mut teile: Vec<(Option<String>, Option<String>)> = Vec::new();
     for a in &abschnitte {
         let k = (a.aufgabe.clone(), a.teil.clone());
@@ -140,13 +144,35 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
                 )
             })
             .count();
+        let ist_kopf = teil.is_none() && teile.iter().any(|(a, t)| a == aufgabe && t.is_some());
+        if ist_kopf {
+            if schluss > 0 {
+                let wort = if schluss == 1 {
+                    "einen Schlusswert".to_string()
+                } else {
+                    format!("{schluss} Schlusswerte")
+                };
+                return Err(format!(
+                    "Aufgabe {} hat im gemeinsamen Abschnitt {wort} – bei Teilaufgaben gehört der \
+                     Schlusswert jeweils ans Ende jeder Teilaufgabe.",
+                    aufgabe.as_deref().unwrap_or("?"),
+                ));
+            }
+            continue;
+        }
         if schluss != 1 {
-            return Err(format!(
-                "Aufgabe {}{} hat {schluss} Schlusswerte (`ergebnis` mit `stufe` `schluss`), \
-                 genau einer gehört ans Ende.",
+            let name = format!(
+                "Aufgabe {}{}",
                 aufgabe.as_deref().unwrap_or("?"),
                 teil.as_deref().map_or(String::new(), |t| format!(" {t})")),
-            ));
+            );
+            return Err(if schluss == 0 {
+                format!("{name} hat keinen Schlusswert – genau ein Endergebnis gehört ans Ende.")
+            } else {
+                format!(
+                    "{name} hat {schluss} Schlusswerte – genau ein Endergebnis gehört ans Ende."
+                )
+            });
         }
     }
     Ok(Some(Vorlage {

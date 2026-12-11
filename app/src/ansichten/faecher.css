@@ -85,6 +85,23 @@
   background: var(--sheet);
   padding: var(--s3);
 }
+.blatt-pdf-kopf {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--s2);
+}
+.blatt-pdf-dialog > .pdf-fenster {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+.hilfeleiter > ol:has(.blatt-skript-pdf),
+.blatt-skript-pdf {
+  width: 100%;
+}
+.blatt-skript-pdf > .pdf-fenster {
+  height: min(70vh, 42em);
+}
 
 .bewegt,
 .kaputt ul,

@@ -371,6 +371,22 @@ for (const b of ordner) b.click();
 return ordner.length;
 `;
 
+/** Sync WebDriver script: clicks the first `.pdf` entry in the Explorer file tree. */
+export const BAUM_PDF_KLICK_SCRIPT = `
+const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
+const pdf = eintraege.find((e) => /\\.pdf\\b/i.test(e.textContent || ""));
+if (pdf) pdf.click();
+return { gesamt: eintraege.length, pdfGefunden: Boolean(pdf) };
+`;
+
+/** Sync WebDriver script: clicks the first `.md` entry in the Explorer file tree. */
+export const BAUM_MD_KLICK_SCRIPT = `
+const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
+const md = eintraege.find((e) => /\\.md\\b/i.test(e.textContent || ""));
+if (md) md.click();
+return Boolean(md);
+`;
+
 /** Expands nested Explorer folders level by level until none remain collapsed. */
 export async function klappeDateibaumAuf(exec, pauseFn = async () => {}, maxRunden = 6) {
   let gesamt = 0;
@@ -1088,12 +1104,7 @@ async function main() {
         ).catch(() => {});
         const aufgeklappt = await klappeDateibaumAuf(exec, pause);
         await bild("F-dateien", "dateien");
-        const baumInfo = await exec(
-          `const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
-           const pdf = eintraege.find((e) => /\.pdf\b/i.test(e.textContent || ""));
-           if (pdf) pdf.click();
-           return { gesamt: eintraege.length, pdfGefunden: Boolean(pdf) };`,
-        );
+        const baumInfo = await exec(BAUM_PDF_KLICK_SCRIPT);
         await pause(400);
         const pdfNotiz = await exec(
           `const n = [...document.querySelectorAll('button')].find((b) => /Notiz/i.test(b.getAttribute("aria-label") || b.textContent || ""));
@@ -1101,12 +1112,7 @@ async function main() {
            return Boolean(n);`,
         );
         await pause(300);
-        const mdGefunden = await exec(
-          `const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
-           const md = eintraege.find((e) => /\.md\b/i.test(e.textContent || ""));
-           if (md) md.click();
-           return Boolean(md);`,
-        );
+        const mdGefunden = await exec(BAUM_MD_KLICK_SCRIPT);
         await pause(300);
         if (ORT && (!baumInfo.pdfGefunden || !mdGefunden)) {
           throw new Error(`Dateien im aufgeklappten Baum fehlen (aufgeklappt=${aufgeklappt}, PDF=${baumInfo.pdfGefunden}, MD=${mdGefunden})`);

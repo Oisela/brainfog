@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Text } from "../../../brett/karten";
 import { EchteGauss3dBuehne } from "./Echte3dSzene";
+import { mitIndex } from "./tief";
+import { de, deTex } from "./zahl";
 
 export interface KachelKontext {
   varianteId?: string;
@@ -157,7 +159,7 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
             <Text text={`$f(x) = 1{,}5\\sin(1{,}5x)$`} />
           </strong>
           <span className="cw-klein cw-text-ok">
-            <Text text={`$f'(${x0.toFixed(1)}) = ${slope.toFixed(2)}$`} />
+            <Text text={`$f'(${deTex(x0)}) = ${deTex(slope, 2)}$`} />
           </span>
         </div>
         <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Sinusfunktion mit Live-Tangente und Nullstellen">
@@ -178,13 +180,13 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
           />
           <circle cx={px(x0)} cy={py(y0)} r="4.5" fill="var(--due)" stroke="var(--sheet)" strokeWidth="1.3" />
           <text x={Math.min(240, px(x0) + 7)} y={Math.max(22, py(y0) - 8)} fontSize="9.2" fontWeight="600" fill="var(--due)">
-            P(x₀) · m={slope.toFixed(2)}
+            P(x₀) · Steigung {de(slope, 2)}
           </text>
           <text x="20" y="22" fontSize="8.8" fill="var(--ok)">● Nullstellen: k·π/ω</text>
         </svg>
         <div className="cw-echte-regler-grid" onClick={stoppEvent}>
           <ReglerFeld
-            label={<><strong>Punkt <Text text="$x_0$" />:</strong> {x0.toFixed(1)}</>}
+            label={<><strong>Punkt <Text text="$x_0$" />:</strong> {de(x0)}</>}
             value={x0}
             min={-2.6}
             max={2.6}
@@ -216,9 +218,9 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
       <div className="cw-echte-kachel kompakt">
         <div className="cw-zeile-abstand">
           <strong className="cw-klein">
-            <Text text={`$\\operatorname{Im}(e^{i\\omega t}) = \\sin(${omegaT}^\\circ) = ${Math.sin(rad).toFixed(2)}$`} />
+            <Text text={`$\\operatorname{Im}(e^{i\\omega t}) = \\sin(${omegaT}^\\circ) = ${deTex(Math.sin(rad), 2)}$`} />
           </strong>
-          <span className="cw-klein cw-muted">DeFT-Kopplung</span>
+          <span className="cw-klein cw-muted">Zeiger ↔ Welle</span>
         </div>
         <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Einheitskreis gekoppelt mit Sinuswelle">
           <rect x="4" y="4" width="332" height="157" rx="6" fill="var(--sheet)" />
@@ -256,8 +258,8 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
     for (let i = 0; i <= 90; i++) {
       const t = (i / 90) * 6.2;
       const x = 30 + (t / 6.2) * 284;
-      const val = istSinusFall ? Math.sin(2.0 * t) : Math.exp(-0.22 * t) * Math.sin(2.4 * t);
-      const y = 78 - val * 44;
+      const val = istSinusFall ? 1.4 * Math.sin(1.0 * t) : 1.6 * Math.exp(-0.22 * t) * Math.sin(2.4 * t);
+      const y = 78 - val * 28;
       pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     }
     return (
@@ -305,18 +307,18 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
     envOben.push(`${sx},${py(env).toFixed(1)}`);
     envUnten.push(`${sx},${py(-env).toFixed(1)}`);
   }
-  const tPeak = Math.PI / (2 * omega);
-  const yPeak = amp * Math.exp(-damp * tPeak);
-  const halbwert = Math.LN2 / damp;
+  // The envelope A·e^(−γx) starts at A and halves every ln2/γ: both are readable in the picture.
+  const xHalb = Math.LN2 / damp;
+  const halbSichtbar = xHalb <= 6.2;
 
   return (
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$f(x) = ${amp.toFixed(1)}\\,e^{-${damp.toFixed(2)}x}\\sin(${omega.toFixed(1)}x)$`} />
+          <Text text={`$f(x) = ${deTex(amp)}\\,e^{-${deTex(damp, 2)}x}\\sin(${deTex(omega)}x)$`} />
         </strong>
         <span className="cw-klein cw-muted">
-          <Text text={`$t_{1/2} = ${halbwert.toFixed(1)}$`} />
+          <Text text={`$x_{1/2} = \\frac{\\ln 2}{\\gamma} = ${deTex(xHalb)}$`} />
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Interaktive gedämpfte Schwingung mit Einhüllender">
@@ -334,15 +336,23 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
         <polyline points={envUnten.join(" ")} fill="none" stroke="var(--x1)" strokeWidth="1.3" strokeDasharray="4 3" />
         <text x="230" y="25" fontSize="9" fontWeight="600" fill="var(--x1)">±A·e^(−γx)</text>
         <polyline points={kurve.join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.3" />
-        <line x1={px(tPeak)} y1={py(0)} x2={px(tPeak)} y2={py(yPeak)} stroke="var(--due)" strokeWidth="1.6" strokeDasharray="3 2" />
-        <circle cx={px(tPeak)} cy={py(yPeak)} r="3.5" fill="var(--due)" />
-        <text x={px(tPeak) + 6} y={Math.max(22, py(yPeak) - 3)} fontSize="9.2" fontWeight="600" fill="var(--due)">
-          A₀ = {amp.toFixed(1)}
+        <circle cx={px(0)} cy={py(amp)} r="3.5" fill="var(--due)" />
+        <text x={px(0) + 6} y={Math.max(20, py(amp) - 4)} fontSize="9.2" fontWeight="600" fill="var(--due)">
+          A = {de(amp)}
         </text>
+        {halbSichtbar && (
+          <>
+            <line x1={px(xHalb)} y1={py(0)} x2={px(xHalb)} y2={py(amp / 2)} stroke="var(--due)" strokeWidth="1.6" strokeDasharray="3 2" />
+            <circle cx={px(xHalb)} cy={py(amp / 2)} r="3.5" fill="var(--due)" />
+            <text x={px(xHalb) + 6} y={py(amp / 2) - 4} fontSize="9.2" fontWeight="600" fill="var(--due)">
+              A/2 bei x = {de(xHalb)}
+            </text>
+          </>
+        )}
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Amplitude <Text text="$A$" />:</strong> {amp.toFixed(1)}</>}
+          label={<><strong>Amplitude <Text text="$A$" />:</strong> {de(amp)}</>}
           value={amp}
           min={0.5}
           max={2.0}
@@ -350,7 +360,7 @@ function FunktionReglerKachel({ variante, parameter, kontext }: KachelProps) {
           onChange={setAmp}
         />
         <ReglerFeld
-          label={<><strong>Dämpfung <Text text="$\gamma$" />:</strong> {damp.toFixed(2)}</>}
+          label={<><strong>Dämpfung <Text text="$\gamma$" />:</strong> {de(damp, 2)}</>}
           value={damp}
           min={0.05}
           max={0.55}
@@ -408,21 +418,28 @@ function AbleitungIntegralKachel({ variante, parameter, kontext }: KachelProps) 
           <text x={px(1.0)} y={pyTop(0) - 12} textAnchor="middle" fontSize="9" fill="var(--muted)">A = ∫ f(x)dx</text>
         </svg>
         <div className="cw-formel-kasten">
-          <Text text="$F(x) = \int_0^x f(t)\,dt \iff F'(x) = f(x) \quad (\text{ohne } F\text{-Verlauf})$" />
+          <Text text="$F(x) = \int_0^x f(t)\,dt \implies F'(x) = f(x) \quad (\text{ohne } F\text{-Verlauf})$" />
         </div>
       </div>
     );
   }
 
-  const areaPts: string[] = [`${px(0).toFixed(1)},${pyTop(0).toFixed(1)}`];
+  // Oriented area: the part below the axis counts negative, so it gets its own colour.
+  const areaPlus: string[] = [`${px(0).toFixed(1)},${pyTop(0).toFixed(1)}`];
+  const areaMinus: string[] = [`${px(0).toFixed(1)},${pyTop(0).toFixed(1)}`];
   const botAktivPts: string[] = [];
   const steps = Math.max(8, Math.round((x0 / 4.0) * 60));
+  let hatMinus = false;
   for (let i = 0; i <= steps; i++) {
     const x = (i / steps) * x0;
-    areaPts.push(`${px(x).toFixed(1)},${pyTop(f(x)).toFixed(1)}`);
+    const fx = f(x);
+    if (fx < 0) hatMinus = true;
+    areaPlus.push(`${px(x).toFixed(1)},${pyTop(Math.max(0, fx)).toFixed(1)}`);
+    areaMinus.push(`${px(x).toFixed(1)},${pyTop(Math.min(0, fx)).toFixed(1)}`);
     botAktivPts.push(`${px(x).toFixed(1)},${pyBot(integral(x)).toFixed(1)}`);
   }
-  areaPts.push(`${px(x0).toFixed(1)},${pyTop(0).toFixed(1)}`);
+  areaPlus.push(`${px(x0).toFixed(1)},${pyTop(0).toFixed(1)}`);
+  areaMinus.push(`${px(x0).toFixed(1)},${pyTop(0).toFixed(1)}`);
 
   const y0 = f(x0);
   const area = integral(x0);
@@ -433,10 +450,10 @@ function AbleitungIntegralKachel({ variante, parameter, kontext }: KachelProps) 
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$F(${x0.toFixed(1)}) = ${area.toFixed(2)}$`} />
+          <Text text={`$F(${deTex(x0)}) = ${deTex(area, 2)}$`} />
         </strong>
         <span className="cw-klein cw-text-ok">
-          <Text text={`$F'(${x0.toFixed(1)}) = f(${x0.toFixed(1)}) = ${y0.toFixed(2)}$`} />
+          <Text text={`$F'(${deTex(x0)}) = f(${deTex(x0)}) = ${deTex(y0, 2)}$`} />
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 202" role="img" aria-label="Gekoppelte Kurve f(x) oben und Integralfunktion F(x) unten">
@@ -445,22 +462,30 @@ function AbleitungIntegralKachel({ variante, parameter, kontext }: KachelProps) 
         <line x1={px(x0)} y1="14" x2={px(x0)} y2="190" stroke="var(--due)" strokeWidth="1.4" strokeDasharray="4 3" />
 
         {/* Oberes Panel: f(x) + Fläche */}
-        <text x="14" y="18" fontSize="9" fontWeight="600" fill="var(--accent)">f(x) (Steigung von F)</text>
-        <polygon points={areaPts.join(" ")} fill="var(--accent-soft)" />
+        <text x={px(0) + 6} y="18" fontSize="9" fontWeight="600" fill="var(--accent)">f(x) (Steigung von F)</text>
+        <polygon points={areaPlus.join(" ")} fill="var(--accent-soft)" />
+        {hatMinus && (
+          <>
+            <polygon points={areaMinus.join(" ")} fill="var(--due)" fillOpacity="0.25" />
+            <text x="322" y="18" textAnchor="end" fontSize="8.6" fontWeight="600" fill="var(--due)">
+              unter der Achse: zählt negativ
+            </text>
+          </>
+        )}
         <line x1="24" y1={pyTop(0)} x2="324" y2={pyTop(0)} stroke="var(--ink)" strokeWidth="1.2" />
         <line x1={px(0)} y1="14" x2={px(0)} y2="96" stroke="var(--ink)" strokeWidth="1.2" />
         <polyline points={kurveTop.join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.2" />
         <line x1={px(x0)} y1={pyTop(0)} x2={px(x0)} y2={pyTop(y0)} stroke="var(--ok)" strokeWidth="2.4" />
         <circle cx={px(x0)} cy={pyTop(y0)} r="3.8" fill="var(--ok)" />
         <text x={Math.min(256, px(x0) + 6)} y={Math.max(24, pyTop(y0) - 5)} fontSize="8.8" fontWeight="600" fill="var(--ok)">
-          f={y0.toFixed(2)}
+          f = {de(y0, 2)}
         </text>
 
         {/* Trennlinie */}
         <line x1="12" y1="104" x2="328" y2="104" stroke="var(--rule)" strokeWidth="1" />
 
         {/* Unteres Panel: F(x) + Tangente mit Steigung f(x0) */}
-        <text x="14" y="118" fontSize="9" fontWeight="600" fill="var(--x1)">F(x) = ∫₀ˣ f(t) dt</text>
+        <text x={px(0) + 6} y="118" fontSize="9" fontWeight="600" fill="var(--x1)">F(x) = ∫₀ˣ f(t) dt</text>
         <line x1="24" y1={pyBot(0)} x2="324" y2={pyBot(0)} stroke="var(--ink)" strokeWidth="1.2" />
         <line x1={px(0)} y1="112" x2={px(0)} y2="188" stroke="var(--ink)" strokeWidth="1.2" />
         <polyline points={kurveBot.join(" ")} fill="none" stroke="var(--rule-stark)" strokeWidth="1.6" strokeDasharray="3 3" />
@@ -474,13 +499,14 @@ function AbleitungIntegralKachel({ variante, parameter, kontext }: KachelProps) 
           strokeWidth="2.1"
         />
         <circle cx={px(x0)} cy={pyBot(area)} r="4" fill="var(--ok)" stroke="var(--sheet)" strokeWidth="1.2" />
-        <text x={px(x0)} y="194" textAnchor="middle" fontSize="9" fontWeight="600" fill="var(--due)">
-          x₀ = {x0.toFixed(1)}
+        {/* Beside the dashed marker, not on it; flips to the left near the right edge. */}
+        <text x={x0 > 3.3 ? px(x0) - 5 : px(x0) + 5} y="194" textAnchor={x0 > 3.3 ? "end" : "start"} fontSize="9" fontWeight="600" fill="var(--due)">
+          x₀ = {de(x0)}
         </text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Obergrenze <Text text="$x_0$" />:</strong> {x0.toFixed(1)}</>}
+          label={<><strong>Obergrenze <Text text="$x_0$" />:</strong> {de(x0)}</>}
           value={x0}
           min={0.4}
           max={3.8}
@@ -536,12 +562,15 @@ function VerteilungGrenzwertKachel({ variante, parameter, kontext }: KachelProps
           })}
         </svg>
         <div className="cw-formel-kasten">
-          <Text text="$B(k; N, p) \xrightarrow{N \to \infty} \mathcal{N}(Np,\, Np(1-p)) \quad (\text{ohne } N\text{-Regler})$" />
+          <Text text="$B(k; N, p) \approx \mathcal{N}(\mu = Np,\; \sigma^2 = Np(1-p)) \text{ für großes } N \quad (\text{ohne } N\text{-Regler})$" />
         </div>
       </div>
     );
   }
 
+  // Rule of thumb (de Moivre–Laplace): the bell curve fits well once σ² = Np(1−p) exceeds 9.
+  const varianz = sigma * sigma;
+  const gaussPasst = varianz > 9;
   const maxProb = Math.max(...probs, gauss(mu), 0.05);
   const xMin = Math.max(-0.5, mu - 3.6 * sigma);
   const xMax = Math.min(nVal + 0.5, mu + 3.6 * sigma);
@@ -560,8 +589,11 @@ function VerteilungGrenzwertKachel({ variante, parameter, kontext }: KachelProps
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$B(N=${nVal},\\,p=${pTreffer.toFixed(2)}) \\to \\mathcal{N}(\\mu=${mu.toFixed(1)},\\,\\sigma=${sigma.toFixed(2)})$`} />
+          <Text text={`$B(N=${nVal},\\,p=${deTex(pTreffer, 2)}) \\approx \\mathcal{N}(\\mu=${deTex(mu)},\\,\\sigma=${deTex(sigma, 2)})$`} />
         </strong>
+        <span className={`cw-pille ${gaussPasst ? "cw-pille-ok" : "cw-pille-warn"}`}>
+          σ² = {de(varianz)} {gaussPasst ? "> 9: passt" : "≤ 9: noch grob"}
+        </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Binomialbalken und Gauß-Grenzkurve">
         <rect x="4" y="4" width="332" height="157" rx="6" fill="var(--sheet)" />
@@ -592,14 +624,14 @@ function VerteilungGrenzwertKachel({ variante, parameter, kontext }: KachelProps
         <line x1={px(mu + sigma)} y1={py(gauss(mu + sigma))} x2={px(mu + sigma)} y2={py(0)} stroke="var(--due)" strokeWidth="1.3" strokeDasharray="3 2" />
 
         <text x="20" y="20" fontSize="9" fontWeight="600" fill="var(--x1)">▮ Binomial P(X=k)</text>
-        <text x="115" y="20" fontSize="9" fontWeight="600" fill="var(--accent)">— Gauß-Grenze</text>
-        <text x={px(mu)} y="151" textAnchor="middle" fontSize="9" fill="var(--ok)">μ={mu.toFixed(1)}</text>
+        <text x="115" y="20" fontSize="9" fontWeight="600" fill="var(--accent)">— Gauß-Näherung</text>
+        <text x={px(mu)} y="151" textAnchor="middle" fontSize="9" fill="var(--ok)">μ = {de(mu)}</text>
         <text x={Math.max(30, px(mu - sigma))} y="151" textAnchor="middle" fontSize="8.5" fill="var(--due)">−σ</text>
         <text x={Math.min(312, px(mu + sigma))} y="151" textAnchor="middle" fontSize="8.5" fill="var(--due)">+σ</text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Stichprobe <Text text="$N$" />:</strong> {nVal}</>}
+          label={<><strong>Versuche <Text text="$N$" />:</strong> {nVal}</>}
           value={nVal}
           min={4}
           max={50}
@@ -607,7 +639,7 @@ function VerteilungGrenzwertKachel({ variante, parameter, kontext }: KachelProps
           onChange={setNVal}
         />
         <ReglerFeld
-          label={<><strong>Wahrscheinlichkeit <Text text="$p$" />:</strong> {pTreffer.toFixed(2)}</>}
+          label={<><strong>Trefferchance <Text text="$p$" />:</strong> {de(pTreffer, 2)}</>}
           value={pTreffer}
           min={0.25}
           max={0.75}
@@ -628,6 +660,7 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
   const rad = (alpha * Math.PI) / 180;
   const ep = eBetrag * Math.cos(rad);
   const es = eBetrag * Math.sin(rad);
+  const anteilP = Math.round(Math.cos(rad) * Math.cos(rad) * 100);
 
   if (variante === "A") {
     return (
@@ -661,7 +694,7 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$\\vec{E} = ${ep.toFixed(2)}\\,\\hat{e}_p + ${es.toFixed(2)}\\,\\hat{e}_s$`} />
+          <Text text={`$\\vec{E} = ${deTex(ep, 2)}\\,\\hat{e}_p + ${deTex(es, 2)}\\,\\hat{e}_s$`} />
         </strong>
         <span className="cw-klein cw-muted">
           <Text text={`$\\alpha = ${alpha}^\\circ$`} />
@@ -697,13 +730,13 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
         <line x1={ox} y1={oy} x2={ex} y2={oy} stroke="var(--due)" strokeWidth="2.6" />
         <polygon points={pfeilPolygon(ox, oy, ex, oy, 6)} fill="var(--due)" />
         <text x={(ox + ex) / 2} y={oy + 15} textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--due)">
-          E_p = {ep.toFixed(2)}
+          {mitIndex(`E_p = ${de(ep, 2)}`)}
         </text>
 
         <line x1={ox} y1={oy} x2={ox} y2={ey} stroke="var(--ok)" strokeWidth="2.6" />
         <polygon points={pfeilPolygon(ox, oy, ox, ey, 6)} fill="var(--ok)" />
         <text x={ox - 8} y={(oy + ey) / 2 + 3} textAnchor="end" fontSize="9" fontWeight="700" fill="var(--ok)">
-          E_s = {es.toFixed(2)}
+          {mitIndex(`E_s = ${de(es, 2)}`)}
         </text>
 
         {/* Resultierender E-Feldvektor */}
@@ -712,11 +745,16 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
         <text x={Math.min(208, ex + 5)} y={Math.max(22, ey - 5)} fontSize="9.5" fontWeight="700" fill="var(--ink)">E⃗</text>
 
         {/* Live-Box rechts */}
-        <rect x="228" y="14" width="102" height="72" rx="6" fill="var(--paper)" stroke="var(--rule)" />
-        <text x="236" y="29" fontSize="9" fontWeight="600" fill="var(--ink)">|E⃗| = {eBetrag.toFixed(1)}</text>
-        <text x="236" y="46" fontSize="8.8" fontWeight="600" fill="var(--due)">E_p = E·cos α</text>
-        <text x="236" y="61" fontSize="8.8" fontWeight="600" fill="var(--ok)">E_s = E·sin α</text>
-        <text x="236" y="77" fontSize="8.4" fill="var(--muted)">E_p² + E_s² = E²</text>
+        <rect x="228" y="14" width="102" height="104" rx="6" fill="var(--paper)" stroke="var(--rule)" />
+        <text x="236" y="29" fontSize="9" fontWeight="600" fill="var(--ink)">Betrag E = {de(eBetrag)}</text>
+        <text x="236" y="46" fontSize="8.8" fontWeight="600" fill="var(--due)">{mitIndex("E_p = E·cos α")}</text>
+        <text x="236" y="61" fontSize="8.8" fontWeight="600" fill="var(--ok)">{mitIndex("E_s = E·sin α")}</text>
+        <text x="236" y="77" fontSize="8.4" fill="var(--muted)">{mitIndex("E_p² + E_s² = E²")}</text>
+        {/* Intensity goes with the square: this split is what the Fresnel formulas act on. */}
+        <text x="236" y="95" fontSize="8.4" fontWeight="600" fill="var(--ink)">Intensität ∝ E²:</text>
+        <text x="236" y="109" fontSize="8.4" fill="var(--ink)">
+          <tspan fill="var(--due)">p {anteilP} %</tspan> · <tspan fill="var(--ok)">s {100 - anteilP} %</tspan>
+        </text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
@@ -728,7 +766,7 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
           onChange={setAlpha}
         />
         <ReglerFeld
-          label={<><strong>Feldstärke <Text text="$E_0$" />:</strong> {eBetrag.toFixed(1)}</>}
+          label={<><strong>Feldstärke <Text text="$E$" />:</strong> {de(eBetrag)}</>}
           value={eBetrag}
           min={0.6}
           max={1.6}
@@ -741,6 +779,75 @@ function VektorenEbeneKachel({ variante, parameter }: KachelProps) {
 }
 
 /* ── 5. feldlinien-2d ────────────────────────────────────────────────────── */
+
+// Dipole picture in px around its centre: + charge at (−d, 0), − charge at (+d, 0).
+// The lines are traced from the real field of the two charges, not drawn as circles:
+// circles are only right for two line charges, and a physics student will check.
+const DIPOL_D = 16;
+const DIPOL_RAND = { xMin: -104, xMax: 104, yMin: -74, yMax: 72 };
+const LADUNG_R = 7;
+
+function dipolFeld(x: number, y: number): [number, number] {
+  const ax = x + DIPOL_D;
+  const bx = x - DIPOL_D;
+  const ra = Math.max(1e-6, Math.hypot(ax, y) ** 3);
+  const rb = Math.max(1e-6, Math.hypot(bx, y) ** 3);
+  return [ax / ra - bx / rb, y / ra - y / rb];
+}
+
+/** Midpoint steps along the field, or across it (`quer`) for an equipotential. */
+function dipolSpur(x0: number, y0: number, quer: boolean): Array<[number, number]> {
+  const h = 2;
+  const richtung = (x: number, y: number): [number, number] => {
+    const [ex, ey] = dipolFeld(x, y);
+    const n = Math.hypot(ex, ey) || 1;
+    return quer ? [-ey / n, ex / n] : [ex / n, ey / n];
+  };
+  const pts: Array<[number, number]> = [[x0, y0]];
+  let x = x0;
+  let y = y0;
+  for (let i = 0; i < 500; i++) {
+    const [k1x, k1y] = richtung(x, y);
+    const [k2x, k2y] = richtung(x + (k1x * h) / 2, y + (k1y * h) / 2);
+    x += k2x * h;
+    y += k2y * h;
+    pts.push([x, y]);
+    if (x < DIPOL_RAND.xMin || x > DIPOL_RAND.xMax || y < DIPOL_RAND.yMin || y > DIPOL_RAND.yMax) break;
+    if (!quer && Math.hypot(x - DIPOL_D, y) < LADUNG_R) break;
+    if (quer && i > 10 && Math.hypot(x - x0, y - y0) < h) break;
+  }
+  return pts;
+}
+
+function berechneDipolBild(): { linien: string[]; pfeile: string[]; aequi: string[] } {
+  const alsText = (pts: Array<[number, number]>) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const linien: string[] = [];
+  const pfeile: string[] = [];
+  for (const grad of [0, 40, 75, 105, 122, 150]) {
+    for (const vz of grad === 0 ? [1] : [1, -1]) {
+      const a = (grad * Math.PI) / 180;
+      const pts = dipolSpur(-DIPOL_D + LADUNG_R * Math.cos(a), vz * LADUNG_R * Math.sin(a), false);
+      linien.push(alsText(pts));
+      const [ex, ey] = pts[pts.length - 1];
+      const kommtAn = Math.hypot(ex - DIPOL_D, ey) < LADUNG_R + 1;
+      // A line that leaves the frame comes back mirrored on the side of the − charge.
+      if (!kommtAn) linien.push(alsText(pts.map(([x, y]): [number, number] => [-x, y])));
+      const m = Math.floor(pts.length * (kommtAn ? 0.5 : 0.6));
+      if (m >= 2 && m + 2 < pts.length) {
+        pfeile.push(pfeilPolygon(pts[m - 2][0], pts[m - 2][1], pts[m + 2][0], pts[m + 2][1], 5));
+      }
+    }
+  }
+  const aequi: string[] = [];
+  for (const abstand of [10, 20, 38]) {
+    const pts = dipolSpur(-DIPOL_D - abstand, 0, true);
+    aequi.push(alsText(pts));
+    aequi.push(alsText(pts.map(([x, y]): [number, number] => [-x, y])));
+  }
+  return { linien, pfeile, aequi };
+}
+
+const DIPOL_BILD = berechneDipolBild();
 
 function Feldlinien2dKachel({ variante, parameter, kontext }: KachelProps) {
   const [modus, setModus] = useState<"punkt" | "dipol">(() =>
@@ -764,7 +871,7 @@ function Feldlinien2dKachel({ variante, parameter, kontext }: KachelProps) {
           <circle cx="230" cy="66" r="6" fill="var(--muted)" />
         </svg>
         <div className="cw-formel-kasten">
-          <Text text="$|\vec{E}_{\text{Punkt}}| \propto \frac{1}{r^2}, \qquad |\vec{E}_{\text{Dipol}}| \propto \frac{1}{r^3}$" />
+          <Text text="$|\vec{E}_{\text{Punkt}}| \propto \frac{1}{r^2}, \qquad |\vec{E}_{\text{Dipol}}| \propto \frac{1}{r^3} \;(r \gg d)$" />
         </div>
       </div>
     );
@@ -772,17 +879,23 @@ function Feldlinien2dKachel({ variante, parameter, kontext }: KachelProps) {
 
   const cx = 114;
   const cy = 84;
+  // Both laws relative to their value at r = 1, so the bars compare only how fast the field drops.
   const ePunkt = 1 / (rDist * rDist);
-  const eDipol = 0.7 / (rDist * rDist * rDist);
+  const eDipol = 1 / (rDist * rDist * rDist);
   const eAkt = modus === "punkt" ? ePunkt : eDipol;
-  const pxProbe = cx + 22 + ((rDist - 1.0) / 1.8) * 84;
-  const fLen = Math.max(12, Math.min(44, eAkt * 42));
+  const rPx = 24 * rDist;
+  const fLen = Math.max(11, eAkt * 40);
+  // The force points along the field at the probe: radially for the point charge,
+  // and from + to − (parallel to the axis) on the mid-plane of the dipole.
+  const [ux, uy] = modus === "punkt" ? [Math.cos(Math.PI / 7.2), -Math.sin(Math.PI / 7.2)] : [1, 0];
+  const probeX = modus === "punkt" ? cx + ux * rPx : cx;
+  const probeY = modus === "punkt" ? cy + uy * rPx : cy - rPx;
 
   return (
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={modus === "punkt" ? `$|\\vec{E}| \\propto \\frac{1}{r^2}$` : `$|\\vec{E}| \\propto \\frac{1}{r^3}$`} />
+          <Text text={modus === "punkt" ? `$|\\vec{E}| \\propto \\frac{1}{r^2}$` : `$|\\vec{E}| \\propto \\frac{1}{r^3}\\;(r \\gg d)$`} />
         </strong>
         <div className="cw-tags" onClick={stoppEvent}>
           <button
@@ -811,7 +924,8 @@ function Feldlinien2dKachel({ variante, parameter, kontext }: KachelProps) {
         <rect x="4" y="4" width="332" height="157" rx="6" fill="var(--sheet)" />
         {modus === "punkt" ? (
           <>
-            {[28, 52, 76].map((rad) => (
+            {/* Equal potential steps (Φ ∝ 1/r): the circles move apart towards the outside. */}
+            {[24, 36, 72].map((rad) => (
               <circle key={rad} cx={cx} cy={cy} r={rad} fill="none" stroke="var(--rule-stark)" strokeWidth="1.1" strokeDasharray="3 3" />
             ))}
             {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
@@ -829,56 +943,48 @@ function Feldlinien2dKachel({ variante, parameter, kontext }: KachelProps) {
             <text x={cx} y={cy + 3.5} textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--on-accent)">+</text>
           </>
         ) : (
-          <>
-            <line x1={cx} y1="12" x2={cx} y2="154" stroke="var(--rule-stark)" strokeWidth="1.1" strokeDasharray="4 3" />
-            {[16, 40, 82].map((yc) => {
-              const d = 36;
-              const r = Math.hypot(d, yc);
-              return (
-                <g key={yc}>
-                  <path d={`M ${cx - d} ${cy} A ${r} ${r} 0 0 1 ${cx + d} ${cy}`} fill="none" stroke="var(--accent)" strokeWidth="1.4" />
-                  <path d={`M ${cx - d} ${cy} A ${r} ${r} 0 0 0 ${cx + d} ${cy}`} fill="none" stroke="var(--accent)" strokeWidth="1.4" />
-                </g>
-              );
-            })}
-            <line x1={cx - 36} y1={cy} x2={cx + 36} y2={cy} stroke="var(--accent)" strokeWidth="1.6" />
-            {[1.6, 2.4].map((k) => {
-              const d = 36;
-              const off = (d * (k * k + 1)) / (k * k - 1);
-              const rad = (2 * d * k) / (k * k - 1);
-              return (
-                <g key={k}>
-                  <circle cx={cx - off} cy={cy} r={rad} fill="none" stroke="var(--rule-stark)" strokeWidth="1" strokeDasharray="3 3" />
-                  <circle cx={cx + off} cy={cy} r={rad} fill="none" stroke="var(--rule-stark)" strokeWidth="1" strokeDasharray="3 3" />
-                </g>
-              );
-            })}
-            <circle cx={cx - 36} cy={cy} r="8.5" fill="var(--bad)" />
-            <text x={cx - 36} y={cy + 3.5} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--on-accent)">+</text>
-            <circle cx={cx + 36} cy={cy} r="8.5" fill="var(--x1)" />
-            <text x={cx + 36} y={cy + 3.5} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--on-accent)">−</text>
-          </>
+          <g transform={`translate(${cx} ${cy})`}>
+            {/* Mid-plane: Φ = 0 there, although the field is not zero. */}
+            <line x1="0" y1={DIPOL_RAND.yMin} x2="0" y2={DIPOL_RAND.yMax} stroke="var(--rule-stark)" strokeWidth="1.1" strokeDasharray="3 3" />
+            <text x="6" y={DIPOL_RAND.yMax - 2} fontSize="8.4" fill="var(--muted)">Φ = 0</text>
+            {DIPOL_BILD.aequi.map((pts, idx) => (
+              <polyline key={idx} points={pts} fill="none" stroke="var(--rule-stark)" strokeWidth="1" strokeDasharray="3 3" />
+            ))}
+            {DIPOL_BILD.linien.map((pts, idx) => (
+              <polyline key={idx} points={pts} fill="none" stroke="var(--accent)" strokeWidth="1.4" />
+            ))}
+            {DIPOL_BILD.pfeile.map((pts, idx) => (
+              <polygon key={idx} points={pts} fill="var(--accent)" />
+            ))}
+            <circle cx={-DIPOL_D} cy="0" r={LADUNG_R} fill="var(--bad)" />
+            <text x={-DIPOL_D} y="3.5" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--on-accent)">+</text>
+            <circle cx={DIPOL_D} cy="0" r={LADUNG_R} fill="var(--x1)" />
+            <text x={DIPOL_D} y="3.5" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--on-accent)">−</text>
+          </g>
         )}
+        <text x="12" y="155" fontSize="8.4" fill="var(--muted)">- - Äquipotential</text>
 
-        {/* Probeladung +q0 und Kraftpfeil */}
-        <line x1={pxProbe} y1={cy - 30} x2={pxProbe + fLen} y2={cy - 30} stroke="var(--ok)" strokeWidth="2.3" />
-        <polygon points={pfeilPolygon(pxProbe, cy - 30, pxProbe + fLen, cy - 30, 5.5)} fill="var(--ok)" />
-        <circle cx={pxProbe} cy={cy - 30} r="4" fill="var(--ok)" stroke="var(--sheet)" strokeWidth="1.2" />
-        <text x={pxProbe} y={cy - 38} fontSize="8.8" fontWeight="600" fill="var(--ok)">+q₀</text>
+        {/* Probeladung +q0 und Kraftpfeil entlang des Felds */}
+        <line x1={probeX} y1={probeY} x2={probeX + ux * fLen} y2={probeY + uy * fLen} stroke="var(--ok)" strokeWidth="2.3" />
+        <polygon points={pfeilPolygon(probeX, probeY, probeX + ux * fLen, probeY + uy * fLen, 5.5)} fill="var(--ok)" />
+        <circle cx={probeX} cy={probeY} r="4" fill="var(--ok)" stroke="var(--sheet)" strokeWidth="1.2" />
+        <text x={probeX - 7} y={probeY + 3} textAnchor="end" fontSize="8.8" fontWeight="600" fill="var(--ok)">+q₀</text>
 
         {/* Vergleichskasten rechts: 1/r² vs 1/r³ */}
-        <rect x="224" y="12" width="108" height="80" rx="6" fill="var(--paper)" stroke="var(--rule)" />
-        <text x="232" y="26" fontSize="8.8" fontWeight="600" fill="var(--ink)">Abnahme bei r={rDist.toFixed(1)}</text>
-        <text x="232" y="44" fontSize="8.4" fill="var(--x1)">Punkt (r⁻²): {ePunkt.toFixed(2)}</text>
-        <rect x="232" y="48" width="90" height="5" rx="2.5" fill="var(--faint)" />
-        <rect x="232" y="48" width={Math.min(90, Math.max(3, ePunkt * 82))} height="5" rx="2.5" fill="var(--x1)" />
-        <text x="232" y="68" fontSize="8.4" fill="var(--due)">Dipol (r⁻³): {eDipol.toFixed(2)}</text>
-        <rect x="232" y="72" width="90" height="5" rx="2.5" fill="var(--faint)" />
-        <rect x="232" y="72" width={Math.min(90, Math.max(3, eDipol * 82))} height="5" rx="2.5" fill="var(--due)" />
+        <rect x="224" y="12" width="108" height="94" rx="6" fill="var(--paper)" stroke="var(--rule)" />
+        <text x="232" y="26" fontSize="8.8" fontWeight="600" fill="var(--ink)">Feld bei r = {de(rDist)}</text>
+        <text x="232" y="38" fontSize="7.8" fill="var(--muted)">bezogen auf r = 1</text>
+        <text x="232" y="54" fontSize="8.4" fill="var(--x1)">Punkt (r⁻²): {de(ePunkt, 2)}</text>
+        <rect x="232" y="58" width="90" height="5" rx="2.5" fill="var(--faint)" />
+        <rect x="232" y="58" width={Math.max(3, ePunkt * 90)} height="5" rx="2.5" fill="var(--x1)" />
+        <text x="232" y="78" fontSize="8.4" fill="var(--due)">Dipol (r⁻³): {de(eDipol, 2)}</text>
+        <rect x="232" y="82" width="90" height="5" rx="2.5" fill="var(--faint)" />
+        <rect x="232" y="82" width={Math.max(3, eDipol * 90)} height="5" rx="2.5" fill="var(--due)" />
+        <text x="232" y="100" fontSize="8" fill="var(--ink)">Dipol/Punkt = 1/r = {de(1 / rDist, 2)}</text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Abstand <Text text="$r$" /> der Probeladung:</strong> {rDist.toFixed(1)}</>}
+          label={<><strong>Abstand <Text text="$r$" /> der Probeladung:</strong> {de(rDist)}</>}
           value={rDist}
           min={1.0}
           max={2.8}
@@ -937,22 +1043,30 @@ function Feld3dKachel({ variante, parameter }: KachelProps) {
           </div>
           <div className="cw-3d-mathe-zeile">
             <Text
-              text={`$E(r) = \\frac{\\lambda}{2\\pi\\varepsilon_0 r} \\propto \\frac{1}{${radius.toFixed(1)}} = ${eBetrag.toFixed(2)}$`}
+              text={`$E(r) = \\frac{\\lambda}{2\\pi\\varepsilon_0 r} = \\frac{1}{${deTex(radius)}} = ${deTex(eBetrag, 2)}$`}
             />
           </div>
           <div className="cw-3d-mathe-meta">
             <span>
-              <Text text={`$A_{\\text{Mantel}} = ${mantel.toFixed(1)}$`} />
+              <Text text={`$A_{\\text{Mantel}} = 2\\pi r L = ${deTex(mantel)}$`} />
             </span>
             <span>
-              <Text text={`$\\Phi_E = ${fluss.toFixed(1)}$ (konstant!)`} />
+              <Text text={`$\\Phi_E = E \\cdot A = ${deTex(fluss)}$ (konstant!)`} />
+            </span>
+          </div>
+          <div className="cw-3d-mathe-meta">
+            <span>
+              <Text text="$A \propto r$ und $E \propto \tfrac{1}{r}$: $\Phi_E$ hängt nicht von $r$ ab." />
+            </span>
+            <span className="cw-muted">
+              <Text text="Einheiten: $\tfrac{\lambda}{2\pi\varepsilon_0} = 1$" />
             </span>
           </div>
         </div>
       </div>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Zylinderradius <Text text="$r$" />:</strong> {radius.toFixed(1)} (bei <Text text="$L=1{,}6$" />)</>}
+          label={<><strong>Zylinderradius <Text text="$r$" />:</strong> {de(radius)} (bei <Text text="$L=1{,}6$" />)</>}
           value={radius}
           min={0.5}
           max={2.0}
@@ -1025,7 +1139,7 @@ function KoordinatenElementKachel({ variante, parameter }: KachelProps) {
           <Text text={`$dV = r^2\\sin(${theta}^\\circ)\\,dr\\,d\\theta\\,d\\varphi$`} />
         </strong>
         <span className="cw-klein cw-text-warn">
-          <Text text={`$\\sin\\theta = ${sinT.toFixed(2)}$`} />
+          <Text text={`$\\sin\\theta = ${deTex(sinT, 2)}$`} />
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Kugelkoordinaten-Volumenelement mit farbcodierten Kanten">
@@ -1075,15 +1189,18 @@ function KoordinatenElementKachel({ variante, parameter }: KachelProps) {
         <text x={Math.min(182, pAll.x + 4)} y={Math.max(20, pAll.y + 2)} fontSize="8.8" fontWeight="700" fill="var(--due)">r·sinθ·dφ</text>
 
         {/* Farbcodierte Produkt-Box rechts */}
-        <rect x="218" y="14" width="114" height="82" rx="6" fill="var(--paper)" stroke="var(--rule)" />
+        <rect x="218" y="14" width="114" height="114" rx="6" fill="var(--paper)" stroke="var(--rule)" />
         <text x="226" y="30" fontSize="9.2" fontWeight="600" fill="var(--ink)">3 Kanten von dV:</text>
         <text x="226" y="48" fontSize="9.2" fontWeight="600" fill="var(--accent)">• dr (radial)</text>
         <text x="226" y="64" fontSize="9.2" fontWeight="600" fill="var(--ok)">• r·dθ (polar)</text>
-        <text x="226" y="80" fontSize="9.2" fontWeight="600" fill="var(--due)">• r·sinθ·dφ</text>
+        <text x="226" y="80" fontSize="9.2" fontWeight="600" fill="var(--due)">• r·sinθ·dφ (azimutal)</text>
+        <line x1="226" y1="88" x2="324" y2="88" stroke="var(--rule)" strokeWidth="1" />
+        <text x="226" y="102" fontSize="9.2" fontWeight="600" fill="var(--ink)">Produkt = dV</text>
+        <text x="226" y="118" fontSize="8.4" fill="var(--muted)">Am Pol (θ = 0): dV = 0</text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Polarwinkel <Text text="$\theta$" />:</strong> {theta}° (<Text text={`$\\sin\\theta = ${sinT.toFixed(2)}$`} />)</>}
+          label={<><strong>Polarwinkel <Text text="$\theta$" />:</strong> {theta}° (<Text text={`$\\sin\\theta = ${deTex(sinT, 2)}$`} />)</>}
           value={theta}
           min={20}
           max={80}
@@ -1154,7 +1271,7 @@ function WellePhaseKachel({ variante, parameter }: KachelProps) {
             ? "\\frac{3\\pi}{2}"
             : phiPi === 2
               ? "2\\pi"
-              : `${phiPi.toFixed(1)}\\pi`;
+              : `${deTex(phiPi)}\\pi`;
 
   const w1: string[] = [];
   const w2: string[] = [];
@@ -1173,7 +1290,7 @@ function WellePhaseKachel({ variante, parameter }: KachelProps) {
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$\\Delta\\varphi = ${piTex},\\quad A_{\\text{res}} = ${aRes.toFixed(2)}$`} />
+          <Text text={`$\\Delta\\varphi = ${piTex},\\quad A_{\\text{res}} = 2\\,|\\cos\\tfrac{\\Delta\\varphi}{2}| = ${deTex(aRes, 2)}$`} />
         </strong>
         <span className={`cw-pille ${statusKlasse}`}>{statusText}</span>
       </div>
@@ -1187,6 +1304,10 @@ function WellePhaseKachel({ variante, parameter }: KachelProps) {
         <polyline points={w1.join(" ")} fill="none" stroke="var(--x1)" strokeWidth="1.5" strokeDasharray="4 3" />
         <polyline points={w2.join(" ")} fill="none" stroke="var(--due)" strokeWidth="1.5" strokeDasharray="4 3" />
         <polyline points={wSum.join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
+        {/* Path difference: one full wavelength per 2π of phase. */}
+        <text x="20" y="156" fontSize="9" fontWeight="600" fill="var(--ink)">
+          Gangunterschied Δs = Δφ/2π · λ = {de(phiPi / 2, 2)} λ
+        </text>
       </svg>
       <div className="cw-zeile-abstand" onClick={stoppEvent}>
         <ReglerFeld
@@ -1284,7 +1405,7 @@ function PhasorKomplexKachel({ variante, parameter }: KachelProps) {
           <Text text={`$z = e^{i\\,${deg}^\\circ}$`} />
         </strong>
         <span className="cw-klein cw-text-ok">
-          <Text text={`$\\operatorname{Re}(z) = \\cos(${deg}^\\circ) = ${cosVal.toFixed(2)}$`} />
+          <Text text={`$\\operatorname{Re}(z) = \\cos(${deg}^\\circ) = ${deTex(cosVal, 2)}$`} />
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Rotierender Phasor gekoppelt mit seinem Realteil cos(ωt)">
@@ -1323,7 +1444,7 @@ function PhasorKomplexKachel({ variante, parameter }: KachelProps) {
         <line x1={wx} y1={cy} x2={wx} y2={wyCos} stroke="var(--ok)" strokeWidth="2.8" />
         <circle cx={wx} cy={wyCos} r="4.5" fill="var(--ok)" stroke="var(--sheet)" strokeWidth="1.3" />
         <text x={Math.min(316, wx + 6)} y={wyCos < cy ? wyCos - 6 : wyCos + 12} fontSize="9" fontWeight="600" fill="var(--ok)">
-          {cosVal.toFixed(2)}
+          {de(cosVal, 2)}
         </text>
 
         {/* Zeigerpfeil */}

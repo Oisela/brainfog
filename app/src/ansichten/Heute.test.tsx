@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Bereit, FachZeile, Heute as HeuteDaten, Todo, VaultSummary } from "../api";
+import type { VorlesungHeute as VorlesungHeuteDaten } from "../../../typen/VorlesungHeute";
 import type { AnsichtId } from "../layout/ansichten";
 import { NavigationKontext, type FachZiel, type LernZiel, type Navigation } from "../layout/navigation";
 import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
@@ -45,6 +47,7 @@ const zustand = vi.hoisted(() => ({
   abgehakt: [] as string[],
   geladen: 0,
   vergessen: 3,
+  vorlesung: null as VorlesungHeuteDaten | null,
 }));
 
 vi.mock("../api", async (original) => ({
@@ -59,6 +62,7 @@ vi.mock("../api", async (original) => ({
   }),
   faecherBereit: vi.fn(async () => zustand.bereit),
   vergessenAnzahl: vi.fn(async () => zustand.vergessen),
+  vorlesungHeute: vi.fn(async () => zustand.vorlesung as never),
   todoAnlegen: vi.fn(async (text: string, bis: string | null, fach: string | null): Promise<Todo> => {
     zustand.angelegt.push([text, bis, fach]);
     zustand.heute!.fristen.push(frist(`T-${zustand.angelegt.length}`, "todo", text, bis!, 30));
@@ -138,6 +142,7 @@ const licht = (titel: string) => [...wurzel.querySelectorAll<HTMLElement>(".lk-l
 
 function basisZustand() {
   zustand.vergessen = 3;
+  zustand.vorlesung = null;
   zustand.faecher = [T3, OPTIK, T4, VORBEI, OHNE];
   zustand.fehler = null;
   zustand.heute = {
@@ -399,6 +404,44 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     await absenden();
     expect(zustand.angelegt).toEqual([["Blatt 10 abgeben", "2027-01-12", "F-T3"]]);
     expect(abschnitt("home-fristen").textContent).toContain("Blatt 10 abgeben");
+    expect(fristen.querySelector(".home-frist-form")).toBeNull();
+  });
+
+  it("closes FristNeu after saving, via Abbrechen, and via Escape without dropping out (#1734)", async () => {
+    basisZustand();
+    await zeige();
+    const fristen = abschnitt("home-fristen");
+
+    await act(async () => knopfIn(fristen, "+ Frist").click());
+    expect(fristen.querySelector(".home-frist-form")).not.toBeNull();
+    const eingabe = () => fristen.querySelector<HTMLInputElement>('[data-testid="frist-eingabe"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(eingabe(), "Abzubrechende Frist");
+      eingabe().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopfIn(fristen.querySelector<HTMLElement>(".home-frist-form")!, "Abbrechen").click());
+    expect(fristen.querySelector(".home-frist-form")).toBeNull();
+    expect(zustand.angelegt).toEqual([]);
+
+    // Reopening starts clean and closes via Escape with preventDefault().
+    await act(async () => knopfIn(fristen, "+ Frist").click());
+    expect(eingabe().value).toBe("");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(eingabe(), "Mit Esc abbrechen");
+      eingabe().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => {
+      eingabe().dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(fristen.querySelector(".home-frist-form")).toBeNull();
+
+    // Clicking an empty calendar day opens FristNeu, and Abbrechen closes it too.
+    await act(async () => fristen.querySelector<HTMLButtonElement>('button[aria-label="20. 12."]')!.click());
+    expect(fristen.querySelector(".home-frist-form")).not.toBeNull();
+    await act(async () => knopfIn(fristen.querySelector<HTMLElement>(".home-frist-form")!, "Abbrechen").click());
+    expect(fristen.querySelector(".home-frist-form")).toBeNull();
   });
 
   it("shows the year as the line of all weeks, without a list, and a week to pick in the head (NO5)", async () => {
@@ -457,7 +500,7 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(geoeffnet).toEqual([{ fach: "F-OP" }]);
     // PP3: per subject the evaluation of its past exams, in the tab „Prüfung“.
     await act(async () => pruefungen.querySelector<HTMLButtonElement>('[aria-label="Optik: Prüfungen auswerten"]')!.click());
-    expect(geoeffnet.at(-1)).toEqual({ fach: "F-OP", reiter: "probe" });
+    expect(geoeffnet.at(-1)).toEqual({ fach: "F-OP", reiter: "probe", bereich: "auswertung" });
   });
 
   it("keeps Eingang and cards for today one level down", async () => {
@@ -563,6 +606,22 @@ describe("Heute: Vergessenes holen am Abend (KW14b)", () => {
     await zeige();
     expect(knopf()).toBeNull();
   });
+
+  it("places the evening lecture card inside .home-aufbau before .home-gitter instead of pinned outside (#1734)", async () => {
+    um(19);
+    basisZustand();
+    zustand.vorlesung = { gesagt: false, quelle: "keine", offene_marker: 0, punkte: [] };
+    await zeige();
+    const karte = abschnitt("vorlesung-heute");
+    const aufbau = wurzel.querySelector<HTMLElement>(".home-aufbau")!;
+    const gitter = aufbau.querySelector<HTMLElement>(".home-gitter")!;
+    expect(karte).not.toBeNull();
+    expect(karte.closest(".home-aufbau")).toBe(aufbau);
+    expect(Boolean(karte.compareDocumentPosition(gitter) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const homeCss = readFileSync("src/tag/home.css", "utf8");
+    expect(homeCss).toMatch(/\.ansicht\.heute \.home-aufbau:has\(> \.heute-vorlesung\) > \.home-gitter\s*\{[^}]*min-height:\s*0;/);
+  });
 });
 
 describe("Home: datierte Wochen-Punkte nicht doppelt (WP1)", () => {
@@ -579,5 +638,38 @@ describe("Home: datierte Wochen-Punkte nicht doppelt (WP1)", () => {
     );
     expect(treffer).toHaveLength(1);
     expect(wurzel.querySelector(".home-fest")?.textContent ?? "").not.toContain("Blatt 3 · 3.1");
+  });
+});
+
+describe("Home: Fristen-Detail & + Frist scrollen in den sichtbaren Bereich (#1698)", () => {
+  it("scrolls the deadline detail into view when selecting a calendar day or clicking + Frist", async () => {
+    basisZustand();
+    zustand.heute!.fristen = [
+      frist("B-1", "blatt", "QM Blatt 1 (Test)", "2026-12-15", 4, { fach: "F-T3", fach_titel: "T3", fertig: 1, gesamt: 4 }),
+    ];
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      await zeige();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      const tagKnopf = [...wurzel.querySelectorAll<HTMLButtonElement>(".home-kal-tag")].find((b) =>
+        b.getAttribute("aria-label")?.startsWith("15. 12."),
+      )!;
+      await act(async () => tagKnopf.click());
+      expect(wurzel.querySelector('[data-testid="frist-detail"]')).not.toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+      scrollIntoView.mockClear();
+      await act(async () => tagKnopf.click());
+      expect(wurzel.querySelector('[data-testid="frist-detail"]')).toBeNull();
+
+      await act(async () => knopfIn(abschnitt("home-fristen"), "+ Frist").click());
+      expect(wurzel.querySelector(".home-frist-form")).not.toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+    }
   });
 });

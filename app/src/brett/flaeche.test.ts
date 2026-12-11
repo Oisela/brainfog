@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateiKachel, einrasten, gruppeLegen, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 
 describe("Gruppen und Einrasten (0.8.9, A6)", () => {
   it("counts a tile wholly inside the frame as part of the group, never the group itself", () => {
@@ -49,5 +49,24 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     const andere = [{ x: 157, y: 300, b: 50, h: 50 }];
     expect(einrasten(k, 53, 17, andere, { raster: true, objekte: true })).toEqual([57, 0]);
     expect(einrasten(k, 53, 17, andere, { raster: false, objekte: true })).toEqual([57, 17]);
+  });
+
+  it("AT1673: distinguishes prepared solution sheets from unprepared growing ones", () => {
+    expect(istVorbereitetesBlatt({})).toBe(false);
+    expect(istVorbereitetesBlatt({ ausschnitte: [] })).toBe(false);
+    expect(istVorbereitetesBlatt({ aufgabe: "1" })).toBe(true);
+    expect(istVorbereitetesBlatt({ angabe: "a) Berechne …" })).toBe(true);
+    expect(istVorbereitetesBlatt({ ausschnitte: [{}] })).toBe(true);
+    const verdeckt = { querySelector: (s: string) => (s === ".lb-verdeckt" ? ({} as Element) : null) } as unknown as ParentNode;
+    const offen = { querySelector: () => null } as unknown as ParentNode;
+    expect(istVorbereitetesBlatt({}, verdeckt)).toBe(true);
+    expect(istVorbereitetesBlatt({}, offen)).toBe(false);
+  });
+
+  it("AT1673: once loaded, only lines with schicht or covered bars count as prepared", () => {
+    const knoten = (...treffer: string[]) => ({ querySelector: (s: string) => (treffer.includes(s) ? ({} as Element) : null) }) as unknown as ParentNode;
+    expect(istVorbereitetesBlatt({ aufgabe: "1", angabe: "a) Berechne …" }, knoten(".lb-titel"))).toBe(false);
+    expect(istVorbereitetesBlatt({ aufgabe: "1" }, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
+    expect(istVorbereitetesBlatt({}, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
   });
 });

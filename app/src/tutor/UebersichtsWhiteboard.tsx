@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import { neueId, tauriBrettApi, type BrettApi, type BrettEreignis } from "../brett/api";
 import { EINHEIT } from "../brett/geometrie";
 import { Text } from "../brett/karten";
 import { eigenerText } from "../brett/stand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { eigeneFormel, strich, type Werkzeug } from "../brett/werkzeug";
+import { strukturBus, type WbNotiz, type WbPfeil, type WbSpur } from "./strukturBus";
 
 export interface WbKachelItem {
   id: string;
@@ -27,33 +28,57 @@ export interface WbKante {
   label?: string;
 }
 
-interface WbSpur {
-  id: string;
-  art: "stift" | "zeigen";
-  punkte: Array<{ x: number; y: number }>;
-}
-
-interface WbPfeil {
-  id: string;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-interface WbNotiz {
-  id: string;
-  art: "text" | "formel";
-  x: number;
-  y: number;
-  inhalt: string;
-}
-
 interface WbSnapshot {
   pos: Record<string, { x: number; y: number }>;
   spuren: WbSpur[];
   pfeile: WbPfeil[];
   notizen: WbNotiz[];
+}
+
+function mergePos(
+  items: readonly WbKachelItem[],
+  gespeichert?: Record<string, { x: number; y: number }>,
+): Record<string, { x: number; y: number }> {
+  return Object.fromEntries(items.map((it) => [it.id, gespeichert?.[it.id] ?? { x: it.x, y: it.y }]));
+}
+
+function kantenGeometrie(
+  pa: { x: number; y: number },
+  aBreite: number,
+  aHoehe: number,
+  pb: { x: number; y: number },
+  bBreite: number,
+  bHoehe: number,
+): { d: string; labelX: number; labelY: number } {
+  if (pb.y >= pa.y + aHoehe) {
+    const ax = pa.x + aBreite / 2;
+    const ay = pa.y + aHoehe;
+    const bx = pb.x + bBreite / 2;
+    const by = pb.y;
+    const my = (ay + by) / 2;
+    return { d: `M ${ax} ${ay} L ${ax} ${my} L ${bx} ${my} L ${bx} ${by}`, labelX: (ax + bx) / 2, labelY: my };
+  }
+  if (pa.y >= pb.y + bHoehe) {
+    const ax = pa.x + aBreite / 2;
+    const ay = pa.y;
+    const bx = pb.x + bBreite / 2;
+    const by = pb.y + bHoehe;
+    const my = (ay + by) / 2;
+    return { d: `M ${ax} ${ay} L ${ax} ${my} L ${bx} ${my} L ${bx} ${by}`, labelX: (ax + bx) / 2, labelY: my };
+  }
+  const ay = pa.y + Math.min(120, aHoehe / 2);
+  const by = pb.y + Math.min(120, bHoehe / 2);
+  let ax = pa.x + aBreite / 2;
+  let bx = pb.x + bBreite / 2;
+  if (pb.x >= pa.x + aBreite) {
+    ax = pa.x + aBreite;
+    bx = pb.x;
+  } else if (pa.x >= pb.x + bBreite) {
+    ax = pa.x;
+    bx = pb.x + bBreite;
+  }
+  const mx = (ax + bx) / 2;
+  return { d: `M ${ax} ${ay} L ${mx} ${ay} L ${mx} ${by} L ${bx} ${by}`, labelX: mx, labelY: (ay + by) / 2 };
 }
 
 const WERKZEUGE: ReadonlyArray<{ w: Werkzeug; name: string; symbol: SymbolName; tipp?: string }> = [
@@ -65,6 +90,14 @@ const WERKZEUGE: ReadonlyArray<{ w: Werkzeug; name: string; symbol: SymbolName; 
   { w: "verbinden", name: "Verbinden", symbol: "verbinden", tipp: "Pfeil von einem Punkt zum anderen ziehen" },
   { w: "radierer", name: "Radierer", symbol: "radierer", tipp: "eigene Striche, Pfeile oder Notizen anklicken zum Löschen" },
 ];
+
+function fangeZeiger(el: Element | null | undefined, pointerId: number): void {
+  try {
+    el?.setPointerCapture?.(pointerId);
+  } catch {
+    // WebKit / synthetic pointers may throw NotFoundError on inactive pointer IDs.
+  }
+}
 
 function svgPfad(punkte: ReadonlyArray<{ x: number; y: number }>): string {
   if (punkte.length === 0) return "";
@@ -100,6 +133,9 @@ export function UebersichtsWhiteboard({
   api?: Pick<BrettApi, "anhaengen">;
 }) {
   const flaecheRef = useRef<HTMLDivElement>(null);
+  const kachelRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const hatGesteuertRef = useRef(false);
+  const speicherKey = `${modus}:${brettId ?? "lokal"}`;
   const schreibeBrett = useCallback(
     (ereignis: BrettEreignis | null) => {
       if (!brettId || !ereignis) return;
@@ -109,12 +145,13 @@ export function UebersichtsWhiteboard({
   );
   const [werkzeug, setWerkzeug] = useState<Werkzeug>("schieben");
   const [cam, setCam] = useState<{ x: number; y: number; zoom: number }>({ x: 32, y: 28, zoom: 0.65 });
+  const [hoehen, setHoehen] = useState<Record<string, number>>({});
   const [pos, setPos] = useState<Record<string, { x: number; y: number }>>(() =>
-    Object.fromEntries(items.map((it) => [it.id, { x: it.x, y: it.y }])),
+    mergePos(items, strukturBus.wbStand(speicherKey)?.pos),
   );
-  const [spuren, setSpuren] = useState<WbSpur[]>([]);
-  const [pfeile, setPfeile] = useState<WbPfeil[]>([]);
-  const [notizen, setNotizen] = useState<WbNotiz[]>([]);
+  const [spuren, setSpuren] = useState<WbSpur[]>(() => strukturBus.wbStand(speicherKey)?.spuren ?? []);
+  const [pfeile, setPfeile] = useState<WbPfeil[]>(() => strukturBus.wbStand(speicherKey)?.pfeile ?? []);
+  const [notizen, setNotizen] = useState<WbNotiz[]>(() => strukturBus.wbStand(speicherKey)?.notizen ?? []);
   const [verlauf, setVerlauf] = useState<WbSnapshot[]>([]);
   const [aktSpur, setAktSpur] = useState<WbSpur | null>(null);
   const [aktPfeil, setAktPfeil] = useState<WbPfeil | null>(null);
@@ -128,13 +165,37 @@ export function UebersichtsWhiteboard({
   // Sync new item ids if board switches between Lektion and Übung
   useEffect(() => {
     setPos((alt) => {
-      const neu: Record<string, { x: number; y: number }> = {};
-      for (const it of items) {
-        neu[it.id] = alt[it.id] ?? { x: it.x, y: it.y };
-      }
-      return neu;
+      const keysGleich =
+        items.length === Object.keys(alt).length &&
+        items.every((it) => Object.prototype.hasOwnProperty.call(alt, it.id));
+      if (keysGleich) return alt;
+      return mergePos(items, alt);
     });
   }, [items]);
+
+  // Persist user strokes, arrows, notes & tile positions across mode switches (e.g. "← Zurück in Lektion", #1693).
+  const loadedKeyRef = useRef(speicherKey);
+  useEffect(() => {
+    if (loadedKeyRef.current !== speicherKey) {
+      loadedKeyRef.current = speicherKey;
+      const gespeichert = strukturBus.wbStand(speicherKey);
+      setPos(mergePos(items, gespeichert?.pos));
+      setSpuren(gespeichert?.spuren ?? []);
+      setPfeile(gespeichert?.pfeile ?? []);
+      setNotizen(gespeichert?.notizen ?? []);
+      setVerlauf([]);
+      return;
+    }
+    const hatInhalt =
+      spuren.length > 0 ||
+      pfeile.length > 0 ||
+      notizen.length > 0 ||
+      items.some((it) => {
+        const p = pos[it.id];
+        return p && (p.x !== it.x || p.y !== it.y);
+      });
+    strukturBus.setzeWbStand(speicherKey, hatInhalt ? { pos, spuren, pfeile, notizen } : null);
+  }, [speicherKey, items, pos, spuren, pfeile, notizen]);
 
   const merkeSnapshot = useCallback(() => {
     setVerlauf((v) => [...v.slice(-24), { pos: { ...pos }, spuren: [...spuren], pfeile: [...pfeile], notizen: [...notizen] }]);
@@ -152,7 +213,32 @@ export function UebersichtsWhiteboard({
     });
   }, []);
 
-  // Compute bounding box of all tiles and fit cleanly into viewport
+  // Measure real DOM tile heights (world px) so auto-fit & edge routing handle tall solution columns (#1695).
+  const messeHoehen = useCallback(() => {
+    setHoehen((alt) => {
+      let geaendert = false;
+      const neu: Record<string, number> = {};
+      for (const it of items) {
+        const h = kachelRefs.current.get(it.id)?.offsetHeight ?? 0;
+        if (h > 0) neu[it.id] = h;
+        else if (alt[it.id]) neu[it.id] = alt[it.id];
+        if (neu[it.id] !== alt[it.id]) geaendert = true;
+      }
+      if (!geaendert && Object.keys(alt).length === Object.keys(neu).length) return alt;
+      return neu;
+    });
+  }, [items]);
+
+  useLayoutEffect(() => {
+    messeHoehen();
+    if (typeof ResizeObserver === "undefined") return;
+    const beob = new ResizeObserver(messeHoehen);
+    if (flaecheRef.current) beob.observe(flaecheRef.current);
+    for (const knoten of kachelRefs.current.values()) beob.observe(knoten);
+    return () => beob.disconnect();
+  }, [messeHoehen]);
+
+  // Compute bounding box of all tiles using actual DOM heights and fit above the bottom hint bar (#1695).
   const allesZeigen = useCallback(() => {
     const el = flaecheRef.current;
     if (!el || items.length === 0) return;
@@ -164,25 +250,38 @@ export function UebersichtsWhiteboard({
     let maxY = -Infinity;
     for (const it of items) {
       const p = pos[it.id] ?? { x: it.x, y: it.y };
+      const domH = kachelRefs.current.get(it.id)?.offsetHeight ?? 0;
+      const itH = domH > 0 ? domH : hoehen[it.id] ?? 420;
       minX = Math.min(minX, p.x);
       minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x + it.breite);
-      maxY = Math.max(maxY, p.y + 420);
+      maxY = Math.max(maxY, p.y + itH);
     }
-    const weltB = Math.max(400, maxX - minX + 80);
-    const weltH = Math.max(400, maxY - minY + 120);
-    const zoom = Math.max(0.36, Math.min(0.95, Math.min(rect.width / weltB, rect.height / weltH)));
+    const hinweisEl = el.querySelector<HTMLElement>(".sf-wb-echt-hinweis");
+    const hinweisH = hinweisEl && hinweisEl.offsetHeight > 0 ? hinweisEl.offsetHeight + 16 : 44;
+    const obenRand = 20;
+    const nutzB = Math.max(200, rect.width - 48);
+    const nutzH = Math.max(120, rect.height - obenRand - hinweisH);
+    const weltB = Math.max(300, maxX - minX);
+    const weltH = Math.max(300, maxY - minY);
+    const zoom = Math.max(0.2, Math.min(0.95, Math.min(nutzB / weltB, nutzH / weltH)));
     const x = (rect.width - (maxX - minX) * zoom) / 2 - minX * zoom;
-    const y = Math.max(24, (rect.height - (maxY - minY) * zoom) / 2 - minY * zoom);
+    const y = obenRand + Math.max(0, (nutzH - (maxY - minY) * zoom) / 2) - minY * zoom;
     setCam({ x, y, zoom });
-  }, [items, pos]);
+  }, [items, pos, hoehen]);
 
-  // Fit on initial open
+  // Fit on initial open and when settled tile heights update before the user pans/zooms manually.
   useEffect(() => {
-    const t = window.setTimeout(allesZeigen, 40);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    hatGesteuertRef.current = false;
   }, [modus]);
+
+  useEffect(() => {
+    if (hatGesteuertRef.current) return;
+    const t = window.setTimeout(() => {
+      if (!hatGesteuertRef.current) allesZeigen();
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [allesZeigen, modus]);
 
   // Esc resets tool back to pointer (Brainfog standard)
   useEffect(() => {
@@ -210,11 +309,12 @@ export function UebersichtsWhiteboard({
   };
 
   const zoomeUmFaktor = (faktor: number, ankerX?: number, ankerY?: number) => {
+    hatGesteuertRef.current = true;
     const r = flaecheRef.current?.getBoundingClientRect();
     const cx = ankerX ?? (r ? r.width / 2 : 400);
     const cy = ankerY ?? (r ? r.height / 2 : 300);
     setCam((alt) => {
-      const neuZoom = Math.max(0.3, Math.min(1.8, Number((alt.zoom * faktor).toFixed(3))));
+      const neuZoom = Math.max(0.2, Math.min(1.8, Number((alt.zoom * faktor).toFixed(3))));
       const verhaeltnis = neuZoom / alt.zoom;
       return {
         zoom: neuZoom,
@@ -245,14 +345,14 @@ export function UebersichtsWhiteboard({
     // Middle-click or pointer tool on empty background -> pan the whiteboard
     if (e.button === 1 || (werkzeug === "schieben" && !ziel?.closest(".sf-wb-echt-kachel, .sf-wb-notiz"))) {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       ziehRef.current = { art: "pan", startX: e.clientX, startY: e.clientY, camX: cam.x, camY: cam.y };
       return;
     }
 
     if (werkzeug === "stift" || werkzeug === "zeigen") {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
       setAktSpur({ id: neueId(), art: werkzeug, punkte: [p] });
       return;
@@ -260,7 +360,7 @@ export function UebersichtsWhiteboard({
 
     if (werkzeug === "verbinden") {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
       setAktPfeil({ id: neueId(), x1: p.x, y1: p.y, x2: p.x, y2: p.y });
       return;
@@ -292,10 +392,12 @@ export function UebersichtsWhiteboard({
   const beiFlacheMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const z = ziehRef.current;
     if (z?.art === "pan") {
+      hatGesteuertRef.current = true;
       setCam((alt) => ({ ...alt, x: z.camX + (e.clientX - z.startX), y: z.camY + (e.clientY - z.startY) }));
       return;
     }
     if (z?.art === "kachel") {
+      hatGesteuertRef.current = true;
       const dx = (e.clientX - z.startX) / cam.zoom;
       const dy = (e.clientY - z.startY) / cam.zoom;
       setPos((alt) => ({ ...alt, [z.id]: { x: z.origX + dx, y: z.origY + dy } }));
@@ -383,6 +485,17 @@ export function UebersichtsWhiteboard({
 
   const zoomProzent = Math.round(cam.zoom * 100);
   const kartenMap = new Map(items.map((it) => [it.id, it]));
+  const kantenLayout = kanten
+    .map((k) => {
+      const a = kartenMap.get(k.von);
+      const b = kartenMap.get(k.nach);
+      if (!a || !b) return null;
+      const pa = pos[a.id] ?? { x: a.x, y: a.y };
+      const pb = pos[b.id] ?? { x: b.x, y: b.y };
+      const geo = kantenGeometrie(pa, a.breite, hoehen[a.id] ?? 420, pb, b.breite, hoehen[b.id] ?? 420);
+      return { k, ...geo };
+    })
+    .filter((e): e is NonNullable<typeof e> => e !== null);
 
   return (
     <section
@@ -403,7 +516,10 @@ export function UebersichtsWhiteboard({
               type="button"
               className="sf-zoom-wert"
               title="Auf 100 % setzen"
-              onClick={() => setCam((c) => ({ ...c, zoom: 1 }))}
+              onClick={() => {
+                hatGesteuertRef.current = true;
+                setCam((c) => ({ ...c, zoom: 1 }));
+              }}
             >
               {zoomProzent} %
             </button>
@@ -480,32 +596,14 @@ export function UebersichtsWhiteboard({
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" className="sf-wb-pfeil-fill" />
               </marker>
             </defs>
-            {kanten.map((k) => {
-              const a = kartenMap.get(k.von);
-              const b = kartenMap.get(k.nach);
-              if (!a || !b) return null;
-              const pa = pos[a.id] ?? { x: a.x, y: a.y };
-              const pb = pos[b.id] ?? { x: b.x, y: b.y };
-              const ax = pa.x + a.breite / 2;
-              const ay = pa.y + 120;
-              const bx = pb.x + b.breite / 2;
-              const by = pb.y + 120;
-              const mx = (ax + bx) / 2;
-              return (
-                <g key={k.id}>
-                  <path
-                    className="sf-wb-welt-kante"
-                    d={`M ${ax} ${ay} L ${mx} ${ay} L ${mx} ${by} L ${bx} ${by}`}
-                    markerEnd="url(#sf-wb-pfeilspitze)"
-                  />
-                  {k.label && (
-                    <text x={mx} y={(ay + by) / 2 - 8} textAnchor="middle" className="sf-wb-welt-kante-label">
-                      {k.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+            {kantenLayout.map(({ k, d }) => (
+              <path
+                key={k.id}
+                className="sf-wb-welt-kante"
+                d={d}
+                markerEnd="url(#sf-wb-pfeilspitze)"
+              />
+            ))}
           </svg>
 
           {/* Echte vollformatige Kacheln auf der unendlichen Fläche */}
@@ -514,6 +612,10 @@ export function UebersichtsWhiteboard({
             return (
               <article
                 key={it.id}
+                ref={(node) => {
+                  if (node) kachelRefs.current.set(it.id, node);
+                  else kachelRefs.current.delete(it.id);
+                }}
                 data-testid={`wb-karte-${it.id}`}
                 data-wb-gruppe={it.gruppe}
                 className={`sf-wb-echt-kachel${it.hervorgehoben ? " hervorgehoben" : ""}`}
@@ -538,6 +640,21 @@ export function UebersichtsWhiteboard({
               </article>
             );
           })}
+
+          {/* Kantenlabels über den Kacheln in der offenen Lücke, damit kein Text abgeschnitten wird (#1695) */}
+          {kantenLayout.map(({ k, labelX, labelY }) =>
+            k.label ? (
+              <span
+                key={`lbl-${k.id}`}
+                className="sf-wb-kante-label"
+                data-testid={`wb-kante-label-${k.id}`}
+                style={{ left: `${labelX}px`, top: `${labelY}px` }}
+                aria-hidden="true"
+              >
+                {k.label}
+              </span>
+            ) : null,
+          )}
 
           {/* Eigene abgelegte Text- & Formel-Notizen */}
           {notizen.map((n) => (

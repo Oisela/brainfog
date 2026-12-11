@@ -30,7 +30,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       neu: ${{ steps.v.outputs.neu }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: v
         shell: bash
         run: |
@@ -89,7 +89,7 @@ jobs:
           FERTIG: ${{ vars.BRUECKE_FERTIG }}
         run: |
           [ -n "$TOKEN" ] || [ "$FERTIG" = true ] || { echo "::error::Secret RELEASES_TOKEN fehlt in der Umgebung release, die Brücke ins alte Repo ginge verloren (docs/RELEASES.md). Ist die Brücke fertig: Variable BRUECKE_FERTIG=true setzen."; exit 1; }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
         # CI1: apt hung 74 min once (8. 12.); the mirror is sometimes only slow
@@ -99,12 +99,12 @@ jobs:
           echo 'Acquire::Retries "5"; Acquire::http::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf xvfb
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       # No Rust cache: the Rust part is built from scratch (npm's cache holds only lockfile-pinned packages).
       - run: npm ci
         working-directory: app
@@ -153,7 +153,7 @@ jobs:
             10) sed 's/^::warning:://' urteil.txt >aus/hinweise.txt ;;
             *) echo "::error::Kein Installer: Sandbox-Selbsttest (${{ matrix.art }}) nicht bestanden"; exit 1 ;;
           esac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bau-${{ matrix.art }}
           path: aus/
@@ -177,8 +177,8 @@ jobs:
       TAG: v${{ needs.pruefen.outputs.version }}
       ALT: Oisela/lernplattform-releases
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bau-*
           path: bau

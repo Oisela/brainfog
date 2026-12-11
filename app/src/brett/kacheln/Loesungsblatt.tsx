@@ -429,7 +429,7 @@ export function BlattInhalt({
             // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
             druck ? null : <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
           ) : (
-          <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id}>
+          <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id} data-schicht={z.schicht}>
             <div className="lb-haupt">
               <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
             </div>

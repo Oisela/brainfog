@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -106,5 +107,45 @@ describe("Check-out (0.8.20, S1)", () => {
     expect(wurzel.querySelector(".tag-nacht")).not.toBeNull();
     expect(wurzel.textContent).toContain("Bis morgen.");
     expect(wurzel.querySelector("button")).toBeNull();
+  });
+
+  it("gives .tag-seite full shell width when rail is folded and tutor sidebar is open, and keeps Doch noch kurz rein readable (#1692)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "src/design/tokens.css",
+      "src/design/base.css",
+      "src/layout/layout.css",
+      "src/layout/reiter-links.css",
+      "src/tag/tag.css",
+    ]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    wurzel = document.createElement("div");
+    wurzel.innerHTML = `<div class="shell">
+      <aside class="reiter-links reiter-zu"></aside>
+      <main class="hauptbereich"><div id="bis-morgen-host"></div></main>
+      <aside class="hans-unten hans-seite"></aside>
+    </div>`;
+    document.body.appendChild(wurzel);
+    const host = wurzel.querySelector<HTMLElement>("#bis-morgen-host")!;
+    root = createRoot(host);
+    try {
+      await act(async () => root!.render(<BisMorgen onWeiter={() => {}} />));
+      const shell = wurzel.querySelector<HTMLElement>(".shell")!;
+      shell.setAttribute("data-css-check", "1");
+      expect(getComputedStyle(shell).gridTemplateColumns).toBe("0 minmax(0, 1fr) 0");
+      expect(getComputedStyle(wurzel.querySelector(".reiter-links")!).display).toBe("none");
+      expect(getComputedStyle(wurzel.querySelector(".hans-unten")!).display).toBe("none");
+
+      const knopfWeiter = wurzel.querySelector<HTMLButtonElement>("button.verweis.tag-ruhe-weiter")!;
+      expect(getComputedStyle(knopfWeiter).color).toBe("#f2f3f3");
+      document.documentElement.setAttribute("data-theme", "dunkel");
+      knopfWeiter.setAttribute("data-css-check", "1");
+      expect(getComputedStyle(knopfWeiter).color).toBe("#9ea5ae");
+    } finally {
+      document.documentElement.removeAttribute("data-theme");
+      stil.remove();
+    }
   });
 });

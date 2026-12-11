@@ -297,7 +297,7 @@
 .lb-angabe-bild {
   overflow: hidden;
 }
-.lb-angabe-bild canvas {
+.lb-angabe-bild canvas:not([hidden]) {
   display: block;
   width: 100%;
   max-width: 100%;

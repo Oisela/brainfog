@@ -1,0 +1,297 @@
+<!--
+  Scheinkräfte auf der Drehscheibe: Ein Körper gleitet kräftefrei über eine Scheibe (Radius 1 m, m = 1 kg).
+  Links das ruhende System S (gerade Bahn, die Scheibe dreht sich), in der Mitte das mitdrehende System S′
+  (die Scheibe steht, die Bahn ist gekrümmt), beide zum selben Zeitpunkt. Rechts die Beträge der beiden
+  Scheinkräfte über der Zeit. Es gilt x = R(t) x′, in S′ also m x′'' = F_C + F_Z mit
+  F_C = −2m ω′ × x′˙ (Coriolis) und F_Z = −m ω′ × (ω′ × x′) (Zentrifugal).
+  Farben (eine Größe, eine Farbe): alles aus Sicht von S Tinte, Bahn und Geschwindigkeit in S′ blau,
+  Corioliskraft rot, Zentrifugalkraft grün, ihre Summe m x′'' ocker, Drehung ω (Marke am Scheibenrand) violett.
+  Schritte: 1 System S, 2 System S′ mit der gekrümmten Bahn, 3 Kopplung (die Spur auf der Scheibe in S,
+  die gerade Hallenlinie in S′), 4 Scheinkräfte als Pfeile und Formel, 5 Beträge über der Zeit,
+  6 Summe der Scheinkräfte und Zahlen.
+  Gegenfälle (erst fragen, dann stellen): ohne Drehung (beide Bahnen gerade), langsam, schnell (Spirale),
+  anders herum (Ablenkung nach links), ruht in S (in S′ ein Kreis: F_C doppelt so groß wie F_Z und nach innen).
+  Der Regler „tempo“ auf 0 hält das Bild an. Verlässt der Körper die Scheibe, beginnt der Lauf neu.
+-->
+<h2 class="bild-titel">
+  Scheinkräfte auf der Drehscheibe
+  <span class="bild-unter">$m\ddot{\vec x}' = \vec F_C + \vec F_Z$, obwohl keine Kraft wirkt</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"omega": 0, "v0": 0.5}'>ohne Drehung</button>
+    <button type="button" data-fall='{"omega": 0.5, "v0": 0.5}'>langsam</button>
+    <button type="button" data-fall='{"omega": 1.5, "v0": 0.3}'>schnell</button>
+    <button type="button" data-fall='{"omega": -1, "v0": 0.5}'>anders herum</button>
+    <button type="button" data-fall='{"omega": 1, "v0": 0}'>ruht in S</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Gleitender Körper im ruhenden und im mitdrehenden System, dazu die Scheinkräfte über der Zeit"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-richtung" id="wert-richtung"></span>
+  <span data-schritt="6" data-teil="wert-tempo" id="wert-tempo"></span>
+  <span data-schritt="6" data-teil="wert-zeit" id="wert-zeit"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex } = Bild;
+  // Start of the body in S (disc radius 1 m): off the centre, so the centrifugal force never vanishes
+  // along the whole way and "at rest in S" is a circle in S′.
+  const X0 = -0.85, Y0 = -0.3;
+  let om = 1, v0 = 0.5, zeit = 0;
+
+  // Everything about the body at time s, in both systems. S′ turns with the disc: x = R(ωt) x′.
+  function lage(s) {
+    const x = X0 + v0 * s, y = Y0;
+    const c = Math.cos(om * s), si = Math.sin(om * s);
+    const xs = c * x + si * y, ys = -si * x + c * y;
+    // ẋ′ = Rᵀ(ẋ − ω × x)
+    const ux = v0 + om * y, uy = -om * x;
+    const vxs = c * ux + si * uy, vys = -si * ux + c * uy;
+    return {
+      x, y, xs, ys, vxs, vys,
+      fcx: 2 * om * vys, fcy: -2 * om * vxs,      // −2m ω′ × ẋ′ with ω′ along the axis
+      fzx: om * om * xs, fzy: om * om * ys,       // −m ω′ × (ω′ × x′) = m ω′² x′ in the plane
+    };
+  }
+  // The run ends where the body leaves the disc; at rest in S it ends after one turn of the disc.
+  function ende() {
+    if (v0 > 0) {
+      return (-X0 + Math.sqrt(1 - Y0 * Y0)) / v0;
+    }
+    return om !== 0 ? TAU / Math.abs(om) : 6;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const tE = ende();
+      zeit += dt;
+      // A short rest at the rim, then the same run again (at rest in S the turn just goes on).
+      if (zeit > tE + (v0 > 0 ? 1.2 : 0)) {
+        zeit = 0;
+      }
+      const jetzt = Math.min(zeit, tE);
+      const L = lage(jetzt);
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const felder = g.teilung(voll, [1, 1, 0.72], 10, [1, 1, 0.0001]);
+      const phi = om * jetzt;
+
+      // One disc. `dreh` is the angle of the disc's marks, `halle` the angle of the hall's mark.
+      const scheibe = (r, titel, dreh, halle) => {
+        const p = g.feld(r, "");
+        g.text(titel, r.x + 12, r.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const Rp = Math.max(20, Math.min(p.b / 2 - 16, (p.h - 14) / 2 - 16));
+        const cx = p.x + p.b / 2, cy = p.y + 14 + (p.h - 14) / 2;
+        const P = (x, y) => [cx + x * Rp, cy - y * Rp];
+        g.kreis(cx, cy, Rp, blass(F.linieStark, 0.14), F.linieStark, 1.5);
+        for (let k = 0; k < 8; k++) {
+          const a = dreh + (k * TAU) / 8;
+          g.linie(cx, cy, cx + Rp * Math.cos(a), cy - Rp * Math.sin(a), blass(F.linieStark, k % 2 ? 0.35 : 0.7), 1);
+        }
+        g.kreis(cx, cy, Rp * 0.5, null, blass(F.linieStark, 0.5), 1);
+        g.kreis(cx, cy, 2.5, F.grau);
+        // Mark on the rim of the disc (turns with it) and mark of the hall (fixed in S).
+        g.kreis(cx + Rp * Math.cos(dreh), cy - Rp * Math.sin(dreh), 6, F.violett, F.blatt, 2);
+        const hx = cx + (Rp + 9) * Math.cos(halle + TAU / 4), hy = cy - (Rp + 9) * Math.sin(halle + TAU / 4);
+        g.rechteck(hx - 5, hy - 5, 10, 10, { fuellung: F.tinte });
+        return { p, Rp, cx, cy, P, hx, hy };
+      };
+      // A name with a lowered index ("F|C"): the canvas knows no subscript. Centred on x.
+      const name = (s, x, y, farbe) => {
+        const [haupt, index] = s.split("|");
+        const o = { groesse: 12, farbe, fett: true, kursiv: true, hof: true };
+        let b = 0;
+        g.deckkraft(0, () => {
+          b = g.text(haupt, 0, 0, o) + (index ? g.text(index, 0, 0, { ...o, groesse: 9 }) : 0);
+        });
+        const bh = g.text(haupt, x - b / 2, y, o);
+        if (index) {
+          g.text(index, x - b / 2 + bh, y + 3, { ...o, groesse: 9 });
+        }
+        return b;
+      };
+      // Arrow with its name behind the tip; returns the tip.
+      const pfeil = (a, dx, dy, farbe, titel, breite) => {
+        const len = Math.hypot(dx, dy);
+        if (len < 3) {
+          return null;
+        }
+        const e = [a[0] + dx, a[1] - dy];
+        g.pfeil(a[0], a[1], e[0], e[1], farbe, breite || 2.6, 9);
+        name(titel, e[0] + (dx / len) * 14, e[1] - (dy / len) * 14 + 4, farbe);
+        return e;
+      };
+
+      // ---- inertial system S: the disc turns, the body runs straight ----
+      const S = scheibe(felder[0], "Ruhendes System S", phi, 0);
+      const xE = v0 > 0 ? Math.sqrt(1 - Y0 * Y0) : X0;
+      g.linie(...S.P(X0, Y0), ...S.P(xE, Y0), blass(F.tinte, 0.4), 1.2, [4, 4]);
+      if (g.ab(3)) {
+        // The trace the body leaves on the disc: the curve of S′, carried round by the disc.
+        const spur = [];
+        const n = Math.max(2, Math.min(260, Math.round(jetzt * 40)));
+        const von = v0 > 0 ? 0 : Math.max(0, jetzt - tE);
+        for (let i = 0; i <= n; i++) {
+          const q = lage(von + ((jetzt - von) * i) / n);
+          spur.push(S.P(Math.cos(phi) * q.xs - Math.sin(phi) * q.ys, Math.sin(phi) * q.xs + Math.cos(phi) * q.ys));
+        }
+        g.zug(spur, blass(F.blau, 0.75), 1.8);
+      }
+      const a = S.P(L.x, L.y);
+      g.linie(...S.P(X0, Y0), a[0], a[1], F.tinte, 2.4);
+      g.kreis(...S.P(X0, Y0), 3, F.grau);
+      const sv = S.Rp * 0.34;
+      pfeil(a, v0 * sv, 0, F.tinte, "ẋ", 2.2);
+      g.kreis(a[0], a[1], 7, F.tinte, F.blatt, 2);
+      // Sense of the turn: an arc outside the rim.
+      if (om !== 0) {
+        const r = S.Rp + 9, a0 = 0.62, a1 = 1.0, ctx = g.ctx;
+        ctx.save();
+        ctx.strokeStyle = F.violett;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(S.cx, S.cy, r, -a0, -a1, true);
+        ctx.stroke();
+        ctx.restore();
+        const sp = om > 0 ? a1 : a0, vz = om > 0 ? 1 : -1;
+        const px = S.cx + r * Math.cos(sp), py = S.cy - r * Math.sin(sp);
+        g.pfeil(px + vz * Math.sin(sp) * 6, py + vz * Math.cos(sp) * 6, px - vz * Math.sin(sp) * 3, py - vz * Math.cos(sp) * 3, F.violett, 2.2, 9);
+        g.text("ω", S.cx + (r + 12) * Math.cos(0.81), S.cy - (r + 12) * Math.sin(0.81) + 4, { groesse: 13, farbe: F.violett, fett: true, kursiv: true, bei: "mitte" });
+        g.teil("drehsinn", { x: S.cx + r * Math.cos(a1) - 8, y: S.cy - r * Math.sin(a1) - 8, b: r * (Math.cos(a0) - Math.cos(a1)) + 28, h: r * (Math.sin(a1) - Math.sin(a0)) + 16 });
+      }
+      g.text("Halle", S.hx + 10, S.hy + 4, { groesse: 11, farbe: F.grau });
+      g.teil("halle", { x: S.hx - 9, y: S.hy - 9, b: 18, h: 18 });
+      g.teil("system-s", felder[0]);
+      g.teil("koerper-s", { x: a[0] - 11, y: a[1] - 11, b: 22, h: 22 });
+
+      // ---- rotating system S′: the disc stands, the hall turns backwards, the path bends ----
+      let b = null, Sp = null;
+      if (g.ab(2)) {
+        Sp = scheibe(felder[1], "Mitdrehendes System S′", 0, -phi);
+        if (g.ab(3)) {
+          // The straight line of the hall as S′ sees it now.
+          const c = Math.cos(phi), s = Math.sin(phi);
+          const q = (x, y) => Sp.P(c * x + s * y, -s * x + c * y);
+          g.linie(...q(X0, Y0), ...q(xE, Y0), blass(F.tinte, 0.4), 1.2, [4, 4]);
+        }
+        const weg = [];
+        const n = Math.max(2, Math.min(260, Math.round(jetzt * 40)));
+        const von = v0 > 0 ? 0 : Math.max(0, jetzt - tE);
+        for (let i = 0; i <= n; i++) {
+          const q = lage(von + ((jetzt - von) * i) / n);
+          weg.push(Sp.P(q.xs, q.ys));
+        }
+        g.zug(weg, F.blau, 2.4);
+        g.kreis(...Sp.P(X0, Y0), 3, F.grau);
+        b = Sp.P(L.xs, L.ys);
+        g.ausschnitt(Sp.p, () => {
+          const sf = Sp.Rp * 0.26;
+          if (g.ab(6)) {
+            const e = pfeil(b, (L.fcx + L.fzx) * sf, (L.fcy + L.fzy) * sf, F.ocker, "mẍ′", 2.2);
+            if (e) {
+              g.teil("summe", { x: e[0] - 10, y: e[1] - 10, b: 20, h: 20 });
+            }
+          }
+          if (g.ab(4)) {
+            const ec = pfeil(b, L.fcx * sf, L.fcy * sf, F.rot, "F|C", 2.8);
+            const ez = pfeil(b, L.fzx * sf, L.fzy * sf, F.gruen, "F|Z", 2.8);
+            if (ec) {
+              g.teil("coriolis", { x: ec[0] - 10, y: ec[1] - 10, b: 20, h: 20 });
+            }
+            if (ez) {
+              g.teil("zentrifugal", { x: ez[0] - 10, y: ez[1] - 10, b: 20, h: 20 });
+            }
+          }
+          pfeil(b, L.vxs * sv, L.vys * sv, F.blau, "ẋ′", 2.2);
+        });
+        g.kreis(b[0], b[1], 7, F.tinte, F.blatt, 2);
+        g.teil("halle-strich", { x: Sp.hx - 9, y: Sp.hy - 9, b: 18, h: 18 });
+        g.teil("system-s-strich", felder[1]);
+        g.teil("koerper-s-strich", { x: b[0] - 11, y: b[1] - 11, b: 22, h: 22 });
+      } else {
+        g.feld(felder[1], "");
+      }
+
+      // ---- the magnitudes of the two apparent forces over the time of the run ----
+      if (!g.schmal) {
+        const r = felder[2];
+        const p = g.feld(r, "");
+        if (g.ab(5)) {
+          g.text(r.h < 260 ? "Scheinkräfte" : "Scheinkräfte über der Zeit", r.x + 12, r.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+          const fc = (s) => {
+            const q = lage(s);
+            return Math.hypot(q.fcx, q.fcy);
+          };
+          const fz = (s) => {
+            const q = lage(s);
+            return Math.hypot(q.fzx, q.fzy);
+          };
+          let hoch = 0.5;
+          for (let i = 0; i <= 40; i++) {
+            hoch = Math.max(hoch, fc((tE * i) / 40), fz((tE * i) / 40));
+          }
+          const stufe = hoch > 4 ? 2 : hoch > 2 ? 1 : 0.5;
+          const yM = [];
+          for (let y = 0; y <= hoch * 1.02; y += stufe) {
+            yM.push(y);
+          }
+          const tStufe = tE > 8 ? 4 : tE > 4 ? 2 : 1;
+          const xM = [];
+          for (let x = 0; x <= tE; x += tStufe) {
+            xM.push(x);
+          }
+          const ax = g.achsen({ x: p.x, y: p.y + 36, b: p.b, h: p.h - 36 }, { x: [0, tE], y: [0, hoch * 1.12], xMarken: xM, yMarken: yM, links: 30, unten: 34 });
+          g.text("t in s", ax.p.x + ax.p.b, ax.p.y + ax.p.h + 28, { groesse: 11, farbe: F.grau, bei: "rechts" });
+          g.text("N", ax.p.x - 6, ax.p.y - 4, { groesse: 11, farbe: F.grau, bei: "rechts" });
+          g.kurve(ax, fc, 0, tE, F.rot, 2.2);
+          g.kurve(ax, fz, 0, tE, F.gruen, 2.2);
+          g.linie(ax.X(jetzt), ax.p.y, ax.X(jetzt), ax.p.y + ax.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+          g.kreis(ax.X(jetzt), ax.Y(fc(jetzt)), 4.5, F.rot, F.blatt, 1.5);
+          g.kreis(ax.X(jetzt), ax.Y(fz(jetzt)), 4.5, F.gruen, F.blatt, 1.5);
+          let lx = ax.p.x + 4;
+          [[F.rot, "|F|C"], [F.gruen, "|F|Z"]].forEach(([farbe, s]) => {
+            g.linie(lx, r.y + 36, lx + 16, r.y + 36, farbe, 3);
+            const [h, i] = s.split("|").slice(1);
+            lx += 21;
+            lx += g.text("|" + h, lx, r.y + 40, { groesse: 12, farbe: F.grau });
+            lx += g.text(i, lx, r.y + 43, { groesse: 9, farbe: F.grau });
+            lx += g.text("|", lx, r.y + 40, { groesse: 12, farbe: F.grau }) + 14;
+          });
+          g.teil("diagramm", r);
+          g.teil("zeitmarke", { x: ax.X(jetzt) - 8, y: ax.p.y, b: 16, h: ax.p.h });
+        }
+      }
+
+      // ---- the formulas with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const vs = Math.hypot(L.vxs, L.vys), rs = Math.hypot(L.xs, L.ys);
+      const FC = 2 * Math.abs(om) * vs, FZ = om * om * rs;
+      Bild.formel("#formel", farbTex(F.rot, "|\\vec F_C|") + " = 2m\\,|\\vec\\omega'|\\,|" + farbTex(F.blau, "\\dot{\\vec x}'") + "| = 2\\cdot " + zahlTex(Math.abs(om)) + "\\cdot "
+        + farbTex(F.blau, zahlTex(vs)) + " = " + farbTex(F.rot, zahlTex(FC) + "\\,\\mathrm{N}") + ",\\quad " + farbTex(F.gruen, "|\\vec F_Z|") + " = m\\,|\\vec\\omega'|^2\\,|\\vec x'| = "
+        + zahlTex(Math.abs(om)) + "^2\\cdot " + zahlTex(rs) + " = " + farbTex(F.gruen, zahlTex(FZ) + "\\,\\mathrm{N}"));
+      if (om === 0) {
+        Bild.text("#wert-richtung", "Keine Drehung: S′ ist ein Inertialsystem, keine Scheinkraft");
+      } else if (v0 === 0) {
+        Bild.text("#wert-richtung", "In S ruht der Körper. In S′ läuft er im Kreis: Beide Scheinkräfte zusammen zeigen zur Mitte");
+      } else {
+        Bild.text("#wert-richtung", "Die Corioliskraft steht senkrecht auf ẋ′ und lenkt nach " + (om > 0 ? "rechts" : "links") + " ab");
+      }
+      Bild.text("#wert-tempo", "Tempo in S′: " + zahl(vs) + " m/s, in S: " + zahl(v0) + " m/s");
+      Bild.text("#wert-zeit", "t = " + zahl(jetzt, 1) + " s");
+    },
+  });
+
+  Erklaer.regler("omega", { titel: "$\\omega$", von: -1.5, bis: 1.5, wert: 1, schritt: 0.1, einheit: "1/s" }, (v) => {
+    om = v;
+    zeit = 0;
+    bild.neu();
+  });
+  Erklaer.regler("v0", { titel: "Start $|\\dot{\\vec x}|$", von: 0, bis: 1, wert: 0.5, schritt: 0.05, einheit: "m/s" }, (v) => {
+    v0 = v;
+    zeit = 0;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

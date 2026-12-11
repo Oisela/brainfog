@@ -245,7 +245,7 @@ function inhalt(art: string, p: number) {
           <line x1="110" y1="62" x2="174" y2="22" stroke="var(--accent)" strokeWidth="2" strokeDasharray="4 2" />
           <line x1="110" y1="62" x2="142" y2="106" stroke="var(--x1)" strokeWidth="2.2" />
           <ellipse cx="102" cy="74" rx="18" ry="8" transform="rotate(-35 102 74)" fill="var(--due)" opacity="0.22" stroke="var(--due)" />
-          <text x="148" y="20" fontSize="8.5" fill="var(--due)">Dipol-Null → I_p = 0</text>
+          <text x="148" y="20" fontSize="8.5" fill="var(--due)">Dipol-Null → R_p = 0</text>
           <text x="122" y="75" fontSize="9" fill="var(--due)">90°</text>
         </>
       );
@@ -428,7 +428,7 @@ function inhalt(art: string, p: number) {
           <text x="128" y="57" fontSize="8.5" fill="var(--ok)">90° · Einrast θ_B</text>
           <text x="16" y="76" fontSize="8" fill="var(--ink)">n₂ = 1,5 (Glas)</text>
           <text x="16" y="52" fontSize="8" fill="var(--muted)">n₁ = 1,0 (Luft)</text>
-          <text x="148" y="20" fontSize="8" fill="var(--due)">I_p → 0 (rein s ⊙)</text>
+          <text x="148" y="20" fontSize="8" fill="var(--due)">R_p → 0 (rein s ⊙)</text>
         </>
       );
     }
@@ -490,7 +490,7 @@ function inhalt(art: string, p: number) {
                 strokeWidth="1.2"
               />
               <text x="26" y={27 + i * 22} fontSize="8" fill="var(--ink)">
-                {i + 1}. Schritt {["α_B+β=90°", "Snellius", "tan(α_B)=n₂/n₁", "Probe"][i]}
+                {i + 1}. Schritt {["θ_B+θ_t=90°", "Snellius", "tan(θ_B)=n₂/n₁", "Probe"][i]}
               </text>
               <text x="184" y={27 + i * 22} fontSize="8" fill="var(--muted)">↑↓</text>
             </g>
@@ -522,7 +522,7 @@ function inhalt(art: string, p: number) {
                 strokeWidth="1.3"
               />
               <text x="26" y={33 + i * 26} fontSize="8" fill={i === 1 ? "var(--bad)" : "var(--ink)"}>
-                {["1. α_B + β = 90°", "2. sin(β) = −cos(α_B)  ✗", "3. tan(α_B) = n₂/n₁"][i]}
+                {["1. θ_B + θ_t = 90°", "2. sin(θ_t) = −cos(θ_B)  ✗", "3. tan(θ_B) = n₂/n₁"][i]}
               </text>
             </g>
           ))}

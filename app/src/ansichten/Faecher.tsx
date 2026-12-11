@@ -742,6 +742,7 @@ export function FachAnsicht({
           {blaetter.length > 0 && (
             <Blaetter
               blaetter={blaetter}
+              themen={fach.themen}
               kapitel={blattKapitel(kapitel, blaetter, alt?.pruefungen ?? [])}
               offen={blattOffen}
               onOffen={(id) => {
@@ -1018,9 +1019,9 @@ export function FachAnsicht({
                 </p>
               )}
             </div>
-          ) : (
+          ) : zeigeReiter !== "stufen" || bearbeiten ? (
             <p className="gedaempft">In diesem Fach gibt es noch keine Themen.</p>
-          )}
+          ) : null}
           {!bearbeiten && ohneThema.length > 0 && (
             <section className="anschauen-ohne" aria-label="Anschauen ohne Thema">
               <h3 className="etikett">Anschauen · Ohne Thema</h3>

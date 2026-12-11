@@ -36,6 +36,8 @@ interface Props {
   sperre: boolean;
   ausblenden: readonly Teil[];
   lernApi?: LernApi;
+  /** Attachment control rendered in the tool row below the full-width input. */
+  anhang?: ReactNode;
   /** Alt+T: the bar around the panel opens (returns true) or folds away (returns false). */
   onOeffne?: () => boolean | void;
 }
@@ -73,6 +75,7 @@ export function TutorPanel({
   sperre,
   ausblenden,
   lernApi = tauriLernApi,
+  anhang,
   onOeffne,
 }: Props) {
   const z = useTutor(steuerung);
@@ -110,6 +113,7 @@ export function TutorPanel({
       onHinweis={onHinweis}
       onApplet={() => steuerung.oeffneApplet()}
       onAppletZu={() => steuerung.schliesseApplet()}
+      anhang={anhang}
       applet={
         z.applet && (
           <TutorApplet
@@ -134,6 +138,7 @@ interface AnsichtProps {
   onHinweis: () => void;
   onApplet: () => void;
   onAppletZu: () => void;
+  anhang?: ReactNode;
   applet?: ReactNode;
 }
 
@@ -146,6 +151,7 @@ export function TutorAnsicht({
   onHinweis,
   onApplet,
   onAppletZu,
+  anhang,
   applet,
 }: AnsichtProps) {
   const [eingabe, setEingabe] = useState("");
@@ -266,6 +272,7 @@ export function TutorAnsicht({
             if (e.key === "Escape") e.currentTarget.blur();
           }}
         />
+        {anhang}
         <FeldDiktat feld={eingabeFeld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit || laeuft} />
         <LiveKnopf bereit={bereit} />
         <KartenStimmeSymbol />

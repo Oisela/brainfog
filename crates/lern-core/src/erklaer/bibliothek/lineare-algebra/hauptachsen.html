@@ -1,0 +1,483 @@
+<!--
+  Hauptachsentransformation: die Kurve xᵗ A x = 1 zu einer symmetrischen 2×2-Matrix A (Quadrik ohne linearen
+  Teil) und ihre Gleichung in einem gedrehten Koordinatensystem x′ = S x. Schreibweise: S ist orthogonal (eine
+  Drehung), die neue Matrix ist S A Sᵗ; liegen die neuen Achsen auf den Eigenvektoren v₁, v₂ von A, ist
+  S A Sᵗ = D diagonal mit den Eigenwerten λ₁ ≥ λ₂, und die Gleichung lautet λ₁ x′₁² + λ₂ x′₂² = 1.
+  Die Halbachsen sind 1/√λ₁ und 1/√λ₂: Der größere Eigenwert gehört zur kürzeren Achse.
+  Bedienung: Der Lernende zieht die beiden Scheitel (Richtung = Hauptachse drehen, Abstand = Halbachse ändern)
+  und den Punkt P auf der Kurve (Maus, Finger oder Pfeiltasten, Umschalt = fein). Die Regler a11, a12, a22
+  folgen den Scheiteln, „punkt“ (Richtung von P in Grad) folgt P. Der Regler „drehung“ dreht das
+  Koordinatensystem stetig von 0 (alte Achsen) bis 1 (Hauptachsen); er steht anfangs auf halbem Weg.
+  Farben (eine Größe, eine Farbe): Kurve blau, erste Hauptachse mit λ₁ und dem Koeffizienten von x′₁² ocker,
+  zweite Hauptachse mit λ₂ und dem Koeffizienten von x′₂² grün, das gemischte Glied rot, der Punkt P Tinte.
+  Schritte: 1 Kurve im Standardgitter mit ihrer Gleichung und P, 2 Eigenvektoren als Hauptachsen mit
+  Eigenwerten und Halbachsen, Scheitel werden ziehbar, 3 dieselbe Kurve im gedrehten System (mittleres Bild),
+  links dreht das Achsenkreuz x′ mit, P in beiden Bildern, 4 Formel vorher und nachher und die Matrizen A, S,
+  S A Sᵗ, 5 Diagramm: die drei Einträge von S A Sᵗ über dem Drehwinkel mit laufender Marke (das gemischte Glied
+  hat seine Nullstelle dort, wo die beiden anderen am größten und am kleinsten sind), 6 Einordnung nach den
+  Vorzeichen der Eigenwerte, bei der Hyperbel die Asymptoten.
+  Gegenfälle (erst fragen, dann stellen): „beide λ > 0“ (Ellipse), „λ₁ = λ₂“ (Kreis: jede Richtung ist
+  Hauptachse, es gibt nichts zu drehen), „ein λ < 0“ (Hyperbel: nur längs v₁ Scheitel), „ein λ = 0“ (Grenzfall:
+  zwei parallele Geraden), „ohne Mischglied“ (A schon diagonal, die Achsen liegen schon richtig).
+  Frage vor Schritt 2: „Wo ist die Kurve dem Ursprung am nächsten, wo am fernsten?“
+-->
+<h2 class="bild-titel">
+  Hauptachsentransformation
+  <span class="bild-unter">$x^t A x = 1$ mit $A = A^t$, $\;S A S^t = D$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"a11": 1.7, "a12": 0.6, "a22": 0.8}'>beide λ &gt; 0</button>
+    <button type="button" data-fall='{"a11": 1, "a12": 0, "a22": 1}'>λ₁ = λ₂</button>
+    <button type="button" data-fall='{"a11": 0.6, "a12": 0.8, "a22": -0.6}'>ein λ &lt; 0</button>
+    <button type="button" data-fall='{"a11": 0.8, "a12": 0.4, "a22": 0.2}'>ein λ = 0</button>
+    <button type="button" data-fall='{"a11": 2, "a12": 0, "a22": 0.5}'>ohne Mischglied</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Die Kurve zu einer quadratischen Form mit ihren Hauptachsen, daneben dieselbe Kurve im gedrehten Koordinatensystem, die Matrizen und ihre Einträge über dem Drehwinkel"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="1" data-teil="formel" id="formel"></span>
+  <span data-schritt="2" data-teil="wert-achsen" id="wert-achsen"></span>
+  <span data-schritt="3" data-teil="wert-punkt" id="wert-punkt"></span>
+  <span data-schritt="6" data-teil="wert-art" id="wert-art"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // RV: half height of both planes in units; HMIN: shortest half axis a handle allows (keeps the entries in the sliders' range).
+  const GRAD = Math.PI / 180, RV = 2.2, HMIN = 0.6, EPS = 1e-9, KOPF = 36;
+  // The symmetric matrix A = (a11 a12; a12 a22), the share of the turn, and the direction of the point P.
+  let a11 = 1.7, a12 = 0.6, a22 = 0.8, anteil = 0.5, punkt = 65 * GRAD;
+  // Which of the two opposite vertices of each axis carries its handle: the one the learner last pulled.
+  let seite1 = 1, seite2 = 1;
+  // While a handle writes into the mirrored sliders, their functions must not act a second time.
+  let vonGriff = false;
+
+  const form = (p) => a11 * p[0] * p[0] + 2 * a12 * p[0] * p[1] + a22 * p[1] * p[1];
+  // Eigenvalues l1 >= l2 and the angle of the eigenvector v1 in (-90°, 90°]; v2 is v1 turned by +90°.
+  function haupt() {
+    const m = (a11 + a22) / 2, w = Math.sqrt((a11 - a22) * (a11 - a22) / 4 + a12 * a12);
+    const alpha = w < EPS ? 0 : 0.5 * Math.atan2(2 * a12, a11 - a22);
+    const l1 = m + w, l2 = m - w;
+    let art = "ellipse";
+    if (l1 <= EPS) {
+      art = "leer";
+    } else if (l2 < -EPS) {
+      art = "hyperbel";
+    } else if (l2 <= EPS) {
+      art = "geraden";
+    } else if (w < EPS) {
+      art = "kreis";
+    }
+    return { l1: l1, l2: l2, alpha: alpha, art: art };
+  }
+  // Sets A from its eigenvalues and the angle of v1, on the grid of the sliders, and mirrors it.
+  function setzeAchsen(l1, l2, alpha) {
+    const c = Math.cos(alpha), s = Math.sin(alpha), r = (x) => Math.round(x * 100) / 100;
+    a11 = r(l1 * c * c + l2 * s * s);
+    a12 = r((l1 - l2) * c * s);
+    a22 = r(l1 * s * s + l2 * c * c);
+    vonGriff = true;
+    Bild.stelle({ a11: a11, a12: a12, a22: a22 });
+    vonGriff = false;
+  }
+  const kurz = (x) => {
+    let s = zahl(x, 2);
+    if (s.indexOf(",") >= 0) {
+      s = s.replace(/0+$/, "").replace(/,$/, "");
+    }
+    return s;
+  };
+  const kurzTex = (x) => kurz(x).replace(",", "{,}").replace("−", "-");
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F, ctx = g.ctx;
+      const H = haupt();
+      const theta = anteil * H.alpha;
+      const u = [Math.cos(theta), Math.sin(theta)], w = [-Math.sin(theta), Math.cos(theta)];
+      const mal = (p) => [a11 * p[0] + a12 * p[1], a12 * p[0] + a22 * p[1]];
+      const pkt = (p, q) => p[0] * q[0] + p[1] * q[1];
+      // The entries of S A S^t for the turn by theta: the form in the coordinates x' = S x.
+      const neu = [pkt(u, mal(u)), pkt(u, mal(w)), pkt(w, mal(w))];
+      const v1 = [Math.cos(H.alpha), Math.sin(H.alpha)], v2 = [-Math.sin(H.alpha), Math.cos(H.alpha)];
+      const h1 = H.l1 > EPS ? 1 / Math.sqrt(H.l1) : Infinity, h2 = H.l2 > EPS ? 1 / Math.sqrt(H.l2) : Infinity;
+      // The point P: on the ray of its direction, where the form reaches 1.
+      const richt = [Math.cos(punkt), Math.sin(punkt)], qP = form(richt);
+      const hatP = qP > EPS && 1 / Math.sqrt(qP) <= RV * 1.3;
+      const P = hatP ? [richt[0] / Math.sqrt(qP), richt[1] / Math.sqrt(qP)] : null;
+      const Ps = P ? [pkt(u, P), pkt(w, P)] : null;
+
+      const flaeche = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [rAlt, rNeu, rRechts] = g.schmal ? [...g.zeilen(flaeche, [1, 1], 8), { x: 0, y: 0, b: 0, h: 0 }] : g.spalten(flaeche, [0.365, 0.365, 0.27], 10);
+      const [rMat, rDiag] = g.zeilen(rRechts, [0.46, 0.54], 8);
+
+      // A plane with equal units, its grid and its two named axes.
+      const ebene = (r, n1, n2) => {
+        const e = g.feld(r, "");
+        // Two lines of numbers stand above each plane, so no curve runs through them.
+        e.y += KOPF;
+        e.h -= KOPF;
+        const s = Math.min(e.h, e.b) / (2 * RV);
+        const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+        const K = { e: e, s: s, cx: cx, cy: cy, X: (x) => cx + x * s, Y: (y) => cy - y * s };
+        const nx = Math.floor(e.b / (2 * s)), ny = Math.floor(e.h / (2 * s));
+        g.ausschnitt(e, () => {
+          for (let k = -nx; k <= nx; k++) {
+            g.linie(K.X(k), e.y, K.X(k), e.y + e.h, blass(F.linieStark, 0.28), 1);
+            if (k !== 0) {
+              g.text(zahl(k, 0), K.X(k), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+          }
+          for (let k = -ny; k <= ny; k++) {
+            g.linie(e.x, K.Y(k), e.x + e.b, K.Y(k), blass(F.linieStark, 0.28), 1);
+            if (k !== 0) {
+              g.text(zahl(k, 0), cx - 7, K.Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+            }
+          }
+          g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+          g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+        });
+        g.marke(n1, e.x + e.b - 18, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        g.marke(n2, cx + 8, e.y + 13, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        K.innen = (px, py, rand) => [klemme(px, e.x + rand, e.x + e.b - rand), klemme(py, e.y + rand, e.y + e.h - rand)];
+        K.ort = (p) => {
+          const q = K.innen(K.X(p[0]), K.Y(p[1]), 11);
+          return { x: q[0] - 11, y: q[1] - 11, b: 22, h: 22 };
+        };
+        // A line through the origin in the direction of the angle, across the whole view.
+        K.gerade = (winkel, farbe, breite, strich) => {
+          const l = (e.b + e.h) / s;
+          g.linie(K.X(-l * Math.cos(winkel)), K.Y(-l * Math.sin(winkel)), K.X(l * Math.cos(winkel)), K.Y(l * Math.sin(winkel)), farbe, breite, strich);
+        };
+        return K;
+      };
+      // The same picture in a system turned by `dreh`: every direction appears turned back by it.
+      const male = (K, dreh) => {
+        const dr = (p) => [p[0] * Math.cos(dreh) + p[1] * Math.sin(dreh), -p[0] * Math.sin(dreh) + p[1] * Math.cos(dreh)];
+        g.ausschnitt(K.e, () => {
+          if (g.ab(6) && H.art === "hyperbel") {
+            const oeffnung = Math.atan(Math.sqrt(H.l1 / -H.l2));
+            K.gerade(H.alpha + oeffnung - dreh, blass(F.grau, 0.9), 1.1, [2, 4]);
+            K.gerade(H.alpha - oeffnung - dreh, blass(F.grau, 0.9), 1.1, [2, 4]);
+          }
+          if (g.ab(2) && H.art !== "kreis") {
+            K.gerade(H.alpha - dreh, blass(F.ocker, 0.85), 1.3, [7, 4]);
+            K.gerade(H.alpha + Math.PI / 2 - dreh, blass(F.gruen, 0.85), 1.3, [7, 4]);
+          }
+          // The curve in polar form r = 1/sqrt(q(phi)); where the form is not positive it has no point.
+          let stueck = [];
+          const ende = () => {
+            g.zug(stueck, F.blau, 2.6);
+            stueck = [];
+          };
+          for (let i = 0; i <= 720; i++) {
+            const ph = (i / 720) * TAU, c = Math.cos(ph), s = Math.sin(ph), q = form([c, s]);
+            if (q > 1 / 144) {
+              const r = 1 / Math.sqrt(q);
+              stueck.push([K.X(r * Math.cos(ph - dreh)), K.Y(r * Math.sin(ph - dreh))]);
+            } else {
+              ende();
+            }
+          }
+          ende();
+          if (g.ab(2) && H.art !== "leer") {
+            const p1 = dr([seite1 * h1 * v1[0], seite1 * h1 * v1[1]]);
+            g.pfeil(K.cx, K.cy, K.X(p1[0]), K.Y(p1[1]), F.ocker, 2.8, 10);
+            if (h2 <= RV * 1.4) {
+              const p2 = dr([seite2 * h2 * v2[0], seite2 * h2 * v2[1]]);
+              g.pfeil(K.cx, K.cy, K.X(p2[0]), K.Y(p2[1]), F.gruen, 2.8, 10);
+            }
+          }
+          if (P) {
+            // P read in the system x': the two dashed lines are its coordinates x'1 and x'2.
+            const p = dr(P), f1 = dr([Ps[0] * u[0], Ps[0] * u[1]]), f2 = dr([Ps[1] * w[0], Ps[1] * w[1]]);
+            if (g.ab(3)) {
+              g.linie(K.X(p[0]), K.Y(p[1]), K.X(f1[0]), K.Y(f1[1]), blass(F.tinte, 0.6), 1.1, [3, 3]);
+              g.linie(K.X(p[0]), K.Y(p[1]), K.X(f2[0]), K.Y(f2[1]), blass(F.tinte, 0.6), 1.1, [3, 3]);
+            }
+            g.kreis(K.X(p[0]), K.Y(p[1]), 5, F.tinte, F.blatt, 1.5);
+          }
+        });
+        if (P) {
+          const p = dr(P), l = Math.hypot(p[0], p[1]) || 1;
+          const q = K.innen(K.X(p[0]) + (p[0] / l) * 19, K.Y(p[1]) - (p[1] / l) * 19 + 4, 10);
+          g.text("P", q[0], q[1], { groesse: 12, farbe: F.tinte, fett: true, kursiv: true, bei: "mitte", hof: true });
+        }
+        return dr;
+      };
+      // A second pair of axes, turned by the angle: thin, with small heads and their names.
+      const kreuz = (K, winkel, n1, n2, farbe, strich) => {
+        const lang = Math.min(K.e.b, K.e.h) / 2 - 6;
+        [[winkel, n1], [winkel + Math.PI / 2, n2]].forEach((a) => {
+          const c = Math.cos(a[0]), s = Math.sin(a[0]);
+          g.ausschnitt(K.e, () => {
+            g.linie(K.cx - lang * c, K.cy + lang * s, K.cx + lang * c, K.cy - lang * s, farbe, 1.2, strich);
+            g.pfeil(K.cx + (lang - 12) * c, K.cy - (lang - 12) * s, K.cx + lang * c, K.cy - lang * s, farbe, 1.2, 8);
+          });
+          const q = K.innen(K.cx + (lang - 16) * c + 13 * s, K.cy - (lang - 16) * s + 13 * c + 4, 12);
+          g.marke(a[1], q[0], q[1], { groesse: 12, farbe: farbe, kursiv: true, fett: true, bei: "mitte", hof: true });
+        });
+      };
+      // A matrix of strings with round brackets, each cell in its own colour; y is its middle.
+      const matrix = (px, py, zellen, farben) => {
+        const gr = 12, breiten = [];
+        ctx.save();
+        ctx.font = "400 " + gr + "px " + g.schrift;
+        for (let j = 0; j < 2; j++) {
+          breiten.push(Math.max(ctx.measureText(zellen[0][j]).width, ctx.measureText(zellen[1][j]).width));
+        }
+        ctx.restore();
+        let qx = px + 7;
+        for (let j = 0; j < 2; j++) {
+          g.text(zellen[0][j], qx + breiten[j], py - 4, { groesse: gr, farbe: farben[0][j], bei: "rechts" });
+          g.text(zellen[1][j], qx + breiten[j], py + 13, { groesse: gr, farbe: farben[1][j], bei: "rechts" });
+          qx += breiten[j] + 10;
+        }
+        const ende = qx - 3;
+        ctx.save();
+        ctx.strokeStyle = F.tinte;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(px + 5, py - 17);
+        ctx.quadraticCurveTo(px - 2, py, px + 5, py + 19);
+        ctx.moveTo(ende - 5, py - 17);
+        ctx.quadraticCurveTo(ende + 2, py, ende - 5, py + 19);
+        ctx.stroke();
+        ctx.restore();
+        return ende - px;
+      };
+
+      // ---- left: the curve in the old coordinates ----
+      const L = ebene(rAlt, "x_1", "x_2");
+      male(L, 0);
+      if (g.ab(3) && Math.abs(theta) > 1e-6) {
+        kreuz(L, theta, "x′_1", "x′_2", F.tinte, null);
+        if (Math.abs(theta) > 4 * GRAD) {
+          // Only the arc: its number stands above the middle view, here the vertices are close.
+          g.bogen(L.cx, L.cy, 0.34 * L.s, 0, -theta, F.tinte, 1.4, 6);
+          const m = [L.cx + 0.34 * L.s * Math.cos(theta / 2), L.cy - 0.34 * L.s * Math.sin(theta / 2)];
+          g.teil("drehwinkel", { x: m[0] - 10, y: m[1] - 10, b: 20, h: 20 });
+        }
+      }
+      if (g.ab(2)) {
+        // Each principal axis in its colour: eigenvector, eigenvalue and half axis. The names stand here
+        // and not at the arrows, where the turning axes and their names pass.
+        const knapp = L.e.b < 330;
+        const zeile = (nr, l, h, farbe, py) => {
+          const kopf = "v_" + nr + ":  λ_" + nr + " = " + zahl(l);
+          const rest = l > EPS ? (knapp ? ",  1/√λ_" + nr + " = " : ",  Halbachse 1/√λ_" + nr + " = ") + zahl(h) : l < -EPS ? ": kein Scheitel" : ": Halbachse unendlich";
+          g.marke(kopf + rest, rAlt.x + 12, py, { groesse: 12, farbe: farbe, fett: true, hof: true });
+        };
+        zeile(1, H.l1, h1, F.ocker, rAlt.y + 20);
+        zeile(2, H.l2, h2, F.gruen, rAlt.y + 37);
+        g.teil("eigenwerte", { x: rAlt.x + 8, y: rAlt.y + 7, b: Math.min(280, rAlt.b - 16), h: 36 });
+      }
+      g.text("Koordinaten x", rAlt.x + 12, rAlt.y + rAlt.h - 11, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      g.teil("kurve", rAlt);
+      const ring = RV * 0.93;
+      const ortP = P || [ring * richt[0], ring * richt[1]];
+      g.teil("punkt-p", L.ort(ortP));
+      if (!P) {
+        g.kreis(L.X(ortP[0]), L.Y(ortP[1]), 5, null, F.grau, 1.5);
+        g.linie(L.cx, L.cy, L.X(ortP[0]), L.Y(ortP[1]), blass(F.grau, 0.7), 1, [2, 4]);
+      }
+      g.griff("p", L.X(ortP[0]), L.Y(ortP[1]), {
+        titel: "Punkt P auf der Kurve ziehen",
+        farbe: P ? F.tinte : F.grau,
+        klein: true,
+        schritt: 0.08 * L.s,
+        zieh: (px, py) => {
+          if (Math.hypot(px - L.cx, py - L.cy) < 3) {
+            return;
+          }
+          punkt = Math.atan2(L.cy - py, px - L.cx);
+          vonGriff = true;
+          Bild.stelle({ punkt: Math.round((((punkt / GRAD) % 360) + 360) % 360) });
+          vonGriff = false;
+        },
+      });
+      if (g.ab(2) && H.art !== "leer") {
+        const s1 = [seite1 * h1 * v1[0], seite1 * h1 * v1[1]];
+        g.teil("achse-1", L.ort(s1));
+        g.griff("s1", L.X(s1[0]), L.Y(s1[1]), {
+          titel: "Scheitel der ersten Hauptachse ziehen",
+          farbe: F.ocker,
+          schritt: 0.1 * L.s,
+          zieh: (px, py) => {
+            const p = [(px - L.cx) / L.s, (L.cy - py) / L.s];
+            // The first axis stays the shorter one, so the two handles cannot change places.
+            const r = klemme(Math.hypot(p[0], p[1]), HMIN, Math.min(RV * 0.95, H.l2 > EPS ? h2 * 0.97 : RV));
+            const beta = Math.atan2(p[1], p[0]);
+            setzeAchsen(1 / (r * r), H.l2, beta);
+            seite1 = Math.cos(beta - haupt().alpha) >= 0 ? 1 : -1;
+          },
+        });
+        if (h2 <= RV * 1.25) {
+          const s2 = [seite2 * h2 * v2[0], seite2 * h2 * v2[1]];
+          g.teil("achse-2", L.ort(s2));
+          g.griff("s2", L.X(s2[0]), L.Y(s2[1]), {
+            titel: "Scheitel der zweiten Hauptachse ziehen",
+            farbe: F.gruen,
+            schritt: 0.1 * L.s,
+            zieh: (px, py) => {
+              const p = [(px - L.cx) / L.s, (L.cy - py) / L.s];
+              const r = klemme(Math.hypot(p[0], p[1]), Math.max(HMIN, h1 / 0.97), RV * 1.2);
+              const beta = Math.atan2(p[1], p[0]);
+              setzeAchsen(H.l1, 1 / (r * r), beta - Math.PI / 2);
+              seite2 = Math.cos(beta - haupt().alpha - Math.PI / 2) >= 0 ? 1 : -1;
+            },
+          });
+        }
+      }
+
+      // ---- middle: the same curve in the turned coordinates x' = S x ----
+      if (g.ab(3)) {
+        const N = ebene(rNeu, "x′_1", "x′_2");
+        if (Math.abs(theta) > 1e-6) {
+          kreuz(N, -theta, "x_1", "x_2", blass(F.grau, 0.9), [4, 4]);
+        }
+        const dr = male(N, theta);
+        g.text("Gedrehtes System: x′ = S x", rNeu.x + 12, rNeu.y + rNeu.h - 11, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        // The form in this system: the coefficients of x'1², x'1 x'2 (twice a'12) and x'2².
+        let kx = rNeu.x + 12;
+        kx += g.marke("a′_{11} = " + zahl(neu[0]), kx, rNeu.y + 20, { groesse: 12, farbe: F.ocker, fett: true }) + 14;
+        kx += g.marke("a′_{12} = " + zahl(neu[1]), kx, rNeu.y + 20, { groesse: 12, farbe: F.rot, fett: true }) + 14;
+        g.marke("a′_{22} = " + zahl(neu[2]), kx, rNeu.y + 20, { groesse: 12, farbe: F.gruen, fett: true });
+        g.text(H.art === "kreis" ? "Drehung ändert nichts" : Math.abs(H.alpha) < 1e-9 ? "keine Drehung nötig: A ist schon diagonal" : "gedreht um " + zahl(theta / GRAD, 1) + "° von " + zahl(H.alpha / GRAD, 1) + "° bis zu den Hauptachsen", rNeu.x + 12, rNeu.y + 37, { groesse: N.e.b < 330 ? 11 : 12, farbe: F.grau });
+        g.teil("eintraege", { x: rNeu.x + 8, y: rNeu.y + 7, b: Math.min(270, rNeu.b - 16), h: 36 });
+        g.teil("gedreht", rNeu);
+        if (P) {
+          g.teil("punkt-p-gedreht", N.ort(dr(P)));
+        }
+      } else {
+        g.feld(rNeu, "");
+      }
+
+      // ---- right, above: the matrices; the turned one loses its mixed entry as the turn completes ----
+      if (!g.schmal) {
+        const pm = g.feld(rMat, "");
+        if (g.ab(4)) {
+          const t = F.tinte, hoehe = Math.min(96, pm.h / 3), oben = pm.y + Math.max(0, (pm.h - 3 * hoehe) / 2);
+          const mitWort = hoehe >= 66;
+          const zeile = (nr, name, zellen, farben, teil, wort) => {
+            const my = oben + (nr + 0.5) * hoehe - (mitWort ? 9 : 0);
+            if (mitWort) {
+              g.text(wort, pm.x + 4, my + 39, { groesse: 11, farbe: F.grau });
+            }
+            const nb = g.marke(name, pm.x + 4, my + 5, { groesse: 13, farbe: t, kursiv: true });
+            const mb = matrix(pm.x + 4 + nb + 5, my, zellen, farben);
+            g.teil(teil, { x: pm.x + 2, y: my - 21, b: nb + mb + 9, h: 42 });
+            return pm.x + 4 + nb + 5 + mb;
+          };
+          zeile(0, "A =", [[kurz(a11), kurz(a12)], [kurz(a12), kurz(a22)]], [[t, F.rot], [F.rot, t]], "matrix-a", a12 === 0 ? "symmetrisch, ohne gemischtes Glied" : "symmetrisch: gemischtes Glied 2 a₁₂ x₁ x₂");
+          zeile(1, "S =", [[zahl(u[0]), zahl(u[1])], [zahl(w[0]), zahl(w[1])]], [[t, t], [t, t]], "matrix-s", "Drehung: Zeilen sind die neuen Achsen");
+          const xe = zeile(2, "S A S^t =", [[zahl(neu[0]), zahl(neu[1])], [zahl(neu[1]), zahl(neu[2])]], [[F.ocker, F.rot], [F.rot, F.gruen]], "matrix-d", Math.abs(neu[1]) < 0.005 ? "diagonal: die Eigenwerte" : "noch nicht diagonal");
+          if (Math.abs(neu[1]) < 0.005 && xe + 34 < pm.x + pm.b) {
+            g.text("= D", xe + 6, oben + 2.5 * hoehe + 5 - (mitWort ? 9 : 0), { groesse: 13, farbe: t, kursiv: true });
+          }
+          g.teil("matrizen", rMat);
+        }
+
+        // ---- right, below: the three entries of S A S^t over the angle of the turn ----
+        const pd = g.feld(rDiag, "");
+        if (g.ab(5)) {
+          const niedrig = pd.h < 150;
+          g.legende(rDiag.x + 12, rDiag.y + 17, [[F.ocker, "a′₁₁"], [F.rot, "a′₁₂"], [F.gruen, "a′₂₂"]]);
+          const halb = (H.l1 - H.l2) / 2;
+          const yMin = Math.min(H.l2, -halb, 0) - 0.3, yMax = Math.max(H.l1, halb, 0) + 0.3;
+          const ad = g.achsen({ x: pd.x, y: pd.y + 20, b: pd.b, h: pd.h - 20 }, { x: [-90, 90], y: [yMin, yMax], xMarken: [-90, -45, 0, 45, 90], yMarken: [Math.ceil(yMin), 0, Math.floor(yMax)].filter((v, i, a) => a.indexOf(v) === i), xTitel: niedrig ? null : "Drehwinkel", links: 28, unten: niedrig ? 20 : 32, xFmt: (x) => zahl(x, 0) + "°" });
+          const eintrag = (grad) => {
+            const c = Math.cos(grad * GRAD), s = Math.sin(grad * GRAD), p = [c, s], q = [-s, c];
+            return [pkt(p, mal(p)), pkt(p, mal(q)), pkt(q, mal(q))];
+          };
+          const aGrad = H.alpha / GRAD, tGrad = theta / GRAD;
+          if (H.art !== "kreis") {
+            g.linie(ad.X(aGrad), ad.p.y, ad.X(aGrad), ad.p.y + ad.p.h, blass(F.grau, 0.9), 1.2, [5, 4]);
+          }
+          g.kurve(ad, (x) => eintrag(x)[0], -90, 90, F.ocker, 1.8, { n: 90 });
+          g.kurve(ad, (x) => eintrag(x)[2], -90, 90, F.gruen, 1.8, { n: 90 });
+          g.kurve(ad, (x) => eintrag(x)[1], -90, 90, F.rot, 2.4, { n: 90 });
+          g.linie(ad.X(tGrad), ad.p.y, ad.X(tGrad), ad.p.y + ad.p.h, blass(F.tinte, 0.7), 1.2, [3, 3]);
+          g.kreis(ad.X(tGrad), ad.Y(neu[0]), 4, F.ocker, F.blatt, 1.2);
+          g.kreis(ad.X(tGrad), ad.Y(neu[2]), 4, F.gruen, F.blatt, 1.2);
+          g.kreis(ad.X(tGrad), ad.Y(neu[1]), 5.5, F.rot, F.blatt, 1.6);
+          if (g.ab(6) && H.art !== "kreis") {
+            // At the angle of the principal axes the two outer entries are the eigenvalues.
+            const nachRechts = ad.X(aGrad) + 34 < ad.p.x + ad.p.b;
+            g.marke("λ_1", ad.X(aGrad) + (nachRechts ? 7 : -7), ad.Y(H.l1) - 5, { groesse: 12, farbe: F.ocker, fett: true, bei: nachRechts ? "links" : "rechts", hof: true });
+            g.marke("λ_2", ad.X(aGrad) + (nachRechts ? 7 : -7), ad.Y(H.l2) + 14, { groesse: 12, farbe: F.gruen, fett: true, bei: nachRechts ? "links" : "rechts", hof: true });
+            g.teil("hauptachsen-winkel", { x: ad.X(aGrad) - 9, y: ad.Y(0) - 9, b: 18, h: 18 });
+          }
+          g.teil("diagramm", rDiag);
+          g.teil("marke-drehung", { x: ad.X(tGrad) - 9, y: ad.Y(neu[1]) - 9, b: 18, h: 18 });
+        }
+      }
+
+      // ---- the form before and after, with the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const glied = (wert, f, variable, farbe, erstes) => {
+        const null0 = f(Math.abs(wert)) === f(0);
+        const vz = wert < 0 && !null0 ? "-" : erstes ? "" : "+";
+        return tex(farbe, (vz ? vz + " " : "") + f(Math.abs(wert)) + "\\," + variable) + " ";
+      };
+      const vorher = "x^t A x = " + glied(a11, kurzTex, "x_1^2", F.tinte, true) + glied(2 * a12, kurzTex, "x_1x_2", F.rot, false) + glied(a22, kurzTex, "x_2^2", F.tinte, false) + "= 1";
+      if (!g.ab(4)) {
+        Bild.formel("#formel", vorher);
+      } else {
+        Bild.formel("#formel", vorher + "\\;\\;\\xrightarrow{\\,x' = S x\\,}\\;\\; " + glied(neu[0], zahlTex, "x_1'^{\\,2}", F.ocker, true) + glied(2 * neu[1], zahlTex, "x'_1x'_2", F.rot, false) + glied(neu[2], zahlTex, "x_2'^{\\,2}", F.gruen, false) + "= 1");
+      }
+      const paar = (p) => "(" + zahl(p[0]) + "; " + zahl(p[1]) + ")";
+      if (H.art === "kreis") {
+        Bild.text("#wert-achsen", "λ₁ = λ₂ = " + zahl(H.l1) + ": Kreis mit Radius " + zahl(h1) + ", jede Richtung ist Hauptachse");
+      } else if (H.art === "leer") {
+        Bild.text("#wert-achsen", "Kein Eigenwert ist positiv: Kein Punkt erfüllt die Gleichung");
+      } else {
+        Bild.text("#wert-achsen", "v₁ = " + paar(v1) + ": Scheitel im Abstand 1/√λ₁ = " + zahl(h1) + "; v₂ = " + paar(v2)
+          + (H.l2 > EPS ? ": Scheitel im Abstand 1/√λ₂ = " + zahl(h2) : H.l2 < -EPS ? ": kein Kurvenpunkt, weil λ₂ < 0" : ": kein Scheitel, weil λ₂ = 0"));
+      }
+      if (P) {
+        const formNeu = neu[0] * Ps[0] * Ps[0] + 2 * neu[1] * Ps[0] * Ps[1] + neu[2] * Ps[1] * Ps[1];
+        Bild.text("#wert-punkt", "P: x = " + paar(P) + ", x′ = " + paar(Ps) + "; eingesetzt ergibt die alte Form " + zahl(form(P)) + ", die neue " + zahl(formNeu));
+      } else {
+        Bild.text("#wert-punkt", "In Richtung " + zahl((((punkt / GRAD) % 360) + 360) % 360, 0) + "° liegt kein Kurvenpunkt" + (qP <= EPS ? ": Dort ist xᵗ A x ≤ 0" : " im Bild"));
+      }
+      const arten = {
+        ellipse: "Beide Eigenwerte positiv: Ellipse. Der größere Eigenwert gehört zur kürzeren Halbachse.",
+        kreis: "Zwei gleiche positive Eigenwerte: Kreis. A ist ein Vielfaches von E₂ und in jedem gedrehten System diagonal.",
+        hyperbel: "Ein Eigenwert positiv, einer negativ: Hyperbel mit Scheiteln auf der Achse von v₁ und Asymptoten im Winkel " + zahl(Math.atan(Math.sqrt(Math.max(0, H.l1) / Math.max(EPS, -H.l2))) / GRAD, 1) + "° dazu.",
+        geraden: "Ein Eigenwert ist 0: Die Kurve zerfällt in zwei parallele Geraden im Abstand 1/√λ₁ = " + zahl(h1) + " vom Ursprung, längs v₂.",
+        leer: "Kein Eigenwert ist positiv: Die Form wird nie 1, die Menge ist leer.",
+      };
+      Bild.text("#wert-art", arten[H.art]);
+    },
+  });
+
+  Erklaer.regler("a11", { titel: "$a_{11}$", von: -2, bis: 3, wert: a11, schritt: 0.01 }, (x) => {
+    if (!vonGriff) {
+      a11 = x;
+      bild.neu();
+    }
+  });
+  Erklaer.regler("a12", { titel: "$a_{12}$", von: -2, bis: 2, wert: a12, schritt: 0.01 }, (x) => {
+    if (!vonGriff) {
+      a12 = x;
+      bild.neu();
+    }
+  });
+  Erklaer.regler("a22", { titel: "$a_{22}$", von: -2, bis: 3, wert: a22, schritt: 0.01 }, (x) => {
+    if (!vonGriff) {
+      a22 = x;
+      bild.neu();
+    }
+  });
+  Erklaer.regler("drehung", { titel: "Drehung", von: 0, bis: 1, wert: anteil, schritt: 0.01 }, (x) => {
+    anteil = x;
+    bild.neu();
+  });
+  Erklaer.regler("punkt", { titel: "Punkt $P$", von: 0, bis: 360, wert: 65, schritt: 1, einheit: "°" }, (x) => {
+    if (!vonGriff) {
+      punkt = x * GRAD;
+      bild.neu();
+    }
+  });
+</script>

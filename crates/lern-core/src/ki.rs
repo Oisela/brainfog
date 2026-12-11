@@ -72,6 +72,8 @@ pub enum KiFehler {
     Prompt { datei: String, meldung: String },
     #[error("ki.json: {0}")]
     Einstellungen(String),
+    #[error("{0}")]
+    Hinweis(String),
     #[error("Kein Gerätename gesetzt. Setze ihn mit `lern geraet <name>`.")]
     KeinGeraet,
     #[error(transparent)]

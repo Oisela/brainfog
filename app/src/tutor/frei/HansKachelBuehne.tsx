@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { EchteKachelVorschau } from "../../gehirn/werkstatt/EchteKachelVorschau";
 import { strukturBus } from "../strukturBus";
 import { hansKachelBus, type HansKachelEintrag, type HansKachelStand, type KachelZeigerPunkt } from "./hansKachelBus";
+import "./hans-leiste.css";
 
 const HOEHE_KEY = "lern.hansKachelHoehe";
 const STANDARD_HOEHE = 62;
@@ -86,8 +87,17 @@ const TAFEL_MC_OPTIONEN = [
   { id: "c", zeichen: "C", text: "Weil die Brechzahl n₂ bei diesem Winkel gleich n₁ wird.", richtig: false },
 ] as const;
 
-function NachfrageMcKachelInhalt() {
-  const [wahl, setWahl] = useState<string | null>(null);
+function NachfrageMcKachelInhalt({
+  initialWahl = null,
+  onWahl,
+}: {
+  initialWahl?: string | null;
+  onWahl?: (id: string) => void;
+}) {
+  const [wahl, setWahl] = useState<string | null>(initialWahl);
+  useEffect(() => {
+    setWahl(initialWahl ?? null);
+  }, [initialWahl]);
   const gewaehlt = TAFEL_MC_OPTIONEN.find((o) => o.id === wahl) ?? null;
 
   return (
@@ -106,7 +116,10 @@ function NachfrageMcKachelInhalt() {
               key={o.id}
               type="button"
               className={`hans-kachel-mc-opt${aktiv ? " aktiv" : ""}${zustand}`}
-              onClick={() => setWahl(o.id)}
+              onClick={() => {
+                setWahl(o.id);
+                onWahl?.(o.id);
+              }}
             >
               <span className="hans-kachel-mc-nr">{aktiv ? (o.richtig ? "✓" : "✗") : o.zeichen}</span>
               <span>{o.text}</span>
@@ -125,7 +138,39 @@ function NachfrageMcKachelInhalt() {
   );
 }
 
-function KachelInhalt({ kachel, g5Trigger }: { kachel: HansKachelEintrag; g5Trigger: number }) {
+/** Syncs initial slider values once onto mounted EchteKachelVorschau range inputs (which live under protected gehirn/). */
+function ReglerSync({ werte, children }: { werte?: readonly number[]; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const gesetztRef = useRef<readonly number[] | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!werte?.length || gesetztRef.current === werte) return;
+    gesetztRef.current = werte;
+    const felder = ref.current?.querySelectorAll<HTMLInputElement>('input[type="range"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (!felder || !setter) return;
+    werte.forEach((wert, idx) => {
+      const el = felder[idx];
+      if (!el || !Number.isFinite(wert) || Math.abs(Number(el.value) - wert) < 1e-6) return;
+      setter.call(el, String(wert));
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }, [werte]);
+  return <div ref={ref}>{children}</div>;
+}
+
+export function TafelKachelInhalt({
+  kachel,
+  g5Trigger = 0,
+  initialWahl,
+  onWahl,
+  initialRegler,
+}: {
+  kachel: HansKachelEintrag;
+  g5Trigger?: number;
+  initialWahl?: string | null;
+  onWahl?: (id: string) => void;
+  initialRegler?: readonly number[];
+}) {
   if (kachel.art === "html" && kachel.html) {
     return (
       <iframe
@@ -136,14 +181,12 @@ function KachelInhalt({ kachel, g5Trigger }: { kachel: HansKachelEintrag; g5Trig
       />
     );
   }
-  if (kachel.art === "funktion") {
-    return <EchteKachelVorschau typ="funktion" kompakt />;
-  }
-  if (kachel.art === "brewster") {
-    return <EchteKachelVorschau typ="brewster" kompakt />;
+  if (kachel.art === "funktion" || kachel.art === "brewster") {
+    const vorschau = <EchteKachelVorschau typ={kachel.art} kompakt />;
+    return initialRegler?.length ? <ReglerSync werte={initialRegler}>{vorschau}</ReglerSync> : vorschau;
   }
   if (kachel.art === "mc") {
-    return <NachfrageMcKachelInhalt />;
+    return <NachfrageMcKachelInhalt initialWahl={initialWahl} onWahl={onWahl} />;
   }
   if (kachel.art === "loesung") {
     return <LoesungsKachelInhalt />;
@@ -230,8 +273,16 @@ function EchteTutorMaus({
  * - Voice/Focus toggle (`Fokus`) that shrinks the chat below so the tile fills the column while talking
  */
 export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; kontext?: string }) {
+  const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+  const aktiveLektion = strukturStand.modus === "lektion" || strukturStand.modus === "mindmap";
+  const aktiveUebung = strukturStand.modus === "uebung" || strukturStand.modus === "uebung_mindmap";
+  const strukturAktiv = aktiveLektion || aktiveUebung;
+  const kontextLabel =
+    stand.kontextLabel ?? (kontext === "tutor" && strukturAktiv ? (aktiveLektion ? "Lektion" : "Übung") : undefined);
+
   const [hoehe, setHoehe] = useState<number>(ladeHoehe);
   const [uebernommenHinweis, setUebernommenHinweis] = useState(false);
+  const [mcWahlen, setMcWahlen] = useState<Record<string, string>>({});
   const buehneRef = useRef<HTMLElement>(null);
   const flaecheRef = useRef<HTMLDivElement>(null);
   const zieht = useRef(false);
@@ -302,83 +353,96 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
       style={{ "--hans-kachel-h": `${hoehe}%` } as CSSProperties}
     >
       <header className="hans-kachel-kopf">
-        <div className="hans-kachel-titelgruppe">
-          {stand.kontextLabel && <span className="hans-kachel-kontext">{stand.kontextLabel}</span>}
-          <strong className="hans-kachel-titel">{akt.titel}</strong>
-          <span className="hans-kachel-zaehler">
-            {stand.index + 1} / {gesamt}
-          </span>
-        </div>
-        <div className="hans-kachel-aktionen">
-          {aktZeiger && (
+        <div className="hans-kachel-kopf-oben">
+          <div className="hans-kachel-titelgruppe">
+            {kontextLabel && <span className="hans-kachel-kontext">{kontextLabel}</span>}
+            <span className="hans-kachel-zaehler">
+              {stand.index + 1} / {gesamt}
+            </span>
+          </div>
+          <div className="hans-kachel-aktionen">
+            {aktZeiger && (
+              <button
+                type="button"
+                className="hans-kachel-pill aktiv"
+                title="Tutor-Maus stoppen"
+                onClick={() => hansKachelBus.setzeZeiger(null, kontext)}
+              >
+                ■ Stop
+              </button>
+            )}
+            {kontext === "tutor" && aktiveLektion && (
+              <button
+                type="button"
+                className={`hans-kachel-pill${uebernommenHinweis ? " aktiv" : ""}`}
+                title="Diese temporäre Tafel-Kachel unten in das aktive Kapitel der Lektion übernehmen"
+                onClick={() => {
+                  const regler = [...(flaecheRef.current?.querySelectorAll<HTMLInputElement>('input[type="range"]') ?? [])]
+                    .map((el) => Number(el.value))
+                    .filter((n) => Number.isFinite(n));
+                  const mcWahl = akt.art === "mc" ? (mcWahlen[akt.id] ?? null) : undefined;
+                  strukturBus.uebernehmeVonTafel({
+                    titel: akt.titel,
+                    vorlageKey: `tafel:${akt.art}`,
+                    quelleHinweis: "Von temporärer Tafel übernommen",
+                    tafel: {
+                      art: akt.art,
+                      ...(akt.html ? { html: akt.html } : {}),
+                      ...(regler.length > 0 ? { regler } : {}),
+                      ...(mcWahl !== undefined ? { mcWahl } : {}),
+                    },
+                  });
+                  setUebernommenHinweis(true);
+                  window.setTimeout(() => setUebernommenHinweis(false), 1800);
+                }}
+              >
+                {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}
+              </button>
+            )}
             <button
               type="button"
-              className="hans-kachel-pill aktiv"
-              title="Tutor-Maus stoppen"
-              onClick={() => hansKachelBus.setzeZeiger(null, kontext)}
+              className="hans-kachel-mini"
+              aria-label="Vorherige Kachel"
+              title="Zurück"
+              disabled={stand.index <= 0}
+              onClick={() => hansKachelBus.waehle(stand.index - 1, kontext)}
             >
-              ■ Stop
+              ‹
             </button>
-          )}
-          {kontext === "tutor" && (
             <button
               type="button"
-              className={`hans-kachel-pill${uebernommenHinweis ? " aktiv" : ""}`}
-              title="Diese temporäre Tafel-Kachel unten in das aktive Kapitel der Lektion übernehmen"
-              onClick={() => {
-                const vorlageMap: Record<string, string> = {
-                  funktion: "funktion-regler",
-                  brewster: "geometrie-schnitt",
-                  loesung: "herleitung-fluss",
-                  merksatz: "vergleich-zwei-faelle",
-                };
-                strukturBus.uebernehmeVonTafel({
-                  titel: akt.titel,
-                  vorlageKey: vorlageMap[akt.art] ?? "geometrie-schnitt",
-                  quelleHinweis: "Von temporärer Tafel übernommen",
-                });
-                setUebernommenHinweis(true);
-                window.setTimeout(() => setUebernommenHinweis(false), 1800);
-              }}
+              className="hans-kachel-mini"
+              aria-label="Nächste Kachel"
+              title="Weiter"
+              disabled={stand.index >= gesamt - 1}
+              onClick={() => hansKachelBus.waehle(stand.index + 1, kontext)}
             >
-              {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}
+              ›
             </button>
-          )}
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Vorherige Kachel"
-            title="Zurück"
-            disabled={stand.index <= 0}
-            onClick={() => hansKachelBus.waehle(stand.index - 1, kontext)}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Nächste Kachel"
-            title="Weiter"
-            disabled={stand.index >= gesamt - 1}
-            onClick={() => hansKachelBus.waehle(stand.index + 1, kontext)}
-          >
-            ›
-          </button>
-          <button
-            type="button"
-            className="hans-kachel-mini"
-            aria-label="Kachel-Bühne schließen"
-            title="Tafel schließen"
-            onClick={() => hansKachelBus.schliesse(kontext)}
-          >
-            ×
-          </button>
+            <button
+              type="button"
+              className="hans-kachel-mini"
+              aria-label="Kachel-Bühne schließen"
+              title="Tafel schließen"
+              onClick={() => hansKachelBus.schliesse(kontext)}
+            >
+              ×
+            </button>
+          </div>
         </div>
+        <strong className="hans-kachel-titel" title={akt.titel}>
+          {akt.titel}
+        </strong>
       </header>
 
       <div className="hans-kachel-mitte">
         <div className="hans-kachel-flaeche" ref={flaecheRef}>
-          <KachelInhalt kachel={akt} g5Trigger={stand.g5Trigger} />
+          <TafelKachelInhalt
+            kachel={akt}
+            g5Trigger={stand.g5Trigger}
+            initialWahl={mcWahlen[akt.id] ?? null}
+            onWahl={(id) => setMcWahlen((p) => ({ ...p, [akt.id]: id }))}
+          />
         </div>
 
         <nav className="hans-kachel-punkte" aria-label="Kacheln wechseln">

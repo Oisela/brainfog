@@ -1,0 +1,332 @@
+<!--
+  Skalarprodukt und Kreuzprodukt zweier Vektoren a und b in der Ebene.
+  Bedienung: Der Lernende zieht die Spitzen von a und b (Maus oder Pfeiltasten, Umschalt = fein).
+  Regler „kreuz“: 0 = Skalarprodukt (Projektion: Länge mal Schatten), 1 = Kreuzprodukt (Fläche des
+  Parallelogramms, Vektor c senkrecht zur Ebene). Regler „winkel“: Drehwinkel von a nach b in Grad, gegen den
+  Uhrzeigersinn positiv; er folgt den Griffen und dreht b, ohne seine Länge zu ändern. Der eingeschlossene
+  Winkel α ist sein Betrag (0° bis 180°). Regler „tausch“: 1 vertauscht die Reihenfolge (b·a bzw. b×a).
+  Farben (eine Größe, eine Farbe): a blau, b rot, Schatten b_a = |b| cos α ocker, Skalarprodukt violett,
+  Höhe h = |b| sin α türkis, Fläche und Kreuzprodukt c grün.
+  Schritte: 1 zwei Vektoren mit Komponenten und Winkel α, 2 Lot von der Spitze von b auf die Gerade von a
+  (Schatten bzw. Höhe und Parallelogramm), 3 das Produkt als Bild (Rechteck Länge mal Schatten bzw.
+  3D-Skizze mit c und Rechte-Hand-Regel), 4 Formel mit eingesetzten Komponenten, 5 beide Produkte über dem
+  Drehwinkel mit laufendem Punkt, 6 Marken parallel, senkrecht, antiparallel.
+  Gegenfälle (erst fragen, dann stellen): „parallel“ (0°: Skalarprodukt maximal, Fläche 0), „senkrecht“
+  (90°: Skalarprodukt 0, Fläche maximal), „stumpfer Winkel“ (135°: Skalarprodukt negativ), „antiparallel“
+  (180°), „andersherum“ (−90°: b im Uhrzeigersinn von a, c kippt nach −z; dasselbe leistet tausch = 1).
+-->
+<h2 class="bild-titel">
+  Skalarprodukt und Kreuzprodukt
+  <span class="bild-unter">$\vec a\cdot\vec b = |\vec a||\vec b|\cos\alpha$, $\;|\vec a\times\vec b| = |\vec a||\vec b|\sin\alpha$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"winkel": 0}'>parallel</button>
+    <button type="button" data-fall='{"winkel": 90}'>senkrecht</button>
+    <button type="button" data-fall='{"winkel": 135}'>stumpfer Winkel</button>
+    <button type="button" data-fall='{"winkel": 180}'>antiparallel</button>
+    <button type="button" data-fall='{"winkel": -90}'>andersherum</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei ziehbare Vektoren mit Projektion oder Parallelogramm, daneben das Produkt als Bild und beide Produkte über dem Winkel"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="4" data-teil="wert-betraege" id="wert-betraege"></span>
+  <span data-schritt="4" data-teil="wert-lot" id="wert-lot"></span>
+  <span data-schritt="6" data-teil="wert-lage" id="wert-lage"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // RY: half height of the plane in units; LMAX: longest vector a handle allows.
+  const RY = 3.2, LMAX = 2.4, RASTER = 0.05, GRAD = Math.PI / 180;
+  let a = [2, 0.5], b = [1, 2];
+  let kreuz = 0, tausch = 0;
+  // While a handle writes the angle into the mirrored slider, its function must not turn b.
+  let vonGriff = false;
+  const laenge = (v) => Math.hypot(v[0], v[1]);
+  const punkt = (u, v) => u[0] * v[0] + u[1] * v[1];
+  const zKomp = (u, v) => u[0] * v[1] - u[1] * v[0];
+  // Signed angle of the turn that carries a into the direction of b, in (-pi, pi].
+  const drehwinkel = () => (laenge(a) < 1e-9 || laenge(b) < 1e-9 ? 0 : Math.atan2(zKomp(a, b), punkt(a, b)));
+  const fasse = (px, py, cx, cy, s) => {
+    const v = [Math.round((px - cx) / s / RASTER) * RASTER, Math.round((cy - py) / s / RASTER) * RASTER];
+    const l = laenge(v);
+    return l > LMAX ? [(v[0] * LMAX) / l, (v[1] * LMAX) / l] : v;
+  };
+  function spiegle() {
+    vonGriff = true;
+    Bild.stelle({ winkel: drehwinkel() / GRAD });
+    vonGriff = false;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const la = laenge(a), lb = laenge(b), w = drehwinkel(), alpha = Math.abs(w);
+      const skalar = punkt(a, b), z = tausch ? zKomp(b, a) : zKomp(a, b);
+      const schatten = la > 1e-9 ? skalar / la : 0, hoehe = lb * Math.sin(alpha);
+      const tha = la > 1e-9 ? Math.atan2(a[1], a[0]) : 0;
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.6, 0.4], 10, [0.58, 0.42]);
+      const [rBild, rDiag] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1.15, 1], 8);
+      // A bold italic letter with a small arrow above; returns the x after it.
+      const vek = (name, px, py, farbe, gr) => {
+        const breite = g.text(name, px, py, { groesse: gr || 13, farbe: farbe, fett: true, kursiv: true, hof: true });
+        g.pfeil(px - 1, py - (gr || 13) + 1, px + breite + 2, py - (gr || 13) + 1, farbe, 1.2, 4);
+        return px + breite + 2;
+      };
+
+      // ---- the plane: equal units on both axes, so angles and lengths are true ----
+      const e = g.feld(links, "");
+      const s = Math.min(e.h / (2 * RY), e.b / (2 * RY));
+      const cx = e.x + e.b / 2, cy = e.y + e.h / 2 + 8;
+      const X = (v) => cx + v * s, Y = (v) => cy - v * s;
+      const hx = e.b / (2 * s);
+      g.ausschnitt(e, () => {
+        for (let k = -Math.floor(hx); k <= Math.floor(hx); k++) {
+          g.linie(X(k), e.y, X(k), e.y + e.h, blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), X(k), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        }
+        for (let k = -Math.floor(RY); k <= Math.floor(RY); k++) {
+          g.linie(e.x, Y(k), e.x + e.b, Y(k), blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), cx - 7, Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+        g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+      });
+      g.text("x", e.x + e.b - 4, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+      g.text("y", cx + 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true });
+      // Foot of the perpendicular from the tip of b onto the line of a.
+      const fuss = la > 1e-9 ? [(a[0] * schatten) / la, (a[1] * schatten) / la] : [0, 0];
+      const ea = [Math.cos(tha), Math.sin(tha)];
+      g.ausschnitt(e, () => {
+        if (g.ab(2) && la > 1e-9 && lb > 1e-9) {
+          g.linie(X(-9 * ea[0]), Y(-9 * ea[1]), X(9 * ea[0]), Y(9 * ea[1]), blass(F.grau, 0.6), 1, [2, 5]);
+          if (kreuz) {
+            g.zug([[cx, cy], [X(a[0]), Y(a[1])], [X(a[0] + b[0]), Y(a[1] + b[1])], [X(b[0]), Y(b[1])]], blass(F.gruen, 0.7), 1.2, { zu: true, fuellung: blass(F.gruen, 0.2) });
+            g.linie(X(b[0]), Y(b[1]), X(fuss[0]), Y(fuss[1]), F.tuerkis, 2.6);
+          } else {
+            g.linie(X(b[0]), Y(b[1]), X(fuss[0]), Y(fuss[1]), blass(F.grau, 0.9), 1.2, [4, 3]);
+            g.linie(cx, cy, X(fuss[0]), Y(fuss[1]), F.ocker, 7);
+          }
+          // Right angle at the foot, drawn only where the perpendicular has a length.
+          if (hoehe * s > 16) {
+            const n = [(b[0] - fuss[0]) / hoehe, (b[1] - fuss[1]) / hoehe], q = 9 / s, r = schatten >= 0 ? -1 : 1;
+            g.zug([[X(fuss[0] + r * q * ea[0]), Y(fuss[1] + r * q * ea[1])], [X(fuss[0] + r * q * ea[0] + q * n[0]), Y(fuss[1] + r * q * ea[1] + q * n[1])], [X(fuss[0] + q * n[0]), Y(fuss[1] + q * n[1])]], F.grau, 1.2);
+          }
+        }
+        if (la > 0.3 && lb > 0.3 && alpha > 0.02) {
+          const punkte = [], teile = Math.max(2, Math.ceil(alpha * 14));
+          for (let i = 0; i <= teile; i++) {
+            const t = tha + (w * i) / teile;
+            punkte.push([cx + 0.5 * s * Math.cos(t), cy - 0.5 * s * Math.sin(t)]);
+          }
+          g.zug(punkte, F.tinte, 1.6);
+        }
+        g.pfeil(cx, cy, X(a[0]), Y(a[1]), F.blau, 3, 11);
+        g.pfeil(cx, cy, X(b[0]), Y(b[1]), F.rot, 3, 11);
+      });
+      if (la > 0.3 && lb > 0.3) {
+        const m = tha + w / 2, ra = alpha > 0.5 ? 0.28 : 0.72;
+        g.text("α", cx + ra * s * Math.cos(m), cy - ra * s * Math.sin(m) + 4, { groesse: 12, farbe: F.tinte, kursiv: true, bei: "mitte", hof: true });
+        g.teil("winkel", { x: cx + 0.5 * s * Math.cos(m) - 10, y: cy - 0.5 * s * Math.sin(m) - 10, b: 20, h: 20 });
+      }
+      if (g.ab(2) && la > 1e-9 && lb > 1e-9) {
+        // Names beside what they name, on the side away from the other lines.
+        const quer = [-ea[1], ea[0]], weg = zKomp(a, b) >= 0 ? -1 : 1;
+        if (kreuz) {
+          if (hoehe * s > 24) {
+            const mx = X((b[0] + fuss[0]) / 2), my = Y((b[1] + fuss[1]) / 2), r = schatten >= 0 ? 1 : -1;
+            g.text("h", mx + r * 11 * ea[0], my - r * 11 * ea[1] + 4, { groesse: 12, farbe: F.tuerkis, fett: true, kursiv: true, bei: "mitte", hof: true });
+          }
+        } else if (Math.abs(schatten) * s > 30) {
+          const mx = X(fuss[0] / 2), my = Y(fuss[1] / 2);
+          g.text("Schatten", mx + weg * 17 * quer[0], my - weg * 17 * quer[1] + 4, { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        }
+        const lx = klemme(X((b[0] + fuss[0]) / 2), e.x + 10, e.x + e.b - 10), ly = klemme(Y((b[1] + fuss[1]) / 2), e.y + 10, e.y + e.h - 10);
+        g.teil("lot", { x: lx - 10, y: ly - 10, b: 20, h: 20 });
+      }
+      const name = (text, v, farbe) => {
+        const l = laenge(v) || 1;
+        vek(text, klemme(X(v[0]) + (v[0] / l) * 18 - 4, e.x + 4, e.x + e.b - 14), klemme(Y(v[1]) - (v[1] / l) * 18 + 5, e.y + 30, e.y + e.h - 4), farbe);
+      };
+      name("a", a, F.blau);
+      name("b", b, F.rot);
+      g.text("Zwei Vektoren in der Ebene", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      let kx = vek("a", links.x + 14, links.y + 42, F.blau, 12);
+      kx += g.text(" = (" + zahl(a[0]) + "; " + zahl(a[1]) + ")", kx, links.y + 42, { groesse: 12, farbe: F.blau, hof: true });
+      kx = vek("b", kx + 18, links.y + 42, F.rot, 12);
+      g.text(" = (" + zahl(b[0]) + "; " + zahl(b[1]) + ")", kx, links.y + 42, { groesse: 12, farbe: F.rot, hof: true });
+      g.teil("ebene", links);
+      const ort = (v) => ({ x: klemme(X(v[0]), e.x + 11, e.x + e.b - 11) - 11, y: klemme(Y(v[1]), e.y + 11, e.y + e.h - 11) - 11, b: 22, h: 22 });
+      g.teil("vektor-a", ort(a));
+      g.teil("vektor-b", ort(b));
+      g.griff("a", X(a[0]), Y(a[1]), {
+        titel: "Spitze von a ziehen",
+        farbe: F.blau,
+        schritt: 0.2 * s,
+        zieh: (px, py) => {
+          a = fasse(px, py, cx, cy, s);
+          spiegle();
+        },
+      });
+      g.griff("b", X(b[0]), Y(b[1]), {
+        titel: "Spitze von b ziehen",
+        farbe: F.rot,
+        schritt: 0.2 * s,
+        zieh: (px, py) => {
+          b = fasse(px, py, cx, cy, s);
+          spiegle();
+        },
+      });
+
+      // ---- the product as a picture ----
+      const p = g.feld(rBild, "");
+      if (g.ab(3) && !kreuz) {
+        // Length times shadow: a rectangle with the sides |a| and |b| cos(alpha); below the line it counts negative.
+        g.text("Länge mal Schatten", rBild.x + 12, rBild.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const u = Math.min((p.b - 96) / LMAX, (p.h / 2 - 14) / LMAX);
+        const x0 = p.x + 82, grund = p.y + p.h / 2 + 8;
+        g.linie(p.x, grund, p.x + p.b, grund, blass(F.grau, 0.6), 1);
+        g.rechteck(x0, Math.min(grund, grund - schatten * u), la * u, Math.abs(schatten) * u, { fuellung: blass(F.violett, 0.3), rand: F.violett });
+        g.linie(x0, grund, x0 + la * u, grund, F.blau, 4);
+        g.linie(x0, grund, x0, grund - schatten * u, F.ocker, 7);
+        g.text("|a| = " + zahl(la), x0 + (la * u) / 2, grund + (schatten >= 0 ? 16 : -8), { groesse: 12, farbe: F.blau, fett: true, bei: "mitte", hof: true });
+        g.text("Schatten", x0 - 9, grund - (schatten * u) / 2 - 3, { groesse: 11, farbe: F.ocker, fett: true, bei: "rechts" });
+        g.text(zahl(schatten), x0 - 9, grund - (schatten * u) / 2 + 11, { groesse: 12, farbe: F.ocker, fett: true, bei: "rechts" });
+        const innen = la * u > 60 && Math.abs(schatten) * u > 22;
+        g.text(zahl(skalar), innen ? x0 + (la * u) / 2 : x0 + la * u + 10, grund - (innen ? (schatten * u) / 2 : schatten * u) + 5, { groesse: 14, farbe: F.violett, fett: true, bei: innen ? "mitte" : "links", hof: true });
+        if (p.h > 150) {
+          g.text(skalar < -1e-9 ? "Schatten zeigt gegen a: Fläche zählt negativ" : "Fläche des Rechtecks = Skalarprodukt", p.x + p.b, p.y + p.h - 2, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        }
+        g.teil("produkt-bild", rBild);
+      } else if (g.ab(3)) {
+        // Oblique sketch of space: the plane of a and b lies flat, c stands on it.
+        g.text("Rechte-Hand-Regel", rBild.x + 12, rBild.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const u = Math.min(p.b / 8.4, (p.h - 26) / 4.9), ox = p.x + p.b / 2 - 0.4 * u, oy = p.y + 14 + (p.h - 26) / 2;
+        // The sketch is smaller than the plane beside it, and the length of c is an area: both are scaled to fit.
+        const VK = 0.56, ZK = 0.33;
+        const P = (x, y, hz) => [ox + u * (x + 0.5 * y), oy - u * (0.3 * y + hz)];
+        const ecke = 2.7, platte = [P(-ecke, -ecke, 0), P(ecke, -ecke, 0), P(ecke, ecke, 0), P(-ecke, ecke, 0)];
+        const spitze = P(0, 0, z * ZK), o = P(0, 0, 0);
+        const pfeilC = () => {
+          if (Math.abs(z) > 1e-9) {
+            g.pfeil(o[0], o[1], spitze[0], spitze[1], F.gruen, 3.4, 11);
+          }
+        };
+        g.linie(o[0], oy + u * 2.1, o[0], oy - u * 2.2, blass(F.grau, 0.7), 1, [3, 4]);
+        g.text("z", o[0] + 6, oy - u * 2.2 + 8, { groesse: 11, farbe: F.grau, kursiv: true });
+        if (z < 0) {
+          pfeilC();
+        }
+        g.zug(platte, F.linieStark, 1, { zu: true, fuellung: blass(F.feld, z < 0 ? 0.62 : 0.9) });
+        const ax3 = P(ecke, 0, 0), ay3 = P(0, ecke, 0), bx3 = P(-ecke, 0, 0), by3 = P(0, -ecke, 0);
+        g.linie(bx3[0], bx3[1], ax3[0], ax3[1], blass(F.grau, 0.6), 1);
+        g.linie(by3[0], by3[1], ay3[0], ay3[1], blass(F.grau, 0.6), 1);
+        g.text("x", ax3[0] - 4, ax3[1] + 13, { groesse: 11, farbe: F.grau, kursiv: true, bei: "rechts" });
+        g.text("y", ay3[0] + 5, ay3[1] + 4, { groesse: 11, farbe: F.grau, kursiv: true });
+        const pa = P(VK * a[0], VK * a[1], 0), pb = P(VK * b[0], VK * b[1], 0), pab = P(VK * (a[0] + b[0]), VK * (a[1] + b[1]), 0);
+        g.zug([o, pa, pab, pb], blass(F.gruen, 0.7), 1, { zu: true, fuellung: blass(F.gruen, 0.24) });
+        // The turn of the fingers: from the first factor to the second, the short way round.
+        if (la > 0.3 && lb > 0.3 && alpha > 0.15 && alpha < Math.PI - 0.02) {
+          const von = tausch ? tha + w : tha, weite = tausch ? -w : w, punkte = [];
+          for (let i = 0; i <= 16; i++) {
+            const t = von + (weite * i) / 16;
+            punkte.push(P(0.55 * Math.cos(t), 0.55 * Math.sin(t), 0));
+          }
+          g.zug(punkte.slice(0, 16), F.tinte, 1.6);
+          g.pfeil(punkte[14][0], punkte[14][1], punkte[16][0], punkte[16][1], F.tinte, 1.6, 7);
+        }
+        g.pfeil(o[0], o[1], pa[0], pa[1], F.blau, 2.6, 9);
+        g.pfeil(o[0], o[1], pb[0], pb[1], F.rot, 2.6, 9);
+        if (z >= 0) {
+          pfeilC();
+        }
+        if (Math.abs(z) > 1e-9) {
+          const ny = spitze[1] + (z > 0 ? 6 : 2);
+          let nx = spitze[0] + 10;
+          nx += g.text("|", nx, ny, { groesse: 12, farbe: F.gruen, fett: true, hof: true }) + 2;
+          nx = vek("c", nx, ny, F.gruen, 12);
+          g.text("| = " + zahl(Math.abs(z)), nx, ny, { groesse: 12, farbe: F.gruen, fett: true, hof: true });
+        }
+        if (p.h > 150) {
+          g.text("Finger drehen von " + (tausch ? "b nach a" : "a nach b") + ", der Daumen zeigt entlang c", p.x + p.b, p.y + p.h - 2, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        }
+        g.teil("produkt-bild", rBild);
+      }
+
+      // ---- both products over the angle of the turn: where each is 0, where each changes its sign ----
+      const d = g.feld(rDiag, "");
+      if (g.ab(5)) {
+        const ad = g.achsen(d, { x: [-190, 190], y: [-6.4, 6.4], xMarken: [-180, -90, 90, 180], yMarken: [-4, 4], links: 26, unten: 20, fmt: () => "" });
+        [-180, -90, 90, 180].forEach((v) => g.text(zahl(v, 0) + "°", ad.X(v), ad.p.y + ad.p.h + 14, { groesse: 11, farbe: F.grau, bei: "mitte" }));
+        [-4, 4].forEach((v) => g.text(zahl(v, 0), ad.p.x - 5, ad.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" }));
+        const vz = tausch ? -1 : 1;
+        const fc = (t) => la * lb * Math.cos(t * GRAD), fs = (t) => vz * la * lb * Math.sin(t * GRAD);
+        if (g.ab(6)) {
+          // In a narrow diagram the five words would run into each other: signs take their place.
+          const breit = d.b > 420;
+          [[-180, "antiparallel", "↑↓"], [-90, "senkrecht", "⊥"], [0, "parallel", "↑↑"], [90, "senkrecht", "⊥"], [180, "antiparallel", "↑↓"]].forEach((q) => {
+            g.linie(ad.X(q[0]), ad.p.y, ad.X(q[0]), ad.p.y + ad.p.h, blass(F.grau, 0.55), 1, [2, 4]);
+            if (d.h > 120) {
+              const rand = breit ? 30 : 8;
+              g.text(breit ? q[1] : q[2], klemme(ad.X(q[0]), ad.p.x + rand, ad.p.x + ad.p.b - rand), ad.p.y + ad.p.h - 5, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+          });
+        }
+        g.kurve(ad, fc, -180, 180, kreuz ? blass(F.violett, 0.45) : F.violett, kreuz ? 1.4 : 2.4, { n: 120 });
+        g.kurve(ad, fs, -180, 180, kreuz ? F.gruen : blass(F.gruen, 0.45), kreuz ? 2.4 : 1.4, { n: 120 });
+        const wg = w / GRAD, wert = kreuz ? fs(wg) : fc(wg), farbe = kreuz ? F.gruen : F.violett;
+        g.linie(ad.X(wg), ad.Y(0), ad.X(wg), ad.Y(wert), blass(farbe, 0.8), 1.4, [3, 3]);
+        g.kreis(ad.X(wg), ad.Y(wert), 5.5, farbe, F.blatt, 1.6);
+        g.legende(rDiag.x + 12, rDiag.y + 17, [[F.violett, "Skalarprodukt"], [F.gruen, "z-Teil des Kreuzprodukts"]]);
+        g.teil("diagramm", rDiag);
+        g.teil("diagramm-punkt", { x: ad.X(wg) - 9, y: ad.Y(wert) - 9, b: 18, h: 18 });
+      }
+
+      // ---- the formula with the components of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const kl = (v, farbe) => tex(farbe, v < 0 && zahl(v) !== zahl(0) ? "(" + zahlTex(v) + ")" : zahlTex(v));
+      const A = tex(F.blau, "\\vec a"), Bv = tex(F.rot, "\\vec b");
+      const grad = zahl(alpha / GRAD, 1) + "°";
+      if (!kreuz) {
+        Bild.formel("#formel", (tausch ? Bv + "\\cdot" + A : A + "\\cdot" + Bv) + " = " + (tausch
+          ? tex(F.rot, "b_x") + tex(F.blau, "a_x") + " + " + tex(F.rot, "b_y") + tex(F.blau, "a_y") + " = " + kl(b[0], F.rot) + "\\cdot" + kl(a[0], F.blau) + " + " + kl(b[1], F.rot) + "\\cdot" + kl(a[1], F.blau)
+          : tex(F.blau, "a_x") + tex(F.rot, "b_x") + " + " + tex(F.blau, "a_y") + tex(F.rot, "b_y") + " = " + kl(a[0], F.blau) + "\\cdot" + kl(b[0], F.rot) + " + " + kl(a[1], F.blau) + "\\cdot" + kl(b[1], F.rot))
+          + " = " + tex(F.violett, zahlTex(skalar)));
+        Bild.text("#wert-betraege", "|a| · |b| · cos α = " + zahl(la) + " · " + zahl(lb) + " · cos " + grad + " = " + zahl(la * lb * Math.cos(alpha)));
+        Bild.text("#wert-lot", "Schatten von b auf a: |b| · cos α = " + zahl(schatten) + ", mal |a| ergibt " + zahl(schatten * la));
+        Bild.text("#wert-lage", (Math.abs(skalar) < 5e-3 ? "Rechter Winkel: Skalarprodukt 0, a steht senkrecht auf b" : skalar > 0 ? "Spitzer Winkel: positiv" : "Stumpfer Winkel: negativ")
+          + (tausch ? ". Vertauscht ändert sich nichts: b · a = a · b" : ""));
+      } else {
+        const u = tausch ? b : a, v = tausch ? a : b, fu = tausch ? F.rot : F.blau, fv = tausch ? F.blau : F.rot, nu = tausch ? "b" : "a", nv = tausch ? "a" : "b";
+        Bild.formel("#formel", (tausch ? Bv + "\\times" + A : A + "\\times" + Bv) + " = (0;\\,0;\\," + tex(fu, nu + "_x") + tex(fv, nv + "_y") + " - " + tex(fu, nu + "_y") + tex(fv, nv + "_x") + ") = (0;\\,0;\\,"
+          + kl(u[0], fu) + "\\cdot" + kl(v[1], fv) + " - " + kl(u[1], fu) + "\\cdot" + kl(v[0], fv) + ") = (0;\\,0;\\," + tex(F.gruen, zahlTex(z)) + ")");
+        Bild.text("#wert-betraege", "Fläche |a| · |b| · sin α = " + zahl(la) + " · " + zahl(lb) + " · sin " + grad + " = " + zahl(la * lb * Math.sin(alpha)));
+        Bild.text("#wert-lot", "Höhe h = |b| · sin α = " + zahl(hoehe) + ", mal Grundlinie |a| ergibt " + zahl(hoehe * la));
+        Bild.text("#wert-lage", (Math.abs(z) < 5e-3 ? "Parallel oder antiparallel: Fläche 0, das Kreuzprodukt ist der Nullvektor" : z > 0 ? "c zeigt nach +z, aus der Ebene heraus" : "c zeigt nach −z, in die Ebene hinein")
+          + (tausch ? ". Vertauscht kehrt c um: b × a = −(a × b)" : ""));
+      }
+    },
+  });
+
+  Erklaer.regler("kreuz", { titel: "Kreuzprodukt", von: 0, bis: 1, wert: 0, schritt: 1 }, (v) => {
+    kreuz = v >= 0.5 ? 1 : 0;
+    bild.neu();
+  });
+  Erklaer.regler("winkel", { titel: "Drehwinkel", von: -180, bis: 180, wert: drehwinkel() / GRAD, schritt: 1, einheit: "°" }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    const l = laenge(b), t = (laenge(a) < 1e-9 ? 0 : Math.atan2(a[1], a[0])) + v * GRAD;
+    b = [l * Math.cos(t), l * Math.sin(t)];
+    bild.neu();
+  });
+  Erklaer.regler("tausch", { titel: "vertauscht", von: 0, bis: 1, wert: 0, schritt: 1 }, (v) => {
+    tausch = v >= 0.5 ? 1 : 0;
+    bild.neu();
+  });
+</script>

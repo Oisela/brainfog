@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Text } from "../../../brett/karten";
 import { EchteBloch3dBuehne } from "./Echte3dSzene";
 import type { KachelKontext } from "./VorlagenKachelnA";
+import { de, deTex } from "./zahl";
 
 /**
  * Extended A/B learning tiles (3D Bloch/Poincaré sphere + 3 interactive quiz tiles:
@@ -150,14 +151,20 @@ function BlochPoincare3dKachel({ variante, parameter, kontext }: KachelProps) {
   const p0 = cosHalf * cosHalf * 100;
   const p1 = sinHalf * sinHalf * 100;
 
+  // Which pole is called R and which L depends on the textbook, so the label names the pole
+  // instead of pretending there is one convention.
   const polarTyp =
     Math.abs(szVal) > 0.96
       ? szVal > 0
-        ? "zirkular (rechts, R)"
-        : "zirkular (links, L)"
+        ? "zirkular (Nordpol)"
+        : "zirkular (Südpol, Gegensinn)"
       : Math.abs(szVal) < 0.08
         ? "linear (Äquator)"
         : "elliptisch";
+  // Angles on the sphere are twice the angles of the ellipse: that factor 2 is the point of
+  // the picture, so both readings are shown next to each other.
+  const lageDeg = (phiDeg / 2) % 180;
+  const elliptDeg = (90 - thetaDeg) / 2;
 
   const formelBlock =
     modus === "bloch" ? (
@@ -167,7 +174,7 @@ function BlochPoincare3dKachel({ variante, parameter, kontext }: KachelProps) {
         </div>
         <div className="cw-3d-mathe-zeile">
           <Text
-            text={`$|\\psi\\rangle = ${cosHalf.toFixed(2)}|0\\rangle + ${sinHalf.toFixed(2)}\\,e^{i\\,${phiDeg}^\\circ}|1\\rangle$`}
+            text={`$|\\psi\\rangle = ${deTex(cosHalf, 2)}\\,|0\\rangle + ${deTex(sinHalf, 2)}\\,e^{i\\,${phiDeg}^\\circ}|1\\rangle$`}
           />
         </div>
         <div className="cw-3d-mathe-meta">
@@ -180,8 +187,13 @@ function BlochPoincare3dKachel({ variante, parameter, kontext }: KachelProps) {
         </div>
         <div className="cw-3d-mathe-meta">
           <Text
-            text={`$\\vec{r} = (${sxVal.toFixed(2)},\\; ${syVal.toFixed(2)},\\; ${szVal.toFixed(2)})$`}
+            text={`$\\vec{r} = (${deTex(sxVal, 2)};\\; ${deTex(syVal, 2)};\\; ${deTex(szVal, 2)})$`}
           />
+        </div>
+        <div className="cw-3d-mathe-meta">
+          <span>
+            Gegenüber auf der Kugel = orthogonal (<Text text="$|0\rangle \perp |1\rangle$" />), darum <Text text="$\theta/2$" />.
+          </span>
         </div>
       </div>
     ) : (
@@ -191,7 +203,7 @@ function BlochPoincare3dKachel({ variante, parameter, kontext }: KachelProps) {
         </div>
         <div className="cw-3d-mathe-zeile">
           <Text
-            text={`$\\vec{S} = (${sxVal.toFixed(2)},\\; ${syVal.toFixed(2)},\\; ${szVal.toFixed(2)}),\\; \\|\\vec{S}\\| = 1$`}
+            text={`$\\vec{S} = (${deTex(sxVal, 2)};\\; ${deTex(syVal, 2)};\\; ${deTex(szVal, 2)}),\\; \\|\\vec{S}\\| = 1$`}
           />
         </div>
         <div className="cw-3d-mathe-meta">
@@ -201,6 +213,14 @@ function BlochPoincare3dKachel({ variante, parameter, kontext }: KachelProps) {
           <span>
             <Text text={`$2\\chi = ${(90 - thetaDeg).toFixed(0)}^\\circ,\\; 2\\psi = ${phiDeg}^\\circ$`} />
           </span>
+        </div>
+        <div className="cw-3d-mathe-meta">
+          <span>
+            Ellipse: Achse gedreht um <Text text={`$\\psi = ${deTex(lageDeg, 0)}^\\circ$`} />, Elliptizität <Text text={`$\\chi = ${deTex(elliptDeg, 0)}^\\circ$`} />
+          </span>
+        </div>
+        <div className="cw-3d-mathe-meta">
+          <span>Gegenüber auf der Kugel = senkrecht zueinander polarisiert, darum die doppelten Winkel.</span>
         </div>
       </div>
     );
@@ -268,11 +288,13 @@ interface SortierSchritt {
   hinweis: string;
 }
 
+// Same symbols as every other Brewster tile: θ_B (incidence) and θ_t (refracted). Each hint
+// names the reason for the step, so a correct order can be argued and not just guessed.
 const BREWSTER_SCHRITTE: SortierSchritt[] = [
-  { id: 0, formel: "$n_1\\sin(\\alpha_B) = n_2\\sin(\\beta)$", hinweis: "Snelliussches Brechungsgesetz ansetzen" },
-  { id: 1, formel: "$\\alpha_B + \\beta = 90^\\circ \\implies \\sin(\\beta) = \\cos(\\alpha_B)$", hinweis: "Reflex ⊥ gebrochenem Strahl" },
-  { id: 2, formel: "$n_1\\sin(\\alpha_B) = n_2\\cos(\\alpha_B)$", hinweis: "sin(β) im Brechungsgesetz ersetzen" },
-  { id: 3, formel: "$\\tan(\\alpha_B) = \\frac{n_2}{n_1}$", hinweis: "Durch n₁ · cos(α_B) dividieren" },
+  { id: 0, formel: "$n_1\\sin(\\theta_B) = n_2\\sin(\\theta_t)$", hinweis: "Start: Brechungsgesetz von Snellius" },
+  { id: 1, formel: "$\\theta_B + \\theta_t = 90^\\circ \\implies \\sin(\\theta_t) = \\cos(\\theta_B)$", hinweis: "Brewster-Bedingung: Reflex ⊥ gebrochener Strahl" },
+  { id: 2, formel: "$n_1\\sin(\\theta_B) = n_2\\cos(\\theta_B)$", hinweis: "$\\sin(\\theta_t)$ im Brechungsgesetz ersetzen" },
+  { id: 3, formel: "$\\tan(\\theta_B) = \\frac{n_2}{n_1}$", hinweis: "durch $n_1\\cos(\\theta_B)$ teilen" },
 ];
 
 const START_MISCHUNG = [2, 0, 3, 1];
@@ -340,7 +362,7 @@ function AbfrageSortierenKachel({ variante }: KachelProps) {
                   <strong>{idx + 1}.</strong> <Text text={schritt.formel} />
                 </div>
                 <div className="cw-klein cw-muted" style={{ fontSize: "0.7rem" }}>
-                  {schritt.hinweis}
+                  <Text text={schritt.hinweis} />
                 </div>
               </div>
               <div className="cw-tags">
@@ -400,7 +422,7 @@ function AbfrageSortierenKachel({ variante }: KachelProps) {
         </div>
         {geprueft && (
           <span className={`cw-klein ${allesRichtig ? "cw-text-ok" : "cw-text-warn"}`}>
-            {allesRichtig ? "✓ Alles in logischer Folge!" : "✗ Markierte Zeilen tauschen"}
+            {allesRichtig ? "✓ Richtig. Der Kern ist Schritt 2: θ_B + θ_t = 90°." : "✗ Markierte Zeilen stehen falsch: Was brauchst du, bevor du einsetzen kannst?"}
           </span>
         )}
       </div>
@@ -472,15 +494,15 @@ function AbfrageReglerAbgleichKachel({ variante, parameter }: KachelProps) {
     hinweisTeile.push(ampDiff < 0 ? "Amplitude A erhöhen" : "Amplitude A verringern");
   }
   if (Math.abs(phiDiff) >= 12) {
-    hinweisTeile.push(phiDiff < 0 ? "Phase Δφ vergrößern (+)" : "Phase Δφ verkleinern (−)");
+    hinweisTeile.push(phiDiff < 0 ? "Phase Δφ vergrößern (Kurve rutscht nach links)" : "Phase Δφ verkleinern (Kurve rutscht nach rechts)");
   }
-  const hinweisText = hinweisTeile.length > 0 ? hinweisTeile.join(" · ") : "Feintuning bis ≥ 90 %";
+  const hinweisText = hinweisTeile.length > 0 ? hinweisTeile.join(" · ") : "Fast: noch fein nachstellen bis 90 %";
 
   return (
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$y(x) = ${amp.toFixed(1)}\\sin(x + ${phiDeg}^\\circ)$`} />
+          <Text text={`$y(x) = ${deTex(amp)}\\sin(x + ${phiDeg}^\\circ)$`} />
         </strong>
         <span className={`cw-pille ${prozent >= 90 ? "cw-pille-ok" : prozent >= 65 ? "cw-pille-warn" : "cw-pille-neutral"}`}>
           Treffer: {prozent} %
@@ -491,6 +513,22 @@ function AbfrageReglerAbgleichKachel({ variante, parameter }: KachelProps) {
         <rect x="4" y="4" width="332" height="157" rx="6" fill="var(--sheet)" />
         <line x1={x0} y1={midY} x2={x0 + w} y2={midY} stroke="var(--rule-stark)" strokeWidth="1" />
         <line x1={x0} y1="28" x2={x0} y2="152" stroke="var(--rule-stark)" strokeWidth="1" />
+        {/* Grid to read values off: without it the learner can only guess and nudge. */}
+        {[1, -1].map((wert) => (
+          <g key={wert}>
+            <line x1={x0} y1={midY - wert * yScale} x2={x0 + w} y2={midY - wert * yScale} stroke="var(--rule)" strokeWidth="0.8" strokeDasharray="2 3" />
+            <text x="334" y={midY - wert * yScale - 2.5} textAnchor="end" fontSize="7.4" fill="var(--muted)">{wert === 1 ? "1" : "−1"}</text>
+          </g>
+        ))}
+        {["π", "2π", "3π", "4π"].map((name, idx) => {
+          const px = x0 + ((idx + 1) / 4) * w;
+          return (
+            <g key={name}>
+              <line x1={px} y1="30" x2={px} y2="149" stroke="var(--rule)" strokeWidth="0.8" strokeDasharray="2 3" />
+              <text x={px} y="157.5" textAnchor={idx === 3 ? "end" : "middle"} fontSize="7.6" fill="var(--muted)">{name}</text>
+            </g>
+          );
+        })}
 
         <polyline points={zielPts.join(" ")} fill="none" stroke="var(--due)" strokeWidth="2" strokeDasharray="5 3" />
         <polyline
@@ -501,7 +539,7 @@ function AbfrageReglerAbgleichKachel({ variante, parameter }: KachelProps) {
         />
 
         <line x1="18" y1="18" x2="34" y2="18" stroke="var(--due)" strokeWidth="2" strokeDasharray="4 2" />
-        <text x="38" y="21" fontSize="8.8" fontWeight="600" fill="var(--due)">Zielkurve y_ziel(x)</text>
+        <text x="38" y="21" fontSize="8.8" fontWeight="600" fill="var(--due)">Zielkurve</text>
         <line x1="142" y1="18" x2="158" y2="18" stroke={geprueft && bestanden ? "var(--ok)" : "var(--accent)"} strokeWidth="2.2" />
         <text x="162" y="21" fontSize="8.8" fontWeight="600" fill="var(--ink)">Deine Welle</text>
         <text x="324" y="21" textAnchor="end" fontSize="9" fontWeight="700" fill={prozent >= 90 ? "var(--ok)" : "var(--ink)"}>
@@ -511,7 +549,7 @@ function AbfrageReglerAbgleichKachel({ variante, parameter }: KachelProps) {
 
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <ReglerFeld
-          label={<><strong>Amplitude <Text text="$A$" />:</strong> {amp.toFixed(1)}</>}
+          label={<><strong>Amplitude <Text text="$A$" />:</strong> {de(amp)}</>}
           value={amp}
           min={0.4}
           max={1.8}
@@ -545,10 +583,12 @@ function AbfrageReglerAbgleichKachel({ variante, parameter }: KachelProps) {
         >
           Abgleich prüfen
         </button>
-        {geprueft && (
+        {geprueft ? (
           <span className={`cw-klein ${bestanden ? "cw-text-ok" : "cw-text-warn"}`}>
-            {bestanden ? "✓ Treffer! Zielwelle exakt abgeglichen." : `✗ ${hinweisText}`}
+            {bestanden ? `✓ Treffer: Ziel ist A = ${de(zielAmp)} und Δφ = ${zielPhiDeg}°.` : `✗ ${hinweisText}`}
           </span>
+        ) : (
+          <span className="cw-klein cw-muted">Erst ablesen, dann stellen: Spitzenhöhe = A, der Start bei x = 0 verrät Δφ.</span>
         )}
       </div>
     </div>
@@ -561,13 +601,38 @@ interface FehlerSchritt {
   nr: number;
   text: string;
   istFehler: boolean;
+  /** Feedback for exactly this click: says why the step holds, or where its mistake comes from. */
+  rueckmeldung: string;
 }
 
 const FEHLER_SCHRITTE: FehlerSchritt[] = [
-  { nr: 1, text: "$n_1\\sin(\\alpha) = n_2\\sin(\\beta) \\quad (\\alpha + \\beta = 90^\\circ)$", istFehler: false },
-  { nr: 2, text: "$\\beta = 90^\\circ - \\alpha \\implies n_1\\sin(\\alpha) = n_2\\sin(90^\\circ - \\alpha)$", istFehler: false },
-  { nr: 3, text: "$\\sin(90^\\circ - \\alpha) = -\\cos(\\alpha) \\implies n_1\\sin(\\alpha) = -n_2\\cos(\\alpha)$", istFehler: true },
-  { nr: 4, text: "$\\tan(\\alpha) = -\\frac{n_2}{n_1}$", istFehler: false },
+  {
+    nr: 1,
+    text: "$n_1\\sin(\\theta_B) = n_2\\sin(\\theta_t) \\quad (\\theta_B + \\theta_t = 90^\\circ)$",
+    istFehler: false,
+    rueckmeldung: "✗ Schritt 1 stimmt: Snellius, dazu die Brewster-Bedingung $\\theta_B + \\theta_t = 90^\\circ$.",
+  },
+  {
+    nr: 2,
+    text: "$\\theta_t = 90^\\circ - \\theta_B \\implies n_1\\sin(\\theta_B) = n_2\\sin(90^\\circ - \\theta_B)$",
+    istFehler: false,
+    rueckmeldung: "✗ Schritt 2 stimmt: Hier ist nur $\\theta_t = 90^\\circ - \\theta_B$ eingesetzt.",
+  },
+  {
+    nr: 3,
+    text: "$\\sin(90^\\circ - \\theta_B) = -\\cos(\\theta_B) \\implies n_1\\sin(\\theta_B) = -n_2\\cos(\\theta_B)$",
+    istFehler: true,
+    rueckmeldung:
+      "✓ Fehler gefunden: $\\sin(90^\\circ - x) = +\\cos(x)$ gilt für jeden Winkel. Probe mit $x = 0$: $\\sin 90^\\circ = 1 = \\cos 0$.",
+  },
+  {
+    // A consequential error: the division is done correctly, the wrong sign is inherited.
+    nr: 4,
+    text: "$\\tan(\\theta_B) = -\\frac{n_2}{n_1}$",
+    istFehler: false,
+    rueckmeldung:
+      "✗ Folgefehler: Hier wird richtig geteilt, das Minus kommt von weiter oben. Gut gesehen ist aber: $\\tan(\\theta_B) < 0$ kann für $0^\\circ < \\theta_B < 90^\\circ$ nicht sein.",
+  },
 ];
 
 function AbfrageFehlerFindenKachel({ variante }: KachelProps) {
@@ -581,7 +646,7 @@ function AbfrageFehlerFindenKachel({ variante }: KachelProps) {
           <span className="cw-klein cw-muted">Fließtext</span>
         </div>
         <div className="cw-formel-kasten">
-          <Text text="Aus $n_1\sin\alpha = n_2\sin\beta$ mit $\alpha+\beta=90^\circ$ folgt $n_1\sin\alpha = n_2\sin(90^\circ-\alpha)$, weiter mit $\sin(90^\circ-\alpha)=-\cos\alpha$ schließlich $\tan\alpha = -\frac{n_2}{n_1}$. Wo liegt der Fehler?" />
+          <Text text="Aus $n_1\sin\theta_B = n_2\sin\theta_t$ mit $\theta_B+\theta_t=90^\circ$ folgt $n_1\sin\theta_B = n_2\sin(90^\circ-\theta_B)$, weiter mit $\sin(90^\circ-\theta_B)=-\cos\theta_B$ schließlich $\tan\theta_B = -\frac{n_2}{n_1}$. Wo liegt der Fehler?" />
         </div>
       </div>
     );
@@ -636,14 +701,10 @@ function AbfrageFehlerFindenKachel({ variante }: KachelProps) {
 
       {gewaehlterSchritt ? (
         <div className={`cw-klein ${gewaehlterSchritt.istFehler ? "cw-text-ok" : "cw-text-warn"}`}>
-          {gewaehlterSchritt.istFehler ? (
-            <Text text="✓ Fehler gefunden! Im 1. Quadranten gilt $\sin(90^\circ - \alpha) = +\cos(\alpha)$, nicht $-\cos(\alpha)$." />
-          ) : (
-            "✗ Dieser Schritt ist korrekt — prüfe das Vorzeichen beim Komplementwinkel."
-          )}
+          <Text text={gewaehlterSchritt.rueckmeldung} />
         </div>
       ) : (
-        <span className="cw-klein cw-muted">Einen der 4 Herleitungsschritte anklicken.</span>
+        <span className="cw-klein cw-muted">Klicke den Schritt an, in dem der Fehler entsteht (nicht den, in dem er nur weiterläuft).</span>
       )}
     </div>
   );

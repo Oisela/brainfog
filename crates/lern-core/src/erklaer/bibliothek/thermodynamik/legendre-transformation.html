@@ -1,0 +1,244 @@
+<!--
+  Legendre-Transformation: eine konvexe Kurve Y(X), eine Tangente mit Griff, ihr Achsenabschnitt
+  Psi = Y - P X; daneben die Ebene (P, Psi), in der beim Ziehen die Kurve Psi(P) entsteht.
+  Kern: dieselbe Information, links als Menge von Punkten, rechts als Schar von Tangenten.
+  Beide Bilder haben dieselbe senkrechte Skala: die Höhe des Achsenabschnitts links ist die Höhe des
+  Punktes rechts (ockerfarbene Hilfslinie), und umgekehrt ist der Achsenabschnitt der Tangente an
+  Psi(P) die Höhe Y des Punktes links (blaue Hilfslinie); ihre Steigung ist -X.
+  Kurven (Regler „kurve“): 1 Parabel Y = (X - c)²/2; 2 konvexe Kurve mit geradem Stück (dort haben viele
+  Punkte dieselbe Tangente: Psi(P) bekommt einen Knick); 3 U(S) = exp(S - c), in Einheiten U0 und C, ein
+  ideales Gas bei festem Volumen, mit den Namen S, U, T, F: F = U - T S.
+  Farben (eine Größe, eine Farbe): Y (bzw. U) blau, P (bzw. T) grün, X (bzw. S) violett,
+  Psi (bzw. F) ocker, Tangenten Tinte, schon überstrichene Tangenten und Y(P) grau.
+  Schritte: 1 Kurve mit Punkt und Griff; 2 Tangente mit Steigungsdreieck; 3 Achsenabschnitt und das
+  Dreieck X, P·X; 4 zweite Ansicht (P, Psi) mit Hilfslinie, Spur und Tangentenschar; 5 Formel mit Zahlen;
+  6 Rückweg: Tangente an Psi(P), Steigung -X, Achsenabschnitt Y, ganze Kurve blass, zweiter Griff;
+  7 Y(P) ohne Psi (grau): bleibt bei jeder Verschiebung gleich, also fehlt ihr Information.
+  Gegenfälle (erst fragen, dann stellen): „Parabel“, „verschoben“ (Regler c: Y(P) bleibt, Psi(P) nicht),
+  „waagrechte Tangente“ (Grenzfall P = 0: Psi = Y), „gerades Stück“ (Grenzfall: Knick in Psi(P)),
+  „U(S) und F(T)“.
+  Der Tutor nutzt: Regler „x0“ setzt den Berührpunkt (der Griff stellt denselben Regler); die Spur rechts
+  reicht über alles, was seit dem letzten Wechsel von Kurve oder Verschiebung überstrichen wurde.
+  Liegt „x0“ außerhalb dessen, was beide Bilder zeigen können, bleibt der Punkt am Rand dieses Bereichs.
+  Bei Kurve 3 heißt die Stelle S, der Regler behält seinen Namen.
+-->
+<h2 class="bild-titel">
+  Legendre-Transformation
+  <span class="bild-unter">$\Psi = Y - PX$ mit $P = \mathrm{d}Y/\mathrm{d}X$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"x0": 1.2, "kurve": 1, "c": 0}'>Parabel</button>
+    <button type="button" data-fall='{"x0": 2.2, "kurve": 1, "c": 1}'>verschoben</button>
+    <button type="button" data-fall='{"x0": 0, "kurve": 1, "c": 0}'>waagrechte Tangente</button>
+    <button type="button" data-fall='{"x0": 0.4, "kurve": 2, "c": 0}'>gerades Stück</button>
+    <button type="button" data-fall='{"x0": 0.5, "kurve": 3, "c": 0}'>U(S) und F(T)</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Links eine konvexe Kurve mit Tangente und Achsenabschnitt, rechts der Achsenabschnitt über der Steigung"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="5" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-tangente" id="wert-tangente"></span>
+  <span data-schritt="6" data-teil="wert-rueck" id="wert-rueck"></span>
+  <span data-schritt="7" data-teil="wert-verlust" id="wert-verlust"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const XB = [-3.3, 3.3], YB = [-5, 5];
+  // Each curve as f(u) and f'(u) with u = X - c, and the range of slopes its second view shows.
+  const stueck = (u) => (u < -1 ? 0.5 * (u + 1) * (u + 1) : u > 1 ? 0.5 * (u - 1) * (u - 1) : 0);
+  const KURVEN = [
+    { f: (u) => (u * u) / 2, df: (u) => u, pb: [-3.3, 3.3], marken: [-3, -2, -1, 0, 1, 2, 3] },
+    { f: (u) => stueck(u) + 0.4 * u + 1, df: (u) => (u < -1 ? u + 1 : u > 1 ? u - 1 : 0) + 0.4, pb: [-3.3, 3.3], marken: [-3, -2, -1, 0, 1, 2, 3] },
+    { f: (u) => Math.exp(u), df: (u) => Math.exp(u), pb: [-0.6, 5.4], marken: [0, 1, 2, 3, 4, 5] },
+  ];
+  let kurve = 1, c = 0, x0 = 1.2;
+  // The stretch of X swept since the curve last changed: the trace of the second view.
+  let spur = "", lo = 0, hi = 0;
+
+  const bild = Bild.start("#bild", {
+    schritte: 7,
+    zeichne(g) {
+      const F = g.F;
+      const K = KURVEN[kurve - 1], thermo = kurve === 3;
+      const n = thermo ? { X: "S", Y: "U", P: "T", Psi: "F" } : { X: "X", Y: "Y", P: "P", Psi: "Ψ" };
+      const fY = (x) => K.f(x - c), fP = (x) => K.df(x - c), fPsi = (x) => fY(x) - fP(x) * x;
+      // Where the point may go: the stretch around the curve's own origin that both views can show.
+      const passt = (x) => Math.abs(fY(x)) <= 4.8 && Math.abs(fPsi(x)) <= 4.8 && fP(x) >= K.pb[0] + 0.15 && fP(x) <= K.pb[1] - 0.15;
+      let von = c, bis = c;
+      while (von - 0.02 >= -3 && passt(von - 0.02)) {
+        von -= 0.02;
+      }
+      while (bis + 0.02 <= 3 && passt(bis + 0.02)) {
+        bis += 0.02;
+      }
+      const xk = klemme(x0, von, bis), Y0 = fY(xk), P0 = fP(xk), Psi0 = Y0 - P0 * xk;
+      const schluessel = kurve + "|" + c;
+      if (schluessel !== spur) {
+        spur = schluessel;
+        lo = hi = xk;
+      }
+      lo = klemme(Math.min(lo, xk), von, bis);
+      hi = klemme(Math.max(hi, xk), von, bis);
+
+      const [rL, rR] = g.spalten(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [1, 1], 10);
+      const fl = g.feld(rL, thermo ? "Energie U(S): die Kurve als Punkte" : "Y(X): die Kurve als Punkte");
+      const fr = g.feld(rR, !g.ab(4) ? "" : thermo ? "Freie Energie F(T): dieselbe Kurve als Tangenten" : "Ψ(P): dieselbe Kurve als Tangenten");
+      // Both views with the same vertical scale, so a height can be carried over by a level line.
+      const yMarken = [-4, -2, 0, 2, 4];
+      const al = g.achsen(fl, { x: XB, y: YB, links: 30, unten: 30, xMarken: [-3, -2, -1, 0, 1, 2, 3], yMarken: yMarken, xTitel: n.X });
+      // The second view stays an empty sheet until its step: bare axes would only raise a question.
+      const ar = g.ab(4) ? g.achsen(fr, { x: K.pb, y: YB, links: 30, unten: 30, xMarken: K.marken, yMarken: yMarken, xTitel: n.P }) : null;
+      const pl = al.p, pr = ar ? ar.p : null;
+      // The vertical axes stand inside the views, so their names go to their upper ends.
+      g.text(n.Y, al.X(0) + 8, pl.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      if (ar) {
+        g.text(n.Psi, ar.X(0) + 8, pr.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      }
+      const zu = (ax, a, b, farbe, breite, strich) => g.ausschnitt(ax.p, () => g.linie(ax.X(a[0]), ax.Y(a[1]), ax.X(b[0]), ax.Y(b[1]), farbe, breite, strich));
+      const gerade = (ax, bereich, x, y, m, farbe, breite, strich) => zu(ax, [bereich[0], y + m * (bereich[0] - x)], [bereich[1], y + m * (bereich[1] - x)], farbe, breite, strich);
+
+      // ---- left: the curve, its tangent and the intercept ----
+      if (g.ab(4)) {
+        // Every tangent swept so far stays: together they wrap the curve.
+        for (let i = Math.ceil(lo / 0.3); i * 0.3 <= hi; i++) {
+          gerade(al, XB, i * 0.3, fY(i * 0.3), fP(i * 0.3), blass(F.grau, 0.4), 1);
+        }
+      }
+      g.kurve(al, fY, XB[0], XB[1], F.blau, 2.8, { n: 240 });
+      g.text(n.Y + "(" + n.X + ")", al.X(bis) - 12, al.Y(fY(bis)) + 4, { groesse: 13, farbe: F.blau, fett: true, bei: "rechts", hof: true });
+      const seite = xk >= 0 ? -1 : 1;      // names on the axis go to the side the triangle leaves free
+      if (g.ab(2)) {
+        gerade(al, XB, xk, Y0, P0, F.tinte, 1.8);
+        g.teil("tangente", { x: al.X(xk) - 40, y: al.Y(Y0) - 24, b: 80, h: 48 });
+      }
+      if (g.schritt === 2) {
+        // Slope triangle with the run 1: its rise is P.
+        zu(al, [xk, Y0], [xk + 1, Y0], F.grau, 1.5);
+        zu(al, [xk + 1, Y0], [xk + 1, Y0 + P0], F.gruen, 3);
+        g.text("1", al.X(xk + 0.5), al.Y(Y0) + (P0 >= 0 ? 14 : -6), { groesse: 12, farbe: F.grau, bei: "mitte", hof: true });
+        g.text(n.P, al.X(xk + 1) + 7, klemme(al.Y(Y0 + P0 / 2) + 4, pl.y + 12, pl.y + pl.h - 4), { groesse: 13, farbe: F.gruen, fett: true, hof: true });
+      }
+      if (g.ab(3)) {
+        // The triangle of the definition: from the intercept X along and P·X up to the point.
+        zu(al, [0, Psi0], [xk, Psi0], F.violett, 3);
+        zu(al, [xk, Psi0], [xk, Y0], F.gruen, 3);
+        zu(al, [0, Y0], [xk, Y0], blass(F.blau, 0.8), 1.2, [4, 4]);
+        if (Math.abs(al.X(xk) - al.X(0)) > 26) {
+          g.text(n.X, (al.X(0) + al.X(xk)) / 2, al.Y(Psi0) + (P0 * xk >= 0 ? 15 : -7), { groesse: 13, farbe: F.violett, fett: true, bei: "mitte", hof: true });
+        }
+        if (Math.abs(al.Y(Y0) - al.Y(Psi0)) > 26) {
+          g.text(n.P + "·" + n.X, al.X(xk) - seite * 7, (al.Y(Y0) + al.Y(Psi0)) / 2 + 4, { groesse: 13, farbe: F.gruen, fett: true, bei: seite < 0 ? "links" : "rechts", hof: true });
+        }
+        const bei = seite < 0 ? "rechts" : "links";
+        // Where Y and the intercept nearly meet, one name would lie on the other.
+        const eng = Math.abs(al.Y(Y0) - al.Y(Psi0)) < 15, hoeher = Y0 >= Psi0 ? -1 : 1;
+        g.kreis(al.X(0), al.Y(Y0), 4, F.blau, F.blatt, 1.5);
+        g.text(n.Y, al.X(0) + seite * 9, al.Y(Y0) + 4 + (eng ? hoeher * 8 : 0), { groesse: 13, farbe: F.blau, fett: true, bei: bei, hof: true });
+        g.kreis(al.X(0), al.Y(Psi0), 6, F.ocker, F.blatt, 2);
+        g.text(n.Psi, al.X(0) + seite * 10, al.Y(Psi0) + 4 - (eng ? hoeher * 8 : 0), { groesse: 13, farbe: F.ocker, fett: true, bei: bei, hof: true });
+        g.teil("achsenabschnitt", { x: al.X(0) - 10, y: al.Y(Psi0) - 10, b: 20, h: 20 });
+        g.teil("dreieck", { x: Math.min(al.X(0), al.X(xk)), y: Math.min(al.Y(Y0), al.Y(Psi0)), b: Math.abs(al.X(xk) - al.X(0)), h: Math.abs(al.Y(Y0) - al.Y(Psi0)) });
+      }
+      g.teil("kurve", rL);
+      g.teil("punkt", { x: al.X(xk) - 11, y: al.Y(Y0) - 11, b: 22, h: 22 });
+
+      // ---- right: the intercept over the slope ----
+      if (ar) {
+        const spurPunkte = (a, b, fy) => {
+          const punkte = [], teile = Math.max(2, Math.ceil((b - a) / 0.02));
+          for (let i = 0; i <= teile; i++) {
+            const x = a + ((b - a) * i) / teile;
+            punkte.push([ar.X(fP(x)), ar.Y(fy(x))]);
+          }
+          return punkte;
+        };
+        if (g.ab(7)) {
+          g.ausschnitt(pr, () => g.zug(spurPunkte(c - 4, c + 4, fY), F.grau, 2, { strich: [6, 5] }));
+          const xu = klemme(c + (thermo ? 1.1 : 2.2), c - 4, c + 4);
+          g.text(n.Y + "(" + n.P + ") ohne " + n.Psi, klemme(ar.X(fP(xu)) - 10, pr.x + 96, pr.x + pr.b), klemme(ar.Y(fY(xu)) - 8, pr.y + 12, pr.y + pr.h), { groesse: 12, farbe: F.grau, fett: true, bei: "rechts", hof: true });
+          g.teil("y-von-p", { x: pr.x, y: pr.y, b: pr.b, h: pr.h / 2 });
+        }
+        if (g.ab(6)) {
+          g.ausschnitt(pr, () => g.zug(spurPunkte(von, bis, fPsi), blass(F.ocker, 0.4), 2));
+        }
+        if (hi - lo > 0.001) {
+          g.ausschnitt(pr, () => g.zug(spurPunkte(lo, hi, fPsi), F.ocker, 3));
+        }
+        // The level line carries the height of the intercept from the left view to the right one.
+        g.linie(al.X(0), al.Y(Psi0), ar.X(P0), ar.Y(Psi0), blass(F.ocker, 0.75), 1.3, [5, 4]);
+        g.linie(ar.X(P0), ar.Y(0), ar.X(P0), ar.Y(Psi0), blass(F.gruen, 0.8), 1.3, [4, 4]);
+        g.kreis(ar.X(P0), ar.Y(0), 4, F.gruen, F.blatt, 1.5);
+        g.text(n.P, ar.X(P0), ar.Y(0) + (Psi0 > 0 ? 16 : -8), { groesse: 13, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+        if (g.ab(6)) {
+          // The way back: this tangent has the slope -X, and it meets the axis at the height Y.
+          gerade(ar, K.pb, P0, Psi0, -xk, F.tinte, 1.6);
+          g.linie(al.X(xk), al.Y(Y0), ar.X(0), ar.Y(Y0), blass(F.blau, 0.7), 1.3, [5, 4]);
+          g.kreis(ar.X(0), ar.Y(Y0), 6, F.blau, F.blatt, 2);
+          g.text(n.Y, ar.X(0) + (P0 > 0 ? -10 : 10), ar.Y(Y0) + (Math.abs(ar.Y(Y0) - ar.Y(0)) < 14 ? -8 : 4), { groesse: 13, farbe: F.blau, fett: true, bei: P0 > 0 ? "rechts" : "links", hof: true });
+          // The name of the slope sits at the end of the tangent that stays inside the view.
+          const pe = xk >= 0 ? K.pb[0] + 0.25 : K.pb[1] - 0.25, ye = Psi0 - xk * (pe - P0);
+          if (Math.abs(ye) < 4.4) {
+            g.text("Steigung −" + n.X, ar.X(pe), ar.Y(ye) - 8, { groesse: 12, farbe: F.violett, fett: true, bei: xk >= 0 ? "links" : "rechts", hof: true });
+          }
+          g.teil("rueck-tangente", { x: ar.X(P0) - 40, y: ar.Y(Psi0) - 24, b: 80, h: 48 });
+          g.teil("y-abschnitt", { x: ar.X(0) - 10, y: ar.Y(Y0) - 10, b: 20, h: 20 });
+        }
+        g.teil("kopplung", { x: al.X(0), y: al.Y(Psi0) - 8, b: ar.X(P0) - al.X(0), h: 16 });
+        g.teil("psi-ebene", rR);
+        g.teil("psi-punkt", { x: ar.X(P0) - 11, y: ar.Y(Psi0) - 11, b: 22, h: 22 });
+        if (g.ab(6)) {
+          g.griff("steigung", ar.X(P0), ar.Y(Psi0), {
+            titel: "Punkt auf " + n.Psi + "(" + n.P + ") verschieben", farbe: F.ocker, schritt: 8,
+            zieh: (px) => {
+              // The slope rises with X, so the nearest slope is found by a walk along the curve.
+              const ziel = ar.xVon(px);
+              let best = xk, fehler = Infinity;
+              for (let x = von; x <= bis + 1e-9; x += 0.01) {
+                const d = Math.abs(fP(x) - ziel) + 1e-6 * Math.abs(x - xk);
+                if (d < fehler) {
+                  fehler = d;
+                  best = x;
+                }
+              }
+              Bild.stelle({ x0: Math.round(best * 100) / 100 });
+            },
+          });
+        } else {
+          g.kreis(ar.X(P0), ar.Y(Psi0), 7, F.ocker, F.blatt, 2);
+        }
+      }
+      g.griff("stelle", al.X(xk), al.Y(Y0), {
+        titel: "Berührpunkt der Tangente verschieben", farbe: F.blau, schritt: 8,
+        zieh: (px) => {
+          Bild.stelle({ x0: Math.round(klemme(al.xVon(px), von, bis) * 100) / 100 });
+        },
+      });
+
+      // ---- the formula with the numbers of this place ----
+      const tex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const kl = (v) => (v < 0 ? "(" + zahlTex(v) + ")" : zahlTex(v));
+      const N = thermo ? { X: "S", Y: "U", P: "T", Psi: "F" } : { X: "X", Y: "Y", P: "P", Psi: "\\Psi" };
+      let f = tex(F.ocker, N.Psi) + " = " + tex(F.blau, N.Y) + " - " + tex(F.gruen, N.P) + "\\," + tex(F.violett, N.X) + " = " + tex(F.blau, zahlTex(Y0)) + " - "
+        + tex(F.gruen, kl(P0)) + "\\cdot" + tex(F.violett, kl(xk)) + " = " + tex(F.ocker, zahlTex(Psi0));
+      if (g.ab(6)) {
+        f += ",\\qquad \\frac{\\mathrm{d}" + tex(F.ocker, N.Psi) + "}{\\mathrm{d}" + tex(F.gruen, N.P) + "} = " + tex(F.violett, "-" + N.X) + " = " + tex(F.violett, zahlTex(-xk));
+      }
+      Bild.formel("#formel", f);
+      Bild.text("#wert-tangente", "Tangente bei " + n.X + " = " + zahl(xk) + ": Steigung " + n.P + " = " + zahl(P0) + ", Achsenabschnitt " + n.Psi + " = " + zahl(Psi0));
+      Bild.text("#wert-rueck", "Zurück: " + n.Y + " = " + n.Psi + " + " + n.P + "·" + n.X + " = " + zahl(Psi0 + P0 * xk));
+      Bild.text("#wert-verlust", n.Y + "(" + n.P + ") allein bleibt bei jeder Verschiebung c gleich");
+    },
+  });
+
+  Erklaer.regler("x0", { titel: "Stelle $X$", von: -3, bis: 3, wert: 1.2, schritt: 0.01 }, (v) => {
+    x0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("kurve", { titel: "Kurve", von: 1, bis: 3, wert: 1, schritt: 1 }, (v) => {
+    kurve = klemme(Math.round(v), 1, 3);
+    bild.neu();
+  });
+  Erklaer.regler("c", { titel: "Verschiebung $c$", von: -1.5, bis: 1.5, wert: 0, schritt: 0.1 }, (v) => {
+    c = v;
+    bild.neu();
+  });
+</script>

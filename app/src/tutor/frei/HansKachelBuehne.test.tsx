@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { strukturBus } from "../strukturBus";
 import { HansKachelBuehne } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
 
@@ -12,6 +15,7 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
   let root: Root;
 
   beforeEach(() => {
+    strukturBus.schliesse();
     hansKachelBus.zuruecksetzen();
     box = document.createElement("div");
     document.body.append(box);
@@ -22,6 +26,7 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     act(() => root.unmount());
     box.remove();
     hansKachelBus.zuruecksetzen();
+    strukturBus.schliesse();
   });
 
   it("switches tiles via the vertical dots on the right edge and closes cleanly", async () => {
@@ -88,5 +93,76 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     });
     await render();
     expect(box.querySelector(".hans-kachel-buehne.fokus")).not.toBeNull();
+  });
+
+  it("hides Lektion badge and '↓ In Lektion' on plain Tutor without active Lektion/Übung and puts title on full-width row (#1690)", async () => {
+    hansKachelBus.oeffne(1, { kontext: "tutor" });
+    await act(async () => {
+      root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+    });
+
+    expect(box.querySelector(".hans-kachel-kontext")).toBeNull();
+    expect(box.textContent).not.toContain("Lektion / Übung");
+    expect(box.textContent).not.toContain("↓ In Lektion");
+    // Title sits outside .hans-kachel-kopf-oben so controls never crush it to "G…".
+    const titel = box.querySelector(".hans-kachel-titel")!;
+    expect(titel.textContent).toBe("Grenzfläche & Brewster-Winkel");
+    expect(titel.closest(".hans-kachel-kopf-oben")).toBeNull();
+
+    // Activate Lektion -> Lektion badge and "↓ In Lektion" appear.
+    await act(async () => {
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    });
+    expect(box.querySelector(".hans-kachel-kontext")?.textContent).toBe("Lektion");
+    expect(box.textContent).toContain("↓ In Lektion");
+
+    // Switch to Übung -> Übung badge shows without "↓ In Lektion".
+    await act(async () => {
+      strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
+    });
+    expect(box.querySelector(".hans-kachel-kontext")?.textContent).toBe("Übung");
+    expect(box.textContent).not.toContain("↓ In Lektion");
+
+    const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
+    expect(css).toMatch(/\.hans-kachel-kopf\s*\{[^}]*flex-direction:\s*column;/s);
+    expect(css).toMatch(/\.hans-kachel-titel\s*\{[^}]*display:\s*block;/s);
+  });
+
+  it("transfers funktion slider state and mc tile type accurately via '↓ In Lektion' (#1705)", async () => {
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+    const render = () =>
+      act(async () => {
+        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+      });
+
+    await render();
+    const regler = box.querySelectorAll<HTMLInputElement>('input[type="range"]');
+    expect(regler.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(regler[0], "2.2");
+      regler[0].dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const inLektion = () =>
+      [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => /In Lektion/.test(b.textContent ?? ""))!;
+    await act(async () => {
+      inLektion().click();
+    });
+
+    // Switch to tile 5/5 (MC) and transfer too
+    await act(async () => {
+      hansKachelBus.waehle(4, "tutor");
+    });
+    await render();
+    await act(async () => {
+      inLektion().click();
+    });
+
+    const uebernommen = strukturBus.stand().uebernommen[0] ?? [];
+    expect(uebernommen).toHaveLength(2);
+    expect(uebernommen[0].id).not.toBe(uebernommen[1].id);
+    expect(uebernommen[0].tafel?.art).toBe("funktion");
+    expect(uebernommen[0].tafel?.regler?.[0]).toBe(2.2);
+    expect(uebernommen[1].tafel?.art).toBe("mc");
   });
 });

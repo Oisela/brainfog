@@ -24,6 +24,7 @@ import {
   GRUND_HELL,
   LESETEXT_MAX,
   LESETEXT_MIN,
+  OPTIK_THEMA,
   STANDARD,
   useDarstellung,
   type Darstellung,
@@ -228,6 +229,31 @@ function SeiteDarstellung() {
               if (thema === "hell" || thema === "dunkel") setBearbeiteModus(thema);
             }}
           />
+        </Zeile>
+
+        <Zeile
+          name={t("Farbthema", "Color theme")}
+          hilfe={t(
+            "Übernimmt die Farben der Optik-Seite: dunkles Blatt und Grün. Danach lässt sich alles einzeln weiter ändern.",
+            "Takes the colors of the optics page: dark sheet and green. Everything can still be changed one by one afterwards.",
+          )}
+        >
+          <div className="farbwahl-reihe" role="group" aria-label={t("Farbthema", "Color theme")}>
+            <button
+              type="button"
+              className="grund-knopf"
+              aria-pressed={d.grundDunkel === "optik" && d.akzentDunkel === "optik" && d.akzentHell === "optik"}
+              onClick={() => {
+                aendere({ ...OPTIK_THEMA, thema: "dunkel" });
+                setBearbeiteModus("dunkel");
+              }}
+            >
+              <span className="grund-muster" style={{ background: "#141618" }} aria-hidden="true">
+                <i style={{ background: "#9fd0ad" }} />
+              </span>
+              Optik
+            </button>
+          </div>
         </Zeile>
 
         <Zeile
@@ -645,6 +671,19 @@ function SeitenInhalt({ seite, onSeite, sprache }: { seite: SeiteId; onSeite: (s
   }
 }
 
+function einstellungenSuche(seite: SeiteId, filter: string, sprache: AppSprache) {
+  const nadel = filter.trim().toLowerCase();
+  const treffer = nadel
+    ? SEITEN.filter((s) => {
+        const { titel, kurz } = seitenText(s, sprache);
+        return titel.toLowerCase().includes(nadel) || kurz.toLowerCase().includes(nadel);
+      })
+    : SEITEN;
+  // When search yields no hits, never show a non-matching active page above "Keine Treffer" (#1701).
+  const seiten = nadel && treffer.length === 0 ? [] : SEITEN.filter((s) => s.id === seite || treffer.includes(s));
+  return { nadel, treffer, seiten };
+}
+
 /**
  * The sub-navigation of the settings: a vertical tab list (WAI-ARIA). Only the chosen page is
  * in the tab order; arrows, Home and End move between pages and open them at once.
@@ -663,15 +702,7 @@ export function SeitenNavigation({
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const knoepfe = useRef(new Map<SeiteId, HTMLButtonElement>());
-  const nadel = filter.trim().toLowerCase();
-  const treffer = nadel
-    ? SEITEN.filter((s) => {
-        const { titel, kurz } = seitenText(s, sprache);
-        return titel.toLowerCase().includes(nadel) || kurz.toLowerCase().includes(nadel);
-      })
-    : SEITEN;
-
-  const seiten = SEITEN.filter((s) => s.id === seite || treffer.includes(s));
+  const { nadel, treffer, seiten } = einstellungenSuche(seite, filter, sprache);
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const ziel = seiteFuerTaste(seite, e.key, seiten);
@@ -701,41 +732,43 @@ export function SeitenNavigation({
           onChange={(e) => onFilter(e.target.value)}
         />
       </div>
-      <div role="tablist" aria-orientation="vertical" aria-label={APP_WOERTERBUCH.einstellungen[sprache]} onKeyDown={onKey}>
-        {seiten.map((s, idx) => {
-          const { titel } = seitenText(s, sprache);
-          const vorher = idx > 0 ? seiten[idx - 1].gruppe : undefined;
-          const zeigeGruppe = !nadel && s.gruppe && s.gruppe !== vorher;
-          return (
-            <div key={s.id} className="einstellungen-reiter-eintrag">
-              {zeigeGruppe && s.gruppe && (
-                <span className="einstellungen-gruppe-titel" aria-hidden="true">
-                  {GRUPPEN_TITEL[s.gruppe][sprache]}
-                </span>
-              )}
-              <button
-                ref={(el) => {
-                  if (el) knoepfe.current.set(s.id, el);
-                  else knoepfe.current.delete(s.id);
-                }}
-                type="button"
-                role="tab"
-                id={`tab-${s.id}`}
-                aria-selected={s.id === seite}
-                aria-controls="einstellungen-seite"
-                tabIndex={s.id === seite ? 0 : -1}
-                data-testid={`einstellungen-${s.id}`}
-                onClick={() => onSeite(s.id)}
-              >
-                <span className={`einstellungen-symbol-huelle symbol-${s.id}`} aria-hidden="true">
-                  <SymbolBild name={s.symbol} groesse={16} />
-                </span>
-                {titel}
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      {seiten.length > 0 && (
+        <div role="tablist" aria-orientation="vertical" aria-label={APP_WOERTERBUCH.einstellungen[sprache]} onKeyDown={onKey}>
+          {seiten.map((s, idx) => {
+            const { titel } = seitenText(s, sprache);
+            const vorher = idx > 0 ? seiten[idx - 1].gruppe : undefined;
+            const zeigeGruppe = !nadel && s.gruppe && s.gruppe !== vorher;
+            return (
+              <div key={s.id} className="einstellungen-reiter-eintrag">
+                {zeigeGruppe && s.gruppe && (
+                  <span className="einstellungen-gruppe-titel" aria-hidden="true">
+                    {GRUPPEN_TITEL[s.gruppe][sprache]}
+                  </span>
+                )}
+                <button
+                  ref={(el) => {
+                    if (el) knoepfe.current.set(s.id, el);
+                    else knoepfe.current.delete(s.id);
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`tab-${s.id}`}
+                  aria-selected={s.id === seite}
+                  aria-controls="einstellungen-seite"
+                  tabIndex={s.id === seite ? 0 : -1}
+                  data-testid={`einstellungen-${s.id}`}
+                  onClick={() => onSeite(s.id)}
+                >
+                  <span className={`einstellungen-symbol-huelle symbol-${s.id}`} aria-hidden="true">
+                    <SymbolBild name={s.symbol} groesse={16} />
+                  </span>
+                  {titel}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {filter.trim() && treffer.length === 0 && (
         <p className="klein gedaempft" role="status">
           {APP_WOERTERBUCH.keineTreffer[sprache]}
@@ -751,6 +784,7 @@ export function Einstellungen() {
   const [filter, setFilter] = useState("");
   const aktuell = SEITEN.find((s) => s.id === seite) ?? SEITEN[0];
   const aktuellText = seitenText(aktuell, sprache);
+  const hatTab = einstellungenSuche(seite, filter, sprache).seiten.some((s) => s.id === seite);
 
   useEffect(() => {
     merkeSeite(seite);
@@ -776,7 +810,8 @@ export function Einstellungen() {
           className="einstellungen-inhalt"
           role="tabpanel"
           id="einstellungen-seite"
-          aria-labelledby={`tab-${seite}`}
+          aria-labelledby={hatTab ? `tab-${seite}` : undefined}
+          aria-label={hatTab ? undefined : aktuellText.titel}
           data-seite={seite}
         >
           <GespeichertRahmen>

@@ -10,6 +10,7 @@ import {
   type VorlageGrundtyp,
 } from "./daten";
 import { KachelSkizze } from "./KachelSkizze";
+import { geruestAlsText } from "./vorlagenGeruest";
 
 const MODI: readonly { id: Exclude<Modus, "alle">; name: string }[] = [
   { id: "lektion", name: "Lektion vorbereiten" },
@@ -334,7 +335,7 @@ WAS WIRKT:
 - ${briefing.thema.langzeit.wasWirkt}
 
 TOP-3-VORLAGEN (Code-Router):
-${briefing.top3.map((r, i) => `${i + 1}. ${r.vorlage.key} — ${r.vorlage.kopplung}`).join("\n")}`}
+${briefing.top3.map((r, i) => `${i + 1}. ${r.vorlage.key} — ${r.vorlage.kopplung}`).join("\n")}${briefing.top3[0] ? `\n\n${geruestAlsText(briefing.top3[0].vorlage.key)}` : ""}`}
             </pre>
           </div>
         </div>

@@ -1,0 +1,380 @@
+<!--
+  Divergenz und Rotation eines ebenen Geschwindigkeitsfelds v(x, y), gemessen mit einer kleinen quadratischen
+  Testfläche (Seite s, Fläche F = s²): Fluss Φ durch den Rand (nach außen positiv) geteilt durch F ist die
+  lokale Quellstärke div v, Zirkulation Z längs des Rands (gegen den Uhrzeigersinn) geteilt durch F ist die
+  z-Komponente der lokalen Wirbelstärke rot v. Genau wird beides erst im Grenzfall s → 0.
+  Bedienung: Der Lernende zieht die Testfläche an ihrem Mittelpunkt, ändert ihre Größe an der Ecke oder am
+  Punkt im Grenzfall-Diagramm (Maus, Finger oder Pfeiltasten, Umschalt = fein). Die Regler mx, my und groesse
+  zeigen dieselben Größen; über sie stellt der Tutor die Fläche. „tempo“ 0 hält die Teilchen an.
+  Regler „feld“: 0 = Quelle (im Kreis mit Radius 1,2 ist div v = 1, außen strömt es weiter nach außen, aber
+  div v = 0), 1 = Wirbel (im Kern starre Drehung mit rot v = 1, außen kreist die Strömung weiter, aber
+  rot v = 0), 2 = Scherung v = (0,5·y; 0) (rot v = −0,5 überall, obwohl nichts kreist), 3 = Sattel
+  v = (0,5·x; −0,5·y) (inhomogen und trotzdem quellen- und wirbelfrei), 4 = gleichförmig.
+  Farben (eine Größe, eine Farbe): Feld und Teilchen blau, Fluss Φ (Anteil senkrecht zum Rand) ocker,
+  Zirkulation Z (Anteil längs des Rands) grün, Testfläche Tinte.
+  Ansichten: Feld mit mitschwimmenden Teilchen und Testfläche; Balken für den Fluss je Seite und die Summe;
+  Balken für die Zirkulation je Seite und die Summe; Φ/F und Z/F über der Seitenlänge mit dem Grenzwert bei
+  s = 0 (offene Ringe = div v und rot v am Mittelpunkt).
+  Schritte: 1 Feld, Teilchen, Testfläche, 2 Fluss durch die vier Seiten, 3 Summe Φ und Φ/F mit Formel,
+  4 Zirkulation längs der vier Seiten, Z/F, 5 Grenzfall s → 0, 6 Karte: wo div v und rot v nicht null sind.
+  Gegenfälle (erst fragen, dann stellen): „in der Quelle“, „neben der Quelle“ (die Pfeile zeigen nach außen,
+  aber hinein fließt so viel wie hinaus), „neben dem Wirbel“ (es kreist, aber Z = 0), „Scherung“ (nichts
+  kreist, aber Z ≠ 0), „Fläche gegen null“ (Grenzfall: die Balken schrumpfen, das Verhältnis bleibt).
+-->
+<h2 class="bild-titel">
+  Divergenz und Rotation
+  <span class="bild-unter">$\operatorname{div}\vec v = \lim\limits_{F\to 0}\frac{\Phi}{F}$, $\;(\operatorname{rot}\vec v)_z = \lim\limits_{F\to 0}\frac{Z}{F}$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"feld": 0, "mx": 0, "my": 0, "groesse": 1}'>in der Quelle</button>
+    <button type="button" data-fall='{"feld": 0, "mx": 2, "my": 0.6, "groesse": 1}'>neben der Quelle</button>
+    <button type="button" data-fall='{"feld": 1, "mx": 2, "my": 0.6, "groesse": 1}'>neben dem Wirbel</button>
+    <button type="button" data-fall='{"feld": 2, "mx": 0.5, "my": 0.5, "groesse": 1}'>Scherung</button>
+    <button type="button" data-fall='{"groesse": 0.1}'>Fläche gegen null</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Vektorfeld mit Teilchen und ziehbarer Testfläche, daneben Balken für Fluss und Zirkulation je Seite und der Grenzfall kleiner Fläche"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-flaeche" id="wert-flaeche"></span>
+  <span data-schritt="5" data-teil="wert-art" id="wert-art"></span>
+  <span data-schritt="6" data-teil="wert-lokal" id="wert-lokal"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // KERN: radius of the source disc and of the vortex core. YH: half height of the plane in units.
+  const KERN = 1.2, YH = 2.5, MXM = 2.4, MYM = 1.8, SMIN = 0.1, SMAX = 2.4, RASTER = 0.05;
+  const innen = (x, y) => x * x + y * y < KERN * KERN;
+  // Local strength of the core field: 1 inside, 0 outside. On the edge itself it jumps; there the
+  // ratio of a shrinking square tends to one half, as half of the square lies inside.
+  const lokal = (x, y) => (Math.abs(Math.hypot(x, y) - KERN) < 1e-9 ? 0.5 : innen(x, y) ? 1 : 0);
+  // Inside the core the strength grows with r, outside it falls like 1/r: there the field is free of
+  // sources (or of curl) although it does not vanish.
+  const kern = (x, y) => (innen(x, y) ? 0.5 : (0.5 * KERN * KERN) / (x * x + y * y));
+  const FELDER = [
+    { name: "Quelle", v: (x, y) => [kern(x, y) * x, kern(x, y) * y], div: lokal, rot: () => 0 },
+    { name: "Wirbel", v: (x, y) => [-kern(x, y) * y, kern(x, y) * x], div: () => 0, rot: lokal },
+    { name: "Scherung", v: (x, y) => [0.5 * y, 0], div: () => 0, rot: () => -0.5 },
+    { name: "Sattel", v: (x, y) => [0.5 * x, -0.5 * y], div: () => 0, rot: () => 0 },
+    { name: "gleichförmig", v: () => [0.8, 0.3], div: () => 0, rot: () => 0 },
+  ];
+  // The four sides in the order right, left, top, bottom (opposite sides side by side): outward normal,
+  // and both ends in units of half a side, run through against the clock.
+  const SEITEN = [
+    { n: [1, 0], von: [1, -1], bis: [1, 1] },
+    { n: [-1, 0], von: [-1, 1], bis: [-1, -1] },
+    { n: [0, 1], von: [1, 1], bis: [-1, 1] },
+    { n: [0, -1], von: [-1, -1], bis: [1, -1] },
+  ];
+  const STUFEN = [0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 5];
+  let art = 0, mx = 0.4, my = 0.3, seite = 1.2;
+  let vonGriff = false;
+  const runde = (v) => Math.round(v / RASTER) * RASTER;
+  function spiegle() {
+    vonGriff = true;
+    Bild.stelle({ mx: mx, my: my });
+    vonGriff = false;
+  }
+  // Flux through each side and circulation along it: midpoint rule, fine enough for two decimals even
+  // where a side crosses the edge of the core.
+  function rand(feld, x, y, s) {
+    const Q = 48, h = s / 2, fl = [0, 0, 0, 0], zi = [0, 0, 0, 0];
+    SEITEN.forEach((sd, i) => {
+      const tx = (sd.bis[0] - sd.von[0]) / 2, ty = (sd.bis[1] - sd.von[1]) / 2;
+      for (let k = 0; k < Q; k++) {
+        const u = ((k + 0.5) / Q) * 2;
+        const v = feld.v(x + h * (sd.von[0] + tx * u), y + h * (sd.von[1] + ty * u));
+        fl[i] += ((v[0] * sd.n[0] + v[1] * sd.n[1]) * s) / Q;
+        zi[i] += ((v[0] * tx + v[1] * ty) * s) / Q;
+      }
+    });
+    return { fl, zi, fluss: fl[0] + fl[1] + fl[2] + fl[3], zirk: zi[0] + zi[1] + zi[2] + zi[3] };
+  }
+
+  // Particles that swim with the field. They live a few seconds and start again somewhere else, so
+  // the plane stays evenly filled whatever the field does.
+  const wuerfel = Bild.zufall(11);
+  const TEILCHEN = [];
+  const setze = (p, alt) => {
+    p.x = (wuerfel.gleich() * 2 - 1) * 3.6;
+    p.y = (wuerfel.gleich() * 2 - 1) * 2.6;
+    p.dauer = 2.5 + 3 * wuerfel.gleich();
+    p.alter = alt ? wuerfel.gleich() * p.dauer : 0;
+  };
+  for (let i = 0; i < 240; i++) {
+    const p = {};
+    setze(p, true);
+    TEILCHEN.push(p);
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 1,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const feld = FELDER[art];
+      const m = rand(feld, mx, my, seite);
+      const flaeche = seite * seite, h = seite / 2;
+      const divM = feld.div(mx, my), rotM = feld.rot(mx, my);
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.6, 0.4], 10, [0.58, 0.42]);
+      const [rBalken, rGrenz] = g.zeilen(rechts, [1.05, 1], 8);
+      const [rFluss, rZirk] = g.spalten(rBalken, [1, 1], 8);
+
+      // ---- the plane: equal units on both axes ----
+      g.feld(links, "");
+      const pe = { x: links.x + 4, y: links.y + 4, b: links.b - 8, h: links.h - 8 };
+      const e = Math.min(pe.h / (2 * YH), pe.b / (2 * 3.05));
+      const cx = pe.x + pe.b / 2, cy = pe.y + pe.h / 2;
+      const X = (v) => cx + v * e, Y = (v) => cy - v * e;
+      // A word with the vector v in it: the arrow is drawn, as the canvas has no letter for it.
+      const mitV = (vor, nach, x, y, o) => {
+        let xx = x + g.text(vor, x, y, o);
+        const b = g.text("v", xx, y, Object.assign({}, o, { kursiv: true }));
+        g.pfeil(xx - 1, y - (o.groesse || 12) + 2, xx + b + 2, y - (o.groesse || 12) + 2, o.farbe, 1.1, 4);
+        xx += b + 2;
+        return xx + g.text(nach, xx, y, o) - x;
+      };
+      g.ausschnitt(pe, () => {
+        if (g.ab(6)) {
+          // The map: where the local source strength or curl is not zero.
+          const farbe = art === 0 ? F.ocker : F.gruen;
+          if (art < 2) {
+            g.kreis(X(0), Y(0), KERN * e, blass(farbe, 0.13), blass(farbe, 0.8), 1.2);
+          } else if (art === 2) {
+            g.rechteck(pe.x, pe.y, pe.b, pe.h, { fuellung: blass(farbe, 0.09) });
+          }
+        }
+        for (let i = -8; i <= 8; i++) {
+          for (let j = -6; j <= 6; j++) {
+            const x = (i * pe.b) / (2 * e) / 8.3, y = j * 0.4;
+            const v = feld.v(x, y), l = Math.hypot(v[0], v[1]);
+            if (l > 1e-6) {
+              const k = (Math.min(l, 1.2) / l) * 0.34 * e;
+              g.pfeil(X(x) - v[0] * k * 0.5, Y(y) + v[1] * k * 0.5, X(x) + v[0] * k * 0.5, Y(y) - v[1] * k * 0.5, blass(F.blau, 0.38), 1.3, 5);
+            }
+          }
+        }
+        TEILCHEN.forEach((p) => {
+          const v = feld.v(p.x, p.y);
+          if (!g.still) {
+            p.x += v[0] * dt;
+            p.y += v[1] * dt;
+            p.alter += dt;
+            if (p.alter > p.dauer || Math.abs(p.x) > 3.8 || Math.abs(p.y) > 2.8) {
+              setze(p, false);
+            }
+          }
+          // Fades in and out, so a particle that starts again does not pop.
+          const a = 0.75 * Math.sin((Math.PI * klemme(p.alter / p.dauer, 0, 1)));
+          g.linie(X(p.x - v[0] * 0.22), Y(p.y - v[1] * 0.22), X(p.x), Y(p.y), blass(F.blau, a * 0.6), 1.6);
+          g.kreis(X(p.x), Y(p.y), 2.1, blass(F.blau, a));
+        });
+      });
+      if (g.ab(6)) {
+        const farbe = art === 0 ? F.ocker : F.gruen, o = { groesse: 12, farbe: art > 2 ? F.grau : farbe, fett: true, hof: true };
+        if (art === 0) {
+          mitV("div ", " = 1", X(0) - 30, Y(KERN) - 8, o);
+          mitV("außen: div ", " = 0", pe.x + 12, pe.y + pe.h - 12, o);
+        } else if (art === 1) {
+          mitV("rot ", " = 1", X(0) - 30, Y(KERN) - 8, o);
+          mitV("außen: rot ", " = 0", pe.x + 12, pe.y + pe.h - 12, o);
+        } else if (art === 2) {
+          mitV("überall rot ", " = −0,5", pe.x + 12, pe.y + pe.h - 12, o);
+        } else {
+          const b = mitV("überall div ", " = 0 und rot ", pe.x + 12, pe.y + pe.h - 12, o);
+          mitV("", " = 0", pe.x + 12 + b, pe.y + pe.h - 12, o);
+        }
+        g.teil("karte", art < 2 ? { x: X(-KERN), y: Y(KERN), b: 2 * KERN * e, h: 2 * KERN * e } : pe);
+      }
+      // The test area and what crosses or follows its edge.
+      const qx = X(mx - h), qy = Y(my + h), qb = seite * e;
+      g.rechteck(qx, qy, qb, qb, { fuellung: blass(F.tinte, 0.06), rand: F.tinte, breite: 2 });
+      const zahlPfeile = klemme(Math.round(qb / 34), 1, 6), PL = 0.5 * e;
+      if (g.ab(2)) {
+        SEITEN.forEach((sd) => {
+          const tx = (sd.bis[0] - sd.von[0]) / 2, ty = (sd.bis[1] - sd.von[1]) / 2;
+          for (let k = 0; k < zahlPfeile; k++) {
+            const u = ((k + 0.5) / zahlPfeile) * 2;
+            const x = mx + h * (sd.von[0] + tx * u), y = my + h * (sd.von[1] + ty * u);
+            const v = feld.v(x, y);
+            const vn = v[0] * sd.n[0] + v[1] * sd.n[1], vt = v[0] * tx + v[1] * ty;
+            // Ochre: the part across the side (out or in). Green: the part along it.
+            g.pfeil(X(x), Y(y), X(x + sd.n[0] * vn * PL / e), Y(y + sd.n[1] * vn * PL / e), F.ocker, 2.4, 7);
+            if (g.ab(4)) {
+              const ix = X(x - sd.n[0] * 0.04) , iy = Y(y - sd.n[1] * 0.04);
+              g.pfeil(ix - (tx * vt * PL) / 2, iy + (ty * vt * PL) / 2, ix + (tx * vt * PL) / 2, iy - (ty * vt * PL) / 2, F.gruen, 2.4, 7);
+            }
+          }
+        });
+      }
+      if (g.ab(4) && qb > 64) {
+        // Sense of the round trip: against the clock.
+        g.bogen(X(mx), Y(my), Math.min(qb * 0.2, 22), -0.3, -0.3 - 1.5 * Math.PI, blass(F.gruen, 0.8), 1.6, 6);
+      }
+      g.text(feld.name, links.x + 12, links.y + 20, { groesse: 13, farbe: F.blau, fett: true, hof: true });
+      g.teil("feld", links);
+      g.teil("flaeche", { x: qx - 4, y: qy - 4, b: Math.max(12, qb + 8), h: Math.max(12, qb + 8) });
+      g.griff("mitte", X(mx), Y(my), {
+        titel: "Testfläche am Mittelpunkt ziehen",
+        farbe: F.tinte,
+        klein: seite < 0.5,
+        schritt: 4 * RASTER * e,
+        zieh: (px, py) => {
+          mx = klemme(runde((px - cx) / e), -MXM, MXM);
+          my = klemme(runde((cy - py) / e), -MYM, MYM);
+          spiegle();
+        },
+      });
+      // The corner sets the size: its distance along the diagonal, so every arrow key changes it.
+      const eckeZieh = (px, py) => Bild.stelle({ groesse: klemme(runde((px - X(mx)) / e + (Y(my) - py) / e), SMIN, SMAX) });
+      if (seite >= 0.4) {
+        g.griff("ecke", X(mx + h), Y(my + h), { titel: "Größe der Testfläche an der Ecke ziehen", farbe: F.grau, klein: true, schritt: 4 * RASTER * e, zieh: eckeZieh });
+      }
+
+      // ---- bars: one per side, then the sum ----
+      const groesst = Math.max(...m.fl.map(Math.abs), ...m.zi.map(Math.abs), Math.abs(m.fluss), Math.abs(m.zirk));
+      const S = STUFEN.find((s) => s >= groesst) || 5;
+      // Digits follow the size of the square: on a small one the sums must still give the shown quotient.
+      const stellen = seite < 0.2 ? 4 : seite < 0.6 ? 3 : 2;
+      const balken = (r, titel, werte, summe, farbe, mitSumme, zeichen) => {
+        const p = g.feld(r, titel);
+        const oben = p.y + 14, unten = p.y + p.h - 22, mitte = (oben + unten) / 2;
+        const bw = Math.min(32, p.b / 7.2), platz = (p.b - 10) / 5.4;
+        g.linie(p.x, mitte, p.x + p.b, mitte, F.grau, 1.2);
+        // Labels of neighbouring bars must not run into each other: fewer digits where the bars stand
+        // close, and of two neighbours on the same side of the axis the second label moves a line out.
+        g.ctx.save();
+        g.ctx.font = "400 11px " + g.schrift;
+        let bs = stellen;
+        while (bs > 2 && g.ctx.measureText("0," + "0".repeat(bs)).width > platz - 6) {
+          bs--;
+        }
+        const raus = (ws) => {
+          const breit = ws.map((w) => g.ctx.measureText(zahl(w, bs)).width), r = [0, 0, 0, 0, 0];
+          for (let i = 1; i < 4; i++) {
+            if (ws[i] >= 0 === ws[i - 1] >= 0 && r[i - 1] === 0 && (breit[i] + breit[i - 1]) / 2 > platz - 4) {
+              r[i] = 12;
+            }
+          }
+          return r;
+        };
+        const aussen = raus(werte);
+        // Both panels keep the same bar scale: room for the extra line is taken in both or in neither.
+        const halb = (unten - oben) / 2 - 13 - Math.max(...raus(m.fl), ...raus(m.zi));
+        g.ctx.restore();
+        g.text("±" + zahl(S, S < 0.1 || S === 0.75 ? 2 : S < 1 || S === 1.5 ? 1 : 0), r.x + r.b - 12, r.y + 20, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        for (let i = 0; i < 5; i++) {
+          const w = i < 4 ? werte[i] : summe;
+          const bx = p.x + 5 + platz * (i + 0.5 + (i === 4 ? 0.4 : 0));
+          if (i === 4) {
+            g.linie(bx - platz * 0.72, oben, bx - platz * 0.72, unten + 16, blass(F.grau, 0.6), 1, [3, 3]);
+          }
+          if (i < 4 || mitSumme) {
+            const hoehe = (klemme(w, -S, S) / S) * halb;
+            g.rechteck(bx - bw / 2, mitte - Math.max(hoehe, 0), bw, Math.abs(hoehe), { fuellung: i === 4 ? farbe : blass(farbe, 0.62), rand: farbe, breite: i === 4 ? 2 : 1 });
+            if (p.h > 96) {
+              g.text(zahl(w, bs), bx, w >= 0 ? mitte - hoehe - 5 - aussen[i] : mitte - hoehe + 13 + aussen[i], { groesse: 11, farbe: i === 4 ? farbe : F.grau, fett: i === 4, bei: "mitte" });
+            }
+          }
+          if (i < 4) {
+            // Which side: a small square with that side drawn heavy.
+            const q = 6, ix = bx, iy = unten + 9, sd = SEITEN[i];
+            g.rechteck(ix - q, iy - q, 2 * q, 2 * q, { rand: blass(F.grau, 0.7) });
+            g.linie(ix + sd.von[0] * q, iy - sd.von[1] * q, ix + sd.bis[0] * q, iy - sd.bis[1] * q, F.tinte, 2.6);
+          } else {
+            g.text(zeichen, bx, unten + 14, { groesse: 13, farbe: farbe, fett: true, kursiv: true, bei: "mitte" });
+          }
+        }
+      };
+      if (g.ab(2)) {
+        balken(rFluss, rFluss.b > 190 ? "Fluss durch den Rand" : "Fluss", m.fl, m.fluss, F.ocker, g.ab(3), "Φ");
+        g.teil("fluss", rFluss);
+      } else {
+        g.feld(rFluss, "");
+      }
+      if (g.ab(4)) {
+        balken(rZirk, rZirk.b > 190 ? "Zirkulation am Rand" : "Zirkulation", m.zi, m.zirk, F.gruen, true, "Z");
+        g.teil("zirkulation", rZirk);
+      } else {
+        g.feld(rZirk, "");
+      }
+
+      // ---- the limit: both ratios over the side length, for this centre ----
+      const pg = g.feld(rGrenz, g.ab(5) ? " " : "");
+      if (g.ab(5)) {
+        const ag = g.achsen(pg, { x: [0, SMAX], y: [-0.8, 1.3], xMarken: [0, 0.5, 1, 1.5, 2], yMarken: pg.h > 110 ? [-0.5, 0, 0.5, 1] : [0, 1], xTitel: "Seite s", links: 40, unten: 30, yFmt: () => "" });
+        // Own labels, a little further left: the rings of the limit sit on the axis itself.
+        (pg.h > 110 ? [-0.5, 0, 0.5, 1] : [0, 1]).forEach((v) => g.text(zahl(v, v % 1 ? 1 : 0), ag.p.x - 12, ag.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" }));
+        const fq = [], zq = [];
+        for (let i = 1; i <= 48; i++) {
+          const s = (SMAX * i) / 48, r = rand(feld, mx, my, s);
+          fq.push([ag.X(s), ag.Y(r.fluss / (s * s))]);
+          zq.push([ag.X(s), ag.Y(r.zirk / (s * s))]);
+        }
+        g.ausschnitt(ag.p, () => {
+          g.zug(fq, F.ocker, 3.2);
+          g.zug(zq, F.gruen, 1.8);
+        });
+        g.linie(ag.X(seite), ag.p.y, ag.X(seite), ag.p.y + ag.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+        // Open rings: no area at s = 0, only the values the ratios tend to.
+        g.kreis(ag.X(0), ag.Y(divM), 6, F.blatt, F.ocker, 2.2);
+        g.kreis(ag.X(0), ag.Y(rotM), 3.6, F.blatt, F.gruen, 2);
+        g.kreis(ag.X(seite), ag.Y(m.zirk / flaeche), 4.5, F.gruen, F.blatt, 1.5);
+        const bt = g.text("Durch die Fläche geteilt: ", rGrenz.x + 12, rGrenz.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        g.legende(rGrenz.x + 12 + bt + 2, rGrenz.y + 16, [[F.ocker, "Φ/F"], [F.gruen, "Z/F"]]);
+        g.teil("grenzfall", rGrenz);
+        g.teil("grenzwert", { x: ag.X(0) - 10, y: Math.min(ag.Y(divM), ag.Y(rotM)) - 10, b: 20, h: Math.abs(ag.Y(divM) - ag.Y(rotM)) + 20 });
+        g.griff("seite", ag.X(seite), ag.Y(m.fluss / flaeche), {
+          titel: "Seitenlänge s im Diagramm ziehen",
+          farbe: F.ocker,
+          klein: true,
+          schritt: ag.X(4 * RASTER) - ag.X(0),
+          zieh: (px) => Bild.stelle({ groesse: klemme(runde(ag.xVon(px)), SMIN, SMAX) }),
+        });
+      }
+
+      // ---- the numbers of this moment ----
+      const tex = (farbe, s) => "\\textcolor{" + farbe + "}{" + s + "}";
+      const summe = (w) => w.map((v, i) => (i === 0 ? zahlTex(v, stellen) : (v < 0 && zahl(v, stellen) !== zahl(0, stellen) ? " - " : " + ") + zahlTex(Math.abs(v), stellen))).join("");
+      const f2 = "{" + zahlTex(seite) + "^2}";
+      const flussTex = "\\frac{" + tex(F.ocker, "\\Phi") + "}{F} = \\frac{" + tex(F.ocker, g.ab(4) ? zahlTex(m.fluss, stellen) : summe(m.fl)) + "}" + f2 + " = " + tex(F.ocker, zahlTex(m.fluss / flaeche));
+      if (!g.ab(4)) {
+        Bild.formel("#formel", "\\operatorname{div}\\vec v \\approx " + flussTex);
+      } else {
+        Bild.formel("#formel", "\\operatorname{div}\\vec v \\approx " + flussTex + ",\\qquad (\\operatorname{rot}\\vec v)_z \\approx \\frac{" + tex(F.gruen, "Z") + "}{F} = \\frac{" + tex(F.gruen, summe(m.zi)) + "}" + f2
+          + " = " + tex(F.gruen, zahlTex(m.zirk / flaeche)));
+      }
+      Bild.text("#wert-flaeche", "Mittelpunkt (" + zahl(mx) + "; " + zahl(my) + "), Seite s = " + zahl(seite) + ", Fläche F = " + zahl(flaeche, flaeche < 0.1 ? 4 : 2));
+      const null2 = (v) => Math.abs(v / flaeche) < 0.005;
+      Bild.text("#wert-art", (null2(m.fluss) ? "Zufluss = Abfluss: quellenfrei" : m.fluss > 0 ? "es fließt mehr hinaus als hinein: Quelle" : "es fließt mehr hinein als hinaus: Senke")
+        + "; " + (null2(m.zirk) ? "Z = 0: wirbelfrei" : m.zirk > 0 ? "Z > 0: Wirbel gegen den Uhrzeigersinn" : "Z < 0: Wirbel im Uhrzeigersinn"));
+      Bild.text("#wert-lokal", "Am Mittelpunkt selbst: div v = " + zahl(divM, 1) + ", z-Komponente von rot v = " + zahl(rotM, 1));
+    },
+  });
+
+  Bild.wahl("feld", { titel: "Feld", stufen: FELDER.map((f) => f.name) }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("groesse", { titel: "Seite $s$", von: SMIN, bis: SMAX, wert: seite, schritt: RASTER }, (v) => {
+    seite = v;
+    bild.neu();
+  });
+  Erklaer.regler("mx", { titel: "$x$", von: -MXM, bis: MXM, wert: mx, schritt: RASTER }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    mx = v;
+    bild.neu();
+  });
+  Erklaer.regler("my", { titel: "$y$", von: -MYM, bis: MYM, wert: my, schritt: RASTER }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    my = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

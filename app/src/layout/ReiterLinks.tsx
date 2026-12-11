@@ -3,11 +3,13 @@ import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../b
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
 import { halteBrett } from "../brett/lektion";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
 
@@ -82,12 +84,15 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
-  // Folded or not is kept per page: default open ONLY on Tutor, collapsed on Home/Gehirn/Cortex/Dateien.
-  const ort = ortVon(aktiv);
-  const zuKey = `${ZU_KEY}.${ort}`;
+  // Folded or not is kept per page: default open on Tutor and Tafel (AT1669), collapsed on Home/Gehirn/Cortex/Dateien.
+  // Keep the fold key bound to the underlying view so a stage tafel does not flap a folded rail open and closed.
+  const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
+  const basisOrt = ortVon(aktiv);
+  const ort = tafelOffen ? "tafel" : basisOrt;
+  const zuKey = `${ZU_KEY}.${basisOrt}`;
   const zuWert = lies(zuKey);
   const standardZu =
-    ort !== "tutor" ||
+    (basisOrt !== "tutor" && basisOrt !== "tafel") ||
     (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
   const zu = zuWert ? zuWert === "1" : standardZu;
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
@@ -96,7 +101,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => {
         const titel = sprache === "en" ? (ORTE_EN[o.id] ?? o.titel) : o.titel;
         return (
-          <button key={o.id} type="button" className="reiter-ort" title={titel} aria-label={titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+          <button key={o.id} type="button" className="reiter-ort" title={titel} aria-label={titel} aria-current={ort === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
             {o.symbol ? <SymbolBild name={o.symbol} /> : titel}
           </button>
         );
@@ -211,7 +216,12 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       </div>
       {menue && (
         // The same menu as on a file in Dateien (explorer.css), so a right click looks alike everywhere.
-        <div className="explorer-menue explorer-kontext" role="menu" aria-label={t(`Menü für ${menue.w.titel}`, `Menu for ${menue.w.titel}`)} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <KontextMenue
+          x={menue.x}
+          y={menue.y}
+          ariaLabel={t(`Menü für ${menue.w.titel}`, `Menu for ${menue.w.titel}`)}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             role="menuitem"
@@ -273,7 +283,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           >
             <SymbolBild name="papierkorb" /> {menue.sicher ? t("Wirklich löschen?", "Really delete?") : t("Löschen", "Delete")}
           </button>
-        </div>
+        </KontextMenue>
       )}
       {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
       {orte}

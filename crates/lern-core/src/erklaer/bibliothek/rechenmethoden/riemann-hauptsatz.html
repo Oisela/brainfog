@@ -1,0 +1,258 @@
+<!--
+  Bestimmtes Integral und Hauptsatz: Die Fläche unter f von a bis x als Summe schmaler Streifen, und die
+  Flächenfunktion S_ax = ∫ₐˣ f(u) du, deren Steigung an der Stelle x gerade die Höhe f(x) ist.
+  Hier: f(u) = 2·cos(πu/4), a = 0, Stammfunktion F(u) = (8/π)·sin(πu/4). Die Streifen haben die Höhe f(xᵢ)
+  am rechten Rand, xᵢ = a + i·Δx, Δx = (x − a)/n.
+  Bedienung: Der Lernende zieht die obere Grenze x (Griff auf der u-Achse oder der Punkt auf der
+  Flächenfunktion; Maus oder Pfeiltasten links/rechts, Umschalt = fein). Regler n: Zahl der Streifen.
+  Der Regler x zeigt dieselbe Grenze und folgt dem Griff; über ihn stellt der Tutor die Fälle.
+  Farben (eine Größe, eine Farbe): f und Streifen über der Achse blau, Streifen unter der Achse rot (zählen
+  negativ), Summe der Streifen Tinte, Flächenfunktion S violett, Höhe f(x) = Steigung von S grün, Δx ocker.
+  Beide Diagramme links haben denselben Maßstab: Der grüne Balken oben und die grüne Kathete des
+  Steigungsdreiecks unten sind gleich lang.
+  Schritte: 1 gesuchte Fläche zwischen a und x, 2 Streifen und ihre Bilanz, 3 Summe als Formel und Fehler
+  über n, 4 Flächenfunktion, die mit x wächst, 5 Höhe von f = Steigung von S, 6 Hauptsatz mit F(x) − F(a).
+  Gegenfälle (erst fragen, dann stellen): „grob“ (n = 4), „fein“ (n = 80), „bis zur Nullstelle“ (x = 2: S am
+  größten, Steigung 0), „darüber hinaus“ (x = 4: oben und unten heben sich auf, S = 0), „x = a“ (Grenzfall).
+-->
+<h2 class="bild-titel">
+  Fläche, Streifen und Hauptsatz
+  <span class="bild-unter">$\frac{d}{dx}\int_a^x f(u)\,du = f(x)$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"n": 4}'>grob</button>
+    <button type="button" data-fall='{"n": 80}'>fein</button>
+    <button type="button" data-fall='{"x": 2}'>bis zur Nullstelle</button>
+    <button type="button" data-fall='{"x": 4}'>darüber hinaus</button>
+    <button type="button" data-fall='{"x": 0}'>x = a</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Fläche unter einer Kurve als Streifen, darunter die Flächenfunktion, daneben Bilanz und Fehler der Summe"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-summe" id="wert-summe"></span>
+  <span data-schritt="4" data-teil="wert-flaeche" id="wert-flaeche"></span>
+  <span data-schritt="5" data-teil="wert-steigung" id="wert-steigung"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const A = 0, B = 8, YR = 2.9, NMAX = 80;
+  const f = (u) => 2 * Math.cos((Math.PI * u) / 4);
+  const stamm = (u) => (8 / Math.PI) * Math.sin((Math.PI * u) / 4);
+  let x = 3, n = 6;
+  // While a handle writes its place into the mirrored slider, its function must not write it back.
+  let vonGriff = false;
+  // Sum of n strips from A to o, each as high as f at its right edge.
+  function streifen(o, zahlN) {
+    const breite = (o - A) / zahlN;
+    let oben = 0, unten = 0;
+    for (let i = 1; i <= zahlN; i++) {
+      const s = f(A + i * breite) * breite;
+      if (s >= 0) {
+        oben += s;
+      } else {
+        unten += s;
+      }
+    }
+    return { oben: oben, unten: unten, summe: oben + unten, breite: breite };
+  }
+  function setze(px, achse) {
+    x = klemme(Math.round(achse.xVon(px) / 0.05) * 0.05, A, B);
+    vonGriff = true;
+    Bild.stelle({ x: x });
+    vonGriff = false;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const st = streifen(x, n), S = stamm(x) - stamm(A), hoehe = f(x);
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.73, 0.27], 10, [0.66, 0.34]);
+      // Equal heights and ranges: one unit of f above is as long as one unit of S below.
+      const [rF, rS] = g.zeilen(links, [1, 1], 8);
+      const [rBilanz, rFehler] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1, 1], 8);
+      const achsen = (r) => {
+        const a = g.achsen(g.feld(r, ""), { x: [-0.35, 8.35], y: [-YR, YR], xMarken: [2, 4, 6, 8], yMarken: [-2, -1, 1, 2], links: 30, unten: 8, fmt: () => "" });
+        [2, 4, 6, 8].forEach((v) => g.text(zahl(v, 0), a.X(v), a.Y(0) + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true }));
+        [-2, -1, 1, 2].forEach((v) => {
+          if (a.p.h > 120 || Math.abs(v) === 2) {
+            g.text(zahl(v, 0), a.X(0) - 6, a.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        });
+        return a;
+      };
+      // A name with a lowered index, as S_ax; returns the x after it.
+      const mitIndex = (name, index, px, py, o) => {
+        px += g.text(name, px, py, o);
+        return px + g.text(index, px, py + 4, { groesse: (o.groesse || 13) * 0.75, farbe: o.farbe, fett: o.fett, kursiv: o.kursiv });
+      };
+
+      // ---- the curve, the strips and the height at the upper limit ----
+      const af = achsen(rF);
+      g.text("u", af.p.x + af.p.b - 2, af.Y(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+      g.ausschnitt(af.p, () => {
+        if (!g.ab(2)) {
+          // Step 1: the area that is asked for, before it is cut into strips.
+          for (let px = af.X(A); px < af.X(x); px += 2) {
+            const v = f(af.xVon(px + 1));
+            g.linie(px + 1, af.Y(0), px + 1, af.Y(v), blass(v >= 0 ? F.blau : F.rot, 0.22), 2);
+          }
+        } else {
+          for (let i = 1; i <= n; i++) {
+            const xi = A + i * st.breite, v = f(xi), farbe = v >= 0 ? F.blau : F.rot;
+            g.rechteck(af.X(xi - st.breite), Math.min(af.Y(v), af.Y(0)), af.X(xi) - af.X(xi - st.breite), Math.abs(af.Y(v) - af.Y(0)), { fuellung: blass(farbe, 0.26), rand: n <= 48 ? blass(farbe, 0.85) : null });
+          }
+        }
+      });
+      g.kurve(af, f, A, B, F.blau, 2.4, { n: 240 });
+      if (g.ab(2) && n <= 24 && x > A) {
+        // The width of one strip, shown at the first.
+        const yb = af.Y(0) + (f(A + st.breite) >= 0 ? 24 : -22);
+        g.linie(af.X(A), yb, af.X(A + st.breite), yb, F.ocker, 2.4);
+        if (af.X(A + st.breite) - af.X(A) > 16) {
+          g.text("Δx", (af.X(A) + af.X(A + st.breite)) / 2, yb + (f(A + st.breite) >= 0 ? 13 : -5), { groesse: 11, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        }
+      }
+      g.linie(af.X(x), af.p.y, af.X(x), af.p.y + af.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+      if (g.ab(5)) {
+        g.linie(af.X(x), af.Y(0), af.X(x), af.Y(hoehe), F.gruen, 4);
+        g.kreis(af.X(x), af.Y(hoehe), 4.5, F.gruen, F.blatt, 1.5);
+        const rechtsDavon = x < B - 1.2;
+        g.text("f(x)", af.X(x) + (rechtsDavon ? 9 : -9), (af.Y(0) + af.Y(hoehe)) / 2 + 4, { groesse: 12, farbe: F.gruen, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+        g.teil("hoehe", { x: af.X(x) - 9, y: Math.min(af.Y(0), af.Y(hoehe)) - 4, b: 18, h: Math.abs(af.Y(hoehe) - af.Y(0)) + 8 });
+      }
+      g.text("a", af.X(A) + 5, af.Y(0) + (f(A) >= 0 ? 14 : -7), { groesse: 12, farbe: F.tinte, kursiv: true, hof: true });
+      g.text("x", af.X(x), af.Y(0) + (hoehe >= 0 ? 27 : -15), { groesse: 12, farbe: F.tinte, kursiv: true, fett: true, bei: "mitte", hof: true });
+      g.text("f(u) = 2 · cos(π u / 4)", rF.x + 12, rF.y + 20, { groesse: 12, farbe: F.blau, fett: true, hof: true });
+      if (g.ab(2) && af.p.h > 110) {
+        g.text("über der Achse: zählt positiv", rF.x + rF.b - 12, rF.y + 20, { groesse: 11, farbe: F.blau, bei: "rechts", hof: true });
+        g.text("unter der Achse: zählt negativ", rF.x + rF.b - 12, rF.y + rF.h - 10, { groesse: 11, farbe: F.rot, bei: "rechts", hof: true });
+      }
+      g.teil("flaeche", rF);
+      g.teil("streifen", { x: af.X(A), y: af.p.y, b: Math.max(14, af.X(x) - af.X(A)), h: af.p.h });
+      g.teil("grenze-x", { x: af.X(x) - 11, y: af.Y(0) - 11, b: 22, h: 22 });
+      g.griff("x", af.X(x), af.Y(0), {
+        titel: "Obere Grenze x ziehen",
+        farbe: F.tinte,
+        schritt: af.X(0.2) - af.X(0),
+        zieh: (px) => setze(px, af),
+      });
+
+      // ---- the area as a function of its upper limit: it grows with x ----
+      const pS = g.ab(4) ? null : g.feld(rS, "");
+      if (g.ab(4)) {
+        const as = achsen(rS);
+        g.text("x", as.p.x + as.p.b - 2, as.Y(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+        g.linie(as.X(x), as.p.y, as.X(x), as.p.y + as.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+        g.kurve(as, (u) => stamm(u) - stamm(A), A, x, F.violett, 2.6, { n: 200 });
+        if (g.ab(5)) {
+          // Tangent and slope triangle: one step to the side, f(x) up or down.
+          const seite = x + 1 <= B ? 1 : -1;
+          g.ausschnitt(as.p, () => {
+            g.linie(as.X(x - 1.5), as.Y(S - 1.5 * hoehe), as.X(x + 1.5), as.Y(S + 1.5 * hoehe), blass(F.gruen, 0.75), 1.6);
+            g.linie(as.X(x), as.Y(S), as.X(x + seite), as.Y(S), F.grau, 1.6);
+            g.linie(as.X(x + seite), as.Y(S), as.X(x + seite), as.Y(S + seite * hoehe), F.gruen, 4);
+          });
+          g.text("1", as.X(x + seite / 2), as.Y(S) + (seite * hoehe >= 0 ? 14 : -6), { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          const ty = klemme((as.Y(S) + as.Y(S + seite * hoehe)) / 2 + 4, as.p.y + 12, as.p.y + as.p.h - 4);
+          g.text("f(x)", as.X(x + seite) + seite * 8, ty, { groesse: 12, farbe: F.gruen, fett: true, bei: seite > 0 ? "links" : "rechts", hof: true });
+          g.teil("steigung", { x: Math.min(as.X(x), as.X(x + seite)), y: klemme(Math.min(as.Y(S), as.Y(S + seite * hoehe)), as.p.y, as.p.y + as.p.h - 14) - 2, b: Math.abs(as.X(seite) - as.X(0)), h: Math.max(14, Math.min(Math.abs(as.Y(hoehe) - as.Y(0)), as.p.h / 2)) });
+        }
+        // The sum of the strips beside the true area: the gap is the error of the strips.
+        const ys = as.Y(klemme(st.summe, -YR, YR));
+        g.linie(as.X(x), as.Y(S), as.X(x), ys, F.tinte, 1.4);
+        g.kreis(as.X(x), ys, 6, F.blatt, F.tinte, 2);
+        g.kreis(as.X(x), as.Y(S), 5, F.violett, F.blatt, 1.5);
+        mitIndex("Flächenfunktion S", "ax", rS.x + 12, rS.y + 20, { groesse: 12, farbe: F.violett, fett: true });
+        if (as.p.h > 110) {
+          // Bottom left stays free: the area function starts at 0 and is positive there.
+          g.legende(as.X(0) + 12, rS.y + rS.h - 16, [[F.violett, "Fläche von a bis x"], [F.tinte, "Summe der Streifen (Ring)"]]);
+        }
+        g.teil("flaechenfunktion", rS);
+        g.teil("punkt-s", { x: as.X(x) - 9, y: as.Y(S) - 9, b: 18, h: 18 });
+        g.teil("punkt-summe", { x: as.X(x) - 9, y: ys - 9, b: 18, h: 18 });
+        g.griff("s", as.X(x), as.Y(S), {
+          titel: "Punkt auf der Flächenfunktion ziehen: ändert x",
+          farbe: F.violett,
+          schritt: as.X(0.2) - as.X(0),
+          zieh: (px) => setze(px, as),
+        });
+      }
+
+      // ---- the balance of the strips: above counts plus, below counts minus ----
+      const pb = g.feld(rBilanz, g.ab(2) ? "Bilanz der Streifen" : "");
+      if (g.ab(2)) {
+        const grund = pb.y + pb.h * 0.5, voll = pb.h * 0.5 - 16, einheit = voll / 3.2;
+        const balken = [["oben", st.oben, F.blau], ["unten", st.unten, F.rot], ["Summe", st.summe, F.tinte]];
+        // A margin on the left keeps the name of the true area clear of the bars.
+        const rand = 26, bb = Math.min(46, (pb.b - rand - 20) / 3.6);
+        g.linie(pb.x, grund, pb.x + pb.b, grund, F.grau, 1.2);
+        balken.forEach((q, i) => {
+          const mx = pb.x + rand + ((pb.b - rand) * (i + 0.5)) / 3, lang = klemme(q[1] * einheit, -voll, voll);
+          g.rechteck(mx - bb / 2, Math.min(grund, grund - lang), bb, Math.abs(lang), { fuellung: blass(q[2], i === 2 ? 0.8 : 0.45), rand: q[2] });
+          g.text(zahl(q[1]), mx, grund - lang + (q[1] >= 0 ? -5 : 13), { groesse: 12, farbe: q[2], fett: true, bei: "mitte", hof: true });
+          if (pb.h > 120) {
+            g.text(q[0], mx, q[1] >= 0 ? grund + 14 : grund - 6, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        });
+        if (g.ab(4)) {
+          // The true area as a line across: the black bar should end on it.
+          const yS = grund - klemme(S * einheit, -voll, voll);
+          g.linie(pb.x, yS, pb.x + pb.b, yS, F.violett, 1.6, [5, 4]);
+          mitIndex("S", "ax", pb.x + 2, yS + (S >= 0 ? -5 : 13), { groesse: 11, farbe: F.violett, fett: true });
+        }
+        g.teil("bilanz", rBilanz);
+      }
+
+      // ---- the error of the sum for every number of strips: it goes to 0 ----
+      const pe = g.feld(rFehler, "");
+      if (g.ab(3)) {
+        const ae = g.achsen(pe, { x: [0, NMAX + 2], y: [-1.25, 1.25], xMarken: [20, 40, 60, 80], yMarken: [-1, 1], xTitel: "n", links: 26, unten: 18, fmt: () => "" });
+        // The numbers of the n-axis stand on the side the error curve does not come from.
+        const tief = streifen(x, 30).summe - S < 0;
+        [20, 40, 60, 80].forEach((v) => g.text(zahl(v, 0), ae.X(v), ae.Y(0) + (tief ? -7 : 14), { groesse: 11, farbe: F.grau, bei: "mitte", hof: true }));
+        [-1, 1].forEach((v) => g.text(zahl(v, 0), ae.p.x - 5, ae.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" }));
+        const punkte = [];
+        for (let k = 1; k <= NMAX; k++) {
+          punkte.push([ae.X(k), ae.Y(streifen(x, k).summe - S)]);
+        }
+        g.ausschnitt(ae.p, () => g.zug(punkte, F.tinte, 1.8));
+        const fehler = st.summe - S, yf = ae.Y(klemme(fehler, -1.25, 1.25));
+        g.linie(ae.X(n), ae.Y(0), ae.X(n), yf, blass(F.tinte, 0.6), 1.2, [3, 3]);
+        g.kreis(ae.X(n), yf, 5.5, F.blatt, F.tinte, 2);
+        g.text("Fehler der Summe über n", rFehler.x + 12, rFehler.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        g.teil("fehler", rFehler);
+        g.teil("fehler-punkt", { x: ae.X(n) - 9, y: yf - 9, b: 18, h: 18 });
+      }
+
+      // ---- the numbers of this moment; the formula follows the step ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const integral = tex(F.violett, "\\int_{0}^{" + zahlTex(x) + "} f(u)\\,du");
+      if (g.ab(6)) {
+        Bild.formel("#formel", integral + " = F(x) - F(a) = " + zahlTex(stamm(x)) + " - " + zahlTex(stamm(A)) + " = " + tex(F.violett, zahlTex(S))
+          + ",\\quad F(u) = \\tfrac{8}{\\pi}\\sin\\tfrac{\\pi u}{4}");
+      } else if (g.ab(5)) {
+        Bild.formel("#formel", "\\frac{d}{dx}" + tex(F.violett, "S_{ax}") + " = \\frac{d}{dx}" + tex(F.violett, "\\int_a^x f(u)\\,du") + " = " + tex(F.gruen, "f(x) = " + zahlTex(hoehe)));
+      } else {
+        Bild.formel("#formel", "\\sum_{i=1}^{" + n + "} f(x_i)\\," + tex(F.ocker, "\\Delta x") + " = " + tex(F.blau, zahlTex(st.oben)) + (st.unten < 0 && zahl(st.unten) !== zahl(0) ? " - " : " + ")
+          + tex(F.rot, zahlTex(Math.abs(st.unten))) + " = " + zahlTex(st.summe) + (g.ab(4) ? "\\;\\approx\\;" + integral + " = " + tex(F.violett, zahlTex(S)) : ""));
+      }
+      Bild.text("#wert-summe", n + " Streifen der Breite Δx = " + zahl(st.breite) + ": Summe " + zahl(st.summe));
+      Bild.text("#wert-flaeche", "Fläche von a = 0 bis x = " + zahl(x) + ": " + zahl(S) + ", Fehler der Summe " + zahl(st.summe - S));
+      Bild.text("#wert-steigung", "Steigung von S bei x = Höhe f(x) = " + zahl(hoehe));
+    },
+  });
+
+  Erklaer.regler("n", { titel: "Streifen $n$", von: 1, bis: NMAX, wert: 6, schritt: 1 }, (v) => {
+    n = Math.round(v);
+    bild.neu();
+  });
+  Erklaer.regler("x", { titel: "obere Grenze $x$", von: A, bis: B, wert: 3, schritt: 0.01 }, (v) => {
+    if (vonGriff) {
+      return;
+    }
+    x = v;
+    bild.neu();
+  });
+</script>

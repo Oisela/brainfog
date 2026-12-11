@@ -239,11 +239,6 @@
   font-size: var(--t-m);
   margin-left: auto;
 }
-.zeile-knoepfe {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
 .geraet-feld {
   width: 12em;
 }
@@ -449,6 +444,8 @@
 }
 .mcp-eintrag {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--s1);
   padding: var(--s2) 0;
 }
@@ -460,8 +457,10 @@
 }
 .mcp-text {
   margin: 0;
+  min-width: 0;
   overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
   color: var(--muted);
 }

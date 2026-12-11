@@ -5,6 +5,7 @@ import { PunkteFrei } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
 
@@ -18,7 +19,12 @@ export function FreiPunkte({ ansicht }: Plaetze["ueber"]) {
 
 const vorschlag = () => {
   const brett = brettId();
-  return brett && !freiSteuerung.laeuft() && planDran(brett) === "vorschlag" ? (freiSteuerung.zustand().stand?.verlauf?.at(-1)?.antwort ?? null) : null;
+  return brett && !freiSteuerung.laeuft() && planDran(brett) === "vorschlag"
+    ? (freiSteuerung
+        .zustand()
+        .stand?.verlauf?.filter((e) => !istVerdeckteRunde(e.frage))
+        .at(-1)?.antwort ?? null)
+    : null;
 };
 
 /**

@@ -4037,3 +4037,123 @@ fn zwischenfrage_prompt_and_tafel_left_column_placement() {
         "solution sheet shifts right to make room for question tafel on the left"
     );
 }
+
+#[test]
+fn plan_fuer_accepts_shared_given_and_formats_solution_error_without_backticks() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let antwort_ok = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Mechanik\n   - a) Kraft\n   - b) Arbeit\n   - c) Leistung\n\n\
+        Aufgabe 1: m = 2 kg\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$W = 20\\\\,\\\\mathrm{J}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"c\", \"art\": \"schritt\", \"titel\": \"Leistung\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$P = 5\\\\,\\\\mathrm{W}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let p = plan_fuer(&v, &w, antwort_ok).unwrap();
+    assert_eq!(p.loesung.as_ref().unwrap().abschnitte.len(), 4);
+
+    let antwort_fehler = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Mechanik\n   - a) Kraft\n   - b) Arbeit\n\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$W = F\\\\,s$\", \"schicht\": \"ansatz\"}]}\
+        ]}\n```";
+    let err = plan_fuer(&v, &w, antwort_fehler).unwrap_err().to_string();
+    assert!(
+        err.contains("Aufgabe 1 b)") && err.contains("Bitte noch einmal vorbereiten."),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "raw schema backticks leaked: {err}");
+}
+
+#[test]
+fn vorbereiten_and_beginne_resolve_vault_quellen_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let q_dir = v.path("quellen").join("dateien");
+    std::fs::create_dir_all(&q_dir).unwrap();
+    std::fs::write(q_dir.join("qm-blatt-1.pdf"), "%PDF").unwrap();
+
+    let w = UebungWunsch {
+        cortex: None,
+        blatt: "qm-blatt-1.pdf".into(),
+        aufgaben: vec![3],
+        theorie_zuerst: false,
+        selbst: true,
+        pruefung: None,
+    };
+
+    let vor = vorbereiten(&v, &w).unwrap();
+    assert!(
+        vor.auftrag.contains("`lies` (`quelle` qm-blatt-1.pdf)"),
+        "{}",
+        vor.auftrag
+    );
+    assert!(!vor.auftrag.contains("`datei_lesen`"), "{}", vor.auftrag);
+
+    pdftext::ablegen(
+        &v,
+        "qm-blatt-1.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 1.3: Zeige [x, p] = i hbar.".into(),
+        }],
+    )
+    .unwrap();
+    let vor_mit_text = vorbereiten(&v, &w).unwrap();
+    assert!(
+        vor_mit_text.auftrag.contains("[x, p] = i hbar"),
+        "{}",
+        vor_mit_text.auftrag
+    );
+
+    let p = LektionPlan {
+        titel: "QM Blatt 1".into(),
+        schritte: vec![protokoll::WbPlanSchritt {
+            titel: "Aufgabe 1.3: Kommutator".into(),
+            teile: Vec::new(),
+            merkmal: None,
+            falle: None,
+            feynman: Vec::new(),
+        }],
+        fragen: Vec::new(),
+        thema: None,
+        skizze: None,
+        loesung: None,
+    };
+    let beg = beginne(&v, &w, &p, um()).unwrap();
+    let l = plan::lauf(&v, &beg.kopf.id).unwrap().unwrap();
+    assert_eq!(l.quellen.len(), 1);
+    assert_eq!(l.quellen[0].pdf.as_deref(), Some("qm-blatt-1.pdf"));
+    assert_eq!(l.quellen[0].datei, None);
+
+    // Held-back PDFs remain off-limits via datei_von too.
+    let fach_id = Id::new();
+    let fach_dir = v.path("faecher").join(format!("{fach_id}-physik"));
+    let pruef_dir = fach_dir.join("pruefungen");
+    std::fs::create_dir_all(&pruef_dir).unwrap();
+    std::fs::write(
+        fach_dir.join("fach.md"),
+        format!("---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Physik\n---\n"),
+    )
+    .unwrap();
+    let pruefung = format!(
+        "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: qm-blatt-1.pdf\nteilaufgaben: []\n---\n",
+        Id::new()
+    );
+    std::fs::write(pruef_dir.join("klausur.md"), pruefung).unwrap();
+    assert!(plan::datei_von(&v, "qm-blatt-1.pdf").unwrap().is_none());
+}

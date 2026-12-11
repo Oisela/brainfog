@@ -1,0 +1,378 @@
+<!--
+  Unsicherheit des Mittelwerts: Viele Messreihen mit je n Messungen stehen nebeneinander. Die
+  Einzelwerte streuen immer gleich breit (s_x), ihre Mittelwerte streuen um 1/√n schmaler (u_x).
+  Farben (eine Größe, eine Farbe): Einzelwerte blau, Mittelwert x̄ rot, Standardabweichung der
+  Stichprobe s_x ocker, Unsicherheit des Mittelwerts u_x (Typ-A-Unsicherheit) violett, wahrer Wert μ
+  und wahre Verteilung grün gestrichelt.
+  Schritte: 1 Messreihen als Spalten, 2 Verteilung der Einzelwerte mit s_x, 3 Mittelwert jeder Reihe,
+  4 Verteilung der Mittelwerte, 5 Kurve u_x = s_x/√n mit dem Punkt bei n, 6 Vertrauensbereich
+  x̄ ± k·u_x an jeder Reihe und der gezählte Anteil.
+  Gegenfälle (erst fragen, dann stellen): 4, 16, 64 Messungen (viermal so viele Messungen, halbe
+  Unsicherheit; s_x bleibt), 2 Messungen (Grenzfall kleine Stichprobe: s_x einer Reihe ist selbst sehr
+  unsicher, die Intervalle x̄ ± k·u_x treffen μ seltener als erwartet, hier braucht es den t-Faktor).
+  „k“ ist der Erweiterungsfaktor (Coverage-Faktor) 1, 2 oder 3. „tempo“ 0 hält an, „reihe“ würfelt neu.
+  Zwei Zählungen in Schritt 6: Mittelwerte im Band μ ± k·σ/√n (immer 68,3 / 95,4 / 99,7 %) und
+  Reihen, deren eigenes Intervall x̄ ± k·u_x den wahren Wert enthält (bei kleinem n weniger).
+-->
+<h2 class="bild-titel">
+  Unsicherheit des Mittelwerts
+  <span class="bild-unter">$u_x = \frac{s_x}{\sqrt{n}}$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"n": 4}'>4 Messungen</button>
+    <button type="button" data-fall='{"n": 16}'>16 Messungen</button>
+    <button type="button" data-fall='{"n": 64}'>64 Messungen</button>
+    <button type="button" data-fall='{"n": 2}'>2 Messungen</button>
+    <button type="button" id="neue-reihe">neue Reihen</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Messreihen als Spalten, Verteilung der Einzelwerte, Verteilung der Mittelwerte, Unsicherheit über n und Vertrauensbereich"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="1" data-teil="wert-reihen" id="wert-reihen"></span>
+  <span data-schritt="4" data-teil="wert-streuung" id="wert-streuung"></span>
+  <span data-schritt="6" data-teil="wert-anteil" id="wert-anteil"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // True value and spread of the single measurement; they stay fixed, the tile is about n.
+  const MU = 10, SIGMA = 1, YA = 6.7, YB = 13.3, MMAX = 300, NGROSS = 100, START = 12;
+  // Sample sizes at which the spread of the means is counted for the curve.
+  const NPROBE = [2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 50, 64, 80, 100];
+  const KLASSEN = 33, DE = (YB - YA) / KLASSEN;
+  let n = 10, kFak = 1, reihe = 1, serien = START;
+  let werte = [], vorMittel = [], mittel = [], streu = [];
+  // The histogram of the single values is kept and only extended: it changes when a series ends.
+  let histE = [], gezaehlt = 0;
+
+  // Own small generator (mulberry32) with a fixed seed, so every look shows the same series.
+  function zufall(a) {
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // Every series holds the largest n; a smaller n takes its first values. So moving n keeps the
+  // measurements and only changes how many of them enter a mean.
+  function wuerfle() {
+    const rnd = zufall(reihe * 7919 + 1);
+    werte = [];
+    vorMittel = [];
+    for (let j = 0; j < MMAX; j++) {
+      let s = 0;
+      for (let i = 0; i < NGROSS; i++) {
+        const x = MU + SIGMA * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd());
+        werte.push(x);
+        s += x;
+        vorMittel.push(s / (i + 1));
+      }
+    }
+  }
+  // Mean and sample standard deviation of every series for the current n.
+  function rechne() {
+    mittel = [];
+    streu = [];
+    for (let j = 0; j < MMAX; j++) {
+      const m = vorMittel[j * NGROSS + n - 1];
+      let q = 0;
+      for (let i = 0; i < n; i++) {
+        const d = werte[j * NGROSS + i] - m;
+        q += d * d;
+      }
+      mittel.push(m);
+      streu.push(Math.sqrt(q / (n - 1)));
+    }
+    histE = new Array(KLASSEN).fill(0);
+    gezaehlt = 0;
+  }
+  const gauss = (x, mu, s) => Math.exp(-((x - mu) * (x - mu)) / (2 * s * s)) / (s * Math.sqrt(TAU));
+  // Share of a normal distribution within ± k standard deviations (erf by Abramowitz-Stegun 7.1.26).
+  function anteilGauss(k) {
+    const x = k / Math.SQRT2, u = 1 / (1 + 0.3275911 * x);
+    return 1 - ((((1.061405429 * u - 1.453152027) * u + 1.421413741) * u - 0.284496736) * u + 0.254829592) * u * Math.exp(-x * x);
+  }
+  wuerfle();
+  rechne();
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      serien = Math.min(MMAX, serien + dt * (1.5 + serien / 12));
+      if (document.documentElement.dataset.bewegung === "aus") {
+        serien = MMAX;
+      }
+      const M = Math.floor(serien), teil = serien - M;   // M series are complete, series M is being measured
+      for (let j = gezaehlt; j < M; j++) {
+        for (let i = 0; i < n; i++) {
+          histE[klemme(Math.floor((werte[j * NGROSS + i] - YA) / DE), 0, KLASSEN - 1)]++;
+        }
+      }
+      gezaehlt = Math.max(gezaehlt, M);
+
+      // What the M complete series say.
+      const um = SIGMA / Math.sqrt(n);          // true spread of the means
+      let sumS2 = 0, sumM = 0, innenBand = 0, trifft = 0;
+      for (let j = 0; j < M; j++) {
+        sumS2 += streu[j] * streu[j];
+        sumM += mittel[j];
+        if (Math.abs(mittel[j] - MU) <= kFak * um) {
+          innenBand++;
+        }
+        if (Math.abs(mittel[j] - MU) <= (kFak * streu[j]) / Math.sqrt(n)) {
+          trifft++;
+        }
+      }
+      const sx = Math.sqrt(sumS2 / M), ux = sx / Math.sqrt(n);
+      // Spread of the means, counted, for a sample size m (taken from the first m values of each series).
+      const streuMittel = (m) => {
+        let a = 0, b = 0;
+        for (let j = 0; j < M; j++) {
+          const v = vorMittel[j * NGROSS + m - 1];
+          a += v;
+          b += v * v;
+        }
+        return Math.sqrt(Math.max(0, (b - (a * a) / M) / (M - 1)));
+      };
+      const sm = streuMittel(n);
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.68, 0.32], 10, [0.62, 0.38]);
+      g.rechteck(links.x, links.y, links.b, links.h, { fuellung: F.blatt, rand: F.linie, r: 10 });
+      const kopf = 24;
+      const innen = { x: links.x + 4, y: links.y + kopf, b: links.b - 8, h: links.h - kopf - 4 };
+      const [rSpalten, rEinzel, rMittel] = g.spalten(innen, [0.56, 0.22, 0.22], 6);
+      const ax = g.achsen(rSpalten, { x: [0, 1], y: [YA, YB], yMarken: [7, 8, 9, 10, 11, 12, 13], links: 34, unten: flach ? 6 : 22 });
+      const Y = ax.Y, p = ax.p;
+      const ganz = { x: p.x, y: p.y, b: rMittel.x + rMittel.b - 6 - p.x, h: p.h };
+      g.text("x", p.x + 6, p.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      g.text("Messreihen mit je n = " + n, rSpalten.x + rSpalten.b / 2 + 17, links.y + 17, { groesse: 12, farbe: F.grau, fett: true, bei: "mitte" });
+      if (!flach) {
+        g.text("Nummer der Messreihe", p.x + p.b, p.y + p.h + 16, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+      }
+
+      // The band of the means lies under everything: μ ± k σ/√n.
+      if (g.ab(6)) {
+        g.rechteck(ganz.x, Y(MU + kFak * um), ganz.b, Y(MU - kFak * um) - Y(MU + kFak * um), { fuellung: blass(F.violett, 0.13) });
+      }
+      g.linie(ganz.x, Y(MU), ganz.x + ganz.b, Y(MU), F.gruen, 1.4, [6, 5]);
+      g.text("μ", p.x + 8, Y(MU) - 6, { groesse: 13, farbe: F.gruen, fett: true, hof: true });
+      g.teil("wahrer-wert", { x: p.x, y: Y(MU) - 20, b: 30, h: 26 });
+
+      // ---- the series: one column each, the newest on the right ----
+      const spalten = flach ? 16 : 24, breite = p.b / (spalten + 0.5);
+      const xSpalte = (j) => p.x + p.b - (serien - j + 0.5) * breite;
+      const c = g.ctx;
+      g.ausschnitt({ x: p.x + 1, y: p.y - 2, b: p.b - 1, h: p.h + 4 }, () => {
+        for (let j = Math.max(0, M - spalten - 1); j <= Math.min(M, MMAX - 1); j++) {
+          const x = xSpalte(j);
+          // The series being measured shows only the values taken so far, and their mean so far.
+          const da = j === M ? Math.max(1, Math.ceil(teil * n)) : n;
+          c.fillStyle = blass(F.blau, n > 30 ? 0.45 : 0.75);
+          const d = n > 30 ? 2.4 : 3.4;
+          for (let i = 0; i < da; i++) {
+            // A fixed small shift sideways keeps equal values apart.
+            const versatz = (((i * 7) % 11) / 10 - 0.5) * breite * 0.5;
+            c.fillRect(x + versatz - d / 2, Y(werte[j * NGROSS + i]) - d / 2, d, d);
+          }
+          if (g.ab(3)) {
+            const m = j === M ? vorMittel[j * NGROSS + da - 1] : mittel[j];
+            if (g.ab(6) && j < M) {
+              // The series' own interval x̄ ± k·u_x: in ink and thick where it misses the true value.
+              const u = (kFak * streu[j]) / Math.sqrt(n), daneben = Math.abs(m - MU) > u;
+              const farbe = daneben ? F.tinte : F.violett;
+              g.linie(x, Y(m + u), x, Y(m - u), farbe, daneben ? 3 : 1.8);
+              g.linie(x - 3, Y(m + u), x + 3, Y(m + u), farbe, 1.8);
+              g.linie(x - 3, Y(m - u), x + 3, Y(m - u), farbe, 1.8);
+            }
+            g.kreis(x, Y(m), j === M ? 3 : 4, j === M ? F.blatt : F.rot, F.rot, 1.5);
+          }
+        }
+        if (!flach) {
+          for (let j = Math.max(0, M - spalten - 1); j <= Math.min(M, MMAX - 1); j++) {
+            if ((j + 1) % 5 === 0) {
+              g.text(String(j + 1), xSpalte(j), p.y + p.h - 5, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+          }
+        }
+      });
+      g.teil("messreihen", { x: rSpalten.x, y: links.y, b: rSpalten.b, h: links.h });
+      const jNeu = M - 1;
+      g.teil("neueste-reihe", { x: xSpalte(jNeu) - breite / 2, y: p.y, b: breite, h: p.h });
+      if (g.ab(3)) {
+        g.teil("mittelwert", { x: xSpalte(jNeu) - 10, y: Y(mittel[jNeu]) - 10, b: 20, h: 20 });
+      }
+
+      // ---- distribution of the single values: as wide as σ, whatever n is ----
+      const feldE = { x: rEinzel.x, y: p.y, b: rEinzel.b - 4, h: p.h };
+      const feldM = { x: rMittel.x, y: p.y, b: rMittel.b - 8, h: p.h };
+      if (g.ab(2)) {
+        g.linie(feldE.x, p.y, feldE.x, p.y + p.h, F.grau, 1.2);
+        g.text("Einzelwerte", feldE.x + feldE.b / 2, links.y + 17, { groesse: 12, farbe: F.blau, fett: true, bei: "mitte" });
+        const dichteMax = 0.56 / SIGMA, DX = (d) => feldE.x + (d / dichteMax) * feldE.b;
+        const alle = Math.max(1, M * n);
+        g.ausschnitt(feldE, () => {
+          for (let b = 0; b < KLASSEN; b++) {
+            if (histE[b] > 0) {
+              const y1 = Y(YA + (b + 1) * DE), y2 = Y(YA + b * DE);
+              g.rechteck(feldE.x, y1, DX(histE[b] / (alle * DE)) - feldE.x, y2 - y1, { fuellung: blass(F.blau, 0.3), rand: blass(F.blau, 0.55) });
+            }
+          }
+          const kurve = [];
+          for (let y = YA; y <= YB + 0.001; y += 0.05) {
+            kurve.push([DX(gauss(y, MU, SIGMA)), Y(y)]);
+          }
+          g.zug(kurve, F.gruen, 1.6, { strich: [6, 5] });
+        });
+        // s_x as arrows from the centre to the turning points of the curve.
+        const xs = DX(gauss(MU + SIGMA, MU, SIGMA) * 0.55);
+        g.pfeil(xs, Y(MU), xs, Y(MU + sx), F.ocker, 2.2, 8);
+        g.pfeil(xs, Y(MU), xs, Y(MU - sx), F.ocker, 2.2, 8);
+        g.text("sₓ", xs + 7, Y(MU + sx / 2), { groesse: 13, farbe: F.ocker, fett: true, grund: "mitte", hof: true });
+        g.teil("einzelwerte", { x: rEinzel.x, y: links.y, b: rEinzel.b, h: links.h });
+        g.teil("streuung", { x: xs - 10, y: Y(MU + sx), b: 34, h: Y(MU - sx) - Y(MU + sx) });
+      }
+
+      // ---- distribution of the means: narrower by √n ----
+      if (g.ab(4)) {
+        g.linie(feldM.x, p.y, feldM.x, p.y + p.h, F.grau, 1.2);
+        g.text("Mittelwerte", feldM.x + feldM.b / 2, links.y + 17, { groesse: 12, farbe: F.rot, fett: true, bei: "mitte" });
+        // Classes as fine as the spread of the means; the scale along the bars is this view's own,
+        // or the peak for a large n would leave the field.
+        const dm = um / 2.5, dichteMax = 0.7 / um, DX = (d) => feldM.x + (d / dichteMax) * feldM.b;
+        const histM = {};
+        for (let j = 0; j < M; j++) {
+          const b = Math.floor((mittel[j] - MU) / dm);
+          histM[b] = (histM[b] || 0) + 1;
+        }
+        g.ausschnitt(feldM, () => {
+          Object.keys(histM).forEach((s) => {
+            const b = Number(s), y1 = Y(MU + (b + 1) * dm), y2 = Y(MU + b * dm);
+            g.rechteck(feldM.x, y1, DX(histM[s] / (M * dm)) - feldM.x, Math.max(1, y2 - y1), { fuellung: blass(F.rot, 0.3), rand: blass(F.rot, 0.55) });
+          });
+          const kurve = [];
+          for (let i = -80; i <= 80; i++) {
+            const y = MU + (i / 20) * um;
+            kurve.push([DX(gauss(y, MU, um)), Y(y)]);
+          }
+          g.zug(kurve, F.gruen, 1.6, { strich: [6, 5] });
+        });
+        // The newest mean is carried over from its column.
+        g.linie(xSpalte(jNeu), Y(mittel[jNeu]), feldM.x + feldM.b * 0.5, Y(mittel[jNeu]), blass(F.rot, 0.45), 1, [2, 3]);
+        g.kreis(feldM.x + feldM.b * 0.5, Y(mittel[jNeu]), 3.5, F.rot, F.blatt, 1.2);
+        if (g.ab(5)) {
+          const xu = feldM.x + feldM.b * 0.8;
+          const lang = Y(MU) - Y(MU + ux) > 16;
+          if (lang) {
+            g.pfeil(xu, Y(MU), xu, Y(MU + ux), F.violett, 2.2, 7);
+            g.pfeil(xu, Y(MU), xu, Y(MU - ux), F.violett, 2.2, 7);
+          } else {
+            // Too short for arrow heads: two ticks mark μ ± u_x.
+            g.linie(xu, Y(MU + ux), xu, Y(MU - ux), F.violett, 2.2);
+            g.linie(xu - 5, Y(MU + ux), xu + 5, Y(MU + ux), F.violett, 2.2);
+            g.linie(xu - 5, Y(MU - ux), xu + 5, Y(MU - ux), F.violett, 2.2);
+          }
+          g.text("uₓ", xu, Y(MU + Math.max(ux, 0.12)) - 8, { groesse: 13, farbe: F.violett, fett: true, bei: "mitte", hof: true });
+          g.teil("unsicherheit", { x: xu - 14, y: Y(MU + ux) - 22, b: 28, h: Y(MU - ux) - Y(MU + ux) + 26 });
+        }
+        if (g.ab(6)) {
+          g.text("± " + kFak + " σ/√n", feldM.x + feldM.b - 2, Y(MU - kFak * um) + 15, { groesse: 11, farbe: F.violett, bei: "rechts", hof: true });
+          g.teil("band", { x: ganz.x, y: Y(MU + kFak * um), b: ganz.b, h: Y(MU - kFak * um) - Y(MU + kFak * um) });
+        }
+        g.teil("mittelwerte", { x: rMittel.x, y: links.y, b: rMittel.b, h: links.h });
+      }
+
+      // ---- u_x over n: the curve s_x/√n and the counted spread of the means ----
+      const [rKurve, rAnteil] = g.zeilen(rechts, flach ? [0.58, 0.42] : [0.6, 0.4], 8);
+      const q = g.feld(rKurve, g.ab(5) ? (flach ? "Streuung über n" : "Streuung über der Zahl n der Messungen") : "");
+      if (g.ab(5)) {
+        const an = g.achsen(q, { x: [0, 104], y: [0, 1.25], xMarken: [0, 20, 40, 60, 80, 100], yMarken: [0, 0.5, 1], xTitel: flach ? "" : "n", unten: flach ? 20 : 30, links: 32 });
+        g.linie(an.X(1), an.Y(sx), an.X(104), an.Y(sx), F.ocker, 2.2);
+        g.text(flach ? "sₓ" : "sₓ der Einzelwerte", an.p.x + an.p.b - 4, an.Y(sx) - 7, { groesse: 12, farbe: F.ocker, fett: true, bei: "rechts", hof: true });
+        g.kurve(an, (m) => sx / Math.sqrt(m), 1, 104, F.violett, 2.4);
+        NPROBE.forEach((m) => {
+          g.kreis(an.X(m), an.Y(streuMittel(m)), 3, F.rot, F.blatt, 1);
+        });
+        g.linie(an.X(n), an.Y(0), an.X(n), an.Y(ux), blass(F.violett, 0.6), 1, [3, 3]);
+        g.linie(an.X(0), an.Y(ux), an.X(n), an.Y(ux), blass(F.violett, 0.6), 1, [3, 3]);
+        g.kreis(an.X(n), an.Y(sm), 6.5, null, F.rot, 2);
+        g.kreis(an.X(n), an.Y(ux), 4.5, F.violett, F.blatt, 1.5);
+        if (!flach) {
+          g.text("uₓ = sₓ / √n", an.X(38), an.Y(0.48), { groesse: 12, farbe: F.violett, fett: true, hof: true });
+          g.text("rote Punkte: Mittelwerte gezählt", an.X(38), an.Y(0.48) + 16, { groesse: 11, farbe: F.rot, hof: true });
+        }
+        g.teil("kurve", rKurve);
+        g.teil("punkt-n", { x: an.X(n) - 10, y: an.Y(ux) - 10, b: 20, h: 20 });
+      }
+
+      // ---- confidence interval: counted share against the share of the Gauss curve ----
+      const w = g.feld(rAnteil, g.ab(6) ? "Vertrauensbereich, k = " + kFak : "");
+      if (g.ab(6)) {
+        const soll = anteilGauss(kFak);
+        const zeilen = [
+          { name: flach ? "x̄ in μ ± k·σ/√n" : "Mittelwerte in μ ± k·σ/√n", anteil: innenBand / M, farbe: F.rot },
+          { name: flach ? "x̄ ± k·uₓ trifft μ" : "Reihen, deren x̄ ± k·uₓ den Wert μ enthält", anteil: trifft / M, farbe: F.violett },
+        ];
+        const hoehe = w.h / 2, bx = w.x + 2, bb = w.b - 52;
+        zeilen.forEach((e, i) => {
+          const y0 = w.y + i * hoehe;
+          const dick = klemme(hoehe - 24, 8, 16), yb = y0 + 17;
+          g.text(e.name, bx, y0 + 10, { groesse: 11, farbe: F.grau });
+          g.rechteck(bx, yb, bb, dick, { fuellung: F.feld, rand: F.linie, r: 3 });
+          g.rechteck(bx, yb, bb * e.anteil, dick, { fuellung: blass(e.farbe, 0.75), r: 3 });
+          g.linie(bx + bb * soll, yb - 3, bx + bb * soll, yb + dick + 3, F.gruen, 2, [4, 3]);
+          g.text(zahl(100 * e.anteil, 1) + " %", bx + bb + 48, yb + dick / 2, { groesse: 12, farbe: e.farbe, fett: true, bei: "rechts", grund: "mitte" });
+        });
+        if (w.h > 96) {
+          g.text("grün: Gauß-Kurve, " + zahl(100 * soll, 1) + " %", bx, w.y + w.h - 1, { groesse: 11, farbe: F.gruen });
+        }
+        if (w.h > 150) {
+          g.text("dick gezeichnete Intervalle links: μ liegt nicht darin", bx, w.y + w.h - 17, { groesse: 11, farbe: F.tinte });
+        }
+        g.teil("vertrauen", rAnteil);
+      }
+
+      // ---- formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (g.ab(5)) {
+        Bild.formel("#formel", farbTex(F.violett, "u_x") + " = \\frac{" + farbTex(F.ocker, "s_x") + "}{\\sqrt{n}} = \\frac{" + farbTex(F.ocker, zahlTex(sx)) + "}{\\sqrt{" + n + "}} = "
+          + farbTex(F.violett, zahlTex(ux, 3)) + (g.ab(6) ? ",\\quad k\\," + farbTex(F.violett, "u_x") + " = " + farbTex(F.violett, zahlTex(kFak * ux, 3)) : ""));
+      } else {
+        Bild.formel("#formel", farbTex(F.rot, "\\bar x = \\frac{1}{n}\\sum_{i=1}^{n} x_i = " + zahlTex(mittel[jNeu])) + ",\\quad "
+          + farbTex(F.ocker, "s_x = \\sqrt{\\frac{\\sum (x_i-\\bar x)^2}{n-1}} = " + zahlTex(streu[jNeu])) + "\\quad\\text{(Reihe " + M + ")}");
+      }
+      Bild.text("#wert-reihen", M + " Messreihen");
+      Bild.text("#wert-streuung", "Mittelwerte streuen um " + zahl(sm, 3) + ", Einzelwerte um " + zahl(sx));
+      Bild.text("#wert-anteil", trifft + " von " + M + " Intervallen enthalten μ");
+    },
+  });
+
+  document.getElementById("neue-reihe").addEventListener("click", () => {
+    Bild.stelle({ reihe: (reihe % 20) + 1 });
+  });
+
+  Erklaer.regler("n", { titel: "$n$", von: 2, bis: 100, wert: 10, schritt: 1 }, (v) => {
+    n = Math.round(v);
+    rechne();
+    bild.neu();
+  });
+  Erklaer.regler("k", { titel: "$k$", von: 1, bis: 3, wert: 1, schritt: 1 }, (v) => {
+    kFak = Math.round(v);
+    bild.neu();
+  });
+  Erklaer.regler("reihe", { titel: "Reihe", von: 1, bis: 20, wert: 1, schritt: 1 }, (v) => {
+    const neu = Math.round(v);
+    // New series start again with a few columns; the same number keeps what was measured.
+    if (neu !== reihe) {
+      reihe = neu;
+      wuerfle();
+      rechne();
+      serien = START;
+    }
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

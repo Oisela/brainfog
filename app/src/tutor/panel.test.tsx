@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { readFileSync } from "node:fs";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -318,6 +319,12 @@ describe("the bar beside the lesson", () => {
       expect(htmlLeiste).toContain('role="separator"');
       expect(htmlLeiste).toContain('aria-label="Tutor-Breite anpassen"');
       expect(htmlLeiste).toContain('aria-valuenow="400"');
+      const seitenDoc = document.createElement("div");
+      seitenDoc.innerHTML = htmlLeiste;
+      expect(seitenDoc.querySelector(".tutor-fuss")).toBeNull();
+      expect(seitenDoc.querySelector('form.tutor-eingabe button[aria-label="Blatt geben"]')).not.toBeNull();
+      const tutorCss = readFileSync("src/tutor/tutor.css", "utf8");
+      expect(tutorCss).toMatch(/\.tutor-eingabe\s+input\[type="text"\]\s*\{[^}]*flex:\s*1\s+1\s+100%;/s);
     } finally {
       vi.unstubAllGlobals();
     }

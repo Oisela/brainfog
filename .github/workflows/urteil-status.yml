@@ -4,6 +4,8 @@
 # UE2: GitHub blocks pull_request_target on public repositories by default since 2. 12. 2026 (every run
 # ended in startup_failure). The new head is seen through workflow_run of the PR workflow `Namen` instead,
 # which needs no repo setting and, like _target, runs main's workflow with a token that may set statuses.
+# Text PRs (only Markdown under docs/, from this repo) get their green `pruefer` here too, on the same events:
+# ci.yml runs as the PR wrote it and holds no right to write a status.
 # Allowed accounts: repo variable URTEIL_KONTEN (comma-separated), default Oisela.
 name: urteil-status
 
@@ -40,7 +42,7 @@ jobs:
     steps:
       # Both events run the default branch, so the script is main's, never the PR's. Full history without
       # blobs: git merge-tree needs the merge base and fetches only the blobs it compares.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0

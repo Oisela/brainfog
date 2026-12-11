@@ -1,0 +1,282 @@
+<!--
+  Thermisches Gleichgewicht aus dem Entropie-Maximum: zwei Systeme hinter einer festen Wand tauschen nur
+  Energie, U = U(1) + U(2) bleibt fest. Die Entropie der Summe wird maximal, und genau dort sind die
+  Steigungen 1/T = dS/dU beider Systeme gleich, also die Temperaturen.
+  Modell (eigene Zahlen): beide Systeme mit fester Wärmekapazität, S(i) = C(i) ln(U(i)/U0), also
+  T(i) = U(i)/C(i). C(1) + C(2) = 24 J/K, U = 7,2 kJ, darum liegt das Gleichgewicht immer bei 300 K.
+  Die Wand leitet mit 2 W/K mal Regler „wand“.
+  Farben (eine Größe, eine Farbe): System 1 blau (U, S, T, Steigung), System 2 rot, Summe S Tinte,
+  Wärmefluss ocker, Gleichgewicht grün.
+  Schritte: 1 die zwei Systeme, Wand noch adiabatisch, Energie-Balken; 2 S(1) und S(2) über U(1);
+  3 Summe S, die Wand wird diatherm, Wärme fließt, der Punkt läuft bergauf (ab hier Griff und Fälle);
+  4 Tangenten und Temperaturen; 5 Formel dS = (1/T(1) - 1/T(2)) dU(1) mit Zahlen; 6 Gleichgewicht.
+  Gegenfälle (erst fragen, dann stellen): „1 heißer“, „2 heißer“, „1 groß und kalt“ (System 1 hat mehr
+  Energie und bekommt trotzdem welche: es gleicht sich die Temperatur an, nicht die Energie),
+  „gleich warm“ (nichts fließt), „Wand dicht“ (Grenzfall adiabatisch: S bleibt unter dem Maximum).
+  Der Tutor nutzt: Regler „u1“ (Startwert von U(1), in der Leiste als U_0) setzt den Start neu, auch
+  derselbe Wert startet neu; „c1“ ist die Wärmekapazität von System 1; „tempo“ 0 hält an.
+  Der Griff auf der Summenkurve verschiebt Energie von Hand: so zeigt man eine gedachte Verschiebung
+  dU(1) und dass das System von selbst zum Maximum zurückläuft.
+-->
+<h2 class="bild-titel">
+  Thermisches Gleichgewicht
+  <span class="bild-unter">$1/T = \partial S/\partial U$: zwei Systeme tauschen Energie</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"c1": 10, "wand": 1, "u1": 5.5}'>1 heißer</button>
+    <button type="button" data-fall='{"c1": 10, "wand": 1, "u1": 1}'>2 heißer</button>
+    <button type="button" data-fall='{"c1": 18, "wand": 1, "u1": 4.5}'>1 groß und kalt</button>
+    <button type="button" data-fall='{"c1": 10, "wand": 1, "u1": 3}'>gleich warm</button>
+    <button type="button" data-fall='{"c1": 10, "wand": 0, "u1": 5.5}'>Wand dicht</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei Systeme mit Wand, ihre Entropien über der Aufteilung der Energie und ihre Temperaturen"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="5" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-entropie" id="wert-entropie"></span>
+  <span data-schritt="5" data-teil="wert-fluss" id="wert-fluss"></span>
+  <span data-schritt="6" data-teil="wert-gleichgewicht" id="wert-gleichgewicht"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // Total energy in kJ, total heat capacity in J/K, reference energy of the entropy in kJ,
+  // conductance of the wall in W/K. U / C = 300 K is the common temperature of every case.
+  const U = 7.2, C = 24, U0 = 0.3, LEIT = 2;
+  let c1 = 10, uStart = 5.5, wand = 1;
+  let u1 = uStart;
+
+  // Particles in the unit square, the first share belongs to system 1. A fixed seed keeps the
+  // picture the same on every load.
+  const N = 48, teilchen = [];
+  let saat = 11;
+  const zufall = () => {
+    saat = (saat * 16807) % 2147483647;
+    return saat / 2147483647;
+  };
+  for (let i = 0; i < N; i++) {
+    const w = zufall() * TAU;
+    teilchen.push({ x: zufall(), y: zufall(), vx: Math.cos(w), vy: Math.sin(w) });
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const c2 = C - c1, uGl = (U * c1) / C;
+      // Before step 3 the wall is still adiabatic: the constraint holds the starting split.
+      if (!g.ab(3)) {
+        u1 = uStart;
+      }
+      const offen = g.ab(3) && wand > 0;
+      if (offen && dt > 0) {
+        // Linear heat conduction has this exact solution, so a long frame cannot overshoot.
+        u1 = uGl + (u1 - uGl) * Math.exp(-LEIT * wand * (1 / c1 + 1 / c2) * dt);
+      }
+      const u2 = U - u1, T1 = (1000 * u1) / c1, T2 = (1000 * u2) / c2;
+      const gleich = Math.abs(T1 - T2) < 1;
+      const S1 = (u) => c1 * Math.log(u / U0);
+      const S2 = (u) => c2 * Math.log((U - u) / U0);
+      const S = (u) => S1(u) + S2(u);
+
+      const [links, rechts] = g.spalten(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.36, 0.64], 10);
+      const [lOben, lUnten] = g.zeilen(links, [0.7, 0.3], 8);
+
+      // ---- the two systems: size is the heat capacity, speed of the particles the temperature ----
+      const p = g.feld(lOben, "Zwei Systeme, außen isoliert");
+      const kasten = { x: p.x + 4, y: p.y + 4, b: p.b - 8, h: p.h - 30 };
+      const xw = kasten.x + (kasten.b * c1) / C;
+      const k1 = { x: kasten.x, y: kasten.y, b: xw - kasten.x, h: kasten.h };
+      const k2 = { x: xw, y: kasten.y, b: kasten.x + kasten.b - xw, h: kasten.h };
+      g.rechteck(k1.x, k1.y, k1.b, k1.h, { fuellung: blass(F.blau, 0.1) });
+      g.rechteck(k2.x, k2.y, k2.b, k2.h, { fuellung: blass(F.rot, 0.1) });
+      const n1 = Math.round((N * c1) / C);
+      teilchen.forEach((q, i) => {
+        const k = i < n1 ? k1 : k2, T = i < n1 ? T1 : T2;
+        const v = 0.3 * Math.sqrt(T / 300) * dt;
+        q.x += (q.vx * v * 150) / Math.max(40, k.b);
+        q.y += (q.vy * v * 150) / Math.max(40, k.h);
+        if (q.x < 0 || q.x > 1) {
+          q.vx = -q.vx;
+          q.x = klemme(q.x, 0, 1);
+        }
+        if (q.y < 0 || q.y > 1) {
+          q.vy = -q.vy;
+          q.y = klemme(q.y, 0, 1);
+        }
+        g.kreis(k.x + 8 + q.x * (k.b - 16), k.y + 8 + q.y * (k.h - 16), 3.2, i < n1 ? F.blau : F.rot);
+      });
+      g.rechteck(kasten.x, kasten.y, kasten.b, kasten.h, { rand: F.tinte, breite: 4, r: 3 });
+      if (offen) {
+        g.linie(xw, kasten.y + 2, xw, kasten.y + kasten.h - 2, F.ocker, 2.5, [7, 5]);
+      } else {
+        g.linie(xw, kasten.y + 2, xw, kasten.y + kasten.h - 2, F.tinte, 6);
+      }
+      g.text(offen ? "Wand: diatherm" : "Wand: adiabatisch", klemme(xw, p.x + 60, p.x + p.b - 60), kasten.y + kasten.h + 18, { groesse: 12, farbe: offen ? F.ocker : F.grau, bei: "mitte", fett: true });
+      const zeile = (k, name, u, T, farbe) => {
+        g.text(name, k.x + 10, k.y + 20, { groesse: 12, farbe: farbe, fett: true, hof: true });
+        g.text("U = " + zahl(u) + " kJ", k.x + 10, k.y + k.h - (g.ab(4) ? 26 : 10), { groesse: 12, farbe: farbe, hof: true });
+        if (g.ab(4)) {
+          g.text("T = " + zahl(T, 0) + " K", k.x + 10, k.y + k.h - 10, { groesse: 12, farbe: farbe, fett: true, hof: true });
+        }
+      };
+      zeile(k1, "System 1", u1, T1, F.blau);
+      zeile(k2, "System 2", u2, T2, F.rot);
+      if (offen && !gleich) {
+        // From the hot to the cold side; the length says how fast the energy goes over.
+        const richtung = T1 > T2 ? 1 : -1, lang = 16 + Math.min(34, Math.abs(T1 - T2) / 12);
+        const ym = kasten.y + kasten.h * 0.5;
+        g.pfeil(xw - richtung * lang, ym, xw + richtung * lang, ym, F.ocker, 5, 13);
+        g.text("Wärme", xw, ym - 12, { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        g.teil("waermefluss", { x: xw - lang, y: ym - 12, b: 2 * lang, h: 24 });
+      }
+      g.teil("systeme", lOben);
+      g.teil("system-1", k1);
+      g.teil("system-2", k2);
+      g.teil("wand", { x: xw - 8, y: kasten.y, b: 16, h: kasten.h });
+
+      // ---- temperatures: the two bars meet where the heat flow ends ----
+      const q = g.feld(lUnten, g.ab(4) ? "Temperaturen" : "");
+      if (g.ab(4)) {
+        const TMAX = 1200, x0 = q.x + 34, breit = q.b - 34 - 58;
+        const reihe = Math.min(34, (q.h - 20) / 2 - 4), yA = q.y + Math.max(2, (q.h - 2 * reihe - 26) / 2), yB = yA + reihe + 6;
+        const XT = (T) => x0 + (Math.min(T, TMAX) / TMAX) * breit;
+        [0, 300, 600, 900, 1200].forEach((m) => {
+          g.linie(XT(m), yA - 2, XT(m), yB + reihe + 3, blass(F.linieStark, 0.5), 1);
+          g.text(zahl(m, 0), XT(m), yB + reihe + 16, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        });
+        g.rechteck(x0, yA, XT(T1) - x0, reihe, { fuellung: F.blau, r: 3 });
+        g.rechteck(x0, yB, XT(T2) - x0, reihe, { fuellung: F.rot, r: 3 });
+        g.text("T⁽¹⁾", q.x, yA + reihe / 2, { groesse: 12, farbe: F.blau, fett: true, grund: "mitte" });
+        g.text("T⁽²⁾", q.x, yB + reihe / 2, { groesse: 12, farbe: F.rot, fett: true, grund: "mitte" });
+        g.text(zahl(T1, 0) + " K", x0 + breit + 56, yA + reihe / 2, { groesse: 12, farbe: F.blau, fett: true, grund: "mitte", bei: "rechts" });
+        g.text(zahl(T2, 0) + " K", x0 + breit + 56, yB + reihe / 2, { groesse: 12, farbe: F.rot, fett: true, grund: "mitte", bei: "rechts" });
+        if (g.ab(6)) {
+          g.linie(XT(300), yA - 4, XT(300), yB + reihe + 4, F.gruen, 2, [5, 4]);
+        }
+        g.teil("temperaturen", lUnten);
+        g.teil("temp-1", { x: x0, y: yA, b: breit, h: reihe });
+        g.teil("temp-2", { x: x0, y: yB, b: breit, h: reihe });
+      }
+
+      // ---- entropy over the split of the energy ----
+      const d = g.feld(rechts, g.ab(2) ? "Entropie über der Aufteilung der Energie" : "Aufteilung der Energie");
+      const ax = g.achsen({ x: d.x, y: d.y, b: d.b, h: d.h - 30 }, {
+        x: [0, U], y: [0, 68], links: 38, unten: 30,
+        xMarken: [0, 1, 2, 3, 4, 5, 6, 7], yMarken: g.ab(2) ? [0, 20, 40, 60] : null,
+        xTitel: "U⁽¹⁾ in kJ", yTitel: g.ab(2) ? "S in J/K" : "",
+      });
+      const X = ax.X, Y = ax.Y, pl = ax.p;
+      // The bar is the x-axis once more: left of the mark lies the energy of 1, right of it that of 2.
+      const yb = d.y + d.h - 22;
+      g.rechteck(X(0), yb, X(u1) - X(0), 20, { fuellung: F.blau, r: 3 });
+      g.rechteck(X(u1), yb, X(U) - X(u1), 20, { fuellung: F.rot, r: 3 });
+      if (X(u1) - X(0) > 104) {
+        g.text("U⁽¹⁾ = " + zahl(u1) + " kJ", X(0) + 8, yb + 10, { groesse: 11, farbe: F.blatt, fett: true, grund: "mitte" });
+      }
+      if (X(U) - X(u1) > 104) {
+        g.text("U⁽²⁾ = " + zahl(u2) + " kJ", X(U) - 8, yb + 10, { groesse: 11, farbe: F.blatt, fett: true, grund: "mitte", bei: "rechts" });
+      }
+      g.linie(X(u1), yb - 3, X(u1), yb + 23, F.tinte, 2);
+      g.teil("energie-balken", { x: X(0), y: yb, b: X(U) - X(0), h: 20 });
+      g.teil("entropie", rechts);
+
+      if (g.ab(2)) {
+        g.linie(X(u1), pl.y, X(u1), pl.y + pl.h, blass(F.grau, 0.8), 1, [3, 3]);
+        if (g.ab(6)) {
+          g.linie(X(uGl), pl.y, X(uGl), pl.y + pl.h, F.gruen, 2, [6, 4]);
+          const rechtsDavon = uGl < U * 0.6;
+          g.text("Gleichgewicht", X(uGl) + (rechtsDavon ? 7 : -7), pl.y + pl.h - 9, { groesse: 12, farbe: F.gruen, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+        }
+        g.kurve(ax, S1, U0, U - U0, F.blau, 2.2);
+        g.kurve(ax, S2, U0, U - U0, F.rot, 2.2);
+        // A name moves along its curve when the running point comes near, so the two never lie on each other.
+        const ua = u1 > 4.9 ? 3.3 : 6.05, ub = u1 < 2 ? 2.6 : 0.42;
+        g.text("S⁽¹⁾(U⁽¹⁾)", X(ua), Y(S1(ua)) + 20, { groesse: 12, farbe: F.blau, fett: true, hof: true });
+        g.text("S⁽²⁾(U − U⁽¹⁾)", X(ub), Y(S2(ub)) + 20, { groesse: 12, farbe: F.rot, fett: true, hof: true });
+      }
+      if (g.ab(3)) {
+        // The way gone since the start lies under the curve of the sum.
+        const weg = [], a = Math.min(uStart, u1), b = Math.max(uStart, u1);
+        for (let i = 0; i <= 40; i++) {
+          const u = a + ((b - a) * i) / 40;
+          weg.push([X(u), Y(S(u))]);
+        }
+        g.zug(weg, blass(F.ocker, 0.55), 8);
+        g.kurve(ax, S, U0, U - U0, F.tinte, 2.6);
+        g.text("S = S⁽¹⁾ + S⁽²⁾", X(U * 0.79), Math.max(pl.y + 13, Y(S(U * 0.79)) - 12), { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+        g.kreis(X(uStart), Y(S(uStart)), 5, F.blatt, F.ocker, 2);
+        g.teil("start", { x: X(uStart) - 9, y: Y(S(uStart)) - 9, b: 18, h: 18 });
+      }
+      if (g.ab(4)) {
+        // Tangents of fixed length on the screen; their slopes are 1/T(1) and -1/T(2).
+        const sx = pl.b / U, sy = pl.h / 68;
+        const tangente = (u, s, m, farbe, breite) => {
+          const dx = sx, dy = -m * sy, n = Math.hypot(dx, dy), l = 52;
+          const a = [X(u) - (dx / n) * l, Y(s) - (dy / n) * l], b = [X(u) + (dx / n) * l, Y(s) + (dy / n) * l];
+          g.ausschnitt(pl, () => g.linie(a[0], a[1], b[0], b[1], farbe, breite));
+        };
+        const m1 = c1 / u1, m2 = c2 / u2;
+        tangente(u1, S1(u1), m1, F.blau, 2.2);
+        tangente(u1, S2(u1), -m2, F.rot, 2.2);
+        tangente(u1, S(u1), m1 - m2, F.tinte, 1.6);
+        // Each name lies where its own curve bends away: under the rising one, over the falling one.
+        const nachLinks = X(u1) > pl.x + pl.b - 130;
+        const xt = X(u1) + (nachLinks ? -12 : 12), bei = nachLinks ? "rechts" : "links";
+        g.text("Steigung 1/T⁽¹⁾", xt, Y(S1(u1)) + (nachLinks ? -12 : 22), { groesse: 12, farbe: F.blau, fett: true, bei: bei, hof: true });
+        g.text("Steigung −1/T⁽²⁾", xt, Y(S2(u1)) + (nachLinks ? 22 : -12), { groesse: 12, farbe: F.rot, fett: true, bei: bei, hof: true });
+        g.teil("tangente-1", { x: X(u1) - 30, y: Y(S1(u1)) - 20, b: 60, h: 40 });
+        g.teil("tangente-2", { x: X(u1) - 30, y: Y(S2(u1)) - 20, b: 60, h: 40 });
+      }
+      if (g.ab(2)) {
+        g.kreis(X(u1), Y(S1(u1)), 5, F.blau, F.blatt, 1.5);
+        g.kreis(X(u1), Y(S2(u1)), 5, F.rot, F.blatt, 1.5);
+        g.teil("punkt-s1", { x: X(u1) - 9, y: Y(S1(u1)) - 9, b: 18, h: 18 });
+        g.teil("punkt-s2", { x: X(u1) - 9, y: Y(S2(u1)) - 9, b: 18, h: 18 });
+      }
+      if (g.ab(3)) {
+        if (g.ab(6)) {
+          g.kreis(X(uGl), Y(S(uGl)), 9, null, F.gruen, 2.5);
+          g.teil("maximum", { x: X(uGl) - 11, y: Y(S(uGl)) - 11, b: 22, h: 22 });
+        }
+        g.griff("energie", X(u1), Y(S(u1)), {
+          titel: "Energie von System 1 verschieben", farbe: F.tinte, schritt: 10,
+          zieh: (px) => {
+            u1 = klemme(ax.xVon(px), U0, U - U0);
+          },
+        });
+        g.teil("punkt-summe", { x: X(u1) - 11, y: Y(S(u1)) - 11, b: 22, h: 22 });
+      }
+
+      // ---- the formula with the numbers of this moment ----
+      const tex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const K = (T) => zahlTex(T, 0) + "\\,\\mathrm{K}";
+      if (gleich) {
+        Bild.formel("#formel", "\\frac{1}{" + tex(F.blau, "T^{(1)}") + "} = \\frac{1}{" + tex(F.rot, "T^{(2)}") + "} = \\frac{1}{" + K((T1 + T2) / 2)
+          + "} \\;\\Rightarrow\\; \\mathrm{d}S = 0");
+      } else {
+        Bild.formel("#formel", "\\mathrm{d}S = \\Big(\\frac{1}{" + tex(F.blau, "T^{(1)}") + "} - \\frac{1}{" + tex(F.rot, "T^{(2)}") + "}\\Big)\\,\\mathrm{d}U^{(1)} = \\Big(\\frac{1}{"
+          + tex(F.blau, K(T1)) + "} - \\frac{1}{" + tex(F.rot, K(T2)) + "}\\Big)\\,\\mathrm{d}U^{(1)} > 0 \\;\\text{ für }\\; \\mathrm{d}U^{(1)} " + (T1 > T2 ? "<" : ">") + " 0");
+      }
+      Bild.text("#wert-entropie", "S = " + zahl(S(u1)) + " J/K, höchstens " + zahl(S(uGl)) + " J/K");
+      Bild.text("#wert-fluss", !offen ? "Adiabatische Wand: keine Wärme fließt" : gleich ? "Gleiche Temperatur: keine Wärme fließt" : "Wärme fließt von " + (T1 > T2 ? "1 nach 2" : "2 nach 1"));
+      Bild.text("#wert-gleichgewicht", "Maximum bei U⁽¹⁾ = " + zahl(uGl) + " kJ, dort T = " + zahl((1000 * U) / C, 0) + " K");
+    },
+  });
+
+  Erklaer.regler("u1", { titel: "$U^{(1)}_0$", von: 0.6, bis: 6.6, wert: 5.5, schritt: 0.1, einheit: "kJ" }, (v) => {
+    uStart = v;
+    u1 = v;
+    bild.neu();
+  });
+  Erklaer.regler("c1", { titel: "$C^{(1)}$", von: 6, bis: 18, wert: 10, schritt: 1, einheit: "J/K" }, (v) => {
+    c1 = v;
+    u1 = uStart;
+    bild.neu();
+  });
+  Erklaer.regler("wand", { titel: "Wand", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    wand = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

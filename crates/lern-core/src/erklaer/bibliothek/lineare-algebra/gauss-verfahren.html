@@ -1,0 +1,470 @@
+<!--
+  Gauß-Verfahren für A x = b: zwei Gleichungen mit zwei Unbekannten in drei gekoppelten Ansichten.
+  Links das Zeilenbild (jede Gleichung eine Gerade), in der Mitte die erweiterte Matrix (A | b) mit den
+  Zeilenumformungen, rechts das Spaltenbild (b als Linearkombination x₁·a₁ + x₂·a₂ der Spalten).
+  Das System ist  I: x₁ + a12·x₂ = b1,  II: a21·x₁ + a22·x₂ = b2  (a11 = 1 fest: der erste Pivot ist 1,
+  so bleiben fünf Regler für die Zahlen und einer für den Stand).
+  Bedienung: Der Lernende schiebt die Geraden an ihren Griffen (ändert b1, b2) und zieht im Spaltenbild die
+  Spitzen von a₁ (nur a21), a₂ und b; Pfeiltasten gehen auch. Alle Regler folgen den Griffen.
+  Regler „stand“ (wirkt ab Schritt 3): 0 = Ausgang, 1 = 1. Spalte (II′ = II − a21·I: die Gerade II dreht
+  sich um den Schnittpunkt in die Waagrechte), 2 = Stufenform (Pivots eingekreist, Ränge), 3 = auflösen
+  (x₂ aus II′, dann x₁ aus I).
+  Farben (eine Größe, eine Farbe): Gleichung I blau, Gleichung II und II′ rot, Lösung x grün, Spalte a₁
+  ocker, Spalte a₂ violett (nur im Spaltenbild), rechte Seite b Tinte.
+  Schritte: 1 Zeilenbild mit Geraden und Schnittpunkt; 2 erweiterte Matrix (A | b); 3 Elimination nach dem
+  Regler „stand“, dazu Formel und Fälle (vorher fragen: was passiert mit dem Schnittpunkt?); 4 Spaltenbild;
+  5 Lösungsmenge, Ränge und Empfindlichkeit als Sätze; 6 derselbe Ablauf an drei Gleichungen (3×3-Beispiel,
+  das der Lage des 2×2-Systems folgt: eine Lösung, keine, eine freie Variable).
+  Gegenfälle (erst fragen, dann stellen): „Normalfall“ (ein Schnittpunkt), „parallel“ (rang A = 1 <
+  rang (A | b) = 2: keine Lösung), „dieselbe Gerade“ (Ränge gleich 1: eine freie Variable), „fast parallel“
+  (Grenzfall: kleiner zweiter Pivot, b2 um 0,1 ändern und der Schnittpunkt springt).
+-->
+<h2 class="bild-titel">
+  Gauß-Verfahren
+  <span class="bild-unter">$A\,x = b$ über $(A\,|\,b) \to (\tilde A\,|\,\tilde b)$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"a12": 2, "b1": 4, "a21": 3, "a22": -1, "b2": 5}'>Normalfall</button>
+    <button type="button" data-fall='{"a12": 2, "b1": 4, "a21": 1.5, "a22": 3, "b2": 3}'>parallel</button>
+    <button type="button" data-fall='{"a12": 2, "b1": 4, "a21": 1.5, "a22": 3, "b2": 6}'>dieselbe Gerade</button>
+    <button type="button" data-fall='{"a12": 2, "b1": 4, "a21": 1.5, "a22": 2.8, "b2": 6}'>fast parallel</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei Geraden mit Schnittpunkt, die erweiterte Matrix mit den Schritten der Elimination und die rechte Seite als Linearkombination der Spalten"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-loesung" id="wert-loesung"></span>
+  <span data-schritt="5" data-teil="wert-rang" id="wert-rang"></span>
+  <span data-schritt="5" data-teil="wert-lage" id="wert-lage"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const EPS = 1e-6, AMAX = 3, BMIN = -4, BMAX = 6;
+  // I: x1 + a12 x2 = b1, II: a21 x1 + a22 x2 = b2. The first pivot is fixed at 1.
+  let a12 = 2, a21 = 3, a22 = -1, b1 = 4, b2 = 5;
+  let stand = 2;
+  // Three equations for the same walk. The third row follows the kind of the 2x2 system:
+  // one solution, none, a free variable.
+  const DREI = [[1, 2, -1, 3], [2, 5, 1, 8]];
+  const DRITTE = [[1, 1, -3, 1], [1, 1, -4, 2], [1, 1, -4, 1]];
+  const rund = (v, von, bis) => klemme(Math.round(v * 10) / 10, von, bis);
+  const hundertstel = (v) => Math.round(v * 100) / 100 + 0;
+  const stellen = (v) => {
+    const n = Math.round(Math.abs(v) * 100);
+    return n % 100 === 0 ? 0 : n % 10 === 0 ? 1 : 2;
+  };
+  const kurz = (v) => zahl(hundertstel(v), stellen(v));
+  const kurzTex = (v) => zahlTex(hundertstel(v), stellen(v));
+  const paar = (v) => "(" + v.map(kurz).join("; ") + ")";
+  // "x₁ + 2x₂" from the coefficients; a coefficient 1 is not written, a zero term is left out.
+  const summe = (k, namen, fmt, minus) => {
+    let s = "";
+    k.forEach((q, i) => {
+      if (Math.abs(q) > EPS) {
+        const betrag = Math.abs(q);
+        s += (s ? (q < 0 ? " " + minus + " " : " + ") : q < 0 ? minus : "") + (Math.abs(betrag - 1) < EPS ? "" : fmt(betrag)) + namen[i];
+      }
+    });
+    return s || "0";
+  };
+  // "II − 3 · I" and its relatives: a factor 1 is not written, a negative one becomes a plus.
+  const minusMal = (f, was, mal, minus) => (Math.abs(f) < EPS ? "" : (f < 0 ? " + " : " " + minus + " ") + (Math.abs(Math.abs(f) - 1) < EPS ? "" : kurz(Math.abs(f)).replace("−", minus) + mal) + was);
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const st = g.ab(3) ? stand : 0;
+      // ---- the elimination: one step, because the first pivot is 1 ----
+      const p2 = hundertstel(a22 - a21 * a12), r2 = hundertstel(b2 - a21 * b1);
+      const rangA = Math.abs(p2) > EPS ? 2 : 1, rangAb = rangA === 2 || Math.abs(r2) > EPS ? 2 : 1;
+      // 0: one solution, 1: none, 2: a line of solutions.
+      const art = rangA === 2 ? 0 : rangAb === 2 ? 1 : 2;
+      const x2 = art === 0 ? r2 / p2 : 0, x1 = b1 - a12 * x2;
+
+      const [rZ, rM, rS] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [1.12, 0.9, 1], 10, [1.25, 1, 1]);
+
+      // ---- row picture: every equation is a line ----
+      const ez = g.feld(rZ, "");
+      const sz = Math.min(ez.b, ez.h) / 8, MZ = [1, 0.5];
+      const zx = ez.x + ez.b / 2, zy = ez.y + ez.h / 2 + 8;
+      const X = (v) => zx + (v - MZ[0]) * sz, Y = (v) => zy - (v - MZ[1]) * sz;
+      const innen = (px, py, rand) => px > ez.x + rand && px < ez.x + ez.b - rand && py > ez.y + rand && py < ez.y + ez.h - rand;
+      g.ausschnitt(ez, () => {
+        for (let k = -8; k <= 10; k++) {
+          g.linie(X(k), ez.y, X(k), ez.y + ez.h, blass(F.linieStark, 0.3), 1);
+          g.linie(ez.x, Y(k), ez.x + ez.b, Y(k), blass(F.linieStark, 0.3), 1);
+        }
+        g.pfeil(ez.x, Y(0), ez.x + ez.b, Y(0), F.grau, 1.2, 8);
+        g.pfeil(X(0), ez.y + ez.h, X(0), ez.y, F.grau, 1.2, 8);
+        for (let k = -8; k <= 10; k++) {
+          if (k !== 0 && innen(X(k), Y(0), 12)) {
+            g.text(zahl(k, 0), X(k), Y(0) + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+          if (k !== 0 && innen(X(0), Y(k), 12)) {
+            g.text(zahl(k, 0), X(0) - 7, Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+      });
+      g.marke("x_1", ez.x + ez.b - 16, Y(0) - 8, { groesse: 12, farbe: F.grau, kursiv: true });
+      g.marke("x_2", X(0) + 8, ez.y + 12, { groesse: 12, farbe: F.grau, kursiv: true });
+      // The line n·x = c; nothing is drawn for 0 = c, which is no line.
+      const gerade = (n, c, farbe, breite, strich) => {
+        const q = n[0] * n[0] + n[1] * n[1];
+        if (q < 1e-9) {
+          return;
+        }
+        const l = Math.sqrt(q), p = [(n[0] * c) / q, (n[1] * c) / q], d = [(-n[1] / l) * 60, (n[0] / l) * 60];
+        g.ausschnitt(ez, () => g.linie(X(p[0] - d[0]), Y(p[1] - d[1]), X(p[0] + d[0]), Y(p[1] + d[1]), farbe, breite, strich));
+      };
+      // A place on the line for its handle: beside the point nearest to the middle of the view, each
+      // line to its own side, so the two handles do not sit on each other at the intersection.
+      const platz = (n, c, seite) => {
+        const q = n[0] * n[0] + n[1] * n[1], l = Math.sqrt(q), k = (c - n[0] * MZ[0] - n[1] * MZ[1]) / q;
+        const fuss = [MZ[0] + n[0] * k, MZ[1] + n[1] * k];
+        let d = [-n[1] / l, n[0] / l];
+        if (d[0] < 0 || (d[0] === 0 && d[1] < 0)) {
+          d = [-d[0], -d[1]];
+        }
+        const ort = [fuss[0] + seite * 1.7 * d[0], fuss[1] + seite * 1.7 * d[1]];
+        return innen(X(ort[0]), Y(ort[1]), 12) ? ort : innen(X(fuss[0]), Y(fuss[1]), 12) ? fuss : null;
+      };
+      const nI = [1, a12], nII = [a21, a22], nNeu = [0, p2];
+      if (art === 2) {
+        // Both equations describe this one line: every point of it solves the system.
+        gerade(nI, b1, blass(F.gruen, 0.4), 9);
+      }
+      if (st >= 1 && Math.abs(a21) > EPS) {
+        // On the way from II to II′ the line turns about the intersection: II − q·a21·I for q in between.
+        [0.25, 0.5, 0.75].forEach((q) => gerade([a21 * (1 - q), a22 - q * a21 * a12], b2 - q * a21 * b1, blass(F.rot, 0.22), 1.2));
+        gerade(nII, b2, blass(F.rot, 0.55), 1.5, [6, 4]);
+        gerade(nNeu, r2, F.rot, 2.6);
+      } else {
+        gerade(nII, b2, F.rot, 2.6);
+      }
+      gerade(nI, b1, F.blau, 2.6);
+      if (art === 0) {
+        const sx = X(x1), sy = Y(x2), sichtbar = innen(sx, sy, 4);
+        let wo = [0.6, -0.8];
+        if (st >= 1 && Math.abs(a21) > EPS && sichtbar) {
+          // Sense of the turn from II to II′, about the point that stays.
+          const d = [-a22, a21], w = Math.atan2(nII[0] * nNeu[1] - nII[1] * nNeu[0], nII[0] * nNeu[0] + nII[1] * nNeu[1]);
+          const a0 = -Math.atan2(d[1], d[0]);
+          if (Math.abs(w) > 0.12) {
+            g.ausschnitt(ez, () => g.bogen(sx, sy, 34, a0, a0 - w, F.rot, 1.6, 7));
+            // The coordinates go to the side across from the arc.
+            wo = [-Math.cos(a0 - w / 2), -Math.sin(a0 - w / 2)];
+          }
+        }
+        if (st >= 3 && sichtbar) {
+          const ax = klemme(X(0), ez.x, ez.x + ez.b), ay = klemme(Y(0), ez.y, ez.y + ez.h);
+          g.linie(sx, sy, ax, sy, F.gruen, 1.4, [4, 3]);
+          g.linie(sx, sy, sx, ay, F.gruen, 1.4, [4, 3]);
+          g.kreis(ax, sy, 4, F.gruen, F.blatt, 1.5);
+          g.kreis(sx, ay, 4, F.gruen, F.blatt, 1.5);
+        }
+        if (sichtbar) {
+          g.kreis(sx, sy, 6.5, F.gruen, F.blatt, 2);
+          g.text(paar([x1, x2]), klemme(sx + wo[0] * 44, ez.x + 40, ez.x + ez.b - 40), klemme(sy + wo[1] * 30 + 5, ez.y + 14, ez.y + ez.h - 4), { groesse: 13, farbe: F.gruen, fett: true, hof: true, bei: "mitte" });
+          g.teil("schnittpunkt", { x: sx - 10, y: sy - 10, b: 20, h: 20 });
+        }
+      }
+      // The equations as text, in the colours of their lines.
+      const xn = ["x₁", "x₂"];
+      const zeilenText = ["I:   " + summe(nI, xn, kurz, "−") + " = " + kurz(b1), "II:   " + summe(nII, xn, kurz, "−") + " = " + kurz(b2)];
+      if (st >= 1) {
+        zeilenText.push("II′:   " + summe(nNeu, xn, kurz, "−") + " = " + kurz(r2));
+      }
+      // Written twice: the first pass only measures, so the ground behind is as wide as the text.
+      const schreibe = () => Math.max(g.text("Zeilenbild", rZ.x + 12, rZ.y + 20, { groesse: 12, farbe: F.grau, fett: true }),
+        ...zeilenText.map((t, i) => g.text(t, rZ.x + 12, rZ.y + 38 + 16 * i, { groesse: 12, farbe: i ? F.rot : F.blau, fett: i === 2 })));
+      g.rechteck(rZ.x + 6, rZ.y + 6, schreibe() + 12, 22 + 16 * zeilenText.length, { fuellung: F.blatt, r: 6 });
+      schreibe();
+      g.teil("zeilenbild", rZ);
+      const pI = platz(nI, b1, 1), pII = Math.hypot(a21, a22) > EPS ? platz(nII, b2, -1) : null;
+      const amGriff = (p, n, text, farbe, name) => {
+        const l = Math.hypot(n[0], n[1]), vz = n[1] < 0 || (n[1] === 0 && n[0] < 0) ? -1 : 1;
+        g.text(text, X(p[0]) + ((vz * n[0]) / l) * 20, Y(p[1]) - ((vz * n[1]) / l) * 20 + 5, { groesse: 13, farbe: farbe, fett: true, bei: "mitte", hof: true });
+        g.teil(name, { x: X(p[0]) - 11, y: Y(p[1]) - 11, b: 22, h: 22 });
+      };
+      if (pI) {
+        amGriff(pI, nI, "I", F.blau, "gerade-1");
+        g.griff("gerade-1", X(pI[0]), Y(pI[1]), {
+          titel: "Gerade I schieben: ändert b1",
+          farbe: F.blau,
+          schritt: 0.4 * sz,
+          zieh: (px, py) => Bild.stelle({ b1: rund((px - zx) / sz + MZ[0] + a12 * ((zy - py) / sz + MZ[1]), BMIN, BMAX) }),
+        });
+      }
+      if (pII) {
+        amGriff(pII, nII, "II", F.rot, "gerade-2");
+        g.griff("gerade-2", X(pII[0]), Y(pII[1]), {
+          titel: "Gerade II schieben: ändert b2",
+          farbe: F.rot,
+          schritt: 0.4 * sz,
+          zieh: (px, py) => Bild.stelle({ b2: rund(a21 * ((px - zx) / sz + MZ[0]) + a22 * ((zy - py) / sz + MZ[1]), BMIN, BMAX) }),
+        });
+      }
+      if (st >= 1 && Math.abs(a21) > EPS && Math.abs(p2) > EPS && innen(ez.x + ez.b - 50, Y(r2 / p2), 14)) {
+        g.text("II′", ez.x + ez.b - 50, Y(r2 / p2) - 8, { groesse: 13, farbe: F.rot, fett: true, bei: "mitte", hof: true });
+        g.teil("gerade-2-neu", { x: ez.x + ez.b - 62, y: Y(r2 / p2) - 20, b: 24, h: 24 });
+      }
+
+      // ---- the augmented matrix and what is done to its rows ----
+      const pm = g.feld(rM, g.ab(2) ? "Erweiterte Matrix (A | b)" : "");
+      // Draws rows of numbers with brackets, a bar before the last column and circles round the pivots.
+      const matrix = (x0, y0, zeilen, namen, farben, pivots, zh, sp, gr) => {
+        const n = zeilen[0].length, kl = x0 + 36, kr = kl + n * sp + 14, h = zeilen.length * zh;
+        g.zug([[kl + 5, y0 - 2], [kl, y0 + 2], [kl, y0 + h - 2], [kl + 5, y0 + h + 2]], F.tinte, 1.3);
+        g.zug([[kr - 5, y0 - 2], [kr, y0 + 2], [kr, y0 + h - 2], [kr - 5, y0 + h + 2]], F.tinte, 1.3);
+        g.linie(kl + (n - 1) * sp + 7, y0 + 1, kl + (n - 1) * sp + 7, y0 + h - 1, F.grau, 1);
+        zeilen.forEach((z, i) => {
+          const my = y0 + zh * (i + 0.5);
+          g.text(namen[i], x0 + 28, my + 4, { groesse: gr, farbe: farben[i], fett: true, bei: "rechts" });
+          z.forEach((q, j) => {
+            const rx = kl + sp * (j + 1) + (j === n - 1 ? 8 : 0);
+            const breite = g.text(kurz(q), rx - 3, my + 4, { groesse: gr, farbe: F.tinte, bei: "rechts" });
+            if (pivots && j === i && j < n - 1 && Math.abs(q) > EPS) {
+              // The circle goes round the number, whatever its width.
+              g.kreis(rx - 3 - breite / 2, my, Math.min(zh / 2 - 0.5, Math.max(9, breite / 2 + 4)), blass(F.gruen, 0.16), F.gruen, 1.4);
+              g.text(kurz(q), rx - 3, my + 4, { groesse: gr, farbe: F.tinte, bei: "rechts" });
+            }
+          });
+        });
+        return { x: x0, y: y0 - 4, b: kr - x0 + 4, h: h + 8, kl: kl };
+      };
+      if (g.ab(2)) {
+        const hoch = pm.h > 330, zh = hoch ? 26 : 19, lh = hoch ? 19 : 15, gr = hoch ? 13 : 12, sp = Math.min(46, (pm.b - 60) / 4);
+        let y = pm.y + (hoch ? 22 : 14);
+        ["x₁", "x₂", "b"].forEach((t, j) => g.text(t, pm.x + 36 + sp * (j + 1) + (j === 2 ? 8 : 0) - 3, y - 6, { groesse: 11, farbe: F.grau, bei: "rechts", kursiv: true }));
+        const m2 = matrix(pm.x, y, st >= 1 ? [[1, a12, b1], [0, p2, r2]] : [[1, a12, b1], [a21, a22, b2]], ["I", st >= 1 ? "II′" : "II"], [F.blau, F.rot], st >= 2, zh, sp, gr);
+        g.teil("matrix", m2);
+        if (st >= 2) {
+          g.teil("pivot-1", { x: m2.kl + sp - 24, y: y, b: 24, h: zh });
+          if (rangA === 2) {
+            g.teil("pivot-2", { x: m2.kl + 2 * sp - 24, y: y + zh, b: 24, h: zh });
+          }
+        }
+        y += 2 * zh + lh + 4;
+        const saetze = [];
+        if (st >= 1) {
+          saetze.push(Math.abs(a21) > EPS ? "II′ = II" + minusMal(a21, "I", " · ", "−") : "II′ = II: unter dem Pivot steht schon 0");
+        }
+        if (st >= 2) {
+          saetze.push("rang A = " + rangA + ", rang (A | b) = " + rangAb);
+        }
+        if (st >= 3) {
+          saetze.push(art === 0 ? "x₂ = " + kurz(x2) + " in I einsetzen: x₁ = " + kurz(x1) : art === 1 ? "II′ verlangt 0 = " + kurz(r2) + ": keine Lösung" : "x₂ = λ frei, x₁ = " + kurz(b1) + minusMal(a12, "λ", "", "−"));
+        }
+        const yUm = y;
+        saetze.forEach((t, i) => {
+          g.text(t, pm.x + 4, y, { groesse: gr, farbe: i === saetze.length - 1 ? F.tinte : F.grau });
+          y += lh;
+        });
+        if (saetze.length) {
+          g.teil("umformung", { x: pm.x, y: yUm - 12, b: pm.b, h: lh * saetze.length + 2 });
+        }
+
+        // ---- three equations: the same walk, one column after the other ----
+        if (g.ab(6)) {
+          // In a tall field the second block starts in the middle, in a low one it is pinned to the bottom.
+          const y3 = Math.max(pm.y + (hoch ? 22 : 14) + 2 * zh + 4 * lh + 6, Math.min(pm.y + pm.h * 0.5, pm.y + pm.h - (3 * zh + 3 * lh + 16)));
+          const M = [DREI[0].slice(), DREI[1].slice(), DRITTE[art].slice()];
+          const l21 = M[1][0] / M[0][0], l31 = M[2][0] / M[0][0];
+          const zeile = (z, f, w) => z.map((q, j) => hundertstel(q - f * w[j]));
+          let l32 = 0;
+          if (st >= 1) {
+            M[1] = zeile(M[1], l21, M[0]);
+            M[2] = zeile(M[2], l31, M[0]);
+            l32 = M[2][1] / M[1][1];
+          }
+          if (st >= 2) {
+            M[2] = zeile(M[2], l32, M[1]);
+          }
+          g.linie(pm.x, y3 - 8, pm.x + pm.b, y3 - 8, F.linie, 1);
+          g.text("Drei Gleichungen, derselbe Ablauf", pm.x + 2, y3 + 8, { groesse: 12, farbe: F.grau, fett: true });
+          const m3 = matrix(pm.x, y3 + 18, M, ["I", st >= 1 ? "II′" : "II", st >= 2 ? "III″" : st >= 1 ? "III′" : "III"], [F.grau, F.grau, F.grau], st >= 2, zh, sp, gr);
+          const lage3 = Math.abs(M[2][2]) > EPS ? 0 : Math.abs(M[2][3]) > EPS ? 1 : 2;
+          const drei = [];
+          if (st === 1) {
+            drei.push("II′ = II" + minusMal(l21, "I", " · ", "−") + ",  III′ = III" + minusMal(l31, "I", " · ", "−"));
+          }
+          if (st === 2) {
+            drei.push("III″ = III′" + minusMal(l32, "II′", " · ", "−"));
+          }
+          if (st >= 2) {
+            drei.push("rang A = " + (lage3 === 0 ? 3 : 2) + ", rang (A | b) = " + (lage3 === 2 ? 2 : 3));
+          }
+          if (st >= 3) {
+            // Solving from the bottom row upwards; with a free x3 once for x3 = 0 and once for the direction.
+            const lies = (x3, mitB) => {
+              const y2 = ((mitB ? M[1][3] : 0) - M[1][2] * x3) / M[1][1];
+              return [((mitB ? M[0][3] : 0) - M[0][1] * y2 - M[0][2] * x3) / M[0][0], y2, x3];
+            };
+            drei.push(lage3 === 0 ? "x = " + paar(lies(M[2][3] / M[2][2], true)) : lage3 === 1 ? "III″ verlangt 0 = " + kurz(M[2][3]) + ": keine Lösung" : "x = " + paar(lies(0, true)) + " + λ · " + paar(lies(1, false)));
+          }
+          let yd = y3 + 18 + 3 * zh + lh + 2;
+          drei.forEach((t, i) => {
+            g.text(t, pm.x + 4, yd, { groesse: gr, farbe: i === drei.length - 1 ? F.tinte : F.grau });
+            yd += lh;
+          });
+          g.teil("drei-gleichungen", { x: pm.x, y: y3 - 6, b: pm.b, h: 3 * zh + 3 * lh + 22 });
+          g.teil("matrix-drei", m3);
+        }
+      }
+
+      // ---- column picture: b as a combination of the columns ----
+      const es = g.feld(rS, "");
+      if (g.ab(4)) {
+        const ss = Math.min(es.b, es.h) / 11.6, MS = [1, 1];
+        const sx0 = es.x + es.b / 2, sy0 = es.y + es.h / 2 + 8;
+        const SX = (v) => sx0 + (v - MS[0]) * ss, SY = (v) => sy0 - (v - MS[1]) * ss;
+        const c1 = [1, a21], c2 = [a12, a22], bb = [b1, b2];
+        g.ausschnitt(es, () => {
+          for (let k = -14; k <= 16; k += 2) {
+            g.linie(SX(k), es.y, SX(k), es.y + es.h, blass(F.linieStark, 0.3), 1);
+            g.linie(es.x, SY(k), es.x + es.b, SY(k), blass(F.linieStark, 0.3), 1);
+          }
+          g.pfeil(es.x, SY(0), es.x + es.b, SY(0), F.grau, 1.2, 8);
+          g.pfeil(SX(0), es.y + es.h, SX(0), es.y, F.grau, 1.2, 8);
+          [-4, -2, 2, 4, 6].forEach((k) => {
+            if (Math.abs(SX(k) - sx0) < es.b / 2 - 12) {
+              g.text(zahl(k, 0), SX(k), SY(0) + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+            if (Math.abs(SY(k) - sy0 + 8) < es.h / 2 - 12) {
+              g.text(zahl(k, 0), SX(0) - 7, SY(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+            }
+          });
+          if (rangA === 1) {
+            // Parallel columns reach only the points of this line.
+            const l = Math.hypot(1, a21);
+            g.linie(SX(-30 / l), SY((-30 * a21) / l), SX(30 / l), SY((30 * a21) / l), F.grau, 1.3, [5, 4]);
+          }
+          if (art !== 1) {
+            // x1 times the first column, then x2 times the second, ends at b. On a line of solutions
+            // the one with x2 = 0 is shown.
+            const m = [x1 * c1[0], x1 * c1[1]];
+            g.linie(SX(0), SY(0), SX(m[0]), SY(m[1]), blass(F.ocker, 0.5), 7);
+            g.linie(SX(m[0]), SY(m[1]), SX(bb[0]), SY(bb[1]), blass(F.violett, 0.5), 7);
+            g.kreis(SX(m[0]), SY(m[1]), 3.5, F.grau, F.blatt, 1.2);
+          }
+          g.pfeil(SX(0), SY(0), SX(bb[0]), SY(bb[1]), F.tinte, 3, 11);
+          g.pfeil(SX(0), SY(0), SX(c1[0]), SY(c1[1]), F.ocker, 3, 11);
+          g.pfeil(SX(0), SY(0), SX(c2[0]), SY(c2[1]), F.violett, 3, 11);
+        });
+        const name = (text, v, farbe, seite) => {
+          const l = Math.hypot(v[0], v[1]) || 1, d = [(-seite * v[1]) / l, (seite * v[0]) / l];
+          g.marke(text, klemme(SX(v[0]) + d[0] * 22, es.x + 12, es.x + es.b - 12), klemme(SY(v[1]) - d[1] * 22 + 5, es.y + 14, es.y + es.h - 4), { groesse: 13, farbe: farbe, fett: true, kursiv: true, hof: true, bei: "mitte" });
+        };
+        name("a_1", c1, F.ocker, -1);
+        name("a_2", c2, F.violett, 1);
+        name("b", bb, F.tinte, 1);
+        g.text("Spaltenbild", rS.x + 12, rS.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        // The combination in numbers, each part in the colour of its column. It stands at the bottom,
+        // where the columns and b seldom reach; written twice, the first pass only measures.
+        const notiz = es.h > 150, ty = rS.y + rS.h - (notiz ? 26 : 10);
+        const schreibeS = () => {
+          let tx = rS.x + 12;
+          if (art === 1) {
+            tx += g.text("kein x₁·a₁ + x₂·a₂ ergibt b", tx, ty, { groesse: 12, farbe: F.tinte });
+          } else {
+            tx += g.text(kurz(x1) + " · a₁", tx, ty, { groesse: 12, farbe: F.ocker, fett: true });
+            tx += g.text(x2 < 0 ? "  −  " : "  +  ", tx, ty, { groesse: 12, farbe: F.tinte });
+            tx += g.text(kurz(Math.abs(x2)) + " · a₂", tx, ty, { groesse: 12, farbe: F.violett, fett: true });
+            tx += g.text("  =  b", tx, ty, { groesse: 12, farbe: F.tinte, fett: true });
+          }
+          if (notiz) {
+            tx = Math.max(tx, rS.x + 12 + g.text(art === 0 ? "b ist genau eine Kombination der Spalten" : art === 1 ? "b liegt nicht im Spann der Spalten" : "b liegt im Spann: viele Kombinationen", rS.x + 12, ty + 16, { groesse: 11, farbe: F.grau }));
+          }
+          return tx - rS.x - 12;
+        };
+        g.rechteck(rS.x + 6, ty - 16, schreibeS() + 12, rS.y + rS.h - ty + 12, { fuellung: F.blatt, r: 6 });
+        schreibeS();
+        g.teil("kombination", { x: rS.x + 8, y: ty - 13, b: 150, h: 18 });
+        const ort = (v) => ({ x: klemme(SX(v[0]), es.x + 11, es.x + es.b - 11) - 11, y: klemme(SY(v[1]), es.y + 11, es.y + es.h - 11) - 11, b: 22, h: 22 });
+        g.teil("spaltenbild", rS);
+        g.teil("spalte-1", ort(c1));
+        g.teil("spalte-2", ort(c2));
+        g.teil("rechte-seite", ort(bb));
+        const einheit = (px, py) => [(px - sx0) / ss + MS[0], (sy0 - py) / ss + MS[1]];
+        g.griff("a1", SX(c1[0]), SY(c1[1]), {
+          titel: "Spitze von a1 ziehen: ändert a21",
+          farbe: F.ocker,
+          schritt: 0.4 * ss,
+          zieh: (px, py) => Bild.stelle({ a21: rund(einheit(px, py)[1], -AMAX, AMAX) }),
+        });
+        g.griff("a2", SX(c2[0]), SY(c2[1]), {
+          titel: "Spitze von a2 ziehen: ändert a12 und a22",
+          farbe: F.violett,
+          schritt: 0.4 * ss,
+          zieh: (px, py) => Bild.stelle({ a12: rund(einheit(px, py)[0], -AMAX, AMAX), a22: rund(einheit(px, py)[1], -AMAX, AMAX) }),
+        });
+        g.griff("b", SX(bb[0]), SY(bb[1]), {
+          titel: "Spitze von b ziehen: ändert b1 und b2",
+          farbe: F.tinte,
+          schritt: 0.4 * ss,
+          zieh: (px, py) => Bild.stelle({ b1: rund(einheit(px, py)[0], BMIN, BMAX), b2: rund(einheit(px, py)[1], BMIN, BMAX) }),
+        });
+      }
+
+      // ---- the formula of the current stage, with the numbers of this moment ----
+      const tex = (f, t) => "\\textcolor{" + f + "}{" + t + "}";
+      const xt = ["x_1", "x_2"];
+      const kl = (v) => (v < 0 && kurz(v) !== kurz(0) ? "(" + kurzTex(v) + ")" : kurzTex(v));
+      const op = (f) => (f < 0 ? " + " : " - ") + kurzTex(Math.abs(f)) + "\\cdot ";
+      const X1 = tex(F.gruen, "x_1"), X2 = tex(F.gruen, "x_2");
+      if (st === 0) {
+        Bild.formel("#formel", tex(F.blau, "\\mathrm{I}\\colon\\; " + summe(nI, xt, kurzTex, "-") + " = " + kurzTex(b1)) + "\\qquad " + tex(F.rot, "\\mathrm{II}\\colon\\; " + summe(nII, xt, kurzTex, "-") + " = " + kurzTex(b2)));
+      } else if (st === 1) {
+        Bild.formel("#formel", tex(F.rot, "\\mathrm{II}'") + " = " + tex(F.rot, "\\mathrm{II}") + op(a21) + tex(F.blau, "\\mathrm{I}") + "\\colon\\quad \\bigl(" + tex(F.rot, kurzTex(a22)) + op(a21) + tex(F.blau, kl(a12)) + "\\bigr)\\,x_2 = "
+          + tex(F.rot, kurzTex(b2)) + op(a21) + tex(F.blau, kl(b1)) + "\\;\\Rightarrow\\; " + tex(F.rot, summe(nNeu, xt, kurzTex, "-") + " = " + kurzTex(r2)));
+      } else if (st === 2) {
+        Bild.formel("#formel", art === 0 ? "\\operatorname{rang} A = 2 = \\operatorname{rang}(A\\,|\\,b)\\colon\\ \\text{genau eine Lösung}"
+          : art === 1 ? "\\operatorname{rang} A = 1 < \\operatorname{rang}(A\\,|\\,b) = 2\\colon\\ \\text{keine Lösung}"
+          : "\\operatorname{rang} A = 1 = \\operatorname{rang}(A\\,|\\,b)\\colon\\ \\dim \\text{Lös}(A, b) = 2 - 1 = 1");
+      } else if (art === 0) {
+        Bild.formel("#formel", X2 + " = \\frac{" + kurzTex(r2) + "}{" + kurzTex(p2) + "} = " + tex(F.gruen, kurzTex(x2)) + ",\\qquad " + X1 + " = " + tex(F.blau, kurzTex(b1)) + op(a12) + tex(F.gruen, kl(x2)) + " = " + tex(F.gruen, kurzTex(x1)));
+      } else if (art === 1) {
+        Bild.formel("#formel", tex(F.rot, "\\mathrm{II}'\\colon\\; 0\\cdot x_2 = " + kurzTex(r2)) + "\\quad\\text{Widerspruch: keine Lösung}");
+      } else {
+        Bild.formel("#formel", X2 + " = \\lambda\\ \\text{frei},\\qquad " + X1 + " = " + tex(F.blau, kurzTex(b1)) + (Math.abs(a12) < EPS ? "" : op(a12) + "\\lambda"));
+      }
+      if (art === 0) {
+        Bild.text("#wert-loesung", "Lös(A, b) = {" + paar([x1, x2]) + "}: ein Schnittpunkt");
+        Bild.text("#wert-lage", "b₂ um 0,1 größer: Schnittpunkt wandert um " + zahl((0.1 * Math.hypot(a12, 1)) / Math.abs(p2)));
+      } else if (art === 1) {
+        Bild.text("#wert-loesung", "Lös(A, b) ist leer: die Geraden sind parallel");
+        Bild.text("#wert-lage", "Die Spalten sind parallel, b liegt nicht auf ihrer Geraden");
+      } else {
+        Bild.text("#wert-loesung", "Lös(A, b) = " + paar([b1, 0]) + " + ℝ·" + paar([-a12, 1]) + ": beide Gleichungen geben dieselbe Gerade");
+        Bild.text("#wert-lage", "Die Spalten sind parallel, b liegt auf ihrer Geraden");
+      }
+      Bild.text("#wert-rang", "rang A = " + rangA + ", rang (A | b) = " + rangAb);
+    },
+  });
+
+  Erklaer.regler("a12", { titel: "$a_{12}$", von: -AMAX, bis: AMAX, wert: a12, schritt: 0.1 }, (v) => {
+    a12 = hundertstel(v);
+    bild.neu();
+  });
+  Erklaer.regler("b1", { titel: "$b_1$", von: BMIN, bis: BMAX, wert: b1, schritt: 0.1 }, (v) => {
+    b1 = hundertstel(v);
+    bild.neu();
+  });
+  Erklaer.regler("a21", { titel: "$a_{21}$", von: -AMAX, bis: AMAX, wert: a21, schritt: 0.1 }, (v) => {
+    a21 = hundertstel(v);
+    bild.neu();
+  });
+  Erklaer.regler("a22", { titel: "$a_{22}$", von: -AMAX, bis: AMAX, wert: a22, schritt: 0.1 }, (v) => {
+    a22 = hundertstel(v);
+    bild.neu();
+  });
+  Erklaer.regler("b2", { titel: "$b_2$", von: BMIN, bis: BMAX, wert: b2, schritt: 0.1 }, (v) => {
+    b2 = hundertstel(v);
+    bild.neu();
+  });
+  Bild.wahl("stand", { titel: "Stand", stufen: ["Ausgang", "1. Spalte", "Stufenform", "auflösen"], wert: stand }, (i) => {
+    stand = i;
+    bild.neu();
+  });
+</script>
