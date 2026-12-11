@@ -298,10 +298,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     standard: Math.round(Math.min(440, Math.max(400, window.innerWidth * 0.32))),
     min: 300,
     max: 1200,
-    schritt: 20,
+    schritt: stellung === "links" ? -20 : 20,
     grenze: () => window.innerWidth * 0.6,
-    // On the left the handle is on the right edge: the drag turns around.
-    // shortcut: the arrow keys on the handle stay mirrored then; give useZiehBreite a side if that bothers.
+    // On the left the handle is on the right edge: drag and arrow keys invert direction.
     proPx: () => (linksRef.current ? -1 : 1),
   });
   useEffect(() => {
