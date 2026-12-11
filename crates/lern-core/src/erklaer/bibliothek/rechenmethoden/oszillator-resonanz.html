@@ -1,0 +1,404 @@
+<!--
+  Gedämpfter, getriebener Oszillator: ẍ + 2βẋ + ω₀²x = A cos(Ωt). Lösung = freie Schwingung (klingt ab:
+  Einschwingen) + erzwungene Schwingung x_p = K cos(Ωt − φ̃) mit der Frequenz des Antriebs.
+  Einheiten: ω₀ = 1 und A = 1 (K in Einheiten von A/ω₀², Zeit in Eigenperioden T₀ = 2π/ω₀). Mit Antrieb
+  startet die Masse aus der Ruhe (x = 0, ẋ = 0), ohne Antrieb bei x = 1 mit ẋ = 0. Jede Änderung an einem
+  Regler startet die Bewegung neu, damit das Einschwingen wieder zu sehen ist.
+  Bedienung: Der Lernende zieht den Punkt auf der Amplituden- oder der Phasenkurve (stellt Ω) und die Marke −β
+  auf der reellen Achse der Eigenwerte (stellt β); Maus, Finger oder Pfeiltasten links/rechts, Umschalt = fein.
+  Die Regler „omega“ und „beta“ sind dieselben Größen. „antrieb“: 0 = aus (freie Schwingung), 1 = an.
+  „tempo“ 0 hält an.
+  Farben (eine Größe, eine Farbe): Auslenkung x und Amplitude K blau, Antrieb (A, Ω) ocker,
+  Phasenverschiebung φ̃ grün, Dämpfung β (Abklingen, Eigenwerte) rot.
+  Ansichten: Zeiger (Antrieb und Antwort, Realteil nach oben), Masse an der Feder, x(t) über acht
+  Eigenperioden, alle drei mit derselben Höhenskala; darunter die Eigenwerte λ₁,₂ = −β ± √(β² − ω₀²) in der
+  komplexen Ebene, die Amplitudenkurve K(Ω) und die Phasenkurve φ̃(Ω) mit dem aktuellen Punkt.
+  Schritte: 1 Masse an der Feder und x(t), 2 Antrieb und eingeschwungene Schwingung (gestrichelt), Zeitversatz
+  φ̃/Ω, 3 Einschwingen und Eigenwerte, 4 Zeiger und Formel, 5 Amplituden- und Phasenkurve, 6 Kurvenschar für
+  andere β mit dem Ort der Maxima und der Resonanzfrequenz Ω_R = √(ω₀² − 2β²).
+  Gegenfälle (erst fragen, dann stellen): „schwach gedämpft“ (frei, β = 0,15: Schwingfall), „Grenzfall“
+  (β = ω₀: aperiodisch, schnellste Rückkehr ohne Schwingen), „Kriechfall“ (β = 2ω₀), „Resonanz“ (Ω = Ω_R:
+  größte Amplitude, φ̃ nahe π/2), „weit darüber“ (Ω = 2,5 ω₀: kleine Amplitude, fast gegenphasig).
+-->
+<h2 class="bild-titel">
+  Gedämpfter Oszillator mit Antrieb
+  <span class="bild-unter">$\ddot x + 2\beta\dot x + \omega_0^2 x = A\cos(\Omega t)$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"antrieb": 0, "beta": 0.15}'>schwach gedämpft</button>
+    <button type="button" data-fall='{"antrieb": 0, "beta": 1}'>Grenzfall</button>
+    <button type="button" data-fall='{"antrieb": 0, "beta": 2}'>Kriechfall</button>
+    <button type="button" data-fall='{"antrieb": 1, "beta": 0.15, "omega": 0.98}'>Resonanz</button>
+    <button type="button" data-fall='{"antrieb": 1, "beta": 0.15, "omega": 2.5}'>weit darüber</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zeiger, Masse an der Feder und Auslenkung über der Zeit, darunter Eigenwerte, Amplitudenkurve und Phasenkurve"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-fall" id="wert-fall"></span>
+  <span data-schritt="5" data-teil="wert-einschwingen" id="wert-einschwingen"></span>
+  <span data-schritt="6" data-teil="wert-resonanz" id="wert-resonanz"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // TW: shown time in units of 1/omega_0 (eight periods of the undamped oscillator).
+  // RATE: how much of that time passes per second at tempo 1.
+  const TW = 8 * TAU, RATE = 2.6, KMAX = 5.5, OMAX = 3;
+  let beta = 0.15, omega = 1.2, an = 1;
+
+  // The whole motion in closed form: free part x_h (three cases) plus forced part x_p.
+  function bewegung() {
+    const K = an ? 1 / Math.sqrt((1 - omega * omega) ** 2 + 4 * beta * beta * omega * omega) : 0;
+    const phi = Math.atan2(2 * beta * omega, 1 - omega * omega);
+    // Start from rest with drive, from x = 1 without: the free part takes what the forced part lacks.
+    const a = an ? -K * Math.cos(phi) : 1, b = an ? -K * omega * Math.sin(phi) : 0, c = b + beta * a;
+    const d = beta * beta - 1;
+    let frei, fall, langsam = beta;
+    if (Math.abs(d) < 1e-9) {
+      fall = 1;
+      frei = (t) => Math.exp(-beta * t) * (a + c * t);
+    } else if (d < 0) {
+      const w = Math.sqrt(-d);
+      fall = 0;
+      frei = (t) => Math.exp(-beta * t) * (a * Math.cos(w * t) + (c / w) * Math.sin(w * t));
+    } else {
+      const k = Math.sqrt(d);
+      fall = 2;
+      // The slower of the two exponentials decides how long the free part lasts.
+      langsam = beta - k;
+      frei = (t) => Math.exp(-beta * t) * (a * Math.cosh(k * t) + (c / k) * Math.sinh(k * t));
+    }
+    const xp = (t) => K * Math.cos(omega * t - phi);
+    return {
+      K, phi, fall, frei, xp,
+      x: (t) => frei(t) + (an ? xp(t) : 0),
+      wurzel: Math.sqrt(Math.abs(d)),
+      huelle: d < 0 ? Math.hypot(a, c / Math.sqrt(-d)) : 0,
+      // Time after which the decay factor of the free part is down to 5 %.
+      dauer: Math.log(20) / langsam,
+    };
+  }
+  const amplitude = (o, b) => 1 / Math.sqrt((1 - o * o) ** 2 + 4 * b * b * o * o);
+  const phase = (o, b) => Math.atan2(2 * b * o, 1 - o * o);
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 1,
+    zeichne(g, t) {
+      const F = g.F;
+      const m = bewegung();
+      // The run repeats; a short rest at the end shows the settled state before it starts again.
+      const jetzt = g.still ? TW : Math.min(TW, (t * RATE) % (TW * 1.08));
+      let groesst = an ? 1 : 0;
+      for (let i = 0; i <= 400; i++) {
+        groesst = Math.max(groesst, Math.abs(m.x((TW * i) / 400)));
+      }
+      // Half height of the three upper views in units of A: they share one scale.
+      const R = Math.max(1.25, 1.12 * groesst);
+
+      const [oben, unten] = g.zeilen(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [1.15, 1], 8);
+      const hI = oben.h - 34 - 26;
+      const zw = klemme(hI + 30, 0.2 * g.B, 0.3 * g.B), fw = klemme(0.085 * g.B, 78, 108);
+      const rZeiger = { x: oben.x, y: oben.y, b: zw, h: oben.h };
+      const rFeder = { x: oben.x + zw + 8, y: oben.y, b: fw, h: oben.h };
+      const rLauf = { x: rFeder.x + fw + 8, y: oben.y, b: oben.x + oben.b - (rFeder.x + fw + 8), h: oben.h };
+      const rEigen = { x: unten.x, y: unten.y, b: zw, h: unten.h };
+      const [rAmp, rPhase] = g.spalten({ x: unten.x + zw + 8, y: unten.y, b: unten.b - zw - 8, h: unten.h }, [1, 1], 8);
+      const yMitte = oben.y + 34 + hI / 2, sk = hI / 2 / R;
+      const Y = (v) => yMitte - v * sk;
+      const xJetzt = m.x(jetzt), antrieb = Math.cos(omega * jetzt);
+      // "φ̃" set by hand: the canvas puts a combining tilde beside the letter, not above it.
+      const phiText = (rest, x, y, o) => {
+        const gr = o.groesse || 12;
+        g.ctx.save();
+        g.ctx.font = (o.fett ? 650 : 400) + " " + gr + "px " + g.schrift;
+        const bp = g.ctx.measureText("φ").width, br = g.ctx.measureText(rest).width;
+        g.ctx.restore();
+        const xa = o.bei === "rechts" ? x - bp - br : o.bei === "mitte" ? x - (bp + br) / 2 : x;
+        const stil = { groesse: gr, farbe: o.farbe, fett: o.fett, hof: o.hof };
+        g.text("φ" + rest, xa, y, stil);
+        g.text("~", xa + bp / 2, y - gr * 0.5, { groesse: gr * 0.9, farbe: o.farbe, fett: o.fett, bei: "mitte" });
+      };
+
+      // ---- x(t): the motion, the drive, and what remains when the free part has died ----
+      g.feld(rLauf, "");
+      const lp = { x: rLauf.x + 36, y: oben.y + 34, b: rLauf.b - 36 - 14, h: hI };
+      const X = (v) => lp.x + (v / TW) * lp.b;
+      const stufe = R > 3.2 ? 2 : 1;
+      for (let v = -Math.floor(R / stufe) * stufe; v <= R; v += stufe) {
+        g.linie(lp.x, Y(v), lp.x + lp.b, Y(v), v === 0 ? F.grau : blass(F.linieStark, 0.3), v === 0 ? 1.2 : 1);
+        if (hI > 110 || v === 0 || Math.abs(v) === Math.floor(R / stufe) * stufe) {
+          g.text(zahl(v, 0), lp.x - 6, Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" });
+        }
+      }
+      g.linie(lp.x, lp.y, lp.x, lp.y + lp.h, F.grau, 1.2);
+      for (let k = 0; k <= 8; k++) {
+        g.linie(X(k * TAU), lp.y + lp.h, X(k * TAU), lp.y + lp.h + 4, F.grau, 1);
+        if (k < 8) {
+          g.text(String(k), X(k * TAU), lp.y + lp.h + 16, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        }
+      }
+      g.text("t / T₀", lp.x + lp.b + 8, lp.y + lp.h + 16, { groesse: 11, farbe: F.grau, kursiv: true, bei: "rechts" });
+      const kurve = (fn, von, bis) => {
+        const p = [];
+        const n = Math.max(2, Math.round(((bis - von) / TW) * lp.b / 1.5));
+        for (let i = 0; i <= n; i++) {
+          const v = von + ((bis - von) * i) / n;
+          p.push([X(v), Y(fn(v))]);
+        }
+        return p;
+      };
+      if (g.ab(3)) {
+        // Red: how long the free part lasts. With drive this is the settling-in.
+        const ende = Math.min(m.dauer, TW);
+        g.rechteck(X(0), lp.y, X(ende) - X(0), lp.h, { fuellung: blass(F.rot, 0.07) });
+        if (X(ende) - X(0) > 96 && hI > 110) {
+          g.text(an ? "Einschwingen" : "Abklingen", X(0) + 6, lp.y + lp.h - 7, { groesse: 11, farbe: F.rot, fett: true, hof: true });
+        }
+        if (!an && m.fall === 0) {
+          g.zug(kurve((v) => m.huelle * Math.exp(-beta * v), 0, TW), F.rot, 1.4, { strich: [5, 4] });
+          g.zug(kurve((v) => -m.huelle * Math.exp(-beta * v), 0, TW), F.rot, 1.4, { strich: [5, 4] });
+        }
+        g.teil("einschwingen", { x: X(0), y: lp.y, b: Math.max(12, X(ende) - X(0)), h: lp.h });
+      }
+      if (an && g.ab(2)) {
+        g.zug(kurve((v) => Math.cos(omega * v), 0, TW), F.ocker, 1.5);
+        g.zug(kurve(m.xp, 0, TW), F.blau, 1.4, { strich: [5, 4] });
+      }
+      g.zug(kurve(m.x, jetzt, TW), F.blau, 2.2, { deckkraft: 0.3 });
+      if (jetzt > 0) {
+        g.zug(kurve(m.x, 0, jetzt), F.blau, 2.4);
+      }
+      if (an && g.ab(2)) {
+        // Green: one crest of the drive and the crest of the answer that follows it.
+        let n = Math.round((0.8 * TW * omega) / TAU);
+        if ((n * TAU + m.phi) / omega > TW - 1) {
+          n -= 1;
+        }
+        const t1 = (n * TAU) / omega, t2 = t1 + m.phi / omega;
+        if (n >= 1 && X(t2) - X(t1) > 5) {
+          const yy = Y(Math.max(1, m.K)) - 9;
+          g.linie(X(t1), Y(1) - 3, X(t1), yy - 4, F.ocker, 1.4);
+          g.linie(X(t2), Y(m.K) - 3, X(t2), yy - 4, F.blau, 1.4);
+          g.linie(X(t1), yy, X(t2), yy, F.gruen, 2.6);
+          if (hI > 110) {
+            phiText("/Ω", (X(t1) + X(t2)) / 2, yy - 7, { groesse: 11, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+          }
+          g.teil("versatz", { x: X(t1) - 4, y: yy - 10, b: X(t2) - X(t1) + 8, h: 20 });
+        }
+      }
+      g.linie(X(jetzt), lp.y, X(jetzt), lp.y + lp.h, blass(F.grau, 0.7), 1, [3, 3]);
+      if (an && g.ab(2)) {
+        g.kreis(X(jetzt), Y(antrieb), 4, F.ocker, F.blatt, 1.5);
+      }
+      g.kreis(X(jetzt), Y(xJetzt), 5, F.blau, F.blatt, 1.5);
+      const leg = [[F.blau, "Auslenkung x(t)"]];
+      if (an && g.ab(2)) {
+        leg.push([F.ocker, g.B > 1000 ? "Antrieb A cos Ωt" : "Antrieb"]);
+      }
+      const lx = g.legende(rLauf.x + 14, rLauf.y + 17, leg);
+      if (an && g.ab(2) && g.B > 760) {
+        g.linie(lx, rLauf.y + 17, lx + 18, rLauf.y + 17, F.blau, 1.6, [5, 4]);
+        g.text("eingeschwungen", lx + 23, rLauf.y + 17, { groesse: 12, farbe: F.grau, grund: "mitte" });
+      }
+      g.teil("verlauf", rLauf);
+      g.teil("verlauf-punkt", { x: X(jetzt) - 9, y: Y(xJetzt) - 9, b: 18, h: 18 });
+
+      // ---- the mass on its spring: the same height as the point on the curve ----
+      g.feld(rFeder, "");
+      const mx = rFeder.x + rFeder.b * 0.42, ym = Y(xJetzt), decke = rFeder.y + 9;
+      // The medium that brakes: the more damping, the denser.
+      g.rechteck(rFeder.x + 5, rFeder.y + 22, rFeder.b - 10, rFeder.h - 27, { fuellung: blass(F.rot, 0.03 + 0.06 * beta), r: 6 });
+      g.linie(mx - 22, decke, mx + 22, decke, F.grau, 3);
+      const feder = [[mx, decke], [mx, decke + 5]];
+      const lang = ym - 11 - 5 - (decke + 5);
+      for (let i = 0; i < 12; i++) {
+        feder.push([mx + (i % 2 ? -8 : 8), decke + 5 + (lang * (i + 0.5)) / 12]);
+      }
+      feder.push([mx, ym - 16], [mx, ym - 11]);
+      g.zug(feder, F.grau, 1.6);
+      g.linie(rFeder.x + 6, yMitte, rFeder.x + rFeder.b - 6, yMitte, blass(F.grau, 0.6), 1, [2, 3]);
+      g.rechteck(mx - 19, ym - 11, 38, 22, { fuellung: F.blau, r: 4 });
+      if (an) {
+        // The driving force on the mass, in the scale of the curves.
+        g.pfeil(mx + 30, ym, mx + 30, ym - antrieb * sk, F.ocker, 2.6, 8);
+      }
+      g.linie(mx + 19, ym, X(jetzt), ym, blass(F.blau, 0.55), 1, [3, 3]);
+      g.text("β", rFeder.x + rFeder.b - 10, rFeder.y + rFeder.h - 9, { groesse: 12, farbe: F.rot, fett: true, kursiv: true, bei: "rechts" });
+      g.teil("feder", rFeder);
+      g.teil("masse", { x: mx - 21, y: ym - 13, b: 42, h: 26 });
+
+      // ---- pointers: drive and answer turn together, the answer lags by the phase ----
+      g.feld(rZeiger, g.ab(4) ? "Zeiger" : "");
+      if (g.ab(4)) {
+        const cx = rZeiger.x + rZeiger.b / 2;
+        if (!an) {
+          g.text("Antrieb aus:", cx, yMitte - 4, { groesse: 12, farbe: F.grau, bei: "mitte" });
+          g.text("kein Zeiger", cx, yMitte + 12, { groesse: 12, farbe: F.grau, bei: "mitte" });
+        } else {
+          g.linie(rZeiger.x + 8, yMitte, rZeiger.x + rZeiger.b - 8, yMitte, blass(F.linieStark, 0.7), 1);
+          g.linie(cx, oben.y + 30, cx, oben.y + oben.h - 12, blass(F.linieStark, 0.7), 1);
+          g.ausschnitt({ x: rZeiger.x + 2, y: rZeiger.y + 2, b: rZeiger.b - 4, h: rZeiger.h - 4 }, () => {
+            g.kreis(cx, yMitte, sk, null, blass(F.ocker, 0.45), 1);
+            g.kreis(cx, yMitte, m.K * sk, null, blass(F.blau, 0.45), 1);
+          });
+          // The real part points up, so the height of a tip is the height in the views beside it.
+          const th = omega * jetzt;
+          const aSp = [cx - sk * Math.sin(th), yMitte - sk * Math.cos(th)];
+          const kSp = [cx - m.K * sk * Math.sin(th - m.phi), yMitte - m.K * sk * Math.cos(th - m.phi)];
+          g.linie(kSp[0], kSp[1], X(jetzt), kSp[1], blass(F.blau, 0.45), 1, [2, 4]);
+          g.linie(aSp[0], aSp[1], X(jetzt), aSp[1], blass(F.ocker, 0.5), 1, [2, 4]);
+          const rb = klemme(0.5 * Math.min(1, m.K) * sk, 13, 34);
+          if (m.phi > 0.03) {
+            g.bogen(cx, yMitte, rb, -th - Math.PI / 2, -th - Math.PI / 2 + m.phi, F.gruen, 2.4);
+          }
+          g.pfeil(cx, yMitte, aSp[0], aSp[1], F.ocker, 2.6, 9);
+          g.pfeil(cx, yMitte, kSp[0], kSp[1], F.blau, 2.8, 9);
+          phiText(" = " + zahl(m.phi / Math.PI) + " π", rZeiger.x + rZeiger.b - 12, rZeiger.y + 20, { groesse: 12, farbe: F.gruen, fett: true, bei: "rechts" });
+          g.teil("zeiger-antrieb", { x: aSp[0] - 9, y: aSp[1] - 9, b: 18, h: 18 });
+          g.teil("zeiger-antwort", { x: kSp[0] - 9, y: kSp[1] - 9, b: 18, h: 18 });
+          g.teil("winkel", { x: cx - rb - 4, y: yMitte - rb - 4, b: 2 * rb + 8, h: 2 * rb + 8 });
+        }
+        g.teil("zeiger", rZeiger);
+      }
+
+      // ---- eigenvalues of the free oscillator: left of the axis is decay, off the axis is swinging ----
+      const pe = g.feld(rEigen, g.ab(3) ? (rEigen.b > 240 ? "Eigenwerte λ₁, λ₂" : "λ₁, λ₂") : "");
+      if (g.ab(3)) {
+        const e = Math.min(pe.b / 5.4, pe.h / 2.7);
+        const ox = pe.x + pe.b - 1.25 * e, oy = pe.y + pe.h / 2 + 2;
+        const EX = (v) => ox + v * e, EY = (v) => oy - v * e;
+        g.linie(pe.x, oy, pe.x + pe.b, oy, F.grau, 1.2);
+        g.linie(ox, pe.y, ox, pe.y + pe.h, F.grau, 1.2);
+        g.kreis(ox, oy, e, null, blass(F.grau, 0.7), 1);
+        [-1, -2, -3, -4].forEach((v) => {
+          g.linie(EX(v), oy - 3, EX(v), oy + 3, F.grau, 1);
+          if (e > 30 || v % 2 === 0) {
+            g.text(zahl(v, 0), EX(v), oy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        });
+        g.text("Re", pe.x + pe.b - 1, oy + 14, { groesse: 11, farbe: F.grau, kursiv: true, bei: "rechts" });
+        g.text("Im", ox + 5, pe.y + 9, { groesse: 11, farbe: F.grau, kursiv: true });
+        g.text("i", ox + 6, EY(1) - 5, { groesse: 11, farbe: F.grau });
+        g.text("−i", ox + 6, EY(-1) + 14, { groesse: 11, farbe: F.grau });
+        if (e > 40) {
+          g.text("|λ| = ω₀", pe.x + pe.b + 2, EY(0.93), { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        }
+        const im = m.fall === 0 ? m.wurzel : 0, ab = m.fall === 2 ? m.wurzel : 0;
+        const l1 = [EX(-beta + ab), EY(im)], l2 = [EX(-beta - ab), EY(-im)];
+        g.linie(l1[0], l1[1], EX(-beta), oy, blass(F.rot, 0.7), 1.2, [3, 3]);
+        g.linie(l2[0], l2[1], EX(-beta), oy, blass(F.rot, 0.7), 1.2, [3, 3]);
+        g.kreis(l1[0], l1[1], 5.5, F.rot, F.blatt, 1.5);
+        g.kreis(l2[0], l2[1], 5.5, F.rot, F.blatt, 1.5);
+        g.text("−β", EX(-beta), oy - 15, { groesse: 12, farbe: F.rot, fett: true, bei: "mitte", hof: true });
+        g.text(["Schwingfall", "Grenzfall", "Kriechfall"][m.fall], rEigen.x + rEigen.b - 12, rEigen.y + 20, { groesse: 12, farbe: F.rot, fett: true, bei: "rechts" });
+        g.teil("eigenwerte", rEigen);
+        g.teil("lambda", { x: Math.min(l1[0], l2[0]) - 9, y: l1[1] - 9, b: Math.abs(l1[0] - l2[0]) + 18, h: Math.abs(l2[1] - l1[1]) + 18 });
+        g.griff("beta", EX(-beta), oy, {
+          titel: "Dämpfung: −β auf der reellen Achse ziehen",
+          farbe: F.rot,
+          klein: true,
+          schritt: 0.2 * e,
+          zieh: (px) => Bild.stelle({ beta: klemme(Math.round((ox - px) / e / 0.05) * 0.05, 0.1, 2) }),
+        });
+      }
+
+      // ---- amplitude and phase of the forced part over the frequency of the drive ----
+      const pa = g.feld(rAmp, g.ab(5) ? "Amplitude K(Ω)" : "");
+      const pp = g.feld(rPhase, g.ab(5) ? " " : "");
+      if (g.ab(5)) {
+        const blassAus = an ? 1 : 0.4;
+        const aa = g.achsen(pa, { x: [0, OMAX], y: [0, KMAX], xMarken: [0, 1, 2, 3], yMarken: pa.h > 120 ? [1, 2, 3, 4, 5] : [1, 3, 5], xTitel: "Ω / ω₀", links: 26, unten: 30 });
+        const ap = g.achsen(pp, { x: [0, OMAX], y: [0, Math.PI], xMarken: [0, 1, 2, 3], yMarken: [Math.PI / 2, Math.PI], xTitel: "Ω / ω₀", links: 34, unten: 30, yFmt: (v) => (v > 2 ? "π" : "π/2") });
+        const griff = (px, achse) => Bild.stelle({ omega: klemme(Math.round(achse.xVon(px) / 0.02) * 0.02, 0.1, OMAX) });
+        g.deckkraft(blassAus, () => {
+          if (g.ab(6)) {
+            // Other dampings in grey, and where their maxima lie: K = 1/sqrt(1 - Omega^4).
+            [0.1, 0.2, 0.3, 0.5, 0.7071, 1, 2].forEach((b) => {
+              if (Math.abs(b - beta) > 0.04) {
+                g.kurve(aa, (o) => amplitude(o, b), 0, OMAX, blass(F.grau, 0.55), 1.1);
+                g.kurve(ap, (o) => phase(o, b), 0, OMAX, blass(F.grau, 0.55), 1.1);
+              }
+            });
+            g.kurve(aa, (o) => 1 / Math.sqrt(1 - o ** 4), 0, 0.9999, F.tinte, 1.3, { strich: [4, 4], n: 200 });
+            g.teil("schar", { x: aa.X(0.55), y: aa.p.y, b: aa.X(1.15) - aa.X(0.55), h: aa.p.h });
+          }
+          g.linie(aa.X(1), aa.p.y, aa.X(1), aa.p.y + aa.p.h, blass(F.grau, 0.7), 1, [2, 4]);
+          g.linie(ap.X(1), ap.p.y, ap.X(1), ap.p.y + ap.p.h, blass(F.grau, 0.7), 1, [2, 4]);
+          g.linie(ap.p.x, ap.Y(Math.PI / 2), ap.p.x + ap.p.b, ap.Y(Math.PI / 2), blass(F.grau, 0.7), 1, [2, 4]);
+          g.kurve(aa, (o) => amplitude(o, beta), 0, OMAX, F.blau, 2.4, { n: 300 });
+          g.kurve(ap, (o) => phase(o, beta), 0, OMAX, F.gruen, 2.4, { n: 300 });
+          const kk = amplitude(omega, beta), ph = phase(omega, beta);
+          g.linie(aa.X(omega), aa.p.y, aa.X(omega), aa.p.y + aa.p.h, F.ocker, 1.4, [5, 3]);
+          g.linie(ap.X(omega), ap.p.y, ap.X(omega), ap.p.y + ap.p.h, F.ocker, 1.4, [5, 3]);
+          if (g.ab(6) && beta < Math.SQRT1_2 - 1e-9) {
+            const oR = Math.sqrt(1 - 2 * beta * beta), kR = amplitude(oR, beta);
+            g.kreis(aa.X(oR), aa.Y(Math.min(kR, KMAX)), 4.5, F.blatt, F.tinte, 1.8);
+            g.marke("Ω_R", aa.X(oR) - 9, aa.Y(Math.min(kR, KMAX)) + (kR > 4.6 ? 16 : -8), { groesse: 12, farbe: F.tinte, fett: true, bei: "rechts", hof: true });
+            g.teil("resonanz", { x: aa.X(oR) - 9, y: aa.Y(Math.min(kR, KMAX)) - 9, b: 18, h: 18 });
+          }
+          const rechtsDavon = omega < 2.2;
+          g.text("K = " + zahl(kk) + " A", aa.X(omega) + (rechtsDavon ? 12 : -12), aa.Y(Math.min(kk, KMAX)) + (kk > 4.8 ? 14 : -9), { groesse: 12, farbe: F.blau, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+          phiText(" = " + zahl(ph / Math.PI) + " π", ap.X(omega) + (rechtsDavon ? 12 : -12), ap.Y(ph) + (ph > 2.6 ? 18 : ph < 1.2 ? -9 : 18), { groesse: 12, farbe: F.gruen, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+          g.text("ω₀", aa.X(1) + 4, aa.p.y + 10, { groesse: 11, farbe: F.grau, hof: true });
+          g.text("ω₀", ap.X(1) + 4, ap.p.y + ap.p.h - 6, { groesse: 11, farbe: F.grau, hof: true });
+          g.teil("amplitude-punkt", { x: aa.X(omega) - 11, y: aa.Y(Math.min(kk, KMAX)) - 11, b: 22, h: 22 });
+          g.teil("phase-punkt", { x: ap.X(omega) - 11, y: ap.Y(ph) - 11, b: 22, h: 22 });
+          g.griff("omega", aa.X(omega), aa.Y(Math.min(kk, KMAX)), { titel: "Antriebsfrequenz Ω auf der Amplitudenkurve ziehen", farbe: F.blau, schritt: aa.X(0.08) - aa.X(0), zieh: (px) => griff(px, aa) });
+          g.griff("omega-phase", ap.X(omega), ap.Y(ph), { titel: "Antriebsfrequenz Ω auf der Phasenkurve ziehen", farbe: F.gruen, schritt: ap.X(0.08) - ap.X(0), zieh: (px) => griff(px, ap) });
+        });
+        const bt = g.text("Phasenverschiebung ", rPhase.x + 12, rPhase.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        phiText("(Ω)", rPhase.x + 12 + bt, rPhase.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        if (!an) {
+          g.text("Antrieb aus", rAmp.x + rAmp.b - 12, rAmp.y + 20, { groesse: 12, farbe: F.grau, bei: "rechts" });
+        }
+        g.teil("amplitude", rAmp);
+        g.teil("phase", rPhase);
+      }
+
+      // ---- the numbers of this setting ----
+      const tex = (farbe, s) => "\\textcolor{" + farbe + "}{" + s + "}";
+      const b2 = zahlTex(beta) + "^2", o2 = zahlTex(omega) + "^2";
+      if (an) {
+        const nenner = 1 - omega * omega;
+        Bild.formel("#formel", tex(F.blau, "K") + " = \\frac{A}{\\sqrt{(\\omega_0^2-" + tex(F.ocker, "\\Omega") + "^2)^2 + 4" + tex(F.rot, "\\beta") + "^2" + tex(F.ocker, "\\Omega") + "^2}} = \\frac{A}{\\sqrt{(1-"
+          + tex(F.ocker, o2) + ")^2 + 4\\cdot " + tex(F.rot, b2) + "\\cdot " + tex(F.ocker, o2) + "}} = " + tex(F.blau, zahlTex(m.K) + "\\,A") + ",\\quad "
+          + (Math.abs(nenner) < 1e-9
+            ? "\\Omega = \\omega_0:\\ " + tex(F.gruen, "\\tilde\\varphi = \\tfrac{\\pi}{2}")
+            : "\\tan" + tex(F.gruen, "\\tilde\\varphi") + " = \\frac{2\\beta\\Omega}{\\omega_0^2-\\Omega^2} = \\frac{" + zahlTex(2 * beta * omega) + "}{" + zahlTex(nenner) + "}\\ \\Rightarrow\\ "
+              + tex(F.gruen, "\\tilde\\varphi = " + zahlTex(m.phi / Math.PI) + "\\,\\pi")));
+      } else {
+        const wurzel = m.fall === 1 ? "0" : zahlTex(m.wurzel) + (m.fall === 0 ? "\\,i" : "");
+        Bild.formel("#formel", tex(F.rot, "\\lambda_{1,2}") + " = -" + tex(F.rot, "\\beta") + " \\pm \\sqrt{" + tex(F.rot, "\\beta") + "^2 - \\omega_0^2} = -" + tex(F.rot, zahlTex(beta))
+          + " \\pm \\sqrt{" + tex(F.rot, b2) + " - 1} = " + tex(F.rot, "-" + zahlTex(beta) + " \\pm " + wurzel)
+          + (m.fall === 0 ? ",\\quad x(t) = e^{-\\beta t}\\bigl(\\cos\\omega t + \\tfrac{\\beta}{\\omega}\\sin\\omega t\\bigr)" : m.fall === 1 ? ",\\quad x(t) = e^{-\\beta t}\\,(1 + \\beta t)" : ""));
+      }
+      Bild.text("#wert-fall", m.fall === 0 ? "β < ω₀: Schwingfall mit ω = √(ω₀² − β²) = " + zahl(m.wurzel) + " ω₀" : m.fall === 1 ? "β = ω₀: aperiodischer Grenzfall" : "β > ω₀: Kriechfall, λ₁ = " + zahl(-beta + m.wurzel) + " und λ₂ = " + zahl(-beta - m.wurzel));
+      // Names the factor that is measured: in the critical case the free part is not a pure exponential.
+      Bild.text("#wert-einschwingen", (an ? "Einschwingen" : "Abklingen") + ": " + (m.fall === 2 ? "exp(λ₁t)" : "exp(−βt)") + " unter 5 % nach " + zahl(m.dauer / TAU, 1) + " T₀");
+      Bild.text("#wert-resonanz", beta < Math.SQRT1_2 - 1e-9
+        ? "Resonanz bei √(ω₀² − 2β²) = " + zahl(Math.sqrt(1 - 2 * beta * beta)) + " ω₀, dort K = " + zahl(1 / (2 * beta * Math.sqrt(1 - beta * beta))) + " A"
+        : "β ≥ ω₀/√2: K(Ω) hat kein Maximum, es fällt von Ω = 0 an");
+    },
+  });
+
+  // Every change starts the run again: the settling-in belongs to the new setting.
+  const neu = () => {
+    bild.zeit = 0;
+    bild.neu();
+  };
+  Bild.wahl("antrieb", { titel: "Antrieb", stufen: ["aus", "an"], wert: 1 }, (i) => {
+    an = i;
+    neu();
+  });
+  Erklaer.regler("beta", { titel: "$\\beta/\\omega_0$", von: 0.1, bis: 2, wert: beta, schritt: 0.05 }, (v) => {
+    beta = v;
+    neu();
+  });
+  Erklaer.regler("omega", { titel: "$\\Omega/\\omega_0$", von: 0.1, bis: OMAX, wert: omega, schritt: 0.02 }, (v) => {
+    omega = v;
+    neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

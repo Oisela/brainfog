@@ -1,0 +1,342 @@
+<!--
+  Eindimensionale Wellengleichung (1/c² ∂²/∂t² − ∂²/∂x²) u(t, x) = 0, gelöst nach d'Alembert:
+  u(t, x) = u₊(x + ct) + u₋(x − ct) = ½ [u₀(x + ct) + u₀(x − ct)] + 1/(2c) ∫ v₀ dx' von x − ct bis x + ct,
+  mit den Anfangswerten u(0, x) = u₀(x) und ∂u/∂t(0, x) = v₀(x).
+  Modell (eigene Zahlen): Fenster 0 ≤ x ≤ 10, Glocke 1/cosh²((x − 4)/0,6). „Ausgelenkt“: u₀ = Glocke,
+  v₀ = 0. „Angeschlagen“: u₀ = 0, v₀ = 0,8 · Glocke. Rand „keiner“: das Fenster ist ein Ausschnitt
+  der unendlichen Geraden. Rand „fest“: u = 0 bei x = 0 und x = 10, gelöst mit Spiegelquellen
+  (die Anfangswerte ungerade um beide Enden fortgesetzt); an der Wand kehrt die Welle mit
+  umgekehrtem Vorzeichen um. Die Zeit läuft von 0 bis 12 (auf der offenen Geraden nur, bis beide
+  Teilwellen das Fenster verlassen haben) und beginnt dann von vorn.
+  Farben (eine Größe, eine Farbe): nach links laufende Teilwelle u₊ blau, nach rechts laufende u₋ rot,
+  Summe u Tinte, Punkt P mit seinem Abhängigkeitsgebiet ocker, Anfangswerte und „jetzt“ grau.
+  Schritte: 1 Auslenkung u(t, x), läuft; 2 die beiden Teilwellen; 3 Raum-Zeit-Diagramm mit den
+  Charakteristiken x ± ct = const und der Linie „jetzt“; 4 Punkt P = (x, t) zum Ziehen mit seinen
+  Charakteristiken zurück zur Anfangslinie und dem Abhängigkeitsgebiet; 5 Formel mit den Zahlen von P
+  und Balken u₊ + u₋ = u; 6 zeitlicher Verlauf am Ort von P.
+  Gegenfälle (erst fragen, dann stellen): „ausgelenkt“ (zwei halbe Pulse), „angeschlagen“ (zwei
+  Stufen, dazwischen ein Plateau), „festes Ende“ (Reflexion, Vorzeichen kehrt um), „P früh und weit
+  weg“ (Grenzfall: das Signal ist noch nicht da, u = 0), „P nach der Reflexion“ (der Fußpunkt liegt
+  hinter der Wand: Spiegelbild, negativer Wert).
+  Der Tutor nutzt: „tempo“ 0 hält an. „anfang“ 0 heißt „nur u₀“ (ausgelenkt), 1 „nur v₀“ (angeschlagen). P steht in den Reglern „px“ und „pt“ (der Lernende zieht ihn).
+  „anfang“ und „rand“ setzen die Zeit auf 0. Gestrichelte Charakteristiken im Diagramm gehören zu
+  Spiegelquellen mit umgekehrtem Vorzeichen.
+-->
+<h2 class="bild-titel">
+  Wellengleichung
+  <span class="bild-unter">$u(t,x) = u_+(x+ct) + u_-(x-ct)$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"anfang": 0, "rand": 0}'>ausgelenkt</button>
+    <button type="button" data-fall='{"anfang": 1, "rand": 0}'>angeschlagen</button>
+    <button type="button" data-fall='{"anfang": 0, "rand": 1}'>festes Ende</button>
+    <button type="button" data-fall='{"px": 8.5, "pt": 2}'>P früh und weit weg</button>
+    <button type="button" data-fall='{"anfang": 0, "rand": 1, "px": 2, "pt": 6}'>P nach der Reflexion</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Auslenkung einer Welle mit ihren beiden Teilwellen, Raum-Zeit-Diagramm mit Charakteristiken und einem Punkt, Verlauf an einem Ort"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="5" data-teil="formel" id="formel"></span>
+  <span data-schritt="4" data-teil="wert-gebiet" id="wert-gebiet"></span>
+  <span data-schritt="6" data-teil="wert-ankunft" id="wert-ankunft"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // Pure functions first: the numbers of the tile, apart from the drawing, so they can be checked alone.
+  // Length of the string, centre and width of the bell, strength of the stroke, end of the shown time.
+  const L = 10, XC = 4, W = 0.6, AV = 0.8, T_ENDE = 12;
+  const glocke = (x) => 1 / Math.pow(Math.cosh((x - XC) / W), 2);
+  // Initial data: anfang 0 is displaced and released, 1 is struck. V0 is the integral of v0 from the far left.
+  const u0 = (anfang, x) => (anfang === 0 ? glocke(x) : 0);
+  const v0 = (anfang, x) => (anfang === 1 ? AV * glocke(x) : 0);
+  const V0 = (anfang, x) => (anfang === 1 ? AV * W * (1 + Math.tanh((x - XC) / W)) : 0);
+  // Fixed ends by mirror sources: a place s on the whole line belongs to the place x on the string
+  // that it is an image of, with the sign of that image (odd about both ends, period 2 L).
+  const falte = (s) => {
+    const m = (((s % (2 * L)) + 2 * L) % (2 * L));
+    return m <= L ? { x: m, vz: 1 } : { x: 2 * L - m, vz: -1 };
+  };
+  // u(t, x) = plus(x + c t) + minus(x - c t). With fixed ends u0 continues oddly, so its integral evenly.
+  const loesung = (anfang, rand, c) => {
+    const u0f = (s) => {
+      if (!rand) {
+        return u0(anfang, s);
+      }
+      const f = falte(s);
+      return f.vz * u0(anfang, f.x);
+    };
+    const V0f = (s) => V0(anfang, rand ? falte(s).x : s);
+    const plus = (s) => u0f(s) / 2 + V0f(s) / (2 * c);
+    const minus = (s) => u0f(s) / 2 - V0f(s) / (2 * c);
+    return { u0: u0f, V0: V0f, plus: plus, minus: minus, u: (t, x) => plus(x + c * t) + minus(x - c * t) };
+  };
+  // Drawing from here on.
+  let anfang = 0, rand = 0, c = 1, xP = 6.5, tP = 2.5, zeit = 0;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      zeit += dt;
+      // On the open line both parts leave the window for good: the time starts again then.
+      if (zeit > (rand ? T_ENDE : Math.min(T_ENDE, 8 / c))) {
+        zeit = 0;
+      }
+      // Without animation the picture shows a moment at which the two parts have come apart.
+      const jetzt = g.still ? 2.5 : zeit;
+      const w = loesung(anfang, rand, c);
+      const YM = 1.3;
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.74, 0.26], 10, [0.7, 0.3]);
+      const [rW, rD] = g.zeilen(links, [0.4, 0.6], 8);
+      const [rB, rZ] = g.zeilen(rechts, [0.4, 0.6], 8);
+      const niedrig = rW.h < 150;
+
+      // The backward characteristic from P to the initial line, folded at the walls. `richtung` +1
+      // leads to x + c t (the left-running wave arrives along it), -1 to x - c t.
+      const pfad = (richtung) => {
+        const ziel = xP + richtung * c * tP, stellen = [xP];
+        if (rand) {
+          if (richtung > 0) {
+            for (let m = L; m < ziel; m += L) {
+              if (m > xP) {
+                stellen.push(m);
+              }
+            }
+          } else {
+            for (let m = 0; m > ziel; m -= L) {
+              if (m < xP) {
+                stellen.push(m);
+              }
+            }
+          }
+        }
+        stellen.push(ziel);
+        return stellen.map((s) => ({ s: s, x: rand ? falte(s).x : s, t: tP - Math.abs(s - xP) / c }));
+      };
+      const pfadR = pfad(1), pfadL = pfad(-1);
+      const fussR = pfadR[pfadR.length - 1], fussL = pfadL[pfadL.length - 1];
+      const farbTex = (farbe, tex) => "\\textcolor{" + farbe + "}{" + tex + "}";
+
+      // ---- the string now: sum and the two parts ----
+      const pW = g.feld(rW, "Auslenkung u(t, x)");
+      const breiteTitel = g.text("Auslenkung u(t, x)", rW.x + 12, rW.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.text("bei t = " + zahl(jetzt, 1), rW.x + 12 + breiteTitel + 7, rW.y + 20, { groesse: 12, farbe: F.grau });
+      const marken = [0, 2, 4, 6, 8, 10];
+      const axW = g.achsen(pW, { x: [0, L], y: [-YM, YM], xMarken: marken, xFmt: () => "", yMarken: niedrig ? [0] : [-1, 0, 1], unten: 6 });
+      const n = Math.round(axW.p.b / 1.5);
+      if (anfang === 0) {
+        g.kurve(axW, (x) => w.u0(x), 0, L, blass(F.grau, 0.9), 1.3, { strich: [4, 4], n: n });
+      } else {
+        g.kurve(axW, (x) => v0(anfang, x), 0, L, blass(F.grau, 0.9), 1.3, { strich: [4, 4], n: n });
+      }
+      g.marke(anfang === 0 ? "u_0" : "v_0", axW.X(XC) + 8, axW.Y(anfang === 0 ? 1 : AV) + 4, { groesse: 11, farbe: F.grau, kursiv: true, hof: true });
+      if (g.ab(4)) {
+        // What the value in P is made of, on the initial data: the two end points and what lies between.
+        const xa = klemme(Math.min(fussL.x, fussR.x), 0, L), xb = klemme(Math.max(fussL.x, fussR.x), 0, L);
+        if (anfang === 1 && xb > xa) {
+          const rund = [[axW.X(xa), axW.Y(0)]];
+          for (let i = 0; i <= 60; i++) {
+            const x = xa + ((xb - xa) * i) / 60;
+            rund.push([axW.X(x), axW.Y(v0(anfang, x))]);
+          }
+          rund.push([axW.X(xb), axW.Y(0)]);
+          g.zug(rund, null, 0, { fuellung: blass(F.ocker, 0.22), zu: true });
+        }
+        g.linie(axW.X(xa), axW.Y(0), axW.X(xb), axW.Y(0), F.ocker, 4);
+        [fussL, fussR].forEach((fuss) => {
+          if (fuss.x >= 0 && fuss.x <= L) {
+            const y = anfang === 0 ? u0(anfang, fuss.x) : 0;
+            g.linie(axW.X(fuss.x), axW.Y(0), axW.X(fuss.x), axW.Y(y), F.ocker, 1.2, [2, 3]);
+            g.kreis(axW.X(fuss.x), axW.Y(y), 4.5, F.ocker, F.blatt, 1.5);
+          }
+        });
+        g.teil("anfangswerte", { x: axW.X(xa) - 6, y: axW.Y(1) - 4, b: axW.X(xb) - axW.X(xa) + 12, h: axW.Y(0) - axW.Y(1) + 12 });
+      }
+      g.kurve(axW, (x) => w.u(jetzt, x), 0, L, F.tinte, 3.4, { n: n });
+      if (g.ab(2)) {
+        // The parts lie on the sum, not under it: where one of them is alone it is the whole wave,
+        // and a thin coloured line inside the black one says which.
+        [[(x) => w.plus(x + c * jetzt), F.blau], [(x) => w.minus(x - c * jetzt), F.rot]].forEach(([fn, farbe]) => {
+          const rund = [[axW.X(0), axW.Y(0)]];
+          for (let i = 0; i <= n; i++) {
+            const x = (L * i) / n;
+            rund.push([axW.X(x), axW.Y(fn(x))]);
+          }
+          rund.push([axW.X(L), axW.Y(0)]);
+          g.ausschnitt(axW.p, () => g.zug(rund, null, 0, { fuellung: blass(farbe, 0.2), zu: true }));
+          g.kurve(axW, fn, 0, L, farbe, 1.6, { n: n });
+        });
+        // Legend at the right of the caption row; the arrows say which way each part runs.
+        const yl = rW.y + 16;
+        let xl = rW.x + rW.b - (niedrig ? 196 : 232);
+        g.pfeil(xl + 20, yl, xl, yl, F.blau, 2, 7);
+        xl += 25 + g.marke("u_+(x + ct)", xl + 25, yl + 4, { groesse: 12, farbe: F.blau, fett: true }) + 16;
+        xl += g.marke("u_−(x − ct)", xl, yl + 4, { groesse: 12, farbe: F.rot, fett: true }) + 5;
+        g.pfeil(xl, yl, xl + 20, yl, F.rot, 2, 7);
+      }
+      if (rand) {
+        [0, L].forEach((x) => {
+          g.linie(axW.X(x), axW.Y(-0.55), axW.X(x), axW.Y(0.55), F.tinte, 5);
+          g.kreis(axW.X(x), axW.Y(0), 4, F.blatt, F.tinte, 2);
+        });
+        g.teil("wand", { x: axW.X(0) - 8, y: axW.Y(0.55), b: 16, h: axW.Y(-0.55) - axW.Y(0.55) });
+      }
+      if (g.ab(4)) {
+        g.linie(axW.X(xP), axW.p.y, axW.X(xP), axW.p.y + axW.p.h, blass(F.ocker, 0.7), 1, [3, 3]);
+        g.kreis(axW.X(xP), axW.Y(w.u(jetzt, xP)), 4.5, F.tinte, F.blatt, 1.5);
+      }
+      g.teil("welle", rW);
+
+      // ---- space and time: every part of the wave runs along its characteristics ----
+      const pD = g.feld(rD, g.ab(3) ? "Raum-Zeit-Diagramm" : "");
+      const tMarken = [0, 4, 8, 12];
+      const axD = g.achsen(pD, { x: [0, L], y: [0, T_ENDE], xMarken: marken, yMarken: tMarken, xTitel: "x", yTitel: "t", still: !g.ab(3) });
+      if (g.ab(3)) {
+        const B = 1.6 * W, X = axD.X, Y = axD.Y;
+        // Sources: the bell itself, and with fixed ends its images (odd about both walls).
+        const quellen = [{ s: XC, vz: 1 }];
+        if (rand) {
+          for (let k = -2; k <= 2; k++) {
+            if (k !== 0) {
+              quellen.push({ s: XC + 2 * k * L, vz: 1 });
+            }
+            quellen.push({ s: -XC + 2 * k * L, vz: -1 });
+          }
+        }
+        g.ausschnitt(axD.p, () => {
+          quellen.forEach((q) => {
+            [[-1, F.blau], [1, F.rot]].forEach(([ri, farbe]) => {
+              const weg = ri * c * T_ENDE;
+              g.zug([[X(q.s - B), Y(0)], [X(q.s + B), Y(0)], [X(q.s + B + weg), Y(T_ENDE)], [X(q.s - B + weg), Y(T_ENDE)]], null, 0, { fuellung: blass(farbe, 0.15), zu: true });
+              g.linie(X(q.s), Y(0), X(q.s + weg), Y(T_ENDE), farbe, 1.6, q.vz < 0 ? [5, 4] : null);
+            });
+          });
+        });
+        g.linie(X(0), Y(jetzt), X(L), Y(jetzt), F.grau, 1.4);
+        g.text("jetzt", X(L) - 4, Y(jetzt) - 5, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        g.teil("jetzt", { x: X(0), y: Y(jetzt) - 6, b: axD.p.b, h: 12 });
+        g.teil("charakteristik", { x: X(XC + c * 1.5) - 12, y: Y(2.4), b: 24, h: Y(0.6) - Y(2.4) });
+        if (rand) {
+          g.linie(X(0), Y(0), X(0), Y(T_ENDE), F.tinte, 3);
+          g.linie(X(L), Y(0), X(L), Y(T_ENDE), F.tinte, 3);
+        }
+        g.teil("diagramm", rD);
+      }
+      if (g.ab(4)) {
+        const X = axD.X, Y = axD.Y;
+        const knicke = pfadR.length + pfadL.length - 4;
+        g.ausschnitt({ x: axD.p.x, y: axD.p.y, b: axD.p.b, h: axD.p.h + 4 }, () => {
+          if (knicke <= 1) {
+            const rund = pfadR.map((q) => [X(q.x), Y(q.t)]).concat(pfadL.slice().reverse().map((q) => [X(q.x), Y(q.t)]));
+            g.zug(rund, null, 0, { fuellung: blass(F.ocker, 0.13), zu: true });
+          }
+          // A piece of the way back belongs to the wave that ran along it: after each wall the other one.
+          [[pfadR, [F.blau, F.rot]], [pfadL, [F.rot, F.blau]]].forEach(([weg, farben]) => {
+            for (let i = 1; i < weg.length; i++) {
+              g.linie(X(weg[i - 1].x), Y(weg[i - 1].t), X(weg[i].x), Y(weg[i].t), farben[(i - 1) % 2], 2.2);
+            }
+          });
+          g.linie(X(klemme(Math.min(fussL.x, fussR.x), 0, L)), Y(0), X(klemme(Math.max(fussL.x, fussR.x), 0, L)), Y(0), F.ocker, 5);
+          [fussL, fussR].forEach((fuss) => g.kreis(X(fuss.x), Y(0), 4.5, F.ocker, F.blatt, 1.5));
+        });
+        if (Math.abs(X(fussR.x) - X(fussL.x)) > 84 && !niedrig) {
+          [[fussL, "x − ct"], [fussR, "x + ct"]].forEach(([fuss, name]) => {
+            if (fuss.x > 0.4 && fuss.x < L - 0.4) {
+              g.text(name, X(fuss.x), Y(0) - 9, { groesse: 11, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+            }
+          });
+        }
+        g.text("P", X(xP) + 13, Y(tP) - 9, { groesse: 13, farbe: F.ocker, fett: true, hof: true });
+        g.griff("punkt", X(xP), Y(tP), {
+          titel: "Punkt P im Raum-Zeit-Diagramm",
+          farbe: F.ocker,
+          schritt: axD.p.b / 50,
+          zieh: (px, py) => Bild.stelle({ px: klemme(Math.round(axD.xVon(px) * 10) / 10, 0, L), pt: klemme(Math.round(axD.yVon(py) * 10) / 10, 0, T_ENDE) }),
+        });
+        g.teil("punkt", { x: X(xP) - 13, y: Y(tP) - 13, b: 26, h: 26 });
+        g.teil("gebiet", { x: X(klemme(Math.min(fussL.x, fussR.x), 0, L)) - 6, y: Y(0) - 8, b: Math.abs(X(klemme(fussR.x, 0, L)) - X(klemme(fussL.x, 0, L))) + 12, h: 16 });
+      }
+
+      // ---- the value in P: what arrives from the right plus what arrives from the left ----
+      const plusP = w.plus(xP + c * tP), minusP = w.minus(xP - c * tP), uP = plusP + minusP;
+      const pB = g.feld(rB, g.ab(5) ? "Wert im Punkt P" : "");
+      if (g.ab(5)) {
+        const zeilen = [["u_+", plusP, F.blau], ["u_−", minusP, F.rot], ["u", uP, F.tinte]];
+        const x0 = pB.x + 30, xm = x0 + (pB.b - 30) / 2, halb = (pB.b - 30) / 2 - 4;
+        const abstand = Math.min(38, (pB.h - 6) / 3), dick = Math.min(16, abstand * 0.5);
+        const yo = pB.y + (pB.h - 3 * abstand) / 2;
+        g.linie(xm, yo - 2, xm, yo + 3 * abstand - 4, F.grau, 1.2);
+        zeilen.forEach(([name, wert, farbe], i) => {
+          const y = yo + i * abstand + abstand / 2 - 3;
+          if (i === 2) {
+            g.linie(pB.x, y - abstand / 2 + 1, pB.x + pB.b, y - abstand / 2 + 1, F.linieStark, 1);
+          }
+          g.marke(name, pB.x + 2, y + 4, { groesse: 13, farbe: farbe, fett: true, kursiv: true });
+          const lang = (klemme(wert, -YM, YM) / YM) * halb;
+          g.rechteck(Math.min(xm, xm + lang), y - dick / 2, Math.abs(lang), dick, { fuellung: farbe });
+          const aussen = Math.abs(lang) < halb - 44;
+          g.text(zahl(wert), xm + lang + (wert < 0 ? -5 : 5) * (aussen ? 1 : -1), y + 4, { groesse: 12, farbe: aussen ? farbe : F.blatt, fett: true, bei: (wert < 0) === aussen ? "rechts" : "links" });
+        });
+        g.teil("balken", rB);
+      }
+
+      // ---- what one place sees in the course of time: the column of the diagram through P ----
+      g.feld(rZ, "");
+      // Same height as the diagram beside it, so one time is one line across both.
+      const pZ = { x: rZ.x + 10, y: pD.y, b: rZ.b - 20, h: pD.h };
+      if (g.ab(6)) {
+        g.text("Verlauf am Ort x = " + zahl(xP, 1), rZ.x + 12, rZ.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const axZ = g.achsen(pZ, { x: [-YM, YM], y: [0, T_ENDE], xMarken: [-1, 0, 1], yMarken: tMarken, yFmt: () => "", links: 12, xTitel: "u" });
+        const punkte = [], m = Math.round(axZ.p.h);
+        for (let i = 0; i <= m; i++) {
+          const tt = (T_ENDE * i) / m;
+          punkte.push([axZ.X(w.u(tt, xP)), axZ.Y(tt)]);
+        }
+        g.ausschnitt(axZ.p, () => g.zug(punkte, F.tinte, 2));
+        g.linie(axZ.p.x, axZ.Y(jetzt), axZ.p.x + axZ.p.b, axZ.Y(jetzt), F.grau, 1.4);
+        g.kreis(axZ.X(w.u(jetzt, xP)), axZ.Y(jetzt), 4.5, F.tinte, F.blatt, 1.5);
+        g.linie(axZ.p.x, axZ.Y(tP), axZ.p.x + axZ.p.b, axZ.Y(tP), blass(F.ocker, 0.8), 1, [3, 3]);
+        g.kreis(axZ.X(uP), axZ.Y(tP), 5, F.ocker, F.blatt, 1.5);
+        g.linie(axD.X(xP), axD.p.y, axD.X(xP), axD.p.y + axD.p.h, blass(F.ocker, 0.7), 1, [3, 3]);
+        g.teil("verlauf", rZ);
+      }
+
+      // ---- d'Alembert's formula with the numbers of P ----
+      const sR = xP + c * tP, sL = xP - c * tP;
+      const integral = w.V0(sR) - w.V0(sL);
+      Bild.formel("#formel", "u = \\tfrac12\\big[" + farbTex(F.blau, "u_0(" + zahlTex(sR, 1) + ")") + " + " + farbTex(F.rot, "u_0(" + zahlTex(sL, 1) + ")") + "\\big] + \\tfrac{1}{2c}"
+        + farbTex(F.ocker, "\\int_{" + zahlTex(sL, 1) + "}^{" + zahlTex(sR, 1) + "}\\! v_0\\,dx'") + " = \\tfrac12\\big[" + farbTex(F.blau, zahlTex(w.u0(sR))) + (w.u0(sL) < 0 ? " - " : " + ")
+        + farbTex(F.rot, zahlTex(Math.abs(w.u0(sL)))) + "\\big] + \\tfrac{1}{2\\cdot " + zahlTex(c, c % 0.5 ? 2 : c % 1 ? 1 : 0) + "}\\cdot" + farbTex(F.ocker, zahlTex(integral)) + " = " + zahlTex(uP));
+      const xa = Math.min(fussL.x, fussR.x), xb = Math.max(fussL.x, fussR.x);
+      const hinten = rand && (sL < 0 || sR > L);
+      Bild.text("#wert-gebiet", "Abhängigkeitsgebiet: " + zahl(xa, 1) + " bis " + zahl(xb, 1) + (hinten ? " (gespiegelt)" : ""));
+      Bild.text("#wert-ankunft", "Ankunft bei x: t = " + zahl(Math.abs(xP - XC) / c));
+    },
+  });
+
+  Bild.wahl("anfang", { titel: "Anfang", stufen: ["nur u₀", "nur v₀"] }, (i) => {
+    anfang = i;
+    zeit = 0;
+    bild.neu();
+  });
+  Bild.wahl("rand", { titel: "Rand", stufen: ["keiner", "fest"] }, (i) => {
+    rand = i;
+    zeit = 0;
+    bild.neu();
+  });
+  Erklaer.regler("c", { titel: "$c$", von: 0.5, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    c = v;
+    bild.neu();
+  });
+  Erklaer.regler("px", { titel: "$x$ von P", von: 0, bis: L, wert: 6.5, schritt: 0.1 }, (v) => {
+    xP = v;
+    bild.neu();
+  });
+  Erklaer.regler("pt", { titel: "$t$ von P", von: 0, bis: T_ENDE, wert: 2.5, schritt: 0.1 }, (v) => {
+    tP = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

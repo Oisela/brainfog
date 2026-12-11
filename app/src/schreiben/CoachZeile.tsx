@@ -24,6 +24,8 @@ interface Props {
   /** The misspelling selected for repair: the line offers „Das Wort stimmt“. */
   wort?: string | null;
   onWortStimmt?: () => void;
+  /** Click on the marks counter jumps to a mark like the jump key (#1729). */
+  onSpringe?: () => void;
   /** The microphone (DK1): next to the text it dictates into, so the hand stays near the page. */
   diktat?: ReactNode;
 }
@@ -49,6 +51,7 @@ export function CoachZeile({
   uebenAnzahl = null,
   wort = null,
   onWortStimmt,
+  onSpringe,
   diktat,
 }: Props) {
   const an = stufe !== "aus";
@@ -152,9 +155,9 @@ export function CoachZeile({
         {verlangtText && <span className="coach-verlangt">{verlangtText}</span>}
       </span>
       {anzahl && (
-        <span data-testid="coach-marken">
+        <button type="button" className="verweis" onClick={onSpringe} title="Zur nächsten Marke springen" data-testid="coach-marken">
           {anzahl}, springen <kbd>{sprungTaste().label}</kbd>
-        </span>
+        </button>
       )}
       {onRand && (
         <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")} data-testid="coach-ueben">

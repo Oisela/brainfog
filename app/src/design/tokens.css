@@ -119,6 +119,22 @@
   --status-fehler: #e8897c;
 }
 
+/* Always-dark surfaces inside light mode (e.g. fullscreen 3D cortex portal): reuse dark palette. */
+[data-theme="dunkel"]:not(:root) {
+  color-scheme: dark;
+  --accent: #a7c0ab;
+  --accent-soft: #2a332d;
+  --on-accent: #16181a;
+  --due: #dc9a70;
+  --ok: #9cc7a3;
+  --bad: #e8897c;
+  --x1: #9db7d8;
+  --x2: #7fbfb8;
+  --x3: #d9b25f;
+  --x4: #e09f8c;
+  --x5: #b1acd8;
+}
+
 :root {
   /*
    * Bundled OFL fonts (schriften/schriften.css), never from the net and never one that is only

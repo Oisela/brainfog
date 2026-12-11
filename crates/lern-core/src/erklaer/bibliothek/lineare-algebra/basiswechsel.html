@@ -1,0 +1,456 @@
+<!--
+  Basiswechsel in der Ebene: derselbe Vektor x, einmal mit Koordinaten zur alten Basis (e₁, e₂), einmal zur
+  neuen Basis (v′₁, v′₂). Schreibweise: Die neuen Basisvektoren stehen als Spalten in T⁻¹ (v′₁, v′₂ in alten
+  Koordinaten), die Koordinaten rechnen sich mit x′ = T x und x = T⁻¹ x′ um. Eine Abbildung mit der Matrix A in
+  der alten Basis hat in der neuen die Matrix B = T A T⁻¹ (bei Abbildungen V → V oft S A S⁻¹ geschrieben, mit S = T).
+  Bedienung: Der Lernende zieht die Spitzen von v′₁, v′₂ und x im linken Bild und den Punkt x′ im rechten
+  (Maus, Finger oder Pfeiltasten, Umschalt = fein). Die Regler v11, v12 (Komponenten von v′₁), v21, v22
+  (Komponenten von v′₂) und x1, x2 folgen den Griffen; über sie stellt der Tutor alles.
+  Farben (eine Größe, eine Farbe): alte Basis und alte Koordinaten ocker, v′₁ und x′₁ blau, v′₂ und x′₂ rot,
+  der Vektor x Tinte, die Abbildung (A, B, Bildvektor) grün.
+  Links liegt das Gitter der alten Basis gerade und das der neuen schief; rechts ist es umgekehrt: Dort sind
+  v′₁, v′₂ die Achsen, und die alten Basisvektoren erscheinen als Spalten von T.
+  Schritte: 1 Vektor x im Standardgitter mit x₁, x₂, 2 neue Basis v′₁, v′₂ mit ihrem schiefen Gitter,
+  3 Zerlegung x = x′₁ v′₁ + x′₂ v′₂ als Parallelogramm (blaues und rotes Band), 4 rechtes Bild: derselbe Vektor
+  in den neuen Koordinaten, 5 Matrizen T⁻¹ und T und die Rechnung x′ = T x, 6 eine feste Abbildung A (streckt
+  längs (1; 1) um 1,2 und längs (−1; 1) um 0,4) mit Bildvektor in beiden Bildern und B = T A T⁻¹.
+  Gegenfälle (erst fragen, dann stellen): „gedreht“ (Orthonormalbasis: T ist die Transponierte von T⁻¹),
+  „schief“, „fast parallel“ (kleine Masche, riesige Koordinaten; exakt parallel: keine Basis), „andersherum“
+  (det < 0: Orientierung kehrt um, rechts erscheint die alte Basis gespiegelt), „Diagonalen“ (Basis aus
+  Eigenvektoren von A: B wird diagonal, Brücke zu den Eigenvektoren).
+-->
+<h2 class="bild-titel">
+  Basiswechsel
+  <span class="bild-unter">$x = x_1 e_1 + x_2 e_2 = x'_1 v'_1 + x'_2 v'_2$, $\;x' = T x$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"v11": 0.8, "v12": 0.6, "v21": -0.6, "v22": 0.8, "x1": 2, "x2": 3}'>gedreht</button>
+    <button type="button" data-fall='{"v11": 1.5, "v12": 0.5, "v21": 0.5, "v22": 1, "x1": 3, "x2": 1.5}'>schief</button>
+    <button type="button" data-fall='{"v11": 1, "v12": 0.1, "v21": 1, "v22": 0.3, "x1": 2.5, "x2": 1}'>fast parallel</button>
+    <button type="button" data-fall='{"v11": 0.5, "v12": 1, "v21": 1, "v22": 0, "x1": 3, "x2": 1.5}'>andersherum</button>
+    <button type="button" data-fall='{"v11": 1, "v12": 1, "v21": -1, "v22": 1, "x1": 3, "x2": 1.5}'>Diagonalen</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Links der Vektor x im Gitter der alten Basis mit den ziehbaren neuen Basisvektoren, rechts derselbe Vektor in den Koordinaten der neuen Basis, dazu die Matrizen des Wechsels"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="1" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-zerlegung" id="wert-zerlegung"></span>
+  <span data-schritt="5" data-teil="wert-det" id="wert-det"></span>
+  <span data-schritt="6" data-teil="wert-abbildung" id="wert-abbildung"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // RASTER: grid the handles snap to; VMAX, XMAX: largest component of a basis vector and of x.
+  const RASTER = 0.05, VMAX = 2, XMAX = 3.5, RL = 4.15;
+  // The new basis vectors in the old coordinates (the columns of T^-1) and the vector x.
+  let v1 = [1.5, 0.5], v2 = [0.5, 1], x = [3, 1.5];
+  // The map of step 6 in the old basis: stretches by 1.2 along (1; 1) and by 0.4 along (-1; 1).
+  const A = [[0.8, 0.4], [0.4, 0.8]];
+  // While a handle writes into the mirrored sliders, their functions must not set the rounded values back.
+  let vonGriff = false;
+  // Half width of the right view in units. It follows x', but stands still while x' itself is dragged
+  // there: a view that rescales under the pointer would run away from it.
+  let massNeu = null, haltNeu = false;
+
+  const kreuz = (a, b) => a[0] * b[1] - a[1] * b[0];
+  const malV = (M, p) => [M[0][0] * p[0] + M[0][1] * p[1], M[1][0] * p[0] + M[1][1] * p[1]];
+  const malM = (M, N) => [[M[0][0] * N[0][0] + M[0][1] * N[1][0], M[0][0] * N[0][1] + M[0][1] * N[1][1]], [M[1][0] * N[0][0] + M[1][1] * N[1][0], M[1][0] * N[0][1] + M[1][1] * N[1][1]]];
+  const runde = (w, r) => Math.round(w / r) * r;
+  // T is the inverse of the matrix with the columns v1, v2; without a basis there is none.
+  function wechsel() {
+    const d = kreuz(v1, v2);
+    if (Math.abs(d) < 1e-9) {
+      return null;
+    }
+    return { det: d, T: [[v2[1] / d, -v2[0] / d], [-v1[1] / d, v1[0] / d]] };
+  }
+  function spiegle(werte) {
+    vonGriff = true;
+    Bild.stelle(werte);
+    vonGriff = false;
+  }
+  const kurz = (w) => {
+    let s = zahl(w, 2);
+    if (s.indexOf(",") >= 0) {
+      s = s.replace(/0+$/, "").replace(/,$/, "");
+    }
+    return s;
+  };
+  const kurzTex = (w) => kurz(w).replace(",", "{,}").replace("−", "-");
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F, ctx = g.ctx;
+      const W = wechsel();
+      const Tinv = [[v1[0], v2[0]], [v1[1], v2[1]]];
+      const xs = W ? malV(W.T, x) : null;
+      const Bm = W ? malM(malM(W.T, A), Tinv) : null;
+      const ax = malV(A, x), bxs = W ? malV(Bm, xs) : null;
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.5, 0.5], 10, [0.56, 0.44]);
+      // In a low tile the matrices stand beside the right view, not below it: the view keeps its height.
+      const quer = g.schmal || rechts.h < 400;
+      const [rNeu, rMat] = quer ? g.spalten(rechts, [0.62, 0.38], 8) : g.zeilen(rechts, [0.7, 0.3], 8);
+
+      // A plane with equal units: grid at the spacing gs, numbers, axes. fh, fv colour its two families of lines.
+      const ebene = (r, R, gs, fh, fv, namen) => {
+        const e = g.feld(r, "");
+        const s = Math.min(e.h, e.b) / (2 * R);
+        const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+        const K = { e: e, s: s, cx: cx, cy: cy, X: (u) => cx + u * s, Y: (u) => cy - u * s };
+        const nx = Math.floor(e.b / (2 * s) / gs), ny = Math.floor(e.h / (2 * s) / gs);
+        g.ausschnitt(e, () => {
+          for (let k = -nx; k <= nx; k++) {
+            g.linie(K.X(k * gs), e.y, K.X(k * gs), e.y + e.h, fv, 1);
+            if (k !== 0) {
+              g.text(zahl(k * gs, 0), K.X(k * gs), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+          }
+          for (let k = -ny; k <= ny; k++) {
+            g.linie(e.x, K.Y(k * gs), e.x + e.b, K.Y(k * gs), fh, 1);
+            if (k !== 0) {
+              g.text(zahl(k * gs, 0), cx - 7, K.Y(k * gs) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+            }
+          }
+          g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+          g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+        });
+        g.marke(namen[0], e.x + e.b - 18, cy - 8, { groesse: 12, farbe: namen[2], kursiv: true, fett: true, hof: true });
+        g.marke(namen[1], cx + 8, e.y + 13, { groesse: 12, farbe: namen[3], kursiv: true, fett: true, hof: true });
+        K.innen = (px, py, r2) => [klemme(px, e.x + r2, e.x + e.b - r2), klemme(py, e.y + r2, e.y + e.h - r2)];
+        // A family of parallel lines: through k·schritt along the direction richt, as far as the view reaches.
+        K.schar = (richt, schritt, farbe) => {
+          const l = Math.hypot(richt[0], richt[1]), weite = Math.abs(kreuz(richt, schritt)) / (l || 1);
+          if (l < 1e-9 || weite * s < 5) {
+            return;
+          }
+          const lang = (e.b + e.h) / s, n = Math.min(60, Math.ceil(lang / 2 / weite));
+          // A fine mesh is drawn fainter, or it would cover the view.
+          const matt = klemme((weite * s) / 34, 0.4, 1);
+          for (let k = -n; k <= n; k++) {
+            const p = [k * schritt[0], k * schritt[1]];
+            g.linie(K.X(p[0] - (lang * richt[0]) / l), K.Y(p[1] - (lang * richt[1]) / l), K.X(p[0] + (lang * richt[0]) / l), K.Y(p[1] + (lang * richt[1]) / l), farbe, matt);
+          }
+        };
+        // The name of an arrow, pushed outward beyond its tip.
+        // With `weg` it steps sideways instead, away from that point: beyond the tip a band may run on.
+        K.name = (text, p, farbe, weit, weg) => {
+          const l = Math.hypot(p[0], p[1]) || 1, w = weit || 17;
+          let d = [p[0] / l, p[1] / l];
+          if (weg) {
+            d = [-p[1] / l, p[0] / l];
+            if (d[0] * (weg[0] - p[0]) + d[1] * (weg[1] - p[1]) > 0) {
+              d = [-d[0], -d[1]];
+            }
+          }
+          const q = K.innen(K.X(p[0]) + d[0] * w, K.Y(p[1]) - d[1] * w + 4, 14);
+          g.marke(text, q[0], q[1], { groesse: 13, farbe: farbe, fett: true, kursiv: true, bei: "mitte", hof: true });
+        };
+        // A number beside the middle of the stretch a → b, on the side away from the point weg.
+        K.mass = (a, b, weg, text, farbe) => {
+          const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (l * s < 30) {
+            return;
+          }
+          // On a long stretch the number moves towards its end: around the origin the arrows are dense.
+          const t = l * s > 130 ? 0.72 : 0.5;
+          const m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          let n = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l];
+          if (n[0] * (weg[0] - m[0]) + n[1] * (weg[1] - m[1]) > 0) {
+            n = [-n[0], -n[1]];
+          }
+          const q = K.innen(K.X(m[0]) + n[0] * 15, K.Y(m[1]) - n[1] * 15 + 4, 30);
+          g.marke(text, q[0], q[1], { groesse: 12, farbe: farbe, fett: true, bei: "mitte", hof: true });
+        };
+        K.ort = (p) => {
+          const q = K.innen(K.X(p[0]), K.Y(p[1]), 11);
+          return { x: q[0] - 11, y: q[1] - 11, b: 22, h: 22 };
+        };
+        return K;
+      };
+      // A matrix or a column of strings with round brackets; y is its middle, farben colour the columns.
+      const matrix = (px, py, zeilen, farben) => {
+        const gr = 12, spalten = zeilen[0].length, breiten = [];
+        ctx.save();
+        ctx.font = "400 " + gr + "px " + g.schrift;
+        for (let j = 0; j < spalten; j++) {
+          breiten.push(Math.max(ctx.measureText(zeilen[0][j]).width, ctx.measureText(zeilen[1][j]).width));
+        }
+        ctx.restore();
+        let qx = px + 7;
+        for (let j = 0; j < spalten; j++) {
+          g.text(zeilen[0][j], qx + breiten[j], py - 4, { groesse: gr, farbe: farben[j], bei: "rechts" });
+          g.text(zeilen[1][j], qx + breiten[j], py + 13, { groesse: gr, farbe: farben[j], bei: "rechts" });
+          qx += breiten[j] + 10;
+        }
+        const ende = qx - 3;
+        ctx.save();
+        ctx.strokeStyle = F.tinte;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(px + 5, py - 17);
+        ctx.quadraticCurveTo(px - 2, py, px + 5, py + 19);
+        ctx.moveTo(ende - 5, py - 17);
+        ctx.quadraticCurveTo(ende + 2, py, ende - 5, py + 19);
+        ctx.stroke();
+        ctx.restore();
+        return ende - px;
+      };
+
+      // ---- left: the old basis lies straight, the new one skew ----
+      const L = ebene(links, RL, 1, blass(F.linieStark, 0.3), blass(F.linieStark, 0.3), ["x_1", "x_2", F.ocker, F.ocker]);
+      const fasse = (px, py, max) => [klemme(runde((px - L.cx) / L.s, RASTER), -max, max), klemme(runde((L.cy - py) / L.s, RASTER), -max, max)];
+      g.ausschnitt(L.e, () => {
+        if (g.ab(2) && W) {
+          // Blue lines run along v'1, red ones along v'2: one mesh is the parallelogram of the new basis.
+          L.schar(v1, v2, blass(F.blau, 0.3));
+          L.schar(v2, v1, blass(F.rot, 0.3));
+        }
+        g.linie(L.X(0), L.Y(0), L.X(x[0]), L.Y(0), F.ocker, 2.2, g.ab(3) ? [5, 3] : null);
+        g.linie(L.X(x[0]), L.Y(0), L.X(x[0]), L.Y(x[1]), F.ocker, 2.2, g.ab(3) ? [5, 3] : null);
+        if (g.ab(3) && W) {
+          const p1 = [xs[0] * v1[0], xs[0] * v1[1]], p2 = [xs[1] * v2[0], xs[1] * v2[1]];
+          g.linie(L.X(0), L.Y(0), L.X(p2[0]), L.Y(p2[1]), blass(F.rot, 0.55), 1.2, [3, 4]);
+          g.linie(L.X(p2[0]), L.Y(p2[1]), L.X(x[0]), L.Y(x[1]), blass(F.blau, 0.55), 1.2, [3, 4]);
+          g.linie(L.X(0), L.Y(0), L.X(p1[0]), L.Y(p1[1]), blass(F.blau, 0.4), 8);
+          g.linie(L.X(p1[0]), L.Y(p1[1]), L.X(x[0]), L.Y(x[1]), blass(F.rot, 0.4), 8);
+          g.kreis(L.X(p1[0]), L.Y(p1[1]), 3.2, F.tinte, F.blatt, 1);
+        }
+        g.pfeil(L.cx, L.cy, L.X(1), L.Y(0), F.ocker, 2.2, 8);
+        g.pfeil(L.cx, L.cy, L.X(0), L.Y(1), F.ocker, 2.2, 8);
+        if (g.ab(6)) {
+          g.pfeil(L.cx, L.cy, L.X(ax[0]), L.Y(ax[1]), F.gruen, 2.6, 10);
+        }
+        g.pfeil(L.cx, L.cy, L.X(x[0]), L.Y(x[1]), F.tinte, 3, 11);
+        if (g.ab(2)) {
+          g.pfeil(L.cx, L.cy, L.X(v1[0]), L.Y(v1[1]), F.blau, 3, 11);
+          g.pfeil(L.cx, L.cy, L.X(v2[0]), L.Y(v2[1]), F.rot, 3, 11);
+        }
+      });
+      if (!g.ab(2)) {
+        L.name("e_1", [1, 0], F.ocker, 13, [1, -1]);
+        L.name("e_2", [0, 1], F.ocker, 13, [-1, 1]);
+      }
+      if (!g.ab(3) || !W) {
+        // Once the parallelogram stands, its two numbers take the place; the old ones stay in the sentence below.
+        L.mass([0, 0], [x[0], 0], [x[0], x[1] + (x[1] >= 0 ? 4 : -4)], "x_1 = " + zahl(x[0]), F.ocker);
+        L.mass([x[0], 0], x, [0, x[1] / 2], "x_2 = " + zahl(x[1]), F.ocker);
+      }
+      if (g.ab(3) && W) {
+        const p1 = [xs[0] * v1[0], xs[0] * v1[1]];
+        // The first number stands at the corner of the parallelogram: beside the middle of its band
+        // the name of v'1 already stands.
+        const lp = Math.hypot(p1[0], p1[1]);
+        if (lp * L.s > 30) {
+          let n = [-p1[1] / lp, p1[0] / lp];
+          if (n[0] * (x[0] - p1[0]) + n[1] * (x[1] - p1[1]) > 0) {
+            n = [-n[0], -n[1]];
+          }
+          const q = L.innen(L.X(p1[0]) + n[0] * 19, L.Y(p1[1]) - n[1] * 19 + 4, 32);
+          g.marke("x′_1 = " + zahl(xs[0]), q[0], q[1], { groesse: 12, farbe: F.blau, fett: true, bei: "mitte", hof: true });
+        }
+        L.mass(p1, x, [0, 0], "x′_2 = " + zahl(xs[1]), F.rot);
+        g.teil("zerlegung-1", L.ort([p1[0] / 2, p1[1] / 2]));
+        g.teil("zerlegung-2", L.ort([(p1[0] + x[0]) / 2, (p1[1] + x[1]) / 2]));
+      }
+      if (g.ab(6)) {
+        L.name("A x", ax, F.gruen);
+        g.teil("bild-alt", L.ort(ax));
+      }
+      L.name("x", x, F.tinte, 24);
+      if (g.ab(2)) {
+        L.name("v′_1", v1, F.blau, 22, v2);
+        L.name("v′_2", v2, F.rot, 22, v1);
+        g.teil("basis-v1", L.ort(v1));
+        g.teil("basis-v2", L.ort(v2));
+        if (!W) {
+          g.text("v′₁ und v′₂ liegen auf einer Geraden: keine Basis", links.x + 12, links.y + 20, { groesse: 12, farbe: F.orange, fett: true, hof: true });
+        }
+      }
+      // The captions stand at the bottom: the upper edge belongs to the name of the second axis.
+      g.text("Alte Basis: Koordinaten x", links.x + 12, links.y + links.h - 11, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      g.teil("alt", links);
+      g.teil("vektor-x", L.ort(x));
+      g.griff("x", L.X(x[0]), L.Y(x[1]), {
+        titel: "Spitze von x ziehen",
+        farbe: F.tinte,
+        schritt: 0.2 * L.s,
+        zieh: (px, py) => {
+          x = fasse(px, py, XMAX);
+          haltNeu = false;
+          spiegle({ x1: x[0], x2: x[1] });
+        },
+      });
+      if (g.ab(2)) {
+        g.griff("v1", L.X(v1[0]), L.Y(v1[1]), {
+          titel: "Spitze von v′₁ ziehen",
+          farbe: F.blau,
+          schritt: 0.2 * L.s,
+          zieh: (px, py) => {
+            v1 = fasse(px, py, VMAX);
+            haltNeu = false;
+            spiegle({ v11: v1[0], v12: v1[1] });
+          },
+        });
+        g.griff("v2", L.X(v2[0]), L.Y(v2[1]), {
+          titel: "Spitze von v′₂ ziehen",
+          farbe: F.rot,
+          schritt: 0.2 * L.s,
+          zieh: (px, py) => {
+            v2 = fasse(px, py, VMAX);
+            haltNeu = false;
+            spiegle({ v21: v2[0], v22: v2[1] });
+          },
+        });
+      }
+
+      // ---- right: the same vector in the coordinates of the new basis ----
+      if (g.ab(4) && W) {
+        const weitB = g.ab(6) ? 1.12 * Math.max(Math.abs(bxs[0]), Math.abs(bxs[1])) : 0;
+        const passend = Math.min(60, Math.max(3.2, 1.3 * Math.max(Math.abs(xs[0]), Math.abs(xs[1])), weitB));
+        if (!haltNeu || massNeu == null) {
+          massNeu = passend;
+        }
+        const gs = massNeu <= 5.5 ? 1 : massNeu <= 11 ? 2 : massNeu <= 28 ? 5 : 10;
+        const N = ebene(rNeu, massNeu, gs, blass(F.blau, 0.3), blass(F.rot, 0.3), ["x′_1", "x′_2", F.blau, F.rot]);
+        // The old basis vectors in the new coordinates: the columns of T.
+        const e1 = [W.T[0][0], W.T[1][0]], e2 = [W.T[0][1], W.T[1][1]];
+        g.ausschnitt(N.e, () => {
+          N.schar(e1, e2, blass(F.ocker, 0.2));
+          N.schar(e2, e1, blass(F.ocker, 0.2));
+          g.linie(N.X(0), N.Y(0), N.X(xs[0]), N.Y(0), blass(F.blau, 0.4), 8);
+          g.linie(N.X(xs[0]), N.Y(0), N.X(xs[0]), N.Y(xs[1]), blass(F.rot, 0.4), 8);
+          g.pfeil(N.cx, N.cy, N.X(e1[0]), N.Y(e1[1]), F.ocker, 2.2, 8);
+          g.pfeil(N.cx, N.cy, N.X(e2[0]), N.Y(e2[1]), F.ocker, 2.2, 8);
+          if (g.ab(6)) {
+            g.pfeil(N.cx, N.cy, N.X(bxs[0]), N.Y(bxs[1]), F.gruen, 2.6, 10);
+          }
+          g.pfeil(N.cx, N.cy, N.X(xs[0]), N.Y(xs[1]), F.tinte, 3, 11);
+          g.pfeil(N.cx, N.cy, N.X(1), N.Y(0), F.blau, 3, 10);
+          g.pfeil(N.cx, N.cy, N.X(0), N.Y(1), F.rot, 3, 10);
+        });
+        N.name("e_1", e1, F.ocker, 14);
+        N.name("e_2", e2, F.ocker, 14);
+        if (g.ab(6)) {
+          N.name("B x′", bxs, F.gruen);
+          g.teil("bild-neu", N.ort(bxs));
+        }
+        // The two new coordinates stand at the point, each in the colour of its basis vector.
+        // Above the point when it lies in the upper half, else below: away from the arrows out of the origin.
+        const tp = N.innen(N.X(xs[0]), N.Y(xs[1]) + (xs[1] >= 0 ? -19 : 28), 62);
+        let tx = tp[0] - 56;
+        tx += g.text("x′ = (", tx, tp[1], { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+        tx += g.text(zahl(xs[0]), tx, tp[1], { groesse: 12, farbe: F.blau, fett: true, hof: true });
+        tx += g.text("; ", tx, tp[1], { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+        tx += g.text(zahl(xs[1]), tx, tp[1], { groesse: 12, farbe: F.rot, fett: true, hof: true });
+        g.text(")", tx, tp[1], { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+        g.text("Neue Basis: Koordinaten x′", rNeu.x + 12, rNeu.y + rNeu.h - 11, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        g.teil("neu", rNeu);
+        g.teil("punkt-neu", N.ort(xs));
+        g.teil("e1-neu", N.ort(e1));
+        g.teil("e2-neu", N.ort(e2));
+        g.griff("xs", N.X(xs[0]), N.Y(xs[1]), {
+          titel: "Punkt x′ in den neuen Koordinaten ziehen",
+          farbe: F.tinte,
+          schritt: 0.2 * gs * N.s,
+          zieh: (px, py) => {
+            const q = N.innen(px, py, 4), fein = RASTER * gs;
+            const neu = malV(Tinv, [runde((q[0] - N.cx) / N.s, fein), runde((N.cy - q[1]) / N.s, fein)]);
+            x = [klemme(neu[0], -XMAX, XMAX), klemme(neu[1], -XMAX, XMAX)];
+            haltNeu = true;
+            spiegle({ x1: x[0], x2: x[1] });
+          },
+        });
+      } else {
+        g.feld(rNeu, "");
+        if (g.ab(4)) {
+          g.text("Ohne Basis keine Koordinaten x′", rNeu.x + rNeu.b / 2, rNeu.y + rNeu.h / 2, { groesse: 12, farbe: F.orange, fett: true, bei: "mitte" });
+          g.teil("neu", rNeu);
+        }
+      }
+
+      // ---- the matrices of the change, and from step 6 those of the map ----
+      const pm = g.feld(rMat, "");
+      if (g.ab(5)) {
+        const eintraege = [];
+        eintraege.push({ teil: "matrix-t-inv", unter: "Spalten: v′₁, v′₂ in alten Koordinaten", name: "T^{−1} =", zeilen: [[kurz(v1[0]), kurz(v2[0])], [kurz(v1[1]), kurz(v2[1])]], farben: [F.blau, F.rot] });
+        if (W) {
+          eintraege.push({ teil: "matrix-t", unter: "Spalten: e₁, e₂ in neuen Koordinaten", name: "T =", zeilen: [[kurz(W.T[0][0]), kurz(W.T[0][1])], [kurz(W.T[1][0]), kurz(W.T[1][1])]], farben: [F.ocker, F.ocker] });
+        }
+        if (g.ab(6)) {
+          eintraege.push({ teil: "matrix-a", unter: "Abbildung in der alten Basis", name: "A =", zeilen: [[kurz(A[0][0]), kurz(A[0][1])], [kurz(A[1][0]), kurz(A[1][1])]], farben: [F.gruen, F.gruen] });
+          if (W) {
+            eintraege.push({ teil: "matrix-b", unter: "dieselbe Abbildung in der neuen Basis", name: "B =", zeilen: [[kurz(Bm[0][0]), kurz(Bm[0][1])], [kurz(Bm[1][0]), kurz(Bm[1][1])]], farben: [F.gruen, F.gruen] });
+          }
+        }
+        const nSp = pm.b > 330 ? 2 : 1, nZe = Math.ceil((g.ab(6) ? 4 : 2) / nSp);
+        const hoehe = Math.min(92, pm.h / nZe), oben = pm.y + Math.max(0, (pm.h - nZe * hoehe) / 2);
+        // A line of words under each matrix only where a row is high and wide enough for it.
+        const mitWort = hoehe >= 62 && pm.b / nSp > 250;
+        eintraege.forEach((m, i) => {
+          // T and T^-1 share the first row or column, A and B the second: the pairs stay together.
+          const paar = m.teil === "matrix-a" || m.teil === "matrix-b" ? 1 : 0, platz = m.teil === "matrix-t" || m.teil === "matrix-b" ? 1 : 0;
+          const sp = nSp === 2 ? platz : 0, ze = nSp === 2 ? paar : paar * 2 + platz;
+          const mx = pm.x + 6 + sp * (pm.b / nSp), my = oben + (ze + 0.5) * hoehe - (mitWort ? 10 : 1);
+          if (mitWort) {
+            g.text(m.unter, mx, my + 39, { groesse: 11, farbe: F.grau });
+          }
+          const nb = g.marke(m.name, mx, my + 5, { groesse: 13, farbe: F.tinte, kursiv: true });
+          const mb = matrix(mx + nb + 5, my, m.zeilen, m.farben);
+          g.teil(m.teil, { x: mx - 2, y: my - 21, b: nb + mb + 9, h: 42 });
+        });
+        if (!W) {
+          g.text("T gibt es nicht", pm.x + 6 + (nSp === 2 ? pm.b / 2 : 0), oben + (nSp === 2 ? 0.5 : 1.5) * hoehe + 4, { groesse: 12, farbe: F.orange, fett: true });
+        }
+        g.teil("matrizen", rMat);
+      }
+
+      // ---- the formula with the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const spalte = (p, f) => "\\begin{pmatrix}" + f(p[0]) + "\\\\" + f(p[1]) + "\\end{pmatrix}";
+      const mat = (M, f1, f2) => "\\begin{pmatrix}" + tex(f1, kurzTex(M[0][0])) + " & " + tex(f2, kurzTex(M[0][1])) + "\\\\" + tex(f1, kurzTex(M[1][0])) + " & " + tex(f2, kurzTex(M[1][1])) + "\\end{pmatrix}";
+      const xT = tex(F.tinte, "x"), V1 = tex(F.blau, "v'_1"), V2 = tex(F.rot, "v'_2");
+      const plus = (w, f) => (w < 0 && zahl(w) !== zahl(0) ? " - " : " + ") + tex(f, zahlTex(Math.abs(w)));
+      if (!g.ab(3)) {
+        Bild.formel("#formel", xT + " = " + tex(F.ocker, "x_1 e_1 + x_2 e_2") + " = " + tex(F.ocker, zahlTex(x[0])) + "\\," + tex(F.ocker, "e_1") + plus(x[1], F.ocker) + "\\," + tex(F.ocker, "e_2"));
+      } else if (!W) {
+        Bild.formel("#formel", "\\det T^{-1} = \\det(" + V1 + "\\;" + V2 + ") = 0:\\quad \\text{keine Basis, kein } T");
+      } else if (!g.ab(5)) {
+        Bild.formel("#formel", xT + " = " + tex(F.blau, "x'_1") + V1 + " + " + tex(F.rot, "x'_2") + V2 + " = " + tex(F.blau, zahlTex(xs[0])) + tex(F.blau, spalte(v1, kurzTex)) + plus(xs[1], F.rot) + tex(F.rot, spalte(v2, kurzTex)) + " = " + tex(F.ocker, spalte(x, zahlTex)));
+      } else if (!g.ab(6)) {
+        Bild.formel("#formel", "x' = T\\," + tex(F.ocker, "x") + " = " + mat(W.T, F.ocker, F.ocker) + tex(F.ocker, spalte(x, zahlTex)) + " = \\begin{pmatrix}" + tex(F.blau, zahlTex(xs[0])) + "\\\\" + tex(F.rot, zahlTex(xs[1])) + "\\end{pmatrix},\\quad T^{-1} = (" + V1 + "\\;" + V2 + ") = " + mat(Tinv, F.blau, F.rot));
+      } else {
+        Bild.formel("#formel", tex(F.gruen, "B") + " = T\\," + tex(F.gruen, "A") + "\\,T^{-1} = " + mat(W.T, F.ocker, F.ocker) + mat(A, F.gruen, F.gruen) + mat(Tinv, F.blau, F.rot) + " = " + mat(Bm, F.gruen, F.gruen));
+      }
+      const paar = (p) => "(" + zahl(p[0]) + "; " + zahl(p[1]) + ")";
+      if (!W) {
+        Bild.text("#wert-zerlegung", "v′₁ und v′₂ sind linear abhängig: Sie spannen nur eine Gerade auf.");
+        Bild.text("#wert-det", "det T⁻¹ = 0: T⁻¹ lässt sich nicht umkehren.");
+        Bild.text("#wert-abbildung", "");
+      } else {
+        Bild.text("#wert-zerlegung", "Derselbe Pfeil: " + zahl(x[0]) + " · e₁ + " + (x[1] < 0 ? "(" + zahl(x[1]) + ")" : zahl(x[1])) + " · e₂ = " + zahl(xs[0]) + " · v′₁ + " + (xs[1] < 0 ? "(" + zahl(xs[1]) + ")" : zahl(xs[1])) + " · v′₂");
+        // Orthonormal: both new vectors of length 1 and perpendicular.
+        const onb = Math.abs(Math.hypot(v1[0], v1[1]) - 1) < 1e-6 && Math.abs(Math.hypot(v2[0], v2[1]) - 1) < 1e-6 && Math.abs(v1[0] * v2[0] + v1[1] * v2[1]) < 1e-6;
+        Bild.text("#wert-det", "det T⁻¹ = " + zahl(W.det) + " ist die Fläche einer Masche des neuen Gitters"
+          + (W.det < 0 ? "; negativ: Die neue Basis ist andersherum orientiert." : onb ? ". Orthonormalbasis: T ist die Transponierte von T⁻¹." : Math.abs(W.det) < 0.3 ? ". Fast parallel: kleine Masche, große Koordinaten." : "."));
+        const diag = Math.abs(Bm[0][1]) < 1e-9 && Math.abs(Bm[1][0]) < 1e-9;
+        Bild.text("#wert-abbildung", "A x = " + paar(ax) + " alt, B x′ = " + paar(bxs) + " neu: derselbe Bildvektor." + (diag ? " B ist diagonal: v′₁ und v′₂ sind Eigenvektoren von A." : ""));
+      }
+    },
+  });
+
+  const setze = (ziel, i) => (w) => {
+    if (vonGriff) {
+      return;
+    }
+    ziel()[i] = w;
+    haltNeu = false;
+    bild.neu();
+  };
+  Erklaer.regler("v11", { titel: "$(v'_1)_1$", von: -VMAX, bis: VMAX, wert: v1[0], schritt: RASTER }, setze(() => v1, 0));
+  Erklaer.regler("v12", { titel: "$(v'_1)_2$", von: -VMAX, bis: VMAX, wert: v1[1], schritt: RASTER }, setze(() => v1, 1));
+  Erklaer.regler("v21", { titel: "$(v'_2)_1$", von: -VMAX, bis: VMAX, wert: v2[0], schritt: RASTER }, setze(() => v2, 0));
+  Erklaer.regler("v22", { titel: "$(v'_2)_2$", von: -VMAX, bis: VMAX, wert: v2[1], schritt: RASTER }, setze(() => v2, 1));
+  Erklaer.regler("x1", { titel: "$x_1$", von: -XMAX, bis: XMAX, wert: x[0], schritt: 0.01 }, setze(() => x, 0));
+  Erklaer.regler("x2", { titel: "$x_2$", von: -XMAX, bis: XMAX, wert: x[1], schritt: 0.01 }, setze(() => x, 1));
+</script>

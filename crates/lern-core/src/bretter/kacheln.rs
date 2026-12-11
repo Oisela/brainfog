@@ -107,6 +107,11 @@ pub struct BrettRechenzeile {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub marke: Option<FormelMarke>,
+    /// An in-between step: shown only with the detail "ausführlich"; with "kurz" the next line
+    /// comes straight from the one before (Testfeld `lvl: 2`).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ausfuehrlich: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

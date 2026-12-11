@@ -418,12 +418,31 @@ describe("stage „Schnell“ (SW2)", () => {
     ]);
     undo(view);
     expect(text()).toBe("Die Zeit haben wir dan mit der Stoppuhr gemessen.");
+    // Undone word immediately loses its dotted `.schreib-schnell` decoration while remaining quick-fixes keep theirs (#1729).
+    expect([...view.contentDOM.querySelectorAll(".schreib-schnell")].map((e) => e.textContent)).toEqual(["Stoppuhr"]);
     // Taken back stays taken back: a plain mark now, not put in again.
     await vi.advanceTimersByTimeAsync(RUHE_MS + MARKEN_MS);
     expect(text()).toBe("Die Zeit haben wir dan mit der Stoppuhr gemessen.");
     expect([...view.contentDOM.querySelectorAll(".schreib-falsch")].map((e) => e.textContent)).toEqual(["dan"]);
+    expect([...view.contentDOM.querySelectorAll(".schreib-schnell")].map((e) => e.textContent)).toEqual(["Stoppuhr"]);
+    expect(view.contentDOM.querySelector(".schreib-falsch .schreib-schnell, .schreib-schnell .schreib-falsch")).toBeNull();
     // Nothing left to put in: the AI of this stage is asked, with its own prompt.
     expect(vi.mocked(invoke).mock.calls.some((c) => c[0] === "schreiben_ki" && (c[1] as { schnell: boolean }).schnell)).toBe(true);
+  });
+
+  it("jumps cleanly to a mark when calling st.springe() directly (#1729)", async () => {
+    vi.useFakeTimers();
+    const st = coach("woerter", () => {});
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: "Wir dan mit der Stopuhr.", selection: { anchor: 24 }, extensions: [st.erweiterung] }),
+    });
+    await vi.advanceTimersByTimeAsync(MARKEN_MS);
+    await st.springe();
+    expect([view.state.selection.main.from, view.state.selection.main.to]).toEqual([16, 23]);
+    expect(view.contentDOM.querySelector(".schreib-dran")?.textContent).toBe("Stopuhr");
   });
 
   it("leaves the cursor's spot, word moves, spots it changed and what it did once", () => {

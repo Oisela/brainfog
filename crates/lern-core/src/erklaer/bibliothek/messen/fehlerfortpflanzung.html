@@ -1,0 +1,293 @@
+<!--
+  Fehlerfortpflanzung am Pendel: g = 4π²·l/T² aus Pendellänge l und Schwingungsdauer T. Jede Größe
+  trägt „Steigung mal Unsicherheit“ bei; die Beiträge werden quadratisch addiert (Gauß) und zum
+  Vergleich linear (Größtfehler).
+  Farben (eine Größe, eine Farbe): l und alles, was von Δl kommt, blau; T und alles von ΔT rot;
+  zusammengesetzte Unsicherheit Δg (Gauß) violett; Größtfehler Δg_max ocker; die Funktion g Tinte.
+  Schritte: 1 Pendel und g als Funktion von l und von T mit dem Messpunkt, 2 Intervall l ± Δl wird über
+  die Steigung zum Intervall in g, 3 dasselbe für T an der Tangente (grau: was die Kurve wirklich
+  ergibt), 4 Beiträge nebeneinander und als rechtwinkliges Dreieck quadratisch addiert, Formel mit
+  Zahlen, 5 Größtfehler: Beiträge linear addiert, 6 Anteile an Δg² und das Ergebnis.
+  Gegenfälle (erst fragen, dann stellen): Zeit grob (T dominiert), Zeit fein (l dominiert), kurzes
+  Pendel (beide Steigungen groß), langes Pendel, sehr grobe Zeit am kurzen Pendel (Grenzfall: die
+  Tangente trifft die Kurve nicht mehr, das wahre Intervall ist schief).
+  Griffe: Die rechten Enden der Intervalle auf den Achsen lassen sich ziehen (Maus, Pfeiltasten);
+  sie stellen die Regler „ul“ (Δl in cm) und „ut“ (ΔT in s). „t“ wählt das Pendel: l folgt aus T,
+  der Messpunkt bleibt bei g = 9,81 m/s². Δ steht für die Unsicherheit u der Größe.
+-->
+<h2 class="bild-titel">
+  Fehlerfortpflanzung am Pendel
+  <span class="bild-unter">$g = \frac{4\pi^2\, l}{T^2}$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"ut": 0.1, "ul": 1, "t": 2}'>Zeit grob</button>
+    <button type="button" data-fall='{"ut": 0.01, "ul": 2, "t": 2}'>Zeit fein</button>
+    <button type="button" data-fall='{"t": 1.2}'>kurzes Pendel</button>
+    <button type="button" data-fall='{"t": 3}'>langes Pendel</button>
+    <button type="button" data-fall='{"ut": 0.2, "ul": 1, "t": 1.2}'>sehr grobe Zeit</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Pendel, g über l und über T mit den Intervallen, Beiträge zur Unsicherheit und ihre quadratische Addition"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-max" id="wert-max"></span>
+  <span data-schritt="6" data-teil="wert-relativ" id="wert-relativ"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // The place's g: the pendulum is chosen by its period, its length follows, so the measured point
+  // always gives this value and only the slopes change.
+  const G0 = 9.81, VIER_PI2 = 4 * Math.PI * Math.PI;
+  let dl = 0.02, dT = 0.05, T = 2;      // dl in metres (the slider counts centimetres)
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t) {
+      const F = g.F;
+      const flach = g.H < 420;
+      const l = (G0 * T * T) / VIER_PI2;
+      const gVon = (ll, tt) => (VIER_PI2 * ll) / (tt * tt);
+      // Partial derivatives at the measured point, and each quantity's contribution.
+      const nachL = VIER_PI2 / (T * T), nachT = (-2 * VIER_PI2 * l) / (T * T * T);
+      const a = Math.abs(nachL) * dl, b = Math.abs(nachT) * dT;
+      const dg = Math.hypot(a, b), dgMax = a + b;
+      // What the curve itself makes of T ∓ ΔT: more upward than downward.
+      const kurveHoch = gVon(l, T - dT) - G0, kurveTief = G0 - gVon(l, T + dT);
+      // The g axis is fixed while the intervals fit and only then opens, so "larger" looks larger.
+      const R = Math.max(2.5, 1.15 * (a + Math.max(b, kurveHoch)));
+      const schrittG = R > 7 ? 4 : R > 3.6 ? 2 : 1;
+      const markenG = [];
+      for (let v = Math.ceil((G0 - R + 0.15) / schrittG) * schrittG; v <= G0 + R - 0.15; v += schrittG) {
+        markenG.push(v);
+      }
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.69, 0.31], 10, [0.64, 0.36]);
+      const sp = flach ? g.spalten(links, [1.08, 1, 0.54], 8) : g.spalten(links, [0.5, 1.08, 1, 0.5], 8);
+      const rPendel = flach ? null : sp[0];
+      const rL = sp[sp.length - 3], rT = sp[sp.length - 2], rB = sp[sp.length - 1];
+      const untenA = flach ? 22 : 32;
+
+      // ---- the pendulum: its length is l, one swing takes T ----
+      if (rPendel) {
+        const q = g.feld(rPendel, "Pendel");
+        const cx = q.x + q.b / 2, oben = q.y + 10;
+        const lang = (l / 2.35) * (q.h - 92);
+        const phi = 0.24 * Math.cos((TAU * t) / T);
+        const bx = cx + lang * Math.sin(phi), by = oben + lang * Math.cos(phi);
+        g.linie(cx - 22, oben, cx + 22, oben, F.grau, 3);
+        g.linie(cx, oben, cx, oben + lang + 14, blass(F.linieStark, 0.7), 1, [3, 3]);
+        g.linie(cx, oben, bx, by, F.blau, 2.2);
+        g.kreis(bx, by, 9, F.tinte, F.blatt, 1.5);
+        g.text("l = " + zahl(l, 3) + " m", cx, q.y + q.h - 56, { groesse: 12, farbe: F.blau, fett: true, bei: "mitte" });
+        g.text("± " + zahl(dl * 100, 1) + " cm", cx, q.y + q.h - 41, { groesse: 11, farbe: F.blau, bei: "mitte" });
+        // A small clock that fills once per swing.
+        const ux = q.x + 14, uy = q.y + q.h - 13, anteil = (((t / T) % 1) + 1) % 1;
+        g.kreis(ux, uy, 8, null, F.rot, 1.5);
+        g.ctx.beginPath();
+        g.ctx.moveTo(ux, uy);
+        g.ctx.arc(ux, uy, 8, -TAU / 4, -TAU / 4 + TAU * anteil);
+        g.ctx.closePath();
+        g.ctx.fillStyle = blass(F.rot, 0.55);
+        g.ctx.fill();
+        g.text("T = " + zahl(T) + " s", ux + 14, uy - 3, { groesse: 12, farbe: F.rot, fett: true });
+        g.text("± " + zahl(dT, 3) + " s", ux + 14, uy + 10, { groesse: 11, farbe: F.rot });
+        g.teil("pendel", rPendel);
+      }
+
+      // ---- g over l: a straight line, its slope carries Δl over to g ----
+      const qL = g.feld(rL, flach ? "g über l" : "g über l (T fest)");
+      const markenL = [];
+      for (let v = Math.ceil((l - 0.3) * 10 + 0.3) / 10; v <= l + 0.28; v += 0.1) {
+        markenL.push(Math.round(v * 10) / 10);
+      }
+      // The frame's own number format would write both axes with one decimal; g reads better whole.
+      const axL = g.achsen(qL, { x: [l - 0.3, l + 0.3], y: [G0 - R, G0 + R], xMarken: markenL, yMarken: markenG, fmt: (v) => zahl(v, markenG.indexOf(v) >= 0 ? 0 : 1), xTitel: flach ? "" : "l in m", unten: untenA, links: 30, });
+      const Y = axL.Y, pL = axL.p;
+      g.text(flach ? "g" : "g in m/s²", pL.x + 6, pL.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      if (g.ab(2)) {
+        g.rechteck(axL.X(l - dl), pL.y, axL.X(l + dl) - axL.X(l - dl), pL.h, { fuellung: blass(F.blau, 0.13) });
+        g.rechteck(pL.x, Y(G0 + a), axL.X(l + dl) - pL.x, Y(G0 - a) - Y(G0 + a), { fuellung: blass(F.blau, 0.13) });
+      }
+      g.kurve(axL, (x) => gVon(x, T), l - 0.3, l + 0.3, F.tinte, 2.2);
+      if (g.ab(2)) {
+        g.linie(axL.X(l - dl), pL.y + pL.h, axL.X(l + dl), pL.y + pL.h, F.blau, 5);
+        g.linie(pL.x, Y(G0 + a), pL.x, Y(G0 - a), F.blau, 5);
+        g.linie(axL.X(l + dl), pL.y + pL.h, axL.X(l + dl), Y(G0 + a), F.blau, 1.2, [3, 3]);
+        g.linie(axL.X(l - dl), pL.y + pL.h, axL.X(l - dl), Y(G0 - a), F.blau, 1.2, [3, 3]);
+        g.text("Δl", axL.X(l - dl) - 6, pL.y + pL.h - 8, { groesse: 12, farbe: F.blau, fett: true, bei: "rechts", hof: true });
+        g.text(flach ? "Steigung · Δl" : "Steigung · Δl = " + zahl(a), pL.x + 8, Math.max(pL.y + 26, Y(G0 + a) - 7), { groesse: 11, farbe: F.blau, fett: true, hof: true });
+        g.griff("ul", axL.X(l + dl), pL.y + pL.h, { titel: "Δl: rechtes Ende des Intervalls von l", farbe: F.blau, schritt: pL.b / 120, zieh: (px) => {
+          Bild.stelle({ ul: klemme(Math.round((axL.xVon(px) - l) * 1000) / 10, 0, 5) });
+        } });
+        g.teil("eingang-l", { x: axL.X(l - dl) - 4, y: pL.y + pL.h - 12, b: axL.X(l + dl) - axL.X(l - dl) + 8, h: 24 });
+        g.teil("ausgang-l", { x: pL.x - 8, y: Y(G0 + a) - 4, b: 20, h: Y(G0 - a) - Y(G0 + a) + 8 });
+      }
+      g.kreis(axL.X(l), Y(G0), 5, F.tinte, F.blatt, 1.5);
+      g.teil("kurve-l", rL);
+
+      // ---- g over T: a curve, the tangent carries ΔT over to g ----
+      const qT = g.feld(rT, flach ? "g über T" : "g über T (l fest)");
+      const markenT = [];
+      for (let v = Math.ceil((T - 0.4) * 5 + 0.2) / 5; v <= T + 0.38; v += 0.2) {
+        markenT.push(Math.round(v * 10) / 10);
+      }
+      const axT = g.achsen(qT, { x: [T - 0.4, T + 0.4], y: [G0 - R, G0 + R], xMarken: markenT, xTitel: flach ? "" : "T in s", unten: untenA, links: 12, fmt: (v) => zahl(v, 1) });
+      const pT = axT.p;
+      markenG.forEach((v) => {
+        g.linie(pT.x, Y(v), pT.x + pT.b, Y(v), blass(F.linieStark, 0.3), 1);
+      });
+      if (g.ab(3)) {
+        g.rechteck(axT.X(T - dT), pT.y, axT.X(T + dT) - axT.X(T - dT), pT.h, { fuellung: blass(F.rot, 0.13) });
+        g.rechteck(pT.x, Y(G0 + b), axT.X(T + dT) - pT.x, Y(G0 - b) - Y(G0 + b), { fuellung: blass(F.rot, 0.13) });
+      }
+      g.kurve(axT, (x) => gVon(l, x), T - 0.4, T + 0.4, F.tinte, 2.2);
+      if (g.ab(3)) {
+        g.ausschnitt(pT, () => {
+          g.linie(axT.X(T - 0.4), Y(G0 - 0.4 * nachT), axT.X(T + 0.4), Y(G0 + 0.4 * nachT), F.rot, 1.8);
+        });
+        // Grey: where the curve itself sends the ends of the interval. Far from the tangent's
+        // ends only when ΔT is no longer small against T.
+        if (kurveHoch - b > 0.03 * R) {
+          g.ausschnitt({ x: pT.x - 9, y: pT.y, b: pT.b + 9, h: pT.h }, () => {
+            g.linie(axT.X(T - dT), Y(G0 + kurveHoch), pT.x - 6, Y(G0 + kurveHoch), F.grau, 1.2, [2, 3]);
+            g.linie(axT.X(T + dT), Y(G0 - kurveTief), pT.x - 6, Y(G0 - kurveTief), F.grau, 1.2, [2, 3]);
+            g.linie(pT.x - 6, Y(G0 + kurveHoch), pT.x - 6, Y(G0 - kurveTief), F.grau, 2.5);
+            g.kreis(axT.X(T - dT), Y(G0 + kurveHoch), 3, F.grau);
+            g.kreis(axT.X(T + dT), Y(G0 - kurveTief), 3, F.grau);
+          });
+          g.teil("kurve-wahr", { x: pT.x - 12, y: Math.max(pT.y, Y(G0 + kurveHoch)), b: 14, h: Y(G0 - kurveTief) - Math.max(pT.y, Y(G0 + kurveHoch)) });
+        }
+        g.linie(axT.X(T - dT), pT.y + pT.h, axT.X(T + dT), pT.y + pT.h, F.rot, 5);
+        g.linie(pT.x, Y(G0 + b), pT.x, Y(G0 - b), F.rot, 5);
+        g.linie(axT.X(T - dT), pT.y + pT.h, axT.X(T - dT), Y(G0 + b), F.rot, 1.2, [3, 3]);
+        g.linie(axT.X(T + dT), pT.y + pT.h, axT.X(T + dT), Y(G0 - b), F.rot, 1.2, [3, 3]);
+        g.text("ΔT", axT.X(T - dT) - 6, pT.y + pT.h - 8, { groesse: 12, farbe: F.rot, fett: true, bei: "rechts", hof: true });
+        g.text(flach ? "Tangente" : "|Steigung| · ΔT = " + zahl(b), pT.x + pT.b - 4, pT.y + 12, { groesse: 11, farbe: F.rot, fett: true, bei: "rechts", hof: true });
+        g.griff("ut", axT.X(T + dT), pT.y + pT.h, { titel: "ΔT: rechtes Ende des Intervalls von T", farbe: F.rot, schritt: pT.b / 80, zieh: (px) => {
+          Bild.stelle({ ut: klemme(Math.round((axT.xVon(px) - T) * 500) / 500, 0, 0.2) });
+        } });
+        g.teil("tangente", { x: axT.X(T) - 14, y: Y(G0) - 14, b: 28, h: 28 });
+        g.teil("eingang-t", { x: axT.X(T - dT) - 4, y: pT.y + pT.h - 12, b: axT.X(T + dT) - axT.X(T - dT) + 8, h: 24 });
+        g.teil("ausgang-t", { x: pT.x - 8, y: Math.max(pT.y, Y(G0 + b) - 4), b: 20, h: Math.min(pT.h, Y(G0 - b) - Y(G0 + b) + 8) });
+      }
+      g.kreis(axT.X(T), Y(G0), 5, F.tinte, F.blatt, 1.5);
+      g.teil("kurve-t", rT);
+
+      // ---- the contributions side by side on the same g axis ----
+      const qB = g.feld(rB, g.ab(4) ? "Beiträge" : "");
+      if (g.ab(4)) {
+        const balken = [
+          { halb: a, farbe: F.blau, name: "l" },
+          { halb: b, farbe: F.rot, name: "T" },
+          { halb: dg, farbe: F.violett, name: "Δg" },
+        ];
+        if (g.ab(5)) {
+          balken.push({ halb: dgMax, farbe: F.ocker, name: "max" });
+        }
+        const feldB = { x: qB.x, y: pL.y, b: qB.b, h: pL.h };
+        g.linie(feldB.x, Y(G0), feldB.x + feldB.b, Y(G0), blass(F.grau, 0.8), 1, [3, 3]);
+        const platz = feldB.b / 4, dick = klemme(platz * 0.5, 8, 18);
+        balken.forEach((e, i) => {
+          const x = feldB.x + platz * (i + 0.5);
+          const y1 = Math.max(feldB.y, Y(G0 + e.halb)), y2 = Math.min(feldB.y + feldB.h, Y(G0 - e.halb));
+          g.rechteck(x - dick / 2, y1, dick, Math.max(2, y2 - y1), { fuellung: blass(e.farbe, 0.8), r: 2 });
+          g.text(e.name, x, feldB.y + feldB.h + 15, { groesse: 12, farbe: e.farbe, fett: true, bei: "mitte" });
+          if (platz >= 27 && y1 - 6 > feldB.y + 8) {
+            g.text(zahl(e.halb), x, y1 - 6, { groesse: 11, farbe: e.farbe, bei: "mitte" });
+          }
+        });
+        g.teil("beitraege", rB);
+      }
+
+      // ---- adding in quadrature: the contributions are the legs of a right triangle ----
+      const [rDreieck, rAnteil] = g.zeilen(rechts, [0.6, 0.4], 8);
+      const w = g.feld(rDreieck, g.ab(4) ? "Beiträge quadratisch addieren" : "");
+      if (g.ab(4)) {
+        const balkenH = g.ab(5) ? (flach ? 40 : 62) : 0;
+        const dr = { x: w.x + 8, y: w.y + 18, b: w.b - 64, h: w.h - 44 - balkenH };
+        const s = Math.min(dr.b / Math.max(a, 1e-6), dr.h / Math.max(b, 1e-6), 4000);
+        const x0 = dr.x + (dr.b - a * s) / 2, y0 = dr.y + dr.h - (dr.h - b * s) / 2;
+        const x1 = x0 + a * s, y1 = y0 - b * s;
+        if (a * s > 10 && b * s > 10) {
+          g.zug([[x1 - 9, y0], [x1 - 9, y0 - 9], [x1, y0 - 9]], F.grau, 1);
+        }
+        g.linie(x0, y0, x1, y0, F.blau, 4);
+        g.linie(x1, y0, x1, y1, F.rot, 4);
+        g.linie(x0, y0, x1, y1, F.violett, 4);
+        g.text(zahl(a), (x0 + x1) / 2, y0 + 15, { groesse: 12, farbe: F.blau, fett: true, bei: "mitte" });
+        g.text(zahl(b), x1 + 7, (y0 + y1) / 2, { groesse: 12, farbe: F.rot, fett: true, grund: "mitte" });
+        g.text("Δg = " + zahl(dg), Math.min((x0 + x1) / 2 - 8, x1 - 14), (y0 + y1) / 2 - 8, { groesse: 12, farbe: F.violett, fett: true, bei: "rechts", hof: true });
+        g.teil("dreieck", { x: w.x, y: w.y, b: w.b, h: w.h - balkenH });
+        if (g.ab(5)) {
+          // Laid end to end, the same two contributions give the largest possible error.
+          const by = w.y + w.h - balkenH + 8, breit = w.b - 16, m = breit / Math.max(dgMax, 1e-6), hh = flach ? 9 : 12;
+          g.rechteck(w.x + 8, by, a * m, hh, { fuellung: F.blau });
+          g.rechteck(w.x + 8 + a * m, by, b * m, hh, { fuellung: F.rot });
+          g.rechteck(w.x + 8, by + hh + 4, dg * m, hh, { fuellung: F.violett });
+          if (!flach) {
+            g.text("linear addiert: Δg_max = " + zahl(dgMax), w.x + 8, by + 2 * hh + 20, { groesse: 12, farbe: F.ocker, fett: true });
+            g.text("quadratisch: Δg = " + zahl(dg), w.x + w.b - 8, by + 2 * hh + 20, { groesse: 12, farbe: F.violett, fett: true, bei: "rechts" });
+          } else {
+            g.text("max " + zahl(dgMax), w.x + 8, by + 2 * hh + 15, { groesse: 11, farbe: F.ocker, fett: true });
+            g.text("Δg " + zahl(dg), w.x + w.b - 8, by + 2 * hh + 15, { groesse: 11, farbe: F.violett, fett: true, bei: "rechts" });
+          }
+          g.teil("groesstfehler", { x: w.x, y: by - 4, b: w.b, h: balkenH - 4 });
+        }
+      }
+
+      // ---- which quantity dominates: shares of Δg², and the result ----
+      const v = g.feld(rAnteil, g.ab(6) ? "Anteile an Δg²" : "");
+      if (g.ab(6)) {
+        const anteilL = dg > 0 ? (a * a) / (dg * dg) : 0, breit = v.b - 4, hh = flach ? 12 : 18;
+        if (dg > 0) {
+          g.rechteck(v.x + 2, v.y + 2, breit * anteilL, hh, { fuellung: F.blau });
+          g.rechteck(v.x + 2 + breit * anteilL, v.y + 2, breit * (1 - anteilL), hh, { fuellung: F.rot });
+        } else {
+          g.rechteck(v.x + 2, v.y + 2, breit, hh, { fuellung: F.feld, rand: F.linie });
+        }
+        g.text("l: " + zahl(100 * anteilL, 0) + " %", v.x + 2, v.y + hh + 18, { groesse: 12, farbe: F.blau, fett: true });
+        g.text("T: " + zahl(100 * (dg > 0 ? 1 - anteilL : 0), 0) + " %", v.x + v.b - 2, v.y + hh + 18, { groesse: 12, farbe: F.rot, fett: true, bei: "rechts" });
+        const gross = Math.max(a, b);
+        if (v.h > 84 && gross > 0) {
+          g.text("größter Beitrag allein: " + zahl(gross), v.x + 2, v.y + hh + 40, { groesse: 11, farbe: F.grau });
+          g.text("mit dem kleineren: " + zahl(dg) + " (+" + zahl(100 * (dg / gross - 1), 0) + " %)", v.x + 2, v.y + hh + 55, { groesse: 11, farbe: F.grau });
+        }
+        g.text("g = (" + zahl(G0) + " ± " + zahl(dg) + ") m/s²", v.x + 2, v.y + v.h - 3, { groesse: flach ? 12 : 14, farbe: F.violett, fett: true });
+        g.teil("anteile", rAnteil);
+        g.teil("ergebnis", { x: v.x, y: v.y + v.h - 20, b: v.b, h: 22 });
+      }
+
+      // ---- formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const ableitL = farbTex(F.blau, "\\frac{\\partial g}{\\partial l} = \\frac{4\\pi^2}{T^2} = " + zahlTex(nachL) + "\\,\\mathrm{s^{-2}}");
+      const ableitT = farbTex(F.rot, "\\frac{\\partial g}{\\partial T} = -\\frac{8\\pi^2\\, l}{T^3} = " + zahlTex(nachT) + "\\,\\mathrm{\\tfrac{m}{s^3}}");
+      if (g.ab(4)) {
+        Bild.formel("#formel", farbTex(F.violett, "\\Delta g") + " = \\sqrt{\\left(" + farbTex(F.blau, "\\tfrac{\\partial g}{\\partial l}\\,\\Delta l") + "\\right)^2 + \\left(" + farbTex(F.rot, "\\tfrac{\\partial g}{\\partial T}\\,\\Delta T") + "\\right)^2}"
+          + " = \\sqrt{" + farbTex(F.blau, "(" + zahlTex(nachL) + "\\cdot " + zahlTex(dl, 3) + ")^2") + " + " + farbTex(F.rot, "(" + zahlTex(Math.abs(nachT)) + "\\cdot " + zahlTex(dT, 3) + ")^2") + "} = "
+          + farbTex(F.violett, zahlTex(dg) + "\\,\\mathrm{\\tfrac{m}{s^2}}"));
+      } else if (g.ab(3)) {
+        Bild.formel("#formel", ableitL + ",\\quad " + ableitT);
+      } else {
+        Bild.formel("#formel", ableitL);
+      }
+      Bild.text("#wert-max", "Größtfehler: " + zahl(a) + " + " + zahl(b) + " = " + zahl(dgMax));
+      // For a product of powers the same law reads in relative uncertainties: Δl/l and 2·ΔT/T.
+      Bild.text("#wert-relativ", "relativ: √(" + zahl((100 * dl) / l, 1) + "² + " + zahl((200 * dT) / T, 1) + "²) % = " + zahl((100 * dg) / G0, 1) + " %");
+    },
+  });
+
+  Erklaer.regler("ul", { titel: "$\\Delta l$", von: 0, bis: 5, wert: 2, schritt: 0.1, einheit: "cm" }, (v) => {
+    dl = v / 100;
+    bild.neu();
+  });
+  Erklaer.regler("ut", { titel: "$\\Delta T$", von: 0, bis: 0.2, wert: 0.05, schritt: 0.002, einheit: "s" }, (v) => {
+    dT = v;
+    bild.neu();
+  });
+  Erklaer.regler("t", { titel: "$T$", von: 1.2, bis: 3, wert: 2, schritt: 0.05, einheit: "s" }, (v) => {
+    T = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

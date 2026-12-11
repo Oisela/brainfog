@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GefuehrtApi, GefuehrtStand, TutorSitzungZeile } from "./api";
+import { useTutorStartOffen } from "../frei/belegt";
 import { sitzungswahl } from "../sitzungswahl";
 import { lektionFenster } from "../../brett/lektion";
 import { MitTutor } from "./MitTutor";
@@ -185,6 +186,27 @@ describe("frühere Chats auf der Seite Tutor", () => {
 
     expect(befohlen("tutor_frei_loeschen")).toEqual([["tutor_frei_loeschen", { id: "C1" }]]);
     expect(ort.textContent).not.toContain("Was ist ein Gitter?");
+  });
+
+  it("does not request the redundant Hans start card while /sitzung (Einstieg) is open (#1732)", async () => {
+    let offen = false;
+    function Beobachter() {
+      offen = useTutorStartOffen();
+      return null;
+    }
+    ort = document.createElement("div");
+    document.body.append(ort);
+    wurzel = createRoot(ort);
+    await act(async () =>
+      wurzel.render(
+        <>
+          <MitTutor api={api()} />
+          <Beobachter />
+        </>,
+      ),
+    );
+    expect(ort.querySelector(".tutor-start")).not.toBeNull();
+    expect(offen).toBe(false);
   });
 
   it("verdeckt interne Karten-Verbesserungs-Aufträge in imGespraech und Frühere Sitzungen (#1726)", async () => {

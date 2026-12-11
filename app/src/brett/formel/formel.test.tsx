@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Karte } from "../karten";
 import { tempo } from "../tempo";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../../tutor/anfrage";
-import { FORMEL_DAUER, FormelSpiel } from "./Rechenzeile";
+import { FORMEL_DAUER, FormelSpiel, RechnungWaechst } from "./Rechenzeile";
 import { bausteine, gesetzt, umformung } from "./umformung";
+import { bilder, MITTE, seitenTex, stuecke, zeilenAkte } from "./tippen";
+import { formelWahl } from "./wahl";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,6 +27,15 @@ describe("bausteine", () => {
       String.raw`\begin{pmatrix}1\\2\end{pmatrix}`,
       "x",
     ]);
+  });
+  it("keeps a size command with its delimiter and \\limits with its operator, so every frame sets", () => {
+    expect(bausteine(String.raw`\big( x \Bigr] \sum\limits_{i=1}^n a_i`)).toEqual([String.raw`\big(`, "x", String.raw`\Bigr]`, String.raw`\sum\limits_{i=1}^n`, "a_i"]);
+    const a = stuecke(String.raw`\Big[ x \Big]`, String.raw`\sum\limits_{i} a_i`), b = stuecke(String.raw`\big( 2x \big)`, String.raw`\prod\nolimits_{i} a_i`);
+    for (const stil of ["cursor", "blend"] as const)
+      for (const bild of bilder(a, zeilenAkte(a, b), stil)) {
+        const m = bild.tok.indexOf(MITTE);
+        for (const [von, bis] of [[0, m], [m + 1, bild.tok.length]]) expect(gesetzt("\\displaystyle " + seitenTex(bild, von, bis), "umformung")).not.toBeNull();
+      }
   });
   it("ends on anything, also on what does not close, and loses nothing", () => {
     for (const kaputt of ["{a", String.raw`\left( a`, String.raw`\begin{x} a`, "a^", "\\", String.raw`\frac{1}{`, "}", "a__", String.raw`\right) \end`]) {
@@ -102,11 +113,11 @@ describe("Kachel Rechnung", () => {
     act(async () => root.render(<FormelSpiel.Provider value={spiel && { kachel: el.id, ...spiel }}><Karte el={el} /></FormelSpiel.Provider>));
   // In small slices: each phase sets its timer only once the one before has run out.
   const vor = async (ms: number) => {
-    for (let t = 0; t < ms; t += 50) await act(async () => vi.advanceTimersByTime(50));
+    for (let t = 0; t < ms; t += 10) await act(async () => vi.advanceTimersByTime(10));
   };
   const reihe = (n: number) => box.querySelector<HTMLElement>(`[data-id="R1"] [data-zeile="${n}"]`)!;
   const tex = (n: HTMLElement) => [...n.querySelectorAll("annotation")].map((a) => a.textContent);
-  const BEWEGT = ".f-weg, .f-neu, .tippt, .verborgen, .brett-rz-cursor";
+  const BEWEGT = ".f-sel, .f-del, .f-neu, .f-caret, .verborgen, .spielt";
 
   it("sets every line at its sign, with its note, findable for the tutor's signs", async () => {
     await zeige(R);
@@ -121,21 +132,38 @@ describe("Kachel Rechnung", () => {
     expect(tex(reihe(0))[1]).toBe("=");
     expect(tex(reihe(2))[1]).toBe(String.raw`\approx`);
     expect(reihe(1).querySelector(".brett-rz-w")!.textContent).toBe("E vors Integral");
+    // The result, doubly underlined: the last line, once nothing writes in the tile.
+    expect([0, 1, 2].map((n) => reihe(n).classList.contains("ergebnis"))).toEqual([false, false, true]);
+    // Not while a block still holds lines of this calculation back: that line is no result yet.
+    await act(async () => root.render(<RechnungWaechst.Provider value={new Set(["R1"])}><Karte el={R} /></RechnungWaechst.Provider>));
+    expect(box.querySelector(".ergebnis")).toBeNull();
+    await zeige(R);
     // The term mark stays in the markup; nothing of the engine's own marks is left.
     expect(reihe(1).querySelector(".t-e")).not.toBeNull();
     expect(kachel.querySelector(BEWEGT + ", .katex-error")).toBeNull();
   });
 
-  it("types the first line: left side, sign, right side", async () => {
+  it("types the first line with the cursor: left side, then the sign, then the right side", async () => {
     await zeige(bis(1), { zeile: 0, schritt: "B:1" });
-    const sichtbar = () => ["l", "q", "r"].map((c) => !reihe(0).querySelector(`.brett-rz-${c}`)!.classList.contains("verborgen"));
-    expect(sichtbar()).toEqual([true, false, false]);
-    expect(reihe(0).querySelector(".brett-rz-l")!.classList.contains("tippt")).toBe(true);
-    await vor(1000);
-    expect(sichtbar()).toEqual([true, true, true]);
-    expect(reihe(0).querySelector(".brett-rz-r")!.classList.contains("tippt")).toBe(true);
+    await vor(100);
+    expect(reihe(0).querySelector(".f-caret")).not.toBeNull();
+    expect(reihe(0).querySelector(".brett-rz-q")!.classList.contains("verborgen")).toBe(true);
+    await vor(FORMEL_DAUER * 0.8);
+    expect(reihe(0).querySelector(".brett-rz-q")!.classList.contains("verborgen")).toBe(false);
+    expect(reihe(0).querySelector(".brett-rz-r .f-neu")).not.toBeNull();
     await vor(FORMEL_DAUER);
     expect(reihe(0).querySelector(BEWEGT)).toBeNull();
+  });
+
+  it("takes the cursor where a term goes over to the other side", async () => {
+    const r = { ...R, zeilen: [{ links: "$2x + 3$", rechts: "$7$" }, { links: "$2x$", rechts: "$7 - 3$", warum: "$-3$" }] } as BrettLiegend;
+    await zeige(r, { zeile: 1, schritt: "B:2" });
+    const gesehen = new Set<string>();
+    for (let t = 0; t < FORMEL_DAUER; t += 50) {
+      await vor(50);
+      for (const k of ["f-sel", "f-del", "f-neu", "f-caret"]) if (reihe(1).querySelector("." + k)) gesehen.add(k);
+    }
+    expect([...gesehen].sort()).toEqual(["f-caret", "f-neu", "f-sel"]);
   });
 
   it("writes a new line as the one above and changes it there; the old lines stay", async () => {
@@ -143,27 +171,64 @@ describe("Kachel Rechnung", () => {
     // The line above stands untouched, the new one starts as its copy.
     expect(tex(reihe(0))[0]).toBe(String.raw`\displaystyle \oint \vec E\cdot d\vec A`);
     expect(reihe(0).querySelector(BEWEGT)).toBeNull();
-    expect(reihe(1).querySelector(".f-weg")).not.toBeNull();
-    expect(reihe(1).querySelector(".f-neu, .t-e")).toBeNull();
-    await vor(FORMEL_DAUER / 2);
-    expect(reihe(1).querySelector(".f-neu")).not.toBeNull();
-    expect(reihe(1).querySelector(".f-weg")).toBeNull();
-    await vor(FORMEL_DAUER);
+    expect(reihe(1).classList.contains("spielt")).toBe(true);
+    expect(reihe(1).querySelector(".t-e")).toBeNull();
+    const gesehen = new Set<string>();
+    for (let t = 0; t < FORMEL_DAUER; t += 50) {
+      await vor(50);
+      for (const k of ["f-sel", "f-del", "f-neu", "f-caret"]) if (reihe(1).querySelector("." + k)) gesehen.add(k);
+    }
+    // "E vors Integral" replaces in place: what goes is marked and goes, what comes is new.
+    expect(gesehen.has("f-neu") && (gesehen.has("f-sel") || gesehen.has("f-del"))).toBe(true);
+    await vor(500);
     expect(reihe(1).querySelector(BEWEGT)).toBeNull();
     expect(tex(reihe(1))[0]).toBe(String.raw`\displaystyle \htmlClass{t-e}{E} \oint dA`);
+  });
+
+  it("fades what goes red and what comes blue when the style says so", async () => {
+    formelWahl.setzeStil("blend");
+    try {
+      await zeige(bis(2), { zeile: 1, schritt: "B:2" });
+      expect(reihe(1).classList.contains("blend")).toBe(true);
+      const gesehen = new Set<string>();
+      for (let t = 0; t < FORMEL_DAUER; t += 50) {
+        await vor(50);
+        for (const k of ["f-sel", "f-del", "f-neu", "f-caret"]) if (reihe(1).querySelector("." + k)) gesehen.add(k);
+      }
+      expect(gesehen.has("f-caret")).toBe(false);
+      expect(gesehen.has("f-del") && gesehen.has("f-neu")).toBe(true);
+    } finally {
+      formelWahl.setzeStil("auto");
+    }
+  });
+
+  it("leaves out the in-between steps with the detail kurz; the next line comes from the one before", async () => {
+    const mit = { ...R, zeilen: [R.zeilen[0], { ...R.zeilen[1], ausfuehrlich: true }, R.zeilen[2]] } as BrettLiegend;
+    formelWahl.setzeDetail("kurz");
+    try {
+      await zeige(mit);
+      expect(box.querySelectorAll("[data-zeile]").length).toBe(2);
+      expect(box.querySelector('[data-zeile="1"]')).toBeNull();
+      // No empty rows below: the height counts the lines shown.
+      expect(box.querySelector<HTMLElement>('[data-id="R1"]')!.style.minHeight).toBe("110px");
+    } finally {
+      formelWahl.setzeDetail("voll");
+    }
+    await zeige(mit);
+    expect(box.querySelectorAll("[data-zeile]").length).toBe(3);
   });
 
   it("shows the old sign until the line changes", async () => {
     await zeige(R, { zeile: 2, schritt: "B:3" });
     expect(tex(reihe(2))[1]).toBe("=");
-    await vor(FORMEL_DAUER);
+    await vor(FORMEL_DAUER + 500);
     expect(tex(reihe(2))[1]).toBe(String.raw`\approx`);
   });
 
   it("runs by the tempo", async () => {
     tempo.setze(2);
     await zeige(bis(2), { zeile: 1, schritt: "B:2" });
-    await vor(FORMEL_DAUER / 2);
+    await vor(FORMEL_DAUER / 2 + 500);
     expect(reihe(1).querySelector(BEWEGT)).toBeNull();
   });
 
@@ -195,7 +260,7 @@ describe("Kachel Rechnung", () => {
     expect(kennungen[0]).toBe("R1");
     // The line after a broken one has nothing to start from: it is typed.
     await zeige(kaputt, { zeile: 2, schritt: "B:3" });
-    expect(reihe(2).querySelector(".tippt")).not.toBeNull();
+    expect(reihe(2).querySelector(".f-caret")).not.toBeNull();
     expect(vorlagen.length).toBe(1);
   });
 

@@ -1,0 +1,320 @@
+<!--
+  Lineare Abbildung der Ebene: x ↦ A x mit einer 2×2-Matrix A. Links die Urbild-Ebene, rechts die Bild-Ebene
+  im selben Maßstab.
+  Bedienung: Der Lernende zieht links die Spitze von x und rechts die Spitzen von v₁ = A e₁ und v₂ = A e₂
+  (Maus, Finger oder Pfeiltasten, Umschalt = fein). v₁ und v₂ sind die Spalten von A. Die Regler a11, a12,
+  a21, a22 (Einträge von A) und x1, x2 folgen den Griffen; der Tutor stellt und liest alles über sie.
+  Farben (eine Größe, eine Farbe): e₁ und sein Bild v₁ blau, e₂ und sein Bild v₂ rot (auch die Gitterlinien
+  in diese Richtungen), x und A x Tinte, die Figur ocker, Ker A türkis (nur links), Im A grün (nur rechts).
+  Schritte: 1 Urbild-Ebene mit Gitter, e₁, e₂, Figur „F“ und x; 2 die Bilder v₁, v₂ der Basisvektoren und die
+  Matrix mit farbigen Spalten; 3 verformtes Gitter und Bild der Figur (vorher fragen: wohin geht das F?);
+  4 x = x₁e₁ + x₂e₂ wird zu A x = x₁v₁ + x₂v₂ (derselbe Weg in beiden Ebenen) und die Formel mit Zahlen;
+  5 Rang, Kern, Bild und Dimensionsformel als Sätze; 6 Ker A und Im A im Bild (bei Rang 1 zwei Geraden,
+  dazu x + Ker A: alle Punkte darauf haben dasselbe Bild).
+  Gegenfälle (erst fragen, dann stellen): „Drehung“ (Längen und Winkel bleiben), „Scherung“ (e₁ bleibt,
+  e₂ kippt), „Spiegelung“ (das F wird seitenverkehrt), „Streckung“ (Achsen verschieden gedehnt),
+  „Projektion“ (Grenzfall Rang 1: die Ebene fällt auf eine Gerade; ab Schritt 6 Kern und Bild).
+-->
+<h2 class="bild-titel">
+  Lineare Abbildung und Matrix
+  <span class="bild-unter">$x \mapsto A\,x$, Spalten von $A$: $v_j = A\,e_j$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"a11": 0.8, "a12": -0.6, "a21": 0.6, "a22": 0.8}'>Drehung</button>
+    <button type="button" data-fall='{"a11": 1, "a12": 1, "a21": 0, "a22": 1}'>Scherung</button>
+    <button type="button" data-fall='{"a11": 0, "a12": 1, "a21": 1, "a22": 0}'>Spiegelung</button>
+    <button type="button" data-fall='{"a11": 1.5, "a12": 0, "a21": 0, "a22": 0.5}'>Streckung</button>
+    <button type="button" data-fall='{"a11": 0.8, "a12": 0.4, "a21": 0.4, "a22": 0.2}'>Projektion</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Urbild-Ebene mit ziehbarem Vektor x und Bild-Ebene mit den ziehbaren Spalten der Matrix, verformtem Gitter und A x"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-rang" id="wert-rang"></span>
+  <span data-schritt="5" data-teil="wert-dim" id="wert-dim"></span>
+  <span data-schritt="5" data-teil="wert-art" id="wert-art"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // RY: half height of both planes in units; XMAX, AMAX: how far a handle may go.
+  const RY = 3.3, XMAX = 2, AMAX = 2;
+  // Rows of A; the columns are the images of e1 and e2.
+  let A = [[1.5, -0.5], [0.5, 1]];
+  let x = [1.5, 1];
+  // An "F": no symmetry, so a reflection shows at once. It sits beside the unit vectors, not on them.
+  const FIGUR = [[-1.3, 0.3], [-1, 0.3], [-1, 0.9], [-0.5, 0.9], [-0.5, 1.2], [-1, 1.2], [-1, 1.5], [-0.3, 1.5], [-0.3, 1.8], [-1.3, 1.8]];
+  // Handles and sliders share one raster of a tenth, so the formula can be checked in the head.
+  const rund = (v, max) => klemme(Math.round(v * 10) / 10, -max, max);
+  const hundertstel = (v) => Math.round(v * 100) / 100 + 0;
+  const mal = (p) => [A[0][0] * p[0] + A[0][1] * p[1], A[1][0] * p[0] + A[1][1] * p[1]];
+  // Numbers without trailing zeros: 1,5 and 1, not 1,50 and 1,00.
+  const stellen = (v) => {
+    const n = Math.round(Math.abs(v) * 100);
+    return n % 100 === 0 ? 0 : n % 10 === 0 ? 1 : 2;
+  };
+  const kurz = (v) => zahl(hundertstel(v), stellen(v));
+  const kurzTex = (v) => zahlTex(hundertstel(v), stellen(v));
+  const paar = (v) => "(" + kurz(v[0]) + "; " + kurz(v[1]) + ")";
+  // A direction with small numbers for the readout: smallest part 1, first part positive.
+  const schoen = (v) => {
+    const teile = v.map(Math.abs).filter((q) => q > 1e-9);
+    const m = Math.min(...teile), vz = (Math.abs(v[0]) > 1e-9 ? v[0] : v[1]) < 0 ? -1 : 1;
+    return v.map((q) => hundertstel((vz * q) / m));
+  };
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const v1 = [A[0][0], A[1][0]], v2 = [A[0][1], A[1][1]], ax = mal(x);
+      const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
+      const rang = Math.abs(det) > 1e-6 ? 2 : Math.hypot(...v1, ...v2) > 1e-9 ? 1 : 0;
+      // Rank 1: the kernel is orthogonal to the row that is not zero, the image is spanned by a column.
+      const zeile = Math.hypot(A[0][0], A[0][1]) > 1e-9 ? A[0] : A[1];
+      const kern = rang === 1 ? [-zeile[1], zeile[0]] : [0, 0];
+      const spann = rang === 1 ? (Math.hypot(...v1) > 1e-9 ? v1 : v2) : [0, 0];
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [1, 1], 10);
+      const eu = g.feld(links, ""), eb = g.feld(rechts, "");
+      // One scale for both planes: only then lengths and areas can be compared across.
+      const s = Math.min(eu.h, eb.h, eu.b, eb.b) / (2 * RY);
+      const ebene = (e) => {
+        const cx = e.x + e.b / 2, cy = e.y + e.h / 2 + 6;
+        return { e: e, cx: cx, cy: cy, X: (v) => cx + v * s, Y: (v) => cy - v * s, P: (p) => [cx + p[0] * s, cy - p[1] * s] };
+      };
+      const U = ebene(eu), B = ebene(eb);
+
+      const grund = (E) => {
+        const e = E.e, nx = Math.floor(e.b / s / 2), ny = Math.floor(e.h / s / 2) + 1;
+        g.ausschnitt(e, () => {
+          for (let k = -nx; k <= nx; k++) {
+            g.linie(E.X(k), e.y, E.X(k), e.y + e.h, blass(F.linieStark, 0.3), 1);
+          }
+          for (let k = -ny; k <= ny; k++) {
+            g.linie(e.x, E.Y(k), e.x + e.b, E.Y(k), blass(F.linieStark, 0.3), 1);
+          }
+          g.pfeil(e.x, E.cy, e.x + e.b, E.cy, F.grau, 1.2, 8);
+          g.pfeil(E.cx, e.y + e.h, E.cx, e.y, F.grau, 1.2, 8);
+        });
+      };
+      // Tick numbers come after the lattice, so its lines do not run through them.
+      const zahlen = (E) => {
+        const e = E.e;
+        g.ausschnitt(e, () => {
+          for (let k = -3; k <= 3; k++) {
+            if (k !== 0 && Math.abs(k) * s < e.b / 2 - 14) {
+              g.text(zahl(k, 0), E.X(k), E.cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+            }
+            if (k !== 0 && Math.abs(k) * s < e.h / 2 - 12) {
+              g.text(zahl(k, 0), E.cx - 7, E.Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+            }
+          }
+        });
+      };
+      // The lattice of two directions: lines along u through the multiples of w, and the other way round.
+      const gitter = (E, u, w) => {
+        g.ausschnitt(E.e, () => {
+          for (let k = -6; k <= 6; k++) {
+            g.linie(E.X(k * w[0] - 14 * u[0]), E.Y(k * w[1] - 14 * u[1]), E.X(k * w[0] + 14 * u[0]), E.Y(k * w[1] + 14 * u[1]), blass(F.blau, 0.38), 1.2);
+            g.linie(E.X(k * u[0] - 14 * w[0]), E.Y(k * u[1] - 14 * w[1]), E.X(k * u[0] + 14 * w[0]), E.Y(k * u[1] + 14 * w[1]), blass(F.rot, 0.38), 1.2);
+          }
+        });
+      };
+      const figur = (E, f) => {
+        const punkte = FIGUR.map((p) => E.P(f(p)));
+        g.ausschnitt(E.e, () => g.zug(punkte, F.ocker, 1.6, { zu: true, fuellung: blass(F.ocker, 0.32) }));
+        const xs = punkte.map((p) => p[0]), ys = punkte.map((p) => p[1]);
+        const x0 = klemme(Math.min(...xs), E.e.x, E.e.x + E.e.b - 14), y0 = klemme(Math.min(...ys), E.e.y, E.e.y + E.e.h - 14);
+        return { x: x0, y: y0, b: Math.max(14, Math.min(Math.max(...xs), E.e.x + E.e.b) - x0), h: Math.max(14, Math.min(Math.max(...ys), E.e.y + E.e.h) - y0) };
+      };
+      // x1 times the first direction, then x2 times the second: the same walk in both planes.
+      const weg = (E, u, w) => {
+        const m = [x[0] * u[0], x[0] * u[1]], z = [m[0] + x[1] * w[0], m[1] + x[1] * w[1]];
+        g.ausschnitt(E.e, () => {
+          g.linie(E.cx, E.cy, E.X(m[0]), E.Y(m[1]), blass(F.blau, 0.55), 6);
+          g.linie(E.X(m[0]), E.Y(m[1]), E.X(z[0]), E.Y(z[1]), blass(F.rot, 0.55), 6);
+          g.kreis(E.X(m[0]), E.Y(m[1]), 3.5, F.grau, F.blatt, 1.2);
+        });
+      };
+      const pfeil = (E, v, farbe, breite) => g.ausschnitt(E.e, () => g.pfeil(E.cx, E.cy, E.X(v[0]), E.Y(v[1]), farbe, breite || 3, 11));
+      // A name beside the tip and clear of the handle on it, pushed back into the field at its edge.
+      // seite 0 sets it beyond the tip, +1 to the left of the arrow, -1 to its right: two parallel
+      // columns then keep their names apart.
+      const name = (E, text, v, farbe, abstand, seite) => {
+        const l = Math.hypot(v[0], v[1]) || 1, e = E.e;
+        const d = seite ? [(-seite * v[1]) / l, (seite * v[0]) / l] : [v[0] / l, v[1] / l];
+        g.marke(text, klemme(E.X(v[0]) + d[0] * abstand, e.x + 14, e.x + e.b - 14), klemme(E.Y(v[1]) - d[1] * abstand + 5, e.y + 14, e.y + e.h - 4), { groesse: 13, farbe: farbe, fett: true, kursiv: true, hof: true, bei: "mitte" });
+      };
+      const ort = (E, v) => ({ x: klemme(E.X(v[0]), E.e.x + 11, E.e.x + E.e.b - 11) - 11, y: klemme(E.Y(v[1]), E.e.y + 11, E.e.y + E.e.h - 11) - 11, b: 22, h: 22 });
+      // A line through `durch` along `richtung`, long enough to leave the field on both sides.
+      const gerade = (E, durch, richtung, farbe, breite, strich) => {
+        const l = Math.hypot(richtung[0], richtung[1]), d = [(richtung[0] / l) * 14, (richtung[1] / l) * 14];
+        g.ausschnitt(E.e, () => g.linie(E.X(durch[0] - d[0]), E.Y(durch[1] - d[1]), E.X(durch[0] + d[0]), E.Y(durch[1] + d[1]), farbe, breite, strich));
+      };
+      // Where a line through the origin leaves the field: the place for its name.
+      const randOrt = (E, richtung) => {
+        const l = Math.hypot(richtung[0], richtung[1]), vz = richtung[1] < 0 || (richtung[1] === 0 && richtung[0] < 0) ? -1 : 1;
+        const d = [(vz * richtung[0]) / l, (vz * richtung[1]) / l];
+        const weit = Math.min(Math.abs(d[0]) > 1e-9 ? (E.e.b / 2 - 44) / s / Math.abs(d[0]) : 99, Math.abs(d[1]) > 1e-9 ? (E.e.h / 2 - 24) / s / Math.abs(d[1]) : 99);
+        return [E.X(d[0] * weit), E.Y(d[1] * weit)];
+      };
+
+      // ---- the plane of x ----
+      grund(U);
+      gitter(U, [1, 0], [0, 1]);
+      zahlen(U);
+      if (g.ab(6)) {
+        if (rang === 1) {
+          gerade(U, [0, 0], kern, F.tuerkis, 2.6);
+          // Every point of this parallel line differs from x by a vector of the kernel.
+          gerade(U, x, kern, F.tuerkis, 1.5, [5, 4]);
+          const lk = Math.hypot(kern[0], kern[1]), ab = kern[1] >= 0 ? 0.9 : -0.9;
+          g.text("x + Ker A", klemme(U.X(x[0] + (ab * kern[0]) / lk) + 8, eu.x + 4, eu.x + eu.b - 62), klemme(U.Y(x[1] + (ab * kern[1]) / lk) + 4, eu.y + 14, eu.y + eu.h - 4), { groesse: 11, farbe: F.tuerkis, hof: true });
+          const k = randOrt(U, kern);
+          g.text("Ker A", k[0], k[1] - 6, { groesse: 12, farbe: F.tuerkis, fett: true, bei: "mitte", hof: true });
+          g.teil("kern", { x: k[0] - 22, y: k[1] - 20, b: 44, h: 20 });
+        } else if (rang === 2) {
+          g.kreis(U.cx, U.cy, 6, F.tuerkis, F.blatt, 2);
+          g.text("Ker A = {0}", U.cx - 10, U.cy + 30, { groesse: 12, farbe: F.tuerkis, fett: true, bei: "rechts", hof: true });
+          g.teil("kern", { x: U.cx - 10, y: U.cy - 10, b: 20, h: 20 });
+        } else {
+          g.rechteck(eu.x, eu.y, eu.b, eu.h, { fuellung: blass(F.tuerkis, 0.14) });
+          g.text("Ker A = ℝ²", eu.x + eu.b - 6, eu.y + eu.h - 8, { groesse: 12, farbe: F.tuerkis, fett: true, bei: "rechts", hof: true });
+          g.teil("kern", links);
+        }
+      }
+      const fu = figur(U, (p) => p);
+      g.teil("figur", fu);
+      if (g.ab(4)) {
+        weg(U, [1, 0], [0, 1]);
+      }
+      pfeil(U, [1, 0], F.blau);
+      pfeil(U, [0, 1], F.rot);
+      pfeil(U, x, F.tinte, 3.2);
+      g.marke("e_1", U.X(1) - 14, U.cy - 9, { groesse: 13, farbe: F.blau, fett: true, kursiv: true, hof: true });
+      g.marke("e_2", U.cx + 8, U.Y(1) + 12, { groesse: 13, farbe: F.rot, fett: true, kursiv: true, hof: true });
+      name(U, "x", x, F.tinte, 24, 0);
+      g.rechteck(links.x + 8, links.y + 8, 118, 38, { fuellung: blass(F.blatt, 0.86), r: 6 });
+      g.text("Urbild-Ebene", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.text("x = " + paar(x), links.x + 12, links.y + 38, { groesse: 12, farbe: F.tinte });
+      g.teil("urbild", links);
+      g.teil("e1", ort(U, [1, 0]));
+      g.teil("e2", ort(U, [0, 1]));
+      g.teil("vektor-x", ort(U, x));
+      g.griff("x", U.X(x[0]), U.Y(x[1]), {
+        titel: "Spitze von x ziehen",
+        farbe: F.tinte,
+        schritt: 0.4 * s,
+        zieh: (px, py) => Bild.stelle({ x1: rund((px - U.cx) / s, XMAX), x2: rund((U.cy - py) / s, XMAX) }),
+      });
+
+      // ---- the plane of A x ----
+      if (g.ab(2)) {
+        grund(B);
+        if (g.ab(3)) {
+          gitter(B, v1, v2);
+        }
+        zahlen(B);
+        if (g.ab(6)) {
+          if (rang === 1) {
+            gerade(B, [0, 0], spann, F.gruen, 2.6);
+            const k = randOrt(B, spann);
+            g.text("Im A", k[0], k[1] - 6, { groesse: 12, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+            g.teil("bildraum", { x: k[0] - 20, y: k[1] - 20, b: 40, h: 20 });
+          } else {
+            if (rang === 0) {
+              g.kreis(B.cx, B.cy, 6, F.gruen, F.blatt, 2);
+            }
+            g.text(rang === 2 ? "Im A = ℝ²" : "Im A = {0}", eb.x + eb.b - 6, eb.y + eb.h - 8, { groesse: 12, farbe: F.gruen, fett: true, bei: "rechts", hof: true });
+            g.teil("bildraum", rang === 2 ? rechts : { x: B.cx - 10, y: B.cy - 10, b: 20, h: 20 });
+          }
+        }
+        if (g.ab(3)) {
+          g.teil("figur-bild", figur(B, mal));
+        }
+        if (g.ab(4)) {
+          weg(B, v1, v2);
+        }
+        pfeil(B, v1, F.blau);
+        pfeil(B, v2, F.rot);
+        if (g.ab(4)) {
+          pfeil(B, ax, F.tinte, 3.2);
+          g.kreis(klemme(B.X(ax[0]), eb.x, eb.x + eb.b), klemme(B.Y(ax[1]), eb.y, eb.y + eb.h), 4.5, F.tinte, F.blatt, 1.5);
+          name(B, "A x", ax, F.tinte, 20, 0);
+          g.teil("bild-x", ort(B, ax));
+        }
+        name(B, "v_1", v1, F.blau, 24, -1);
+        name(B, "v_2", v2, F.rot, 24, 1);
+        // The matrix with its columns in the colours of the arrows they are.
+        const mx = rechts.x + 12, my = rechts.y + 30, sp = 38, zh = 17;
+        g.rechteck(mx - 4, rechts.y + 8, 34 + 2 * sp + 14 + (g.ab(4) ? 136 : 0), my - rechts.y + 2 * zh, { fuellung: blass(F.blatt, 0.86), r: 6 });
+        g.text("Bild-Ebene", rechts.x + 12, rechts.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        g.text("A =", mx, my + zh + 5, { groesse: 13, farbe: F.tinte, kursiv: true });
+        const kl = mx + 30, kr = kl + 2 * sp + 6;
+        g.zug([[kl + 5, my + 1], [kl, my + 5], [kl, my + 2 * zh - 1], [kl + 5, my + 2 * zh + 3]], F.tinte, 1.3);
+        g.zug([[kr - 5, my + 1], [kr, my + 5], [kr, my + 2 * zh - 1], [kr - 5, my + 2 * zh + 3]], F.tinte, 1.3);
+        [0, 1].forEach((i) => {
+          [0, 1].forEach((j) => {
+            g.text(kurz(A[i][j]), kl + 3 + sp * (j + 1) - 5, my + 14 + zh * i, { groesse: 12, farbe: j ? F.rot : F.blau, fett: true, bei: "rechts" });
+          });
+        });
+        g.teil("matrix", { x: mx - 4, y: my - 2, b: 34 + 2 * sp + 14, h: 2 * zh + 8 });
+        if (g.ab(4)) {
+          g.text("A x = " + paar(ax), kr + 16, my + zh + 5, { groesse: 12, farbe: F.tinte });
+        }
+        if (eb.h > 150) {
+          g.text("Spalten von A = Bilder von e₁ und e₂", rechts.x + 12, rechts.y + rechts.h - 10, { groesse: 11, farbe: F.grau, hof: true });
+        }
+        g.teil("bild", rechts);
+        g.teil("spalte-1", ort(B, v1));
+        g.teil("spalte-2", ort(B, v2));
+        g.griff("v1", B.X(v1[0]), B.Y(v1[1]), {
+          titel: "Spitze von v1 ziehen: erste Spalte von A",
+          farbe: F.blau,
+          schritt: 0.4 * s,
+          zieh: (px, py) => Bild.stelle({ a11: rund((px - B.cx) / s, AMAX), a21: rund((B.cy - py) / s, AMAX) }),
+        });
+        g.griff("v2", B.X(v2[0]), B.Y(v2[1]), {
+          titel: "Spitze von v2 ziehen: zweite Spalte von A",
+          farbe: F.rot,
+          schritt: 0.4 * s,
+          zieh: (px, py) => Bild.stelle({ a12: rund((px - B.cx) / s, AMAX), a22: rund((B.cy - py) / s, AMAX) }),
+        });
+      }
+
+      // ---- the formula with the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const spalte = (v) => "\\begin{pmatrix}" + kurzTex(v[0]) + "\\\\" + kurzTex(v[1]) + "\\end{pmatrix}";
+      Bild.formel("#formel", "A\\,x = x_1\\," + tex(F.blau, "v_1") + " + x_2\\," + tex(F.rot, "v_2") + " = "
+        + kurzTex(x[0]) + tex(F.blau, spalte(v1)) + (x[1] < 0 ? " - " : " + ") + kurzTex(Math.abs(x[1])) + tex(F.rot, spalte(v2)) + " = " + spalte(ax));
+      if (rang === 2) {
+        Bild.text("#wert-rang", "rang A = 2: Ker A = {0}, Im A = ℝ²");
+        // Orthogonal columns of length 1 keep lengths; the sign of the determinant tells turn from mirror.
+        const orth = Math.abs(v1[0] * v1[0] + v1[1] * v1[1] - 1) < 1e-6 && Math.abs(v2[0] * v2[0] + v2[1] * v2[1] - 1) < 1e-6 && Math.abs(v1[0] * v2[0] + v1[1] * v2[1]) < 1e-6;
+        Bild.text("#wert-art", orth && det > 0 ? "Drehung um α = " + zahl((Math.atan2(v1[1], v1[0]) * 180) / Math.PI, 1) + "°: Längen und Winkel bleiben"
+          : orth ? "Spiegelung: Längen bleiben, die Figur wird seitenverkehrt"
+          : "injektiv und surjektiv: jeder Punkt der Bild-Ebene wird genau einmal getroffen");
+      } else if (rang === 1) {
+        Bild.text("#wert-rang", "rang A = 1: Ker A = ℝ·" + paar(schoen(kern)) + ", Im A = ℝ·" + paar(schoen(spann)));
+        Bild.text("#wert-art", "nicht injektiv: alle Punkte auf x + Ker A haben dasselbe Bild");
+      } else {
+        Bild.text("#wert-rang", "rang A = 0: Ker A = ℝ², Im A = {0}");
+        Bild.text("#wert-art", "Nullabbildung: alles landet im Ursprung");
+      }
+      Bild.text("#wert-dim", "dim Ker A + rang A = " + (2 - rang) + " + " + rang + " = 2");
+    },
+  });
+
+  [["a11", 0, 0], ["a12", 0, 1], ["a21", 1, 0], ["a22", 1, 1]].forEach((r) => {
+    Erklaer.regler(r[0], { titel: "$a_{" + r[0].slice(1) + "}$", von: -AMAX, bis: AMAX, wert: A[r[1]][r[2]], schritt: 0.1 }, (v) => {
+      A[r[1]][r[2]] = hundertstel(v);
+      bild.neu();
+    });
+  });
+  [0, 1].forEach((i) => {
+    Erklaer.regler("x" + (i + 1), { titel: "$x_" + (i + 1) + "$", von: -XMAX, bis: XMAX, wert: x[i], schritt: 0.1 }, (v) => {
+      x[i] = hundertstel(v);
+      bild.neu();
+    });
+  });
+</script>

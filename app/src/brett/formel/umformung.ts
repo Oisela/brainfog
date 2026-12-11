@@ -96,6 +96,8 @@ export function bausteine(tex: string): string[] {
     }
     const name = befehl(i);
     let e = i + 1 + name.length;
+    // A size command only sets with its delimiter (`\big(`, `\Bigl[`, `\bigg\|`).
+    if (/^[bB]igg?[lrm]?$/.test(name)) return atom(leer(e), true);
     if (name === "left") {
       // With its closing delimiter (`)`, `.`, `\rangle`).
       e = leer(paar(e, "left", "right"));
@@ -120,7 +122,12 @@ export function bausteine(tex: string): string[] {
   const stuecke: string[] = [];
   for (let i = leer(0); i < n; ) {
     let e = atom(i);
-    for (let j = leer(e); j < n && "^_'".includes(tex[j]); j = leer(e)) e = tex[j] === "'" ? j + 1 : Math.max(j + 1, atom(leer(j + 1), true));
+    // Scripts and `\limits` belong to the piece before them; alone they do not set.
+    for (let j = leer(e); j < n; j = leer(e)) {
+      if ("^_'".includes(tex[j])) e = tex[j] === "'" ? j + 1 : Math.max(j + 1, atom(leer(j + 1), true));
+      else if (/^\\(no)?limits(?![a-zA-Z])/.test(tex.slice(j, j + 10))) e = j + (tex[j + 1] === "n" ? 9 : 7);
+      else break;
+    }
     stuecke.push(tex.slice(i, e));
     i = leer(e);
   }

@@ -958,7 +958,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               </p>
             )}
             <div className="probe-rechnen-kopf">
-              <p className="gedaempft klein">Rechne auf Papier. Die Uhr läuft.</p>
+              <p className="gedaempft klein">{pausiert ? "Pausiert. Die Uhr steht still." : "Rechne auf Papier. Die Uhr läuft."}</p>
               {pdfDa && hatText && (
                 <span className="auswahl" role="group" aria-label="Aufgaben ansehen als">
                   {(["text", "pdf"] as const).map((a) => (

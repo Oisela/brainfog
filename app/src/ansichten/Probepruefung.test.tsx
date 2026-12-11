@@ -45,6 +45,7 @@ vi.mock("../api", async (original) => ({
     abgegeben: false,
   })),
   probePausieren: vi.fn(async () => undefined),
+  probeWeiter: vi.fn(async () => undefined),
   probeAbgeben: vi.fn(async () => undefined),
   probeAuswertung: vi.fn(async () => auswertung),
   // Like the core: the solutions only after the hand-in.
@@ -292,5 +293,36 @@ describe("Probepruefung", () => {
     expect(erwFehler).toHaveLength(1);
     expect(erwFehler[0].closest(".probe-mitte")).not.toBeNull();
     expect(erwFehler[0].textContent).toContain("Bitte 0 bis 20 in halben Punkten.");
+  });
+
+  it("shows paused text instead of 'Die Uhr läuft.' while the mock exam clock is paused (#1732)", async () => {
+    abgegeben = false;
+    let laufend = true;
+    vi.mocked(api.probeUhr).mockImplementation(async () => ({
+      gerechnet_s: 10,
+      pausiert_s: laufend ? 0 : 5,
+      limit_s: 5400,
+      rest_s: 5390,
+      ueberzogen_s: 0,
+      laeuft: laufend,
+      abgegeben: false,
+    }));
+    vi.mocked(api.probePausieren).mockImplementationOnce(async () => {
+      laufend = false;
+    });
+    vi.mocked(api.probeWeiter).mockImplementationOnce(async () => {
+      laufend = true;
+    });
+    const w = await zeige(pruefung);
+    await act(async () => knopf(w, "Uhr starten")!.click());
+    expect(w.textContent).toContain("Rechne auf Papier. Die Uhr läuft.");
+
+    await act(async () => knopf(w, "Pause")!.click());
+    expect(w.textContent).toContain("pausiert");
+    expect(w.textContent).toContain("Pausiert. Die Uhr steht still.");
+    expect(w.textContent).not.toContain("Rechne auf Papier. Die Uhr läuft.");
+
+    await act(async () => knopf(w, "Weiter")!.click());
+    expect(w.textContent).toContain("Rechne auf Papier. Die Uhr läuft.");
   });
 });

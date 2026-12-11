@@ -1,0 +1,334 @@
+<!--
+  Fourier-Reihe als Entwicklung nach dem Orthonormalsystem e_k(x) = e^{ikx} auf [−π, π], mit dem
+  Skalarprodukt ⟨f, g⟩ = 1/(2π) ∫ f̄ g dx: Jeder Koeffizient c_k = ⟨e_k, f⟩ ist die Projektion von f
+  auf eine Basisfunktion, das Fourierpolynom f_N = Σ_{|k| ≤ N} c_k e_k die beste Näherung mit
+  Ordnungen bis N.
+  Bedienung: Der Lernende zieht die besondere Stelle x_s der Funktion (Rechteck: Sprung, also die halbe
+  Breite; Sägezahn: Lage des Sprungs; Dreieck: Lage der Spitze, bei x_s = π wird daraus ein Sägezahn
+  mit Sprung) und in den Balken die betrachtete Ordnung k (Maus, Finger, Pfeiltasten).
+  Ansichten: oben links f und f_N; darunter die Projektion für die Ordnung k: e^{−ikx}·f(x) nach
+  Real- und Imaginärteil, sein Mittelwert ist c_k; rechts die Beträge |c_k| als Balken und der
+  mittlere quadratische Fehler ‖f − f_N‖² über N (logarithmisch).
+  Farben (eine Größe, eine Farbe): f blau; f_N und die Koeffizienten, die darin stecken, rot;
+  Basisfunktion e_k ocker; das Produkt mit f und sein Mittelwert c_k (auch sein Balken) grün;
+  Fehler Tinte.
+  Schritte: 1 f mit Griff; 2 Fourierpolynom f_N (vorhersagen lassen, was an der Sprungstelle
+  passiert); 3 Balken |c_k|; 4 Projektion: Produkt mit e_k und Mittelwert, Formel für c_k;
+  5 Überschwinger an der Sprungstelle (Gibbs) und Abfall der Koeffizienten als Zahlen-Sätze;
+  6 Fehler über N mit ‖f − f_N‖² = ‖f‖² − Σ |c_k|².
+  Gegenfälle (erst fragen, dann stellen): „N = 1“, „N = 5“, „N = 30“ (der Überschwinger rückt an
+  die Sprungstelle, wird aber nicht kleiner: etwa 9 % der Sprunghöhe), „mit Sprung“ (Rechteck:
+  |c_k| fällt wie 1/|k|, Fehler wie 1/N) gegen „ohne Sprung“ (Dreieck: 1/k², Fehler wie 1/N³).
+  Regler „funktion“: 0 = Rechteck (±1), 1 = Sägezahn, 2 = Dreieck. „xs“ ist x_s in Vielfachen von π,
+  „n“ die Ordnung N, „k“ die betrachtete Ordnung.
+-->
+<h2 class="bild-titel">
+  Fourier-Reihe
+  <span class="bild-unter">$f_N(x) = \sum_{k=-N}^{N} c_k\,e^{ikx}$ mit $c_k = \langle e_k, f\rangle$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"n": 1}'>N = 1</button>
+    <button type="button" data-fall='{"n": 5}'>N = 5</button>
+    <button type="button" data-fall='{"n": 30}'>N = 30</button>
+    <button type="button" data-fall='{"funktion": 0, "xs": 0.5}'>mit Sprung</button>
+    <button type="button" data-fall='{"funktion": 2, "xs": 0}'>ohne Sprung</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Funktion und Fourierpolynom, Projektion auf eine Basisfunktion, Beträge der Koeffizienten und Fehler über der Ordnung"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-gibbs" id="wert-gibbs"></span>
+  <span data-schritt="5" data-teil="wert-abfall" id="wert-abfall"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const PI = Math.PI, NMAX = 30, RAND = 1.15 * PI, KLEIN = 1e-6;
+  let art = 0, xs = 0.5, N = 5, kk = 1;
+
+  // f on one period, with the special place a = x_s in radians.
+  function wert(x, a) {
+    const u = x - 2 * PI * Math.round(x / (2 * PI));        // into [-pi, pi]
+    if (art === 0) {
+      return Math.abs(u) < a ? 1 : -1;
+    }
+    if (art === 1 || PI - a < KLEIN) {
+      const v = u - a;
+      return (v - 2 * PI * Math.floor(v / (2 * PI))) / PI - 1;
+    }
+    return u <= a ? -1 + (2 * (u + PI)) / (a + PI) : 1 - (2 * (u - a)) / (PI - a);
+  }
+  // c_k = <e_k, f> in closed form, as [re, im].
+  function koeff(k, a) {
+    if (k === 0) {
+      return [art === 0 ? (2 * a) / PI - 1 : 0, 0];
+    }
+    if (art === 0) {
+      return [(2 * Math.sin(k * a)) / (PI * k), 0];
+    }
+    if (art === 1 || PI - a < KLEIN) {
+      // i e^{-ika} / (pi k): the sawtooth with its jump at a.
+      return [Math.sin(k * a) / (PI * k), Math.cos(k * a) / (PI * k)];
+    }
+    // Triangle: two kinks, at a and at the edge, each gives a term with 1/k^2.
+    const v = (2 / (a + PI) + 2 / (PI - a)) / (2 * PI * k * k), vz = k % 2 ? -1 : 1;
+    return [v * (Math.cos(k * a) - vz), -v * Math.sin(k * a)];
+  }
+  const hatSprung = (a) => (art === 0 ? a > KLEIN && PI - a > KLEIN : art === 1 || PI - a < KLEIN);
+
+  // Everything that depends only on the function, its place and N: kept between pictures.
+  let stand = "", c = [], norm = 1, fehler = [], spitze = [0, 0];
+  function rechne() {
+    const neu = art + "|" + xs + "|" + N;
+    if (neu === stand) {
+      return;
+    }
+    stand = neu;
+    const a = xs * PI;
+    c = [];
+    for (let k = 0; k <= NMAX; k++) {
+      c.push(koeff(k, a));
+    }
+    norm = art === 0 ? 1 : 1 / 3;
+    // ||f - f_N||^2 = ||f||^2 - sum of |c_k|^2 over |k| <= N; c_{-k} is the conjugate of c_k.
+    fehler = [];
+    let rest = norm - c[0][0] * c[0][0];
+    fehler.push(Math.max(0, rest));
+    for (let k = 1; k <= NMAX; k++) {
+      rest -= 2 * (c[k][0] * c[k][0] + c[k][1] * c[k][1]);
+      fehler.push(Math.max(0, rest));
+    }
+    // Highest value of f_N, on a fine grid and then with a parabola through the three best points.
+    const M = 1440, h = (2 * PI) / M;
+    const werte = [];
+    let best = 0, hoch = -9;
+    for (let j = 0; j < M; j++) {
+      werte.push(polynom(-PI + j * h));
+      hoch = Math.max(hoch, werte[j]);
+    }
+    // Of several equal maxima the one next to the handle: there the learner looks.
+    let nah = Infinity;
+    for (let j = 0; j < M; j++) {
+      if (werte[j] > hoch - 1e-9 && Math.abs(-PI + j * h - a) < nah) {
+        best = j;
+        nah = Math.abs(-PI + j * h - a);
+      }
+    }
+    hoch = werte[best];
+    const l = polynom(-PI + (best - 1) * h), r = polynom(-PI + (best + 1) * h), kr = l - 2 * hoch + r;
+    const versatz = Math.abs(kr) > 1e-12 ? (0.5 * (l - r)) / kr : 0;
+    spitze = [-PI + (best + versatz) * h, hoch - 0.25 * (l - r) * versatz];
+  }
+  // f_N(x): the pair k, -k gives 2 Re(c_k e^{ikx}).
+  function polynom(x) {
+    let s = c[0][0];
+    for (let k = 1; k <= N; k++) {
+      s += 2 * (c[k][0] * Math.cos(k * x) - c[k][1] * Math.sin(k * x));
+    }
+    return s;
+  }
+  const ck = (k) => (k < 0 ? [c[-k][0], -c[-k][1]] : c[k]);
+  // A small error keeps two digits instead of rounding to zero: [mantissa, exponent] below 0,001.
+  const klein = (v) => {
+    if (v >= 0.0005 || v < 1e-12) {
+      return null;
+    }
+    const e = Math.floor(Math.log10(v)), m = v / Math.pow(10, e);
+    return m >= 9.95 ? [1, e + 1] : [m, e];
+  };
+  const hochzahl = (e) => String(e).split("").map((z) => (z === "-" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[+z])).join("");
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      rechne();
+      const a = xs * PI, sprung = hatSprung(a), cs = ck(kk);
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.64, 0.36], 10, [0.6, 0.4]);
+      const [oben, unten] = g.zeilen(links, [1.25, 0.75], 8);
+      const piFmt = (v) => {
+        const q = Math.round((2 * v) / PI);
+        return q === 0 ? "0" : (q < 0 ? "−" : "") + (Math.abs(q) === 2 ? "π" : Math.abs(q) === 1 ? "π/2" : Math.abs(q) / 2 + "π");
+      };
+      // A curve that jumps where f jumps: drawn in pieces, a thin dotted line joins the two values.
+      // The jump is looked for in f itself, as a fast cosine also changes much from point to point.
+      const kurve = (ax, fn, von, bis, farbe, breite, fuellung) => {
+        g.ausschnitt(ax.p, () => {
+          const schritt = (bis - von) / Math.max(120, Math.round(ax.p.b));
+          let stueck = [], zuvor = null;
+          const fertig = () => {
+            if (fuellung && stueck.length > 1) {
+              g.zug([[stueck[0][0], ax.Y(0)]].concat(stueck, [[stueck[stueck.length - 1][0], ax.Y(0)]]), null, 0, { fuellung: fuellung });
+            }
+            g.zug(stueck, farbe, breite);
+            stueck = [];
+          };
+          for (let x = von; x <= bis + 1e-9; x += schritt) {
+            const v = fn(x), fx = wert(x, a);
+            if (zuvor !== null && Math.abs(fx - zuvor) > 0.45 && stueck.length) {
+              const xl = stueck[stueck.length - 1];
+              fertig();
+              g.linie(xl[0], xl[1], ax.X(x), ax.Y(v), blass(farbe, 0.7), 1, [2, 3]);
+            }
+            stueck.push([ax.X(x), ax.Y(v)]);
+            zuvor = fx;
+          }
+          fertig();
+        });
+      };
+
+      // ---- f and its Fourier polynomial ----
+      const p1 = g.feld(oben, "");
+      const ax = g.achsen(p1, { x: [-RAND, RAND], y: [-1.5, 1.5], xMarken: [-PI, -PI / 2, 0, PI / 2, PI], yMarken: [-1, 0, 1], xFmt: piFmt, links: 30, unten: 22 });
+      // Outside one period the function only repeats.
+      g.rechteck(ax.p.x, ax.p.y, ax.X(-PI) - ax.p.x, ax.p.h, { fuellung: blass(F.feld, 0.75) });
+      g.rechteck(ax.X(PI), ax.p.y, ax.p.x + ax.p.b - ax.X(PI), ax.p.h, { fuellung: blass(F.feld, 0.75) });
+      kurve(ax, (x) => wert(x, a), -RAND, RAND, F.blau, 2.6);
+      if (g.ab(2)) {
+        g.kurve(ax, polynom, -RAND, RAND, F.rot, 2.2, { n: Math.round(ax.p.b / 1.5) });
+      }
+      const hy = art === 2 && PI - a >= KLEIN ? 1 : 0;
+      // How far f_N rises above f at its highest place.
+      const ueber = spitze[1] - wert(spitze[0], a);
+      if (g.ab(5) && sprung && N > 0 && ueber > 0.004) {
+        // The overshoot beside the jump: marked where f_N is highest.
+        g.linie(ax.X(spitze[0]) - 16, ax.Y(spitze[1]), ax.X(spitze[0]) + 16, ax.Y(spitze[1]), F.rot, 1.2, [3, 3]);
+        g.kreis(ax.X(spitze[0]), ax.Y(spitze[1]), 4.5, F.rot, F.blatt, 1.5);
+        g.text(zahl(spitze[1]), ax.X(spitze[0]), ax.Y(spitze[1]) - 9, { groesse: 12, farbe: F.rot, fett: true, bei: "mitte", hof: true });
+        g.teil("ueberschwinger", { x: ax.X(spitze[0]) - 11, y: ax.Y(spitze[1]) - 11, b: 22, h: 22 });
+      }
+      const lx = g.legende(oben.x + 44, oben.y + 17, [[F.blau, "f(x)"]]);
+      if (g.ab(2)) {
+        g.linie(lx, oben.y + 17, lx + 16, oben.y + 17, F.rot, 3);
+        g.marke("Fourierpolynom f_N, N = " + N, lx + 21, oben.y + 21, { groesse: 12, farbe: F.grau, hof: true });
+      }
+      g.text("x", ax.p.x + ax.p.b - 2, ax.Y(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      g.marke("x_s", ax.X(a) + 12, ax.Y(hy) + (hy ? -8 : 17), { groesse: 12, farbe: F.blau, fett: true, kursiv: true, hof: true });
+      g.teil("funktion", oben);
+      g.teil("stelle", { x: ax.X(a) - 11, y: ax.Y(hy) - 11, b: 22, h: 22 });
+      // Both handles write into sliders, so the tutor reads and sets what the learner drags.
+      g.griff("xs", ax.X(a), ax.Y(hy), {
+        titel: art === 2 ? "Spitze des Dreiecks ziehen" : "Sprungstelle ziehen",
+        farbe: F.blau,
+        schritt: ax.p.b / 46,
+        zieh: (px) => Bild.stelle({ xs: klemme(Math.round((ax.xVon(px) / PI) * 100) / 100, 0, 1) }),
+      });
+
+      // ---- projection on e_k: the mean of e^{-ikx} f(x) is c_k ----
+      const [uRe, uIm] = g.spalten(unten, [1, 1], 8);
+      const teile = [
+        { r: uRe, name: "Realteil", basis: (x) => Math.cos(kk * x), w: cs[0], kurz: "Re c_k" },
+        { r: uIm, name: "Imaginärteil", basis: (x) => -Math.sin(kk * x), w: cs[1], kurz: "Im c_k" },
+      ];
+      teile.forEach((q, i) => {
+        const pf = g.feld(q.r, "");
+        if (!g.ab(4)) {
+          return;
+        }
+        const bx = g.achsen(pf, { x: [-PI, PI], y: [-1.3, 1.3], xMarken: [-PI, 0, PI], yMarken: [-1, 1], xFmt: piFmt, links: 30, unten: 20 });
+        const hoehe = bx.p.h;
+        g.kurve(bx, q.basis, -PI, PI, F.ocker, 1.3, { n: Math.round(bx.p.b / 1.5) });
+        kurve(bx, (x) => wert(x, a) * q.basis(x), -PI, PI, F.gruen, 2, blass(F.gruen, 0.2));
+        g.linie(bx.p.x, bx.Y(q.w), bx.p.x + bx.p.b, bx.Y(q.w), F.gruen, 2, [6, 4]);
+        g.marke(q.name + " von e_k^* · f für k = " + (kk < 0 ? "−" : "") + Math.abs(kk), q.r.x + 44, q.r.y + 17, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        if (hoehe > 60) {
+          g.marke("Mittelwert = " + q.kurz + " = ", bx.p.x + bx.p.b - 44, bx.p.y + hoehe - 5, { groesse: 11, farbe: F.gruen, fett: true, bei: "rechts", hof: true });
+          g.text(zahl(q.w, 3), bx.p.x + bx.p.b - 42, bx.p.y + hoehe - 5, { groesse: 11, farbe: F.gruen, fett: true, hof: true });
+        }
+        g.teil(i ? "projektion-im" : "projektion-re", q.r);
+      });
+
+      // ---- the moduli of the coefficients: which orders the polynomial holds ----
+      const [rOben, rUnten] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1, 0.85], 8);
+      const p3 = g.feld(rOben, "");
+      if (g.ab(3)) {
+        g.marke("Koeffizienten |c_k|", rOben.x + 12, rOben.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const cx = g.achsen({ x: p3.x, y: p3.y + 18, b: p3.b, h: p3.h - 18 }, { x: [-NMAX - 1, NMAX + 1], y: [0, 0.82], xMarken: [-30, -20, -10, 0, 10, 20, 30], yMarken: [0, 0.2, 0.4, 0.6], links: 30, unten: 22, gitter: false });
+        const bb = Math.max(2, cx.p.b / (2 * NMAX + 2) - 1.5);
+        [0.2, 0.4, 0.6].forEach((v) => g.linie(cx.p.x, cx.Y(v), cx.p.x + cx.p.b, cx.Y(v), blass(F.linieStark, 0.3), 1));
+        // The orders inside the polynomial stand on a tinted ground.
+        g.rechteck(cx.X(-N - 0.5), cx.p.y, cx.X(N + 0.5) - cx.X(-N - 0.5), cx.p.h, { fuellung: blass(F.rot, 0.08) });
+        g.ausschnitt({ x: cx.p.x, y: cx.p.y - 1, b: cx.p.b, h: cx.p.h + 1 }, () => {
+          for (let k = -NMAX; k <= NMAX; k++) {
+            const q = ck(k), y = cx.Y(Math.hypot(q[0], q[1]));
+            const farb = g.ab(4) && k === kk ? F.gruen : Math.abs(k) <= N ? F.rot : blass(F.rot, 0.3);
+            g.rechteck(cx.X(k) - bb / 2, y, bb, cx.Y(0) - y, { fuellung: farb });
+          }
+        });
+        g.marke("|k| ≤ N", cx.X(0) + 7, cx.p.y + 11, { groesse: 11, farbe: F.rot, fett: true, hof: true });
+        g.text("k", cx.p.x + cx.p.b, cx.p.y + cx.p.h - 6, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        g.teil("koeffizienten", rOben);
+        if (g.ab(4)) {
+          g.teil("balken-k", { x: cx.X(kk) - 9, y: cx.p.y, b: 18, h: cx.p.h });
+          g.griff("k", cx.X(kk), cx.Y(0), {
+            titel: "Betrachtete Ordnung k wählen",
+            farbe: F.gruen,
+            klein: true,
+            schritt: cx.p.b / (2 * NMAX + 2),
+            zieh: (px) => Bild.stelle({ k: klemme(Math.round(cx.xVon(px)), -NMAX, NMAX) }),
+          });
+        }
+      }
+
+      // ---- the mean square error over N, logarithmic ----
+      const p4 = g.feld(rUnten, "");
+      if (g.ab(6)) {
+        g.marke("Fehler ‖f − f_N‖² über N", rUnten.x + 12, rUnten.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const ex = g.achsen({ x: p4.x, y: p4.y + 18, b: p4.b, h: p4.h - 18 }, { x: [-1, NMAX + 1], y: [-6, 0.3], xMarken: [0, 10, 20, 30], yMarken: [], links: 36, unten: 22 });
+        [-6, -4, -2, 0].forEach((v) => {
+          g.linie(ex.p.x, ex.Y(v), ex.p.x + ex.p.b, ex.Y(v), blass(F.linieStark, 0.3), 1);
+          g.marke(v === 0 ? "1" : "10^{−" + -v + "}", ex.p.x - (v === 0 ? 12 : 30), ex.Y(v) + 4, { groesse: 11, farbe: F.grau });
+        });
+        const punkte = fehler.map((v, n) => [ex.X(n), ex.Y(klemme(Math.log10(Math.max(v, 1e-30)), -6, 0.3))]);
+        g.ausschnitt(ex.p, () => {
+          g.zug(punkte, F.tinte, 1.6);
+          punkte.forEach((q) => g.kreis(q[0], q[1], 2.2, F.tinte, null));
+          g.linie(punkte[N][0], ex.p.y, punkte[N][0], ex.p.y + ex.p.h, blass(F.rot, 0.7), 1.2, [3, 3]);
+        });
+        g.kreis(punkte[N][0], punkte[N][1], 5, F.rot, F.blatt, 1.5);
+        const kl = klein(fehler[N]);
+        g.text(kl ? zahl(kl[0], 1) + " · 10" + hochzahl(kl[1]) : zahl(fehler[N], 3), klemme(punkte[N][0] + 9, ex.p.x, ex.p.x + ex.p.b - (kl ? 66 : 46)), Math.max(ex.p.y + 12, punkte[N][1] - 8), { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+        g.text("N", ex.p.x + ex.p.b, ex.p.y + ex.p.h - 6, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        g.teil("fehler", rUnten);
+        g.teil("fehler-punkt", { x: punkte[N][0] - 10, y: punkte[N][1] - 10, b: 20, h: 20 });
+      }
+
+      // ---- the coefficient as a projection, later the error as what the projection leaves ----
+      const C = (f, t) => "\\textcolor{" + f + "}{" + t + "}";
+      const kTex = kk < 0 ? "{-" + -kk + "}" : "{" + kk + "}";
+      if (!g.ab(6)) {
+        const im = zahlTex(Math.abs(cs[1]), 3), vz = cs[1] < 0 && zahl(cs[1], 3) !== zahl(0, 3) ? " - " : " + ";
+        Bild.formel("#formel", C(F.gruen, "c_" + kTex) + " = \\langle " + C(F.ocker, "e_" + kTex) + ", " + C(F.blau, "f") + "\\rangle = \\frac{1}{2\\pi}\\int_{-\\pi}^{\\pi} "
+          + C(F.ocker, "e^{" + (kk === 0 ? "0" : (kk === 1 ? "-" : kk === -1 ? "" : -kk) + "ix") + "}") + "\\," + C(F.blau, "f(x)") + "\\,dx = " + C(F.gruen, zahlTex(cs[0], 3) + vz + im + "\\,i"));
+      } else {
+        const drin = norm - fehler[N], kl = klein(fehler[N]);
+        Bild.formel("#formel", "\\|" + C(F.blau, "f") + " - " + C(F.rot, "f_N") + "\\|^2 = \\|" + C(F.blau, "f") + "\\|^2 - " + C(F.rot, "\\sum_{|k|\\le " + N + "} |c_k|^2") + " = "
+          + C(F.blau, zahlTex(norm, kl ? 5 : 3)) + " - " + C(F.rot, zahlTex(drin, kl ? 5 : 3)) + " = " + (kl ? zahlTex(kl[0], 1) + "\\cdot 10^{" + kl[1] + "}" : zahlTex(fehler[N], 3)));
+      }
+      if (sprung && N > 0 && ueber > 0.004) {
+        Bild.text("#wert-gibbs", "Überschwinger: das Fourierpolynom steigt bis " + zahl(spitze[1]) + " und liegt dort " + zahl((ueber / 2) * 100, 1) + " % der Sprunghöhe 2 über f");
+      } else {
+        Bild.text("#wert-gibbs", sprung ? "Noch kein Überschwinger zu sehen: N ist zu klein"
+          : art === 0 ? "Konstante Funktion: das Fourierpolynom trifft sie genau" : "Kein Sprung: höchster Wert des Fourierpolynoms " + zahl(spitze[1]) + ", mit wachsendem N geht er gegen 1");
+      }
+      Bild.text("#wert-abfall", art === 0 && !sprung ? "Konstante Funktion: nur c₀ ist nicht null"
+        : sprung ? "Mit Sprung fallen die Beträge der Koeffizienten nur wie 1/|k|" : "Stetig mit Knick: die Beträge der Koeffizienten fallen wie 1/k²");
+    },
+  });
+
+  Bild.wahl("funktion", { titel: "$f$", stufen: ["Rechteck", "Sägezahn", "Dreieck"] }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("xs", { titel: "$x_s$", von: 0, bis: 1, wert: xs, schritt: 0.01, einheit: "π" }, (v) => {
+    xs = v;
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "$N$", von: 0, bis: NMAX, wert: N, schritt: 1 }, (v) => {
+    N = Math.round(v);
+    bild.neu();
+  });
+  Erklaer.regler("k", { titel: "$k$", von: -NMAX, bis: NMAX, wert: kk, schritt: 1 }, (v) => {
+    kk = Math.round(v);
+    bild.neu();
+  });
+</script>

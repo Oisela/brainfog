@@ -69,6 +69,31 @@ interface ProjectedPill {
   h: number;
 }
 
+export interface Rechteck2D {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface LabelKandidat3D {
+  id: string;
+  x: number;
+  y: number;
+  pz: number;
+  dotR: number;
+  depthAlpha: number;
+  label: string;
+  subText: string | null;
+  subColor: string;
+  mustShow: boolean;
+  main: boolean;
+}
+
+export interface PlatzierteBeschriftung extends LabelKandidat3D {
+  box: Rechteck2D;
+}
+
 type EdgeDef = readonly [string, string, string, boolean];
 
 const CANVAS_W = 760;
@@ -868,6 +893,189 @@ function drawFeatheredVolumeMask(ctx: CanvasRenderingContext2D, lobes: readonly 
 const VOL_PUFFS = buildVolumetricPuffs();
 const INNER_CLOUD_FIT = 0.88;
 
+export function projiziere3dPunkt(
+  x: number,
+  y: number,
+  z: number,
+  cam: { yaw: number; pitch: number; zoom: number; panX: number; panY: number },
+  viewW: number,
+  viewH: number,
+  isFullscreen: boolean,
+  fit = INNER_CLOUD_FIT,
+) {
+  const fx = x * fit;
+  const fy = y * fit;
+  const fz = z * fit;
+  const cy = Math.cos(cam.yaw);
+  const sy = Math.sin(cam.yaw);
+  const cp = Math.cos(cam.pitch);
+  const sp = Math.sin(cam.pitch);
+  const x1 = fx * cy - fz * sy;
+  const z1 = fx * sy + fz * cy;
+  const y2 = fy * cp - z1 * sp;
+  const z2 = fy * sp + z1 * cp;
+  const fov = 460;
+  const fsBoost = isFullscreen ? Math.min(1.45, Math.min(viewW / 860, viewH / 460)) : 1;
+  const scale = (fov / (fov + z2)) * cam.zoom * fsBoost;
+  // In fullscreen, shift brain slightly left so it sits cleanly centered beside the slim right Inspector.
+  const centerX = isFullscreen ? (viewW - 260) / 2 : viewW / 2;
+  return {
+    sx: centerX + cam.panX + x1 * scale,
+    sy: viewH / 2 + cam.panY + y2 * scale,
+    pz: z2,
+    scale,
+  };
+}
+
+function schnittFlaeche(a: Rechteck2D, b: Rechteck2D): number {
+  const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function gesamtUeberlappung(r: Rechteck2D, belegt: readonly Rechteck2D[]): number {
+  let sum = 0;
+  for (const b of belegt) sum += schnittFlaeche(r, b);
+  return sum;
+}
+
+function begrenzeBox(cx: number, cy: number, w: number, h: number, b: Rechteck2D): Rechteck2D {
+  const hw = w / 2;
+  const hh = h / 2;
+  const x = Math.max(b.x0 + hw, Math.min(b.x1 - hw, cx));
+  const y = Math.max(b.y0 + hh, Math.min(b.y1 - hh, cy));
+  return { x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh };
+}
+
+const PILL_VERSATZ: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -24],
+  [0, 24],
+  [-40, 0],
+  [40, 0],
+  [0, -48],
+  [0, 48],
+  [-64, -24],
+  [64, -24],
+  [-64, 24],
+  [64, 24],
+  [0, -72],
+  [0, 72],
+];
+
+/**
+ * Resolves 2D collisions for floating region pills (G1–G6) and neuron labels so labels never
+ * cover each other or hide behind the fullscreen inspector.
+ */
+export function platziere3dOverlays<P extends { region: { id: RegionId }; sx: number; sy: number; pz: number; w: number; h: number }>(
+  pills: P[],
+  labels: readonly LabelKandidat3D[],
+  dots: ReadonlyArray<{ x: number; y: number; dotR: number }>,
+  bounds: Rechteck2D,
+  activeRegion: RegionId | "all",
+  measureText: (text: string, font: string) => number,
+): { pills: P[]; labels: PlatzierteBeschriftung[] } {
+  const belegtText: Rechteck2D[] = [];
+  const belegtDots: Rechteck2D[] = dots.map((d) => ({
+    x0: d.x - d.dotR - 2,
+    y0: d.y - d.dotR - 2,
+    x1: d.x + d.dotR + 2,
+    y1: d.y + d.dotR + 2,
+  }));
+
+  // 1. Place region pills (focused region and front-most first)
+  const pillOrder = [...pills].sort((a, b) => {
+    const af = a.region.id === activeRegion ? 0 : 1;
+    const bf = b.region.id === activeRegion ? 0 : 1;
+    return af - bf || a.pz - b.pz;
+  });
+  for (const pill of pillOrder) {
+    let bestBox = begrenzeBox(pill.sx, pill.sy, pill.w, pill.h, bounds);
+    let bestScore = Infinity;
+    for (const [dx, dy] of PILL_VERSATZ) {
+      const box = begrenzeBox(pill.sx + dx, pill.sy + dy, pill.w, pill.h, bounds);
+      const textHit = gesamtUeberlappung(box, belegtText);
+      const dotHit = gesamtUeberlappung(box, belegtDots);
+      const score = textHit * 100 + dotHit;
+      if (score === 0) {
+        bestBox = box;
+        break;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestBox = box;
+      }
+    }
+    pill.sx = (bestBox.x0 + bestBox.x1) / 2;
+    pill.sy = (bestBox.y0 + bestBox.y1) / 2;
+    belegtText.push({ x0: bestBox.x0 - 3, y0: bestBox.y0 - 3, x1: bestBox.x1 + 3, y1: bestBox.y1 + 3 });
+  }
+
+  // 2. Place neuron labels around their dots (mustShow and front-most first)
+  const labelOrder = [...labels].sort((a, b) => {
+    const am = a.mustShow ? 0 : 1;
+    const bm = b.mustShow ? 0 : 1;
+    const aMain = a.main ? 0 : 1;
+    const bMain = b.main ? 0 : 1;
+    return am - bm || aMain - bMain || a.pz - b.pz;
+  });
+
+  const placedLabels: PlatzierteBeschriftung[] = [];
+  for (const lbl of labelOrder) {
+    const titleW = measureText(lbl.label, '600 9.5px Inter, system-ui, sans-serif');
+    const subW = lbl.subText ? measureText(lbl.subText, '500 8.5px ui-monospace, monospace') : 0;
+    const w = Math.max(titleW, subW) + 6;
+    const h = lbl.subText ? 22 : 13;
+    const hw = w / 2;
+    const hh = h / 2;
+    const { x, y, dotR } = lbl;
+
+    const kandidaten: ReadonlyArray<readonly [number, number]> = [
+      [x, y - dotR - 4 - hh],
+      [x, y + dotR + 4 + hh],
+      [x + dotR + 6 + hw, y],
+      [x - dotR - 6 - hw, y],
+      [x + dotR + 6 + hw, y - dotR - 2 - hh],
+      [x - dotR - 6 - hw, y - dotR - 2 - hh],
+      [x + dotR + 6 + hw, y + dotR + 2 + hh],
+      [x - dotR - 6 - hw, y + dotR + 2 + hh],
+      [x, y - dotR - 18 - hh],
+      [x, y + dotR + 18 + hh],
+      [x + 28, y - dotR - 16 - hh],
+      [x - 28, y - dotR - 16 - hh],
+      [x + 28, y + dotR + 16 + hh],
+      [x - 28, y + dotR + 16 + hh],
+    ];
+
+    let chosen: Rechteck2D | null = null;
+    let bestFallback: Rechteck2D | null = null;
+    let bestScore = Infinity;
+
+    for (const [cx, cy] of kandidaten) {
+      const box = begrenzeBox(cx, cy, w, h, bounds);
+      const textHit = gesamtUeberlappung(box, belegtText);
+      const dotHit = gesamtUeberlappung(box, belegtDots);
+      if (textHit === 0 && dotHit === 0) {
+        chosen = box;
+        break;
+      }
+      const score = textHit * 100 + dotHit;
+      if (score < bestScore) {
+        bestScore = score;
+        bestFallback = box;
+      }
+    }
+
+    if (!chosen && lbl.mustShow) chosen = bestFallback;
+    if (!chosen) continue;
+
+    belegtText.push({ x0: chosen.x0 - 3, y0: chosen.y0 - 2, x1: chosen.x1 + 3, y1: chosen.y1 + 2 });
+    placedLabels.push({ ...lbl, box: chosen });
+  }
+
+  return { pills, labels: placedLabels };
+}
+
 const GROWTH_DURATION_MS = 2600;
 
 interface GrowthPhase {
@@ -1332,31 +1540,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     };
     syncSize();
 
-    const project3D = (x: number, y: number, z: number, fit = INNER_CLOUD_FIT) => {
-      const cam = camRef.current;
-      const fx = x * fit;
-      const fy = y * fit;
-      const fz = z * fit;
-      const cy = Math.cos(cam.yaw);
-      const sy = Math.sin(cam.yaw);
-      const cp = Math.cos(cam.pitch);
-      const sp = Math.sin(cam.pitch);
-      const x1 = fx * cy - fz * sy;
-      const z1 = fx * sy + fz * cy;
-      const y2 = fy * cp - z1 * sp;
-      const z2 = fy * sp + z1 * cp;
-      const fov = 460;
-      const fsBoost = isFullscreen ? Math.min(1.45, Math.min(viewW / 860, viewH / 460)) : 1;
-      const scale = (fov / (fov + z2)) * cam.zoom * fsBoost;
-      // In fullscreen, shift brain slightly left so it sits cleanly centered beside the slim right Inspector
-      const centerX = isFullscreen ? (viewW - 260) / 2 : viewW / 2;
-      return {
-        sx: centerX + cam.panX + x1 * scale,
-        sy: viewH / 2 + cam.panY + y2 * scale,
-        pz: z2,
-        scale,
-      };
-    };
+    const project3D = (x: number, y: number, z: number, fit = INNER_CLOUD_FIT) =>
+      projiziere3dPunkt(x, y, z, camRef.current, viewW, viewH, isFullscreen, fit);
 
     let rafId = 0;
 
@@ -1606,15 +1791,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       }
 
       // 5. Render delicate core neurons inside the 3D glass volume
-      const pendingLabels: Array<{
-        x: number;
-        y: number;
-        dotR: number;
-        depthAlpha: number;
-        label: string;
-        subText: string | null;
-        subColor: string;
-      }> = [];
+      const pendingLabels: LabelKandidat3D[] = [];
+      const visibleDots: Array<{ x: number; y: number; dotR: number }> = [];
 
       for (const n of sortedNodes) {
         const isSelected = n.id === st.selectedId;
@@ -1638,6 +1816,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         else if (!tfMatch && !isSelected && st.activeRegion === "all") depthAlpha *= 0.65;
 
         ctx.globalAlpha = depthAlpha;
+        visibleDots.push({ x: n.sx, y: n.sy, dotR });
 
         // Delicate core neuron dot
         ctx.beginPath();
@@ -1664,13 +1843,17 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
         if (showTitle) {
           pendingLabels.push({
+            id: n.id,
             x: n.sx,
             y: n.sy,
+            pz: n.pz,
             dotR,
             depthAlpha,
             label: n.label,
             subText: showSub ? (isUndone ? "Rückgängig" : st.simuliert && n.subSim ? n.subSim : n.sub) : null,
             subColor: isUndone ? "#94A3B8" : isPulsingNew || isGrowthNode ? "#FACC15" : n.color,
+            mustShow: isSelected || isGrowthNode,
+            main: n.main,
           });
         }
       }
@@ -1679,21 +1862,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       ctx.globalAlpha = 1;
       drawVolumetricGlassShell(ctx, projectedLobes.slice(-4), "front");
 
-      for (const lbl of pendingLabels) {
-        ctx.globalAlpha = lbl.depthAlpha;
-        ctx.textAlign = "center";
-        ctx.font = '600 9.5px Inter, system-ui, sans-serif';
-        ctx.fillStyle = "#F3F6FC";
-        ctx.fillText(lbl.label, lbl.x, lbl.y - lbl.dotR - 5);
-        if (lbl.subText) {
-          ctx.font = '500 8.5px ui-monospace, monospace';
-          ctx.fillStyle = lbl.subColor;
-          ctx.fillText(lbl.subText, lbl.x, lbl.y + lbl.dotR + 10);
-        }
-      }
-      ctx.globalAlpha = 1;
-
-      // 6. Floating 3D Region Pills (G1–G6) with subtle leader line
+      // 6. Floating 3D Region Pills (G1–G6) & collision-free 2D label placement
       const pillsToDraw: ProjectedPill[] = REGIONS.map((reg) => {
         const p = project3D(reg.pillPos[0], reg.pillPos[1], reg.pillPos[2], 1);
         const text = `${reg.id} ${reg.shortName}`;
@@ -1708,6 +1877,58 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           h: 20,
         };
       }).sort((a, b) => b.pz - a.pz);
+
+      const overlayBounds: Rechteck2D = {
+        x0: 8,
+        y0: 8,
+        x1: isFullscreen ? Math.max(360, viewW - 288) : viewW - 8,
+        y1: viewH - 8,
+      };
+      const { labels: placedLabels } = platziere3dOverlays(
+        pillsToDraw,
+        pendingLabels,
+        visibleDots,
+        overlayBounds,
+        st.activeRegion,
+        (text, font) => {
+          ctx.font = font;
+          return ctx.measureText(text).width;
+        },
+      );
+
+      for (const lbl of placedLabels) {
+        const cx = (lbl.box.x0 + lbl.box.x1) / 2;
+        const cy = (lbl.box.y0 + lbl.box.y1) / 2;
+        const dist = Math.hypot(cx - lbl.x, cy - lbl.y);
+        if (dist > lbl.dotR + 18) {
+          ctx.save();
+          ctx.globalAlpha = lbl.depthAlpha * 0.45;
+          ctx.strokeStyle = "#CBD5E1";
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(lbl.x, lbl.y);
+          ctx.lineTo(cx, cy);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.globalAlpha = lbl.depthAlpha;
+        ctx.textAlign = "center";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(5, 9, 18, 0.85)";
+        ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+        const titleY = lbl.subText ? lbl.box.y0 + 9 : lbl.box.y0 + 10;
+        ctx.strokeText(lbl.label, cx, titleY);
+        ctx.fillStyle = "#F3F6FC";
+        ctx.fillText(lbl.label, cx, titleY);
+        if (lbl.subText) {
+          ctx.font = '500 8.5px ui-monospace, monospace';
+          ctx.strokeText(lbl.subText, cx, lbl.box.y0 + 20);
+          ctx.fillStyle = lbl.subColor;
+          ctx.fillText(lbl.subText, cx, lbl.box.y0 + 20);
+        }
+      }
+      ctx.globalAlpha = 1;
 
       cam.projectedPills = pillsToDraw;
 
@@ -2160,7 +2381,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   const fullscreenOverlay =
     isFullscreen && typeof document !== "undefined"
       ? createPortal(
-          <div className="cw-c3d-fs-portal" role="dialog" aria-modal="true" aria-label="3D-Kortex Vollbild">
+          <div className="cw-c3d-fs-portal" data-theme="dunkel" role="dialog" aria-modal="true" aria-label="3D-Kortex Vollbild">
             {canvasElement}
             <div className="cw-c3d-fs-hud">
               {camBar}

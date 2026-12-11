@@ -1,0 +1,299 @@
+<!--
+  Fourier-Transformation: eine Funktion f(x) und ihre Fourier-Transformierte nebeneinander. Schmal im
+  Ort heißt breit im Spektrum und umgekehrt; das Produkt der Breiten hat eine untere Schranke.
+  Konvention: f̂(k) = 1/√(2π) ∫ dx e^{−ikx} f(x), Umkehrung mit e^{+ikx} und demselben Vorfaktor.
+  Modell (eigene Zahlen): f(x) = g(x − x₀) · e^{i k₀ x} mit einer Grundform g der Breite a, normiert auf
+  ∫|f|² dx = 1 (dann ist auch ∫|f̂|² dk = 1, und |f|², |f̂|² sind Verteilungen mit Mittelwert und
+  Standardabweichung). Es folgt f̂(k) = ĝ(k − k₀) · e^{−i(k − k₀) x₀}.
+  Formen: Gauß e^{−x²/2a²} (Δx = a/√2, Δk = 1/(√2 a), Produkt genau ½), Rechteck auf [−a, a]
+  (Δx = a/√3, Spektrum sin(ka)/k, Δk unendlich, weil |f̂|² nur wie 1/k² abfällt), zweiseitige
+  Exponentialfunktion e^{−|x|/a} (Δx = a/√2, Δk = 1/a, Produkt 1/√2).
+  Breite heißt überall: Standardabweichung von |f|² bzw. |f̂|². Gezeichnet ist jeweils ±Breite um den Schwerpunkt.
+  Farben (eine Größe, eine Farbe): f blau (Realteil durchgezogen, Betrag gestrichelt mit heller Fläche),
+  f̂ rot (ebenso), Δx grün, Δk ocker, Schranke und Produkt Tinte.
+  Schritte: 1 f(x) mit zwei Griffen (Breite, Lage); 2 f̂(k); 3 Breiten Δx und Δk als Strecken;
+  4 Produkt als Formel mit Zahlen; 5 Ebene (Δx, Δk): Rechteck mit der Fläche Δx·Δk und die Hyperbel
+  Δx·Δk = ½ als Schranke; 6 Schwerpunkte x₀ und k₀, bei der Exponentialfunktion ihre eigene Hyperbel.
+  Gegenfälle (erst fragen, dann stellen): „sehr schmal“, „sehr breit“, „verschoben“ (|f̂| bleibt, nur die
+  Phase dreht: der Realteil schwingt unter derselben Hülle), „moduliert“ (Spektrum rückt nach k₀),
+  „Ausgang“. Die Form wählt der Regler „form“ (0 Gauß, 1 Rechteck, 2 Exponential); die Knöpfe lassen sie stehen.
+  Der Tutor nutzt: Die Griffe sind an die Regler „a“ und „x0“ gebunden; was der Lernende zieht, steht dort.
+-->
+<h2 class="bild-titel">
+  Fourier-Transformation
+  <span class="bild-unter">$\hat f(k) = \frac{1}{\sqrt{2\pi}} \int dx\, e^{-ikx} f(x)$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"a": 1, "x0": 0, "k0": 0}'>Ausgang</button>
+    <button type="button" data-fall='{"a": 0.5, "x0": 0, "k0": 0}'>sehr schmal</button>
+    <button type="button" data-fall='{"a": 3, "x0": 0, "k0": 0}'>sehr breit</button>
+    <button type="button" data-fall='{"a": 1, "x0": 3, "k0": 0}'>verschoben</button>
+    <button type="button" data-fall='{"a": 1.5, "x0": 0, "k0": 4}'>moduliert</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Funktion, ihre Fourier-Transformierte und die Ebene der beiden Breiten"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-breite" id="wert-breite"></span>
+  <span data-schritt="4" data-teil="wert-schranke" id="wert-schranke"></span>
+  <span data-schritt="6" data-teil="wert-lage" id="wert-lage"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // Pure functions first: the numbers of the tile, apart from the drawing, so they can be checked alone.
+  // Each shape: g(x) of width a with unit L2 norm, its transform gh(k) in the convention
+  // gh(k) = (2 pi)^(-1/2) * integral dx exp(-i k x) g(x), and the standard deviations of |g|^2 and |gh|^2.
+  const FORMEN = [
+    {
+      name: "Gauß",
+      g: (x, a) => Math.pow(Math.PI * a * a, -0.25) * Math.exp((-x * x) / (2 * a * a)),
+      gh: (k, a) => Math.pow((a * a) / Math.PI, 0.25) * Math.exp((-a * a * k * k) / 2),
+      dx: (a) => a / Math.SQRT2,
+      dk: (a) => 1 / (a * Math.SQRT2),
+      texX: "\\frac{a}{\\sqrt2}",
+      texK: "\\frac{1}{\\sqrt2\\,a}",
+    },
+    {
+      name: "Rechteck",
+      g: (x, a) => (Math.abs(x) <= a ? 1 / Math.sqrt(2 * a) : 0),
+      // sin(k a) / k has the limit a at k = 0.
+      gh: (k, a) => (Math.abs(k) < 1e-9 ? a : Math.sin(k * a) / k) / Math.sqrt(Math.PI * a),
+      dx: (a) => a / Math.sqrt(3),
+      // |gh|^2 falls only as 1/k^2, so the second moment does not exist.
+      dk: () => Infinity,
+      texX: "\\frac{a}{\\sqrt3}",
+      texK: "\\infty",
+    },
+    {
+      name: "Exponential",
+      g: (x, a) => Math.exp(-Math.abs(x) / a) / Math.sqrt(a),
+      gh: (k, a) => Math.sqrt((2 * a) / Math.PI) / (1 + a * a * k * k),
+      dx: (a) => a / Math.SQRT2,
+      dk: (a) => 1 / a,
+      texX: "\\frac{a}{\\sqrt2}",
+      texK: "\\frac{1}{a}",
+    },
+  ];
+  // f(x) = g(x - x0) exp(i k0 x) and its transform gh(k - k0) exp(-i (k - k0) x0): real part and modulus.
+  const funktion = (form, a, x0, k0) => ({
+    re: (x) => FORMEN[form].g(x - x0, a) * Math.cos(k0 * x),
+    betrag: (x) => FORMEN[form].g(x - x0, a),
+  });
+  const spektrum = (form, a, x0, k0) => ({
+    re: (k) => FORMEN[form].gh(k - k0, a) * Math.cos((k - k0) * x0),
+    betrag: (k) => Math.abs(FORMEN[form].gh(k - k0, a)),
+  });
+  // Drawing from here on.
+  const A_VON = 0.5, A_BIS = 3, X_BIS = 3;
+  let form = 0, a = 1, x0 = 0, k0 = 0;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g) {
+      const F = g.F, fm = FORMEN[form];
+      const dx = fm.dx(a), dk = fm.dk(a);
+      const f = funktion(form, a, x0, k0), s = spektrum(form, a, x0, k0);
+      const [rF, rS, rE] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [1, 1, 0.72], 10, [1, 1, 0.9]);
+      // Both views share their scales, so "narrow here, wide there" can be read off directly.
+      // Above the amplitude, below the distribution |.|^2 whose standard deviation is the width;
+      // the band under its axis is kept free: there the width is drawn as a length.
+      const XM = 8, Y_BAND = -0.24;
+      const niedrig = rF.h < 400;
+
+      const ansicht = (r, titel, zeigen, farbe, kurven, achse, name) => {
+        const p = g.feld(r, zeigen ? titel : "");
+        const [po, pu] = g.zeilen(p, [0.58, 0.42], 2);
+        const marken = [-8, -4, 0, 4, 8];
+        const ax = g.achsen(po, { x: [-XM, XM], y: [-1.6, 1.6], xMarken: marken, xFmt: () => "", yMarken: [-1, 0, 1], unten: 4, still: !zeigen });
+        const axQ = g.achsen(pu, { x: [-XM, XM], y: [-0.66, 2.1], xMarken: marken, yMarken: niedrig ? [0, 2] : [0, 1, 2], xTitel: achse, still: !zeigen });
+        if (!zeigen) {
+          return { ax: ax, axQ: axQ };
+        }
+        const n = Math.round(ax.p.b);
+        const flaeche = (k, fn, deck) => {
+          const rand = [[k.X(-XM), k.Y(0)]];
+          for (let i = 0; i <= n; i++) {
+            const x = -XM + (2 * XM * i) / n;
+            rand.push([k.X(x), k.Y(fn(x))]);
+          }
+          rand.push([k.X(XM), k.Y(0)]);
+          g.ausschnitt(k.p, () => g.zug(rand, null, 0, { fuellung: blass(farbe, deck), zu: true }));
+        };
+        flaeche(ax, kurven.betrag, 0.1);
+        g.kurve(ax, kurven.betrag, -XM, XM, blass(farbe, 0.85), 1.3, { strich: [5, 4], n: n });
+        g.kurve(ax, (x) => -kurven.betrag(x), -XM, XM, blass(farbe, 0.45), 1, { strich: [2, 4], n: n });
+        g.kurve(ax, kurven.re, -XM, XM, farbe, 2.3, { n: n });
+        const quadrat = (x) => kurven.betrag(x) * kurven.betrag(x);
+        flaeche(axQ, quadrat, 0.22);
+        g.kurve(axQ, quadrat, -XM, XM, farbe, 1.6, { n: n });
+        g.text("|" + name + "|², Fläche 1", axQ.p.x + axQ.p.b - 2, axQ.p.y + 12, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        // Legend at the right of the caption row: solid is the real part, dashed the modulus.
+        const yl = r.y + 16, xr = r.x + r.b - 12;
+        const wB = g.text("|" + name + "|", xr, yl + 4, { groesse: 12, farbe: F.grau, bei: "rechts" });
+        g.linie(xr - wB - 24, yl, xr - wB - 5, yl, blass(farbe, 0.85), 1.3, [5, 4]);
+        const wR = g.text("Re " + name, xr - wB - 36, yl + 4, { groesse: 12, farbe: F.grau, bei: "rechts" });
+        g.linie(xr - wB - 36 - wR - 24, yl, xr - wB - 36 - wR - 5, yl, farbe, 2.3);
+        return { ax: ax, axQ: axQ, quadrat: quadrat };
+      };
+      // The width as a length: plus and minus one standard deviation around the centre of the
+      // distribution; the right half carries the name, as it is the length that the product uses.
+      const strecke = (v, mitte, halb, farbe, name, teil) => {
+        const k = v.axQ, y = k.Y(Y_BAND), xm = k.X(mitte);
+        const endlich = isFinite(halb);
+        const xa = endlich ? k.X(mitte - halb) : k.p.x + 4, xb = endlich ? k.X(mitte + halb) : k.p.x + k.p.b - 4;
+        g.ausschnitt({ x: k.p.x, y: k.p.y, b: k.p.b, h: k.p.h + 2 }, () => {
+          if (endlich) {
+            [mitte - halb, mitte + halb].forEach((x) => {
+              g.linie(k.X(x), y, k.X(x), k.Y(v.quadrat(x)), blass(farbe, 0.6), 1, [3, 3]);
+            });
+            g.linie(xa, y, xm, y, blass(farbe, 0.55), 3);
+            g.linie(xm, y, xb, y, farbe, 3.5);
+            [xa, xm, xb].forEach((x) => g.linie(x, y - 6, x, y + 6, farbe, 2));
+          } else {
+            g.pfeil(xm, y, xa, y, farbe, 3, 10);
+            g.pfeil(xm, y, xb, y, farbe, 3, 10);
+            g.linie(xm, y - 6, xm, y + 6, farbe, 2);
+          }
+        });
+        const rechts = xm + 4 + 78 > k.p.x + k.p.b;
+        g.text(name + " = " + (endlich ? zahl(halb) : "∞"), rechts ? xm - 4 : xm + 4, y + 19, { groesse: 12, farbe: farbe, fett: true, hof: true, bei: rechts ? "rechts" : "links" });
+        g.teil(teil, { x: Math.max(k.p.x, xa) - 4, y: y - 9, b: Math.min(k.p.x + k.p.b, xb) - Math.max(k.p.x, xa) + 8, h: 18 });
+      };
+      const mitte = (v, wo, farbe, name, teil) => {
+        const oben = v.ax.p.y, unten = v.axQ.Y(Y_BAND);
+        g.linie(v.ax.X(wo), unten, v.ax.X(wo), oben, blass(farbe, 0.7), 1, [3, 3]);
+        g.marke(name, v.ax.X(wo) + 5, v.ax.p.y + v.ax.p.h - 7, { groesse: 12, farbe: farbe, kursiv: true, fett: true, hof: true });
+        g.teil(teil, { x: v.ax.X(wo) - 8, y: oben, b: 16, h: unten - oben });
+      };
+
+      // ---- f(x): the learner drags its width and its place ----
+      const vF = ansicht(rF, "Funktion f(x)", g.ab(1), F.blau, f, "x", "f");
+      const axF = vF.ax;
+      g.teil("funktion", rF);
+      if (g.ab(6)) {
+        mitte(vF, x0, F.gruen, "x_0", "mitte-x");
+      }
+      if (g.ab(3)) {
+        strecke(vF, x0, dx, F.gruen, "Δx", "breite-x");
+      }
+      // The rectangle has no point on its flank, so its handle sits at half height of the edge.
+      const hoehe = form === 1 ? fm.g(0, a) / 2 : fm.g(a, a);
+      g.griff("breite", axF.X(x0 + a), axF.Y(hoehe), {
+        titel: "Breite a von f",
+        farbe: F.blau,
+        schritt: axF.p.b / 80,
+        zieh: (px) => Bild.stelle({ a: klemme(Math.round(Math.abs(axF.xVon(px) - x0) * 20) / 20, A_VON, A_BIS) }),
+      });
+      g.griff("lage", axF.X(x0), axF.Y(fm.g(0, a)), {
+        titel: "Lage x0 von f",
+        farbe: F.blau,
+        schritt: axF.p.b / 80,
+        zieh: (px) => Bild.stelle({ x0: klemme(Math.round(axF.xVon(px) * 10) / 10, -X_BIS, X_BIS) }),
+      });
+      g.teil("griff-breite", { x: axF.X(x0 + a) - 13, y: axF.Y(hoehe) - 13, b: 26, h: 26 });
+      g.teil("griff-lage", { x: axF.X(x0) - 13, y: axF.Y(fm.g(0, a)) - 13, b: 26, h: 26 });
+
+      // ---- the transform on the same scales ----
+      const vS = ansicht(rS, "Spektrum f̂(k)", g.ab(2), F.rot, s, "k", "f̂");
+      if (g.ab(2)) {
+        g.teil("spektrum", rS);
+      }
+      if (g.ab(6)) {
+        mitte(vS, k0, F.ocker, "k_0", "mitte-k");
+      }
+      if (g.ab(3)) {
+        strecke(vS, k0, dk, F.ocker, "Δk", "breite-k");
+        if (form === 1) {
+          // What does stay finite for the rectangle: the first zeros of its spectrum, at k0 ± pi/a.
+          [-1, 1].forEach((v) => {
+            const kn = k0 + (v * Math.PI) / a;
+            if (kn > -XM + 0.4 && kn < XM - 0.4) {
+              g.kreis(vS.ax.X(kn), vS.ax.Y(0), 4, F.blatt, F.grau, 1.5);
+              if (v > 0 && !niedrig) {
+                g.text("Nullstelle bei π/a", vS.ax.X(kn) - 6, vS.ax.Y(0) + 34, { groesse: 11, farbe: F.grau, hof: true });
+                g.linie(vS.ax.X(kn), vS.ax.Y(0) + 6, vS.ax.X(kn) + 4, vS.ax.Y(0) + 22, F.grau, 1);
+              }
+            }
+          });
+        }
+      }
+
+      // ---- the plane of the two widths: the area of the rectangle is the product ----
+      const q = g.feld(rE, g.ab(5) ? "Breiten gegeneinander" : "");
+      if (g.ab(5)) {
+        const M = 3.2;
+        const ax = g.achsen(q, { x: [0, M], y: [0, M], xMarken: [0, 1, 2, 3], yMarken: [1, 2, 3] });
+        g.text("Δx", ax.p.x + ax.p.b, ax.p.y + ax.p.h + 27, { groesse: 12, farbe: F.gruen, fett: true, bei: "rechts" });
+        g.text("Δk", ax.p.x - 6, ax.p.y + 2, { groesse: 12, farbe: F.ocker, fett: true, bei: "rechts" });
+        const hyperbel = (c) => {
+          const punkte = [];
+          for (let i = 0; i <= 80; i++) {
+            const x = c / M + ((M - c / M) * i) / 80;
+            punkte.push([ax.X(x), ax.Y(c / x)]);
+          }
+          return punkte;
+        };
+        const schranke = hyperbel(0.5);
+        // No function at all lies below the hyperbola.
+        g.zug([[ax.X(0), ax.Y(0)], [ax.X(0), ax.Y(M)]].concat(schranke, [[ax.X(M), ax.Y(0)]]), null, 0, { fuellung: blass(F.grau, 0.16), zu: true });
+        if (g.ab(6) && form === 2) {
+          // Every width of this shape lies on its own hyperbola above the bound.
+          g.zug(hyperbel(Math.SQRT1_2), blass(F.grau, 0.9), 1.2, { strich: [4, 4] });
+        }
+        const eck = { x: ax.X(dx), y: isFinite(dk) ? ax.Y(Math.min(dk, M)) : ax.p.y };
+        g.rechteck(ax.X(0), eck.y, eck.x - ax.X(0), ax.Y(0) - eck.y, { fuellung: blass(F.tinte, 0.09) });
+        g.linie(eck.x, eck.y, eck.x, ax.Y(0), blass(F.grau, 0.9), 1, [3, 3]);
+        if (isFinite(dk) && dk <= M) {
+          g.linie(ax.X(0), eck.y, eck.x, eck.y, blass(F.grau, 0.9), 1, [3, 3]);
+        }
+        g.linie(ax.X(0), ax.Y(0), eck.x, ax.Y(0), F.gruen, 4);
+        g.linie(ax.X(0), ax.Y(0), ax.X(0), eck.y, F.ocker, 4);
+        g.zug(schranke, F.tinte, 1.8);
+        g.text("Schranke: Δx·Δk ≥ ½", ax.X(M) - 4, ax.Y(2.55), { groesse: 12, farbe: F.tinte, fett: true, bei: "rechts", hof: true });
+        g.teil("schranke", { x: ax.X(1.3) - 8, y: ax.Y(0.5 / 1.3) - 8, b: 16, h: 16 });
+        if (isFinite(dk) && dk <= M) {
+          g.kreis(eck.x, eck.y, 5.5, F.tinte, F.blatt, 2);
+          g.text("Fläche " + zahl(dx * dk), eck.x + 9, eck.y - 8, { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+          g.teil("punkt", { x: eck.x - 10, y: eck.y - 10, b: 20, h: 20 });
+        } else {
+          g.pfeil(eck.x, ax.p.y + 26, eck.x, ax.p.y + 2, F.ocker, 3, 10);
+          g.text(isFinite(dk) ? "Δk = " + zahl(dk) : "Δk = ∞", eck.x + 9, ax.p.y + 30, { groesse: 12, farbe: F.ocker, fett: true, hof: true });
+          g.teil("punkt", { x: eck.x - 10, y: ax.p.y, b: 20, h: 28 });
+        }
+        g.teil("ebene", rE);
+      }
+
+      // ---- the product with the numbers of this setting ----
+      const farbTex = (farbe, tex) => "\\textcolor{" + farbe + "}{" + tex + "}";
+      const produkt = dx * dk;
+      Bild.formel("#formel", farbTex(F.gruen, "\\Delta x") + "\\cdot" + farbTex(F.ocker, "\\Delta k") + " = "
+        + farbTex(F.gruen, fm.texX) + "\\cdot" + farbTex(F.ocker, fm.texK) + " = "
+        + farbTex(F.gruen, zahlTex(dx)) + "\\cdot" + farbTex(F.ocker, isFinite(dk) ? zahlTex(dk) : "\\infty") + " = "
+        + (isFinite(produkt) ? zahlTex(produkt) + (form === 0 ? " = \\tfrac12" : " > \\tfrac12") : "\\infty"));
+      Bild.text("#wert-breite", "Breite = Standardabweichung von |f|², |f̂|²");
+      Bild.text("#wert-schranke", form === 0 ? "Gauß liegt genau auf der Schranke"
+        : form === 1 ? "Kanten: |f̂|² fällt nur wie 1/k²"
+        : "über der Schranke: 1/√2 = 0,71");
+      Bild.text("#wert-lage", x0 !== 0 && k0 !== 0 ? "verschoben und moduliert: beide Breiten bleiben"
+        : x0 !== 0 ? "verschoben: |f̂| bleibt, nur die Phase dreht"
+        : k0 !== 0 ? "moduliert: |f| bleibt, f̂ rückt nach k₀"
+        : "Schwerpunkte x₀ = 0, k₀ = 0");
+    },
+  });
+
+  Bild.wahl("form", { titel: "Form", stufen: FORMEN.map((fm) => fm.name) }, (i) => {
+    form = i;
+    bild.neu();
+  });
+  Erklaer.regler("a", { titel: "Breite $a$", von: A_VON, bis: A_BIS, wert: 1, schritt: 0.05 }, (v) => {
+    a = v;
+    bild.neu();
+  });
+  Erklaer.regler("x0", { titel: "$x_0$", von: -X_BIS, bis: X_BIS, wert: 0, schritt: 0.1 }, (v) => {
+    x0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("k0", { titel: "$k_0$", von: 0, bis: 5, wert: 0, schritt: 0.5 }, (v) => {
+    k0 = v;
+    bild.neu();
+  });
+</script>

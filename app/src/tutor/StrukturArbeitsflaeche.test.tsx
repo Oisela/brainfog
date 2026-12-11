@@ -423,7 +423,9 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     const karte = host.querySelector('[data-testid="uebung-loesungsblatt-1a"]')!;
     const ueberschriften = [...karte.querySelectorAll(".lb-ueberschrift")].map((el) => el.textContent ?? "");
     expect(ueberschriften.some((t) => t === "3. Ergebnis")).toBe(true);
-    expect(ueberschriften.join(" ")).not.toMatch(/56[,.]7|33[,.]3|Probe:/);
+    expect(ueberschriften.join(" ")).not.toMatch(/56[,.][37]|33[,.][37]|Probe:/);
+    expect(karte.textContent).toContain("1,50");
+    expect(karte.textContent).not.toContain("1,52");
   });
 
   it("übernimmt Sinus-Kachel samt Reglerwert und MC-Kachel originalgetreu und zeigt sie auf dem Übersichts-Whiteboard (#1705)", async () => {

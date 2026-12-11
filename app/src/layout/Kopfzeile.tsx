@@ -93,9 +93,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
             className="ort-zu"
             aria-label={t("Tafel schließen", "Close board")}
             title={t("Tafel schließen", "Close board")}
-            onClick={() => {
+            onClick={(e) => {
               tafelReiter.leere();
               onWaehle("tutor");
+              loseFokus(e);
             }}
           >
             −
@@ -161,7 +162,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           aria-label={t("Karten wiederholen", "Review cards")}
           title={t("Wiederholen", ORTE_EN.wiederholen)}
           aria-pressed={!tafelOffen && aktiv === "wiederholen"}
-          onClick={() => onWaehle("wiederholen")}
+          onClick={(e) => {
+            onWaehle("wiederholen");
+            loseFokus(e);
+          }}
         >
           <SymbolBild name="wiederholen" />
         </button>
@@ -184,9 +188,10 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           className="kopf-knopf kopf-mond"
           aria-label={t("Schluss für heute", ORTE_EN.schluss)}
           title={t("Schluss für heute", ORTE_EN.schluss)}
-          onClick={() => {
+          onClick={(e) => {
             onWaehle("heute");
             window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
+            loseFokus(e);
           }}
         >
           <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

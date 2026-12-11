@@ -104,4 +104,86 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(win.getComputedStyle(doc.querySelector(".hans-knoepfe")!).justifyContent).toBe("flex-start");
     expect(win.getComputedStyle(doc.querySelector(".hans-knopf-leise")!).marginLeft).toBe("auto");
   });
+
+  it("keeps the Tutor side-column textarea on its own full top row and hides collapsed columns & Hans figure at 800 × 900 px (AT1668)", () => {
+    const reiterCss = lies("../layout/reiter-links.css");
+    const win = new Window({ innerWidth: 800, innerHeight: 900 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `:root { --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --knopf-h: 44px; --knopf-h-klein: 32px; } ${css} ${reiterCss}`;
+    doc.head.appendChild(s);
+
+    // 1. Open Tutor side column at 800 px: textarea gets its own full top row above the icon strip.
+    doc.body.innerHTML =
+      `<div class="shell"><aside class="reiter-links"></aside><main class="hauptbereich"></main>` +
+      `<div class="hans-unten hans-seite"><button class="hans-spalte-knopf"></button>` +
+      `<section class="hans-leiste"><div class="hans-rechts"><div class="hans-ecke"><img class="hans-pose" alt="" /></div>` +
+      `<form class="hans-eingabe"><div class="hans-feld"><textarea></textarea><button class="hans-senden"></button></div></form></div></section></div></div>`;
+
+    const feldStil = win.getComputedStyle(doc.querySelector(".hans-feld")!);
+    const textStil = win.getComputedStyle(doc.querySelector(".hans-feld > textarea")!);
+    const sendenStil = win.getComputedStyle(doc.querySelector(".hans-senden")!);
+    const eckeStil = win.getComputedStyle(doc.querySelector(".hans-ecke")!);
+
+    expect(feldStil.flexWrap).toBe("wrap");
+    expect(feldStil.flexBasis).toBe("100%");
+    expect(feldStil.minWidth).toMatch(/^0(px)?$/);
+    expect(textStil.flexBasis).toBe("100%");
+    expect(textStil.order).toBe("-1");
+    expect(sendenStil.marginLeft).toBe("auto");
+    // Even if Hans is explicitly enabled, it stays hidden at <= 900 px split-screen so it covers nothing.
+    expect(eckeStil.display).toBe("none");
+
+    // 2. Collapsed Tutor column (e.g. Gehirn default at 800 px): inner bar is display:none so it cannot overflow past x = 800 px.
+    doc.querySelector(".hans-unten")!.classList.add("hans-spalte-zu");
+    expect(win.getComputedStyle(doc.querySelector(".hans-leiste")!).display).toBe("none");
+  });
+
+  it("stacks the '+' menu cleanly above .wb-werkzeuge (#1711)", () => {
+    const win = new Window({ innerWidth: 800, innerHeight: 700 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `:root { --z-leiste: 2; --z-schwebend: 30; } ${css}`;
+    doc.head.appendChild(s);
+    doc.body.innerHTML =
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf"><div class="wb-kopf-teil"><div class="wb-kopf-start"><div class="wb-kopf-menue"></div></div></div><div class="wb-werkzeuge"></div></div></div></div>`;
+
+    const kopf = win.getComputedStyle(doc.querySelector(".wb-kopf")!);
+    const menue = win.getComputedStyle(doc.querySelector(".wb-kopf-menue")!);
+    const werkzeuge = win.getComputedStyle(doc.querySelector(".wb-werkzeuge")!);
+    expect(Number(kopf.zIndex)).toBe(30);
+    expect(Number(menue.zIndex)).toBeGreaterThan(Number(werkzeuge.zIndex));
+  });
+
+  it("truncates long titles inside .wb-kopf-titelgruppe and keeps exercise controls non-overlapping (#1723)", () => {
+    const win = new Window({ innerWidth: 700, innerHeight: 800 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `${css}`;
+    doc.head.appendChild(s);
+    doc.body.innerHTML =
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf">` +
+      `<div class="wb-kopf-teil"><span class="wb-kopf-titelgruppe"><span class="wb-kopf-cortex">Optik</span><button class="wb-kopf-name">Langer Übungstitel</button></span></div>` +
+      `<div class="wb-werkzeuge"></div>` +
+      `<div class="wb-kopf-rechts"><button class="uebung-zeitdruck">Zeitdruck</button><button class="uebung-von-vorn">Von vorn</button></div>` +
+      `</div></div></div>`;
+
+    const gruppe = win.getComputedStyle(doc.querySelector(".wb-kopf-titelgruppe")!);
+    const name = win.getComputedStyle(doc.querySelector(".wb-kopf-name")!);
+    const cortex = win.getComputedStyle(doc.querySelector(".wb-kopf-cortex")!);
+    const rechts = win.getComputedStyle(doc.querySelector(".wb-kopf-rechts")!);
+    expect(gruppe.minWidth).toBe("0");
+    expect(gruppe.overflow).toBe("hidden");
+    expect(name.minWidth).toBe("0");
+    expect(name.textOverflow).toBe("ellipsis");
+    expect(cortex.textOverflow).toBe("ellipsis");
+    expect(rechts.minWidth).toBe("0");
+    expect(rechts.flexWrap).toBe("wrap");
+
+    const tutorCss = lies("./tutor-seite.css");
+    expect(tutorCss).toContain("@container wb (max-width: 1240px)");
+    expect(tutorCss).toContain("@container wb (max-width: 1460px)");
+    expect(tutorCss).not.toContain("minmax(min(100%, 10rem), 1fr)");
+    expect(tutorCss.match(/grid-template-columns:\s*minmax\(min\(100%, 6rem\), 1fr\) auto;/g)).toHaveLength(3);
+  });
 });
