@@ -4,6 +4,9 @@ import type { BrettRechenzeile } from "../../../../../typen/BrettRechenzeile";
 import { FORMEL_DAUER, Rechenzeile } from "../../../brett/formel/Rechenzeile";
 import { Text } from "../../../brett/karten";
 import type { KachelKontext } from "./VorlagenKachelnA";
+import { topfKnoten, topfPsi, topfZustand, topfZustandUnendlich } from "./topf";
+import { mitIndex } from "./tief";
+import { de, deTex } from "./zahl";
 
 /**
  * Interactive Group-B template tiles (8 templates + Round-2/3 variants).
@@ -128,7 +131,7 @@ function KomplexeEbeneKachel({ variante, parameter }: KachelProps) {
         {/* Achsen */}
         <line x1="16" y1={cy} x2="236" y2={cy} stroke="var(--rule-stark)" strokeWidth="1.1" />
         <line x1={cx} y1="10" x2={cx} y2="156" stroke="var(--rule-stark)" strokeWidth="1.1" />
-        <text x="226" y={cy - 5} fontSize="8.8" fill="var(--muted)">Re</text>
+        <text x="206" y={cy - 5} fontSize="8.8" fill="var(--muted)">Re</text>
         <text x={cx + 5} y="19" fontSize="8.8" fill="var(--muted)">Im</text>
 
         {/* Halbkreis-Kontur [-R, R] U Gamma_R */}
@@ -165,23 +168,31 @@ function KomplexeEbeneKachel({ variante, parameter }: KachelProps) {
           z₂=−0,8i (außen)
         </text>
 
+        {/* The function itself: without it the poles and the value 4π/3 come from nowhere. */}
+        <text x="14" y="155" fontSize="8.6" fontWeight="600" fill="var(--ink)">f(z) = 1/((z−z₁)(z−z₂))</text>
+
         {/* Live-Statuskarte rechts */}
-        <rect x="234" y="12" width="98" height="74" rx="6" fill="var(--paper)" stroke="var(--rule)" />
-        <text x="242" y="26" fontSize="8.8" fontWeight="600" fill="var(--ink)">Radius R = {radius.toFixed(2)}</text>
+        <rect x="234" y="12" width="98" height="140" rx="6" fill="var(--paper)" stroke="var(--rule)" />
+        <text x="242" y="26" fontSize="8.8" fontWeight="600" fill="var(--ink)">Radius R = {de(radius, 2)}</text>
         <text x="242" y="42" fontSize="8.5" fill={z1In ? "var(--ok)" : "var(--muted)"}>
           z₁ (+0,7i): {z1In ? "innen ✓" : "außen"}
         </text>
         <text x="242" y="56" fontSize="8.5" fill="var(--bad)">
           z₂ (−0,8i): {z2In ? "innen" : "außen ✗"}
         </text>
-        <text x="242" y="73" fontSize="8.4" fontWeight="600" fill="var(--accent)">
+        <text x="242" y="74" fontSize="8.2" fill="var(--ink)">Res(z₁) = 1/(z₁−z₂)</text>
+        <text x="242" y="87" fontSize="8.2" fill="var(--ink)">= 1/(1,5i) = −2i/3</text>
+        <text x="242" y="104" fontSize="8.4" fontWeight="600" fill="var(--accent)">
           {z1In ? "2πi·Res(z₁) = 4π/3" : "Σ Res = 0"}
         </text>
+        <line x1="242" y1="112" x2="324" y2="112" stroke="var(--rule)" strokeWidth="1" />
+        <text x="242" y="126" fontSize="8" fill="var(--muted)">R sehr groß: Bogen gibt 0</text>
+        <text x="242" y="140" fontSize="8" fill="var(--muted)">⇒ ∫ℝ f(x) dx = 4π/3</text>
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Halbkreisradius <Text text="$R$" />:</strong> {radius.toFixed(2)} (Pol <Text text="$z_1=0{,}7i$" />)
+            <strong>Halbkreisradius <Text text="$R$" />:</strong> {de(radius, 2)} (Pol <Text text="$z_1=0{,}7i$" /> innen ab <Text text="$R > 0{,}7$" />)
           </span>
           <input
             type="range"
@@ -261,19 +272,27 @@ function StrahlengangKachel({ variante, parameter }: KachelProps) {
   const r2End = rayToRight(ay, lx - gx, ay - gyTop);
   const denom3 = fLeftX - gx;
   const slope3 = Math.abs(denom3) > 0.5 ? (ay - gyTop) / denom3 : 0;
-  const yLens3 = Math.max(16, Math.min(154, gyTop + slope3 * (lx - gx)));
-  const clampedByTop = Math.max(14, Math.min(154, rawByTop));
+  const yLens3 = gyTop + slope3 * (lx - gx);
+  // Near g = f the focal ray is so steep that it misses the lens. Drawing it clamped to the
+  // rim would show a ray that no longer passes through F, so it is left out instead.
+  const strahl3Trifft = Math.abs(denom3) > 0.5 && Math.abs(yLens3 - ay) <= 62;
+  // Same for the image: only drawn where its real tip fits, never squeezed into the frame.
+  const bildPasst = !imUnendlichen && rawBx > 12 && rawBx < 326 && rawByTop >= 12 && rawByTop <= 156;
+  const massstab = imUnendlichen ? Infinity : -b / g;
+  const groesse = Math.abs(massstab) > 1.02 ? "vergrößert" : Math.abs(massstab) < 0.98 ? "verkleinert" : "gleich groß";
 
   return (
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$\\frac{1}{${f.toFixed(1)}} = \\frac{1}{${g.toFixed(1)}} + \\frac{1}{${imUnendlichen ? "\\infty" : b.toFixed(1)}}$`} />
+          <Text
+            text={`$\\frac{1}{${deTex(f)}} = \\frac{1}{${deTex(g)}} + \\frac{1}{${imUnendlichen ? "\\infty" : deTex(b)}}${imUnendlichen ? "" : `,\\quad V = -\\frac{b}{g} = ${deTex(massstab)}`}$`}
+          />
         </strong>
         <span
           className={`cw-pille ${imUnendlichen ? "cw-pille-warn" : istReell ? "cw-pille-ok" : "cw-pille-info"}`}
         >
-          {imUnendlichen ? "Bild im ∞" : istReell ? "Reell · umgekehrt" : "Virtuell · aufrecht"}
+          {imUnendlichen ? "Bild im ∞" : `${istReell ? "Reell · umgekehrt" : "Virtuell · aufrecht"} · ${groesse}`}
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Strahlengang einer dünnen Sammellinse">
@@ -288,13 +307,13 @@ function StrahlengangKachel({ variante, parameter }: KachelProps) {
         {/* Gegenstand */}
         <line x1={gx} y1={ay} x2={gx} y2={gyTop} stroke="var(--ink)" strokeWidth="2.2" />
         <polygon points={pfeilPolygon(gx, ay, gx, gyTop, 5.5)} fill="var(--ink)" />
-        <text x={Math.max(12, gx - 10)} y={ay + 13} fontSize="8.8" fill="var(--ink)">g={g.toFixed(1)}</text>
+        <text x={Math.max(12, gx - 10)} y={ay + 13} fontSize="8.8" fill="var(--ink)">g = {de(g)}</text>
 
         {/* 3 Hauptstrahlen */}
         <line x1={gx} y1={gyTop} x2={lx} y2={gyTop} stroke="var(--accent)" strokeWidth="1.6" />
         <line x1={lx} y1={gyTop} x2={r1End.x} y2={r1End.y} stroke="var(--accent)" strokeWidth="1.6" />
         <line x1={gx} y1={gyTop} x2={r2End.x} y2={r2End.y} stroke="var(--x1)" strokeWidth="1.6" />
-        {Math.abs(denom3) > 0.5 && (
+        {strahl3Trifft && (
           <>
             <line x1={gx} y1={gyTop} x2={lx} y2={yLens3} stroke="var(--due)" strokeWidth="1.6" />
             <line x1={lx} y1={yLens3} x2="330" y2={yLens3} stroke="var(--due)" strokeWidth="1.6" />
@@ -302,28 +321,30 @@ function StrahlengangKachel({ variante, parameter }: KachelProps) {
         )}
 
         {/* Virtuelle Rückverlängerungen bei g < f */}
-        {!imUnendlichen && !istReell && rawBx > 10 && rawBx < lx && (
+        {bildPasst && !istReell && (
           <>
-            <line x1={lx} y1={gyTop} x2={rawBx} y2={clampedByTop} stroke="var(--accent)" strokeWidth="1.1" strokeDasharray="3 3" />
-            <line x1={gx} y1={gyTop} x2={rawBx} y2={clampedByTop} stroke="var(--x1)" strokeWidth="1.1" strokeDasharray="3 3" />
-            <line x1={lx} y1={yLens3} x2={rawBx} y2={clampedByTop} stroke="var(--due)" strokeWidth="1.1" strokeDasharray="3 3" />
+            <line x1={lx} y1={gyTop} x2={rawBx} y2={rawByTop} stroke="var(--accent)" strokeWidth="1.1" strokeDasharray="3 3" />
+            <line x1={gx} y1={gyTop} x2={rawBx} y2={rawByTop} stroke="var(--x1)" strokeWidth="1.1" strokeDasharray="3 3" />
+            {strahl3Trifft && (
+              <line x1={lx} y1={yLens3} x2={rawBx} y2={rawByTop} stroke="var(--due)" strokeWidth="1.1" strokeDasharray="3 3" />
+            )}
           </>
         )}
 
         {/* Bildpfeil */}
-        {!imUnendlichen && rawBx > 12 && rawBx < 326 && (
+        {bildPasst && (
           <g>
             <line
               x1={rawBx}
               y1={ay}
               x2={rawBx}
-              y2={clampedByTop}
+              y2={rawByTop}
               stroke={istReell ? "var(--ok)" : "var(--x1)"}
               strokeWidth="2.2"
               strokeDasharray={istReell ? undefined : "4 2"}
             />
             <polygon
-              points={pfeilPolygon(rawBx, ay, rawBx, clampedByTop, 5.5)}
+              points={pfeilPolygon(rawBx, ay, rawBx, rawByTop, 5.5)}
               fill={istReell ? "var(--ok)" : "var(--x1)"}
             />
             <text
@@ -340,12 +361,19 @@ function StrahlengangKachel({ variante, parameter }: KachelProps) {
 
         <text x="14" y="19" fontSize="8.4" fill="var(--accent)">— Parallel</text>
         <text x="72" y="19" fontSize="8.4" fill="var(--x1)">— Mittelpunkt</text>
-        <text x="146" y="19" fontSize="8.4" fill="var(--due)">— Brennpunkt</text>
+        <text x="146" y="19" fontSize="8.4" fill={strahl3Trifft ? "var(--due)" : "var(--muted)"}>
+          — Brennpunkt{strahl3Trifft ? "" : " (verfehlt die Linse)"}
+        </text>
+        {!imUnendlichen && !bildPasst && (
+          <text x="326" y="156" textAnchor="end" fontSize="8.4" fontWeight="600" fill={istReell ? "var(--ok)" : "var(--x1)"}>
+            Bild außerhalb des Ausschnitts (b = {de(b)} cm)
+          </text>
+        )}
       </svg>
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Gegenstandsweite <Text text="$g$" />:</strong> {g.toFixed(1)} cm (<Text text="$f = 2{,}0\text{ cm}$" />)
+            <strong>Gegenstandsweite <Text text="$g$" />:</strong> {de(g)} cm (<Text text="$f = 2{,}0\text{ cm}$" />)
           </span>
           <input
             type="range"
@@ -443,22 +471,23 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           <rect x="6" y="66" width="156" height="60" rx="4" fill="var(--accent-soft)" opacity="0.45" />
           <line x1="6" y1="66" x2="162" y2="66" stroke="var(--ink)" strokeWidth="1.4" />
           <line x1="84" y1="14" x2="84" y2="118" stroke="var(--muted)" strokeDasharray="3 3" />
-          <line x1="46" y1="20" x2="84" y2="66" stroke="var(--accent)" strokeWidth="2" />
-          <line x1="84" y1="66" x2="122" y2="20" stroke="var(--due)" strokeWidth="2" />
+          <line x1="52" y1="20" x2="84" y2="66" stroke="var(--accent)" strokeWidth="2" />
+          <line x1="84" y1="66" x2="116" y2="20" stroke="var(--due)" strokeWidth="2" />
           <line x1="84" y1="66" x2="104" y2="114" stroke="var(--x1)" strokeWidth="2" />
-          <text x="108" y="62" fontSize="8.5" fontWeight="600" fill="var(--due)">122° ≠ 90°</text>
+          <path d="M 94 51 A 18 18 0 0 1 91 83" fill="none" stroke="var(--due)" strokeWidth="1.5" />
+          <text x="108" y="84" fontSize="8.5" fontWeight="600" fill="var(--due)">122,5° ≠ 90°</text>
           <text x="14" y="114" fontSize="8.5" fill="var(--due)">gemischt (p + s)</text>
 
           {/* Rechts: theta = theta_B */}
           <rect x="178" y="66" width="156" height="60" rx="4" fill="var(--accent-soft)" opacity="0.45" />
           <line x1="178" y1="66" x2="334" y2="66" stroke="var(--ink)" strokeWidth="1.4" />
           <line x1="256" y1="14" x2="256" y2="118" stroke="var(--muted)" strokeDasharray="3 3" />
-          <line x1="204" y1="24" x2="256" y2="66" stroke="var(--accent)" strokeWidth="2" />
-          <line x1="256" y1="66" x2="308" y2="24" stroke="var(--ok)" strokeWidth="2" strokeDasharray="5 3" />
-          <line x1="256" y1="66" x2="282" y2="114" stroke="var(--x1)" strokeWidth="2" />
-          <path d="M 272 53 A 18 18 0 0 1 266 83" fill="none" stroke="var(--ok)" strokeWidth="2" />
-          <text x="278" y="69" fontSize="8.8" fontWeight="700" fill="var(--ok)">90°</text>
-          <text x="186" y="114" fontSize="8.5" fontWeight="600" fill="var(--ok)">rein s (⊙) · R_p = 0</text>
+          <line x1="193" y1="24" x2="256" y2="66" stroke="var(--accent)" strokeWidth="2" />
+          <line x1="256" y1="66" x2="319" y2="24" stroke="var(--ok)" strokeWidth="2" strokeDasharray="5 3" />
+          <line x1="256" y1="66" x2="288" y2="114" stroke="var(--x1)" strokeWidth="2" />
+          <path d="M 271 56 A 18 18 0 0 1 266 81" fill="none" stroke="var(--ok)" strokeWidth="2" />
+          <text x="278" y="71" fontSize="8.8" fontWeight="700" fill="var(--ok)">90°</text>
+          <text x="186" y="114" fontSize="8.5" fontWeight="600" fill="var(--ok)">{mitIndex("rein s (⊙) · R_p = 0")}</text>
         </svg>
       </div>
     );
@@ -495,10 +524,10 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
       <div className="cw-echte-kachel kompakt">
         <div className="cw-zeile-abstand">
           <strong className="cw-klein">
-            <Text text={`$R_p(${thetaDeg}^\\circ) = ${(rpClamped * 100).toFixed(1)}\\,\\%,\\quad R_s = ${(rsClamped * 100).toFixed(1)}\\,\\%$`} />
+            <Text text={`$R_p(${thetaDeg}^\\circ) = ${deTex(rpClamped * 100)}\\,\\%,\\quad R_s = ${deTex(rsClamped * 100)}\\,\\%$`} />
           </strong>
           <span className={`cw-pille ${istBrewster ? "cw-pille-ok" : "cw-pille-info"}`}>
-            {istBrewster ? "R_p = 0 ✓" : `θ_B = ${brewsterDeg.toFixed(1)}°`}
+            <span>{mitIndex(istBrewster ? "R_p = 0 ✓" : `θ_B = ${de(brewsterDeg)}°`, "html")}</span>
           </span>
         </div>
         <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Gekoppelte Geometrie links und Reflexionskurven rechts">
@@ -524,9 +553,12 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           <polyline points={rpCurve.join(" ")} fill="none" stroke="var(--due)" strokeWidth="2.2" />
           <circle cx={pxAngle(thetaDeg)} cy={pyRefl(rpClamped)} r="4" fill="var(--due)" />
           <circle cx={pxAngle(thetaDeg)} cy={pyRefl(rsClamped)} r="4" fill="var(--x1)" />
-          <text x={gx0 + 6} y="20" fontSize="8.5" fontWeight="600" fill="var(--due)">R_p(θ)</text>
-          <text x={gx0 + 52} y="20" fontSize="8.5" fontWeight="600" fill="var(--x1)">R_s(θ)</text>
-          <text x={pxAngle(brewsterDeg)} y="151" textAnchor="middle" fontSize="8.2" fill="var(--ok)">θ_B=56,3°</text>
+          <text x={gx0 + 6} y="20" fontSize="8.5" fontWeight="600" fill="var(--due)">{mitIndex("R_p(θ)")}</text>
+          <text x={gx0 + 52} y="20" fontSize="8.5" fontWeight="600" fill="var(--x1)">{mitIndex("R_s(θ)")}</text>
+          <text x={pxAngle(brewsterDeg)} y="151" textAnchor="middle" fontSize="8.2" fill="var(--ok)">{mitIndex(`θ_B = ${de(brewsterDeg)}°`)}</text>
+          <text x={gx0 + gw} y="151" textAnchor="end" fontSize="8.2" fill="var(--muted)">θ₁</text>
+          <text x={gx0 + gw} y={pyRefl(1) + 3} textAnchor="end" fontSize="8.2" fill="var(--muted)">R = 100 %</text>
+          <line x1={gx0} y1={pyRefl(1)} x2={gx0 + gw - 46} y2={pyRefl(1)} stroke="var(--rule)" strokeDasharray="2 3" />
         </svg>
         <div className="cw-echte-regler-grid" onClick={stoppEvent}>
           <label className="cw-feld">
@@ -559,13 +591,13 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           <Text
             text={
               zeigeDipol
-                ? `$\\vec{E}_{\\text{refl}} \\perp \\vec{p} \\implies I_p(${thetaDeg}^\\circ) = ${(rpClamped * 100).toFixed(1)}\\,\\%$`
-                : `$\\theta_B = \\arctan(${n2.toFixed(1)}) = ${brewsterDeg.toFixed(1)}^\\circ$`
+                ? `Dipol strahlt nicht längs seiner Achse: $R_p(${thetaDeg}^\\circ) = ${deTex(rpClamped * 100)}\\,\\%$`
+                : `$\\theta_B = \\arctan\\tfrac{n_2}{n_1} = \\arctan(${deTex(n2, 2)}) = ${deTex(brewsterDeg)}^\\circ$`
             }
           />
         </strong>
         <span className={`cw-pille ${istBrewster ? "cw-pille-ok" : "cw-pille-info"}`}>
-          {istBrewster ? "90° → rein s ✓" : `θ₁+θ_t = ${(thetaDeg + thetaTDeg).toFixed(1)}°`}
+          <span>{mitIndex(istBrewster ? "90° → rein s ✓" : `θ₁ + θ_t = ${de(thetaDeg + thetaTDeg)}°`, "html")}</span>
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Brewster-Winkel mit Polarisation und Dipol-Keule">
@@ -573,7 +605,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
         <rect x="4" y="86" width="332" height="75" rx="5" fill="var(--accent-soft)" opacity="0.5" />
         <line x1="4" y1={cy} x2="336" y2={cy} stroke="var(--ink)" strokeWidth="1.6" />
         <text x="12" y="18" fontSize="9" fill="var(--muted)">n₁ = 1,00 (Luft)</text>
-        <text x="12" y="102" fontSize="9" fill="var(--ink)">n₂ = {n2.toFixed(2)} (Glas)</text>
+        <text x="12" y="102" fontSize="9" fill="var(--ink)">n₂ = {de(n2, 2)} (Glas)</text>
 
         <line x1={cx} y1="12" x2={cx} y2="156" stroke="var(--muted)" strokeWidth="1.2" strokeDasharray="4 3" />
         <text x={cx + 4} y="20" fontSize="8.5" fill="var(--muted)">Lot</text>
@@ -600,8 +632,9 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           </g>
         )}
 
-        <text x={Math.max(10, einX - 18)} y={einY + 11} fontSize="9" fill="var(--accent)">θ₁={thetaDeg}°</text>
-        <text x={gebX + 5} y={gebY - 2} fontSize="9" fill="var(--x1)">θ_t={thetaTDeg.toFixed(1)}°</text>
+        {/* Left of the ray start and end-anchored, so the label never sits on the ray itself. */}
+        <text x={Math.max(48, einX - 5)} y={einY + 4} textAnchor="end" fontSize="9" fill="var(--accent)">θ₁ = {thetaDeg}°</text>
+        <text x={gebX + 5} y={gebY - 2} fontSize="9" fill="var(--x1)">{mitIndex(`θ_t = ${de(thetaTDeg)}°`)}</text>
 
         {/* Zwischenwinkel reflektiert <-> gebrochen */}
         <path
@@ -625,12 +658,12 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
         <rect x="234" y="10" width="98" height="68" rx="5" fill="var(--paper)" stroke="var(--rule)" />
         <text x="242" y="23" fontSize="8.8" fontWeight="600" fill="var(--ink)">Reflexion</text>
         <text x="242" y="37" fontSize="8.5" fill={istBrewster ? "var(--ok)" : "var(--due)"}>
-          R_p: {(rpClamped * 100).toFixed(1)} %
+          {mitIndex(`R_p: ${de(rpClamped * 100)} %`)}
         </text>
         <rect x="242" y="40" width="80" height="5" rx="2.5" fill="var(--faint)" />
         <rect x="242" y="40" width={Math.max(2, rpClamped * 80)} height="5" rx="2.5" fill={istBrewster ? "var(--ok)" : "var(--due)"} />
         <text x="242" y="57" fontSize="8.5" fill="var(--x1)">
-          R_s: {(rsClamped * 100).toFixed(1)} %
+          {mitIndex(`R_s: ${de(rsClamped * 100)} %`)}
         </text>
         <rect x="242" y="60" width="80" height="5" rx="2.5" fill="var(--faint)" />
         <rect x="242" y="60" width={Math.max(2, rsClamped * 80)} height="5" rx="2.5" fill="var(--x1)" />
@@ -638,7 +671,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Einfallswinkel <Text text="$\theta_1$" />:</strong> {thetaDeg}° (<Text text={`$\\theta_B = ${brewsterDeg.toFixed(1)}^\\circ$`} />)
+            <strong>Einfallswinkel <Text text="$\theta_1$" />:</strong> {thetaDeg}° (<Text text={`$\\theta_B = ${deTex(brewsterDeg)}^\\circ$`} />)
           </span>
           <input
             type="range"
@@ -654,7 +687,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
         {vid === "b-r1-c" && (
           <label className="cw-feld">
             <span className="cw-klein">
-              <strong>Verhältnis <Text text="$n_2/n_1$" />:</strong> {n2.toFixed(2)}
+              <strong>Verhältnis <Text text="$n_2/n_1$" />:</strong> {de(n2, 2)}
             </span>
             <input
               type="range"
@@ -704,63 +737,66 @@ const RESIDUUM_ZEILEN_KLASSISCH: readonly BrettRechenzeile[] = [
 
 // Surgical 1-term-per-step lines so Brainfog's umformung() LCS diff keeps unchanged terms rock-steady
 // and animates ONLY the single changed/moved term with the cursor (never wiping the whole line!).
+// Every "warum" names the reason for the step, not the keystroke: a tutor who reads only this
+// column aloud has already explained the derivation.
 const RESIDUUM_ZEILEN_FOKUSSIERT: readonly BrettRechenzeile[] = [
   {
     links: "$(z-z_0)^2 f(z)$",
-    rechts: "$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2$",
-    warum: "Laurent-Reihe · $(z-z_0)^2$ (Nenner weg)",
+    rechts: "$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2 + \\dots$",
+    warum: "Laurent-Reihe mal $(z-z_0)^2$: kein Nenner mehr",
   },
   {
     links: "$\\frac{d}{dz} (z-z_0)^2 f(z)$",
-    rechts: "$a_{-1} + 2 a_0(z-z_0)$",
-    warum: "$\\frac{d}{dz}$ einfügen: $a_{-2}$ fällt einzeln weg",
+    rechts: "$a_{-1} + 2 a_0(z-z_0) + \\dots$",
+    warum: "Ableiten: die Konstante $a_{-2}$ fällt weg",
   },
   {
     links: "$\\lim_{z\\to z_0} \\frac{d}{dz} (z-z_0)^2 f(z)$",
     rechts: "$a_{-1}$",
-    warum: "$z \\to z_0$ einfügen: Restterm $= 0$",
+    warum: "$z \\to z_0$: jeder Term mit $(z-z_0)$ wird $0$",
   },
   {
     links: "$\\lim_{z\\to z_0} \\frac{d}{dz} (z-z_0)^2 f(z)$",
     rechts: "$\\operatorname{Res}(f, z_0)$",
-    warum: "Definition: $a_{-1} = \\operatorname{Res}(f, z_0)$",
+    warum: "Definition: $\\operatorname{Res}(f, z_0) = a_{-1}$",
   },
 ];
 
+// One notation for Brewster in every tile: θ_B (incidence at the Brewster angle) and θ_t (refracted).
 const BREWSTER_ZEILEN_KLASSISCH: readonly BrettRechenzeile[] = [
-  { links: "$n_1 \\sin(\\alpha_B)$", rechts: "$n_2 \\sin(\\beta)$" },
-  { links: "$\\alpha_B + \\beta$", rechts: "$90^\\circ$" },
-  { links: "$\\beta$", rechts: "$90^\\circ - \\alpha_B$" },
-  { links: "$n_1 \\sin(\\alpha_B)$", rechts: "$n_2 \\sin(90^\\circ - \\alpha_B)$" },
-  { links: "$n_1 \\sin(\\alpha_B)$", rechts: "$n_2 \\cos(\\alpha_B)$" },
-  { links: "$\\tan(\\alpha_B)$", rechts: "$\\frac{n_2}{n_1}$" },
+  { links: "$n_1 \\sin(\\theta_B)$", rechts: "$n_2 \\sin(\\theta_t)$" },
+  { links: "$\\theta_B + \\theta_t$", rechts: "$90^\\circ$" },
+  { links: "$\\theta_t$", rechts: "$90^\\circ - \\theta_B$" },
+  { links: "$n_1 \\sin(\\theta_B)$", rechts: "$n_2 \\sin(90^\\circ - \\theta_B)$" },
+  { links: "$n_1 \\sin(\\theta_B)$", rechts: "$n_2 \\cos(\\theta_B)$" },
+  { links: "$\\tan(\\theta_B)$", rechts: "$\\frac{n_2}{n_1}$" },
 ];
 
 const BREWSTER_ZEILEN_FOKUSSIERT: readonly BrettRechenzeile[] = [
   {
-    links: "$n_1 \\sin(\\alpha_B)$",
-    rechts: "$n_2 \\sin(\\beta)$",
-    warum: "Snellius-Brechungsgesetz",
+    links: "$n_1 \\sin(\\theta_B)$",
+    rechts: "$n_2 \\sin(\\theta_t)$",
+    warum: "Snellius, Einfall unter $\\theta_B$",
   },
   {
-    links: "$n_1 \\sin(\\alpha_B)$",
-    rechts: "$n_2 \\sin(90^\\circ - \\alpha_B)$",
-    warum: "einfügen: $\\beta = 90^\\circ - \\alpha_B$",
+    links: "$n_1 \\sin(\\theta_B)$",
+    rechts: "$n_2 \\sin(90^\\circ - \\theta_B)$",
+    warum: "Brewster: Reflex $\\perp$ gebrochener Strahl, also $\\theta_t = 90^\\circ - \\theta_B$",
   },
   {
-    links: "$n_1 \\sin(\\alpha_B)$",
-    rechts: "$n_2 \\cos(\\alpha_B)$",
-    warum: "Identität: $\\sin(90^\\circ-\\alpha_B)=\\cos\\alpha_B$",
+    links: "$n_1 \\sin(\\theta_B)$",
+    rechts: "$n_2 \\cos(\\theta_B)$",
+    warum: "$\\sin(90^\\circ - x) = \\cos x$",
   },
   {
-    links: "$n_1 \\tan(\\alpha_B)$",
+    links: "$n_1 \\tan(\\theta_B)$",
     rechts: "$n_2$",
-    warum: "$\\cos(\\alpha_B)$ rüberbringen ($\\sin/\\cos=\\tan$)",
+    warum: "durch $\\cos(\\theta_B)$ teilen",
   },
   {
-    links: "$\\tan(\\alpha_B)$",
+    links: "$\\tan(\\theta_B)$",
     rechts: "$\\frac{n_2}{n_1}$",
-    warum: "$n_1$ rüberbringen ($\\div n_1$)",
+    warum: "durch $n_1$ teilen",
   },
 ];
 
@@ -852,7 +888,7 @@ function HerleitungFlussKachel({ variante, parameter, kontext }: KachelProps) {
           <div className="cw-fading-box">
             <span className="cw-klein">
               <strong>Fading-Lücke (Schritt 2):</strong> Was bleibt nach <Text text="$\frac{d}{dz}$" /> von{" "}
-              <Text text="$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2$" /> übrig?
+              <Text text="$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2 + \dots$" /> übrig?
             </span>
             <div className="cw-tags">
               {[
@@ -876,14 +912,14 @@ function HerleitungFlussKachel({ variante, parameter, kontext }: KachelProps) {
             </div>
             {fadingWahl !== null && fadingWahl !== 0 && (
               <span className="cw-klein cw-text-warn">
-                Hinweis: <Text text="$a_{-2}$" /> hängt nicht von <Text text="$z$" /> ab — seine Ableitung ist <Text text="$0$" />!
+                Hinweis: <Text text="$a_{-2}$" /> hängt nicht von <Text text="$z$" /> ab, seine Ableitung ist <Text text="$0$" />. Aus <Text text="$a_{-1}(z-z_0)$" /> wird <Text text="$a_{-1}$" />.
               </span>
             )}
           </div>
         ) : (
           <div className="cw-zeile-abstand">
             <span className="cw-klein cw-text-ok">
-              ✓ Richtig geschlossen! <Text text="$a_{-2}$" /> fällt weg, <Text text="$a_{-1}$" /> wird konstant.
+              ✓ Richtig: <Text text="$a_{-2}$" /> fällt weg, <Text text="$a_{-1}$" /> steht jetzt ohne Faktor da.
             </span>
             <button
               type="button"
@@ -918,10 +954,10 @@ function HerleitungFlussKachel({ variante, parameter, kontext }: KachelProps) {
           </div>
           <div className="cw-vergleich-zeile">
             <div className="cw-vergleich-zelle">
-              <strong>1. Störer:</strong> <Text text="$\frac{a_{-2}}{(z-z_0)^2}$" /> explodiert bei <Text text="$z \to z_0$" />
+              <strong>1. Störer:</strong> <Text text="$\frac{a_{-2}}{(z-z_0)^2}$" /> wächst bei <Text text="$z \to z_0$" /> über alle Grenzen
             </div>
             <div className="cw-vergleich-zelle">
-              <Text text="$\cdot(z-z_0)^2 \implies a_{-2}$" /> (wird reine Konstante!)
+              <Text text="$\cdot(z-z_0)^2 \implies a_{-2}$" /> (nur noch eine Konstante)
             </div>
           </div>
           <div className="cw-vergleich-zeile">
@@ -929,7 +965,7 @@ function HerleitungFlussKachel({ variante, parameter, kontext }: KachelProps) {
               <strong>2. Gesucht:</strong> <Text text="$a_{-1}$" /> sitzt jetzt als <Text text="$a_{-1}(z-z_0)$" />
             </div>
             <div className="cw-vergleich-zelle">
-              <Text text="$\frac{d}{dz}$" /> löscht <Text text="$a_{-2}$" /> und macht <Text text="$a_{-1}$" /> frei
+              <Text text="$\frac{d}{dz}$" /> löscht <Text text="$a_{-2}$" /> und lässt <Text text="$a_{-1}$" /> allein stehen
             </div>
           </div>
         </div>
@@ -1073,7 +1109,7 @@ function HerleitungFlussKachel({ variante, parameter, kontext }: KachelProps) {
 
 /* ── 5. vergleich-zwei-faelle ────────────────────────────────────────────── */
 
-type VergleichZeileKey = "alle" | "feld" | "brewster" | "symbol";
+type VergleichZeileKey = "alle" | "feld" | "fresnel" | "brewster" | "symbol";
 
 const VERGLEICH_ZEILEN = [
   {
@@ -1081,6 +1117,13 @@ const VERGLEICH_ZEILEN = [
     merkmal: "Feldrichtung",
     s: "$\\vec{E} \\perp$ Einfallsebene",
     p: "$\\vec{E} \\parallel$ Einfallsebene",
+  },
+  {
+    // The formulas are the reason for the Brewster row below: tan → ∞ at θ₁ + θ_t = 90°.
+    key: "fresnel" as const,
+    merkmal: "Fresnel",
+    s: "$r_s = -\\frac{\\sin(\\theta_1-\\theta_t)}{\\sin(\\theta_1+\\theta_t)}$",
+    p: "$r_p = \\frac{\\tan(\\theta_1-\\theta_t)}{\\tan(\\theta_1+\\theta_t)}$",
   },
   {
     key: "brewster" as const,
@@ -1098,6 +1141,8 @@ const VERGLEICH_ZEILEN = [
 
 function VergleichZweiFaelleKachel({ variante, parameter }: KachelProps) {
   const [fokus, setFokus] = useState<VergleichZeileKey>(() => {
+    // The start row keeps its old mapping (the Brewster row for the usual parameter); the
+    // Fresnel row is reached by its chip only.
     const idx = Math.round(clampParam(parameter, 0, 3, 1));
     return (["alle", "feld", "brewster", "symbol"] as const)[idx] ?? "alle";
   });
@@ -1110,7 +1155,7 @@ function VergleichZweiFaelleKachel({ variante, parameter }: KachelProps) {
           <span className="cw-klein cw-muted">Fließtext</span>
         </div>
         <div className="cw-formel-kasten">
-          <Text text="Bei der s-Polarisation schwingt $\vec{E}$ senkrecht zur Einfallsebene ($\odot$), und $R_s(\theta_B) > 0$ bleibt reflektiert. Bei der p-Polarisation schwingt $\vec{E}$ parallel zur Einfallsebene ($\leftrightarrow$), sodass $R_p(\theta_B) = 0$ verschwindet." />
+          <Text text="Bei der s-Polarisation schwingt $\vec{E}$ senkrecht zur Einfallsebene ($\odot$), und am Brewster-Winkel wird weiter reflektiert ($R_s(\theta_B) > 0$). Bei der p-Polarisation schwingt $\vec{E}$ in der Einfallsebene ($\leftrightarrow$), und am Brewster-Winkel wird nichts reflektiert ($R_p(\theta_B) = 0$)." />
         </div>
       </div>
     );
@@ -1125,6 +1170,7 @@ function VergleichZweiFaelleKachel({ variante, parameter }: KachelProps) {
             [
               ["alle", "Alle"],
               ["feld", "Feldrichtung"],
+              ["fresnel", "Fresnel"],
               ["brewster", "Brewster"],
               ["symbol", "Symbol"],
             ] as const
@@ -1181,7 +1227,7 @@ function VergleichZweiFaelleKachel({ variante, parameter }: KachelProps) {
 
       <div className="cw-herl-hinweis">
         <strong>Merksatz:</strong>{" "}
-        <Text text="Bei $\theta_B$ fällt nur $R_p = 0$ aus $\implies$ Reflex ist rein s-polarisiert." />
+        <Text text="Bei $\theta_B$ ist $\theta_1 + \theta_t = 90^\circ$, der Nenner von $r_p$ wird unendlich: nur $R_p$ verschwindet, der Reflex ist rein s-polarisiert." />
       </div>
     </div>
   );
@@ -1206,18 +1252,20 @@ function ProzessSystemKachel({ variante, parameter }: KachelProps) {
         </div>
         <ol className="cw-liste cw-muted">
           <li><Text text="Funktion $f(z)$ auf Holomorphie im Gebiet prüfen" /></li>
-          <li><Text text="Isolierte Singularitäten $z_k$ im Innern suchen" /></li>
-          <li><Text text="Cauchysatz ($\oint f\,dz=0$) oder Residuensatz anwenden" /></li>
-          <li><Text text="Sonst Kontur $z(t)$ direkt parametrisieren" /></li>
+          <li><Text text="Isolierte Singularitäten $z_k$ im Innern von $\gamma$ suchen" /></li>
+          <li><Text text="Cauchy-Integralsatz ($\oint f\,dz=0$) oder Residuensatz anwenden" /></li>
+          <li><Text text="Sonst den Weg $z(t)$ einsetzen und direkt integrieren" /></li>
         </ol>
       </div>
     );
   }
 
   const pfadInfo: Record<ProzessBranch, string> = {
-    cauchy: "Analytisch überall im Gebiet (0 Pole) $\\implies \\oint_\\gamma f(z)\\,dz = 0$.",
-    residuen: "Bis auf isolierte Pole analytisch $\\implies \\oint_\\gamma f(z)\\,dz = 2\\pi i \\sum_{\\text{innen}} \\operatorname{Res}(f, z_k)$.",
-    "kein-satz": "Nicht analytisch (z. B. $\\bar{z}$) $\\implies \\int_a^b f(z(t))z'(t)\\,dt$.",
+    cauchy: "Analytisch (holomorph) auf und innerhalb von $\\gamma$, keine Singularität $\\implies \\oint_\\gamma f(z)\\,dz = 0$.",
+    residuen:
+      "Analytisch bis auf isolierte Singularitäten innerhalb von $\\gamma$ $\\implies \\oint_\\gamma f(z)\\,dz = 2\\pi i \\sum_{\\text{innen}} \\operatorname{Res}(f, z_k)$ (Umlauf gegen den Uhrzeigersinn).",
+    "kein-satz":
+      "Nicht analytisch (z. B. $\\bar{z}$ oder $|z|^2$): kein Satz hilft $\\implies$ Weg einsetzen: $\\int_a^b f(z(t))\\,z'(t)\\,dt$.",
   };
 
   const istAnalytischAktiv = branch === "cauchy" || branch === "residuen";
@@ -1277,6 +1325,7 @@ function ProzessSystemKachel({ variante, parameter }: KachelProps) {
           stroke={istPoleAktiv ? "var(--accent)" : "var(--rule-stark)"}
           strokeWidth={istPoleAktiv ? 2.2 : 1.2}
         />
+        <text x="94" y="99" fontSize="8.2" fill={istPoleAktiv ? "var(--accent)" : "var(--muted)"}>bis auf Pole</text>
         <line
           x1="226"
           y1="84"
@@ -1298,7 +1347,7 @@ function ProzessSystemKachel({ variante, parameter }: KachelProps) {
         <g onClick={(e) => { stoppEvent(e); setBranch("cauchy"); }} style={{ cursor: "pointer" }}>
           <rect x="12" y="42" width="86" height="36" rx="6" fill={istAnalytischAktiv ? "var(--accent-soft)" : "var(--paper)"} stroke={istAnalytischAktiv ? "var(--accent)" : "var(--rule-stark)"} strokeWidth="1.5" />
           <text x="55" y="57" textAnchor="middle" fontSize="8.8" fontWeight="600" fill="var(--ink)">1. Analytisch</text>
-          <text x="55" y="70" textAnchor="middle" fontSize="8.2" fill="var(--muted)">im Gebiet?</text>
+          <text x="55" y="70" textAnchor="middle" fontSize="8.2" fill="var(--muted)">innerhalb von γ?</text>
         </g>
 
         {/* Cauchy */}
@@ -1312,21 +1361,21 @@ function ProzessSystemKachel({ variante, parameter }: KachelProps) {
         <g onClick={(e) => { stoppEvent(e); setBranch("kein-satz"); }} style={{ cursor: "pointer" }}>
           <rect x="12" y="106" width="108" height="34" rx="6" fill={branch === "kein-satz" ? "var(--accent-soft)" : "var(--paper)"} stroke={branch === "kein-satz" ? "var(--bad)" : "var(--rule)"} strokeWidth={branch === "kein-satz" ? 1.8 : 1.1} />
           <text x="66" y="121" textAnchor="middle" fontSize="8.5" fontWeight="600" fill={branch === "kein-satz" ? "var(--bad)" : "var(--ink)"}>Parametrisieren</text>
-          <text x="66" y="133" textAnchor="middle" fontSize="8" fill="var(--muted)">z(t) direkt integrieren</text>
+          <text x="66" y="133" textAnchor="middle" fontSize="8" fill="var(--muted)">z(t) einsetzen, integrieren</text>
         </g>
 
         {/* Isolierte Pole */}
         <g onClick={(e) => { stoppEvent(e); setBranch("residuen"); }} style={{ cursor: "pointer" }}>
           <rect x="148" y="66" width="78" height="36" rx="6" fill={istPoleAktiv ? "var(--accent-soft)" : "var(--paper)"} stroke={istPoleAktiv ? "var(--accent)" : "var(--rule)"} strokeWidth={istPoleAktiv ? 1.8 : 1.1} />
-          <text x="187" y="81" textAnchor="middle" fontSize="8.5" fontWeight="600" fill="var(--ink)">2. Isolierte</text>
-          <text x="187" y="94" textAnchor="middle" fontSize="8.2" fill="var(--muted)">Pole?</text>
+          <text x="187" y="81" textAnchor="middle" fontSize="8.5" fontWeight="600" fill="var(--ink)">2. Welche Pole</text>
+          <text x="187" y="94" textAnchor="middle" fontSize="8.2" fill="var(--muted)">liegen innen?</text>
         </g>
 
         {/* Residuen */}
         <g onClick={(e) => { stoppEvent(e); setBranch("residuen"); }} style={{ cursor: "pointer" }}>
           <rect x="246" y="66" width="84" height="37" rx="6" fill={istPoleAktiv ? "var(--accent-soft)" : "var(--paper)"} stroke={istPoleAktiv ? "var(--accent)" : "var(--rule)"} strokeWidth={istPoleAktiv ? 1.8 : 1.1} />
           <text x="288" y="81" textAnchor="middle" fontSize="8.4" fontWeight="600" fill="var(--ink)">3. Residuen</text>
-          <text x="288" y="94" textAnchor="middle" fontSize="8" fill="var(--muted)">im Innern</text>
+          <text x="288" y="94" textAnchor="middle" fontSize="8" fill="var(--muted)">dort berechnen</text>
         </g>
 
         {/* Ergebnis */}
@@ -1372,7 +1421,7 @@ function PotentialNiveausKachel({ variante, parameter }: KachelProps) {
           <text x="246" y="28" fontSize="8.5" fill="var(--muted)">E₃</text>
         </svg>
         <div className="cw-formel-kasten">
-          <Text text="$E_n = \frac{\hbar^2 \pi^2 n^2}{2 m L^2} \quad (\text{ohne } \psi_n(x)\text{-Krümmung \& Tunneleffekt})$" />
+          <Text text="$E_n = \frac{\hbar^2 \pi^2 n^2}{2 m L^2} \quad (\text{ohne } \psi_n(x) \text{, ohne endliche Wand})$" />
         </div>
       </div>
     );
@@ -1383,47 +1432,44 @@ function PotentialNiveausKachel({ variante, parameter }: KachelProps) {
   const xLeft = xMid - halfPx;
   const xRight = xMid + halfPx;
   const wellBottom = 142;
-  const wellTop = endlich ? 36 : 16;
 
-  const scaleE = 1 / (breiteFaktor * breiteFaktor);
-  const eNorm = Math.min(1.05, (endlich ? 0.72 : 0.92) * ((n * n) / 9) * scaleE);
-  const yLevel = wellBottom - 16 - eNorm * 84;
-  const amp = 17;
+  // Energies in units of E₁ of the infinite well with L = 1, measured from the well bottom.
+  // z0 = 4,4·L keeps the wall height V₀ = (8,8/π)² ≈ 7,8 fixed while the width changes and
+  // still binds three states at the narrow end (z0 = 3,3 > π). The well is shallow on purpose:
+  // the levels drop visibly below the infinite well and the wave reaches far into the wall.
+  const PX_PRO_ENERGIE = 7;
+  const z0 = 4.4 * breiteFaktor;
+  const v0 = (8.8 / Math.PI) ** 2;
+  const energie = (z: number) => ((2 * z) / (Math.PI * breiteFaktor)) ** 2;
+  const zustandVon = (lvl: number) =>
+    (endlich ? topfZustand(lvl, z0) : null) ?? topfZustandUnendlich(lvl);
+  const yVon = (e: number) => wellBottom - e * PX_PRO_ENERGIE;
+
+  const zustand = zustandVon(n);
+  const eN = energie(zustand.z);
+  const eUnendlich = (n * n) / (breiteFaktor * breiteFaktor);
+  const yLevel = yVon(eN);
+  const wellTop = yVon(v0);
+  const amp = 13;
+  // Decay length 1/κ in the same length unit as L (the half width a is L/2).
+  const eindringtiefe = breiteFaktor / 2 / zustand.kappaA;
 
   const pts: string[] = [];
-  const kappa = 3.8 - 0.55 * n;
-  const kEff = endlich ? n * Math.PI * 0.86 : n * Math.PI;
-  const edgeVal = (u: number) => (n % 2 === 1 ? Math.cos((kEff * u) / 2) : Math.sin((kEff * u) / 2));
-
-  for (let i = 0; i <= 140; i++) {
-    const u = -1.75 + (3.5 * i) / 140;
+  for (let i = 0; i <= 160; i++) {
+    const u = -1.75 + (3.5 * i) / 160;
     const sx = xMid + u * halfPx;
     if (sx < 14 || sx > 326) continue;
-    let psi = 0;
-    if (u < -1) {
-      psi = endlich ? edgeVal(-1) * Math.exp(kappa * (u + 1)) : 0;
-    } else if (u > 1) {
-      psi = endlich ? edgeVal(1) * Math.exp(-kappa * (u - 1)) : 0;
-    } else {
-      psi = edgeVal(u);
-    }
-    const sy = yLevel - psi * amp;
+    const sy = yLevel - topfPsi(n, zustand, u) * amp;
     pts.push(`${sx.toFixed(1)},${sy.toFixed(1)}`);
   }
-
-  const knotenX: number[] = [];
-  for (let k = 1; k < n; k++) {
-    const uNode = -1 + 2 * (k / n);
-    knotenX.push(xMid + uNode * halfPx);
-  }
-
-  const eVal = ((endlich ? 0.78 : 1.0) * n * n * scaleE).toFixed(2);
+  const knotenX = topfKnoten(n, zustand).map((u) => xMid + u * halfPx);
 
   return (
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$E_${n} = ${eVal}\\,E_1,\\; \\text{Knoten} = ${n - 1}$`} />
+          <Text text={`$E_${n} = ${deTex(eN, 2)}\\,E_1^{\\infty},\\; \\text{Knoten} = ${n - 1}$`} />
+          {endlich && <span className="cw-pille cw-pille-neutral" style={{ marginLeft: 6 }}>∞-Topf: {de(eUnendlich, 2)}</span>}
         </strong>
         <div className="cw-tags" onClick={stoppEvent}>
           {([1, 2, 3] as const).map((level) => (
@@ -1464,13 +1510,17 @@ function PotentialNiveausKachel({ variante, parameter }: KachelProps) {
           stroke="var(--ink)"
           strokeWidth="2"
         />
-        <text x={xMid} y={wellBottom + 14} textAnchor="middle" fontSize="8.8" fill="var(--muted)">
-          Topfbreite L = {breiteFaktor.toFixed(1)} · {endlich ? "endliches V₀ (Tunneln)" : "unendliche Wände (ψ=0)"}
+        {endlich && (
+          <text x="20" y={wellTop - 5} fontSize="8.3" fill="var(--muted)">V₀ = {de(v0)}</text>
+        )}
+        <text x={xMid} y={wellBottom + 14} textAnchor="middle" fontSize="8.6" fill="var(--muted)">
+          {endlich
+            ? `ψ dringt in die Wand ein (Tiefe 1/κ = ${de(eindringtiefe, 2)}): Eₙ liegt tiefer als im ∞-Topf`
+            : "Unendliche Wände: ψ = 0 am Rand, Eₙ = n²/L² (in E₁ bei L = 1)"}
         </text>
 
         {[1, 2, 3].map((lvl) => {
-          const r = Math.min(1.05, (endlich ? 0.72 : 0.92) * ((lvl * lvl) / 9) * scaleE);
-          const y = wellBottom - 16 - r * 84;
+          const y = yVon(energie(zustandVon(lvl).z));
           return (
             <line
               key={lvl}
@@ -1485,12 +1535,29 @@ function PotentialNiveausKachel({ variante, parameter }: KachelProps) {
           );
         })}
 
+        {/* Reference: where the same state sits for infinitely high walls. Only drawn while
+            it is still below the wall top, otherwise it would float above the well. */}
+        {endlich && eUnendlich < v0 && (
+          <>
+            <line
+              x1={xRight - 26}
+              y1={yVon(eUnendlich)}
+              x2={xRight - 2}
+              y2={yVon(eUnendlich)}
+              stroke="var(--muted)"
+              strokeWidth="1.2"
+              strokeDasharray="1.5 2.5"
+            />
+            <text x={xRight - 28} y={yVon(eUnendlich) + 3} textAnchor="end" fontSize="7.8" fill="var(--muted)">∞</text>
+          </>
+        )}
+
         {endlich && (
           <>
             <rect x="18" y={yLevel - 15} width={Math.max(4, xLeft - 18)} height="30" fill="var(--x1)" opacity="0.14" />
             <rect x={xRight} y={yLevel - 15} width={Math.max(4, 322 - xRight)} height="30" fill="var(--x1)" opacity="0.14" />
-            <text x="22" y={Math.max(24, yLevel - 18)} fontSize="8.3" fontWeight="600" fill="var(--x1)">
-              ψ ∝ e^(−κ|x|)
+            <text x={xRight + 5} y={yLevel - 19} fontSize="8.3" fontWeight="600" fill="var(--x1)">
+              ψ ∝ e^(−κd)
             </text>
           </>
         )}
@@ -1499,13 +1566,13 @@ function PotentialNiveausKachel({ variante, parameter }: KachelProps) {
         {knotenX.map((kx, idx) => (
           <circle key={idx} cx={kx} cy={yLevel} r="3.4" fill="var(--due)" stroke="var(--sheet)" strokeWidth="1" />
         ))}
-        <text x="260" y="22" fontSize="8.8" fontWeight="600" fill="var(--ink)">ψ_{n}(x)</text>
+        <text x="282" y="22" fontSize="8.8" fontWeight="600" fill="var(--ink)">ψ{["₁", "₂", "₃"][n - 1]}(x)</text>
       </svg>
 
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Topfbreite <Text text="$L$" />:</strong> {breiteFaktor.toFixed(2)} (<Text text="$E_n \propto 1/L^2$" />)
+            <strong>Topfbreite <Text text="$L$" />:</strong> {de(breiteFaktor, 2)} (Energie in <Text text="$E_1^{\infty}$" /> bei <Text text="$L = 1$" />)
           </span>
           <input
             type="range"
@@ -1571,7 +1638,7 @@ function MatrixAbbildungKachel({ variante, parameter }: KachelProps) {
     <div className="cw-echte-kachel kompakt">
       <div className="cw-zeile-abstand">
         <strong className="cw-klein">
-          <Text text={`$A = \\begin{pmatrix}${a11.toFixed(1)} & ${a12.toFixed(1)} \\\\ 0 & 1\\end{pmatrix},\\; \\det(A)=${det.toFixed(2)}$`} />
+          <Text text={`$A = \\begin{pmatrix}${deTex(a11, 2)} & ${deTex(a12, 2)} \\\\ 0 & 1\\end{pmatrix},\\; \\det(A)=${deTex(det, 2)}$`} />
         </strong>
         <div className="cw-tags" onClick={stoppEvent}>
           <button
@@ -1622,26 +1689,38 @@ function MatrixAbbildungKachel({ variante, parameter }: KachelProps) {
         {/* Basisvektoren A·e1 und A·e2 */}
         <line x1={ox} y1={oy} x2={tx(1, 0)} y2={ty(1, 0)} stroke="var(--ok)" strokeWidth="2.5" />
         <polygon points={pfeilPolygon(ox, oy, tx(1, 0), ty(1, 0), 5.5)} fill="var(--ok)" />
-        <text x={tx(1, 0) + 5} y={ty(1, 0) + 12} fontSize="8.8" fontWeight="700" fill="var(--ok)">A·e₁ (bleibt!)</text>
+        <text x={tx(1, 0) + 5} y={ty(1, 0) + 12} fontSize="8.8" fontWeight="700" fill="var(--ok)">
+          A·e₁ = {de(a11, 2)}·e₁ (Richtung bleibt)
+        </text>
 
         <line x1={ox} y1={oy} x2={tx(0, 1)} y2={ty(0, 1)} stroke="var(--x1)" strokeWidth="2.4" />
         <polygon points={pfeilPolygon(ox, oy, tx(0, 1), ty(0, 1), 5.5)} fill="var(--x1)" />
         <text x={Math.min(206, tx(0, 1) - 12)} y={ty(0, 1) - 6} fontSize="8.8" fontWeight="700" fill="var(--x1)">A·e₂</text>
 
-        <rect x="234" y="10" width="98" height="58" rx="6" fill="var(--paper)" stroke="var(--rule)" />
-        <text x="242" y="25" fontSize="8.6" fontWeight="600" fill="var(--ok)">λ₁ = {a11.toFixed(1)}</text>
+        {/* A shear has the double eigenvalue 1 but only one eigen-direction: the standard
+            example of a matrix that cannot be diagonalised. */}
+        <rect x="234" y="10" width="98" height="88" rx="6" fill="var(--paper)" stroke="var(--rule)" />
+        <text x="242" y="25" fontSize="8.6" fontWeight="600" fill="var(--ok)">
+          {modus === "scherung" ? "λ₁ = λ₂ = 1" : `λ₁ = ${de(a11, 2)}`}
+        </text>
         <text x="242" y="40" fontSize="8.6" fontWeight="600" fill={modus === "streckung" ? "var(--ok)" : "var(--muted)"}>
-          {modus === "streckung" ? "λ₂ = 1,0" : "e₂ kippt weg"}
+          {modus === "streckung" ? "λ₂ = 1 (e₂ bleibt)" : k === 0 ? "k = 0: A = Einheit" : "e₂ kippt weg"}
         </text>
         <text x="242" y="56" fontSize="8.4" fill="var(--accent)">
-          {modus === "scherung" ? "flächentreu" : `Fläche ×${det.toFixed(2)}`}
+          {modus === "scherung" ? "det = 1: flächentreu" : `det = λ₁·λ₂ = ${de(det, 2)}`}
+        </text>
+        <text x="242" y="72" fontSize="8" fill="var(--muted)">
+          {modus === "scherung" ? "nur 1 Eigenrichtung:" : "2 Eigenrichtungen:"}
+        </text>
+        <text x="242" y="85" fontSize="8" fill="var(--muted)">
+          {modus === "scherung" ? "nicht diagonalisierbar" : "A ist schon diagonal"}
         </text>
       </svg>
 
       <div className="cw-echte-regler-grid" onClick={stoppEvent}>
         <label className="cw-feld">
           <span className="cw-klein">
-            <strong>Parameter <Text text="$k$" />:</strong> {k.toFixed(2)} ({modus === "scherung" ? "Scherung" : "x-Streckung"})
+            <strong>Parameter <Text text="$k$" />:</strong> {de(k, 2)} ({modus === "scherung" ? "Scherung" : "x-Streckung"})
           </span>
           <input
             type="range"
