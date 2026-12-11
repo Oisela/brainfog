@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
@@ -341,5 +344,45 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       blatt: null,
     });
     expect(pdfBtn.textContent?.trim()).toBe("↓ PDF");
+  });
+
+  it("schneidet die erste Textzeile des PDF-Ausschnitts für Aufgabe 1a in blatt-optik.pdf oben nicht ab", async () => {
+    const spy = vi.spyOn(ausschnittKarte, "usePdfAusschnitt");
+    try {
+      await act(async () => {
+        root.render(
+          <StrukturArbeitsflaeche
+            stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          />,
+        );
+      });
+      const aufruf1a = spy.mock.calls.find(([quelle, seite]) => quelle === "blatt-optik.pdf" && seite === 1);
+      expect(aufruf1a).toBeTruthy();
+      const bereich = aufruf1a![2];
+      // In blatt-optik.pdf (A4, 842 pt): title ends at y_top≈0.078, line 1a starts at y_top≈0.099,
+      // second line ("Unter welchem Winkel...") ends at y_top≈0.148, line 1b starts at y_top≈0.170.
+      expect(bereich.y).toBeGreaterThan(0.078);
+      expect(bereich.y).toBeLessThanOrEqual(0.095);
+      expect(bereich.y + bereich.h).toBeGreaterThanOrEqual(0.155);
+      expect(bereich.y + bereich.h).toBeLessThanOrEqual(0.168);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("lädt cortex-werkstatt.css am Tutor- und Kachel-Einstieg für Direktstart ohne CortexWerkstatt (AT1667)", () => {
+    const kachelVorschau = readFileSync(resolve(__dirname, "../gehirn/werkstatt/EchteKachelVorschau.tsx"), "utf8");
+    const arbeitsflaeche = readFileSync(resolve(__dirname, "./StrukturArbeitsflaeche.tsx"), "utf8");
+    const werkstattCss = readFileSync(resolve(__dirname, "../gehirn/werkstatt/cortex-werkstatt.css"), "utf8");
+
+    expect(kachelVorschau).toMatch(/import\s+["']\.\/cortex-werkstatt\.css["']/);
+    expect(arbeitsflaeche).toMatch(/import\s+["']\.\.\/gehirn\/werkstatt\/cortex-werkstatt\.css["']/);
+
+    const cwPos = arbeitsflaeche.search(/import\s+["']\.\.\/gehirn\/werkstatt\/cortex-werkstatt\.css["']/);
+    const sfPos = arbeitsflaeche.search(/import\s+["']\.\/struktur-flaeche\.css["']/);
+    expect(cwPos).toBeGreaterThanOrEqual(0);
+    expect(sfPos).toBeGreaterThan(cwPos);
+
+    expect(werkstattCss).toMatch(/\.brett-el\.brett-rechnung\.cw-rechnung-wrap\s*\{[^}]*position:\s*relative/);
   });
 });

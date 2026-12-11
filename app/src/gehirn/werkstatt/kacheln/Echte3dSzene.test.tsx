@@ -87,4 +87,70 @@ describe("Echte3dSzene", () => {
     expect(glSpies.forceContextLoss).toHaveBeenCalledTimes(2);
     expect(glSpies.dispose).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps all 3D labels inside the canvas, clear of the HUD hint, and free of pairwise overlap", async () => {
+    const pruefeSzene = (w: number, h: number) => {
+      const tags = Array.from(host.querySelectorAll<HTMLSpanElement>(".cw-3d-proj-tag"));
+      expect(tags.length).toBeGreaterThanOrEqual(5);
+      // Matches .cw-3d-hud-tip (top: 6px; right: 8px; ~108x20px) in cortex-werkstatt.css.
+      const hud = { left: w - 116, top: 6, right: w - 8, bottom: 26 };
+      const boxen = tags.map((el) => {
+        const cx = Number.parseFloat(el.style.left);
+        const cy = Number.parseFloat(el.style.top);
+        const bw = Math.max(40, (el.textContent?.length ?? 4) * 6.8 + 12);
+        const bh = 18;
+        return {
+          text: el.textContent ?? "",
+          left: cx - bw / 2,
+          right: cx + bw / 2,
+          top: cy - bh / 2,
+          bottom: cy + bh / 2,
+        };
+      });
+      const schneidet = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+      for (const b of boxen) {
+        expect(b.left, `${b.text} clipped left`).toBeGreaterThanOrEqual(0);
+        expect(b.right, `${b.text} clipped right`).toBeLessThanOrEqual(w);
+        expect(b.top, `${b.text} clipped top`).toBeGreaterThanOrEqual(0);
+        expect(b.bottom, `${b.text} clipped bottom`).toBeLessThanOrEqual(h);
+        expect(schneidet(b, hud), `${b.text} overlaps HUD`).toBe(false);
+      }
+      for (let i = 0; i < boxen.length; i++) {
+        for (let j = i + 1; j < boxen.length; j++) {
+          expect(schneidet(boxen[i], boxen[j]), `${boxen[i].text} overlaps ${boxen[j].text}`).toBe(false);
+        }
+      }
+    };
+
+    for (const [w, h] of [
+      [220, 225],
+      [260, 225],
+    ] as const) {
+      await act(async () => {
+        root.render(<EchteBloch3dBuehne thetaDeg={56} phiDeg={40} modus="bloch" />);
+      });
+      const buehneBloch = host.querySelector<HTMLDivElement>(".cw-3d-buehne")!;
+      Object.defineProperty(buehneBloch, "clientWidth", { value: w, configurable: true });
+      Object.defineProperty(buehneBloch, "clientHeight", { value: h, configurable: true });
+      await act(async () => {
+        root.render(<EchteBloch3dBuehne thetaDeg={58} phiDeg={40} modus="bloch" />);
+      });
+      pruefeSzene(w, h);
+
+      for (const radius of [0.5, 1.1, 2.0]) {
+        await act(async () => {
+          root.render(<EchteGauss3dBuehne radius={radius} laenge={1.6} />);
+        });
+        const buehneGauss = host.querySelector<HTMLDivElement>(".cw-3d-buehne")!;
+        Object.defineProperty(buehneGauss, "clientWidth", { value: w, configurable: true });
+        Object.defineProperty(buehneGauss, "clientHeight", { value: h, configurable: true });
+        await act(async () => {
+          root.render(<EchteGauss3dBuehne radius={radius + 0.01} laenge={1.6} />);
+        });
+        pruefeSzene(w, h);
+      }
+    }
+  });
 });
