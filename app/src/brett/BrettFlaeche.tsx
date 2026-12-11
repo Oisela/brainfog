@@ -432,7 +432,7 @@ export function BrettFlaeche({
         if (blatt) {
           const k = knoten.get(blatt.id);
           const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
-          wartetBlatt.current = !vorbereitet && k?.getAttribute("aria-busy") === "true" ? blatt.id : null;
+          wartetBlatt.current = !vorbereitet && k && !k.querySelector(".lb-titel") ? blatt.id : null;
           zeige([blatt.id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
         } else {
           wartetBlatt.current = null;
@@ -459,17 +459,18 @@ export function BrettFlaeche({
       }
       // Untagged legacy prepared sheet finished loading after initial bottom-framing: snap to top if user did not move.
       const wBlatt = wartetBlatt.current ? knoten.get(wartetBlatt.current) : undefined;
-      if (wartetBlatt.current && wBlatt && wBlatt.getAttribute("aria-busy") !== "true") {
+      if (wartetBlatt.current && wBlatt?.querySelector(".lb-titel")) {
         const id = wartetBlatt.current;
         wartetBlatt.current = null;
         if (folgt.current && m.has(id) && wBlatt.querySelector(".lb-verdeckt")) zeige([id], false, m, passeKachel);
       } else if (wBlatt) {
-        // The loaded sheet can have the same size as its placeholder.
+        // The loaded sheet can have the same size as its placeholder, or arrive after a failed first read.
+        blattLaedt?.disconnect();
         blattLaedt = new MutationObserver(() => {
           blattLaedt?.disconnect();
           messen();
         });
-        blattLaedt.observe(wBlatt, { attributes: true, attributeFilter: ["aria-busy"] });
+        blattLaedt.observe(wBlatt, { childList: true });
       }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.

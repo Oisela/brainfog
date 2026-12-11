@@ -123,6 +123,42 @@ describe("Kachel loesungsblatt", () => {
       height.mockRestore();
     }
   });
+
+  it.each([false, true])("AT1673: a prepared sheet aligns to the top after a transient read error and reload (camera moved: %s)", async (moved) => {
+    const bereit = blatt;
+    bereit.abschnitte[2].zeilen[0].verdeckt = true;
+    blatt = undefined as unknown as Loesungsblatt;
+    const stand = { id: "AT1673-RETRY", titel: "Übung", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(849);
+    const cameraY = () => Number(/translate\([^,]+,\s*([^p]+)px\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
+    try {
+      act(() => root.render(<BrettFlaeche stand={stand} />));
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".brett-loesungsblatt")?.getAttribute("aria-busy")).toBeNull();
+      expect(box.querySelector(".brett-loesungsblatt")?.textContent).toContain("gibt es auf diesem Gerät nicht");
+      expect(cameraY()).toBeLessThan(0);
+      if (moved) {
+        act(() => {
+          box.querySelector(".brett-loesungsblatt")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+        });
+      }
+      const beforeReload = cameraY();
+      blatt = bereit;
+      await act(async () => verlauf!());
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-verdeckt")).not.toBeNull();
+      expect(cameraY()).toBeCloseTo(moved ? beforeReload : KACHEL_RAND, 1);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
   const q = <T extends Element = HTMLElement>(s: string) => box.querySelector<T>(s)!;
   const alle = (s: string) => [...box.querySelectorAll<HTMLElement>(s)];
 
