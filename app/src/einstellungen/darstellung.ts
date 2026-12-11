@@ -98,9 +98,8 @@ export interface Darstellung {
   appletBreite: number;
 }
 
-/** The look of the optics page in one go: its paper in light, its dark sheet, its green in both. */
+/** The look of the optics page in one go: its dark sheet and its green in both modes; the light background stays the learner's. */
 export const OPTIK_THEMA: Partial<Darstellung> = {
-  grundHell: "papier",
   grundDunkel: "optik",
   akzentHell: "optik",
   akzentDunkel: "optik",

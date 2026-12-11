@@ -234,8 +234,8 @@ function SeiteDarstellung() {
         <Zeile
           name={t("Farbthema", "Color theme")}
           hilfe={t(
-            "Übernimmt die Farben der Optik-Seite: dunkles Blatt mit Punkten und Grün. Danach lässt sich alles einzeln weiter ändern.",
-            "Takes the colors of the optics page: dark dotted sheet and green. Everything can still be changed one by one afterwards.",
+            "Übernimmt die Farben der Optik-Seite: dunkles Blatt und Grün. Danach lässt sich alles einzeln weiter ändern.",
+            "Takes the colors of the optics page: dark sheet and green. Everything can still be changed one by one afterwards.",
           )}
         >
           <div className="farbwahl-reihe" role="group" aria-label={t("Farbthema", "Color theme")}>
