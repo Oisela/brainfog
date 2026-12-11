@@ -1,0 +1,315 @@
+<!--
+  Prinzip der stationären Wirkung: ein Teilchen (m = 1 kg) zwischen zwei festen Punkten (t₀, q₀) und (t₁, q₁),
+  im Schwerefeld (V = m g q, Wurf nach oben) oder an der Feder (V = ½ k q², ω = π 1/s).
+  Links die Bahn im (t, q)-Diagramm: die wahre Bahn q(t) und die gewählte Bahn q(t) + ε h(t). Die Abweichung h
+  hat fünf Griffe (ziehen oder Pfeiltasten) und verschwindet an den Enden. Rechts oben L = T − V entlang der
+  gewählten Bahn (die Fläche ist die Wirkung S), rechts unten S als Balken neben der wahren Bahn und S[q + εh]
+  als Kurve über ε auf derselben Skala.
+  Farben (eine Größe, eine Farbe): gewählte Bahn, ihr L und ihr S blau, wahre Bahn, ihr L und ihr S grün,
+  kinetische Energie T rot, potentielle Energie V ocker.
+  Schritte: 1 feste Endpunkte und gewählte Bahn mit Griffen, 2 L = T − V entlang der Bahn und Formel,
+  3 Wirkung S als Balken, 4 wahre Bahn mit ihrem L und ihrem Balken, 5 S über ε: bei ε = 0 waagrecht,
+  6 Zahlen.
+  Gegenfälle (erst fragen, dann stellen): gerade Bahn, Bauch, S-Form (im Schwerefeld erhöht jede Verbiegung S),
+  wahre Bahn (ε = 0), Feder mit langer Zeit (länger als eine halbe Schwingung: ein Bauch senkt S, eine S-Form
+  hebt es, die wahre Bahn ist nur stationär, kein Minimum). Grenzfall Feder mit t₁ − t₀ = 1 s (genau eine halbe
+  Schwingung): Der Bauch ändert S fast nicht, es gibt dort viele wahre Bahnen.
+  Wer einen Griff zieht, legt h neu fest (ε springt auf 1). Der Regler „form“ stellt h wieder auf eine der
+  drei festen Formen: 1 Gerade zwischen den Punkten, 2 Bauch, 3 S-Form.
+-->
+<h2 class="bild-titel">
+  Prinzip der stationären Wirkung
+  <span class="bild-unter">$S[q] = \int_{t_0}^{t_1} L\,dt$ mit $L = T - V$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"feder": 0, "dauer": 1, "form": 1, "epsilon": 1}'>gerade Bahn</button>
+    <button type="button" data-fall='{"form": 2, "epsilon": 1}'>Bauch</button>
+    <button type="button" data-fall='{"form": 3, "epsilon": 1}'>S-Form</button>
+    <button type="button" data-fall='{"epsilon": 0}'>wahre Bahn</button>
+    <button type="button" data-fall='{"feder": 1, "dauer": 1.5, "form": 2, "epsilon": 1}'>Feder, lange Zeit</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Bahn mit Griffen, Lagrange-Funktion entlang der Bahn und Wirkung als Balken und als Kurve"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-form" id="wert-form"></span>
+  <span data-schritt="6" data-teil="wert-vergleich" id="wert-vergleich"></span>
+  <span data-schritt="6" data-teil="wert-steigung" id="wert-steigung"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const G = 9.81, OM = Math.PI;          // gravity in m/s², spring: ω in 1/s (k = m ω², m = 1 kg)
+  const N = 5;                            // handles between the fixed ends
+  let feder = 0, dauer = 1, form = 1, eps = 1, eigen = false;
+  let h = [0, 0, 0, 0, 0];
+  let bild = null;
+
+  // Fixed ends: thrown up from 0 m and caught at 1 m; on the spring from +1 m to −1 m.
+  const enden = () => (feder ? [1, -1] : [0, 1]);
+  // The true path between the ends and its velocity.
+  function wahr(t) {
+    const [a, b] = enden();
+    if (feder) {
+      // For b = −a this form stays regular at half a period, where the general one divides by zero.
+      const s = Math.sin((OM * dauer) / 2);
+      return [(a * Math.sin(OM * (dauer / 2 - t))) / s, (-a * OM * Math.cos(OM * (dauer / 2 - t))) / s];
+    }
+    return [a + ((b - a) * t) / dauer + 0.5 * G * t * (dauer - t), (b - a) / dauer + 0.5 * G * (dauer - 2 * t)];
+  }
+  const pot = (x) => (feder ? 0.5 * OM * OM * x * x : G * x);
+  // The deviation h at ε = 1 as one of three fixed shapes, sampled at the handles.
+  function setzeForm() {
+    const [a, b] = enden();
+    for (let i = 0; i < N; i++) {
+      const tau = (i + 1) / (N + 1);
+      if (form === 1) {
+        h[i] = a + (b - a) * tau - wahr(tau * dauer)[0];
+      } else {
+        // Shape 2 is one half wave (a belly), shape 3 a full wave (an S).
+        h[i] = (feder ? 0.8 : 1) * Math.sin((form - 1) * Math.PI * tau);
+      }
+    }
+    eigen = false;
+  }
+  // h(τ) and dh/dτ: a smooth curve through the handles that is zero at both ends. Its slopes are
+  // differences that are exact for a parabola, so "straight line minus throw" is met exactly.
+  function abweichung(tau) {
+    const y = [0, ...h, 0], n = N + 1, d = 1 / n;
+    const j = Math.min(n - 1, Math.max(0, Math.floor(tau * n)));
+    const m = (k) => (k === 0 ? (-3 * y[0] + 4 * y[1] - y[2]) / (2 * d) : k === n ? (3 * y[n] - 4 * y[n - 1] + y[n - 2]) / (2 * d) : (y[k + 1] - y[k - 1]) / (2 * d));
+    const u = (tau - j * d) / d, u2 = u * u, u3 = u2 * u;
+    const wert = (2 * u3 - 3 * u2 + 1) * y[j] + (u3 - 2 * u2 + u) * d * m(j) + (-2 * u3 + 3 * u2) * y[j + 1] + (u3 - u2) * d * m(j + 1);
+    const steig = ((6 * u2 - 6 * u) * y[j] + (3 * u2 - 4 * u + 1) * d * m(j) + (-6 * u2 + 6 * u) * y[j + 1] + (3 * u2 - 2 * u) * d * m(j + 1)) / d;
+    return [wert, steig];
+  }
+  // Position, T and V on the path q + e·h at time t.
+  function punkt(t, e) {
+    const [q, v] = wahr(t), [w, s] = abweichung(t / dauer);
+    const x = q + e * w, xp = v + (e * s) / dauer;
+    return { x, T: 0.5 * xp * xp, V: pot(x) };
+  }
+  // ∫T dt and ∫V dt by Simpson's rule; the pieces of h end on sample points.
+  function wirkung(e) {
+    const n = 240, dt = dauer / n;
+    let sT = 0, sV = 0;
+    for (let i = 0; i <= n; i++) {
+      const p = punkt(i * dt, e), w = i === 0 || i === n ? 1 : i % 2 ? 4 : 2;
+      sT += w * p.T;
+      sV += w * p.V;
+    }
+    return { T: (sT * dt) / 3, V: (sV * dt) / 3, S: ((sT - sV) * dt) / 3 };
+  }
+  // Round scale end for a diagram: the next of 1, 2, 5 times a power of ten.
+  function rund(v) {
+    const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1e-6))));
+    const f = v / p;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+  }
+  const kurz = (v) => zahl(v, Math.abs(v - Math.round(v)) < 1e-9 ? 0 : Math.abs(v * 2 - Math.round(v * 2)) < 1e-9 ? 1 : 2);
+
+  bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g) {
+      const F = g.F;
+      const [qa, qb] = enden();
+      const jetzt = wirkung(eps), S0 = wirkung(0).S;
+      // S is exactly quadratic in ε here (L is quadratic in q and its velocity): S0 + c1 ε + c2 ε².
+      const plus = wirkung(1).S, minus = wirkung(-1).S;
+      const c2 = (plus + minus) / 2 - S0, c1 = (plus - minus) / 2;
+      const Sv = (e) => S0 + c1 * e + c2 * e * e;
+
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [links, rechts] = g.teilung(voll, [0.5, 0.5], 10, [0.5, 0.5]);
+      const [rL, rS] = g.zeilen(rechts, [0.42, 0.58], 8);
+      const niedrig = rL.h < 170;
+
+      // ---- the path between the fixed ends ----
+      const pf = g.feld(links, "");
+      const yB = feder ? [-2.6, 2.6] : [-1.5, 4.5];
+      const tM = [];
+      for (let x = 0; x <= dauer + 1e-9; x += dauer <= 0.75 ? 0.25 : 0.5) {
+        tM.push(x);
+      }
+      const ax = g.achsen({ x: pf.x, y: pf.y + 14, b: pf.b, h: pf.h - 14 }, { x: [-0.09 * dauer, 1.09 * dauer], y: yB, xMarken: tM, yMarken: feder ? [-2, -1, 0, 1, 2] : [-1, 0, 1, 2, 3, 4], links: 30, unten: 22, fmt: kurz });
+      g.text("Bahn zwischen zwei festen Punkten", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.text("t in s", ax.p.x + ax.p.b - 4, ax.p.y + ax.p.h - 8, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+      g.text(feder ? "q in m (Auslenkung)" : "q in m (Höhe)", ax.X(0) + 8, ax.p.y + 4, { groesse: 11, farbe: F.grau, hof: true });
+      const X = (t) => ax.X(t), Y = (x) => ax.Y(x);
+      const zug = (e) => {
+        const pkt = [];
+        for (let i = 0; i <= 120; i++) {
+          pkt.push([X((dauer * i) / 120), Y(punkt((dauer * i) / 120, e).x)]);
+        }
+        return pkt;
+      };
+      g.ausschnitt({ x: ax.p.x - 2, y: ax.p.y - 2, b: ax.p.b + 4, h: ax.p.h + 4 }, () => {
+        if (g.ab(4)) {
+          // The deviation ε h at the handles, then the true path under the chosen one.
+          for (let i = 0; i < N; i++) {
+            const t = ((i + 1) * dauer) / (N + 1);
+            g.linie(X(t), Y(wahr(t)[0]), X(t), Y(wahr(t)[0] + eps * h[i]), blass(F.grau, 0.8), 1, [2, 3]);
+          }
+          g.zug(zug(0), F.gruen, 2.4);
+        }
+        g.zug(zug(eps), F.blau, 2.6);
+      });
+      g.kreis(X(0), Y(qa), 6, F.tinte, F.blatt, 2);
+      g.kreis(X(dauer), Y(qb), 6, F.tinte, F.blatt, 2);
+      // The names of the ends stand on the side the true path does not come from.
+      g.text("(t₀, q₀)", X(0) + 10, Y(qa) + (wahr(0)[1] > 0 ? 18 : -10), { groesse: 11, farbe: F.grau, hof: true });
+      g.text("(t₁, q₁)", X(dauer) - 4, Y(qb) + (wahr(dauer)[1] < 0 ? 20 : -12), { groesse: 11, farbe: F.grau, hof: true });
+      if (g.ab(4)) {
+        const tm = dauer * 0.5, ym = Y(wahr(tm)[0]);
+        g.teil("wahre-bahn", { x: X(tm) - 12, y: ym - 12, b: 24, h: 24 });
+      }
+      g.legende(ax.X(0) + 12, ax.p.y + ax.p.h - 12, g.ab(4) ? [[F.blau, "gewählt: q + εh"], [F.gruen, "wahr: q"]] : [[F.blau, "gewählte Bahn"]]);
+      for (let i = 0; i < N; i++) {
+        const t = ((i + 1) * dauer) / (N + 1);
+        const y = klemme(Y(wahr(t)[0] + eps * h[i]), ax.p.y, ax.p.y + ax.p.h);
+        g.griff("stuetze-" + (i + 1), X(t), y, {
+          titel: "Stützpunkt " + (i + 1) + " der Bahn",
+          farbe: F.blau,
+          zieh: (px, py) => {
+            // Dragging fixes h anew: what is shown now becomes h at ε = 1, then this handle moves.
+            const neu = klemme(ax.yVon(py), yB[0], yB[1]);
+            h = h.map((w) => w * eps);
+            if (eps !== 1) {
+              eps = 1;
+              Bild.stelle({ epsilon: 1 });
+            }
+            h[i] = neu - wahr(t)[0];
+            eigen = true;
+          },
+        });
+      }
+      g.teil("bahn", links);
+      g.teil("startpunkt", { x: X(0) - 10, y: Y(qa) - 10, b: 20, h: 20 });
+      g.teil("endpunkt", { x: X(dauer) - 10, y: Y(qb) - 10, b: 20, h: 20 });
+      g.teil("griff-mitte", { x: X(dauer / 2) - 12, y: klemme(Y(punkt(dauer / 2, eps).x), ax.p.y, ax.p.y + ax.p.h) - 12, b: 24, h: 24 });
+
+      // ---- L = T − V along the path: the area under L is the action ----
+      const lf = g.feld(rL, "");
+      if (g.ab(2)) {
+        const n = 96, reihe = [], reihe0 = [];
+        let hoch = 1;
+        for (let i = 0; i <= n; i++) {
+          const a = punkt((dauer * i) / n, eps), b = punkt((dauer * i) / n, 0);
+          reihe.push(a);
+          reihe0.push(b);
+          hoch = Math.max(hoch, a.T, Math.abs(a.V), Math.abs(a.T - a.V), g.ab(4) ? Math.abs(b.T - b.V) : 0);
+        }
+        const oben = rund(hoch);
+        const axL = g.achsen({ x: lf.x, y: lf.y + 14, b: lf.b, h: lf.h - 14 }, { x: [0, dauer], y: [-oben, oben], yMarken: [-oben, 0, oben], links: 34, unten: 8 });
+        g.text(niedrig ? "L = T − V in J" : "L = T − V entlang der Bahn, in J", rL.x + 12, rL.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const pkt = (f, r) => r.map((p, i) => [axL.X((dauer * i) / n), axL.Y(f(p))]);
+        g.ausschnitt(axL.p, () => {
+          const fl = pkt((p) => p.T - p.V, reihe);
+          g.zug([[axL.X(0), axL.Y(0)], ...fl, [axL.X(dauer), axL.Y(0)]], null, 0, { fuellung: blass(F.blau, 0.16), zu: true });
+          g.zug(pkt((p) => p.T, reihe), F.rot, 1.4);
+          g.zug(pkt((p) => p.V, reihe), F.ocker, 1.4);
+          if (g.ab(4)) {
+            g.zug(pkt((p) => p.T - p.V, reihe0), F.gruen, 2);
+          }
+          g.zug(fl, F.blau, 2.6);
+        });
+        let lx = rL.x + rL.b - 12;
+        [[F.ocker, "V"], [F.rot, "T"], [F.blau, "L"]].forEach(([farbe, s]) => {
+          lx -= g.text(s, lx, rL.y + 20, { groesse: 12, farbe, fett: true, kursiv: true, bei: "rechts" }) + 4;
+          g.linie(lx - 14, rL.y + 16, lx, rL.y + 16, farbe, 3);
+          lx -= 26;
+        });
+        g.teil("lagrange", rL);
+        g.teil("flaeche", { x: axL.X(dauer * 0.5) - 14, y: (axL.Y(0) + axL.Y(reihe[n / 2].T - reihe[n / 2].V)) / 2 - 10, b: 28, h: 20 });
+      }
+
+      // ---- the action: bars for the chosen and the true path, and S over ε on the same scale ----
+      const sf = g.feld(rS, "");
+      if (g.ab(3)) {
+        let lo = Math.min(0, jetzt.S, S0), hi = Math.max(0, jetzt.S, S0);
+        for (let e = -1.5; e <= 1.5001; e += 0.25) {
+          lo = Math.min(lo, Sv(e));
+          hi = Math.max(hi, Sv(e));
+        }
+        const stufe = rund((hi - lo) / 4), unten = Math.floor(lo / stufe - 0.35) * stufe, obenS = Math.ceil(hi / stufe + 0.35) * stufe;
+        const yM = [];
+        for (let y = unten; y <= obenS + 1e-9; y += stufe) {
+          yM.push(Math.round(y * 1e6) / 1e6);
+        }
+        const bb = Math.max(96, Math.min(170, sf.b * 0.3));
+        // The diagram of S over ε gives the bars their scale from the start; it shows from step 5.
+        let axS;
+        g.deckkraft(g.ab(5) ? 1 : 0, () => {
+          axS = g.achsen({ x: sf.x + bb, y: sf.y + 14, b: sf.b - bb, h: sf.h - 14 }, { x: [-1.5, 1.5], y: [unten, obenS], xMarken: [-1, 0, 1], yMarken: yM, links: 8, unten: 22, fmt: kurz });
+        });
+        g.text("Wirkung S in J s", rS.x + 12, rS.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        // Bars from zero on the scale of the diagram beside them.
+        const y0 = axS.Y(0), bx = sf.x + 10, breite = Math.min(34, (bb - 34) / 2);
+        g.linie(sf.x + 2, y0, sf.x + bb - 6, y0, F.grau, 1.2);
+        const balken = (x, S, farbe, titel) => {
+          const y = axS.Y(S);
+          g.rechteck(x, Math.min(y, y0), breite, Math.max(1.5, Math.abs(y - y0)), { fuellung: blass(farbe, 0.8), rand: farbe, breite: 1.5 });
+          // The number stands at the far end of its bar, the name at the zero line on the other side.
+          g.text(zahl(S), x + breite / 2, S < 0 ? y + 14 : y - 6, { groesse: 12, farbe, fett: true, bei: "mitte", hof: true });
+          g.text(titel, x + breite / 2, S < 0 ? y0 - 6 : y0 + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          return { x: x - 4, y: Math.min(y, y0) - 4, b: breite + 8, h: Math.abs(y - y0) + 8 };
+        };
+        g.teil("balken-gewaehlt", balken(bx, jetzt.S, F.blau, "gewählt"));
+        if (g.ab(4)) {
+          g.teil("balken-wahr", balken(bx + breite + 18, S0, F.gruen, "wahr"));
+        }
+        g.teil("wirkung", rS);
+        if (g.ab(5)) {
+          g.text("S[q + εh] über ε", axS.p.x + axS.p.b, rS.y + 20, { groesse: 12, farbe: F.grau, fett: true, bei: "rechts" });
+          g.text("ε", axS.p.x + axS.p.b, axS.p.y + axS.p.h + 14, { groesse: 12, farbe: F.grau, kursiv: true, fett: true, bei: "rechts" });
+          g.kurve(axS, Sv, -1.5, 1.5, F.tinte, 2);
+          // The levels of the two bars carried over to the curve.
+          g.linie(bx + breite, axS.Y(jetzt.S), axS.X(eps), axS.Y(jetzt.S), blass(F.blau, 0.8), 1.2, [3, 3]);
+          g.linie(bx + 2 * breite + 18, axS.Y(S0), axS.p.x + axS.p.b, axS.Y(S0), blass(F.gruen, 0.9), 1.2, [3, 3]);
+          // Tangent at ε = 0: level for every h.
+          g.linie(axS.X(-0.45), axS.Y(S0), axS.X(0.45), axS.Y(S0), F.gruen, 2.6);
+          g.kreis(axS.X(0), axS.Y(S0), 5, F.gruen, F.blatt, 1.5);
+          g.kreis(axS.X(eps), axS.Y(jetzt.S), 5.5, F.blau, F.blatt, 2);
+          g.teil("s-epsilon", { x: axS.p.x, y: rS.y, b: axS.p.b + 10, h: rS.h });
+          g.teil("stationaer", { x: axS.X(0) - 10, y: axS.Y(S0) - 10, b: 20, h: 20 });
+          g.teil("punkt-epsilon", { x: axS.X(eps) - 10, y: axS.Y(jetzt.S) - 10, b: 20, h: 20 });
+        }
+      }
+
+      // ---- the formula with the numbers of this path, and the sentences that go with it ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!g.ab(5)) {
+        Bild.formel("#formel", farbTex(F.blau, "S") + " = \\int_{t_0}^{t_1}(" + farbTex(F.rot, "T") + " - " + farbTex(F.ocker, "V") + ")\\,dt = "
+          + farbTex(F.rot, zahlTex(jetzt.T)) + (jetzt.V < 0 ? " + " : " - ") + farbTex(F.ocker, zahlTex(Math.abs(jetzt.V))) + " = " + farbTex(F.blau, zahlTex(jetzt.S) + "\\,\\mathrm{J\\,s}"));
+      } else {
+        const kern = feder ? "\\big(\\tfrac12 m\\dot h^2 - \\tfrac12 k h^2\\big)" : "\\tfrac12 m\\dot h^2";
+        Bild.formel("#formel", farbTex(F.blau, "S[q+\\epsilon h]") + " = " + farbTex(F.gruen, "S[q]") + " + \\epsilon^2\\!\\int_{t_0}^{t_1}\\!" + kern + "\\,dt = "
+          + farbTex(F.gruen, zahlTex(S0)) + " + (" + zahlTex(eps) + ")^2\\cdot" + (c2 < 0 ? "(" + zahlTex(c2) + ")" : zahlTex(c2)) + " = " + farbTex(F.blau, zahlTex(jetzt.S) + "\\,\\mathrm{J\\,s}"));
+      }
+      Bild.text("#wert-form", "h: " + (eigen ? "eigene Form (gezogen)" : ["Gerade zwischen den Punkten", "Bauch", "S-Form"][form - 1]));
+      const ab = jetzt.S - S0;
+      Bild.text("#wert-vergleich", Math.abs(ab) < 0.005 ? (Math.abs(eps) < 1e-9 ? "Gewählte Bahn = wahre Bahn" : "S ist so groß wie auf der wahren Bahn")
+        : ab > 0 ? "S liegt " + zahl(ab) + " J s über der wahren Bahn"
+          : "S liegt " + zahl(-ab) + " J s unter der wahren Bahn: dort ist S nur stationär, kein Minimum");
+      Bild.text("#wert-steigung", "Bei ε = 0 ist dS/dε = 0, für jedes h");
+    },
+  });
+
+  Erklaer.regler("epsilon", { titel: "$\\epsilon$", von: -1.5, bis: 1.5, wert: 1, schritt: 0.05 }, (v) => {
+    eps = v;
+    bild.neu();
+  });
+  Erklaer.regler("form", { titel: "Form von $h$", von: 1, bis: 3, wert: 1, schritt: 1 }, (v) => {
+    form = Math.round(v);
+    setzeForm();
+    bild.neu();
+  });
+  Erklaer.regler("feder", { titel: "Feder", von: 0, bis: 1, wert: 0, schritt: 1 }, (v) => {
+    feder = Math.round(v);
+    setzeForm();
+    bild.neu();
+  });
+  Erklaer.regler("dauer", { titel: "$t_1 - t_0$", von: 0.5, bis: 1.5, wert: 1, schritt: 0.25, einheit: "s" }, (v) => {
+    dauer = v;
+    setzeForm();
+    bild.neu();
+  });
+</script>

@@ -1,0 +1,329 @@
+<!--
+  Determinante einer 2×2-Matrix A = (a b; c d) als orientierter Flächeninhalt des Parallelogramms P(v₁, v₂),
+  das die Spalten v₁ = A e₁ = (a; c) und v₂ = A e₂ = (b; d) aufspannen.
+  Bedienung: Der Lernende zieht die Spitzen von v₁ und v₂ (Maus, Finger oder Pfeiltasten, Umschalt = fein);
+  die Regler a, b, c, d folgen. Regler „eigenschaft“: 0 = keine, 1 = Spalten tauschen, 2 = scheren: v₂ + λ·v₁
+  (Vielfaches einer Spalte zur anderen), 3 = strecken: λ·v₁ (eine Spalte mal λ). Regler „lambda“ ist das λ
+  dazu; in 2 und 3 lässt es sich auch am kleinen Griff an der fernen Ecke des Parallelogramms ziehen, solange
+  die Ecke im Feld liegt. Die Eigenschaft wirkt ab Schritt 5.
+  Farben (eine Größe, eine Farbe): v₁ und seine Einträge a, c blau, v₂ und b, d rot; die Determinante mit
+  Fläche, Drehsinn-Bogen und Zahl grün, wenn sie positiv ist, ocker, wenn sie negativ ist; Urbilder grau.
+  Schritte: 1 Ebene mit v₁, v₂ und dem Parallelogramm; 2 Orientierung: Bogen von der ersten zur zweiten
+  Spalte, Fläche nach Vorzeichen gefärbt; 3 Einheitsquadrat und Kreisscheibe mit ihren Bildern
+  (Flächenfaktor |det A| für jede Figur); 4 Formel ad − bc mit Zahlen; 5 Eigenschaften zum Ausprobieren
+  und Zahlen-Sätze; 6 Diagramm: Determinante über λ (Scheren: waagrecht, Strecken: Gerade durch 0).
+  Gegenfälle (erst fragen, dann stellen): „tauschen“ (Vorzeichen kehrt um), „scheren“ (Fläche bleibt),
+  „strecken“ (Fläche mal λ; lambda negativ: Orientierung kehrt um), „auf die Achse scheren“ (v₂ gleitet
+  entlang v₁ bis auf die e₂-Achse: Grundseite |d − bc/a| mal Höhe |a|), „linear abhängig“ (Grenzfall:
+  Fläche 0).
+-->
+<h2 class="bild-titel">
+  Determinante als Fläche
+  <span class="bild-unter">$\det A = ad - bc$ für $A = (v_1\; v_2)$</span>
+  <span class="bild-faelle" data-schritt="5" data-teil="faelle">
+    <button type="button" data-fall='{"eigenschaft": 1}'>tauschen</button>
+    <button type="button" data-fall='{"eigenschaft": 2, "lambda": 0.5}'>scheren</button>
+    <button type="button" data-fall='{"eigenschaft": 3, "lambda": 1.5}'>strecken</button>
+    <button type="button" data-fall='{"a": 2, "c": 1, "b": 1, "d": 2, "eigenschaft": 2, "lambda": -0.5}'>auf die Achse scheren</button>
+    <button type="button" data-fall='{"a": 2, "c": 1, "b": 1, "d": 0.5, "eigenschaft": 0}'>linear abhängig</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei ziehbare Spaltenvektoren mit ihrem Parallelogramm, daneben das Einheitsquadrat und die Determinante über dem Faktor Lambda"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-flaeche" id="wert-flaeche"></span>
+  <span data-schritt="5" data-teil="wert-faktor" id="wert-faktor"></span>
+  <span data-schritt="5" data-teil="wert-eigenschaft" id="wert-eigenschaft"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // RY: half height of the plane in units; AMAX: how far a tip may go; LMAX: range of lambda.
+  const RY = 3.3, AMAX = 2, LMAX = 2;
+  // Columns of A: v1 = (a; c), v2 = (b; d).
+  let v1 = [2, 1], v2 = [-0.5, 1.5];
+  let eig = 0, lam = 1;
+  // A disc inside the unit square, as a figure that is not a parallelogram.
+  const KREIS = { m: [0.5, 0.5], r: 0.4 };
+  const rund = (v, max) => klemme(Math.round(v * 10) / 10, -max, max);
+  const hundertstel = (v) => Math.round(v * 100) / 100 + 0;
+  const det2 = (u, w) => u[0] * w[1] - w[0] * u[1];
+  const stellen = (v) => {
+    const n = Math.round(Math.abs(v) * 100);
+    return n % 100 === 0 ? 0 : n % 10 === 0 ? 1 : 2;
+  };
+  const kurz = (v) => zahl(hundertstel(v), stellen(v));
+  const kurzTex = (v) => zahlTex(hundertstel(v), stellen(v));
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      const e = g.ab(5) ? eig : 0;
+      // The columns after the chosen operation.
+      const w1 = e === 1 ? v2 : e === 3 ? [lam * v1[0], lam * v1[1]] : v1;
+      const w2 = e === 1 ? v1 : e === 2 ? [v2[0] + lam * v1[0], v2[1] + lam * v1[1]] : v2;
+      const detA = hundertstel(det2(v1, v2)), det = hundertstel(det2(w1, w2));
+      const farbeVon = (q) => (q > 0 ? F.gruen : q < 0 ? F.ocker : F.grau);
+      const farbe = g.ab(2) ? farbeVon(det) : F.grau;
+      const bildVon = (p) => [p[0] * w1[0] + p[1] * w2[0], p[0] * w1[1] + p[1] * w2[1]];
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.6, 0.4], 10, [0.6, 0.4]);
+      const [rQuad, rDiag] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [0.8, 1], 8);
+
+      // ---- the plane of the columns: equal units on both axes, so areas are true ----
+      const el = g.feld(links, "");
+      const s = Math.min(el.h, el.b) / (2 * RY);
+      const cx = el.x + el.b / 2, cy = el.y + el.h / 2 + 6;
+      const X = (v) => cx + v * s, Y = (v) => cy - v * s, P = (p) => [X(p[0]), Y(p[1])];
+      const nx = Math.floor(el.b / s / 2), ny = Math.floor(el.h / s / 2) + 1;
+      g.ausschnitt(el, () => {
+        for (let k = -nx; k <= nx; k++) {
+          g.linie(X(k), el.y, X(k), el.y + el.h, blass(F.linieStark, 0.3), 1);
+          if (k !== 0 && Math.abs(k) * s < el.b / 2 - 14) {
+            g.text(zahl(k, 0), X(k), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        }
+        for (let k = -ny; k <= ny; k++) {
+          g.linie(el.x, Y(k), el.x + el.b, Y(k), blass(F.linieStark, 0.3), 1);
+          if (k !== 0 && Math.abs(k) * s < el.h / 2 - 12) {
+            g.text(zahl(k, 0), cx - 7, Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+        g.pfeil(el.x, cy, el.x + el.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, el.y + el.h, cx, el.y, F.grau, 1.2, 8);
+
+        // Before the operation: the parallelogram of v1 and v2 as a dashed outline.
+        if (e !== 0) {
+          g.zug([P([0, 0]), P(v1), P([v1[0] + v2[0], v1[1] + v2[1]]), P(v2)], F.grau, 1.3, { zu: true, strich: [5, 4] });
+        }
+        g.zug([P([0, 0]), P(w1), P([w1[0] + w2[0], w1[1] + w2[1]]), P(w2)], farbe, 1.6, { zu: true, fuellung: blass(farbe, g.ab(2) ? 0.26 : 0.12) });
+        if (g.ab(3)) {
+          const rund48 = [];
+          for (let i = 0; i < 48; i++) {
+            rund48.push(P(bildVon([KREIS.m[0] + KREIS.r * Math.cos((TAU * i) / 48), KREIS.m[1] + KREIS.r * Math.sin((TAU * i) / 48)])));
+          }
+          g.zug(rund48, F.grau, 1.3, { zu: true, fuellung: blass(F.tinte, 0.16) });
+        }
+        if (e === 2 && Math.hypot(v1[0], v1[1]) > 1e-9) {
+          // The tip of v2 + lambda v1 runs on this line: its distance from the line of v1 is the height.
+          const l = Math.hypot(v1[0], v1[1]), dx = (v1[0] / l) * 12, dy = (v1[1] / l) * 12;
+          g.linie(X(v2[0] - dx), Y(v2[1] - dy), X(v2[0] + dx), Y(v2[1] + dy), blass(F.rot, 0.6), 1.2, [3, 4]);
+          g.linie(X(-dx), Y(-dy), X(dx), Y(dy), blass(F.blau, 0.5), 1.2, [3, 4]);
+        }
+        if (e === 3 && Math.hypot(v1[0], v1[1]) > 1e-9) {
+          // Stretching v1 moves the far edge along its own line.
+          const l = Math.hypot(v1[0], v1[1]), dx = (v1[0] / l) * 12, dy = (v1[1] / l) * 12;
+          g.linie(X(-dx), Y(-dy), X(dx), Y(dy), blass(F.blau, 0.5), 1.2, [3, 4]);
+          g.linie(X(v2[0] - dx), Y(v2[1] - dy), X(v2[0] + dx), Y(v2[1] + dy), blass(F.blau, 0.5), 1.2, [3, 4]);
+        }
+        // Base times height, once v2 has slid onto the e2 axis.
+        if (e === 2 && Math.abs(w2[0]) < 1e-9 && Math.abs(v1[0]) > 1e-9 && Math.abs(w2[1]) > 1e-9) {
+          g.linie(X(0), Y(v1[1]), X(v1[0]), Y(v1[1]), F.tinte, 1.4, [4, 3]);
+          g.text("Höhe |a| = " + kurz(Math.abs(v1[0])), X(v1[0] / 2), Y(v1[1]) + 15, { groesse: 11, farbe: F.tinte, bei: "mitte", hof: true });
+          g.text("Grundseite " + kurz(Math.abs(w2[1])), X(0) - 8, Y(w2[1] / 2) + 4, { groesse: 11, farbe: F.rot, bei: "rechts", hof: true });
+        }
+        if (e === 2) {
+          g.pfeil(cx, cy, X(w2[0]), Y(w2[1]), F.rot, 2, 9);
+        }
+        if (e === 3) {
+          g.pfeil(cx, cy, X(w1[0]), Y(w1[1]), F.blau, 2, 9);
+        }
+        g.pfeil(cx, cy, X(v1[0]), Y(v1[1]), F.blau, 3, 11);
+        g.pfeil(cx, cy, X(v2[0]), Y(v2[1]), F.rot, 3, 11);
+      });
+      // Sense of rotation: the short way from the first column to the second.
+      const l1 = Math.hypot(w1[0], w1[1]), l2 = Math.hypot(w2[0], w2[1]);
+      const dreh = l1 > 1e-9 && l2 > 1e-9 ? Math.atan2(det2(w1, w2), w1[0] * w2[0] + w1[1] * w2[1]) : 0;
+      if (g.ab(2) && Math.abs(dreh) > 0.06 && Math.abs(dreh) < Math.PI - 0.02 && Math.min(l1, l2) * s > 26) {
+        // Screen angles grow clockwise, mathematical ones the other way round.
+        const a0 = -Math.atan2(w1[1], w1[0]), r = Math.min(0.5 * s, 0.7 * Math.min(l1, l2) * s);
+        g.bogen(cx, cy, r, a0, a0 - dreh, farbe, 2.2, 8);
+        const m = a0 - dreh / 2;
+        g.teil("drehsinn", { x: cx + r * Math.cos(m) - 10, y: cy + r * Math.sin(m) - 10, b: 20, h: 20 });
+      }
+      const mitte = [(w1[0] + w2[0]) / 2, (w1[1] + w2[1]) / 2];
+      const mx = klemme(X(mitte[0]), el.x + 30, el.x + el.b - 30), my = klemme(Y(mitte[1]), el.y + 16, el.y + el.h - 10);
+      if (g.ab(2)) {
+        g.text((det > 0 ? "+" : "") + kurz(det), mx, my + 5, { groesse: 15, farbe: farbe, fett: true, bei: "mitte", hof: true });
+      }
+      g.teil("flaeche", { x: mx - 22, y: my - 12, b: 44, h: 24 });
+      // Names beside the tips: v1 to the right of its arrow, v2 to the left, so parallel columns keep apart.
+      const name = (text, v, farbeN, abstand, seite) => {
+        const l = Math.hypot(v[0], v[1]) || 1;
+        const d = seite ? [(-seite * v[1]) / l, (seite * v[0]) / l] : [v[0] / l, v[1] / l];
+        g.marke(text, klemme(X(v[0]) + d[0] * abstand, el.x + 14, el.x + el.b - 34), klemme(Y(v[1]) - d[1] * abstand + 5, el.y + 14, el.y + el.h - 4), { groesse: 13, farbe: farbeN, fett: true, kursiv: true, hof: true, bei: "mitte" });
+      };
+      name("v_1", v1, F.blau, 24, -1);
+      name("v_2", v2, F.rot, 24, 1);
+      if (e === 2 && Math.abs(lam) > 0.15) {
+        name("v_2 + λ v_1", w2, F.rot, 30, 0);
+      }
+      if (e === 3 && Math.abs(lam - 1) > 0.15) {
+        name("λ v_1", w1, F.blau, 26, 0);
+      }
+      // The matrix whose determinant is shown, columns in the colours of their arrows.
+      const kopf = ["A =", "(v₂ v₁) =", "(v₁ v₂ + λv₁) =", "(λv₁ v₂) ="][e];
+      const sp = 40, zh = 17, kx = links.x + 12, ky = links.y + 30;
+      g.text("Spalten spannen ein Parallelogramm auf", kx, links.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      const kb = g.text(kopf, kx, ky + zh + 5, { groesse: 13, farbe: F.tinte, kursiv: e === 0, hof: true });
+      const kl = kx + kb + 8, kr = kl + 2 * sp + 6;
+      g.rechteck(kl - 4, ky - 2, 2 * sp + 14, 2 * zh + 8, { fuellung: blass(F.blatt, 0.86), r: 6 });
+      g.zug([[kl + 5, ky + 1], [kl, ky + 5], [kl, ky + 2 * zh - 1], [kl + 5, ky + 2 * zh + 3]], F.tinte, 1.3);
+      g.zug([[kr - 5, ky + 1], [kr, ky + 5], [kr, ky + 2 * zh - 1], [kr - 5, ky + 2 * zh + 3]], F.tinte, 1.3);
+      const farbeSpalte = e === 1 ? [F.rot, F.blau] : [F.blau, F.rot];
+      [w1, w2].forEach((w, j) => {
+        [0, 1].forEach((i) => {
+          g.text(kurz(w[i]), kl + 3 + sp * (j + 1) - 5, ky + 14 + zh * i, { groesse: 12, farbe: farbeSpalte[j], fett: true, bei: "rechts" });
+        });
+      });
+      g.teil("matrix", { x: kx - 4, y: ky - 2, b: kr - kx + 10, h: 2 * zh + 8 });
+      g.teil("ebene", links);
+      const ort = (v) => ({ x: klemme(X(v[0]), el.x + 11, el.x + el.b - 11) - 11, y: klemme(Y(v[1]), el.y + 11, el.y + el.h - 11) - 11, b: 22, h: 22 });
+      g.teil("vektor-1", ort(v1));
+      g.teil("vektor-2", ort(v2));
+      g.griff("v1", X(v1[0]), Y(v1[1]), {
+        titel: "Spitze von v1 ziehen: erste Spalte (a; c)",
+        farbe: F.blau,
+        schritt: 0.4 * s,
+        zieh: (px, py) => Bild.stelle({ a: rund((px - cx) / s, AMAX), c: rund((cy - py) / s, AMAX) }),
+      });
+      g.griff("v2", X(v2[0]), Y(v2[1]), {
+        titel: "Spitze von v2 ziehen: zweite Spalte (b; d)",
+        farbe: F.rot,
+        schritt: 0.4 * s,
+        zieh: (px, py) => Bild.stelle({ b: rund((px - cx) / s, AMAX), d: rund((cy - py) / s, AMAX) }),
+      });
+      // Lambda as a small handle on the far corner of the parallelogram, which slides along the
+      // direction of v1. Not on the moved tip: at lambda 0 (or 1) that lies under the handle of v2 (v1).
+      const q1 = v1[0] * v1[0] + v1[1] * v1[1];
+      if ((e === 2 || e === 3) && q1 > 1e-9) {
+        const ecke = [w1[0] + w2[0], w1[1] + w2[1]], fuss = e === 2 ? [v1[0] + v2[0], v1[1] + v2[1]] : v2;
+        if (Math.abs(X(ecke[0]) - cx) < el.b / 2 - 8 && Math.abs(Y(ecke[1]) - cy + 6) < el.h / 2 - 8) {
+          g.griff("lambda", X(ecke[0]), Y(ecke[1]), {
+            titel: "Lambda ziehen: Ecke des Parallelogramms entlang v1",
+            farbe: e === 2 ? F.rot : F.blau,
+            klein: true,
+            schritt: 0.4 * s,
+            // The pointer is held inside the field: a corner dragged out of it would lose its handle.
+            zieh: (px, py) => Bild.stelle({ lambda: rund((((klemme(px, el.x + 20, el.x + el.b - 20) - cx) / s - fuss[0]) * v1[0] + ((cy - klemme(py, el.y + 20, el.y + el.h - 20)) / s - fuss[1]) * v1[1]) / q1, LMAX) }),
+          });
+          g.teil("lambda-griff", { x: X(ecke[0]) - 9, y: Y(ecke[1]) - 9, b: 18, h: 18 });
+        }
+      }
+
+      // ---- where the parallelogram comes from: the unit square, and a disc as any other figure ----
+      const pq = g.feld(rQuad, g.ab(3) ? "Urbild: Einheitsquadrat" : "");
+      const flKreis = Math.PI * KREIS.r * KREIS.r;
+      if (g.ab(3)) {
+        const ox = pq.x + Math.max(0.35 * s, 22), oy = Math.min(pq.y + pq.h - 6, pq.y + pq.h / 2 + 0.5 * s);
+        const QX = (v) => ox + v * s, QY = (v) => oy - v * s;
+        g.ausschnitt(pq, () => {
+          g.zug([[QX(0), QY(0)], [QX(1), QY(0)], [QX(1), QY(1)], [QX(0), QY(1)]], F.gruen, 1.6, { zu: true, fuellung: blass(F.gruen, 0.26) });
+          const punkte = [];
+          for (let i = 0; i < 48; i++) {
+            punkte.push([QX(KREIS.m[0] + KREIS.r * Math.cos((TAU * i) / 48)), QY(KREIS.m[1] + KREIS.r * Math.sin((TAU * i) / 48))]);
+          }
+          g.zug(punkte, F.grau, 1.3, { zu: true, fuellung: blass(F.tinte, 0.16) });
+          g.bogen(ox, oy, 0.3 * s, 0, -Math.PI / 2, F.gruen, 2, 7);
+          g.pfeil(ox, oy, QX(1), QY(0), F.blau, 2.6, 9);
+          g.pfeil(ox, oy, QX(0), QY(1), F.rot, 2.6, 9);
+        });
+        g.marke("e_1", QX(1) + 6, QY(0) + 4, { groesse: 12, farbe: F.blau, fett: true, kursiv: true });
+        g.marke("e_2", QX(0) - 5, QY(1) - 6, { groesse: 12, farbe: F.rot, fett: true, kursiv: true });
+        // Areas before and after, as numbers beside the square.
+        const tx = QX(1) + 34, eng = pq.b - (tx - pq.x) < 190, zeilenH = Math.min(20, (pq.h - 4) / 3.4);
+        let ty = pq.y + Math.max(12, pq.h / 2 - zeilenH * 0.8);
+        const zeile = (name, vorher, nachher) => {
+          let px = tx;
+          px += g.text(name + " ", px, ty, { groesse: 12, farbe: F.grau });
+          px += g.text(vorher + "  →  ", px, ty, { groesse: 12, farbe: F.tinte });
+          g.text(nachher, px, ty, { groesse: 12, farbe: farbeVon(det), fett: true });
+          ty += zeilenH;
+        };
+        zeile(eng ? "Quadrat" : "Fläche Quadrat", "1", kurz(Math.abs(det)));
+        zeile(eng ? "Kreis" : "Fläche Kreisscheibe", zahl(flKreis), zahl(flKreis * Math.abs(det)));
+        g.text((eng ? "Faktor |det| = " : "Faktor für jede Figur: |det| = ") + kurz(Math.abs(det)), tx, ty + 2, { groesse: 12, farbe: F.grau });
+        g.teil("quadrat", rQuad);
+        g.teil("kreis-bild", (() => {
+          const m = P(bildVon(KREIS.m));
+          return { x: klemme(m[0], el.x + 12, el.x + el.b - 12) - 12, y: klemme(m[1], el.y + 12, el.y + el.h - 12) - 12, b: 24, h: 24 };
+        })());
+      }
+
+      // ---- the determinant over lambda: unchanged by the shear, proportional under the stretch ----
+      const pd = g.feld(rDiag, g.ab(6) ? "Determinante über λ" : "");
+      if (g.ab(6)) {
+        const gross = Math.max(1, Math.ceil(Math.abs(detA) * LMAX));
+        const ad = g.achsen(pd, { x: [-LMAX * 1.08, LMAX * 1.08], y: [-gross * 1.2, gross * 1.2], xMarken: [-2, -1, 1, 2], yMarken: [-gross, gross], links: 30, unten: 22, fmt: () => "" });
+        [-2, -1, 1, 2].forEach((v) => g.text(zahl(v, 0), ad.X(v), ad.Y(0) + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true }));
+        [-gross, gross].forEach((v) => g.text(zahl(v, 0), ad.p.x - 5, ad.Y(v) + 4, { groesse: 11, farbe: F.grau, bei: "rechts" }));
+        g.text("λ", ad.p.x + ad.p.b - 2, ad.Y(0) - 6, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+        // Each line in the colour of its sign: green above zero, ochre below.
+        const strecke = (x0, y0, x1, y1, breite, a) => g.linie(ad.X(x0), ad.Y(y0), ad.X(x1), ad.Y(y1), blass(farbeVon((y0 + y1) / 2), a), breite);
+        const fett2 = e === 2, fett3 = e === 3;
+        strecke(-LMAX, detA, LMAX, detA, fett2 ? 2.8 : 1.6, fett3 ? 0.45 : 1);
+        strecke(-LMAX, -LMAX * detA, 0, 0, fett3 ? 2.8 : 1.6, fett2 ? 0.45 : 1);
+        strecke(0, 0, LMAX, LMAX * detA, fett3 ? 2.8 : 1.6, fett2 ? 0.45 : 1);
+        if (e === 1) {
+          g.linie(ad.X(-LMAX), ad.Y(-detA), ad.X(LMAX), ad.Y(-detA), farbeVon(-detA), 2.2, [6, 4]);
+        }
+        if (pd.h > 110 && Math.abs(detA) > 1e-9) {
+          const oben = detA > 0 ? -1 : 1;
+          g.text("v₂ + λv₁", ad.X(-LMAX) + 4, ad.Y(detA) + oben * 10 + 4, { groesse: 11, farbe: farbeVon(detA), fett: true, hof: true });
+          g.text("λv₁", ad.X(LMAX) - 4, ad.Y(LMAX * detA) - oben * 9 + 4, { groesse: 11, farbe: farbeVon(detA), fett: true, bei: "rechts", hof: true });
+          if (e === 1) {
+            g.text("getauscht", ad.X(LMAX) - 4, ad.Y(-detA) - oben * 7 + 4, { groesse: 11, farbe: farbeVon(-detA), fett: true, bei: "rechts", hof: true });
+          }
+        }
+        if (e === 2 || e === 3) {
+          g.linie(ad.X(lam), ad.Y(0), ad.X(lam), ad.Y(det), blass(farbeVon(det), 0.8), 1.4, [3, 3]);
+          g.kreis(ad.X(lam), ad.Y(det), 5.5, farbeVon(det), F.blatt, 1.6);
+          g.teil("diagramm-punkt", { x: ad.X(lam) - 9, y: ad.Y(det) - 9, b: 18, h: 18 });
+        }
+        g.teil("diagramm", rDiag);
+      }
+
+      // ---- the formula with the entries of this moment ----
+      const tex = (f, t) => "\\textcolor{" + f + "}{" + t + "}";
+      const kl2 = (v, f) => tex(f, v < 0 && kurz(v) !== kurz(0) ? "(" + kurzTex(v) + ")" : kurzTex(v));
+      const a = v1[0], c = v1[1], b = v2[0], d = v2[1];
+      const A = tex(F.blau, "a"), Bb = tex(F.rot, "b"), C = tex(F.blau, "c"), D = tex(F.rot, "d");
+      const erg = tex(farbeVon(det), kurzTex(det));
+      const V1 = tex(F.blau, "v_1"), V2 = tex(F.rot, "v_2");
+      if (e === 0) {
+        Bild.formel("#formel", "\\det A = " + A + D + " - " + Bb + C + " = " + kl2(a, F.blau) + "\\cdot" + kl2(d, F.rot) + " - " + kl2(b, F.rot) + "\\cdot" + kl2(c, F.blau) + " = " + erg);
+      } else if (e === 1) {
+        Bild.formel("#formel", "\\det(" + V2 + "\\;" + V1 + ") = " + Bb + C + " - " + A + D + " = " + kl2(b, F.rot) + "\\cdot" + kl2(c, F.blau) + " - " + kl2(a, F.blau) + "\\cdot" + kl2(d, F.rot) + " = " + erg + " = -\\det A");
+      } else if (e === 2) {
+        Bild.formel("#formel", "\\det(" + V1 + "\\;\\," + V2 + " + \\lambda " + V1 + ") = " + A + "(" + D + " + \\lambda " + C + ") - (" + Bb + " + \\lambda " + A + ")" + C + " = "
+          + kl2(a, F.blau) + "\\cdot" + kl2(w2[1], F.rot) + " - " + kl2(w2[0], F.rot) + "\\cdot" + kl2(c, F.blau) + " = " + erg + " = \\det A");
+      } else {
+        Bild.formel("#formel", "\\det(\\lambda " + V1 + "\\;\\," + V2 + ") = \\lambda\\,(" + A + D + " - " + Bb + C + ") = " + (lam < 0 ? "(" + kurzTex(lam) + ")" : kurzTex(lam)) + "\\cdot" + (detA < 0 ? "(" + kurzTex(detA) + ")" : kurzTex(detA)) + " = " + erg);
+      }
+      Bild.text("#wert-flaeche", det === 0 ? "Fläche 0: die Spalten sind linear abhängig" : "Fläche " + kurz(Math.abs(det)) + ", " + (det > 0 ? "positiv orientiert: von der 1. zur 2. Spalte gegen den Uhrzeigersinn" : "negativ orientiert: von der 1. zur 2. Spalte im Uhrzeigersinn"));
+      Bild.text("#wert-faktor", "Kreisscheibe: " + zahl(flKreis) + " · " + kurz(Math.abs(det)) + " = " + zahl(flKreis * Math.abs(det)));
+      const aufAchse = e === 2 && Math.abs(w2[0]) < 1e-9 && Math.abs(a) > 1e-9;
+      Bild.text("#wert-eigenschaft", e === 1 ? "Spalten getauscht: gleiche Fläche, Orientierung kehrt um"
+        : aufAchse ? "Grundseite |d − bc/a| = " + kurz(Math.abs(w2[1])) + " mal Höhe |a| = " + kurz(Math.abs(a)) + " ergibt " + kurz(Math.abs(w2[1]) * Math.abs(a))
+        : e === 2 ? "v₂ gleitet parallel zu v₁: Grundseite und Höhe bleiben, die Fläche auch"
+        : e === 3 ? "v₁ mal λ = " + kurz(lam) + ": Fläche mal " + kurz(Math.abs(lam)) + (lam < 0 ? ", Orientierung kehrt um" : "")
+        : "det(e₁ e₂) = 1: das Einheitsquadrat hat die Fläche +1");
+    },
+  });
+
+  [["a", v1, 0], ["b", v2, 0], ["c", v1, 1], ["d", v2, 1]].forEach((r) => {
+    Erklaer.regler(r[0], { titel: "$" + r[0] + "$", von: -AMAX, bis: AMAX, wert: r[1][r[2]], schritt: 0.1 }, (v) => {
+      r[1][r[2]] = hundertstel(v);
+      bild.neu();
+    });
+  });
+  Bild.wahl("eigenschaft", { titel: "Eigenschaft", stufen: ["keine", "tauschen", "scheren", "strecken"] }, (i) => {
+    eig = i;
+    bild.neu();
+  });
+  Erklaer.regler("lambda", { titel: "$\\lambda$", von: -LMAX, bis: LMAX, wert: lam, schritt: 0.1 }, (v) => {
+    lam = hundertstel(v);
+    bild.neu();
+  });
+</script>

@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::{tafeln, Vault};
 
 pub mod befehl;
+pub mod bibliothek;
 mod js;
 pub mod vorlagen;
 use js::Art;

@@ -1,0 +1,362 @@
+<!--
+  Konvergenzkreis: Potenzreihe f(z) = Σ cₙ (z − z₀)ⁿ um einen Entwicklungspunkt z₀ auf der reellen
+  Achse. Die Reihe konvergiert in der größten Kreisscheibe um z₀, in der f holomorph ist: Ihr Radius ρ
+  ist der Abstand von z₀ zur nächsten Singularität, auch wenn die auf der reellen Achse gar nicht zu
+  sehen ist (1/(1+z²): Pole bei ±i).
+  Bedienung: Der Lernende zieht z₀ entlang der reellen Achse und einen Prüfpunkt z frei in der Ebene
+  (Maus, Finger, Pfeiltasten; Umschalt = fein).
+  Ansichten: oben die komplexe Ebene mit Singularitäten, z₀ und Konvergenzkreis; darunter mit
+  derselben x-Achse f(x) und die Partialsumme bis N auf der reellen Achse; rechts die Beträge der
+  Glieder |cₙ (z − z₀)ⁿ| am Prüfpunkt (logarithmisch) und die Zahlen dazu.
+  Farben (eine Größe, eine Farbe): f blau; Partialsumme und ihre Glieder rot; Konvergenzradius ρ,
+  Kreis und Konvergenzintervall ocker; Entwicklungspunkt z₀ grün; Prüfpunkt z und Singularitäten Tinte.
+  Die Koeffizienten rechnet die Kachel aus dem Cauchy-Integral cₙ = 1/(2πi) ∮ f(z)/(z − z₀)ⁿ⁺¹ dz über
+  eine Kreislinie in der Kreisscheibe (128 Stützstellen), für jede Funktion gleich.
+  Schritte: 1 f auf der reellen Achse und z₀ in der Ebene; 2 Partialsumme bis N (vorhersagen lassen,
+  wo sie passt); 3 Singularitäten, Konvergenzkreis und sein Abdruck auf der reellen Achse;
+  4 Formel für ρ; 5 Prüfpunkt z und die Glieder der Reihe dort; 6 Zahlen am Prüfpunkt.
+  Gegenfälle (erst fragen, dann stellen): „z₀ = 0“ (ρ = 1), „z₀ = 1“ (ρ = √2: der Kreis reicht auf
+  der Achse weiter), „knapp innen“ gegen „knapp außen“ (Glieder fallen wie 0,9ⁿ oder wachsen wie
+  1,1ⁿ), „ganze Funktion“ (exp z: ρ = ∞). Dazu mit dem Regler N klein (2) gegen groß (30): innen
+  wird es besser, außen schlimmer.
+  Regler „funktion“: 0 = 1/(1+z²), 1 = 1/(1−z) (Singularität sichtbar auf der Achse),
+  2 = 1/cos z (Pole bei ±π/2, ±3π/2), 3 = exp z. „x0“ Entwicklungspunkt, „n“ Ordnung N der
+  Partialsumme, „zx“, „zy“ Prüfpunkt z.
+-->
+<h2 class="bild-titel">
+  Konvergenzkreis einer Potenzreihe
+  <span class="bild-unter">$f(z) = \sum_{n=0}^{\infty} c_n\,(z-z_0)^n$ für $|z-z_0| &lt; \rho$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"funktion": 0, "x0": 0}'>z₀ = 0</button>
+    <button type="button" data-fall='{"funktion": 0, "x0": 1}'>z₀ = 1</button>
+    <button type="button" data-fall='{"funktion": 0, "x0": 0, "n": 30, "zx": 0.9, "zy": 0}'>knapp innen</button>
+    <button type="button" data-fall='{"funktion": 0, "x0": 0, "n": 30, "zx": 1.1, "zy": 0}'>knapp außen</button>
+    <button type="button" data-fall='{"funktion": 3, "x0": 0}'>ganze Funktion</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Komplexe Ebene mit Singularitäten und Konvergenzkreis, darunter Funktion und Partialsumme auf der reellen Achse, daneben die Glieder der Reihe"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="4" data-teil="wert-intervall" id="wert-intervall"></span>
+  <span data-schritt="6" data-teil="wert-glieder" id="wert-glieder"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // XR: half width of the real axis shown, the same in both views. NMAX: highest order.
+  const XR = 4.4, NMAX = 30, STUETZ = 128, RASTER = 0.05, HP = Math.PI / 2;
+  let art = 0, x0 = 0, N = 8, zx = 0.6, zy = 0.5;
+
+  // f as a function of z = x + iy, its singular points [x, y, name, name in TeX], the window of the plot.
+  const kehr = (a, b) => {
+    const q = a * a + b * b;
+    return [a / q, -b / q];
+  };
+  const FN = [
+    { tex: "\\frac{1}{1+z^2}", f: (x, y) => kehr(1 + x * x - y * y, 2 * x * y), sing: [[0, 1, "i", "i"], [0, -1, "−i", "-i"]], fenster: [-0.35, 1.65], marken: [0, 1] },
+    { tex: "\\frac{1}{1-z}", f: (x, y) => kehr(1 - x, -y), sing: [[1, 0, "1", "1"]], fenster: [-4, 4], marken: [-2, 0, 2] },
+    { tex: "\\frac{1}{\\cos z}", f: (x, y) => kehr(Math.cos(x) * Math.cosh(y), -Math.sin(x) * Math.sinh(y)), sing: [[HP, 0, "π/2", "\\tfrac{\\pi}{2}"], [-HP, 0, "−π/2", "-\\tfrac{\\pi}{2}"], [3 * HP, 0, "3π/2", "\\tfrac{3\\pi}{2}"], [-3 * HP, 0, "−3π/2", "-\\tfrac{3\\pi}{2}"]], fenster: [-4, 4], marken: [-2, 0, 2] },
+    { tex: "e^z", f: (x, y) => [Math.exp(x) * Math.cos(y), Math.exp(x) * Math.sin(y)], sing: [], fenster: [-2, 10], marken: [0, 4, 8] },
+  ];
+
+  // Coefficients c_n around the real point x0, from the Cauchy integral over a circle inside the
+  // disc of convergence (trapezoid rule, which is exact here up to rounding). The circle takes
+  // three quarters of rho; for an entire function it reaches as far as the plot does, so the high
+  // coefficients keep their digits.
+  let stand = "", koeff = [], rho = Infinity, naechste = null;
+  function rechne() {
+    const neu = art + "|" + x0;
+    if (neu === stand) {
+      return;
+    }
+    stand = neu;
+    const fn = FN[art];
+    rho = Infinity;
+    naechste = null;
+    fn.sing.forEach((p) => {
+      const d = Math.hypot(p[0] - x0, p[1]);
+      if (d < rho) {
+        rho = d;
+        naechste = p;
+      }
+    });
+    koeff = [];
+    if (rho < 1e-9) {
+      return;
+    }
+    const kreis = isFinite(rho) ? 0.75 * rho : 2 * XR;
+    const werte = [];
+    for (let j = 0; j < STUETZ; j++) {
+      const a = (TAU * j) / STUETZ;
+      werte.push(fn.f(x0 + kreis * Math.cos(a), kreis * Math.sin(a)));
+    }
+    for (let n = 0; n <= NMAX; n++) {
+      // f is real on the real axis, so the coefficients around a real point are real.
+      let re = 0;
+      for (let j = 0; j < STUETZ; j++) {
+        const a = (TAU * ((j * n) % STUETZ)) / STUETZ;
+        re += werte[j][0] * Math.cos(a) + werte[j][1] * Math.sin(a);
+      }
+      koeff.push(re / STUETZ / Math.pow(kreis, n));
+    }
+  }
+  // Partial sum up to order n at z = x0 + (dx + i dy), by Horner's rule.
+  function summe(n, dx, dy) {
+    let re = 0, im = 0;
+    for (let k = Math.min(n, koeff.length - 1); k >= 0; k--) {
+      const r = re * dx - im * dy + koeff[k];
+      im = re * dy + im * dx;
+      re = r;
+    }
+    return [re, im];
+  }
+  const rund = (v) => Math.round(v / RASTER) * RASTER;
+  // Three decimals for a value of order one, fewer for a large one; real on the real axis.
+  const komplex = (z) => {
+    const b = Math.hypot(z[0], z[1]), st = b >= 100 ? 0 : b >= 10 ? 1 : 3;
+    return Math.abs(zy) < 1e-9 ? zahl(z[0], st) : zahl(z[0], st) + (z[1] < 0 && zahl(z[1], st) !== zahl(0, st) ? " − " : " + ") + zahl(Math.abs(z[1]), st) + " i";
+  };
+  // A magnitude that may be tiny or huge, in few signs.
+  const gross = (v) => (!isFinite(v) || v >= 1e6 ? "> 10⁶" : v >= 100 ? zahl(v, 0) : v < 0.0005 ? "< 0,001" : zahl(v, 3));
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      rechne();
+      const fn = FN[art];
+      const reihe = koeff.length > 0;
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.68, 0.32], 10, [0.66, 0.34]);
+      // One x-scale for both views: what lies above each other belongs together. The plane gets
+      // the height it needs to show the points i and -i, the real axis the rest.
+      const s = (links.b - 20) / (2 * XR);
+      const hoch = klemme(2.64 * s + 20, 0.5 * links.h, 0.66 * links.h);
+      const [oben, unten] = g.zeilen(links, [hoch, links.h - 8 - hoch], 8);
+      const e = g.feld(oben, ""), r = g.feld(unten, "");
+      const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+      const X = (v) => cx + v * s, Y = (v) => cy - v * s;
+      const yr = Math.min(1.2, e.h / (2 * s) - 0.08);     // how far z may go up and down
+      const d = Math.hypot(zx - x0, zy), q = d / rho;
+      const sN = reihe ? summe(N, zx - x0, zy) : [NaN, NaN], fz = fn.f(zx, zy);
+
+      // ---- complex plane ----
+      g.ausschnitt(e, () => {
+        for (let i = -4; i <= 4; i++) {
+          g.linie(X(i), e.y, X(i), e.y + e.h, blass(F.linieStark, 0.28), 1);
+          g.linie(e.x, Y(i), e.x + e.b, Y(i), blass(F.linieStark, 0.28), 1);
+        }
+        if (g.ab(3) && reihe && isFinite(rho)) {
+          g.kreis(X(x0), cy, rho * s, blass(F.ocker, 0.1), F.ocker, 2);
+          g.linie(X(x0), cy, X(naechste[0]), Y(naechste[1]), F.ocker, 2);
+          [x0 - rho, x0 + rho].forEach((v) => g.linie(X(v), cy, X(v), e.y + e.h, F.ocker, 1.3, [4, 4]));
+        }
+        g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+        if (g.ab(3)) {
+          fn.sing.forEach((p) => {
+            g.linie(X(p[0]) - 6, Y(p[1]) - 6, X(p[0]) + 6, Y(p[1]) + 6, F.tinte, 2.6);
+            g.linie(X(p[0]) - 6, Y(p[1]) + 6, X(p[0]) + 6, Y(p[1]) - 6, F.tinte, 2.6);
+          });
+        }
+        if (g.ab(5)) {
+          g.linie(X(x0), cy, X(zx), Y(zy), blass(F.tinte, 0.7), 1.3, [2, 3]);
+        }
+      });
+      for (let i = -4; i <= 4; i++) {
+        if (i !== 0) {
+          g.text(zahl(i, 0), X(i), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+        }
+      }
+      g.text("Re z", e.x + e.b - 4, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      g.text("Im z", cx - 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      g.text("Komplexe Ebene", oben.x + 12, oben.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      if (g.ab(3)) {
+        fn.sing.forEach((p) => {
+          if (Math.abs(p[0]) < XR - 0.2) {
+            g.text(p[2], X(p[0]) + 11, Y(p[1]) + (p[1] < 0 ? 16 : -8), { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+          }
+        });
+        if (reihe && isFinite(rho)) {
+          const mx = (X(x0) + X(naechste[0])) / 2, my = (cy + Y(naechste[1])) / 2;
+          g.text("ρ", mx - 9, my + (naechste[1] === 0 ? -8 : 4), { groesse: 14, farbe: F.ocker, fett: true, kursiv: true, bei: "mitte", hof: true });
+          g.teil("kreis", { x: klemme(X(x0 - rho), e.x, e.x + e.b - 20), y: e.y, b: Math.min(e.b, 2 * rho * s), h: e.h });
+          g.teil("singularitaet", { x: X(naechste[0]) - 11, y: Y(naechste[1]) - 11, b: 22, h: 22 });
+        } else if (!fn.sing.length) {
+          g.text("keine Singularität in der ganzen Ebene: ρ = ∞", e.x + e.b / 2, e.y + e.h - 10, { groesse: 12, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        }
+      }
+      // Below the axis: above it runs the radius to the nearest singular point.
+      g.text("z₀", X(x0) - 13, cy + 24, { groesse: 13, farbe: F.gruen, fett: true, kursiv: true, bei: "rechts", hof: true });
+      g.teil("ebene", oben);
+      g.teil("z0", { x: X(x0) - 11, y: cy - 11, b: 22, h: 22 });
+      // Both points live in sliders, so the tutor reads and sets what the learner drags.
+      g.griff("z0", X(x0), cy, {
+        titel: "Entwicklungspunkt z₀ entlang der reellen Achse ziehen",
+        farbe: F.gruen,
+        schritt: 0.2 * s,
+        zieh: (px) => Bild.stelle({ x0: klemme(rund((px - cx) / s), -3, 3) }),
+      });
+      if (g.ab(5)) {
+        g.text("z", X(zx) + 11, Y(zy) - 9, { groesse: 13, farbe: F.tinte, fett: true, kursiv: true, hof: true });
+        g.teil("pruefpunkt", { x: X(zx) - 11, y: Y(zy) - 11, b: 22, h: 22 });
+        g.griff("z", X(zx), Y(zy), {
+          titel: "Prüfpunkt z ziehen",
+          farbe: F.tinte,
+          klein: true,
+          schritt: 0.2 * s,
+          zieh: (px, py) => Bild.stelle({ zx: klemme(rund((px - cx) / s), -4, 4), zy: klemme(rund((cy - py) / s), -yr, yr) }),
+        });
+      }
+
+      // ---- the real axis: f and the partial sum ----
+      const y0 = fn.fenster[0], y1 = fn.fenster[1];
+      const YR = (v) => r.y + r.h - ((klemme(v, -1e6, 1e6) - y0) / (y1 - y0)) * r.h;
+      g.ausschnitt(r, () => {
+        if (g.ab(3) && reihe && isFinite(rho)) {
+          g.rechteck(X(x0 - rho), r.y, 2 * rho * s, r.h, { fuellung: blass(F.ocker, 0.1) });
+          [x0 - rho, x0 + rho].forEach((v) => g.linie(X(v), r.y, X(v), r.y + r.h, F.ocker, 1.3, [4, 4]));
+        }
+        fn.marken.forEach((v) => g.linie(r.x, YR(v), r.x + r.b, YR(v), v === 0 ? F.grau : blass(F.linieStark, 0.35), v === 0 ? 1.2 : 1));
+        g.linie(cx, r.y, cx, r.y + r.h, blass(F.grau, 0.6), 1);
+        g.linie(X(x0), r.y, X(x0), r.y + r.h, blass(F.gruen, 0.8), 1.2, [2, 3]);
+        // f in pieces: a pole on the real axis must not be bridged by a line.
+        const zeichneKurve = (wert, farb, breite) => {
+          let stueck = [];
+          for (let px = 0; px <= r.b; px += 2) {
+            const xa = (r.x + px - cx) / s;
+            const riss = fn.sing.some((p) => p[1] === 0 && p[0] > xa - 2 / s && p[0] <= xa);
+            const v = wert(xa);
+            if (riss || !isFinite(v)) {
+              g.zug(stueck, farb, breite);
+              stueck = [];
+            }
+            if (isFinite(v)) {
+              stueck.push([r.x + px, YR(v)]);
+            }
+          }
+          g.zug(stueck, farb, breite);
+        };
+        zeichneKurve((xa) => fn.f(xa, 0)[0], F.blau, 2.6);
+        if (g.ab(2) && reihe) {
+          // The partial sum is a polynomial: no pole, one piece.
+          const punkte = [];
+          for (let px = 0; px <= r.b; px += 2) {
+            punkte.push([r.x + px, YR(summe(N, (r.x + px - cx) / s - x0, 0)[0])]);
+          }
+          g.zug(punkte, F.rot, 2.2);
+          g.kreis(X(x0), YR(koeff[0]), 4.5, F.gruen, F.blatt, 1.5);
+        }
+        if (g.ab(5) && reihe && Math.abs(zy) < 1e-9) {
+          // A test point on the real axis is seen in this view as well.
+          g.linie(X(zx), r.y, X(zx), r.y + r.h, blass(F.tinte, 0.6), 1.2, [2, 3]);
+          g.kreis(X(zx), YR(fz[0]), 4.5, F.blau, F.blatt, 1.5);
+          g.kreis(X(zx), YR(sN[0]), 4.5, F.rot, F.blatt, 1.5);
+        }
+      });
+      fn.marken.forEach((v) => g.text(zahl(v, 0), r.x + 4, YR(v) - 4, { groesse: 11, farbe: F.grau, hof: true }));
+      g.text("x", r.x + r.b - 4, YR(0) - 7, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      const lx = g.legende(unten.x + 14, unten.y + 16, [[F.blau, g.ab(2) ? "f(x)" : "f(x) auf der reellen Achse"]]);
+      if (g.ab(2)) {
+        g.linie(lx, unten.y + 16, lx + 16, unten.y + 16, F.rot, 3);
+        g.marke("Partialsumme S_N(x), N = " + N, lx + 21, unten.y + 20, { groesse: 12, farbe: F.grau, hof: true });
+      }
+      if (g.ab(3) && reihe && isFinite(rho) && r.h > 90) {
+        g.text("hier konvergiert die Reihe", klemme(X(x0), r.x + 80, r.x + r.b - 80), r.y + r.h - 6, { groesse: 11, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+      }
+      g.teil("achse", unten);
+      if (g.ab(2)) {
+        g.teil("partialsumme", { x: X(x0) - 30, y: YR(reihe ? koeff[0] : 0) - 18, b: 60, h: 36 });
+      }
+
+      // ---- the terms of the series at the test point, on a logarithmic scale ----
+      const th = klemme(rechts.h * 0.3, 96, 132);
+      const [rOben, rUnten] = g.schmal ? g.spalten(rechts, [1.3, 1], 8) : g.zeilen(rechts, [rechts.h - 8 - th, th], 8);
+      const b = g.feld(rOben, "");
+      if (g.ab(5)) {
+        g.marke("Glieder |c_n (z − z_0)^n| bei z", rOben.x + 12, rOben.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        const p = { x: b.x + 34, y: b.y + 26, b: b.b - 40, h: b.h - 46 };
+        // Eight powers of ten below and above 1; a term that is zero has no bar at all.
+        const YL = (v) => p.y + p.h / 2 - (klemme(Math.log10(Math.max(v, 1e-300)), -8, 8) / 8) * (p.h / 2);
+        const XN = (n) => p.x + ((n + 0.5) / (NMAX + 1)) * p.b;
+        [-8, -4, 0, 4, 8].forEach((k) => {
+          g.linie(p.x, YL(Math.pow(10, k)), p.x + p.b, YL(Math.pow(10, k)), k === 0 ? F.grau : blass(F.linieStark, 0.35), k === 0 ? 1.2 : 1);
+          g.marke(k === 0 ? "1" : "10^{" + (k < 0 ? "−" : "") + Math.abs(k) + "}", p.x - 5 - (k === 0 ? 7 : 24), YL(Math.pow(10, k)) + 4, { groesse: 11, farbe: F.grau });
+        });
+        if (reihe) {
+          const bb = Math.max(2, p.b / (NMAX + 1) - 2);
+          for (let n = 0; n <= NMAX; n++) {
+            const y = YL(Math.abs(koeff[n]) * Math.pow(d, n));
+            g.rechteck(XN(n) - bb / 2, y, bb, p.y + p.h - y, { fuellung: n <= N ? F.rot : blass(F.rot, 0.28) });
+          }
+          if (isFinite(rho) && d > 0) {
+            // The comparison with the geometric series: the terms go like (|z - z0| / rho)^n.
+            g.zug([[XN(0), YL(1)], [XN(NMAX), YL(Math.pow(q, NMAX))]], F.ocker, 1.6, { strich: [5, 4] });
+          }
+          g.linie(XN(N) + bb / 2 + 1, p.y, XN(N) + bb / 2 + 1, p.y + p.h, F.grau, 1, [2, 3]);
+          g.text("N", XN(N) + bb / 2 + (N > NMAX - 3 ? -4 : 6), p.y + 11, { groesse: 11, farbe: F.grau, kursiv: true, bei: N > NMAX - 3 ? "rechts" : "links", hof: true });
+        }
+        [0, 10, 20, 30].forEach((n) => g.text((n ? "" : "n = ") + n, XN(n), p.y + p.h + 14, { groesse: 11, farbe: F.grau, bei: n ? "mitte" : "rechts" }));
+        g.teil("glieder", rOben);
+      }
+
+      // ---- the numbers at the test point ----
+      const tb = g.feld(rUnten, "");
+      if (g.ab(6)) {
+        const gr = tb.b < 250 ? 11 : 12, zh = klemme(tb.h / 4, 14, 26);
+        const zeile = (i, name, wert, farb) => {
+          const y = tb.y + zh * (i + 0.7);
+          const br = g.marke(name, tb.x + 4, y, { groesse: gr, farbe: farb, fett: true });
+          g.text(" = " + wert, tb.x + 4 + br, y, { groesse: gr, farbe: farb });
+        };
+        zeile(0, "|z − z_0|", zahl(d) + (isFinite(rho) ? (d < rho ? "  <  " : d > rho ? "  >  " : "  =  ") + "ρ = " + zahl(rho) : ",  ρ = ∞"), F.tinte);
+        if (reihe) {
+          zeile(1, "f(z)", Math.hypot(fz[0], fz[1]) > 1e6 ? "nicht definiert" : komplex(fz), F.blau);
+          zeile(2, "S_N(z)", Math.hypot(sN[0], sN[1]) > 1e6 ? "Betrag > 10⁶" : komplex(sN), F.rot);
+          zeile(3, "|S_N(z) − f(z)|", gross(Math.hypot(sN[0] - fz[0], sN[1] - fz[1])), F.tinte);
+        }
+        g.teil("zahlen", rUnten);
+      }
+
+      // ---- the radius with the numbers of this point of expansion ----
+      const C = (f, t) => "\\textcolor{" + f + "}{" + t + "}";
+      if (!reihe) {
+        Bild.formel("#formel", "z_0 \\text{ liegt auf der Singularität: dort gibt es keine Potenzreihe}");
+        Bild.text("#wert-intervall", "");
+        Bild.text("#wert-glieder", "");
+        return;
+      }
+      if (!isFinite(rho)) {
+        Bild.formel("#formel", "f(z) = " + fn.tex + " \\text{ ist in ganz } \\mathbb{C} \\text{ holomorph:}\\quad " + C(F.ocker, "\\rho = \\infty"));
+        Bild.text("#wert-intervall", "Die Reihe konvergiert überall; weit weg von z₀ braucht sie nur mehr Glieder");
+        Bild.text("#wert-glieder", "Die Glieder wachsen erst und fallen dann doch: n! gewinnt gegen jede Potenz");
+        return;
+      }
+      const ort = naechste[3];
+      Bild.formel("#formel", "f(z) = " + fn.tex + ":\\quad " + C(F.ocker, "\\rho") + " = \\bigl|\\," + ort + " - " + C(F.gruen, "z_0") + "\\bigr| = \\bigl|\\," + ort + (x0 < 0 ? " + " : " - ")
+        + C(F.gruen, zahlTex(Math.abs(x0))) + "\\bigr| = " + C(F.ocker, zahlTex(rho)));
+      Bild.text("#wert-intervall", "Auf der reellen Achse konvergiert die Reihe nur für " + zahl(x0 - rho) + " < x < " + zahl(x0 + rho));
+      Bild.text("#wert-glieder", "Bei z: |z − z₀|/ρ = " + zahl(q) + (q < 1 ? ", die Glieder fallen wie " + zahl(q) + "ⁿ" : q > 1 ? ", die Glieder wachsen wie " + zahl(q) + "ⁿ" : ": genau auf dem Rand"));
+    },
+  });
+
+  Bild.wahl("funktion", { titel: "$f(z)$", stufen: ["1/(1+z²)", "1/(1−z)", "1/cos z", "exp z"] }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("x0", { titel: "$z_0$", von: -3, bis: 3, wert: x0, schritt: RASTER }, (v) => {
+    x0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "$N$", von: 0, bis: NMAX, wert: N, schritt: 1 }, (v) => {
+    N = Math.round(v);
+    bild.neu();
+  });
+  Erklaer.regler("zx", { titel: "$\\operatorname{Re} z$", von: -4, bis: 4, wert: zx, schritt: RASTER }, (v) => {
+    zx = v;
+    bild.neu();
+  });
+  Erklaer.regler("zy", { titel: "$\\operatorname{Im} z$", von: -1.2, bis: 1.2, wert: zy, schritt: RASTER }, (v) => {
+    zy = v;
+    bild.neu();
+  });
+</script>

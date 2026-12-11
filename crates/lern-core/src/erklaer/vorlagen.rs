@@ -2,6 +2,8 @@
 //! with steps, parts and sliders, that the tutor takes, changes freely or rewrites. They stand in
 //! the context of the preparation, so choosing one costs no round. `docs/format/erklaerkachel.md`.
 
+use super::bibliothek;
+
 /// One template: a whole page for `tafeln::Quelle::Geruest`, markup and inline script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vorlage {
@@ -53,7 +55,8 @@ pub const VORLAGEN: &[Vorlage] = &[
 ];
 
 /// The list for the context of the preparation: each template with key, title, description and
-/// its page, the frame first.
+/// its page, the frame first. After them the guide to the library of finished tiles and its
+/// index; their pages stay with `erklaer_vorlagen`, or the order would grow with every tile.
 pub fn kontext() -> String {
     let mut aus = String::from("# Vorlagen der Erklärkachel\n\nNimm eine, ändere frei (auch Teile herausnehmen) oder schreib neu auf dem Grundgerüst. Schicken als `Quelle::Geruest`.\n");
     for v in VORLAGEN {
@@ -62,6 +65,10 @@ pub fn kontext() -> String {
             v.key, v.titel, v.beschreibung, v.html
         ));
     }
+    aus.push('\n');
+    aus.push_str(bibliothek::LEITFADEN);
+    aus.push('\n');
+    aus.push_str(&bibliothek::index());
     aus
 }
 
@@ -146,5 +153,24 @@ mod tests {
             assert!(k.contains(t.html));
         }
         assert!(k.find("`geruest`").unwrap() < k.find("`funktion`").unwrap());
+    }
+
+    /// The finished tiles come by key and title only: a page is some 18 kB, and the order goes out
+    /// with every preparation.
+    #[test]
+    fn the_context_ends_with_the_guide_to_the_library_and_its_index_without_the_pages() {
+        let k = kontext();
+        let ende = format!("```\n\n{}\n{}", bibliothek::LEITFADEN, bibliothek::index());
+        assert!(k.ends_with(&ende), "{k}");
+        let letzte = VORLAGEN.last().unwrap().html;
+        assert!(k.find(letzte).unwrap() < k.find(bibliothek::LEITFADEN).unwrap());
+        for b in bibliothek::BIBLIOTHEK {
+            assert!(k.contains(&format!("- `{}`: {}\n", b.key, b.titel)));
+            assert!(
+                !k.contains(b.html) && !k.contains(b.beschreibung),
+                "{}",
+                b.key
+            );
+        }
     }
 }

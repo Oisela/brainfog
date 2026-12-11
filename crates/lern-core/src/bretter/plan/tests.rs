@@ -137,7 +137,13 @@ fn preparing_reads_the_fitting_pages_and_the_outline_becomes_the_plan() {
         ]
     );
     assert!(vb.auftrag.contains("[Seite 12]"), "{}", vb.auftrag);
-    assert!(!vb.auftrag.contains("Potential"), "{}", vb.auftrag);
+    // Asked of what was read only: the index of the library after it names topics of its own
+    // (a tile on the effective potential).
+    let gelesen = vb
+        .auftrag
+        .strip_suffix(&crate::erklaer::vorlagen::kontext())
+        .expect("the order ends with the templates");
+    assert!(!gelesen.contains("Potential"), "{gelesen}");
     assert!(vb.auftrag.contains("Fluss gleich Ladung"));
     assert!(vb
         .auftrag
@@ -2457,7 +2463,8 @@ fn ticked_chapters_of_a_pdf_are_all_the_tutor_reads_of_it() {
         vb.gelesen,
         ["Elektrostatik.pdf: gewählte Seiten 5, 30–31 gelesen"]
     );
-    assert!(vb.auftrag.contains("Coulombsche") && vb.auftrag.contains("Potential"));
+    // The words of page 30, not „Potential“ alone: the index of the library has that word too.
+    assert!(vb.auftrag.contains("Coulombsche") && vb.auftrag.contains("Potential und Spannung"));
     assert!(!vb.auftrag.contains("Integralform"));
 
     // In the lesson each dot stays within the ticked pages: only 13, never 12 of the same chapter.

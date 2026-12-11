@@ -1,0 +1,344 @@
+<!--
+  Keplerproblem: die Bahn r(φ) = p / (1 + ε cos φ) in der Bahnebene, gekoppelt mit dem effektiven
+  Potential V_eff(r) = L²/(2μr²) − α/r, in dem derselbe Abstand r zwischen den Umkehrpunkten läuft.
+  Einheiten: μ = 1, α = G m₁m₂ = 1. Damit p = L², ε = √(1 + 2EL²), V_min = −1/(2L²).
+  Farben (eine Größe, eine Farbe): Abstand r (Fahrstrahl, Umkehrpunkte) blau, Energie E ocker,
+  Flächensatz (Sektoren gleicher Zeit) grün, radiale Bewegungsenergie ½μṙ² rot, Bahn, V_eff und Körper Tinte.
+  Schritte: 1 Bahn mit Fahrstrahl, 2 Sektoren gleicher Zeit (Flächensatz), 3 effektives Potential mit
+  seinen zwei Anteilen, 4 Energie-Linie, Umkehrpunkte und laufender Punkt, dazu die Kreise r₁ und r₂ in
+  der Bahn, 5 Bahnformel mit p und φ, 6 Grenzmarken (r₀ und V_min, zweiter Brennpunkt oder Asymptoten) und Zahlen.
+  Gegenfälle (erst fragen, dann stellen): Kreis (E = V_min), Ellipse, Parabel (E = 0), Hyperbel (E > 0),
+  mehr Drehimpuls bei gleicher Energie (Mulde flacher, Bahn runder). Liegt E unter V_min, gibt es keine Bahn.
+  Der Regler „tempo“ auf 0 hält das Bild an. Läuft der Körper aus dem Bild, wird die Zeit bis zum
+  Wiedereintritt übersprungen (die Bahn ist spiegelbildlich zur Achse durch den nächsten Punkt).
+-->
+<h2 class="bild-titel">
+  Keplerbahn und effektives Potential
+  <span class="bild-unter">$E = \tfrac12\mu\dot r^2 + V_{\mathrm{eff}}(r)$ mit $V_{\mathrm{eff}} = \frac{L^2}{2\mu r^2} - \frac{\alpha}{r}$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"energie": -0.5, "drehimpuls": 1}'>Kreis</button>
+    <button type="button" data-fall='{"energie": -0.25, "drehimpuls": 1}'>Ellipse</button>
+    <button type="button" data-fall='{"energie": 0, "drehimpuls": 1}'>Parabel</button>
+    <button type="button" data-fall='{"energie": 0.3, "drehimpuls": 1}'>Hyperbel</button>
+    <button type="button" data-fall='{"energie": -0.25, "drehimpuls": 1.3}'>mehr Drehimpuls</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Keplerbahn mit Sektoren gleicher Zeit und effektives Potential mit Energie-Linie"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-bahn" id="wert-bahn"></span>
+  <span data-schritt="6" data-teil="wert-umkehr" id="wert-umkehr"></span>
+  <span data-schritt="6" data-teil="wert-flaeche" id="wert-flaeche"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex } = Bild;
+  const PI = Math.PI;
+  // Simulated time per second of the clock: the unit circle orbit (period 2π) takes about 3 s.
+  const ZEIT = 2;
+  // Window of the orbit view in units of length; the centre of force sits at the origin.
+  const WELT = { x0: -5.3, x1: 2.1, y0: -2.9, y1: 2.9 };
+  let E = -0.25, L = 1;
+  let phi = 0, tau = 0, sprung = 0;
+  let bahn = null;
+
+  // Everything that follows from E and L alone, worked out once per setting.
+  function rechne() {
+    const p = L * L, vmin = -1 / (2 * L * L);
+    const b = { p, vmin, r0: p, art: "keine", eps: 0, T: null, dt: 1, gr: [0], n: 0 };
+    if (E < vmin - 1e-9) {
+      return b;
+    }
+    b.eps = Math.abs(E - vmin) < 1e-9 ? 0 : Math.sqrt(1 + 2 * E * L * L);
+    b.art = b.eps === 0 ? "kreis" : Math.abs(E) < 1e-9 ? "parabel" : E < 0 ? "ellipse" : "hyperbel";
+    if (b.art === "parabel") {
+      b.eps = 1;
+    }
+    b.r1 = p / (1 + b.eps);
+    b.r2 = b.eps < 1 ? p / (1 - b.eps) : null;
+    if (b.eps < 1) {
+      b.a = p / (1 - b.eps * b.eps);
+      b.T = TAU * Math.pow(b.a, 1.5);
+    }
+    // Sectors of equal time, counted from the nearest point: a closed orbit that fits the view is
+    // cut into twelve, so the sectors stand still; every other orbit gets sectors of one time unit.
+    const ganz = b.T != null && b.T <= 40;
+    b.n = ganz ? 12 : 0;
+    b.dt = ganz ? b.T / 12 : 1;
+    const f = (x) => (L * Math.pow(1 + b.eps * Math.cos(x), 2)) / (p * p);
+    const h = b.dt / 200;
+    let x = 0;
+    for (let k = 1; k <= (ganz ? 6 : 16); k++) {
+      for (let i = 0; i < 200; i++) {
+        const k1 = f(x), k2 = f(x + (h / 2) * k1), k3 = f(x + (h / 2) * k2), k4 = f(x + h * k3);
+        x += (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
+      }
+      b.gr.push(ganz && k === 6 ? PI : x);
+      if (!ganz && p / (1 + b.eps * Math.cos(x)) > 9) {
+        break;
+      }
+    }
+    return b;
+  }
+  function start() {
+    bahn = rechne();
+    phi = 0;
+    tau = 0;
+    sprung = 0;
+  }
+  const radius = (x) => bahn.p / (1 + bahn.eps * Math.cos(x));
+  const veff = (r) => (L * L) / (2 * r * r) - 1 / r;
+  // The kit draws once before the first slider reports: the orbit must exist by then.
+  start();
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const B = bahn, gibt = B.art !== "keine";
+      // ---- advance the angle: φ' = L / (μ r²) on the known orbit ----
+      if (gibt) {
+        const f = (x) => (L * Math.pow(1 + B.eps * Math.cos(x), 2)) / (B.p * B.p);
+        let rest = dt * ZEIT;
+        while (rest > 1e-9) {
+          const h = Math.min(0.01, rest);
+          const k1 = f(phi), k2 = f(phi + (h / 2) * k1), k3 = f(phi + (h / 2) * k2), k4 = f(phi + h * k3);
+          phi += (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
+          tau += h;
+          rest -= h;
+          if (phi > PI) {
+            phi -= TAU;
+            tau -= B.T;
+          }
+          // Out of the view on the way out: the way back in is the mirror image, so skip to it.
+          const r = radius(phi), x = r * Math.cos(phi), y = r * Math.sin(phi);
+          if (phi > 0 && (x < WELT.x0 - 0.2 || Math.abs(y) > WELT.y1 + 0.2)) {
+            phi = -phi;
+            tau = -tau;
+            sprung = 2.5;
+          }
+        }
+        sprung = Math.max(0, sprung - dt);
+      }
+      const r = gibt ? radius(phi) : B.r0;
+
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [links, rechts] = g.teilung(voll, [0.57, 0.43], 10, [0.55, 0.45]);
+
+      // ---- the orbit in its plane ----
+      const o = g.feld(links, "");
+      const ms = Math.min(o.b / (WELT.x1 - WELT.x0), o.h / (WELT.y1 - WELT.y0));
+      const ox = o.x + o.b / 2 - ((WELT.x0 + WELT.x1) / 2) * ms, oy = o.y + o.h / 2;
+      const P = (x, y) => [ox + x * ms, oy - y * ms];
+      const pol = (rr, w) => P(rr * Math.cos(w), rr * Math.sin(w));
+      g.text("Bahn", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.ausschnitt(o, () => {
+        // Axis through the nearest point, with a scale of the distance on the far side.
+        g.linie(o.x, oy, o.x + o.b, oy, blass(F.linieStark, 0.7), 1);
+        for (let k = 1; k <= 5; k++) {
+          g.linie(ox - k * ms, oy - 3, ox - k * ms, oy + 3, F.grau, 1);
+          g.text(String(k), ox - k * ms, oy + 16, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        }
+        if (!gibt) {
+          g.kreis(ox, oy, B.r0 * ms, null, blass(F.grau, 0.6), 1.2);
+          return;
+        }
+        // Sectors of equal time. Second law: they all have the same area L Δt / (2μ).
+        if (g.ab(2)) {
+          const keil = (von, bis, farbe) => {
+            const pkt = [[ox, oy]];
+            for (let i = 0; i <= 18; i++) {
+              pkt.push(pol(radius(von + ((bis - von) * i) / 18), von + ((bis - von) * i) / 18));
+            }
+            g.zug(pkt, null, 0, { fuellung: farbe, zu: true });
+          };
+          for (let k = 0; k < B.gr.length - 1; k++) {
+            keil(B.gr[k], B.gr[k + 1], blass(F.gruen, k % 2 ? 0.2 : 0.09));
+            keil(-B.gr[k + 1], -B.gr[k], blass(F.gruen, k % 2 ? 0.09 : 0.2));
+            g.linie(ox, oy, ...pol(radius(B.gr[k + 1]), B.gr[k + 1]), blass(F.gruen, 0.55), 1);
+            g.linie(ox, oy, ...pol(radius(B.gr[k + 1]), -B.gr[k + 1]), blass(F.gruen, 0.55), 1);
+          }
+          // The sector being swept right now, filled as far as the body has come.
+          const k = Math.floor(tau / B.dt);
+          const rand = (j) => (j >= 0 ? B.gr[j] : -B.gr[-j]);
+          if (Math.abs(k) < B.gr.length - 1 && k + 1 <= B.gr.length - 1) {
+            keil(rand(k), phi, blass(F.gruen, 0.5));
+          }
+        }
+        // The orbit itself.
+        const kurve = [];
+        const grenze = B.eps < 1 ? PI : Math.acos(Math.max(-1, B.p / 12 - 1) / B.eps);
+        for (let i = 0; i <= 240; i++) {
+          const w = -grenze + (2 * grenze * i) / 240;
+          kurve.push(pol(radius(w), w));
+        }
+        g.zug(kurve, F.tinte, 1.8);
+        if (g.ab(4)) {
+          // The same turning points as in the potential: the orbit touches these circles.
+          g.kreis(ox, oy, B.r1 * ms, null, blass(F.blau, 0.6), 1.2);
+          if (B.r2 != null) {
+            g.kreis(ox, oy, B.r2 * ms, null, blass(F.blau, 0.6), 1.2);
+          }
+        }
+        if (g.ab(6)) {
+          if (B.art === "ellipse") {
+            const fx = -2 * B.a * B.eps;
+            g.kreis(...P(fx, 0), 4, F.blatt, F.grau, 1.5);
+            g.linie(...P(fx, 0), ...pol(r, phi), blass(F.grau, 0.7), 1, [3, 3]);
+          } else if (B.art === "hyperbel") {
+            // Asymptotes: parallel to the directions ±φ∞, through the centre of the hyperbola.
+            const wi = Math.acos(-1 / B.eps), mx = (B.p * B.eps) / (B.eps * B.eps - 1);
+            [-1, 1].forEach((s) => g.linie(...P(mx, 0), ...P(mx + 14 * Math.cos(wi), s * 14 * Math.sin(wi)), blass(F.grau, 0.8), 1, [5, 4]));
+          }
+        }
+        if (g.ab(5)) {
+          // Angle φ from the nearest point, and the parameter p: the distance at φ = 90°.
+          const ctx = g.ctx;
+          ctx.save();
+          ctx.strokeStyle = F.grau;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(ox, oy, 0.3 * ms, 0, -phi, phi > 0);
+          ctx.stroke();
+          ctx.restore();
+          g.text("φ", ox + 0.44 * ms * Math.cos(phi / 2), oy - 0.44 * ms * Math.sin(phi / 2) + 4, { groesse: 12, farbe: F.grau, kursiv: true, fett: true, bei: "mitte", hof: true });
+          g.linie(ox, oy, ...P(0, B.p), F.grau, 1.2, [3, 3]);
+          g.kreis(...P(0, B.p), 3, F.grau);
+          g.text("p", ox + 9, oy - B.p * ms + 4, { groesse: 12, farbe: F.grau, kursiv: true, fett: true, hof: true });
+        }
+        // Radius vector and body.
+        const k = pol(r, phi);
+        g.linie(ox, oy, k[0], k[1], F.blau, 2.4);
+        g.text("r", (ox + k[0]) / 2 - 9 * Math.sin(phi), (oy + k[1]) / 2 - 9 * Math.cos(phi) + 4, { groesse: 13, farbe: F.blau, kursiv: true, fett: true, bei: "mitte", hof: true });
+        g.kreis(k[0], k[1], 6.5, F.tinte, F.blatt, 2);
+      });
+      g.kreis(ox, oy, 8, F.grau, F.blatt, 2);
+      if (!gibt) {
+        g.text("Keine Bahn: E liegt unter dem Minimum des effektiven Potentials", o.x + o.b / 2, o.y + o.h * 0.2, { groesse: 13, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+      } else {
+        if (g.ab(4)) {
+          g.text("r₁", ox + B.r1 * ms + 5, oy - 7, { groesse: 12, farbe: F.blau, fett: true, kursiv: true, hof: true });
+          if (B.r2 != null && -B.r2 > WELT.x0 + 0.3 && B.eps > 0.02) {
+            g.text("r₂", ox - B.r2 * ms - 5, oy - 7, { groesse: 12, farbe: F.blau, fett: true, kursiv: true, bei: "rechts", hof: true });
+          }
+        }
+        const k = pol(r, phi);
+        g.teil("koerper", { x: k[0] - 11, y: k[1] - 11, b: 22, h: 22 });
+        g.teil("fahrstrahl", { x: Math.min(ox, k[0]), y: Math.min(oy, k[1]), b: Math.abs(k[0] - ox), h: Math.abs(k[1] - oy) });
+        if (g.ab(2)) {
+          const m = pol(radius(B.gr[1] / 2) * 0.6, B.gr[1] / 2);
+          g.teil("sektor", { x: m[0] - 12, y: m[1] - 12, b: 24, h: 24 });
+        }
+        if (g.ab(4)) {
+          g.teil("naechster-punkt", { x: ox + B.r1 * ms - 10, y: oy - 10, b: 20, h: 20 });
+        }
+        if (sprung > 0) {
+          g.text("außerhalb des Bildes: Zeit übersprungen", o.x + 6, o.y + o.h - 6, { groesse: 11, farbe: F.grau, hof: true });
+        }
+      }
+      g.teil("bahn", links);
+      g.teil("zentrum", { x: ox - 11, y: oy - 11, b: 22, h: 22 });
+
+      // ---- the effective potential: the radial motion is a motion in one dimension ----
+      const q = g.feld(rechts, "");
+      if (g.ab(3)) {
+        const niedrig = rechts.h < 300;
+        const ax = g.achsen(q, { x: [0, 6], y: [-1.1, 0.6], xMarken: [1, 2, 3, 4, 5], yMarken: [-1, -0.5, 0, 0.5], links: 40, unten: 24 });
+        g.text("r", ax.p.x + ax.p.b + 2, ax.p.y + ax.p.h + 14, { groesse: 12, farbe: F.blau, kursiv: true, fett: true, bei: "rechts" });
+        g.linie(ax.p.x, ax.p.y + ax.p.h, ax.p.x + ax.p.b, ax.p.y + ax.p.h, blass(F.grau, 0.6), 1);
+        g.text("Effektives Potential", ax.p.x + ax.p.b, rechts.y + 20, { groesse: 12, farbe: F.grau, fett: true, bei: "rechts", hof: true });
+        // Its two parts: the repulsive term of the angular momentum and the attraction.
+        g.kurve(ax, (x) => (L * L) / (2 * x * x), 0.05, 6, blass(F.grau, 0.8), 1.2, { strich: [5, 4] });
+        g.kurve(ax, (x) => -1 / x, 0.05, 6, blass(F.grau, 0.8), 1.2, { strich: [2, 3] });
+        if (!niedrig) {
+          g.text("L²/(2μr²)", ax.X(1.75), ax.Y((L * L) / (2 * 1.75 * 1.75)) - 7, { groesse: 11, farbe: F.grau, hof: true });
+          g.text("−α/r", ax.X(3) + 4, ax.Y(-1 / 3) + 17, { groesse: 11, farbe: F.grau, hof: true });
+        }
+        g.kurve(ax, veff, 0.05, 6, F.tinte, 2.2);
+        if (g.ab(6)) {
+          g.linie(ax.X(B.r0), ax.Y(B.vmin), ax.X(B.r0), ax.Y(0), blass(F.grau, 0.8), 1, [3, 3]);
+          g.kreis(ax.X(B.r0), ax.Y(B.vmin), 3.5, F.tinte);
+          g.text("r₀", ax.X(B.r0) + 5, ax.Y(0) - 5, { groesse: 11, farbe: F.grau, fett: true, kursiv: true, hof: true });
+          // The canvas knows no subscript: the index is set smaller and lower.
+          const bv = g.text("V", ax.X(B.r0) + 7, ax.Y(B.vmin) + 14, { groesse: 11, farbe: F.grau, fett: true, kursiv: true, hof: true });
+          g.text("min", ax.X(B.r0) + 8 + bv, ax.Y(B.vmin) + 17, { groesse: 9, farbe: F.grau, fett: true, hof: true });
+          g.teil("minimum", { x: ax.X(B.r0) - 9, y: ax.Y(B.vmin) - 9, b: 18, h: 18 });
+        }
+        if (g.ab(4)) {
+          const yE = ax.Y(E);
+          g.linie(ax.p.x, yE, ax.p.x + ax.p.b, yE, blass(F.ocker, 0.5), 1.2);
+          g.text("E", ax.p.x + ax.p.b - 4, yE - 5, { groesse: 12, farbe: F.ocker, fett: true, kursiv: true, bei: "rechts", hof: true });
+          g.teil("energie", { x: ax.p.x + ax.p.b - 60, y: yE - 8, b: 60, h: 16 });
+          if (gibt) {
+            // Only where E ≥ V_eff the motion can be: between the turning points.
+            const bis = B.r2 != null ? Math.min(6, B.r2) : 6;
+            g.linie(ax.X(B.r1), yE, ax.X(bis), yE, F.ocker, 2.6);
+            g.kreis(ax.X(B.r1), yE, 4, F.blatt, F.blau, 2);
+            g.teil("umkehrpunkt-innen", { x: ax.X(B.r1) - 9, y: yE - 9, b: 18, h: 18 });
+            if (B.r2 != null && B.r2 < 6) {
+              g.kreis(ax.X(B.r2), yE, 4, F.blatt, F.blau, 2);
+              g.teil("umkehrpunkt-aussen", { x: ax.X(B.r2) - 9, y: yE - 9, b: 18, h: 18 });
+            }
+            if (r < 6) {
+              const yV = ax.Y(veff(r));
+              g.linie(ax.X(r), yE, ax.X(r), ax.p.y + ax.p.h, blass(F.blau, 0.8), 1.2, [3, 3]);
+              if (yV - yE > 3) {
+                g.linie(ax.X(r), yV, ax.X(r), yE, F.rot, 4);
+                if (yV - yE > 22 && !niedrig) {
+                  g.text("½μṙ²", ax.X(r) + 7, (yV + yE) / 2 + 4, { groesse: 11, farbe: F.rot, fett: true, hof: true });
+                }
+              }
+              g.kreis(ax.X(r), ax.p.y + ax.p.h, 3.5, F.blau);
+              g.kreis(ax.X(r), yE, 5.5, F.tinte, F.blatt, 2);
+              g.teil("punkt-potential", { x: ax.X(r) - 10, y: yE - 10, b: 20, h: 20 });
+            }
+          }
+        }
+        g.teil("potential", rechts);
+      }
+
+      // ---- the formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!gibt) {
+        Bild.formel("#formel", farbTex(F.ocker, "E") + " = " + farbTex(F.ocker, zahlTex(E)) + " < V_{\\min} = -\\frac{\\mu\\alpha^2}{2L^2} = " + zahlTex(B.vmin));
+      } else if (!g.ab(5)) {
+        const v = veff(r), tr = Math.max(0, E - v);
+        Bild.formel("#formel", farbTex(F.ocker, "E") + " = " + farbTex(F.rot, "\\tfrac12\\mu\\dot r^2") + " + V_{\\mathrm{eff}}(" + farbTex(F.blau, "r") + ") = "
+          + farbTex(F.rot, zahlTex(tr)) + (v < 0 ? " - " : " + ") + zahlTex(Math.abs(v)) + " = " + farbTex(F.ocker, zahlTex(E)));
+      } else {
+        const c = Math.cos(phi);
+        Bild.formel("#formel", farbTex(F.blau, "r") + "(\\varphi) = \\frac{p}{1+\\epsilon\\cos\\varphi} = \\frac{" + zahlTex(B.p) + "}{1 " + (c < 0 ? "- " : "+ ") + zahlTex(B.eps) + "\\cdot " + zahlTex(Math.abs(c))
+          + "} = " + farbTex(F.blau, zahlTex(r)) + ",\\quad \\epsilon = \\sqrt{1+\\tfrac{2" + farbTex(F.ocker, "E") + "L^2}{\\mu\\alpha^2}} = " + zahlTex(B.eps));
+      }
+      if (!gibt) {
+        Bild.text("#wert-bahn", "Für L = " + zahl(L) + " ist die kleinste mögliche Energie " + zahl(B.vmin) + ": die Kreisbahn mit r₀ = " + zahl(B.r0));
+        Bild.text("#wert-umkehr", "");
+        Bild.text("#wert-flaeche", "");
+      } else {
+        const namen = { kreis: "Kreis", ellipse: "Ellipse", parabel: "Parabel", hyperbel: "Hyperbel" };
+        let s = namen[B.art] + ": ε = " + zahl(B.eps);
+        if (B.T != null) {
+          s += ", große Halbachse a = " + zahl(B.a) + ", Umlaufzeit T = " + zahl(B.T);
+        } else if (B.art === "hyperbel") {
+          s += ", Asymptoten bei φ = ±" + zahl((Math.acos(-1 / B.eps) * 180) / PI, 0) + "°";
+        }
+        Bild.text("#wert-bahn", s);
+        Bild.text("#wert-umkehr", B.art === "kreis" ? "r bleibt r₀ = " + zahl(B.r0) : B.r2 != null ? "Umkehrpunkte r₁ = " + zahl(B.r1) + ", r₂ = " + zahl(B.r2) : "Ein Umkehrpunkt: kleinster Abstand " + zahl(B.r1));
+        Bild.text("#wert-flaeche", "Jeder Sektor: Zeit Δt = " + zahl(B.dt) + ", Fläche L·Δt/(2μ) = " + zahl((L * B.dt) / 2));
+      }
+    },
+  });
+
+  Erklaer.regler("energie", { titel: "$E$", von: -1, bis: 0.5, wert: -0.25, schritt: 0.05 }, (v) => {
+    E = v;
+    start();
+    bild.neu();
+  });
+  Erklaer.regler("drehimpuls", { titel: "$L$", von: 0.7, bis: 1.3, wert: 1, schritt: 0.05 }, (v) => {
+    L = v;
+    start();
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

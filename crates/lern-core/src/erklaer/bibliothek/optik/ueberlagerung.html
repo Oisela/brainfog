@@ -1,0 +1,232 @@
+<!--
+  Überlagerung zweier Wellen: Summe Punkt für Punkt, Zeiger, Schwebung, Phasen- und Gruppengeschwindigkeit.
+  Farben (eine Größe, eine Farbe): Welle 1 blau, Welle 2 rot, Summe Tinte, Wellenberg (Phase) grün,
+  Hüllkurve (Gruppe) ocker.
+  Schritte: 1 Welle 1 mit Messstelle, 2 Welle 2, 3 Summe und Formel, 4 Zeiger bei x0,
+  5 Hüllkurve, Marken und Zahlen, 6 Dispersion.
+  Gegenfälle (erst fragen, dann stellen): gleichphasig, gegenphasig, Schwebung, v_g halb so groß, v_g < 0.
+  Der Regler „tempo“ auf 0 hält das Bild an: so zeigt der Tutor auf den Wellenberg, ohne dass er wegläuft.
+-->
+<h2 class="bild-titel">
+  Überlagerung zweier Wellen
+  <span class="bild-unter">$E = E_1 + E_2$ an jeder Stelle</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"lambda2": 1, "phi": 0, "a2": 1, "vg": 1}'>gleichphasig</button>
+    <button type="button" data-fall='{"lambda2": 1, "phi": 180, "a2": 1, "vg": 1}'>gegenphasig</button>
+    <button type="button" data-fall='{"lambda2": 1.1, "phi": 0, "a2": 1, "vg": 1}'>Schwebung</button>
+    <button type="button" data-fall='{"lambda2": 1.1, "phi": 0, "a2": 1, "vg": 0.5}'>Medium</button>
+    <button type="button" data-fall='{"lambda2": 1.1, "phi": 0, "a2": 1, "vg": -0.5}'>rückwärts</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zwei Wellen, ihre Summe, Zeiger und Dispersion"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-phase" id="wert-phase"></span>
+  <span data-schritt="5" data-teil="wert-gruppe" id="wert-gruppe"></span>
+  <span data-schritt="5" data-teil="wert-schwebung" id="wert-schwebung"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex } = Bild;
+  // Phase velocity of wave 1 in wavelengths per second; lambda_1 = 1 is the unit of length.
+  const V = 0.55, K1 = TAU;
+  let a2 = 1, phi = 0, verh = 1.1, vg = 1;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t) {
+      const F = g.F;
+      const L = g.schmal ? 8 : 14;         // visible length in lambda_1
+      const x0 = g.schmal ? 1.5 : 2;       // where the pointers are read
+      // Wave 2 lies on a straight piece of omega(k) through wave 1 with the slope v_g.
+      const k2 = K1 / verh, w1 = V * K1, w2 = w1 + vg * V * (k2 - K1);
+      const dk = k2 - K1, dw = w2 - w1, kq = (K1 + k2) / 2, wq = (w1 + w2) / 2;
+      const E1 = (x) => Math.cos(K1 * x - w1 * t);
+      const E2 = (x) => a2 * Math.cos(k2 * x - w2 * t + phi);
+      const summe = (x) => E1(x) + E2(x);
+      const huelle = (x) => Math.sqrt(Math.max(0, 1 + a2 * a2 + 2 * a2 * Math.cos(dk * x - dw * t + phi)));
+      const gleich = Math.abs(dk) < 0.004 * K1;
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.7, 0.3], 10, [0.62, 0.38]);
+      const reihen = g.zeilen(links, [1, 1, 1.7], 8);
+      const namen = ["Welle 1", "Welle 2", "Summe"];
+      const farbe = [F.blau, F.rot, F.tinte];
+      const fn = [E1, E2, summe];
+      const X = (x) => links.x + (x / L) * links.b;
+
+      reihen.forEach((r, i) => {
+        g.rechteck(r.x, r.y, r.b, r.h, { fuellung: F.blatt, rand: F.linie, r: 10 });
+        if (!g.ab(i + 1)) {
+          return;
+        }
+        const mitte = r.y + r.h / 2, amp = i < 2 ? r.h * 0.36 : r.h * 0.21;
+        g.linie(r.x, mitte, r.x + r.b, mitte, blass(F.linieStark, 0.6), 1);
+        g.ausschnitt(r, () => {
+          if (i === 2 && g.ab(5) && a2 > 0) {
+            const oben = [], unten = [];
+            for (let px = 0; px <= r.b; px += 3) {
+              const e = huelle((px / r.b) * L);
+              oben.push([r.x + px, mitte - e * amp]);
+              unten.push([r.x + px, mitte + e * amp]);
+            }
+            g.zug(oben, F.ocker, 1.4, { strich: [5, 4] });
+            g.zug(unten, F.ocker, 1.4, { strich: [5, 4] });
+          }
+          const punkte = [];
+          for (let px = 0; px <= r.b; px += 1.5) {
+            punkte.push([r.x + px, mitte - fn[i]((px / r.b) * L) * amp]);
+          }
+          g.zug(punkte, farbe[i], i === 2 ? 2.4 : 2);
+          // The place where the pointers are read, and the value of this wave there.
+          g.linie(X(x0), r.y, X(x0), r.y + r.h, blass(F.grau, 0.7), 1, [3, 3]);
+          g.kreis(X(x0), mitte - fn[i](x0) * amp, 4.5, farbe[i], F.blatt, 1.5);
+
+          if (i === 2 && g.ab(5)) {
+            // Green mark: rides on one crest of the carrier, so it moves with the phase velocity.
+            const lq = TAU / kq, periode = Math.floor(L / lq) * lq;
+            let xb = (((wq * t - phi / 2) / kq) % periode + periode) % periode;
+            let best = xb, hoch = -9;
+            for (let j = -12; j <= 12; j++) {
+              const xx = xb + (j / 24) * lq, v = summe(xx);
+              if (v > hoch) {
+                hoch = v;
+                best = xx;
+              }
+            }
+            xb = best;
+            if (hoch > 0.25) {
+              g.kreis(X(xb), mitte - hoch * amp, 6, F.gruen, F.blatt, 2);
+              g.text("Wellenberg", X(xb), mitte - hoch * amp - 11, { groesse: 11, farbe: F.gruen, bei: "mitte", fett: true, hof: true });
+              g.teil("berg", { x: X(xb) - 10, y: mitte - hoch * amp - 10, b: 20, h: 20 });
+            }
+            // Ochre marks: the maxima of the envelope, which move with the group velocity.
+            if (!gleich && a2 > 0.05) {
+              const P = TAU / Math.abs(dk);
+              const erstes = (((dw * t - phi) / dk) % P + P) % P;
+              let gezeigt = false;
+              for (let xg = erstes - P; xg < L + P; xg += P) {
+                const yy = mitte - (1 + a2) * amp - 6;
+                g.linie(X(xg), yy + 4, X(xg), mitte + (1 + a2) * amp, blass(F.ocker, 0.55), 1.2, [2, 4]);
+                g.zug([[X(xg) - 7, yy - 9], [X(xg) + 7, yy - 9], [X(xg), yy + 2]], F.ocker, 0, { fuellung: F.ocker, zu: true });
+                if (!gezeigt && xg > 0.5 && xg < L - 0.5) {
+                  g.teil("gruppe", { x: X(xg) - 10, y: yy - 12, b: 20, h: 18 });
+                  gezeigt = true;
+                }
+              }
+            }
+          }
+        });
+        // The sum's name sits at the bottom: its upper edge belongs to the marks of the envelope.
+        g.text(namen[i], r.x + 12, i === 2 ? r.y + r.h - 10 : r.y + 19, { groesse: 12, fett: true, farbe: i === 2 ? F.grau : farbe[i], hof: true });
+        g.teil(["welle1", "welle2", "summe"][i], r);
+      });
+      if (g.ab(1)) {
+        g.text("x₀", X(x0) + 5, reihen[0].y + 14, { groesse: 11, farbe: F.grau, kursiv: true });
+        g.pfeil(links.x + links.b - 70, reihen[0].y + 14, links.x + links.b - 14, reihen[0].y + 14, F.grau, 1.5, 7);
+        g.text("x", links.x + links.b - 78, reihen[0].y + 18, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+        g.teil("x0", { x: X(x0) - 8, y: reihen[0].y, b: 16, h: reihen[0].h });
+      }
+      if (g.ab(5) && a2 > 0) {
+        g.teil("huelle", reihen[2]);
+      }
+
+      // ---- pointers at x0: tip to tail; the height of the long one is the sum there ----
+      const [rOben, rUnten] = g.zeilen(rechts, g.schmal ? [1, 0.0001] : [0.56, 0.44], g.schmal ? 0 : 8);
+      const p = g.feld(rOben, g.ab(4) ? "Zeiger bei x₀" : "");
+      if (g.ab(4)) {
+        const R = Math.min((p.b - 34) / 4.5, p.h / 4.9);
+        const cx = p.x + p.b / 2 + 14, cy = p.y + p.h * 0.47;
+        g.kreis(cx, cy, R, null, blass(F.linieStark, 0.7), 1);
+        g.kreis(cx, cy, 2 * R, null, blass(F.linieStark, 0.45), 1);
+        g.linie(cx - 2.2 * R, cy, cx + 2.2 * R, cy, blass(F.linieStark, 0.7), 1);
+        g.linie(cx, cy - 2.2 * R, cx, cy + 2.2 * R, blass(F.linieStark, 0.7), 1);
+        // The real part is drawn upward, so the height of a pointer is the height of its wave.
+        const th1 = K1 * x0 - w1 * t, th2 = k2 * x0 - w2 * t + phi;
+        const a = [cx + R * Math.sin(th1), cy - R * Math.cos(th1)];
+        const b = [a[0] + a2 * R * Math.sin(th2), a[1] - a2 * R * Math.cos(th2)];
+        g.pfeil(cx, cy, a[0], a[1], F.blau, 2.5, 9);
+        g.pfeil(a[0], a[1], b[0], b[1], F.rot, 2.5, 9);
+        g.pfeil(cx, cy, b[0], b[1], F.tinte, 3, 10);
+        const fx = p.x + 8;
+        g.linie(fx, cy - 2.2 * R, fx, cy + 2.2 * R, F.grau, 1.5);
+        g.linie(b[0], b[1], fx, b[1], blass(F.tinte, 0.5), 1, [3, 3]);
+        g.kreis(fx, b[1], 4.5, F.tinte, F.blatt, 1.5);
+        if (p.h > 150) {
+          g.text("Höhe des langen Zeigers = Summe", p.x + p.b / 2, p.y + p.h - 2, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        }
+        g.teil("zeiger", rOben);
+        g.teil("zeiger-summe", { x: b[0] - 9, y: b[1] - 9, b: 18, h: 18 });
+      }
+
+      // ---- dispersion omega(k): the two slopes are the two velocities ----
+      if (!g.schmal) {
+        const q = g.feld(rUnten, g.ab(6) ? "Dispersion ω(k)" : "");
+        if (g.ab(6)) {
+          const ax = g.achsen(q, { x: [0, 1.45], y: [0, 1.75], xTitel: "k", links: 14, unten: 16, gitter: false });
+          const om = (k) => 1 + vg * (k - 1);     // in units of omega_1 and k_1
+          const kk2 = 1 / verh, o2 = om(kk2);
+          g.text("ω", ax.p.x + 5, ax.p.y + 10, { groesse: 12, farbe: F.grau, kursiv: true });
+          g.kurve(ax, (k) => k, 0, 1.45, blass(F.grau, 0.7), 1, { strich: [3, 4] });
+          g.kurve(ax, om, 0.55, 1.45, F.tinte, 1.6);
+          const km = (1 + kk2) / 2, omi = (1 + o2) / 2;
+          g.linie(ax.X(0), ax.Y(0), ax.X(km), ax.Y(omi), F.gruen, 2);
+          if (!gleich) {
+            const e = 0.3, st = (o2 - 1) / (kk2 - 1);
+            g.ausschnitt(ax.p, () => g.linie(ax.X(km - e), ax.Y(omi - st * e), ax.X(km + e), ax.Y(omi + st * e), F.ocker, 2.6));
+          }
+          g.kreis(ax.X(1), ax.Y(1), 4.5, F.blau, F.blatt, 1.5);
+          g.kreis(ax.X(kk2), ax.Y(o2), 4.5, F.rot, F.blatt, 1.5);
+          // In a low view the long captions would lie on the lines they name.
+          const lang = q.h > 170;
+          g.text(lang ? "Steigung vom Ursprung: Phase" : "Phase", ax.p.x + ax.p.b, ax.p.y + ax.p.h - 20, { groesse: 11, farbe: F.gruen, bei: "rechts", fett: true, hof: true });
+          g.text(lang ? "Steigung zwischen den Punkten: Gruppe" : "Gruppe", ax.p.x + ax.p.b, ax.p.y + ax.p.h - 6, { groesse: 11, farbe: F.ocker, bei: "rechts", fett: true, hof: true });
+          g.teil("dispersion", rUnten);
+        }
+      }
+
+      // ---- the formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!g.ab(5)) {
+        const e1 = E1(x0), e2 = E2(x0);
+        Bild.formel("#formel", "E(x_0) = " + farbTex(F.blau, "E_1") + " + " + farbTex(F.rot, "E_2") + " = "
+          + farbTex(F.blau, zahlTex(e1)) + (e2 < 0 ? " - " : " + ") + farbTex(F.rot, zahlTex(Math.abs(e2))) + " = " + zahlTex(e1 + e2));
+      } else if (gleich) {
+        const I = 1 + a2 * a2 + 2 * a2 * Math.cos(phi);
+        Bild.formel("#formel", "I = A_1^2 + A_2^2 + 2A_1A_2\\cos\\varphi = 1 + " + zahlTex(a2 * a2) + (Math.cos(phi) < 0 ? " - " : " + ")
+          + zahlTex(Math.abs(2 * a2 * Math.cos(phi))) + " = " + zahlTex(Math.max(0, I)) + "\\,I_1");
+      } else {
+        Bild.formel("#formel", farbTex(F.ocker, "v_g") + " = \\frac{\\Delta\\omega}{\\Delta k} = " + farbTex(F.ocker, zahlTex(dw / dk / V) + "\\,v")
+          + ",\\quad " + farbTex(F.gruen, "v_{ph}") + " = \\frac{\\bar\\omega}{\\bar k} = " + farbTex(F.gruen, zahlTex(wq / kq / V) + "\\,v"));
+      }
+      if (gleich) {
+        const I = Math.max(0, 1 + a2 * a2 + 2 * a2 * Math.cos(phi));
+        Bild.text("#wert-phase", "Gleiche Wellenlänge. Amplitude der Summe " + zahl(Math.sqrt(I)) + " A₁");
+        Bild.text("#wert-gruppe", I > 3.6 ? "verstärkt sich" : I < 0.15 ? "löscht sich aus" : "teils, teils");
+        Bild.text("#wert-schwebung", "");
+      } else {
+        Bild.text("#wert-phase", "Wellenberge laufen mit " + zahl(wq / kq / V) + " v");
+        Bild.text("#wert-gruppe", "Hüllkurve läuft mit " + zahl(dw / dk / V) + " v");
+        Bild.text("#wert-schwebung", "Schwebungslänge 2π/|Δk| = " + zahl(TAU / Math.abs(dk), 1) + " λ₁");
+      }
+    },
+  });
+
+  Erklaer.regler("a2", { titel: "$A_2/A_1$", von: 0, bis: 1, wert: 1, schritt: 0.05 }, (v) => {
+    a2 = v;
+    bild.neu();
+  });
+  Erklaer.regler("phi", { titel: "$\\varphi$", von: 0, bis: 360, wert: 0, schritt: 5, einheit: "°" }, (v) => {
+    phi = (v * Math.PI) / 180;
+    bild.neu();
+  });
+  Erklaer.regler("lambda2", { titel: "$\\lambda_2/\\lambda_1$", von: 0.8, bis: 1.25, wert: 1.1, schritt: 0.01 }, (v) => {
+    verh = v;
+    bild.neu();
+  });
+  Erklaer.regler("vg", { titel: "$v_g/v_{ph}$", von: -1, bis: 2, wert: 1, schritt: 0.05 }, (v) => {
+    vg = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

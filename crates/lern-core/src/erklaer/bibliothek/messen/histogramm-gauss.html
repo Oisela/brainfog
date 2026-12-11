@@ -1,0 +1,371 @@
+<!--
+  Vom Histogramm zur Gauß-Kurve: Eine Messung wird wiederholt, jeder Messwert fällt in seine Klasse.
+  Dazu ein Zählexperiment, an dem Binomial-, Poisson- und Gauß-Verteilung verglichen werden.
+  Farben (eine Größe, eine Farbe): Messwerte und ihre Häufigkeit blau, Mittelwert x̄ rot,
+  Standardabweichung der Stichprobe s_x ocker, Gauß-Kurve aus x̄ und s_x Tinte, wahre Verteilung
+  (μ, σ) grün gestrichelt, Binomialverteilung violett, Poissonverteilung türkis.
+  Schritte: 1 Messreihe (Punkt je Messwert), 2 Histogramm mit Klassen, 3 x̄ und s_x der Stichprobe
+  und wie sie sich mit N einpendeln, 4 Gauß-Kurve aus x̄ und s_x, 5 wahre Verteilung und wahre Werte,
+  6 Zählexperiment.
+  Gegenfälle (erst fragen, dann stellen): 4 Klassen (die Form geht in wenigen Balken unter), 40 Klassen
+  (zerrissen, Balken ragen über die Kurve), wenige Versuche (Binomial schmaler als Poisson),
+  seltene Treffer (Binomial = Poisson, schief), viele Treffer (alle drei fast gleich).
+  „tempo“ 0 hält die Messung an; „reihe“ würfelt eine neue Messreihe (fester Startwert je Zahl).
+  Die Fläche jedes Balkens ist die relative Häufigkeit, darum liegt die Kurve auf den Balken.
+-->
+<h2 class="bild-titel">
+  Vom Histogramm zur Gauß-Kurve
+  <span class="bild-unter">$\frac{N_i}{N} = f(x_i)\cdot\Delta x$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"klassen": 4}'>4 Klassen</button>
+    <button type="button" data-fall='{"klassen": 40}'>40 Klassen</button>
+    <button type="button" id="neue-reihe">neue Reihe</button>
+  </span>
+  <span class="bild-faelle" data-schritt="6" data-teil="faelle-zaehlen">
+    <button type="button" data-fall='{"n": 5, "p": 0.8}'>wenige Versuche</button>
+    <button type="button" data-fall='{"n": 400, "p": 0.01}'>seltene Treffer</button>
+    <button type="button" data-fall='{"n": 400, "p": 0.1}'>viele Treffer</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Messreihe, Histogramm mit Gauß-Kurve, Schätzwerte über der Zahl der Messungen und ein Zählexperiment"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="1" data-teil="wert-anzahl" id="wert-anzahl"></span>
+  <span data-schritt="3" data-teil="wert-anteil" id="wert-anteil"></span>
+  <span data-schritt="5" data-teil="wert-wahr" id="wert-wahr"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // True value and axis of the measured quantity; the axis stays fixed so a change of the spread
+  // is seen as a change of width and height, not as new tick labels.
+  const MU = 10, XA = 4, XB = 16, YMAX = 0.8, NMAX = 400, START = 24;
+  let sigma = 1, klassen = 13, reihe = 1, nVers = 40, pEin = 0.1;
+  let z = [], treffer = [], anzahl = START;
+
+  // Own small generator (mulberry32) with a fixed seed: the probe and the pictures always show
+  // the same series, which Math.random could not.
+  function zufall(a) {
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // The series is kept as standard deviates: the spread slider rescales it without a new draw.
+  function wuerfle() {
+    const rnd = zufall(reihe * 7919);
+    z = [];
+    for (let i = 0; i < NMAX; i++) {
+      z.push(Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd()));
+    }
+  }
+  // One counting period: n trials, each a hit with probability p (a binomial draw by its definition).
+  function zaehle() {
+    const rnd = zufall(reihe * 104729 + 13);
+    treffer = [];
+    for (let i = 0; i < NMAX; i++) {
+      let k = 0;
+      for (let j = 0; j < nVers; j++) {
+        if (rnd() < pEin) {
+          k++;
+        }
+      }
+      treffer.push(k);
+    }
+  }
+  // ln(k!) as a table: the factorials themselves overflow long before n = 400.
+  const LNFAK = [0];
+  for (let i = 1; i <= 900; i++) {
+    LNFAK.push(LNFAK[i - 1] + Math.log(i));
+  }
+  const binomial = (x, n, p) => (x < 0 || x > n ? 0 : Math.exp(LNFAK[n] - LNFAK[x] - LNFAK[n - x] + x * Math.log(p) + (n - x) * Math.log(1 - p)));
+  const poisson = (x, mu) => (x < 0 ? 0 : Math.exp(x * Math.log(mu) - mu - LNFAK[x]));
+  const gauss = (x, mu, s) => Math.exp(-((x - mu) * (x - mu)) / (2 * s * s)) / (s * Math.sqrt(TAU));
+  wuerfle();
+  zaehle();
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      // Slow at first, so single values are seen falling; faster as the histogram fills.
+      const schub = dt * (3 + anzahl / 10);
+      anzahl = Math.min(NMAX, anzahl + schub);
+      if (document.documentElement.dataset.bewegung === "aus") {
+        anzahl = NMAX;
+      }
+      const N = Math.floor(anzahl), flug = anzahl - N;   // N values are counted, value N is on its way
+      const wert = (i) => MU + sigma * z[i];
+
+      // Running mean and sample standard deviation after 1 … N values.
+      const mittel = [], streu = [];
+      let s1 = 0, s2 = 0;
+      for (let i = 0; i < N; i++) {
+        s1 += z[i];
+        s2 += z[i] * z[i];
+        const m = s1 / (i + 1);
+        mittel.push(MU + sigma * m);
+        streu.push(i > 0 ? sigma * Math.sqrt(Math.max(0, (s2 - (i + 1) * m * m) / i)) : 0);
+      }
+      const xq = mittel[N - 1], sx = streu[N - 1];
+
+      // Classes span μ ± 4σ, so their number means the same at every spread.
+      const lo = MU - 4 * sigma, dx = (8 * sigma) / klassen;
+      const klasse = (x) => klemme(Math.floor((x - lo) / dx), 0, klassen - 1);
+      const hist = new Array(klassen).fill(0);
+      let innen = 0;
+      for (let i = 0; i < N; i++) {
+        hist[klasse(wert(i))]++;
+        if (Math.abs(wert(i) - xq) <= sx) {
+          innen++;
+        }
+      }
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.66, 0.34], 10, [0.62, 0.38]);
+      const [rReihe, rHist] = g.zeilen(links, [0.34, 0.66], 8);
+
+      // ---- histogram: bars as density, so their area is the relative frequency ----
+      g.rechteck(rHist.x, rHist.y, rHist.b, rHist.h, { fuellung: F.blatt, rand: F.linie, r: 10 });
+      g.rechteck(rReihe.x, rReihe.y, rReihe.b, rReihe.h, { fuellung: F.blatt, rand: F.linie, r: 10 });
+      const ax = g.achsen({ x: rHist.x + 4, y: rHist.y + 4, b: rHist.b - 8, h: rHist.h - 6 }, {
+        x: [XA, XB], y: [0, YMAX], xMarken: [4, 6, 8, 10, 12, 14, 16], yMarken: g.ab(2) ? [0.2, 0.4, 0.6] : null,
+        xTitel: flach ? "" : "Messwert x", yTitel: g.ab(2) ? "Nᵢ / (N · Δx)" : "", links: 40, unten: flach ? 20 : 30,
+      });
+      const X = ax.X, Y = ax.Y, p = ax.p;
+      const neu = N - 1, kNeu = klasse(wert(neu));
+
+      // ---- series: one row per measurement, the newest at the bottom, above its class ----
+      const zeile = flach ? 7 : 9;
+      const unten = rReihe.y + rReihe.h - 7;
+      const yZeile = (i) => unten - (anzahl - i) * zeile;
+      if (g.ab(3)) {
+        // x̄ ± s_x as a band through the series: about two thirds of the points lie in it.
+        g.rechteck(X(xq - sx), rReihe.y + 1, X(xq + sx) - X(xq - sx), rReihe.h - 2, { fuellung: blass(F.ocker, 0.13) });
+      }
+      g.ausschnitt({ x: rReihe.x, y: rReihe.y + 1, b: rReihe.b, h: rReihe.h - 2 }, () => {
+        const sichtbar = Math.ceil(rReihe.h / zeile) + 1;
+        for (let i = Math.max(0, N - sichtbar); i <= Math.min(N, NMAX - 1); i++) {
+          const y = yZeile(i), alt = (anzahl - i) / sichtbar;
+          if ((i + 1) % 5 === 0 && y > rReihe.y + 26) {
+            g.linie(p.x, y, p.x + p.b, y, blass(F.linieStark, 0.25), 1);
+            g.text(String(i + 1), p.x - 6, y, { groesse: 11, farbe: F.grau, bei: "rechts", grund: "mitte" });
+          }
+          const r = i === N ? 2 + 2.5 * flug : i === neu ? 4.5 : 3;
+          g.kreis(X(wert(i)), y, r, blass(F.blau, i >= neu ? 1 : 1 - 0.65 * alt));
+        }
+      });
+      g.text("Messung i", rReihe.x + 10, rReihe.y + 16, { groesse: 11, farbe: F.grau, kursiv: true, hof: true });
+      g.text(flach ? "Messreihe" : "Messreihe: ein Punkt je Messwert", rReihe.x + rReihe.b - 12, rReihe.y + 17, { groesse: 12, farbe: F.grau, fett: true, bei: "rechts", hof: true });
+      g.teil("messreihe", rReihe);
+      g.teil("neuester", { x: X(wert(neu)) - 9, y: yZeile(neu) - 9, b: 18, h: 18 });
+
+      if (g.ab(2)) {
+        const hoehe = (c) => hist[c] / (N * dx);
+        g.ausschnitt({ x: p.x, y: p.y, b: p.b, h: p.h }, () => {
+          for (let c = 0; c < klassen; c++) {
+            if (hist[c] > 0) {
+              const x1 = X(lo + c * dx), x2 = X(lo + (c + 1) * dx), y = Y(hoehe(c));
+              g.rechteck(x1, y, x2 - x1, Y(0) - y, { fuellung: blass(F.blau, 0.26), rand: blass(F.blau, 0.9) });
+            }
+          }
+          // The newest value is one block on its bar: 1/N of the whole area.
+          const x1 = X(lo + kNeu * dx), x2 = X(lo + (kNeu + 1) * dx);
+          g.rechteck(x1, Y(hoehe(kNeu)), x2 - x1, Math.max(2, Y(0) - Y(1 / (N * dx))), { fuellung: F.blau });
+        });
+        // The value on its way falls from the series into its class (only while it can be followed).
+        if (N < NMAX && (dt === 0 || schub < 0.3)) {
+          const xf = X(wert(N)), y0 = yZeile(N), c = klasse(wert(N));
+          const y1 = Math.max(p.y, Y((hist[c] + 1) / ((N + 1) * dx)));
+          g.linie(xf, y0, xf, y1, blass(F.blau, 0.35), 1, [2, 3]);
+          g.kreis(xf, y0 + (y1 - y0) * flug * flug, 4, F.blau, F.blatt, 1.5);
+        }
+        // Counts on the bars while there is room: the axis shows density, the label the count.
+        if (!g.ab(4) && (X(lo + dx) - X(lo)) >= 24) {
+          for (let c = 0; c < klassen; c++) {
+            if (hist[c] > 0 && hoehe(c) < YMAX * 0.93) {
+              g.text(String(hist[c]), X(lo + (c + 0.5) * dx), Y(hoehe(c)) - 5, { groesse: 11, farbe: F.blau, bei: "mitte", hof: true });
+            }
+          }
+        }
+        g.text(flach ? "Histogramm" : "Histogramm: Balkenfläche = relative Häufigkeit", p.x + p.b - 2, p.y + 11, { groesse: 12, farbe: F.grau, fett: true, bei: "rechts", hof: true });
+        g.teil("histogramm", rHist);
+        g.teil("klasse", { x: X(lo + kNeu * dx), y: Math.max(p.y, Y(hoehe(kNeu))), b: Math.max(12, X(lo + dx) - X(lo)), h: Math.max(12, Y(0) - Math.max(p.y, Y(hoehe(kNeu)))) });
+      }
+
+      if (g.ab(5)) {
+        // The true distribution, which a real experiment never sees: only the sample is known.
+        g.kurve(ax, (x) => gauss(x, MU, sigma), XA, XB, F.gruen, 2, { strich: [6, 5] });
+        g.linie(X(MU), rReihe.y + 1, X(MU), Y(0), F.gruen, 1.4, [6, 5]);
+        g.teil("wahr", { x: X(MU + sigma) - 12, y: Y(gauss(MU + sigma, MU, sigma)) - 12, b: 24, h: 24 });
+      }
+      if (g.ab(4)) {
+        g.kurve(ax, (x) => gauss(x, xq, sx), XA, XB, F.tinte, 2.4);
+        g.teil("gauss", { x: X(xq) - 14, y: Math.max(p.y, Y(gauss(xq, xq, sx)) - 12), b: 28, h: 24 });
+      }
+      if (g.ab(3)) {
+        g.linie(X(xq), rReihe.y + 1, X(xq), Y(0), F.rot, 2);
+        // The arrows end at the turning points of the bell curve, at 0.61 of its height.
+        const ys = Math.max(p.y + 30, Y(0.6065 / (sx * Math.sqrt(TAU))));
+        g.pfeil(X(xq), ys, X(xq + sx), ys, F.ocker, 2.2, 8);
+        g.pfeil(X(xq), ys, X(xq - sx), ys, F.ocker, 2.2, 8);
+        g.text("sₓ", X(xq + sx / 2), ys - 6, { groesse: 12, farbe: F.ocker, bei: "mitte", fett: true, hof: true });
+        g.text("sₓ", X(xq - sx / 2), ys - 6, { groesse: 12, farbe: F.ocker, bei: "mitte", fett: true, hof: true });
+        const rechtsDavon = xq >= MU;
+        g.text("x̄", X(xq) + (rechtsDavon ? 6 : -6), rReihe.y + 34, { groesse: 13, farbe: F.rot, bei: rechtsDavon ? "links" : "rechts", fett: true, hof: true });
+        g.teil("mittelwert", { x: X(xq) - 8, y: rReihe.y + 22, b: 28, h: 18 });
+        g.teil("streuung", { x: X(xq - sx), y: ys - 18, b: X(xq + sx) - X(xq - sx), h: 26 });
+      }
+      if (g.ab(5)) {
+        const linksDavon = xq >= MU;
+        g.text("μ", X(MU) + (linksDavon ? -6 : 6), rReihe.y + 34, { groesse: 13, farbe: F.gruen, bei: linksDavon ? "rechts" : "links", fett: true, hof: true });
+      }
+      if (g.ab(4) && !flach) {
+        const yl = p.y + 34;
+        g.legende(p.x + 12, yl, [[F.tinte, "Gauß-Kurve aus x̄ und sₓ"]]);
+        if (g.ab(5)) {
+          g.legende(p.x + 12, yl + 18, [[F.gruen, "wahre Verteilung (μ, σ)"]]);
+        }
+      }
+
+      // ---- the estimates over N: both settle, on the true values ----
+      const [rLauf, rZaehl] = g.zeilen(rechts, [0.4, 0.6], 8);
+      const q = g.feld(rLauf, g.ab(3) ? (flach ? "x̄ und sₓ über N" : "x̄ und sₓ nach N Messungen") : "");
+      if (g.ab(3)) {
+        const lx = (n) => Math.log10(n);
+        // Stacked where there is height, side by side in a low tile.
+        const [qa, qb] = flach ? g.spalten(q, [1, 1], 4) : g.zeilen(q, [1, 1], 2);
+        const zeigen = [
+          { r: qa, y: [MU - 0.85 * sigma, MU + 0.85 * sigma], werte: mittel, farbe: F.rot, name: "x̄", wahr: MU, wahrName: "μ", unten: flach ? 18 : 4 },
+          { r: qb, y: [0.25 * sigma, 1.75 * sigma], werte: streu, farbe: F.ocker, name: "sₓ", wahr: sigma, wahrName: "σ", unten: 18 },
+        ];
+        zeigen.forEach((v, nr) => {
+          // A logarithmic N axis: most of the settling happens in the first few dozen values.
+          const a = g.achsen(v.r, { x: [lx(2), lx(NMAX)], y: v.y, links: 26, unten: v.unten, gitter: false, xMarken: flach ? [lx(2), lx(20), lx(NMAX)] : nr === 1 ? [lx(2), 1, 2, lx(NMAX)] : null, fmt: (e) => zahl(Math.pow(10, e), 0) });
+          if (g.ab(5)) {
+            g.linie(a.p.x, a.Y(v.wahr), a.p.x + a.p.b, a.Y(v.wahr), F.gruen, 1.4, [6, 5]);
+            g.text(v.wahrName, a.p.x + a.p.b - 4, a.Y(v.wahr) - 5, { groesse: 12, farbe: F.gruen, bei: "rechts", fett: true, hof: true });
+          }
+          const punkte = [];
+          for (let i = 1; i < N; i++) {
+            punkte.push([a.X(lx(i + 1)), a.Y(klemme(v.werte[i], v.y[0], v.y[1]))]);
+          }
+          g.zug(punkte, v.farbe, 2);
+          g.kreis(a.X(lx(N)), a.Y(klemme(v.werte[N - 1], v.y[0], v.y[1])), 4.5, v.farbe, F.blatt, 1.5);
+          g.text(v.name, a.p.x - 8, a.p.y + a.p.h / 2, { groesse: 13, farbe: v.farbe, bei: "rechts", grund: "mitte", fett: true });
+        });
+        g.teil("einlaufen", rLauf);
+      }
+
+      // ---- counting experiment: the binomial distribution, its Poisson limit and the Gauss curve ----
+      const mu = nVers * pEin, sB = Math.sqrt(mu * (1 - pEin)), sP = Math.sqrt(mu);
+      const w = g.feld(rZaehl, g.ab(6) ? "Zählen: n = " + nVers + " Versuche, p = " + zahl(pEin) : "");
+      if (g.ab(6)) {
+        const breit = Math.max(4.5 * sP, 4);
+        const xa = Math.max(-0.7, Math.floor(mu - breit) - 0.7), xb = Math.max(xa + 9, Math.ceil(mu + breit) + 0.7);
+        let hoch = 0;
+        for (let x = Math.max(0, Math.floor(xa)); x <= xb; x++) {
+          hoch = Math.max(hoch, binomial(x, nVers, pEin), poisson(x, mu));
+        }
+        const weite = xb - xa, schrittX = weite > 150 ? 50 : weite > 60 ? 20 : weite > 30 ? 10 : weite > 14 ? 5 : 2;
+        const marken = [];
+        for (let x = Math.ceil(Math.max(0, xa) / schrittX) * schrittX; x <= xb; x += schrittX) {
+          marken.push(x);
+        }
+        const az = g.achsen(w, { x: [xa, xb], y: [0, hoch * 1.45], xMarken: marken, xTitel: flach ? "" : "Treffer x je Periode", links: 10, unten: flach ? 20 : 30, gitter: false });
+        const frei = new Array(Math.ceil(xb) + 2).fill(0);
+        for (let i = 0; i < N; i++) {
+          if (treffer[i] < frei.length) {
+            frei[treffer[i]]++;
+          }
+        }
+        const halb = Math.min(0.4, Math.max(0.25, 0.4));
+        g.ausschnitt({ x: az.p.x, y: az.p.y - 4, b: az.p.b, h: az.p.h + 4 }, () => {
+          for (let x = Math.max(0, Math.ceil(xa)); x <= xb; x++) {
+            // Counted periods as bars: the same N periods as the measurements on the left.
+            const hf = frei[x] / N;
+            if (hf > 0) {
+              g.rechteck(az.X(x - halb), az.Y(hf), az.X(x + halb) - az.X(x - halb), az.Y(0) - az.Y(hf), { fuellung: blass(F.blau, 0.26) });
+            }
+          }
+          g.kurve(az, (x) => gauss(x, mu, sP), xa, xb, F.tinte, 1.8);
+          for (let x = Math.max(0, Math.ceil(xa)); x <= xb; x++) {
+            const yb = az.Y(binomial(x, nVers, pEin));
+            g.linie(az.X(x - halb), yb, az.X(x + halb), yb, F.violett, 3);
+          }
+          const rp = klemme((az.X(1) - az.X(0)) * 0.22, 1.6, 4);
+          for (let x = Math.max(0, Math.ceil(xa)); x <= xb; x++) {
+            g.kreis(az.X(x), az.Y(poisson(x, mu)), rp, F.tuerkis, F.blatt, rp > 2.5 ? 1.2 : 0);
+          }
+        });
+        // The legend stands where the distributions are low: on the right, or on the left for a
+        // peak that leans to the right edge.
+        const lxp = az.p.x + az.p.b - (flach ? 92 : 148);
+        const zeilenH = flach ? 14 : 17;
+        [[F.violett, flach ? "Binomial" : "Binomial B(x, n, p)"], [F.tuerkis, flach ? "Poisson" : "Poisson P(x, μ)"], [F.tinte, flach ? "Gauß" : "Gauß G(x, μ, √μ)"]].forEach((e, i) => {
+          g.legende(lxp, az.p.y + 4 + i * zeilenH, [e]);
+        });
+        g.teil("zaehlen", rZaehl);
+        g.teil("binomial", { x: az.X(Math.round(mu)) - 12, y: az.Y(binomial(Math.round(mu), nVers, pEin)) - 12, b: 24, h: 24 });
+        g.teil("poisson", { x: az.X(Math.round(mu) + 1) - 12, y: az.Y(poisson(Math.round(mu) + 1, mu)) - 12, b: 24, h: 24 });
+      }
+
+      // ---- formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (g.ab(6)) {
+        Bild.formel("#formel", "\\mu = n\\,p = " + zahlTex(mu, mu < 10 ? 1 : 0) + ",\\quad "
+          + farbTex(F.violett, "\\sigma_B = \\sqrt{n\\,p\\,(1-p)} = " + zahlTex(sB)) + ",\\quad "
+          + farbTex(F.tuerkis, "\\sigma_P = \\sqrt{\\mu} = " + zahlTex(sP)));
+      } else if (g.ab(4)) {
+        Bild.formel("#formel", "G(x) = \\frac{1}{" + farbTex(F.ocker, "s_x") + "\\sqrt{2\\pi}}\\,e^{-\\frac{(x-" + farbTex(F.rot, "\\bar x") + ")^2}{2" + farbTex(F.ocker, "s_x") + "^2}}"
+          + ",\\quad " + farbTex(F.rot, "\\bar x = " + zahlTex(xq)) + ",\\quad " + farbTex(F.ocker, "s_x = " + zahlTex(sx)));
+      } else {
+        Bild.formel("#formel", farbTex(F.rot, "\\bar x = \\frac{1}{N}\\sum x_i = " + zahlTex(xq)) + ",\\quad "
+          + farbTex(F.ocker, "s_x = \\sqrt{\\frac{\\sum (x_i-\\bar x)^2}{N-1}} = " + zahlTex(sx)));
+      }
+      Bild.text("#wert-anzahl", "N = " + N + " Messwerte");
+      Bild.text("#wert-anteil", g.ab(6)
+        ? "Poisson: nur μ zählt, Streuung √μ"
+        : "In x̄ ± sₓ liegen " + innen + " von " + N + " (" + zahl((100 * innen) / N, 0) + " %)");
+      Bild.text("#wert-wahr", "x̄ − μ = " + zahl(xq - MU) + ", sₓ − σ = " + zahl(sx - sigma));
+    },
+  });
+
+  document.getElementById("neue-reihe").addEventListener("click", () => {
+    Bild.stelle({ reihe: (reihe % 20) + 1 });
+  });
+
+  Erklaer.regler("streuung", { titel: "$\\sigma$", von: 0.6, bis: 1.8, wert: 1, schritt: 0.1 }, (v) => {
+    sigma = v;
+    bild.neu();
+  });
+  Erklaer.regler("klassen", { titel: "Klassen", von: 3, bis: 40, wert: 13, schritt: 1 }, (v) => {
+    klassen = Math.round(v);
+    bild.neu();
+  });
+  Erklaer.regler("reihe", { titel: "Reihe", von: 1, bis: 20, wert: 1, schritt: 1 }, (v) => {
+    const neu = Math.round(v);
+    // A new series starts again with a few values; the same number keeps what was measured.
+    if (neu !== reihe) {
+      reihe = neu;
+      wuerfle();
+      zaehle();
+      anzahl = START;
+    }
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "$n$", von: 5, bis: 400, wert: 40, schritt: 5 }, (v) => {
+    nVers = Math.round(v);
+    zaehle();
+    bild.neu();
+  });
+  Erklaer.regler("p", { titel: "$p$", von: 0.01, bis: 0.9, wert: 0.1, schritt: 0.01 }, (v) => {
+    pEin = v;
+    zaehle();
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

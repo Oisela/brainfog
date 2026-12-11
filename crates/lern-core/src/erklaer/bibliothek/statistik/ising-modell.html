@@ -1,0 +1,378 @@
+<!--
+  Ising-Modell in zwei Dimensionen: 32 × 32 Spins s_i = ±1 auf dem Quadratgitter mit periodischem
+  Rand, H = −J Σ' s_i s_j − Bμ Σ s_i (Summe über Nachbarpaare). Eine Monte-Carlo-Simulation
+  (Metropolis, ein Sweep = N versuchte Spin-Flips) läuft neben der Molekularfeldtheorie
+  m = tanh(βμB + βzJm) mit z = 4, also k_B T_c = 4J; exakt ist k_B T_c = 2,269 J.
+  Farben (eine Größe, eine Farbe): Spin +1 und Magnetisierung m der Simulation blau; Energie je Spin
+  rot; Molekularfeld (tanh-Kurve, Lösungen, m(T)-Kurve) ocker; exakte Lösung ohne Feld Tinte;
+  Gerade y = m grau.
+  Schritte: 1 Gitter mit einem Spin und seinen vier Nachbarn, 2 Verlauf von m und Energie über den
+  Sweeps mit Formel, 3 Diagramm m über T mit dem Punkt der Simulation, seiner Spur und T_c exakt
+  (ab hier die Fälle), 4 grafische Lösung von m = tanh(…), 5 Molekularfeld-Kurve im Diagramm,
+  Hilfslinie vom Schnittpunkt herüber, 6 exakte Kurve und der Bereich, in dem das Molekularfeld
+  Ordnung vorhersagt, die es nicht gibt.
+  Gegenfälle (erst fragen, dann stellen): „kalt“ (1,8 J, neu gemischt: Bereiche wachsen, eine
+  Richtung gewinnt), „kritisch“ (2,27 J: große Flecken, m schwankt stark), „dazwischen“ (3 J:
+  Molekularfeld sagt m ≈ 0,78, die Simulation zeigt m ≈ 0), „heiß“ (5 J: beide m = 0),
+  „mit Feld“ (kein scharfer Übergang mehr, nur noch eine Lösung bei hohem T).
+  Der Tutor nutzt: „temperatur“ ist k_B T/J, „feld“ ist μB/J, „lauf“ mischt die Spins neu (auch
+  derselbe Wert mischt neu), „tempo“ 0 hält die Simulation an. Langsam an „temperatur“ ziehen:
+  die Spur der Simulation zeichnet m(T) nach.
+-->
+<h2 class="bild-titel">
+  Ising-Modell
+  <span class="bild-unter">$H = -J\sum' s_i s_j - B\mu\sum_i s_i$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"temperatur": 1.8, "feld": 0, "lauf": 1}'>kalt</button>
+    <button type="button" data-fall='{"temperatur": 2.27, "feld": 0}'>kritisch</button>
+    <button type="button" data-fall='{"temperatur": 3, "feld": 0}'>dazwischen</button>
+    <button type="button" data-fall='{"temperatur": 5, "feld": 0}'>heiß</button>
+    <button type="button" data-fall='{"temperatur": 3, "feld": 0.3}'>mit Feld</button>
+    <button type="button" id="neu-mischen">neu mischen</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Spin-Gitter, Verlauf der Magnetisierung, grafische Lösung der Molekularfeld-Gleichung und Magnetisierung über der Temperatur"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-simulation" id="wert-simulation"></span>
+  <span data-schritt="5" data-teil="wert-tc" id="wert-tc"></span>
+  <span data-schritt="6" data-teil="wert-lage" id="wert-lage"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // Lattice size, neighbours, sweeps per second at tempo 1, and the two critical temperatures in J/k_B.
+  const L = 32, NS = L * L, ZN = 4, SWEEPS = 40, TC = 2 / Math.log(1 + Math.SQRT2), TC_MF = ZN;
+  const JE_BILD = 2000;                 // most tried flips per picture
+  const spin = new Int8Array(NS);
+  let T = 2, h = 0, lauf = 1;           // k_BT/J, μB/J, number of the run
+  let mSumme = 0, paare = 0;            // Σ s_i and Σ' s_i s_j, kept up to date with every flip
+  let sweeps = 0, offen = 0, ruhe = 0, stillGemischt = false;
+  let verlauf = [], spur = [];
+  let seite = 1;                        // which of the two ordered states the simulation is in
+  let wuerfel = Bild.zufall(1);
+
+  function zaehle() {
+    mSumme = 0;
+    paare = 0;
+    for (let i = 0; i < NS; i++) {
+      const x = i % L, y = (i - x) / L;
+      mSumme += spin[i];
+      paare += spin[i] * (spin[y * L + ((x + 1) % L)] + spin[((y + 1) % L) * L + x]);
+    }
+  }
+  // A fresh run: every spin +1 or −1 with equal chance. With animations off there is no time to
+  // relax from that, so the run starts ordered below T_c and is brought to equilibrium in zeichne.
+  function mische(geordnet) {
+    wuerfel = Bild.zufall(lauf * 7919 + 3);
+    for (let i = 0; i < NS; i++) {
+      spin[i] = geordnet ? (h < 0 ? -1 : 1) : wuerfel.gleich() < 0.5 ? -1 : 1;
+    }
+    zaehle();
+    sweeps = 0;
+    offen = 0;
+    verlauf = [];
+    spur = [];
+  }
+  mische(false);
+
+  // Metropolis: flip one random spin if that lowers the energy, else with probability e^{−ΔE/k_BT}.
+  function versuche(n) {
+    for (let k = 0; k < n; k++) {
+      const i = Math.floor(wuerfel.gleich() * NS), x = i % L, y = (i - x) / L, s = spin[i];
+      const nachbarn = spin[y * L + ((x + 1) % L)] + spin[y * L + ((x + L - 1) % L)] + spin[((y + 1) % L) * L + x] + spin[((y + L - 1) % L) * L + x];
+      const dE = 2 * s * (nachbarn + h);
+      if (dE <= 0 || wuerfel.gleich() < Math.exp(-dE / T)) {
+        spin[i] = -s;
+        mSumme -= 2 * s;
+        paare -= 2 * s * nachbarn;
+      }
+    }
+    const vorher = Math.floor(sweeps);
+    sweeps += n / NS;
+    if (Math.floor(sweeps) > vorher) {
+      verlauf.push([sweeps, mSumme / NS, -(paare + h * mSumme) / NS]);
+      if (verlauf.length > 400) {
+        verlauf.shift();
+      }
+      spur.push([T, mSumme / NS]);
+      if (spur.length > 600) {
+        spur.shift();
+      }
+    }
+  }
+
+  // Solutions of m = tanh((μB + zJm)/k_BT): sign changes on a grid that avoids m = 0, then bisection.
+  const rest = (m, temp, feld) => Math.tanh((feld + ZN * m) / temp) - m;
+  function loesungen(temp, feld) {
+    const liste = [], n = 300;
+    let a = -1, fa = rest(a, temp, feld);
+    for (let k = 0; k <= n; k++) {
+      const b = Math.min(1, -1 + ((k + 0.5) * 2) / n), fb = rest(b, temp, feld);
+      if (fa === 0 || fa * fb < 0) {
+        let lo = a, hi = b, flo = fa;
+        for (let j = 0; j < 40; j++) {
+          const mid = (lo + hi) / 2, fm = rest(mid, temp, feld);
+          if (flo * fm <= 0) {
+            hi = mid;
+          } else {
+            lo = mid;
+            flo = fm;
+          }
+        }
+        const m = (lo + hi) / 2;
+        // Stable where the tanh curve crosses the line from above: its slope there is below 1.
+        liste.push({ m: m, stabil: (ZN / temp) * (1 - m * m) < 1 });
+      }
+      a = b;
+      fa = fb;
+    }
+    return liste;
+  }
+  // The mean-field curve m(T) for the current field, worked out once per field.
+  let mfFeld = null, mfOben = [], mfUnten = [];
+  function mfKurve() {
+    if (mfFeld === h) {
+      return;
+    }
+    mfFeld = h;
+    mfOben = [];
+    mfUnten = [];
+    for (let k = 0; k <= 150; k++) {
+      const temp = 0.3 + (5.7 * k) / 150;
+      const stabil = loesungen(temp, h).filter((l) => l.stabil);
+      if (stabil.length) {
+        mfOben.push([temp, stabil[stabil.length - 1].m]);
+        if (stabil.length > 1) {
+          mfUnten.push([temp, stabil[0].m]);
+        }
+      }
+    }
+    // Without a field both branches meet at T_c; the lower one would stop one sample short of it.
+    if (h === 0) {
+      mfUnten.push([TC_MF, 0]);
+    }
+  }
+  const exakt = (temp) => (temp >= TC ? 0 : Math.pow(1 - Math.pow(Math.sinh(2 / temp), -4), 0.125));
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      // ---- the simulation ----
+      if (g.still) {
+        if (!stillGemischt) {
+          stillGemischt = true;
+          mische(T < TC);
+          ruhe = 20 * NS;
+        }
+        if (ruhe > 0) {
+          const n = Math.min(JE_BILD, ruhe);
+          versuche(n);
+          ruhe -= n;
+        }
+      } else if (dt > 0) {
+        stillGemischt = false;
+        offen += dt * SWEEPS * NS;
+        const n = Math.min(JE_BILD, Math.floor(offen));
+        offen = Math.min(offen - n, JE_BILD);
+        versuche(n);
+      }
+      const m = mSumme / NS, e = -(paare + h * mSumme) / NS;
+
+      const [links, mitte, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.33, 0.3, 0.37], 10, [0.4, 0.3, 0.3]);
+      const [rGitter, rVerlauf] = g.zeilen(links, flach ? [0.66, 0.34] : [0.7, 0.3], 8);
+
+      // ---- the lattice ----
+      const pg = g.feld(rGitter, flach ? "32 × 32 Spins" : "32 × 32 Spins, Rand periodisch");
+      const zelle = Math.max(2, Math.floor(Math.min(pg.b, pg.h - (flach ? 0 : 16)) / L));
+      const gx = Math.round(pg.x + (pg.b - zelle * L) / 2), gy = Math.round(pg.y + (pg.h - (flach ? 0 : 16) - zelle * L) / 2);
+      const luft = zelle >= 7 ? 1 : 0;
+      const ctx = g.ctx;
+      ctx.fillStyle = blass(F.blau, 0.1);
+      ctx.fillRect(gx, gy, zelle * L, zelle * L);
+      ctx.fillStyle = F.blau;
+      for (let i = 0; i < NS; i++) {
+        if (spin[i] > 0) {
+          ctx.fillRect(gx + (i % L) * zelle, gy + Math.floor(i / L) * zelle, zelle - luft, zelle - luft);
+        }
+      }
+      // One spin and the four neighbours it is coupled to.
+      const mx = gx + (L / 2) * zelle, my = gy + (L / 2) * zelle;
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach((d) => {
+        g.rechteck(mx + d[0] * zelle - 0.5, my + d[1] * zelle - 0.5, zelle, zelle, { rand: F.ocker, breite: 2 });
+      });
+      g.rechteck(mx - 0.5, my - 0.5, zelle, zelle, { rand: F.tinte, breite: 2.5 });
+      g.teil("gitter", rGitter);
+      g.teil("nachbarn", { x: mx - zelle - 3, y: my - zelle - 3, b: 3 * zelle + 6, h: 3 * zelle + 6 });
+      if (!flach) {
+        const ly = pg.y + pg.h - 4;
+        g.rechteck(pg.x + 2, ly - 9, 10, 10, { fuellung: F.blau });
+        const b1 = g.text("s = +1", pg.x + 17, ly, { groesse: 11, farbe: F.grau });
+        g.rechteck(pg.x + 30 + b1, ly - 9, 10, 10, { fuellung: blass(F.blau, 0.1), rand: F.linieStark });
+        const b2 = g.text("s = −1", pg.x + 45 + b1, ly, { groesse: 11, farbe: F.grau });
+        if (pg.b > 300) {
+          g.rechteck(pg.x + 62 + b1 + b2, ly - 9, 10, 10, { rand: F.ocker, breite: 2 });
+          g.text("z = 4 Nachbarn", pg.x + 77 + b1 + b2, ly, { groesse: 11, farbe: F.grau });
+        }
+      }
+
+      // ---- magnetisation and energy over the sweeps ----
+      const pv = g.feld(rVerlauf, g.ab(2) ? (flach ? "" : "Verlauf über ") + Math.floor(sweeps) + " Sweeps" : "");
+      if (g.ab(2)) {
+        const bis = Math.max(200, sweeps), von = Math.max(0, bis - 400);
+        const hunderter = [];
+        for (let w = Math.ceil(von / 100) * 100; w <= bis; w += 100) {
+          hunderter.push(w);
+        }
+        const axV = g.achsen(pv, { x: [von, bis], y: [-2.3, 1.2], xMarken: flach ? null : hunderter, yMarken: [-2, -1, 0, 1], links: 30, unten: flach ? 4 : 16 });
+        const linie = (j, farbe) => {
+          const punkte = verlauf.filter((p) => p[0] >= von).map((p) => [axV.X(p[0]), axV.Y(klemme(p[j], -2.3, 1.2))]);
+          punkte.push([axV.X(Math.max(sweeps, von)), axV.Y(klemme(j === 1 ? m : e, -2.3, 1.2))]);
+          g.zug(punkte, farbe, 1.8);
+        };
+        linie(2, F.rot);
+        linie(1, F.blau);
+        g.legende(rVerlauf.x + rVerlauf.b - (flach ? 98 : 112), rVerlauf.y + 16, [[F.blau, "m"], [F.rot, "E/NJ"]]);
+        g.teil("verlauf", rVerlauf);
+      }
+
+      // ---- graphical solution and m(T): the same vertical axis m, side by side ----
+      const pm = g.feld(mitte, g.ab(4) ? "Molekularfeld: grafische Lösung" : "");
+      const pr = g.feld(rechts, g.ab(3) ? "Magnetisierung über der Temperatur" : "");
+      const yBereich = [-1.18, 1.18], unten = flach ? 20 : 30;
+      const axM = g.achsen(pm, { x: [-1.18, 1.18], y: yBereich, xMarken: [-1, 0, 1], yMarken: [-1, 1], xTitel: flach ? "" : "m", links: 26, unten: unten, still: !g.ab(4) });
+      const axT = g.achsen(pr, { x: [0, 6], y: yBereich, xMarken: flach ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6], yMarken: [-1, 0, 1], links: 26, unten: unten, still: !g.ab(3) });
+      const alle = loesungen(T, h), stabil = alle.filter((l) => l.stabil);
+      // The solution the simulation can be compared with: the side of the field, else the side the
+      // simulation chose. Near m = 0 the last clear choice stays, so the mark does not flicker.
+      if (h !== 0) {
+        seite = h > 0 ? 1 : -1;
+      } else if (Math.abs(m) > 0.3) {
+        seite = m > 0 ? 1 : -1;
+      }
+      const haupt = stabil.length ? (seite > 0 ? stabil[stabil.length - 1] : stabil[0]) : alle[0];
+      const xT = axT.X(T);
+
+      if (g.ab(3)) {
+        if (g.ab(6)) {
+          g.rechteck(axT.X(TC), axT.p.y, axT.X(TC_MF) - axT.X(TC), axT.p.h, { fuellung: blass(F.ocker, 0.1) });
+          g.teil("zwischenbereich", { x: axT.X(TC), y: axT.p.y, b: axT.X(TC_MF) - axT.X(TC), h: axT.p.h });
+        }
+        g.marke("k_BT / J", axT.p.x + axT.p.b, axT.p.y + axT.p.h + (flach ? 16 : 27), { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        g.text("m", axT.p.x + 6, axT.p.y + 11, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        // The exact critical temperature, and from step 5 the one of the mean field.
+        g.linie(axT.X(TC), axT.p.y, axT.X(TC), axT.p.y + axT.p.h, blass(F.tinte, 0.6), 1.2, [2, 3]);
+        g.marke(flach ? "T_c" : "T_c exakt", axT.X(TC) - 5, axT.p.y + axT.p.h - 8, { groesse: 11, farbe: F.tinte, bei: "rechts", hof: true });
+        g.teil("tc-exakt", { x: axT.X(TC) - 8, y: axT.p.y, b: 16, h: axT.p.h });
+        if (g.ab(5)) {
+          mfKurve();
+          g.linie(axT.X(TC_MF), axT.p.y, axT.X(TC_MF), axT.p.y + axT.p.h, blass(F.ocker, 0.8), 1.2, [2, 3]);
+          g.marke(flach ? "T_c" : "T_c Molekularfeld", axT.X(TC_MF) + 5, axT.p.y + axT.p.h - 8, { groesse: 11, farbe: F.ocker, hof: true });
+          g.teil("tc-molekularfeld", { x: axT.X(TC_MF) - 8, y: axT.p.y, b: 16, h: axT.p.h });
+          g.ausschnitt(axT.p, () => {
+            g.zug(mfOben.map((p) => [axT.X(p[0]), axT.Y(p[1])]), F.ocker, 2.2);
+            g.zug(mfUnten.map((p) => [axT.X(p[0]), axT.Y(p[1])]), F.ocker, 2.2);
+          });
+          g.teil("kurve-molekularfeld", { x: axT.X(1), y: axT.Y(1) - 8, b: axT.X(3) - axT.X(1), h: 16 });
+        }
+        if (g.ab(6)) {
+          const farbe = h === 0 ? F.tinte : blass(F.tinte, 0.35);
+          g.kurve(axT, exakt, 0.3, TC, farbe, 1.6, { n: 300 });
+          g.kurve(axT, (w) => -exakt(w), 0.3, TC, farbe, 1.6, { n: 300 });
+          g.linie(axT.X(TC), axT.Y(0), axT.X(6), axT.Y(0), farbe, 1.6);
+          g.teil("kurve-exakt", { x: axT.X(1.2), y: axT.Y(0.95) - 8, b: axT.X(2.2) - axT.X(1.2), h: 24 });
+        }
+        // Where the simulation has been: dragging T slowly draws its m(T).
+        g.ausschnitt(axT.p, () => {
+          ctx.fillStyle = blass(F.blau, 0.22);
+          for (let k = 0; k < spur.length; k++) {
+            ctx.fillRect(axT.X(spur[k][0]) - 1.5, axT.Y(spur[k][1]) - 1.5, 3, 3);
+          }
+        });
+        g.linie(xT, axT.p.y, xT, axT.p.y + axT.p.h, blass(F.grau, 0.7), 1, [4, 3]);
+        g.kreis(xT, axT.Y(m), 6, F.blau, F.blatt, 1.5);
+        g.teil("punkt-simulation", { x: xT - 10, y: axT.Y(m) - 10, b: 20, h: 20 });
+        g.teil("diagramm", rechts);
+        if (g.ab(5) && !flach) {
+          // Top right, where every curve has long gone to small m.
+          const eintraege = [[F.blau, "Simulation"], [F.ocker, "Molekularfeld"]];
+          if (g.ab(6)) {
+            eintraege.push([h === 0 ? F.tinte : blass(F.tinte, 0.35), h === 0 ? "exakt" : "exakt (B = 0)"]);
+          }
+          eintraege.forEach((eintrag, k) => {
+            g.legende(axT.X(TC_MF) + 12, axT.p.y + 10 + 16 * k, [eintrag]);
+          });
+        }
+      }
+
+      if (g.ab(4)) {
+        const kurve = (w) => Math.tanh((h + ZN * w) / T);
+        g.kurve(axM, (w) => w, -1.18, 1.18, F.grau, 1.6);
+        g.kurve(axM, kurve, -1.18, 1.18, F.ocker, 2.4, { n: 240 });
+        g.text("m", axM.p.x + axM.p.b - 26, axM.p.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        if (!flach) {
+          g.text("tanh(βμB + βzJm)", axM.p.x + 8, axM.p.y + 12, { groesse: 12, farbe: F.ocker, fett: true, hof: true });
+          g.text("Steigung bei m = 0: βzJ = " + zahl(ZN / T), axM.p.x + axM.p.b - 4, axM.p.y + axM.p.h - 8, { groesse: 11, farbe: F.ocker, bei: "rechts", hof: true });
+        }
+        if (g.ab(5) && haupt) {
+          // The solution carried over to the diagram: both views share the axis m.
+          const ym = axM.Y(haupt.m);
+          g.linie(axM.X(haupt.m), ym, xT, ym, blass(F.ocker, 0.8), 1.3, [5, 4]);
+          g.kreis(xT, ym, 5, F.ocker, F.blatt, 1.5);
+          g.teil("punkt-molekularfeld", { x: xT - 10, y: ym - 10, b: 20, h: 20 });
+        }
+        alle.forEach((l) => {
+          g.kreis(axM.X(l.m), axM.Y(l.m), l.stabil ? 5.5 : 4.5, l.stabil ? F.ocker : F.blatt, l.stabil ? F.blatt : F.ocker, l.stabil ? 1.5 : 2);
+        });
+        if (haupt) {
+          g.teil("schnittpunkt", { x: axM.X(haupt.m) - 10, y: axM.Y(haupt.m) - 10, b: 20, h: 20 });
+        }
+        // The simulation's m on the same axis, for the comparison with the crossing point.
+        const ys = axM.Y(m), rx = axM.p.x + axM.p.b;
+        g.zug([[rx + 1, ys], [rx + 10, ys - 5], [rx + 10, ys + 5]], F.blau, 0, { fuellung: F.blau, zu: true });
+        g.linie(rx + 10, ys, xT - 7, ys, blass(F.blau, 0.6), 1.3, [5, 4]);
+        g.teil("tanh-kurve", { x: axM.X(0) - 30, y: axM.Y(0) - 30, b: 60, h: 60 });
+        g.teil("loesung", mitte);
+      }
+
+      // ---- formulas and numbers ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!g.ab(4)) {
+        Bild.formel("#formel", farbTex(F.blau, "m") + " = \\frac{1}{N}\\sum_i s_i = " + farbTex(F.blau, zahlTex(m)) + ",\\quad "
+          + farbTex(F.rot, "\\frac{E}{NJ}") + " = " + farbTex(F.rot, zahlTex(e)));
+      } else {
+        Bild.formel("#formel", farbTex(F.ocker, "m") + " = \\tanh(\\beta\\mu B + \\beta zJ\\," + farbTex(F.ocker, "m") + ") = \\tanh("
+          + (h !== 0 ? zahlTex(h / T) + " + " : "") + zahlTex(ZN / T) + "\\," + farbTex(F.ocker, "m") + ")\\;\\Rightarrow\\;"
+          + farbTex(F.ocker, "m = " + (haupt ? zahlTex(haupt.m) : "0")));
+      }
+      Bild.text("#wert-simulation", "Simulation: m = " + zahl(m));
+      Bild.formel("#wert-tc", farbTex(F.ocker, "k_BT_c = zJ = 4J"));
+      Bild.formel("#wert-lage", "\\text{exakt: } k_BT_c = 2{,}269\\,J");
+    },
+  });
+
+  document.getElementById("neu-mischen").addEventListener("click", () => {
+    Bild.stelle({ lauf: (lauf % 20) + 1 });
+  });
+
+  Erklaer.regler("temperatur", { titel: "$k_BT/J$", von: 0.5, bis: 6, wert: 2, schritt: 0.05 }, (v) => {
+    T = v;
+    ruhe = 20 * NS;
+    bild.neu();
+  });
+  Erklaer.regler("feld", { titel: "$\\mu B/J$", von: -1, bis: 1, wert: 0, schritt: 0.05 }, (v) => {
+    h = v;
+    ruhe = 20 * NS;
+    bild.neu();
+  });
+  Erklaer.regler("lauf", { titel: "Lauf", von: 1, bis: 20, wert: 1, schritt: 1 }, (v) => {
+    lauf = Math.round(v);
+    stillGemischt = false;
+    mische(false);
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>
