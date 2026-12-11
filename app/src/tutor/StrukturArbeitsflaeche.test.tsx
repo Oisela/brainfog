@@ -385,4 +385,40 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
 
     expect(werkstattCss).toMatch(/\.brett-el\.brett-rechnung\.cw-rechnung-wrap\s*\{[^}]*position:\s*relative/);
   });
+
+  it("hält verstecktes PDF-<canvas hidden> im Lösungsblatt komplett auf display: none (#1694)", () => {
+    const strukturCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    const loesungsblattCss = readFileSync(resolve(__dirname, "../brett/kacheln/loesungsblatt.css"), "utf8");
+    const style = document.createElement("style");
+    style.textContent = `[hidden] { display: none; } ${loesungsblattCss} ${strukturCss}`;
+    document.head.appendChild(style);
+    try {
+      const box = document.createElement("div");
+      box.className = "lb-angabe-bild sf-lb-ausschnitt";
+      const hiddenCanvas = document.createElement("canvas");
+      hiddenCanvas.hidden = true;
+      const visibleCanvas = document.createElement("canvas");
+      box.append(hiddenCanvas, visibleCanvas);
+      host.appendChild(box);
+
+      expect(getComputedStyle(hiddenCanvas).display).toBe("none");
+      expect(getComputedStyle(visibleCanvas).display).toBe("block");
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("spoilert das Ergebnis von Aufgabe 1a nicht in der sichtbaren Schritt-3-Überschrift (#1695)", async () => {
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+        />,
+      );
+    });
+    const karte = host.querySelector('[data-testid="uebung-loesungsblatt-1a"]')!;
+    const ueberschriften = [...karte.querySelectorAll(".lb-ueberschrift")].map((el) => el.textContent ?? "");
+    expect(ueberschriften.some((t) => t === "3. Ergebnis")).toBe(true);
+    expect(ueberschriften.join(" ")).not.toMatch(/56[,.]7|33[,.]3|Probe:/);
+  });
 });

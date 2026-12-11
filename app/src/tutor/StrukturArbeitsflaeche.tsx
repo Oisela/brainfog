@@ -338,7 +338,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
         {
           id: "1a-s3",
           art: "schritt",
-          titel: "3. Ergebnis (Probe: $56{,}7^\\circ + 33{,}3^\\circ = 90^\\circ$)",
+          titel: "3. Ergebnis",
           zeilen: [
             {
               id: "1a-z8",
@@ -1421,8 +1421,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   // modus === "mindmap": Echtes, unendliches, zoom- & bemalbares Lektions-Whiteboard mit allen 5 Spalten in voller Kachelgröße
   if (stand.modus === "mindmap") {
     const lektionItems: WbKachelItem[] = lektionKapitel.map((kap, idx) => {
-      const spalteX = idx < 3 ? 40 + idx * 540 : 300 + (idx - 3) * 580;
-      const spalteY = idx < 3 ? 40 : 620;
+      const spalteX = idx < 3 ? 40 + idx * 630 : 350 + (idx - 3) * 650;
+      const spalteY = idx < 3 ? 40 : 660;
       const hauptKachel = kap.kacheln.find((c) => c.vorlageKey !== "merken") ?? kap.kacheln[0];
       return {
         id: `lek-sp-${kap.nr}`,
@@ -1593,7 +1593,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         titel: "Mitte · Übung (Fertiges Lösungsblatt)",
         untertitel: "Aufgaben 1a → 1b → 2 komplett mit Übergängen & Rand-Notizen",
         gruppe: "mitte",
-        x: 590,
+        x: 690,
         y: 40,
         breite: 600,
         hervorgehoben: true,
@@ -1643,7 +1643,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         titel: "Rechts · Tafel-Graphen & Merken",
         untertitel: "Erklär-Graphen von der Tafel & G5-Notizen (volle Größe)",
         gruppe: "rechts",
-        x: 1250,
+        x: 1450,
         y: 40,
         breite: 490,
         oeffnenLabel: g5Gemerk > 0 ? "✓ Gemerkt (G5)" : "In G5 merken",

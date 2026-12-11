@@ -1118,13 +1118,20 @@
 .hans-kachel-kopf {
   flex: none;
   display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+.hans-kachel-kopf-oben {
+  min-height: var(--knopf-h-klein);
+  padding-left: calc(var(--knopf-h-klein) + var(--s2));
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  min-height: calc(var(--knopf-h-klein) + var(--s2));
-  padding: var(--s2) var(--s2) var(--s2) calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
-  background: var(--sheet);
-  border-bottom: 1px solid var(--rule);
+  flex-wrap: wrap;
 }
 .hans-kachel-titelgruppe {
   min-width: 0;
@@ -1144,7 +1151,9 @@
   white-space: nowrap;
 }
 .hans-kachel-titel {
+  display: block;
   min-width: 0;
+  padding-inline: var(--s1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
