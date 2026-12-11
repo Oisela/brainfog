@@ -90,7 +90,7 @@
   align-self: stretch;
   display: flex;
   align-items: center;
-  padding-bottom: 3px;
+  padding-bottom: var(--s-fein);
   border-bottom: 3px double var(--ink);
 }
 .brett-rz.ergebnis > .brett-rz-l {
