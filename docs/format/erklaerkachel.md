@@ -2,14 +2,14 @@
 
 Eine Erklärkachel ist eine [Tafel](tafeln.md) aus einem festen **Grundgerüst** `Erklaer`: eine HTML-Seite mit eingebauten Schritten, benannten Teilen, Reglern und einer Zeige-Schicht, die von außen kurze Befehle nimmt („Schritt 3“, „Kreis um `zylinder`“, „Regler `lambda` auf 2“). Die Vorbereitung einer Lektion baut zu jedem Punkt des Plans einen **Abschnitt** (Kachel, Drehbuch, Fragen, Formeln); die Lektion spielt ihn nur noch ab. Beschreibung und Testliste: [v0.8.9](../versionen/v0.8.9.md), Nachtrag „Die vorbereitete Lektion“. Muster: `docs/entwurf/v0.8.9/lektion-html/index.html`.
 
-Logik: `lern_core::erklaer` (Drehbuch, Probe, Abschnitte, Stand der Vorbereitung, Leser für `tafel.js`), Schreiben und Prüfen der Tafel in `lern_core::tafeln`. Das Grundgerüst im Rahmen baut H2 (`app/public/applet/erklaer.js`), die Vorlagen H3 (`crates/lern-core/src/erklaer/vorlagen/`), beide nur nach dieser Datei.
+Logik: `lern_core::erklaer` (Drehbuch, Probe, Abschnitte, Stand der Vorbereitung, Leser für `tafel.js`), Schreiben und Prüfen der Tafel in `lern_core::tafeln`. Das Grundgerüst im Rahmen baut H2 (`app/public/applet/erklaer.js`), die Vorlagen H3 (`crates/lern-core/src/erklaer/vorlagen/`), beide nur nach dieser Datei. Dazu kommen der [Zeichen-Baukasten `Bild`](#zeichen-baukasten-bild) (`app/public/applet/erklaer-bild.js`) und die [Bibliothek](#bibliothek) fertiger Kacheln (`crates/lern-core/src/erklaer/bibliothek/`), `lern_core::erklaer::bibliothek`.
 
 ## Die Tafel mit `geruest: 1`
 
 Ordner, Dateien, Größe, Frontmatter und alle Prüfungen sind die einer Tafel ([Tafeln](tafeln.md)). Dazu:
 
 - **Frontmatter:** `geruest: 1` (Zahl). Nur dann lädt der Rahmen das Grundgerüst, und nur dann gelten die Regeln unten. Ein anderer Wert ist ein Fehler („`geruest` ist 1.“). Eine Tafel ohne `geruest` ist eine gewöhnliche Tafel wie bisher.
-- **Schreiben:** `tafeln::neu` mit `Quelle::Geruest(html)`: freies HTML wie bei `Quelle::Html` (auch eine ganze Seite, Inline-Skripte kommen nach `tafel.js`). Eine Vorlage mit Daten gibt es für Erklärkacheln nicht; eine Vorlage aus H3 ist fertiges HTML, das der Tutor nimmt, ändert und als `Quelle::Geruest` schickt.
+- **Schreiben:** `tafeln::neu` mit `Quelle::Geruest(html)`: freies HTML wie bei `Quelle::Html` (auch eine ganze Seite, Inline-Skripte kommen nach `tafel.js`). Eine Vorlage mit Daten gibt es für Erklärkacheln nicht; eine Vorlage aus H3 ist fertiges HTML, das der Tutor nimmt, ändert und als `Quelle::Geruest` schickt, ebenso eine Kachel der [Bibliothek](#bibliothek).
 - `Tafel` (Liste, `tafeln::lesen`) trägt `geruest` (`1` oder `null`), damit die App weiß, dass sie das Grundgerüst lädt.
 
 ### Was der Kern beim Schreiben prüft und ändert
@@ -26,7 +26,7 @@ Alles aus [Tafeln, „Prüfen“](tafeln.md#prüfen), und für `tafel.js` statt 
 
 ## Vertrag des Grundgerüsts
 
-Die Seite des Tutors (`tafel.md` und `tafel.js`) spricht nur mit `Erklaer`, nie mit der App. Das Grundgerüst lädt der Rahmen vor `tafel.js` (nach KaTeX und dem Kit), nur bei `geruest: 1`.
+Die Seite des Tutors (`tafel.md` und `tafel.js`) spricht nur mit `Erklaer`, nie mit der App. Das Grundgerüst lädt der Rahmen vor `tafel.js` (nach KaTeX und dem Kit), nur bei `geruest: 1`, und gleich danach den [Zeichen-Baukasten `Bild`](#zeichen-baukasten-bild).
 
 ### Für die Seite
 
@@ -74,6 +74,37 @@ App → Kachel: `{typ: "probe", nr}`. Das Grundgerüst geht alle Schritte von 1 
 Zum Schluss `{typ: "probe_ende", nr, schritte, regler}` mit der Zahl der Schritte und je Regler `{name, von, bis}`. Danach steht die Kachel wieder auf Schritt 0.
 
 Die App (H5) lädt die Kachel dazu unsichtbar in der geplanten Größe (`breite`, `hoehe` aus `wb_probe_bitte`, sonst 960 × 540), sammelt die Meldungen und schreibt daraus `wb_probe` (unten). `ab` eines Teils ist der erste Schritt, in dem es in `teile` stand (0: schon vor Schritt 1). Kommt `probe_ende` nicht binnen 10 s, schreibt sie `wb_probe` mit dem Befund `{schritt: 0, text: "Die Probe kam nicht zurück (10 s)."}`.
+
+## Zeichen-Baukasten `Bild`
+
+`app/public/applet/erklaer-bild.js` und `erklaer-bild.css`. Der Rahmen lädt beide nur bei `geruest: 1`: das Skript nach `erklaer.js` und vor `tafel.js`, den Stil nach `erklaer.css` (`app/src/applet/rahmen.ts`). Der Baukasten ist kein zweiter Vertrag: Er braucht `Erklaer`, spricht nur darüber mit dem Grundgerüst und nimmt einer Seite das Zeichnen ab. Eine Seite, die gekoppelte Ansichten von Hand zeichnet, wird lang; mit ihm besteht sie fast nur aus ihrer Physik. `window.Bild` ist eingefroren und nicht überschreibbar. Eine Seite, die `Bild` nicht nutzt (jede Vorlage aus H3), läuft wie bisher.
+
+### Für die Seite
+
+- **Start:** `Bild.start(wo, {schritte, tempo, zeichne(g, t, dt)})` nimmt ein `<canvas>` (Selektor oder Element) und zeichnet es in der Schleife des Grundgerüsts (`Erklaer.jedesBild`), nie mit eigenem `requestAnimationFrame`. `zeichne` malt jedes Bild ganz neu. `t` ist die laufende Zeit in Sekunden, `dt` ihr Zuwachs seit dem letzten Bild (höchstens 0,1 s, mal `tempo`). `Bild.start` zeichnet sofort einmal: Der Zustand der Seite (Variablen, Startwerte) steht davor. Zurück kommt `{tempo, zeit, neu()}`: `tempo` ist der Faktor der Zeit (ohne Angabe 1, 0 hält an), `zeit` lässt sich setzen, `neu()` zeichnet sofort (in jeder Regler-Funktion). Ist in der App „Animationen“ aus (`bewegung: "aus"` im `init`), steht die Zeit (`dt` ist 0) und `g.still` ist `true`; gezeichnet wird trotzdem (Regler, Schritte, Probe). Eine Seite, die etwas über die Zeit aufbaut, zeigt dann gleich das fertige Bild.
+- **Schritte über Marken:** Das Grundgerüst zählt die Schritte an `data-schritt` in der Seite. Ein Schritt, der nur die Zeichnung ändert, hat kein eigenes Element. Darum legt `Bild.start` für jeden Schritt von 1 bis `schritte` eine leere Marke neben das Canvas (`<i class="bild-marke" data-schritt="n">`). An den Marken liest der Baukasten auch, auf welchem Schritt die Kachel steht: `g.schritt` und `g.ab(n)` (ab Schritt `n`). Beim Eintritt in jeden Schritt zeichnet er sofort neu (`Erklaer.bei`), denn die Probe schaut gleich danach hin.
+- **Teile im Bild:** `g.teil(name, {x, y, b, h})` in `zeichne` meldet eine Stelle in Pixeln des Canvas als Teil (`Erklaer.teil`), mindestens 12 × 12 px. Der Teil hat nur dann eine Stelle, wenn das letzte Bild ihn gemeldet hat und das Canvas in einem gezeigten Schritt liegt. So steht er in der Probe erst ab dem Schritt, in dem die Seite ihn zeichnet.
+- **Griffe:** `g.griff(name, x, y, {titel, farbe, zieh(px, py), schritt, klein})` in `zeichne` legt einen Punkt, den der Lernende bewegt: ein echter Knopf über dem Canvas (`aria-label` aus `titel`), mit der Maus oder dem Finger gezogen und mit den Pfeiltasten geschoben (je Druck `schritt` px, ohne Angabe 8, mit der Umschalttaste ein Viertel davon). `zieh` bekommt die neue Stelle in Pixeln des Canvas, auf das Canvas begrenzt, und setzt die Größe der Seite; danach zeichnet der Baukasten neu. Ein Griff, den das letzte Bild nicht gelegt hat, ist verborgen. Der Tutor stellt und liest nur Regler: Soll er stellen können, was der Lernende zieht, führt ein Regler mit (`Bild.stelle` im `zieh`).
+- **Formel und Zahlen:** `Bild.formel(wo, tex)` setzt unter dem Bild eine Formel mit den aktuellen Zahlen (KaTeX; neu gesetzt nur, wenn sich der Text geändert hat, denn sie läuft je Bild), `Bild.text(wo, s)` einen Satz mit Zahlen. `Bild.zahl(wert, stellen)` schreibt deutsch: Dezimalkomma, echtes Minus „−“, nie „−0“, ohne Angabe zwei Stellen. `Bild.zahlTex` schreibt dasselbe für eine Formel (`1{,}5`, Minus als `-`).
+- **Fertige Einstellungen:** Ein Knopf mit `data-fall='{"phi": 180}'` stellt die genannten Regler, im Skript `Bild.stelle({phi: 180})`. Gestellt wird über das `input`-Ereignis des Reglers: Seine Funktion läuft, und das Grundgerüst meldet den Wert (`stand`), als hätte der Lernende gezogen. Der Wert rastet dabei wie von Hand auf den `schritt` des Reglers. Der Knopf nennt den Fall, nie das Ergebnis.
+- **Auswahl:** `Bild.wahl(name, {titel, stufen, wert}, fn)` ist ein Regler des Grundgerüsts von 0 bis zur letzten Stufe in ganzen Schritten, der den Namen der Stufe zeigt statt der Zahl. `fn(i)` bekommt die Nummer der Stufe. Der Tutor stellt ihn mit der Nummer wie jeden Regler. Mindestens zwei Stufen.
+- **Zufall:** `Bild.zufall(start)` gibt `{gleich(), normal()}` mit festem Startwert: gleichverteilt in [0, 1) und normalverteilt um 0 mit Breite 1. Die Probe und jedes Bild zeigen so dieselbe Folge. Nie `Math.random`.
+- **Zeichnen:** `g` trägt die Größe des Canvas (`g.B`, `g.H` in px, `g.schmal` unter 620 px Breite), das Layout (`g.rand`, `g.spalten`, `g.zeilen`, `g.teilung`, `g.feld`; ein Rechteck ist `{x, y, b, h}`), Formen (`g.linie`, `g.pfeil`, `g.kreis`, `g.bogen`, `g.zug`, `g.rechteck`), Text (`g.text`, `g.marke` mit Index und Hochzahl, `g.legende`), Achsen und Kurven (`g.achsen` gibt `{X, Y, xVon, yVon, p}`, `g.kurve`), dazu `g.ausschnitt`, `g.deckkraft` und den 2D-Kontext `g.ctx`. Neben `g` gibt es `Bild.blass`, `Bild.misch`, `Bild.klemme` und `Bild.TAU`. Die Aufrufe im Einzelnen stehen im Leitfaden des Tutors (`erklaer::bibliothek::LEITFADEN`, „`Bild` in Kürze“) und in der Datei selbst.
+
+### Aussehen
+
+- **Klassen** (`erklaer-bild.css`): `bild-titel` (Überschrift; darin `bild-unter` für den Untertitel und `bild-faelle` für die Knöpfe der fertigen Einstellungen), `bild-flaeche` (das Feld um das Canvas: es nimmt, was Titel, Formel und Reglerleiste übrig lassen, mindestens 220 px hoch) und `bild-werte` (die Zeile unter dem Bild; darin `bild-formel` und die Sätze mit Zahlen). Der Baukasten selbst setzt `bild-seite` an `<html>` (die Seite füllt die Kachel), `bild-marke` (die Marken der Schritte, nicht zu sehen) und `bild-griff` (mit `klein` dazu `bild-griff-klein`). In einer niedrigen Kachel (bis 620 px Höhe, also bei der kleinen geplanten Größe 960 × 540) fallen Untertitel und Sätze weg; Bild, Formel und Regler bleiben. Eine Seite mit `Bild` braucht kein eigenes `<style>`.
+- **Farbrollen** (`g.F`): `blau` (`--x1`), `tuerkis` (`--x2`), `ocker` (`--x3`), `rot` (`--x4`), `violett` (`--x5`), `gruen` (`--ok`), `orange` (`--due`), `tinte` (`--ink`), `grau` (`--muted`) und `akzent` (`--accent`); für den Grund `papier` (`--paper`), `blatt` (`--sheet`), `feld` (`--faint`), `linie` (`--rule`) und `linieStark` (`--rule-stark`); dazu `dunkel` (ob das dunkle Thema gilt). Der Baukasten liest sie bei jedem Bild aus den Tokens der App, sie stimmen also in jeder Farbwelt und sofort nach einem Wechsel. Eine Größe hat eine Farbe, in allen Ansichten und in der Formel. Seinen Grund malt das Canvas selbst ganz in `papier`.
+
+## Bibliothek
+
+Fertige Erklärkacheln zu einzelnen Themen, gezeichnet mit `Bild`: `crates/lern-core/src/erklaer/bibliothek/<fach>/<key>.html`, im Kern `erklaer::bibliothek::BIBLIOTHEK` (je Kachel `key`, `fach`, `titel`, `beschreibung`, `html`; nach Fach, dann `key` sortiert). Die Vorlagen aus H3 sind Gerüste zum Ändern, eine Kachel der Bibliothek ist fertig.
+
+- **Eine Kachel** ist eine ganze Seite für `Quelle::Geruest`: oben ein Kommentar für den Tutor (Thema, Farben, Schritte, Gegenfälle, wie er sie nutzt), dann das Markup, dann ein `<script>`. Geplante Größe 1280 × 800; bei 960 × 540 bleibt sie lesbar.
+- **Schlüssel:** `key` ist der Dateiname ohne `.html` (`a-z`, `0-9`, `-`), über alle Fächer eindeutig und kein Schlüssel einer Vorlage, denn `erklaer_vorlagen` findet beide allein am `key`. `fach` ist der Ordner, `beschreibung` eine Zeile für den Tutor: was die Kachel zeigt und wofür sie taugt.
+- **Geprüft** (Tests in `erklaer/bibliothek.rs`): Jede Kachel besteht `tafeln::neu` mit `Quelle::Geruest` und `tafeln::pruefe` ohne Befund, hat `data-schritt`, `data-teil`, `Erklaer.regler(` und eine Formel in `$…$` und kein `\htmlClass`. Jede `.html` im Ordner steht in `BIBLIOTHEK`: Eine neue Kachel ist eine Datei und eine Zeile dort.
+- **Im Auftrag des Tutors:** `erklaer::vorlagen::kontext()` hängt nach den Vorlagen den Leitfaden an (`bibliothek::LEITFADEN`: wann er eine fertige Kachel nimmt, wie eine neue gebaut ist, `Bild` in Kürze) und den Index (`bibliothek::index()`: je Fach und Kachel eine Zeile „`key`: Titel“). Die Seiten selbst stehen nicht im Auftrag: Er geht mit jeder Vorbereitung hinaus, und eine Seite hat rund 18 kB.
+- **Holen:** `erklaer_vorlagen` ([Tutor-Werkzeuge](tutor-werkzeuge.md)) gibt ohne `key` neben den Vorlagen die Bibliothek als Liste (`key`, `fach`, `titel`, `beschreibung`) und mit `key` die ganze Seite einer Vorlage oder einer Kachel. Der Tutor schickt sie unverändert oder angepasst mit `erklaer_bauen`. Probe, Drehbuch und alle Regeln dieser Datei gelten für sie wie für jede Erklärkachel.
 
 ## Drehbuch
 
