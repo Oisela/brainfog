@@ -558,5 +558,16 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner-zeile\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
     expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner\s*\{[^}]*flex-direction:\s*column;/s);
   });
+
+  it("stapelt 3D-Gehirn-Grids bei <= 960 px sauber einspaltig ohne waagrechten Überlauf (800 px Split-Screen, AT1668)", () => {
+    const css = readFileSync(resolve(__dirname, "cortex-werkstatt.css"), "utf8");
+
+    expect(css).toMatch(/\.cw-c3d-hero\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.cw-c3d-bottom-grid\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.cw-c3d-hero\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.cw-c3d-bottom-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+    expect(css).toMatch(/\.cw-c3d-stage\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(css).toMatch(/\.cw-c3d-canvas\s*\{[^}]*max-width:\s*100%;/s);
+  });
 });
 
