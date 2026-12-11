@@ -577,6 +577,8 @@
   position: fixed;
   right: auto;
   min-width: 180px;
+  max-height: calc(100vh - var(--s3));
+  overflow-y: auto;
 }
 .explorer-kontext hr {
   width: 100%;

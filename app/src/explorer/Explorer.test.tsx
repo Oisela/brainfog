@@ -1132,4 +1132,48 @@ describe("Explorer", () => {
     expect(a.brettOeffnen).toHaveBeenCalledWith("B1");
     expect(geheZu).toHaveBeenCalledWith("tutor");
   });
+
+  it("flips and clamps the right-click context menu inside the viewport near the bottom/right edge (#1704)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/alt.md" ? { ...d, art: "notiz", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+
+    const origW = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origH = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList?.contains("explorer-kontext")) {
+        const height = this.querySelector('[role="menuitemradio"]') ? 360 : 140;
+        return { x: 0, y: 0, left: 0, top: 0, right: 190, bottom: height, width: 190, height, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    });
+
+    try {
+      await render(a);
+      await klick(knopf("T3"));
+
+      // Right-click near bottom-right corner on a filed note (with Art radios + Umbenennen): menu flips upward inside [8, 792].
+      await act(async () => {
+        knopf("alt.md")
+          .closest(".baum-zeile")!
+          .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 920, clientY: 740 }));
+      });
+      const m = wurzel.querySelector<HTMLElement>(".explorer-kontext")!;
+      expect(Number.parseFloat(m.style.top)).toBe(740 - 360);
+      expect(Number.parseFloat(m.style.top) + 360).toBeLessThanOrEqual(800 - 8);
+      expect(Number.parseFloat(m.style.left)).toBe(1000 - 190 - 8);
+
+      // Rename entry remains clickable after clamping.
+      await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((btn) => btn.textContent?.includes("Umbenennen"))!);
+      expect(wurzel.querySelector("[data-testid=baum-name]")).not.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      if (origW) Object.defineProperty(window, "innerWidth", origW);
+      if (origH) Object.defineProperty(window, "innerHeight", origH);
+    }
+  });
 });

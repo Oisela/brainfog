@@ -21,8 +21,9 @@ import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
 import { renderVorlagenKachelA } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
-import { hansKachelBus } from "./frei/hansKachelBus";
-import { strukturBus, type StrukturStand } from "./strukturBus";
+import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
+import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
+import { strukturBus, type StrukturStand, type UebernommeneKachel } from "./strukturBus";
 import { UebersichtsWhiteboard, type WbKachelItem, type WbKante } from "./UebersichtsWhiteboard";
 import "../gehirn/werkstatt/cortex-werkstatt.css";
 import "./struktur-flaeche.css";
@@ -639,6 +640,23 @@ function kachelFuer(key: string) {
     renderVorlagenKachelA(key, "B", 56) ??
     renderVorlagenKachelErweitert(key, "B", 56)
   );
+}
+
+function uebernommeneKachelInhalt(ex: UebernommeneKachel, g5Gemerk: number) {
+  const art: HansKachelArt | null =
+    ex.tafel?.art ??
+    (ex.vorlageKey.startsWith("tafel:") ? (ex.vorlageKey.slice("tafel:".length) as HansKachelArt) : null);
+  if (art) {
+    return (
+      <TafelKachelInhalt
+        kachel={{ id: ex.id, kurz: ex.titel, titel: ex.titel, art, html: ex.tafel?.html }}
+        g5Trigger={g5Gemerk}
+        initialWahl={ex.tafel?.mcWahl}
+        initialRegler={ex.tafel?.regler}
+      />
+    );
+  }
+  return kachelFuer(ex.vorlageKey);
 }
 
 const LIVE_VORLAGEN = [
@@ -1340,7 +1358,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                         <strong>{ex.titel}</strong>
                         <span className="sf-badge ok">{ex.quelleHinweis}</span>
                       </div>
-                      <div className="sf-kachel-box">{kachelFuer(ex.vorlageKey)}</div>
+                      <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk)}</div>
                     </article>
                   );
                 })}
@@ -1423,11 +1441,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     const lektionItems: WbKachelItem[] = lektionKapitel.map((kap, idx) => {
       const spalteX = idx < 3 ? 40 + idx * 630 : 350 + (idx - 3) * 650;
       const spalteY = idx < 3 ? 40 : 660;
+      const extras = stand.uebernommen[idx] ?? [];
+      const gesamtKacheln = kap.kacheln.length + extras.length;
+      const spaltenTitel =
+        extras.length > 0 ? kap.titel.replace(/\(\d+\s+Kacheln\)/, `(${gesamtKacheln} Kacheln)`) : kap.titel;
       const hauptKachel = kap.kacheln.find((c) => c.vorlageKey !== "merken") ?? kap.kacheln[0];
       return {
         id: `lek-sp-${kap.nr}`,
-        titel: kap.titel,
-        untertitel: `${kap.kacheln.length} echte Kacheln · Spalte ${kap.nr} / ${lektionKapitel.length}`,
+        titel: spaltenTitel,
+        untertitel: `${gesamtKacheln} echte Kacheln · Spalte ${kap.nr} / ${lektionKapitel.length}`,
         gruppe: "spalte",
         x: spalteX,
         y: spalteY,
@@ -1441,6 +1463,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               {kap.kacheln.map((c) => (
                 <span key={c.id} className="sf-pille">
                   {c.titel}
+                </span>
+              ))}
+              {extras.map((ex) => (
+                <span key={ex.id} className="sf-pille sf-pille-uebernommen" title={ex.quelleHinweis}>
+                  {ex.titel}
                 </span>
               ))}
             </div>

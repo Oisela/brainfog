@@ -9,6 +9,7 @@ import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
 
@@ -215,7 +216,12 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       </div>
       {menue && (
         // The same menu as on a file in Dateien (explorer.css), so a right click looks alike everywhere.
-        <div className="explorer-menue explorer-kontext" role="menu" aria-label={t(`Menü für ${menue.w.titel}`, `Menu for ${menue.w.titel}`)} style={{ left: menue.x, top: menue.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <KontextMenue
+          x={menue.x}
+          y={menue.y}
+          ariaLabel={t(`Menü für ${menue.w.titel}`, `Menu for ${menue.w.titel}`)}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             role="menuitem"
@@ -277,7 +283,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           >
             <SymbolBild name="papierkorb" /> {menue.sicher ? t("Wirklich löschen?", "Really delete?") : t("Löschen", "Delete")}
           </button>
-        </div>
+        </KontextMenue>
       )}
       {/* The workshop places at the very bottom, apart from the history (8. 12.). */}
       {orte}
