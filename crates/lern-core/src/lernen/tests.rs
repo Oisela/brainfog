@@ -731,7 +731,12 @@ fn the_line_appears_after_four_minutes_also_without_hints() {
     assert!(l.aktion(Aktion::HaengerWahl { wahl }, s(242)).is_err());
     let wahl = Wahl::Parken;
     let stand = l.aktion(Aktion::HaengerWahl { wahl }, s(243)).unwrap();
-    assert_eq!(stand.ansicht.schritte.last().unwrap().id, "s-abschluss");
+    assert_eq!(stand.ansicht.phase, Phase::Kernaussage);
+    assert!(stand
+        .ansicht
+        .schritte
+        .iter()
+        .all(|schritt| schritt.id != "s-abschluss"));
 }
 
 #[test]

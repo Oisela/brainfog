@@ -46,4 +46,9 @@ describe("bottom space of the lesson player", () => {
     expect(block999).toMatch(/\.spieler-feld\s*\{[^}]*position:\s*sticky;/s);
     expect(block999).toMatch(/iframe\s*\{[^}]*min-height:\s*440px;/s);
   });
+
+  it("reserves right padding on .spieler-schritte so text and KaTeX clear the scrollbar (#1719)", () => {
+    const css = readFileSync("src/lernen/lernen.css", "utf8");
+    expect(css).toMatch(/\.spieler-schritte\s*\{[^}]*padding-right:\s*var\(--s3\);/s);
+  });
 });

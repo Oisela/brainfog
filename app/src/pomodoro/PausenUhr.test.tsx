@@ -254,4 +254,39 @@ describe("PausenUhr in the shell", () => {
     expect(document.body.querySelector(".timer-feld")).not.toBeNull();
     await act(async () => feld!.querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
   });
+
+  it("resets invalid Pomodoro duration inputs (0, -5, empty) back to current store lengths on blur (#1757)", async () => {
+    await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
+    await act(async () => wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!.click());
+    const feld = document.body.querySelector<HTMLElement>(".timer-feld")!;
+    const pomo = [...feld.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === "Pomodoro")!;
+    await act(async () => pomo.click());
+
+    const inputs = [...feld.querySelectorAll<HTMLInputElement>('.timer-laengen input[type="number"]')];
+    const [arbeitInput, pauseInput] = inputs;
+    const tippe = (inp: HTMLInputElement, val: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(inp, val);
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const unscharf = (inp: HTMLInputElement) =>
+      act(async () => {
+        inp.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      });
+
+    for (const ungueltig of ["0", "-5", ""]) {
+      await tippe(arbeitInput, ungueltig);
+      await unscharf(arbeitInput);
+      expect(arbeitInput.value).toBe("25");
+    }
+    await tippe(pauseInput, "0");
+    await unscharf(pauseInput);
+    expect(pauseInput.value).toBe("5");
+    // Enter on invalid input resets too without mutating the store.
+    await tippe(pauseInput, "-3");
+    await act(async () => {
+      pauseInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(pauseInput.value).toBe("5");
+  });
 });

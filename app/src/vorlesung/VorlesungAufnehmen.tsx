@@ -16,17 +16,27 @@ const ZEILE: MarkerWas[] = ["notiz", "todo", "idee"];
  * start. The very first time a single notice about the lecturer's consent comes before it. While a
  * recording runs the button leads back to its window instead.
  */
-export function VorlesungAufnehmen({ fach, fachTitel }: { fach: string; fachTitel: string }) {
+export function VorlesungAufnehmen({
+  fach,
+  fachTitel,
+  onDatei,
+}: {
+  fach: string;
+  fachTitel: string;
+  onDatei?: () => void;
+}) {
   const laeuft = useSyncExternalStore(vorlesungAufnahme.abonniere, () => !!vorlesungAufnahme.zustand().stand);
   const [offen, setOffen] = useState(false);
   const [gelesen, setGelesen] = useState(() => lies(EINVERSTAENDNIS_KEY) === "ja");
   const [titel, setTitel] = useState<string | null>(null);
+  const [quelle, setQuelle] = useState<"mikro" | "datei">("mikro");
   const [startet, setStartet] = useState(false);
 
   useEffect(() => {
     if (!offen) return;
     let da = true;
     setTitel(null);
+    setQuelle("mikro");
     vorlesungAufnahme.vorschlag(fach).then(
       (t) => da && setTitel(t),
       () => {},
@@ -37,6 +47,11 @@ export function VorlesungAufnehmen({ fach, fachTitel }: { fach: string; fachTite
   }, [offen, fach]);
 
   async function starte() {
+    if (quelle === "datei" && onDatei) {
+      setOffen(false);
+      onDatei();
+      return;
+    }
     setStartet(true);
     await vorlesungAufnahme.start(fach);
     setStartet(false);
@@ -81,13 +96,13 @@ export function VorlesungAufnehmen({ fach, fachTitel }: { fach: string; fachTite
           <fieldset className="vl-quellen">
             <legend className="etikett">Quelle</legend>
             <label className="vl-quelle">
-              <input type="radio" name="vl-quelle" defaultChecked />
+              <input type="radio" name="vl-quelle" checked={quelle === "mikro"} onChange={() => setQuelle("mikro")} />
               <span>
                 <b>Mikro</b>
                 <span className="gedaempft klein">im Hörsaal</span>
               </span>
             </label>
-            {/* The other two sources follow with their own cards; shown so he knows they come. */}
+            {/* PC-Ton follows with its own card; Datei opens the existing file picker when wired. */}
             <label className="vl-quelle" aria-disabled="true">
               <input type="radio" name="vl-quelle" disabled />
               <span>
@@ -95,11 +110,17 @@ export function VorlesungAufnehmen({ fach, fachTitel }: { fach: string; fachTite
                 <span className="gedaempft klein">Moodle, Browser · kommt noch</span>
               </span>
             </label>
-            <label className="vl-quelle" aria-disabled="true">
-              <input type="radio" name="vl-quelle" disabled />
+            <label className="vl-quelle" aria-disabled={!onDatei || undefined}>
+              <input
+                type="radio"
+                name="vl-quelle"
+                disabled={!onDatei}
+                checked={quelle === "datei"}
+                onChange={() => onDatei && setQuelle("datei")}
+              />
               <span>
                 <b>Datei</b>
-                <span className="gedaempft klein">mp3, mp4 · kommt noch</span>
+                <span className="gedaempft klein">{onDatei ? "mp3, mp4, wav …" : "mp3, mp4 · kommt noch"}</span>
               </span>
             </label>
           </fieldset>
@@ -108,7 +129,7 @@ export function VorlesungAufnehmen({ fach, fachTitel }: { fach: string; fachTite
               Abbrechen
             </button>
             <button type="button" className="primaer" data-testid="vorlesung-starten" disabled={startet} onClick={() => void starte()}>
-              Aufnahme starten
+              {quelle === "datei" ? "Datei wählen" : "Aufnahme starten"}
             </button>
           </div>
         </Dialog>

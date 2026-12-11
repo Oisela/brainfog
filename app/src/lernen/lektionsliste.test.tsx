@@ -202,6 +202,19 @@ describe("Lektionsliste", () => {
     expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(4);
     v.weg();
   });
+
+  it("marks completed lesson rows with a checkmark without altering the title button text (#1719)", async () => {
+    const fertig: LektionKurz = { ...lektion("L-OK", "Erledigte Lektion", "T-GITTER"), abgeschlossen: true };
+    const offen: LektionKurz = lektion("L-OFFEN", "Offene Lektion", "T-MILLER");
+    const v = await zeige(<Lektionsliste {...leer} liste={[fertig, offen]} />);
+    const zeilen = [...v.wurzel.querySelectorAll(".lektion-zeile")];
+    const erledigtZeile = zeilen.find((z) => z.textContent?.includes("Erledigte Lektion"))!;
+    const offenZeile = zeilen.find((z) => z.textContent?.includes("Offene Lektion"))!;
+    expect(erledigtZeile.querySelector("button.lektion-zeile-titel")?.textContent).toBe("Erledigte Lektion");
+    expect(erledigtZeile.querySelector(".lektion-zeile-erledigt")?.textContent).toBe("✓");
+    expect(offenZeile.querySelector(".lektion-zeile-erledigt")).toBeNull();
+    v.weg();
+  });
 });
 
 describe("StartWahl", () => {

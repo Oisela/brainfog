@@ -75,6 +75,7 @@
 }
 .spieler-schritte {
   grid-area: schritte;
+  padding-right: var(--s3);
 }
 .spieler-feld {
   grid-area: feld;
@@ -698,6 +699,10 @@ button.lektion-zeile-titel:hover {
   display: inline-flex;
   align-items: baseline;
   gap: var(--s2);
+}
+.lektion-zeile-erledigt {
+  color: var(--status-geloest);
+  font-weight: 600;
 }
 /* Renaming stays quiet: the pencil shows on hover or keyboard focus of the row. */
 button.lektion-stift {

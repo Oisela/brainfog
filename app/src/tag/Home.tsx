@@ -524,6 +524,9 @@ export function HomeHeute({
   const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
   useEffect(() => setKwPlatz(document.getElementById("home-kw-platz")), []);
   useEffect(() => {
+    if (ansicht === "monat") setKw(null);
+  }, [ansicht]);
+  useEffect(() => {
     if (fristTag) fristUntenRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [fristTag]);
 
@@ -828,7 +831,16 @@ export function HomeHeute({
       {kwPlatz &&
         wochen.length > 0 &&
         createPortal(
-          <select className="home-kw-wahl" aria-label="Kalenderwoche wählen" value={kw ?? kommend[0]?.ab ?? ""} onChange={(e) => setKw(e.target.value === kommend[0]?.ab ? null : e.target.value)}>
+          <select
+            className="home-kw-wahl"
+            aria-label="Kalenderwoche wählen"
+            value={ansicht === "monat" ? (kw ?? "") : (kw ?? kommend[0]?.ab ?? "")}
+            onChange={(e) => {
+              const wert = e.target.value;
+              setKw(wert === "" || (ansicht === "woche" && wert === kommend[0]?.ab) ? null : wert);
+            }}
+          >
+            {ansicht === "monat" && <option value="">Alle Wochen</option>}
             {wochen.map((w) => (
               <option key={w.ab} value={w.ab}>
                 KW {kwNr(w.ab)} · {wochenText(w.ab)}

@@ -466,7 +466,7 @@
   font-size: var(--t-l);
   font-weight: 600;
 }
-/* The collapse toggle belongs only to the side column in "Dateien" (>= 1000 px). */
+/* The collapse toggle belongs only to the side column in "Dateien" (>= 760 px). */
 .hans-spalte-knopf {
   display: none;
 }
@@ -486,7 +486,7 @@
   }
 }
 /* Side tutor: every symbol in one small row above the field, the field below it (3. 12.). */
-@media (min-width: 1000px) {
+@media (min-width: 760px) {
   .shell:has(> .hans-unten.hans-seite) .hans-eingabe {
     justify-content: flex-start;
     gap: var(--s-fein);

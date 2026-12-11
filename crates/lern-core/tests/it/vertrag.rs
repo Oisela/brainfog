@@ -145,8 +145,7 @@ fn spiele_mit(vault: &Vault, auswahl: &[Value]) {
         json!({"art": "selbstvergleich", "richtig": true}),
     );
     tu(l, &mut t, json!({"art": "weiter"}));
-    // s-abschluss, then the key statement
-    tu(l, &mut t, json!({"art": "weiter"}));
+    // Empty s-abschluss is skipped straight to the key statement.
     tu(
         l,
         &mut t,
@@ -519,8 +518,8 @@ fn heute_sees_the_finished_session() {
     let letzte = h.letzte_sitzung.expect("last session");
     assert_eq!(letzte.lektion, LEKTION);
     assert!(letzte.fertig);
-    // Six steps, but A skips s-wette.
-    assert_eq!(letzte.schritte_erreicht, 5);
+    // Six steps, A skips s-wette and the empty closing step s-abschluss.
+    assert_eq!(letzte.schritte_erreicht, 4);
     assert_eq!(h.tage_seit_letzter_lernsitzung, Some(0));
 }
 

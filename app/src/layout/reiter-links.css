@@ -425,8 +425,9 @@
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-spalte-zu > .hans-spalte-knopf:hover {
   opacity: 1;
 }
-/* Keep the collapsed edge tab clear of the folder arrows in Dateien in both densities. */
-.shell:has(> .reiter-links.reiter-zu) .explorer-baum {
+/* Keep the collapsed edge tab clear of the folder arrows in Dateien and Plan content in both densities. */
+.shell:has(> .reiter-links.reiter-zu) .explorer-baum,
+.shell:has(> .reiter-links.reiter-zu) .ansicht.heute > :is(.plan, .plan-tutor) {
   padding-left: calc(var(--reiter-klapp-breite) + var(--s2));
 }
 .shell:has(> .reiter-links.reiter-zu) .kopf-orte[data-bereich="werkstatt"] {

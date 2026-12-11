@@ -456,7 +456,7 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     // Year view uses the same centred chain container as the week view (NO5b).
     expect(abschnitt("home-woche").querySelector(".home-woche-kette .lichterkette")).toBeTruthy();
     const wochen = abschnitt("home-woche").querySelectorAll(".lk-licht");
-    expect(wochen.length).toBe(wahl.options.length);
+    expect(wochen.length).toBe([...wahl.options].filter((o) => o.value).length);
     await act(async () => wochen[wochen.length - 1].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Woche").click());
     expect(knopfIn(abschnitt("home-woche"), "Alle Wochen")).toBeTruthy();
@@ -671,5 +671,60 @@ describe("Home: Fristen-Detail & + Frist scrollen in den sichtbaren Bereich (#16
     } finally {
       Element.prototype.scrollIntoView = origScroll;
     }
+  });
+});
+
+describe("Home: Jahresplanung-Reset und KW-Auswahl (#1755)", () => {
+  it("resets selected week when switching to Jahresplanung and lets picking the current week explicitly", async () => {
+    basisZustand();
+    mitPlan();
+    await zeige();
+    const wahl = () => wurzel.querySelector<HTMLSelectElement>(".heute-kopf .home-kw-wahl")!;
+
+    // (a) Pick a non-current week in Week view ("2026-12-14"), then switch to Jahresplanung:
+    // must reset kw to null ("Alle Wochen") and show the full chain.
+    await act(async () => {
+      wahl().value = "2026-12-14";
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(wahl().value).toBe("2026-12-14");
+    await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="reiter-monat"]')!.click());
+    expect(wahl().value).toBe("");
+    expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeTruthy();
+
+    // (b1) From "Alle Wochen" (""), current week ("2026-12-07") is NOT pre-selected, so picking it
+    // fires change and opens that single week instead of staying on "Alle Wochen".
+    expect(wahl().value).not.toBe("2026-12-07");
+    await act(async () => {
+      wahl().value = "2026-12-07";
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(wahl().value).toBe("2026-12-07");
+    expect(knopfIn(abschnitt("home-woche"), "Alle Wochen")).toBeTruthy();
+    expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeNull();
+    expect(abschnitt("home-woche").querySelector('[data-woche="2026-12-07"]')).toBeTruthy();
+
+    // (b2) Selecting another week ("2026-12-14") and then picking current week ("2026-12-07")
+    // opens "2026-12-07" instead of jumping to "Alle Wochen".
+    await act(async () => {
+      wahl().value = "2026-12-14";
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(abschnitt("home-woche").querySelector('[data-woche="2026-12-14"]')).toBeTruthy();
+    await act(async () => {
+      wahl().value = "2026-12-07";
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(wahl().value).toBe("2026-12-07");
+    expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeNull();
+    expect(abschnitt("home-woche").querySelector('[data-woche="2026-12-07"]')).toBeTruthy();
+
+    // Selecting "" ("Alle Wochen") returns to Jahresplanung.
+    await act(async () => {
+      wahl().value = "";
+      wahl().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(wahl().value).toBe("");
+    expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeTruthy();
   });
 });

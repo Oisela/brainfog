@@ -553,7 +553,7 @@ export function FachAnsicht({
         )}
       </nav>
 
-      {!bearbeiten && !fach.gebiet && <VorlesungAufnehmen fach={fach.id} fachTitel={fach.titel} />}
+      {!bearbeiten && !fach.gebiet && <VorlesungAufnehmen fach={fach.id} fachTitel={fach.titel} onDatei={() => void datei.waehle()} />}
 
       {bearbeiten ? (
         <div className="fach-bearbeiten">
@@ -609,7 +609,7 @@ export function FachAnsicht({
         <header>
           <h1>{fach.titel}</h1>
           {fach.pausiert && <p className="klein gedaempft">pausiert</p>}
-          <FachKopf fach={fach} version={version + kopfStand} />
+          <FachKopf fach={fach} version={version + blattStand + kopfStand} />
         </header>
       )}
 
