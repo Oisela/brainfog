@@ -162,6 +162,34 @@ describe("Blätter", () => {
     await ende();
   });
 
+  it("resolves topic ULIDs in part chips to readable topic names like Altprüfungen (#1696)", async () => {
+    const ulid = "01M9JYABV9EJKJXE4VGMDT9FQJ";
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[
+          blatt({
+            teile: [
+              teil("1.1", { themen: [ulid] }),
+              teil("1.2", { themen: ["UNBEKANNTE_ID"] }),
+            ],
+          }),
+        ]}
+        themen={[
+          { id: ulid, titel: "Born-Regel und Messung", kapitel: 1, nr: "1" },
+          { id: "T2", titel: "Ohne Kapitel", kapitel: null, nr: "2" },
+        ]}
+        offen="B1"
+        onOffen={() => {}}
+        onLektion={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const chips = [...wurzel.querySelectorAll(".teil-zeile .chip")].map((c) => c.textContent);
+    expect(chips).toEqual(["1.1 Born-Regel und Messung", "UNBEKANNTE_ID"]);
+    expect(wurzel.textContent).not.toContain(ulid);
+    await ende();
+  });
+
   it("offers help as a ladder, the own approach first and the tutor last", async () => {
     const { wurzel, ende } = await zeige(
       <Blaetter

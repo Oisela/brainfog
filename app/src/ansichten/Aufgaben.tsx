@@ -4,7 +4,7 @@ import { Formeltext } from "../markdown/Formeltext";
 import type { SteuerZiel, Uebung } from "../steuerung/api";
 import { useZielOeffnen } from "../steuerung/ziel";
 import { Blaetter } from "./Blaetter";
-import { nieGefragt, themaNummer } from "./faecher-darstellung";
+import { nieGefragt, themaNummer, themenNamen } from "./faecher-darstellung";
 import { artText, datumText, einschaetzungText, punkteText } from "./pruefungen-darstellung";
 
 interface Props {
@@ -40,11 +40,7 @@ export function Aufgaben({
   const pruefungen = (daten?.pruefungen ?? []).filter(
     (p) => p.art !== "ki_probe" && p.art !== "uebung" && p.teilaufgaben && p.teilaufgaben.length > 0,
   );
-  const titelVon = new Map<string, string>();
-  for (const t of fach.themen) {
-    titelVon.set(t.id.toLowerCase(), `${themaNummer(t)} ${t.titel}`.trim());
-    titelVon.set(t.titel.toLowerCase(), `${themaNummer(t)} ${t.titel}`.trim());
-  }
+  const titelVon = themenNamen(fach.themen);
   const gefragt = pruefungen.flatMap((p) => p.teilaufgaben!.flatMap((a) => a.themen));
   const nie = pruefungen.length > 0 ? nieGefragt(fach.themen, gefragt) : [];
 
@@ -53,6 +49,7 @@ export function Aufgaben({
       {blaetter.length > 0 && (
         <Blaetter
           blaetter={blaetter}
+          themen={fach.themen}
           offen={blattOffen}
           onOffen={onBlattOffen}
           onLektion={(l, t) => onLektion(l, t, null)}

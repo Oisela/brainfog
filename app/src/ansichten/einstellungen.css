@@ -239,11 +239,6 @@
   font-size: var(--t-m);
   margin-left: auto;
 }
-.zeile-knoepfe {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
 .geraet-feld {
   width: 12em;
 }

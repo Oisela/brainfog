@@ -51,6 +51,11 @@
 .lesetext li > p {
   margin: 0;
 }
+.lesetext ul:has(> li > input[type="checkbox"]),
+.lesetext ul:has(> li > p > input[type="checkbox"]) {
+  list-style: none;
+  padding-left: var(--s2);
+}
 
 .lesetext blockquote {
   padding-left: var(--s4);

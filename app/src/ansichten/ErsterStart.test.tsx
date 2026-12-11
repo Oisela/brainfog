@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -161,5 +162,26 @@ describe("Claude verbinden", () => {
     expect(wurzel.querySelector("[aria-labelledby=es-abo]")).toBeNull();
     await klick("Fertig");
     expect(onFertig).toHaveBeenCalledWith([], false);
+  });
+
+  it("lays out the API key field and Hinterlegen button with flex gap on cold start without einstellungen.css (#1688)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/design/base.css", "src/ansichten/erster-start.css"]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      const v = { lesen: async () => ausAlt } as unknown as VerbindungenApi;
+      await render(<ErsterStart seite={3} api={api({})} verbindungen={v} onFertig={vi.fn()} />);
+      const form = wurzel.querySelector<HTMLFormElement>('section[aria-labelledby="es-api"] form.zeile-knoepfe')!;
+      expect(form).not.toBeNull();
+      expect(getComputedStyle(form).display).toBe("flex");
+      expect(getComputedStyle(form).gap).not.toBe("");
+      const fuss = wurzel.querySelector<HTMLElement>(".es-fuss.zeile-knoepfe")!;
+      expect(getComputedStyle(fuss).display).toBe("flex");
+      expect(getComputedStyle(fuss).gap).not.toBe("");
+    } finally {
+      stil.remove();
+    }
   });
 });

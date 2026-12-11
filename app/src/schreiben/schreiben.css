@@ -159,10 +159,17 @@
 .coach-legende {
   flex: none;
 }
-/* `display: contents`: count and demand are items of the line, so only the demand gives way and
-   the count never runs into "Marken". */
+/* Inline-flex keeps count and demand together without negative margins that overlap neighbours on wrap. */
 .coach-woerter {
-  display: contents;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.coach-woerter > :first-child {
+  flex: none;
 }
 .coach-meldung > *,
 .coach-verlangt,
@@ -173,9 +180,6 @@
 }
 .coach-meldung > * {
   flex: 0 1 auto;
-}
-.coach-verlangt {
-  margin-left: calc(var(--s2) - var(--s4));
 }
 @media (max-width: 1099px) {
   .coach-zeile {

@@ -577,12 +577,18 @@
   text-align: center;
   gap: var(--s2);
 }
-.tag-ruhe-weiter {
+button.verweis.tag-ruhe-weiter {
   margin-top: var(--s4);
   font-size: var(--t-s);
-  color: inherit;
-  opacity: 0.72;
+  color: var(--muted);
 }
-.tag-ruhe-weiter:hover {
+button.verweis.tag-ruhe-weiter:hover {
+  color: inherit;
+}
+:root:not([data-theme="dunkel"]) .tag-nacht button.verweis.tag-ruhe-weiter {
+  color: var(--paper);
+  opacity: 0.82;
+}
+:root:not([data-theme="dunkel"]) .tag-nacht button.verweis.tag-ruhe-weiter:hover {
   opacity: 1;
 }

@@ -67,6 +67,17 @@ export function themaNummer(t: Pick<ThemaKern, "kapitel" | "nr">): string {
   return t.nr ?? "";
 }
 
+/** Case-insensitive lookup from topic ID or title to `"<nr> <titel>"` for topic chips. */
+export function themenNamen(themen: readonly Pick<ThemaKern, "id" | "titel" | "kapitel" | "nr">[]): Map<string, string> {
+  const titelVon = new Map<string, string>();
+  for (const t of themen) {
+    const text = `${themaNummer(t)} ${t.titel}`.trim();
+    titelVon.set(t.id.toLowerCase(), text);
+    titelVon.set(t.titel.toLowerCase(), text);
+  }
+  return titelVon;
+}
+
 export interface Kapitel<T extends Pick<ThemaKern, "kapitel" | "kapitel_titel">> {
   /** Stable key for tabs: the chapter number, or "ohne". */
   schluessel: string;

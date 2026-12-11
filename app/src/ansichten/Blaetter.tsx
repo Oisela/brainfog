@@ -15,6 +15,7 @@ import { Formeltext } from "../markdown/Formeltext";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { Bearbeitfeld } from "./Bearbeiten";
 import { abgabeText, nachAufgabe, standWort, uebungWort } from "./blatt-darstellung";
+import { themenNamen, type ThemaKern } from "./faecher-darstellung";
 import { blattZweckSetzen, notationSetzen, uebungZweckSetzen } from "../cortex/fachApi";
 import type { FachZeile } from "../../../typen/FachZeile";
 import type { Zweck } from "../../../typen/Zweck";
@@ -147,6 +148,7 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
 function TeilZeile({
   blatt,
   teil,
+  titelVon,
   onLektion,
   onGeaendert,
   uebung,
@@ -154,6 +156,7 @@ function TeilZeile({
 }: {
   blatt: Blatt;
   teil: BlattTeil;
+  titelVon: ReadonlyMap<string, string>;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung?: boolean;
@@ -205,7 +208,7 @@ function TeilZeile({
         {teil.abgabe && <span className="klein gedaempft">{abgabeText(teil.abgabe, teil.abgabe_ab)}</span>}
         {teil.themen.map((t) => (
           <span key={t} className="chip">
-            {t}
+            {titelVon.get(t.trim().toLowerCase()) ?? t}
           </span>
         ))}
       </span>
@@ -309,12 +312,14 @@ function AufgabenKaestchen({ teile }: { teile: readonly BlattTeil[] }) {
 /** The sheet opened: its deadlines stay editable, its parts carry where they stand. */
 function BlattOffen({
   blatt,
+  titelVon,
   onLektion,
   onGeaendert,
   uebung,
   teil,
 }: {
   blatt: Blatt;
+  titelVon: ReadonlyMap<string, string>;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung: { nr: string } | null;
@@ -367,6 +372,7 @@ function BlattOffen({
               key={t.nr === uebung?.nr ? "uebung-" + t.nr : t.nr}
               blatt={blatt}
               teil={t}
+              titelVon={titelVon}
               onLektion={onLektion}
               onGeaendert={onGeaendert}
               uebung={t.nr === uebung?.nr}
@@ -476,6 +482,7 @@ export function BlattNeu({
 /** The sheets of a subject in chapter order, with their existing details below the cards. */
 export function Blaetter({
   blaetter,
+  themen = [],
   kapitel = [{ titel: "", blaetter }],
   offen,
   onOffen,
@@ -484,6 +491,8 @@ export function Blaetter({
   teil,
 }: {
   blaetter: readonly Blatt[];
+  /** Topics of the subject so part chips show readable names instead of raw topic IDs. */
+  themen?: readonly Pick<ThemaKern, "id" | "titel" | "kapitel" | "nr">[];
   kapitel?: readonly { titel: string; blaetter: readonly Blatt[] }[];
   offen: string | null;
   onOffen: (blatt: string | null) => void;
@@ -492,6 +501,7 @@ export function Blaetter({
   /** The part (`nr`) of the open sheet a jump named. */
   teil?: string | null;
 }) {
+  const titelVon = themenNamen(themen);
   return (
     <section className="blaetter" aria-labelledby="blaetter-titel" data-testid="blaetter">
       <h3 id="blaetter-titel">
@@ -510,6 +520,7 @@ export function Blaetter({
               <BlattKachel
                 key={b.id}
                 blatt={b}
+                titelVon={titelVon}
                 offen={offen === b.id}
                 onOffen={() => onOffen(b.id)}
                 onUmschalten={() => onOffen(offen === b.id ? null : b.id)}
@@ -527,6 +538,7 @@ export function Blaetter({
 
 function BlattKachel({
   blatt,
+  titelVon,
   offen,
   onOffen,
   onUmschalten,
@@ -535,6 +547,7 @@ function BlattKachel({
   teil,
 }: {
   blatt: Blatt;
+  titelVon: ReadonlyMap<string, string>;
   offen: boolean;
   onOffen: () => void;
   onUmschalten: () => void;
@@ -674,7 +687,7 @@ function BlattKachel({
         {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
       </article>
       {offen && (
-        <BlattOffen blatt={blatt} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
+        <BlattOffen blatt={blatt} titelVon={titelVon} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
       )}
       {pdf && (
         <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>

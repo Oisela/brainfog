@@ -13,6 +13,7 @@ import {
   type ZumVerbessern,
   type ZumVerbessernSeite,
 } from "./fachApi";
+import "./fach.css";
 
 // "Karten" (0.8.20, S5; docs/entwurf/v0.8.20/semesterplan/index.html, "Karten"): what is due
 // today, the cards he marked to improve with the tutor's new versions, and the list behind three
@@ -184,7 +185,7 @@ export function FachKarten({
       </p>
 
       {markiert.length > 0 && (
-        <section className="vorschlag stapel" aria-labelledby={`verbessern-${fachId}`}>
+        <section className="karte verbessern-kasten stapel" aria-labelledby={`verbessern-${fachId}`}>
           <h3 id={`verbessern-${fachId}`}>
             {markiert.length === 1 ? "1 Karte zum Verbessern" : `${markiert.length} Karten zum Verbessern`}{" "}
             <span className="klein gedaempft">· von dir beim Lernen markiert</span>
