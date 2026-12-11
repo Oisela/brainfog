@@ -145,17 +145,19 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
   }, []);
   const orte = useOrte(svg, zeiger, kisten, elemente, da);
   // E3: a term shown lights up the slider of the same name in every graph; E4: a slider is moved.
-  const [gekoppelt, setGekoppelt] = useState<Kiste[]>([]);
+  const [gekoppelt, setGekoppelt] = useState<{ k: Kiste; farbe?: string }[]>([]);
   useLayoutEffect(() => {
     const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
     if (!da || !welt) return;
-    const namen = zeiger.flatMap((z) => (z.art === "zeigen" && z.stelle.marke ? [z.stelle.marke.slice(2)] : []));
+    // In the colour of its term: the same thing, the same colour (rule 6).
+    const namen = new Map(zeiger.flatMap((z) => (z.art === "zeigen" && z.stelle.marke ? [[z.stelle.marke.slice(2), farbe(z.farbe)] as const] : [])));
     setGekoppelt(
       [...welt.querySelectorAll<HTMLInputElement>(".brett-graph-regler input")]
-        .filter((i) => namen.includes(i.getAttribute("aria-label") ?? ""))
+        .filter((i) => namen.has(i.getAttribute("aria-label") ?? ""))
         .flatMap((i) => {
           const kachel = (i.closest("[data-id]") as HTMLElement | null)?.dataset.id;
-          return (kachel && ortKiste(welt, kisten, { kachel, el: i.closest("label") ?? i })) || [];
+          const k = kachel && ortKiste(welt, kisten, { kachel, el: i.closest("label") ?? i });
+          return k ? [{ k, farbe: namen.get(i.getAttribute("aria-label")!) }] : [];
         }),
     );
   }, [zeiger, kisten, da]);
@@ -199,7 +201,7 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
             </g>
           );
         })}
-        {gekoppelt.map((k, i) => <rect key={`g${i}`} className="gefuellt" x={k.x - 2} y={k.y - 2} width={k.b + 4} height={k.h + 4} rx={4} />)}
+        {gekoppelt.map(({ k, farbe: c }, i) => <rect key={`g${i}`} className="gefuellt" style={{ color: c }} x={k.x - 2} y={k.y - 2} width={k.b + 4} height={k.h + 4} rx={4} />)}
       </svg>
       <svg className="brett-gestrichen brett-streicht" aria-hidden="true">
         {zeiger.map((z, i) => {

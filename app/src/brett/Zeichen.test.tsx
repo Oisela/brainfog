@@ -403,7 +403,11 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
           ),
         );
       await flaeche([{ art: "zeigen", stelle: { kachel: "R", zeile: 1, marke: "t-e" }, farbe: "gruen" }]);
-      expect(host.querySelectorAll("svg.brett-zeichen rect.gefuellt").length).toBe(2);
+      const lit = [...host.querySelectorAll<SVGRectElement>("svg.brett-zeichen rect.gefuellt")];
+      expect(lit.length).toBe(2);
+      // The slider in the colour of its term.
+      expect(lit[1].style.color).toBe(lit[0].style.color);
+      expect(lit[1].style.color).not.toBe("");
       const zuege: unknown[] = [];
       const weg = reglerZug.abonniere(() => zuege.push(reglerZug.wert()));
       const wege: string[] = [];

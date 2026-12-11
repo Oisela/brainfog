@@ -550,7 +550,7 @@ textarea.brett-eigen {
   opacity: 0.9;
 }
 .brett-mausbahn .brett-maus.drin {
-  opacity: 0;
+  opacity: 0.3;
 }
 .brett-mausbahn .brett-maus polygon {
   fill: currentColor;

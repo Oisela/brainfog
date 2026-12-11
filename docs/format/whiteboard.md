@@ -94,9 +94,9 @@ type Zeiger = { art: "kreis" | "pfeil" | "farbe" | "streichen" | "zeigen" | "reg
 - `nach` gibt es nur bei `pfeil`, und dort ist es Pflicht.
 - **Engines (0.8.34, E1–E8):** Der Tutor sagt nur, *was* passiert; die App spielt es mit **einem gezeichneten Zeiger** (`Maus` in `Zeichen.tsx`, nie die echte Maus). Zeigt ein Schritt nirgends hin (keine `zeiger`), ruht er unten rechts der Kachel, von der der Schritt spricht; der Text-Cursor erklärt die Zeile. Eine Engine übernimmt ihn kurz (`app/src/brett/fuehrung.ts`): Er gleitet von dort, wo er ist, trägt, lässt Stellen leuchten und kommt zurück; er springt nie. Jede Bewegung ist ein eigener Schritt mit eigenem Satz: Der Schritt wartet, bis der Satz gesagt (`spricht`, auch Live Voice) und die Bewegung fertig ist. Eigene HTML-Kacheln des Tutors bleiben erlaubt.
   - **`einsetzen`** an einer Zeile einer `rechnung` ([Bretter](bretter.md)): zeigt auf die Nebenformel, nimmt sie, zieht sie auf die Stelle, die wegfällt, lässt los; dann blendet die Stelle aus und das Neue ein.
-  - **`zeigen`:** Der Zeiger geht zur Stelle, sie leuchtet in ihrer `farbe` (ohne: Akzent). Mit `marke` `t-<name>` leuchtet der Regler `<name>` jedes Graphen mit.
+  - **`zeigen`:** Der Zeiger geht zur Stelle, sie leuchtet in ihrer `farbe` (ohne: Akzent). Mit `marke` `t-<name>` leuchtet der Regler `<name>` jedes Graphen mit, in derselben Farbe.
   - **`regler`:** `regler` (Name eines Reglers des `graph` in `stelle.kachel`) und `wert` (in seinem Bereich) sind Pflicht, sonst nirgends erlaubt. Der Zeiger nimmt den Regler und schiebt ihn hin, die Kurve folgt, die alte bleibt blass stehen. Der Schritt dauert mindestens so lange (`REGLER_DAUER`).
-  - **Tafel und Applet** spielen mit ihrer eigenen Maus (`erklaer.js`); der Zeiger des Bretts geht dann blass aus dem Weg, so ist immer einer zu sehen.
+  - **Tafel und Applet** spielen mit ihrer eigenen Maus (`erklaer.js`); der Zeiger des Bretts geht dann blass (30 %) aus dem Weg. Noch offen: Die Maus der Tafel beginnt an ihrer ersten Stelle, nicht dort, wo der Zeiger des Bretts war.
   - **Abbrechen** (nächster Schritt, Pause, Brett zu): Alles springt auf den Stand am Ende des Schritts, der Zeiger wird frei. **„Weniger Bewegung“:** keine Fahrt, der Endstand steht sofort.
 - Dieselbe `Stelle` nennt in `wb_gezeigt`, worauf der Nutzer oder der Tutor gezeigt hat.
 

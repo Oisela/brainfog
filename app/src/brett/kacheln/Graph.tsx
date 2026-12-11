@@ -197,8 +197,10 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
   const weichtAb = (el.regler ?? []).some((r) => (reglerWerte[r.name] ?? r.wert) !== r.wert);
   // E4: an engine moves a slider; the value glides there, the curve from before stays as a ghost.
   const zug = useSyncExternalStore(reglerZug.abonniere, reglerZug.wert);
+  // A move from before this graph was drawn is not played again.
+  const [alterZug] = useState(zug);
   useEffect(() => {
-    if (!zug || zug.kachel !== el.id || !el.regler?.some((r) => r.name === zug.regler)) return;
+    if (!zug || zug === alterZug || zug.kachel !== el.id || !el.regler?.some((r) => r.name === zug.regler)) return;
     const von = reglerWerte[zug.regler] ?? zug.wert;
     if (zug.ms <= 0) return void setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [zug.regler]: zug.wert } }));
     const schritte = Math.max(1, Math.round(zug.ms / 40));
