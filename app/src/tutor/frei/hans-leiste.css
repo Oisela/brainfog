@@ -696,10 +696,6 @@
   gap: var(--s1);
   pointer-events: none;
 }
-/* Keep Hans clear of the open left history rail and its bottom action icons. */
-.shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus) .hans-unten:not(.hans-links) .hans-ecke {
-  left: calc(var(--reiter-breite, 172px) + var(--s3));
-}
 .hans-unten.hans-links .hans-ecke {
   left: auto;
   right: var(--s3);

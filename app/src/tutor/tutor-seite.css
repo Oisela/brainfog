@@ -309,21 +309,6 @@
     max-width: 900px;
   }
 }
-/* When the left history rail is open with the floating bar, keep the bar clear of both the rail and Hans. */
-.shell:not(:has(> .hans-unten.hans-seite)):has(> .reiter-links:not(.reiter-zu)):not(.fokus):has(.tutor-whiteboard:not(.pdf-offen.pdf-links)) > .hans-unten:not(.hans-links) {
-  left: var(--reiter-breite, 172px);
-}
-.shell:not(:has(> .hans-unten.hans-seite)):has(> .reiter-links:not(.reiter-zu)):not(.fokus):has(.tutor-whiteboard.pdf-offen.pdf-links) > .hans-unten:not(.hans-links) {
-  left: calc(var(--reiter-breite, 172px) + var(--wb-pdf));
-}
-.shell:not(:has(> .hans-unten.hans-seite)):has(> .reiter-links:not(.reiter-zu)):not(.fokus):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) {
-  left: calc(var(--reiter-breite, 172px) + var(--hans-platz));
-}
-@media (max-width: 960px) {
-  .shell:not(:has(> .hans-unten.hans-seite)):has(> .reiter-links:not(.reiter-zu)):not(.fokus):has(.tutor-whiteboard:not(.pdf-offen.pdf-links)) > .hans-unten:not(.hans-ohne, .hans-links) {
-    left: calc(var(--reiter-breite, 172px) + var(--hans-platz));
-  }
-}
 /* The whole sentence, the bar grows with it up to two lines, then it scrolls (findings F4, F5; Z1:
    three lines moved the window up to the tiles): the line clamp cut it off, and its clamped lines
    are the likely source of the old line left painted under the new one in WebKitGTK. */

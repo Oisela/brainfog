@@ -207,6 +207,15 @@ describe("Hans' bar", () => {
   const feld = () => box.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
   const optionen = () => [...box.querySelectorAll('[role="option"]')].map((o) => o.querySelector("b")!.textContent);
 
+  it("shows the Hans figure only when explicitly enabled", async () => {
+    await zeige(null, "tutor");
+    expect(box.querySelector(".hans-ecke")).toBeNull();
+
+    localStorage.setItem("lern.hansZeigen", "ja");
+    await zeige(null, "tutor");
+    expect(box.querySelector(".hans-ecke")).not.toBeNull();
+  });
+
   async function tippe(text: string) {
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
