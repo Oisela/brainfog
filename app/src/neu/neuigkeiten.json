@@ -1,4 +1,32 @@
 {
+  "0.8.33": [
+    {
+      "id": "cw-kacheln-werkstatt-0833",
+      "titel": "Cortex-Werkstatt und 21 interaktive Kachel-Vorlagen",
+      "satz": "Neue interaktive Kachel-Vorlagen mit 3D, KaTeX, Zeichen-Baukasten und Minilektionen, dazu das 3D-Volumen-Gehirn, die G1–G6-Übersicht und die Tutor-Werkstatt."
+    },
+    {
+      "id": "cw-tutor-rechenzeile-0833",
+      "titel": "Strukturierter Tutor, 2-Spalten-Übung und Rechenzeile",
+      "satz": "Rechnungen spielen Schritt für Schritt mit Cursor und Detailstufen ab; Übungen laufen in zwei Spalten neben dem Übersichts-Whiteboard und dem Messen-Fenster."
+    },
+    {
+      "id": "farbthema-optik-0833",
+      "titel": "Neues Farbthema „Optik“",
+      "satz": "Unter Einstellungen › Darstellung gibt es das neue Farbthema „Optik“ mit den Farben der Optik-Seite.",
+      "ziel": "einstellungen/darstellung"
+    },
+    {
+      "id": "abgleich-webkit-stabilitaet-0833",
+      "titel": "Abgleich-Hinweise und WebKit-Fehlerseite",
+      "satz": "Abgleich-Fehler nennen jetzt Grund und nächsten Schritt; nach einem WebKit-Absturz fängt eine klare Fehlerseite sauber ab."
+    },
+    {
+      "id": "autotest-bugfix-wellen-0833",
+      "titel": "Große Auto-Test-Bugfix-Runde",
+      "satz": "Über 60 Fehler aus den Auto-Test-Wellen behoben, unter anderem bei Tutor-Seite links/rechts, Fokus-Modus und Shortcuts, Whiteboard-Bannern, Darstellung, Home-Lichterkette und Split-Screen."
+    }
+  ],
   "0.8.32": [
     {
       "id": "uebung-theorie-tafel",

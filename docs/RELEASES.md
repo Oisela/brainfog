@@ -24,6 +24,19 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 - **Brücke:** Token nur für `lernplattform-releases` mit „Contents: Read and write“, kurz gültig, als Secret `RELEASES_TOKEN` in der Umgebung `release`. Ohne Token läuft das Release nur nach brainfog.
 
+## v0.8.33 (11. Dezember 2026)
+
+Cortex-Werkstatt, 21 Kachel-Vorlagen, Farbthema „Optik“ und große Auto-Test-Bugfix-Runde (Linux und Windows, `#322`–`#371`).
+
+### Neu
+- **Cortex-Werkstatt & 21 Kachel-Vorlagen (`#324`–`#332`, `#335`, `#349`, `#361`, `#363`):** 21 interaktive Kachel-Vorlagen mit Three.js 3D, KaTeX, G1-Regie, Zeichen-Baukasten `Bild` und Minilektionen; sequenzielle Rechenzeile mit Cursor/Einblenden und Detailstufen; ziehbares Messen-Fenster mit G5 & Zettel; 3D-Volumen-Gehirn, 90°-Flowchart, G1–G6-Übersicht und Tutor-Werkstatt; strukturierter Tutor, 2-Spalten-Übung, Übersichts-Whiteboard und kontextgebundene Tafel; internes A/B-Training mit Live-KI-Backend und Persistenz für G2-Kalibrierung & Vorlagen.
+- **Farbthema „Optik“ (`#357`):** Neues Farbthema in den Farben der Optik-Seite.
+- **Abgleich & Stabilität (`#322`, `#323`):** Abgleich-Fehler mit Grund und nächstem Schritt; Fehlerseite nach WebKit-Absturz und stabiler Rand in `RahmenKarte`.
+- **Im Hintergrund:** Vorbereitung `0.9` — Blick-Kernmodul (`B0`, `#331`) und LaTeX-Kernmodul + Schreib-Coach-Textfilter (`L1`, `#336`), sowie automatischer Volltest & Audio-Loopback-Test (`#333`, `#334`, `#340`, `#342`).
+
+### Behoben
+- **Auto-Test-Wellen 1–9 (`#337`–`#347`, `#350`, `#352`–`#356`, `#359`–`#360`, `#362`, `#364`–`#371`):** Über 60 Befunde aus dem automatischen Volltest behoben, u. a. Tutor-Position links/rechts (`#371`), Abbrechen der Hintergrund-Vorbereitung, Shortcuts/Fokus-Modus & Modale (`#369`), Whiteboard-Banner & Formel-Wiederherstellung, Darstellung/Kontrast & Home-Lichterkette (`#370`), 800-px-Split-Screen (`#343`), Große Tafel mit Tutor-Verlauf (`#344`), KaTeX-Escapes (`#337`) und Werkstatt-Layout (`#338`, `#339`).
+
 ## v0.8.32 (10. Dezember 2026)
 
 Ausbau-Welle für Übung, Lektion, Cortex-Brain und Dev-Werkzeuge (Linux und Windows, 15 PRs: `#306`–`#320`).
