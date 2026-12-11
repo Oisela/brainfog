@@ -30,7 +30,6 @@
 
 .heute-kopf {
   display: flex;
-  flex-direction: column;
   gap: var(--s3);
   padding: var(--s5) var(--s6) 0;
   border-bottom: 1px solid var(--rule);
@@ -135,12 +134,14 @@
 /* The head of Home (8. 12.): tabs on top, beside them the date and a small week picker. */
 .heute-kopf {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 var(--s4);
   padding-top: var(--s3);
 }
 .heute-kopf > .home-reiter {
+  flex: 0 0 auto;
   flex-wrap: nowrap;
   white-space: nowrap;
   max-width: 100%;
@@ -173,6 +174,7 @@
   background: var(--sheet);
 }
 .heute-kopf-zeile {
+  order: 1;
   flex: 1 0 100%;
 }
 .heute-kopf-zeile > div:first-child {
