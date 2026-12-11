@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import type { Stunde } from "../../steuerung/api";
+import { sitzungswahl } from "../sitzungswahl";
 import { gruss, Startkarte, uebenFrage, wegZeile } from "./Startkarte";
 
 const heuteWeiter = vi.hoisted(() => vi.fn());
@@ -51,6 +53,7 @@ describe("start card", () => {
   });
 
   afterEach(async () => {
+    sitzungswahl.setze(null);
     await act(async () => root.unmount());
     box.remove();
   });
@@ -120,5 +123,13 @@ describe("start card", () => {
     expect(box.textContent).toContain("Gerade steht nichts an.");
     await taste("Enter");
     expect(heuteWeiter).not.toHaveBeenCalled();
+  });
+
+  it("hides the self-link to /sitzung when sitzungswahl is open and removes the empty header indent (#1732)", async () => {
+    sitzungswahl.setze("alle");
+    await zeige();
+    expect(box.textContent).not.toContain("Geführte Sitzung oder frühere Sitzungen");
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    expect(css).toContain(".shell:has(> .hans-unten.hans-seite) .hans-karte.hans-start > .hans-karte-kopf");
   });
 });

@@ -974,6 +974,9 @@
   flex: none;
   padding-left: calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
 }
+.shell:has(> .hans-unten.hans-seite) .hans-karte.hans-start > .hans-karte-kopf {
+  padding-left: var(--s4);
+}
 .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt {
   max-height: none;
 }

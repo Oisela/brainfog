@@ -72,6 +72,7 @@ export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optio
       ueber,
       wort,
       onWortStimmt: () => void steuerung.wortStimmt(),
+      onSpringe: () => void steuerung.springe(),
     },
   };
 }

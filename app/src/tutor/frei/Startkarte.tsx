@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { heuteWeiter } from "../../api";
 import { fristWort } from "../../ansichten/blatt-darstellung";
 import { obersterDialog } from "../../design/Dialog";
@@ -48,6 +48,7 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
   const { oeffne, fehler: zielFehler } = useZielOeffnen();
   const [fehler, setFehler] = useState<string | null>(null);
   const [sprung, setSprung] = useState<Sprung | null>(null);
+  const wahl = useSyncExternalStore(sitzungswahl.abonniere, sitzungswahl.zustand, sitzungswahl.zustand);
   const titelId = useId();
   const wege = stunde.wege.flatMap((w) => {
     const z = wegZeile(w, stunde);
@@ -153,9 +154,11 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
           <button aria-keyshortcuts="O" onClick={() => geheZu("dateien")}>
             Etwas aus den Dateien holen <kbd>O</kbd>
           </button>
-          <button className="verweis" onClick={() => sitzungswahl.setze("alle")}>
-            Geführte Sitzung oder frühere Sitzungen
-          </button>
+          {!wahl && (
+            <button className="verweis" onClick={() => sitzungswahl.setze("alle")}>
+              Geführte Sitzung oder frühere Sitzungen
+            </button>
+          )}
         </p>
         {(fehler ?? zielFehler) && (
           <p className="fehler klein" role="alert">

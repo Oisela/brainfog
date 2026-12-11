@@ -35,7 +35,7 @@ export function Aufgaben({
   gemischt,
   onLektion,
 }: Props) {
-  const { oeffne, fehler } = useZielOeffnen();
+  const { oeffneGemischt, fehler } = useZielOeffnen();
   // Generated exams and sheets are no past tasks: they have their own place.
   const pruefungen = (daten?.pruefungen ?? []).filter(
     (p) => p.art !== "ki_probe" && p.art !== "uebung" && p.teilaufgaben && p.teilaufgaben.length > 0,
@@ -65,7 +65,7 @@ export function Aufgaben({
               </Hilfe>
             </h3>
             {gemischt[0] && (
-              <button data-testid="gemischt-starten" onClick={() => void oeffne(gemischt[0])}>
+              <button data-testid="gemischt-starten" onClick={() => void oeffneGemischt(gemischt)}>
                 Gemischt starten
               </button>
             )}

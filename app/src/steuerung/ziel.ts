@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { gehirnSchrittOeffnen } from "../api";
 import { useNavigation } from "../layout/navigation";
 import type { Stufe } from "../lernen/typen";
 import type { SteuerZiel } from "./api";
+import { gemischtQueue } from "./gemischt";
 
 /** The word on the button; what lies behind it stands next to it. */
 export function zielKnopf(z: SteuerZiel): string {
@@ -35,25 +36,54 @@ export function useZielOeffnen(vorher?: () => void) {
   const [fehler, setFehler] = useState<string | null>(null);
 
   /** `true` if a new lesson session was opened at the step (and "Lernen" has to read it). */
-  async function oeffne(z: SteuerZiel, stufe?: Stufe | null): Promise<boolean> {
-    setFehler(null);
-    try {
-      if (z.art === "lektion" && z.schritt && (await gehirnSchrittOeffnen(z.lektion, z.schritt, performance.now()))) {
+  const oeffneIntern = useCallback(
+    async (z: SteuerZiel, stufe?: Stufe | null): Promise<boolean> => {
+      setFehler(null);
+      try {
+        if (z.art === "lektion" && z.schritt && (await gehirnSchrittOeffnen(z.lektion, z.schritt, performance.now()))) {
+          vorher?.();
+          geheZu("lernen");
+          return true;
+        }
         vorher?.();
-        geheZu("lernen");
-        return true;
+        if (z.art === "karten") geheZu("wiederholen");
+        else if (z.art === "blatt") oeffneFach({ fach: z.fach, reiter: "aufgaben", blatt: z.blatt, ...(z.nr ? { nr: z.nr } : {}) });
+        else if (z.art === "probe") oeffneFach({ fach: z.fach, reiter: "probe" });
+        else if (z.art === "thema") lernpfad({ thema: z.thema, titel: z.titel, stufe: stufe ?? undefined });
+        else lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.lektion, stufe: stufe ?? undefined });
+      } catch (e) {
+        setFehler(String(e));
       }
-      vorher?.();
-      if (z.art === "karten") geheZu("wiederholen");
-      else if (z.art === "blatt") oeffneFach({ fach: z.fach, reiter: "aufgaben", blatt: z.blatt, ...(z.nr ? { nr: z.nr } : {}) });
-      else if (z.art === "probe") oeffneFach({ fach: z.fach, reiter: "probe" });
-      else if (z.art === "thema") lernpfad({ thema: z.thema, titel: z.titel, stufe: stufe ?? undefined });
-      else lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.lektion, stufe: stufe ?? undefined });
-    } catch (e) {
-      setFehler(String(e));
-    }
-    return false;
-  }
+      return false;
+    },
+    [geheZu, lernpfad, oeffneFach, vorher],
+  );
 
-  return { oeffne, fehler };
+  const oeffne = useCallback(
+    async (z: SteuerZiel, stufe?: Stufe | null): Promise<boolean> => {
+      gemischtQueue.leere();
+      return oeffneIntern(z, stufe);
+    },
+    [oeffneIntern],
+  );
+
+  const oeffneGemischt = useCallback(
+    async (ziele: readonly SteuerZiel[], stufe?: Stufe | null): Promise<boolean> => {
+      const erste = gemischtQueue.starte(ziele);
+      if (!erste) return false;
+      return oeffneIntern(erste, stufe);
+    },
+    [oeffneIntern],
+  );
+
+  const weiterGemischt = useCallback(
+    async (stufe?: Stufe | null): Promise<boolean> => {
+      const naechste = gemischtQueue.vorruecken();
+      if (!naechste) return false;
+      return oeffneIntern(naechste, stufe);
+    },
+    [oeffneIntern],
+  );
+
+  return { oeffne, oeffneGemischt, weiterGemischt, fehler };
 }

@@ -698,4 +698,19 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(freiSteuerung.zustand().vorhaben).toEqual([]);
     expect(freiSteuerung.zustand().karten).toEqual([]);
   });
+
+  it("wraps cortex and title in .wb-kopf-titelgruppe without clipping the '+' menu (#1711, #1723)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf-cortex")?.textContent).toBe("T3")));
+
+    const gruppe = ziel.querySelector(".wb-kopf-titelgruppe")!;
+    expect(gruppe).not.toBeNull();
+    expect(gruppe.querySelector(".wb-kopf-cortex")?.getAttribute("title")).toBe("T3");
+    expect(gruppe.querySelector(".wb-kopf-name")?.getAttribute("title")).toBe("Gauß Gesetz: umbenennen");
+
+    await act(async () => knopf("Neu oder öffnen").click());
+    const menue = ziel.querySelector(".wb-kopf-menue")!;
+    expect(menue).not.toBeNull();
+    expect(gruppe.contains(menue)).toBe(false);
+  });
 });
