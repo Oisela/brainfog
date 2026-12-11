@@ -66,6 +66,14 @@ const WERKZEUGE: ReadonlyArray<{ w: Werkzeug; name: string; symbol: SymbolName; 
   { w: "radierer", name: "Radierer", symbol: "radierer", tipp: "eigene Striche, Pfeile oder Notizen anklicken zum Löschen" },
 ];
 
+function fangeZeiger(el: Element | null | undefined, pointerId: number): void {
+  try {
+    el?.setPointerCapture?.(pointerId);
+  } catch {
+    // WebKit / synthetic pointers may throw NotFoundError on inactive pointer IDs.
+  }
+}
+
 function svgPfad(punkte: ReadonlyArray<{ x: number; y: number }>): string {
   if (punkte.length === 0) return "";
   if (punkte.length === 1) {
@@ -245,14 +253,14 @@ export function UebersichtsWhiteboard({
     // Middle-click or pointer tool on empty background -> pan the whiteboard
     if (e.button === 1 || (werkzeug === "schieben" && !ziel?.closest(".sf-wb-echt-kachel, .sf-wb-notiz"))) {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       ziehRef.current = { art: "pan", startX: e.clientX, startY: e.clientY, camX: cam.x, camY: cam.y };
       return;
     }
 
     if (werkzeug === "stift" || werkzeug === "zeigen") {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
       setAktSpur({ id: neueId(), art: werkzeug, punkte: [p] });
       return;
@@ -260,7 +268,7 @@ export function UebersichtsWhiteboard({
 
     if (werkzeug === "verbinden") {
       e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      fangeZeiger(e.currentTarget, e.pointerId);
       const p = zuWelt(e.clientX, e.clientY);
       setAktPfeil({ id: neueId(), x1: p.x, y1: p.y, x2: p.x, y2: p.y });
       return;

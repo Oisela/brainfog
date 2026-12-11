@@ -94,7 +94,7 @@ pub struct KorrekturVorschlag {
 }
 
 fn fehler(text: impl Into<String>) -> KiFehler {
-    KiFehler::Einstellungen(text.into())
+    KiFehler::Hinweis(text.into())
 }
 
 fn gekuerzt(text: &str) -> &str {
@@ -622,5 +622,20 @@ mod tests {
         assert!(foto_pruefen("kein base64 %%").is_err());
         // "hello": no image.
         assert!(foto_pruefen("aGVsbG8=").is_err());
+    }
+
+    #[test]
+    fn user_hints_do_not_leak_ki_json_prefix() {
+        let p = pruefung(Some("L"), "A");
+        let (_d, v, probe) = fixture(&p);
+        let err = auftrag(&v, probe, &p, "1", Some("   "), None).unwrap_err();
+        assert!(matches!(err, KiFehler::Hinweis(_)), "{err:?}");
+        let msg = err.to_string();
+        assert_eq!(msg, "Tipp deine Antwort ein oder nimm ein Foto dazu.");
+        assert!(!msg.contains("ki.json"), "{msg}");
+
+        let foto_err = foto_pruefen("kein base64 %%").unwrap_err();
+        assert!(matches!(foto_err, KiFehler::Hinweis(_)), "{foto_err:?}");
+        assert!(!foto_err.to_string().contains("ki.json"), "{foto_err}");
     }
 }

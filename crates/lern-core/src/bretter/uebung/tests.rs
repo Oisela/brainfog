@@ -4037,3 +4037,43 @@ fn zwischenfrage_prompt_and_tafel_left_column_placement() {
         "solution sheet shifts right to make room for question tafel on the left"
     );
 }
+
+#[test]
+fn plan_fuer_accepts_shared_given_and_formats_solution_error_without_backticks() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let antwort_ok = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Mechanik\n   - a) Kraft\n   - b) Arbeit\n   - c) Leistung\n\n\
+        Aufgabe 1: m = 2 kg\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$W = 20\\\\,\\\\mathrm{J}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"c\", \"art\": \"schritt\", \"titel\": \"Leistung\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$P = 5\\\\,\\\\mathrm{W}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let p = plan_fuer(&v, &w, antwort_ok).unwrap();
+    assert_eq!(p.loesung.as_ref().unwrap().abschnitte.len(), 4);
+
+    let antwort_fehler = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Mechanik\n   - a) Kraft\n   - b) Arbeit\n\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$W = F\\\\,s$\", \"schicht\": \"ansatz\"}]}\
+        ]}\n```";
+    let err = plan_fuer(&v, &w, antwort_fehler).unwrap_err().to_string();
+    assert!(
+        err.contains("Aufgabe 1 b)") && err.contains("Bitte noch einmal vorbereiten."),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "raw schema backticks leaked: {err}");
+}

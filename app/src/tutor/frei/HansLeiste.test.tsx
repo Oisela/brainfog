@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { chat } from "../../brett/chat";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfrage";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
-import { legeVor, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
+import { legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
 import { BEFEHLE } from "../befehle";
 import type { AnsichtId } from "../../layout/ansichten";
 import type { Stunde } from "../../steuerung/api";
@@ -1266,5 +1266,33 @@ describe("Hans' bar", () => {
     expect(verlaufEl).not.toBeNull();
     expect(verlaufEl.textContent).toContain("Erste Antwort");
     expect(verlaufEl.textContent).toContain("Zweite Antwort");
+  });
+
+  it("uses a cards placeholder instead of Dateien when mounted on Wiederholen (AT1678)", async () => {
+    zustand = { ...LEER, stand: STAND };
+    await zeige(null, "wiederholen");
+    expect(feld().placeholder).toBe("Frag etwas zu deinen Karten, oder / für Befehle");
+    expect(feld().placeholder).not.toContain("Dateien");
+  });
+
+  it("unfolds the collapsed Cortex column when opened externally for Nachübung (#1685)", async () => {
+    localStorage.removeItem("lern.dateienTutorZu.faecher");
+    zustand = {
+      ...LEER,
+      stand: { ...STAND, verlauf: [{ frage: "Nachübung zu Teilaufgabe 2.", antwort: "Neue Aufgabe …" }] },
+    };
+    await zeige(null, "faecher");
+    const klappen = () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!;
+    const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+    expect(klappen().getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      oeffneTutorLeiste();
+    });
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(klappen().getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem("lern.dateienTutorZu.faecher")).toBe("0");
+    expect(box.querySelector('[data-testid="hans-karte"]')?.textContent).toContain("Neue Aufgabe");
   });
 });

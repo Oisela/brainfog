@@ -139,6 +139,90 @@ describe("UebersichtsWhiteboard — Persistenz via brett_anhaengen (CW-L1)", () 
     });
     expect(anhaengen).not.toHaveBeenCalled();
   });
+
+  it("fängt werfendes setPointerCapture beim Schieben, Zeichnen und Verbinden ab (#1675)", async () => {
+    const anhaengen = vi.fn().mockResolvedValue({
+      id: "B-WB",
+      titel: "Whiteboard",
+      elemente: [],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    });
+
+    await act(async () => {
+      root.render(
+        <UebersichtsWhiteboard
+          titel="Whiteboard Capture Test"
+          untertitel="Test"
+          modus="mindmap"
+          brettId="B-WB"
+          api={{ anhaengen }}
+          items={[]}
+          kopfRechts={null}
+        />,
+      );
+    });
+
+    const flaeche = host.querySelector<HTMLDivElement>('[data-testid="wb-unendlich-flaeche"]')!;
+    const zeigerFehler = vi.fn(() => {
+      throw new DOMException("No active pointer with the given id", "NotFoundError");
+    });
+    flaeche.setPointerCapture = zeigerFehler;
+
+    // 1. Panning continues even when setPointerCapture throws.
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 50, clientY: 50 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 90, clientY: 80 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    });
+    expect(flaeche.style.backgroundPosition).toBe("72px 58px");
+
+    // 2. Pen draws despite throwing setPointerCapture.
+    const stiftBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Stift"]')!;
+    await act(async () => {
+      stiftBtn.click();
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 100, clientY: 100 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 160, clientY: 150 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+    });
+
+    // 3. Connect arrow draws despite throwing setPointerCapture.
+    const pfeilBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Verbinden"]')!;
+    await act(async () => {
+      pfeilBtn.click();
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 3, clientX: 50, clientY: 50 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 3, clientX: 200, clientY: 180 }));
+    });
+    await act(async () => {
+      flaeche.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 3 }));
+    });
+
+    expect(zeigerFehler).toHaveBeenCalledTimes(3);
+    expect(anhaengen).toHaveBeenCalledWith(
+      "B-WB",
+      expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "strich" }) }),
+    );
+    expect(anhaengen).toHaveBeenCalledWith(
+      "B-WB",
+      expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "pfeil" }) }),
+    );
+  });
 });
 
 describe("strukturBus — Rücksprung-Anker & Persistenz (CW-L1)", () => {

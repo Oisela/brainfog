@@ -252,7 +252,8 @@ export function coach(
     uhr = 0;
     ruhe = 0;
     gruen = 0;
-    kiLaeuft = false;
+    kiLauf: Promise<void> | null = null;
+    kiNachholen = false;
     letztesWort: string | null = null;
     ueberLaeuft = false;
     /** The round of „Überdenken“ whose answers are counted for the log. */
@@ -278,9 +279,17 @@ export function coach(
     ruheStart() {
       clearTimeout(this.ruhe);
       this.ruhe = window.setTimeout(() => {
+        this.ruhe = 0;
         this.idle = true;
         void this.pruefe();
       }, RUHE_MS);
+    }
+
+    ruheStopp(): boolean {
+      if (!this.ruhe) return false;
+      clearTimeout(this.ruhe);
+      this.ruhe = 0;
+      return true;
     }
 
     /** The spot being repaired, highlighted while it grows and shrinks with typing. */
@@ -333,7 +342,7 @@ export function coach(
         this.view.dispatch({ effects: this.marken(m.marken, text) });
         melde(m);
         if (this.idle && this.setzeEin(m.marken, text)) return;
-        if (this.idle) void this.kiRunden(text);
+        if (this.idle) this.kiRunden(text);
       } catch {
         // Without an answer the marks stay as they were; writing goes on.
       }
@@ -344,13 +353,26 @@ export function coach(
      * the app; every round that brought something asks for the marks again. Typing ends it: the
      * answers belong to a text that is gone.
      */
-    async kiRunden(text: string) {
+    kiRunden(text: string) {
       const woerter = woerterKi();
       const saetze = mitSaetzen(stufe);
-      if (this.kiLaeuft || this.rep || aus() || (!woerter && !saetze) || this.kiFehlerBei === text) return;
-      this.kiLaeuft = true;
+      if (this.kiLauf || this.rep || aus() || (!woerter && !saetze) || this.kiFehlerBei === text) return;
+      if (this.ueberLaeuft) {
+        this.kiNachholen = true;
+        return;
+      }
+      this.kiLauf = this.kiRundenLauf(text, woerter, saetze).finally(() => {
+        this.kiLauf = null;
+      });
+    }
+
+    async kiRundenLauf(text: string, woerter: boolean, saetze: boolean) {
       try {
         for (let i = 0; i < KI_RUNDEN; i++) {
+          if (this.ueberLaeuft) {
+            this.kiNachholen = true;
+            return;
+          }
           const sel = this.view.state.selection.main;
           const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell");
           if (aktiv !== this || this.text !== text || aus()) return;
@@ -365,8 +387,6 @@ export function coach(
         }
       } catch {
         this.kiFehlerBei = text;
-      } finally {
-        this.kiLaeuft = false;
       }
     }
 
@@ -375,7 +395,7 @@ export function coach(
      * Strg+Z. Whether it changed anything; the changed text is checked anew after the next pause.
      */
     setzeEin(marken: readonly SchreibMarke[], text: string): boolean {
-      if (stufe !== "schnell" || this.rep || this.text !== text) return false;
+      if (stufe !== "schnell" || this.rep || this.ueberLaeuft || this.text !== text) return false;
       const sel = this.view.state.selection.main;
       const geaendert: { from: number; to: number }[] = [];
       this.view.state.field(schnellFeld).between(0, text.length, (from, to) => void geaendert.push({ from, to }));
@@ -562,10 +582,15 @@ export function coach(
     async ueberdenke(id: string) {
       if (this.ueberLaeuft) return;
       this.ueberLaeuft = true;
+      let hatteRuhe = this.ruheStopp();
       this.logge();
       meldeUeber({ laeuft: true, anmerkungen: 0, vorschlaege: 0, fehler: null });
-      const text = this.text;
       try {
+        // Both `schreiben_ki` and `schreiben_ueberdenken` share the backend's tutor lock.
+        if (this.kiLauf) await this.kiLauf;
+        if (aktiv !== this) return;
+        hatteRuhe = this.ruheStopp() || hatteRuhe;
+        const text = this.text;
         const r = await schreibenUeberdenken(id, text);
         if (aktiv !== this) return;
         if (r.fehler || !r.ergebnis) return this.meldeStand(false, r.fehler ?? "Es kam keine Antwort.");
@@ -587,9 +612,17 @@ export function coach(
         this.warteAufJaNein();
         this.meldeStand();
       } catch (err) {
-        this.meldeStand(false, String(err));
+        if (aktiv === this) this.meldeStand(false, String(err));
       } finally {
         this.ueberLaeuft = false;
+        if (aktiv === this) {
+          if (this.kiNachholen) {
+            this.kiNachholen = false;
+            if (this.idle) this.kiRunden(this.text);
+          } else if (hatteRuhe && !this.idle && this.ruhe === 0) {
+            this.ruheStart();
+          }
+        }
       }
     }
 
@@ -739,7 +772,7 @@ export function coach(
     destroy() {
       this.logge();
       clearTimeout(this.uhr);
-      clearTimeout(this.ruhe);
+      this.ruheStopp();
       clearTimeout(this.gruen);
       if (aktiv === this) aktiv = null;
     }
