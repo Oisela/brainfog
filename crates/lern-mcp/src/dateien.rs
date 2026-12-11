@@ -124,7 +124,7 @@ impl Werkzeuge {
             }
         };
 
-        let plan = lern_core::sortieren::plan_erstellen(&self.vault, vault_id, zuege)
+        let plan = lern_core::sortieren::plan_erstellen_fuer_tutor(&self.vault, vault_id, zuege)
             .map_err(fehler("Sortierplan"))?;
         lern_core::sortieren::plan_speichern(&self.vault, &plan).map_err(fehler("Sortierplan"))?;
 
@@ -336,5 +336,77 @@ mod tests {
             Some("Eingang/duplikat.pdf")
         );
         assert!(gespeichert.eintraege[1].freigabe_fehler.is_some());
+    }
+
+    #[test]
+    fn sortierplan_vorschlagen_hides_lesen_false_folders_and_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for (rel, inhalt) in [
+            ("Eingang/scan.pdf", "streng-geheim-inhalt"),
+            ("Eingang/neu.pdf", "anderer-inhalt"),
+            ("Privat/steuer_2026.pdf", "streng-geheim-inhalt"),
+            ("Optik/vorhanden.pdf", "optik"),
+        ] {
+            let p = drive.path().join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, inhalt).unwrap();
+        }
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        dateien::schalter_setzen(&vault, id, "Eingang", Schalter::Verschieben, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Privat", Schalter::Lesen, false).unwrap();
+
+        let w = Werkzeuge::new(vault);
+        let zuege = vec![
+            GeplanterZug {
+                quelle: "Eingang/scan.pdf".into(),
+                ziel: "Optik/scan.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Privat/steuer_2026.pdf".into(),
+                ziel: "Optik/a.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Privat/existiert_nicht.pdf".into(),
+                ziel: "Optik/b.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/neu.pdf".into(),
+                ziel: "Privat/steuer_2026.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ];
+
+        let antwort = parse(&w.dateien_sortierplan_vorschlagen(None, &zuege).unwrap());
+        let eintraege = antwort["plan"]["eintraege"].as_array().unwrap();
+
+        // Duplicate in `lesen: false` folder must never be leaked.
+        assert!(eintraege[0]["freigabe_fehler"].is_null());
+        assert!(eintraege[0]["duplikat_von"].is_null());
+        assert_eq!(antwort["duplikate"], 0);
+
+        // Existing vs. non-existing source and colliding target in `Privat/` produce the exact
+        // same uniform rejection without leaking existence or collision suggestions.
+        let erwartet = "Ordner ist für den Tutor nicht freigegeben";
+        for idx in [1, 2, 3] {
+            assert_eq!(eintraege[idx]["freigabe_fehler"], erwartet, "idx={idx}");
+            assert!(eintraege[idx]["kollision_vorschlag"].is_null(), "idx={idx}");
+            assert!(eintraege[idx]["duplikat_von"].is_null(), "idx={idx}");
+        }
     }
 }

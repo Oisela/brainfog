@@ -152,13 +152,69 @@ pub fn sha256_datei(pfad: &Path) -> Result<String> {
     Ok(hex)
 }
 
+fn pruefe_herkunft(herkunft: Option<&str>) -> Result<()> {
+    if let Some(h) = herkunft.map(str::trim).filter(|h| !h.is_empty()) {
+        if h.chars().count() > dateien::MAX_HERKUNFT || h.contains(char::is_control) {
+            return Err(abgelehnt(format!(
+                "Herkunft: eine Zeile mit höchstens {} Zeichen",
+                dateien::MAX_HERKUNFT
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies that no existing path prefix of `rel` below `wurzel` is a symlink.
+/// Prevents path escapes via directory symlinks in source, target, or undo paths.
+fn pruefe_keine_symlinks_im_pfad(wurzel: &Path, rel: &str) -> Result<()> {
+    if rel.is_empty() {
+        return Ok(());
+    }
+    let mut aktuell = wurzel.to_path_buf();
+    for teil in rel.split('/') {
+        aktuell.push(teil);
+        match std::fs::symlink_metadata(&aktuell) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(abgelehnt(format!(
+                    "Pfad {rel:?} führt über einen Symlink ({teil:?})"
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(io(&aktuell)(e)),
+        }
+    }
+    Ok(())
+}
+
 /// Finds identical files (same SHA-256) in a Datei-Vault by grouping by size first.
 /// Returns a map from each file path to the earliest (lexicographically) other path with the same content.
 pub fn duplikate_finden(v: &Vault, vault: Id) -> Result<BTreeMap<String, String>> {
+    duplikate_finden_mit(v, vault, false)
+}
+
+fn duplikate_finden_mit(
+    v: &Vault,
+    vault: Id,
+    nur_lesbare: bool,
+) -> Result<BTreeMap<String, String>> {
     let wurzel = dateien::wurzel(v, vault)?;
+    let darf_lesen = if nur_lesbare {
+        Some(dateien::lesen_erlaubt(v, vault)?)
+    } else {
+        None
+    };
     let bekannte = dateien::dateien(v, vault)?;
     let mut nach_groesse: HashMap<u64, Vec<String>> = HashMap::new();
     for d in bekannte.into_iter().filter(|d| d.da) {
+        if let Some(ref darf) = darf_lesen {
+            if !darf(ordner_von(&d.pfad)) {
+                continue;
+            }
+        }
+        if pruefe_keine_symlinks_im_pfad(&wurzel, &d.pfad).is_err() {
+            continue;
+        }
         let voll = wurzel.join(&d.pfad);
         if let Ok(meta) = std::fs::symlink_metadata(&voll) {
             if meta.is_file() {
@@ -219,14 +275,39 @@ pub fn eindeutiger_zielpfad(wurzel: &Path, ziel: &str, belegt: &HashSet<String>)
 /// Validates a list of proposed moves against folder switches, path safety, collisions, and SHA-256
 /// duplicates, producing a [`Sortierplan`] without touching any file on disk.
 pub fn plan_erstellen(v: &Vault, vault: Id, zuege: &[GeplanterZug]) -> Result<Sortierplan> {
+    plan_erstellen_mit(v, vault, zuege, false)
+}
+
+/// Like [`plan_erstellen`], but enforces the tutor/MCP visibility boundary (`Schalter::Lesen`):
+/// files in `lesen: false` folders never appear in `duplikat_von`, and moves touching such folders
+/// fail uniformly before any filesystem or collision check so existence is never leaked.
+pub fn plan_erstellen_fuer_tutor(
+    v: &Vault,
+    vault: Id,
+    zuege: &[GeplanterZug],
+) -> Result<Sortierplan> {
+    plan_erstellen_mit(v, vault, zuege, true)
+}
+
+fn plan_erstellen_mit(
+    v: &Vault,
+    vault: Id,
+    zuege: &[GeplanterZug],
+    nur_lesbare: bool,
+) -> Result<Sortierplan> {
     let wurzel = dateien::wurzel(v, vault)?;
+    let darf_lesen = if nur_lesbare {
+        Some(dateien::lesen_erlaubt(v, vault)?)
+    } else {
+        None
+    };
     let bekannte = dateien::dateien(v, vault)?;
     let nach_pfad: HashMap<String, Id> = bekannte
         .iter()
         .map(|d| (d.pfad.clone(), d.kennung))
         .collect();
     let mut belegt: HashSet<String> = bekannte.iter().map(|d| d.pfad.clone()).collect();
-    let duplikate = duplikate_finden(v, vault)?;
+    let duplikate = duplikate_finden_mit(v, vault, nur_lesbare)?;
     let mut gesehene_quellen: HashSet<String> = HashSet::new();
 
     let mut eintraege = Vec::with_capacity(zuege.len());
@@ -235,6 +316,7 @@ pub fn plan_erstellen(v: &Vault, vault: Id, zuege: &[GeplanterZug]) -> Result<So
         let mut kollision_vorschlag: Option<String> = None;
         let mut datei_id: Option<Id> = None;
         let mut neuer_ordner = false;
+        let mut verborgen = false;
 
         if let Err(e) = dateien::pruefe_pfad(&zug.quelle) {
             fehler = Some(format!("Ungültiger Quellpfad: {e}"));
@@ -244,72 +326,95 @@ pub fn plan_erstellen(v: &Vault, vault: Id, zuege: &[GeplanterZug]) -> Result<So
             fehler = Some("Quelle und Ziel sind identisch".into());
         } else if !gesehene_quellen.insert(zug.quelle.clone()) {
             fehler = Some(format!("Quelle {:?} kommt im Plan doppelt vor", zug.quelle));
-        } else {
-            let quelle_voll = wurzel.join(&zug.quelle);
-            let meta = std::fs::symlink_metadata(&quelle_voll);
-            match meta {
-                Ok(m) if m.file_type().is_symlink() => {
-                    fehler = Some(format!("Quelle {:?} ist ein Symlink", zug.quelle));
-                }
-                Ok(m) if m.is_file() => {
-                    datei_id = nach_pfad.get(&zug.quelle).copied();
-                    if datei_id.is_none() {
+        } else if let Some(ref darf) = darf_lesen {
+            let quelle_ordner = ordner_von(&zug.quelle);
+            let ziel_ordner = ordner_von(&zug.ziel);
+            if !darf(quelle_ordner) || !darf(ziel_ordner) {
+                fehler = Some("Ordner ist für den Tutor nicht freigegeben".into());
+                verborgen = true;
+            }
+        }
+
+        if fehler.is_none() {
+            if let Err(e) = pruefe_keine_symlinks_im_pfad(&wurzel, &zug.quelle) {
+                fehler = Some(e.to_string());
+            } else if let Err(e) = pruefe_keine_symlinks_im_pfad(&wurzel, &zug.ziel) {
+                fehler = Some(e.to_string());
+            } else {
+                let quelle_voll = wurzel.join(&zug.quelle);
+                let meta = std::fs::symlink_metadata(&quelle_voll);
+                match meta {
+                    Ok(m) if m.file_type().is_symlink() => {
+                        fehler = Some(format!("Quelle {:?} ist ein Symlink", zug.quelle));
+                    }
+                    Ok(m) if m.is_file() => {
+                        datei_id = nach_pfad.get(&zug.quelle).copied();
+                        if datei_id.is_none() {
+                            fehler = Some(format!(
+                                "Datei {:?} ist im Gedächtnis nicht bekannt (erst einlesen)",
+                                zug.quelle
+                            ));
+                        }
+                    }
+                    _ => {
                         fehler = Some(format!(
-                            "Datei {:?} ist im Gedächtnis nicht bekannt (erst einlesen)",
+                            "Quelldatei {:?} liegt nicht auf der Platte",
                             zug.quelle
                         ));
                     }
                 }
-                _ => {
-                    fehler = Some(format!(
-                        "Quelldatei {:?} liegt nicht auf der Platte",
-                        zug.quelle
-                    ));
-                }
-            }
 
-            let ziel_ordner = ordner_von(&zug.ziel);
-            neuer_ordner = !ziel_ordner.is_empty() && !wurzel.join(ziel_ordner).is_dir();
+                let ziel_ordner = ordner_von(&zug.ziel);
+                neuer_ordner = !ziel_ordner.is_empty()
+                    && !std::fs::symlink_metadata(wurzel.join(ziel_ordner))
+                        .is_ok_and(|m| m.is_dir());
 
-            if fehler.is_none() {
-                let quelle_ordner = ordner_von(&zug.quelle);
-                let q_schalter = dateien::schalter(v, vault, quelle_ordner)?;
-                let z_schalter = dateien::schalter(v, vault, ziel_ordner)?;
-                if !q_schalter.verschieben {
-                    fehler = Some(format!(
-                        "Quellordner {:?} erlaubt kein Verschieben (Schalter `verschieben` fehlt)",
-                        quelle_ordner
-                    ));
-                } else if !z_schalter.ablegen {
-                    fehler = Some(format!(
-                        "Zielordner {:?} erlaubt kein Ablegen (Schalter `ablegen` fehlt)",
-                        ziel_ordner
-                    ));
-                }
-            }
-
-            if fehler.is_none() {
-                if let Some(art) = zug.art.as_deref() {
-                    if !WAEHLBAR.contains(&art) {
+                if fehler.is_none() {
+                    let quelle_ordner = ordner_von(&zug.quelle);
+                    let q_schalter = dateien::schalter(v, vault, quelle_ordner)?;
+                    let z_schalter = dateien::schalter(v, vault, ziel_ordner)?;
+                    if !q_schalter.verschieben {
                         fehler = Some(format!(
-                            "Unbekannte Art {art:?}, erlaubt: {}",
-                            WAEHLBAR.join(", ")
+                            "Quellordner {:?} erlaubt kein Verschieben (Schalter `verschieben` fehlt)",
+                            quelle_ordner
+                        ));
+                    } else if !z_schalter.ablegen {
+                        fehler = Some(format!(
+                            "Zielordner {:?} erlaubt kein Ablegen (Schalter `ablegen` fehlt)",
+                            ziel_ordner
                         ));
                     }
                 }
-            }
 
-            if fehler.is_none() {
-                let ziel_voll = wurzel.join(&zug.ziel);
-                if ziel_voll.symlink_metadata().is_ok() || belegt.contains(&zug.ziel) {
-                    let vorschlag = eindeutiger_zielpfad(&wurzel, &zug.ziel, &belegt);
-                    fehler = Some(format!(
-                        "Namenskollision am Ziel {:?} (Vorschlag: {vorschlag:?})",
-                        zug.ziel
-                    ));
-                    kollision_vorschlag = Some(vorschlag);
-                } else {
-                    belegt.insert(zug.ziel.clone());
+                if fehler.is_none() {
+                    if let Some(art) = zug.art.as_deref() {
+                        if !WAEHLBAR.contains(&art) {
+                            fehler = Some(format!(
+                                "Unbekannte Art {art:?}, erlaubt: {}",
+                                WAEHLBAR.join(", ")
+                            ));
+                        }
+                    }
+                }
+
+                if fehler.is_none() {
+                    if let Err(e) = pruefe_herkunft(zug.herkunft.as_deref()) {
+                        fehler = Some(e.to_string());
+                    }
+                }
+
+                if fehler.is_none() {
+                    let ziel_voll = wurzel.join(&zug.ziel);
+                    if ziel_voll.symlink_metadata().is_ok() || belegt.contains(&zug.ziel) {
+                        let vorschlag = eindeutiger_zielpfad(&wurzel, &zug.ziel, &belegt);
+                        fehler = Some(format!(
+                            "Namenskollision am Ziel {:?} (Vorschlag: {vorschlag:?})",
+                            zug.ziel
+                        ));
+                        kollision_vorschlag = Some(vorschlag);
+                    } else {
+                        belegt.insert(zug.ziel.clone());
+                    }
                 }
             }
         }
@@ -322,7 +427,11 @@ pub fn plan_erstellen(v: &Vault, vault: Id, zuege: &[GeplanterZug]) -> Result<So
             herkunft: zug.herkunft.clone(),
             begruendung: zug.begruendung.clone(),
             neuer_ordner,
-            duplikat_von: duplikate.get(&zug.quelle).cloned(),
+            duplikat_von: if verborgen {
+                None
+            } else {
+                duplikate.get(&zug.quelle).cloned()
+            },
             freigabe_fehler: fehler,
             kollision_vorschlag,
         });
@@ -338,7 +447,7 @@ pub fn plan_erstellen(v: &Vault, vault: Id, zuege: &[GeplanterZug]) -> Result<So
 }
 
 /// Creates missing ancestor directories for `ziel_ordner` (relative to `wurzel`), returning the
-/// newly created relative directory paths in creation order.
+/// newly created relative directory paths in creation order. Refuses symlinks at any level.
 fn ordner_kette_anlegen(wurzel: &Path, ziel_ordner: &str) -> Result<Vec<String>> {
     if ziel_ordner.is_empty() {
         return Ok(Vec::new());
@@ -351,19 +460,30 @@ fn ordner_kette_anlegen(wurzel: &Path, ziel_ordner: &str) -> Result<Vec<String>>
         }
         aktuell.push_str(teil);
         let voll = wurzel.join(&aktuell);
-        if !voll.exists() {
-            std::fs::create_dir(&voll).map_err(io(&voll))?;
-            neu.push(aktuell.clone());
-        } else if !voll.is_dir() {
-            return Err(abgelehnt(format!(
-                "Pfad {aktuell:?} existiert bereits und ist kein Ordner"
-            )));
+        match std::fs::symlink_metadata(&voll) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(abgelehnt(format!(
+                    "Pfad {aktuell:?} ist ein Symlink und kein regulärer Ordner"
+                )));
+            }
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                return Err(abgelehnt(format!(
+                    "Pfad {aktuell:?} existiert bereits und ist kein Ordner"
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&voll).map_err(io(&voll))?;
+                neu.push(aktuell.clone());
+            }
+            Err(e) => return Err(io(&voll)(e)),
         }
     }
     Ok(neu)
 }
 
-/// Removes directories from `ordner` (deepest first) only if they are completely empty.
+/// Removes directories from `ordner` (deepest first) only if they are real, non-symlink,
+/// completely empty directories.
 fn leere_ordner_entfernen(wurzel: &Path, ordner: &[String]) -> Vec<String> {
     let mut sortiert: Vec<&String> = ordner.iter().collect();
     sortiert.sort_by(|a, b| {
@@ -374,20 +494,36 @@ fn leere_ordner_entfernen(wurzel: &Path, ordner: &[String]) -> Vec<String> {
     });
     let mut entfernt = Vec::new();
     for rel in sortiert {
-        if dateien::pruefe_pfad(rel).is_err() {
+        if dateien::pruefe_pfad(rel).is_err() || pruefe_keine_symlinks_im_pfad(wurzel, rel).is_err()
+        {
             continue;
         }
         let voll = wurzel.join(rel);
-        if voll.is_dir() && std::fs::remove_dir(&voll).is_ok() {
+        if std::fs::symlink_metadata(&voll).is_ok_and(|m| m.is_dir())
+            && std::fs::remove_dir(&voll).is_ok()
+        {
             entfernt.push(rel.clone());
         }
     }
     entfernt
 }
 
-/// Applies selected entries of `plan` (or all entries if `auswahl` is `None`) with a shared
-/// `lauf_id`. Re-validates every entry against current disk state and folder switches before
-/// moving a single file. Preserves each file's ULID `kennung`.
+fn rollback_zuege(
+    v: &Vault,
+    vault: Id,
+    wurzel: &Path,
+    erledigt: Vec<(Id, String, String)>,
+    angelegte_ordner: &[String],
+) {
+    for (id, von, _nach) in erledigt.into_iter().rev() {
+        let _ = dateien::verschieben_mit_lauf(v, vault, id, &von, None);
+    }
+    leere_ordner_entfernen(wurzel, angelegte_ordner);
+}
+
+/// Applies selected entries of `plan` (or all entries if `auswahl` is `None`) with a fresh
+/// `lauf_id` per execution. Re-validates every entry against current disk state and folder
+/// switches before moving a single file. Preserves each file's ULID `kennung`.
 pub fn anwenden(
     v: &Vault,
     plan: &Sortierplan,
@@ -438,6 +574,8 @@ pub fn anwenden(
                 e.quelle
             )));
         }
+        pruefe_keine_symlinks_im_pfad(&wurzel, &e.quelle)?;
+        pruefe_keine_symlinks_im_pfad(&wurzel, &e.ziel)?;
         let quelle_voll = wurzel.join(&e.quelle);
         let meta = std::fs::symlink_metadata(&quelle_voll).map_err(|_| {
             abgelehnt(format!(
@@ -477,6 +615,7 @@ pub fn anwenden(
                 )));
             }
         }
+        pruefe_herkunft(e.herkunft.as_deref())?;
         if wurzel.join(&e.ziel).symlink_metadata().is_ok() || belegt.contains(&e.ziel) {
             return Err(abgelehnt(format!(
                 "Namenskollision: am Ziel {:?} existiert bereits eine Datei",
@@ -487,7 +626,9 @@ pub fn anwenden(
         vorhaben.push((datei_id, *e));
     }
 
-    let lauf_str = plan.lauf_id.to_string();
+    // Fresh ULID per execution so partial applies or retries never share a `lauf_id` in the log.
+    let lauf_id = Id::new();
+    let lauf_str = lauf_id.to_string();
     let mut angelegte_ordner: Vec<String> = Vec::new();
     let mut erledigt: Vec<(Id, String, String)> = Vec::new();
 
@@ -496,25 +637,24 @@ pub fn anwenden(
         match ordner_kette_anlegen(&wurzel, ziel_ordner) {
             Ok(neu) => angelegte_ordner.extend(neu),
             Err(err) => {
-                for (id, von, _nach) in erledigt.into_iter().rev() {
-                    let _ = dateien::verschieben_mit_lauf(v, plan.vault, id, &von, None);
-                }
-                leere_ordner_entfernen(&wurzel, &angelegte_ordner);
+                rollback_zuege(v, plan.vault, &wurzel, erledigt, &angelegte_ordner);
                 return Err(err);
             }
         }
         if let Err(err) =
             dateien::verschieben_mit_lauf(v, plan.vault, datei_id, &e.ziel, Some(&lauf_str))
         {
-            for (id, von, _nach) in erledigt.into_iter().rev() {
-                let _ = dateien::verschieben_mit_lauf(v, plan.vault, id, &von, None);
-            }
-            leere_ordner_entfernen(&wurzel, &angelegte_ordner);
+            rollback_zuege(v, plan.vault, &wurzel, erledigt, &angelegte_ordner);
             return Err(err);
         }
         erledigt.push((datei_id, e.quelle.clone(), e.ziel.clone()));
         if let Some(art) = e.art.as_deref() {
-            dateien::einordnen_sortiert(v, plan.vault, datei_id, art, e.herkunft.as_deref())?;
+            if let Err(err) =
+                dateien::einordnen_sortiert(v, plan.vault, datei_id, art, e.herkunft.as_deref())
+            {
+                rollback_zuege(v, plan.vault, &wurzel, erledigt, &angelegte_ordner);
+                return Err(err);
+            }
         }
     }
 
@@ -529,7 +669,7 @@ pub fn anwenden(
     )?;
 
     Ok(AnwendenErgebnis {
-        lauf_id: plan.lauf_id,
+        lauf_id,
         verschoben: erledigt.len(),
         angelegte_ordner,
     })
@@ -603,13 +743,15 @@ pub fn rueckgaengig(v: &Vault, vault: Id, lauf_id: &str) -> Result<RueckgaengigE
     for ev in zuege.iter().rev() {
         dateien::pruefe_pfad(&ev.von)?;
         dateien::pruefe_pfad(&ev.nach)?;
+        pruefe_keine_symlinks_im_pfad(&wurzel, &ev.von)?;
+        pruefe_keine_symlinks_im_pfad(&wurzel, &ev.nach)?;
         if aktuelle.get(&ev.datei).map(String::as_str) != Some(ev.nach.as_str()) {
             return Err(abgelehnt(format!(
                 "Datei {} liegt nicht mehr unter {:?}",
                 ev.datei, ev.nach
             )));
         }
-        if !wurzel.join(&ev.nach).is_file() {
+        if !std::fs::symlink_metadata(wurzel.join(&ev.nach)).is_ok_and(|m| m.is_file()) {
             return Err(abgelehnt(format!(
                 "Datei {:?} liegt nicht auf der Platte",
                 ev.nach
@@ -622,7 +764,9 @@ pub fn rueckgaengig(v: &Vault, vault: Id, lauf_id: &str) -> Result<RueckgaengigE
             )));
         }
         let ursprung_ordner = ordner_von(&ev.von);
-        if !ursprung_ordner.is_empty() && !wurzel.join(ursprung_ordner).is_dir() {
+        if !ursprung_ordner.is_empty()
+            && !std::fs::symlink_metadata(wurzel.join(ursprung_ordner)).is_ok_and(|m| m.is_dir())
+        {
             return Err(abgelehnt(format!(
                 "Ursprungsordner {ursprung_ordner:?} existiert nicht mehr"
             )));

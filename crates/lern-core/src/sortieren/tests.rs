@@ -394,3 +394,136 @@ fn undo_keeps_newly_created_dir_if_user_added_another_file() {
     assert!(drive.path().join("Optik/NeuOrdner/extra.md").is_file());
     assert!(drive.path().join("Eingang/bl4.pdf").is_file());
 }
+
+#[test]
+fn invalid_herkunft_is_rejected_in_plan_and_preflight_without_touching_disk() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    let zu_lang = "x".repeat(dateien::MAX_HERKUNFT + 1);
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Neu/Blatt 04.pdf".into(),
+                art: Some("uebungsblatt".into()),
+                herkunft: Some("Vorlesung Optik".into()),
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/skript_kap3.pdf".into(),
+                ziel: "Optik/Neu/Skript 03.pdf".into(),
+                art: Some("skript".into()),
+                herkunft: Some("Zeile 1\nZeile 2".into()),
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/kopie_bl4.pdf".into(),
+                ziel: "Optik/Neu/Kopie.pdf".into(),
+                art: Some("uebungsblatt".into()),
+                herkunft: Some(zu_lang),
+                begruendung: None,
+            },
+        ],
+    )
+    .unwrap();
+
+    assert!(plan.eintraege[0].freigabe_fehler.is_none());
+    assert!(plan.eintraege[1]
+        .freigabe_fehler
+        .as_deref()
+        .is_some_and(|f| f.contains("Herkunft")));
+    assert!(plan.eintraege[2]
+        .freigabe_fehler
+        .as_deref()
+        .is_some_and(|f| f.contains("Herkunft")));
+
+    // Applying entries 0 and 1 fails in pre-flight: entry 0 is never moved and Optik/Neu is not created.
+    assert!(anwenden(&v, &plan, Some(&[0, 1])).is_err());
+    assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+    assert!(drive.path().join("Eingang/skript_kap3.pdf").is_file());
+    assert!(!drive.path().join("Optik/Neu").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_symlink_in_target_path_is_blocked() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    let aussen = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(aussen.path(), drive.path().join("Optik/Export")).unwrap();
+
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[GeplanterZug {
+            quelle: "Eingang/bl4.pdf".into(),
+            ziel: "Optik/Export/bl4.pdf".into(),
+            art: None,
+            herkunft: None,
+            begruendung: None,
+        }],
+    )
+    .unwrap();
+    assert!(plan.eintraege[0]
+        .freigabe_fehler
+        .as_deref()
+        .is_some_and(|f| f.contains("Symlink")));
+
+    assert!(anwenden(&v, &plan, None).is_err());
+    assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+    assert!(!aussen.path().join("bl4.pdf").exists());
+}
+
+#[test]
+fn partial_apply_of_same_plan_uses_distinct_lauf_ids_and_undoes_cleanly() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Teil1/Blatt 04.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/skript_kap3.pdf".into(),
+                ziel: "Optik/Teil2/Skript 03.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ],
+    )
+    .unwrap();
+
+    let r1 = anwenden(&v, &plan, Some(&[0])).unwrap();
+    let r2 = anwenden(&v, &plan, Some(&[1])).unwrap();
+    assert_ne!(r1.lauf_id, r2.lauf_id);
+    assert_ne!(r1.lauf_id, plan.lauf_id);
+    assert_ne!(r2.lauf_id, plan.lauf_id);
+
+    let u2 = rueckgaengig(&v, id, &r2.lauf_id.to_string()).unwrap();
+    assert_eq!(u2.zurueckgeschoben, 1);
+    assert_eq!(u2.entfernte_ordner, vec!["Optik/Teil2"]);
+    assert!(drive.path().join("Eingang/skript_kap3.pdf").is_file());
+    assert!(drive.path().join("Optik/Teil1/Blatt 04.pdf").is_file());
+
+    let u1 = rueckgaengig(&v, id, &r1.lauf_id.to_string()).unwrap();
+    assert_eq!(u1.zurueckgeschoben, 1);
+    assert_eq!(u1.entfernte_ordner, vec!["Optik/Teil1"]);
+    assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+    assert!(!drive.path().join("Optik/Teil1").exists());
+    assert!(!drive.path().join("Optik/Teil2").exists());
+}
