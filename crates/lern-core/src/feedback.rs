@@ -585,7 +585,7 @@ pub struct FeedbackEintrag {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub neuerung: Option<String>,
-    /// The whole text, only for a comment on a feature (others can be long, see `lies`).
+    /// The whole body text, when non-empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub text: Option<String>,
@@ -639,6 +639,7 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
         .get_str("status")
         .and_then(FeedbackStatus::aus_text)
         .unwrap_or_default();
+    let body = doc.body.trim();
     Some(FeedbackEintrag {
         id,
         titel,
@@ -651,7 +652,7 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
             .map(|a| bereinige(a).trim().to_string())
             .filter(|a| !a.is_empty()),
         antwort_am: text("antwort_am"),
-        text: text("feature").map(|_| doc.body.trim().to_string()),
+        text: (!body.is_empty()).then(|| body.to_string()),
         feature: text("feature"),
         unterpunkt: text("unterpunkt"),
         neuerung: text("neuerung"),
@@ -1406,7 +1407,33 @@ mod tests {
             Some("Das soll noch besser werden,\nvor allem das Tempo.")
         );
         let ohne = liste.iter().find(|e| e.feature.is_none()).unwrap();
-        assert_eq!((ohne.unterpunkt.as_ref(), ohne.text.as_ref()), (None, None));
+        assert_eq!(ohne.unterpunkt, None);
+        assert_eq!(ohne.text.as_deref(), Some("Ohne Bezug\nzweite Zeile"));
+    }
+
+    #[test]
+    fn regular_feedback_keeps_full_body_text_when_title_is_truncated() {
+        let (_d, v) = vault();
+        let langer_text = format!(
+            "{} und noch viel mehr Details dahinter.\nZweite Zeile.",
+            "x".repeat(TITLE_LEN + 20)
+        );
+        speichere(&v, &fb(&langer_text)).unwrap();
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000009-leer.md",
+            "---\nid: 01JD0000000000000000000009\ntyp: feedback\nschema: 1\ntitel: Nur Titel\nerstellt: 2026-10-20T10:00:00+01:00\n---\n   \n",
+        );
+        let liste = feedback_liste(&v).unwrap();
+        let lang = liste.iter().find(|e| e.text.is_some()).unwrap();
+        assert_eq!(lang.feature, None);
+        assert!(lang.titel.chars().count() <= TITLE_LEN);
+        assert_eq!(lang.text.as_deref(), Some(langer_text.as_str()));
+        let leer = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000009")
+            .unwrap();
+        assert_eq!(leer.text, None);
     }
 
     #[test]

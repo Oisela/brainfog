@@ -378,6 +378,31 @@ pub async fn dateien_pdf_notiz_setzen(
 }
 
 #[tauri::command]
+pub async fn dateien_pdf_notiz_bearbeiten(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    notiz: String,
+    text: String,
+) -> Result<(lern_core::pdf_notizen::Notiz, Option<String>), String> {
+    with_vault(&state, |v| {
+        dateien::pdf_notiz_bearbeiten(v, vault, datei, &notiz, &text)
+    })
+}
+
+#[tauri::command]
+pub async fn dateien_pdf_notiz_loeschen(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+    notiz: String,
+) -> Result<(), String> {
+    with_vault(&state, |v| {
+        dateien::pdf_notiz_loeschen(v, vault, datei, &notiz)
+    })
+}
+
+#[tauri::command]
 pub async fn dateien_text_lesen(
     state: State<'_, AppState>,
     vault: Id,

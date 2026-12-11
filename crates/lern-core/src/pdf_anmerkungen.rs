@@ -43,6 +43,12 @@ fn finde(vault: &Vault, datei: &str) -> Result<PathBuf> {
         .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {datei}")))
 }
 
+/// [`schreibe_pfad`] for bytes made from the file as it is now (`dateien::pdf_notizen`): nothing to carry over.
+/// The caller holds the write lock.
+pub(crate) fn schreibe_pfad_aktuell(pfad: &Path, datei: &str, bytes: &[u8]) -> Result<()> {
+    schreibe_in(pfad, datei, bytes, None)
+}
+
 /// Writes updated PDF bytes directly to an already validated file path, creating `<name>.original.pdf` once beforehand.
 /// The caller holds the write lock ([`schreibe`] says why, also for `stand`).
 pub fn schreibe_pfad(pfad: &Path, datei: &str, bytes: &[u8], stand: &str) -> Result<()> {

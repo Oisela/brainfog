@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { lektionFenster, vorbereitungZurueck } from "./lektion";
+import { LektionFenster } from "./LektionFenster";
 import { StartFenster } from "./StartFenster";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 
@@ -245,5 +246,30 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     });
     await warte();
     expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(2);
+  });
+
+  it("#1745: ignores free background questions (was: frage) and tolerates results without plan.schritte", async () => {
+    const frage: Vorbereitung = {
+      id: "01JF00000000000000000VB009",
+      was: "frage",
+      art: "bereit",
+      zeilen: [{ schritt: "schreiben", text: "Antwort fertig", stand: "fertig" }],
+      wunsch: { frage: "Erklär mir die Theorie" },
+      ergebnis: { text: "Fertige Antwort", karten: [], vorhaben: [], warnungen: [], abgelehnt: false },
+      fehler: null,
+    };
+    befehle.tutor_vorbereitungen = () => [frage, bereit];
+    await act(async () => root.render(<StartFenster />));
+    await act(async () => vorbereitungZurueck());
+    await warte();
+    expect(lektionFenster.fenster()).toHaveLength(1);
+    expect(lektionFenster.fenster()[0].wo.wieder?.id).toBe(bereit.id);
+
+    // Defensive check in LektionFenster itself: malformed result without plan.schritte must not throw.
+    await act(async () =>
+      root.render(<LektionFenster wo={{ wieder: { ...frage, was: "lektion" } }} schluessel="defensiv" />),
+    );
+    await warte();
+    expect(document.body.textContent).toContain("Lektion erstellen");
   });
 });

@@ -19,10 +19,14 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
 }));
 vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
 
-it("keeps the strokes changed and unreported when writing the file failed (0.7, B2)", async () => {
+it("keeps the strokes changed and unreported when writing the file failed (0.7, B2) and notifies beiAenderung", async () => {
   const d = await ladePdf(new ArrayBuffer(1));
+  const gemeldet = vi.fn();
+  const ab = d.beiAenderung!(gemeldet);
   dok.annotationStorage.serializable.map.set("a", { annotationType: 15, pageIndex: 0 });
   dok.annotationStorage.onSetModified!();
+  expect(gemeldet).toHaveBeenCalledTimes(1);
+  ab();
 
   const erster = await d.speichere!();
   expect(erster!.gezeichnet).toEqual([{ seite: 1, werkzeug: "stift" }]);

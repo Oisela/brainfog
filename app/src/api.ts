@@ -1040,6 +1040,16 @@ export function pdfNotizSetzen(datei: string, seite: number, x: number, y: numbe
   return invoke<[PdfNotiz, string | null]>("pdf_notiz_setzen", { datei, seite, x, y, text });
 }
 
+/** Updates an existing note in a PDF. With `@Tutor` in it the second value is the question for the tutor. */
+export function pdfNotizBearbeiten(datei: string, notiz: string, text: string): Promise<[PdfNotiz, string | null]> {
+  return invoke<[PdfNotiz, string | null]>("pdf_notiz_bearbeiten", { datei, notiz, text });
+}
+
+/** Deletes an existing note from a PDF. */
+export function pdfNotizLoeschen(datei: string, notiz: string): Promise<void> {
+  return invoke<void>("pdf_notiz_loeschen", { datei, notiz });
+}
+
 /** Adds a folder with PDFs on this device (subfolders count); those chosen before stay. */
 export function pdfOrdnerHinzufuegen(ordner: string): Promise<void> {
   return invoke<void>("pdf_ordner_hinzufuegen", { ordner });
