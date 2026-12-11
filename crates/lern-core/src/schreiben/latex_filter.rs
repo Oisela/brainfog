@@ -45,27 +45,33 @@ impl GefiltertesLatex {
 
     /// Maps a byte span `[text_start, text_end)` inside `fliesstext` (e.g. a word or sentence)
     /// back to the byte span `(orig_start, orig_end)` in the original `.tex` source.
+    /// Returns `None` if either endpoint lies outside a copied segment or if the span crosses
+    /// stripped LaTeX markup or synthetic characters, so applying a fix cannot corrupt `.tex`.
     pub fn original_spanne(&self, text_start: usize, text_end: usize) -> Option<(usize, usize)> {
         if text_start >= text_end || text_end > self.fliesstext.len() {
             return None;
         }
-        let mut start = None;
-        let mut ende = None;
-        for seg in &self.segmente {
-            if seg.text_end <= text_start {
-                continue;
-            }
-            if seg.text_start >= text_end {
+        let idx = self.segmente.partition_point(|s| s.text_end <= text_start);
+        let first = self.segmente.get(idx)?;
+        if text_start < first.text_start {
+            return None;
+        }
+        let orig_start = (first.quell_start + (text_start - first.text_start)).min(first.quell_end);
+        let mut prev = first;
+        for seg in &self.segmente[idx + 1..] {
+            if prev.text_end >= text_end {
                 break;
             }
-            if start.is_none() {
-                let lokal_start = text_start.saturating_sub(seg.text_start);
-                start = Some((seg.quell_start + lokal_start).min(seg.quell_end));
+            if seg.text_start != prev.text_end || seg.quell_start != prev.quell_end {
+                return None;
             }
-            let lokal_ende = text_end.min(seg.text_end) - seg.text_start;
-            ende = Some((seg.quell_start + lokal_ende).min(seg.quell_end));
+            prev = seg;
         }
-        Some((start?, ende?))
+        if prev.text_end < text_end {
+            return None;
+        }
+        let orig_end = (prev.quell_start + (text_end - prev.text_start)).min(prev.quell_end);
+        Some((orig_start, orig_end))
     }
 
     /// Converts a byte offset in the original `.tex` source into 1-based `(line, byte_column)`.
@@ -130,9 +136,16 @@ const PLATZHALTER_BEFEHLE: &[&str] = &[
     "texttt",
 ];
 
-/// Structural/invisible commands whose mandatory `{...}` argument(s) are technical keys/paths.
+/// Structural/invisible commands whose mandatory `{...}` argument(s) are technical keys/paths
+/// or out-of-line annotations attached to surrounding words or sentence-ending punctuation.
+// shortcut: footnote/footnotetext/marginpar prose is skipped instead of checked separately;
+// upgrade by extracting footnote bodies into separate checked spans with their own offsets.
 const SKIP_ARG_BEFEHLE: &[&str] = &[
     "label",
+    "index",
+    "footnote",
+    "footnotetext",
+    "marginpar",
     "includegraphics",
     "input",
     "include",
@@ -658,6 +671,14 @@ Nachspann wird ignoriert.
             r"Siehe Abb.~\ref{abb:1} und \cite[S. 12]{halliday2018}.",
             r"Die Beschleunigung ist \SI{9.81}{m/s^2}.",
             r"Das ist gut\label{sec:1}.",
+            r"Die Stoppuhr\footnote{Siehe Anhang.} misst.",
+            r"Die Stoppuhr misst.\footnote{Siehe Anhang.}",
+            r"Die Stoppuhr misst.\footnote{Siehe Anhang.} Danach geht es weiter.",
+            r"Die Stoppuhr\footnotetext{Siehe Anhang.} misst.",
+            r"Die Stoppuhr misst.\footnotetext{Siehe Anhang.}",
+            r"Die Stoppuhr\marginpar{Hinweis} misst.",
+            r"Die Stoppuhr misst.\marginpar{Hinweis}",
+            r"Die Stoppuhr\index{Stoppuhr} misst.",
         ] {
             let res = latex_bereinigen(satz);
             let ms = marks(
@@ -713,5 +734,77 @@ Nachspann wird ignoriert.
         let vor_platzhalter = res.fliesstext.find(PLATZHALTER).unwrap();
         let orig_vor = res.original_byte(vor_platzhalter).unwrap();
         assert_eq!(&tex[..orig_vor], r"\textbf{foo}bar und ");
+    }
+
+    #[test]
+    fn original_spanne_returns_none_across_stripped_markup_or_placeholders() {
+        use crate::schreiben::{marks, words, Art, Findings, Units, Verdicts};
+
+        let ok_verdicts = |text: &str| -> Verdicts {
+            words(text)
+                .into_iter()
+                .map(|w| (w.word.clone(), w.word))
+                .collect()
+        };
+
+        // Scenario A: stripped `\label{...}` sits between word and stray space before `.`.
+        let tex_a = r"Abschnitt \label{sec:a} .";
+        let res_a = latex_bereinigen(tex_a);
+        let u_a = Units::new(&res_a.fliesstext);
+        let ms_a = marks(
+            &res_a.fliesstext,
+            &ok_verdicts(&res_a.fliesstext),
+            &Findings::new(),
+            None,
+            true,
+        );
+        assert_eq!(ms_a.len(), 1, "{ms_a:?}");
+        assert_eq!(ms_a[0].art, Art::Zeichen);
+        assert_eq!(
+            res_a.original_spanne(u_a.byte(ms_a[0].start), u_a.byte(ms_a[0].end)),
+            None
+        );
+
+        // Scenario B: mark starts on the U+FFFC placeholder for `\cite{x}`.
+        let tex_b = r"Wie in \cite{x} , gezeigt.";
+        let res_b = latex_bereinigen(tex_b);
+        let u_b = Units::new(&res_b.fliesstext);
+        let ms_b = marks(
+            &res_b.fliesstext,
+            &ok_verdicts(&res_b.fliesstext),
+            &Findings::new(),
+            None,
+            true,
+        );
+        assert_eq!(ms_b.len(), 1, "{ms_b:?}");
+        assert_eq!(ms_b[0].art, Art::Zeichen);
+        assert!(ms_b[0].word.starts_with(PLATZHALTER));
+        assert_eq!(
+            res_b.original_spanne(u_b.byte(ms_b[0].start), u_b.byte(ms_b[0].end)),
+            None
+        );
+
+        // Span ending inside a placeholder or crossing a dropped `}` brace also returns `None`.
+        let ph = res_b.fliesstext.find(PLATZHALTER).unwrap();
+        assert_eq!(res_b.original_spanne(0, ph + PLATZHALTER.len_utf8()), None);
+        let tex_c = r"\textbf{foo}bar";
+        let res_c = latex_bereinigen(tex_c);
+        assert_eq!(res_c.fliesstext, "foobar");
+        assert_eq!(res_c.original_spanne(0, 6), None);
+        assert_eq!(res_c.original_spanne(0, 3), Some((8, 11)));
+        assert_eq!(res_c.original_spanne(3, 6), Some((12, 15)));
+
+        // Real spelling error right before `\footnote{...}` still maps to exact `.tex` bytes.
+        let tex_d = r"Die Stopuhr\footnote{Siehe Anhang.} misst.";
+        let res_d = latex_bereinigen(tex_d);
+        let u_d = Units::new(&res_d.fliesstext);
+        let mut verdicts_d = ok_verdicts(&res_d.fliesstext);
+        verdicts_d.insert("Stopuhr".into(), "Stoppuhr".into());
+        let ms_d = marks(&res_d.fliesstext, &verdicts_d, &Findings::new(), None, true);
+        assert_eq!(ms_d.len(), 1, "{ms_d:?}");
+        let (s, e) = res_d
+            .original_spanne(u_d.byte(ms_d[0].start), u_d.byte(ms_d[0].end))
+            .unwrap();
+        assert_eq!(&tex_d[s..e], "Stopuhr");
     }
 }
