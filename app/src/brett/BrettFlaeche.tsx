@@ -432,7 +432,7 @@ export function BrettFlaeche({
         if (blatt) {
           const k = knoten.get(blatt.id);
           const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
-          wartetBlatt.current = !vorbereitet && k && !k.querySelector(".lb-titel") ? blatt.id : null;
+          wartetBlatt.current = k && !k.querySelector(".lb-titel") ? blatt.id : null;
           zeige([blatt.id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
         } else {
           wartetBlatt.current = null;
@@ -457,12 +457,16 @@ export function BrettFlaeche({
         gefahren.current = schritt;
         zumSchritt(true, m);
       }
-      // Untagged legacy prepared sheet finished loading after initial bottom-framing: snap to top if user did not move.
+      // Loaded sheet settles final framing from its lines (any line with `schicht` -> top, ordinary lines only -> bottom).
       const wBlatt = wartetBlatt.current ? knoten.get(wartetBlatt.current) : undefined;
       if (wartetBlatt.current && wBlatt?.querySelector(".lb-titel")) {
         const id = wartetBlatt.current;
+        const el = elemente.find((e) => e.id === id);
         wartetBlatt.current = null;
-        if (folgt.current && m.has(id) && wBlatt.querySelector(".lb-verdeckt")) zeige([id], false, m, passeKachel);
+        if (folgt.current && m.has(id)) {
+          const vorbereitet = istVorbereitetesBlatt((el ?? {}) as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, wBlatt);
+          zeige([id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
+        }
       } else if (wBlatt) {
         // The loaded sheet can have the same size as its placeholder, or arrive after a failed first read.
         blattLaedt?.disconnect();

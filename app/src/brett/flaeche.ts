@@ -23,15 +23,18 @@ export interface GruppeEl {
 export const istGruppe = (el: { art: string }) => el.art === "gruppe";
 
 /**
- * Whether a `loesungsblatt` tile is a prepared sheet (all sections laid out top-to-bottom,
- * covered) rather than an unprepared growing sheet: prepared task tiles carry `aufgabe`,
- * `angabe` or `ausschnitte` on the tile (NO9c), or render `.lb-verdeckt` bars in the DOM (LZ1).
+ * Whether a `loesungsblatt` tile is a prepared sheet (LZ1 / AT1673): once loaded (`.lb-titel` in
+ * the DOM), only lines with `schicht` (`[data-schicht]` or `.lb-verdeckt` bars) decide — an
+ * unprepared growing sheet whose tile was re-laid can also carry `aufgabe` / `angabe` /
+ * `ausschnitte`. Before the sheet finishes loading, tile metadata acts only as the initial hint.
  */
 export function istVorbereitetesBlatt(
   el: { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] },
   knoten?: ParentNode | null,
 ): boolean {
-  return !!(el.aufgabe || el.angabe || el.ausschnitte?.length || knoten?.querySelector(".lb-verdeckt"));
+  const geladen = !!knoten?.querySelector(".lb-titel");
+  const zeile = !!(knoten?.querySelector(".lb-verdeckt") || knoten?.querySelector("[data-schicht]"));
+  return geladen ? zeile : !!(zeile || el.aufgabe || el.angabe || el.ausschnitte?.length);
 }
 
 /** The title a group shows without one of its own. */

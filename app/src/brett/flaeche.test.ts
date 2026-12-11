@@ -62,4 +62,11 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     expect(istVorbereitetesBlatt({}, verdeckt)).toBe(true);
     expect(istVorbereitetesBlatt({}, offen)).toBe(false);
   });
+
+  it("AT1673: once loaded, only lines with schicht or covered bars count as prepared", () => {
+    const knoten = (...treffer: string[]) => ({ querySelector: (s: string) => (treffer.includes(s) ? ({} as Element) : null) }) as unknown as ParentNode;
+    expect(istVorbereitetesBlatt({ aufgabe: "1", angabe: "a) Berechne …" }, knoten(".lb-titel"))).toBe(false);
+    expect(istVorbereitetesBlatt({ aufgabe: "1" }, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
+    expect(istVorbereitetesBlatt({}, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
+  });
 });
