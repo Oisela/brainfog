@@ -5,7 +5,7 @@ import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
 import { gesetzt, innen } from "../formel/umformung";
-import { EINHEIT } from "../geometrie";
+import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
@@ -202,6 +202,22 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       weg = true;
     };
   }, [blatt, verdeckt, el.aufgabe]);
+
+  // Refocus the uncovered/updated solution sheet so the camera does not stay on an older side tile (#1715).
+  const sichtbareZeilen = anzeige
+    ? anzeige.abschnitte.flatMap((a) => a.zeilen).filter((z) => !z.verdeckt).map((z) => `${z.id}:${z.vorher?.length ?? 0}`).join("|")
+    : null;
+  const vorherSichtbar = useRef<string | null>(null);
+  useEffect(() => {
+    vorherSichtbar.current = null;
+  }, [el.ziel]);
+  useEffect(() => {
+    if (sichtbareZeilen === null) return;
+    if (vorherSichtbar.current !== null && vorherSichtbar.current !== sichtbareZeilen) {
+      document.dispatchEvent(new CustomEvent(BLATT_ZEIGEN, { detail: el.id }));
+    }
+    vorherSichtbar.current = sichtbareZeilen;
+  }, [sichtbareZeilen, el.id]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {

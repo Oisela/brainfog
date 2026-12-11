@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
@@ -16,8 +16,10 @@ import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
+import { obersterDialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
+import { istTextfeld } from "../layout/tastatur";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
@@ -163,11 +165,21 @@ export function BrettFlaeche({
 
   // The bars at the bottom lie over the board, so the camera frames only the part above them (TESTWEG-4);
   // on the page "Tutor" the floating head and the tool bar cover its top and left (overall view 0.6, finding 2).
-  const frageOffen = () => !!raum.current?.closest(".tutor-whiteboard") && !!document.querySelector(FRAGE);
+  // Overlays inside a side-docked tutor column (.hans-seite beside the board) never cover the board surface (#1722).
+  const verdecktBrett = (el: Element, r?: DOMRect): boolean => {
+    const er = el.getBoundingClientRect();
+    if (r && r.width > 0 && er.width > 0) return er.height > 0 && er.right > r.left + 1 && er.left < r.right - 1 && getComputedStyle(el).display !== "none";
+    return !el.closest(".hans-seite");
+  };
+  const frageOffen = () => {
+    const r = raum.current?.getBoundingClientRect();
+    return !!raum.current?.closest(".tutor-whiteboard") && [...document.querySelectorAll(FRAGE)].some((e) => verdecktBrett(e, r));
+  };
   const groesse = (): Kiste => {
     const r = raum.current?.getBoundingClientRect();
     const ueber = (sel: string) => raum.current?.closest(".tutor-whiteboard")?.querySelector(sel)?.getBoundingClientRect();
-    const bedeckt = r && unten.current ? r.bottom - unten.current.getBoundingClientRect().top : 0;
+    const ur = unten.current?.getBoundingClientRect();
+    const bedeckt = r && ur && unten.current!.childElementCount > 0 && ur.height > 0 ? r.bottom - ur.top : 0;
     // `.wb-werkzeuge` sits inside `.wb-kopf` at the top since 3. 12.; only subtract it when docked vertically on the left.
     const wb = raum.current?.closest(".tutor-whiteboard");
     const werkzeuge = ueber(".wb-werkzeuge");
@@ -181,7 +193,9 @@ export function BrettFlaeche({
     const frei = { x, y, b: (raum.current?.clientWidth || 800) - x - rechts, h: (raum.current?.clientHeight || 600) - Math.max(0, bedeckt) - y };
     // The open tutor window floats over the page "Tutor" (0.7, G2): what he shows stays above it,
     // also above a question opening in it (A5; design "Fragen im Tutor-Fenster", 3.2).
-    const fenster = r && raum.current?.closest(".tutor-whiteboard") ? [...document.querySelectorAll(FENSTER)].map((e) => e.getBoundingClientRect().top) : [];
+    const fenster = r && raum.current?.closest(".tutor-whiteboard")
+      ? [...document.querySelectorAll(FENSTER)].filter((e) => verdecktBrett(e, r)).map((e) => e.getBoundingClientRect().top)
+      : [];
     return ueberFenster(frei, fenster.length && r ? Math.min(...fenster) - r.top : undefined, frageOffen());
   };
 
@@ -251,16 +265,22 @@ export function BrettFlaeche({
     };
   }, [zeige, kisten, blick?.id, elemente, stand.id, setze]);
 
-  // Back from an explanation beside the sheet (0.8.21, A2b, test point 11): gliding, to its bottom.
+  // Back from an explanation beside the sheet (0.8.21, A2b, test point 11) or when lines uncover (#1715): frame that sheet.
   useEffect(() => {
-    const zurueck = () => {
+    const zurueck = (e: Event) => {
+      const ziel = (e as CustomEvent<string | null | undefined>).detail;
       const nr = aktuelleAufgabeNr(plan.stand(stand.id));
-      const blaetter = elemente.filter((e) => (e.art as string) === "loesungsblatt");
-      const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
+      const blaetter = elemente.filter((x) => (x.art as string) === "loesungsblatt");
+      const blatt =
+        (typeof ziel === "string" ? blaetter.find((x) => x.id === ziel) : undefined) ??
+        (nr ? blaetter.find((x) => (x as { aufgabe?: string }).aufgabe === nr) : undefined) ??
+        blaetter[0];
       if (!blatt) return;
       folge(false);
       amBlatt.current = true;
-      zeige([blatt.id], true, kisten, passeKachelUnten);
+      const k = [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined;
+      const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
+      zeige([blatt.id], true, kisten, vorbereitet ? passeKachel : passeKachelUnten);
     };
     document.addEventListener(BLATT_ZEIGEN, zurueck);
     return () => document.removeEventListener(BLATT_ZEIGEN, zurueck);
@@ -314,12 +334,10 @@ export function BrettFlaeche({
     const kachel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt) : undefined;
     if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k, passeKachel);
     const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
-    zeige(
-      elemente.filter((e) => e.schritt === nr).map((e) => e.id),
-      gleitend,
-      k,
-      fahre,
-    );
+    const imSchritt = elemente.filter((e) => e.schritt === nr).map((e) => e.id);
+    if (imSchritt.length > 0) return zeige(imSchritt, gleitend, k, fahre);
+    // Custom boards without step numbers fit all visible elements into the viewport (#1761).
+    if (schritt === undefined) zeige(null, gleitend, k);
   };
 
   // How far a tile is pushed right or down so it lies on none before it (test finding 3, `entzerre`):
@@ -458,7 +476,7 @@ export function BrettFlaeche({
           if (aktiveTafel) zeige([aktiveTafel.id], false, m, passeKachel);
           else if (punktIds.length > 0) zeige(punktIds, false, m, passeKachel);
           else if (ersteTafel) zeige([ersteTafel.id], false, m, passeKachel);
-          else if (!(!alsKarte && blick && platz.has(blick.id))) zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte)]) : m);
+          else if (!(!alsKarte && blick && platz.has(blick.id))) zeige(null, false, alsKarte ? new Map([...m, ...kistenDerKarte(alsKarte.karte, schritt === undefined ? undefined : new Set(m.keys()))]) : m);
         }
       } else if (gefahren.current !== schritt) {
         // Another step: the view glides to it, never below 100 % (BRETT-ZOOM). Framing all up to
@@ -1021,6 +1039,21 @@ export function BrettFlaeche({
     abstand.current = 0;
   };
 
+  // Ctrl+Z undoes even when focus is outside `.brett` (e.g. on a toolbar button like „Whiteboard leeren“, #1761).
+  const zurueckRef = useRef({ id: stand.id, aendern });
+  zurueckRef.current = { id: stand.id, aendern };
+  useEffect(() => {
+    if (!aendern) return;
+    const beimZurueck = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
+      e.preventDefault();
+      werkzeug.zurueck(zurueckRef.current.id, zurueckRef.current.aendern!).catch((f) => setFehler(String(f)));
+    };
+    window.addEventListener("keydown", beimZurueck);
+    return () => window.removeEventListener("keydown", beimZurueck);
+  }, [!!aendern]);
+
   const zoomMitte = (f: number) => {
     const { x, y, b, h } = groesse();
     setze((k) => zoomUm(k, f, x + b / 2, y + h / 2));
@@ -1237,7 +1270,7 @@ export function BrettFlaeche({
       raum.current?.focus({ preventScroll: true });
       return setWahl(v);
     }
-    if ((wz !== "text" && wz !== "formel") || (e.target as Element).closest("button, input")) return;
+    if ((wz !== "text" && wz !== "formel") || (e.target as Element).closest("button, input, textarea")) return;
     const [x, y] = inWelt(e.clientX, e.clientY);
     setEntwurf({ x, y, formel: wz === "formel" });
     // One at a time, then back to moving: the click beside the field only lays it.
@@ -1533,40 +1566,60 @@ export function BrettFlaeche({
               ))}
             </svg>
           )}
-          {entwurf && (
-            <input
-              className="brett-eigen"
-              aria-label={entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text"}
-              placeholder={entwurf.formel ? "LaTeX, Enter setzt die Formel" : "Text, Enter legt ihn"}
-              autoFocus
-              defaultValue={entwurf.text}
-              style={{ left: entwurf.x, top: entwurf.y }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onKeyDown={(e) => {
-                // Enter and the board's keys belong to the field, Esc drops the draft.
-                e.stopPropagation();
-                if (e.key === "Escape") e.currentTarget.value = "";
-                if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
-              }}
-              onBlur={(e) => {
-                const text = e.currentTarget.value;
-                // Refused: the draft comes back next to the message, nothing typed is lost.
-                const bleibt = () => setEntwurf({ ...entwurf, text });
-                setEntwurf(null);
-                const alt = entwurf.id && elemente.find((x) => x.id === entwurf.id);
-                if (alt && istGruppe(alt)) return schreibe(titelNeu(alt as unknown as GruppeEl, text), bleibt);
-                if (alt && alt.art === "text") return schreibe(textNeu(alt, text), bleibt);
-                if (!entwurf.formel) return schreibe(eigenerText(text, entwurf.x, entwurf.y, neueId()), bleibt);
-                const ev = eigeneFormel(text, entwurf.x, entwurf.y, neueId());
-                // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
-                if (ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
-                  setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
-                  return bleibt();
-                }
-                schreibe(ev, bleibt);
-              }}
-            />
-          )}
+          {entwurf && (() => {
+            const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
+            const abgeschlossen = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              const text = e.currentTarget.value;
+              // Refused: the draft comes back next to the message, nothing typed is lost.
+              const bleibt = () => setEntwurf({ ...entwurf, text });
+              setEntwurf(null);
+              const alt = entwurf.id && elemente.find((x) => x.id === entwurf.id);
+              if (alt && istGruppe(alt)) return schreibe(titelNeu(alt as unknown as GruppeEl, text), bleibt);
+              if (alt && alt.art === "text") return schreibe(textNeu(alt, text), bleibt);
+              if (!entwurf.formel) return schreibe(eigenerText(text, entwurf.x, entwurf.y, neueId()), bleibt);
+              const ev = eigeneFormel(text, entwurf.x, entwurf.y, neueId());
+              // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
+              if (ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
+                setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
+                return bleibt();
+              }
+              schreibe(ev, bleibt);
+            };
+            const tasteEntwurf = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              // Enter and the board's keys belong to the field, Esc drops the draft; Shift+Enter inserts a newline in text (#1761).
+              if (e.nativeEvent.isComposing) return;
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                e.currentTarget.value = "";
+                e.currentTarget.blur();
+              } else if (e.key === "Enter" && !(mehrzeilig && e.shiftKey)) {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            };
+            const gemeinsam = {
+              className: "brett-eigen",
+              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
+              placeholder: entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+              autoFocus: true,
+              defaultValue: entwurf.text,
+              style: { left: entwurf.x, top: entwurf.y },
+              onPointerDown: (e: PointerEvent) => e.stopPropagation(),
+              onKeyDown: tasteEntwurf,
+              onBlur: abgeschlossen,
+            };
+            return mehrzeilig ? (
+              <textarea
+                {...gemeinsam}
+                rows={Math.max(1, (entwurf.text ?? "").split("\n").length)}
+                onInput={(e) => {
+                  e.currentTarget.rows = Math.max(1, e.currentTarget.value.split("\n").length);
+                }}
+              />
+            ) : (
+              <input {...gemeinsam} />
+            );
+          })()}
         </div>
         {verbindung && verbindungsLeisteBei && (
           <KachelLeiste

@@ -372,14 +372,14 @@ describe("BrettAbspielen", () => {
       await act(async () => werkzeug.setze("text"));
       const doppel = () => act(async () => void raum.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
       await doppel();
-      let feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      let feld = box.querySelector<HTMLTextAreaElement>(".brett-eigen")!;
       feld.value = "Esc";
       await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       expect(box.querySelector(".brett-eigen")).toBeNull();
       expect(aendern).not.toHaveBeenCalled();
       await act(async () => werkzeug.setze("text"));
       await doppel();
-      feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      feld = box.querySelector<HTMLTextAreaElement>(".brett-eigen")!;
       feld.value = "Meine Notiz 0";
       await enter(feld);
       expect(box.textContent).toContain("Schritt 1 von 4");
@@ -392,7 +392,7 @@ describe("BrettAbspielen", () => {
       await schreibbar();
       await act(async () => werkzeug.setze("text"));
       await act(async () => void box.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-      const feld = box.querySelector<HTMLInputElement>(".brett-eigen")!;
+      const feld = box.querySelector<HTMLTextAreaElement>(".brett-eigen")!;
       feld.value = "weit weg";
       await enter(feld);
       expect(box.querySelector('[role="alert"]')?.textContent).toContain("liegt außerhalb");

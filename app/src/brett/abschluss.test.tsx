@@ -291,6 +291,45 @@ describe("Aufräumen (0.7, A6, Testpunkt 9)", () => {
         }
       }
     });
+
+    it("renders and frames only branches of visible steps when tidying a step board (#1761)", async () => {
+      const SCHRITT_STAND: BrettStand = {
+        id: "B-SCHRITT",
+        titel: "Gauß",
+        elemente: [
+          { art: "text", id: "S1", text: "Schritt 1", wer: "tutor", x: 0, y: 0, schritt: 1 },
+          { art: "text", id: "S2", text: "Schritt 2", wer: "tutor", x: 30, y: 0, schritt: 2 },
+          { art: "text", id: "S3", text: "Schritt 3", wer: "tutor", x: 60, y: 0, schritt: 3 },
+        ],
+        fremde: [],
+        gemeldet: [],
+        schritte: [
+          { nr: 1, satz: "Eins" },
+          { nr: 2, satz: "Zwei" },
+          { nr: 3, satz: "Drei" },
+        ],
+        verbindungen: [],
+      };
+      const SCHRITT_KARTE: Mindmap = {
+        mitte: "Gauß",
+        kiste: [40, 40, 20, 6],
+        aeste: [
+          { ids: ["S1"], verschiebung: [0, 0], kiste: [0, 0, 12, 4], handschrift: false },
+          { ids: ["S2"], verschiebung: [0, 0], kiste: [200, 0, 12, 4], handschrift: false },
+          { ids: ["S3"], verschiebung: [0, 0], kiste: [400, 0, 12, 4], handschrift: false },
+        ],
+        ausgeblendet: [],
+        eingeklappt: [],
+      };
+      const schrittApi: BrettApi = { ...api, lesen: async () => SCHRITT_STAND };
+      await act(async () => root.render(<BrettFenster id="B-SCHRITT" api={schrittApi} />));
+      await act(async () => mindmap.setze({ brett: "B-SCHRITT", karte: SCHRITT_KARTE, auf: [] }));
+      expect(host.querySelectorAll('[data-id]')).toHaveLength(1);
+      expect(host.querySelectorAll(".mindmap-linien line")).toHaveLength(1);
+      // Camera does not zoom out to invisible future branch S3 (x = 4000 px) while viewing step 1.
+      const scale = Number(/scale\(([\d.]+)\)/.exec(host.querySelector<HTMLElement>(".brett-welt")!.style.transform)?.[1] ?? NaN);
+      expect(scale).toBeGreaterThan(0.5);
+    });
   });
 });
 
