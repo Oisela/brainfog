@@ -6,14 +6,20 @@ import path from "node:path";
 import test from "node:test";
 import {
   baueKontaktbogen,
+  BAUM_ORDNER_AUFKLAPP_SCRIPT,
   CANVAS_PIXELCHECK_SCRIPT,
   erstelleBericht,
   FENSTER_ZIEH_PRUEF_SCRIPT,
   formatiereBerichtMd,
   gruppiereKontaktboegen,
+  klappeDateibaumAuf,
   KONTAKTBOGEN_SCRIPT,
   pruefeNullGelb,
   pruefeZiehbaresFenster,
+  VORLAGE_DETAIL_PRUEF_SCRIPT,
+  VORLAGE_WAEHLEN_SCRIPT,
+  wechsleAufLoesungsblattSpalte,
+  WECHSLE_LOESUNGSBLATT_SCRIPT,
 } from "./app-volltest.mjs";
 
 test("gruppiereKontaktboegen: teilt 21 Kacheln in 6 Bögen (5×4 + 1×1)", () => {
@@ -142,5 +148,65 @@ test("FENSTER_ZIEH_PRUEF_SCRIPT & pruefeZiehbaresFenster: prüft gezielt Messen-
     /Messen-Fenster.*fehlgeschlagen/,
   );
 });
+
+test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um und wartet auf Lösungsblatt", async () => {
+  assert.doesNotThrow(() => new Function(WECHSLE_LOESUNGSBLATT_SCRIPT));
+  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /2 · Lösungsblatt/);
+  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.sf-spalten-leiste/);
+
+  const aufrufe = [];
+  await wechsleAufLoesungsblattSpalte(
+    async (script) => {
+      aufrufe.push({ typ: "exec", script });
+      return true;
+    },
+    async (ausdruck, was) => {
+      aufrufe.push({ typ: "warte", ausdruck, was });
+    },
+  );
+  assert.equal(aufrufe.length, 2);
+  assert.equal(aufrufe[0].script, WECHSLE_LOESUNGSBLATT_SCRIPT);
+  assert.match(aufrufe[1].ausdruck, /uebung-loesungsblatt-/);
+
+  await assert.rejects(
+    () =>
+      wechsleAufLoesungsblattSpalte(
+        async () => false,
+        async () => {},
+      ),
+    /2 · Lösungsblatt/,
+  );
+});
+
+test("C: Vorlage wählen scrollt nicht die Karte, sondern .cw-vorlage-detail in den Viewport", () => {
+  assert.doesNotThrow(() => new Function(VORLAGE_WAEHLEN_SCRIPT));
+  assert.doesNotMatch(VORLAGE_WAEHLEN_SCRIPT, /scrollIntoView/);
+  assert.match(VORLAGE_WAEHLEN_SCRIPT, /\.cw-vorlage-karte/);
+
+  assert.doesNotThrow(() => new Function(VORLAGE_DETAIL_PRUEF_SCRIPT));
+  assert.match(VORLAGE_DETAIL_PRUEF_SCRIPT, /\.cw-vorlage-detail/);
+  assert.match(VORLAGE_DETAIL_PRUEF_SCRIPT, /det\.scrollIntoView/);
+});
+
+test("F: klappeDateibaumAuf klappt verschachtelte Ordner rundenweise auf", async () => {
+  assert.doesNotThrow(() => new Function(BAUM_ORDNER_AUFKLAPP_SCRIPT));
+  assert.match(BAUM_ORDNER_AUFKLAPP_SCRIPT, /baum-ordner\[aria-expanded="false"\]/);
+
+  const runden = [3, 2, 0];
+  let idx = 0;
+  let pausen = 0;
+  const gesamt = await klappeDateibaumAuf(
+    async (script) => {
+      assert.equal(script, BAUM_ORDNER_AUFKLAPP_SCRIPT);
+      return runden[idx++] ?? 0;
+    },
+    async () => {
+      pausen += 1;
+    },
+  );
+  assert.equal(gesamt, 5);
+  assert.equal(pausen, 2);
+});
+
 
 

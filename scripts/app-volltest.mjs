@@ -327,6 +327,62 @@ export async function pruefeZiehbaresFenster(exec, pauseFn = async () => {}) {
   return { art: ziel.art, ...erg };
 }
 
+/** Sync WebDriver script: switches Übung from Spalte 1 (Theorie) to Tab `2 · Lösungsblatt`. */
+export const WECHSLE_LOESUNGSBLATT_SCRIPT = `
+const b = [...document.querySelectorAll('.sf-spalten-leiste button')]
+  .find((el) => !el.disabled && el.textContent?.includes("2 · Lösungsblatt"));
+if (!b) return false;
+b.scrollIntoView({ block: "center" });
+b.click();
+return true;
+`;
+
+/** Switches Übung explicitly to Spalte 2 (Lösungsblatt) and waits for its tiles. */
+export async function wechsleAufLoesungsblattSpalte(exec, warteFn) {
+  const ok = await exec(WECHSLE_LOESUNGSBLATT_SCRIPT);
+  if (!ok) throw new Error('Tab "2 · Lösungsblatt" nicht gefunden');
+  await warteFn(`document.querySelector('[data-testid^="uebung-loesungsblatt-"]')`, "Spalte 2 · Lösungsblatt");
+}
+
+/** Sync WebDriver script: clicks a Vorlagen-Katalog card without scrolling away from .cw-vorlage-detail. */
+export const VORLAGE_WAEHLEN_SCRIPT = `
+const k = document.querySelectorAll('.cw-vorlage-karte')[arguments[0]];
+if (!k) return null;
+k.click();
+return k.querySelector("strong")?.textContent || String(arguments[0]);
+`;
+
+/** Sync WebDriver script: checks .cw-vorlage-detail (KaTeX, no dummy) and scrolls it into the viewport. */
+export const VORLAGE_DETAIL_PRUEF_SCRIPT = `
+const det = document.querySelector('.cw-vorlage-detail');
+if (!det) return { ok: false, grund: "Detail-Ansicht fehlt" };
+det.scrollIntoView({ block: "start" });
+const katexErr = det.querySelectorAll('.katex-error').length;
+if (katexErr > 0) return { ok: false, grund: katexErr + " KaTeX-Fehler" };
+const dummy = det.querySelectorAll('svg.cw-svg-gross').length;
+if (dummy > 0) return { ok: false, grund: "Dummy-Fallback (KachelSkizze) aktiv" };
+return { ok: true };
+`;
+
+/** Sync WebDriver script: expands all currently collapsed folders in the Explorer file tree. */
+export const BAUM_ORDNER_AUFKLAPP_SCRIPT = `
+const ordner = [...document.querySelectorAll('.explorer-baum button.baum-ordner[aria-expanded="false"]')];
+for (const b of ordner) b.click();
+return ordner.length;
+`;
+
+/** Expands nested Explorer folders level by level until none remain collapsed. */
+export async function klappeDateibaumAuf(exec, pauseFn = async () => {}, maxRunden = 6) {
+  let gesamt = 0;
+  for (let runde = 0; runde < maxRunden; runde++) {
+    const geklickt = Number(await exec(BAUM_ORDNER_AUFKLAPP_SCRIPT)) || 0;
+    if (geklickt === 0) break;
+    gesamt += geklickt;
+    await pauseFn(150);
+  }
+  return gesamt;
+}
+
 /** Creates a 2x2 contact sheet PNG in WebView canvas (/execute/async), falling back to python3+Pillow. */
 export async function baueKontaktbogen(execAsync, quellDateien, zielDatei) {
   const b64Liste = quellDateien.map((d) => fs.readFileSync(d).toString("base64"));
@@ -748,6 +804,7 @@ async function main() {
         await exec(`document.querySelector('.sf-ruecksprung').click();`);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Rücksprung in Übung");
 
+        await wechsleAufLoesungsblattSpalte(exec, warte);
         await klickButtonText("↓ PDF", '[data-testid^="uebung-loesungsblatt-"]');
         await warte(
           `[...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"))`,
@@ -849,24 +906,9 @@ async function main() {
 
         const kachelBilder = [];
         for (let i = 0; i < Number(anzahl); i++) {
-          const titel = await exec(
-            `const k = document.querySelectorAll('.cw-vorlage-karte')[arguments[0]];
-             if (!k) return null;
-             k.scrollIntoView({ block: "center" });
-             k.click();
-             return k.querySelector("strong")?.textContent || String(arguments[0]);`,
-            i,
-          );
+          const titel = await exec(VORLAGE_WAEHLEN_SCRIPT, i);
           await pause(280);
-          const check = await exec(
-            `const det = document.querySelector('.cw-vorlage-detail');
-             if (!det) return { ok: false, grund: "Detail-Ansicht fehlt" };
-             const katexErr = det.querySelectorAll('.katex-error').length;
-             if (katexErr > 0) return { ok: false, grund: katexErr + " KaTeX-Fehler" };
-             const dummy = det.querySelectorAll('svg.cw-svg-gross').length;
-             if (dummy > 0) return { ok: false, grund: "Dummy-Fallback (KachelSkizze) aktiv" };
-             return { ok: true };`,
-          );
+          const check = await exec(VORLAGE_DETAIL_PRUEF_SCRIPT);
           if (!check?.ok) throw new Error(`Vorlage #${i + 1} (${titel}): ${check?.grund}`);
           kachelBilder.push(await bild(`C-kachel-${String(i + 1).padStart(2, "0")}`, "kacheln", false));
         }
@@ -1039,9 +1081,15 @@ async function main() {
     if (soll("F")) {
       await pruefe("F", "Dateien (Baum, PDF, PDF-Notiz, Markdown, Abgleich-Fehler)", async () => {
         await zeige("Dateien");
+        await warte(
+          `document.querySelector('.explorer-baum button.baum-ordner, .explorer-baum button.baum-notiz')`,
+          "Dateibaum geladen",
+          6000,
+        ).catch(() => {});
+        const aufgeklappt = await klappeDateibaumAuf(exec, pause);
         await bild("F-dateien", "dateien");
         const baumInfo = await exec(
-          `const eintraege = [...document.querySelectorAll('.baum-zeile, [role="treeitem"], .explorer-baum button')];
+          `const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
            const pdf = eintraege.find((e) => /\.pdf\b/i.test(e.textContent || ""));
            if (pdf) pdf.click();
            return { gesamt: eintraege.length, pdfGefunden: Boolean(pdf) };`,
@@ -1054,12 +1102,15 @@ async function main() {
         );
         await pause(300);
         const mdGefunden = await exec(
-          `const eintraege = [...document.querySelectorAll('.baum-zeile, [role="treeitem"], .explorer-baum button')];
+          `const eintraege = [...document.querySelectorAll('.explorer-baum button.baum-notiz, [role="treeitem"] button, .explorer-baum button')];
            const md = eintraege.find((e) => /\.md\b/i.test(e.textContent || ""));
            if (md) md.click();
            return Boolean(md);`,
         );
         await pause(300);
+        if (ORT && (!baumInfo.pdfGefunden || !mdGefunden)) {
+          throw new Error(`Dateien im aufgeklappten Baum fehlen (aufgeklappt=${aufgeklappt}, PDF=${baumInfo.pdfGefunden}, MD=${mdGefunden})`);
+        }
 
         let abgleichStatus = "ohne abgleich-fehler.sh";
         const fehlerSkript = ORT ? path.join(ORT, "abgleich-fehler.sh") : "";
