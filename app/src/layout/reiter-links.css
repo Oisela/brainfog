@@ -443,12 +443,12 @@
   display: none;
 }
 
-/* 8. 12.: check-in and „Schluss für heute“ stand alone: no history, no tutor. */
-.shell.shell.shell.shell:has(.tag-seite):not(.fokus) {
-  grid-template-columns: 0 minmax(0, 1fr) 0;
+/* 8. 12.: check-in and „Schluss für heute“ stand alone: no history, no tutor (beats folded rail + tutor). */
+.shell:has(.tag-seite):not(.fokus) {
+  grid-template-columns: 0 minmax(0, 1fr) 0 !important;
 }
 .shell:has(.tag-seite) > :is(.reiter-links, .hans-unten) {
-  visibility: hidden;
+  display: none;
 }
 
 

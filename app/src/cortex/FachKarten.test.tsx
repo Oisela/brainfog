@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -117,5 +118,51 @@ describe("Reiter Karten (0.8.20, S5)", () => {
     await act(async () => lassen.click());
     expect(a.entscheiden).toHaveBeenCalledWith("C", "s-C", null);
     expect(onGeaendert).toHaveBeenCalledTimes(2);
+  });
+
+  it("stacks Zum Verbessern vertically without .vorschlag collision and styles diff, buttons and MC checkboxes (#1687)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "src/design/tokens.css",
+      "src/design/base.css",
+      "src/ansichten/altpruefungen.css",
+      "src/cortex/fach.css",
+      "src/markdown/markdown.css",
+    ]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      const a = api();
+      const frage = vi.fn(async (): Promise<FreiErgebnis> => ({
+        text: "[...]",
+        abgelehnt: false,
+        kosten_usd: 0,
+        warnungen: [],
+        karten: [],
+        vorhaben: [],
+      }));
+      await zeige(<FachKarten fachId="F" alle={ALLE} onGeaendert={() => {}} api={a} frei={{ frage } as unknown as FreiApi} />);
+      await act(async () => knopf("Alle verbessern").click());
+      await act(async () => {});
+
+      const kasten = wurzel.querySelector<HTMLElement>(".verbessern-kasten")!;
+      expect(kasten).not.toBeNull();
+      expect(kasten.classList.contains("vorschlag")).toBe(false);
+      expect(getComputedStyle(kasten).display).toBe("grid");
+
+      const zeile = wurzel.querySelector<HTMLElement>('[data-testid="zum-verbessern"] .zeile')!;
+      expect(getComputedStyle(zeile).display).toBe("flex");
+      expect(getComputedStyle(zeile).gap).not.toBe("");
+
+      const vorher = wurzel.querySelector<HTMLElement>(".verbessern-vorher")!;
+      const nachher = wurzel.querySelector<HTMLElement>(".verbessern-nachher")!;
+      expect(getComputedStyle(vorher).borderLeftColor).not.toBe(getComputedStyle(nachher).borderLeftColor);
+      expect(readFileSync("src/markdown/markdown.css", "utf8")).toMatch(
+        /\.lesetext ul:has\([^)]*checkbox[^)]*\)\s*\{[^}]*list-style:\s*none;/,
+      );
+    } finally {
+      stil.remove();
+    }
   });
 });

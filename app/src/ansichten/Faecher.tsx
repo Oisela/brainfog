@@ -742,6 +742,7 @@ export function FachAnsicht({
           {blaetter.length > 0 && (
             <Blaetter
               blaetter={blaetter}
+              themen={fach.themen}
               kapitel={blattKapitel(kapitel, blaetter, alt?.pruefungen ?? [])}
               offen={blattOffen}
               onOffen={(id) => {

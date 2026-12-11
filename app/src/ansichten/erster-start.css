@@ -37,6 +37,14 @@
 .es-wahl .status {
   display: flex;
 }
+.es-wahl .zeile-knoepfe {
+  display: flex;
+}
+.es-wahl .key-feld {
+  flex: 1 1 10rem;
+  width: auto;
+  min-width: 0;
+}
 .es-fuss {
   display: flex;
   gap: var(--s2);
