@@ -362,13 +362,13 @@ describe("Block abspielen", () => {
     await zeige();
     const reihe = (n: number) => box.querySelector<HTMLElement>(`[data-id="R1"] [data-zeile="${n}"]`)!;
     // The first line is typed.
-    expect(reihe(0).querySelector(".tippt")).not.toBeNull();
+    expect(reihe(0).querySelector(".f-caret")).not.toBeNull();
     await vor(s(0));
     // The next one starts as the line above and is changed there; the line above stands.
     expect(reihe(0).className).toBe("brett-rz");
-    expect(reihe(1).className).toBe("brett-rz ph-alt");
+    expect(reihe(1).className).toMatch(/^brett-rz spielt/);
     for (let i = 1; i < 4; i++) await vor(s(i));
-    expect(box.querySelector(".tippt, .verborgen, [class*='ph-']")).toBeNull();
+    expect(box.querySelector(".spielt, .verborgen, .f-caret")).toBeNull();
   });
 
   it("draws the fleeting signs of a step and takes them away by themselves", async () => {
@@ -945,7 +945,7 @@ describe("Block abspielen", () => {
     // Back to the old block at its step 4: line 3 stands, nothing plays it again.
     expect(da()).toEqual(["ALT", "R1", "R2"]);
     expect(satz()).toBe("Das setzen wir ein.");
-    expect(box.querySelector('[data-id="R1"] [class*="ph-"], [data-id="R1"] .tippt')).toBeNull();
+    expect(box.querySelector('[data-id="R1"] .spielt')).toBeNull();
   });
 
   it("drops the block cut off when the answer's block replaces it (redirect, not a question in between)", async () => {

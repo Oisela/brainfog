@@ -1,9 +1,11 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Text } from "../karten";
 import { tempo } from "../tempo";
 import { stillGewuenscht } from "../../heute-himmel/bewegung";
 import { legeVor } from "../../tutor/anfrage";
 import { gesetzt, innen, textFehler, umformung, zeilenFehler } from "./umformung";
+import { bilder, dauer, MITTE, seitenTex, stuecke, zeilenAkte, type Bild, type Stil } from "./tippen";
+import { formelWahl } from "./wahl";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import "./formel.css";
 
@@ -14,20 +16,43 @@ import "./formel.css";
  */
 export const FormelSpiel = createContext<{ kachel: string; zeile: number; schritt: string } | null>(null);
 
+/** Calculations a block has not written to their end yet: their last line shown is no result. */
+export const RechnungWaechst = createContext<ReadonlySet<string>>(new Set());
+
 /** While an exercise runs (0.7, A7): a line tapped is "das verstehe ich nicht" (`kachel`, `zeile` from 0). */
 export const ZeileAntippen = createContext<((kachel: string, zeile: number) => void) | null>(null);
 
-// How a line comes, phase by phase, in ms at tempo 1. The first line is typed; every other one
-// starts as the line above and is changed there.
-const MS = { "tippt-l": 700, "tippt-q": 200, "tippt-r": 700, alt: 500, markiert: 450, weg: 400, neu: 600 };
-type Phase = keyof typeof MS;
-/** The longest a line takes to come, in ms at tempo 1: a step that writes one stands at least so long. */
+/**
+ * How long every line takes to come, in ms at tempo 1: the cursor's way is squeezed into it when
+ * longer, a shorter one stands the rest, so a step's time does not hang on its line.
+ */
 export const FORMEL_DAUER = 2000;
 
-// What the cursor runs along in a phase.
-const BAHN: Partial<Record<Phase, string>> = { "tippt-l": ".brett-rz-l .katex", "tippt-r": ".brett-rz-r .katex", markiert: ".f-weg", neu: ".f-neu" };
-
 const seiten = (z: BrettRechenzeile) => ({ links: innen(z.links) ?? "", rechts: innen(z.rechts) ?? "" });
+
+/**
+ * How a line comes (Testfeld "Umformung"): the first line is typed, every other one starts as the
+ * line above and is changed there, with the cursor or fading. "passend" (the default) takes the
+ * cursor where it is about where to (a term goes over, something is inserted, the note says
+ * "rüberbringen", "ausklammern", "einfügen"), else fades. `null` for a line that does not set.
+ */
+export function ablauf(zeile: BrettRechenzeile, vorher?: BrettRechenzeile): { bilder: Bild[]; stil: Stil } | null {
+  if (zeilenFehler(zeile)) return null;
+  const s = seiten(zeile), nach = stuecke(s.links, s.rechts);
+  const v = vorher && !zeilenFehler(vorher) ? seiten(vorher) : null;
+  const wahl = formelWahl.stil();
+  const stil: Stil = wahl !== "auto" ? wahl : !v || umformung(v, s, zeile.warum).cursor ? "cursor" : "blend";
+  const von = v ? stuecke(v.links, v.rechts) : [MITTE];
+  const b = bilder(von, zeilenAkte(von, nach), stil);
+  const lang = dauer(b);
+  if (lang > FORMEL_DAUER) for (const x of b) x.ms *= FORMEL_DAUER / lang;
+  else b[b.length - 2].ms += FORMEL_DAUER - lang;
+  return { bilder: b, stil };
+}
+
+/** How long line `i` of a calculation takes to come, in ms at tempo 1: 0 for an in-between step the detail "kurz" leaves out. */
+export const rechnungDauer = (zeilen: BrettRechenzeile[], i: number): number =>
+  !zeilen[i] || (formelWahl.detail() === "kurz" && zeilen[i].ausfuehrlich) ? 0 : FORMEL_DAUER;
 
 /**
  * One line of a `rechnung`: left side, sign, right side and the note, in the same four columns as
@@ -48,6 +73,7 @@ export function Rechenzeile({
   kennung,
   titel,
   antippen,
+  ergebnis,
 }: {
   nr: number;
   zeile: BrettRechenzeile;
@@ -57,102 +83,26 @@ export function Rechenzeile({
   kennung: string;
   titel?: string;
   antippen?: () => void;
+  /** The result of the calculation: doubly underlined. */
+  ergebnis?: boolean;
 }) {
   const fehler = useMemo(() => zeilenFehler(zeile), [zeile]);
-  // The line above as the start, unless there is none that sets.
-  const u = useMemo(() => (!fehler && vorher && !zeilenFehler(vorher) ? umformung(seiten(vorher), seiten(zeile), zeile.warum) : null), [fehler, vorher, zeile]);
-  const ablauf = useMemo<Phase[]>(() => {
-    if (!spielt || fehler || stillGewuenscht()) return [];
-    if (!u) return ["tippt-l", "tippt-q", "tippt-r"];
-    return u.weg ? (u.cursor ? ["alt", "markiert", "weg", "neu"] : ["alt", "weg", "neu"]) : u.kommt ? ["alt", "neu"] : [];
-  }, [spielt, fehler, u]);
+  // Re-planned when the style is changed in the settings.
+  const wahl = useSyncExternalStore(formelWahl.abonniere, formelWahl.stil);
+  const lauf = useMemo(() => (spielt && !fehler && !stillGewuenscht() ? ablauf(zeile, vorher) : null), [spielt, fehler, zeile, vorher, wahl]);
   const [p, setP] = useState(0);
-  const phase = ablauf[p] as Phase | undefined;
+  const bild = lauf && p < lauf.bilder.length - 1 ? lauf.bilder[p] : undefined;
   useEffect(() => {
-    if (!phase) return;
-    const t = setTimeout(() => setP(p + 1), MS[phase] / tempo.wert());
+    if (!bild) return;
+    const t = setTimeout(() => setP(p + 1), bild.ms / tempo.wert());
     return () => clearTimeout(t);
-  }, [phase, p]);
+  }, [bild, p]);
   // shortcut: the error is put into the tutor's field, not sent: sent by itself, a tutor that keeps
   // writing broken formulas would loop; upgrade once the round can count its own repairs.
   useEffect(() => {
     const kaputt = ([[`Zeile ${nr + 1}`, fehler], [`Die Anmerkung zu Zeile ${nr + 1}`, textFehler(zeile.warum)], ["Der Titel", textFehler(titel)]] as const).find(([, f]) => f);
     if (spielt && kaputt) legeVor(`${ort}${kaputt[0]} lässt sich nicht setzen (${kaputt[1]}). Schreib das bitte neu.`, kennung);
   }, []);
-
-  const reihe = useRef<HTMLDivElement>(null);
-  const cursor = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const c = cursor.current, r = reihe.current;
-    if (!c || !r || !phase) return;
-    c.className = "brett-rz-cursor";
-
-    const timers: number[] = [];
-    const faktor = tempo.wert();
-    const gesamtMs = MS[phase] / faktor;
-    const a = r.getBoundingClientRect();
-    const k = a.width / r.offsetWidth || 1;
-
-    const lauf = (el: Element, dauerMs: number) => {
-      const b = el.getBoundingClientRect();
-      c.style.cssText = `left: ${(b.left - a.left) / k}px; top: ${(b.top - a.top) / k}px; height: ${b.height / k}px`;
-      c.getBoundingClientRect(); // lay out start before transitioning
-      c.style.transition = `left ${Math.max(80, dauerMs)}ms linear`;
-      c.style.left = `${(b.right - a.left) / k}px`;
-    };
-
-    // Sequential term-by-term marking: cursor sweeps each `.f-weg` one after another and highlights only what it touches.
-    if (phase === "markiert") {
-      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-weg"));
-      if (teile.length === 0) return void (c.style.cssText = "opacity: 0");
-      const proTeil = gesamtMs / teile.length;
-      teile.forEach((el, idx) => {
-        const starte = () => {
-          el.classList.add("f-aktiv");
-          lauf(el, proTeil);
-        };
-        if (idx === 0) starte();
-        else timers.push(window.setTimeout(starte, idx * proTeil));
-      });
-      return () => timers.forEach((t) => window.clearTimeout(t));
-    }
-
-    // Sequential term-by-term deletion: each `.f-weg` fades out one after another instead of vanishing all at once.
-    if (phase === "weg") {
-      c.style.cssText = "opacity: 0";
-      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-weg"));
-      if (teile.length === 0) return;
-      const proTeil = gesamtMs / teile.length;
-      teile.forEach((el, idx) => {
-        el.classList.add("f-aktiv");
-        el.style.animationDelay = `${Math.round(idx * proTeil)}ms`;
-        el.style.animationDuration = `${Math.max(120, Math.round(proTeil))}ms`;
-      });
-      return;
-    }
-
-    // Sequential term-by-term writing: each `.f-neu` writes smoothly left-to-right one after another with the cursor.
-    if (phase === "neu") {
-      const teile = Array.from(r.querySelectorAll<HTMLElement>(".f-neu"));
-      if (teile.length === 0) return void (c.style.cssText = "opacity: 0");
-      const proTeil = gesamtMs / teile.length;
-      teile.forEach((el, idx) => {
-        el.style.animationDelay = `${Math.round(idx * proTeil)}ms`;
-        el.style.animationDuration = `${Math.max(160, Math.round(proTeil))}ms`;
-        if (u?.cursor) {
-          const starte = () => lauf(el, proTeil);
-          if (idx === 0) starte();
-          else timers.push(window.setTimeout(starte, idx * proTeil));
-        }
-      });
-      if (!u?.cursor) c.style.cssText = "opacity: 0";
-      return () => timers.forEach((t) => window.clearTimeout(t));
-    }
-
-    const bahn = r.querySelector(BAHN[phase] ?? ":not(*)");
-    if (!bahn) return void (c.style.cssText = "opacity: 0");
-    lauf(bahn, gesamtMs);
-  }, [phase, u]);
 
   if (fehler) {
     return (
@@ -161,16 +111,21 @@ export function Rechenzeile({
       </div>
     );
   }
-  const alt = phase === "alt" || phase === "markiert" || phase === "weg";
-  const s = u && alt ? u.alt : u && phase === "neu" ? u.neu : seiten(zeile);
-  const html = (tex: string) => ({ __html: gesetzt("\\displaystyle " + tex, phase ? "umformung" : "marken") ?? "" });
-  const zeichen = (alt ? vorher?.zeichen : zeile.zeichen) ?? "=";
-  const tippt = (seite: Phase, davor: Phase[]) => (phase === seite ? " tippt" : phase && davor.includes(phase) ? " verborgen" : "");
+  const html = (tex: string) => ({ __html: gesetzt("\\displaystyle " + tex, "marken") ?? "" });
+  // A frame as both sides; a frame whose marks would not set shows without them, one that does
+  // not set at all shows the side as it will stand, never an empty side.
+  const seite = (b: Bild, von: number, bis: number, fertig: string) => ({
+    __html: gesetzt("\\displaystyle " + seitenTex(b, von, bis), "umformung") ?? gesetzt("\\displaystyle " + b.tok.slice(von, bis).join(" "), "marken") ?? html(fertig).__html,
+  });
+  const mitte = bild ? bild.tok.indexOf(MITTE) : -1;
+  const s = seiten(zeile);
+  const zeichen = (bild && vorher ? vorher.zeichen : zeile.zeichen) ?? "=";
+  // The first line's sign comes once its left side is typed.
+  const zeichenWartet = !!bild && !vorher && bild.caret !== null && bild.caret <= mitte;
   return (
     <div
-      className={phase ? `brett-rz ph-${phase}` : "brett-rz"}
+      className={bild ? `brett-rz spielt${lauf!.stil === "blend" ? " blend" : ""}` : ergebnis ? "brett-rz ergebnis" : "brett-rz"}
       data-zeile={nr}
-      ref={reihe}
       {...(antippen && {
         role: "button",
         tabIndex: 0,
@@ -187,11 +142,10 @@ export function Rechenzeile({
         },
       })}
     >
-      <span className={"brett-rz-l" + tippt("tippt-l", [])} dangerouslySetInnerHTML={html(s.links)} />
-      <span className={"brett-rz-q" + tippt("tippt-q", ["tippt-l"])} dangerouslySetInnerHTML={{ __html: gesetzt(zeichen, "keins") ?? "" }} />
-      <span className={"brett-rz-r" + tippt("tippt-r", ["tippt-l", "tippt-q"])} dangerouslySetInnerHTML={html(s.rechts)} />
+      <span className="brett-rz-l" dangerouslySetInnerHTML={bild ? seite(bild, 0, mitte, s.links) : html(s.links)} />
+      <span className={"brett-rz-q" + (zeichenWartet ? " verborgen" : "")} dangerouslySetInnerHTML={{ __html: gesetzt(zeichen, "keins") ?? "" }} />
+      <span className="brett-rz-r" dangerouslySetInnerHTML={bild ? seite(bild, mitte + 1, bild.tok.length, s.rechts) : html(s.rechts)} />
       <span className="brett-rz-w">{zeile.warum && <Text text={zeile.warum} />}</span>
-      {phase && <span className="brett-rz-cursor" ref={cursor} aria-hidden="true" />}
     </div>
   );
 }

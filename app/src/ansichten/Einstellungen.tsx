@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
 import { SeiteFeedback } from "../bau/SeiteFeedback";
 import { BrettProbe } from "../brett/BrettProbe";
+import { formelWahl, type FormelDetail, type FormelStil } from "../brett/formel/wahl";
 import { UpdatePopupVorschau } from "../einstellungen/UpdatePopupVorschau";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
@@ -83,6 +84,42 @@ function Wahl<T extends string | boolean>({
         </button>
       ))}
     </span>
+  );
+}
+
+/** How calculations play (Testfeld „Umformung“): style and detail, per device. */
+function RechnungWahl({ t }: { t: (de: string, en: string) => string }) {
+  const stil = useSyncExternalStore(formelWahl.abonniere, formelWahl.stil);
+  const detail = useSyncExternalStore(formelWahl.abonniere, formelWahl.detail);
+  return (
+    <>
+      <Zeile
+        name={t("Rechnungen: Stil", "Calculations: style")}
+        hilfe={t("Passend: Cursor beim Rüberbringen, Einfügen und Ausklammern, sonst Einblenden (Wegfallendes rot weg, Neues blau an derselben Stelle).", "Fitting: cursor when moving a term over, inserting or factoring out, else fading.")}
+      >
+        <Wahl<FormelStil>
+          name={t("Stil der Rechnungen", "Calculation style")}
+          wert={stil}
+          optionen={[
+            { wert: "auto", titel: t("Passend", "Fitting") },
+            { wert: "cursor", titel: t("Cursor", "Cursor") },
+            { wert: "blend", titel: t("Einblenden", "Fade") },
+          ]}
+          onWahl={(s) => formelWahl.setzeStil(s)}
+        />
+      </Zeile>
+      <Zeile name={t("Rechnungen: Detail", "Calculations: detail")} hilfe={t("Kurz lässt Zwischenschritte weg.", "Short leaves out in-between steps.")}>
+        <Wahl<FormelDetail>
+          name={t("Detail der Rechnungen", "Calculation detail")}
+          wert={detail}
+          optionen={[
+            { wert: "voll", titel: t("Ausführlich", "Detailed") },
+            { wert: "kurz", titel: t("Kurz", "Short") },
+          ]}
+          onWahl={(d) => formelWahl.setzeDetail(d)}
+        />
+      </Zeile>
+    </>
   );
 }
 
@@ -368,6 +405,7 @@ function SeiteDarstellung() {
             {t("Weniger Bewegung", "Reduced motion")}
           </Schalter>
         </Zeile>
+        <RechnungWahl t={t} />
       </section>
 
       <section id="e-schrift" aria-labelledby="h-schrift">
