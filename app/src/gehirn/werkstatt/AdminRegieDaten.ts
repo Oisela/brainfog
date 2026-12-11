@@ -76,7 +76,7 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
           {
             wann: "Spalte 5 abgeschlossen",
             wo: "Gehirn (G5)",
-            tutorSagt: "„Sitzt! Ich verknüpfe $\\tan(\\alpha_B) = \\frac{n_2}{n_1}$ jetzt in deinem G5-Gehirn.“",
+            tutorSagt: "„Sitzt! Ich verknüpfe $\\tan(\\theta_B) = \\frac{n_2}{n_1}$ jetzt in deinem G5-Gehirn.“",
             kachelAktion: "G5-Synapse + Übersichts-Whiteboard",
             szene: "g5-merksatz",
           },
@@ -150,7 +150,7 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
           {
             wann: "Nach Kachel 2",
             wo: "Tafel rechts",
-            tutorSagt: "„Bevor wir $\\tan(\\alpha_B) = \\frac{n_2}{n_1}$ herleiten: Ein schneller Check auf der Tafel.“",
+            tutorSagt: "„Bevor wir $\\tan(\\theta_B) = \\frac{n_2}{n_1}$ herleiten: Ein schneller Check auf der Tafel.“",
             kachelAktion: "1 MC- oder Fehler-Finden-Kachel (Rot/Grün)",
             szene: "tafel-mc-brewster",
           },
@@ -226,14 +226,14 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
           {
             wann: "Schritt 2 (20 s)",
             wo: "Tafel rechts",
-            tutorSagt: "„Warum verschwindet bei exakt $90^\\circ$ nur der $p$-Anteil? Tipp kurz rechts auf der Tafel.“",
+            tutorSagt: "„Zwischen Reflex und gebrochenem Strahl liegen jetzt genau $90^\\circ$. Warum verschwindet dabei nur der $p$-Anteil? Tipp kurz rechts auf der Tafel.“",
             kachelAktion: "Tafel-MC ‚Warum fällt $R_p$ auf $0\\,\\%$?‘ (Rot/Grün)",
             szene: "tafel-mc-brewster",
           },
           {
             wann: "Schritt 3 (40 s)",
             wo: "Lektion links",
-            tutorSagt: "„Jetzt setzen wir deine $90^\\circ$-Beobachtung in Snellius ein — in 4 Zeilen steht $\\tan(\\theta_B) = \\frac{n_2}{n_1}$.“",
+            tutorSagt: "„Jetzt setzen wir deine $90^\\circ$-Beobachtung in Snellius ein — in 4 Schritten steht $\\tan(\\theta_B) = \\frac{n_2}{n_1}$.“",
             kachelAktion: "Kachel 2: `herleitung-fluss` → danach G5-Merken",
             vorlageKey: "herleitung-fluss",
             thema: "brewster",
@@ -249,7 +249,7 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
         id: "mini-br-b",
         label: "Variante B (Zielformel → Beispiel → Simulation)",
         titel: "Prüfungsorientiert: Erst Formel-Anker, dann Test",
-        leitsatz: "Startet sofort mit der Zielformel tan(α_B) = n₂/n₁, rechnet Luft→Glas vor und lässt danach am Regler prüfen.",
+        leitsatz: "Startet sofort mit der Zielformel tan(θ_B) = n₂/n₁, rechnet Luft→Glas vor und lässt danach am Regler prüfen.",
         schritte: [
           {
             wann: "Schritt 1 (25 s)",
@@ -305,14 +305,14 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
           {
             wann: "Nutzer stockt",
             wo: "Tutor-Chat",
-            tutorSagt: "„Hilfe 1 (Impuls): Welche Gleichung verknüpft $\\alpha_B$ und $\\beta$ direkt beim Brewster-Winkel?“",
+            tutorSagt: "„Hilfe 1 (Impuls): Welche Gleichung verknüpft $\\theta_B$ und $\\theta_t$ direkt beim Brewster-Winkel?“",
             kachelAktion: "Noch KEINE Lösungskachel — nur gestufter Denkanstoß",
             szene: "hilfe-impuls",
           },
           {
             wann: "Ansatz steht / Aufdecken",
             wo: "Tafel rechts",
-            tutorSagt: "„Sauber! Hier ist die vollständige Lösungskachel $\\alpha_B = \\arctan(1{,}52) = 56{,}7^\\circ$ zum Abgleich.“",
+            tutorSagt: "„Sauber! Hier ist die vollständige Lösungskachel $\\theta_B = \\arctan(1{,}52) \\approx 56{,}7^\\circ$ zum Abgleich.“",
             kachelAktion: "Lösungskachel auf Tafel + G5-Update im Gehirn",
             szene: "loesung-1a",
           },
@@ -339,14 +339,14 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
           {
             wann: "Aufgabe 1b",
             wo: "Lektion links",
-            tutorSagt: "„Jetzt bist du dran: Rückweg Glas ($1{,}52$) $\\to$ Luft ($1{,}00$) — finde den Fehler bzw. das Verhältnis.“",
+            tutorSagt: "„Jetzt bist du dran: Rückweg Glas ($1{,}52$) $\\to$ Luft ($1{,}00$). Welches Verhältnis steht jetzt im Tangens?“",
             kachelAktion: "Eigenes Ansatzfeld + Transfer-Check 1b",
             szene: "loesung-1b-transfer",
           },
           {
             wann: "Abschluss",
             wo: "Gehirn (G5)",
-            tutorSagt: "„Transfer bei 1b geglückt — $\\tan(\\alpha_B') = \\frac{1}{1{,}52} \\approx 33{,}3^\\circ$ sitzt im G5-Stand.“",
+            tutorSagt: "„Transfer bei 1b geglückt: $\\tan(\\theta_B') = \\frac{1{,}00}{1{,}52}$, also $\\theta_B' \\approx 33{,}3^\\circ$. Das sitzt im G5-Stand.“",
             kachelAktion: "G5-Wachstum im Gehirn",
             szene: "g5-merksatz",
           },

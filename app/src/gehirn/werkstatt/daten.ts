@@ -1,3 +1,5 @@
+import { geruestAlsText } from "./vorlagenGeruest";
+
 export type Ebene = "gold" | "modus" | "fach" | "persoenlich" | "modell";
 export type Modus = "alle" | "lektion" | "uebung" | "vorlesung" | "zwischenfrage";
 export type BausteinTyp = "regel" | "denkschritt" | "beispiel_gut" | "beispiel_schlecht";
@@ -1106,7 +1108,7 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
           label: "Variante C",
           titel: "Gekoppelt: Grenzfläche + Dipol-Keule",
           skizze: "ab_brewster_c",
-          formel: "$\\vec{E}_{\\text{refl}} \\perp \\vec{p} \\implies I_p(\\theta_B) = 0$",
+          formel: "$\\vec{p} \\parallel \\vec{k}_{\\text{refl}} \\implies R_p(\\theta_B) = 0$",
           reglerHinweis: "2 Regler: θ₁ (π) & Verhältnis n₂/n₁",
           merkmale: ["Zeigt die Ursache (Dipol strahlt nicht in Achsenrichtung)", "Synchroner 90°-Einrastpunkt bei θ_B", "Direkte Beschriftung ohne Legende"],
         },
@@ -1117,7 +1119,7 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
           label: "Nachbesserung A (Runde 2)",
           titel: "Dipol-Keule + schrittweises Einblenden",
           skizze: "ab_brewster_r2_dipol",
-          formel: "$\\theta_B + \\theta_t = \\tfrac{\\pi}{2} \\;\\land\\; I_p(\\theta_B) = 0$",
+          formel: "$\\theta_B + \\theta_t = \\tfrac{\\pi}{2} \\;\\land\\; R_p(\\theta_B) = 0$",
           reglerHinweis: "1 Regler: θ₁ mit Einrastmarke θ_B",
           merkmale: ["Runde-1-Feedback eingebaut: Regler auf 1 reduziert", "n₁/n₂ direkt ins Medium geschrieben", "p-Komponente fadet bei θ_B sichtbar auf 0"],
         },
@@ -1164,9 +1166,9 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
         {
           id: "h-r1-a",
           label: "Variante A",
-          titel: "Klassische 7-Zeilen-Gleichungskette",
+          titel: "Klassische 6-Zeilen-Gleichungskette",
           skizze: "ab_herl_a",
-          formel: "7 unmarkierte Zeilen untereinander",
+          formel: "6 unmarkierte Zeilen untereinander",
           reglerHinweis: "Kein Regler · alles sofort sichtbar",
           merkmale: ["Hohe visuelle Dichte", "Kein Ziel-Anker oben", "Unklar, welcher Term sich ändert"],
           istSchlechtBeispiel: true,
@@ -1300,8 +1302,8 @@ export const AB_INDIVIDUELL_FAELLE: readonly AbIndividuellFall[] = [
           formel: "$(z-z_0)^2 f(z) = a_{-2} + a_{-1}(z-z_0) + \\dots$",
           reglerHinweis: "1 Kachel · 35 Sek. gesprochen",
           sprecherSatz:
-            "Schau nur auf die zwei negativen Terme bei einem Pol zweiter Ordnung: Multiplizierst du mit (z − z₀)², rutscht a₋₂ nach vorn — einmal ableiten lässt genau a₋₁ stehen!",
-          schrittLabels: ["1. Pol m = 2 hinschreiben", "2. Mal (z−z₀)² schiebt a₋₂ frei", "3. Einmal ableiten → a₋₁ bleibt"],
+            "Schau nur auf die zwei negativen Terme bei einem Pol zweiter Ordnung: Multiplizierst du mit (z − z₀)², steht a₋₂ ohne Nenner da. Einmal ableiten löscht es, und bei z = z₀ bleibt genau a₋₁ stehen.",
+          schrittLabels: ["1. Pol m = 2 hinschreiben", "2. Mal (z−z₀)²: kein Nenner mehr", "3. Einmal ableiten, z → z₀: a₋₁ bleibt"],
           merkmale: ["Startet an greifbarem Sonderfall", "Verallgemeinerung erst am Schluss", "Ruhiger, narrativer Ton"],
         },
         {
@@ -1312,7 +1314,7 @@ export const AB_INDIVIDUELL_FAELLE: readonly AbIndividuellFall[] = [
           formel: "$\\text{Res}(f,z_0) = \\frac{1}{(m-1)!} \\lim_{z\\to z_0} \\frac{d^{m-1}}{dz^{m-1}}[(z-z_0)^m f(z)]$",
           reglerHinweis: "1 Kachel · 30 Sek. gesprochen",
           sprecherSatz:
-            "Das hier oben ist unsere Zielformel. Warum stehen da drei Bausteine? Erstens: (z − z₀)^m killt den Nenner. Zweitens: (m−1)-mal ableiten löscht alles vor a₋₁. Drittens: durch (m−1)! teilen korrigiert den Vorfaktor.",
+            "Das hier oben ist unsere Zielformel. Warum stehen da drei Bausteine? Erstens: (z − z₀)^m räumt den Nenner weg. Zweitens: (m−1)-mal ableiten löscht alles vor a₋₁, der Grenzwert z → z₀ alles dahinter. Drittens: Beim Ableiten ist der Faktor (m−1)! entstanden, durch ihn teilen wir.",
           schrittLabels: ["1. Zielformel zerlegen (3 Farben)", "2. Nenner entfernen", "3. Ableiten & Vorfaktor normieren"],
           merkmale: ["Sofort Big Picture oben", "Strukturierte 3-Punkte-Logik", "Kompakter, prüfungsorientierter Ton"],
         },
@@ -1525,7 +1527,12 @@ export function assembleCortexBriefing(
     ...thema.kuerzenStreichen,
     ...thema.haenger.map((h) => h.text),
   ]);
-  const tTop3 = schaetzeTokens(top3.map((r) => `${r.vorlage.key} ${r.vorlage.titel} ${r.vorlage.kopplung}`));
+  // The briefing carries the explanation scaffold of the best template only: three scaffolds
+  // would triple the cost while the tutor builds one tile.
+  const tTop3 = schaetzeTokens([
+    ...top3.map((r) => `${r.vorlage.key} ${r.vorlage.titel} ${r.vorlage.kopplung}`),
+    ...(top3[0] ? [geruestAlsText(top3[0].vorlage.key)] : []),
+  ]);
 
   return {
     thema,
