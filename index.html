@@ -1,21 +1,351 @@
 <!doctype html>
-<html lang="de" data-theme="hell" data-dichte="normal" data-schrift="sans" data-anim="an">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Brain Fog – Interaktive UI-Vorschau</title>
-    <script type="module" crossorigin src="./assets/demo-D7YyvI1F.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/demo-e_LyA2xm.css">
-  </head>
-  <body>
-    <svg class="tinte-filter" width="0" height="0" aria-hidden="true">
-      <defs>
-        <filter id="tinte" x="-20%" y="-20%" width="140%" height="140%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="7" result="n" />
-          <feDisplacementMap in="SourceGraphic" in2="n" scale="1.4" />
-        </filter>
-      </defs>
-    </svg>
-    <div id="root"></div>
-  </body>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain Fog – a study app that makes you think first</title>
+<meta name="description" content="Brain Fog is an open study app with a tutor that asks before it tells. Built by a physics student, local-first, and honest about being unfinished.">
+<meta property="og:title" content="Brain Fog – a study app that makes you think first">
+<meta property="og:description" content="A tutor that asks before it tells, a whiteboard that builds the explanation step by step, and your data as plain files.">
+<meta property="og:image" content="https://oisela.github.io/brainfog/media/board.png">
+<link rel="icon" href="media/icon.svg" type="image/svg+xml">
+<style>
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(media/fonts/inter.woff2) format("woff2"); }
+@font-face { font-family: "STIX Two Text"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(media/fonts/stix.woff2) format("woff2"); }
+@font-face { font-family: "STIX Two Text"; font-style: italic; font-weight: 400 700; font-display: swap; src: url(media/fonts/stix-italic.woff2) format("woff2"); }
+
+/* The app's own notebook tokens (app/src/design/tokens.css): paper with fine dots, ink, one muted green. */
+:root {
+  color-scheme: light dark;
+  --paper: #f2f3f3; --sheet: #fbfcfc; --faint: #e7e9ea; --rule: #cdd1d5; --rule-stark: #aeb4bb;
+  --ink: #1a1d23; --muted: #5c636e; --accent: #4a5d4e; --accent-soft: #e3e9e4; --on-accent: #fff; --due: #984a25;
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: "STIX Two Text", Georgia, serif;
+  --max: 1120px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #16181a; --sheet: #1e2123; --faint: #272b2e; --rule: #3b4147; --rule-stark: #555c63;
+    --ink: #e6e8ea; --muted: #9ea5ae; --accent: #a7c0ab; --accent-soft: #2a332d; --on-accent: #16181a; --due: #dc9a70; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; color: var(--ink); font: 17px/1.55 var(--sans);
+  background: var(--paper) radial-gradient(var(--rule) 1px, transparent 1.2px) 0 0 / 22px 22px;
+  -webkit-font-smoothing: antialiased;
+}
+html[data-lang="en"] [lang="de"], html[data-lang="de"] [lang="en"] { display: none; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+img { max-width: 100%; height: auto; display: block; }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+/* Header */
+header.top { position: sticky; top: 0; z-index: 5; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+header.top .wrap { display: flex; align-items: center; gap: 16px; height: 56px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--ink); text-decoration: none; }
+.brand img { width: 28px; height: 28px; border-radius: 6px; }
+.chip { font-size: 13px; color: var(--due); border: 1px solid currentColor; border-radius: 4px; padding: 1px 8px; white-space: nowrap; }
+.top nav { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 15px; }
+.top nav a { color: var(--muted); text-decoration: none; }
+.top nav a:hover { color: var(--ink); }
+.lang { display: inline-flex; border: 1px solid var(--rule-stark); border-radius: 6px; overflow: hidden; }
+.lang button { font: inherit; font-size: 13px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.lang button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/1 var(--sans); padding: 13px 18px; border-radius: 6px; text-decoration: none; border: 1px solid var(--rule-stark); color: var(--ink); background: var(--sheet); }
+.btn:hover { border-color: var(--ink); }
+.btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.main:hover { filter: brightness(1.08); }
+
+/* Hero */
+.hero { padding: 72px 0 40px; }
+.hero h1 { font: 650 clamp(36px, 6vw, 60px)/1.08 var(--sans); letter-spacing: -0.02em; margin: 0 0 20px; max-width: 20ch; }
+.hero h1 em { font-family: var(--serif); font-style: italic; font-weight: 600; color: var(--accent); letter-spacing: 0; }
+.hero p.lead { font-size: 20px; color: var(--muted); max-width: 56ch; margin: 0 0 28px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 24px; align-items: end; }
+.hans { width: 150px; }
+@media (max-width: 720px) { .hero-grid { grid-template-columns: 1fr; } .hans { display: none; } .hero { padding-top: 44px; } }
+
+/* A picture in a frame drawn by hand, like the week box in the app */
+.frame { margin: 36px 0 0; background: var(--sheet); border: 1.5px solid var(--ink); border-radius: 8px 10px 7px 11px / 10px 7px 11px 8px; padding: 6px; }
+.frame img { border-radius: 4px; width: 100%; }
+figure { margin: 0; }
+figcaption { font-size: 14px; color: var(--muted); margin-top: 10px; }
+
+/* Notice */
+.notice { margin: 40px 0 0; border-left: 3px solid var(--due); background: var(--sheet); border-radius: 0 8px 8px 0; padding: 16px 20px; }
+.notice strong { color: var(--due); }
+.notice p { margin: 0; max-width: 78ch; }
+
+/* Sections */
+section { padding: 72px 0 0; }
+h2 { font: 650 32px/1.15 var(--sans); letter-spacing: -0.015em; margin: 0 0 12px; }
+h2 em { font-family: var(--serif); font-style: italic; font-weight: 600; color: var(--accent); }
+.sub { color: var(--muted); max-width: 62ch; margin: 0 0 32px; }
+h3 { font: 600 20px/1.25 var(--sans); margin: 0 0 6px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 20px; }
+.card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+.card p + p { margin-top: 10px; }
+.num { font: 600 44px/1 var(--serif); font-variant-numeric: tabular-nums; margin-bottom: 12px; color: var(--ink); }
+.num small { font: 500 15px var(--sans); color: var(--muted); margin-left: 6px; }
+.src { font-size: 13px; }
+
+/* Steps */
+ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0; border-top: 1px solid var(--rule-stark); }
+ol.steps li { counter-increment: s; padding: 20px 20px 4px 0; }
+ol.steps li::before { content: counter(s); display: block; font: 600 28px/1 var(--serif); color: var(--accent); margin-bottom: 10px; }
+ol.steps p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+/* Gallery */
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
+.shots img, .plain img { border: 1px solid var(--rule-stark); border-radius: 8px; background: var(--sheet); }
+.wide { margin-bottom: 24px; }
+
+/* Design section */
+.stamp { display: inline-block; font-size: 13px; color: var(--due); border: 1px dashed currentColor; border-radius: 4px; padding: 1px 8px; margin-bottom: 14px; }
+.design { border: 1px dashed var(--rule-stark); border-radius: 8px; padding: 28px; background: color-mix(in srgb, var(--sheet) 70%, transparent); }
+.design .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; margin-top: 24px; }
+@media (max-width: 560px) { .design { padding: 16px; } .chip, .top nav a { display: none; } .brand { white-space: nowrap; } }
+
+/* Status lists */
+ul.list { list-style: none; padding: 0; margin: 12px 0 0; }
+ul.list li { position: relative; padding: 7px 0 7px 22px; border-top: 1px solid var(--rule); font-size: 15.5px; }
+ul.list li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); }
+.ist ul.list li::before { background: var(--accent); }
+.plan ul.list li::before { border-style: dashed; border-color: var(--due); }
+.ziel ul.list li::before { border-color: var(--ink); border-radius: 2px; }
+
+footer { margin-top: 88px; border-top: 1px solid var(--rule); background: var(--sheet); padding: 28px 0 40px; font-size: 15px; color: var(--muted); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+footer .grow { flex: 1 1 320px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="media/icon.svg" alt="" width="28" height="28">Brain Fog</a>
+    <span class="chip"><span lang="en">0.8 · in progress</span><span lang="de">0.8 · in Arbeit</span></span>
+    <nav>
+      <a href="demo/">Demo</a>
+      <a href="https://github.com/Oisela/brainfog">GitHub</a>
+      <span class="lang" role="group" aria-label="Language">
+        <button type="button" data-set="en" aria-pressed="true">EN</button>
+        <button type="button" data-set="de" aria-pressed="false">DE</button>
+      </span>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap">
+
+  <div class="hero">
+    <div class="hero-grid">
+      <div>
+        <h1>
+          <span lang="en">A study app that makes you <em>think first.</em></span>
+          <span lang="de">Eine Lern-App, die dich <em>zuerst selbst denken</em> lässt.</span>
+        </h1>
+        <p class="lead">
+          <span lang="en">A tutor that asks before it tells. A whiteboard that builds the explanation step by step. All your data as plain files on your own machine.</span>
+          <span lang="de">Ein Tutor, der fragt, bevor er erklärt. Ein Whiteboard, auf dem die Erklärung Schritt für Schritt entsteht. Alle Daten als lesbare Dateien auf deinem Gerät.</span>
+        </p>
+        <div class="cta">
+          <a class="btn main" href="demo/"><span lang="en">Open the interactive demo</span><span lang="de">Interaktive Demo öffnen</span> →</a>
+          <a class="btn" href="https://github.com/Oisela/brainfog"><span lang="en">Code on GitHub</span><span lang="de">Code auf GitHub</span></a>
+        </div>
+      </div>
+      <img class="hans" src="media/zeigt.webp" width="357" height="400" alt="">
+    </div>
+
+    <figure class="frame">
+      <img src="media/lesson.gif" width="960" height="600"
+           alt="A lesson in the app: the tutor walks through the Brewster angle with a graph, a derivation and a check question">
+    </figure>
+    <figcaption>
+      <span lang="en">The real app on example data: a short lesson on the Brewster angle. The interface is German for now.</span>
+      <span lang="de">Die echte App mit Beispieldaten: eine kurze Lektion zum Brewster-Winkel.</span>
+    </figcaption>
+
+    <div class="notice">
+      <p>
+        <span lang="en"><strong>Not ready for you yet.</strong> Brain Fog runs every day, but for one person on one setup, and it changes every week. <strong>1.0 is the first version meant for other people</strong>, with a much simpler start. Until then: look around, try the demo, come back later.</span>
+        <span lang="de"><strong>Noch nicht für dich gedacht.</strong> Brain Fog läuft jeden Tag, aber für eine Person auf einem Rechner, und jede Woche ändert sich etwas. <strong>1.0 ist die erste Version für andere</strong>, mit einem viel einfacheren Einstieg. Bis dahin: umsehen, die Demo ausprobieren, später wiederkommen.</span>
+      </p>
+    </div>
+  </div>
+
+  <section id="why">
+    <h2><span lang="en">An answer feels like learning. <em>Mostly it is not.</em></span><span lang="de">Eine Lösung fühlt sich nach Lernen an. <em>Meistens ist es keins.</em></span></h2>
+    <p class="sub">
+      <span lang="en">Three studies behind the one rule of this app: your attempt comes first.</span>
+      <span lang="de">Drei Studien hinter der einen Regel dieser App: Dein eigener Versuch kommt zuerst.</span>
+    </p>
+    <div class="cols">
+      <div class="card">
+        <div class="num">−17&thinsp;%</div>
+        <p><span lang="en">Students who practised with plain GPT-4 did 48 % better while practising. On the exam without it they scored 17 % below those who never had it. A tutor that only gave hints avoided the damage.</span>
+           <span lang="de">Wer mit normalem GPT-4 übte, war beim Üben 48 % besser. In der Prüfung ohne KI lag er 17 % unter denen, die nie eine hatten. Ein Tutor, der nur Hinweise gab, vermied den Schaden.</span></p>
+        <p class="src"><a href="https://doi.org/10.1073/pnas.2422633122">Bastani et al., PNAS 122 (2025)</a></p>
+      </div>
+      <div class="card">
+        <div class="num">2&thinsp;×</div>
+        <p><span lang="en">In a university physics course, a guided AI tutor more than doubled the median learning gain of an active-learning class, in less time.</span>
+           <span lang="de">In einer Physik-Vorlesung an der Uni brachte ein geführter KI-Tutor mehr als den doppelten Lernzuwachs einer aktiven Präsenzübung, in kürzerer Zeit.</span></p>
+        <p class="src"><a href="https://doi.org/10.1038/s41598-025-97652-6">Kestin et al., Sci. Rep. 15 (2025)</a></p>
+      </div>
+      <div class="card">
+        <div class="num">≠</div>
+        <p><span lang="en">Students in a passive lecture felt they learned more, and learned less. Effort feels worse than it is.</span>
+           <span lang="de">In der passiven Vorlesung hatten Studierende das Gefühl, mehr zu lernen, und lernten weniger. Anstrengung fühlt sich schlechter an, als sie ist.</span></p>
+        <p class="src"><a href="https://doi.org/10.1073/pnas.1821936116">Deslauriers et al., PNAS 116 (2019)</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2><span lang="en">How a session goes</span><span lang="de">So läuft eine Lernstunde</span></h2>
+    <p class="sub">
+      <span lang="en">The order is fixed in code. The model cannot skip it, however nicely you ask.</span>
+      <span lang="de">Die Reihenfolge steht im Code. Das Modell kann sie nicht überspringen, egal wie nett du fragst.</span>
+    </p>
+    <ol class="steps">
+      <li><h3><span lang="en">You try first</span><span lang="de">Erst dein Versuch</span></h3>
+          <p><span lang="en">The tutor asks, you write, sketch or say what you think. Before that there is no solution to look at.</span><span lang="de">Der Tutor fragt, du schreibst, skizzierst oder sagst, was du denkst. Vorher gibt es keine Lösung zu sehen.</span></p></li>
+      <li><h3><span lang="en">Help in steps</span><span lang="de">Hilfe in Stufen</span></h3>
+          <p><span lang="en">The place in your script, then the theory, then a leading question, then the first step. One at a time.</span><span lang="de">Die Stelle im Skriptum, dann die Theorie, dann eine Leitfrage, dann der erste Schritt. Immer nur eine Stufe.</span></p></li>
+      <li><h3><span lang="en">Shown, not just told</span><span lang="de">Zeigen statt nur sagen</span></h3>
+          <p><span lang="en">Graphs with sliders, derivations line by line and check questions land on a whiteboard you keep.</span><span lang="de">Graphen mit Reglern, Herleitungen Zeile für Zeile und Kontrollfragen landen auf einem Whiteboard, das dir bleibt.</span></p></li>
+      <li><h3><span lang="en">It remembers</span><span lang="de">Die App merkt es sich</span></h3>
+          <p><span lang="en">Where you got stuck and what helped is read from the logs, so the next session starts there.</span><span lang="de">Wo es hakte und was geholfen hat, wird aus den Logs gelesen. Dort setzt die nächste Stunde an.</span></p></li>
+    </ol>
+  </section>
+
+  <section id="look">
+    <h2><span lang="en">What it looks like today</span><span lang="de">Wie es heute aussieht</span></h2>
+    <p class="sub">
+      <span lang="en">Screenshots of the real app, built from the current code, on the invented example data from the repository.</span>
+      <span lang="de">Bilder der echten App, gebaut aus dem aktuellen Code, mit den erfundenen Beispieldaten aus dem Repository.</span>
+    </p>
+    <figure class="plain wide">
+      <img src="media/board.png" width="1280" height="800" loading="lazy" alt="A whole lesson board: a statement, a graph with a slider, a derivation and a check question">
+      <figcaption><span lang="en"><strong>A lesson is a whiteboard.</strong> The tutor lays tile after tile. You can write on it, ask in between and come back later.</span><span lang="de"><strong>Eine Lektion ist ein Whiteboard.</strong> Der Tutor legt Kachel für Kachel. Du kannst darauf schreiben, zwischendurch fragen und später zurückkommen.</span></figcaption>
+    </figure>
+    <div class="shots">
+      <figure>
+        <img src="media/home.png" width="1280" height="800" loading="lazy" alt="The home page with the week as a chain of steps, deadlines and exams">
+        <figcaption><span lang="en"><strong>Your week</strong> as a chain of small steps, with deadlines and exam countdowns.</span><span lang="de"><strong>Deine Woche</strong> als Kette kleiner Schritte, mit Fristen und Prüfungen.</span></figcaption>
+      </figure>
+      <figure>
+        <img src="media/review.png" width="1280" height="800" loading="lazy" alt="A flashcard with a formula and three ways to grade yourself">
+        <figcaption><span lang="en"><strong>Review</strong> with spaced repetition (FSRS). You grade yourself, the app schedules.</span><span lang="de"><strong>Wiederholen</strong> mit FSRS. Du bewertest dich selbst, die App plant.</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="design">
+    <h2><span lang="en">Where it is going: <em>the brain behind it</em></span><span lang="de">Wohin es geht: <em>das Gehirn dahinter</em></span></h2>
+    <p class="sub">
+      <span lang="en">A tutor should learn how you learn, and show you what it has learned. This part is a design you can click through. It runs on fixed sample data and is not connected to the real tutor yet.</span>
+      <span lang="de">Ein Tutor soll lernen, wie du lernst, und dir zeigen, was er gelernt hat. Dieser Teil ist ein Entwurf zum Durchklicken. Er läuft mit festen Beispieldaten und ist noch nicht mit dem echten Tutor verbunden.</span>
+    </p>
+    <div class="design">
+      <span class="stamp"><span lang="en">Design · sample data</span><span lang="de">Entwurf · Beispieldaten</span></span>
+      <figure class="plain">
+        <img src="media/brain.gif" width="900" height="433" loading="lazy" alt="Design: a 3D brain that shows what the tutor has learned, with six memories">
+        <figcaption><span lang="en">Six memories, from fixed teaching rules to your personal style. Two of them already exist in the core: the rules per subject and the state per topic, computed from the logs.</span><span lang="de">Sechs Gedächtnisse, von festen Lehrregeln bis zu deinem persönlichen Stil. Zwei davon gibt es im Kern schon: die Regeln je Fach und den Stand je Thema, berechnet aus den Logs.</span></figcaption>
+      </figure>
+      <div class="two">
+        <figure class="plain">
+          <img src="media/workshop.png" width="1400" height="505" loading="lazy" alt="Design: how the Cortex is meant to work as a system">
+          <figcaption><span lang="en">Code picks what matters before the AI sees anything. A background reviewer proposes small changes, and you confirm them.</span><span lang="de">Code wählt aus, was zählt, bevor die KI etwas sieht. Eine Hintergrund-Prüfung schlägt kleine Änderungen vor, und du bestätigst sie.</span></figcaption>
+        </figure>
+        <figure class="plain">
+          <img src="media/tiles.png" width="1100" height="1055" loading="lazy" alt="Design: a catalog of 21 tile patterns for explanations">
+          <figcaption><span lang="en">A catalog of 21 tile patterns. The real tutor has 6 templates today.</span><span lang="de">Ein Katalog mit 21 Kachel-Mustern. Der echte Tutor hat heute 6 Vorlagen.</span></figcaption>
+        </figure>
+      </div>
+      <p style="margin: 24px 0 0"><a class="btn main" href="demo/"><span lang="en">Click through the design</span><span lang="de">Den Entwurf durchklicken</span> →</a></p>
+    </div>
+  </section>
+
+  <section id="status">
+    <h2><span lang="en">Honest status</span><span lang="de">Ehrlicher Stand</span></h2>
+    <p class="sub">
+      <span lang="en">Version 0.8, Linux and Windows, German interface. You bring your own AI access.</span>
+      <span lang="de">Version 0.8, Linux und Windows. Den KI-Zugang bringst du selbst mit.</span>
+    </p>
+    <div class="cols">
+      <div class="card ist">
+        <h3><span lang="en">Works today</span><span lang="de">Geht heute</span></h3>
+        <ul class="list">
+          <li><span lang="en">Guided tutor, solution locked until you try</span><span lang="de">Geführter Tutor, Lösung gesperrt bis zum Versuch</span></li>
+          <li><span lang="en">Lessons and exercises on a whiteboard</span><span lang="de">Lektionen und Übungen auf dem Whiteboard</span></li>
+          <li><span lang="en">Review with FSRS, progress computed from logs</span><span lang="de">Wiederholen mit FSRS, Fortschritt aus Logs berechnet</span></li>
+          <li><span lang="en">Weekly plan, deadlines, exams</span><span lang="de">Wochenplan, Fristen, Prüfungen</span></li>
+          <li><span lang="en">Your PDFs and notes, rules per subject</span><span lang="de">Deine PDFs und Notizen, Regeln je Fach</span></li>
+          <li><span lang="en">Lecture recorder with markers</span><span lang="de">Vorlesung aufnehmen, mit Markern</span></li>
+          <li><span lang="en">MCP server for Claude and other tools</span><span lang="de">MCP-Server für Claude und andere Werkzeuge</span></li>
+          <li><span lang="en">Plain files, sync through your own git repo</span><span lang="de">Lesbare Dateien, Sync über dein eigenes Git-Repo</span></li>
+        </ul>
+      </div>
+      <div class="card plan">
+        <h3><span lang="en">Still a design</span><span lang="de">Noch ein Entwurf</span></h3>
+        <ul class="list">
+          <li><span lang="en">The 3D brain page</span><span lang="de">Die Gehirn-Seite in 3D</span></li>
+          <li><span lang="en">The assembler that briefs the tutor</span><span lang="de">Der Assembler, der den Tutor brieft</span></li>
+          <li><span lang="en">21 tile patterns with a top-three pick</span><span lang="de">21 Kachel-Muster mit Auswahl der besten drei</span></li>
+          <li><span lang="en">A/B training that changes the tutor</span><span lang="de">A/B-Training, das den Tutor verändert</span></li>
+          <li><span lang="en">Background reviewer with undo</span><span lang="de">Hintergrund-Prüfung mit Rückgängig</span></li>
+        </ul>
+      </div>
+      <div class="card ziel">
+        <h3><span lang="en">What 1.0 means</span><span lang="de">Was 1.0 heißt</span></h3>
+        <ul class="list">
+          <li><span lang="en">A first start in minutes, not an evening</span><span lang="de">Ein erster Start in Minuten, nicht an einem Abend</span></li>
+          <li><span lang="en">Far fewer switches and views</span><span lang="de">Viel weniger Schalter und Ansichten</span></li>
+          <li><span lang="en">The designs are either real or gone</span><span lang="de">Die Entwürfe sind echt oder weg</span></li>
+          <li><span lang="en">No date. It is done when it works.</span><span lang="de">Kein Datum. Fertig ist es, wenn es funktioniert.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="grow">
+      <span lang="en">Built by a physics student, for a physics degree. Open under the PolyForm Noncommercial license.</span>
+      <span lang="de">Gebaut von einem Physikstudenten für das eigene Studium. Offen unter der Lizenz PolyForm Noncommercial.</span>
+    </span>
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/Oisela/brainfog">GitHub</a>
+    <a href="https://github.com/Oisela/brainfog/releases">Releases</a>
+  </div>
+</footer>
+
+<script>
+// Language: the visitor's choice wins, otherwise German browsers get German.
+(function () {
+  var root = document.documentElement, key = "brainfog.lang";
+  function set(l) {
+    root.dataset.lang = l; root.lang = l;
+    document.querySelectorAll(".lang button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === l)); });
+  }
+  var saved = null; try { saved = localStorage.getItem(key); } catch (e) {}
+  set(saved || (/^de/i.test(navigator.language || "") ? "de" : "en"));
+  document.querySelectorAll(".lang button").forEach(function (b) {
+    b.addEventListener("click", function () { set(b.dataset.set); try { localStorage.setItem(key, b.dataset.set); } catch (e) {} });
+  });
+})();
+</script>
+</body>
 </html>
