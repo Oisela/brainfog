@@ -78,6 +78,7 @@ const WEISS_NICHT = "weiss_nicht";
 export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo; brett?: string | null; schluessel?: string }) {
   const [modus, setModus] = useState<"blatt" | "kette">("blatt");
   const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
+  const [kettenAusAnderen, setKettenAusAnderen] = useState(false);
   const [kettenThema, setKettenThema] = useState<string | null>(null);
   const [startetKette, setStartetKette] = useState(false);
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
@@ -117,14 +118,19 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   useEffect(() => {
     if (modus !== "kette") return;
     let aus = false;
-    ketteApi
-      .themen(cortex)
-      .then((t) => {
-        if (aus) return;
-        setKettenThemen(t);
-        setKettenThema((alt) => (alt && t.some((x) => x.thema === alt) ? alt : (t[0]?.thema ?? null)));
-      })
-      .catch((e) => aus || setFehler(String(e)));
+    (async () => {
+      let t = await ketteApi.themen(cortex);
+      let ausAnderen = false;
+      if (!aus && !t.length && cortex?.trim()) {
+        // Fallback across all subjects when the current whiteboard's Cortex has no topics (AT1676).
+        t = await ketteApi.themen(null);
+        ausAnderen = t.length > 0;
+      }
+      if (aus) return;
+      setKettenAusAnderen(ausAnderen);
+      setKettenThemen(t);
+      setKettenThema((alt) => (alt && t.some((x) => x.thema === alt) ? alt : (t[0]?.thema ?? null)));
+    })().catch((e) => aus || setFehler(String(e)));
     return () => {
       aus = true;
     };
@@ -259,6 +265,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
             <div className="lektion-seite">
               <p className="lektion-titel">Deine Themen auf „muss ich wirklich können“</p>
               {kettenThemen === null && !fehler && <p className="gedaempft">Themen werden geladen …</p>}
+              {kettenAusAnderen && (
+                <p className="gedaempft">In diesem Cortex noch keins – Themen aus anderen Fächern:</p>
+              )}
               {kettenThemen !== null && kettenThemen.length === 0 && (
                 <p className="gedaempft">
                   Noch kein Thema da. Stell im Cortex ein Thema auf „muss ich wirklich können“, dann kannst du es hier üben.
