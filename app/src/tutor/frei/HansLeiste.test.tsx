@@ -69,6 +69,21 @@ describe("status line", () => {
     expect(statusZeile({ ...LEER, stand: weiter })).toBe("Das Whiteboard heißt E.");
   });
 
+  it("ignores internal card-improvement prompts and ULID JSON answers (#1726)", () => {
+    const verbessern = {
+      frage:
+        'Diese Karten hat er beim Lernen als schlecht markiert; bei jeder steht, was ihn stört. Antworte nur mit einem JSON-Array: [{"karte": "<ID>"}]',
+      antwort: '[{"karte":"01ARZ3NDEKTSV4RRFFQ69G5FAV","felder":{"vorderseite":"Klarer"}}]',
+    };
+    expect(statusZeile({ ...LEER, stand: { ...STAND, verlauf: [verbessern] } })).toBe("Bereit.");
+    expect(
+      statusZeile({
+        ...LEER,
+        stand: { ...STAND, verlauf: [{ frage: "Was ist Entropie?", antwort: "Ein Maß für Unordnung." }, verbessern] },
+      }),
+    ).toBe("Ein Maß für Unordnung.");
+  });
+
   it("cuts the first sentence of an answer and respects the priority order", () => {
     expect(ersterSatz("Erster Satz. Zweiter Satz! Wirklich?")).toBe("Erster Satz.");
     expect(ersterSatz("Ohne Satzzeichen")).toBe("Ohne Satzzeichen");
@@ -1320,5 +1335,65 @@ describe("Hans' bar", () => {
     expect(klappen().getAttribute("aria-expanded")).toBe("true");
     expect(localStorage.getItem("lern.dateienTutorZu.faecher")).toBe("0");
     expect(box.querySelector('[data-testid="hans-karte"]')?.textContent).toContain("Neue Aufgabe");
+  });
+
+  it("keeps long chat history scrollable inside the right tutor column without overflowing above the header (#1727)", async () => {
+    zustand = {
+      ...LEER,
+      stand: {
+        ...STAND,
+        verlauf: Array.from({ length: 12 }, (_, i) => ({ frage: `Frage ${i + 1}`, antwort: `Antwort ${i + 1}` })),
+      },
+    };
+    await zeige(null, "tutor");
+    const unten = box.querySelector<HTMLElement>(".hans-unten.hans-seite")!;
+    const karte = unten.querySelector<HTMLElement>('[data-testid="hans-karte"]')!;
+    const kopf = karte.querySelector<HTMLElement>(".hans-karte-kopf")!;
+    const inhalt = karte.querySelector<HTMLElement>("ol.tutor-verlauf.hans-karte-inhalt")!;
+    const leisteEl = unten.querySelector<HTMLElement>('[data-testid="hans-leiste"]')!;
+    expect(unten).not.toBeNull();
+    expect(Boolean(kopf.compareDocumentPosition(inhalt) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(karte.compareDocumentPosition(leisteEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const seite = css.slice(css.indexOf("/* Concept 8. 12.: in the column the title"));
+    expect(seite).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-karte\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);
+    expect(seite).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-karte \.hans-karte-inhalt\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+    expect(seite).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-karte \.hans-karte-inhalt > \*\s*\{[^}]*flex-shrink:\s*0;/);
+    expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) > \.hans-unten\s*\{[^}]*min-height:\s*0;\s*overflow:\s*hidden;/);
+    expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-leiste\s*\{[^}]*flex:\s*none;/);
+    expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-karte-kopf\s*\{[^}]*flex:\s*none;/);
+  });
+
+  it("hides card-improvement prompts and raw ULID JSON from the visible tutor bar and card (#1726)", async () => {
+    const auftrag =
+      'Diese Karten hat er beim Lernen als schlecht markiert; bei jeder steht, was ihn stört.\n## Karte 01ARZ3NDEKTSV4RRFFQ69G5FAV\nWas ihn stört: Unklar\nAntworte nur mit einem JSON-Array: [{"karte": "<ID>"}]';
+    const ulidAntwort = '[{"karte":"01ARZ3NDEKTSV4RRFFQ69G5FAV","felder":{"vorderseite":"Klarer"}}]';
+
+    // Only the hidden round: card stays absent / collapsed and no ULID leaks anywhere.
+    zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: auftrag, antwort: ulidAntwort }] } };
+    await zeige(null, "dateien");
+    expect(box.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    expect(box.textContent).not.toContain("schlecht markiert");
+    expect(box.querySelector(".hans-status-text")?.textContent).toBe("Bereit.");
+
+    // Preceded by a real chat exchange: only the real turn stays visible in the Tutor column.
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    zustand = {
+      ...LEER,
+      stand: {
+        ...STAND,
+        verlauf: [
+          { frage: "Was ist ein Gitter?", antwort: "Eine periodische Struktur." },
+          { frage: auftrag, antwort: ulidAntwort },
+        ],
+      },
+    };
+    await zeige(null, "tutor");
+    const verlaufEl = box.querySelector("ol.tutor-verlauf")!;
+    expect(verlaufEl.textContent).toContain("Eine periodische Struktur.");
+    expect(verlaufEl.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    expect(verlaufEl.textContent).not.toContain("schlecht markiert");
   });
 });

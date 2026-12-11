@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,5 +145,14 @@ describe("PdfNotizen", () => {
     const marke = wurzel.querySelector<HTMLButtonElement>(".pdf-notiz-marke")!;
     expect(marke.textContent).toBe("Notiz");
     expect(marke.style.transform).toBe("translate(-90%, -100%)");
+  });
+
+  it("keeps readable PDF note badge hover/focus colours over generic button:hover (#1744)", () => {
+    const css = readFileSync("src/ansichten/probepruefung.css", "utf8");
+    const regel = /button\.pdf-notiz-marke:hover,\s*button\.pdf-notiz-marke:focus-visible\s*\{([^}]*)\}/.exec(css);
+    expect(regel).not.toBeNull();
+    expect(regel![1]).toContain("background:");
+    expect(regel![1]).toContain("--pdf-marke");
+    expect(regel![1]).toContain("color: var(--pdf-text);");
   });
 });

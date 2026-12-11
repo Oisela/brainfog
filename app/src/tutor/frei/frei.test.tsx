@@ -587,4 +587,35 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     root.unmount();
     container.remove();
   });
+
+  it("verdeckt interne Karten-Verbesserungs-Aufträge samt ULID-JSON in FreiPanel (#1726)", async () => {
+    const auftrag =
+      'Diese Karten hat er beim Lernen als schlecht markiert; Antworte nur mit einem JSON-Array: [{"karte": "<ID>"}]';
+    const ulidJson = '[{"karte":"01ARZ3NDEKTSV4RRFFQ69G5FAV","felder":{"vorderseite":"Klarer"}}]';
+    const nurVerdeckt = new FreiSteuerung(api({ stand: async () => ({ ...STAND, verlauf: [{ frage: auftrag, antwort: ulidJson }] }) }));
+    await nurVerdeckt.lade();
+    const leerHtml = renderToStaticMarkup(<FreiPanel steuerung={nurVerdeckt} />);
+    expect(leerHtml).toContain("tutor-start-info");
+    expect(leerHtml).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+
+    const m = (gemeldet: string | null) => ({ gemeldet, gewaehlt: "claude-opus-5-5", aufwand: "medium", weicht_ab: false });
+    const gemischt = new FreiSteuerung(
+      api({
+        stand: async () => ({
+          ...STAND,
+          verlauf: [
+            { frage: "Was ist ein Gitter?", antwort: "Periodisch." },
+            { frage: auftrag, antwort: ulidJson },
+          ],
+          meldungen: [m("claude-sonnet-5-5"), m("claude-opus-5-5")],
+        }),
+      }),
+    );
+    await gemischt.lade();
+    const gemischtHtml = renderToStaticMarkup(<FreiPanel steuerung={gemischt} />);
+    expect(gemischtHtml).toContain("Periodisch.");
+    expect(gemischtHtml).toContain("claude-sonnet-5-5");
+    expect(gemischtHtml).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    expect(gemischtHtml).not.toContain("schlecht markiert");
+  });
 });

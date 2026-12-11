@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./lichterkette.css";
 
@@ -75,6 +75,17 @@ function linie(n: number, je = JE_REIHE): string {
   return d;
 }
 
+/** Horizontal offset (px) so `.lk-karte` centered at `punktX` stays within `[minLinks, maxRechts]`. */
+export function klemmeKarte(punktX: number, karteBreite: number, minLinks: number, maxRechts: number): number {
+  if (karteBreite <= 0 || maxRechts <= minLinks) return 0;
+  const links = punktX - karteBreite / 2;
+  const rechts = punktX + karteBreite / 2;
+  if (maxRechts - minLinks < karteBreite) return minLinks - links;
+  if (links < minLinks) return minLinks - links;
+  if (rechts > maxRechts) return maxRechts - rechts;
+  return 0;
+}
+
 /**
  * The week as one winding line of points (7. 12.): everything to get done this week, with no days.
  * All grey at first; what is done takes its subject's colour, so colour is the reward. Size says
@@ -131,16 +142,17 @@ export function Lichterkette({
   // One connected line with a fixed step (8. 12.). All in one row while the width holds them; narrower, it winds.
   const [rahmen, setRahmen] = useState<HTMLElement | null>(null);
   const [breit, setBreit] = useState(1200);
+  const flaecheRef = useRef<HTMLDivElement>(null);
+  const karteRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!rahmen || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => setBreit(rahmen.clientWidth || 1200));
     ro.observe(rahmen);
     return () => ro.disconnect();
   }, [rahmen]);
-  if (lichter.length === 0) return null;
   // As many points in a row as the width holds; narrower, the line winds in half circles.
   // A single point is a row of one, so it stands in the middle.
-  const je = lichter.length === 1 ? 1 : Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
+  const je = lichter.length <= 1 ? 1 : Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
   // One unit is one pixel, so the points keep their size whatever the width.
   const weite = 2 * RAND + (je - 1) * SCHRITT;
   const reihen = Math.ceil(lichter.length / je);
@@ -150,6 +162,29 @@ export function Lichterkette({
   const gewaehlt = lichter.findIndex((l) => l.id === offen);
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt, je) : null;
+  useLayoutEffect(() => {
+    if (lichter.length === 0 || !go) return;
+    const goX = go.x;
+    const aktualisiere = () => {
+      const flaeche = flaecheRef.current;
+      const karte = karteRef.current;
+      if (!flaeche || !karte) return;
+      const f = flaeche.getBoundingClientRect();
+      const k = karte.getBoundingClientRect();
+      if (f.width <= 0 || k.width <= 0) return;
+      const r = rahmen?.getBoundingClientRect();
+      const vw = window.innerWidth || f.right;
+      const punktX = f.left + (goX / weite) * f.width;
+      const randLinks = r && r.width > 0 ? Math.max(8, r.left + 8) : 8;
+      const randRechts = r && r.width > 0 ? Math.min(vw - 8, r.right - 8) : vw - 8;
+      const schub = klemmeKarte(punktX, k.width, randLinks, randRechts);
+      karte.style.setProperty("--lk-schub", `${schub}px`);
+    };
+    aktualisiere();
+    window.addEventListener("resize", aktualisiere);
+    return () => window.removeEventListener("resize", aktualisiere);
+  }, [lichter.length, offen, breit, g?.id, go?.x, weite, rahmen]);
+  if (lichter.length === 0) return null;
   const gr = g ? (g.fest ? 18 : radius(g.gewicht, zuTun)) : 0;
   // Clear the point radius, its label, and (in the year view) the "0/10" line plus the card's tip.
   const karteAbstand = gr + (g?.marke && g?.stand ? 50 : 34);
@@ -175,7 +210,7 @@ export function Lichterkette({
         </ul>
       )}
       {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
+      <div ref={flaecheRef} className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
       <svg viewBox={`0 0 ${weite} ${hoehe}`} role="list">
         <path className="lk-kabel" d={linie(lichter.length, je)} />
         {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
@@ -273,11 +308,12 @@ export function Lichterkette({
       </svg>
       {g && go && (
         <div
+          ref={karteRef}
           className="lk-karte"
           role="dialog"
           aria-label={g.titel}
           key={g.id}
-          // Centered directly under its point (even on the rightmost dot).
+          // Centered directly under its point, clamped within viewport margins.
           style={{
             borderColor: g.farbe,
             left: `${(go.x / weite) * 100}%`,

@@ -12,6 +12,7 @@ import { useTutorStartZeigen } from "../frei/belegt";
 import { sitzungswahl } from "../sitzungswahl";
 import { FreiPanel } from "../frei/FreiPanel";
 import { freiSteuerung } from "../frei/steuerung";
+import { istKartenVerbessern, istVerdeckteRunde } from "../frei/verdeckt";
 import { TutorSeite } from "../TutorSeite";
 import { Sitzung } from "./Sitzung";
 import { filtereSitzungen, GefuehrtSteuerung, kosten, lernpfade, type GefuehrtZustand } from "./steuerung";
@@ -90,7 +91,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
       onOeffne={(id) => void steuerung.oeffne(id)}
       onChat={(id) => void freiSteuerung.oeffnen(id)}
       onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade())}
-      imGespraech={(frei.stand?.verlauf.length ?? 0) > 0 || frei.frage !== null}
+      imGespraech={(frei.stand?.verlauf.some((e) => !istVerdeckteRunde(e.frage)) ?? false) || frei.frage !== null}
       onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade())}
       frei={<FreiPanel steuerung={freiSteuerung} />}
       onZu={() => sitzungswahl.setze(null)}
@@ -361,12 +362,13 @@ function Fruehere({
   onChatLoeschen?: (id: string) => void;
 }) {
   const [suche, setSuche] = useState("");
-  const gefunden = filtereSitzungen(stand.sitzungen, suche);
+  const sichtbareSitzungen = stand.sitzungen.filter((s) => !istKartenVerbessern(s.thema));
+  const gefunden = filtereSitzungen(sichtbareSitzungen, suche);
   const zeilen = suche.trim() ? gefunden : gefunden.slice(0, MAX_ZEILEN);
   return (
     <div className="stapel">
       <h2>Frühere Sitzungen</h2>
-      {stand.sitzungen.length === 0 ? (
+      {sichtbareSitzungen.length === 0 ? (
         <p className="klein gedaempft">Noch keine Sitzung.</p>
       ) : (
         <>
