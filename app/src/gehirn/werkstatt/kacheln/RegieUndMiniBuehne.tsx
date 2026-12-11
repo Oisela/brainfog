@@ -126,7 +126,7 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
     return (
       <div className="cw-regie-szene" onClick={stoppEvent}>
         <div className="cw-zeile-abstand">
-          <strong className="cw-klein">Tafel-MC: Warum fällt <Text text="$R_p(\\theta_B) = 0$" />?</strong>
+          <strong className="cw-klein">Tafel-MC: Warum fällt <Text text="$R_p(\theta_B) = 0$" />?</strong>
           <span className="cw-pille cw-pille-info">Tafel rechts</span>
         </div>
         <div className="cw-stapel-eng">
@@ -180,7 +180,7 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
     return (
       <div className="cw-regie-szene" onClick={stoppEvent}>
         <div className="cw-zeile-abstand">
-          <strong className="cw-klein">Lösungskachel 1a (<Text text="$n_1=1{,}00 \\to n_2=1{,}52$" />)</strong>
+          <strong className="cw-klein">Lösungskachel 1a (<Text text="$n_1=1{,}00 \to n_2=1{,}52$" />)</strong>
           <button
             type="button"
             className="cw-mini-knopf aktiv"
