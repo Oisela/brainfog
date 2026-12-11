@@ -391,6 +391,46 @@ describe("Werkzeuge auf dem Brett", () => {
     }));
   });
 
+  it("ignores throwing setPointerCapture across pan, connect handle, resize handle and pen (#1675)", async () => {
+    const zeigerFehler = vi.fn(() => {
+      throw new DOMException("No active pointer with the given id", "NotFoundError");
+    });
+    raum().setPointerCapture = zeigerFehler;
+
+    // 1. Middle-button pan continues cleanly when setPointerCapture throws.
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const vor = welt.style.transform;
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 1, pointerId: 10, clientX: 20, clientY: 20 })));
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 10, clientX: 60, clientY: 50 })));
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 10 })));
+    expect(welt.style.transform).not.toBe(vor);
+
+    // 2. Connect handle drag continues when setPointerCapture throws.
+    await act(async () => root.render(<BrettAbspielen stand={{ ...STAND, cortex: "T3" }} aendern={aendern} />));
+    await zeiger(stueck(EIGEN.id), "pointerover", 10);
+    const griff = box.querySelector(`[data-verbinde-von="${EIGEN.id}"]`)!;
+    await zeiger(griff, "pointerdown", 10);
+    await zeiger(stueck(TITEL.id), "pointerup", 10);
+    expect(aendern).toHaveBeenLastCalledWith(expect.objectContaining({ art: "brett_verbinde", von: EIGEN.id, nach: TITEL.id }));
+
+    // 3. Resize handle drag continues when setPointerCapture throws.
+    await zeiger(stueck(KASTEN.id), "pointerdown", 10);
+    await zeiger(stueck(KASTEN.id), "pointerup", 10);
+    const zieh = box.querySelector('[data-ziehe="e"]')!;
+    await zeiger(zieh, "pointerdown", 10);
+    await zeiger(raum(), "pointermove", 50);
+    await zeiger(raum(), "pointerup", 50);
+    expect(aendern).toHaveBeenLastCalledWith(expect.objectContaining({ art: "brett_aendere", id: KASTEN.id }));
+
+    // 4. Pen draw continues when setPointerCapture throws.
+    await nimm("stift");
+    await zeiger(raum(), "pointerdown", 100, 100);
+    await zeiger(raum(), "pointermove", 150, 100);
+    await zeiger(raum(), "pointerup", 150, 100);
+    expect(aendern).toHaveBeenLastCalledWith(expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "strich" }) }));
+    expect(zeigerFehler).toHaveBeenCalledTimes(5);
+  });
+
   it("edits and removes a selected connection using the board events", async () => {
     const griff = box.querySelector('[data-verbindung="V2"] .brett-verbindung-griff')!;
     const klick = (ziel: Element, typ = "click") =>

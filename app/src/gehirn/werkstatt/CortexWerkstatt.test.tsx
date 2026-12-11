@@ -17,6 +17,7 @@ import {
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
+import { platziere3dOverlays, projiziere3dPunkt, type LabelKandidat3D, type Rechteck2D } from "./GehirnVisualTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -622,6 +623,104 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.cw-c3d-bottom-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
     expect(css).toMatch(/\.cw-c3d-stage\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
     expect(css).toMatch(/\.cw-c3d-canvas\s*\{[^}]*max-width:\s*100%;/s);
+  });
+
+  it("hält im 3D-Gehirn Vollbild-Kontrast im Hellmodus und verhindert überlappende 3D-Labels (#1706)", async () => {
+    const tokens = readFileSync(resolve(__dirname, "../../design/tokens.css"), "utf8");
+    const werkstatt = readFileSync(resolve(__dirname, "cortex-werkstatt.css"), "utf8");
+    const stil = document.createElement("style");
+    stil.textContent = tokens + "\n" + werkstatt;
+    document.head.appendChild(stil);
+    document.documentElement.setAttribute("data-theme", "hell");
+
+    try {
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="gehirn" />);
+      });
+      await klickText(/^Vollbild$/);
+      const portal = document.body.querySelector<HTMLElement>(".cw-c3d-fs-portal")!;
+      expect(portal).toBeTruthy();
+      expect(portal.getAttribute("data-theme")).toBe("dunkel");
+      const badge = portal.querySelector<HTMLElement>(".cw-c3d-badge-g4")!;
+      const okWert = portal.querySelector<HTMLElement>(".cw-text-ok")!;
+      expect(getComputedStyle(badge).color).toBe("#9db7d8");
+      expect(getComputedStyle(okWert).color).toBe("#9cc7a3");
+      const schliessen = Array.from(portal.querySelectorAll("button")).find((b) => /^Schließen$/.test(b.textContent ?? ""))!;
+      await act(async () => schliessen.click());
+    } finally {
+      stil.remove();
+      document.documentElement.removeAttribute("data-theme");
+    }
+
+    // Kollisionsfreie Platzierung für Region-Pills + Neuron-Labels in Überblick/Themen/Detail/Vollbild
+    const regionen: ReadonlyArray<{ id: "G1" | "G2" | "G3" | "G4" | "G5" | "G6"; name: string; pos: [number, number, number] }> = [
+      { id: "G1", name: "G1 Gold-Kern", pos: [0, 38, 8] },
+      { id: "G2", name: "G2 Vorlagen", pos: [148, -14, -14] },
+      { id: "G3", name: "G3 Stil", pos: [-144, -26, 8] },
+      { id: "G4", name: "G4 Fächer", pos: [6, -104, -6] },
+      { id: "G5", name: "G5 Stand", pos: [-70, 88, -42] },
+      { id: "G6", name: "G6 Pflege", pos: [132, 102, 6] },
+    ];
+    const knoten: ReadonlyArray<{ id: string; label: string; sub: string | null; main: boolean; pos: [number, number, number] }> = [
+      { id: "g1_loop", label: "5-Fragen-Schleife", sub: null, main: true, pos: [0, 8, 0] },
+      { id: "g3_bild", label: "Erst Bild → Formel", sub: "11× hilfreich", main: true, pos: [-112, -18, -38] },
+      { id: "g4_optik", label: "Optik (+1 Regel)", sub: "p-/s-Polarisation", main: true, pos: [-15, -74, -48] },
+      { id: "g4_ana", label: "Analysis III", sub: "Polstellen ×", main: true, pos: [38, -72, 46] },
+      { id: "g2_strahl", label: "Top-3 Vorlagen", sub: "aus 21 aktiv", main: true, pos: [118, -22, -36] },
+      { id: "g5_brew", label: "Brewster-Winkel", sub: "94 % sitzt", main: true, pos: [-64, 58, -64] },
+      { id: "g5_res", label: "Residuensatz", sub: "3× Hänger", main: true, pos: [26, 54, -58] },
+      { id: "g6_cur", label: "Reflector & Undo", sub: "vor 4 Min.", main: true, pos: [96, 88, -28] },
+    ];
+
+    for (const [viewW, viewH, fs, zoom] of [
+      [760, 400, false, 1.04],
+      [1280, 800, true, 1.04],
+      [760, 400, false, 1.6],
+    ] as const) {
+      const cam = { yaw: 0.26, pitch: 0.14, zoom, panX: 0, panY: -4 };
+      const pills = regionen.map((r) => {
+        const p = projiziere3dPunkt(r.pos[0], r.pos[1], r.pos[2], cam, viewW, viewH, fs, 1);
+        return { region: { id: r.id }, sx: p.sx, sy: p.sy, pz: p.pz, w: r.name.length * 6 + 20, h: 20 };
+      });
+      const dots = knoten.map((n) => {
+        const p = projiziere3dPunkt(n.pos[0], n.pos[1], n.pos[2], cam, viewW, viewH, fs);
+        return { x: p.sx, y: p.sy, pz: p.pz, dotR: 3.2 * Math.min(1.25, p.scale), n };
+      });
+      const labels: LabelKandidat3D[] = dots.map((d) => ({
+        id: d.n.id,
+        x: d.x,
+        y: d.y,
+        pz: d.pz,
+        dotR: d.dotR,
+        depthAlpha: 1,
+        label: d.n.label,
+        subText: zoom >= 1.35 || d.n.id === "g4_optik" ? d.n.sub : null,
+        subColor: "#FACC15",
+        mustShow: d.n.id === "g4_optik",
+        main: d.n.main,
+      }));
+      const res = platziere3dOverlays(
+        pills,
+        labels,
+        dots,
+        { x0: 8, y0: 8, x1: fs ? viewW - 288 : viewW - 8, y1: viewH - 8 },
+        "all",
+        (t) => t.length * 5.8,
+      );
+      expect(res.labels.length).toBeGreaterThanOrEqual(7);
+      const boxes: Rechteck2D[] = [
+        ...res.pills.map((p) => ({ x0: p.sx - p.w / 2, y0: p.sy - p.h / 2, x1: p.sx + p.w / 2, y1: p.sy + p.h / 2 })),
+        ...res.labels.map((l) => l.box),
+      ];
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const overlap =
+            Math.min(boxes[i].x1, boxes[j].x1) > Math.max(boxes[i].x0, boxes[j].x0) &&
+            Math.min(boxes[i].y1, boxes[j].y1) > Math.max(boxes[i].y0, boxes[j].y0);
+          expect(overlap, `Überlappung bei ${viewW}x${viewH} zoom=${zoom} zwischen #${i} und #${j}`).toBe(false);
+        }
+      }
+    }
   });
 });
 
