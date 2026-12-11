@@ -12,6 +12,7 @@ pub mod ansicht;
 pub mod aufrufe;
 pub mod auftrag;
 pub mod ereignisse;
+pub mod latex_filter;
 mod text;
 mod wortliste;
 
@@ -19,6 +20,7 @@ pub use auftrag::{Auftrag, AuftragInhalt, AuftragStand, Punkt};
 pub use ereignisse::{
     eigene_woerter, eintragen, ueben, zuletzt, Ereignis, PunktStand, PunktUrteil, Stufe, UebWort,
 };
+pub use latex_filter::{latex_bereinigen, GefiltertesLatex, Segment};
 pub use wortliste::{normal, Schreibung, Wortliste};
 
 use std::collections::HashMap;

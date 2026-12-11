@@ -1,0 +1,566 @@
+//! LaTeX prose filter for the writing coach (0.9, L1).
+//!
+//! Strips preamble, comments (`%...`), math (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`,
+//! `\begin{equation}...\end{equation}`, `align`, …), verbatim blocks, and non-prose commands
+//! (`\cite`, `\ref`, `\label`, `\includegraphics`, …) while preserving exact byte and line
+//! offset mappings back to the original `.tex` source.
+
+/// One contiguous 1:1 byte-copied span between `fliesstext` and the original `.tex` source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Segment {
+    pub text_start: usize,
+    pub text_end: usize,
+    pub quell_start: usize,
+    pub quell_end: usize,
+}
+
+/// Cleaned prose text extracted from a `.tex` document plus its exact offset map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GefiltertesLatex {
+    pub fliesstext: String,
+    pub segmente: Vec<Segment>,
+    /// Start byte offset of each 1-based line in the original `.tex` source.
+    zeilen_starts: Vec<usize>,
+}
+
+impl GefiltertesLatex {
+    /// Maps a byte offset inside `fliesstext` back to the exact byte offset in the original `.tex`.
+    pub fn original_byte(&self, text_byte: usize) -> Option<usize> {
+        let idx = self.segmente.partition_point(|s| s.text_end <= text_byte);
+        let seg = self.segmente.get(idx)?;
+        if text_byte >= seg.text_start && text_byte <= seg.text_end {
+            let delta = text_byte - seg.text_start;
+            Some((seg.quell_start + delta).min(seg.quell_end))
+        } else {
+            None
+        }
+    }
+
+    /// Maps a byte span `[text_start, text_end)` inside `fliesstext` (e.g. a word or sentence)
+    /// back to the byte span `(orig_start, orig_end)` in the original `.tex` source.
+    pub fn original_spanne(&self, text_start: usize, text_end: usize) -> Option<(usize, usize)> {
+        if text_start >= text_end || text_end > self.fliesstext.len() {
+            return None;
+        }
+        let mut start = None;
+        let mut ende = None;
+        for seg in &self.segmente {
+            if seg.text_end <= text_start {
+                continue;
+            }
+            if seg.text_start >= text_end {
+                break;
+            }
+            if start.is_none() {
+                let lokal_start = text_start.saturating_sub(seg.text_start);
+                start = Some((seg.quell_start + lokal_start).min(seg.quell_end));
+            }
+            let lokal_ende = text_end.min(seg.text_end) - seg.text_start;
+            ende = Some((seg.quell_start + lokal_ende).min(seg.quell_end));
+        }
+        Some((start?, ende?))
+    }
+
+    /// Converts a byte offset in the original `.tex` source into 1-based `(line, byte_column)`.
+    pub fn original_zeile_spalte(&self, orig_byte: usize) -> (u32, u32) {
+        let idx = self
+            .zeilen_starts
+            .partition_point(|&s| s <= orig_byte)
+            .saturating_sub(1);
+        let zeilen_start = self.zeilen_starts.get(idx).copied().unwrap_or(0);
+        (
+            (idx + 1) as u32,
+            (orig_byte.saturating_sub(zeilen_start) + 1) as u32,
+        )
+    }
+}
+
+/// Environments whose entire body is non-prose (math, code, figures/diagrams).
+const SKIP_UMGEBUNGEN: &[&str] = &[
+    "equation",
+    "align",
+    "alignat",
+    "flalign",
+    "gather",
+    "multline",
+    "eqnarray",
+    "math",
+    "displaymath",
+    "verbatim",
+    "lstlisting",
+    "minted",
+    "tikzpicture",
+    "pgfpicture",
+    "tabular",
+    "array",
+];
+
+/// Commands whose mandatory `{...}` argument(s) are technical keys/paths, not prose.
+const SKIP_ARG_BEFEHLE: &[&str] = &[
+    "cite",
+    "citep",
+    "citet",
+    "autocite",
+    "textcite",
+    "parencite",
+    "ref",
+    "eqref",
+    "pageref",
+    "autoref",
+    "cref",
+    "Cref",
+    "label",
+    "includegraphics",
+    "input",
+    "include",
+    "bibliography",
+    "bibliographystyle",
+    "addbibresource",
+    "usepackage",
+    "documentclass",
+    "newcommand",
+    "renewcommand",
+    "DeclareMathOperator",
+    "url",
+    "color",
+    "hspace",
+    "vspace",
+    "setlength",
+    "setcounter",
+    "pagestyle",
+    "thispagestyle",
+    "SI",
+    "si",
+    "num",
+    "unit",
+    "qty",
+    "ce",
+    "texttt",
+    "begin",
+    "end",
+];
+
+/// Commands where the first `{...}` is non-prose (e.g. URL/color) and the second `{...}` is prose.
+const SKIP_ERSTES_ARG_BEFEHLE: &[&str] = &["href", "textcolor", "colorbox"];
+
+/// Strips LaTeX markup, math, comments, and preamble, returning clean prose plus exact offset map.
+pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
+    let mut zeilen_starts = vec![0usize];
+    for (i, b) in tex.bytes().enumerate() {
+        if b == b'\n' && i + 1 < tex.len() {
+            zeilen_starts.push(i + 1);
+        }
+    }
+
+    let (mut i, ende) = dokument_grenzen(tex);
+    let mut out = String::with_capacity(ende.saturating_sub(i));
+    let mut segmente: Vec<Segment> = Vec::new();
+    let bytes = tex.as_bytes();
+
+    while i < ende {
+        let b = bytes[i];
+
+        // 1. Line comment `% ...` (stops before `\n` so line breaks remain intact).
+        if b == b'%' {
+            let nl = tex[i..ende].find('\n').map(|k| i + k).unwrap_or(ende);
+            trennzeichen(&mut out);
+            i = nl;
+            continue;
+        }
+
+        // 2. Display / inline dollar math (`$$...$$` and `$...$`).
+        if b == b'$' {
+            if tex[i..ende].starts_with("$$") {
+                i = finde_ende_display_dollar(tex, i + 2, ende);
+            } else {
+                i = finde_ende_inline_dollar(tex, i + 1, ende);
+            }
+            trennzeichen(&mut out);
+            continue;
+        }
+
+        // 3. Backslash commands, escaped characters, `\(..\)`, `\[..\]`, `\begin{...}`.
+        if b == b'\\' {
+            let rest = &tex[i..ende];
+            if rest.starts_with(r"\(") {
+                i = finde_ende_muster(tex, i + 2, ende, r"\)");
+                trennzeichen(&mut out);
+                continue;
+            }
+            if rest.starts_with(r"\[") {
+                i = finde_ende_muster(tex, i + 2, ende, r"\]");
+                trennzeichen(&mut out);
+                continue;
+            }
+            if rest.starts_with(r"\\") {
+                // Line break in prose (`\\` or `\\[4pt]`): skip optional spacing bracket.
+                i += 2;
+                if i < ende && bytes[i] == b'[' {
+                    i = ueberspringe_gruppe(tex, i, ende, b'[', b']');
+                }
+                trennzeichen(&mut out);
+                continue;
+            }
+
+            // Single-character escaped symbol like `\%`, `\&`, `\$`, `\_`, `\#`, `\{`, `\}`.
+            if i + 1 < ende && !bytes[i + 1].is_ascii_alphabetic() {
+                let sym_start = i + 1;
+                let ch = tex[sym_start..ende].chars().next().unwrap();
+                let sym_end = sym_start + ch.len_utf8();
+                if matches!(ch, '%' | '&' | '$' | '#' | '_') {
+                    kopiere(&mut out, &mut segmente, tex, sym_start, sym_end);
+                } else {
+                    trennzeichen(&mut out);
+                }
+                i = sym_end;
+                continue;
+            }
+
+            // Named command `\name` (plus optional `*`).
+            let name_start = i + 1;
+            let mut name_end = name_start;
+            while name_end < ende && bytes[name_end].is_ascii_alphabetic() {
+                name_end += 1;
+            }
+            let name = &tex[name_start..name_end];
+            let mut nach = name_end;
+            if nach < ende && bytes[nach] == b'*' {
+                nach += 1;
+            }
+
+            // `\verb|...|`
+            if name == "verb" && nach < ende {
+                let delim = tex[nach..ende].chars().next().unwrap();
+                let nach_delim = nach + delim.len_utf8();
+                let k = tex[nach_delim..ende]
+                    .find(delim)
+                    .map(|p| nach_delim + p + delim.len_utf8())
+                    .unwrap_or(ende);
+                i = k;
+                trennzeichen(&mut out);
+                continue;
+            }
+
+            // `\begin{env}`: skip entire body for math/verbatim environments.
+            if name == "begin" {
+                let after_ws = skip_ws(tex, nach, ende);
+                if after_ws < ende && bytes[after_ws] == b'{' {
+                    let group_end = ueberspringe_gruppe(tex, after_ws, ende, b'{', b'}');
+                    let env_raw = tex[after_ws + 1..group_end.saturating_sub(1)].trim();
+                    let env_base = env_raw.trim_end_matches('*');
+                    if SKIP_UMGEBUNGEN.contains(&env_base) {
+                        let end_tag = format!(r"\end{{{env_raw}}}");
+                        i = finde_ende_muster(tex, group_end, ende, &end_tag);
+                        trennzeichen(&mut out);
+                        continue;
+                    }
+                    // Non-math environment: skip `\begin{env}` + optional `[...]`.
+                    let mut p = skip_ws(tex, group_end, ende);
+                    if p < ende && bytes[p] == b'[' {
+                        p = ueberspringe_gruppe(tex, p, ende, b'[', b']');
+                    }
+                    i = p;
+                    trennzeichen(&mut out);
+                    continue;
+                }
+            }
+
+            if SKIP_ARG_BEFEHLE.contains(&name) {
+                let mut p = skip_ws(tex, nach, ende);
+                while p < ende && bytes[p] == b'[' {
+                    p = skip_ws(tex, ueberspringe_gruppe(tex, p, ende, b'[', b']'), ende);
+                }
+                // Commands like `\SI{9.81}{m/s^2}` or `\newcommand{\x}{y}` can have multiple `{...}`.
+                let max_args = if matches!(
+                    name,
+                    "SI" | "qty" | "newcommand" | "renewcommand" | "DeclareMathOperator"
+                ) {
+                    2
+                } else {
+                    1
+                };
+                for _ in 0..max_args {
+                    if p < ende && bytes[p] == b'{' {
+                        p = skip_ws(tex, ueberspringe_gruppe(tex, p, ende, b'{', b'}'), ende);
+                    } else {
+                        break;
+                    }
+                }
+                i = p;
+                trennzeichen(&mut out);
+                continue;
+            }
+
+            if SKIP_ERSTES_ARG_BEFEHLE.contains(&name) {
+                let mut p = skip_ws(tex, nach, ende);
+                if p < ende && bytes[p] == b'{' {
+                    p = ueberspringe_gruppe(tex, p, ende, b'{', b'}');
+                }
+                i = p;
+                trennzeichen(&mut out);
+                continue;
+            }
+
+            // Prose command (e.g. `\textbf{...}`, `\section[short]{...}`, `\item[label]`):
+            // drop the command token and any optional `[...]` argument; braces `{` `}` are skipped
+            // in the main loop so nested prose commands preserve exact 1:1 offsets.
+            let mut p = nach;
+            let ws_after = skip_ws(tex, p, ende);
+            if ws_after < ende && bytes[ws_after] == b'[' {
+                p = ueberspringe_gruppe(tex, ws_after, ende, b'[', b']');
+            }
+            // Add a separator only when a standalone command sits between words (not `\textbf{x}`).
+            if p < ende && bytes[p] != b'{' {
+                trennzeichen(&mut out);
+            }
+            i = p;
+            continue;
+        }
+
+        // 4. Grouping braces `{` and `}` (already stripped from commands above).
+        if b == b'{' || b == b'}' {
+            i += 1;
+            continue;
+        }
+
+        // 5. Non-breaking space `~`.
+        if b == b'~' {
+            trennzeichen(&mut out);
+            i += 1;
+            continue;
+        }
+
+        // 6. Regular prose character (UTF-8 safe, including umlauts `ä ö ü ß`).
+        let ch = tex[i..ende].chars().next().expect("char boundary");
+        let next = i + ch.len_utf8();
+        kopiere(&mut out, &mut segmente, tex, i, next);
+        i = next;
+    }
+
+    GefiltertesLatex {
+        fliesstext: out,
+        segmente,
+        zeilen_starts,
+    }
+}
+
+/// Finds `(start, end)` inside `\begin{document}...\end{document}`, or `(0, tex.len())` for
+/// subfiles without a preamble.
+fn dokument_grenzen(tex: &str) -> (usize, usize) {
+    let start = finde_unauskommentiert(tex, r"\begin{document}")
+        .map(|k| k + r"\begin{document}".len())
+        .unwrap_or(0);
+    let ende = finde_unauskommentiert(&tex[start..], r"\end{document}")
+        .map(|k| start + k)
+        .unwrap_or(tex.len());
+    (start, ende)
+}
+
+fn finde_unauskommentiert(tex: &str, muster: &str) -> Option<usize> {
+    let mut offset = 0;
+    for zeile in tex.split_inclusive('\n') {
+        let sichtbar = zeile_ohne_kommentar(zeile);
+        if let Some(pos) = sichtbar.find(muster) {
+            return Some(offset + pos);
+        }
+        offset += zeile.len();
+    }
+    None
+}
+
+fn nach_escape(tex: &str, backslash_pos: usize, ende: usize) -> usize {
+    let nach = backslash_pos + 1;
+    if nach >= ende {
+        return ende;
+    }
+    let ch = tex[nach..ende].chars().next().expect("char boundary");
+    (nach + ch.len_utf8()).min(ende)
+}
+
+fn zeile_ohne_kommentar(zeile: &str) -> &str {
+    let bytes = zeile.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = nach_escape(zeile, i, bytes.len());
+            continue;
+        }
+        if bytes[i] == b'%' {
+            return &zeile[..i];
+        }
+        i += 1;
+    }
+    zeile
+}
+
+fn kopiere(
+    out: &mut String,
+    segmente: &mut Vec<Segment>,
+    tex: &str,
+    quell_start: usize,
+    quell_end: usize,
+) {
+    let text_start = out.len();
+    out.push_str(&tex[quell_start..quell_end]);
+    let text_end = out.len();
+    if let Some(letztes) = segmente.last_mut() {
+        if letztes.text_end == text_start && letztes.quell_end == quell_start {
+            letztes.text_end = text_end;
+            letztes.quell_end = quell_end;
+            return;
+        }
+    }
+    segmente.push(Segment {
+        text_start,
+        text_end,
+        quell_start,
+        quell_end,
+    });
+}
+
+fn trennzeichen(out: &mut String) {
+    if !out.is_empty() && !out.ends_with(|c: char| c.is_whitespace()) {
+        out.push(' ');
+    }
+}
+
+fn skip_ws(tex: &str, mut i: usize, ende: usize) -> usize {
+    let bytes = tex.as_bytes();
+    while i < ende && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+fn ueberspringe_gruppe(tex: &str, start: usize, ende: usize, auf: u8, zu: u8) -> usize {
+    let bytes = tex.as_bytes();
+    let mut i = start;
+    let mut tiefe = 0u32;
+    while i < ende {
+        if bytes[i] == b'\\' {
+            i = nach_escape(tex, i, ende);
+            continue;
+        }
+        if bytes[i] == auf {
+            tiefe += 1;
+        } else if bytes[i] == zu {
+            tiefe = tiefe.saturating_sub(1);
+            if tiefe == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    ende
+}
+
+fn finde_ende_inline_dollar(tex: &str, mut i: usize, ende: usize) -> usize {
+    let bytes = tex.as_bytes();
+    while i < ende {
+        if bytes[i] == b'\\' {
+            i = nach_escape(tex, i, ende);
+            continue;
+        }
+        if bytes[i] == b'$' {
+            return i + 1;
+        }
+        if bytes[i] == b'\n' && i + 1 < ende && bytes[i + 1] == b'\n' {
+            // Unclosed `$` never swallows the rest of the document across a paragraph break.
+            return i;
+        }
+        i += 1;
+    }
+    ende
+}
+
+fn finde_ende_display_dollar(tex: &str, mut i: usize, ende: usize) -> usize {
+    let bytes = tex.as_bytes();
+    while i + 1 < ende {
+        if bytes[i] == b'\\' {
+            i = nach_escape(tex, i, ende);
+            continue;
+        }
+        if bytes[i] == b'$' && bytes[i + 1] == b'$' {
+            return i + 2;
+        }
+        i += 1;
+    }
+    ende
+}
+
+fn finde_ende_muster(tex: &str, start: usize, ende: usize, muster: &str) -> usize {
+    tex[start..ende]
+        .find(muster)
+        .map(|k| start + k + muster.len())
+        .unwrap_or(ende)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_preamble_comments_math_and_keeps_exact_umlaut_offsets() {
+        let tex = "\
+\\documentclass{article}
+\\usepackage[ngerman]{babel}
+\\begin{document}
+% Ein Kommentar mit Stopuhr
+Die \\textbf{Größe} der Stopuhr bei $\\Delta x = \\frac{1}{2} a t^2$ und \\cite{halliday2018}.
+\\begin{equation*}
+  E = m c^2
+\\end{equation*}
+Auch $$a^2 + b^2 = c^2$$ sowie \\(x + y\\) und \\[\\int f(x)\\,dx\\] fehlen im Fließtext.
+Überprüfung mit \\emph{sehr \\textbf{wichtigen}} Übungen.
+\\end{document}
+Nachspann wird ignoriert.
+";
+        let res = latex_bereinigen(tex);
+        assert!(!res.fliesstext.contains("documentclass"));
+        assert!(!res.fliesstext.contains("Kommentar"));
+        assert!(!res.fliesstext.contains("frac"));
+        assert!(!res.fliesstext.contains("halliday2018"));
+        assert!(!res.fliesstext.contains("m c^2"));
+        assert!(!res.fliesstext.contains("Nachspann"));
+
+        // Every prose word (including multibyte umlauts) maps back to the exact bytes in `tex`.
+        for wort in [
+            "Größe",
+            "Stopuhr",
+            "Fließtext",
+            "Überprüfung",
+            "wichtigen",
+            "Übungen",
+        ] {
+            let pos = res.fliesstext.find(wort).expect(wort);
+            let (orig_s, orig_e) = res.original_spanne(pos, pos + wort.len()).unwrap();
+            assert_eq!(&tex[orig_s..orig_e], wort);
+        }
+
+        // Line number of "Stopuhr" is 5 (line 4 was the comment!).
+        let pos = res.fliesstext.find("Stopuhr").unwrap();
+        let (orig_s, _) = res.original_spanne(pos, pos + "Stopuhr".len()).unwrap();
+        let (zeile, _) = res.original_zeile_spalte(orig_s);
+        assert_eq!(zeile, 5);
+    }
+
+    #[test]
+    fn subfile_without_document_environment_and_href_keep_prose() {
+        let tex = "Siehe \\href{https://example.org}{dieses Kapitel} und 100\\% Erfolg.\n";
+        let res = latex_bereinigen(tex);
+        assert!(!res.fliesstext.contains("example.org"));
+        let pos = res.fliesstext.find("Kapitel").unwrap();
+        let (orig_s, orig_e) = res.original_spanne(pos, pos + "Kapitel".len()).unwrap();
+        assert_eq!(&tex[orig_s..orig_e], "Kapitel");
+        assert!(res.fliesstext.contains("100% Erfolg."));
+    }
+
+    #[test]
+    fn unclosed_inline_dollar_stops_at_paragraph_break() {
+        let tex = "Erster Absatz mit $x + 1\n\nZweiter Absatz mit Fehler.\n";
+        let res = latex_bereinigen(tex);
+        let pos = res.fliesstext.find("Fehler").unwrap();
+        let (orig_s, orig_e) = res.original_spanne(pos, pos + "Fehler".len()).unwrap();
+        assert_eq!(&tex[orig_s..orig_e], "Fehler");
+    }
+}

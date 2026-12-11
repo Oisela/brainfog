@@ -26,6 +26,8 @@ ts-rs = { workspace = true, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 roxmltree = "0.21.2"
 sha2 = "0.10"
+# SyncTeX decompression (.synctex.gz, 0.9 L1). Already in Cargo.lock; MIT OR Apache-2.0.
+flate2 = "1.1.11"
 # Notes as real PDF annotations (`pdf_notizen`), appended as an incremental update. MIT, pure Rust.
 lopdf = { version = "0.47.0", default-features = false }
 # Word list of the writing coach (0.8.30): a compact sorted set, looked up and searched with a
