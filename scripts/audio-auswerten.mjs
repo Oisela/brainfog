@@ -10,7 +10,7 @@
 //   node scripts/audio-auswerten.mjs bericht --aus <ordner> --daten <json-datei>
 //   node scripts/audio-auswerten.mjs lauf --port <p> --app <bin> --aus <ordner> \
 //     --mikro-bus <sink> --kopfhoerer-mon <src> --daten-dir <dir> \
-//     --wav-diktat <wav> --wav-bargein <wav> [--espeak 1|0]
+//     --wav-diktat <wav> --wav-bargein <wav> [--vault <dir>] [--espeak 1|0]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -330,13 +330,22 @@ function spieleWavAb(wavPfad, device) {
   });
 }
 
+/** Builds `parec` CLI flags with low latency so short 400 ms test tones flush before SIGTERM. */
+export function baueParecArgs(monitorSource, rate = STANDARD_RATE) {
+  return [
+    `--device=${monitorSource}`,
+    "--format=s16le",
+    `--rate=${rate}`,
+    "--channels=1",
+    "--latency-msec=20",
+  ];
+}
+
 function starteMitschnitt(monitorSource, zielDatei, rate = STANDARD_RATE) {
   const out = fs.createWriteStream(zielDatei);
-  const proc = spawn(
-    "parec",
-    [`--device=${monitorSource}`, "--format=s16le", `--rate=${rate}`, "--channels=1"],
-    { stdio: ["ignore", "pipe", "ignore"] },
-  );
+  const proc = spawn("parec", baueParecArgs(monitorSource, rate), {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
   proc.stdout.pipe(out);
   return {
     stopp: () =>
@@ -355,6 +364,77 @@ function starteMitschnitt(monitorSource, zielDatei, rate = STANDARD_RATE) {
   };
 }
 
+async function warteBedingung(exec, ausdruck, was, { pauseFn = pause, timeoutMs = 15000, args = [] } = {}) {
+  const ende = Date.now() + timeoutMs;
+  while (Date.now() < ende) {
+    if (await exec(`return !!(${ausdruck});`, ...args).catch(() => false)) return;
+    await pauseFn(200);
+  }
+  throw new Error(`Zeitüberschreitung: ${was}`);
+}
+
+/** Waits until the test vault is loaded and the header navigation shell is mounted. */
+export async function warteAufVault(exec, { vault = "", pauseFn = pause, timeoutMs = 30000 } = {}) {
+  await warteBedingung(exec, 'document.readyState === "complete"', "Seite geladen", { pauseFn, timeoutMs });
+  if (vault) {
+    await exec(
+      `localStorage.setItem("lern.letzterVault", arguments[0]);
+       localStorage.setItem("lern.darstellung", JSON.stringify({ thema: "hell", wenigerBewegung: true }));
+       window.__vorReload = true;
+       location.reload();`,
+      vault,
+    );
+    await warteBedingung(
+      exec,
+      `!window.__vorReload && document.querySelector('.shell') && document.querySelector('header.kopfzeile button[aria-label="Einstellungen"]')`,
+      "Vault geladen",
+      { pauseFn, timeoutMs },
+    );
+  } else {
+    await warteBedingung(
+      exec,
+      `document.querySelector('.shell') && document.querySelector('header.kopfzeile button[aria-label="Einstellungen"]')`,
+      "Vault geladen",
+      { pauseFn, timeoutMs },
+    );
+  }
+  await pauseFn(300);
+}
+
+/** Switches to a top-level view via its icon-only header button's `aria-label`. */
+export async function oeffneAnsicht(exec, titel, ansichtId, pauseFn = pause, timeoutMs = 8000) {
+  const sel = `header.kopfzeile button[aria-label=${JSON.stringify(titel)}]`;
+  await warteBedingung(exec, "document.querySelector(arguments[0])", `Kopfzeilen-Knopf ${titel}`, {
+    pauseFn,
+    timeoutMs,
+    args: [sel],
+  });
+  await exec("document.querySelector(arguments[0]).click();", sel);
+  await warteBedingung(exec, "document.querySelector(arguments[0])", `Ansicht ${titel}`, {
+    pauseFn,
+    timeoutMs,
+    args: [`.shell[data-ansicht=${JSON.stringify(ansichtId)}]`],
+  });
+  await pauseFn(300);
+}
+
+/** Opens Einstellungen -> Tutor & Stimme and waits until device controls are mounted. */
+export async function oeffneEinstellungenTutor(exec, pauseFn = pause, timeoutMs = 8000) {
+  await oeffneAnsicht(exec, "Einstellungen", "einstellungen", pauseFn, timeoutMs);
+  await warteBedingung(exec, `document.querySelector('[data-testid="einstellungen-tutor"]')`, "Einstellungen › Tutor", {
+    pauseFn,
+    timeoutMs,
+  });
+  await exec(`document.querySelector('[data-testid="einstellungen-tutor"]').click();`);
+  await warteBedingung(
+    exec,
+    `document.querySelector('[data-testid="geraet-pegel"]') && document.querySelector('[data-testid="geraet-testton"]')`,
+    "Mikrofon-Pegel & Testton in Einstellungen › Tutor",
+    { pauseFn, timeoutMs },
+  );
+  await pauseFn(300);
+}
+
 /** Runs all 4 audio loopback checks against a running tauri-driver session. */
 async function fuehreLaufAus(opts) {
   const gestartet = new Date().toISOString();
@@ -369,34 +449,13 @@ async function fuehreLaufAus(opts) {
   const execAsync = (script, ...args) => wdAnfrage(basis, "POST", `/session/${sid}/execute/async`, { script, args });
 
   try {
-    // Wait until app shell is mounted.
-    for (let i = 0; i < 40; i++) {
-      const bereit = await exec("return Boolean(document.querySelector('.shell'));").catch(() => false);
-      if (bereit) break;
-      await pause(250);
-    }
+    await warteAufVault(exec, { vault: opts.vault });
 
     // 1. Gerätewahl & Mikrofon-Pegel (Einstellungen › Tutor & Stimme › Mikrofon und Ausgabe)
     {
       const t0 = Date.now();
       try {
-        await exec("location.hash = '#einstellungen/tutor';");
-        await pause(600);
-        // Click Einstellungen nav button if hash alone did not switch view.
-        await exec(`
-          const b = [...document.querySelectorAll('header.kopfzeile button')].find((x) => /Einstellungen/i.test(x.textContent || ''));
-          if (b) b.click();
-          location.hash = '#einstellungen/tutor';
-        `);
-        await pause(800);
-
-        let meterDa = false;
-        for (let i = 0; i < 20; i++) {
-          meterDa = await exec("return Boolean(document.querySelector('[data-testid=\"geraet-pegel\"]'));");
-          if (meterDa) break;
-          await pause(200);
-        }
-        if (!meterDa) throw new Error("Mikrofon-Pegelanzeige in Einstellungen › Sprache nicht gefunden");
+        await oeffneEinstellungenTutor(exec);
 
         let maxPegel = 0;
         const abspiel = spieleWavAb(opts.wavDiktat, opts.mikroBus);
@@ -418,12 +477,15 @@ async function fuehreLaufAus(opts) {
           await pause(80);
         }
         await abspiel;
+        const pegelFehler = await exec(
+          "return document.querySelector('[data-testid=\"geraet-pegel-fehler\"]')?.textContent?.trim() || '';",
+        );
         const ok = maxPegel > 0.05;
         schritte.push({
           name: "1. Gerätewahl & Mikrofon-Pegel",
           status: ok ? "ok" : "fehler",
           dauerMs: Date.now() - t0,
-          detail: `maxPegel=${maxPegel.toFixed(3)} (Schwelle > 0.05)`,
+          detail: `maxPegel=${maxPegel.toFixed(3)} (Schwelle > 0.05)${pegelFehler ? ` · Fehler: ${pegelFehler}` : ""}`,
           messwerte: { maxPegel: Number(maxPegel.toFixed(4)) },
         });
       } catch (e) {
@@ -456,12 +518,7 @@ async function fuehreLaufAus(opts) {
             detail: "nicht geprüft: Modell fehlt",
           });
         } else {
-          // Navigate to Home or Tutor where a dictation button is present.
-          await exec(`
-            const b = [...document.querySelectorAll('header.kopfzeile button')].find((x) => /Tutor/i.test(x.textContent || ''));
-            if (b) b.click();
-          `);
-          await pause(600);
+          await oeffneAnsicht(exec, "Tutor", "tutor");
           const diktatStart = Date.now();
           const geklickt = await exec(`
             const k = document.querySelector('[data-testid="diktat-knopf"]');
@@ -514,18 +571,14 @@ async function fuehreLaufAus(opts) {
       const t0 = Date.now();
       const rawPfad = path.join(opts.aus, "kopfhoerer-output.raw");
       try {
-        await exec(`
-          const b = [...document.querySelectorAll('header.kopfzeile button')].find((x) => /Einstellungen/i.test(x.textContent || ''));
-          if (b) b.click();
-          location.hash = '#einstellungen/tutor';
-        `);
-        await pause(600);
+        await oeffneEinstellungenTutor(exec);
         const mitschnitt = starteMitschnitt(opts.kopfhoererMon, rawPfad);
         try {
           await pause(150);
           const testtonOk = await exec(`
             const k = document.querySelector('[data-testid="geraet-testton"]');
             if (!k || k.disabled) return false;
+            k.scrollIntoView({ block: "center" });
             k.click();
             return true;
           `);
@@ -536,12 +589,15 @@ async function fuehreLaufAus(opts) {
         }
 
         const pcm = wertePcmAus(fs.readFileSync(rawPfad));
+        const geraetFehler = await exec(
+          "return document.querySelector('[data-testid=\"geraet-fehler\"]')?.textContent?.trim() || '';",
+        );
         const ok = pcm.rms > 0 && pcm.ersterTonMs !== null;
         schritte.push({
           name: "3. Output & Live-Delays",
           status: ok ? "ok" : "fehler",
           dauerMs: Date.now() - t0,
-          detail: `RMS=${pcm.rms}, Peak=${pcm.peak}, ersterTonMs=${pcm.ersterTonMs ?? "–"}`,
+          detail: `RMS=${pcm.rms}, Peak=${pcm.peak}, ersterTonMs=${pcm.ersterTonMs ?? "–"}${geraetFehler ? ` · Fehler: ${geraetFehler}` : ""}`,
           messwerte: { rms: pcm.rms, peak: pcm.peak, ersterTonMs: pcm.ersterTonMs, dauerMs: pcm.dauerMs },
         });
       } catch (e) {
@@ -567,11 +623,7 @@ async function fuehreLaufAus(opts) {
       } else {
         const rawPfad = path.join(opts.aus, "bargein-monitor.raw");
         try {
-          await exec(`
-            const b = [...document.querySelectorAll('header.kopfzeile button')].find((x) => /Tutor/i.test(x.textContent || ''));
-            if (b) b.click();
-          `);
-          await pause(600);
+          await oeffneAnsicht(exec, "Tutor", "tutor");
           const liveGestartet = await exec(`
             const k = document.querySelector('[aria-label*="Live"], [data-testid="live-knopf"]');
             if (!k || k.disabled) return false;
@@ -694,6 +746,7 @@ async function main() {
       await fuehreLaufAus({
         port: Number(parseFlag(rest, "port", 4444)),
         app: parseFlag(rest, "app"),
+        vault: parseFlag(rest, "vault", ""),
         aus: parseFlag(rest, "aus"),
         mikroBus: parseFlag(rest, "mikro-bus", "brainfog_test_mikro_bus"),
         kopfhoererMon: parseFlag(rest, "kopfhoerer-mon", "brainfog_test_kopfhoerer.monitor"),

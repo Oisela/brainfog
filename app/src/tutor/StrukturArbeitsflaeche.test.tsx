@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -366,5 +368,21 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("lädt cortex-werkstatt.css am Tutor- und Kachel-Einstieg für Direktstart ohne CortexWerkstatt (AT1667)", () => {
+    const kachelVorschau = readFileSync(resolve(__dirname, "../gehirn/werkstatt/EchteKachelVorschau.tsx"), "utf8");
+    const arbeitsflaeche = readFileSync(resolve(__dirname, "./StrukturArbeitsflaeche.tsx"), "utf8");
+    const werkstattCss = readFileSync(resolve(__dirname, "../gehirn/werkstatt/cortex-werkstatt.css"), "utf8");
+
+    expect(kachelVorschau).toMatch(/import\s+["']\.\/cortex-werkstatt\.css["']/);
+    expect(arbeitsflaeche).toMatch(/import\s+["']\.\.\/gehirn\/werkstatt\/cortex-werkstatt\.css["']/);
+
+    const cwPos = arbeitsflaeche.search(/import\s+["']\.\.\/gehirn\/werkstatt\/cortex-werkstatt\.css["']/);
+    const sfPos = arbeitsflaeche.search(/import\s+["']\.\/struktur-flaeche\.css["']/);
+    expect(cwPos).toBeGreaterThanOrEqual(0);
+    expect(sfPos).toBeGreaterThan(cwPos);
+
+    expect(werkstattCss).toMatch(/\.brett-el\.brett-rechnung\.cw-rechnung-wrap\s*\{[^}]*position:\s*relative/);
   });
 });

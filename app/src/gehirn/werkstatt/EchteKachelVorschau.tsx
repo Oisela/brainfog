@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Text } from "../../brett/karten";
+import "./cortex-werkstatt.css";
 
 interface Props {
   typ: "brewster" | "funktion";

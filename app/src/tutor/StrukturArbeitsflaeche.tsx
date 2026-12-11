@@ -24,6 +24,7 @@ import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/Vorla
 import { hansKachelBus } from "./frei/hansKachelBus";
 import { strukturBus, type StrukturStand } from "./strukturBus";
 import { UebersichtsWhiteboard, type WbKachelItem, type WbKante } from "./UebersichtsWhiteboard";
+import "../gehirn/werkstatt/cortex-werkstatt.css";
 import "./struktur-flaeche.css";
 
 interface LektionKachelDef {
