@@ -24,7 +24,7 @@ import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -130,6 +130,7 @@ export function BrettFlaeche({
   const [gleitet, setGleitet] = useState(false);
   const [kisten, setKisten] = useState<Map<string, Kiste>>(new Map());
   const gerahmt = useRef<string | null>(null);
+  const wartetBlatt = useRef<string | null>(null);
   const gefahren = useRef(schritt);
   const geblickt = useRef<string | null>(null);
   const letzterBlock = useRef<string | null>(null);
@@ -365,9 +366,11 @@ export function BrettFlaeche({
       };
       const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
       const platz = new Map<string, Kiste>();
+      const knoten = new Map<string, HTMLElement>();
       for (const n of (welt.current?.children ?? []) as Iterable<HTMLElement>) {
         const id = n.dataset.id;
         if (!id) continue;
+        knoten.set(id, n);
         // Where the log has it: without the push it is drawn with.
         const [dx, dy] = geschoben.current.get(id) ?? [0, 0];
         // Nor with what a drag shows: after release the tile stays there until the new state comes,
@@ -418,14 +421,20 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        // An exercise opens at its active (or first) solution sheet fitted to the viewport width, its last line in view (UI4, NO9c, WB2).
+        // An exercise opens at its active (or first) solution sheet fitted to the viewport width (UI4, NO9c, WB2).
+        // Prepared sheets already hold all tasks top-to-bottom (covered) and align at the top below the toolbar (AT1673);
+        // unprepared growing sheets align at the bottom where the last line was written.
         const p = !alsKarte ? plan.stand(stand.id) : null;
         const nr = aktuelleAufgabeNr(p);
         const blaetter = !alsKarte ? elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id)) : [];
         const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
         if (blatt) {
-          zeige([blatt.id], false, m, passeKachelUnten);
+          const k = knoten.get(blatt.id);
+          const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
+          wartetBlatt.current = !vorbereitet && k?.getAttribute("aria-busy") === "true" ? blatt.id : null;
+          zeige([blatt.id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
         } else {
+          wartetBlatt.current = null;
           // A lesson opens directly on its active explanation tile/step instead of zooming out to all future placeholders (WB2).
           const gespielt = !alsKarte ? abspiel.tafel(stand.id) : null;
           const aktiveTafel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt && m.has(e.id)) : undefined;
@@ -446,6 +455,13 @@ export function BrettFlaeche({
         // it shrank the text with every step; "Ganzes Brett" (`0`) still shows all.
         gefahren.current = schritt;
         zumSchritt(true, m);
+      }
+      // Untagged legacy prepared sheet finished loading after initial bottom-framing: snap to top if user did not move.
+      const wBlatt = wartetBlatt.current ? knoten.get(wartetBlatt.current) : undefined;
+      if (wartetBlatt.current && wBlatt && wBlatt.getAttribute("aria-busy") !== "true") {
+        const id = wartetBlatt.current;
+        wartetBlatt.current = null;
+        if (folgt.current && m.has(id) && wBlatt.querySelector(".lb-verdeckt")) zeige([id], false, m, passeKachel);
       }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.

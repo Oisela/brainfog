@@ -22,6 +22,18 @@ export interface GruppeEl {
 // Not a type guard: `BrettLiegend` (generated) does not know the art yet, a guard would narrow to `never`.
 export const istGruppe = (el: { art: string }) => el.art === "gruppe";
 
+/**
+ * Whether a `loesungsblatt` tile is a prepared sheet (all sections laid out top-to-bottom,
+ * covered) rather than an unprepared growing sheet: prepared task tiles carry `aufgabe`,
+ * `angabe` or `ausschnitte` on the tile (NO9c), or render `.lb-verdeckt` bars in the DOM (LZ1).
+ */
+export function istVorbereitetesBlatt(
+  el: { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] },
+  knoten?: ParentNode | null,
+): boolean {
+  return !!(el.aufgabe || el.angabe || el.ausschnitte?.length || knoten?.querySelector(".lb-verdeckt"));
+}
+
 /** The title a group shows without one of its own. */
 export const GRUPPE = "Gruppe";
 

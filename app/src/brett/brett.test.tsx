@@ -483,6 +483,80 @@ describe("BrettFlaeche", () => {
     }
   });
 
+  it("AT1673: prepared exercise opens top-aligned below the toolbar while unprepared growing sheets keep bottom alignment", async () => {
+    const leer: BrettStand = { id: "AT1673-VORB", titel: "Übung", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    const vorbereitet = {
+      art: "loesungsblatt",
+      id: "LB-V",
+      ziel: "01M61H2D000000000000000X01",
+      aufgabe: "1",
+      titel: "Aufgabe 1",
+      angabe: "a) Druck berechnen",
+      x: 0,
+      y: 0,
+      b: 60,
+      h: 160,
+      wer: "tutor",
+    } as unknown as BrettLiegend;
+    const unvorbereitet = {
+      art: "loesungsblatt",
+      id: "LB-U",
+      ziel: "01M61H2D000000000000000X02",
+      x: 0,
+      y: 0,
+      b: 60,
+      h: 160,
+      wer: "tutor",
+    } as unknown as BrettLiegend;
+    const kam = () => {
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(box.querySelector(".brett-welt")!.getAttribute("style") ?? "");
+      return m ? { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) } : null;
+    };
+    const breit = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const hoch = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1600);
+    try {
+      // Prepared sheet: top edge sits at KACHEL_RAND so title, PDF button, statement and part a) stay fully in view.
+      await zeige({ ...leer, elemente: [vorbereitet] });
+      const oben = kam()!;
+      expect(oben.y).toBeCloseTo(KACHEL_RAND, 1);
+
+      // Unprepared growing sheet: still opens bottom-aligned at its last written line.
+      await zeige({ ...leer, id: "AT1673-UNVORB", elemente: [unvorbereitet] });
+      const unten = kam()!;
+      expect(unten.y).toBeLessThan(0);
+      expect(unten.y + 1600 * unten.k).toBeCloseTo(600 - KACHEL_RAND, 1);
+
+      // Returning via BLATT_ZEIGEN still glides to the bottom for appending new steps.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "LB-U" })));
+      expect(kam()!.y).toBeCloseTo(KACHEL_RAND, 1);
+      await act(async () => void document.dispatchEvent(new CustomEvent(BLATT_ZEIGEN)));
+      const zurueck = kam()!;
+      expect(zurueck.y + 1600 * zurueck.k).toBeCloseTo(600 - KACHEL_RAND, 1);
+
+      // With a floating top toolbar (.wb-kopf), the prepared sheet opens below the toolbar.
+      const wb = document.createElement("div");
+      wb.className = "tutor-whiteboard";
+      const kopf = document.createElement("div");
+      kopf.className = "wb-kopf";
+      kopf.getBoundingClientRect = () => ({ top: 0, bottom: 48, left: 0, right: 800, width: 800, height: 48, x: 0, y: 0, toJSON: () => ({}) });
+      const host = document.createElement("div");
+      wb.append(kopf, host);
+      document.body.append(wb);
+      const wbRoot = createRoot(host);
+      try {
+        await act(async () => wbRoot.render(<BrettFlaeche stand={{ ...leer, id: "AT1673-KOPF", elemente: [vorbereitet] }} />));
+        const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(wb.querySelector(".brett-welt")!.getAttribute("style") ?? "");
+        expect(Number(m![2])).toBeCloseTo(48 + KACHEL_RAND, 1);
+      } finally {
+        await act(async () => wbRoot.unmount());
+        wb.remove();
+      }
+    } finally {
+      breit.mockRestore();
+      hoch.mockRestore();
+    }
+  });
+
   it("draws formulas explained together as rows of one tile, each a place a pointer can find (FG1)", async () => {
     const f = { art: "formel", id: "F", x: 0, y: 0, wer: "tutor", zeilen: [
       { formel: "$[a,b]=1$", text: "Kommutator", herkunft: "hergeleitet" },
