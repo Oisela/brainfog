@@ -5,12 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  baueParecArgs,
   erstelleAudioBericht,
   erzeugeSprachPcm,
   erzeugeSprachWav,
   extrahierePcm,
   formatiereAudioBerichtMd,
+  oeffneAnsicht,
+  oeffneEinstellungenTutor,
   pruefeDiktatText,
+  warteAufVault,
   werteBargeInAus,
   werteLiveLatenzAus,
   wertePcmAus,
@@ -146,4 +150,80 @@ test("pruefeDiktatText & erstelleAudioBericht/formatiereAudioBerichtMd", () => {
   assert.match(md, /BESTANDEN/);
   assert.match(md, /nicht geprüft: Modell fehlt/);
   assert.match(md, /live-latenz\.jsonl/);
+});
+
+test("baueParecArgs: setzt --latency-msec=20 für kurze Testtöne vor SIGTERM", () => {
+  const args = baueParecArgs("brainfog_test_kopfhoerer.monitor", 16000);
+  assert.deepEqual(args, [
+    "--device=brainfog_test_kopfhoerer.monitor",
+    "--format=s16le",
+    "--rate=16000",
+    "--channels=1",
+    "--latency-msec=20",
+  ]);
+});
+
+test("warteAufVault: wartet auf geladene Shell und Kopfzeilen-Einstellungen-Knopf per aria-label", async () => {
+  const skripte = [];
+  let versuch = 0;
+  await warteAufVault(
+    async (script, ...args) => {
+      skripte.push({ script, args });
+      if (script.includes("readyState")) return true;
+      if (script.includes("lern.letzterVault")) return null;
+      versuch += 1;
+      return versuch >= 2;
+    },
+    { vault: "/tmp/test-vault", pauseFn: async () => {}, timeoutMs: 2000 },
+  );
+  assert.ok(skripte.some((s) => s.script.includes("lern.letzterVault") && s.args[0] === "/tmp/test-vault"));
+  assert.ok(skripte.some((s) => s.script.includes('header.kopfzeile button[aria-label="Einstellungen"]')));
+
+  await assert.rejects(
+    () =>
+      warteAufVault(async (script) => script.includes("readyState"), {
+        pauseFn: async () => {},
+        timeoutMs: 1,
+      }),
+    /Vault geladen/,
+  );
+});
+
+test("oeffneAnsicht & oeffneEinstellungenTutor: nutzt aria-label statt textContent und klickt einstellungen-tutor", async () => {
+  const aufrufe = [];
+  await oeffneEinstellungenTutor(
+    async (script, ...args) => {
+      aufrufe.push({ script, args });
+      return true;
+    },
+    async () => {},
+  );
+  assert.ok(
+    aufrufe.some((a) => a.args[0] === 'header.kopfzeile button[aria-label="Einstellungen"]' && a.script.includes(".click()")),
+  );
+  assert.ok(aufrufe.every((a) => !a.script.includes("textContent")));
+  assert.ok(aufrufe.some((a) => a.script.includes('[data-testid="einstellungen-tutor"]')));
+  assert.ok(aufrufe.some((a) => a.script.includes('[data-testid="geraet-pegel"]')));
+  assert.ok(aufrufe.some((a) => a.script.includes('[data-testid="geraet-testton"]')));
+
+  // Auch andere Ansichten (z. B. Tutor) laufen über aria-label
+  const tutorAufrufe = [];
+  await oeffneAnsicht(
+    async (script, ...args) => {
+      tutorAufrufe.push({ script, args });
+      return true;
+    },
+    "Tutor",
+    "tutor",
+    async () => {},
+  );
+  assert.ok(
+    tutorAufrufe.some((a) => a.args[0] === 'header.kopfzeile button[aria-label="Tutor"]' && a.script.includes(".click()")),
+  );
+
+  // Fehlerfall: Einstellungen-Button fehlt -> klare Fehlermeldung
+  await assert.rejects(
+    () => oeffneAnsicht(async () => false, "Einstellungen", "einstellungen", async () => {}, 1),
+    /Einstellungen/,
+  );
 });

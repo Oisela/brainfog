@@ -16,6 +16,57 @@ nur_testvault() {
     || { echo "$1 ist kein Test-Vault, Abbruch." >&2; return 2; }
 }
 
+# Preserve PipeWire runtime dir when isolating XDG_RUNTIME_DIR so CPAL/ALSA reaches pipewire-0.
+pipewire_runtime_dir() {
+  if [ -n "${PIPEWIRE_RUNTIME_DIR:-}" ]; then
+    printf '%s\n' "$PIPEWIRE_RUNTIME_DIR"
+  elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    printf '%s\n' "$XDG_RUNTIME_DIR"
+  elif [ -S "/run/user/$(id -u)/pipewire-0" ]; then
+    printf '/run/user/%s\n' "$(id -u)"
+  fi
+}
+
+# Write a temporary ALSA config inside $1 (removed with $TMP on EXIT) routing CPAL's ALSA
+# default PCM through PipeWire directly to the virtual microphone and headphones.
+schreibe_alsa_konfig() {
+  local dir=$1 capture=$2 playback=$3
+  local override="$dir/alsa-pipewire-test.conf"
+  local cfg="$dir/alsa.conf"
+  cat >"$override" <<EOF
+pcm.!default {
+    type pipewire
+    capture_node "$capture"
+    playback_node "$playback"
+    hint {
+        show on
+        description "Brainfog Test Audio (PipeWire)"
+    }
+}
+
+ctl.!default {
+    type pipewire
+}
+EOF
+  if [ -r /usr/share/alsa/alsa.conf ]; then
+    cat >"$cfg" <<EOF
+</usr/share/alsa/alsa.conf>
+@hooks [
+    {
+        func load
+        files [
+            "$override"
+        ]
+        errors false
+    }
+]
+EOF
+  else
+    cp "$override" "$cfg"
+  fi
+  printf '%s\n' "$cfg"
+}
+
 selbsttest() {
   local t
   t=$(mktemp -d)
@@ -45,6 +96,24 @@ selbsttest() {
   node "$REPO/scripts/audio-auswerten.mjs" bericht --aus "$t/aus" --daten "$t/daten.json" >/dev/null
   [ -s "$t/aus/audio-bericht.json" ] && [ -s "$t/aus/audio-bericht.md" ] \
     || { echo "Selbsttest: Bericht-Dateien fehlen" >&2; return 1; }
+
+  # 4. PipeWire runtime dir preservation & temporary ALSA_CONFIG_PATH routing.
+  local pw_dir alsa_cfg
+  pw_dir=$(PIPEWIRE_RUNTIME_DIR="/run/user/9999" XDG_RUNTIME_DIR="/tmp/leer" pipewire_runtime_dir)
+  [ "$pw_dir" = "/run/user/9999" ] || { echo "Selbsttest: PIPEWIRE_RUNTIME_DIR nicht erhalten ($pw_dir)" >&2; return 1; }
+  pw_dir=$(PIPEWIRE_RUNTIME_DIR="" XDG_RUNTIME_DIR="/run/user/1234" pipewire_runtime_dir)
+  [ "$pw_dir" = "/run/user/1234" ] || { echo "Selbsttest: XDG_RUNTIME_DIR-Fallback für PipeWire fehlgeschlagen ($pw_dir)" >&2; return 1; }
+
+  alsa_cfg=$(schreibe_alsa_konfig "$t" brainfog_test_mikro brainfog_test_kopfhoerer)
+  [ -s "$alsa_cfg" ] || { echo "Selbsttest: ALSA-Konfig fehlt ($alsa_cfg)" >&2; return 1; }
+  grep -q 'type pipewire' "$t/alsa-pipewire-test.conf" \
+    && grep -q 'capture_node "brainfog_test_mikro"' "$t/alsa-pipewire-test.conf" \
+    && grep -q 'playback_node "brainfog_test_kopfhoerer"' "$t/alsa-pipewire-test.conf" \
+    || { echo "Selbsttest: ALSA-PipeWire-Routing unvollständig" >&2; return 1; }
+  if command -v aplay >/dev/null 2>&1 && [ -r /usr/share/alsa/alsa.conf ]; then
+    ALSA_CONFIG_PATH="$alsa_cfg" aplay -L 2>/dev/null | grep -q 'Brainfog Test Audio (PipeWire)' \
+      || { echo "Selbsttest: aplay -L löst ALSA_CONFIG_PATH default nicht auf Brainfog Test Audio auf" >&2; return 1; }
+  fi
 
   echo "Audio-Volltest Selbsttest bestanden."
 }
@@ -137,15 +206,20 @@ APP="$TMP/lern-app"
 lern() { cargo run -q -p lern-cli --bin lern -- "$@"; }
 lern testvault "$TMP/vault" --vorlage docs/beispiel/vault >/dev/null
 nur_testvault "$TMP/vault"
+lern testvault-dateien "$TMP" --vault "$TMP/vault" >/dev/null
+lern dateien --vault "$TMP/vault" drive-befehl --aus >/dev/null
 
 mkdir -p "$TMP/daten" "$TMP/xdg/data" "$TMP/xdg/config" "$TMP/xdg/cache" "$TMP/xdg/runtime"
 chmod 700 "$TMP/xdg/runtime"
 
-# Preserve PulseAudio/PipeWire socket path when isolating XDG_RUNTIME_DIR.
+# Preserve PulseAudio & PipeWire runtime paths when isolating XDG_RUNTIME_DIR, and route
+# CPAL's ALSA default device through PipeWire to the virtual test nodes (cleaned up with $TMP).
 ORIG_PULSE_SERVER="${PULSE_SERVER:-}"
 if [ -z "$ORIG_PULSE_SERVER" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/pulse/native" ]; then
   ORIG_PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 fi
+ORIG_PIPEWIRE_RUNTIME_DIR=$(pipewire_runtime_dir)
+ALSA_KONFIG=$(schreibe_alsa_konfig "$TMP" brainfog_test_mikro brainfog_test_kopfhoerer)
 
 env -u WAYLAND_DISPLAY \
   GDK_BACKEND=x11 \
@@ -153,6 +227,8 @@ env -u WAYLAND_DISPLAY \
   PULSE_SERVER="$ORIG_PULSE_SERVER" \
   PULSE_SOURCE=brainfog_test_mikro \
   PULSE_SINK=brainfog_test_kopfhoerer \
+  PIPEWIRE_RUNTIME_DIR="$ORIG_PIPEWIRE_RUNTIME_DIR" \
+  ALSA_CONFIG_PATH="$ALSA_KONFIG" \
   LERN_VAULT="$TMP/vault" \
   LERN_APP_DATEN="$TMP/daten" \
   XDG_DATA_HOME="$TMP/xdg/data" \
@@ -183,6 +259,7 @@ env -u WAYLAND_DISPLAY \
     node "$4/scripts/audio-auswerten.mjs" lauf \
       --port "$P" \
       --app "$5" \
+      --vault "$3/vault" \
       --aus "$6" \
       --mikro-bus brainfog_test_mikro_bus \
       --kopfhoerer-mon brainfog_test_kopfhoerer.monitor \
