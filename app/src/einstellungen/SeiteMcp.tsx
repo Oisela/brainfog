@@ -3,6 +3,7 @@ import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { detectPlatform, type Platform } from "../update/release";
 import { useVault } from "../vault";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { mcpSchreibenSetzen, mcpStatus, type BrueckeStatus } from "./befehle";
 import { aktionText, eintraege, plattformName, type Eintrag } from "./mcp";
 import { fehlerText, zeitpunktText } from "./meldungen";
@@ -27,7 +28,7 @@ export function KopierKnopf({
 
   async function kopiere() {
     try {
-      await navigator.clipboard.writeText(text);
+      await kopiereInZwischenablage(text);
       setStatus("kopiert");
     } catch {
       setStatus("fehler");

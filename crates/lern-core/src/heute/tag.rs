@@ -504,13 +504,48 @@ pub fn checkout_abschliessen(
 
 /// Ticks a point of "Dein Tag" off by hand: searches plan posten first, then to-dos
 /// (`docs/format/checkin.md`). Idempotent; rejects unknown IDs and sheets.
+/// When a plan posten points to an exercise sheet or one of its parts, marks open parts `allein`
+/// in `sitzungen/` too so the sheet and deadline counts stay in sync.
 pub fn punkt_abhaken(vault: &Vault, id: Id) -> Result<()> {
+    punkt_abhaken_am(vault, id, chrono::Local::now().fixed_offset())
+}
+
+pub fn punkt_abhaken_am(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> Result<()> {
     let (plaene, _) = plan::alle(vault)?;
     if let Some((_, p)) = plaene
         .iter()
         .rev()
         .find(|(_, p)| p.posten().any(|x| x.id == id))
     {
+        if let Some(pid) = p.posten().find(|x| x.id == id).and_then(|pos| pos.pruefung) {
+            if let Some(g) = crate::uebersicht::finde_pruefung(vault, pid)?
+                .filter(|g| g.pruefung.art == crate::altpruefung::Art::Uebung)
+            {
+                let pos = p.posten().find(|x| x.id == id);
+                let nr_filter = pos.and_then(|x| x.nr.as_deref());
+                let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+                let stand_map: HashMap<String, TeilStand> = blatt::antworten(&sitzungen_log.events)
+                    .into_iter()
+                    .filter(|a| a.blatt == pid)
+                    .map(|a| (a.nr, a.stand))
+                    .collect();
+                let pid_str = pid.to_string();
+                let teile: Vec<&str> = g
+                    .pruefung
+                    .teilaufgaben
+                    .iter()
+                    .filter(|t| nr_filter.is_none_or(|nr| t.nr == nr))
+                    .map(|t| t.nr.as_str())
+                    .filter(|nr| stand_map.get(*nr) != Some(&TeilStand::Allein))
+                    .collect();
+                if !teile.is_empty() {
+                    crate::heute::ensure_device(vault)?;
+                    for nr in teile {
+                        blatt::stand_setzen(vault, &pid_str, nr, TeilStand::Allein, jetzt)?;
+                    }
+                }
+            }
+        }
         return plan::posten_abhaken(vault, p.id, id);
     }
     let journal_log = log::read_shared(&vault.path("journal"))?;

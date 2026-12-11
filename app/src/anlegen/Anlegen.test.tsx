@@ -2,9 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { AnlegeArt } from "./ablauf";
 import type { AnlegenApi } from "./api";
 import { Anlegen } from "./Anlegen";
+
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => { throw new Error("nicht in Tauri"); }) }));
 
 const BESTAND = { fach: "F1", titel: "Analysis", da: ["Termin: 1. 2. 2027"], fehlt: ["Skript"], auftrag: "Baue Inhalte." };
 
@@ -116,6 +119,23 @@ describe("Anlegen", () => {
     await klicke("Weiter");
     await klicke("Auftrag kopieren");
     expect(kopiert).toHaveBeenCalledWith("Baue Inhalte.");
+    expect(wurzel.textContent).toContain("Kopiert");
+  });
+
+  it("uses Tauri clipboard when navigator.clipboard fails and mentions Verbindungen & MCP (#1701)", async () => {
+    const api = attrappe();
+    vi.mocked(writeText).mockResolvedValueOnce();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(async () => { throw new Error("NotAllowedError"); }) },
+      configurable: true,
+    });
+    await zeige("gebiet", api);
+    await klicke("Überspringen");
+    await klicke("Weiter");
+    await klicke("Weiter");
+    expect(wurzel.textContent).toContain("Einstellungen › Verbindungen & MCP");
+    await klicke("Auftrag kopieren");
+    expect(writeText).toHaveBeenCalledWith("Baue Inhalte.");
     expect(wurzel.textContent).toContain("Kopiert");
   });
 

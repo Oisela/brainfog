@@ -4,8 +4,12 @@ import "./lichterkette.css";
 
 /** The kind of a point by its words, as the sign the app uses for it everywhere. */
 const zeichen = (titel: string): SymbolName | null => (/übung|blatt|aufgabe/i.test(titel) ? "aufgaben" : /vorlesung|lektion|kapitel|skript/i.test(titel) ? "buch" : /karte|wiederhol/i.test(titel) ? "kopieren" : null);
-/** „3.1“ out of „Übungsblatt 3.1 rechnen“: the short word under a point. */
-const nummer = (titel: string): string => titel.match(/\d+(\.\d+)?/)?.[0] ?? "";
+/** „3.1“ out of „Übungsblatt 3.1 rechnen“ and „1.3“ out of „QM Blatt 1, 1.3“: the short word under a point. */
+export function nummer(titel: string): string {
+  const ohneKlammer = titel.replace(/\([^)]*\)/g, "");
+  const treffer = ohneKlammer.match(/\d+(?:\.\d+)*[a-z]?(?![a-zA-Z0-9])/g) ?? titel.match(/\d+(?:\.\d+)*[a-z]?(?![a-zA-Z0-9])/g);
+  return treffer?.at(-1) ?? "";
+}
 
 /** One point of the week: something to get done, or a fixed date (a star). */
 export interface Licht {

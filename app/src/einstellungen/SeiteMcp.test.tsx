@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -174,5 +175,10 @@ describe("SeiteMcp", () => {
     expect(befehle).toContain("mcp_schreiben_setzen");
     expect(schalter().getAttribute("aria-checked")).toBe("true");
     expect(ziel.querySelector('[data-testid="mcp-stand"]')?.textContent).toContain("dürfen in deinen Vault schreiben");
+  });
+
+  it("wraps long MCP commands instead of clipping them (#1701)", () => {
+    const css = readFileSync("src/ansichten/einstellungen.css", "utf8");
+    expect(css).toMatch(/\.mcp-text\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
   });
 });

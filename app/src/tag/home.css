@@ -418,6 +418,11 @@ button.home-kal-tag:hover {
 }
 
 /* Clicked date detail box or single compact "next deadline" preview. */
+.home-frist-unten {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
 .home-frist-detail {
   padding: var(--s2) var(--s3);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--rule));

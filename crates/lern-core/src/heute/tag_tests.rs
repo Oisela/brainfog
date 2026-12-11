@@ -775,3 +775,60 @@ fn fristen_hides_dated_posten_completed_via_learning_logs() {
     assert!(!nachher.iter().any(|f| f.id == Some(p_allein.id)));
     assert!(nachher.iter().any(|f| f.id == Some(p_hilfe.id)));
 }
+
+#[test]
+fn punkt_abhaken_syncs_sheet_part_and_deadline_counter() {
+    let (_d, v) = vault();
+    let qm = fach_anlegen(&v, "QM", "");
+    let blatt_id = blatt_anlegen(&v, qm, "qm", "QM Blatt 1 (Test)", "2026-12-15", 4);
+
+    let mut p13 = posten("QM Blatt 1, 1.3");
+    p13.text = None;
+    p13.pruefung = Some(blatt_id);
+    p13.nr = Some("3".into());
+
+    let p = plan_mit_woche(&v, qm, "2026-12-07", vec![p13.clone()]);
+    plan::schreiben(&v, &p, None).unwrap();
+
+    let heute_tag = tag("2026-12-11");
+    let vorher_fristen = fristen(&v, heute_tag, None).unwrap();
+    let f0 = vorher_fristen
+        .iter()
+        .find(|f| f.id == Some(blatt_id))
+        .unwrap();
+    assert_eq!(f0.fertig, Some(0));
+    assert_eq!(f0.gesamt, Some(4));
+
+    punkt_abhaken_am(&v, p13.id, jetzt("2026-12-11T15:00:00+01:00")).unwrap();
+    let s_events = log::read_all(&v.path("sitzungen")).unwrap().events.len();
+    let j_events = log::read_all(&v.path("journal")).unwrap().events.len();
+
+    // Calling again is idempotent for both logs.
+    punkt_abhaken_am(&v, p13.id, jetzt("2026-12-11T15:05:00+01:00")).unwrap();
+    assert_eq!(
+        log::read_all(&v.path("sitzungen")).unwrap().events.len(),
+        s_events
+    );
+    assert_eq!(
+        log::read_all(&v.path("journal")).unwrap().events.len(),
+        j_events
+    );
+
+    let blaetter = crate::blatt::blaetter(&v, &qm.to_string(), heute_tag).unwrap();
+    let b = blaetter
+        .iter()
+        .find(|b| b.id == blatt_id.to_string())
+        .unwrap();
+    assert_eq!(b.allein, 1);
+    assert_eq!(
+        b.teile.iter().find(|t| t.nr == "3").unwrap().stand,
+        blatt::TeilStand::Allein
+    );
+
+    let nachher_fristen = fristen(&v, heute_tag, None).unwrap();
+    let f1 = nachher_fristen
+        .iter()
+        .find(|f| f.id == Some(blatt_id))
+        .unwrap();
+    assert_eq!(f1.fertig, Some(1));
+}

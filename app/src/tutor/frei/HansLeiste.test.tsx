@@ -972,6 +972,32 @@ describe("Hans' bar", () => {
     expect(frage).toHaveBeenCalledWith("Wieso 4π?", expect.objectContaining({ ansicht: "tutor" }));
   });
 
+  it("keeps the stop button on Tutor anhalten and never sets angehalten on a quick 2nd question without a board (#1700)", async () => {
+    zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Frage 1", live: "" };
+    await zeige(null, "tutor");
+    const stopp = () => box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]');
+    expect(stopp()).not.toBeNull();
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).toBeNull();
+
+    let antworte = (_: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[]; karten: []; vorhaben: [] }) => {};
+    const frage = vi.spyOn(freiSteuerung, "frage").mockImplementation(async () => {
+      await new Promise((ja) => {
+        antworte = ja;
+      });
+      return true;
+    });
+    await tippe("Frage 2");
+    await sende();
+    expect(frage).toHaveBeenCalled();
+    expect(chat.zustand().angehalten).toBe(false);
+    expect(stopp()).not.toBeNull();
+    expect(box.querySelector('[data-testid="hans-schild"]')?.textContent).not.toBe("angehalten");
+
+    antworte({ text: "Antwort 2.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await act(async () => {});
+    expect(chat.zustand().angehalten).toBe(false);
+  });
+
   it("shows multiple choice in the bar without a Weiter of its own, answers via click and letter a, and keeps on core error", async () => {
     const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     vi.mocked(invoke).mockImplementation(async (befehl, args) => {

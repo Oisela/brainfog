@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   altpruefungen,
   kiProbeBestaetigen,
@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { aufsparenEntscheiden, aufsparenOffen, type Aufsparen } from "../cortex/fachApi";
 import { Hilfe } from "../design/Hilfe";
+import { useNavigation, type FachZiel } from "../layout/navigation";
 import { wochenText } from "../tag/teile";
 import { SymbolBild } from "../design/SymbolBild";
 import { KiProbeErzeugen } from "./KiProbeErzeugen";
@@ -38,6 +39,8 @@ import "./altpruefungen.css";
 
 /** "Alles üben" hides the hint for this app session only; the core stores nothing for it. */
 const ausgeblendet = new Set<string>();
+/** One-shot jump targets already scrolled to, so revisiting the tab later does not jump again. */
+const gesprungeneZiele = new WeakSet<FachZiel>();
 
 export type ProbeZiel =
   /** `erlaubt` says what may be used, as far as the subject or the exam knows it. */
@@ -262,17 +265,30 @@ export function Altpruefungen({
   /** Changes when the mock exam view was closed, so the list and the hint are refreshed. */
   version: number;
 }) {
+  const { fachZiel } = useNavigation();
   const [daten, setDaten] = useState<AltpruefungenDaten | null>(null);
   const [bereich, setBereich] = useState<Pruefbereich | null>(null);
+  const [bereichGeladen, setBereichGeladen] = useState(false);
   const [laufend, setLaufend] = useState<ProbeZeile[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [aufsparen, setAufsparen] = useState<Aufsparen[]>([]);
   const [, neuZeichnen] = useState(0);
+  const auswertungRef = useRef<HTMLDivElement>(null);
 
   const lade = useCallback(() => {
     setFehler(null);
+    setBereichGeladen(false);
     // The exam area is an addition: without it the past exams are shown as they always were.
-    void pruefbereich(fachId).then(setBereich, () => setBereich(null));
+    void pruefbereich(fachId).then(
+      (b) => {
+        setBereich(b);
+        setBereichGeladen(true);
+      },
+      () => {
+        setBereich(null);
+        setBereichGeladen(true);
+      },
+    );
     // Proposals of the tutor or Claude (0.8.20, S5); without them the list stands as before.
     void aufsparenOffen(fachId).then(setAufsparen, () => setAufsparen([]));
     return Promise.all([altpruefungen(fachId), probeListe()])
@@ -286,6 +302,16 @@ export function Altpruefungen({
   useEffect(() => {
     void lade();
   }, [lade, version]);
+
+  useEffect(() => {
+    if (!daten || !bereichGeladen || !fachZiel) return;
+    if (fachZiel.fach !== fachId || fachZiel.bereich !== "auswertung") return;
+    if (gesprungeneZiele.has(fachZiel)) return;
+    gesprungeneZiele.add(fachZiel);
+    if (auswertungRef.current && auswertungRef.current.children.length > 0) {
+      auswertungRef.current.scrollIntoView?.({ block: "start" });
+    }
+  }, [daten, bereichGeladen, fachZiel, fachId]);
 
   async function bestaetigen(p: PruefungKurz) {
     try {
@@ -437,10 +463,11 @@ export function Altpruefungen({
 
       {bereich && <MiniTests fachId={fachId} stand={bereich.mini} onFertig={() => void lade()} />}
 
-      {bereich?.ausblick && <AusblickBlock ausblick={bereich.ausblick} />}
-
-      <Heatmap daten={daten} />
-      <JeProfBlock daten={daten} />
+      <div ref={auswertungRef} id="pruefung-auswertung" data-testid="pruefung-auswertung" className="stapel">
+        {bereich?.ausblick && <AusblickBlock ausblick={bereich.ausblick} />}
+        <Heatmap daten={daten} />
+        <JeProfBlock daten={daten} />
+      </div>
 
       {daten.kaputt.length > 0 && (
         <details className="gedaempft kaputt">
