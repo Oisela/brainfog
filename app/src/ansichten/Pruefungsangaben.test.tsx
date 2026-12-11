@@ -57,12 +57,12 @@ async function tippeUndVerlasse(label: string, wert: string) {
 }
 
 describe("Pruefungsangaben (#1750)", () => {
-  it("saves valid non-negative integers and clears on empty input", async () => {
+  it("saves valid positive integers and clears on empty input", async () => {
     const onGeaendert = vi.fn();
     await act(async () => root.render(<Pruefungsangaben fach={FACH} onGeaendert={onGeaendert} immerOffen />));
 
-    await tippeUndVerlasse("Dauer in Minuten", "0");
-    expect(fachApi.formSetzen).toHaveBeenCalledWith("F1", { dauer: 0, punkte: 60 });
+    await tippeUndVerlasse("Dauer in Minuten", "1");
+    expect(fachApi.formSetzen).toHaveBeenCalledWith("F1", { dauer: 1, punkte: 60 });
     expect(onGeaendert).toHaveBeenCalledTimes(1);
     const dauerZeile = wurzel.querySelector('input[aria-label="Dauer in Minuten"]')!.closest(".bearbeitfeld")!;
     expect(dauerZeile.textContent).toContain("Gespeichert");
@@ -72,18 +72,24 @@ describe("Pruefungsangaben (#1750)", () => {
     expect(fachApi.formSetzen).toHaveBeenLastCalledWith("F1", { dauer: 90, punkte: null });
   });
 
-  it("rejects negative numbers, suffixes, decimals and text in German without showing Gespeichert", async () => {
+  it("rejects zero, negative numbers, suffixes, decimals and text in German without showing Gespeichert", async () => {
     const onGeaendert = vi.fn();
     await act(async () => root.render(<Pruefungsangaben fach={FACH} onGeaendert={onGeaendert} immerOffen />));
 
-    for (const ungueltig of ["-10", "10min", "10.5", "neunzig", "99999999999"]) {
+    for (const ungueltig of ["0", "00", "-10", "10min", "10.5", "neunzig", "99999999999"]) {
       await tippeUndVerlasse("Dauer in Minuten", ungueltig);
       const dauerZeile = wurzel.querySelector('input[aria-label="Dauer in Minuten"]')!.closest(".bearbeitfeld")!;
       expect(fachApi.formSetzen).not.toHaveBeenCalled();
       expect(onGeaendert).not.toHaveBeenCalled();
       expect(dauerZeile.textContent).not.toContain("Gespeichert");
-      expect(dauerZeile.querySelector('[role="alert"]')?.textContent).toMatch(/ganze Zahl ab 0|zu groß/);
+      expect(dauerZeile.querySelector('[role="alert"]')?.textContent).toMatch(/ganze Zahl ab 1|zu groß/);
     }
+
+    await tippeUndVerlasse("Punkte", "0");
+    const punkteZeile = wurzel.querySelector('input[aria-label="Punkte"]')!.closest(".bearbeitfeld")!;
+    expect(fachApi.formSetzen).not.toHaveBeenCalled();
+    expect(punkteZeile.textContent).not.toContain("Gespeichert");
+    expect(punkteZeile.querySelector('[role="alert"]')?.textContent).toMatch(/ganze Zahl ab 1/);
   });
 
   it("does not show Gespeichert when formSetzen rejects from the backend", async () => {

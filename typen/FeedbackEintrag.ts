@@ -28,6 +28,6 @@ feature?: string, unterpunkt?: string,
  */
 neuerung?: string, 
 /**
- * The whole text, only for a comment on a feature (others can be long, see `lies`).
+ * The whole body text, when non-empty.
  */
 text?: string, };

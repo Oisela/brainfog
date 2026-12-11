@@ -85,13 +85,14 @@ export function Pruefungsangaben({
 
   const setzeForm = (teil: Partial<Form>, durchreichen = false) =>
     setze(() => formSetzen(fach.id, { ...form, ...teil }), durchreichen);
-  /** Only non-negative whole numbers without suffixes fit the core's integer fields. */
+  /** Only positive whole numbers without suffixes fit the core's `dauer` (> 0) and `punkte` (> 0). */
   const zahl = (t: string) => {
     const s = t.trim();
     if (!s) return null;
-    if (!/^\d+$/.test(s)) throw new Error("Bitte eine ganze Zahl ab 0.");
+    if (!/^\d+$/.test(s)) throw new Error("Bitte eine ganze Zahl ab 1.");
     const n = Number(s);
     if (!Number.isSafeInteger(n) || n > 4_294_967_295) throw new Error("Die Zahl ist zu groß.");
+    if (n < 1) throw new Error("Bitte eine ganze Zahl ab 1.");
     return n;
   };
   const tr = a?.taschenrechner ?? null;

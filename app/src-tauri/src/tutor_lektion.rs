@@ -573,6 +573,7 @@ pub async fn tutor_frei_vorbereiten(
     let vault = aktueller_vault(&state)?;
     let id = vorbereitung.clone();
     let tutor = lauf_tutor(vorbereitung.as_deref());
+    let mut schutz = FreiLaufGuard::neu(&vault, id.as_deref());
     // The talk he has open gets the announcement now and the answer later, so both stay in it and
     // the tutor knows them on his next turn (a reload of the chat shows the same).
     let stand = offen.frei_stand.load(std::sync::atomic::Ordering::SeqCst);
@@ -594,7 +595,6 @@ pub async fn tutor_frei_vorbereiten(
         Was::Frage,
         &serde_json::json!({ "frage": frage }),
     )?;
-    let mut schutz = FreiLaufGuard::neu(&vault, id.as_deref());
     let runde = frage_runde(
         app,
         state,
