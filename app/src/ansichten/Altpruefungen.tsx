@@ -192,11 +192,13 @@ export function zustandText(p: PruefungKurz): string | null {
 
 function PruefungZeile({
   p,
+  markiert,
   onStart,
   onRahmen,
   onBestaetigen,
 }: {
   p: PruefungKurz;
+  markiert?: boolean;
   onStart: (p: PruefungKurz) => void;
   onRahmen: (p: PruefungKurz) => void;
   onBestaetigen?: (p: PruefungKurz) => void;
@@ -204,7 +206,12 @@ function PruefungZeile({
   const ki = p.art === "ki_probe";
   const zustand = zustandText(p);
   return (
-    <li className="pruefung">
+    <li
+      className={markiert ? "pruefung teil-markiert" : "pruefung"}
+      data-pruefung={p.id}
+      data-markiert={markiert ? "1" : undefined}
+      tabIndex={markiert ? -1 : undefined}
+    >
       <div className="pruefung-kopf">
         <span className="pruefung-titel">
           {ki ? p.titel : `${pruefungName(p)} · ${artText(p.art)}`}
@@ -259,11 +266,15 @@ export function Altpruefungen({
   fachId,
   onProbe,
   version,
+  blattZiel = null,
+  zielTick = 0,
 }: {
   fachId: string;
   onProbe: (ziel: ProbeZiel) => void;
   /** Changes when the mock exam view was closed, so the list and the hint are refreshed. */
   version: number;
+  blattZiel?: string | null;
+  zielTick?: number;
 }) {
   const { fachZiel } = useNavigation();
   const [daten, setDaten] = useState<AltpruefungenDaten | null>(null);
@@ -274,6 +285,9 @@ export function Altpruefungen({
   const [aufsparen, setAufsparen] = useState<Aufsparen[]>([]);
   const [, neuZeichnen] = useState(0);
   const auswertungRef = useRef<HTMLDivElement>(null);
+  const listeRef = useRef<HTMLUListElement>(null);
+  const gesprungenBlatt = useRef<string | null>(null);
+  const aktivesBlatt = blattZiel ?? (fachZiel?.fach === fachId ? fachZiel.blatt ?? null : null);
 
   const lade = useCallback(() => {
     setFehler(null);
@@ -312,6 +326,17 @@ export function Altpruefungen({
       auswertungRef.current.scrollIntoView?.({ block: "start" });
     }
   }, [daten, bereichGeladen, fachZiel, fachId]);
+
+  useEffect(() => {
+    if (!daten || !aktivesBlatt) return;
+    const schluessel = `${aktivesBlatt}\0${zielTick}`;
+    if (gesprungenBlatt.current === schluessel) return;
+    const el = listeRef.current?.querySelector<HTMLElement>(`[data-pruefung="${CSS.escape(aktivesBlatt)}"]`);
+    if (!el) return;
+    gesprungenBlatt.current = schluessel;
+    el.scrollIntoView?.({ block: "center" });
+    el.focus?.({ preventScroll: true });
+  }, [daten, aktivesBlatt, zielTick]);
 
   async function bestaetigen(p: PruefungKurz) {
     try {
@@ -424,9 +449,9 @@ export function Altpruefungen({
       )}
 
       {echte.length > 0 && (
-        <ul className="pruefungen">
+        <ul ref={listeRef} className="pruefungen">
           {echte.map((p) => (
-            <PruefungZeile key={p.id} p={p} onStart={starte} onRahmen={rahmen} />
+            <PruefungZeile key={p.id} p={p} markiert={p.id === aktivesBlatt} onStart={starte} onRahmen={rahmen} />
           ))}
         </ul>
       )}

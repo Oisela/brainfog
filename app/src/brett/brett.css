@@ -384,8 +384,11 @@
 /* He writes himself (B7): the field where he double-clicked, and a grab on what he can move. */
 .brett-eigen {
   position: absolute;
+  z-index: var(--z-leiste);
   min-width: 16ch;
   font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
 }
 textarea.brett-eigen {
   resize: none;

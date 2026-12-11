@@ -279,18 +279,18 @@ export function FachThemen({
   const [offen, setOffen] = useState<ReadonlySet<string>>(
     () => new Set([...(start ? [start] : []), ...bloecke.filter((b) => b.kaestchen === "mit_hilfe" || b.kaestchen === "diese_woche").map((b) => b.id)]),
   );
-  const [ziel, setZiel] = useState<string | null>(start ?? null);
+  const [ziel, setZiel] = useState<{ id: string; nr: number } | null>(() => (start ? { id: start, nr: 0 } : null));
 
   useEffect(() => {
     if (!ziel) return;
-    const el = document.getElementById(`block-${ziel}`);
+    const el = document.getElementById(`block-${ziel.id}`);
     el?.scrollIntoView?.({ block: "start" });
     el?.querySelector<HTMLButtonElement>(".fach-block-kopf")?.focus();
   }, [ziel]);
 
   function springe(id: string) {
     setOffen((o) => new Set(o).add(id));
-    setZiel(id);
+    setZiel((alt) => ({ id, nr: (alt?.nr ?? 0) + 1 }));
   }
 
   function umschalten(id: string) {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1536,5 +1537,173 @@ describe("Hans' bar", () => {
     } finally {
       tutorBrett.setze(null);
     }
+  });
+
+  it("switches to the left column via 'Seite des Tutors: links' across views and resizes in the right direction (#1724)", async () => {
+    await zeige(null, "tutor");
+    const zahnrad = box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!;
+    await act(async () => zahnrad.click());
+    const seiteSelect = box.querySelector<HTMLSelectElement>(".hans-zahnrad select:last-of-type")!;
+    expect(seiteSelect.value).toBe("rechts");
+
+    await act(async () => {
+      seiteSelect.value = "links";
+      seiteSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(localStorage.getItem("lern.tutorSeite.seite")).toBe("links");
+
+    for (const [ansicht, zu] of [
+      ["tutor", false],
+      ["heute", false],
+      ["dateien", false],
+      ["faecher", true],
+    ] as const) {
+      await zeige(null, ansicht);
+      const unten = box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten.classList.contains("hans-seite"), ansicht).toBe(true);
+      expect(unten.classList.contains("hans-links"), ansicht).toBe(true);
+      expect(unten.classList.contains("hans-spalte-zu"), ansicht).toBe(zu);
+    }
+
+    // Open left tutor column: drag right widens, drag left narrows; ArrowRight widens, ArrowLeft narrows.
+    await zeige(null, "tutor");
+    const griff = box.querySelector<HTMLElement>(".hans-spalte-griff")!;
+    expect(griff).not.toBeNull();
+    const startBreite = Number(griff.getAttribute("aria-valuenow"));
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe(`${startBreite}px`);
+
+    await act(async () => {
+      griff.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 400, pointerId: 1 }));
+      griff.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 480, pointerId: 1 }));
+      griff.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 480, pointerId: 1 }));
+    });
+    const breiter = startBreite + 80;
+    expect(Number(griff.getAttribute("aria-valuenow"))).toBe(breiter);
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe(`${breiter}px`);
+
+    await act(async () => {
+      griff.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(Number(griff.getAttribute("aria-valuenow"))).toBe(breiter + 20);
+    await act(async () => {
+      griff.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(Number(griff.getAttribute("aria-valuenow"))).toBe(breiter);
+
+    // Switching back to "rechts" removes .hans-links and restores right-edge resize direction.
+    await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!.click());
+    const seiteSelect2 = [...box.querySelectorAll<HTMLSelectElement>(".hans-zahnrad select")].at(-1)!;
+    await act(async () => {
+      seiteSelect2.value = "rechts";
+      seiteSelect2.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(box.querySelector(".hans-unten")!.classList.contains("hans-links")).toBe(false);
+    const griffRechts = box.querySelector<HTMLElement>(".hans-spalte-griff")!;
+    const vorRechtsZug = Number(griffRechts.getAttribute("aria-valuenow"));
+    await act(async () => {
+      griffRechts.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 700, pointerId: 2 }));
+      griffRechts.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 660, pointerId: 2 }));
+      griffRechts.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 660, pointerId: 2 }));
+    });
+    expect(Number(griffRechts.getAttribute("aria-valuenow"))).toBe(vorRechtsZug + 40);
+  });
+
+  it("places the left tutor column, divider, handle and collapsed tab in column 2 between rail and main area without breaking right mode (#1724)", () => {
+    const tokens = readFileSync("src/design/tokens.css", "utf8");
+    const hansCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const reiterCss = readFileSync("src/layout/reiter-links.css", "utf8");
+
+    const pruefe = (
+      breite: number,
+      opts: { reiterZu?: boolean; tutorLinks?: boolean; tutorZu?: boolean; tag?: boolean },
+    ) => {
+      const win = new Window({ innerWidth: breite, innerHeight: 900 });
+      const doc = win.document;
+      const stil = doc.createElement("style");
+      stil.textContent = `${tokens}\n${hansCss}\n${reiterCss}`;
+      doc.head.appendChild(stil);
+      const reiterKls = `reiter-links${opts.reiterZu ? " reiter-zu" : ""}`;
+      const hansKls = `hans-unten hans-seite${opts.tutorLinks ? " hans-links" : ""}${opts.tutorZu ? " hans-spalte-zu" : ""}`;
+      doc.body.innerHTML =
+        `<div class="shell">` +
+        `<header class="kopfzeile"></header>` +
+        `<nav class="${reiterKls}"><button class="reiter-klapp"><svg></svg></button></nav>` +
+        `<main class="hauptbereich">${opts.tag ? '<div class="tag-seite"></div>' : ""}</main>` +
+        `<div class="${hansKls}"><div class="hans-spalte-griff"></div><button class="hans-spalte-knopf"><svg></svg></button></div>` +
+        `</div>`;
+      return {
+        shell: win.getComputedStyle(doc.querySelector(".shell")!),
+        reiter: win.getComputedStyle(doc.querySelector(".reiter-links")!),
+        klapp: win.getComputedStyle(doc.querySelector(".reiter-klapp")!),
+        haupt: win.getComputedStyle(doc.querySelector(".hauptbereich")!),
+        unten: win.getComputedStyle(doc.querySelector(".hans-unten")!),
+        griff: win.getComputedStyle(doc.querySelector(".hans-spalte-griff")!),
+        knopf: win.getComputedStyle(doc.querySelector(".hans-spalte-knopf")!),
+        knopfSvg: win.getComputedStyle(doc.querySelector(".hans-spalte-knopf svg")!),
+      };
+    };
+
+    // 1. Open rail + open left tutor: rail (col 1) | tutor (col 2) | main (col 3), right border & handle.
+    const offenOffen = pruefe(1280, { tutorLinks: true });
+    expect(offenOffen.shell.gridTemplateColumns).toBe("172px clamp(400px, 32vw, 440px) minmax(0, 1fr)");
+    expect(offenOffen.reiter.gridColumn).toBe("1");
+    expect(offenOffen.unten.gridColumn).toBe("2");
+    expect(offenOffen.haupt.gridColumn).toBe("3");
+    expect(offenOffen.unten.borderLeftWidth).toBe("0px");
+    expect(offenOffen.unten.borderRightWidth).toBe("1px");
+    expect(offenOffen.griff.left).toBe("auto");
+    expect(offenOffen.griff.right).toBe("0px");
+    expect(offenOffen.knopfSvg.transform).toBe("scaleX(-1)");
+
+    // 2. Folded rail + open left tutor: col 1 = 0, tutor stays in col 2, rail expand tab sits above tutor column.
+    const zuOffen = pruefe(1280, { reiterZu: true, tutorLinks: true });
+    expect(zuOffen.shell.gridTemplateColumns).toBe("0 clamp(400px, 32vw, 440px) minmax(0, 1fr)");
+    expect(zuOffen.unten.gridColumn).toBe("2");
+    expect(zuOffen.haupt.gridColumn).toBe("3");
+    expect(zuOffen.unten.borderRightWidth).toBe("1px");
+    expect(zuOffen.klapp.zIndex).toMatch(/^(3|calc\(2 \+ 1\))$/);
+
+    // 3. Open rail + folded left tutor: col 2 = 0, expand tab sits left between rail and main area (not right: 0).
+    const offenZu = pruefe(1280, { tutorLinks: true, tutorZu: true });
+    expect(offenZu.shell.gridTemplateColumns).toBe("172px 0 minmax(0, 1fr)");
+    expect(offenZu.unten.gridColumn).toBe("2");
+    expect(offenZu.haupt.gridColumn).toBe("3");
+    expect(offenZu.knopf.left).toBe("172px");
+    expect(offenZu.knopf.right).toBe("auto");
+    expect(offenZu.knopf.borderLeftWidth).toBe("0px");
+    expect(offenZu.knopf.borderRightWidth).toBe("1px");
+
+    // 4. Both rail and left tutor folded: both tabs on the left edge, stacked vertically without overlapping.
+    const zuZu = pruefe(1280, { reiterZu: true, tutorLinks: true, tutorZu: true });
+    expect(zuZu.shell.gridTemplateColumns).toBe("0 0 minmax(0, 1fr)");
+    expect(zuZu.knopf.left).toBe("0px");
+    expect(zuZu.knopf.right).toBe("auto");
+    expect(zuZu.klapp.top).toBe("50%");
+    expect(zuZu.knopf.top).not.toBe("50%");
+
+    // 5. Narrow viewport (< 760 px): reiter-links keeps side-column layout, so left border/handle rules still apply.
+    const schmalLinks = pruefe(700, { tutorLinks: true });
+    expect(schmalLinks.unten.gridColumn).toBe("2");
+    expect(schmalLinks.haupt.gridColumn).toBe("3");
+    expect(schmalLinks.unten.borderLeftWidth).toBe("0px");
+    expect(schmalLinks.unten.borderRightWidth).toBe("1px");
+    expect(schmalLinks.griff.left).toBe("auto");
+    expect(schmalLinks.griff.right).toBe("0px");
+
+    // 6. Right-side tutor remains untouched (regression guard).
+    const rechtsOffen = pruefe(1280, { tutorLinks: false });
+    expect(rechtsOffen.shell.gridTemplateColumns).toBe("172px minmax(0, 1fr) clamp(400px, 32vw, 440px)");
+    expect(rechtsOffen.haupt.gridColumn).toBe("2");
+    expect(rechtsOffen.unten.gridColumn).toBe("3");
+    expect(rechtsOffen.unten.borderLeftWidth).toBe("1px");
+    expect(rechtsOffen.griff.left).toBe("0px");
+    const rechtsZu = pruefe(1280, { tutorLinks: false, tutorZu: true });
+    expect(rechtsZu.knopf.right).toBe("0px");
+    expect(rechtsZu.knopf.left).toBe("auto");
+
+    // 7. Standalone .tag-seite keeps .hauptbereich in column 2 (minmax(0, 1fr)) even when .hans-links is mounted.
+    const tagSeite = pruefe(1280, { reiterZu: true, tutorLinks: true, tag: true });
+    expect(tagSeite.shell.gridTemplateColumns).toBe("0 minmax(0, 1fr) 0");
+    expect(tagSeite.haupt.gridColumn).toBe("2");
   });
 });

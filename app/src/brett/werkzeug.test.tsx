@@ -13,6 +13,7 @@ import { Karte } from "./karten";
 import "./kacheln/DreiD";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { bezug, kennung, verschoben } from "./stand";
+import { BRETT_GELEERT } from "./leeren";
 import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, gegenteil, gezeigteStelle, leeren, strich, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
 import type { BrettVerbindung } from "../../../typen/BrettVerbindung";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
@@ -628,6 +629,45 @@ describe("Werkzeuge auf dem Brett", () => {
     await act(async () => feld()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
     expect(aendern.mock.calls[0][0]).toMatchObject({ art: "brett_lege", wer: "ich", element: { art: "formel", formel: "$\\frac{a}{b}$" } });
     expect(feld()).toBeNull();
+  });
+
+  it("keeps focus on an invalid formula draft after Enter and closes it reliably on Esc or board clear (#1760)", async () => {
+    await nimm("formel");
+    await act(async () => void raum().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+    const feld = () => box.querySelector<HTMLInputElement>(".brett-eigen");
+    feld()!.focus();
+    feld()!.value = "\\frac{1";
+    await act(async () => void feld()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", cancelable: true })));
+    expect(aendern).not.toHaveBeenCalled();
+    expect(feld()?.value).toBe("\\frac{1");
+    expect(document.activeElement).toBe(feld());
+    expect(box.querySelector('[role="alert"]')?.textContent).toContain("lässt sich nicht setzen");
+
+    // Pressing Esc directly inside the invalid field cancels draft and alert and restores focus to .brett-raum.
+    await act(async () => void feld()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", cancelable: true })));
+    expect(feld()).toBeNull();
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(raum());
+
+    // Pressing Esc on the board surface also cancels an unfocused invalid draft.
+    await nimm("formel");
+    await act(async () => void raum().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+    feld()!.value = "\\frac{1";
+    await act(async () => feld()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(box.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => void raum().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", cancelable: true })));
+    expect(feld()).toBeNull();
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+
+    // Emptying the board discards any open draft and error banner as well.
+    await nimm("formel");
+    await act(async () => void raum().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+    feld()!.value = "\\frac{1";
+    await act(async () => void feld()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", cancelable: true })));
+    expect(feld()).not.toBeNull();
+    await act(async () => void document.dispatchEvent(new CustomEvent(BRETT_GELEERT, { detail: STAND.id })));
+    expect(feld()).toBeNull();
+    expect(box.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("writes a text where he clicks with the text tool", async () => {

@@ -342,6 +342,11 @@ function WocheBlock({
     // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
     ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? "geschafft" : "noch offen", heute: true })),
   ];
+  const wochenPostenIds = new Set(w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id)));
+  const ketteHier =
+    hier && wochenPostenIds.has(hier) && lichter.some((l) => l.id === hier && !l.fertig)
+      ? hier
+      : (lichter.find((l) => wochenPostenIds.has(l.id) && !l.fertig)?.id ?? null);
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
   const name = w.titel ?? wochenName(w.ab, seite.tag);
   return (
@@ -364,7 +369,7 @@ function WocheBlock({
         )}
         {kopf}
       </header>
-      {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={hier} info={info} />}
+      {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={ketteHier} info={info} />}
       {nurKette && lichter.length === 0 && <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>}
       {!nurKette && fest.length > 0 && (
         <ul className="home-fest klein">

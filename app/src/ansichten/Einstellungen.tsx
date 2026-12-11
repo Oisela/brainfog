@@ -527,7 +527,14 @@ function SeiteDarstellung() {
           <SpielerSkizze d={d} />
         </details>
         <p className="zuruecksetzen">
-          <button onClick={() => aendere({ ...STANDARD })}>{t("Darstellung zurücksetzen", "Reset appearance")}</button>
+          <button
+            onClick={() => {
+              aendere({ ...STANDARD });
+              setBearbeiteModus(aufgeloestesThema(STANDARD.thema));
+            }}
+          >
+            {t("Darstellung zurücksetzen", "Reset appearance")}
+          </button>
         </p>
       </section>
     </>
