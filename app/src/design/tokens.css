@@ -327,6 +327,18 @@
   --logo-grund: #0d0c0b;
 }
 
+:root[data-theme="dunkel"][data-grund-dunkel="optik"] {
+  /* The dark sheet of the public optics page (plain, the dots stay on the whiteboard, 7. 12.). */
+  --paper: #141618;
+  --sheet: #1c1f21;
+  --faint: #25292c;
+  --rule: #3a4046;
+  --rule-stark: #565d64;
+  --ink: #e8eaec;
+  --muted: #a0a7b0;
+  --logo-grund: #0f1113;
+}
+
 /* How far pages grow with the window. */
 :root[data-breite="breit"] {
   --seite-max: 1440px;

@@ -9,7 +9,7 @@ import { lies, schreib } from "./speicher";
 /** The color scheme: Hell, Dunkel, or "system" for light or dark like the OS. One look since 0.8.20. */
 export type ThemaWahl = "system" | "hell" | "dunkel";
 export type GrundHell = "papier" | "weiss" | "warm";
-export type GrundDunkel = "graphit" | "schwarz" | "nacht" | "warm";
+export type GrundDunkel = "graphit" | "schwarz" | "nacht" | "warm" | "optik";
 export type Dichte = "normal" | "kompakt";
 /** Reading text: Inter ("sans"), Atkinson Hyperlegible or the serif. */
 export type Schrift = "sans" | "atkinson" | "serif";
@@ -30,6 +30,8 @@ export const AKZENTE = [
   { id: "bernstein", titel: "Bernstein", hell: "#8c5a18", dunkel: "#e0b56c" },
   { id: "rost", titel: "Rost", hell: "#944734", dunkel: "#e29a88" },
   { id: "schiefer", titel: "Schiefer", hell: "#3f4652", dunkel: "#b8c0cc" },
+  // The green of the public optics page (assets/site.css), so the app can wear the same look.
+  { id: "optik", titel: "Optik", hell: "#3f6a4c", dunkel: "#9fd0ad" },
 ] as const;
 
 export const GRUND_HELL: readonly { id: GrundHell; titel: string; farbe: string; flaeche: string }[] = [
@@ -43,6 +45,7 @@ export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; farbe: str
   { id: "schwarz", titel: "Tiefschwarz", farbe: "#000000", flaeche: "#0c0d0f" },
   { id: "nacht", titel: "Nachtblau", farbe: "#0c111a", flaeche: "#141b28" },
   { id: "warm", titel: "Warmes Schwarz", farbe: "#121110", flaeche: "#1b1917" },
+  { id: "optik", titel: "Optik", farbe: "#141618", flaeche: "#1c1f21" },
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -94,6 +97,13 @@ export interface Darstellung {
   /** Width of the applet column relative to the text column (1 = equal). */
   appletBreite: number;
 }
+
+/** The look of the optics page in one go: its dark sheet and its green in both modes; the light background stays the learner's. */
+export const OPTIK_THEMA: Partial<Darstellung> = {
+  grundDunkel: "optik",
+  akzentHell: "optik",
+  akzentDunkel: "optik",
+};
 
 export const LESETEXT_MIN = 12;
 export const LESETEXT_MAX = 24;
@@ -154,7 +164,7 @@ export function parseDarstellung(json: string | null, alt: { thema?: string | nu
     akzentHell: parseAkzent(roh.akzentHell, STANDARD.akzentHell),
     akzentDunkel: parseAkzent(roh.akzentDunkel, STANDARD.akzentDunkel),
     grundHell: eines(roh.grundHell, ["papier", "weiss", "warm"], STANDARD.grundHell),
-    grundDunkel: eines(roh.grundDunkel, ["graphit", "schwarz", "nacht", "warm"], STANDARD.grundDunkel),
+    grundDunkel: eines(roh.grundDunkel, ["graphit", "schwarz", "nacht", "warm", "optik"], STANDARD.grundDunkel),
     dichte: eines(roh.dichte, ["normal", "kompakt"], STANDARD.dichte),
     schrift: eines(roh.schrift, ["sans", "atkinson", "serif"], STANDARD.schrift),
     lesemodus: roh.lesemodus === true,
