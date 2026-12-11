@@ -78,14 +78,16 @@ import {
   wirkungSatz,
 } from "./faecher-darstellung";
 import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
+import { kontrastFarbe } from "../einstellungen/darstellung";
 import "./faecher.css";
 
 /** The "what moved" section looks back one week. */
 const WIRKUNG_TAGE = 7;
 
-/** Subject color: the one chosen (`farbe`, 0.8.20), else x1–x5 by position. */
+/** Subject color: the one chosen (`farbe`, 0.8.20) adjusted to WCAG AA on `--paper`, else x1–x5 by position. */
 export function fachFarbe(index: number, farbe?: string | null): string {
-  return farbe ?? `var(--x${(index % 5) + 1})`;
+  const sauber = farbe?.trim();
+  return sauber ? kontrastFarbe(sauber) : `var(--x${(index % 5) + 1})`;
 }
 
 function themaZiel(t: ThemaZeile): LernZiel {
@@ -195,6 +197,8 @@ export function FachAnsicht({
   const [blattOffen, setBlattOffen] = useState<string | null>(start.blatt ?? null);
   // The part a jump named; any later choice of a sheet by hand drops it.
   const [teilZiel, setTeilZiel] = useState<string | null>(start.nr ?? null);
+  const [zielTick, setZielTick] = useState(() => (start.blatt ? 1 : 0));
+  const pruefeBlattReiter = useRef(Boolean(start.blatt && start.reiter === "aufgaben"));
   const [blattNeu, setBlattNeu] = useState(false);
   const [plan, setPlan] = useState<Leseplan | null>(null);
   // VL6: how many lectures the subject has; the tab shows only with some.
@@ -403,9 +407,27 @@ export function FachAnsicht({
   // A jump inside the open subject brings the same `start` key along, so only a new target moves.
   useEffect(() => {
     if (start.reiter) setFachReiter(start.reiter);
-    if (start.blatt) setBlattOffen(start.blatt);
+    if (start.blatt) {
+      setBlattOffen(start.blatt);
+      setZielTick((n) => n + 1);
+      pruefeBlattReiter.current = start.reiter === "aufgaben";
+    } else {
+      pruefeBlattReiter.current = false;
+    }
     setTeilZiel(start.nr ?? null);
   }, [start]);
+
+  // If a jump targeted a held-back (`unberuehrt`) past exam that has no parts under "Aufgaben",
+  // show it directly under "Prüfung" instead of landing at the top of "Blätter".
+  useEffect(() => {
+    if (!pruefeBlattReiter.current || !alt || !blattOffen || fachReiter !== "aufgaben") return;
+    const pruefung = alt.pruefungen.find((p) => p.id === blattOffen);
+    if (!pruefung) return;
+    pruefeBlattReiter.current = false;
+    if (pruefung.art !== "uebung" && !(pruefung.teilaufgaben && pruefung.teilaufgaben.length > 0)) {
+      setFachReiter("probe");
+    }
+  }, [alt, blattOffen, fachReiter]);
 
   const applets = new Map<string, string>();
   const aufgabenVon = new Map<string, LektionKurz[]>();
@@ -621,7 +643,10 @@ export function FachAnsicht({
             aria-label={r.titel}
             aria-keyshortcuts={r.taste}
             aria-selected={r.id === "stufen" ? imMehr : zeigeReiter === r.id}
-            onClick={() => setFachReiter(r.id)}
+            onClick={() => {
+              pruefeBlattReiter.current = false;
+              setFachReiter(r.id);
+            }}
           >
             <SymbolBild name={r.symbol} groesse={16} />
             {r.titel}
@@ -648,7 +673,12 @@ export function FachAnsicht({
         <JetztZeile
           schritt={jetzt?.jetzt ?? null}
           onImFach={(z) => {
-            if (z.art === "blatt") setBlattOffen(z.blatt);
+            pruefeBlattReiter.current = false;
+            if (z.art === "blatt") {
+              setBlattOffen(z.blatt);
+              setTeilZiel(null);
+              setZielTick((n) => n + 1);
+            }
             setFachReiter(z.art === "blatt" ? "aufgaben" : "probe");
           }}
         />
@@ -657,7 +687,15 @@ export function FachAnsicht({
       {imMehr && !bearbeiten && (
         <div className="reiter" role="tablist" aria-label="Mehr">
           {MEHR_REITER.filter((r) => belegt[r.id]).map((r) => (
-            <button key={r.id} role="tab" aria-selected={zeigeReiter === r.id} onClick={() => setFachReiter(r.id)}>
+            <button
+              key={r.id}
+              role="tab"
+              aria-selected={zeigeReiter === r.id}
+              onClick={() => {
+                pruefeBlattReiter.current = false;
+                setFachReiter(r.id);
+              }}
+            >
               {r.titel}
             </button>
           ))}
@@ -681,15 +719,18 @@ export function FachAnsicht({
               bloecke={bloecke}
               start={start.thema}
               onLernpfad={onLernpfad}
-              onAufgabe={(pruefung) => {
-                // shortcut: opens the sheet, not its part `nr`.
+              onAufgabe={(pruefung, nr) => {
+                pruefeBlattReiter.current = false;
                 setBlattOffen(pruefung);
-                setTeilZiel(null);
+                setTeilZiel(nr);
+                setZielTick((n) => n + 1);
                 setFachReiter("aufgaben");
               }}
               onBlatt={(pruefung) => {
+                pruefeBlattReiter.current = false;
                 setBlattOffen(pruefung);
                 setTeilZiel(null);
+                setZielTick((n) => n + 1);
                 setFachReiter("aufgaben");
               }}
               onLesen={() => setFachReiter("lesen")}
@@ -751,6 +792,7 @@ export function FachAnsicht({
                 setTeilZiel(null);
               }}
               teil={teilZiel}
+              teilTick={zielTick}
               onLektion={(lektion, titel) => onLernpfad({ thema: lektionen.find((l) => l.id === lektion)?.thema ?? "", titel, lektion })}
               onGeaendert={() => setBlattStand((n) => n + 1)}
             />
@@ -760,6 +802,8 @@ export function FachAnsicht({
             daten={alt}
             blaetter={[]}
             blattOffen={blattOffen}
+            teilZiel={teilZiel}
+            teilTick={zielTick}
             onBlattOffen={setBlattOffen}
             onBlattGeaendert={() => setBlattStand((n) => n + 1)}
             uebungen={uebungen}
@@ -770,6 +814,8 @@ export function FachAnsicht({
       ) : zeigeReiter === "probe" ? (
         <FachPruefung
           fach={fach}
+          blattZiel={blattOffen}
+          zielTick={zielTick}
           onGeaendert={() => {
             setKopfStand((k) => k + 1);
             onGeaendert();

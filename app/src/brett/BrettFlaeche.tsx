@@ -31,6 +31,7 @@ import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
 import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import { BRETT_GELEERT } from "./leeren";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
@@ -582,6 +583,10 @@ export function BrettFlaeche({
   };
   // `id`: he writes his text anew from the bar (0.8.9, A1).
   const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; id?: string; gruppe?: boolean } | null>(null);
+  const abbruchEntwurf = useRef(false);
+  useEffect(() => {
+    abbruchEntwurf.current = false;
+  }, [entwurf]);
   // The tile he clicked (0.8.9, A1): only the view's, nothing of it is in a file.
   const gewaehlt = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
   const [wahl, setWahl] = useState<string | null>(null);
@@ -608,11 +613,27 @@ export function BrettFlaeche({
   }), [!!aendern, gewaehlt, wahl, notizEdit]);
   const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
   useEffect(() => {
+    setEntwurf(null);
     setWahl(null);
     setNotizEdit(null);
     setRandKachel(null);
     setVerbindungsEntwurf(null);
     setMenue(null);
+    setFehler(null);
+  }, [stand.id]);
+  useEffect(() => {
+    const geleert = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== stand.id) return;
+      setEntwurf(null);
+      setVerbindungsEntwurf(null);
+      setNotizEdit(null);
+      setWahl(null);
+      setMehr([]);
+      setFehler(null);
+      setHinweis(null);
+    };
+    document.addEventListener(BRETT_GELEERT, geleert);
+    return () => document.removeEventListener(BRETT_GELEERT, geleert);
   }, [stand.id]);
   useEffect(() => {
     if (!aendern || gewaehlt !== "schieben") {
@@ -1060,6 +1081,14 @@ export function BrettFlaeche({
   };
   const taste = (e: KeyboardEvent) => {
     if ((e.target as Element).closest("input, textarea, select")) return;
+    if (entwurf && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      abbruchEntwurf.current = true;
+      setEntwurf(null);
+      setFehler(null);
+      return;
+    }
     if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete")) {
       e.preventDefault();
       if (e.key === "Escape") return setWahl(null);
@@ -1568,33 +1597,55 @@ export function BrettFlaeche({
           )}
           {entwurf && (() => {
             const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
-            const abgeschlossen = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-              const text = e.currentTarget.value;
+            const fokusAufBrett = () => {
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+            };
+            const schliesseEntwurf = (feld: HTMLInputElement | HTMLTextAreaElement, vonEnter: boolean) => {
+              const text = feld.value;
               // Refused: the draft comes back next to the message, nothing typed is lost.
               const bleibt = () => setEntwurf({ ...entwurf, text });
-              setEntwurf(null);
               const alt = entwurf.id && elemente.find((x) => x.id === entwurf.id);
-              if (alt && istGruppe(alt)) return schreibe(titelNeu(alt as unknown as GruppeEl, text), bleibt);
-              if (alt && alt.art === "text") return schreibe(textNeu(alt, text), bleibt);
-              if (!entwurf.formel) return schreibe(eigenerText(text, entwurf.x, entwurf.y, neueId()), bleibt);
-              const ev = eigeneFormel(text, entwurf.x, entwurf.y, neueId());
+              const ev =
+                alt && istGruppe(alt)
+                  ? titelNeu(alt as unknown as GruppeEl, text)
+                  : alt && alt.art === "text"
+                    ? textNeu(alt, text)
+                    : entwurf.formel
+                      ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
+                      : eigenerText(text, entwurf.x, entwurf.y, neueId());
               // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
-              if (ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
+              if (!alt && entwurf.formel && ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
                 setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
-                return bleibt();
+                setEntwurf({ ...entwurf, text });
+                if (vonEnter) feld.focus();
+                return;
               }
+              setEntwurf(null);
+              if (vonEnter) fokusAufBrett();
+              if (!ev) return setFehler(null);
               schreibe(ev, bleibt);
+            };
+            const abgeschlossen = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              if (abbruchEntwurf.current) {
+                abbruchEntwurf.current = false;
+                return;
+              }
+              schliesseEntwurf(e.currentTarget, false);
             };
             const tasteEntwurf = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
               // Enter and the board's keys belong to the field, Esc drops the draft; Shift+Enter inserts a newline in text (#1761).
               if (e.nativeEvent.isComposing) return;
               e.stopPropagation();
               if (e.key === "Escape") {
-                e.currentTarget.value = "";
-                e.currentTarget.blur();
+                e.preventDefault();
+                setEntwurf(null);
+                setFehler(null);
+                fokusAufBrett();
               } else if (e.key === "Enter" && !(mehrzeilig && e.shiftKey)) {
                 e.preventDefault();
-                e.currentTarget.blur();
+                schliesseEntwurf(e.currentTarget, true);
               }
             };
             const gemeinsam = {

@@ -4,6 +4,9 @@ import {
   aktuelleAnimationen,
   aufAkzent,
   aufgeloestesThema,
+  hexZuRgb,
+  kontrastFarbe,
+  kontrastVerhaeltnis,
   ladeDarstellung,
   OPTIK_THEMA,
   parseDarstellung,
@@ -143,5 +146,26 @@ describe("aufAkzent", () => {
     expect(aufAkzent("#ffffff")).toBe("#16181a");
     expect(aufAkzent("#102a5c")).toBe("#ffffff");
     expect(aufAkzent("#000000")).toBe("#ffffff");
+  });
+});
+
+describe("kontrastFarbe", () => {
+  it("adjusts custom subject hex colors to at least WCAG AA (4.5:1) on light and dark paper (#1759)", () => {
+    const kontrast = (a: string, b: string) => kontrastVerhaeltnis(hexZuRgb(a)!, hexZuRgb(b)!);
+    // Light paper (#f2f3f3): #3a6ea5 already passes (>= 4.5), #4f8a5b is darkened until >= 4.5.
+    expect(kontrastFarbe("#3a6ea5", "#f2f3f3")).toBe("#3a6ea5");
+    expect(kontrast(kontrastFarbe("#3a6ea5", "#f2f3f3"), "#f2f3f3")).toBeGreaterThanOrEqual(4.5);
+    const hellGruen = kontrastFarbe("#4f8a5b", "#f2f3f3");
+    expect(hellGruen).not.toBe("#4f8a5b");
+    expect(kontrast(hellGruen, "#f2f3f3")).toBeGreaterThanOrEqual(4.5);
+
+    // Dark paper (#16181a / #141618): both #3a6ea5 and #4f8a5b are lightened to >= 4.5.
+    for (const papier of ["#16181a", "#141618"]) {
+      for (const farbe of ["#3a6ea5", "#4f8a5b"]) {
+        const angepasst = kontrastFarbe(farbe, papier);
+        expect(angepasst).not.toBe(farbe);
+        expect(kontrast(angepasst, papier)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

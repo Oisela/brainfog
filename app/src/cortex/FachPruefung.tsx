@@ -183,18 +183,22 @@ export function FachPruefung({
   onGeaendert,
   onProbe,
   version,
+  blattZiel = null,
+  zielTick = 0,
 }: {
   fach: FachZeile;
   onGeaendert: () => void;
   onProbe: (ziel: ProbeZiel) => void;
   version: number;
+  blattZiel?: string | null;
+  zielTick?: number;
 }) {
   return (
     <div role="tabpanel" aria-label="Prüfung" className="stapel fach-pruefung">
       <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} immerOffen />
       <Anmeldung fach={fach} onGeaendert={onGeaendert} />
       <Lernmittel fachId={fach.id} />
-      <Altpruefungen fachId={fach.id} onProbe={onProbe} version={version} />
+      <Altpruefungen fachId={fach.id} onProbe={onProbe} version={version} blattZiel={blattZiel} zielTick={zielTick} />
     </div>
   );
 }
