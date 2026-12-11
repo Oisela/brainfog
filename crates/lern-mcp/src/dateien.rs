@@ -84,6 +84,71 @@ impl Werkzeuge {
             }
         }
     }
+
+    /// Validates proposed file moves via `lern_core::sortieren` and saves them as an open sorting
+    /// plan (`.lern/sortierplan.json`) for the app. Never moves, renames, or deletes files on disk.
+    pub fn dateien_sortierplan_vorschlagen(
+        &self,
+        vault: Option<&str>,
+        zuege: &[lern_core::sortieren::GeplanterZug],
+    ) -> ToolResult {
+        if zuege.is_empty() {
+            return Err("Fehler: `zuege` darf nicht leer sein.".into());
+        }
+        let lokale: Vec<_> = lern_core::dateien::vaults(&self.vault)
+            .map_err(fehler("Dateien"))?
+            .into_iter()
+            .filter(|d| d.pfad.is_some())
+            .collect();
+        if lokale.is_empty() {
+            return Err(OHNE_VAULT.into());
+        }
+        let vault_id = match vault.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(auswahl) => lokale
+                .iter()
+                .find(|d| d.id.to_string() == auswahl || d.name.eq_ignore_ascii_case(auswahl))
+                .map(|d| d.id)
+                .ok_or_else(|| {
+                    format!("Fehler: Datei-Vault „{auswahl}“ ist auf diesem Gerät nicht bekannt.")
+                })?,
+            None if lokale.len() == 1 => lokale[0].id,
+            None => {
+                let namen: Vec<String> = lokale
+                    .iter()
+                    .map(|d| format!("{} ({})", d.name, d.id))
+                    .collect();
+                return Err(format!(
+                    "Fehler: Mehrere Datei-Vaults eingerichtet ({}). Bitte `vault` angeben.",
+                    namen.join(", ")
+                ));
+            }
+        };
+
+        let plan = lern_core::sortieren::plan_erstellen_fuer_tutor(&self.vault, vault_id, zuege)
+            .map_err(fehler("Sortierplan"))?;
+        lern_core::sortieren::plan_speichern(&self.vault, &plan).map_err(fehler("Sortierplan"))?;
+
+        let bereit = plan
+            .eintraege
+            .iter()
+            .filter(|e| e.freigabe_fehler.is_none())
+            .count();
+        let blockiert = plan.eintraege.len() - bereit;
+        let duplikate = plan
+            .eintraege
+            .iter()
+            .filter(|e| e.duplikat_von.is_some())
+            .count();
+
+        pretty(&json!({
+            "plan": plan,
+            "anzahl": plan.eintraege.len(),
+            "bereit": bereit,
+            "blockiert": blockiert,
+            "duplikate": duplikate,
+            "hinweis": "Nur als offener Sortierplan gespeichert; keine Datei wurde verschoben oder geändert. Der Nutzer prüft und bestätigt den Plan in der App.",
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +156,7 @@ mod tests {
     use std::fs;
 
     use lern_core::dateien::{self, Schalter};
+    use lern_core::sortieren::{self, GeplanterZug};
     use lern_core::{pdftext, quelltext, Vault};
     use serde_json::Value;
 
@@ -209,5 +275,138 @@ mod tests {
             .datei_lesen(funde[0]["kennung"].as_str().unwrap(), None)
             .unwrap_err()
             .contains("bleibt verdeckt"));
+    }
+
+    #[test]
+    fn sortierplan_vorschlagen_saves_validated_plan_without_moving_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for (rel, inhalt) in [
+            ("Eingang/bl4.pdf", "identisch"),
+            ("Eingang/duplikat.pdf", "identisch"),
+            ("Optik/Vorhanden.pdf", "anders"),
+            ("Gesperrt/geheim.pdf", "privat"),
+        ] {
+            let p = drive.path().join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, inhalt).unwrap();
+        }
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        dateien::schalter_setzen(&vault, id, "Eingang", Schalter::Verschieben, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+        let w = Werkzeuge::new(vault.clone());
+        let zuege = vec![
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Übungen/Blatt 04.pdf".into(),
+                art: Some("uebungsblatt".into()),
+                herkunft: None,
+                begruendung: Some("Übungsblatt 4 zu Optik".into()),
+            },
+            GeplanterZug {
+                quelle: "Gesperrt/geheim.pdf".into(),
+                ziel: "Optik/geheim.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ];
+
+        let antwort = parse(&w.dateien_sortierplan_vorschlagen(None, &zuege).unwrap());
+        assert_eq!(antwort["anzahl"], 2);
+        assert_eq!(antwort["bereit"], 1);
+        assert_eq!(antwort["blockiert"], 1);
+        assert_eq!(antwort["duplikate"], 1);
+
+        // Nothing was moved or created on disk in the Datei-Vault!
+        assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+        assert!(drive.path().join("Gesperrt/geheim.pdf").is_file());
+        assert!(!drive.path().join("Optik/Übungen").exists());
+
+        // Validated plan is persisted in `.lern/sortierplan.json`.
+        let gespeichert = sortieren::plan_lesen(&vault).unwrap().unwrap();
+        assert_eq!(gespeichert.eintraege.len(), 2);
+        assert!(gespeichert.eintraege[0].freigabe_fehler.is_none());
+        assert_eq!(
+            gespeichert.eintraege[0].duplikat_von.as_deref(),
+            Some("Eingang/duplikat.pdf")
+        );
+        assert!(gespeichert.eintraege[1].freigabe_fehler.is_some());
+    }
+
+    #[test]
+    fn sortierplan_vorschlagen_hides_lesen_false_folders_and_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for (rel, inhalt) in [
+            ("Eingang/scan.pdf", "streng-geheim-inhalt"),
+            ("Eingang/neu.pdf", "anderer-inhalt"),
+            ("Privat/steuer_2026.pdf", "streng-geheim-inhalt"),
+            ("Optik/vorhanden.pdf", "optik"),
+        ] {
+            let p = drive.path().join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, inhalt).unwrap();
+        }
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        dateien::schalter_setzen(&vault, id, "Eingang", Schalter::Verschieben, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Privat", Schalter::Lesen, false).unwrap();
+
+        let w = Werkzeuge::new(vault);
+        let zuege = vec![
+            GeplanterZug {
+                quelle: "Eingang/scan.pdf".into(),
+                ziel: "Optik/scan.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Privat/steuer_2026.pdf".into(),
+                ziel: "Optik/a.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Privat/existiert_nicht.pdf".into(),
+                ziel: "Optik/b.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/neu.pdf".into(),
+                ziel: "Privat/steuer_2026.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ];
+
+        let antwort = parse(&w.dateien_sortierplan_vorschlagen(None, &zuege).unwrap());
+        let eintraege = antwort["plan"]["eintraege"].as_array().unwrap();
+
+        // Duplicate in `lesen: false` folder must never be leaked.
+        assert!(eintraege[0]["freigabe_fehler"].is_null());
+        assert!(eintraege[0]["duplikat_von"].is_null());
+        assert_eq!(antwort["duplikate"], 0);
+
+        // Existing vs. non-existing source and colliding target in `Privat/` produce the exact
+        // same uniform rejection without leaking existence or collision suggestions.
+        let erwartet = "Ordner ist für den Tutor nicht freigegeben";
+        for idx in [1, 2, 3] {
+            assert_eq!(eintraege[idx]["freigabe_fehler"], erwartet, "idx={idx}");
+            assert!(eintraege[idx]["kollision_vorschlag"].is_null(), "idx={idx}");
+            assert!(eintraege[idx]["duplikat_von"].is_null(), "idx={idx}");
+        }
     }
 }

@@ -54,7 +54,7 @@ Vor dem Lernen eines Themas stuft `einstufung_fragen` mit `einstufung_auswerten`
 Auf „schau“ zeigt `handschrift` als Bild, was er auf dem Boox neu geschrieben hat; nenn den Ort des ersten Fehlers, nicht die Lösung. \
 Ein Übungsblatt, das es nur als PDF gibt, legt `blatt_aus_pdf` im Fach an (Nummern liest das Programm). \
 Seine eigenen Dateien (Skripte, Blätter, Notizen in seinen Ordnern, z. B. in Google Drive): `dateien_ordner` zeigt, was in einem Ordner liegt („Was liegt in T3?“), `datei_finden` sucht nach Namen, `datei_lesen` liest eine (PDFs und jede Textdatei, auch `.tex`, `.txt`, `.py`, `.csv`); Ordner, die er dem Tutor nicht freigibt, fehlen dort ganz. \
-Verschieben oder umbenennen kannst du seine Dateien nicht; fragt er danach, sag das und wie er es selbst macht: im Explorer der App bei der Datei auf „Verschieben“ tippen und den Zielordner wählen (geht in Ordnern mit „Verschieben erlaubt“ unter Einstellungen › Dateien). \
+Verschieben oder umbenennen kannst du seine Dateien nicht direkt; einen bestätigbaren Vorschlag für die App legst du mit `dateien_sortierplan_vorschlagen` ab (verschiebt nichts selbst auf der Platte; der Nutzer bestätigt in der App). \
 Planen: `plan_lesen` zeigt den Plan mit Auslastung und Fortschritt; anlegen und ändern nur mit `plan_vorschlagen` (der Nutzer übernimmt in der App); Fristen legt `todo_anlegen` an; ein Fach pausiert oder setzt `fach_pausieren` fort; Altprüfungen zum Aufsparen schlägt `aufsparen_vorschlagen` vor (der Nutzer bestätigt in der App); ein Zurücksetzen des Lernstands schlägt `zuruecksetzen_vorschlagen` vor (der Nutzer entscheidet in der App). Neuerungen einer Version liest `neuerungen`. \
 Ob eine Lektion fertig ist, sagt nur `bearbeitung` in `lektionen` (`begonnen` heißt angefangen, nicht fertig). \
 Sagt er beim Begleiten „besser“, hält `anleitung_aendern` fest, was du anders gemacht hast (nur das Wie, neben dem festen Kern); \
@@ -111,6 +111,38 @@ pub struct DateiLesenParams {
         description = "Nur bei einem PDF: ab dieser Seite (Standard 1), höchstens 10 Seiten."
     )]
     pub seite: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SortierZugParam {
+    #[schemars(description = "Aktueller relativer Pfad im Datei-Vault (z. B. `Eingang/bl4.pdf`).")]
+    pub quelle: String,
+    #[schemars(
+        description = "Vorgeschlagener neuer relativer Pfad (z. B. `Optik/Übungen/Blatt 04.pdf`)."
+    )]
+    pub ziel: String,
+    #[schemars(
+        description = "Optional: Dateiart (`skript`, `uebungsblatt`, `altpruefung`, `notiz`, `buch`, `sonstiges`)."
+    )]
+    pub art: Option<String>,
+    #[schemars(description = "Optional: kurze Herkunft (z. B. Vorlesung oder Skript).")]
+    pub herkunft: Option<String>,
+    #[schemars(description = "Optional: kurze Begründung für den Vorschlag.")]
+    pub begruendung: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct DateienSortierplanParams {
+    #[schemars(
+        description = "Optional: Name oder ID des Datei-Vaults. Kann entfallen, wenn genau ein Datei-Vault eingerichtet ist."
+    )]
+    pub vault: Option<String>,
+    #[schemars(
+        description = "Liste geplanter Verschiebungen/Umbenennungen. Wird nur geprüft und als offener Plan gespeichert, niemals direkt ausgeführt."
+    )]
+    pub zuege: Vec<SortierZugParam>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1459,6 +1491,36 @@ impl LernServer {
         Parameters(p): Parameters<DateiLesenParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.datei_lesen(&p.datei, p.seite)).await
+    }
+
+    #[tool(
+        name = "dateien_sortierplan_vorschlagen",
+        description = "Prüft geplante Verschiebungen/Umbenennungen im Datei-Vault (Ordner-Rechte `verschieben`/`ablegen`, Namenskollisionen, SHA-256-Duplikate) und legt das Ergebnis nur als offenen Sortierplan für die App ab. Verschiebt, benennt um und löscht niemals selbst Dateien auf der Platte — ausgeführt wird erst nach ausdrücklicher Bestätigung des Nutzers in der App.",
+        annotations(
+            title = "Sortierplan vorschlagen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn dateien_sortierplan_vorschlagen(
+        &self,
+        Parameters(p): Parameters<DateienSortierplanParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let zuege: Vec<lern_core::sortieren::GeplanterZug> = p
+            .zuege
+            .into_iter()
+            .map(|z| lern_core::sortieren::GeplanterZug {
+                quelle: z.quelle,
+                ziel: z.ziel,
+                art: z.art,
+                herkunft: z.herkunft,
+                begruendung: z.begruendung,
+            })
+            .collect();
+        self.run(move |w| w.dateien_sortierplan_vorschlagen(p.vault.as_deref(), &zuege))
+            .await
     }
 
     #[tool(

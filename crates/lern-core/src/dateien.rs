@@ -197,7 +197,19 @@ fn abgelehnt(text: impl Into<String>) -> Error {
     Error::Rejected(text.into())
 }
 
-fn ereignis(v: Value) -> Event {
+/// Typed representation of the `datei_verschoben` log event (additive `lauf` field for undoable runs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateiVerschobenEreignis {
+    pub art: String,
+    pub vault: Id,
+    pub datei: Id,
+    pub von: String,
+    pub nach: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lauf: Option<String>,
+}
+
+pub(crate) fn ereignis(v: Value) -> Event {
     match v {
         Value::Object(m) => m,
         _ => unreachable!("events are objects"),
@@ -212,11 +224,11 @@ fn kennung(e: &Event, k: &str) -> Option<Id> {
     text(e, k)?.parse().ok()
 }
 
-fn ereignisse(v: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
+pub(crate) fn ereignisse(v: &Vault) -> Result<std::sync::Arc<log::LogRead>> {
     log::read_shared(&v.path(ORDNER))
 }
 
-fn anhaengen(v: &Vault, events: Vec<Event>) -> Result<()> {
+pub(crate) fn anhaengen(v: &Vault, events: Vec<Event>) -> Result<()> {
     let geraet = v.device()?.ok_or(Error::NoDevice)?;
     log::append_many(&v.path(ORDNER), &geraet, events).map(drop)
 }
@@ -333,9 +345,13 @@ impl Stand {
 }
 
 /// A relative, `/`-separated path inside a Datei-Vault: no `..`, no hidden parts, no backslash.
-fn pruefe_pfad(pfad: &str) -> Result<()> {
+pub(crate) fn pruefe_pfad(pfad: &str) -> Result<()> {
+    let laufwerk =
+        pfad.len() >= 2 && pfad.as_bytes()[0].is_ascii_alphabetic() && pfad.as_bytes()[1] == b':';
     let ok = !pfad.is_empty()
+        && !laufwerk
         && !pfad.contains('\\')
+        && !pfad.contains('\0')
         && pfad
             .split('/')
             .all(|teil| !teil.is_empty() && !teil.starts_with('.'));
@@ -349,7 +365,7 @@ fn pruefe_pfad(pfad: &str) -> Result<()> {
 }
 
 /// Like [`pruefe_pfad`], but `""` (the top level of the Datei-Vault) is allowed.
-fn pruefe_ordner(ordner: &str) -> Result<()> {
+pub(crate) fn pruefe_ordner(ordner: &str) -> Result<()> {
     if ordner.is_empty() {
         Ok(())
     } else {
@@ -362,7 +378,7 @@ fn lokal(v: &Vault) -> PathBuf {
 }
 
 /// Where the Datei-Vault lies on this device.
-fn wurzel(v: &Vault, vault: Id) -> Result<PathBuf> {
+pub(crate) fn wurzel(v: &Vault, vault: Id) -> Result<PathBuf> {
     read_json_object(&lokal(v))
         .get(&vault.to_string())
         .and_then(Value::as_str)
@@ -1396,6 +1412,18 @@ fn eingeordnet(
 /// Moves or renames a file on disk, on the user's own action: always allowed, the switch
 /// `verschieben` is for the tutor only. `nach` is relative.
 pub fn verschieben(v: &Vault, vault: Id, datei: Id, nach: &str) -> Result<()> {
+    verschieben_mit_lauf(v, vault, datei, nach, None)
+}
+
+/// Like [`verschieben`], tagging the `datei_verschoben` event with an optional `lauf` ID so a
+/// whole sorting run can be undone together.
+pub fn verschieben_mit_lauf(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    nach: &str,
+    lauf: Option<&str>,
+) -> Result<()> {
     pruefe_pfad(nach)?;
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
@@ -1420,13 +1448,42 @@ pub fn verschieben(v: &Vault, vault: Id, datei: Id, nach: &str) -> Result<()> {
         )));
     }
     crate::atomic::rename(&quelle, &ziel)?;
-    anhaengen(
-        v,
-        vec![ereignis(
-            json!({"art": "datei_verschoben", "vault": vault.to_string(),
-            "datei": datei.to_string(), "von": d.pfad, "nach": nach}),
-        )],
-    )
+    let ev = DateiVerschobenEreignis {
+        art: "datei_verschoben".into(),
+        vault,
+        datei,
+        von: d.pfad.clone(),
+        nach: nach.to_string(),
+        lauf: lauf.map(str::to_string),
+    };
+    anhaengen(v, vec![ereignis(serde_json::to_value(ev)?)])
+}
+
+/// Files a sorted file with optional `herkunft`, deriving `cortex` from its current path.
+pub(crate) fn einordnen_sortiert(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    art: &str,
+    herkunft: Option<&str>,
+) -> Result<()> {
+    let herkunft = herkunft.map(str::trim).filter(|h| !h.is_empty());
+    if let Some(h) = herkunft {
+        if h.chars().count() > MAX_HERKUNFT || h.contains(char::is_control) {
+            return Err(abgelehnt(format!(
+                "Herkunft: eine Zeile mit höchstens {MAX_HERKUNFT} Zeichen"
+            )));
+        }
+    }
+    let s = stand(&ereignisse(v)?.events, vault);
+    let Some(d) = s.dateien.get(&datei) else {
+        return Err(abgelehnt(format!(
+            "Datei {datei} ist im Gedächtnis nicht bekannt"
+        )));
+    };
+    let cortex = vorschlagen(&d.pfad, &s.cortexe()).1;
+    let von = herkunft.map(|h| (Some(h), "sortieren"));
+    einordnen_mit(v, vault, datei, art, cortex.as_deref(), None, von)
 }
 
 /// Records that the user opened a file in the app.
