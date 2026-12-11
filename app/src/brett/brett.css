@@ -538,6 +538,17 @@ textarea.brett-eigen {
 }
 /* The tutor's mouse (A2): the arrow of the design, with a rim on any background. It stays through
    all steps of a block (UZ1), so it lies in a layer of its own that does not fade. */
+/* What an engine lights up while it leads the pointer (0.8.34, E1), and what the pointer carries. */
+.brett-mausbahn .brett-leuchtet {
+  fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  stroke: none;
+}
+.brett-mausbahn .brett-traegt {
+  overflow: visible;
+  color: var(--accent);
+  filter: blur(0.6px);
+  opacity: 0.9;
+}
 .brett-mausbahn .brett-maus polygon {
   fill: currentColor;
   stroke: var(--sheet);

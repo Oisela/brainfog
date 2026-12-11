@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Gestrichen, Maus, ovale, striche, Zeichen } from "./Zeichen";
+import { fuehrung } from "./fuehrung";
 import { registriereDreid } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -329,6 +330,39 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     // A tile not drawn (yet): it stays visible where it was.
     await lege({ kachel: "X" });
     expect(maus().style.transform).toBe("translate(60px, 104px)");
+  });
+
+  it("rests below right of the tile when a step points nowhere, and follows an engine that leads it, carrying and lighting up (E1)", async () => {
+    let neben: HTMLElement | null = null;
+    const lege = (ruht: boolean) =>
+      act(async () =>
+        root.render(
+          <>
+            <div data-id="R" ref={box(0, 0, 650, 200)}>
+              <div data-zeile="1" ref={box(0, 60, 618, 50)} />
+            </div>
+            <div data-id="T" ref={box(0, 300, 300, 120)}>
+              <span ref={(e) => { box(20, 320, 100, 30)(e); neben = e; }} />
+            </div>
+            <Maus stelle={{ kachel: "R", zeile: 1 }} kisten={kisten} elemente={[]} ruht={ruht} />
+          </>,
+        ),
+      );
+    await lege(true);
+    const maus = () => host.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus")!;
+    expect(maus().style.transform).toBe("translate(664px, 210px)");
+    // An engine takes the lead: it glides from where it rests to the side formula, which lights up.
+    await act(async () => fuehrung.setze({ nach: { kachel: "T", el: neben! }, ms: 900, leuchten: [{ kachel: "T", el: neben! }] }));
+    expect(maus().style.transform).toBe("translate(60px, 344px)");
+    expect(maus().style.transition).toContain("900ms");
+    expect(host.querySelectorAll(".brett-leuchtet").length).toBe(1);
+    await act(async () => fuehrung.setze({ nach: { kachel: "T", el: neben! }, ms: 300, traegt: "<b>4πr²</b>" }));
+    expect(maus().querySelector(".brett-traegt")!.textContent).toBe("4πr²");
+    // Given back: it rests again, carrying nothing.
+    await act(async () => fuehrung.setze(null));
+    expect(maus().style.transform).toBe("translate(664px, 210px)");
+    expect(maus().querySelector(".brett-traegt")).toBeNull();
+    expect(host.querySelector(".brett-leuchtet")).toBeNull();
   });
 
   it("narrows only ellipses that would cover each other, along the axis the terms lie apart on (UZ1)", () => {

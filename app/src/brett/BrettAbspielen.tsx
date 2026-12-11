@@ -462,7 +462,7 @@ export function BrettAbspielen({
   const mausAb = spiel.ruht ? 0 : zeitVon(spiel.n).zeile;
   const zeichen = !akt || spiel.ruht ? [] : [spiel.n - 1, spiel.n].filter((j) => j >= 1 && akt.schritte[j - 1].zeiger?.length && (j === spiel.n || bleibt(j)));
   const fragen = (k: Map<string, Kiste>) => [
-    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} />] : []),
+    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} ruht={!akt!.schritte[spiel.n - 1]?.zeiger?.length} />] : []),
     // Keyed by the step, so each step's signs fade in anew.
     ...zeichen.map((j) => {
       const { vorlauf, dauer: d } = zeitVon(j);

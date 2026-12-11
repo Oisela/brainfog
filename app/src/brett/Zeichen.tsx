@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import type { BrettEreignis } from "./api";
 import { gefaerbt, letzterBlock, stelleKiste } from "./block";
 import { mitte, spitze, type Kiste } from "./geometrie";
 import { farbe } from "./karten";
+import { fuehrung, type Ort } from "./fuehrung";
 import { tempo } from "./tempo";
 import { dreidStelle } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
@@ -185,45 +186,81 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
   );
 }
 
+/** The box of an element an engine names, in world pixels, measured in its tile. */
+function ortKiste(welt: Element | null | undefined, kisten: Map<string, Kiste>, o: Ort): Kiste | null {
+  const kiste = kisten.get(o.kachel);
+  const kachel = [...(welt?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === o.kachel);
+  if (!kiste || !kachel || !o.el.isConnected) return null;
+  return stelleKiste(kiste, kachel.getBoundingClientRect(), o.el.getBoundingClientRect());
+}
+
+/** Where the tip goes on a place: at its lower part, as in the design (erklaeren, `point`). */
+const spitzeAuf = (k: Kiste): [number, number] => [k.x + Math.min(k.b * 0.4, 60), k.y + k.h - 6];
+
 /**
- * The tutor's mouse (0.7, A2; UZ1): an arrow that points at `stelle`, gliding from where it pointed
- * before, in every step of a block, as in a lesson, not only in steps with signs. It comes `ab` ms
- * after the place changed: while he writes a line it is the text cursor of that line
- * (`formel/Rechenzeile.tsx`), so the arrow waits where it was. A place that is not drawn (yet)
- * keeps it where it pointed last; it never goes away while the block plays.
+ * The tutor's mouse (0.7, A2; UZ1; 0.8.34, E1): the one drawn pointer of the board. It points at
+ * `stelle` only when a step points somewhere (`ruht` false); otherwise it rests out of the way,
+ * below right of the tile the step talks about, for the text cursor explains a line (Alessio,
+ * 11. 12.). An engine takes the lead for a moment (`fuehrung`): then it glides where the engine
+ * says, carries what it drags and lights up places, and back once the engine lets go. It always
+ * glides from where it was, never jumps. It comes `ab` ms after the place changed: while he
+ * writes a line it is the text cursor of that line (`formel/Rechenzeile.tsx`), so the arrow waits
+ * where it was. A place that is not drawn (yet) keeps it where it pointed last; it never goes away
+ * while the block plays.
  */
-export function Maus({ stelle, kisten, elemente, ab = 0 }: { stelle: Stelle | null; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; ab?: number }) {
+export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stelle: Stelle | null; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; ab?: number; ruht?: boolean }) {
   const svg = useRef<SVGSVGElement>(null);
   const zeigt = useRef<SVGGElement>(null);
-  const schluessel = JSON.stringify(stelle);
-  const [jetzt, setJetzt] = useState<Stelle | null>(() => (ab > 0 ? null : stelle));
+  const schluessel = JSON.stringify([stelle, ruht]);
+  const [jetzt, setJetzt] = useState<{ stelle: Stelle; ruht: boolean } | null>(() => (ab > 0 || !stelle ? null : { stelle, ruht }));
   useEffect(() => {
-    if (ab <= 0) return setJetzt(stelle);
-    const t = setTimeout(() => setJetzt(stelle), ab);
+    const neu = stelle ? { stelle, ruht } : null;
+    if (ab <= 0) return setJetzt(neu);
+    const t = setTimeout(() => setJetzt(neu), ab);
     return () => clearTimeout(t);
   }, [schluessel]);
-  const zeiger = useMemo<Zeiger[]>(() => (jetzt ? [{ art: "kreis", stelle: jetzt }] : []), [JSON.stringify(jetzt)]);
+  const zeiger = useMemo<Zeiger[]>(() => (jetzt && !jetzt.ruht ? [{ art: "kreis", stelle: jetzt.stelle }] : []), [JSON.stringify(jetzt)]);
   const ziel = useOrte(svg, zeiger, kisten, elemente, true)[0]?.[0];
+  const ruheKiste = jetzt?.ruht ? kisten.get(jetzt.stelle.kachel) : undefined;
+  const f = useSyncExternalStore(fuehrung.abonniere, fuehrung.wert);
+  const [gefuehrt, setGefuehrt] = useState<{ nach: Kiste; leuchten: Kiste[] } | null>(null);
+  useLayoutEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    const nach = f && ortKiste(welt, kisten, f.nach);
+    setGefuehrt(nach ? { nach, leuchten: (f!.leuchten ?? []).flatMap((o) => ortKiste(welt, kisten, o) ?? []) } : null);
+  }, [f, kisten]);
   const [steht, setSteht] = useState(maus);
   useLayoutEffect(() => {
     const g = zeigt.current;
     if (!g) return;
-    // The tip at the lower part of the place, as in the design (erklaeren, `point`).
-    const nach: [number, number] | null = ziel ? [ziel.x + Math.min(ziel.b * 0.4, 60), ziel.y + ziel.h - 6] : maus;
+    const nach: [number, number] | null = gefuehrt
+      ? spitzeAuf(gefuehrt.nach)
+      : ruheKiste
+        ? [ruheKiste.x + ruheKiste.b + 14, ruheKiste.y + ruheKiste.h + 10]
+        : ziel
+          ? spitzeAuf(ziel)
+          : maus;
     if (!nach) return;
     const von = maus ?? nach;
     maus = nach;
+    const ms = (gefuehrt && f ? f.ms : GLEITEN) / tempo.wert();
     g.style.transition = "none";
     g.style.transform = `translate(${von[0]}px, ${von[1]}px)`;
     g.getBoundingClientRect(); // the start has to be laid out before it glides
-    g.style.transition = `transform ${GLEITEN / tempo.wert()}ms ease`;
+    g.style.transition = `transform ${ms}ms ease-in-out`;
     g.style.transform = `translate(${nach[0]}px, ${nach[1]}px)`;
     if (!steht) setSteht(nach);
-  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, !!steht]);
+  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, ruheKiste?.x, ruheKiste?.y, ruheKiste?.b, ruheKiste?.h, gefuehrt, !!steht]);
   return (
     <svg ref={svg} className="brett-mausbahn" aria-hidden="true">
-      {(ziel || steht) && (
+      {gefuehrt?.leuchten.map((k, i) => <rect key={i} className="brett-leuchtet" x={k.x - 3} y={k.y - 3} width={k.b + 6} height={k.h + 6} rx={5} />)}
+      {(ziel || ruheKiste || gefuehrt || steht) && (
         <g ref={zeigt} className="brett-maus">
+          {f?.traegt && (
+            <foreignObject className="brett-traegt" x={-14} y={-34} width={240} height={60}>
+              <div dangerouslySetInnerHTML={{ __html: f.traegt }} />
+            </foreignObject>
+          )}
           {/* The arrow of the design (erklaeren, `#ptr`), its tip at the origin. */}
           <polygon points="0,0 0,16 4.5,12.5 7.5,19 10,18 7,11.5 12.5,11.5" />
         </g>

@@ -31,6 +31,8 @@ pub const MAX_PFEILE: usize = 200;
 pub const MAX_PUNKTE: usize = 2_000;
 /// Model coordinates of a `dreid` and the values of axes and sliders lie in `-MAX_WERT..=MAX_WERT`.
 pub const MAX_WERT: f64 = 1e9;
+/// An element ID named by `einsetzen` (IDs are short; the bound only keeps junk out).
+const MAX_EINSETZEN: usize = 80;
 /// What may stand between the two sides of a line; without `zeichen` it is `=`.
 pub const ZEICHEN: &[&str] = &[
     "=",
@@ -112,6 +114,11 @@ pub struct BrettRechenzeile {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ausfuehrlich: Option<bool>,
+    /// The ID of a side formula on the board (a `formel` or `rechnung` tile) that this line puts
+    /// in: the app's pointer shows it, takes it and drags it onto the place it replaces (0.8.34, E2).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub einsetzen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -351,6 +358,9 @@ pub(super) fn pruefe(form: &Form) -> Result<(), String> {
                     ));
                 }
                 text_opt(&format!("zeilen[{i}].warum"), &z.warum, MAX_WARUM)?;
+                if let Some(e) = &z.einsetzen {
+                    laenge(&format!("zeilen[{i}].einsetzen"), e, 1, MAX_EINSETZEN)?;
+                }
                 if let Some(h) = &z.herkunft {
                     block::pruefe_herkunft(&format!("zeilen[{i}].herkunft"), h)?;
                 }
