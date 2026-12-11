@@ -6,7 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import {
   baueKontaktbogen,
+  BAUM_MD_KLICK_SCRIPT,
   BAUM_ORDNER_AUFKLAPP_SCRIPT,
+  BAUM_PDF_KLICK_SCRIPT,
   CANVAS_PIXELCHECK_SCRIPT,
   erstelleBericht,
   FENSTER_ZIEH_PRUEF_SCRIPT,
@@ -208,5 +210,26 @@ test("F: klappeDateibaumAuf klappt verschachtelte Ordner rundenweise auf", async
   assert.equal(pausen, 2);
 });
 
+test("F: BAUM_PDF_KLICK_SCRIPT & BAUM_MD_KLICK_SCRIPT enthalten echte \\.pdf\\b und \\.md\\b ohne Backspace", () => {
+  for (const [script, erwartet] of [
+    [BAUM_PDF_KLICK_SCRIPT, "/\\.pdf\\b/i"],
+    [BAUM_MD_KLICK_SCRIPT, "/\\.md\\b/i"],
+  ]) {
+    assert.doesNotThrow(() => new Function(script));
+    assert.equal(script.includes("\x08"), false);
+    assert.equal(script.includes(erwartet), true);
+  }
 
+  const geklickt = [];
+  const knopf = (text) => ({ textContent: text, click: () => geklickt.push(text) });
+  const fakeDoc = {
+    querySelectorAll: () => [knopf("notiz-pdf"), knopf("blatt.pdfx"), knopf("blatt.pdf"), knopf("thema-md"), knopf("notiz.mdx"), knopf("notiz.md")],
+  };
+
+  const pdfRes = new Function("document", BAUM_PDF_KLICK_SCRIPT)(fakeDoc);
+  assert.deepEqual(pdfRes, { gesamt: 6, pdfGefunden: true });
+  const mdRes = new Function("document", BAUM_MD_KLICK_SCRIPT)(fakeDoc);
+  assert.equal(mdRes, true);
+  assert.deepEqual(geklickt, ["blatt.pdf", "notiz.md"]);
+});
 
