@@ -101,6 +101,7 @@
   flex-direction: column;
   gap: 1rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 .cw-stapel-eng {
@@ -108,6 +109,7 @@
   flex-direction: column;
   gap: 0.625rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 .cw-karte {
@@ -1575,6 +1577,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.625rem;
+  min-width: 0;
+  max-width: 100%;
   min-height: 32px;
   padding: 0.25rem 0.5rem;
   border-radius: 7px;
@@ -1712,6 +1716,8 @@
   grid-template-columns: minmax(0, 8fr) minmax(290px, 4fr);
   gap: 1rem;
   align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Echter App-Vollbild-Modus via Portal über der gesamten App (immer dunkles Glas-Theme) */
@@ -1796,7 +1802,7 @@
 
 @media (max-width: 960px) {
   .cw-c3d-hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1982,6 +1988,9 @@
 .cw-c3d-stage {
   position: relative;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border-radius: 12px;
   border: 1px solid var(--rule-stark);
   background: var(--paper);
@@ -1990,6 +1999,7 @@
 
 .cw-c3d-canvas {
   width: 100%;
+  max-width: 100%;
   height: auto;
   display: block;
   cursor: grab;
@@ -2158,11 +2168,13 @@
   grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr);
   gap: 1rem;
   align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 960px) {
   .cw-c3d-bottom-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2179,6 +2191,7 @@
 
 .cw-c3d-row-btn {
   width: 100%;
+  min-width: 0;
   padding: 0.625rem 0.75rem;
   border-radius: 10px;
   border: 1px solid var(--rule);
@@ -2204,6 +2217,8 @@
 }
 
 .cw-c3d-proto-row {
+  min-width: 0;
+  max-width: 100%;
   padding: 0.625rem 0.75rem;
   border-radius: 10px;
   border: 1px solid var(--rule);
@@ -2212,6 +2227,10 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 0.625rem;
+}
+
+.cw-c3d-proto-row > * {
+  min-width: 0;
 }
 
 .cw-c3d-proto-row.undone {

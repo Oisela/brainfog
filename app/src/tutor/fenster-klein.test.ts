@@ -105,6 +105,40 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(win.getComputedStyle(doc.querySelector(".hans-knopf-leise")!).marginLeft).toBe("auto");
   });
 
+  it("keeps the Tutor side-column textarea on its own full top row and hides collapsed columns & Hans figure at 800 × 900 px (AT1668)", () => {
+    const reiterCss = lies("../layout/reiter-links.css");
+    const win = new Window({ innerWidth: 800, innerHeight: 900 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `:root { --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --knopf-h: 44px; --knopf-h-klein: 32px; } ${css} ${reiterCss}`;
+    doc.head.appendChild(s);
+
+    // 1. Open Tutor side column at 800 px: textarea gets its own full top row above the icon strip.
+    doc.body.innerHTML =
+      `<div class="shell"><aside class="reiter-links"></aside><main class="hauptbereich"></main>` +
+      `<div class="hans-unten hans-seite"><button class="hans-spalte-knopf"></button>` +
+      `<section class="hans-leiste"><div class="hans-rechts"><div class="hans-ecke"><img class="hans-pose" alt="" /></div>` +
+      `<form class="hans-eingabe"><div class="hans-feld"><textarea></textarea><button class="hans-senden"></button></div></form></div></section></div></div>`;
+
+    const feldStil = win.getComputedStyle(doc.querySelector(".hans-feld")!);
+    const textStil = win.getComputedStyle(doc.querySelector(".hans-feld > textarea")!);
+    const sendenStil = win.getComputedStyle(doc.querySelector(".hans-senden")!);
+    const eckeStil = win.getComputedStyle(doc.querySelector(".hans-ecke")!);
+
+    expect(feldStil.flexWrap).toBe("wrap");
+    expect(feldStil.flexBasis).toBe("100%");
+    expect(feldStil.minWidth).toMatch(/^0(px)?$/);
+    expect(textStil.flexBasis).toBe("100%");
+    expect(textStil.order).toBe("-1");
+    expect(sendenStil.marginLeft).toBe("auto");
+    // Even if Hans is explicitly enabled, it stays hidden at <= 900 px split-screen so it covers nothing.
+    expect(eckeStil.display).toBe("none");
+
+    // 2. Collapsed Tutor column (e.g. Gehirn default at 800 px): inner bar is display:none so it cannot overflow past x = 800 px.
+    doc.querySelector(".hans-unten")!.classList.add("hans-spalte-zu");
+    expect(win.getComputedStyle(doc.querySelector(".hans-leiste")!).display).toBe("none");
+  });
+
   it("stacks the '+' menu cleanly above .wb-werkzeuge (#1711)", () => {
     const win = new Window({ innerWidth: 800, innerHeight: 700 });
     const doc = win.document;
