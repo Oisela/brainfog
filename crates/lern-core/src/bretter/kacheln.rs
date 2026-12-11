@@ -111,7 +111,7 @@ pub struct BrettRechenzeile {
     /// comes straight from the one before (Testfeld `lvl: 2`).
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub ausfuehrlich: bool,
+    pub ausfuehrlich: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
