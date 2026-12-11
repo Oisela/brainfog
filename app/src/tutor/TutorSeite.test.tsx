@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -273,5 +274,40 @@ describe("Seite Tutor (0.6, A1)", () => {
     root = createRoot(ziel);
     await act(async () => root.render(<TutorSeite />));
     expect(chat.zustand().angehalten).toBe(false);
+  });
+
+  it("positions .brett > .brett-hinweis below .wb-kopf and keeps .brett-eigen clickable above the board layer (#1760)", () => {
+    const tutorCss = readFileSync("src/tutor/tutor-seite.css", "utf8");
+    const brettCss = readFileSync("src/brett/brett.css", "utf8");
+    expect(tutorCss).toMatch(
+      /\.tutor-whiteboard\s+\.brett\s*>\s*\.brett-hinweis[^{]*\{[^}]*top:\s*calc\(var\(--s3\)\s*\+\s*var\(--wb-kopf-h[^;]*;\s*transform:\s*translateX\(-50%\);[^}]*z-index:\s*var\(--z-leiste\);/s,
+    );
+    expect(brettCss).toMatch(/\.brett-eigen\s*\{[^}]*z-index:\s*var\(--z-leiste\);[^}]*user-select:\s*text;/s);
+  });
+
+  it("discards an open invalid formula draft and its alert when emptying the board (#1760)", async () => {
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (befehl, args) =>
+      befehl === "brett_lesen"
+        ? { id: "B1", titel: "Gauß", elemente: [], fremde: [], verbindungen: [], gemeldet: [], schritte: [] }
+        : vorher(befehl, args),
+    );
+    try {
+      await act(async () => tutorBrett.setze(BRETT));
+      await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-raum")).not.toBeNull()));
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Formel (LaTeX)"]')!.click());
+      await act(async () => void ziel.querySelector(".brett-raum")!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+      const feld = ziel.querySelector<HTMLInputElement>(".brett-eigen")!;
+      feld.value = "\\frac{1";
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", cancelable: true })));
+      expect(ziel.querySelector(".brett > [role='alert']")?.textContent).toContain("lässt sich nicht setzen");
+      expect(ziel.querySelector<HTMLInputElement>(".brett-eigen")?.value).toBe("\\frac{1");
+
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[aria-label="Whiteboard leeren"]')!.click());
+      expect(ziel.querySelector(".brett-eigen")).toBeNull();
+      expect(ziel.querySelector(".brett > [role='alert']")).toBeNull();
+    } finally {
+      vi.mocked(invoke).mockImplementation(vorher);
+    }
   });
 });

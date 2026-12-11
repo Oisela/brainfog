@@ -164,6 +164,7 @@ function TeilZeile({
   onGeaendert,
   uebung,
   markiert,
+  teilTick,
 }: {
   blatt: Blatt;
   teil: BlattTeil;
@@ -173,6 +174,7 @@ function TeilZeile({
   uebung?: boolean;
   /** A jump from outside ("Übungen wiederholen") named this part: bring it into view. */
   markiert?: boolean;
+  teilTick?: number;
 }) {
   const [hilfe, setHilfe] = useState(uebung ?? false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -197,7 +199,7 @@ function TeilZeile({
     if (!markiert) return;
     zeile.current?.scrollIntoView?.({ block: "center" });
     zeile.current?.focus({ preventScroll: true });
-  }, [markiert]);
+  }, [markiert, teilTick]);
   return (
     <li
       className={markiert ? "teil-zeile teil-markiert" : "teil-zeile"}
@@ -328,6 +330,7 @@ function BlattOffen({
   onGeaendert,
   uebung,
   teil,
+  teilTick,
 }: {
   blatt: Blatt;
   titelVon: ReadonlyMap<string, string>;
@@ -335,6 +338,7 @@ function BlattOffen({
   onGeaendert: () => void;
   uebung: { nr: string } | null;
   teil?: string | null;
+  teilTick?: number;
 }) {
   const aendere = (teil: { titel?: string; abgabe?: string; abgabe_ab?: string }) =>
     blattSchreiben({ id: blatt.id, fach: blatt.fach, ...teil }).then(onGeaendert);
@@ -388,6 +392,7 @@ function BlattOffen({
               onGeaendert={onGeaendert}
               uebung={t.nr === uebung?.nr}
               markiert={t.nr === teil}
+              teilTick={teilTick}
             />
           ))}
         </ul>
@@ -511,6 +516,7 @@ export function Blaetter({
   onLektion,
   onGeaendert,
   teil,
+  teilTick = 0,
 }: {
   blaetter: readonly Blatt[];
   /** Topics of the subject so part chips show readable names instead of raw topic IDs. */
@@ -522,6 +528,7 @@ export function Blaetter({
   onGeaendert: () => void;
   /** The part (`nr`) of the open sheet a jump named. */
   teil?: string | null;
+  teilTick?: number;
 }) {
   const titelVon = themenNamen(themen);
   return (
@@ -549,6 +556,7 @@ export function Blaetter({
                 onLektion={onLektion}
                 onGeaendert={onGeaendert}
                 teil={offen === b.id ? teil : null}
+                teilTick={offen === b.id ? teilTick : 0}
               />
             ))}
           </ul>
@@ -567,6 +575,7 @@ function BlattKachel({
   onLektion,
   onGeaendert,
   teil,
+  teilTick = 0,
 }: {
   blatt: Blatt;
   titelVon: ReadonlyMap<string, string>;
@@ -576,8 +585,16 @@ function BlattKachel({
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   teil?: string | null;
+  teilTick?: number;
 }) {
   const { geheZu } = useNavigation();
+  const kachelRef = useRef<HTMLLIElement>(null);
+  const sprungRef = useRef(0);
+  useEffect(() => {
+    if (!offen || teil || teilTick <= 0 || sprungRef.current === teilTick) return;
+    sprungRef.current = teilTick;
+    kachelRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [offen, teil, teilTick]);
   const [pdf, setPdf] = useState<{
     datei: string;
     seite: number;
@@ -609,8 +626,10 @@ function BlattKachel({
   const f = blatt.frist;
   const nah = f !== null && f.tage >= 0 && f.tage <= 3;
   // The core names the part to go on with (`weiter`) and whether anything is done (`begonnen`).
+  // Only tasks solved alone count as finished, matching `tag.rs` (`b.allein`).
   const naechste = blatt.teile.find((t) => t.nr === blatt.weiter);
-  const stand = blatt.teile.length > 0 && !naechste ? "fertig" : blatt.begonnen ? "angefangen" : "offen";
+  const alleAllein = blatt.teile.length > 0 && blatt.allein === blatt.teile.length;
+  const stand = alleAllein ? "fertig" : blatt.begonnen ? "angefangen" : "offen";
   const link = blatt.link;
   const pdfQuelle = pdf?.quelle;
 
@@ -661,7 +680,7 @@ function BlattKachel({
   }
 
   return (
-    <li className={offen ? "blatt-raster-offen" : undefined}>
+    <li ref={kachelRef} className={offen ? "blatt-raster-offen" : undefined}>
       <article
         // "blatt-offen" is the opened sheet below (blatt.css); an untouched one must not take its grid.
         className={`blatt-kachel-karte blatt-${stand === "offen" ? "unberuehrt" : stand}`} data-testid="blatt-zeile">
@@ -733,7 +752,7 @@ function BlattKachel({
         {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
       </article>
       {offen && (
-        <BlattOffen blatt={blatt} titelVon={titelVon} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
+        <BlattOffen blatt={blatt} titelVon={titelVon} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} teilTick={teilTick} />
       )}
       {pdf && (
         <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>

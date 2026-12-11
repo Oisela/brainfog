@@ -728,3 +728,53 @@ describe("Home: Jahresplanung-Reset und KW-Auswahl (#1755)", () => {
     expect(abschnitt("home-woche").querySelector('section[aria-label="Jahresplanung"]')).toBeTruthy();
   });
 });
+
+describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
+  it("keeps [data-hier] on the first open posten of the week when Weiter is not a week posten", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.seite!.fortschritt!.wochen[0].faecher[0].posten = [
+      { id: "P-1", stand: "allein", abgehakt: true },
+      { id: "P-2", stand: "offen", abgehakt: false },
+    ];
+    // Weiter points to a sheet / non-posten target: P-2 stays marked [data-hier] in the week chain.
+    zustand.ziele.weiter = {
+      punkt_id: "B-9",
+      grund: "frist_nah",
+      titel: "Blatt 9",
+      erklaerung: "",
+      fach: "F-OP",
+      ziel: { art: "blatt", pruefung: "B-9" },
+    };
+    await zeige();
+    const hier = [...wurzel.querySelectorAll<HTMLElement>(".lk-licht[data-hier]")].map((l) => l.getAttribute("aria-label"));
+    expect(hier).toHaveLength(1);
+    expect(hier[0]).toContain("Energiefluktuationen");
+
+    // When all week posten are finished, no posten keeps [data-hier].
+    act(() => root!.unmount());
+    zustand.seite!.fortschritt!.wochen[0].faecher = [
+      { fach: "F-T3", soll_lerntage: 2.5, ist_lerntage: 2.5, posten: [{ id: "P-1", stand: "allein", abgehakt: true }, { id: "P-2", stand: "allein", abgehakt: true }] },
+      { fach: "F-T4", soll_lerntage: 0.5, ist_lerntage: 0.5, posten: [{ id: "P-4", stand: "allein", abgehakt: true }] },
+    ];
+    await zeige();
+    expect(wurzel.querySelectorAll(".lk-licht[data-hier]")).toHaveLength(0);
+  });
+
+  it("opens a past exam task from Lichterkette 'Zur Aufgabe →' with pruefung and nr", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.ziele["P-2"] = {
+      punkt_id: "P-2",
+      grund: "dein_tag",
+      titel: "Jänner-Prüfung, Aufgabe 1",
+      erklaerung: "",
+      fach: "F-T3",
+      ziel: { art: "posten", plan: "P", posten: "P-2", pruefung: "P-JAENNER", nr: "1" },
+    };
+    await zeige();
+    await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+    expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "P-JAENNER", nr: "1" }]);
+  });
+});

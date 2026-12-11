@@ -252,7 +252,17 @@ describe("Übungsblätter im Fach (0.8.21, A3)", () => {
   it("offers a quiet start on an untouched sheet and nothing on a finished one", async () => {
     const { wurzel, ende } = await zeige(
       <Blaetter
-        blaetter={[blatt({ id: "B1", begonnen: false }), blatt({ id: "B2", weiter: undefined })]}
+        blaetter={[
+          blatt({ id: "B1", begonnen: false }),
+          blatt({
+            id: "B2",
+            allein: 2,
+            hilfe: 0,
+            offen: 0,
+            weiter: undefined,
+            teile: [teil("1a", { stand: "allein" }), teil("1b", { stand: "allein" })],
+          }),
+        ]}
         offen={null}
         onOffen={() => {}}
         onLektion={() => {}}
@@ -264,6 +274,38 @@ describe("Übungsblätter im Fach (0.8.21, A3)", () => {
     expect(neu.textContent).not.toContain("Weitermachen");
     expect(fertig.classList.contains("blatt-fertig")).toBe(true);
     expect(fertig.querySelector("button.klein.primaer, .blatt-weiter")).toBeNull();
+    await ende();
+  });
+
+  it("does not mark a sheet with a mit-Hilfe task in cooldown as fertig, matching tag.rs (#1754)", async () => {
+    const { wurzel, ende } = await zeige(
+      <Blaetter
+        blaetter={[
+          blatt({
+            id: "B-QM",
+            allein: 3,
+            hilfe: 1,
+            offen: 0,
+            begonnen: true,
+            weiter: undefined,
+            teile: [
+              teil("1.1", { stand: "allein" }),
+              teil("1.2", { stand: "hilfe", wieder: false }),
+              teil("1.3", { stand: "allein" }),
+              teil("1.4", { stand: "allein" }),
+            ],
+          }),
+        ]}
+        offen={null}
+        onOffen={() => {}}
+        onLektion={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const karte = wurzel.querySelector<HTMLElement>('[data-testid="blatt-zeile"]')!;
+    expect(karte.classList.contains("blatt-fertig")).toBe(false);
+    expect(karte.classList.contains("blatt-angefangen")).toBe(true);
+    expect(karte.querySelector(".blatt-stand")?.textContent).toBe("4 Aufgaben · angefangen");
     await ende();
   });
 

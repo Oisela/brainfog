@@ -103,4 +103,27 @@ describe("Altpruefungen: setting a frame without a mock exam (FX3b)", () => {
       w.remove();
     }
   });
+
+  it("marks and scrolls to the targeted past exam when opened via blattZiel (#1754)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const root = createRoot(w);
+    try {
+      await act(async () => root.render(<Altpruefungen fachId="F" onProbe={() => {}} version={0} blattZiel="P2" zielTick={1} />));
+      const ziel = w.querySelector<HTMLElement>('[data-pruefung="P2"]')!;
+      expect(ziel).not.toBeNull();
+      expect(ziel.dataset.markiert).toBe("1");
+      expect(ziel.classList.contains("teil-markiert")).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      expect(scrollIntoView.mock.instances[0]).toBe(ziel);
+    } finally {
+      act(() => root.unmount());
+      Element.prototype.scrollIntoView = origScroll;
+      w.remove();
+    }
+  });
 });

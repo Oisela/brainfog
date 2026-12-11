@@ -180,7 +180,8 @@
   background: var(--sheet);
 }
 
-.tutor-whiteboard > .brett-hinweis {
+.tutor-whiteboard > .brett-hinweis,
+.tutor-whiteboard .brett > .brett-hinweis {
   left: auto;
   right: var(--s4);
   top: var(--s3);
@@ -1307,12 +1308,14 @@
 }
 /* A notice of the board stands centred below the tools, never behind the head (3. 12.). */
 .tutor-whiteboard > .brett-hinweis,
+.tutor-whiteboard .brett > .brett-hinweis,
 .tutor-whiteboard:not(.pdf-offen) > .brett-hinweis,
 .tutor-whiteboard.pdf-offen.pdf-rechts > .brett-hinweis,
-.tutor-whiteboard:has(> .wb-rand:not(:empty)) > .brett-hinweis {
+.tutor-whiteboard:has(> .wb-rand:not(:empty)) > .brett-hinweis,
+.tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)) > .brett-hinweis {
   left: 50%;
   right: auto;
-  top: calc(var(--s3) + var(--wb-kopf-h, 40px) + var(--s2));
+  top: calc(var(--s3) + var(--wb-kopf-h, calc(var(--knopf-h) + 2 * var(--s1) + 2px)) + var(--s2));
   transform: translateX(-50%);
   max-width: min(560px, 80%);
   z-index: var(--z-leiste);

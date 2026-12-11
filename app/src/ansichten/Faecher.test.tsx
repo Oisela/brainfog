@@ -2,13 +2,20 @@
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { faecherUebersicht, kapitelTitelSetzen, prioSetzen, themenTauschen, type AnschauenThema, type AppletZeile, type FachZeile, type Stufe } from "../api";
+import { altpruefungen, blaetter, faecherUebersicht, kapitelTitelSetzen, prioSetzen, themenTauschen, type AnschauenThema, type AppletZeile, type FachZeile, type Stufe } from "../api";
 import type { FachZiel, LernZiel } from "../layout/navigation";
 import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
-import { Faecher, FachAnsicht } from "./Faecher";
+import { aktiverPapierHex, hexZuRgb, kontrastVerhaeltnis } from "../einstellungen/darstellung";
+import { fachFarbe, Faecher, FachAnsicht } from "./Faecher";
 
-// Past exams load through Tauri; the list view itself is not tested here.
-vi.mock("./Altpruefungen", () => ({ Altpruefungen: () => <p>Altprüfungen-Liste</p> }));
+// Past exams load through Tauri; the list view itself is tested in Altpruefungen.rahmen.test.tsx.
+vi.mock("./Altpruefungen", () => ({
+  Altpruefungen: ({ blattZiel }: { blattZiel?: string | null }) => (
+    <p data-testid="altpruefungen-attrappe" data-blatt={blattZiel ?? ""}>
+      Altprüfungen-Liste
+    </p>
+  ),
+}));
 // The stage loads the applet through Tauri; here it only has to show which one was opened.
 vi.mock("../lernen/AppletBuehne", () => ({
   AppletBuehne: ({ appletKey, titel }: { appletKey: string; titel: string }) => (
@@ -824,5 +831,180 @@ describe("FachAnsicht: Bearbeiten, Priorität und Pause", () => {
     expect(wurzel.querySelector('[data-testid="fach-fristen"]')?.textContent).toContain("Blatt 9");
     vi.mocked(fristenLaden).mockResolvedValue([]);
     await ende();
+  });
+});
+
+describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759, #1754, #1736)", () => {
+  it("adjusts custom subject hex colors to >= 4.5:1 WCAG AA contrast in light and dark themes (#1759)", () => {
+    const altThema = document.documentElement.dataset.theme;
+    const kontrast = (a: string, b: string) => kontrastVerhaeltnis(hexZuRgb(a)!, hexZuRgb(b)!);
+    try {
+      for (const modus of ["hell", "dunkel"] as const) {
+        document.documentElement.dataset.theme = modus;
+        const papier = aktiverPapierHex(modus);
+        for (const farbe of ["#3a6ea5", "#4f8a5b"]) {
+          const angepasst = fachFarbe(0, farbe);
+          expect(kontrast(angepasst, papier)).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(fachFarbe(2, null)).toBe("var(--x3)");
+    } finally {
+      if (altThema === undefined) delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = altThema;
+    }
+  });
+
+  it("scrolls and focuses on repeated clicks on the same overview box and jumps to past exam tasks from blocks (#1736)", async () => {
+    blockDaten.liste = [
+      {
+        id: "T-GITTER",
+        titel: "Gitter",
+        kapitel: 1,
+        kapitel_titel: "Kristallstruktur",
+        nr: "1",
+        kaestchen: "sitzt",
+        stand: "allein",
+        aufgaben: [
+          {
+            herkunft: "altpruefung",
+            titel: "Prüfung März 2025, 1a",
+            lektion: null,
+            pruefung: "P1",
+            nr: "1a",
+            zweck: "koennen",
+            stand: "offen",
+            uebung: null,
+            angabe: null,
+            seite: null,
+          },
+        ],
+        skript: [],
+        whiteboards: [],
+        karten: 0,
+      } satisfies ThemenBlock,
+    ];
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { wurzel, ende } = await zeige(
+        <FachAnsicht fach={fach} index={0} start={{ fach: "F-E4" }} onZurueck={() => {}} onLernpfad={() => {}} onProbe={() => {}} version={0} />,
+      );
+      await act(async () => {});
+
+      const box = wurzel.querySelector<HTMLButtonElement>('[data-testid="kaestchen"]')!;
+      await act(async () => box.click());
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(wurzel.querySelector("#block-T-GITTER"));
+      expect(document.activeElement).toBe(wurzel.querySelector("#block-T-GITTER .fach-block-kopf"));
+
+      // Second click on the same box must scroll and focus again (#1736b).
+      (document.activeElement as HTMLElement)?.blur?.();
+      await act(async () => box.click());
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(wurzel.querySelector("#block-T-GITTER .fach-block-kopf"));
+
+      // Clicking the past exam task jumps to Aufgaben, marks 1a inside P1, and scrolls to it (#1736a).
+      scrollIntoView.mockClear();
+      await act(async () => knopf(wurzel, "Prüfung März 2025, 1a").click());
+      await act(async () => {});
+      expect([offenerReiter(wurzel), offenesMehr(wurzel)]).toEqual(["Mehr", "Aufgaben"]);
+      const zielTeil = wurzel.querySelector<HTMLElement>('[data-pruefung="P1"] [data-nr="1a"]')!;
+      expect(zielTeil).not.toBeNull();
+      expect(zielTeil.dataset.markiert).toBe("1");
+      expect(zielTeil.classList.contains("teil-markiert")).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      expect(scrollIntoView.mock.instances[0]).toBe(zielTeil);
+      await ende();
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+      blockDaten.liste = [];
+    }
+  });
+
+  it("opens and scrolls to the targeted sheet sub-task and routes untouched exams to Prüfung tab (#1736, #1754)", async () => {
+    vi.mocked(blaetter).mockResolvedValueOnce([
+      {
+        id: "B3",
+        titel: "Blatt 3",
+        fach: "F-E4",
+        abgabe: null,
+        abgabe_ab: null,
+        link: null,
+        zweck: "koennen",
+        frist: null,
+        teile: [
+          {
+            nr: "3.1",
+            titel: null,
+            punkte: 1,
+            abgabe: null,
+            abgabe_ab: null,
+            stand: "offen",
+            uebung: "offen",
+            zweck: "koennen",
+            am: null,
+            wieder: false,
+            themen: [],
+            quelle: null,
+            link: null,
+            hinweise: [],
+            lektionen: [],
+            notizen: [],
+            ansatz: null,
+          },
+        ],
+        allein: 0,
+        hilfe: 0,
+        offen: 1,
+        begonnen: false,
+        weiter: "3.1",
+      },
+    ]);
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { wurzel, ende } = await zeige(
+        <FachAnsicht fach={fach} index={0} start={{ fach: "F-E4", reiter: "aufgaben", blatt: "B3", nr: "3.1" }} onZurueck={() => {}} onLernpfad={() => {}} onProbe={() => {}} version={0} />,
+      );
+      await act(async () => {});
+      const teilEl = wurzel.querySelector<HTMLElement>('[data-testid="blaetter"] [data-testid="blatt-teil"][data-markiert="1"]')!;
+      expect(teilEl).not.toBeNull();
+      expect(teilEl.querySelector(".nr")?.textContent).toBe("3.1");
+      expect(teilEl.classList.contains("teil-markiert")).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      expect(scrollIntoView.mock.instances[0]).toBe(teilEl);
+      await ende();
+
+      // Untouched exam has teilaufgaben: null -> switches to Prüfung tab with blattZiel set (#1754c).
+      vi.mocked(altpruefungen).mockResolvedValueOnce({
+        pruefungen: [
+          {
+            id: "P-ALT1",
+            titel: "Jänner-Prüfung",
+            datum: "2026-01-20",
+            art: "pruefung",
+            dauer_min: 90,
+            max: 40,
+            unberuehrt: true,
+            teilaufgaben: null,
+          },
+        ],
+        heatmap: { familien: [], kapitel: [], ohne_familie_punkte: 0, ohne_familie_teilaufgaben: 0 },
+        vorschlag: null,
+        kaputt: [],
+        angaben: null,
+      });
+      const probe = await zeige(
+        <FachAnsicht fach={fach} index={0} start={{ fach: "F-E4", reiter: "aufgaben", blatt: "P-ALT1", nr: "1" }} onZurueck={() => {}} onLernpfad={() => {}} onProbe={() => {}} version={0} />,
+      );
+      await act(async () => {});
+      expect(offenerReiter(probe.wurzel)).toBe("Prüfung");
+      expect(probe.wurzel.querySelector('[data-testid="altpruefungen-attrappe"]')?.getAttribute("data-blatt")).toBe("P-ALT1");
+      await probe.ende();
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+    }
   });
 });

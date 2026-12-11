@@ -49,6 +49,85 @@ export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; farbe: str
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
+const HEX_KURZ_RE = /^#([0-9a-f]{3})$/i;
+
+/** Parses `#rgb`, `#rrggbb`, or `rgb(r, g, b)` into `[r, g, b]`. */
+export function hexZuRgb(farbe: string): [number, number, number] | null {
+  const s = farbe.trim();
+  const kurz = HEX_KURZ_RE.exec(s);
+  if (kurz) {
+    const [r, g, b] = kurz[1].split("").map((c) => parseInt(c + c, 16));
+    return [r, g, b];
+  }
+  if (HEX_RE.test(s)) {
+    return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/i.exec(s);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return null;
+}
+
+function rgbZuHex([r, g, b]: [number, number, number]): string {
+  return `#${[r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function relativeLuminanz([r, g, b]: [number, number, number]): number {
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+export function kontrastVerhaeltnis(c1: [number, number, number], c2: [number, number, number]): number {
+  const l1 = relativeLuminanz(c1);
+  const l2 = relativeLuminanz(c2);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/** Active `--paper` color for light or dark mode (reads CSS `--paper` when present, else preset table). */
+export function aktiverPapierHex(modus?: "hell" | "dunkel"): string {
+  const ds = typeof document !== "undefined" ? document.documentElement.dataset : undefined;
+  const m = modus ?? (ds?.theme === "dunkel" || ds?.theme === "hell" ? ds.theme : aufgeloestesThema(aktuell.thema));
+  if (typeof document !== "undefined") {
+    const css = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+    const rgb = css ? hexZuRgb(css) : null;
+    if (rgb && (m === "dunkel") === (relativeLuminanz(rgb) < 0.5)) return rgbZuHex(rgb);
+  }
+  if (m === "dunkel") {
+    const id = ds?.grundDunkel ?? aktuell.grundDunkel;
+    return (GRUND_DUNKEL.find((g) => g.id === id) ?? GRUND_DUNKEL[0]).farbe;
+  }
+  const id = ds?.grundHell ?? aktuell.grundHell;
+  return (GRUND_HELL.find((g) => g.id === id) ?? GRUND_HELL[0]).farbe;
+}
+
+/** Adjusts a custom hex color by lightening (on dark paper) or darkening (on light paper) to reach WCAG AA (`4.5:1`). */
+export function kontrastFarbe(farbe: string, grundHex = aktiverPapierHex(), minKontrast = 4.5): string {
+  const rgb = hexZuRgb(farbe);
+  const grund = hexZuRgb(grundHex);
+  if (!rgb || !grund) return farbe;
+  if (kontrastVerhaeltnis(rgb, grund) >= minKontrast) return rgbZuHex(rgb);
+  const ziel: [number, number, number] = relativeLuminanz(grund) < 0.5 ? [255, 255, 255] : [0, 0, 0];
+  let lo = 0;
+  let hi = 1;
+  let best = ziel;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    const kandidat: [number, number, number] = [
+      Math.round(rgb[0] + (ziel[0] - rgb[0]) * mid),
+      Math.round(rgb[1] + (ziel[1] - rgb[1]) * mid),
+      Math.round(rgb[2] + (ziel[2] - rgb[2]) * mid),
+    ];
+    if (kontrastVerhaeltnis(kandidat, grund) >= minKontrast) {
+      best = kandidat;
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return rgbZuHex(best);
+}
 
 /** Resolves a preset ID or custom `#rrggbb` to its concrete hex color for `modus`. */
 export function akzentHex(wert: string, modus: "hell" | "dunkel"): string {
@@ -60,11 +139,8 @@ export function akzentHex(wert: string, modus: "hell" | "dunkel"): string {
 
 /** High-contrast foreground (white or dark ink) for any `#rrggbb` accent background. */
 export function aufAkzent(hex: string): string {
-  const r = parseInt(hex.slice(1, 3), 16) / 255;
-  const g = parseInt(hex.slice(3, 5), 16) / 255;
-  const b = parseInt(hex.slice(5, 7), 16) / 255;
-  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const rgb = hexZuRgb(hex);
+  const lum = rgb ? relativeLuminanz(rgb) : 0;
   return lum > 0.34 ? "#16181a" : "#ffffff";
 }
 

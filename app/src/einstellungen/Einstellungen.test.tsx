@@ -509,4 +509,29 @@ describe("Einstellungen als Seiten", () => {
     expect(gewaehlt()).toBe("Über & Updates");
     expect(kopf().textContent).toBe("Änderungen werden sofort gespeichert");
   });
+
+  it("resets edit color mode and preview back to light defaults after Optik when resetting appearance (#1759)", async () => {
+    await zeige();
+    expect(gewaehlt()).toBe("Darstellung");
+
+    const optik = [...ziel.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Farbthema"] button')].find(
+      (b) => b.textContent?.includes("Optik"),
+    )!;
+    const modusKnoepfe = () => [...ziel.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Modus für Farben"] button')];
+    const vorschau = () => ziel.querySelector<HTMLElement>(".farben-vorschau")!;
+
+    await act(async () => optik.click());
+    expect(document.documentElement.dataset.theme).toBe("dunkel");
+    expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Dunkel")?.getAttribute("aria-pressed")).toBe("true");
+    expect(vorschau().textContent).toContain("Vorschau (Dunkel)");
+
+    const reset = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Darstellung zurücksetzen"),
+    )!;
+    await act(async () => reset.click());
+    expect(document.documentElement.dataset.theme).toBe("hell");
+    expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Hell")?.getAttribute("aria-pressed")).toBe("true");
+    expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Dunkel")?.getAttribute("aria-pressed")).toBe("false");
+    expect(vorschau().textContent).toContain("Vorschau (Hell)");
+  });
 });
