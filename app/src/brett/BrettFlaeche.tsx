@@ -24,7 +24,7 @@ import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -130,6 +130,7 @@ export function BrettFlaeche({
   const [gleitet, setGleitet] = useState(false);
   const [kisten, setKisten] = useState<Map<string, Kiste>>(new Map());
   const gerahmt = useRef<string | null>(null);
+  const wartetBlatt = useRef<string | null>(null);
   const gefahren = useRef(schritt);
   const geblickt = useRef<string | null>(null);
   const letzterBlock = useRef<string | null>(null);
@@ -354,6 +355,7 @@ export function BrettFlaeche({
   useEffect(() => () => waechst?.disconnect(), [waechst]);
   // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
   useLayoutEffect(() => {
+    let blattLaedt: MutationObserver | undefined;
     const messen = () => {
       const m = new Map<string, Kiste>();
       // A calculation or table still playing takes the room of all its lines, each as high as its
@@ -365,9 +367,11 @@ export function BrettFlaeche({
       };
       const fehlt = new Map(elemente.map((e) => [e.id, fehlen(e)]));
       const platz = new Map<string, Kiste>();
+      const knoten = new Map<string, HTMLElement>();
       for (const n of (welt.current?.children ?? []) as Iterable<HTMLElement>) {
         const id = n.dataset.id;
         if (!id) continue;
+        knoten.set(id, n);
         // Where the log has it: without the push it is drawn with.
         const [dx, dy] = geschoben.current.get(id) ?? [0, 0];
         // Nor with what a drag shows: after release the tile stays there until the new state comes,
@@ -418,14 +422,20 @@ export function BrettFlaeche({
       if (gerahmt.current !== bild && m.size > 0) {
         gerahmt.current = bild;
         gefahren.current = schritt;
-        // An exercise opens at its active (or first) solution sheet fitted to the viewport width, its last line in view (UI4, NO9c, WB2).
+        // An exercise opens at its active (or first) solution sheet fitted to the viewport width (UI4, NO9c, WB2).
+        // Prepared sheets already hold all tasks top-to-bottom (covered) and align at the top below the toolbar (AT1673);
+        // unprepared growing sheets align at the bottom where the last line was written.
         const p = !alsKarte ? plan.stand(stand.id) : null;
         const nr = aktuelleAufgabeNr(p);
         const blaetter = !alsKarte ? elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id)) : [];
         const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
         if (blatt) {
-          zeige([blatt.id], false, m, passeKachelUnten);
+          const k = knoten.get(blatt.id);
+          const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
+          wartetBlatt.current = k && !k.querySelector(".lb-titel") ? blatt.id : null;
+          zeige([blatt.id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
         } else {
+          wartetBlatt.current = null;
           // A lesson opens directly on its active explanation tile/step instead of zooming out to all future placeholders (WB2).
           const gespielt = !alsKarte ? abspiel.tafel(stand.id) : null;
           const aktiveTafel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt && m.has(e.id)) : undefined;
@@ -447,6 +457,25 @@ export function BrettFlaeche({
         gefahren.current = schritt;
         zumSchritt(true, m);
       }
+      // Loaded sheet settles final framing from its lines (any line with `schicht` -> top, ordinary lines only -> bottom).
+      const wBlatt = wartetBlatt.current ? knoten.get(wartetBlatt.current) : undefined;
+      if (wartetBlatt.current && wBlatt?.querySelector(".lb-titel")) {
+        const id = wartetBlatt.current;
+        const el = elemente.find((e) => e.id === id);
+        wartetBlatt.current = null;
+        if (folgt.current && m.has(id)) {
+          const vorbereitet = istVorbereitetesBlatt((el ?? {}) as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, wBlatt);
+          zeige([id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
+        }
+      } else if (wBlatt) {
+        // The loaded sheet can have the same size as its placeholder, or arrive after a failed first read.
+        blattLaedt?.disconnect();
+        blattLaedt = new MutationObserver(() => {
+          blattLaedt?.disconnect();
+          messen();
+        });
+        blattLaedt.observe(wBlatt, { childList: true });
+      }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.
       // Re-measuring (fonts, growing tile) keeps gliding smoothly instead of aborting an active transition.
@@ -461,6 +490,7 @@ export function BrettFlaeche({
       }
     };
     messen();
+    return () => blattLaedt?.disconnect();
   }, [elemente, schriften]);
 
   // Reframe once when the „Verdeckt“ cover mounts or moves after measuring, so it stays in view beside the PDF and at 1000 px (0.8, F5, point 1).

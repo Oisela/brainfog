@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { Window as HappyWindow } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrettStand } from "../../../../typen/BrettStand";
 import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
 import { LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
@@ -93,6 +95,120 @@ describe("Kachel loesungsblatt", () => {
   });
 
   const zeige = () => act(async () => root.render(<LoesungsblattKachel el={el} style={{ width: 600 }} />));
+
+  it.each([false, true])("AT1673: a prepared sheet loads at fixed size (camera moved: %s)", async (moved) => {
+    blatt.abschnitte[2].zeilen[0].verdeckt = true;
+    const stand = { id: "AT1673", titel: "Übung", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(849);
+    const cameraY = () => Number(/translate\([^,]+,\s*([^p]+)px\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
+    try {
+      act(() => root.render(<BrettFlaeche stand={stand} />));
+      expect(box.querySelector(".brett-loesungsblatt")?.getAttribute("aria-busy")).toBe("true");
+      expect(cameraY()).toBeLessThan(0);
+      if (moved) {
+        act(() => {
+          box.querySelector(".brett-loesungsblatt")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+        });
+      }
+      const beforeLoad = cameraY();
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-verdeckt")).not.toBeNull();
+      expect(cameraY()).toBeCloseTo(moved ? beforeLoad : KACHEL_RAND, 1);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it.each([false, true])("AT1673: a prepared sheet aligns to the top after a transient read error and reload (camera moved: %s)", async (moved) => {
+    const bereit = blatt;
+    bereit.abschnitte[2].zeilen[0].verdeckt = true;
+    blatt = undefined as unknown as Loesungsblatt;
+    const stand = { id: "AT1673-RETRY", titel: "Übung", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(849);
+    const cameraY = () => Number(/translate\([^,]+,\s*([^p]+)px\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
+    try {
+      act(() => root.render(<BrettFlaeche stand={stand} />));
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".brett-loesungsblatt")?.getAttribute("aria-busy")).toBeNull();
+      expect(box.querySelector(".brett-loesungsblatt")?.textContent).toContain("gibt es auf diesem Gerät nicht");
+      expect(cameraY()).toBeLessThan(0);
+      if (moved) {
+        act(() => {
+          box.querySelector(".brett-loesungsblatt")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+        });
+      }
+      const beforeReload = cameraY();
+      blatt = bereit;
+      await act(async () => verlauf!());
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-verdeckt")).not.toBeNull();
+      expect(cameraY()).toBeCloseTo(moved ? beforeReload : KACHEL_RAND, 1);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("AT1673: a tall growing sheet with aufgabe and only ordinary lines opens bottom-aligned", async () => {
+    blatt.abschnitte[0].aufgabe = "1";
+    const aufgabeEl: LoesungsblattEl = { ...el, aufgabe: "1", titel: "Aufgabe 1", angabe: "a) Frequenz bestimmen", b: 60, h: 85 };
+    const stand = { id: "AT1673-AUFGABE-UNVORB", titel: "Übung", elemente: [aufgabeEl], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1600);
+    const kam = () => {
+      const m = /translate\(([^,]+),\s*([^p]+)px\)\s*scale\(([^)]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+    };
+    try {
+      act(() => root.render(<BrettFlaeche stand={stand} />));
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-titel")).not.toBeNull();
+      expect(box.querySelector("[data-schicht], .lb-verdeckt")).toBeNull();
+      const { y, k } = kam();
+      expect(y).toBeLessThan(0);
+      expect(y + 1600 * k).toBeCloseTo(600 - KACHEL_RAND, 1);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("AT1673: a prepared sheet whose schicht lines are all uncovered still opens top-aligned", async () => {
+    blatt.abschnitte[0].aufgabe = "1";
+    blatt.abschnitte.forEach((a) => a.zeilen.forEach((z) => { z.schicht = "ansatz"; }));
+    const aufgabeEl: LoesungsblattEl = { ...el, aufgabe: "1", titel: "Aufgabe 1", angabe: "a) Frequenz bestimmen", b: 60, h: 85 };
+    const stand = { id: "AT1673-AUFGEDECKT", titel: "Übung", elemente: [aufgabeEl], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1600);
+    const cameraY = () => Number(/translate\([^,]+,\s*([^p]+)px\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
+    try {
+      act(() => root.render(<BrettFlaeche stand={stand} />));
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-verdeckt")).toBeNull();
+      expect(box.querySelector("[data-schicht]")).not.toBeNull();
+      expect(cameraY()).toBeCloseTo(KACHEL_RAND, 1);
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
   const q = <T extends Element = HTMLElement>(s: string) => box.querySelector<T>(s)!;
   const alle = (s: string) => [...box.querySelectorAll<HTMLElement>(s)];
 
