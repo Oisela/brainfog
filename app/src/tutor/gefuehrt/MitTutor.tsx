@@ -8,7 +8,6 @@ import { artVon, SITZUNGSARTEN } from "./arten";
 import { AUFWAND_TEXT } from "./aufwand";
 import { BudgetLink, zeitraumText } from "./BudgetLink";
 import { InfoKnopf } from "./InfoKnopf";
-import { useTutorStartZeigen } from "../frei/belegt";
 import { sitzungswahl } from "../sitzungswahl";
 import { FreiPanel } from "../frei/FreiPanel";
 import { freiSteuerung } from "../frei/steuerung";
@@ -136,8 +135,6 @@ export function Einstieg({
   onZu,
 }: EinstiegProps) {
   const stand = z.stand;
-  // Before a chat or a session the start card comes up from Hans' bar (UI-G-3).
-  useTutorStartZeigen(!imGespraech);
   return (
     <section className={imGespraech ? "ansicht gefuehrt tutor-start im-gespraech" : "ansicht gefuehrt tutor-start"} aria-labelledby="gefuehrt-titel">
       <div className="tutor-start-kopf">

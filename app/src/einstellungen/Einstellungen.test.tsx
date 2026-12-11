@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -378,9 +379,41 @@ describe("Einstellungen als Seiten", () => {
       expect(updateSection).not.toBeNull();
       expect(document.activeElement).toBe(updateSection);
       expect(scrollSpy).toHaveBeenCalled();
+
+      // When sections above #e-update expand asynchronously later, #e-update is re-scrolled into view (#1712).
+      const vorher = scrollSpy.mock.calls.length;
+      const spalten = ziel.querySelector(".einstellungen-spalten")!;
+      await act(async () => {
+        const spacer = document.createElement("div");
+        spacer.textContent = "Asynchron geladene Vault-Liste";
+        spalten.insertBefore(spacer, spalten.firstChild);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(scrollSpy.mock.calls.length).toBeGreaterThan(vorher);
+
+      // User scrolling cancels automatic adjustment immediately.
+      const vorRad = scrollSpy.mock.calls.length;
+      await act(async () => {
+        window.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        const spacer2 = document.createElement("div");
+        spacer2.textContent = "Weitere Änderung";
+        spalten.insertBefore(spacer2, spalten.firstChild);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(scrollSpy.mock.calls.length).toBe(vorRad);
     } finally {
       scrollSpy.mockRestore();
     }
+  });
+
+  it("uses dark scrim and shadow for Update-Pop-up-Vorschau in both light and dark modes (#1712)", () => {
+    const css = readFileSync("src/einstellungen/update-popup.css", "utf8");
+    const backdrop = /\.upv-backdrop\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+    const dialog = /\.upv-dialog\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+    expect(backdrop).toContain("rgba(0, 0, 0,");
+    expect(backdrop).not.toContain("--ink");
+    expect(dialog).toMatch(/box-shadow:[^;]*rgba\(0,\s*0,\s*0,/);
+    expect(dialog).not.toMatch(/box-shadow:[^;]*--ink/);
   });
 
   it("labels the search input with a label element without duplicate aria-label", async () => {

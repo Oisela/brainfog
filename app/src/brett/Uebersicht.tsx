@@ -637,47 +637,53 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
             )}
           </div>
           <span className="wb-kopf-trenner" aria-hidden="true" />
-          {!brett ? (
-            <span className="wb-kopf-leer gedaempft">Kein Whiteboard offen</span>
-          ) : (
-            <>
-              {aktuellerCortex && (
-                <>
-                  <span className="wb-kopf-cortex">{aktuellerCortex}</span>
-                  <span className="wb-kopf-schraeg" aria-hidden="true">
-                    /
+          <span className="wb-kopf-titelgruppe">
+            {!brett ? (
+              <span className="wb-kopf-leer gedaempft" title="Kein Whiteboard offen">
+                Kein Whiteboard offen
+              </span>
+            ) : (
+              <>
+                {aktuellerCortex && (
+                  <>
+                    <span className="wb-kopf-cortex" title={aktuellerCortex}>
+                      {aktuellerCortex}
+                    </span>
+                    <span className="wb-kopf-schraeg" aria-hidden="true">
+                      /
+                    </span>
+                  </>
+                )}
+                {umbenennen ? (
+                  <span className="wb-kopf-feld-huelle" data-wert={entwurf || " "}>
+                    <input
+                      ref={feldRef}
+                      className="wb-kopf-feld"
+                      size={1}
+                      aria-label="Name des Whiteboards"
+                      value={entwurf}
+                      onChange={(e) => setEntwurf(e.target.value)}
+                      onBlur={(e) => void speichere(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void speichere(e.currentTarget.value);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          abbruch();
+                        }
+                      }}
+                    />
                   </span>
-                </>
-              )}
-              {umbenennen ? (
-                <span className="wb-kopf-feld-huelle" data-wert={entwurf || " "}>
-                  <input
-                    ref={feldRef}
-                    className="wb-kopf-feld"
-                    size={1}
-                    aria-label="Name des Whiteboards"
-                    value={entwurf}
-                    onChange={(e) => setEntwurf(e.target.value)}
-                    onBlur={(e) => void speichere(e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void speichere(e.currentTarget.value);
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        abbruch();
-                      }
-                    }}
-                  />
-                </span>
-              ) : (
-                <button type="button" className="wb-kopf-name" title={`${titel}: umbenennen`} onClick={startUmbenennen}>
-                  {titel}
-                </button>
-              )}
-            </>
-          )}
+                ) : (
+                  <button type="button" className="wb-kopf-name" title={`${titel}: umbenennen`} onClick={startUmbenennen}>
+                    {titel}
+                  </button>
+                )}
+              </>
+            )}
+          </span>
         </div>
         {mitte}
         {/* The right end of the row: what fills the slot, then the view. */}

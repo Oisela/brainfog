@@ -20,6 +20,7 @@ const MIT_REMOTE: SyncStand = {
 
 let sync = MIT_REMOTE;
 let auto = true;
+let uncommitted: number | null = 0;
 let setzenFehler: string | null = null;
 const befehle: string[] = [];
 
@@ -33,7 +34,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       auto = args?.an === true;
       return auto;
     }
-    if (befehl === "backup_status") return { ordner: "C:/b", letztes: null, anzahl: 0, warnung: false, uncommitted: null };
+    if (befehl === "backup_status") return { ordner: "C:/b", letztes: null, anzahl: 0, warnung: false, uncommitted };
     if (befehl === "backups_liste") return [];
     if (befehl === "start_bericht") return null;
     if (befehl === "backup_jetzt") return { eintrag: { groesse: 100 }, uncommitted: 0, aufgeraeumt: 0 };
@@ -104,6 +105,7 @@ describe("SeiteDaten: Update und Backups", () => {
 
   beforeEach(() => {
     befehle.length = 0;
+    uncommitted = 0;
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
     root = createRoot(ziel);
@@ -204,5 +206,34 @@ describe("SeiteDaten: Update und Backups", () => {
     } finally {
       window.removeEventListener("lern-backup", handler);
     }
+  });
+
+  it("disables 'Jetzt sichern' with tooltip when vault is not a Git repository (#1712)", async () => {
+    uncommitted = null;
+    await act(async () =>
+      root.render(
+        <VaultContext.Provider
+          value={{
+            vault: { root: "C:/vault", id: "v1", schema: 1, device: "g", devices: ["g"], stats: {} },
+            wechsle: vi.fn(),
+            fehler: null,
+            setVault: vi.fn(),
+          }}
+        >
+          <SeiteDaten />
+        </VaultContext.Provider>,
+      ),
+    );
+    const sichernKnopf = Array.from(ziel.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Jetzt sichern"),
+    );
+    expect(sichernKnopf).toBeDefined();
+    expect(sichernKnopf!.disabled).toBe(true);
+    expect(sichernKnopf!.title).toContain("kein Git-Repository");
+
+    await act(async () => {
+      sichernKnopf!.click();
+    });
+    expect(befehle).not.toContain("backup_jetzt");
   });
 });

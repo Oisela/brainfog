@@ -178,6 +178,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.coach-wort {
+  white-space: nowrap;
+}
 .coach-meldung > * {
   flex: 0 1 auto;
 }

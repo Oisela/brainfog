@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoachZeile } from "./CoachZeile";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -105,5 +105,59 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
       act(() => subRoot.unmount());
       stil.remove();
     }
+  });
+
+  it("keeps space inside 'Das Wort „…“ stimmt' button inside Dateien (#1729)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/design/base.css", "src/schreiben/schreiben.css", "src/explorer/explorer.css"]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    el.className = "explorer-md";
+    const huelle = document.createElement("div");
+    huelle.className = "explorer-md-coach";
+    el.appendChild(huelle);
+    const subRoot = createRoot(huelle);
+    try {
+      await act(async () =>
+        subRoot.render(
+          <CoachZeile
+            stufe="woerter"
+            onStufe={() => {}}
+            zaehlung={ZAEHLUNG}
+            marken={null}
+            wort="Tippfehler"
+            onWortStimmt={() => {}}
+          />,
+        ),
+      );
+      const wortKnopf = huelle.querySelector<HTMLButtonElement>('[data-testid="coach-wort-stimmt"]')!;
+      expect(getComputedStyle(wortKnopf).display).toBe("inline-block");
+      expect(wortKnopf.textContent).toBe("Das Wort „Tippfehler“ stimmt");
+    } finally {
+      act(() => subRoot.unmount());
+      stil.remove();
+    }
+  });
+
+  it("renders mark count & jump hint as clickable button triggering onSpringe (#1729)", async () => {
+    const onSpringe = vi.fn();
+    await act(async () =>
+      root.render(
+        <CoachZeile
+          stufe="woerter"
+          onStufe={() => {}}
+          zaehlung={ZAEHLUNG}
+          marken={{ marken: [{ start: 0, end: 3, word: "dan", art: "wort", frage: "", right: "dann" }], wortliste: true, fehler: null }}
+          onSpringe={onSpringe}
+        />,
+      ),
+    );
+    const springen = el.querySelector<HTMLButtonElement>('[data-testid="coach-marken"]')!;
+    expect(springen.tagName).toBe("BUTTON");
+    expect(springen.type).toBe("button");
+    expect(springen.textContent).toContain("1 Marke, springen");
+    await act(async () => springen.click());
+    expect(onSpringe).toHaveBeenCalledTimes(1);
   });
 });

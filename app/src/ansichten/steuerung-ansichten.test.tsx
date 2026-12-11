@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Auswertung, FachZeile } from "../api";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import type { LektionKurz } from "../lernen/typen";
-import type { Schwaeche, SteuerLage } from "../steuerung/api";
+import type { Schwaeche, SteuerLage, SteuerZiel } from "../steuerung/api";
+import { gemischtQueue } from "../steuerung/gemischt";
 import { FachAnsicht } from "./Faecher";
 import { Probepruefung } from "./Probepruefung";
 
@@ -189,6 +190,22 @@ describe("Fach-Ansicht", () => {
     expect(v.wurzel.querySelector('[data-testid="alle-aufgaben"]')?.textContent).toContain("Anschlag");
     await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="gemischt-starten"]')!.click());
     expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2" });
+    await v.ende();
+  });
+
+  it("queues all remaining tasks when clicking 'Gemischt starten' (#1728)", async () => {
+    const zweite: SteuerZiel = { art: "lektion", lektion: "L1", titel: "Anschlag", thema: "T1", schritt: null, aufgabe: true };
+    stand.lage = lage({ uebungen: [uebung("L1", "Anschlag", null, false), uebung("L2", "Griff", null, false)] });
+    stand.jetzt = {
+      jetzt: { ziel: { art: "blatt", blatt: "B1", titel: "Blatt 2", fach: "F1", nr: null }, grund: "Abgabe morgen, 2 offen." },
+      gemischt: [AUFGABE, zweite],
+    };
+    const v = await zeige(ansicht([lektion("L1", "Anschlag"), lektion("L2", "Griff")]));
+    await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="jetzt-knopf"]')!.click());
+    await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="gemischt-starten"]')!.click());
+    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2" });
+    expect(gemischtQueue.zustand()).toEqual({ aktuell: AUFGABE, rest: [zweite] });
+    gemischtQueue.leere();
     await v.ende();
   });
 });

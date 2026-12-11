@@ -104,4 +104,50 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(win.getComputedStyle(doc.querySelector(".hans-knoepfe")!).justifyContent).toBe("flex-start");
     expect(win.getComputedStyle(doc.querySelector(".hans-knopf-leise")!).marginLeft).toBe("auto");
   });
+
+  it("stacks the '+' menu cleanly above .wb-werkzeuge (#1711)", () => {
+    const win = new Window({ innerWidth: 800, innerHeight: 700 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `:root { --z-leiste: 2; --z-schwebend: 30; } ${css}`;
+    doc.head.appendChild(s);
+    doc.body.innerHTML =
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf"><div class="wb-kopf-teil"><div class="wb-kopf-start"><div class="wb-kopf-menue"></div></div></div><div class="wb-werkzeuge"></div></div></div></div>`;
+
+    const kopf = win.getComputedStyle(doc.querySelector(".wb-kopf")!);
+    const menue = win.getComputedStyle(doc.querySelector(".wb-kopf-menue")!);
+    const werkzeuge = win.getComputedStyle(doc.querySelector(".wb-werkzeuge")!);
+    expect(Number(kopf.zIndex)).toBe(30);
+    expect(Number(menue.zIndex)).toBeGreaterThan(Number(werkzeuge.zIndex));
+  });
+
+  it("truncates long titles inside .wb-kopf-titelgruppe and keeps exercise controls non-overlapping (#1723)", () => {
+    const win = new Window({ innerWidth: 700, innerHeight: 800 });
+    const doc = win.document;
+    const s = doc.createElement("style");
+    s.textContent = `${css}`;
+    doc.head.appendChild(s);
+    doc.body.innerHTML =
+      `<div class="shell"><div class="tutor-whiteboard"><div class="wb-kopf">` +
+      `<div class="wb-kopf-teil"><span class="wb-kopf-titelgruppe"><span class="wb-kopf-cortex">Optik</span><button class="wb-kopf-name">Langer Übungstitel</button></span></div>` +
+      `<div class="wb-werkzeuge"></div>` +
+      `<div class="wb-kopf-rechts"><button class="uebung-zeitdruck">Zeitdruck</button><button class="uebung-von-vorn">Von vorn</button></div>` +
+      `</div></div></div>`;
+
+    const gruppe = win.getComputedStyle(doc.querySelector(".wb-kopf-titelgruppe")!);
+    const name = win.getComputedStyle(doc.querySelector(".wb-kopf-name")!);
+    const cortex = win.getComputedStyle(doc.querySelector(".wb-kopf-cortex")!);
+    const rechts = win.getComputedStyle(doc.querySelector(".wb-kopf-rechts")!);
+    expect(gruppe.minWidth).toBe("0");
+    expect(gruppe.overflow).toBe("hidden");
+    expect(name.minWidth).toBe("0");
+    expect(name.textOverflow).toBe("ellipsis");
+    expect(cortex.textOverflow).toBe("ellipsis");
+    expect(rechts.minWidth).toBe("0");
+    expect(rechts.flexWrap).toBe("wrap");
+
+    const tutorCss = lies("./tutor-seite.css");
+    expect(tutorCss).toContain("@container wb (max-width: 1240px)");
+    expect(tutorCss).toContain("@container wb (max-width: 1460px)");
+  });
 });

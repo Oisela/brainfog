@@ -77,12 +77,14 @@ function Aktion({
   titel,
   laeuftTitel,
   disabled,
+  title,
   aus,
   danach,
 }: {
   titel: string;
   laeuftTitel: string;
   disabled?: boolean;
+  title?: string;
   aus: () => Promise<Meldung>;
   danach: () => void;
 }) {
@@ -103,7 +105,7 @@ function Aktion({
   }
   return (
     <div className="aktion">
-      <button type="button" disabled={disabled || laeuft} onClick={() => void los()}>
+      <button type="button" disabled={disabled || laeuft} title={title} onClick={() => void los()}>
         {laeuft ? laeuftTitel : titel}
       </button>
       <p className={ergebnis?.fehler ? "klein fehler" : "klein erfolg"} aria-live="polite">
@@ -121,6 +123,15 @@ export function Zustand<T>({ stand, kind }: { stand: Laden<T>; kind: (wert: T) =
 
 export function BackupAbschnitt() {
   const [stand, neu] = useLaden(backupStatus);
+  const keinGit = stand.art === "da" && stand.wert.uncommitted === null;
+  const kann = stand.art === "da" && !keinGit;
+  const grund = keinGit
+    ? "Der Vault ist noch kein Git-Repository. Backups brauchen eins."
+    : stand.art === "laedt"
+      ? "Backup-Status wird gelesen …"
+      : stand.art === "fehler"
+        ? stand.text
+        : undefined;
   return (
     <section aria-labelledby="h-backup">
       <h2 id="h-backup">
@@ -135,6 +146,8 @@ export function BackupAbschnitt() {
       <Aktion
         titel="Jetzt sichern"
         laeuftTitel="Sichert …"
+        disabled={!kann}
+        title={grund}
         aus={async () => {
           const res = await backupJetzt();
           window.dispatchEvent(new Event("lern-backup"));
@@ -148,7 +161,8 @@ export function BackupAbschnitt() {
 
 export function SyncAbschnitt() {
   const [stand, neu] = useLaden(syncStatus);
-  const kann = stand.art === "da" && syncMeldung(stand.wert).kannSyncen;
+  const meldung = stand.art === "da" ? syncMeldung(stand.wert) : null;
+  const kann = !!meldung?.kannSyncen;
   return (
     <section aria-labelledby="h-sync">
       <h2 id="h-sync">
@@ -165,6 +179,7 @@ export function SyncAbschnitt() {
         titel="Jetzt abgleichen"
         laeuftTitel="Gleicht ab …"
         disabled={!kann}
+        title={meldung && !meldung.kannSyncen ? meldung.text : undefined}
         aus={async () => syncErgebnisText(await syncJetzt())}
         danach={neu}
       />

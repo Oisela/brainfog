@@ -39,6 +39,9 @@
   max-width: calc(100% - 2 * var(--s4));
   pointer-events: none;
 }
+.wb-kopf:has(.wb-kopf-menue) {
+  z-index: var(--z-schwebend);
+}
 .wb-kopf > * {
   pointer-events: auto;
   box-sizing: border-box;
@@ -54,6 +57,15 @@
   align-items: center;
   gap: var(--s2);
   padding: var(--s1) var(--s3) var(--s1) var(--s2);
+}
+.wb-kopf-titelgruppe {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 /* Before a board is there, nothing stands in the view controls. */
 .wb-kopf-ansicht:empty {
@@ -81,6 +93,7 @@
   display: none;
 }
 .wb-kopf-symbol {
+  flex: none;
   min-width: var(--knopf-h);
   padding: 0;
   border-color: transparent;
@@ -98,6 +111,15 @@
   color: var(--muted);
   white-space: nowrap;
 }
+.wb-kopf-cortex {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-kopf-schraeg {
+  flex: none;
+}
 .wb-kopf-name {
   min-height: var(--knopf-h);
   padding: 0 var(--s2);
@@ -107,14 +129,20 @@
   color: var(--ink);
   white-space: nowrap;
   /* A long name gives way, so the row never leaves the board; its `title` has all of it. */
-  flex-shrink: 1;
-  min-width: 3em;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .wb-kopf-leer {
   padding: 0 var(--s2);
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Rename input matches .wb-kopf-name in size/height and auto-grows rightward as you type (4. 12.). */
 .wb-kopf-feld-huelle {
@@ -830,12 +858,13 @@
 .wb-kopf-start {
   position: relative;
   display: flex;
+  flex: none;
 }
 .wb-kopf-menue {
   position: absolute;
   top: calc(100% + var(--s3));
   left: 0;
-  z-index: var(--z-leiste);
+  z-index: var(--z-schwebend);
   display: grid;
   grid-template-columns: repeat(3, 6rem);
   gap: var(--s1);
@@ -901,6 +930,9 @@
   grid-column: 1;
   grid-row: 1;
   justify-self: start;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
 }
 .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
   grid-column: 2;
@@ -913,10 +945,17 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: var(--s1);
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   background: none;
   border: 0;
+}
+.wb-kopf-rechts > button {
+  flex: none;
+  white-space: nowrap;
 }
 /* The groups inside it are the pills the head's own children are. */
 .wb-kopf-rechts > .wb-kopf-teil {
@@ -1202,7 +1241,7 @@
   .tutor-whiteboard > .wb-kopf,
   .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
   .tutor-whiteboard.pdf-offen > .wb-kopf {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
     row-gap: var(--s1);
   }
   .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
@@ -1210,6 +1249,40 @@
     grid-row: 1;
   }
   .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+@container wb (max-width: 1240px) {
+  .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf {
+    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
+    row-gap: var(--s1);
+  }
+  .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-kopf-rechts {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-werkzeuge {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+@container wb (max-width: 1460px) {
+  .tutor-whiteboard.pdf-offen > .wb-kopf {
+    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
+    row-gap: var(--s1);
+  }
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-werkzeuge {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: center;
