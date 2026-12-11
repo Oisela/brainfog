@@ -2,8 +2,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { Datei } from "../../../typen/Datei";
 import type { VerweisZiel } from "../api";
 import { istAnhangPfad, type BildLader } from "../bild/bild";
+import { BildKontext } from "../bild/BildDialog";
+import { obersterDialog } from "../design/Dialog";
 import { fensterSchliesst, notizOeffnen, offenesSchreiben } from "../ansichten/notiz-offen";
 import { notizSpeicher, type NotizSpeicher, type SpeicherZustand } from "../ansichten/notiz-speicher";
+import { Markdown } from "../markdown/Markdown";
 import { NameFeld } from "../notizen/NotizBaum";
 import type { EditorGriff } from "../notizen/SeitenEditor";
 import { Zeichen } from "../notizen/Zeichen";
@@ -89,6 +92,9 @@ export function MdDatei({
   kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void> };
 }) {
   const [text, setText] = useState<string | null>(null);
+  const [inhalt, setInhalt] = useState("");
+  const [lesen, setLesen] = useState(false);
+  const [quelltext, setQuelltext] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const kachelRef = useRef(kachel);
@@ -106,6 +112,14 @@ export function MdDatei({
   const pfad = useRef(datei.pfad);
   pfad.current = datei.pfad;
   const ziele = useMemo(() => dateiVerweisZiele(dateien), [dateien]);
+  const titelVon = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const z of ziele) {
+      m.set(z.id.toUpperCase(), z.titel);
+      m.set(z.link.toUpperCase(), z.titel);
+    }
+    return (ziel: string) => m.get(ziel.toUpperCase());
+  }, [ziele]);
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
   // The writing coach in every Markdown file (8. 12.), the same as in "Schreiben" with „Auftrag“
   // and „Üben“ (NO10): the assignment hangs on the file's fixed ID, so renaming keeps it.
@@ -187,6 +201,7 @@ export function MdDatei({
         });
         // Closing the window tears nothing down: registered, the last words are still written.
         schliesse = notizOeffnen(schluessel, speicher.current);
+        setInhalt(t);
         setText(t);
       },
       (e) => lebt && setFehler(String(e)),
@@ -209,10 +224,22 @@ export function MdDatei({
     void speicher.current?.sofort();
   }
 
+  useEffect(() => {
+    if (!lesen) return;
+    function onTaste(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented || obersterDialog()) return;
+      e.preventDefault();
+      setLesen(false);
+    }
+    window.addEventListener("keydown", onTaste);
+    return () => window.removeEventListener("keydown", onTaste);
+  }, [lesen]);
+
   /** Through the editor, so that Ctrl+Z brings the own text back. */
   function andereFassung() {
     if (konflikt === null) return;
     bekannt.current = konflikt;
+    setInhalt(konflikt);
     griff.current?.setzeText(konflikt);
     setKonflikt(null);
   }
@@ -245,6 +272,44 @@ export function MdDatei({
               {WORT[zustand]}
             </span>
           )}
+          {text !== null && (
+            <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
+              <button
+                type="button"
+                aria-pressed={!lesen && !quelltext}
+                data-testid="md-schreiben"
+                onClick={() => {
+                  setLesen(false);
+                  setQuelltext(false);
+                }}
+              >
+                Schreiben
+              </button>
+              <button
+                type="button"
+                aria-pressed={lesen}
+                data-testid="md-lesen"
+                onClick={() => setLesen((l) => !l)}
+              >
+                Lesen
+              </button>
+              <button
+                type="button"
+                aria-pressed={!lesen && quelltext}
+                data-testid="md-quelltext"
+                onClick={() => {
+                  if (lesen) {
+                    setLesen(false);
+                    setQuelltext(true);
+                  } else {
+                    setQuelltext((q) => !q);
+                  }
+                }}
+              >
+                Quelltext
+              </button>
+            </span>
+          )}
         </header>
       )}
       {konflikt !== null ? (
@@ -269,22 +334,41 @@ export function MdDatei({
         </p>
       )}
       {text !== null && (
-        <Suspense fallback={null}>
-          <SeitenEditor
-            anfang={text}
-            eigeneId={datei.kennung}
-            bereich={name}
-            ziele={() => ziele}
-            zieleStand={ziele}
-            onLink={folge}
-            bildLader={bildLader}
-            onAendern={(t) => speicher.current?.aendern(t)}
-            onSpeichern={() => void speicher.current?.sofort()}
-            bearbeitet={kachel?.bearbeitet}
-            griff={griff}
-            erweiterungen={kachel ? undefined : coach.erweiterungen}
-          />
-        </Suspense>
+        <>
+          <div className="explorer-md-editor" hidden={lesen}>
+            <Suspense fallback={null}>
+              <SeitenEditor
+                anfang={text}
+                eigeneId={datei.kennung}
+                bereich={name}
+                ziele={() => ziele}
+                zieleStand={ziele}
+                onLink={folge}
+                bildLader={bildLader}
+                quelltext={quelltext}
+                onAendern={(t) => {
+                  setInhalt(t);
+                  speicher.current?.aendern(t);
+                }}
+                onSpeichern={() => void speicher.current?.sofort()}
+                bearbeitet={kachel?.bearbeitet}
+                griff={griff}
+                erweiterungen={kachel ? undefined : coach.erweiterungen}
+              />
+            </Suspense>
+          </div>
+          {lesen && (
+            <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
+              {inhalt.trim() === "" ? (
+                <p className="klein gedaempft">Diese Datei ist noch leer.</p>
+              ) : (
+                <BildKontext.Provider value={bildLader}>
+                  <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
+                </BildKontext.Provider>
+              )}
+            </div>
+          )}
+        </>
       )}
       {!kachel && text !== null && (
         <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">

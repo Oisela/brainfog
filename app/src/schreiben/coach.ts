@@ -250,6 +250,8 @@ export function coach(
   meldeWort: (wort: string | null) => void = () => {},
   /** His Ja or Nein to a word move (SW1), for the log, in every stage. */
   meldeWortVorschlag: (wort: string, angenommen: boolean) => void = () => {},
+  /** Why saving „Das Wort stimmt“ failed, or `null` when clear. */
+  meldeWortFehler: (fehler: string | null) => void = () => {},
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -260,6 +262,7 @@ export function coach(
     rep: Reparatur | null = null;
     idle = false;
     beschaeftigt = false;
+    wortLauf: Promise<void> | null = null;
     nr = 0;
     uhr = 0;
     ruhe = 0;
@@ -338,6 +341,8 @@ export function coach(
 
     async pruefe() {
       const nr = ++this.nr;
+      if (this.wortLauf) await this.wortLauf;
+      if (nr !== this.nr || aktiv !== this) return;
       if (aus()) {
         this.view.dispatch({ effects: this.marken([], "") });
         melde(null);
@@ -407,7 +412,7 @@ export function coach(
      * Strg+Z. Whether it changed anything; the changed text is checked anew after the next pause.
      */
     setzeEin(marken: readonly SchreibMarke[], text: string): boolean {
-      if (stufe !== "schnell" || this.rep || this.ueberLaeuft || this.text !== text) return false;
+      if (stufe !== "schnell" || this.rep || this.wortLauf || this.ueberLaeuft || this.text !== text) return false;
       const sel = this.view.state.selection.main;
       const geaendert: { from: number; to: number }[] = [];
       this.view.state.field(schnellFeld).between(0, text.length, (from, to) => void geaendert.push({ from, to }));
@@ -477,6 +482,7 @@ export function coach(
     async springe(nochmal: boolean) {
       if (this.beschaeftigt) return;
       this.beschaeftigt = true;
+      meldeWortFehler(null);
       try {
         const text = this.text;
         const sel = this.view.state.selection.main;
@@ -736,17 +742,30 @@ export function coach(
       const r = this.rep;
       if (!r || r.art !== "wort" || this.beschaeftigt) return;
       this.beschaeftigt = true;
+      meldeWortFehler(null);
+      const wort = reparaturText(r, this.text);
+      const lauf = schreibenEigenesWort(wort, true);
+      this.wortLauf = lauf;
       try {
-        await schreibenEigenesWort(reparaturText(r, this.text), true);
-        if (this.rep !== r) return;
-        this.rep = null;
-        this.view.dispatch({
-          selection: { anchor: Math.min(heimNach(r, reparaturText(r, this.text).length), this.view.state.doc.length) },
-          effects: setzeTipp.of(null),
-        });
-        this.plane(true);
-      } catch {
-        // Not saved: the mark stays, he can press again.
+        try {
+          await lauf;
+        } catch (err) {
+          // Not saved: the mark stays, he can press again; tell the line why.
+          meldeWortFehler(String(err));
+          return;
+        } finally {
+          if (this.wortLauf === lauf) this.wortLauf = null;
+        }
+        if (this.rep === r) {
+          this.rep = null;
+          this.view.dispatch({
+            selection: { anchor: Math.min(heimNach(r, wort.length), this.view.state.doc.length) },
+            effects: setzeTipp.of(null),
+          });
+        }
+        clearTimeout(this.uhr);
+        if (!this.rep) await this.pruefe();
+        else this.plane(true);
       } finally {
         this.beschaeftigt = false;
       }
@@ -828,6 +847,7 @@ export function coach(
     },
     setzeStufe(s) {
       stufe = s;
+      meldeWortFehler(null);
       const c = aktiv;
       if (!c) return;
       c.rep = null;

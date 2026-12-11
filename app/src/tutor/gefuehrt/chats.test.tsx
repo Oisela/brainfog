@@ -220,4 +220,27 @@ describe("frühere Chats auf der Seite Tutor", () => {
     expect(ort.textContent).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
     expect(ort.textContent).not.toContain("schlecht markiert");
   });
+
+  it("zeigt Wunschfeld und Schließen auch bei bestehendem freien Chat nach /sitzung-lernen und /sitzung (#1741)", async () => {
+    hinten.verlauf = [FRAGE];
+    sitzungswahl.setze(null);
+    await zeige();
+    expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
+
+    await act(async () => sitzungswahl.setze("lehren"));
+    expect(ort.textContent).toContain("Eine Anordnung.");
+    expect(ort.querySelector("form.gefuehrt-wunsch")).not.toBeNull();
+    expect(knopf("Lernen").getAttribute("aria-pressed")).toBe("true");
+    expect(ort.textContent).toContain("Was willst du lernen?");
+    expect(knopf("+ Neuer Chat")).toBeDefined();
+    expect(knopf("Schließen")).toBeDefined();
+    expect(ort.textContent).not.toContain("Frühere Sitzungen");
+
+    await act(async () => sitzungswahl.setze("alle"));
+    expect(ort.querySelector("form.gefuehrt-wunsch")).not.toBeNull();
+    expect(knopf("Schließen")).toBeDefined();
+
+    await klick("Schließen");
+    expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
+  });
 });

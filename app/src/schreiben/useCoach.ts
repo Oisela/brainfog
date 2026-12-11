@@ -30,8 +30,9 @@ export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optio
   const [ki, setKi] = useState<KiStand | null>(null);
   const [ueber, setUeber] = useState<UeberStand | null>(null);
   const [wort, setWort] = useState<string | null>(null);
+  const [wortFehler, setWortFehler] = useState<string | null>(null);
   const [steuerung] = useState<CoachSteuerung>(() =>
-    coach(stufe, setMarken, setKi, setUeber, meldeFehler, setWort, meldeWortVorschlag),
+    coach(stufe, setMarken, setKi, setUeber, meldeFehler, setWort, meldeWortVorschlag, setWortFehler),
   );
   const erweiterungen = useMemo<Extension[]>(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
 
@@ -71,6 +72,7 @@ export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optio
       ki,
       ueber,
       wort,
+      wortFehler,
       onWortStimmt: () => void steuerung.wortStimmt(),
       onSpringe: () => void steuerung.springe(),
     },

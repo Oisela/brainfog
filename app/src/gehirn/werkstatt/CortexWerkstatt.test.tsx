@@ -5,6 +5,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CortexWerkstatt } from "./CortexWerkstatt";
+import { EINSTELLUNGEN_EN } from "../../einstellungen/appSprache";
+import { SEITEN } from "../../einstellungen/seiten";
 import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import * as kalibrierungStore from "./kalibrierungStore";
 import {
@@ -612,6 +614,28 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/\.cw-banner\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
     expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner-zeile\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
     expect(css).toMatch(/@media\s*\(max-width:\s*1100px\)\s*\{[\s\S]*?\.cw-banner\s*\{[^}]*flex-direction:\s*column;/s);
+
+    // 4. G1-G6-Karten brechen lange cxBezug-Pillen sauber um (#1764)
+    expect(css).toMatch(/\.cw-g-oben\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.cw-g-oben\s*>\s*\.cw-pille[^{]*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;[^}]*flex-shrink:\s*1;/s);
+  });
+
+  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter ohne Flowchart-Versprechen und formatiert Curator-Status deutsch (#1764)", async () => {
+    const werkstattSeite = SEITEN.find((s) => s.id === "werkstatt")!;
+    expect(werkstattSeite.kurz).not.toContain("Flowchart");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).not.toContain("Flowchart");
+
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    const beschreibung = host.querySelector(".cw-kopfzeile p")?.textContent ?? "";
+    expect(beschreibung).not.toContain("Aufklappbarer Schritt-für-Schritt-Flowchart");
+    expect(beschreibung).toContain("Gehirn → Flowchart");
+
+    await klickText(/Curator-Test/);
+    await klickText(/^In Cortex übernehmen$/);
+    expect(host.querySelector(".cw-erledigt-zeile")?.textContent).toContain("(übernommen)");
+    expect(host.querySelector(".cw-erledigt-zeile")?.textContent).not.toContain("(uebernommen)");
   });
 
   it("stapelt 3D-Gehirn-Grids bei <= 960 px sauber einspaltig ohne waagrechten Überlauf (800 px Split-Screen, AT1668)", () => {

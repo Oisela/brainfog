@@ -35,13 +35,18 @@
 .wb-kachel-gruppe:has(.wb-loeschen) {
   flex-wrap: wrap;
 }
-/* Inline delete confirmation right on the row, never colliding with the title. */
+.wb-uebersicht .wb-kachel-gruppe:has(.wb-loeschen) .wb-kachel {
+  flex: 1 1 auto;
+  min-width: min(100%, 12rem);
+}
+/* Inline delete confirmation cleanly on its own line below the row, never colliding with title or date. */
 .wb-loeschen {
-  flex: none;
-  margin-left: auto;
-  display: inline-flex;
+  flex: 1 0 100%;
+  margin-left: 0;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--s1);
   max-width: 100%;
 }

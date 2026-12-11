@@ -6,6 +6,7 @@ import * as api from "../api";
 import type { FachZeile, PruefungKurz } from "../api";
 import * as fachApi from "./fachApi";
 import { FachPruefung } from "./FachPruefung";
+import { FachKopf } from "./FachThemen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -133,8 +134,9 @@ describe("Reiter Prüfung (0.8.20, S5)", () => {
     expect(onProbe).toHaveBeenCalledWith(expect.objectContaining({ art: "neu", pruefung: aufgespart }));
   });
 
-  it("adds a deadline under Anmeldung, preset with the subject", async () => {
-    await act(async () => root.render(<FachPruefung fach={FACH} onGeaendert={vi.fn()} onProbe={vi.fn()} version={0} />));
+  it("adds a deadline under Anmeldung, preset with the subject, and triggers live head refresh (#1743)", async () => {
+    const onGeaendert = vi.fn();
+    await act(async () => root.render(<FachPruefung fach={FACH} onGeaendert={onGeaendert} onProbe={vi.fn()} version={0} />));
     await act(async () => {});
     const anmeldung = wurzel.querySelector('[data-testid="anmeldung"]')!;
     await act(async () => [...anmeldung.querySelectorAll("button")].find((b) => b.textContent === "+ Frist")!.click());
@@ -148,5 +150,19 @@ describe("Reiter Prüfung (0.8.20, S5)", () => {
     await act(async () => feld.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(api.todoAnlegen).toHaveBeenCalledWith("Prüfung anmelden", "2027-01-20", "F");
     expect(vi.mocked(fachApi.fristenLaden).mock.calls.length).toBeGreaterThan(vorher);
+    expect(onGeaendert).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads deadlines in FachKopf live when version changes (#1743)", async () => {
+    const kette = [{ id: "T", art: "todo" as const, titel: "Prüfung anmelden", tag: "2027-01-20", tage: 3, bis: null, ab: null, fach: "F", fach_titel: null, fertig: null, gesamt: null, abhakbar: true }];
+    vi.mocked(fachApi.fristenLaden)
+      .mockResolvedValueOnce(kette)
+      .mockResolvedValueOnce([...kette, { id: "T2", art: "todo", titel: "Labor abgeben", tag: "2027-01-22", tage: 5, bis: null, ab: null, fach: "F", fach_titel: null, fertig: null, gesamt: null, abhakbar: true }]);
+
+    await act(async () => root.render(<FachKopf fach={FACH} version={0} />));
+    expect(wurzel.querySelector('[data-testid="fach-fristen"]')?.textContent).not.toContain("Labor abgeben");
+
+    await act(async () => root.render(<FachKopf fach={FACH} version={1} />));
+    expect(wurzel.querySelector('[data-testid="fach-fristen"]')?.textContent).toContain("Labor abgeben");
   });
 });
