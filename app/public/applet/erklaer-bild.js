@@ -66,14 +66,37 @@
     };
   }
 
+  // From 10^21 on `toFixed` answers in exponent form ("2.5e+30"), which is no number a reader
+  // knows: such a value is written as mantissa and power of ten.
+  function gross(wert) {
+    var b = Math.abs(wert);
+    if (!(b >= 1e21) || !isFinite(b)) return null;
+    var e = Math.floor(Math.log10(b));
+    var m = Math.round((b / Math.pow(10, e)) * 10) / 10;
+    if (m >= 10) {
+      m = 1;
+      e += 1;
+    }
+    return { m: m.toFixed(1), e: e, minus: wert < 0 };
+  }
+  var HOCH = "⁰¹²³⁴⁵⁶⁷⁸⁹";
   // German numbers for readouts and labels: decimal comma and a real minus sign.
   function zahl(wert, stellen) {
     if (!isFinite(wert)) return "–";
+    var gr = gross(wert);
+    if (gr) {
+      var hoch = String(gr.e).replace(/[0-9]/g, function (z) {
+        return HOCH[+z];
+      });
+      return (gr.minus ? "−" : "") + gr.m.replace(".", ",") + " · 10" + hoch;
+    }
     var s = Math.abs(wert).toFixed(stellen == null ? 2 : stellen).replace(".", ",");
     return (wert < 0 && parseFloat(s.replace(",", ".")) !== 0 ? "−" : "") + s;
   }
   // The same inside a formula: KaTeX sets "1,5" with a gap unless the comma is braced.
   function zahlTex(wert, stellen) {
+    var gr = gross(wert);
+    if (gr) return (gr.minus ? "-" : "") + gr.m.replace(".", "{,}") + "\\cdot 10^{" + gr.e + "}";
     return zahl(wert, stellen).replace(",", "{,}").replace("−", "-");
   }
 

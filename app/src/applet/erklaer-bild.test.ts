@@ -69,6 +69,11 @@ describe("Zahlen", () => {
     expect(Bild.zahl(1.5)).toBe("1,50");
     expect(Bild.zahl(3, 0)).toBe("3");
     expect(Bild.zahl(1234.567, 1)).toBe("1234,6");
+    // Beyond 10^21 `toFixed` would answer "2.5e+30": mantissa and power of ten instead.
+    expect(Bild.zahl(2.515e30)).toBe("2,5 · 10³⁰");
+    expect(Bild.zahl(-9.99e21, 0)).toBe("−1,0 · 10²²");
+    expect(Bild.zahlTex(2.515e30)).toBe("2{,}5\\cdot 10^{30}");
+    expect(Bild.zahl(9.9e20, 0)).toBe("990000000000000000000");
     expect(Bild.zahl(-1.5, 1)).toBe("−1,5");
     expect(Bild.zahl(-1.5, 1)).not.toContain("-");
   });
