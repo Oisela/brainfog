@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Karte } from "../karten";
 import { tempo } from "../tempo";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../../tutor/anfrage";
-import { FORMEL_DAUER, FormelSpiel } from "./Rechenzeile";
+import { FORMEL_DAUER, FormelSpiel, RechnungWaechst } from "./Rechenzeile";
 import { bausteine, gesetzt, umformung } from "./umformung";
+import { bilder, MITTE, seitenTex, stuecke, zeilenAkte } from "./tippen";
 import { formelWahl } from "./wahl";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 
@@ -26,6 +27,15 @@ describe("bausteine", () => {
       String.raw`\begin{pmatrix}1\\2\end{pmatrix}`,
       "x",
     ]);
+  });
+  it("keeps a size command with its delimiter and \\limits with its operator, so every frame sets", () => {
+    expect(bausteine(String.raw`\big( x \Bigr] \sum\limits_{i=1}^n a_i`)).toEqual([String.raw`\big(`, "x", String.raw`\Bigr]`, String.raw`\sum\limits_{i=1}^n`, "a_i"]);
+    const a = stuecke(String.raw`\Big[ x \Big]`, String.raw`\sum\limits_{i} a_i`), b = stuecke(String.raw`\big( 2x \big)`, String.raw`\prod\nolimits_{i} a_i`);
+    for (const stil of ["cursor", "blend"] as const)
+      for (const bild of bilder(a, zeilenAkte(a, b), stil)) {
+        const m = bild.tok.indexOf(MITTE);
+        for (const [von, bis] of [[0, m], [m + 1, bild.tok.length]]) expect(gesetzt("\\displaystyle " + seitenTex(bild, von, bis), "umformung")).not.toBeNull();
+      }
   });
   it("ends on anything, also on what does not close, and loses nothing", () => {
     for (const kaputt of ["{a", String.raw`\left( a`, String.raw`\begin{x} a`, "a^", "\\", String.raw`\frac{1}{`, "}", "a__", String.raw`\right) \end`]) {
@@ -124,6 +134,10 @@ describe("Kachel Rechnung", () => {
     expect(reihe(1).querySelector(".brett-rz-w")!.textContent).toBe("E vors Integral");
     // The result, doubly underlined: the last line, once nothing writes in the tile.
     expect([0, 1, 2].map((n) => reihe(n).classList.contains("ergebnis"))).toEqual([false, false, true]);
+    // Not while a block still holds lines of this calculation back: that line is no result yet.
+    await act(async () => root.render(<RechnungWaechst.Provider value={new Set(["R1"])}><Karte el={R} /></RechnungWaechst.Provider>));
+    expect(box.querySelector(".ergebnis")).toBeNull();
+    await zeige(R);
     // The term mark stays in the markup; nothing of the engine's own marks is left.
     expect(reihe(1).querySelector(".t-e")).not.toBeNull();
     expect(kachel.querySelector(BEWEGT + ", .katex-error")).toBeNull();
@@ -195,6 +209,8 @@ describe("Kachel Rechnung", () => {
       await zeige(mit);
       expect(box.querySelectorAll("[data-zeile]").length).toBe(2);
       expect(box.querySelector('[data-zeile="1"]')).toBeNull();
+      // No empty rows below: the height counts the lines shown.
+      expect(box.querySelector<HTMLElement>('[data-id="R1"]')!.style.minHeight).toBe("110px");
     } finally {
       formelWahl.setzeDetail("voll");
     }

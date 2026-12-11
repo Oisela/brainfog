@@ -62,7 +62,7 @@ export const farbe = (f: unknown) => (typeof f === "string" && Object.hasOwn(FAR
 /** The board the cards lie on: a `frage` answers to it and shows its answers (BRETT-K2). */
 export const BrettKontext = createContext<BrettStand | null>(null);
 
-const px = (einheiten: number) => einheiten * EINHEIT;
+export const px = (einheiten: number) => einheiten * EINHEIT;
 
 function lage(el: { x: number; y: number; farbe?: unknown }, mehr: CSSProperties = {}): CSSProperties {
   return { left: px(el.x), top: px(el.y), color: farbe(el.farbe), ...mehr };
@@ -403,8 +403,8 @@ export const KARTEN: Karten = {
   frage: ({ el }) => <FrageKarte el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   // The tiles of 0.6: placeholders until their pieces draw them (I1, I2, A4); `rechnung` is drawn (A3).
   rechnung: ({ el }) => (
-    // The room the core guesses for it (`bretter::kurz`): 40 wide, a title and four units per line.
-    <RechnungKachel el={el} style={lage(el, { width: px(el.b ?? 40), minHeight: px(el.zeilen.length * 4 + 3) })} />
+    // The room the core guesses for it (`bretter::kurz`): 40 wide; the height by the lines it shows (Rechnung.tsx).
+    <RechnungKachel el={el} style={lage(el, { width: px(el.b ?? 40) })} />
   ),
   graph: ({ el }) => <GraphKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   tabelle: ({ el }) => <TabelleKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,

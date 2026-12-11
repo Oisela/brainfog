@@ -83,7 +83,7 @@
   color: var(--muted);
 }
 
-/* The result (last line of a finished calculation): doubly underlined, from the left side to the right. */
+/* The result (last line of a finished calculation): doubly underlined under the formula only. */
 .brett-rz.ergebnis > .brett-rz-l,
 .brett-rz.ergebnis > .brett-rz-q,
 .brett-rz.ergebnis > .brett-rz-r {
@@ -93,9 +93,9 @@
   padding-bottom: var(--s-fein);
   border-bottom: 3px double var(--ink);
 }
-.brett-rz.ergebnis > .brett-rz-l {
-  justify-self: stretch;
-  justify-content: flex-end;
+/* Only as wide as the formula: the left side ends at the sign, the right side starts there. */
+.brett-rz.ergebnis > .brett-rz-r {
+  justify-self: start;
 }
 .brett-rz.ergebnis > .brett-rz-q {
   justify-content: center;

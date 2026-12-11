@@ -16,6 +16,9 @@ import "./formel.css";
  */
 export const FormelSpiel = createContext<{ kachel: string; zeile: number; schritt: string } | null>(null);
 
+/** Calculations a block has not written to their end yet: their last line shown is no result. */
+export const RechnungWaechst = createContext<ReadonlySet<string>>(new Set());
+
 /** While an exercise runs (0.7, A7): a line tapped is "das verstehe ich nicht" (`kachel`, `zeile` from 0). */
 export const ZeileAntippen = createContext<((kachel: string, zeile: number) => void) | null>(null);
 
@@ -109,9 +112,10 @@ export function Rechenzeile({
     );
   }
   const html = (tex: string) => ({ __html: gesetzt("\\displaystyle " + tex, "marken") ?? "" });
-  // A frame as both sides; a frame whose marks would not set shows without them.
-  const seite = (b: Bild, von: number, bis: number) => ({
-    __html: gesetzt("\\displaystyle " + seitenTex(b, von, bis), "umformung") ?? gesetzt("\\displaystyle " + b.tok.slice(von, bis).join(" "), "marken") ?? "",
+  // A frame as both sides; a frame whose marks would not set shows without them, one that does
+  // not set at all shows the side as it will stand, never an empty side.
+  const seite = (b: Bild, von: number, bis: number, fertig: string) => ({
+    __html: gesetzt("\\displaystyle " + seitenTex(b, von, bis), "umformung") ?? gesetzt("\\displaystyle " + b.tok.slice(von, bis).join(" "), "marken") ?? html(fertig).__html,
   });
   const mitte = bild ? bild.tok.indexOf(MITTE) : -1;
   const s = seiten(zeile);
@@ -138,9 +142,9 @@ export function Rechenzeile({
         },
       })}
     >
-      <span className="brett-rz-l" dangerouslySetInnerHTML={bild ? seite(bild, 0, mitte) : html(s.links)} />
+      <span className="brett-rz-l" dangerouslySetInnerHTML={bild ? seite(bild, 0, mitte, s.links) : html(s.links)} />
       <span className={"brett-rz-q" + (zeichenWartet ? " verborgen" : "")} dangerouslySetInnerHTML={{ __html: gesetzt(zeichen, "keins") ?? "" }} />
-      <span className="brett-rz-r" dangerouslySetInnerHTML={bild ? seite(bild, mitte + 1, bild.tok.length) : html(s.rechts)} />
+      <span className="brett-rz-r" dangerouslySetInnerHTML={bild ? seite(bild, mitte + 1, bild.tok.length, s.rechts) : html(s.rechts)} />
       <span className="brett-rz-w">{zeile.warum && <Text text={zeile.warum} />}</span>
     </div>
   );

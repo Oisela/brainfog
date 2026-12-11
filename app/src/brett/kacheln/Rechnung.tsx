@@ -1,9 +1,9 @@
 import { Fragment, useContext, useSyncExternalStore, type CSSProperties } from "react";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import { Herkunft } from "../formel/Herkunft";
-import { FormelSpiel, Rechenzeile, ZeileAntippen } from "../formel/Rechenzeile";
+import { FormelSpiel, Rechenzeile, RechnungWaechst, ZeileAntippen } from "../formel/Rechenzeile";
 import { formelWahl } from "../formel/wahl";
-import { BrettKontext, Text } from "../karten";
+import { BrettKontext, px, Text } from "../karten";
 import { bezug, kennung } from "../stand";
 import { UebungSelbst } from "../UebungSelbst";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
@@ -11,6 +11,7 @@ import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 /** A calculation (0.6, A3): its lines grow downwards, aligned at their sign, set by the formula engine. */
 export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art: "rechnung" }>; style: CSSProperties }) {
   const spiel = useContext(FormelSpiel);
+  const waechst = useContext(RechnungWaechst).has(el.id);
   const tippe = useContext(ZeileAntippen);
   const stand = useContext(BrettKontext);
   // Only the latest solution tile carries „Rechnen: selbst / nur zeigen“, in its header flow (0.8, F5, point 3).
@@ -19,9 +20,12 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
   // Detail "kurz" leaves out the in-between steps; the next line then comes from the one before.
   const kurz = useSyncExternalStore(formelWahl.abonniere, formelWahl.detail) === "kurz";
   const zeigt = (i: number) => !(kurz && el.zeilen[i].ausfuehrlich);
-  // The last line shown is the result: doubly underlined once no block writes in this tile.
+  // The last line shown is the result: doubly underlined once the calculation stands to its end
+  // (no line being written, none held back by a block).
   const letzte = el.zeilen.reduce((l, _, i) => (zeigt(i) ? i : l), -1);
-  const ergebnis = spiel?.kachel !== el.id && el.zeilen.length > 1 ? letzte : -1;
+  const ergebnis = spiel?.kachel !== el.id && !waechst && el.zeilen.length > 1 ? letzte : -1;
+  // A title and four units per line shown (`bretter::kurz`): "kurz" leaves no empty rows.
+  const hoehe = px(el.zeilen.filter((_, i) => zeigt(i)).length * 4 + 3);
   const davor = (i: number) => {
     for (let j = i - 1; j >= 0; j--) if (zeigt(j)) return el.zeilen[j];
     return undefined;
@@ -32,7 +36,7 @@ export function RechnungKachel({ el, style }: { el: Extract<BrettElement, { art:
       data-id={el.id}
       // As wide as its widest line, at least `b`: the tutor does not know how wide a formula sets.
       // The note's column only where a line has a note, the same in every line, always far right.
-      style={{ ...style, width: "max-content", minWidth: style.width, "--rz-warum": el.zeilen.some((z) => z.warum) ? "minmax(110px, 220px)" : "0px" } as CSSProperties}
+      style={{ ...style, minHeight: hoehe, width: "max-content", minWidth: style.width, "--rz-warum": el.zeilen.some((z) => z.warum) ? "minmax(110px, 220px)" : "0px" } as CSSProperties}
     >
       {(el.titel || letzteRechnung) && (
         <div className="brett-rechnung-kopf">
