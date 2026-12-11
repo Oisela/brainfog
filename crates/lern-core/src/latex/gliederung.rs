@@ -34,6 +34,10 @@ pub fn gliederung(tex: &str) -> Vec<Abschnitt> {
         while let Some(rel) = sichtbar[pos..].find('\\') {
             let start = pos + rel;
             let rest = &sichtbar[start..];
+            if rest.starts_with(r"\\") {
+                pos = start + 2;
+                continue;
+            }
             let mut gefunden = false;
             for &(befehl, ebene) in BEFEHLE {
                 if let Some(nach) = rest.strip_prefix(befehl) {
@@ -226,6 +230,15 @@ Text mit \\% Prozent \\subsection*{Herleitung}
         assert_eq!(liste[2].ebene, 3);
         assert_eq!(liste[2].titel, "Detaillierte {Formel}-Herleitung");
         assert_eq!(liste[2].zeile, 4);
+    }
+
+    #[test]
+    fn outline_ignores_section_after_double_backslash_linebreak() {
+        let tex = "Text \\\\section{Kein Titel}\nText \\\\\\section{Echter Titel}\n";
+        let liste = gliederung(tex);
+        assert_eq!(liste.len(), 1, "{liste:?}");
+        assert_eq!(liste[0].titel, "Echter Titel");
+        assert_eq!(liste[0].zeile, 2);
     }
 
     #[test]

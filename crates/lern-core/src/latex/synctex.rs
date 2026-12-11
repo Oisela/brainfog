@@ -98,15 +98,19 @@ impl SyncTex {
 
         for rohe_zeile in text.lines() {
             let zeile = rohe_zeile.trim_end_matches('\r');
+            // TeX engines emit `Input:` lines both in the header and dynamically inside `Content:`
+            // when `\input`/`\include` subfiles are opened (synctex(5)).
+            if let Some(rest) = zeile.strip_prefix("Input:") {
+                if let Some((tag_s, pfad)) = rest.split_once(':') {
+                    if let Ok(tag) = tag_s.trim().parse::<u32>() {
+                        eingaben.insert(tag, normiere_pfad(pfad));
+                    }
+                }
+                continue;
+            }
             if !im_inhalt {
                 if zeile.starts_with("SyncTeX Version:") {
                     hat_header = true;
-                } else if let Some(rest) = zeile.strip_prefix("Input:") {
-                    if let Some((tag_s, pfad)) = rest.split_once(':') {
-                        if let Ok(tag) = tag_s.trim().parse::<u32>() {
-                            eingaben.insert(tag, normiere_pfad(pfad));
-                        }
-                    }
                 } else if let Some(v) = zeile.strip_prefix("Unit:") {
                     if let Ok(n) = v.trim().parse::<f64>() {
                         if n > 0.0 && n.is_finite() {
@@ -492,5 +496,53 @@ SyncTeX Version:1
 
         // Rejects garbage input cleanly.
         assert!(SyncTex::parse_bytes(b"kein synctex").is_err());
+    }
+
+    #[test]
+    fn parses_dynamic_input_lines_inside_content_section() {
+        let synctex = "\
+SyncTeX Version:1
+Input:1:./main.tex
+Output:main.pdf
+Magnification:1000
+Unit:1
+X Offset:0
+Y Offset:0
+Content:
+Input:2:./kapitel/einleitung.tex
+{1
+(2,15:4718592,7864320:13107200,786432,131072
+)
+}1
+Input:3:./kapitel/methode.tex
+{2
+(3,30:4718592,6553600:13107200,786432,0
+)
+}2
+Postamble:
+Count:2
+SyncTeX Version:1
+";
+        let st = SyncTex::parse_str(synctex).unwrap();
+
+        let p1 = st.vorwaerts("kapitel/einleitung.tex", 15).unwrap();
+        assert_eq!(p1.seite, 1);
+        assert_eq!(
+            st.rueckwaerts(1, 100.0, 114.0).unwrap(),
+            QuellStelle {
+                datei: "kapitel/einleitung.tex".into(),
+                zeile: 15,
+            }
+        );
+
+        let p2 = st.vorwaerts("kapitel/methode.tex", 30).unwrap();
+        assert_eq!(p2.seite, 2);
+        assert_eq!(
+            st.rueckwaerts(2, 100.0, 95.0).unwrap(),
+            QuellStelle {
+                datei: "kapitel/methode.tex".into(),
+                zeile: 30,
+            }
+        );
     }
 }

@@ -27,13 +27,20 @@ impl GefiltertesLatex {
     /// Maps a byte offset inside `fliesstext` back to the exact byte offset in the original `.tex`.
     pub fn original_byte(&self, text_byte: usize) -> Option<usize> {
         let idx = self.segmente.partition_point(|s| s.text_end <= text_byte);
-        let seg = self.segmente.get(idx)?;
-        if text_byte >= seg.text_start && text_byte <= seg.text_end {
-            let delta = text_byte - seg.text_start;
-            Some((seg.quell_start + delta).min(seg.quell_end))
-        } else {
-            None
+        if let Some(seg) = self.segmente.get(idx) {
+            if text_byte >= seg.text_start {
+                let delta = text_byte - seg.text_start;
+                return Some((seg.quell_start + delta).min(seg.quell_end));
+            }
         }
+        // Map an offset sitting right on the end of a segment (e.g. `fliesstext.len()` or before
+        // a placeholder gap) to that segment's source end.
+        if let Some(prev) = idx.checked_sub(1).and_then(|i| self.segmente.get(i)) {
+            if text_byte == prev.text_end {
+                return Some(prev.quell_end);
+            }
+        }
+        None
     }
 
     /// Maps a byte span `[text_start, text_end)` inside `fliesstext` (e.g. a word or sentence)
@@ -95,8 +102,12 @@ const SKIP_UMGEBUNGEN: &[&str] = &[
     "array",
 ];
 
-/// Commands whose mandatory `{...}` argument(s) are technical keys/paths, not prose.
-const SKIP_ARG_BEFEHLE: &[&str] = &[
+/// Non-word, non-whitespace placeholder for stripped inline math, citations, and references so
+/// the writing coach neither invents lowercase sentence starts nor flags spaces before punctuation.
+const PLATZHALTER: char = '\u{FFFC}';
+
+/// Inline commands whose rendered output stands in for a term, citation, reference, or value.
+const PLATZHALTER_BEFEHLE: &[&str] = &[
     "cite",
     "citep",
     "citet",
@@ -109,6 +120,18 @@ const SKIP_ARG_BEFEHLE: &[&str] = &[
     "autoref",
     "cref",
     "Cref",
+    "url",
+    "SI",
+    "si",
+    "num",
+    "unit",
+    "qty",
+    "ce",
+    "texttt",
+];
+
+/// Structural/invisible commands whose mandatory `{...}` argument(s) are technical keys/paths.
+const SKIP_ARG_BEFEHLE: &[&str] = &[
     "label",
     "includegraphics",
     "input",
@@ -121,7 +144,6 @@ const SKIP_ARG_BEFEHLE: &[&str] = &[
     "newcommand",
     "renewcommand",
     "DeclareMathOperator",
-    "url",
     "color",
     "hspace",
     "vspace",
@@ -129,13 +151,6 @@ const SKIP_ARG_BEFEHLE: &[&str] = &[
     "setcounter",
     "pagestyle",
     "thispagestyle",
-    "SI",
-    "si",
-    "num",
-    "unit",
-    "qty",
-    "ce",
-    "texttt",
     "begin",
     "end",
 ];
@@ -163,8 +178,8 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
         // 1. Line comment `% ...` (stops before `\n` so line breaks remain intact).
         if b == b'%' {
             let nl = tex[i..ende].find('\n').map(|k| i + k).unwrap_or(ende);
-            trennzeichen(&mut out);
             i = nl;
+            trennzeichen_vor(&mut out, tex, i, ende);
             continue;
         }
 
@@ -175,7 +190,7 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
             } else {
                 i = finde_ende_inline_dollar(tex, i + 1, ende);
             }
-            trennzeichen(&mut out);
+            platzhalter(&mut out);
             continue;
         }
 
@@ -184,12 +199,12 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
             let rest = &tex[i..ende];
             if rest.starts_with(r"\(") {
                 i = finde_ende_muster(tex, i + 2, ende, r"\)");
-                trennzeichen(&mut out);
+                platzhalter(&mut out);
                 continue;
             }
             if rest.starts_with(r"\[") {
                 i = finde_ende_muster(tex, i + 2, ende, r"\]");
-                trennzeichen(&mut out);
+                platzhalter(&mut out);
                 continue;
             }
             if rest.starts_with(r"\\") {
@@ -198,7 +213,7 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
                 if i < ende && bytes[i] == b'[' {
                     i = ueberspringe_gruppe(tex, i, ende, b'[', b']');
                 }
-                trennzeichen(&mut out);
+                trennzeichen_vor(&mut out, tex, i, ende);
                 continue;
             }
 
@@ -207,12 +222,12 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
                 let sym_start = i + 1;
                 let ch = tex[sym_start..ende].chars().next().unwrap();
                 let sym_end = sym_start + ch.len_utf8();
+                i = sym_end;
                 if matches!(ch, '%' | '&' | '$' | '#' | '_') {
                     kopiere(&mut out, &mut segmente, tex, sym_start, sym_end);
                 } else {
-                    trennzeichen(&mut out);
+                    trennzeichen_vor(&mut out, tex, i, ende);
                 }
-                i = sym_end;
                 continue;
             }
 
@@ -237,7 +252,7 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
                     .map(|p| nach_delim + p + delim.len_utf8())
                     .unwrap_or(ende);
                 i = k;
-                trennzeichen(&mut out);
+                platzhalter(&mut out);
                 continue;
             }
 
@@ -245,30 +260,42 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
             if name == "begin" {
                 let after_ws = skip_ws(tex, nach, ende);
                 if after_ws < ende && bytes[after_ws] == b'{' {
-                    let group_end = ueberspringe_gruppe(tex, after_ws, ende, b'{', b'}');
-                    let env_raw = tex[after_ws + 1..group_end.saturating_sub(1)].trim();
-                    let env_base = env_raw.trim_end_matches('*');
-                    if SKIP_UMGEBUNGEN.contains(&env_base) {
-                        let end_tag = format!(r"\end{{{env_raw}}}");
-                        i = finde_ende_muster(tex, group_end, ende, &end_tag);
-                        trennzeichen(&mut out);
+                    if let Some(group_end) = finde_gruppen_ende(tex, after_ws, ende, b'{', b'}') {
+                        let env_raw = tex[after_ws + 1..group_end - 1].trim();
+                        let env_base = env_raw.trim_end_matches('*');
+                        if SKIP_UMGEBUNGEN.contains(&env_base) {
+                            let end_tag = format!(r"\end{{{env_raw}}}");
+                            i = finde_ende_muster(tex, group_end, ende, &end_tag);
+                            platzhalter(&mut out);
+                            continue;
+                        }
+                        // Non-math environment: skip `\begin{env}` + optional `[...]`.
+                        let mut p = group_end;
+                        let q = skip_ws(tex, p, ende);
+                        if q < ende && bytes[q] == b'[' {
+                            p = ueberspringe_gruppe(tex, q, ende, b'[', b']');
+                        }
+                        i = p;
+                        trennzeichen_vor(&mut out, tex, i, ende);
                         continue;
                     }
-                    // Non-math environment: skip `\begin{env}` + optional `[...]`.
-                    let mut p = skip_ws(tex, group_end, ende);
-                    if p < ende && bytes[p] == b'[' {
-                        p = ueberspringe_gruppe(tex, p, ende, b'[', b']');
-                    }
-                    i = p;
-                    trennzeichen(&mut out);
+                    // Unclosed `\begin{` while live-typing: advance past `{` without panicking.
+                    i = after_ws + 1;
+                    trennzeichen_vor(&mut out, tex, i, ende);
                     continue;
                 }
             }
 
-            if SKIP_ARG_BEFEHLE.contains(&name) {
-                let mut p = skip_ws(tex, nach, ende);
-                while p < ende && bytes[p] == b'[' {
-                    p = skip_ws(tex, ueberspringe_gruppe(tex, p, ende, b'[', b']'), ende);
+            let ist_platzhalter = PLATZHALTER_BEFEHLE.contains(&name);
+            if ist_platzhalter || SKIP_ARG_BEFEHLE.contains(&name) {
+                let mut p = nach;
+                loop {
+                    let q = skip_ws(tex, p, ende);
+                    if q < ende && bytes[q] == b'[' {
+                        p = ueberspringe_gruppe(tex, q, ende, b'[', b']');
+                    } else {
+                        break;
+                    }
                 }
                 // Commands like `\SI{9.81}{m/s^2}` or `\newcommand{\x}{y}` can have multiple `{...}`.
                 let max_args = if matches!(
@@ -280,24 +307,32 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
                     1
                 };
                 for _ in 0..max_args {
-                    if p < ende && bytes[p] == b'{' {
-                        p = skip_ws(tex, ueberspringe_gruppe(tex, p, ende, b'{', b'}'), ende);
+                    let q = skip_ws(tex, p, ende);
+                    if q < ende && bytes[q] == b'{' {
+                        p = ueberspringe_gruppe(tex, q, ende, b'{', b'}');
                     } else {
                         break;
                     }
                 }
                 i = p;
-                trennzeichen(&mut out);
+                if ist_platzhalter {
+                    platzhalter(&mut out);
+                } else {
+                    trennzeichen_vor(&mut out, tex, i, ende);
+                }
                 continue;
             }
 
             if SKIP_ERSTES_ARG_BEFEHLE.contains(&name) {
-                let mut p = skip_ws(tex, nach, ende);
-                if p < ende && bytes[p] == b'{' {
-                    p = ueberspringe_gruppe(tex, p, ende, b'{', b'}');
+                let mut p = nach;
+                let q = skip_ws(tex, p, ende);
+                if q < ende && bytes[q] == b'{' {
+                    p = ueberspringe_gruppe(tex, q, ende, b'{', b'}');
                 }
                 i = p;
-                trennzeichen(&mut out);
+                if i < ende && bytes[i] != b'{' {
+                    trennzeichen_vor(&mut out, tex, i, ende);
+                }
                 continue;
             }
 
@@ -311,7 +346,7 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
             }
             // Add a separator only when a standalone command sits between words (not `\textbf{x}`).
             if p < ende && bytes[p] != b'{' {
-                trennzeichen(&mut out);
+                trennzeichen_vor(&mut out, tex, p, ende);
             }
             i = p;
             continue;
@@ -325,8 +360,8 @@ pub fn latex_bereinigen(tex: &str) -> GefiltertesLatex {
 
         // 5. Non-breaking space `~`.
         if b == b'~' {
-            trennzeichen(&mut out);
             i += 1;
+            trennzeichen_vor(&mut out, tex, i, ende);
             continue;
         }
 
@@ -418,8 +453,20 @@ fn kopiere(
     });
 }
 
-fn trennzeichen(out: &mut String) {
-    if !out.is_empty() && !out.ends_with(|c: char| c.is_whitespace()) {
+fn platzhalter(out: &mut String) {
+    if !out.ends_with(PLATZHALTER) {
+        out.push(PLATZHALTER);
+    }
+}
+
+fn trennzeichen_vor(out: &mut String, tex: &str, i: usize, ende: usize) {
+    if i >= ende || out.is_empty() || out.ends_with(|c: char| c.is_whitespace()) {
+        return;
+    }
+    let b = tex.as_bytes()[i];
+    if !b.is_ascii_whitespace()
+        && !matches!(b, b',' | b'.' | b'!' | b'?' | b';' | b':' | b')' | b']')
+    {
         out.push(' ');
     }
 }
@@ -432,7 +479,7 @@ fn skip_ws(tex: &str, mut i: usize, ende: usize) -> usize {
     i
 }
 
-fn ueberspringe_gruppe(tex: &str, start: usize, ende: usize, auf: u8, zu: u8) -> usize {
+fn finde_gruppen_ende(tex: &str, start: usize, ende: usize, auf: u8, zu: u8) -> Option<usize> {
     let bytes = tex.as_bytes();
     let mut i = start;
     let mut tiefe = 0u32;
@@ -446,12 +493,16 @@ fn ueberspringe_gruppe(tex: &str, start: usize, ende: usize, auf: u8, zu: u8) ->
         } else if bytes[i] == zu {
             tiefe = tiefe.saturating_sub(1);
             if tiefe == 0 {
-                return i + 1;
+                return Some(i + 1);
             }
         }
         i += 1;
     }
-    ende
+    None
+}
+
+fn ueberspringe_gruppe(tex: &str, start: usize, ende: usize, auf: u8, zu: u8) -> usize {
+    finde_gruppen_ende(tex, start, ende, auf, zu).unwrap_or(ende)
 }
 
 fn finde_ende_inline_dollar(tex: &str, mut i: usize, ende: usize) -> usize {
@@ -562,5 +613,105 @@ Nachspann wird ignoriert.
         let pos = res.fliesstext.find("Fehler").unwrap();
         let (orig_s, orig_e) = res.original_spanne(pos, pos + "Fehler".len()).unwrap();
         assert_eq!(&tex[orig_s..orig_e], "Fehler");
+    }
+
+    #[test]
+    fn live_typing_incomplete_commands_never_panics() {
+        let samples = [
+            r"\begin{",
+            r"\begin{ä",
+            r"\begin{foo\}",
+            r"\begin{}",
+            r"\begin{ä\end{document}",
+            r"\begin{equation} E = m c^2",
+            r"Text \cite{",
+            r"Text \href{https://example.org",
+            r"Text \verb|",
+            r"Die \textbf{Größe} bei $\Delta x$ und \begin{align*} a & b \end{align*} mit \SI{9.81}{m/s^2}.",
+        ];
+        for sample in samples {
+            // Slice at every UTF-8 prefix boundary to simulate live typing.
+            for (idx, _) in sample.char_indices() {
+                let _ = latex_bereinigen(&sample[..idx]);
+            }
+            let _ = latex_bereinigen(sample);
+        }
+    }
+
+    #[test]
+    fn writing_coach_marks_have_no_false_positives_around_math_and_citations() {
+        use crate::schreiben::{marks, words, Art, Findings, Verdicts};
+
+        let ok_verdicts = |text: &str| -> Verdicts {
+            words(text)
+                .into_iter()
+                .map(|w| (w.word.clone(), w.word))
+                .collect()
+        };
+
+        // Reviewer cases: inline math, citations, refs, SI units, leading formula.
+        for satz in [
+            r"$x$ ist klein.",
+            r"\(x\) ist klein.",
+            r"Bei $x = 0$, gilt dies.",
+            r"Siehe \ref{abb:1}.",
+            r"Siehe Abb.~\ref{abb:1} und \cite[S. 12]{halliday2018}.",
+            r"Die Beschleunigung ist \SI{9.81}{m/s^2}.",
+            r"Das ist gut\label{sec:1}.",
+        ] {
+            let res = latex_bereinigen(satz);
+            let ms = marks(
+                &res.fliesstext,
+                &ok_verdicts(&res.fliesstext),
+                &Findings::new(),
+                None,
+                true,
+            );
+            assert!(
+                ms.is_empty(),
+                "unerwartete Marken für {satz:?} -> {:?}: {ms:?}",
+                res.fliesstext
+            );
+        }
+
+        // Real spelling mistake is still caught with exact original `.tex` span, without false `"und ."`.
+        let tex = r"Die \textbf{Größe} der Stopuhr bei $\Delta x = \frac{1}{2} a t^2$ und \cite{halliday2018}.";
+        let res = latex_bereinigen(tex);
+        let mut verdicts = ok_verdicts(&res.fliesstext);
+        verdicts.insert("Stopuhr".into(), "Stoppuhr".into());
+        let ms = marks(&res.fliesstext, &verdicts, &Findings::new(), None, true);
+        assert_eq!(ms.len(), 1, "{ms:?}");
+        assert_eq!(ms[0].art, Art::Wort);
+        assert_eq!(ms[0].word, "Stopuhr");
+
+        // Real space-before-punctuation typo is still caught.
+        let typo = r"Bei $x = 0$ gilt dies .";
+        let res_typo = latex_bereinigen(typo);
+        let ms_typo = marks(
+            &res_typo.fliesstext,
+            &ok_verdicts(&res_typo.fliesstext),
+            &Findings::new(),
+            None,
+            true,
+        );
+        assert_eq!(ms_typo.len(), 1, "{ms_typo:?}");
+        assert_eq!(ms_typo[0].art, Art::Zeichen);
+        assert_eq!(ms_typo[0].word, "dies .");
+    }
+
+    #[test]
+    fn original_byte_maps_segment_boundaries_and_end_of_text() {
+        let tex = r"\textbf{foo}bar und \cite{x}.";
+        let res = latex_bereinigen(tex);
+        // End of `fliesstext` maps to the end of `tex`.
+        assert_eq!(res.original_byte(res.fliesstext.len()), Some(tex.len()));
+        // Boundary between `\textbf{foo}` and `bar` maps to `'b'`, not `'}'`.
+        let bar_pos = res.fliesstext.find("bar").unwrap();
+        let orig_bar = res.original_byte(bar_pos).unwrap();
+        assert!(tex[orig_bar..].starts_with("bar"));
+        // Segment end right before the `\cite{x}` placeholder still maps cleanly.
+        let vor_platzhalter = res.fliesstext.find(PLATZHALTER).unwrap();
+        let orig_vor = res.original_byte(vor_platzhalter).unwrap();
+        assert_eq!(&tex[..orig_vor], r"\textbf{foo}bar und ");
     }
 }
