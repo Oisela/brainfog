@@ -172,6 +172,7 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("lektionen_archivieren", "Bestand aufräumen über die Brücke; der Tutor lernt mit dem Bestand, er räumt ihn nicht um"),
     ("fach_pausieren", "pausiert ein Fach sofort ohne Klick; in der App pausiert der Nutzer unter Cortex"),
     ("neuerungen", "Neuerungen stehen in der App unter Einstellungen › Über und Bau › Neuerungen; über die Brücke liest Claude sie nach einem Update"),
+    ("dateien_sortierplan_vorschlagen", "legt einen geprüften Sortierplan für die App ab (verschiebt nichts selbst); Einbindung in den App-Tutor folgt mit der UI-Karte (0.9, D2)"),
 ];
 
 /// What waits for the click.
