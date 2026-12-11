@@ -33,8 +33,11 @@ export const SANDBOX = "allow-scripts";
 const FRAME_PFAD = "applet/frame.html";
 /** The same frame for a tafel, with styles and fonts of its own (`public/applet/tafel.html`). */
 const TAFEL_PFAD = "applet/tafel.html";
-/** The Grundgerüst of an explanation tile, a static file next to the frame page. */
-const ERKLAER_PFAD = "applet/erklaer";
+/**
+ * The Grundgerüst of an explanation tile and its drawing kit `Bild`, static files next to the
+ * frame page. The kit needs `Erklaer`, so it comes second.
+ */
+const ERKLAER_PFADE = ["applet/erklaer", "applet/erklaer-bild"];
 
 /**
  * URL for the applet iframe.
@@ -64,17 +67,17 @@ export function appletUrl(
   const abs = (u: string) => new URL(u, basis).href;
   const app = new URL(import.meta.env.BASE_URL, basis);
   const tafel = quelle.html !== undefined;
-  // Before the page's script, so `Erklaer` and the takt its loops call exist when it runs.
-  const geruest = tafel && quelle.geruest ? [new URL(`${ERKLAER_PFAD}.js`, app).href] : [];
+  // Before the page's script, so `Erklaer`, `Bild` and the takt its loops call exist when it runs.
+  const geruest = (endung: string) => (tafel && quelle.geruest ? ERKLAER_PFADE.map((p) => new URL(`${p}.${endung}`, app).href) : []);
   const daten = tafel
     ? {
         meta: quelle.meta,
         farbwelt,
         html: quelle.html,
         daten: quelle.daten ?? null,
-        stile: [abs(schriftenUrl), abs(tokensUrl), abs(katexStilUrl), abs(tafelStilUrl), ...(geruest.length ? [new URL(`${ERKLAER_PFAD}.css`, app).href] : [])],
+        stile: [abs(schriftenUrl), abs(tokensUrl), abs(katexStilUrl), abs(tafelStilUrl), ...geruest("css")],
         // KaTeX before its auto-render and the kit, then the frame side of the tafel, the page last.
-        skripte: [abs(katexUrl), abs(autoRenderUrl), abs(kitUrl), abs(tafelRahmenUrl), ...geruest, ...(quelle.codeUrl ? [abs(quelle.codeUrl)] : [])],
+        skripte: [abs(katexUrl), abs(autoRenderUrl), abs(kitUrl), abs(tafelRahmenUrl), ...geruest("js"), ...(quelle.codeUrl ? [abs(quelle.codeUrl)] : [])],
       }
     : {
         meta: quelle.meta,

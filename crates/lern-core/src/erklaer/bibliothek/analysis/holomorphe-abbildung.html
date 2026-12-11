@@ -1,0 +1,409 @@
+<!--
+  Holomorphe Funktion als Abbildung: links die z-Ebene (z = x + iy) mit Gitter, rechts die w-Ebene
+  (w = f(z) = g + ih) mit dem Bild des Gitters. Der Lernende zieht den Punkt z (Maus, Finger,
+  Pfeiltasten; Umschalt = fein). An z hängt ein kleines Quadrat mit den Schritten ε (nach rechts)
+  und iε (nach oben); sein Bild zeigt: im Kleinen ist f eine Drehstreckung mit der einen Zahl f′(z).
+  Farben (eine Größe, eine Farbe): Schritt ε und alles, was aus ihm wird, blau (auch die Linien
+  y = const und die erste Spalte der Matrix); Schritt iε rot (Linien x = const, zweite Spalte);
+  Streckung |f′(z)| ocker; Drehung arg f′(z) grün; die Punkte z und f(z) Tinte.
+  Beide Ebenen haben denselben Maßstab: die Streckung ist maßstabsgetreu zu sehen.
+  Schritte: 1 z-Ebene mit Gitter und Punkt z, in der w-Ebene nur f(z); 2 Bild des Gitters;
+  3 Quadrat mit ε und iε und sein Bild; 4 die zwei Differenzenquotienten (mit ε und mit iε) und
+  f′(z) als Zeiger, Formel; 5 Drehstreckung: gestricheltes Quadrat f(z) + f′(z)·(Quadrat), Drehwinkel;
+  6 Matrix A = df mit Cauchy-Riemann-Probe und Drehsinn von Blau nach Rot.
+  Gegenfälle (erst fragen, dann stellen): „z² bei z = 0“ (f′ = 0: keine Drehstreckung, der rechte
+  Winkel wird zum gestreckten), „nahe am Pol“ (1/z: starke Streckung), „exp z“ (auf der imaginären
+  Achse reine Drehung um y), „konjugiert“ (nicht holomorph: die zwei Quotienten sind +1 und −1,
+  der Drehsinn kehrt um, Cauchy-Riemann verletzt), „ε klein“ (Bild und gestricheltes Quadrat fallen
+  zusammen, die Quotienten laufen in f′(z)).
+  Regler „funktion“: 0 = z², 1 = 1/z, 2 = exp z, 3 = konjugiert. „x“, „y“ stellen den Punkt z,
+  „eps“ die Kantenlänge ε des Quadrats.
+-->
+<h2 class="bild-titel">
+  Holomorphe Funktion als Abbildung
+  <span class="bild-unter">$f(z+\varepsilon) = f(z) + f'(z)\,\varepsilon + \dots$ für jede Richtung von $\varepsilon$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"funktion": 0, "x": 0, "y": 0, "eps": 0.4}'>z² bei z = 0</button>
+    <button type="button" data-fall='{"funktion": 1, "x": 0.4, "y": 0.3, "eps": 0.1}'>nahe am Pol</button>
+    <button type="button" data-fall='{"funktion": 2, "x": 0, "y": 1, "eps": 0.4}'>exp z</button>
+    <button type="button" data-fall='{"funktion": 3, "x": 0.8, "y": 0.6, "eps": 0.4}'>konjugiert</button>
+    <button type="button" data-fall='{"eps": 0.05}'>ε klein</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="z-Ebene mit Gitter und ziehbarem Punkt, w-Ebene mit dem Bild, Ableitung als Zeiger und als Matrix"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-streck" id="wert-streck"></span>
+  <span data-schritt="6" data-teil="wert-cr" id="wert-cr"></span>
+  <span data-schritt="6" data-teil="wert-winkel" id="wert-winkel"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // Both planes show the same range with the same scale, so a stretch by |f'| is seen true to size.
+  // RZ: half width of the grid in the z-plane, which is also the range of the point z.
+  const R = 2.6, RZ = 2, RASTER = 0.05, KLEIN = 1e-9;
+  let art = 0, zx = 0.8, zy = 0.6, eps = 0.4;
+
+  // Each function as g + ih, with the partial derivatives [g_x, g_y, h_x, h_y].
+  const FN = [
+    {
+      abl: "2z",
+      holo: true,
+      f: (x, y) => [x * x - y * y, 2 * x * y],
+      d: (x, y) => [2 * x, -2 * y, 2 * y, 2 * x],
+    },
+    {
+      abl: "-1/z^2",
+      holo: true,
+      f: (x, y) => {
+        const q = x * x + y * y;
+        return [x / q, -y / q];
+      },
+      d: (x, y) => {
+        const q = (x * x + y * y) * (x * x + y * y);
+        return [(y * y - x * x) / q, (-2 * x * y) / q, (2 * x * y) / q, (y * y - x * x) / q];
+      },
+    },
+    {
+      abl: "e^z",
+      holo: true,
+      f: (x, y) => [Math.exp(x) * Math.cos(y), Math.exp(x) * Math.sin(y)],
+      d: (x, y) => {
+        const a = Math.exp(x) * Math.cos(y), b = Math.exp(x) * Math.sin(y);
+        return [a, -b, b, a];
+      },
+    },
+    {
+      abl: "",
+      holo: false,
+      f: (x, y) => [x, -y],
+      d: () => [1, 0, 0, -1],
+    },
+  ];
+
+  const betrag = (z) => Math.hypot(z[0], z[1]);
+  const endlich = (w) => isFinite(w[0]) && isFinite(w[1]) && betrag(w) < 12 * R;
+  const rund = (v) => Math.round(v / RASTER) * RASTER;
+  const vz = (v) => (v < 0 && zahl(v) !== zahl(0) ? " - " : " + ");
+  const komplexTex = (z) => zahlTex(z[0]) + vz(z[1]) + zahlTex(Math.abs(z[1])) + "\\,i";
+
+  // The image of the grid changes only with the function: kept, as it is a few thousand points.
+  let gitterArt = -1, gitter = [];
+  function baueGitter() {
+    const f = FN[art].f;
+    gitter = [];
+    for (let i = -2 * RZ; i <= 2 * RZ; i++) {
+      for (let richtung = 0; richtung < 2; richtung++) {
+        // richtung 0: the line y = i/2, run through in x (blue); 1: the line x = i/2 (red).
+        let stueck = [];
+        for (let j = 0; j <= 160; j++) {
+          const s = -RZ + (2 * RZ * j) / 160;
+          const w = richtung === 0 ? f(s, i / 2) : f(i / 2, s);
+          if (endlich(w)) {
+            stueck.push(w);
+          } else if (stueck.length) {
+            // A line through the pole falls into two pieces.
+            gitter.push([richtung, stueck]);
+            stueck = [];
+          }
+        }
+        if (stueck.length) {
+          gitter.push([richtung, stueck]);
+        }
+      }
+    }
+    gitterArt = art;
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F;
+      if (gitterArt !== art) {
+        baueGitter();
+      }
+      const fn = FN[art];
+      const w0 = fn.f(zx, zy);
+      const da = endlich(w0);                       // false at the pole of 1/z
+      const A = da ? fn.d(zx, zy) : [0, 0, 0, 0];
+      // For a holomorphic f the first column of A is f'(z) = g_x + i h_x.
+      const fs = [A[0], A[2]], bf = betrag(fs), wf = Math.atan2(fs[1], fs[0]);
+      const dreh = fn.holo && da && bf > KLEIN;     // a rotation and stretch exists
+      const flaeche = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [fz, fw, fr] = g.schmal ? g.spalten(flaeche, [1, 1], 8).concat([null]) : g.spalten(flaeche, [1, 1, 0.52], 10);
+
+      const ebene = (r) => {
+        const e = g.feld(r, "");
+        const s = Math.min(e.b, e.h) / (2 * R);
+        const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+        return { e: e, s: s, cx: cx, cy: cy, X: (v) => cx + v * s, Y: (v) => cy - v * s };
+      };
+      const achsen = (k, r, titel, nx, ny) => {
+        const e = k.e;
+        g.ausschnitt(e, () => {
+          g.pfeil(e.x, k.cy, e.x + e.b, k.cy, F.grau, 1.2, 8);
+          g.pfeil(k.cx, e.y + e.h, k.cx, e.y, F.grau, 1.2, 8);
+          for (let i = -2; i <= 2; i++) {
+            if (i !== 0) {
+              g.linie(k.X(i), k.cy - 3, k.X(i), k.cy + 3, F.grau, 1.2);
+              g.linie(k.cx - 3, k.Y(i), k.cx + 3, k.Y(i), F.grau, 1.2);
+              g.text(zahl(i, 0), k.X(i), k.cy + 16, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+              g.text(zahl(i, 0), k.cx - 7, k.Y(i) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+            }
+          }
+        });
+        g.text(nx, e.x + e.b - 4, k.cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        g.text(ny, k.cx + 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        g.text(titel, r.x + 12, r.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      };
+      const farbe = [F.blau, F.rot];
+
+      // ---- z-plane: the grid, the point and its small square ----
+      const Z = ebene(fz);
+      g.ausschnitt(Z.e, () => {
+        for (let i = -2 * RZ; i <= 2 * RZ; i++) {
+          g.linie(Z.X(-RZ), Z.Y(i / 2), Z.X(RZ), Z.Y(i / 2), blass(F.blau, 0.5), 1);
+          g.linie(Z.X(i / 2), Z.Y(-RZ), Z.X(i / 2), Z.Y(RZ), blass(F.rot, 0.5), 1);
+        }
+      });
+      achsen(Z, fz, "z-Ebene", "x", "y");
+      const pz = [Z.X(zx), Z.Y(zy)];
+      const ecken = [[zx, zy], [zx + eps, zy], [zx + eps, zy + eps], [zx, zy + eps]];
+      if (g.ab(3)) {
+        const q = ecken.map((c) => [Z.X(c[0]), Z.Y(c[1])]);
+        g.zug(q, null, 0, { fuellung: blass(F.tinte, 0.09), zu: true });
+        g.zug([q[1], q[2], q[3]], F.grau, 1.2);
+        g.pfeil(q[0][0], q[0][1], q[1][0], q[1][1], F.blau, 2.6, 9);
+        g.pfeil(q[0][0], q[0][1], q[3][0], q[3][1], F.rot, 2.6, 9);
+        // The names stand beyond the tips: beside a short step they would lie on the handle.
+        g.text("ε", q[1][0] + 5, q[1][1] + 4, { groesse: 12, farbe: F.blau, kursiv: true, fett: true, hof: true });
+        g.text("iε", q[3][0], q[3][1] - 6, { groesse: 12, farbe: F.rot, kursiv: true, fett: true, bei: "mitte", hof: true });
+        g.teil("quadrat", { x: q[0][0] - 4, y: q[3][1] - 4, b: q[1][0] - q[0][0] + 8, h: q[0][1] - q[3][1] + 8 });
+      }
+      if (g.ab(6)) {
+        // Sense of rotation from the blue step to the red one: a quarter turn to the left.
+        g.bogen(pz[0], pz[1], 17, 0, -Math.PI / 2, F.tinte, 1.4, 6);
+      }
+      g.text("z", pz[0] - 12, pz[1] + 17, { groesse: 13, farbe: F.tinte, fett: true, kursiv: true, bei: "mitte", hof: true });
+      g.teil("z-ebene", fz);
+      g.teil("punkt-z", { x: pz[0] - 11, y: pz[1] - 11, b: 22, h: 22 });
+      g.griff("z", pz[0], pz[1], {
+        titel: "Punkt z ziehen",
+        farbe: F.tinte,
+        klein: true,
+        // Four steps of the grid per key, one with Shift.
+        schritt: 0.2 * Z.s,
+        // The point lives in the sliders x and y, so the tutor reads and sets the same place.
+        zieh: (px, py) => Bild.stelle({ x: klemme(rund((px - Z.cx) / Z.s), -RZ, RZ), y: klemme(rund((Z.cy - py) / Z.s), -RZ, RZ) }),
+      });
+
+      // ---- w-plane: the image of the grid, of the point and of the square ----
+      const W = ebene(fw);
+      const P = (w) => [W.X(w[0]), W.Y(w[1])];
+      if (g.ab(2)) {
+        g.ausschnitt(W.e, () => {
+          gitter.forEach((st) => g.zug(st[1].map(P), blass(farbe[st[0]], 0.5), 1));
+        });
+      }
+      achsen(W, fw, "w-Ebene: w = f(z)", "g", "h");
+      g.teil("w-ebene", fw);
+      if (da) {
+        const pw = P(w0);
+        g.ausschnitt(W.e, () => {
+          const kante = (a, b) => {
+            const punkte = [];
+            for (let j = 0; j <= 16; j++) {
+              const w = fn.f(a[0] + ((b[0] - a[0]) * j) / 16, a[1] + ((b[1] - a[1]) * j) / 16);
+              if (endlich(w)) {
+                punkte.push(P(w));
+              }
+            }
+            return punkte;
+          };
+          if (g.ab(3)) {
+            const k = [kante(ecken[0], ecken[1]), kante(ecken[1], ecken[2]), kante(ecken[2], ecken[3]), kante(ecken[0], ecken[3])];
+            g.zug(k[0].concat(k[1], k[2]), null, 0, { fuellung: blass(F.tinte, 0.09), zu: true });
+            g.zug(k[1].concat(k[2]), F.grau, 1.2);
+            [k[0], k[3]].forEach((punkte, i) => {
+              const n = punkte.length;
+              if (n > 2) {
+                // The head takes the direction of the last piece but its own length: a piece is too short for it.
+                const e = punkte[n - 1], v = punkte[n - 2], l = Math.hypot(e[0] - v[0], e[1] - v[1]) || 1;
+                g.zug(punkte, farbe[i], 2.6);
+                g.pfeil(e[0] - ((e[0] - v[0]) / l) * 10, e[1] - ((e[1] - v[1]) / l) * 10, e[0], e[1], farbe[i], 2.6, 9);
+              }
+            });
+          }
+          if (g.ab(5)) {
+            // What the derivative alone says: the square turned and stretched, as a whole.
+            const lin = [[0, 0], [eps, 0], [eps, eps], [0, eps]].map((o) => P([w0[0] + A[0] * o[0] + A[1] * o[1], w0[1] + A[2] * o[0] + A[3] * o[1]]));
+            g.zug(lin, F.tinte, 1.3, { strich: [5, 4], zu: true });
+            if (dreh) {
+              // The blue step pointed to the right; its image points along arg f'(z).
+              g.linie(pw[0], pw[1], pw[0] + 46, pw[1], blass(F.blau, 0.8), 1.2, [2, 3]);
+              if (Math.abs(wf) > 0.03) {
+                g.bogen(pw[0], pw[1], 32, 0, -wf, F.gruen, 2.2, 7);
+              }
+            }
+          }
+          if (g.ab(6)) {
+            const det = A[0] * A[3] - A[1] * A[2];
+            let von = Math.atan2(A[2], A[0]), um = det > 0 ? Math.PI / 2 : -Math.PI / 2;
+            if (Math.abs(det) < KLEIN) {
+              // No linear part: the angle between the images of the two steps themselves.
+              const a = fn.f(zx + eps, zy), b = fn.f(zx, zy + eps);
+              von = Math.atan2(a[1] - w0[1], a[0] - w0[0]);
+              um = Math.atan2(b[1] - w0[1], b[0] - w0[0]) - von;
+              um = um <= -Math.PI ? um + 2 * Math.PI : um > Math.PI ? um - 2 * Math.PI : um;
+            }
+            g.bogen(pw[0], pw[1], 17, -von, -von - um, F.tinte, 1.4, 6);
+          }
+          g.kreis(pw[0], pw[1], 5, F.tinte, F.blatt, 1.5);
+        });
+        if (Math.abs(w0[0]) < R && Math.abs(w0[1]) < R) {
+          g.text("f(z)", pw[0] - 8, pw[1] + 17, { groesse: 13, farbe: F.tinte, fett: true, kursiv: true, bei: "rechts", hof: true });
+          g.teil("punkt-w", { x: pw[0] - 11, y: pw[1] - 11, b: 22, h: 22 });
+          if (g.ab(3)) {
+            g.teil("quadrat-bild", { x: pw[0] - 30, y: pw[1] - 30, b: 60, h: 60 });
+          }
+          if (g.ab(5) && dreh && Math.abs(wf) > 0.03) {
+            // The name sits beyond the dotted line, on the side away from the square.
+            const m = -wf / 2, ly = pw[1] + (wf > 0 ? 17 : -9);
+            g.text("arg f′", klemme(pw[0] + 34, W.e.x + 24, W.e.x + W.e.b - 40), ly, { groesse: 12, farbe: F.gruen, fett: true, hof: true });
+            g.teil("drehwinkel", { x: pw[0] + 32 * Math.cos(m) - 10, y: pw[1] + 32 * Math.sin(m) - 10, b: 20, h: 20 });
+          }
+        }
+        if (g.ab(5) && W.e.h > 200) {
+          const ly = W.e.y + W.e.h - 6;
+          g.linie(W.e.x + 4, ly - 4, W.e.x + 26, ly - 4, F.tinte, 1.3, [5, 4]);
+          g.text("Drehstreckung allein", W.e.x + 32, ly, { groesse: 11, farbe: F.grau, hof: true });
+        }
+      } else {
+        g.text("f ist bei z = 0 nicht definiert", fw.x + fw.b / 2, fw.y + fw.h - 16, { groesse: 12, farbe: F.grau, bei: "mitte", hof: true });
+      }
+
+      // ---- the derivative as one complex number: limit of the quotients in every direction ----
+      // q1 with the real step eps, q2 with the imaginary step i eps (division by i eps).
+      const wa = fn.f(zx + eps, zy), wb = fn.f(zx, zy + eps);
+      const q1 = [(wa[0] - w0[0]) / eps, (wa[1] - w0[1]) / eps];
+      const q2 = [(wb[1] - w0[1]) / eps, -(wb[0] - w0[0]) / eps];
+      if (fr) {
+        const [rOben, rUnten] = g.zeilen(fr, [1, 0.5], 8);
+        const p = g.feld(rOben, g.ab(4) ? "Ableitung f′(z)" : "");
+        if (g.ab(4) && da) {
+          const lang = p.h > 150;
+          const seite = Math.min(p.b, p.h - (lang ? 20 : 0));
+          const cx = p.x + p.b / 2, cy = p.y + seite / 2;
+          // The scale doubles until everything fits; the circle of radius 1 says which scale it is.
+          let S = 2;
+          const gross = Math.max(endlich(q1) ? betrag(q1) : 0, endlich(q2) ? betrag(q2) : 0, bf);
+          while (S < gross * 1.2 && S < 1e6) {
+            S *= 2;
+          }
+          const u = (seite / 2 - 4) / S;
+          g.linie(cx - seite / 2, cy, cx + seite / 2, cy, blass(F.grau, 0.7), 1);
+          g.linie(cx, cy - seite / 2, cx, cy + seite / 2, blass(F.grau, 0.7), 1);
+          g.kreis(cx, cy, u, null, blass(F.grau, 0.8), 1);
+          g.text("1", cx + u + 3, cy + 13, { groesse: 11, farbe: F.grau, hof: true });
+          if (dreh) {
+            const tip = [cx + fs[0] * u, cy - fs[1] * u];
+            if (Math.abs(wf) > 0.03) {
+              g.bogen(cx, cy, Math.max(8, Math.min(26, bf * u * 0.55)), 0, -wf, F.gruen, 2.2, 6);
+            }
+            g.pfeil(cx, cy, tip[0], tip[1], F.ocker, 3, 10);
+            g.teil("ableitung", { x: tip[0] - 10, y: tip[1] - 10, b: 20, h: 20 });
+          }
+          // Ring and dot, so both are seen when they lie on each other (small eps).
+          if (endlich(q2)) {
+            g.kreis(cx + q2[0] * u, cy - q2[1] * u, 6.5, null, F.rot, 2);
+          }
+          if (endlich(q1)) {
+            g.kreis(cx + q1[0] * u, cy - q1[1] * u, 3.5, F.blau, null);
+          }
+          if (lang) {
+            const ly = p.y + p.h - 4;
+            g.kreis(p.x + 8, ly - 4, 3.5, F.blau, null);
+            let x = p.x + 16 + g.text("mit ε", p.x + 16, ly, { groesse: 11, farbe: F.grau }) + 16;
+            g.kreis(x, ly - 4, 5, null, F.rot, 2);
+            g.text("mit iε", x + 10, ly, { groesse: 11, farbe: F.grau });
+          }
+          g.teil("zeiger", rOben);
+        }
+
+        // ---- the same derivative as a real 2 x 2 matrix: its columns are the two image steps ----
+        const m = g.feld(rUnten, g.ab(6) ? "Matrix A = df" : "");
+        if (g.ab(6) && da) {
+          const gr = m.b < 200 ? 11 : 12, zh = klemme((m.h - 4) / 4, 14, 24);
+          const sp = [m.x + 8, m.x + m.b * 0.52];
+          const eintrag = [["∂_xg", A[0], 0, 0], ["∂_yg", A[1], 1, 0], ["∂_xh", A[2], 0, 1], ["∂_yh", A[3], 1, 1]];
+          eintrag.forEach((q) => {
+            const y = m.y + zh * (q[3] + 0.75);
+            const b = g.marke(q[0], sp[q[2]], y, { groesse: gr, farbe: farbe[q[2]], kursiv: true });
+            g.text(" = " + zahl(q[1]), sp[q[2]] + b, y, { groesse: gr, farbe: farbe[q[2]] });
+          });
+          // Brackets around the four entries.
+          const yo = m.y + 2, yu = m.y + zh * 2 + 2;
+          g.zug([[m.x + 5, yo], [m.x + 1, yo], [m.x + 1, yu], [m.x + 5, yu]], F.grau, 1.2);
+          g.zug([[m.x + m.b - 5, yo], [m.x + m.b - 1, yo], [m.x + m.b - 1, yu], [m.x + m.b - 5, yu]], F.grau, 1.2);
+          const gleich = (a, b) => Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+          const probe = [["∂_xg = ∂_yh", gleich(A[0], A[3])], ["∂_yg = −∂_xh", gleich(A[1], -A[2])]];
+          probe.forEach((q, i) => {
+            const y = m.y + zh * (i + 2.95);
+            const b = g.marke(q[0], m.x + 8, y, { groesse: gr, farbe: F.grau, kursiv: true });
+            g.text(q[1] ? "  erfüllt" : "  verletzt", m.x + 8 + b, y, { groesse: gr, farbe: F.tinte, fett: !q[1] });
+          });
+          g.teil("matrix", rUnten);
+        }
+      }
+
+      // ---- the derivative with the numbers of this point ----
+      const C = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!da) {
+        Bild.formel("#formel", "f(z) = \\tfrac{1}{z} \\text{ ist bei } z = 0 \\text{ nicht definiert}");
+        Bild.text("#wert-streck", "Zieh z vom Pol weg");
+        Bild.text("#wert-cr", "");
+        Bild.text("#wert-winkel", "");
+        return;
+      }
+      if (!fn.holo) {
+        Bild.formel("#formel", "\\frac{f(z+" + C(F.blau, "\\varepsilon") + ")-f(z)}{" + C(F.blau, "\\varepsilon") + "} = " + C(F.blau, zahlTex(q1[0]))
+          + "\\;\\neq\\;\\frac{f(z+" + C(F.rot, "i\\varepsilon") + ")-f(z)}{" + C(F.rot, "i\\varepsilon") + "} = " + C(F.rot, zahlTex(q2[0]))
+          + "\\quad\\Rightarrow\\quad f'(z) \\text{ existiert nicht}");
+        Bild.text("#wert-streck", "Gespiegelt statt gedreht: jede Richtung von ε gibt einen anderen Quotienten");
+        Bild.text("#wert-cr", "∂g/∂x = " + zahl(A[0]) + ", aber ∂h/∂y = " + zahl(A[3]) + ": Cauchy-Riemann verletzt");
+        Bild.text("#wert-winkel", "Winkel von Blau nach Rot: +0,50π im Urbild, −0,50π im Bild (Drehsinn kehrt um)");
+        return;
+      }
+      if (!dreh) {
+        Bild.formel("#formel", "f'(z) = " + fn.abl + " = 0 \\quad\\Rightarrow\\quad f(z+\\varepsilon) - f(z) = \\varepsilon^2");
+        Bild.text("#wert-streck", "Keine Drehstreckung: das Bild des Quadrats schrumpft wie ε², nicht wie ε");
+        Bild.text("#wert-cr", "Cauchy-Riemann erfüllt: alle vier Ableitungen sind 0");
+        Bild.text("#wert-winkel", "Winkel von Blau nach Rot: +0,50π im Urbild, +1,00π im Bild (verdoppelt)");
+        return;
+      }
+      Bild.formel("#formel", "f'(z) = " + fn.abl + " = " + komplexTex(fs) + " = " + C(F.ocker, "|f'|") + "\\,e^{\\,i\\," + C(F.gruen, "\\arg f'") + "} = "
+        + C(F.ocker, zahlTex(bf)) + "\\;e^{\\,i\\," + C(F.gruen, zahlTex(wf / Math.PI) + "\\pi") + "}");
+      Bild.text("#wert-streck", "Kleine Figuren bei z: auf das " + zahl(bf) + "-Fache gestreckt, um " + zahl(wf / Math.PI) + "π gedreht");
+      Bild.text("#wert-cr", "Cauchy-Riemann erfüllt: ∂g/∂x = " + zahl(A[0]) + " = ∂h/∂y und ∂g/∂y = " + zahl(A[1]) + " = −∂h/∂x");
+      Bild.text("#wert-winkel", "Winkel von Blau nach Rot: +0,50π im Urbild und im Bild (Drehsinn bleibt)");
+    },
+  });
+
+  Bild.wahl("funktion", { titel: "$f(z)$", stufen: ["z²", "1/z", "exp z", "z̄ (konjugiert)"] }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("x", { titel: "$x$", von: -RZ, bis: RZ, wert: zx, schritt: RASTER }, (v) => {
+    zx = v;
+    bild.neu();
+  });
+  Erklaer.regler("y", { titel: "$y$", von: -RZ, bis: RZ, wert: zy, schritt: RASTER }, (v) => {
+    zy = v;
+    bild.neu();
+  });
+  Erklaer.regler("eps", { titel: "$\\varepsilon$", von: 0.05, bis: 0.6, wert: eps, schritt: 0.05 }, (v) => {
+    eps = v;
+    bild.neu();
+  });
+</script>

@@ -1,0 +1,345 @@
+<!--
+  Ebenes Pendel in drei gekoppelten Ansichten: das Pendel selbst, das Potential V(θ) = −cos θ mit der
+  Energie als waagrechter Linie, und der Phasenraum (θ, p) mit den Linien konstanter Energie.
+  Einheiten wie üblich bei der Diskussion des Phasenraums: m = 1, Länge = 1, g = 1, also
+  θ'' = −sin θ − 2γ p und E = p²/2 − cos θ. Das Pendel wird immer unten (θ = 0) angestoßen.
+  Farben (eine Größe, eine Farbe): Winkel θ blau, Impuls p rot, Energie E ocker, kinetische Energie T grün,
+  Potential und Zustandspunkt Tinte, die übrigen Bahnen grau.
+  Schritte: 1 Pendel mit θ und p, 2 Potential mit laufendem Punkt, 3 Energie-Linie, Umkehrpunkte, T und
+  Formel, 4 Phasenraum mit laufendem Punkt und Hilfslinien, 5 Schar der Bahnen, Flussrichtung und
+  Fixpunkte, 6 Separatrix und Zahlen.
+  Gegenfälle (erst fragen, dann stellen): kleine Schwingung (fast Ellipse, Periode 2π), große Schwingung
+  (Periode länger), Separatrix (E = 1: kommt oben nie an), Überschlag (E > 1: p wird nie 0), mit Reibung
+  (Spirale in den Fixpunkt, E sinkt).
+  Der Regler „tempo“ auf 0 hält das Bild an. Kommt das Pendel zur Ruhe, startet es nach kurzer Pause neu.
+-->
+<h2 class="bild-titel">
+  Pendel im Phasenraum
+  <span class="bild-unter">$E = \tfrac12 p^2 - \cos\theta$ legt die Bahn fest</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"energie": -0.9, "daempfung": 0}'>kleine Schwingung</button>
+    <button type="button" data-fall='{"energie": 0.6, "daempfung": 0}'>große Schwingung</button>
+    <button type="button" data-fall='{"energie": 1, "daempfung": 0}'>Separatrix</button>
+    <button type="button" data-fall='{"energie": 1.6, "daempfung": 0}'>Überschlag</button>
+    <button type="button" data-fall='{"energie": 2.2, "daempfung": 0.06}'>mit Reibung</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Pendel, Potential mit Energie-Linie und Phasenraum mit laufendem Punkt"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-art" id="wert-art"></span>
+  <span data-schritt="6" data-teil="wert-periode" id="wert-periode"></span>
+  <span data-schritt="6" data-teil="wert-fix" id="wert-fix"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex } = Bild;
+  const PI = Math.PI;
+  // Simulated time per second of the clock: a small oscillation (period 2π) then takes about 4 s.
+  const ZEIT = 1.6;
+  let E0 = 0.6, gamma = 0;
+  let th = 0, p = 0, ruhe = 0, spur = [];
+
+  // The pendulum is always kicked at the bottom, so every energy has a start (also E > 1).
+  function start() {
+    th = 0;
+    p = Math.sqrt(2 * (E0 + 1));
+    ruhe = 0;
+    spur = [];
+  }
+  const aufSeparatrix = () => gamma === 0 && Math.abs(E0 - 1) < 1e-6;
+  function schritt(h) {
+    if (aufSeparatrix()) {
+      // On the separatrix p = 2 cos(θ/2) exactly: integrating this one equation keeps the point on
+      // the curve, so it creeps to the highest point and never falls over by rounding.
+      const f = (x) => 2 * Math.cos(x / 2);
+      const k1 = f(th), k2 = f(th + (h / 2) * k1), k3 = f(th + (h / 2) * k2), k4 = f(th + h * k3);
+      th += (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
+      p = f(th);
+      return;
+    }
+    const a = (x, v) => -Math.sin(x) - 2 * gamma * v;
+    const k1x = p, k1v = a(th, p);
+    const k2x = p + (h / 2) * k1v, k2v = a(th + (h / 2) * k1x, p + (h / 2) * k1v);
+    const k3x = p + (h / 2) * k2v, k3v = a(th + (h / 2) * k2x, p + (h / 2) * k2v);
+    const k4x = p + h * k3v, k4v = a(th + h * k3x, p + h * k3v);
+    th += (h / 6) * (k1x + 2 * k2x + 2 * k3x + k4x);
+    p += (h / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+  }
+  // θ and θ + 2π are the same place of the pendulum: all views show the angle in (−π, π].
+  const wickel = (x) => x - TAU * Math.round(x / TAU);
+  // Complete elliptic integral K(k) by the arithmetic-geometric mean, for the exact period.
+  function ellK(k) {
+    let a = 1, b = Math.sqrt(1 - k * k);
+    for (let i = 0; i < 12; i++) {
+      const an = (a + b) / 2;
+      b = Math.sqrt(a * b);
+      a = an;
+    }
+    return PI / (2 * a);
+  }
+  // Marks of the angle axis read as multiples of π.
+  function marke(v) {
+    const n = Math.round(v / (PI / 2));
+    if (n !== 0 && Math.abs(v - n * (PI / 2)) < 1e-6) {
+      return { "-2": "−π", "-1": "−π/2", 1: "π/2", 2: "π" }[n] || zahl(v, 1);
+    }
+    return zahl(v, 0);
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      // ---- advance the state ----
+      let rest = dt * ZEIT;
+      while (rest > 1e-9) {
+        const h = Math.min(0.01, rest);
+        schritt(h);
+        rest -= h;
+      }
+      if (dt > 0) {
+        spur.push([wickel(th), p]);
+        if (spur.length > 1400) {
+          spur.shift();
+        }
+        // At rest (damped out at the bottom, or arrived at the highest point on the separatrix) nothing
+        // would move any more: after a pause the same start runs again.
+        if (Math.abs(p) < 0.012 && Math.abs(Math.sin(th)) < 0.012) {
+          ruhe += dt;
+          if (ruhe > 3) {
+            start();
+          }
+        }
+      }
+      const thw = wickel(th);
+      const V = -Math.cos(thw), T = 0.5 * p * p, E = T + V;
+      const thMax = E < 1 ? Math.acos(Math.max(-1, Math.min(1, -E))) : null;
+
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [links, rechts] = g.teilung(voll, [0.32, 0.68], 10, [0.4, 0.6]);
+      const [rV, rP] = g.zeilen(rechts, [0.4, 0.6], 8);
+      const niedrig = rV.h < 150;
+
+      // ---- the pendulum ----
+      const pf = g.feld(links, "");
+      const R = Math.min(pf.b * 0.4, pf.h * 0.33);
+      const cx = pf.x + pf.b / 2, cy = pf.y + pf.h * 0.5;
+      const bx = cx + R * Math.sin(thw), by = cy + R * Math.cos(thw);
+      g.text("Pendel", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.ausschnitt(pf, () => {
+        g.kreis(cx, cy, R, null, blass(F.linieStark, 0.7), 1);
+        g.linie(cx, cy, cx, cy + R + 12, blass(F.grau, 0.7), 1, [3, 3]);
+        if (g.ab(3)) {
+          // The same energy line as in the potential: V = −cos θ is the height of the bob, so the
+          // bob rises exactly to this line (and has speed left where the line lies above the circle).
+          const ye = cy - E * R;
+          if (ye > pf.y + 4) {
+            g.linie(pf.x, ye, pf.x + pf.b, ye, F.ocker, 1.6, [6, 4]);
+            g.text("E", pf.x + pf.b - 4, ye - 5, { groesse: 12, farbe: F.ocker, fett: true, kursiv: true, bei: "rechts", hof: true });
+          } else {
+            g.text("E liegt über dem Bild", pf.x + pf.b - 4, pf.y + 12, { groesse: 11, farbe: F.ocker, bei: "rechts" });
+          }
+          if (thMax != null && thMax > 0.02) {
+            [-1, 1].forEach((s) => g.kreis(cx + R * Math.sin(s * thMax), cy + R * Math.cos(thMax), 4, F.blatt, F.ocker, 2));
+          }
+        }
+        // Angle θ: arc from the hanging direction to the rod.
+        const ctx = g.ctx;
+        ctx.save();
+        ctx.strokeStyle = F.blau;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.32, PI / 2, PI / 2 - thw, thw > 0);
+        ctx.stroke();
+        ctx.restore();
+        const hw = thw / 2;
+        g.text("θ", cx + R * 0.45 * Math.sin(hw), cy + R * 0.45 * Math.cos(hw) + 4, { groesse: 13, farbe: F.blau, fett: true, kursiv: true, bei: "mitte", hof: true });
+        g.linie(cx, cy, bx, by, F.tinte, 2.4);
+        g.kreis(cx, cy, 3.5, F.tinte);
+        // Momentum p: tangent arrow at the bob, in the direction of growing θ when p > 0.
+        const pl = p * R * 0.24;
+        if (Math.abs(pl) > 2) {
+          g.pfeil(bx, by, bx + pl * Math.cos(thw), by - pl * Math.sin(thw), F.rot, 2.6, 9);
+          // A very short arrow has no room for its name beside the bob.
+          if (Math.abs(pl) > 14) {
+            g.text("p", bx + (pl + Math.sign(pl) * 10) * Math.cos(thw), by - (pl + Math.sign(pl) * 10) * Math.sin(thw) + 4, { groesse: 13, farbe: F.rot, fett: true, kursiv: true, bei: "mitte", hof: true });
+          }
+        }
+        g.kreis(bx, by, 9, F.tinte, F.blatt, 2);
+      });
+      g.teil("pendel", links);
+      g.teil("winkel", { x: cx - R * 0.4, y: cy, b: R * 0.8, h: R * 0.45 });
+      g.teil("koerper", { x: bx - 12, y: by - 12, b: 24, h: 24 });
+
+      // ---- the potential V(θ), with the energy as a level line ----
+      const xB = [-1.12 * PI, 1.12 * PI];
+      const xM = [-PI, -PI / 2, 0, PI / 2, PI];
+      const vf = g.feld(rV, "");
+      const pf2 = g.feld(rP, "");
+      // Both diagrams share the angle axis. Before its step a diagram is laid out but not shown.
+      let axV, axP;
+      g.deckkraft(g.ab(2) ? 1 : 0, () => {
+        axV = g.achsen(vf, { x: xB, y: [-1.3, 2.75], yMarken: niedrig ? [-1, 1] : [-1, 0, 1, 2], links: 34, unten: 6, fmt: marke });
+      });
+      g.deckkraft(g.ab(4) ? 1 : 0, () => {
+        axP = g.achsen(pf2, { x: xB, y: [-3.3, 3.3], xMarken: xM, yMarken: [-2, 0, 2], links: 34, unten: 20, fmt: marke });
+        g.text("θ", axP.p.x + axP.p.b + 4, axP.p.y + axP.p.h + 14, { groesse: 12, farbe: F.blau, kursiv: true, fett: true, bei: "rechts" });
+      });
+      if (g.ab(2)) {
+        xM.forEach((x) => g.linie(axV.X(x), axV.p.y, axV.X(x), axV.p.y + axV.p.h, blass(F.linieStark, 0.3), 1));
+        g.kurve(axV, (x) => -Math.cos(x), xB[0], xB[1], F.tinte, 2.2);
+        g.text(niedrig ? "V(θ)" : "Potential V(θ) = −cos θ", rV.x + 46, rV.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        if (g.ab(3)) {
+          const yE = axV.Y(E);
+          if (yE > axV.p.y) {
+            g.linie(axV.p.x, yE, axV.p.x + axV.p.b, yE, F.ocker, 2);
+            g.text("E", axV.p.x + axV.p.b - 4, yE - 5, { groesse: 12, farbe: F.ocker, fett: true, kursiv: true, bei: "rechts", hof: true });
+            g.teil("energie", { x: axV.p.x + axV.p.b - 60, y: yE - 8, b: 60, h: 16 });
+            // Kinetic energy: what the level line has above the potential at the place of the point.
+            if (T > 0.02) {
+              g.linie(axV.X(thw), axV.Y(V), axV.X(thw), yE, F.gruen, 4);
+              if (axV.Y(V) - yE > 18) {
+                g.text("T", axV.X(thw) + 7, (axV.Y(V) + yE) / 2 + 4, { groesse: 12, farbe: F.gruen, fett: true, kursiv: true, hof: true });
+              }
+            }
+          }
+          if (thMax != null && thMax > 0.02) {
+            [-1, 1].forEach((s) => g.kreis(axV.X(s * thMax), axV.Y(E), 4, F.blatt, F.ocker, 2));
+            g.teil("umkehrpunkt", { x: axV.X(thMax) - 9, y: axV.Y(E) - 9, b: 18, h: 18 });
+          }
+        }
+        g.kreis(axV.X(thw), axV.Y(V), 5.5, F.tinte, F.blatt, 2);
+        g.teil("potential", rV);
+        g.teil("punkt-potential", { x: axV.X(thw) - 10, y: axV.Y(V) - 10, b: 20, h: 20 });
+      }
+
+      // ---- the phase space (θ, p): the motion runs along the lines of constant energy ----
+      // Line of energy e: p = ±sqrt(2 (e + cos θ)), closed for e < 1.
+      const bahn = (e, vz) => {
+        const pkt = [];
+        if (e < 1) {
+          const m = Math.acos(-e);
+          for (let i = 0; i <= 120; i++) {
+            const s = (i / 120) * TAU, x = m * Math.cos(s);
+            pkt.push([axP.X(x), axP.Y(Math.sign(Math.sin(s)) * Math.sqrt(Math.max(0, 2 * (e + Math.cos(x)))))]);
+          }
+        } else {
+          for (let i = 0; i <= 120; i++) {
+            const x = xB[0] + ((xB[1] - xB[0]) * i) / 120;
+            pkt.push([axP.X(x), axP.Y(vz * Math.sqrt(Math.max(0, 2 * (e + Math.cos(x)))))]);
+          }
+        }
+        return pkt;
+      };
+      if (g.ab(4)) {
+        g.text(niedrig ? "Phasenraum" : "Phasenraum (θ, p)", rP.x + 46, rP.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        g.text("p", axP.X(0) - 7, axP.p.y + 10, { groesse: 12, farbe: F.rot, kursiv: true, fett: true, bei: "rechts", hof: true });
+        g.ausschnitt(axP.p, () => {
+          if (g.ab(5)) {
+            [-0.5, 0, 0.5].forEach((e) => {
+              g.zug(bahn(e, 1), blass(F.grau, 0.55), 1.1);
+              const pm = Math.sqrt(2 * (e + 1));
+              g.pfeil(axP.X(-0.1), axP.Y(pm), axP.X(0.14), axP.Y(pm), F.grau, 1.1, 7);
+              g.pfeil(axP.X(0.1), axP.Y(-pm), axP.X(-0.14), axP.Y(-pm), F.grau, 1.1, 7);
+            });
+            [1.6, 2.4].forEach((e) => {
+              [1, -1].forEach((vz) => {
+                g.zug(bahn(e, vz), blass(F.grau, 0.55), 1.1);
+                const pm = vz * Math.sqrt(2 * (e + 1));
+                g.pfeil(axP.X(-0.1 * vz), axP.Y(pm), axP.X(0.14 * vz), axP.Y(pm), F.grau, 1.1, 7);
+              });
+            });
+          }
+          if (g.ab(6)) {
+            g.zug(bahn(1, 1), F.tinte, 1.5, { strich: [6, 4] });
+            g.zug(bahn(1, -1), F.tinte, 1.5, { strich: [6, 4] });
+          }
+          // Without friction the point stays on the line of its energy; with friction it leaves it.
+          if (gamma === 0) {
+            g.zug(bahn(E0, 1), F.ocker, 2.6);
+          } else {
+            g.zug(bahn(E0, 1), blass(F.ocker, 0.45), 1.6, { strich: [4, 4] });
+          }
+          let stueck = [];
+          const male = () => g.zug(stueck, gamma === 0 ? blass(F.tinte, 0.35) : F.tinte, gamma === 0 ? 3 : 1.6);
+          const von = gamma === 0 ? Math.max(0, spur.length - 28) : 0;
+          for (let i = von; i < spur.length; i++) {
+            // A jump over the edge θ = ±π is not a line through the picture.
+            if (stueck.length && Math.abs(spur[i][0] - spur[i - 1][0]) > PI) {
+              male();
+              stueck = [];
+            }
+            stueck.push([axP.X(spur[i][0]), axP.Y(spur[i][1])]);
+          }
+          male();
+        });
+        // The coupling: the same θ in both diagrams, and p read on its axis.
+        g.linie(axV.X(thw), axV.Y(V), axP.X(thw), axP.Y(p), blass(F.blau, 0.8), 1.2, [3, 3]);
+        g.linie(axP.X(0), axP.Y(p), axP.X(thw), axP.Y(p), blass(F.rot, 0.8), 1.2, [3, 3]);
+        g.kreis(axP.X(0), axP.Y(p), 3.5, F.rot);
+        if (thMax != null && thMax > 0.02 && gamma === 0) {
+          [-1, 1].forEach((s) => g.linie(axV.X(s * thMax), axV.Y(E), axP.X(s * thMax), axP.Y(0), blass(F.ocker, 0.6), 1, [2, 4]));
+        }
+        if (g.ab(5)) {
+          g.kreis(axP.X(0), axP.Y(0), 4.5, F.tinte, F.blatt, 1.5);
+          [-PI, PI].forEach((x) => g.kreis(axP.X(x), axP.Y(0), 4.5, F.blatt, F.tinte, 1.8));
+          if (!niedrig) {
+            g.text("stabil", axP.X(0) + 8, axP.Y(0) + 15, { groesse: 11, farbe: F.grau, hof: true });
+            g.text("instabil", axP.X(PI) - 8, axP.Y(0) + 15, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+          g.teil("fixpunkt-stabil", { x: axP.X(0) - 9, y: axP.Y(0) - 9, b: 18, h: 18 });
+          g.teil("fixpunkt-instabil", { x: axP.X(PI) - 9, y: axP.Y(0) - 9, b: 18, h: 18 });
+        }
+        if (g.ab(6)) {
+          const xs = -PI / 2, ys = axP.Y(2 * Math.cos(xs / 2));
+          g.text("Separatrix", axP.X(xs) - 6, ys - 7, { groesse: 11, farbe: F.tinte, fett: true, bei: "rechts", hof: true });
+          g.teil("separatrix", { x: axP.X(xs) - 70, y: ys - 20, b: 76, h: 26 });
+        }
+        g.kreis(axP.X(thw), axP.Y(p), 5.5, F.tinte, F.blatt, 2);
+        g.teil("phasenraum", rP);
+        g.teil("punkt-phase", { x: axP.X(thw) - 10, y: axP.Y(p) - 10, b: 20, h: 20 });
+        g.teil("bahn", { x: axP.X(0) - 14, y: axP.Y(Math.sqrt(2 * (E0 + 1))) - 9, b: 28, h: 18 });
+      }
+
+      // ---- the formula with the numbers of this moment, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      let tex = farbTex(F.ocker, "E") + " = \\tfrac12 " + farbTex(F.rot, "p") + "^2 - \\cos" + farbTex(F.blau, "\\theta")
+        + " = \\tfrac12\\cdot(" + farbTex(F.rot, zahlTex(p)) + ")^2 - \\cos(" + farbTex(F.blau, zahlTex((thw * 180) / PI, 0) + "^\\circ") + ") = "
+        + farbTex(F.gruen, zahlTex(T)) + (V < 0 ? " - " : " + ") + zahlTex(Math.abs(V)) + " = " + farbTex(F.ocker, zahlTex(E));
+      if (gamma > 0) {
+        tex += ",\\quad \\dot E = -2\\gamma p^2 = " + zahlTex(-2 * gamma * p * p);
+      }
+      Bild.formel("#formel", tex);
+      if (gamma > 0) {
+        Bild.text("#wert-art", E > 1 ? "Noch Überschlag: E > 1" : "Eingefangen: E < 1, die Bahn läuft als Spirale nach (0, 0)");
+        Bild.text("#wert-periode", "Reibung: E sinkt, keine geschlossene Bahn mehr");
+      } else if (aufSeparatrix()) {
+        Bild.text("#wert-art", "Separatrix E = 1: Der höchste Punkt wird nie erreicht");
+        Bild.text("#wert-periode", "Periode unendlich");
+      } else if (E0 < 1) {
+        const Tp = 4 * ellK(Math.sqrt((E0 + 1) / 2));
+        Bild.text("#wert-art", "Schwingung zwischen θ = ±" + zahl((Math.acos(-E0) * 180) / PI, 1) + "°");
+        Bild.text("#wert-periode", "Periode " + zahl(Tp) + " = " + zahl(Tp / TAU) + " · 2π");
+      } else {
+        const ka = Math.sqrt(2 / (E0 + 1)), Tp = 2 * ka * ellK(ka);
+        Bild.text("#wert-art", "Überschlag: kein Umkehrpunkt, p wird nie 0");
+        Bild.text("#wert-periode", "Ein Umlauf dauert " + zahl(Tp) + " = " + zahl(Tp / TAU) + " · 2π");
+      }
+      Bild.text("#wert-fix", "Fixpunkte: (0, 0) stabil, (±π, 0) instabil");
+    },
+  });
+
+  Erklaer.regler("energie", { titel: "$E$", von: -0.95, bis: 2.5, wert: 0.6, schritt: 0.05 }, (v) => {
+    E0 = v;
+    start();
+    bild.neu();
+  });
+  Erklaer.regler("daempfung", { titel: "Reibung $\\gamma$", von: 0, bis: 0.3, wert: 0, schritt: 0.01 }, (v) => {
+    gamma = v;
+    start();
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

@@ -1,0 +1,259 @@
+<!--
+  Freies Gaußsches Wellenpaket der Schrödinger-Gleichung (−iħ ∂/∂t − ħ²/2m ∂²/∂x²) ψ_t(x) = 0.
+  Einheiten: ħ = m = 1 (dimensionslos; die Formel unten nennt ħ und m und setzt dann 1 ein).
+  Modell: ψ₀(x) = (2πσ₀²)^{−1/4} e^{−x²/4σ₀²} e^{ik₀x}. Dann ist
+  ψ_t(x) = (2π)^{−1/4} √(σ₀/z) · e^{−(x − k₀t)²/4z} · e^{i(k₀x − k₀²t/2)} mit z = σ₀² + it/2,
+  |ψ_t|² eine Gauß-Glocke um x = k₀t mit σ(t) = σ₀ √(1 + (ħt/2mσ₀²)²). Im Impulsraum gilt
+  ψ̂_t(k) = e^{−itk²/2} ψ̂₀(k): |ψ̂|² ändert sich nicht, σ_k = 1/(2σ₀). Für große t ist σ(t) ≈ σ_k · t:
+  das Paket zerfließt, weil seine Impulsanteile verschieden schnell laufen.
+  Gruppengeschwindigkeit v_g = ħk₀/m (Schwerpunkt), Phasengeschwindigkeit v_ph = ħk₀/2m (Wellenberge
+  der Trägerwelle; für sehr schmale Pakete laufen die Berge in der Mitte am Anfang etwas schneller).
+  Die Zeit läuft von 0 bis 6 und beginnt dann von vorn.
+  Farben (eine Größe, eine Farbe): ψ blau (Realteil durchgezogen, Imaginärteil blass gestrichelt),
+  |ψ|² Tinte, Breite σ rot, Schwerpunkt und v_g ocker, Wellenberg und v_ph grün, |ψ̂|² violett,
+  σ_k türkis (nur im Impulsraum und als Asymptote im σ-Diagramm).
+  Schritte: 1 Ortsraum, läuft und zerfließt; 2 Marken für Schwerpunkt und einen Wellenberg mit
+  Pfeilen (Weg in einer Zeiteinheit); 3 Breite σ als Strecke und Diagramm σ(t) mit laufendem Punkt;
+  4 Formel mit Zahlen; 5 Impulsraum |ψ̂(k)|² (bleibt gleich) und die Asymptote σ_k·t;
+  6 Vergleichskurven σ(t) für σ₀ = 0,5; 1; 2 (die schmale überholt die breite).
+  Gegenfälle (erst fragen, dann stellen): „schmal“ (zerfließt schnell), „breit“ (zerfließt langsam),
+  „ruht“ (k₀ = 0: bleibt am Ort, zerfließt nur), „viele Wellenberge“ (Berge laufen sichtbar halb so
+  schnell wie das Paket und wandern durch es nach hinten), „Ausgang“.
+  Der Tutor nutzt: „tempo“ 0 hält an (dann auf Wellenberg und Schwerpunkt zeigen).
+-->
+<h2 class="bild-titel">
+  Wellenpaket
+  <span class="bild-unter">$i\hbar\,\partial_t \psi = -\frac{\hbar^2}{2m}\,\partial_x^2 \psi$, frei</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"k0": 3, "sigma0": 1}'>Ausgang</button>
+    <button type="button" data-fall='{"k0": 3, "sigma0": 0.5}'>schmal</button>
+    <button type="button" data-fall='{"k0": 3, "sigma0": 2}'>breit</button>
+    <button type="button" data-fall='{"k0": 0, "sigma0": 0.7}'>ruht</button>
+    <button type="button" data-fall='{"k0": 4, "sigma0": 2}'>viele Wellenberge</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Wellenpaket im Ortsraum, seine Impulsverteilung und seine Breite über der Zeit"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="1" data-teil="wert-einheit" id="wert-einheit"></span>
+  <span data-schritt="5" data-teil="wert-produkt" id="wert-produkt"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  // Pure functions first: the numbers of the tile, apart from the drawing, so they can be checked alone.
+  // Units hbar = m = 1. End of the shown time.
+  const T_ENDE = 6;
+  // psi_t(x) = (2 pi)^(-1/4) sqrt(s0 / z) exp(-(x - k0 t)^2 / (4 z)) exp(i (k0 x - k0^2 t / 2)), z = s0^2 + i t / 2,
+  // split into modulus and phase.
+  const paket = (k0, s0, t) => {
+    const zr = s0 * s0, zi = t / 2, z2 = zr * zr + zi * zi;
+    const vorn = Math.pow(TAU, -0.25) * Math.sqrt(s0) * Math.pow(z2, -0.25);
+    const betrag = (x) => vorn * Math.exp((-(x - k0 * t) * (x - k0 * t) * zr) / (4 * z2));
+    const phase = (x) => k0 * x - (k0 * k0 * t) / 2 + ((x - k0 * t) * (x - k0 * t) * zi) / (4 * z2) - 0.5 * Math.atan2(zi, zr);
+    return {
+      mitte: k0 * t,
+      sigma: Math.sqrt(z2) / s0,
+      betrag: betrag,
+      phase: phase,
+      re: (x) => betrag(x) * Math.cos(phase(x)),
+      im: (x) => betrag(x) * Math.sin(phase(x)),
+      dichte: (x) => betrag(x) * betrag(x),
+    };
+  };
+  const breite = (s0, t) => s0 * Math.sqrt(1 + Math.pow(t / (2 * s0 * s0), 2));
+  // |psi hat(k)|^2: a bell around k0 with the width 1 / (2 s0), the same at all times.
+  const impuls = (k0, s0, k) => s0 * Math.sqrt(2 / Math.PI) * Math.exp(-2 * s0 * s0 * (k - k0) * (k - k0));
+  // One crest of the real part near the centre. Crests fall back through the packet, so the marked
+  // one is replaced by a crest further ahead when it has fallen `sprung` wavelengths behind.
+  const berg = (k0, s0, t) => {
+    const zr = s0 * s0, zi = t / 2, q = zi / (4 * (zr * zr + zi * zi));
+    const mitte = (k0 * k0 * t) / 2 - 0.5 * Math.atan2(zi, zr);
+    const sprung = Math.max(1, Math.round((2.4 * s0 * k0) / TAU));
+    const ziel = TAU * sprung * Math.round(mitte / (TAU * sprung));
+    // Newton for the place xi (from the centre) where the phase is `ziel`.
+    let xi = (ziel - mitte) / k0;
+    for (let i = 0; i < 4; i++) {
+      xi -= (mitte + k0 * xi + q * xi * xi - ziel) / (k0 + 2 * q * xi);
+    }
+    return k0 * t + xi;
+  };
+  // Drawing from here on.
+  // Seconds the spread packet stays at the end before the time starts again.
+  const RUHE = 1;
+  let k0 = 3, s0 = 1, zeit = 0, ruhe = 0;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      if (zeit >= T_ENDE) {
+        ruhe += dt;
+        if (ruhe > RUHE) {
+          zeit = 0;
+          ruhe = 0;
+        }
+      } else {
+        zeit = Math.min(T_ENDE, zeit + dt);
+      }
+      // Without animation the picture shows a moment at which the packet has moved and spread.
+      const jetzt = g.still ? 2 : zeit;
+      const p = paket(k0, s0, jetzt);
+      const sk = 1 / (2 * s0);
+
+      const [rO, unten] = g.zeilen(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.56, 0.44], 8);
+      const [rS, rK] = g.spalten(unten, [1, 1], 10);
+      const niedrig = rK.h < 170;
+
+      // ---- position space: the packet runs and spreads ----
+      const pO = g.feld(rO, "Ortsraum");
+      const bt = g.text("Ortsraum", rO.x + 12, rO.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.text("bei t = " + zahl(jetzt, 1), rO.x + 12 + bt + 7, rO.y + 20, { groesse: 12, farbe: F.grau });
+      const X_VON = -8, X_BIS = 28, Y_VON = -1.1, Y_BIS = 1.32;
+      const ax = g.achsen(pO, { x: [X_VON, X_BIS], y: [Y_VON, Y_BIS], xMarken: [0, 10, 20], yMarken: niedrig ? [0] : [-0.5, 0, 0.5], xTitel: "x" });
+      const X = ax.X, Y = ax.Y, anzahl = Math.round(ax.p.b / 1.2);
+      // Legend at the right of the caption row.
+      const yl = rO.y + 16;
+      let xl = rO.x + rO.b - 12;
+      xl -= g.text("|ψ|²", xl, yl + 4, { groesse: 12, farbe: F.grau, bei: "rechts" }) + 5;
+      g.rechteck(xl - 18, yl - 5, 18, 10, { fuellung: blass(F.tinte, 0.2), rand: F.tinte });
+      xl -= 18 + 14 + g.text("Im ψ", xl - 18 - 14, yl + 4, { groesse: 12, farbe: F.grau, bei: "rechts" }) + 5;
+      g.linie(xl - 20, yl, xl, yl, blass(F.blau, 0.6), 1.3, [4, 3]);
+      xl -= 20 + 14 + g.text("Re ψ", xl - 20 - 14, yl + 4, { groesse: 12, farbe: F.grau, bei: "rechts" }) + 5;
+      g.linie(xl - 20, yl, xl, yl, F.blau, 2.2);
+
+      const rund = [[X(X_VON), Y(0)]];
+      for (let i = 0; i <= anzahl; i++) {
+        const x = X_VON + ((X_BIS - X_VON) * i) / anzahl;
+        rund.push([X(x), Y(p.dichte(x))]);
+      }
+      rund.push([X(X_BIS), Y(0)]);
+      g.ausschnitt(ax.p, () => g.zug(rund, F.tinte, 1.6, { fuellung: blass(F.tinte, 0.14) }));
+      g.kurve(ax, p.im, X_VON, X_BIS, blass(F.blau, 0.6), 1.3, { strich: [4, 3], n: anzahl });
+      g.kurve(ax, p.re, X_VON, X_BIS, F.blau, 2.2, { n: anzahl });
+      g.teil("ortsraum", rO);
+
+      if (g.ab(2)) {
+        // Arrows: the way in one unit of time, so the green one is half as long as the ochre one.
+        const yG = Y(1.19), yP = Y(1.0), xm = X(p.mitte);
+        g.ausschnitt(ax.p, () => {
+          g.linie(xm, yG + 6, xm, Y(p.dichte(p.mitte)), blass(F.ocker, 0.7), 1.2, [2, 4]);
+          g.zug([[xm - 7, yG - 8], [xm + 7, yG - 8], [xm, yG + 4]], F.ocker, 0, { fuellung: F.ocker, zu: true });
+          if (k0 > 0) {
+            g.pfeil(xm + 9, yG - 3, xm + 9 + (X(k0) - X(0)), yG - 3, F.ocker, 2.4, 9);
+          }
+        });
+        if (xm + (X(k0) - X(0)) + 100 < ax.p.x + ax.p.b) {
+          g.marke("v_g = " + zahl(k0), xm + 15 + (X(k0) - X(0)), yG + 1, { groesse: 12, farbe: F.ocker, fett: true, hof: true });
+        }
+        g.teil("schwerpunkt", { x: xm - 10, y: yG - 11, b: 20, h: 18 });
+        if (k0 >= 0.5) {
+          const xb = berg(k0, s0, jetzt), yb = Y(p.betrag(xb));
+          g.ausschnitt(ax.p, () => {
+            g.linie(X(xb), yP + 3, X(xb), yb, blass(F.gruen, 0.7), 1.2, [2, 4]);
+            g.kreis(X(xb), yb, 5.5, F.gruen, F.blatt, 2);
+            g.pfeil(X(xb), yP, X(xb) + (X(k0 / 2) - X(0)), yP, F.gruen, 2.4, 9);
+          });
+          if (X(xb) > ax.p.x + 96) {
+            g.marke("v_{ph} = " + zahl(k0 / 2), X(xb) - 7, yP + 4, { groesse: 12, farbe: F.gruen, fett: true, hof: true, bei: "rechts" });
+          }
+          g.teil("berg", { x: X(xb) - 10, y: yb - 10, b: 20, h: 20 });
+        }
+      }
+      if (g.ab(3)) {
+        const yS = Y(-0.93), xa = X(p.mitte - p.sigma), xb = X(p.mitte + p.sigma), xm = X(p.mitte);
+        g.ausschnitt(ax.p, () => {
+          [p.mitte - p.sigma, p.mitte + p.sigma].forEach((x) => g.linie(X(x), yS, X(x), Y(p.dichte(x)), blass(F.rot, 0.6), 1, [3, 3]));
+          g.linie(xa, yS, xm, yS, blass(F.rot, 0.55), 3);
+          g.linie(xm, yS, xb, yS, F.rot, 3.5);
+          [xa, xm, xb].forEach((x) => g.linie(x, yS - 6, x, yS + 6, F.rot, 2));
+        });
+        const rechts = xb + 80 > ax.p.x + ax.p.b;
+        g.text("σ = " + zahl(p.sigma), rechts ? xa - 7 : xb + 7, yS + 4, { groesse: 12, farbe: F.rot, fett: true, hof: true, bei: rechts ? "rechts" : "links" });
+        g.teil("breite", { x: Math.max(ax.p.x, xa) - 4, y: yS - 9, b: Math.min(ax.p.x + ax.p.b, xb) - Math.max(ax.p.x, xa) + 8, h: 18 });
+      }
+
+      // ---- momentum space: nothing moves here ----
+      const pKroh = g.feld(rK, "");
+      const pK = { x: pKroh.x, y: pKroh.y + 20, b: pKroh.b, h: pKroh.h - 20 };
+      if (g.ab(5)) {
+        // The caption is set in pieces: the canvas font puts a combining hat on the wrong letter.
+        const stil = { groesse: 12, farbe: F.grau, fett: true };
+        let xt = rK.x + 12;
+        xt += g.text("Impulsraum |", xt, rK.y + 20, stil);
+        const bp = g.text("ψ", xt, rK.y + 20, stil);
+        g.zug([[xt + bp / 2 - 3, rK.y + 9.5], [xt + bp / 2, rK.y + 7], [xt + bp / 2 + 3, rK.y + 9.5]], F.grau, 1.3);
+        g.text("(k)|²", xt + bp, rK.y + 20, stil);
+        const axK = g.achsen(pK, { x: [-3, 7], y: [-0.42, 1.75], xMarken: [-2, 0, 2, 4, 6], yMarken: niedrig ? [0, 1] : [0, 0.5, 1, 1.5], xTitel: "k" });
+        const m = Math.round(axK.p.b / 1.5), fl = [[axK.X(-3), axK.Y(0)]];
+        for (let i = 0; i <= m; i++) {
+          const k = -3 + (10 * i) / m;
+          fl.push([axK.X(k), axK.Y(impuls(k0, s0, k))]);
+        }
+        fl.push([axK.X(7), axK.Y(0)]);
+        g.ausschnitt(axK.p, () => g.zug(fl, F.violett, 2.2, { fuellung: blass(F.violett, 0.16) }));
+        g.linie(axK.X(k0), axK.Y(0), axK.X(k0), axK.Y(impuls(k0, s0, k0)), blass(F.violett, 0.7), 1, [3, 3]);
+        const yS = axK.Y(-0.17), xa = axK.X(k0 - sk), xb = axK.X(k0 + sk), xm = axK.X(k0);
+        g.linie(xa, yS, xm, yS, blass(F.tuerkis, 0.55), 3);
+        g.linie(xm, yS, xb, yS, F.tuerkis, 3.5);
+        [xa, xm, xb].forEach((x) => g.linie(x, yS - 5, x, yS + 5, F.tuerkis, 2));
+        g.marke("σ_k = 1/(2σ_0) = " + zahl(sk), xb + 7, yS + 4, { groesse: 12, farbe: F.tuerkis, fett: true, hof: true });
+        g.text("bleibt gleich für alle t", axK.p.x + axK.p.b - 2, axK.p.y + 11, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        g.teil("sigma-k", { x: xa - 4, y: yS - 8, b: xb - xa + 8, h: 16 });
+        g.teil("impulsraum", rK);
+      }
+
+      // ---- the width in the course of time ----
+      const pS = g.feld(rS, g.ab(3) ? "Breite σ(t)" : "");
+      if (g.ab(3)) {
+        const SM = 6.6;
+        const axS = g.achsen(pS, { x: [0, T_ENDE], y: [0, SM], xMarken: [0, 1, 2, 3, 4, 5, 6], yMarken: niedrig ? [0, 4] : [0, 2, 4, 6], xTitel: "t" });
+        if (g.ab(6)) {
+          // Where each grey curve is named: at a place where it runs alone.
+          [[0.5, 5.3, "rechts"], [1, 5.95, "rechts"], [2, 0.5, "links"]].forEach(([s, wo, bei]) => {
+            if (Math.abs(s - s0) < 0.03) {
+              return;
+            }
+            g.kurve(axS, (tt) => breite(s, tt), 0, T_ENDE, blass(F.grau, 0.8), 1.1);
+            if (!niedrig) {
+              g.marke("σ_0 = " + zahl(s, 1), axS.X(wo), axS.Y(breite(s, wo)) - 6, { groesse: 10, farbe: F.grau, bei: bei, hof: true });
+            }
+          });
+        }
+        if (g.ab(5)) {
+          // Far out the width grows like the spread of the velocities times the time.
+          g.kurve(axS, (tt) => sk * tt, 0, T_ENDE, F.tuerkis, 1.4, { strich: [5, 4] });
+          const ta = Math.min(T_ENDE, (SM * 0.92) / sk) * 0.62;
+          g.marke("σ_k · t", axS.X(ta) + 6, axS.Y(sk * ta) + 13, { groesse: 11, farbe: F.tuerkis, fett: true, hof: true });
+        }
+        g.kurve(axS, (tt) => breite(s0, tt), 0, T_ENDE, F.rot, 2.4);
+        g.linie(axS.X(jetzt), axS.Y(0), axS.X(jetzt), axS.Y(p.sigma), blass(F.rot, 0.6), 1, [3, 3]);
+        g.kreis(axS.X(jetzt), axS.Y(p.sigma), 5.5, F.rot, F.blatt, 2);
+        g.kreis(axS.X(0), axS.Y(s0), 3.5, F.blatt, F.rot, 1.5);
+        g.marke("σ_0", axS.X(0) + 7, axS.Y(s0) - 6, { groesse: 11, farbe: F.rot, fett: true, hof: true });
+        g.teil("punkt-breite", { x: axS.X(jetzt) - 10, y: axS.Y(p.sigma) - 10, b: 20, h: 20 });
+        g.teil("breite-diagramm", rS);
+      }
+
+      // ---- width and velocities with the numbers of this moment ----
+      const farbTex = (farbe, tex) => "\\textcolor{" + farbe + "}{" + tex + "}";
+      Bild.formel("#formel", farbTex(F.rot, "\\sigma(t)") + " = \\sigma_0\\sqrt{1 + \\big(\\tfrac{\\hbar t}{2m\\sigma_0^2}\\big)^2} = "
+        + zahlTex(s0) + "\\cdot\\sqrt{1 + \\big(\\tfrac{" + zahlTex(jetzt, 1) + "}{2\\cdot " + zahlTex(s0) + "^2}\\big)^2} = " + farbTex(F.rot, zahlTex(breite(s0, jetzt)))
+        + ",\\quad " + farbTex(F.ocker, "v_g") + " = \\tfrac{\\hbar k_0}{m} = " + farbTex(F.ocker, zahlTex(k0))
+        + ",\\quad " + farbTex(F.gruen, "v_{ph}") + " = \\tfrac{\\hbar k_0}{2m} = " + farbTex(F.gruen, zahlTex(k0 / 2)));
+      Bild.text("#wert-einheit", "ħ = m = 1");
+      Bild.text("#wert-produkt", "Δx·Δk = " + zahl(p.sigma * sk) + " (bei t = 0: 0,50)");
+    },
+  });
+
+  Erklaer.regler("k0", { titel: "$k_0$", von: 0, bis: 4, wert: 3, schritt: 0.25 }, (v) => {
+    k0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("sigma0", { titel: "$\\sigma_0$", von: 0.5, bis: 2, wert: 1, schritt: 0.05 }, (v) => {
+    s0 = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

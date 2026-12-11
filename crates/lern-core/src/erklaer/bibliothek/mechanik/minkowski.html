@@ -1,0 +1,298 @@
+<!--
+  Lorentz-Transformation im Minkowski-Diagramm. S′ bewegt sich mit v = βc in x-Richtung gegen S, die Ursprünge
+  fallen bei t = t′ = 0 zusammen (Ereignis O). Aufgetragen ist x nach rechts und ct nach oben, Einheit beliebig.
+  ct′ = γ(ct − βx), x′ = γ(x − βct), γ = 1/√(1 − β²). Die ct′-Achse (x′ = 0) ist die Gerade x = β·ct, die
+  x′-Achse (t′ = 0) die Gerade ct = β·x: Beide kippen um denselben Winkel zum Lichtkegel hin. Die Koordinaten
+  eines Ereignisses E in S′ liest man parallel zu den S′-Achsen ab. Invariant ist s² = (ct)² − x²:
+  s² > 0 zeitartig (s² = c²τ², τ Eigenzeit), s² = 0 lichtartig, s² < 0 raumartig (−s² = l², l Abstand in dem
+  System, in dem O und E gleichzeitig sind).
+  Farben (eine Größe, eine Farbe): alles in S Tinte, alles in S′ blau, Licht ocker, Ereignis E rot,
+  s² (Hyperbel, cτ oder l) grün.
+  Schritte: 1 S mit dem Ereignis E (Griff) und seinen Koordinaten, 2 Lichtkegel und die Achsen von S′ mit ihren
+  Einheiten, 3 Koordinaten von E in S′ (Parallelen zu den S′-Achsen) und der Vergleich als Balken, 4 Formel,
+  5 s² als Hyperbel durch E und in Zahlen, 6 Uhr und Stab, die in S′ ruhen: U ist der Tick ct′ = 1 der Uhr bei
+  x′ = 0 (in S vergeht γ: Zeitdilatation); der Stab liegt von x′ = 0 bis x′ = 1, sein Band schneidet die
+  x-Achse (t = 0) bei 1/γ (Lorentz-Kontraktion). Rechts dieselben Strecken als Balken in wahrer Länge.
+  Gegenfälle (erst fragen, dann stellen): v = 0 (S′ = S), v = 0,6 c, v = 0,9 c, gleichzeitig in S (E auf der
+  x-Achse: in S′ nicht gleichzeitig mit O), lichtartig (E auf dem Lichtkegel: s² = 0 in beiden Systemen).
+  Der Lernende zieht E mit der Maus oder schiebt es mit den Pfeiltasten; die Regler „ex“ und „ect“ laufen mit,
+  damit der Tutor E stellen und lesen kann. Negatives β: S′ läuft nach links.
+-->
+<h2 class="bild-titel">
+  Minkowski-Diagramm
+  <span class="bild-unter">$ct' = \gamma\,(ct - \beta x)$, $x' = \gamma\,(x - \beta\,ct)$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"beta": 0}'>v = 0</button>
+    <button type="button" data-fall='{"beta": 0.6}'>v = 0,6 c</button>
+    <button type="button" data-fall='{"beta": 0.9}'>v = 0,9 c</button>
+    <button type="button" data-fall='{"ex": 2, "ect": 0}'>gleichzeitig in S</button>
+    <button type="button" data-fall='{"ex": 3, "ect": 3}'>lichtartig</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Minkowski-Diagramm mit den Achsen zweier Inertialsysteme, einem verschiebbaren Ereignis und dem Vergleich seiner Koordinaten"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span class="bild-formel" data-schritt="5" data-teil="formel-intervall" id="formel-intervall"></span>
+  <span data-schritt="6" data-teil="wert-art" id="wert-art"></span>
+  <span data-schritt="6" data-teil="wert-gleich" id="wert-gleich"></span>
+  <span data-schritt="6" data-teil="wert-gamma" id="wert-gamma"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // What the diagram shows: a little more than the event may reach, so names have room.
+  const XR = 4.35, T0 = -2.1, T1 = 4.45;
+  const EX = [-4, 4], ECT = [-1.5, 4];
+  let beta = 0.6, ex = 1, ect = 2.5;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g) {
+      const F = g.F;
+      const gam = 1 / Math.sqrt(1 - beta * beta);
+      const cts = gam * (ect - beta * ex), xs = gam * (ex - beta * ect);
+      const s2 = ect * ect - ex * ex;
+      const licht = Math.abs(s2) < 1e-6, zeitartig = s2 > 0 && !licht;
+      const s = Math.sqrt(Math.abs(s2));
+
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const [links, rechts] = g.teilung(voll, [0.62, 0.38], 10, [0.64, 0.36]);
+      const [rBalken, rUhr] = g.zeilen(rechts, g.schmal ? [1, 0.0001] : [0.55, 0.45], g.schmal ? 0 : 8);
+
+      // ---- the diagram: one unit is as long on x as on ct, so light runs at 45° ----
+      const p = g.feld(links, "");
+      const u = Math.min(p.b / (2 * XR), p.h / (T1 - T0));
+      const cx = p.x + p.b / 2, cy = p.y + p.h * (T1 / (T1 - T0));
+      const X = (x) => cx + x * u, Y = (ct) => cy - ct * u;
+      const oben = (cy - p.y) / u, tief = -(p.y + p.h - cy) / u, weit = p.b / 2 / u;
+      const P = (x, ct) => [X(x), Y(ct)];
+      // Unit vectors of S′ drawn in S: one unit of ct′ along (β, 1)·γ, one of x′ along (1, β)·γ.
+      const et = [gam * beta, gam], exs = [gam, gam * beta];
+
+      g.ausschnitt(p, () => {
+        for (let n = Math.ceil(-weit); n <= weit; n++) {
+          g.linie(X(n), p.y, X(n), p.y + p.h, blass(F.linieStark, 0.3), 1);
+        }
+        for (let n = Math.ceil(tief); n <= oben; n++) {
+          g.linie(p.x, Y(n), p.x + p.b, Y(n), blass(F.linieStark, 0.3), 1);
+        }
+        if (g.ab(6)) {
+          // World band of the rod at rest in S′, between x′ = 0 and x′ = 1.
+          const a = 7;
+          g.zug([P(-a * et[0], -a * et[1]), P(a * et[0], a * et[1]), P(exs[0] + a * et[0], exs[1] + a * et[1]), P(exs[0] - a * et[0], exs[1] - a * et[1])], null, 0, { fuellung: blass(F.blau, F.dunkel ? 0.2 : 0.11), zu: true });
+          g.linie(...P(exs[0] - a * et[0], exs[1] - a * et[1]), ...P(exs[0] + a * et[0], exs[1] + a * et[1]), blass(F.blau, 0.6), 1.2);
+        }
+        if (g.ab(2)) {
+          g.linie(...P(-9, -9), ...P(9, 9), F.ocker, 1.6, [6, 5]);
+          g.linie(...P(9, -9), ...P(-9, 9), F.ocker, 1.6, [6, 5]);
+        }
+      });
+      // Axes of S.
+      g.pfeil(X(-weit), cy, X(weit) - 2, cy, F.tinte, 1.5, 9);
+      g.pfeil(cx, Y(tief), cx, Y(oben) + 2, F.tinte, 1.5, 9);
+      for (let n = Math.ceil(-weit + 0.4); n <= weit - 0.5; n++) {
+        // A tick number gives way to the value of the event written at the same place.
+        if (n !== 0 && Math.abs(n - ex) > 0.62) {
+          g.text(zahl(n, 0), X(n), cy + 14, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+        }
+      }
+      for (let n = Math.ceil(tief + 0.3); n <= oben - 0.5; n++) {
+        if (n !== 0 && Math.abs(n - ect) > 0.3) {
+          g.text(zahl(n, 0), cx - 7, Y(n) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+        }
+      }
+      g.text("x", X(weit) - 6, cy + 28, { groesse: 13, farbe: F.tinte, kursiv: true, fett: true, bei: "rechts", hof: true });
+      g.text("ct", cx - 9, Y(oben) + 12, { groesse: 13, farbe: F.tinte, kursiv: true, fett: true, bei: "rechts", hof: true });
+      g.text("O", cx - 7, cy + 15, { groesse: 12, farbe: F.grau, bei: "rechts", hof: true });
+      g.teil("diagramm", links);
+      g.teil("ursprung", { x: cx - 9, y: cy - 9, b: 18, h: 18 });
+
+      if (g.ab(2)) {
+        const seite = beta >= 0 ? -1 : 1;
+        const lw = Math.min(oben, weit) - 0.35;
+        g.text("Licht", X(seite * lw) + seite * -8, Y(lw) + 16, { groesse: 11, farbe: F.ocker, fett: true, bei: seite < 0 ? "links" : "rechts", hof: true });
+        g.teil("lichtkegel", { x: X(seite * lw) - 12, y: Y(lw) - 6, b: 24, h: 24 });
+        // Axes of S′: both tilt toward the light cone by the same angle.
+        const endeT = Math.min(oben, beta !== 0 ? weit / Math.abs(beta) : 99) - 0.06;
+        const anfT = Math.max(tief, beta !== 0 ? -weit / Math.abs(beta) : -99);
+        const endeX = Math.min(weit, beta > 0 ? oben / beta : beta < 0 ? tief / beta : 99) - 0.06;
+        const anfX = Math.max(-weit, beta > 0 ? tief / beta : beta < 0 ? oben / beta : -99);
+        g.pfeil(...P(beta * anfT, anfT), ...P(beta * endeT, endeT), F.blau, 2.2, 10);
+        g.pfeil(...P(anfX, beta * anfX), ...P(endeX, beta * endeX), F.blau, 2.2, 10);
+        g.ausschnitt(p, () => {
+          // Unit marks: the hyperbolas (ct)² − x² = ±n² would meet the axes exactly here.
+          for (let n = -9; n <= 9; n++) {
+            if (n !== 0) {
+              const a = P(n * et[0], n * et[1]), b = P(n * exs[0], n * exs[1]);
+              const d = 5 / Math.hypot(1, beta);
+              g.linie(a[0] - d, a[1] + d * beta, a[0] + d, a[1] - d * beta, F.blau, 1.6);
+              g.linie(b[0] - d * beta, b[1] + d, b[0] + d * beta, b[1] - d, F.blau, 1.6);
+            }
+          }
+        });
+        const pt = P(beta * endeT, endeT), px = P(endeX, beta * endeX);
+        // At high speed both axes end in the same corner: the name of x′ then goes below its axis.
+        const eng = Math.abs(pt[0] + 9 - (px[0] - 22)) < 44 && Math.abs(pt[1] + 14 - (px[1] - 9)) < 24;
+        const yx = px[1] + (eng ? 26 : -9);
+        g.text("ct′", pt[0] + 9, pt[1] + 14, { groesse: 13, farbe: F.blau, kursiv: true, fett: true, hof: true });
+        g.text("x′", px[0] - 8, yx, { groesse: 13, farbe: F.blau, kursiv: true, fett: true, bei: "rechts", hof: true });
+        g.teil("achse-ct-strich", { x: pt[0] - 12, y: pt[1], b: 36, h: 22 });
+        g.teil("achse-x-strich", { x: px[0] - 30, y: yx - 14, b: 30, h: 20 });
+      }
+
+      if (g.ab(5) && !licht) {
+        // All events with the same s² as E: a hyperbola that no boost leaves.
+        const zweig = [];
+        const vz = zeitartig ? Math.sign(ect) : Math.sign(ex);
+        for (let i = -90; i <= 90; i++) {
+          const q = (i / 90) * 6;
+          const r = vz * Math.sqrt(s * s + q * q);
+          zweig.push(zeitartig ? P(q, r) : P(r, q));
+        }
+        g.ausschnitt(p, () => g.zug(zweig, F.gruen, 2));
+        // Where it meets the two time axes (or the two space axes): the same number on both.
+        const a = zeitartig ? P(0, vz * s) : P(vz * s, 0);
+        const b = zeitartig ? P(vz * s * et[0], vz * s * et[1]) : P(vz * s * exs[0], vz * s * exs[1]);
+        g.kreis(a[0], a[1], 4, F.gruen, F.blatt, 1.5);
+        g.kreis(b[0], b[1], 4, F.gruen, F.blatt, 1.5);
+        g.teil("hyperbel", { x: Math.min(a[0], b[0]) - 10, y: Math.min(a[1], b[1]) - 10, b: Math.abs(a[0] - b[0]) + 20, h: Math.abs(a[1] - b[1]) + 20 });
+      }
+
+      if (g.ab(6)) {
+        // Clock at x′ = 0: its tick U at ct′ = 1 lies at ct = γ in S.
+        const U = P(et[0], et[1]), A = P(exs[0], exs[1]);
+        g.linie(cx, cy, U[0], U[1], blass(F.blau, 0.55), 6);
+        const neben = beta >= 0 ? 4 : -4;
+        g.linie(cx + neben, cy, cx + neben, Y(gam), blass(F.tinte, 0.55), 5);
+        g.linie(U[0], U[1], cx, U[1], blass(F.tinte, 0.7), 1.2, [2, 3]);
+        g.kreis(U[0], U[1], 4.5, F.blau, F.blatt, 1.5);
+        g.text("U", U[0] + (beta >= 0 ? 9 : -9), U[1] + 15, { groesse: 12, farbe: F.blau, fett: true, bei: beta >= 0 ? "links" : "rechts", hof: true });
+        // Rod from x′ = 0 to x′ = 1 at t′ = 0; at t = 0 its ends are 1/γ apart in S.
+        g.linie(cx, cy, A[0], A[1], blass(F.blau, 0.55), 6);
+        g.linie(cx, cy + 3.5, X(1 / gam), cy + 3.5, blass(F.tinte, 0.55), 4);
+        g.kreis(A[0], A[1], 4.5, F.blau, F.blatt, 1.5);
+        g.kreis(X(1 / gam), cy, 3.5, F.tinte, F.blatt, 1.5);
+        g.teil("uhr", { x: Math.min(cx, U[0]) - 8, y: U[1] - 8, b: Math.abs(U[0] - cx) + 16, h: cy - U[1] + 16 });
+        g.teil("stab", { x: cx - 8, y: Math.min(cy, A[1]) - 8, b: A[0] - cx + 16, h: Math.abs(A[1] - cy) + 16 });
+      }
+
+      // ---- the event: its coordinates are read parallel to the axes of each system ----
+      const E = P(ex, ect);
+      g.linie(E[0], E[1], E[0], cy, blass(F.tinte, 0.75), 1.2, [4, 3]);
+      g.linie(E[0], E[1], cx, E[1], blass(F.tinte, 0.75), 1.2, [4, 3]);
+      g.kreis(E[0], cy, 3.5, F.tinte, F.blatt, 1.5);
+      g.kreis(cx, E[1], 3.5, F.tinte, F.blatt, 1.5);
+      // Near the origin the two names step aside from the axes and from "O".
+      const nahX = Math.abs(ex) < 0.45, nahT = Math.abs(ect) < 0.3;
+      g.text("x = " + zahl(ex, 1), E[0] + (nahX ? 8 : 0), cy + (ect < -0.25 ? -9 : 15) + (nahX || nahT ? 14 : 0), { groesse: 12, farbe: F.tinte, fett: true, bei: nahX ? "links" : "mitte", hof: true });
+      g.text("ct = " + zahl(ect, 1), cx + (ex < -0.8 ? 9 : -9), E[1] + (nahT ? -9 : 4), { groesse: 12, farbe: F.tinte, fett: true, bei: ex < -0.8 ? "links" : "rechts", hof: true });
+      g.teil("koordinaten-s", { x: Math.min(cx, E[0]) - 6, y: Math.min(cy, E[1]) - 6, b: Math.abs(E[0] - cx) + 12, h: Math.abs(E[1] - cy) + 12 });
+      if (g.ab(3)) {
+        const ft = P(cts * et[0], cts * et[1]), fx = P(xs * exs[0], xs * exs[1]);
+        g.ausschnitt(p, () => {
+          g.linie(E[0], E[1], ft[0], ft[1], F.blau, 1.4, [4, 3]);
+          g.linie(E[0], E[1], fx[0], fx[1], F.blau, 1.4, [4, 3]);
+          g.kreis(ft[0], ft[1], 4, F.blau, F.blatt, 1.5);
+          g.kreis(fx[0], fx[1], 4, F.blau, F.blatt, 1.5);
+        });
+        // The names stand on the far side of each axis, seen from E, and stay inside the field.
+        const drin = (q, dx, dy) => [klemme(q[0] + dx, p.x + 44, p.x + p.b - 44), klemme(q[1] + dy, p.y + 12, p.y + p.h - 6)];
+        // Where S′ is nearly S, the feet of both systems meet: the name of S′ then goes above the one of S.
+        const beiX = Math.hypot(fx[0] - E[0], fx[1] - cy) < 64;
+        const nt = drin(ft, xs >= 0 ? -10 : 10, -12), nx = drin(fx, cts >= 0 ? 12 : -12, cts >= 0 && !beiX ? 17 : -9);
+        g.text("ct′ = " + zahl(cts), nt[0], nt[1], { groesse: 12, farbe: F.blau, fett: true, bei: xs >= 0 ? "rechts" : "links", hof: true });
+        g.text("x′ = " + zahl(xs), nx[0], nx[1], { groesse: 12, farbe: F.blau, fett: true, bei: cts >= 0 ? "links" : "rechts", hof: true });
+        g.teil("koordinaten-s-strich", { x: Math.min(ft[0], fx[0], E[0]) - 6, y: Math.min(ft[1], fx[1], E[1]) - 6, b: Math.max(ft[0], fx[0], E[0]) - Math.min(ft[0], fx[0], E[0]) + 12, h: Math.max(ft[1], fx[1], E[1]) - Math.min(ft[1], fx[1], E[1]) + 12 });
+      }
+      g.text("E", E[0] + 12, E[1] - 10, { groesse: 13, farbe: F.rot, fett: true, hof: true });
+      g.griff("ereignis", E[0], E[1], {
+        titel: "Ereignis E", farbe: F.rot, schritt: u / 10,
+        zieh: (px, py) => {
+          Bild.stelle({ ex: klemme(Math.round(((px - cx) / u) * 10) / 10, EX[0], EX[1]), ect: klemme(Math.round(((cy - py) / u) * 10) / 10, ECT[0], ECT[1]) });
+        },
+      });
+      g.teil("ereignis", { x: E[0] - 12, y: E[1] - 12, b: 24, h: 24 });
+
+      // ---- the same numbers as bars of true length: the diagram stretches the units of S′ ----
+      if (!g.schmal) {
+        const pb = g.feld(rBalken, rBalken.h < 190 ? "Ereignis E" : "Ereignis E in S und in S′");
+        const reihen = [["ct", ect, F.tinte, 1, 1], ["ct′", cts, F.blau, 3, 2], ["x", ex, F.tinte, 1, 1], ["x′", xs, F.blau, 3, 2]];
+        reihen.push([zeitartig || licht ? "cτ" : "l", licht ? 0 : s, F.gruen, 5, 2]);
+        const hz = pb.h / reihen.length, hb = klemme(hz * 0.42, 7, 16);
+        const x0 = pb.x + 34 + (pb.b - 40) / 2, halb = (pb.b - 40) / 2 - 4, gross = 8;
+        g.linie(x0, pb.y, x0, pb.y + pb.h, F.grau, 1);
+        reihen.forEach(([name, wert, farbe, ab, stellen], i) => {
+          const y = pb.y + hz * (i + 0.5);
+          g.text(name, pb.x + 4, y + 4, { groesse: 12, farbe, fett: true, kursiv: true });
+          if (!g.ab(ab)) {
+            return;
+          }
+          const w = (klemme(wert, -gross, gross) / gross) * halb;
+          g.rechteck(Math.min(x0, x0 + w), y - hb / 2, Math.abs(w), hb, { fuellung: blass(farbe, 0.8) });
+          // A value beyond the scale keeps its number; the bar ends in a point.
+          if (Math.abs(wert) > gross) {
+            const xe = x0 + w, vz = Math.sign(w);
+            g.zug([[xe, y - hb / 2 - 3], [xe + vz * 7, y], [xe, y + hb / 2 + 3]], null, 0, { fuellung: farbe, zu: true });
+          }
+          const innen = Math.abs(w) > halb - 44;
+          g.text(zahl(wert, stellen), x0 + w + (w >= 0 ? 1 : -1) * (innen ? -6 : 6), y + 4, { groesse: 11, farbe: innen ? F.blatt : F.grau, fett: innen, bei: (w >= 0) === innen ? "rechts" : "links" });
+        });
+        g.teil("balken", rBalken);
+        if (g.ab(5)) {
+          g.teil("balken-intervall", { x: pb.x, y: pb.y + hz * 4, b: pb.b, h: hz });
+        }
+
+        const pu = g.feld(rUhr, g.ab(6) ? (rUhr.h < 170 ? "Uhr und Stab aus S′" : "Uhr und Stab, die in S′ ruhen") : "");
+        if (g.ab(6)) {
+          const zeilen = [
+            ["Uhr von O bis U in S′", "cΔt′ = 1", 1, F.blau],
+            ["von O bis U in S", "cΔt = γ = " + zahl(gam), gam, F.tinte],
+            ["Stab in S′", "Δx′ = 1", 1, F.blau],
+            ["Stab in S, bei t = 0", "Δx = 1/γ = " + zahl(1 / gam), 1 / gam, F.tinte],
+          ];
+          const hr = pu.h / 4, kurz = hr < 30, hq = klemme(hr * 0.3, 6, 12);
+          const skala = (pu.b - 8) / 2.4;
+          zeilen.forEach(([wer, was, wert, farbe], i) => {
+            const y = pu.y + hr * i + (i > 1 ? 3 : 0);
+            g.text(kurz ? was : wer + ": " + was, pu.x + 4, y + 11, { groesse: 11, farbe, fett: farbe === F.blau });
+            g.rechteck(pu.x + 4, y + (kurz ? 14 : 16), wert * skala, hq, { fuellung: blass(farbe, 0.8) });
+          });
+          g.linie(pu.x + 4 + skala, pu.y, pu.x + 4 + skala, pu.y + pu.h, blass(F.grau, 0.6), 1, [3, 3]);
+          g.teil("uhr-stab", rUhr);
+        }
+      }
+
+      // ---- the formulas with the numbers of this event, and the sentences that run along ----
+      const farbTex = (f, t) => "\\textcolor{" + f + "}{" + t + "}";
+      const minus = (v, stellen) => (v < 0 ? " + " : " - ") + zahlTex(Math.abs(v), stellen);
+      Bild.formel("#formel", farbTex(F.blau, "ct'") + " = \\gamma\\,(ct - \\beta x) = " + zahlTex(gam) + "\\,(" + zahlTex(ect, 1) + minus(beta * ex) + ") = " + farbTex(F.blau, zahlTex(cts))
+        + ",\\quad " + farbTex(F.blau, "x'") + " = \\gamma\\,(x - \\beta\\,ct) = " + zahlTex(gam) + "\\,(" + zahlTex(ex, 1) + minus(beta * ect) + ") = " + farbTex(F.blau, zahlTex(xs)));
+      const quad = (v, stellen) => (v < 0 ? "(" + zahlTex(v, stellen) + ")" : zahlTex(v, stellen)) + "^2";
+      Bild.formel("#formel-intervall", farbTex(F.gruen, "s^2") + " = (ct)^2 - x^2 = " + quad(ect, 1) + " - " + quad(ex, 1) + " = " + farbTex(F.gruen, zahlTex(s2))
+        + " = " + farbTex(F.blau, "(ct')^2 - x'^2"));
+      if (licht) {
+        Bild.text("#wert-art", "E liegt lichtartig zu O: s² = 0 in jedem System, ein Lichtsignal verbindet O und E");
+      } else if (zeitartig) {
+        Bild.text("#wert-art", "E liegt zeitartig zu O: s² > 0, Eigenzeit cτ = √s² = " + zahl(s));
+      } else {
+        Bild.text("#wert-art", "E liegt raumartig zu O: s² < 0, Abstand l = √(−s²) = " + zahl(s)
+          + (Math.abs(ect) < 1e-9 ? "; schon in S gleichzeitig mit O" : "; gleichzeitig mit O in dem System mit β = ct/x = " + zahl(ect / ex)));
+      }
+      const wann = (v) => (Math.abs(v) < 0.005 ? "gleichzeitig mit O" : v > 0 ? "später als O" : "früher als O");
+      Bild.text("#wert-gleich", "In S ist E " + wann(ect) + ", in S′ " + wann(cts));
+      Bild.text("#wert-gamma", "β = " + zahl(beta) + ", γ = 1/√(1 − β²) = " + zahl(gam));
+    },
+  });
+
+  Erklaer.regler("beta", { titel: "$\\beta = v/c$", von: -0.9, bis: 0.9, wert: 0.6, schritt: 0.05 }, (v) => {
+    beta = v;
+    bild.neu();
+  });
+  Erklaer.regler("ex", { titel: "$x$ von E", von: EX[0], bis: EX[1], wert: 1, schritt: 0.1 }, (v) => {
+    ex = v;
+    bild.neu();
+  });
+  Erklaer.regler("ect", { titel: "$ct$ von E", von: ECT[0], bis: ECT[1], wert: 2.5, schritt: 0.1 }, (v) => {
+    ect = v;
+    bild.neu();
+  });
+</script>

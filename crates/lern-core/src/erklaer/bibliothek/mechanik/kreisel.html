@@ -1,0 +1,428 @@
+<!--
+  Symmetrischer Kreisel (θ_1 = θ_2 = θ, Figurenachse e*_3), zuerst kräftefrei, im letzten Gegenfall im Schwerefeld.
+  Euler-Gleichungen im körperfesten System S*: θ ω̇*_1 + ω*_2 ω*_3 (θ_3 − θ) = M*_1, θ ω̇*_2 + ω*_1 ω*_3 (θ − θ_3) = M*_2,
+  θ_3 ω̇*_3 = 0. Kräftefrei: ω*_3 = const, ω*_1 = ω*_⊥ sin(Ωt + φ_0), ω*_2 = ω*_⊥ cos(Ωt + φ_0) mit
+  Ω = (θ − θ_3)/θ · ω*_3. In S* laufen ω* und L* also um die Figurenachse. Im raumfesten System S steht L fest,
+  ω = L/θ + Ω e*_3 (alle drei in einer Ebene), und die Figurenachse läuft mit Ω_Nutation = |L|/θ auf einem Kegel um L
+  (Nutation, auch reguläre Präzession genannt).
+  Links S, in der Mitte S* (dieselben Vektoren zum selben Zeitpunkt), rechts ω*_1(t) und ω*_2(t).
+  Farben (eine Größe, eine Farbe): Körper und Figurenachse blau, ω rot, L/θ ocker, Ω grün, Gewicht grau.
+  Schritte: 1 Kreisel in S, 2 ω und L/θ mit der Spur der Figurenachse, 3 dasselbe in S*, 4 Formel und Zerlegung
+  ω = L/θ + Ω e*_3 (grüner Pfeil), 5 ω*_1(t), ω*_2(t) mit der Periode 2π/|Ω|, 6 Zahlen.
+  Gegenfälle (erst fragen, dann stellen): gestreckt (Ω > 0), abgeplattet (Ω < 0, ω* läuft in S* anders herum),
+  Kugelkreisel (Ω = 0, ω ∥ L), nur Eigendrehung (alles auf einer Achse, nichts wackelt), im Schwerefeld
+  (L präzediert um die Senkrechte, die Figurenachse nutiert um L; hier nur als Bild, ohne Formel).
+  Regler: theta3 = θ_3/θ, omega3 = ω*_3, quer = ω*_⊥ am Start, schwere = m g s/θ (Drehmoment des Schwerefelds,
+  0 = kräftefrei), tempo (0 hält an). Ohne Feld ist keine Richtung ausgezeichnet, L wird dann nach oben gezeichnet;
+  mit Feld startet L um 35° gegen die Senkrechte geneigt. Jede Änderung beginnt bei t = 0.
+  Gerechnet wird mit festen kleinen Zeitschritten (Runge-Kutta 4); θ ist die Einheit des Trägheitsmoments.
+  Der gezeichnete Körper ist ein homogenes Rotationsellipsoid mit demselben θ_3/θ.
+-->
+<h2 class="bild-titel">
+  Symmetrischer Kreisel
+  <span class="bild-unter">$\Omega = \frac{\theta - \theta_3}{\theta}\,\omega_3^*$ in $S^*$, $\Omega_{\text{Nutation}} = |\vec L|/\theta$ in $S$</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"theta3": 0.5, "omega3": 4, "quer": 2, "schwere": 0}'>gestreckt</button>
+    <button type="button" data-fall='{"theta3": 1.6, "omega3": 2, "quer": 2, "schwere": 0}'>abgeplattet</button>
+    <button type="button" data-fall='{"theta3": 1, "omega3": 3, "quer": 2, "schwere": 0}'>Kugelkreisel</button>
+    <button type="button" data-fall='{"theta3": 0.5, "omega3": 4, "quer": 0, "schwere": 0}'>nur Eigendrehung</button>
+    <button type="button" data-fall='{"theta3": 1.2, "omega3": 4, "quer": 1.5, "schwere": 2.5}'>im Schwerefeld</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Symmetrischer Kreisel im raumfesten und im körperfesten System, dazu die Winkelgeschwindigkeit im körperfesten System über der Zeit"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="6" data-teil="wert-raum" id="wert-raum"></span>
+  <span data-schritt="6" data-teil="wert-koerper" id="wert-koerper"></span>
+  <span data-schritt="6" data-teil="wert-kegel" id="wert-kegel"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  const GRAD = Math.PI / 180;
+  // Fixed step of the integration, sampling of the traces, length of the time window, and how
+  // far the picture is run ahead when animations are off.
+  const H = 1 / 400, TAKT = 1 / 50, FENSTER = 8, SPUR = 14, VORLAUF = 6, NEIGUNG = 35;
+  let r3 = 0.5, om3 = 4, quer = 2, schwere = 0;
+  // State: orientation as a unit quaternion (body to space), angular velocity in the body frame.
+  let lageQ = [1, 0, 0, 0], w = [0, 0, 0], simT = 0, letzte = 0, wHoch = 1, mass = 1;
+  let spuren = { achse: [], omega: [], dreh: [], omegaK: [], drehK: [], zeit: [] };
+
+  const kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const punkt = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const mal = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const plus = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const betrag = (a) => Math.hypot(a[0], a[1], a[2]);
+  // Columns of R(q) are the body axes seen from space; x = R x*.
+  function matrix(q) {
+    const [a, b, c, d] = q;
+    return [
+      [1 - 2 * (c * c + d * d), 2 * (b * c - a * d), 2 * (b * d + a * c)],
+      [2 * (b * c + a * d), 1 - 2 * (b * b + d * d), 2 * (c * d - a * b)],
+      [2 * (b * d - a * c), 2 * (c * d + a * b), 1 - 2 * (b * b + c * c)],
+    ];
+  }
+  const dreh = (R, v) => [punkt(R[0], v), punkt(R[1], v), punkt(R[2], v)];
+  const drehImpuls = (v) => [v[0], v[1], r3 * v[2]];       // L*/θ in the body frame
+
+  // Right-hand side: q̇ = ½ q ⊗ (0, ω*), and Euler's equations with the torque of gravity,
+  // M* = m g s (e_z* × e_3*), where e_z* is the vertical seen from the body (third row of R).
+  function ableitung(q, v) {
+    const [a, b, c, d] = q;
+    const gz1 = 2 * (b * d - a * c), gz2 = 2 * (c * d + a * b);
+    return [
+      [0.5 * (-b * v[0] - c * v[1] - d * v[2]), 0.5 * (a * v[0] + c * v[2] - d * v[1]), 0.5 * (a * v[1] - b * v[2] + d * v[0]), 0.5 * (a * v[2] + b * v[1] - c * v[0])],
+      [(1 - r3) * v[1] * v[2] + schwere * gz2, -(1 - r3) * v[0] * v[2] - schwere * gz1, 0],
+    ];
+  }
+  function rk4(h) {
+    const zu = (q, v, k, s) => [q.map((x, i) => x + s * k[0][i]), v.map((x, i) => x + s * k[1][i])];
+    const k1 = ableitung(lageQ, w);
+    const z2 = zu(lageQ, w, k1, h / 2), k2 = ableitung(z2[0], z2[1]);
+    const z3 = zu(lageQ, w, k2, h / 2), k3 = ableitung(z3[0], z3[1]);
+    const z4 = zu(lageQ, w, k3, h), k4 = ableitung(z4[0], z4[1]);
+    lageQ = lageQ.map((x, i) => x + (h / 6) * (k1[0][i] + 2 * k2[0][i] + 2 * k3[0][i] + k4[0][i]));
+    w = w.map((x, i) => x + (h / 6) * (k1[1][i] + 2 * k2[1][i] + 2 * k3[1][i] + k4[1][i]));
+    // The quaternion must stay a rotation; the drift of its length is of the order of the step error.
+    const n = Math.hypot(lageQ[0], lageQ[1], lageQ[2], lageQ[3]);
+    lageQ = lageQ.map((x) => x / n);
+  }
+  function merke() {
+    const R = matrix(lageQ), l = drehImpuls(w);
+    spuren.achse.push([R[0][2], R[1][2], R[2][2]]);
+    spuren.omega.push(dreh(R, w));
+    spuren.dreh.push(dreh(R, l));
+    spuren.omegaK.push(w.slice());
+    spuren.drehK.push(l);
+    spuren.zeit.push([simT, w[0], w[1]]);
+    wHoch = Math.max(wHoch, Math.abs(w[0]), Math.abs(w[1]));
+    const kuerze = (liste, dauer) => {
+      const zuviel = liste.length - Math.round(dauer / TAKT) - 1;
+      if (zuviel > 0) {
+        liste.splice(0, zuviel);
+      }
+    };
+    kuerze(spuren.achse, SPUR);
+    kuerze(spuren.dreh, SPUR);
+    kuerze(spuren.omega, 4);
+    kuerze(spuren.omegaK, 4);
+    kuerze(spuren.drehK, 4);
+    kuerze(spuren.zeit, FENSTER);
+  }
+  function vor(dt) {
+    const n = Math.ceil(dt / H - 1e-9);
+    for (let i = 0; i < n; i++) {
+      rk4(dt / n);
+      simT += dt / n;
+      if (simT - letzte >= TAKT - 1e-9) {
+        letzte = simT;
+        merke();
+      }
+    }
+  }
+  // Start: ω* = (ω⊥, 0, ω3) in the body. The body is turned about the y axis so that L stands at the
+  // angle NEIGUNG from the vertical when there is a field, and upright without one (no direction is
+  // special then); the figure axis lies in the x-z plane too.
+  function setze() {
+    w = [quer, 0, om3];
+    const alpha = Math.atan2(quer, r3 * om3);
+    const beta = (schwere > 0 ? NEIGUNG : 0) * GRAD - alpha;
+    lageQ = [Math.cos(beta / 2), 0, Math.sin(beta / 2), 0];
+    simT = 0;
+    letzte = 0;
+    wHoch = Math.max(0.5, quer);
+    // One length scale for ω and L/θ, so the longer of the two ends just inside the sphere.
+    mass = 0.92 / Math.max(betrag(w), betrag(drehImpuls(w)));
+    spuren = { achse: [], omega: [], dreh: [], omegaK: [], drehK: [], zeit: [] };
+    merke();
+  }
+  setze();
+
+  // Camera of both 3D views: orthographic, from the front right, a little from above.
+  const AZ = -62 * GRAD, EL = 16 * GRAD;
+  const KAM = [Math.cos(EL) * Math.cos(AZ), Math.cos(EL) * Math.sin(AZ), Math.sin(EL)];
+  const RECHTS = [-Math.sin(AZ), Math.cos(AZ), 0];
+  const HOCH = kreuz(KAM, RECHTS);
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      if (g.still && simT < VORLAUF) {
+        vor(VORLAUF - simT);
+      } else if (dt > 0) {
+        vor(dt);
+      }
+      const R = matrix(lageQ);
+      const EINS = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      const lK = drehImpuls(w);
+      const Om = (1 - r3) * w[2];
+      const voll = g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2);
+      const felder = g.teilung(voll, [1, 1, 0.74], 10, [1, 1, 0.0001]);
+
+      // One 3D view. `Rk` turns body vectors into the view's frame (R for S, the unit matrix for S*),
+      // `feld` is the vertical in that frame, the lists are the traces of ω and L/θ there.
+      const ansicht = (r, titel, Rk, feldRichtung, namen, spurOmega, spurDreh, spurAchse) => {
+        const p = g.feld(r, titel);
+        const Rp = Math.max(20, Math.min(p.b / 2 - 14, p.h / 2 - 12));
+        const cx = p.x + p.b / 2, cy = p.y + p.h / 2;
+        const P = (v) => [cx + punkt(v, RECHTS) * Rp, cy - punkt(v, HOCH) * Rp];
+        const tief = (v) => punkt(v, KAM);
+        const e1 = [Rk[0][0], Rk[1][0], Rk[2][0]], e2 = [Rk[0][1], Rk[1][1], Rk[2][1]], e3 = [Rk[0][2], Rk[1][2], Rk[2][2]];
+        g.kreis(cx, cy, Rp, blass(F.linieStark, 0.1), blass(F.linieStark, 0.9), 1.2);
+        // A circle in space: the part behind the centre drawn faint.
+        const ring = (mitte, a, b, farbe, breite) => {
+          let vorn = [], hinten = [];
+          for (let i = 0; i <= 72; i++) {
+            const u = (i / 72) * TAU;
+            const richtung = plus(mal(a, Math.cos(u)), mal(b, Math.sin(u)));
+            const pt = P(plus(mitte, richtung));
+            if (tief(richtung) >= 0) {
+              vorn.push(pt);
+              g.zug(hinten, blass(farbe, 0.28), breite);
+              hinten = [pt];
+            } else {
+              hinten.push(pt);
+              g.zug(vorn, farbe, breite);
+              vorn = [pt];
+            }
+          }
+          g.zug(vorn, farbe, breite);
+          g.zug(hinten, blass(farbe, 0.28), breite);
+        };
+        ring([0, 0, 0], [1, 0, 0], [0, 1, 0], blass(F.linieStark, 0.9), 1);
+        g.linie(...P([0, 0, -1]), ...P([0, 0, 1]), blass(F.linieStark, 0.7), 1);
+        const spur = (liste, farbe, breite) => {
+          if (liste.length > 1) {
+            g.zug(liste.map((v) => P(v)), farbe, breite);
+          }
+        };
+        if (g.ab(2) && spurAchse) {
+          spur(spurAchse, blass(F.blau, 0.55), 1.4);
+        }
+        if (g.ab(2)) {
+          spur(spurOmega.map((v) => mal(v, mass)), blass(F.rot, 0.4), 1.2);
+          spur(spurDreh.map((v) => mal(v, mass)), blass(F.ocker, 0.45), 1.2);
+        }
+        // The body: a spheroid with θ3/θ = 2a²/(a² + c²). With gravity its centre sits up the axis,
+        // the point of support stays in the origin.
+        const verh = Math.sqrt(Math.max(2 / r3 - 1, 0.03));
+        const gross = 0.44 / Math.max(1, verh), a = gross, c = gross * verh;
+        const mitte = mal(e3, schwere > 0 ? 0.5 : 0);
+        const p3 = [punkt(e3, RECHTS), -punkt(e3, HOCH)], lp = Math.hypot(p3[0], p3[1]);
+        const lang = Math.sqrt(a * a + (c * c - a * a) * lp * lp);
+        const u1 = lp > 1e-6 ? [p3[0] / lp, p3[1] / lp] : [1, 0], u2 = [-u1[1], u1[0]];
+        const rand = [];
+        const m = P(mitte);
+        for (let i = 0; i < 60; i++) {
+          const u = (i / 60) * TAU;
+          rand.push([m[0] + Rp * (lang * Math.cos(u) * u1[0] + a * Math.sin(u) * u2[0]), m[1] + Rp * (lang * Math.cos(u) * u1[1] + a * Math.sin(u) * u2[1])]);
+        }
+        g.linie(...P(mal(e3, -0.62)), ...P(e3), F.blau, 2);
+        g.zug(rand, blass(F.blau, 0.75), 1.5, { fuellung: blass(F.blau, F.dunkel ? 0.3 : 0.16), zu: true });
+        ring(mitte, mal(e1, a), mal(e2, a), blass(F.blau, 0.85), 1.3);
+        // A mark that turns with the body: half a meridian and a dot on the equator.
+        const meridian = [];
+        for (let i = 0; i <= 16; i++) {
+          const u = (i / 16 - 0.5) * Math.PI;
+          meridian.push(plus(mitte, plus(mal(e1, a * Math.cos(u)), mal(e3, c * Math.sin(u)))));
+        }
+        const vornM = tief(e1) >= 0;
+        g.zug(meridian.map((v) => P(v)), blass(F.blau, vornM ? 0.9 : 0.25), 1.3);
+        g.kreis(...P(plus(mitte, mal(e1, a))), 4, blass(F.blau, vornM ? 1 : 0.3));
+        g.kreis(...P(e3), 4.5, F.blau, F.blatt, 1.5);
+        g.kreis(cx, cy, 2.5, F.grau);
+        const sp = { p, P, Rp, cx, cy };
+
+        const ende = (v) => P(mal(v, mass));
+        // Names are set one after the other; one that would sit on an earlier one moves outward.
+        const gesetzt = [];
+        const name = (s, ort, weg, farbe) => {
+          const l = Math.hypot(weg[0], weg[1]) || 1;
+          let x = ort[0] + (weg[0] / l) * 15, y = ort[1] + (weg[1] / l) * 13;
+          for (let versuch = 0; versuch < 3; versuch++) {
+            if (gesetzt.some((k) => Math.abs(k[0] - x) < 34 && Math.abs(k[1] - y) < 15)) {
+              const d = Math.hypot(x - cx, y - cy) || 1;
+              x += ((x - cx) / d) * 17;
+              y += ((y - cy) / d) * 17;
+            }
+          }
+          gesetzt.push([x, y]);
+          g.marke(s, x, y + 4, { groesse: 12, farbe, fett: true, kursiv: true, bei: "mitte", hof: true });
+        };
+        const strahl = (ort) => (Math.hypot(ort[0] - cx, ort[1] - cy) > 4 ? [ort[0] - cx, ort[1] - cy] : [0, -1]);
+        const spitze = P(e3);
+        name(namen[2], spitze, strahl(spitze), F.blau);
+        if (schwere > 0) {
+          // The weight pulls at the centre of mass, down along the vertical of S.
+          const fb = P(plus(mitte, mal(feldRichtung, -0.36)));
+          g.kreis(m[0], m[1], 3.5, F.tinte);
+          g.pfeil(m[0], m[1], fb[0], fb[1], F.grau, 2.2, 8);
+          g.text("mg", fb[0] + 7, fb[1] + 4, { groesse: 11, farbe: F.grau, kursiv: true, hof: true });
+        }
+        if (g.ab(2)) {
+          const wv = dreh(Rk, w), lv = dreh(Rk, lK);
+          const eW = ende(wv), eL = ende(lv);
+          // L/θ is drawn broader and first: where ω lies on it (sphere top, pure spin) both still show.
+          g.pfeil(cx, cy, eL[0], eL[1], F.ocker, 4.2, 11);
+          g.pfeil(cx, cy, eW[0], eW[1], F.rot, 2.2, 8);
+          if (g.ab(4) && Math.abs(Om) * mass * Rp > 3) {
+            // ω = L/θ + Ω e3: the short arrow along the figure axis closes the triangle.
+            g.pfeil(eL[0], eL[1], eW[0], eW[1], F.gruen, 2.4, 8);
+            const mi = [(eL[0] + eW[0]) / 2, (eL[1] + eW[1]) / 2];
+            const quer2 = [-(eW[1] - eL[1]), eW[0] - eL[0]];
+            const aussen = quer2[0] * (mi[0] - cx) + quer2[1] * (mi[1] - cy) >= 0 ? 1 : -1;
+            name(namen[3], mi, [quer2[0] * aussen, quer2[1] * aussen], F.gruen);
+            sp.gruen = { x: Math.min(eL[0], eW[0]) - 8, y: Math.min(eL[1], eW[1]) - 8, b: Math.abs(eL[0] - eW[0]) + 16, h: Math.abs(eL[1] - eW[1]) + 16 };
+          }
+          // Each name beside its own arrow, on the side away from the other one.
+          const neben = (s, eA, eB, farbe) => {
+            const sA = strahl(eA);
+            let seite = [-sA[1], sA[0]];
+            const wo = seite[0] * (eB[0] - eA[0]) + seite[1] * (eB[1] - eA[1]);
+            if (wo > 0 || (Math.abs(wo) < 1e-9 && farbe === F.ocker)) {
+              seite = [-seite[0], -seite[1]];
+            }
+            name(s, [cx + 0.8 * (eA[0] - cx), cy + 0.8 * (eA[1] - cy)], seite, farbe);
+          };
+          neben(namen[0], eW, eL, F.rot);
+          neben(namen[1], eL, eW, F.ocker);
+          sp.omega = { x: eW[0] - 10, y: eW[1] - 10, b: 20, h: 20 };
+          sp.dreh = { x: eL[0] - 10, y: eL[1] - 10, b: 20, h: 20 };
+        }
+        sp.achse = { x: spitze[0] - 10, y: spitze[1] - 10, b: 20, h: 20 };
+        return sp;
+      };
+
+      // ---- space-fixed system S: L stands still, the figure axis runs on a cone around it ----
+      const feldS = [0, 0, 1];
+      const S = ansicht(felder[0], g.B < 1000 ? "Raumfest: S" : "Raumfestes System S", R, feldS, ["ω", "L/θ", "e_3^*", "Ω e_3^*"], spuren.omega, spuren.dreh, spuren.achse);
+      g.teil("system-s", felder[0]);
+      g.teil("figurenachse", S.achse);
+      if (g.ab(2)) {
+        g.teil("omega", S.omega);
+        g.teil("drehimpuls", S.dreh);
+        // A place on the trace a little behind the tip (at the very start: the tip itself).
+        const q = S.P(spuren.achse[Math.max(0, spuren.achse.length - 30)]);
+        g.teil("spur", { x: q[0] - 9, y: q[1] - 9, b: 18, h: 18 });
+      }
+      if (S.gruen) {
+        g.teil("zerlegung", S.gruen);
+      }
+
+      // ---- body-fixed system S*: the body rests, ω* and L* run around the figure axis ----
+      if (g.ab(3)) {
+        const feldK = [R[2][0], R[2][1], R[2][2]];
+        const K = ansicht(felder[1], g.B < 1000 ? "Körperfest: S*" : "Körperfestes System S*", EINS, feldK, ["ω*", "L*/θ", "e_3^*", "Ω e_3^*"], spuren.omegaK, spuren.drehK, null);
+        // The two body axes whose components the plot on the right shows.
+        [[1, 0, 0, "e_1^*"], [0, 1, 0, "e_2^*"]].forEach(([x, y, z, s]) => {
+          const q = K.P([x, y, z]);
+          g.kreis(q[0], q[1], 2.5, F.grau);
+          g.marke(s, q[0] + (q[0] > K.cx ? 6 : -22), q[1] + 15, { groesse: 11, farbe: F.grau, kursiv: true, hof: true });
+        });
+        g.teil("system-k", felder[1]);
+        g.teil("omega-k", K.omega);
+        g.teil("drehimpuls-k", K.dreh);
+        if (K.gruen) {
+          g.teil("zerlegung-k", K.gruen);
+        }
+      } else {
+        g.feld(felder[1], "");
+      }
+
+      // ---- ω*_1 and ω*_2 over time: a circle seen from the side ----
+      if (!g.schmal) {
+        const r = felder[2];
+        const pz = g.feld(r, g.ab(5) ? "ω* im Körper" : "");
+        if (g.ab(5)) {
+          const hoch = [1, 2, 3, 4, 5, 6, 8, 10].find((v) => v >= 1.12 * wHoch) || 12;
+          const t0 = Math.max(0, simT - 0.9 * FENSTER);
+          const xM = [];
+          for (let m = Math.ceil(t0 / 2) * 2; m <= t0 + FENSTER + 1e-9; m += 2) {
+            xM.push(m);
+          }
+          const stufe = hoch > 4 ? 2 : 1;
+          const yM = [];
+          for (let y = -hoch; y <= hoch + 1e-9; y += stufe) {
+            yM.push(y);
+          }
+          const ax = g.achsen({ x: pz.x, y: pz.y + 22, b: pz.b, h: pz.h - 22 }, { x: [t0, t0 + FENSTER], y: [-hoch * 1.08, hoch * 1.08], xMarken: xM, yMarken: yM, links: 26, unten: 34 });
+          g.text("t in s", ax.p.x + ax.p.b, ax.p.y + ax.p.h + 28, { groesse: 11, farbe: F.grau, bei: "rechts" });
+          // Legend by hand: the two components differ by the dash, not by the colour.
+          let lx = ax.p.x + 2;
+          const ly = r.y + 40;
+          g.linie(lx, ly, lx + 18, ly, F.rot, 2.2);
+          lx += 23;
+          lx += g.marke("ω_1^*", lx, ly + 4, { groesse: 12, farbe: F.grau }) + 12;
+          g.linie(lx, ly, lx + 18, ly, F.rot, 2.2, [5, 4]);
+          lx += 23;
+          g.marke("ω_2^*", lx, ly + 4, { groesse: 12, farbe: F.grau });
+          g.text("1/s", ax.p.x + ax.p.b, ly + 4, { groesse: 11, farbe: F.grau, bei: "rechts" });
+          const kurve = (i, strich) => {
+            g.ausschnitt(ax.p, () => g.zug(spuren.zeit.map((z) => [ax.X(z[0]), ax.Y(z[i])]), F.rot, 2.2, strich ? { strich } : {}));
+          };
+          kurve(1, null);
+          kurve(2, [5, 4]);
+          g.linie(ax.X(simT), ax.p.y, ax.X(simT), ax.p.y + ax.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+          g.kreis(ax.X(simT), ax.Y(w[0]), 4.5, F.rot, F.blatt, 1.5);
+          g.kreis(ax.X(simT), ax.Y(w[1]), 4.5, F.blatt, F.rot, 2);
+          // One turn of ω* around the figure axis; only the free top has one fixed period.
+          const T = Math.abs(Om) > 1e-9 ? TAU / Math.abs(Om) : Infinity;
+          const n = Math.ceil(t0 / T - 1e-9);
+          // Marked as soon as it fits the window, also ahead of the curve.
+          if (schwere === 0 && quer > 0 && (n + 1) * T <= t0 + FENSTER + 1e-9) {
+            const xa = ax.X(n * T), xb = ax.X((n + 1) * T), yy = ax.p.y + 6;
+            g.pfeil(xa + 8, yy, xb, yy, F.gruen, 1.6, 7);
+            g.pfeil(xb - 8, yy, xa, yy, F.gruen, 1.6, 7);
+            g.text("2π/|Ω|", (xa + xb) / 2, yy + 15, { groesse: 12, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+            g.teil("periode", { x: xa, y: yy - 8, b: xb - xa, h: 16 });
+          }
+          g.teil("zeitverlauf", r);
+        }
+      }
+
+      // ---- the formulas with the numbers of this setting, and the numbers that run along ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const lBetrag = betrag(lK), wQuer = Math.hypot(w[0], w[1]);
+      Bild.formel("#formel", farbTex(F.gruen, "\\Omega") + " = \\frac{\\theta - \\theta_3}{\\theta}\\,\\omega_3^* = (1 - " + zahlTex(r3) + ")\\cdot " + zahlTex(w[2], 1) + "\\,\\mathrm{s^{-1}} = "
+        + farbTex(F.gruen, zahlTex(Om) + "\\,\\mathrm{s^{-1}}") + ",\\quad \\Omega_{\\text{Nutation}} = " + farbTex(F.ocker, "\\frac{|\\vec L|}{\\theta}") + " = \\sqrt{" + zahlTex(wQuer) + "^2 + (" + zahlTex(r3) + "\\cdot "
+        + zahlTex(w[2], 1) + ")^2}\\,\\mathrm{s^{-1}} = " + farbTex(F.ocker, zahlTex(lBetrag) + "\\,\\mathrm{s^{-1}}"));
+      const kegel = Math.atan2(wQuer, r3 * w[2]) / GRAD;
+      if (schwere > 0) {
+        Bild.text("#wert-raum", "Im Schwerefeld: L bleibt nicht stehen, sondern läuft langsam um die Senkrechte (Präzession)");
+        Bild.text("#wert-koerper", "Die Figurenachse läuft dabei weiter schnell um L (Nutation)");
+      } else if (quer === 0) {
+        Bild.text("#wert-raum", "ω, L und die Figurenachse liegen aufeinander: gleichförmige Drehung um eine Hauptträgheitsachse");
+        Bild.text("#wert-koerper", "");
+      } else {
+        Bild.text("#wert-raum", "In S: Die Figurenachse läuft in " + zahl(TAU / lBetrag) + " s einmal um L");
+        Bild.text("#wert-koerper", Math.abs(Om) < 1e-9 ? "In S*: Ω = 0, ω* steht still und ω ist parallel zu L"
+          : "In S*: ω* läuft in " + zahl(TAU / Math.abs(Om)) + " s um die Figurenachse, " + (Om > 0 ? "gegen den" : "im") + " Sinn der Eigendrehung");
+      }
+      Bild.text("#wert-kegel", "Winkel zwischen Figurenachse und L: " + zahl(kegel, 1) + "°");
+    },
+  });
+
+  Erklaer.regler("theta3", { titel: "$\\theta_3/\\theta$", von: 0.3, bis: 1.9, wert: 0.5, schritt: 0.05 }, (v) => {
+    r3 = v;
+    setze();
+    bild.neu();
+  });
+  Erklaer.regler("omega3", { titel: "$\\omega_3^*$", von: 1, bis: 8, wert: 4, schritt: 0.5, einheit: "1/s" }, (v) => {
+    om3 = v;
+    setze();
+    bild.neu();
+  });
+  Erklaer.regler("quer", { titel: "$\\omega_\\perp^*$", von: 0, bis: 4, wert: 2, schritt: 0.25, einheit: "1/s" }, (v) => {
+    quer = v;
+    setze();
+    bild.neu();
+  });
+  Erklaer.regler("schwere", { titel: "Schwere", von: 0, bis: 4, wert: 0, schritt: 0.25, einheit: "1/s²" }, (v) => {
+    schwere = v;
+    setze();
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

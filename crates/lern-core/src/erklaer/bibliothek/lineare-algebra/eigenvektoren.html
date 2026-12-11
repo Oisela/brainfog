@@ -1,0 +1,492 @@
+<!--
+  Eigenwerte und Eigenvektoren einer reellen 2×2-Matrix A: Für welche Richtungen ist A v ein Vielfaches von v?
+  Bedienung: Der Lernende zieht die Spitze von v auf dem Einheitskreis (Maus, Finger oder Pfeiltasten,
+  Umschalt = fein). Kommt v einer Eigenrichtung nahe, rastet es dort ein. Der Regler „richtung“ (Grad) folgt
+  dem Griff; über ihn stellt der Tutor v. Die Regler a11, a12, a21, a22 sind die Einträge von A.
+  Farben (eine Größe, eine Farbe): v und der Einheitskreis blau, A v und das Bild des Kreises rot,
+  der Teil von A v quer zu v ocker, der Teil längs v Tinte, Eigenrichtungen und Eigenwerte grün,
+  das charakteristische Polynom violett.
+  Zerlegung: A v = (längs) · v + (quer) · v⊥. v ist genau dann Eigenvektor, wenn der Querteil 0 ist; der
+  Längsteil ist dann der Eigenwert λ. Das gilt auch für λ < 0 (A v zeigt gegen v) und λ = 0 (A v = 0),
+  wo ein Winkel zwischen v und A v nichts mehr sagt; deshalb zeigt das Diagramm den Querteil.
+  Schritte: 1 Matrix, v auf dem Einheitskreis und sein Bild A v, 2 Bild des ganzen Kreises, Gerade von v und
+  der Querteil (dazu die Rechnung A v mit Zahlen), 3 Diagramm: Quer- und Längsteil über der Richtung von v
+  mit laufendem Punkt, 4 Eigenrichtungen als grüne Geraden und Marken im Diagramm (Nullstellen des Querteils,
+  dort ist der Längsteil λ), 5 charakteristisches Polynom P_A(t) mit Nullstellen, der Längsteil wandert als
+  Marke auf der t-Achse mit, Formel mit eingesetzten Zahlen, 6 Spur und Determinante, Winkel zwischen den
+  Eigenrichtungen, Einordnung des Falls.
+  Gegenfälle (erst fragen, dann stellen): „allgemein“ (λ = 2 und 0,5, Eigenrichtungen schief zueinander),
+  „symmetrisch“ (dieselben Eigenwerte, Eigenrichtungen senkrecht; der Längsteil ist dort am größten bzw.
+  kleinsten), „Scherung“ (doppelte Nullstelle, nur eine Eigenrichtung: nicht diagonalisierbar), „Drehung“
+  (Querteil nie 0, keine reelle Nullstelle), „Projektion“ (λ = 1 und λ = 0: die Richtung mit A v = 0 ist der Kern).
+  Frage vor Schritt 4: „Zieh v, bis A v auf der Geraden von v liegt. Wie oft gelingt das auf einer Runde?“
+-->
+<h2 class="bild-titel">
+  Eigenwerte und Eigenvektoren
+  <span class="bild-unter">$A v = \lambda v$ mit $v \neq 0$, $\;P_A(t) = \det(A - t E_2)$</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"a11": 1.5, "a12": 1, "a21": 0.5, "a22": 1}'>allgemein</button>
+    <button type="button" data-fall='{"a11": 1.7, "a12": 0.6, "a21": 0.6, "a22": 0.8}'>symmetrisch</button>
+    <button type="button" data-fall='{"a11": 1, "a12": 1, "a21": 0, "a22": 1}'>Scherung</button>
+    <button type="button" data-fall='{"a11": 0.8, "a12": -0.6, "a21": 0.6, "a22": 0.8}'>Drehung</button>
+    <button type="button" data-fall='{"a11": 0.8, "a12": 0.4, "a21": 0.4, "a22": 0.2}'>Projektion</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Ebene mit dem ziehbaren Vektor v auf dem Einheitskreis und seinem Bild A v, daneben die Anteile von A v längs und quer zu v über der Richtung und das charakteristische Polynom"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="2" data-teil="wert-richtung" id="wert-richtung"></span>
+  <span data-schritt="4" data-teil="wert-eigen" id="wert-eigen"></span>
+  <span data-schritt="6" data-teil="wert-art" id="wert-art"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  const GRAD = Math.PI / 180;
+  // Entries of A in reading order: a11, a12, a21, a22.
+  const A = [1.5, 1, 0.5, 1];
+  let phi = 70 * GRAD;
+  // While the handle writes its angle into the mirrored slider, the slider must not set the rounded value back.
+  let vonGriff = false;
+  // A handle snaps to an eigendirection within this distance; the slider (step 0.5°) within the smaller one.
+  const FANG = 2.5 * GRAD, NAH = 0.3 * GRAD;
+
+  const mal = (v) => [A[0] * v[0] + A[1] * v[1], A[2] * v[0] + A[3] * v[1]];
+  // Distance of two directions read as lines (modulo 180°).
+  const abstand = (a, b) => {
+    const d = (((a - b) % Math.PI) + Math.PI) % Math.PI;
+    return Math.min(d, Math.PI - d);
+  };
+  // Eigenvalues and the angles of the eigendirections in [0, 180°).
+  function eigen() {
+    const tr = A[0] + A[3], det = A[0] * A[3] - A[1] * A[2];
+    const disc = (A[0] - A[3]) * (A[0] - A[3]) + 4 * A[1] * A[2];
+    const richtung = (l) => {
+      // Each of the two vectors solves (A - l E) x = 0; the longer one is the numerically safer.
+      const c1 = [A[1], l - A[0]], c2 = [l - A[3], A[2]];
+      const c = Math.hypot(c1[0], c1[1]) >= Math.hypot(c2[0], c2[1]) ? c1 : c2;
+      if (Math.hypot(c[0], c[1]) < 1e-9) {
+        return null;
+      }
+      return ((Math.atan2(c[1], c[0]) % Math.PI) + Math.PI) % Math.PI;
+    };
+    const aus = { tr: tr, det: det, disc: disc, art: "keine", werte: [], winkel: [], re: tr / 2, im: Math.sqrt(Math.max(0, -disc)) / 2 };
+    if (disc < -1e-9) {
+      return aus;
+    }
+    if (disc <= 1e-9) {
+      const w = richtung(tr / 2);
+      aus.art = w == null ? "alle" : "eine";
+      aus.werte = [tr / 2];
+      aus.winkel = w == null ? [] : [w];
+      return aus;
+    }
+    const wurzel = Math.sqrt(disc);
+    aus.art = "zwei";
+    aus.werte = [(tr + wurzel) / 2, (tr - wurzel) / 2];
+    aus.winkel = aus.werte.map(richtung);
+    return aus;
+  }
+  // The eigendirection next to the angle w: its index and the distance.
+  function naechste(E, w) {
+    let nr = -1, d = 9;
+    E.winkel.forEach((e, i) => {
+      const a = abstand(w, e);
+      if (a < d) {
+        d = a;
+        nr = i;
+      }
+    });
+    return { nr: nr, d: d };
+  }
+  // Puts the angle w exactly onto the eigendirection e, on the side where w already is.
+  const aufGerade = (w, e) => (Math.cos(w - e) >= 0 ? e : e + Math.PI);
+  const kreisWinkel = (w) => ((w % TAU) + TAU) % TAU;
+  function spiegle() {
+    vonGriff = true;
+    Bild.stelle({ richtung: Math.round((kreisWinkel(phi) / GRAD) * 2) / 2 });
+    vonGriff = false;
+  }
+  // Short numbers for matrix entries (one decimal is the step of the sliders).
+  const kurz = (x, stellen) => {
+    const n = stellen == null ? 2 : stellen;
+    let s = zahl(x, n);
+    if (s.indexOf(",") >= 0) {
+      s = s.replace(/0+$/, "").replace(/,$/, "");
+    }
+    return s;
+  };
+  const kurzTex = (x, stellen) => kurz(x, stellen).replace(",", "{,}").replace("−", "-");
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 0,
+    zeichne(g) {
+      const F = g.F, ctx = g.ctx;
+      const E = eigen();
+      const v = [Math.cos(phi), Math.sin(phi)], av = mal(v);
+      const laengs = v[0] * av[0] + v[1] * av[1], quer = v[0] * av[1] - v[1] * av[0];
+      const n2 = A[0] * A[0] + A[1] * A[1] + A[2] * A[2] + A[3] * A[3];
+      // Largest singular value: how far the image of the unit circle reaches.
+      const sigma = Math.sqrt((n2 + Math.sqrt(Math.max(0, n2 * n2 - 4 * E.det * E.det))) / 2);
+      const nah = naechste(E, phi);
+      const istEigen = E.art === "alle" || nah.d < NAH;
+      const lambdaHier = E.art === "alle" ? E.werte[0] : istEigen ? E.werte[nah.nr] : null;
+      const name = (i) => (E.werte.length > 1 ? "λ_" + (i + 1) : "λ");
+
+      // A 2×2 matrix or a column of strings with round brackets, y is its middle; returns its width.
+      const matrix = (x, y, zeilen, farbe) => {
+        const gr = 12, spalten = zeilen[0].length, breiten = [];
+        ctx.save();
+        ctx.font = "400 " + gr + "px " + g.schrift;
+        for (let j = 0; j < spalten; j++) {
+          breiten.push(Math.max(ctx.measureText(zeilen[0][j]).width, ctx.measureText(zeilen[1][j]).width));
+        }
+        ctx.restore();
+        let cx = x + 7;
+        for (let j = 0; j < spalten; j++) {
+          g.text(zeilen[0][j], cx + breiten[j], y - 4, { groesse: gr, farbe: farbe, bei: "rechts" });
+          g.text(zeilen[1][j], cx + breiten[j], y + 13, { groesse: gr, farbe: farbe, bei: "rechts" });
+          cx += breiten[j] + 10;
+        }
+        const ende = cx - 10 + 7;
+        ctx.save();
+        ctx.strokeStyle = farbe || F.tinte;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(x + 5, y - 17);
+        ctx.quadraticCurveTo(x - 2, y, x + 5, y + 19);
+        ctx.moveTo(ende - 5, y - 17);
+        ctx.quadraticCurveTo(ende + 2, y, ende - 5, y + 19);
+        ctx.stroke();
+        ctx.restore();
+        return ende - x;
+      };
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.5, 0.5], 10, [0.58, 0.42]);
+      const [rQuer, rPoly] = g.schmal ? g.spalten(rechts, [1, 1], 8) : g.zeilen(rechts, [1, 1], 8);
+
+      // ---- the plane: equal units on both axes, so directions and right angles are true ----
+      const e = g.feld(links, "");
+      const RY = Math.max(2.4, sigma * 1.06 + 0.25);
+      const s = Math.min(e.h, e.b) / (2 * RY);
+      const cx = e.x + e.b / 2, cy = e.y + e.h / 2;
+      const X = (x) => cx + x * s, Y = (y) => cy - y * s;
+      const hx = e.b / (2 * s), hy = e.h / (2 * s);
+      g.ausschnitt(e, () => {
+        for (let k = -Math.floor(hx); k <= Math.floor(hx); k++) {
+          g.linie(X(k), e.y, X(k), e.y + e.h, blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), X(k), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+        }
+        for (let k = -Math.floor(hy); k <= Math.floor(hy); k++) {
+          g.linie(e.x, Y(k), e.x + e.b, Y(k), blass(F.linieStark, 0.28), 1);
+          if (k !== 0) {
+            g.text(zahl(k, 0), cx - 7, Y(k) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+        g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+      });
+      g.marke("x_1", e.x + e.b - 16, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true });
+      g.marke("x_2", cx + 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true });
+
+      const weit = 2 * (hx + hy);
+      g.ausschnitt(e, () => {
+        // The image of the whole unit circle: where all the A v lie.
+        if (g.ab(2)) {
+          const punkte = [];
+          for (let i = 0; i < 120; i++) {
+            const w = (i / 120) * TAU, b = mal([Math.cos(w), Math.sin(w)]);
+            punkte.push([X(b[0]), Y(b[1])]);
+          }
+          g.zug(punkte, blass(F.rot, 0.6), 1.4, { zu: true, fuellung: blass(F.rot, 0.07) });
+        }
+        g.kreis(cx, cy, s, null, blass(F.blau, 0.6), 1.4);
+        if (g.ab(4)) {
+          E.winkel.forEach((w, i) => {
+            const an = istEigen && nah.nr === i;
+            if (an) {
+              g.linie(X(-weit * Math.cos(w)), Y(-weit * Math.sin(w)), X(weit * Math.cos(w)), Y(weit * Math.sin(w)), blass(F.gruen, 0.22), 11);
+            }
+            g.linie(X(-weit * Math.cos(w)), Y(-weit * Math.sin(w)), X(weit * Math.cos(w)), Y(weit * Math.sin(w)), F.gruen, an ? 2.4 : 1.5, an ? null : [7, 4]);
+          });
+        }
+        if (g.ab(2)) {
+          g.linie(X(-weit * v[0]), Y(-weit * v[1]), X(weit * v[0]), Y(weit * v[1]), blass(F.grau, 0.75), 1, [2, 5]);
+          // A v = laengs · v + quer · v⊥: the foot of the perpendicular splits it.
+          const fuss = [laengs * v[0], laengs * v[1]];
+          g.linie(cx, cy, X(fuss[0]), Y(fuss[1]), F.tinte, 1.6);
+          g.linie(X(fuss[0]), Y(fuss[1]), X(av[0]), Y(av[1]), F.ocker, 2.8);
+          if (Math.abs(quer) * s > 16 && Math.abs(laengs) * s > 12) {
+            const q = 8 / s, r = laengs >= 0 ? -1 : 1, n = quer >= 0 ? 1 : -1;
+            const vs = [-v[1] * n, v[0] * n];
+            g.zug([[X(fuss[0] + r * q * v[0]), Y(fuss[1] + r * q * v[1])], [X(fuss[0] + r * q * v[0] + q * vs[0]), Y(fuss[1] + r * q * v[1] + q * vs[1])], [X(fuss[0] + q * vs[0]), Y(fuss[1] + q * vs[1])]], F.grau, 1.1);
+          }
+          g.kreis(X(fuss[0]), Y(fuss[1]), 3.2, F.tinte, F.blatt, 1);
+        }
+        g.pfeil(cx, cy, X(av[0]), Y(av[1]), F.rot, 3, 11);
+        g.pfeil(cx, cy, X(v[0]), Y(v[1]), F.blau, 3, 11);
+      });
+      const inFeld = (px, py, r) => [klemme(px, e.x + r, e.x + e.b - r), klemme(py, e.y + r, e.y + e.h - r)];
+      if (g.ab(2) && Math.abs(quer) * s > 26) {
+        const fuss = [laengs * v[0], laengs * v[1]], n = quer >= 0 ? 1 : -1, seite = laengs >= 0 ? 1 : -1;
+        const m = inFeld(X((fuss[0] + av[0]) / 2 + (seite * 15 * v[0]) / s), Y((fuss[1] + av[1]) / 2 + (seite * 15 * v[1]) / s) + 4, 14);
+        g.text("quer", m[0], m[1], { groesse: 11, farbe: F.ocker, fett: true, bei: "mitte", hof: true });
+        const o = inFeld(X((fuss[0] + av[0]) / 2), Y((fuss[1] + av[1]) / 2), 10);
+        g.teil("querteil", { x: o[0] - 10, y: o[1] - 10, b: 20, h: 20 });
+        if (Math.abs(laengs) * s > 46 && e.h > 320) {
+          // Beside the foot, on the side away from the perpendicular.
+          const l = inFeld(X(fuss[0]) + n * 15 * v[1], Y(fuss[1]) + n * 15 * v[0] + 4, 16);
+          g.text("längs", l[0], l[1], { groesse: 11, farbe: F.tinte, bei: "mitte", hof: true });
+        }
+      }
+      // Names at the tips, pushed outward along each arrow.
+      const lav = Math.hypot(av[0], av[1]) || 1;
+      const tv = inFeld(X(v[0]) + v[0] * 17, Y(v[1]) - v[1] * 17 + 5, 12);
+      // On an eigendirection the name of A v steps aside: the line carries its eigenvalue there.
+      const neben = g.ab(4) && istEigen ? 15 : 0, weiter = neben ? 4 : 20;
+      const tav = inFeld(X(av[0]) + (av[0] / lav) * weiter + neben * Math.abs(v[1]), Y(av[1]) - (av[1] / lav) * weiter + 5 + neben * Math.abs(v[0]), 16);
+      if (Math.hypot(tav[0] - tv[0], tav[1] - tv[1]) > 26) {
+        g.text("A v", tav[0], tav[1], { groesse: 13, farbe: F.rot, fett: true, kursiv: true, bei: "mitte", hof: true });
+      }
+      g.text("v", tv[0], tv[1], { groesse: 13, farbe: F.blau, fett: true, kursiv: true, bei: "mitte", hof: true });
+      if (g.ab(4)) {
+        // Each eigendirection is named at one end of its line: the first above, the second below.
+        E.winkel.forEach((w, i) => {
+          const ww = i === 0 ? w : w + Math.PI;
+          // Where the line leaves the field, a little inside.
+          const rl = Math.min((e.b / 2 - 44) / Math.max(1e-6, Math.abs(Math.cos(ww))), (e.h / 2 - 18) / Math.max(1e-6, Math.abs(Math.sin(ww))));
+          const p = inFeld(cx + rl * Math.cos(ww) - 10 * Math.sin(ww), cy - rl * Math.sin(ww) - 10 * Math.cos(ww), 34);
+          g.marke(name(i) + " = " + zahl(E.werte[i]), p[0], p[1] + 4, { groesse: 12, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+          g.teil("eigengerade-" + (i + 1), { x: p[0] - 34, y: p[1] - 10, b: 68, h: 20 });
+        });
+        if (E.art === "alle") {
+          g.text("jede Richtung ist Eigenrichtung", cx, e.y + e.h - 8, { groesse: 12, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+        }
+      }
+      if (g.ab(6) && E.art === "zwei") {
+        // The angle between the two eigendirections, on the side where it is at most 90°.
+        let w0 = E.winkel[0], w1 = E.winkel[1];
+        let d = w1 - w0;
+        if (d > Math.PI / 2) {
+          d -= Math.PI;
+        } else if (d < -Math.PI / 2) {
+          d += Math.PI;
+        }
+        const r = 0.42 * s, grad = Math.abs(d) / GRAD, recht = Math.abs(grad - 90) < 0.05;
+        if (recht) {
+          const a = [Math.cos(w0), Math.sin(w0)], b = [Math.cos(w0 + d), Math.sin(w0 + d)], q = 0.26;
+          g.zug([[X(q * a[0]), Y(q * a[1])], [X(q * (a[0] + b[0])), Y(q * (a[1] + b[1]))], [X(q * b[0]), Y(q * b[1])]], F.gruen, 1.6);
+        } else {
+          g.bogen(cx, cy, r, -w0, -(w0 + d), F.gruen, 1.6);
+        }
+        const wm = w0 + d / 2, p = [cx + (r + 17) * Math.cos(wm), cy - (r + 17) * Math.sin(wm)];
+        g.text(zahl(grad, recht ? 0 : 1) + "°", p[0], p[1] + 4, { groesse: 11, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+        g.teil("eigenwinkel", { x: p[0] - 16, y: p[1] - 9, b: 32, h: 18 });
+      }
+      // The matrix, on a ground of its own so the grid does not run through the numbers.
+      const mz = [[kurz(A[0]), kurz(A[1])], [kurz(A[2]), kurz(A[3])]];
+      g.rechteck(e.x + 2, e.y + 2, 112, 46, { fuellung: blass(F.blatt, 0.88), r: 6 });
+      g.text("A =", e.x + 8, e.y + 28, { groesse: 13, farbe: F.tinte, kursiv: true });
+      const mb = matrix(e.x + 36, e.y + 23, mz, F.tinte);
+      g.teil("matrix", { x: e.x + 4, y: e.y + 2, b: 36 + mb, h: 44 });
+      if (g.ab(4) && istEigen && E.art !== "alle") {
+        g.marke("A v = " + zahl(lambdaHier) + " · v", e.x + e.b - 8, e.y + 18, { groesse: 13, farbe: F.gruen, fett: true, bei: "rechts", hof: true });
+      }
+      g.teil("ebene", links);
+      const ort = (p) => {
+        const q = inFeld(X(p[0]), Y(p[1]), 11);
+        return { x: q[0] - 11, y: q[1] - 11, b: 22, h: 22 };
+      };
+      g.teil("vektor-v", ort(v));
+      g.teil("bild-av", ort(av));
+      if (g.ab(2)) {
+        // A fixed place on the image of the circle: the image of the direction 135°.
+        g.teil("bild-kreis", ort(mal([-Math.SQRT1_2, Math.SQRT1_2])));
+      }
+      g.griff("v", X(v[0]), Y(v[1]), {
+        titel: "Spitze von v auf dem Einheitskreis ziehen",
+        farbe: F.blau,
+        schritt: 0.09 * s,
+        zieh: (px, py) => {
+          if (Math.hypot(px - cx, py - cy) < 3) {
+            return;
+          }
+          const roh = Math.atan2(cy - py, px - cx), n = naechste(E, roh);
+          // Snap only on the way towards an eigendirection: so the arrow keys can always leave it again.
+          phi = n.nr >= 0 && n.d < FANG && n.d < abstand(phi, E.winkel[n.nr]) ? aufGerade(roh, E.winkel[n.nr]) : roh;
+          spiegle();
+        },
+      });
+
+      // ---- the two parts of A v over the direction of v: the zeros of "quer" are the eigendirections ----
+      const dq = g.feld(rQuer, "");
+      if (g.ab(3)) {
+        const niedrig = dq.h < 150;
+        g.legende(rQuer.x + 12, rQuer.y + 17, [[F.ocker, "A v quer zu v"], [F.tinte, "A v längs v"]]);
+        const ym = Math.max(1.25, sigma * 1.12);
+        const k = ym >= 4.4 ? 4 : ym >= 2.2 ? 2 : 1;
+        const ad = g.achsen({ x: dq.x, y: dq.y + 20, b: dq.b, h: dq.h - 20 }, { x: [0, 360], y: [-ym, ym], xMarken: [0, 90, 180, 270, 360], yMarken: [-k, 0, k], xTitel: niedrig ? null : "Richtung von v", links: 30, unten: niedrig ? 20 : 32, xFmt: (x) => zahl(x, 0) + "°" });
+        const teil = (w) => {
+          const u = [Math.cos(w * GRAD), Math.sin(w * GRAD)], b = mal(u);
+          return [u[0] * b[0] + u[1] * b[1], u[0] * b[1] - u[1] * b[0]];
+        };
+        const grad = kreisWinkel(phi) / GRAD;
+        if (g.ab(4)) {
+          E.winkel.forEach((w, i) => {
+            // A direction at 0° is also the one at 360°.
+            (w < 1e-9 ? [0, 180, 360] : [w / GRAD, w / GRAD + 180]).forEach((x, j) => {
+              g.linie(ad.X(x), ad.p.y, ad.X(x), ad.p.y + ad.p.h, blass(F.gruen, 0.8), 1.3, [5, 4]);
+              g.kreis(ad.X(x), ad.Y(E.werte[i]), 4, F.gruen, F.blatt, 1.2);
+              if (j === 0) {
+                const rechtsDavon = ad.X(x) + 44 < ad.p.x + ad.p.b;
+                g.marke(name(i), ad.X(x) + (rechtsDavon ? 7 : -7), ad.Y(E.werte[i]) + (E.werte[i] >= 0 ? -7 : 15), { groesse: 12, farbe: F.gruen, fett: true, bei: rechtsDavon ? "links" : "rechts", hof: true });
+                g.teil("quer-null-" + (i + 1), { x: ad.X(x) - 9, y: ad.Y(0) - 9, b: 18, h: 18 });
+              }
+            });
+          });
+        }
+        g.kurve(ad, (w) => teil(w)[0], 0, 360, F.tinte, 1.4, { n: 180 });
+        g.kurve(ad, (w) => teil(w)[1], 0, 360, F.ocker, 2.4, { n: 180 });
+        g.linie(ad.X(grad), ad.p.y, ad.X(grad), ad.p.y + ad.p.h, blass(F.blau, 0.75), 1.2, [3, 3]);
+        g.kreis(ad.X(grad), ad.Y(laengs), 3.6, F.tinte, F.blatt, 1.2);
+        g.kreis(ad.X(grad), ad.Y(quer), 5.5, F.ocker, F.blatt, 1.6);
+        g.teil("diagramm", rQuer);
+        g.teil("punkt-quer", { x: ad.X(grad) - 9, y: ad.Y(quer) - 9, b: 18, h: 18 });
+        g.teil("punkt-laengs", { x: ad.X(grad) - 9, y: ad.Y(laengs) - 9, b: 18, h: 18 });
+      }
+
+      // ---- the characteristic polynomial: its zeros are the eigenvalues ----
+      const dp = g.feld(rPoly, "");
+      if (g.ab(5)) {
+        const niedrig = dp.h < 150;
+        const lx = g.legende(rPoly.x + 12, rPoly.y + 17, [[F.violett, "Charakteristisches Polynom"]]);
+        const lx2 = lx - 8 + g.marke("P_A(t)", lx - 8, rPoly.y + 21, { groesse: 12, farbe: F.violett, kursiv: true }) + 18;
+        if (dp.b > 330) {
+          g.zug([[lx2, rPoly.y + 22], [lx2 + 12, rPoly.y + 22], [lx2 + 6, rPoly.y + 12]], F.tinte, 0, { fuellung: F.tinte, zu: true });
+          g.text("A v längs v", lx2 + 17, rPoly.y + 21, { groesse: 12, farbe: F.grau });
+        }
+        const ax = g.achsen({ x: dp.x, y: dp.y + 20, b: dp.b, h: dp.h - 20 }, { x: [-3, 4], y: [-2.5, 4.5], xMarken: [-2, -1, 1, 2, 3], yMarken: [-2, 2, 4], xTitel: "t", links: 30, unten: 20 });
+        const P = (t) => t * t - E.tr * t + E.det;
+        g.kurve(ax, P, -3, 4, F.violett, 2.2, { n: 140 });
+        g.ausschnitt(ax.p, () => {
+          // The part of A v along v walks on the t axis; on an eigendirection it stands on a zero.
+          if (laengs > -3 && laengs < 4) {
+            const mx = ax.X(laengs), my = ax.Y(0);
+            g.linie(mx, my, mx, ax.Y(P(laengs)), blass(F.tinte, 0.7), 1.2, [3, 3]);
+            g.kreis(mx, ax.Y(P(laengs)), 3.4, F.tinte, F.blatt, 1.2);
+            g.zug([[mx - 6, my + 11], [mx + 6, my + 11], [mx, my + 1]], F.tinte, 0, { fuellung: F.tinte, zu: true });
+          }
+          E.werte.forEach((l) => {
+            g.kreis(ax.X(l), ax.Y(0), 5.5, F.gruen, F.blatt, 1.6);
+          });
+        });
+        if (laengs > -3 && laengs < 4) {
+          g.teil("streckung", { x: ax.X(laengs) - 9, y: ax.Y(0) - 2, b: 18, h: 18 });
+        }
+        E.werte.forEach((l, i) => {
+          if (l > -3 && l < 4) {
+            const zwei = E.werte.length > 1;
+            // Two names stand apart: the larger zero is named to its right, the smaller to its left.
+            const nachRechts = !zwei || i === 0;
+            const tx = klemme(ax.X(l) + (nachRechts ? 8 : -8), ax.p.x + (nachRechts ? 0 : 62), ax.p.x + ax.p.b - (nachRechts ? 62 : 0));
+            g.marke(name(i) + " = " + zahl(l) + (E.art === "eine" || E.art === "alle" ? " (doppelt)" : ""), tx, ax.Y(0) - 9, { groesse: 12, farbe: F.gruen, fett: true, bei: nachRechts ? "links" : "rechts", hof: true });
+            g.teil("nullstelle-" + (i + 1), { x: ax.X(l) - 9, y: ax.Y(0) - 9, b: 18, h: 18 });
+          }
+        });
+        if (E.art === "keine") {
+          g.text("keine reelle Nullstelle", ax.X(klemme(E.re, -1.4, 2.4)), ax.Y(0) + 28, { groesse: 12, farbe: F.gruen, fett: true, bei: "mitte", hof: true });
+        }
+        if (g.ab(6) && !niedrig) {
+          // Trace and determinant are the coefficients; with real zeros they are their sum and product.
+          const reell = E.art !== "keine";
+          const l2 = E.werte.length > 1 ? E.werte[1] : E.werte[0];
+          // Above the vertex the parabola leaves room, whatever the matrix.
+          const mitteX = klemme(ax.X(E.tr / 2), ax.p.x + 80, ax.p.x + ax.p.b - 80);
+          g.text("tr A = " + kurz(E.tr) + (reell ? " = " + zahl(E.werte[0]) + " + " + (l2 < 0 ? "(" + zahl(l2) + ")" : zahl(l2)) : ""), mitteX, ax.p.y + 10, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          g.text("det A = " + kurz(E.det) + (reell ? " = " + zahl(E.werte[0]) + " · " + (l2 < 0 ? "(" + zahl(l2) + ")" : zahl(l2)) : ""), mitteX, ax.p.y + 25, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          g.teil("spur-det", { x: mitteX - 75, y: ax.p.y - 2, b: 150, h: 32 });
+        }
+        g.teil("polynom", rPoly);
+      }
+
+      // ---- the formula with the numbers of this moment ----
+      const tex = (farbe, t) => "\\textcolor{" + farbe + "}{" + t + "}";
+      const spalte = (p) => "\\begin{pmatrix}" + zahlTex(p[0]) + "\\\\" + zahlTex(p[1]) + "\\end{pmatrix}";
+      if (!g.ab(5)) {
+        Bild.formel("#formel", "A\\," + tex(F.blau, "v") + " = \\begin{pmatrix}" + kurzTex(A[0]) + " & " + kurzTex(A[1]) + "\\\\" + kurzTex(A[2]) + " & " + kurzTex(A[3]) + "\\end{pmatrix}"
+          + tex(F.blau, spalte(v)) + " = " + tex(F.rot, spalte(av))
+          + (g.ab(4) && istEigen ? " = " + tex(F.gruen, zahlTex(lambdaHier)) + "\\," + tex(F.blau, "v") : ""));
+      } else {
+        const kl = (x) => (x < 0 ? "(" + kurzTex(x) + ")" : kurzTex(x));
+        const minusT = (x) => "(" + (Math.abs(x) < 1e-9 ? "" : kurzTex(x)) + " - t)";
+        let poly = "t^2";
+        if (Math.abs(E.tr) > 1e-9) {
+          poly += (E.tr > 0 ? " - " : " + ") + (Math.abs(Math.abs(E.tr) - 1) < 1e-9 ? "" : kurzTex(Math.abs(E.tr)) + "\\,") + "t";
+        }
+        if (Math.abs(E.det) > 1e-9) {
+          poly += (E.det > 0 ? " + " : " - ") + kurzTex(Math.abs(E.det));
+        }
+        let nullst = "";
+        if (E.art === "zwei") {
+          nullst = "\\lambda_1 = " + zahlTex(E.werte[0]) + ",\\; \\lambda_2 = " + zahlTex(E.werte[1]);
+        } else if (E.art === "keine") {
+          nullst = "\\lambda_{1,2} = " + zahlTex(E.re) + " \\pm " + zahlTex(E.im) + "\\,i \\notin \\mathbb{R}";
+        } else {
+          nullst = "\\lambda_1 = \\lambda_2 = " + zahlTex(E.werte[0]);
+        }
+        Bild.formel("#formel", tex(F.violett, "P_A(t)") + " = " + minusT(A[0]) + minusT(A[3]) + " - " + kl(A[1]) + "\\cdot" + kl(A[2]) + " = " + tex(F.violett, poly) + " = 0 \\;\\Rightarrow\\; " + tex(F.gruen, nullst));
+      }
+      const paar = (p) => "(" + zahl(p[0]) + "; " + zahl(p[1]) + ")";
+      const ev = (w) => paar([Math.cos(w), Math.sin(w)]);
+      if (istEigen) {
+        Bild.text("#wert-richtung", "v = " + paar(v) + " ist Eigenvektor: quer bleibt nichts, A v = " + zahl(lambdaHier) + " · v");
+      } else {
+        const lav2 = Math.hypot(av[0], av[1]);
+        Bild.text("#wert-richtung", "A v = " + zahl(laengs) + " längs v und " + zahl(quer) + " quer dazu"
+          + (lav2 > 1e-6 ? ": um " + zahl(Math.abs(Math.atan2(quer, laengs)) / GRAD, 1) + "° aus der Richtung von v gedreht" : ""));
+      }
+      if (E.art === "zwei") {
+        Bild.text("#wert-eigen", "Eig(A; " + zahl(E.werte[0]) + "): Gerade durch " + ev(E.winkel[0]) + ", Eig(A; " + zahl(E.werte[1]) + "): Gerade durch " + ev(E.winkel[1]));
+      } else if (E.art === "eine") {
+        Bild.text("#wert-eigen", "Eig(A; " + zahl(E.werte[0]) + "): nur die Gerade durch " + ev(E.winkel[0]));
+      } else if (E.art === "alle") {
+        Bild.text("#wert-eigen", "Eig(A; " + zahl(E.werte[0]) + ") ist die ganze Ebene");
+      } else {
+        Bild.text("#wert-eigen", "Der Querteil wird nie 0: kein reeller Eigenvektor");
+      }
+      let art = "";
+      if (E.art === "zwei") {
+        const sym = Math.abs(A[1] - A[2]) < 1e-9;
+        const kern = Math.abs(E.det) < 1e-9 ? " Zu λ = 0 gehört der Kern von A." : "";
+        art = (sym ? "A ist symmetrisch: Die Eigenvektoren stehen senkrecht aufeinander." : "Zwei verschiedene Eigenwerte: Die Eigenvektoren bilden eine Basis, A ist diagonalisierbar.") + kern;
+      } else if (E.art === "eine") {
+        art = "Doppelte Nullstelle, aber nur eine Eigenrichtung: A ist nicht diagonalisierbar.";
+      } else if (E.art === "alle") {
+        art = "A ist ein Vielfaches von E₂: Jeder Vektor außer 0 ist Eigenvektor.";
+      } else {
+        art = "Keine reelle Nullstelle: Über ℝ hat A keinen Eigenwert, über ℂ das Paar " + zahl(E.re) + " ± " + zahl(E.im) + " i.";
+      }
+      Bild.text("#wert-art", art);
+    },
+  });
+
+  const eintrag = (i) => (x) => {
+    A[i] = x;
+    bild.neu();
+  };
+  Erklaer.regler("a11", { titel: "$a_{11}$", von: -2, bis: 2, wert: A[0], schritt: 0.1 }, eintrag(0));
+  Erklaer.regler("a12", { titel: "$a_{12}$", von: -2, bis: 2, wert: A[1], schritt: 0.1 }, eintrag(1));
+  Erklaer.regler("a21", { titel: "$a_{21}$", von: -2, bis: 2, wert: A[2], schritt: 0.1 }, eintrag(2));
+  Erklaer.regler("a22", { titel: "$a_{22}$", von: -2, bis: 2, wert: A[3], schritt: 0.1 }, eintrag(3));
+  Erklaer.regler("richtung", { titel: "Richtung", von: 0, bis: 360, wert: 70, schritt: 0.5, einheit: "°" }, (x) => {
+    if (vonGriff) {
+      return;
+    }
+    // The tutor sets a direction to half a degree; next to an eigendirection it is meant exactly.
+    const E = eigen(), n = naechste(E, x * GRAD);
+    phi = n.nr >= 0 && n.d < NAH ? aufGerade(x * GRAD, E.winkel[n.nr]) : x * GRAD;
+    bild.neu();
+  });
+</script>
