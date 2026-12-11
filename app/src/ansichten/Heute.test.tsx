@@ -457,7 +457,7 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(geoeffnet).toEqual([{ fach: "F-OP" }]);
     // PP3: per subject the evaluation of its past exams, in the tab „Prüfung“.
     await act(async () => pruefungen.querySelector<HTMLButtonElement>('[aria-label="Optik: Prüfungen auswerten"]')!.click());
-    expect(geoeffnet.at(-1)).toEqual({ fach: "F-OP", reiter: "probe" });
+    expect(geoeffnet.at(-1)).toEqual({ fach: "F-OP", reiter: "probe", bereich: "auswertung" });
   });
 
   it("keeps Eingang and cards for today one level down", async () => {
@@ -579,5 +579,38 @@ describe("Home: datierte Wochen-Punkte nicht doppelt (WP1)", () => {
     );
     expect(treffer).toHaveLength(1);
     expect(wurzel.querySelector(".home-fest")?.textContent ?? "").not.toContain("Blatt 3 · 3.1");
+  });
+});
+
+describe("Home: Fristen-Detail & + Frist scrollen in den sichtbaren Bereich (#1698)", () => {
+  it("scrolls the deadline detail into view when selecting a calendar day or clicking + Frist", async () => {
+    basisZustand();
+    zustand.heute!.fristen = [
+      frist("B-1", "blatt", "QM Blatt 1 (Test)", "2026-12-15", 4, { fach: "F-T3", fach_titel: "T3", fertig: 1, gesamt: 4 }),
+    ];
+    const scrollIntoView = vi.fn();
+    const origScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      await zeige();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      const tagKnopf = [...wurzel.querySelectorAll<HTMLButtonElement>(".home-kal-tag")].find((b) =>
+        b.getAttribute("aria-label")?.startsWith("15. 12."),
+      )!;
+      await act(async () => tagKnopf.click());
+      expect(wurzel.querySelector('[data-testid="frist-detail"]')).not.toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+      scrollIntoView.mockClear();
+      await act(async () => tagKnopf.click());
+      expect(wurzel.querySelector('[data-testid="frist-detail"]')).toBeNull();
+
+      await act(async () => knopfIn(abschnitt("home-fristen"), "+ Frist").click());
+      expect(wurzel.querySelector(".home-frist-form")).not.toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      Element.prototype.scrollIntoView = origScroll;
+    }
   });
 });

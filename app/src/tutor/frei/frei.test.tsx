@@ -142,32 +142,66 @@ describe("Frei fragen", () => {
       }),
     );
     await s.lade();
-    const erste = s.frage("Zeig mir Gauß", KONTEXT);
+    chat.setze({ spielt: null, angehalten: false });
+    try {
+      const erste = s.frage("Zeig mir Gauß", KONTEXT);
+      await tick();
+      expect(s.zustand().live).toBe("Zuerst ");
+      chat.setze({ spielt: { brett: "B1", block: "BL1", kachel: "K1" } });
+      const zweite = s.frage("Wieso 4π?", KONTEXT);
+      await tick();
+      expect(chat.zustand().angehalten).toBe(true);
+      expect(s.zustand().frage).toBe("Wieso 4π?");
+      // The one cut off is not a failure: no line, and its text does not come back into the field.
+      expect(await erste).toBe(true);
+      expect(s.zustand().zeile).toBeNull();
+      expect(s.zustand().live).toBe("Weil");
+      expect(chat.zustand().angehalten).toBe(true);
+      vi.useFakeTimers();
+      // The answer comes with the shell's own timer.
+      vi.advanceTimersByTime(0);
+      expect(await zweite).toBe(true);
+      expect(fragen).toEqual(["Zeig mir Gauß", "Wieso 4π?"]);
+      expect(s.zustand().frage).toBeNull();
+      // The answer stands its reading time first (N4), then the board plays on.
+      vi.advanceTimersByTime(lesezeit(ANTWORT.text, 1) - 1);
+      expect(chat.zustand().angehalten).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(chat.zustand().angehalten).toBe(false);
+      vi.useRealTimers();
+      // The shell logs a round it cuts off; the window does not write a second line.
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      chat.setze({ spielt: null, angehalten: false });
+    }
+  });
+
+  it("setzt angehalten bei schneller 2. Frage ohne laufendes Whiteboard nicht (#1700)", async () => {
+    chat.setze({ spielt: null, angehalten: false });
+    let brichAb = (_: unknown) => {};
+    let loeseZweite = (_: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[]; karten: []; vorhaben: [] }) => {};
+    const s = new FreiSteuerung(
+      api({
+        frage: (f) => {
+          if (f === "Frage 1") return new Promise((_, nein) => { brichAb = nein; });
+          brichAb("Abgebrochen.");
+          return new Promise((ja) => { loeseZweite = ja; });
+        },
+      }),
+    );
+    await s.lade();
+    const erste = s.frage("Frage 1", KONTEXT);
     await tick();
-    expect(s.zustand().live).toBe("Zuerst ");
-    const zweite = s.frage("Wieso 4π?", KONTEXT);
+    const zweite = s.frage("Frage 2", KONTEXT);
     await tick();
-    expect(chat.zustand().angehalten).toBe(true);
-    expect(s.zustand().frage).toBe("Wieso 4π?");
-    // The one cut off is not a failure: no line, and its text does not come back into the field.
-    expect(await erste).toBe(true);
-    expect(s.zustand().zeile).toBeNull();
-    expect(s.zustand().live).toBe("Weil");
-    expect(chat.zustand().angehalten).toBe(true);
-    vi.useFakeTimers();
-    // The answer comes with the shell's own timer.
-    vi.advanceTimersByTime(0);
-    expect(await zweite).toBe(true);
-    expect(fragen).toEqual(["Zeig mir Gauß", "Wieso 4π?"]);
-    expect(s.zustand().frage).toBeNull();
-    // The answer stands its reading time first (N4), then the board plays on.
-    vi.advanceTimersByTime(lesezeit(ANTWORT.text, 1) - 1);
-    expect(chat.zustand().angehalten).toBe(true);
-    vi.advanceTimersByTime(1);
+    expect(s.zustand().frage).toBe("Frage 2");
     expect(chat.zustand().angehalten).toBe(false);
-    vi.useRealTimers();
-    // The shell logs a round it cuts off; the window does not write a second line.
-    expect(invoke).not.toHaveBeenCalled();
+    expect(await erste).toBe(true);
+
+    loeseZweite({ text: "Antwort 2.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    expect(await zweite).toBe(true);
+    expect(chat.zustand().angehalten).toBe(false);
   });
 
   it("setzt das Schild nach Übungsende, Abbruch, Fehler und hängender Antwort zurück (SH1)", async () => {

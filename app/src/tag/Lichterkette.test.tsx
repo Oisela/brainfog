@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { Lichterkette, ort, radius, type Licht } from "./Lichterkette";
+import { Lichterkette, nummer, ort, radius, type Licht } from "./Lichterkette";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,6 +63,34 @@ it("places the popup card below the counter line in the year view (NO5b)", async
   const karteTopPx = (parseFloat(karte.style.top) / 100) * hoehe;
   // Counter line (0/10) sits ~15px below the KW baseline; card top must clear it plus the 8.5px tip.
   expect(karteTopPx).toBeGreaterThanOrEqual(textY + 30);
+  act(() => root.unmount());
+  box.remove();
+});
+
+it("extracts distinguishing task numbers from sheet titles instead of the sheet number (#1697)", async () => {
+  expect(nummer("QM Blatt 1, 1.3")).toBe("1.3");
+  expect(nummer("QM Blatt 1, 1.4")).toBe("1.4");
+  expect(nummer("Übungsblatt 1 (Test) · 1.3")).toBe("1.3");
+  expect(nummer("Jänner-Prüfung, Aufgabe 1 (aufgespart, nur ansehen)")).toBe("1");
+  expect(nummer("Übungsblatt 3.1 rechnen")).toBe("3.1");
+  expect(nummer("Blatt 2, 1a")).toBe("1a");
+
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  await act(async () =>
+    root.render(
+      <Lichterkette
+        lichter={[
+          licht("a", { fach: "QM", titel: "QM Blatt 1, 1.3" }),
+          licht("b", { fach: "QM", titel: "QM Blatt 1, 1.4" }),
+          licht("c", { fach: "QM", titel: "Jänner-Prüfung, Aufgabe 1 (aufgespart, nur ansehen)" }),
+        ]}
+        onOeffne={vi.fn()}
+      />,
+    ),
+  );
+  const marken = [...box.querySelectorAll(".lk-marke")].map((el) => el.textContent);
+  expect(marken).toEqual(["QM · 1.3", "QM · 1.4", "QM · 1"]);
   act(() => root.unmount());
   box.remove();
 });

@@ -107,7 +107,8 @@ export class FreiSteuerung {
     // A block still plays after its round is over, with the Abo for a long time (test finding 4):
     // a question then is one in between too. The shell knows only rounds, so that line is written here.
     const spielt = chat.zustand().spielt;
-    const dazwischen = this.z.frage !== null || spielt !== null;
+    // Only pause the whiteboard when a block is actually playing; without one there is nothing to pause (#1700).
+    const dazwischen = spielt !== null;
     if (dazwischen) chat.setze({ angehalten: true });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;

@@ -32,4 +32,11 @@ describe("Home CSS (NA1)", () => {
     expect(home).toMatch(/\.home-woche-kette \.lk-info \{[^}]*right: var\(--s3\);[^}]*bottom: var\(--s3\);/);
     expect(lk).toMatch(/\.lk-flaeche \{[^}]*margin: 0 auto;/);
   });
+
+  it("keeps Home sub-tabs in a single non-wrapping row at narrow widths (#1698)", () => {
+    const heute = css("src/ansichten/heute.css");
+    expect(heute).toMatch(/\.heute-kopf\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/);
+    expect(heute).toMatch(/\.heute-kopf\s*>\s*\.home-reiter\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap;/);
+    expect(heute).toMatch(/\.home-kw-zeile\s*\{[^}]*white-space:\s*nowrap;/);
+  });
 });
