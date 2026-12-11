@@ -152,6 +152,15 @@ fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
             let g = nummer(&neu, g, &format!("elemente[{i}].graph"))?;
             el.insert("graph".into(), g);
         }
+        // E2: a line puts in a side formula laid in the same call, named by its number.
+        if let Some(Value::Array(zeilen)) = el.get_mut("zeilen") {
+            for (j, z) in zeilen.iter_mut().enumerate() {
+                if let Some(v) = z.get("einsetzen").filter(|v| !v.is_null()).cloned() {
+                    z["einsetzen"] =
+                        nummer(&neu, &v, &format!("elemente[{i}].zeilen[{j}].einsetzen"))?;
+                }
+            }
+        }
         for k in ["neben", "unter", "an"] {
             if let Some(v) = el.get(k).filter(|v| !v.is_null()) {
                 let v = nummer(&neu, v, &format!("elemente[{i}].{k}"))?;
@@ -1473,6 +1482,14 @@ mod tests {
         ]}))
         .unwrap();
         assert_eq!(ev[0]["element"]["graph"], neu[1].as_str());
+        // E2: a line of a calculation puts in a side formula of the same call by its number.
+        let (ev, neu, _) = ereignisse(&json!({"elemente": [
+            {"art": "formel"},
+            {"art": "rechnung", "zeilen": [{"links": "$a$", "rechts": "$b$"}, {"links": "$c$", "rechts": "$b$", "einsetzen": 1}]}
+        ]}))
+        .unwrap();
+        assert_eq!(ev[1]["element"]["zeilen"][1]["einsetzen"], neu[0].as_str());
+        assert!(ev[1]["element"]["zeilen"][0].get("einsetzen").is_none());
         // Without `art` no panic: the core names what is missing (Prüfer #478, Muss 1).
         let (ev, _, _) = ereignisse(&json!({"elemente": [{"graph": 2}]})).unwrap();
         assert_eq!(ev[0]["element"]["graph"], 2);

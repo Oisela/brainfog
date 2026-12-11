@@ -38,8 +38,10 @@ export interface Zeige {
  * `maus: false` is the stage's, not the tutor's: the whiteboard has one mouse, so a tile Hans leaves drops its own.
  * `weg: "fluechtig"` is the stage's too: a sentence without a new step of the tile wipes the last one's marks, strikes stay.
  * `ende: true` is the stage's too: a tile nobody plays shows its last step, still and without the mouse.
+ * `maus: [x, y]` is the stage's too (0.8.34, E5): the board's pointer hands over at that point (shares
+ * of the tile from its top left), so the tile's mouse glides on from there instead of appearing.
  */
-export type Befehl = { schritt: number } | { zeige: Zeige } | { regler: { name: string; wert: number } } | { weg: true | "fluechtig" } | { maus: false } | { ende: true };
+export type Befehl = { schritt: number } | { zeige: Zeige } | { regler: { name: string; wert: number } } | { weg: true | "fluechtig" } | { maus: false | [number, number] } | { ende: true };
 /** A mark of the Drehbuch at a step of the tile: the probe draws it there and reports what it covers. */
 export interface ProbeZeichen {
   schritt: number;

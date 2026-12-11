@@ -651,6 +651,8 @@ mod tests {
                 stelle: stelle.clone(),
                 nach: Some(stelle),
                 farbe: Some(Farbe::Rot),
+                regler: Some("k".into()),
+                wert: Some(1.0),
             }],
             teil: Some("start".into()),
         };
@@ -696,7 +698,7 @@ mod tests {
         for a in werte(&zeiger["properties"]["art"]) {
             serde_json::from_value::<ZeigerArt>(a).unwrap();
         }
-        assert_eq!(werte(&zeiger["properties"]["art"]).len(), 4);
+        assert_eq!(werte(&zeiger["properties"]["art"]).len(), 6);
         // `frei` the core takes off before it reads the block (`block::richte_aufruf`).
         for a in werte(&kopf["properties"]["art"])
             .into_iter()
@@ -1543,7 +1545,8 @@ mod tests {
     /// NO8 added `kachel_zeigen` and the form `denkfrage` (about 280 tokens).
     /// CX2 added `cortex_frage` (about 115 tokens).
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
-    const GRENZE_BRETT: usize = 17_550;
+    /// 0.8.34 E1–E6 added `einsetzen`, the signs `zeigen` and `regler` (about 60 tokens).
+    const GRENZE_BRETT: usize = 17_620;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

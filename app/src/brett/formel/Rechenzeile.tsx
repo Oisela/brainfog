@@ -1,10 +1,11 @@
-import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { Text } from "../karten";
 import { tempo } from "../tempo";
 import { stillGewuenscht } from "../../heute-himmel/bewegung";
 import { legeVor } from "../../tutor/anfrage";
 import { gesetzt, innen, textFehler, umformung, zeilenFehler } from "./umformung";
-import { bilder, dauer, MITTE, seitenTex, stuecke, zeilenAkte, type Bild, type Stil } from "./tippen";
+import { bilder, dauer, einsetzBilder, MITTE, seitenTex, stuecke, zeilenAkte, type Bild, type Stil } from "./tippen";
+import { fuehrung } from "../fuehrung";
 import { formelWahl } from "./wahl";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import "./formel.css";
@@ -36,10 +37,16 @@ const seiten = (z: BrettRechenzeile) => ({ links: innen(z.links) ?? "", rechts: 
  * cursor where it is about where to (a term goes over, something is inserted, the note says
  * "rüberbringen", "ausklammern", "einfügen"), else fades. `null` for a line that does not set.
  */
-export function ablauf(zeile: BrettRechenzeile, vorher?: BrettRechenzeile): { bilder: Bild[]; stil: Stil } | null {
+export function ablauf(zeile: BrettRechenzeile, vorher?: BrettRechenzeile): { bilder: Bild[]; stil: Stil; traegt?: string } | null {
   if (zeilenFehler(zeile)) return null;
   const s = seiten(zeile), nach = stuecke(s.links, s.rechts);
   const v = vorher && !zeilenFehler(vorher) ? seiten(vorher) : null;
+  // A side formula put in takes its natural time: pointing, taking and dragging are not squeezed.
+  if (zeile.einsetzen && v) {
+    const von = stuecke(v.links, v.rechts);
+    const e = einsetzBilder(von, zeilenAkte(von, nach));
+    if (e.traegt) return { bilder: e.bilder, stil: "blend", traegt: e.traegt };
+  }
   const wahl = formelWahl.stil();
   const stil: Stil = wahl !== "auto" ? wahl : !v || umformung(v, s, zeile.warum).cursor ? "cursor" : "blend";
   const von = v ? stuecke(v.links, v.rechts) : [MITTE];
@@ -50,9 +57,19 @@ export function ablauf(zeile: BrettRechenzeile, vorher?: BrettRechenzeile): { bi
   return { bilder: b, stil };
 }
 
-/** How long line `i` of a calculation takes to come, in ms at tempo 1: 0 for an in-between step the detail "kurz" leaves out. */
-export const rechnungDauer = (zeilen: BrettRechenzeile[], i: number): number =>
-  !zeilen[i] || (formelWahl.detail() === "kurz" && zeilen[i].ausfuehrlich) ? 0 : FORMEL_DAUER;
+/**
+ * How long line `i` of a calculation takes to come, in ms at tempo 1: 0 for an in-between step the
+ * detail "kurz" leaves out; a line that puts a side formula in, as long as its pointer needs.
+ */
+export function rechnungDauer(zeilen: BrettRechenzeile[], i: number): number {
+  const kurz = formelWahl.detail() === "kurz";
+  if (!zeilen[i] || (kurz && zeilen[i].ausfuehrlich)) return 0;
+  if (!zeilen[i].einsetzen) return FORMEL_DAUER;
+  let j = i - 1;
+  while (j >= 0 && kurz && zeilen[j].ausfuehrlich) j--;
+  const a = ablauf(zeilen[i], zeilen[j]);
+  return a?.traegt ? dauer(a.bilder) : FORMEL_DAUER;
+}
 
 /**
  * One line of a `rechnung`: left side, sign, right side and the note, in the same four columns as
@@ -97,6 +114,27 @@ export function Rechenzeile({
     const t = setTimeout(() => setP(p + 1), bild.ms / tempo.wert());
     return () => clearTimeout(t);
   }, [bild, p]);
+  // E2: the frames name what the pointer does; the board's one pointer follows (fuehrung.ts).
+  const spiel = useContext(FormelSpiel);
+  const reihe = useRef<HTMLDivElement>(null);
+  const fuehrt = useRef(false);
+  useEffect(() => {
+    const m = bild?.maus;
+    const welt = reihe.current?.closest(".brett-welt");
+    const quelle = zeile.einsetzen && welt ? [...welt.children].find((n) => (n as HTMLElement).dataset?.id === zeile.einsetzen) : undefined;
+    if (!m || m === "los" || !quelle || !spiel || !lauf?.traegt) {
+      if (fuehrt.current) fuehrung.setze(null), (fuehrt.current = false);
+      return;
+    }
+    const neben = { kachel: zeile.einsetzen!, el: quelle.querySelector(".katex") ?? quelle };
+    const ziel = reihe.current!.querySelector(".f-sel");
+    const traegt = gesetzt("\\displaystyle " + lauf.traegt, "marken") ?? undefined;
+    fuehrt.current = true;
+    if (m === "zeigt") fuehrung.setze({ nach: neben, ms: 900, leuchten: [neben] });
+    else if (m === "greift") fuehrung.setze({ nach: neben, ms: 300, leuchten: [neben], traegt });
+    else if (ziel) fuehrung.setze({ nach: { kachel: spiel.kachel, el: ziel }, ms: 1000, leuchten: [{ kachel: spiel.kachel, el: ziel }], traegt });
+  }, [bild?.maus]);
+  useEffect(() => () => void (fuehrt.current && fuehrung.setze(null)), []);
   // shortcut: the error is put into the tutor's field, not sent: sent by itself, a tutor that keeps
   // writing broken formulas would loop; upgrade once the round can count its own repairs.
   useEffect(() => {
@@ -126,6 +164,7 @@ export function Rechenzeile({
     <div
       className={bild ? `brett-rz spielt${lauf!.stil === "blend" ? " blend" : ""}` : ergebnis ? "brett-rz ergebnis" : "brett-rz"}
       data-zeile={nr}
+      ref={reihe}
       {...(antippen && {
         role: "button",
         tabIndex: 0,

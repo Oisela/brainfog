@@ -18,4 +18,9 @@ marke?: FormelMarke,
  * An in-between step: shown only with the detail "ausführlich"; with "kurz" the next line
  * comes straight from the one before (Testfeld `lvl: 2`).
  */
-ausfuehrlich?: boolean, };
+ausfuehrlich?: boolean, 
+/**
+ * The ID of a side formula on the board (a `formel` or `rechnung` tile) that this line puts
+ * in: the app's pointer shows it, takes it and drags it onto the place it replaces (0.8.34, E2).
+ */
+einsetzen?: string, };

@@ -3520,3 +3520,26 @@ fn empty_sheet_hint_is_stripped_from_tutor_text_tiles_and_real_hints_stay() {
     );
     assert!(st.verbindungen.is_empty(), "link to dropped tile removed");
 }
+
+#[test]
+fn a_line_puts_in_only_a_side_formula_that_lies_before_it() {
+    let (_d, v) = beispiel();
+    let lege = |el: Value| ev(json!({"art": "brett_lege", "element": el, "wer": "tutor"}));
+    let formel = neu_el(json!({"art": "formel", "formel": "$A = 4\\pi r^2$", "x": 0, "y": 0}));
+    let rechnung = |id: &str| {
+        neu_el(json!({"art": "rechnung", "x": 30, "y": 0, "zeilen": [
+            {"links": "$E \\oint dA$", "rechts": "$Q$"},
+            {"links": "$E \\cdot 4\\pi r^2$", "rechts": "$Q$", "einsetzen": id}
+        ]}))
+    };
+    let id = formel["id"].as_str().unwrap().to_string();
+    assert!(pruefen(&v, None, &[lege(formel.clone()), lege(rechnung(&id))]).is_ok());
+    // Laid after the calculation, or not there at all: the pointer would have nothing to take.
+    let f = pruefen(&v, None, &[lege(rechnung(&id)), lege(formel)])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        f.contains("zeilen[1].einsetzen") && f.contains("vor der Rechnung"),
+        "{f}"
+    );
+}

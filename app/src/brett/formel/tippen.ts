@@ -24,6 +24,8 @@ export type Bild = {
   /** Pieces just typed (in the accent until the line stands). */
   neu: number[];
   ms: number;
+  /** While the pointer puts a side formula in (E2): it points at it, takes it, drags it here, lets go. */
+  maus?: "zeigt" | "greift" | "zieht" | "los";
 };
 
 /** The cursor actions that turn `a` into `b` (Testfeld `LIB.acts`): per run of changes go to its end, select, delete, type. */
@@ -142,4 +144,26 @@ export function seitenTex(b: Bild, von: number, bis: number): string {
     out.push(k ? `\\htmlClass{${k}}{${t}}` : t);
   }
   return out.join(" ");
+}
+
+// Times of putting a side formula in (Alessio, 11. 12.: first point at it, then take it and drag).
+const E = { zeigt: 1800, greift: 400, zieht: 1100 };
+
+/**
+ * Putting a side formula in (0.8.34, E2): fading, but before the first run that goes, the pointer
+ * shows the side formula, takes it and drags it onto that run, which lights up; then it lets go,
+ * the run fades red and the new pieces fade in at the same place. `traegt`: the pieces it carries.
+ * Without a run that goes there is nothing to drag onto: plain fading.
+ */
+export function einsetzBilder(start: string[], akte: Akt[]): { bilder: Bild[]; traegt: string } {
+  const b = bilder(start, akte, "blend");
+  const i = b.findIndex((x) => x.sel);
+  const nach = akte.findIndex((a) => a[0] === "sel");
+  const tippt = akte.slice(nach).find((a) => a[0] === "type") as ["type", string[]] | undefined;
+  if (i < 1 || !tippt) return { bilder: b, traegt: "" };
+  const vor = { ...b[i - 1], ms: E.zeigt, maus: "zeigt" as const };
+  const greift = { ...b[i], ms: E.greift, maus: "greift" as const };
+  const zieht = { ...b[i], ms: E.zieht, maus: "zieht" as const };
+  const los = { ...b[i + 1], maus: "los" as const };
+  return { bilder: [...b.slice(0, i), vor, greift, zieht, los, ...b.slice(i + 2)], traegt: tippt[1].join(" ") };
 }

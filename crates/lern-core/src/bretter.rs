@@ -2201,6 +2201,27 @@ pub(crate) fn sperre(vault: &Vault, id: Id) -> Result<crate::bruecke::SchreibSpe
 /// [`anhaengen_alle`] without writing: checks the events against the board `brett`, or against
 /// an empty one that is still to be made (`None`). Gives the state they would leave, so a block
 /// on them can be checked before anything is written (K2).
+/// `einsetzen` of a calculation's line names a side formula that already lies (0.8.34, E2): a
+/// `formel`, `rechnung` or `zeile`, laid before the calculation; else the pointer has nothing to take.
+fn pruefe_einsetzen(zustand: &Zustand, e: &Event) -> std::result::Result<(), String> {
+    let el = e.get("element").or_else(|| e.get("felder"));
+    let zeilen = el.and_then(|v| v.get("zeilen")).and_then(Value::as_array);
+    for (i, z) in zeilen.into_iter().flatten().enumerate() {
+        let Some(id) = z.get("einsetzen").and_then(Value::as_str) else {
+            continue;
+        };
+        let art = zustand
+            .element(id)
+            .and_then(|l| l.element.get("art").and_then(Value::as_str));
+        if !matches!(art, Some("formel" | "rechnung" | "zeile")) {
+            return Err(format!(
+                "`zeilen[{i}].einsetzen`: {id} ist keine Formel auf dem Whiteboard. Leg die Nebenformel (`formel`) vor der Rechnung und nenne ihre ID oder Nummer."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn pruefen(vault: &Vault, brett: Option<&str>, ereignisse: &[Event]) -> Result<BrettStand> {
     let (mut zustand, kopf) = match brett {
         Some(b) => {
@@ -2384,6 +2405,7 @@ fn pruefe_eines(
         "t".into(),
         t.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
     );
+    pruefe_einsetzen(zustand, ereignis).map_err(|g| nein(&g))?;
     zustand.anwenden(ereignis).map_err(|g| nein(&g))?;
     if art == "brett_antwort" {
         let richtig = zustand.antworten.last().expect("just applied").ist_richtig;

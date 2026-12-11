@@ -1,4 +1,5 @@
-import { useContext, useId, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useContext, useEffect, useId, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { reglerZug } from "../fuehrung";
 import type { BrettAchse } from "../../../../typen/BrettAchse";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { BrettFunktion } from "../../../../typen/BrettFunktion";
@@ -194,6 +195,24 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
   if (reglerStand.key !== reglerKey) setReglerStand({ key: reglerKey, werte: basisRegler });
   const reglerWerte = reglerStand.key === reglerKey ? reglerStand.werte : basisRegler;
   const weichtAb = (el.regler ?? []).some((r) => (reglerWerte[r.name] ?? r.wert) !== r.wert);
+  // E4: an engine moves a slider; the value glides there, the curve from before stays as a ghost.
+  const zug = useSyncExternalStore(reglerZug.abonniere, reglerZug.wert);
+  // A move from before this graph was drawn is not played again.
+  const [alterZug] = useState(zug);
+  useEffect(() => {
+    if (!zug || zug === alterZug || zug.kachel !== el.id || !el.regler?.some((r) => r.name === zug.regler)) return;
+    const von = reglerWerte[zug.regler] ?? zug.wert;
+    if (zug.ms <= 0) return void setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [zug.regler]: zug.wert } }));
+    const schritte = Math.max(1, Math.round(zug.ms / 40));
+    let i = 0;
+    const t = setInterval(() => {
+      i++;
+      const w = i >= schritte ? zug.wert : von + ((zug.wert - von) * i) / schritte;
+      setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [zug.regler]: w } }));
+      if (i >= schritte) clearInterval(t);
+    }, zug.ms / schritte);
+    return () => clearInterval(t);
+  }, [zug]);
 
   const { xLabel, yLabel, svgW, svgH, padL, padT, plotW, plotH, sx, sy } = graphGeometrie(el);
 

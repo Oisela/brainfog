@@ -1,8 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import type { BrettEreignis } from "./api";
 import { gefaerbt, letzterBlock, stelleKiste } from "./block";
 import { mitte, spitze, type Kiste } from "./geometrie";
 import { farbe } from "./karten";
+import { fuehrung, reglerZug, spieleRegler, type Ort } from "./fuehrung";
+import { stillGewuenscht } from "../heute-himmel/bewegung";
+import { abspiel } from "./lektion";
 import { tempo } from "./tempo";
 import { dreidStelle } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
@@ -142,6 +145,31 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
     return () => clearTimeout(t);
   }, []);
   const orte = useOrte(svg, zeiger, kisten, elemente, da);
+  // E3: a term shown lights up the slider of the same name in every graph; E4: a slider is moved.
+  const [gekoppelt, setGekoppelt] = useState<{ k: Kiste; farbe?: string }[]>([]);
+  useLayoutEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    if (!da || !welt) return;
+    // In the colour of its term: the same thing, the same colour (rule 6).
+    const namen = new Map(zeiger.flatMap((z) => (z.art === "zeigen" && z.stelle.marke ? [[z.stelle.marke.slice(2), farbe(z.farbe)] as const] : [])));
+    setGekoppelt(
+      [...welt.querySelectorAll<HTMLInputElement>(".brett-graph-regler input")]
+        .filter((i) => namen.has(i.getAttribute("aria-label") ?? ""))
+        .flatMap((i) => {
+          const kachel = (i.closest("[data-id]") as HTMLElement | null)?.dataset.id;
+          const k = kachel && ortKiste(welt, kisten, { kachel, el: i.closest("label") ?? i });
+          return k ? [{ k, farbe: namen.get(i.getAttribute("aria-label")!) }] : [];
+        }),
+    );
+  }, [zeiger, kisten, da]);
+  useEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    const z = zeiger.find((x) => x.art === "regler");
+    if (!da || !welt || !z?.regler || z.wert === undefined) return;
+    // E8: with "Weniger Bewegung" the slider just stands at its new value, no pointer moves.
+    if (stillGewuenscht()) return void reglerZug.setze({ kachel: z.stelle.kachel, regler: z.regler, wert: z.wert, ms: 0 });
+    return spieleRegler(welt, z.stelle.kachel, z.regler, z.wert, tempo.wert());
+  }, [da]);
   // The circles around terms of this step, laid out together so none covers another (UZ1).
   const umTerm = (z: Zeiger) => z.art === "kreis" && (z.stelle.zeile !== undefined || !!z.stelle.marke || !!z.stelle.punkt);
   const kreise = zeiger.flatMap((z, i) => (umTerm(z) && orte[i]?.[0] ? [i] : []));
@@ -156,8 +184,8 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
           const [a, b] = orte[i] ?? [null, null];
           if (!a) return null;
           const stil = { color: farbe(z.farbe) };
-          if (z.art === "streichen") return null;
-          if (z.art === "farbe") return <rect key={i} className="gefuellt" style={stil} x={a.x - 2} y={a.y - 2} width={a.b + 4} height={a.h + 4} rx={4} />;
+          if (z.art === "streichen" || z.art === "regler") return null;
+          if (z.art === "farbe" || z.art === "zeigen") return <rect key={i} className="gefuellt" style={stil} x={a.x - 2} y={a.y - 2} width={a.b + 4} height={a.h + 4} rx={4} />;
           if (z.art === "kreis") {
             // Without a place inside, the whole tile: a frame, not an ellipse far around it.
             const s = z.stelle;
@@ -174,6 +202,7 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
             </g>
           );
         })}
+        {gekoppelt.map(({ k, farbe: c }, i) => <rect key={`g${i}`} className="gefuellt" style={{ color: c }} x={k.x - 2} y={k.y - 2} width={k.b + 4} height={k.h + 4} rx={4} />)}
       </svg>
       <svg className="brett-gestrichen brett-streicht" aria-hidden="true">
         {zeiger.map((z, i) => {
@@ -185,45 +214,98 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
   );
 }
 
+/** The box of an element an engine names, in world pixels, measured in its tile. */
+function ortKiste(welt: Element | null | undefined, kisten: Map<string, Kiste>, o: Ort): Kiste | null {
+  const kiste = kisten.get(o.kachel);
+  const kachel = [...(welt?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === o.kachel);
+  if (!kiste || !kachel || !o.el.isConnected) return null;
+  const r = o.el.getBoundingClientRect();
+  const innen = o.anteil ? new DOMRect(r.left + r.width * o.anteil[0], r.top + r.height * o.anteil[1], 0, 0) : r;
+  return stelleKiste(kiste, kachel.getBoundingClientRect(), innen);
+}
+
+/** Where the tip goes on a place: at its lower part, as in the design (erklaeren, `point`). */
+const spitzeAuf = (k: Kiste): [number, number] => (k.b === 0 && k.h === 0 ? [k.x, k.y] : [k.x + Math.min(k.b * 0.4, 60), k.y + k.h - 6]);
+
 /**
- * The tutor's mouse (0.7, A2; UZ1): an arrow that points at `stelle`, gliding from where it pointed
- * before, in every step of a block, as in a lesson, not only in steps with signs. It comes `ab` ms
- * after the place changed: while he writes a line it is the text cursor of that line
- * (`formel/Rechenzeile.tsx`), so the arrow waits where it was. A place that is not drawn (yet)
- * keeps it where it pointed last; it never goes away while the block plays.
+ * The tutor's mouse (0.7, A2; UZ1; 0.8.34, E1): the one drawn pointer of the board. It points at
+ * `stelle` only when a step points somewhere (`ruht` false); otherwise it rests out of the way,
+ * below right of the tile the step talks about, for the text cursor explains a line (Alessio,
+ * 11. 12.). An engine takes the lead for a moment (`fuehrung`): then it glides where the engine
+ * says, carries what it drags and lights up places, and back once the engine lets go. It always
+ * glides from where it was, never jumps. It comes `ab` ms after the place changed: while he
+ * writes a line it is the text cursor of that line (`formel/Rechenzeile.tsx`), so the arrow waits
+ * where it was. A place that is not drawn (yet) keeps it where it pointed last; it never goes away
+ * while the block plays.
  */
-export function Maus({ stelle, kisten, elemente, ab = 0 }: { stelle: Stelle | null; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; ab?: number }) {
+export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stelle: Stelle | null; kisten: Map<string, Kiste>; elemente: BrettLiegend[]; ab?: number; ruht?: boolean }) {
   const svg = useRef<SVGSVGElement>(null);
   const zeigt = useRef<SVGGElement>(null);
-  const schluessel = JSON.stringify(stelle);
-  const [jetzt, setJetzt] = useState<Stelle | null>(() => (ab > 0 ? null : stelle));
+  const schluessel = JSON.stringify([stelle, ruht]);
+  const [jetzt, setJetzt] = useState<{ stelle: Stelle; ruht: boolean } | null>(() => (ab > 0 || !stelle ? null : { stelle, ruht }));
   useEffect(() => {
-    if (ab <= 0) return setJetzt(stelle);
-    const t = setTimeout(() => setJetzt(stelle), ab);
+    const neu = stelle ? { stelle, ruht } : null;
+    if (ab <= 0) return setJetzt(neu);
+    const t = setTimeout(() => setJetzt(neu), ab);
     return () => clearTimeout(t);
   }, [schluessel]);
-  const zeiger = useMemo<Zeiger[]>(() => (jetzt ? [{ art: "kreis", stelle: jetzt }] : []), [JSON.stringify(jetzt)]);
+  const zeiger = useMemo<Zeiger[]>(() => (jetzt && !jetzt.ruht ? [{ art: "kreis", stelle: jetzt.stelle }] : []), [JSON.stringify(jetzt)]);
   const ziel = useOrte(svg, zeiger, kisten, elemente, true)[0]?.[0];
+  // E5: a tafel or applet plays its steps with its own mouse (erklaer.js); the board's hands over
+  // there, out of the way and faded, so there is always one pointer to follow.
+  const drin = !!jetzt && !jetzt.ruht && ["tafel", "applet"].includes(elemente.find((e) => e.id === jetzt.stelle.kachel)?.art ?? "");
+  const ruheKiste = jetzt?.ruht || drin ? kisten.get(jetzt!.stelle.kachel) : undefined;
+  const f = useSyncExternalStore(fuehrung.abonniere, fuehrung.wert);
+  const [gefuehrt, setGefuehrt] = useState<{ nach: Kiste; leuchten: Kiste[] } | null>(null);
+  useLayoutEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    const nach = f && ortKiste(welt, kisten, f.nach);
+    setGefuehrt(nach ? { nach, leuchten: (f!.leuchten ?? []).flatMap((o) => ortKiste(welt, kisten, o) ?? []) } : null);
+  }, [f, kisten]);
+  // E5: where the board's pointer was when it handed over, told to the tile so its mouse goes on from there.
+  const drinId = drin ? jetzt!.stelle.kachel : null;
+  const uebergeben = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // Before the pointer moves on: `maus` is still where it was.
+    const k = drinId ? kisten.get(drinId) : undefined;
+    if (drinId === uebergeben.current) return;
+    uebergeben.current = drinId;
+    if (!drinId || !k || !maus || !(k.b > 0 && k.h > 0)) return;
+    abspiel.mausAn(drinId, [Math.min(1, Math.max(0, (maus[0] - k.x) / k.b)), Math.min(1, Math.max(0, (maus[1] - k.y) / k.h))]);
+  }, [drinId]);
   const [steht, setSteht] = useState(maus);
   useLayoutEffect(() => {
     const g = zeigt.current;
     if (!g) return;
-    // The tip at the lower part of the place, as in the design (erklaeren, `point`).
-    const nach: [number, number] | null = ziel ? [ziel.x + Math.min(ziel.b * 0.4, 60), ziel.y + ziel.h - 6] : maus;
+    const nach: [number, number] | null = gefuehrt
+      ? spitzeAuf(gefuehrt.nach)
+      : ruheKiste
+        ? [ruheKiste.x + ruheKiste.b + 14, ruheKiste.y + ruheKiste.h + 10]
+        : ziel && !drin
+          ? spitzeAuf(ziel)
+          : maus;
     if (!nach) return;
     const von = maus ?? nach;
     maus = nach;
+    // E8: with "Weniger Bewegung" it stands where it goes, no gliding.
+    const ms = stillGewuenscht() ? 0 : (gefuehrt && f ? f.ms : GLEITEN) / tempo.wert();
     g.style.transition = "none";
     g.style.transform = `translate(${von[0]}px, ${von[1]}px)`;
     g.getBoundingClientRect(); // the start has to be laid out before it glides
-    g.style.transition = `transform ${GLEITEN / tempo.wert()}ms ease`;
+    g.style.transition = `transform ${ms}ms ease-in-out, opacity ${300 / tempo.wert()}ms`;
     g.style.transform = `translate(${nach[0]}px, ${nach[1]}px)`;
     if (!steht) setSteht(nach);
-  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, !!steht]);
+  }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, ruheKiste?.x, ruheKiste?.y, ruheKiste?.b, ruheKiste?.h, gefuehrt, !!steht]);
   return (
     <svg ref={svg} className="brett-mausbahn" aria-hidden="true">
-      {(ziel || steht) && (
-        <g ref={zeigt} className="brett-maus">
+      {gefuehrt?.leuchten.map((k, i) => <rect key={i} className="brett-leuchtet" x={k.x - 3} y={k.y - 3} width={k.b + 6} height={k.h + 6} rx={5} />)}
+      {(ziel || ruheKiste || gefuehrt || steht) && (
+        <g ref={zeigt} className={drin && !gefuehrt ? "brett-maus drin" : "brett-maus"}>
+          {f?.traegt && (
+            <foreignObject className="brett-traegt" x={-14} y={-34} width={240} height={60}>
+              <div dangerouslySetInnerHTML={{ __html: f.traegt }} />
+            </foreignObject>
+          )}
           {/* The arrow of the design (erklaeren, `#ptr`), its tip at the origin. */}
           <polygon points="0,0 0,16 4.5,12.5 7.5,19 10,18 7,11.5 12.5,11.5" />
         </g>

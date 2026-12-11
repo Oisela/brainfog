@@ -71,9 +71,10 @@ export function abgehakt(verlauf: BrettEreignis[]): Map<string, Set<number>> {
  * Rule 6 of drawing (0.7, A3): one colour, one meaning on the whole whiteboard. As in the draft
  * (`erklaeren/`), the colour follows the kind of sign, not the part: a strike is orange
  * ("falls away"), every ring, arrow and frame the accent. Colouring (`farbe`) keeps the tutor's
- * colour, because there the colour is the meaning ("gleiche Farbe für dasselbe").
+ * colour, because there the colour is the meaning ("gleiche Farbe für dasselbe"); so does showing
+ * (`zeigen`, E3): a constant lights up in its own colour.
  */
-const farbeDesZeigers = (z: Zeiger): Farbe | undefined => (z.art === "streichen" ? "orange" : z.art === "farbe" ? z.farbe : "accent");
+const farbeDesZeigers = (z: Zeiger): Farbe | undefined => (z.art === "streichen" ? "orange" : z.art === "farbe" || z.art === "zeigen" ? z.farbe : "accent");
 
 /** The steps as they draw: in a block with a kind a strike, ring or arrow takes the colour of its kind, not the tutor's. */
 export const gefaerbt = (art: unknown, schritte: BlockSchritt[]): BlockSchritt[] =>

@@ -1046,6 +1046,11 @@
       neuerZug();
       return mausWeg();
     }
+    // The board's pointer hands over here (E5): the tile's mouse stands there and glides on from it.
+    if (Array.isArray(b.maus) && b.maus.length === 2 && b.maus.every(function (v) { return typeof v === "number" && isFinite(v); })) {
+      var w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
+      return mausSetze({ x: Math.min(1, Math.max(0, b.maus[0])) * w, y: Math.min(1, Math.max(0, b.maus[1])) * h });
+    }
     throw new Error("Befehle: schritt, zeige, regler, weg.");
   }
 

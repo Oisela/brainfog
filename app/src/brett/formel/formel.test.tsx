@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Karte } from "../karten";
 import { tempo } from "../tempo";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../../tutor/anfrage";
-import { FORMEL_DAUER, FormelSpiel, RechnungWaechst } from "./Rechenzeile";
+import { FORMEL_DAUER, FormelSpiel, RechnungWaechst, rechnungDauer } from "./Rechenzeile";
+import { fuehrung } from "../fuehrung";
 import { bausteine, gesetzt, umformung } from "./umformung";
 import { bilder, MITTE, seitenTex, stuecke, zeilenAkte } from "./tippen";
 import { formelWahl } from "./wahl";
@@ -216,6 +217,30 @@ describe("Kachel Rechnung", () => {
     }
     await zeige(mit);
     expect(box.querySelectorAll("[data-zeile]").length).toBe(3);
+  });
+
+  it("puts a side formula in with the board's pointer: shows it, takes it, drags it onto the place, lets go (E2)", async () => {
+    const zeilen = [
+      { links: String.raw`$E \oint dA$`, rechts: String.raw`$\frac{Q}{\varepsilon_0}$` },
+      { links: String.raw`$E \cdot 4\pi r^2$`, rechts: String.raw`$\frac{Q}{\varepsilon_0}$`, warum: "Kugelfläche einsetzen", einsetzen: "N" },
+    ];
+    const el = { ...R, zeilen } as BrettLiegend;
+    expect(rechnungDauer(zeilen, 1)).toBeGreaterThan(FORMEL_DAUER + 2000);
+    await act(async () =>
+      root.render(
+        <div className="brett-welt">
+          <div data-id="N"><span className="katex">A = 4πr²</span></div>
+          <FormelSpiel.Provider value={{ kachel: "R1", zeile: 1, schritt: "B:2" }}><Karte el={el} /></FormelSpiel.Provider>
+        </div>,
+      ),
+    );
+    const wege: string[] = [];
+    const weg = fuehrung.abonniere(() => wege.push(fuehrung.wert() ? `${fuehrung.wert()!.nach.kachel}${fuehrung.wert()!.traegt ? "+" : ""}` : "-"));
+    await vor(rechnungDauer(zeilen, 1) + 200);
+    weg();
+    // To the side formula, taking it (carrying), onto the place in R1, given back.
+    expect(wege).toEqual(["N", "N+", "R1+", "-"]);
+    expect(reihe(1).querySelector(".f-sel, .f-del, .f-neu")).toBeNull();
   });
 
   it("shows the old sign until the line changes", async () => {

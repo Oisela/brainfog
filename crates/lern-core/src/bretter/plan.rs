@@ -3109,6 +3109,8 @@ pub fn zeige_zwischenfrage(
                 stelle,
                 nach: None,
                 farbe: Some(super::Farbe::Orange),
+                regler: None,
+                wert: None,
             }],
             teil: None,
         }],

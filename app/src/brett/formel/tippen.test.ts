@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { akte, bilder, dauer, MITTE, seitenTex, stuecke, zeilenAkte } from "./tippen";
+import { akte, bilder, dauer, einsetzBilder, MITTE, seitenTex, stuecke, zeilenAkte } from "./tippen";
 
 // The Testfeld's own examples ("Umformen": 2x + 3 = 7).
 const L = (s: string) => s.split(" ");
@@ -42,5 +42,25 @@ describe("bilder", () => {
     const x = { tok: b, caret: 2, sel: null, weg: null, neu: [4, 5], ms: 0 };
     expect(seitenTex(x, 0, 2)).toBe(String.raw`2 x \htmlClass{f-caret}{\vphantom{X}}`);
     expect(seitenTex(x, 3, 6)).toBe(String.raw`7 \htmlClass{f-neu}{-} \htmlClass{f-neu}{3}`);
+  });
+});
+
+describe("einsetzBilder", () => {
+  it("shows the side formula, takes it, drags it onto the run that goes, lets go, then fades (E2)", () => {
+    const a = stuecke(String.raw`E \oint dA`, String.raw`\frac{Q}{\varepsilon_0}`), b = stuecke(String.raw`E \cdot 4 \pi r^2`, String.raw`\frac{Q}{\varepsilon_0}`);
+    const { bilder: x, traegt } = einsetzBilder(a, zeilenAkte(a, b));
+    expect(traegt).toBe(String.raw`\cdot 4 \pi r^2`);
+    expect(x.flatMap((f) => f.maus ?? [])).toEqual(["zeigt", "greift", "zieht", "los"]);
+    // While it drags, the run it drags onto is marked; after it lets go, that run fades out.
+    const zieht = x.find((f) => f.maus === "zieht")!;
+    expect(zieht.tok.slice(zieht.sel![0], zieht.sel![1])).toEqual([String.raw`\oint`, "d", "A"]);
+    expect(x.find((f) => f.maus === "los")!.weg).toEqual(zieht.sel);
+    expect(x[x.length - 1].tok).toEqual(b);
+  });
+  it("without a run that goes there is nothing to drag onto: plain fading", () => {
+    const a = stuecke("x", "1"), b = stuecke("x + y", "1");
+    const e = einsetzBilder(a, zeilenAkte(a, b));
+    expect(e.traegt).toBe("");
+    expect(e.bilder.some((f) => f.maus)).toBe(false);
   });
 });

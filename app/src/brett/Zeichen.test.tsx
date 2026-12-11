@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Gestrichen, Maus, ovale, striche, Zeichen } from "./Zeichen";
+import { fuehrung, reglerZug } from "./fuehrung";
+import { abspiel } from "./lektion";
 import { registriereDreid } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -329,6 +331,123 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     // A tile not drawn (yet): it stays visible where it was.
     await lege({ kachel: "X" });
     expect(maus().style.transform).toBe("translate(60px, 104px)");
+  });
+
+  it("rests below right of the tile when a step points nowhere, and follows an engine that leads it, carrying and lighting up (E1)", async () => {
+    let neben: HTMLElement | null = null;
+    const lege = (ruht: boolean) =>
+      act(async () =>
+        root.render(
+          <>
+            <div data-id="R" ref={box(0, 0, 650, 200)}>
+              <div data-zeile="1" ref={box(0, 60, 618, 50)} />
+            </div>
+            <div data-id="T" ref={box(0, 300, 300, 120)}>
+              <span ref={(e) => { box(20, 320, 100, 30)(e); neben = e; }} />
+            </div>
+            <Maus stelle={{ kachel: "R", zeile: 1 }} kisten={kisten} elemente={[]} ruht={ruht} />
+          </>,
+        ),
+      );
+    await lege(true);
+    const maus = () => host.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus")!;
+    expect(maus().style.transform).toBe("translate(664px, 210px)");
+    // An engine takes the lead: it glides from where it rests to the side formula, which lights up.
+    await act(async () => fuehrung.setze({ nach: { kachel: "T", el: neben! }, ms: 900, leuchten: [{ kachel: "T", el: neben! }] }));
+    expect(maus().style.transform).toBe("translate(60px, 344px)");
+    expect(maus().style.transition).toContain("900ms");
+    expect(host.querySelectorAll(".brett-leuchtet").length).toBe(1);
+    await act(async () => fuehrung.setze({ nach: { kachel: "T", el: neben! }, ms: 300, traegt: "<b>4πr²</b>" }));
+    expect(maus().querySelector(".brett-traegt")!.textContent).toBe("4πr²");
+    // Given back: it rests again, carrying nothing.
+    await act(async () => fuehrung.setze(null));
+    expect(maus().style.transform).toBe("translate(664px, 210px)");
+    expect(maus().querySelector(".brett-traegt")).toBeNull();
+    expect(host.querySelector(".brett-leuchtet")).toBeNull();
+  });
+
+  it("hands over to a tafel's own mouse: out of the way and faded, one pointer to follow (E5)", async () => {
+    const uebergabe = vi.spyOn(abspiel, "mausAn").mockImplementation(() => {});
+    await act(async () =>
+      root.render(
+        <>
+          <div data-id="T" ref={box(0, 300, 300, 120)} />
+          <Maus stelle={{ kachel: "T", punkt: [0.5, 0.5] }} kisten={kisten} elemente={[{ art: "tafel", id: "T", x: 0, y: 30, b: 30, h: 12, ziel: "x", wer: "tutor" } as unknown as BrettLiegend]} />
+        </>,
+      ),
+    );
+    const maus = host.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus")!;
+    expect(maus.classList.contains("drin")).toBe(true);
+    // Told where it was, as shares of the tile, so the tile's mouse goes on from there.
+    expect(uebergabe).toHaveBeenCalledTimes(1);
+    expect(uebergabe.mock.calls[0][0]).toBe("T");
+    expect(uebergabe.mock.calls[0][1].every((v: number) => v >= 0 && v <= 1)).toBe(true);
+    uebergabe.mockRestore();
+    expect(maus.style.transform).toBe("translate(314px, 430px)");
+  });
+
+  it("shows a term lit in its colour together with the slider of its name (E3), and moves a slider with the pointer (E4)", async () => {
+    vi.useFakeTimers();
+    try {
+      const flaeche = (zeiger: Zeiger[]) =>
+        act(async () =>
+          root.render(
+            <>
+              <div data-id="R" ref={box(0, 0, 650, 200)}>
+                <div data-zeile="1" ref={box(0, 60, 618, 50)}>
+                  <span className="t-e" ref={box(300, 70, 40, 30)} />
+                </div>
+              </div>
+              <div data-id="G" ref={box(0, 300, 300, 120)}>
+                <div className="brett-graph-regler">
+                  <label ref={box(10, 380, 200, 20)}>
+                    <input type="range" aria-label="e" min={0} max={4} defaultValue={1} ref={box(30, 382, 160, 16)} />
+                  </label>
+                </div>
+              </div>
+              <Zeichen key={zeiger[0].art} zeiger={zeiger} kisten={new Map([...kisten, ["G", { x: 0, y: 300, b: 300, h: 120 }]])} elemente={[]} dauer={3000} />
+            </>,
+          ),
+        );
+      await flaeche([{ art: "zeigen", stelle: { kachel: "R", zeile: 1, marke: "t-e" }, farbe: "gruen" }]);
+      const lit = [...host.querySelectorAll<SVGRectElement>("svg.brett-zeichen rect.gefuellt")];
+      expect(lit.length).toBe(2);
+      // The slider in the colour of its term.
+      expect(lit[1].style.color).toBe(lit[0].style.color);
+      expect(lit[1].style.color).not.toBe("");
+      const zuege: unknown[] = [];
+      const weg = reglerZug.abonniere(() => zuege.push(reglerZug.wert()));
+      const wege: string[] = [];
+      const weg2 = fuehrung.abonniere(() => wege.push(fuehrung.wert() ? (fuehrung.wert()!.nach.anteil?.[0].toFixed(2) ?? "?") : "-"));
+      await flaeche([{ art: "regler", stelle: { kachel: "G" }, regler: "e", wert: 3 }]);
+      await act(async () => vi.advanceTimersByTime(3000));
+      weg();
+      weg2();
+      // To the thumb where it stands, then along to 3 of 0 to 4 while the graph follows, then let go.
+      expect(wege).toEqual(["0.25", "0.75", "-"]);
+      expect(zuege).toEqual([{ kachel: "G", regler: "e", wert: 3, ms: 1200 }]);
+      // Cut off before it took the slider (E7): the slider stands at its new value at once, the pointer is free.
+      const z2: unknown[] = [];
+      const weg3 = reglerZug.abonniere(() => z2.push(reglerZug.wert()));
+      await flaeche([{ art: "zeigen", stelle: { kachel: "R" } }]);
+      await flaeche([{ art: "regler", stelle: { kachel: "G" }, regler: "e", wert: 2 }]);
+      await act(async () => vi.advanceTimersByTime(300));
+      await act(async () => root.render(<></>));
+      weg3();
+      expect(z2).toEqual([{ kachel: "G", regler: "e", wert: 2, ms: 0 }]);
+      expect(fuehrung.wert()).toBeNull();
+      // "Weniger Bewegung" (E8): no pointer, the value just stands.
+      vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+      const z3: unknown[] = [];
+      const weg4 = reglerZug.abonniere(() => z3.push(reglerZug.wert()));
+      await flaeche([{ art: "regler", stelle: { kachel: "G" }, regler: "e", wert: 1 }]);
+      weg4();
+      expect(z3).toEqual([{ kachel: "G", regler: "e", wert: 1, ms: 0 }]);
+      expect(fuehrung.wert()).toBeNull();
+      vi.restoreAllMocks();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("narrows only ellipses that would cover each other, along the axis the terms lie apart on (UZ1)", () => {

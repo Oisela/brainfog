@@ -9,7 +9,7 @@ Steht im Kontext `Offenes Brett`, ist es das Whiteboard der Seite „Tutor“ (`
 - Eine Farbe bedeutet überall dasselbe (Lage: „farben“). Mit einer Erklär-Art färbt die App die Zeiger selbst.
 - Formeln in `$…$`; Längeres sagst du im `satz`. Ein Merksatz nur, wenn es etwas zum Merken gibt.
 - Jeder Satz hängt an einem Schritt und ist sprechbar: kein LaTeX, keine Formelzeichen.
-- Zeig mit `zeiger`, wovon du sprichst, höchstens zwei je Schritt. „Das setzen wir dort ein“: `pfeil` von der Zeile mit dem Ergebnis zur neuen, im Schritt der neuen Zeile. Kreis nur selten: zusammengehörige Terme mit einer `marke` in einem `kreis`. Formeln, die du zusammen erklärst, legst du hintereinander: Sie werden eine Kachel, Zeiger nennen ihre `zeile`.
+- Zeig mit `zeiger`, wovon du sprichst, höchstens zwei je Schritt. „Das setzen wir dort ein“: neue Zeile mit `einsetzen` (ID der Nebenformel), die App zieht sie hinein. Konstante: `zeigen` mit `marke` (Regler gleichen Namens leuchtet mit); Regler bewegen: `regler`. Je Bewegung ein Schritt mit Satz. Kreis nur selten: zusammengehörige Terme mit einer `marke` in einem `kreis`. Formeln, die du zusammen erklärst, legst du hintereinander: Sie werden eine Kachel, Zeiger nennen ihre `zeile`.
 - LaTeX nur, was KaTeX kann: \dfrac für den Hauptbruch, Einheiten als \,\mathrm{N}, Dezimalkomma als {,}, Vektoren als \vec E.
 - Ein Fehler nennt das Feld: berichtige genau das und schick den Block noch einmal.
 - Hat das Diktat sichtbar falsch verstanden, sag es einmal kurz und mach weiter.
