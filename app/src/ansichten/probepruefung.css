@@ -366,6 +366,9 @@
   margin: var(--s12) auto 0;
   padding: var(--s6);
 }
+.probe-fehler {
+  margin-top: var(--s3);
+}
 .limit {
   display: flex;
   flex-wrap: wrap;

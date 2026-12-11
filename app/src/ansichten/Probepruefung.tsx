@@ -864,6 +864,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
 
   const zeitUm = uhr !== null && !uhr.abgegeben && uhr.rest_s === 0;
   const pausiert = uhr !== null && !uhr.abgegeben && !uhr.laeuft;
+  const mitMitte = phase === "start" || (phase === "nach" && auswertung !== null && brauchtErwartung(auswertung));
 
   return (
     <Dialog
@@ -934,6 +935,11 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               <SymbolBild name="uhr" />
               Uhr starten
             </button>
+            {fehler && (
+              <p className="fehler" role="alert">
+                {fehler}
+              </p>
+            )}
           </div>
         )}
 
@@ -1003,6 +1009,11 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                 <button className="primaer" onClick={() => void speichereErwartung()}>
                   Weiter zur Korrektur
                 </button>
+                {fehler && (
+                  <p className="fehler" role="alert">
+                    {fehler}
+                  </p>
+                )}
               </div>
             ) : (
               <div className={auswertung.vollstaendig ? "probe-nach mit-auswertung" : "probe-nach"}>
@@ -1043,7 +1054,11 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           </>
         )}
 
-        {fehler && <p className="fehler">{fehler}</p>}
+        {fehler && !mitMitte && (
+          <p className="fehler probe-fehler" role="alert">
+            {fehler}
+          </p>
+        )}
       </div>
     </Dialog>
   );

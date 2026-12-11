@@ -45,17 +45,117 @@ fn the_solution_is_read_out_of_the_answer_every_line_covered() {
 #[test]
 fn a_solution_that_does_not_hold_is_refused_with_the_reason() {
     let kaputt = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [}\n```";
-    assert!(aus(kaputt).unwrap_err().contains("kein gültiges JSON"));
+    let err = aus(kaputt).unwrap_err();
+    assert!(err.contains("kein gültiges JSON"), "{err}");
+    assert!(!err.contains('`'), "{err}");
     // A formula without `$…$` breaks the rules of the sheet.
     let ohne_dollar = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
         \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [{\"art\": \"ergebnis\", \
         \"formel\": \"E = 0\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
-    assert!(aus(ohne_dollar).is_err());
+    let err = aus(ohne_dollar).unwrap_err();
+    assert!(!err.contains('`'), "{err}");
     // Every part ends in exactly one final value.
     let ohne_schluss = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
         \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [{\"art\": \"formel\", \
         \"formel\": \"$E = 0$\", \"schicht\": \"ansatz\"}]}]}\n```";
-    assert!(aus(ohne_schluss).unwrap_err().contains("0 Schlusswerte"));
+    let err = aus(ohne_schluss).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 1") && err.contains("keinen Schlusswert"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+}
+
+#[test]
+fn shared_header_section_without_teil_needs_no_final_value_when_subtasks_exist() {
+    let mit_gemeinsamem_gegeben = "```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$W = 20\\\\,\\\\mathrm{J}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"c\", \"art\": \"schritt\", \"titel\": \"Leistung\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$P = 5\\\\,\\\\mathrm{W}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"2\", \"art\": \"schritt\", \"titel\": \"Impuls\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$p = 4\\\\,\\\\mathrm{Ns}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let v = aus(mit_gemeinsamem_gegeben).unwrap().unwrap();
+    assert_eq!(v.abschnitte.len(), 5);
+    assert_eq!(v.abschnitte[0].aufgabe.as_deref(), Some("1"));
+    assert_eq!(v.abschnitte[0].teil, None);
+    assert_eq!(v.abschnitte[1].teil.as_deref(), Some("a"));
+    assert_eq!(v.abschnitte[2].teil.as_deref(), Some("b"));
+    assert_eq!(v.abschnitte[3].teil.as_deref(), Some("c"));
+    assert_eq!(v.abschnitte[4].aufgabe.as_deref(), Some("2"));
+    assert_eq!(v.abschnitte[4].teil, None);
+}
+
+#[test]
+fn shared_header_section_still_enforces_final_values_on_subtasks_and_rejects_header_final_value() {
+    // Missing final value in sub-task b) is still refused cleanly without raw backticks.
+    let fehlender_teil = "```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Arbeit\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$W = F\\\\,s$\", \"schicht\": \"ansatz\"}]}\
+        ]}\n```";
+    let err = aus(fehlender_teil).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 1 b)") && err.contains("keinen Schlusswert"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+
+    // A final value inside the shared header section (teil: None) while sub-tasks exist is refused.
+    let schluss_im_kopf = "```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let err = aus(schluss_im_kopf).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 1") && err.contains("gemeinsamen Abschnitt"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+
+    // Multiple final values in one sub-task are refused without raw schema backticks.
+    let doppelt = "```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F_1 = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$F_2 = 20\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let err = aus(doppelt).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 1 a)") && err.contains("2 Schlusswerte"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+
+    // Task 2 without sub-tasks still requires its own final value even when Task 1 has sub-tasks.
+    let zweite_ohne_schluss = "```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$m = 2\\\\,\\\\mathrm{kg}$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Kraft\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 10\\\\,\\\\mathrm{N}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"2\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$v = 3\\\\,\\\\mathrm{m/s}$\", \"schicht\": \"ansatz\"}]}\
+        ]}\n```";
+    let err = aus(zweite_ohne_schluss).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 2") && err.contains("keinen Schlusswert"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
 }
 
 #[test]

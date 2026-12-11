@@ -5,8 +5,8 @@ import { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
 import { history, undo } from "@codemirror/commands";
-import { coach, einzusetzen, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung } from "./coach";
-import type { SchreibMarken } from "./api";
+import { coach, einzusetzen, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung, type UeberStand } from "./coach";
+import type { KiStand, SchreibMarken } from "./api";
 
 // A stand-in for the core: two wrong words, the word at the cursor waits (as `lern_core::schreiben`).
 const FALSCH: Record<string, string> = { dan: "dann", Stopuhr: "Stoppuhr", dahn: "dann" };
@@ -60,10 +60,20 @@ describe("coach in the editor", () => {
   });
 
   let fehler: [string, string, number, boolean][];
+  let ki: KiStand | null;
+  let ueber: UeberStand | null;
 
   function oeffne(text: string, stufe: "aus" | "woerter" | "saetze" = "woerter") {
     fehler = [];
-    st = coach(stufe, (m) => (gemeldet = m), undefined, undefined, (f, r, v, l) => fehler.push([f, r, v, l]));
+    ki = null;
+    ueber = null;
+    st = coach(
+      stufe,
+      (m) => (gemeldet = m),
+      (k) => (ki = k),
+      (u) => (ueber = u),
+      (f, r, v, l) => fehler.push([f, r, v, l]),
+    );
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     // The browser's spelling on, as the note editor (SeitenEditor) has it.
@@ -275,6 +285,93 @@ describe("coach in the editor", () => {
     await zeit(0);
     expect(e.defaultPrevented).toBe(true);
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
+  });
+
+  it("does not fire schreiben_ki from the 2s idle timer while Überdenken is running, then catches up cleanly", async () => {
+    let belegt = false;
+    let beendeUeber!: () => void;
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") return { marken: kernMarken(String(a!.text), a!.cursor as number | null), wortliste: true };
+      if (befehl === "schreiben_ki") {
+        if (belegt) return { gefragt: 0, kosten_usd: 0, fehler: "Der Tutor ist gerade beschäftigt." };
+        return { gefragt: 0, kosten_usd: 0, fehler: null };
+      }
+      if (befehl === "schreiben_ueberdenken") {
+        if (belegt) return { ergebnis: null, kosten_usd: 0, fehler: "Der Tutor ist gerade beschäftigt." };
+        belegt = true;
+        await new Promise<void>((r) => (beendeUeber = r));
+        belegt = false;
+        return { ergebnis: { anmerkungen: [], verschiebungen: [], punkte: [] }, kosten_usd: 0.01, fehler: null };
+      }
+      return null;
+    });
+
+    oeffne("Wir dan gehen.", "saetze");
+    await zeit(MARKEN_MS);
+    const lauf = st.ueberdenke("01TEXT");
+    // Cross the 2s idle threshold while Überdenken holds the shared backend lock.
+    await zeit(RUHE_MS * 2);
+    // Selection change during Überdenken also must not launch schreiben_ki.
+    view.dispatch({ selection: { anchor: 0 } });
+    await zeit(MARKEN_MS);
+    expect(kiAufrufe()).toHaveLength(0);
+    expect(ki).toBeNull();
+
+    beendeUeber();
+    await lauf;
+    expect(ueber).toMatchObject({ laeuft: false, fehler: null });
+
+    // Once Überdenken finishes, the paused idle timer catches up without a lock error.
+    await zeit(RUHE_MS);
+    expect(kiAufrufe()).toHaveLength(1);
+    expect(ki?.fehler).toBeNull();
+  });
+
+  it("waits for an active schreiben_ki round when Überdenken is clicked, without a lock error", async () => {
+    let belegt = false;
+    let runde = 0;
+    let beendeKi!: () => void;
+    const reihenfolge: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") return { marken: kernMarken(String(a!.text), a!.cursor as number | null), wortliste: true };
+      if (befehl === "schreiben_ki") {
+        reihenfolge.push("schreiben_ki");
+        if (belegt) return { gefragt: 0, kosten_usd: 0, fehler: "Der Tutor ist gerade beschäftigt." };
+        if (runde++ === 0) {
+          belegt = true;
+          await new Promise<void>((r) => (beendeKi = r));
+          belegt = false;
+          return { gefragt: 2, kosten_usd: 0, fehler: null };
+        }
+        return { gefragt: 0, kosten_usd: 0, fehler: null };
+      }
+      if (befehl === "schreiben_ueberdenken") {
+        reihenfolge.push("schreiben_ueberdenken");
+        if (belegt) return { ergebnis: null, kosten_usd: 0, fehler: "Der Tutor ist gerade beschäftigt." };
+        return { ergebnis: { anmerkungen: [], verschiebungen: [], punkte: [] }, kosten_usd: 0.01, fehler: null };
+      }
+      return null;
+    });
+
+    oeffne("Wir dan gehen.", "saetze");
+    await zeit(RUHE_MS);
+    expect(kiAufrufe()).toHaveLength(1);
+
+    const lauf = st.ueberdenke("01TEXT");
+    await zeit(0);
+    // UI already shows Überdenken as running, while waiting for schreiben_ki to free the lock.
+    expect(ueber?.laeuft).toBe(true);
+    expect(reihenfolge).toEqual(["schreiben_ki"]);
+
+    beendeKi();
+    await lauf;
+    await zeit(0);
+    expect(ueber).toMatchObject({ laeuft: false, fehler: null });
+    expect(ki?.fehler).toBeNull();
+    // Überdenken ran right after round 1 and the remaining AI round caught up afterwards.
+    expect(reihenfolge).toEqual(["schreiben_ki", "schreiben_ueberdenken", "schreiben_ki"]);
   });
 
 });

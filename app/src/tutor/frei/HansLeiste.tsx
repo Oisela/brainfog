@@ -33,7 +33,7 @@ import { leiste } from "../../sprache/LeisteKnoepfe";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
-import { frageAusAuswahl, hoereTutorAnfragen, hoereVorlagen } from "../anfrage";
+import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
 import { KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
@@ -168,6 +168,7 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
   if (ansatz || ansicht === "tutor") return "oder schreib hier …";
   if (ansicht === "tafel") return "Frag etwas zur Tafel, oder / für Befehle";
   if (ansicht === "notizen") return "Frag etwas zu deinen Notizen, oder / für Befehle";
+  if (ansicht === "wiederholen") return "Frag etwas zu deinen Karten, oder / für Befehle";
   return "Frag etwas zu deinen Dateien, oder / für Befehle";
 }
 
@@ -358,11 +359,18 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [startOffen]);
 
+  const oeffneSpalte = () => {
+    setKarteAuf(true);
+    if (ref.current.dateienSpalteZu) klappeSpalte(false);
+  };
+
   // Whatever started a sheet—or a question outside the Tutor page—its answer comes up;
   // on Tutor a running question shows its current sentence in the bar instead.
   useEffect(() => {
-    if (z.blatt || (laeuft && ansicht !== "tutor")) setKarteAuf(true);
+    if (z.blatt || (laeuft && ansicht !== "tutor")) ref.current.oeffneSpalte();
   }, [laeuft, z.blatt, ansicht]);
+
+  useEffect(() => hoereTutorOeffnen(() => ref.current.oeffneSpalte()), []);
 
   // A check question on the whiteboard asks about the block above: the card folds so the window
   // leaves it in view (test Z1d, E1, E6: card and question reached over the block, at 800 × 600 over the top).
@@ -389,8 +397,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();

@@ -256,4 +256,41 @@ describe("Probepruefung", () => {
     expect(pauseKnopf.disabled).toBe(false);
     expect(abgebenKnopf.disabled).toBe(false);
   });
+
+  it("keeps validation errors inside the centered card on start and expectation screens (AT1678)", async () => {
+    abgegeben = false;
+    const w = await zeige();
+    const tippe = async (feld: HTMLInputElement, wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // Start card: invalid limit renders inside .probe-mitte, not outside at the window edge.
+    await tippe(w.querySelector<HTMLInputElement>(".probe-mitte input")!, "0");
+    await act(async () => knopf(w, "Uhr starten")!.click());
+    const startFehler = w.querySelectorAll(".fehler");
+    expect(startFehler).toHaveLength(1);
+    expect(startFehler[0].closest(".probe-mitte")).not.toBeNull();
+    expect(startFehler[0].textContent).toContain("Das Limit braucht ganze Minuten, mindestens 1.");
+
+    // Fix limit and hand in with missing expectation: invalid expectation also stays inside .probe-mitte.
+    vi.mocked(api.probeAuswertung).mockResolvedValueOnce({
+      ...auswertung,
+      erwartet: null,
+      vollstaendig: false,
+      teilaufgaben: auswertung.teilaufgaben.map((t) => ({ ...t, erreicht: null })),
+    });
+    await tippe(w.querySelector<HTMLInputElement>(".probe-mitte input")!, "60");
+    await act(async () => knopf(w, "Uhr starten")!.click());
+    await act(async () => knopf(w, "Abgeben")!.click());
+
+    await tippe(w.querySelector<HTMLInputElement>(".probe-mitte input")!, "-1");
+    await act(async () => knopf(w, "Weiter zur Korrektur")!.click());
+    const erwFehler = w.querySelectorAll(".fehler");
+    expect(erwFehler).toHaveLength(1);
+    expect(erwFehler[0].closest(".probe-mitte")).not.toBeNull();
+    expect(erwFehler[0].textContent).toContain("Bitte 0 bis 20 in halben Punkten.");
+  });
 });
