@@ -813,8 +813,8 @@
   font-size: var(--t-s);
 }
 /* "Speichern" and "Abbrechen" of a note in the PDF: small, they sit on the page. */
-.wb-pdf .pdf-notiz-text button {
-  min-height: 0;
+.wb-pdf .pdf-notiz-kasten button:not(.verweis) {
+  min-height: var(--knopf-h-klein);
   padding: var(--s-fein) var(--s2);
   font-size: var(--t-s);
 }

@@ -41,6 +41,8 @@ export interface PdfDokument {
    * saved meanwhile (0.7, C2): the bytes to save instead.
    */
   legeAuf?(daten: ArrayBuffer): Promise<Uint8Array>;
+  /** Fires when annotations become modified (stroke/highlight added or changed). */
+  beiAenderung?(fn: () => void): () => void;
   schliesse(): void;
 }
 
@@ -195,6 +197,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
   let geaendert = false;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
   const gemeldet = new Set<string>();
+  const aenderungHoerer = new Set<() => void>();
   // pdf.js types initialize these hooks as `null` instead of `(() => void) | null`.
   const ablage = dokument.annotationStorage as unknown as {
     onSetModified: (() => void) | null;
@@ -202,6 +205,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
   };
   ablage.onSetModified = () => {
     geaendert = true;
+    for (const fn of [...aenderungHoerer]) fn();
   };
   ablage.onResetModified = () => {
     geaendert = false;
@@ -409,7 +413,12 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     seiteEntfernen,
     gliederung: () => gliederungAus(dokument as unknown as MitGliederung),
     links: async (seite) => linksAus(dokument as unknown as MitZiel & { numPages: number }, (await dokument.getPage(seite)) as unknown as MitLinks),
+    beiAenderung(fn) {
+      aenderungHoerer.add(fn);
+      return () => void aenderungHoerer.delete(fn);
+    },
     schliesse() {
+      aenderungHoerer.clear();
       for (const s of [...ebenen.keys()]) seiteEntfernen(s);
       manager?.destroy();
       manager = null;

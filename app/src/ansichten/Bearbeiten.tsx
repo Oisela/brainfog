@@ -48,7 +48,7 @@ export function Bearbeitfeld({
       setZustand("gespeichert");
       onEnde?.();
     } catch (e) {
-      setFehler(String(e));
+      setFehler(e instanceof Error ? e.message : String(e));
       setZustand("ruhe");
     }
   }

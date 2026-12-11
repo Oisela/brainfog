@@ -159,6 +159,15 @@ pub fn pdf_notizen_von(state: &AppState, datei: &str) -> Result<Vec<pdf_notizen:
     pdf_notizen::liste(&bytes).map_err(|e| e.to_string())
 }
 
+fn pdf_notiz_mit_frage(
+    datei: &str,
+    notiz: pdf_notizen::Notiz,
+) -> (pdf_notizen::Notiz, Option<String>) {
+    let frage =
+        pdf_notizen::fragt_tutor(&notiz.text).then(|| pdf_notizen::frage_an_tutor(datei, &notiz));
+    (notiz, frage)
+}
+
 /// He sets a note at a place. With `@Tutor` in it the second value is what goes to the tutor.
 pub fn pdf_notiz_setzen_von(
     state: &AppState,
@@ -170,9 +179,26 @@ pub fn pdf_notiz_setzen_von(
     let vault = aktueller_vault(state)?;
     let notiz = pdf_notizen::setze_in(&vault, datei, seite, Some(ort), text, Wer::Ich, |_| Ok(()))
         .map_err(|e| pdf_fehler(datei, e))?;
-    let frage =
-        pdf_notizen::fragt_tutor(&notiz.text).then(|| pdf_notizen::frage_an_tutor(datei, &notiz));
-    Ok((notiz, frage))
+    Ok(pdf_notiz_mit_frage(datei, notiz))
+}
+
+/// Updates an existing note in a PDF. With `@Tutor` in it the second value goes to the tutor.
+pub fn pdf_notiz_bearbeiten_von(
+    state: &AppState,
+    datei: &str,
+    notiz: &str,
+    text: &str,
+) -> Result<(pdf_notizen::Notiz, Option<String>), String> {
+    let vault = aktueller_vault(state)?;
+    let aktualisiert = pdf_notizen::bearbeite_in(&vault, datei, notiz, text, |_| Ok(()))
+        .map_err(|e| pdf_fehler(datei, e))?;
+    Ok(pdf_notiz_mit_frage(datei, aktualisiert))
+}
+
+/// Deletes an existing note in a PDF.
+pub fn pdf_notiz_loeschen_von(state: &AppState, datei: &str, notiz: &str) -> Result<(), String> {
+    let vault = aktueller_vault(state)?;
+    pdf_notizen::loesche_in(&vault, datei, notiz).map_err(|e| pdf_fehler(datei, e))
 }
 
 /// Adds a folder; choosing one never drops those chosen before.
@@ -384,6 +410,25 @@ pub async fn pdf_notiz_setzen(
     text: String,
 ) -> Result<(pdf_notizen::Notiz, Option<String>), String> {
     pdf_notiz_setzen_von(&state, &datei, seite, (x, y), &text)
+}
+
+#[tauri::command]
+pub async fn pdf_notiz_bearbeiten(
+    state: State<'_, AppState>,
+    datei: String,
+    notiz: String,
+    text: String,
+) -> Result<(pdf_notizen::Notiz, Option<String>), String> {
+    pdf_notiz_bearbeiten_von(&state, &datei, &notiz, &text)
+}
+
+#[tauri::command]
+pub async fn pdf_notiz_loeschen(
+    state: State<'_, AppState>,
+    datei: String,
+    notiz: String,
+) -> Result<(), String> {
+    pdf_notiz_loeschen_von(&state, &datei, &notiz)
 }
 
 #[tauri::command]
@@ -601,6 +646,25 @@ mod tests {
         );
         assert!(pdf_notiz_setzen_von(&state, "Skript.pdf", 2, (0.5, 0.5), "x").is_err());
         assert!(pdf_notiz_setzen_von(&state, "fehlt.pdf", 1, (0.5, 0.5), "x").is_err());
+
+        let (bearbeitet, frage2) =
+            pdf_notiz_bearbeiten_von(&state, "Skript.pdf", &n.notiz, "@Tutor neue Frage").unwrap();
+        assert_eq!(bearbeitet.text, "@Tutor neue Frage");
+        assert!(frage2.as_deref().unwrap_or("").contains(&n.notiz));
+        assert_eq!(
+            pdf_notizen_von(&state, "Skript.pdf").unwrap()[0].text,
+            "@Tutor neue Frage"
+        );
+
+        pdf_notiz_loeschen_von(&state, "Skript.pdf", &n.notiz).unwrap();
+        assert_eq!(
+            pdf_notizen_von(&state, "Skript.pdf")
+                .unwrap()
+                .iter()
+                .map(|g| &g.notiz)
+                .collect::<Vec<_>>(),
+            [&f.notiz]
+        );
     }
 
     #[test]

@@ -55,7 +55,7 @@ export const SEITEN: readonly Seite[] = [
     titel: "Tutor-Werkstatt",
     symbol: "werkstatt",
     gruppe: "system",
-    kurz: "Flowchart, Live-Assembler, Delta-Playbook, 21 Vorlagen, Admin-A/B und System-Prüfstand.",
+    kurz: "Übersicht, Live-Assembler, Regeln & Playbook, 21 Vorlagen, Admin-A/B, Curator-Test und System-Prüfstand.",
   },
   {
     id: "verbindungen",

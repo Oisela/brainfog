@@ -56,15 +56,20 @@ describe("Probepruefung: the cut-out of a task (FX3)", () => {
   it("sets a frame from the exam list without the clock: no attempt is started (FX3b)", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.mocked(api.probeStarten).mockClear();
+    const onEnde = vi.fn();
     const w = document.createElement("div");
     document.body.appendChild(w);
-    await act(async () => createRoot(w).render(<Probepruefung ziel={{ art: "rahmen", pruefung }} onEnde={() => {}} />));
+    await act(async () => createRoot(w).render(<Probepruefung ziel={{ art: "rahmen", pruefung }} onEnde={onEnde} />));
     expect(knopf(w, "Uhr starten")).toBeUndefined();
+    const schliessen = knopf(w, "Schließen")!;
+    expect(schliessen).toBeDefined();
     await act(async () => knopf(w, "Rahmen setzen")!.click());
     await act(async () => knopf(w, "als Aufgabe 1 speichern")!.click());
     expect(api.ausschnittSetzen).toHaveBeenCalledWith("P1", "1", 3, { x: 0.1, y: 0.2, b: 0.5, h: 0.3 });
     expect(knopf(w, "als Aufgabe 2 speichern")).toBeDefined();
     expect(api.probeStarten).not.toHaveBeenCalled();
     expect(api.probeUhr).not.toHaveBeenCalled();
+    await act(async () => schliessen.click());
+    expect(onEnde).toHaveBeenCalledTimes(1);
   });
 });

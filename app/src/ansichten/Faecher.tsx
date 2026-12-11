@@ -182,6 +182,7 @@ export function FachAnsicht({
   const [anschauenVon, setAnschauenVon] = useState<string | null>(null);
   const [karten, setKarten] = useState<KartenZeile[]>([]);
   const [kartenStand, setKartenStand] = useState(0);
+  const [kopfStand, setKopfStand] = useState(0);
   const [bestandOffen, setBestandOffen] = useState(false);
   const [abdeckungOffen, setAbdeckungOffen] = useState(false);
   const [offen, setOffen] = useState<ReadonlySet<string>>(new Set());
@@ -607,7 +608,7 @@ export function FachAnsicht({
         <header>
           <h1>{fach.titel}</h1>
           {fach.pausiert && <p className="klein gedaempft">pausiert</p>}
-          <FachKopf fach={fach} version={version + blattStand} />
+          <FachKopf fach={fach} version={version + blattStand + kopfStand} />
         </header>
       )}
 
@@ -767,7 +768,15 @@ export function FachAnsicht({
           />
         </div>
       ) : zeigeReiter === "probe" ? (
-        <FachPruefung fach={fach} onGeaendert={onGeaendert} onProbe={onProbe} version={version} />
+        <FachPruefung
+          fach={fach}
+          onGeaendert={() => {
+            setKopfStand((k) => k + 1);
+            onGeaendert();
+          }}
+          onProbe={onProbe}
+          version={version}
+        />
       ) : zeigeReiter === "applets" ? (
         <div role="tabpanel" aria-label="Applets">
           <Applets fach={fach} applets={appletListe} onOeffne={(a) => setBuehne({ key: a.key, titel: a.titel })} />

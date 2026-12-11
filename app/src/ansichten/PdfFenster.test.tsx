@@ -8,6 +8,7 @@ import type { Gliederung, PdfGezeichnet, PdfLink } from "./pdf-laden";
 import { PdfFenster, radSchritte, type PdfAusschnitt } from "./PdfFenster";
 import type { TextStueck } from "./pdf-markierung";
 
+const aenderungHoerer = vi.hoisted(() => new Set<() => void>());
 const dokument = vi.hoisted(() => ({
   zeichne: vi.fn(async (_seite: number, canvas: HTMLCanvasElement, breite: number) => {
     canvas.width = breite;
@@ -17,6 +18,10 @@ const dokument = vi.hoisted(() => ({
   werkzeug: vi.fn(),
   speichere: vi.fn(async () => null as { daten: Uint8Array; gezeichnet: PdfGezeichnet[]; gescheitert?: () => void } | null),
   legeAuf: vi.fn(async (_daten: ArrayBuffer) => new Uint8Array()),
+  beiAenderung: vi.fn((fn: () => void) => {
+    aenderungHoerer.add(fn);
+    return () => void aenderungHoerer.delete(fn);
+  }),
   seiteEntfernen: vi.fn(),
   gliederung: vi.fn(async (): Promise<Gliederung[]> => []),
   links: vi.fn(async (_seite: number): Promise<PdfLink[]> => []),
@@ -57,6 +62,8 @@ beforeEach(() => {
   dokument.speichere.mockReset();
   dokument.speichere.mockResolvedValue(null);
   dokument.legeAuf.mockClear();
+  aenderungHoerer.clear();
+  dokument.beiAenderung.mockClear();
   dokument.seiteEntfernen.mockClear();
   dokument.links.mockReset();
   dokument.links.mockResolvedValue([]);
@@ -843,5 +850,108 @@ describe("PdfFenster annotations", () => {
 
     await act(async () => aktionen?.notiz?.({ x: 10, y: 20, b: 30, h: 10 }, blattEl));
     expect(wurzel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notiz"]')).not.toBeNull();
+  });
+
+  it("#1746a: saves annotations debounced after modification, immediately on markiereAuswahl/tool switch/Esc/beforeunload and before notizSetzen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { auswahlAktionenFuer } = await import("../feedback/auswahl-aktionen");
+      const reihenfolge: string[] = [];
+      const bytes = new Uint8Array([37, 80, 68, 70]);
+      const schreiben = vi.fn(async () => {
+        reihenfolge.push("schreiben");
+      });
+      const notizSetzen = vi.fn(
+        async (): Promise<[{ notiz: string; seite: number; x: number; y: number; text: string; wer: "ich" }, string | null]> => {
+          reihenfolge.push("notiz");
+          return [{ notiz: "N1", seite: 1, x: 0.5, y: 0.5, text: "Test", wer: "ich" }, null];
+        },
+      );
+      (dokument as unknown as { markiereAuswahl?: (f: string) => Promise<void> }).markiereAuswahl = vi.fn(async () => {});
+
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(
+          <PdfFenster
+            datei="a.pdf"
+            seite={1}
+            lesen={async () => new ArrayBuffer(1)}
+            schreiben={schreiben}
+            notizenLesen={async () => []}
+            notizSetzen={notizSetzen}
+            onFehler={() => {}}
+          />,
+        ),
+      );
+
+      // 1) Floating highlight toolbar saves immediately after markiereAuswahl.
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "marker" }] });
+      const aktionen = auswahlAktionenFuer(blatt(1)!);
+      await act(async () => aktionen?.markiere?.("#FFFF98"));
+      await act(async () => {});
+      expect(schreiben).toHaveBeenCalledTimes(1);
+
+      // 2) Interactive stroke modification triggers debounced save.
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "marker" }] });
+      act(() => {
+        for (const fn of aenderungHoerer) fn();
+      });
+      expect(schreiben).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(700)));
+      expect(schreiben).toHaveBeenCalledTimes(2);
+
+      // 3) Tool switch and Esc flush pending edits immediately.
+      const marker = wurzel.querySelector("[aria-label='Textmarker']") as HTMLButtonElement;
+      await act(async () => marker.click());
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "marker" }] });
+      await act(async () => marker.click());
+      await act(async () => {});
+      expect(schreiben).toHaveBeenCalledTimes(3);
+
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "stift" }] });
+      await act(async () => wurzel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      await act(async () => {});
+      expect(schreiben).toHaveBeenCalledTimes(4);
+
+      // 4) beforeunload flushes immediately.
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "marker" }] });
+      await act(async () => {
+        window.dispatchEvent(new Event("beforeunload"));
+      });
+      expect(schreiben).toHaveBeenCalledTimes(5);
+
+      // 5) Creating a note flushes pending PDF annotations before calling notizSetzen.
+      reihenfolge.length = 0;
+      dokument.speichere.mockResolvedValueOnce({ daten: bytes, gezeichnet: [{ seite: 1, werkzeug: "marker" }] });
+      await act(async () => wurzel.querySelector<HTMLElement>("[aria-label^='Notiz']")!.click());
+      await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+      await act(async () => blatt(1).querySelector<HTMLElement>(".pdf-notiz-flaeche")!.click());
+      const feld = blatt(1).querySelector<HTMLTextAreaElement>('textarea[aria-label="Notiz"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Vor Notiz");
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => blatt(1).querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+      expect(reihenfolge).toEqual(["schreiben", "notiz"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#1746b: clamps out-of-range page input even when already on the last page", async () => {
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="lang.pdf" seite={24} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />));
+    const feld = wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!;
+    expect(feld.value).toBe("24");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "999");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(feld.value).toBe("24");
   });
 });

@@ -390,9 +390,24 @@
 }
 .explorer-md-kopf {
   display: flex;
-  align-items: baseline;
-  gap: var(--s3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
   margin-bottom: var(--s2);
+}
+.explorer-md-ansicht {
+  margin-left: auto;
+}
+.explorer-md-ansicht button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+.explorer-md-editor[hidden] {
+  display: none;
+}
+.explorer-md-lesen {
+  padding: var(--s2) 0 var(--s4);
 }
 .explorer-md-name {
   min-width: 0;

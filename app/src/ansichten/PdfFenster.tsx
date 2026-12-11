@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { Markierung } from "../../../typen/PdfMarkierung";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
-import { pdfLesen, pdfSchreiben, pdfVersion } from "../api";
+import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchreiben, pdfVersion } from "../api";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
@@ -120,6 +120,8 @@ export function radSchritte(rest: number, deltaY: number, deltaMode = 0): { schr
 
 /** A page at 100 % is at most this wide: on a wide screen it would show only a strip. */
 const BLATT_MAX = 900;
+/** Debounce delay before persisting freehand pen / highlight strokes after drawing stops. */
+const AUTO_SPEICHER_MS = 600;
 
 function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
@@ -180,6 +182,8 @@ export function PdfFenster({
   schreiben,
   notizenLesen,
   notizSetzen,
+  notizBearbeiten,
+  notizLoeschen,
   kennung,
   cortex,
   brett,
@@ -204,6 +208,8 @@ export function PdfFenster({
   /** Custom sticky-note loaders/writers (for Datei-Vault PDFs in the Explorer). */
   notizenLesen?: (datei: string) => Promise<PdfNotiz[]>;
   notizSetzen?: (datei: string, seite: number, x: number, y: number, text: string) => Promise<[PdfNotiz, string | null]>;
+  notizBearbeiten?: (datei: string, notiz: string, text: string) => Promise<[PdfNotiz, string | null]>;
+  notizLoeschen?: (datei: string, notiz: string) => Promise<void>;
   /** The file's fixed ID and its cortex, for the log; without one the log names `datei` as `quelle`. */
   kennung?: string;
   cortex?: string;
@@ -258,6 +264,8 @@ export function PdfFenster({
   brettRef.current = { ...(cortex ? { cortex } : {}), ...(brett ? { brett } : {}) };
   const werkzeugRef = useRef(werkzeug);
   werkzeugRef.current = werkzeug;
+  const sofortSichernRef = useRef<(() => Promise<void>) | null>(null);
+  const planeSpeichernRef = useRef<(() => void) | null>(null);
   // The pages near the view, the shape (height per width) of those drawn, and the width each canvas was drawn at.
   const [nahe, setNahe] = useState<ReadonlySet<number>>(new Set());
   const [formate, setFormate] = useState<Record<number, number>>({});
@@ -316,6 +324,7 @@ export function PdfFenster({
     let offen: PdfDokument | null = null;
     // One save after the other: closing the window and closing the view can ask at once.
     let speichern = Promise.resolve();
+    let speicherUhr: number | undefined;
     // Taken when the file opens: on a switch of `datei` the save runs after the new render and must still name the old PDF.
     const wo = kennung ? { datei: kennung } : { quelle: datei };
     const stand = { wert: Promise.resolve("") };
@@ -327,7 +336,24 @@ export function PdfFenster({
           if ((await speichereDokument(d, datei, wo, stand)) && aktuell) setLadung((n) => n + 1);
         })
         .catch((e) => fehlerMelden.current(String(e))));
+    const sofortSichern = (d: PdfDokument) => {
+      if (speicherUhr !== undefined) {
+        window.clearTimeout(speicherUhr);
+        speicherUhr = undefined;
+      }
+      return sichern(d);
+    };
+    const planeSpeichern = (d: PdfDokument) => {
+      if (!schreibenRef.current) return;
+      if (speicherUhr !== undefined) window.clearTimeout(speicherUhr);
+      speicherUhr = window.setTimeout(() => {
+        speicherUhr = undefined;
+        if (aktuell) void sichern(d);
+      }, AUTO_SPEICHER_MS);
+    };
     let zu: (() => void) | null = null;
+    let abAenderung: (() => void) | null = null;
+    let vorEntladen: (() => void) | null = null;
     // Without a new mount (Sitzung) a new file must not keep the pictures and shapes of the old one.
     gemalt.current.clear();
     linksGeladen.current.clear();
@@ -347,7 +373,16 @@ export function PdfFenster({
         }
         offen = d;
         // Registered like an open note, so closing the app waits for the write (`onCloseRequested`).
-        if (schreibenRef.current) zu = notizOeffnen(`pdf:${datei}`, { sofort: () => sichern(d) });
+        if (schreibenRef.current) {
+          zu = notizOeffnen(`pdf:${datei}`, { sofort: () => sofortSichern(d) });
+          sofortSichernRef.current = () => sofortSichern(d);
+          planeSpeichernRef.current = () => {
+            if (speicherUhr !== undefined) planeSpeichern(d);
+          };
+          abAenderung = d.beiAenderung?.(() => planeSpeichern(d)) ?? null;
+          vorEntladen = () => void sofortSichern(d);
+          window.addEventListener("beforeunload", vorEntladen);
+        }
         d.werkzeug?.(schreibenRef.current ? werkzeugRef.current : "aus");
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
@@ -357,6 +392,14 @@ export function PdfFenster({
       .catch((e) => aktuell && fehlerMelden.current(String(e)));
     return () => {
       aktuell = false;
+      if (speicherUhr !== undefined) {
+        window.clearTimeout(speicherUhr);
+        speicherUhr = undefined;
+      }
+      abAenderung?.();
+      if (vorEntladen) window.removeEventListener("beforeunload", vorEntladen);
+      sofortSichernRef.current = null;
+      planeSpeichernRef.current = null;
       const zuSchliessen = offen;
       if (!zuSchliessen) return;
       // `zu` saves at once through `sofort`, which sets `speichern`.
@@ -371,6 +414,7 @@ export function PdfFenster({
       if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target)) return;
       setWerkzeug("aus");
       dokument?.werkzeug?.("aus");
+      void sofortSichernRef.current?.();
     };
     window.addEventListener("keydown", taste);
     return () => window.removeEventListener("keydown", taste);
@@ -380,6 +424,7 @@ export function PdfFenster({
     const neu: PdfWerkzeug = werkzeug === ziel ? "aus" : ziel;
     setWerkzeug(neu);
     dokument?.werkzeug?.(neu);
+    void sofortSichernRef.current?.();
     if (neu !== "aus") {
       setSchneiden(false);
       setNotieren(false);
@@ -388,12 +433,23 @@ export function PdfFenster({
 
   // Notes (P2) go through the core by the PDF's `quelle`, or through custom Datei-Vault handlers.
   const mitNotizen = !lesen || Boolean(notizenLesen && notizSetzen);
+  const effektivNotizSetzen = notizSetzen ?? (lesen ? undefined : pdfNotizSetzen);
+  const effektivNotizBearbeiten = notizBearbeiten ?? (lesen ? undefined : pdfNotizBearbeiten);
+  const effektivNotizLoeschen = notizLoeschen ?? (lesen ? undefined : pdfNotizLoeschen);
+  const mitSichern =
+    <A extends unknown[], R>(fn: ((...args: A) => Promise<R>) | undefined) =>
+    fn
+      ? async (...args: A): Promise<R> => {
+          await sofortSichernRef.current?.();
+          return fn(...args);
+        }
+      : undefined;
   const [notieren, setNotieren] = useState(false);
   // The page of a note begun: it stays while he scrolls away, so what he typed is not lost.
   const [entwurfSeite, setEntwurfSeite] = useState<number | null>(null);
   const [notizStart, setNotizStart] = useState<{ seite: number; x: number; y: number; nr: number } | null>(null);
   const notizNr = useRef(0);
-  const [notizen, neueNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
+  const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
 
   const mitBrett = Boolean(onAusschnitt);
   // Register highlight (color) and note actions for the floating text-selection toolbar.
@@ -404,7 +460,10 @@ export function PdfFenster({
       farben: PDF_MARKER_FARBEN,
       markiere: (farbe) => {
         if (!farbe) return;
-        void dokument?.markiereAuswahl?.(farbe);
+        void (async () => {
+          await dokument?.markiereAuswahl?.(farbe);
+          await sofortSichernRef.current?.();
+        })();
       },
       notiz: mitNotizen
         ? (rahmen, ziel) => {
@@ -417,6 +476,7 @@ export function PdfFenster({
             if (werkzeugRef.current !== "aus") {
               setWerkzeug("aus");
               dokument?.werkzeug?.("aus");
+              void sofortSichernRef.current?.();
             }
             setSchneiden(false);
             setNotieren(false);
@@ -575,6 +635,7 @@ export function PdfFenster({
     anker.current = { seite: ziel, anteil: 0 };
     seiteRef.current = ziel;
     setSeite(ziel);
+    setEingabe(String(ziel));
     const b = blatt(ziel);
     if (b) flaeche.current?.scrollTo?.({ top: b.offsetTop });
   };
@@ -740,7 +801,7 @@ export function PdfFenster({
 
   function uebernimm() {
     const n = Number(eingabe);
-    if (Number.isInteger(n) && n > 0) gehe(n);
+    if (dokument && Number.isInteger(n) && n > 0) gehe(n);
     else setEingabe(String(seite));
   }
 
@@ -832,7 +893,16 @@ export function PdfFenster({
           <Inhalt eintraege={gliederung} gehe={gehe} />
         </nav>
       )}
-      <div className="pdf-flaeche" ref={flaeche} tabIndex={0} aria-label="Seiten des PDF" onScroll={folgeScroll}>
+      <div
+        className="pdf-flaeche"
+        ref={flaeche}
+        tabIndex={0}
+        aria-label="Seiten des PDF"
+        onScroll={folgeScroll}
+        onPointerUp={() => {
+          if (werkzeug !== "aus") planeSpeichernRef.current?.();
+        }}
+      >
         {!dokument && <p className="gedaempft klein">Das PDF wird geladen …</p>}
         {Array.from({ length: seiten }, (_, i) => {
           const n = i + 1;
@@ -861,9 +931,13 @@ export function PdfFenster({
                       seite={n}
                       notizen={notizen}
                       onNeu={neueNotiz}
+                      onAktualisiert={aktualisiereNotiz}
+                      onGeloescht={loescheNotiz}
                       setzen={notieren}
                       start={notizStart?.seite === n ? notizStart : null}
-                      notizSetzen={notizSetzen}
+                      notizSetzen={mitSichern(effektivNotizSetzen)}
+                      notizBearbeiten={mitSichern(effektivNotizBearbeiten) ?? null}
+                      notizLoeschen={mitSichern(effektivNotizLoeschen) ?? null}
                       wo={{ ...(kennung ? { datei: kennung } : { quelle: datei }), ...brettRef.current }}
                       onEntwurf={() => setEntwurfSeite(n)}
                       onGesetzt={() => {

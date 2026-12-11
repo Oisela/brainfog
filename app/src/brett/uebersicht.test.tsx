@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -712,5 +714,19 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     const menue = ziel.querySelector(".wb-kopf-menue")!;
     expect(menue).not.toBeNull();
     expect(gruppe.contains(menue)).toBe(false);
+  });
+
+  it("wraps inline delete confirmation onto its own full row without squishing board title or date (#1735)", async () => {
+    const css = readFileSync(resolve(__dirname, "einsortieren.css"), "utf8");
+    expect(css).toMatch(/\.wb-uebersicht\s+\.wb-kachel-gruppe:has\(\.wb-loeschen\)\s+\.wb-kachel\s*\{[^}]*flex:\s*1\s+1\s+auto;/s);
+    expect(css).toMatch(/\.wb-loeschen\s*\{[^}]*flex:\s*1\s+0\s+100%;/s);
+
+    await oeffneUebersicht();
+    await ladeUebersicht("T3", 2);
+    await act(async () => knopf("Whiteboard „Gauß Gesetz“ löschen").click());
+    const gruppe = dialog()!.querySelector(".wb-kachel-gruppe:has(.wb-loeschen)")!;
+    expect(gruppe.querySelector(".wb-kachel-titel")?.textContent).toBe("Gauß Gesetz");
+    expect(gruppe.querySelector(".wb-kachel-datum")?.textContent).toBe("14. 11. 2026");
+    expect(gruppe.querySelector(".wb-loeschen")?.textContent).toContain("Whiteboard „Gauß Gesetz“ löschen?");
   });
 });

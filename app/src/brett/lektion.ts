@@ -172,7 +172,9 @@ export async function vorbereitungZurueck(): Promise<void> {
   }
   const alle = [...offene, ...ausSpeicher];
   // Oldest first, so the newest ends up the current one.
+  // Free background questions (`was: "frage"`) answer directly into the free chat, never a lesson window.
   for (const v of [...alle].reverse()) {
+    if (v.was !== "lektion" && v.was !== "uebung") continue;
     if (lektionFenster.fenster().some((f) => f.wo.wieder?.id === v.id)) continue;
     const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
     lektionFenster.oeffne({

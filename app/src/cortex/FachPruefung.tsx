@@ -126,7 +126,7 @@ export function Lernmittel({ fachId }: { fachId: string }) {
 
 /** "Anmeldung" (Entwurf "Fach: Prüfung"): the registration is a deadline, so this shows the
  *  subject's to-dos with a deadline and "+ Frist" preset with the subject; there is no own field. */
-export function Anmeldung({ fach }: { fach: FachZeile }) {
+export function Anmeldung({ fach, onGeaendert }: { fach: FachZeile; onGeaendert?: () => void }) {
   const [fristen, setFristen] = useState<Frist[] | null>(null);
   // The learning day for "bis Freitag" comes from the core (day change at 4 am), not from the app.
   const [lerntag, setLerntag] = useState<string | null>(null);
@@ -168,7 +168,10 @@ export function Anmeldung({ fach }: { fach: FachZeile }) {
           faecher={[fach]}
           lerntag={lerntag}
           fachVorgabe={fach.id}
-          onAngelegt={async () => setStand((s) => s + 1)}
+          onAngelegt={async () => {
+            setStand((s) => s + 1);
+            onGeaendert?.();
+          }}
         />
       )}
     </div>
@@ -189,7 +192,7 @@ export function FachPruefung({
   return (
     <div role="tabpanel" aria-label="Prüfung" className="stapel fach-pruefung">
       <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} immerOffen />
-      <Anmeldung fach={fach} />
+      <Anmeldung fach={fach} onGeaendert={onGeaendert} />
       <Lernmittel fachId={fach.id} />
       <Altpruefungen fachId={fach.id} onProbe={onProbe} version={version} />
     </div>

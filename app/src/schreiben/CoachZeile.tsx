@@ -23,6 +23,7 @@ interface Props {
   onUeberdenken?: () => void;
   /** The misspelling selected for repair: the line offers „Das Wort stimmt“. */
   wort?: string | null;
+  wortFehler?: string | null;
   onWortStimmt?: () => void;
   /** Click on the marks counter jumps to a mark like the jump key (#1729). */
   onSpringe?: () => void;
@@ -50,6 +51,7 @@ export function CoachZeile({
   verlangt = null,
   uebenAnzahl = null,
   wort = null,
+  wortFehler = null,
   onWortStimmt,
   onSpringe,
   diktat,
@@ -136,6 +138,11 @@ export function CoachZeile({
       {ueberFehler && (
         <span className="klein gedaempft" role="status" title={ueberFehler} data-testid="coach-ueber-fehler">
           Überdenken: {ueberFehler}
+        </span>
+      )}
+      {an && wortFehler && (
+        <span className="klein fehler" role="status" title={wortFehler} data-testid="coach-wort-fehler">
+          Eigenes Wort: {wortFehler}
         </span>
       )}
       {!!ueber && !ueber.laeuft && !ueber.fehler && (ueber.anmerkungen > 0 || ueber.vorschlaege > 0) && (

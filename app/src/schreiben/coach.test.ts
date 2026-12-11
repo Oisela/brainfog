@@ -287,6 +287,155 @@ describe("coach in the editor", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "dan", an: true });
   });
 
+  it("removes the red mark immediately (4 -> 3) on wortStimmt and keeps it untouched in Schnell (#1762)", async () => {
+    const eigene = new Set<string>();
+    const lokalFalsch: Record<string, string> = { ...FALSCH, Groesse: "Größe" };
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") {
+        const text = String(a!.text);
+        const cursor = a!.cursor as number | null;
+        const out: SchreibMarke[] = [];
+        for (const m of text.matchAll(/\p{L}+/gu)) {
+          const start = m.index!;
+          const end = start + m[0].length;
+          if (cursor !== null && cursor >= start && cursor <= end) continue;
+          if (!eigene.has(m[0]) && lokalFalsch[m[0]]) {
+            out.push({ start, end, word: m[0], art: "wort", frage: "", right: lokalFalsch[m[0]] });
+          }
+        }
+        return { marken: out, wortliste: true, fehler: null };
+      }
+      if (befehl === "schreiben_sprung") {
+        const ms = a!.marken as SchreibMarke[];
+        const von = a!.von as number;
+        const vor = ms.filter((m) => m.end <= von);
+        return vor.length ? vor[vor.length - 1] : ms[0] ?? null;
+      }
+      if (befehl === "schreiben_eigenes_wort") {
+        if (a!.an) eigene.add(String(a!.wort));
+        return null;
+      }
+      if (befehl === "schreiben_ki") return { gefragt: 0, kosten_usd: 0, fehler: null };
+      return null;
+    });
+
+    const worte: (string | null)[] = [];
+    const wortFehler: (string | null)[] = [];
+    st = coach(
+      "woerter",
+      (m) => (gemeldet = m),
+      (k) => (ki = k),
+      (u) => (ueber = u),
+      (f, r, v, l) => fehler.push([f, r, v, l]),
+      (w) => worte.push(w),
+      () => {},
+      (f) => wortFehler.push(f),
+    );
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const wortKnopf = document.createElement("button");
+    document.body.appendChild(wortKnopf);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: "Wir dan dahn Stopuhr Groesse.", selection: { anchor: 29 }, extensions: [st.erweiterung] }),
+    });
+    await zeit(MARKEN_MS);
+    expect(gemeldet?.marken).toHaveLength(4);
+    expect(rot()).toEqual(["dan", "dahn", "Stopuhr", "Groesse"]);
+
+    await st.springe();
+    await zeit(0);
+    expect(worte.at(-1)).toBe("Groesse");
+    // Clicking „Das Wort ‚Groesse‘ stimmt“ moves focus to the toolbar button and calls wortStimmt().
+    wortKnopf.focus();
+    await st.wortStimmt();
+    expect(eigene.has("Groesse")).toBe(true);
+    expect(worte.at(-1)).toBeNull();
+    expect(gemeldet?.marken).toHaveLength(3);
+    expect(rot()).toEqual(["dan", "dahn", "Stopuhr"]);
+
+    // Switching to Schnell fixes the remaining 3 marks, leaving Groesse untouched.
+    st.setzeStufe("schnell");
+    await zeit(RUHE_MS + MARKEN_MS);
+    expect(text()).toBe("Wir dann dann Stoppuhr Groesse.");
+    expect(wortFehler.every((f) => f === null)).toBe(true);
+  });
+
+  it("waits for an in-flight wortStimmt before Schnell checks marks and reports save errors (#1762)", async () => {
+    const eigene = new Set<string>();
+    const lokalFalsch: Record<string, string> = { ...FALSCH, Groesse: "Größe" };
+    let gibFrei!: () => void;
+    let fehlschlag = false;
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = args as Record<string, unknown> | undefined;
+      if (befehl === "schreiben_marken") {
+        const text = String(a!.text);
+        const cursor = a!.cursor as number | null;
+        const out: SchreibMarke[] = [];
+        for (const m of text.matchAll(/\p{L}+/gu)) {
+          const start = m.index!;
+          const end = start + m[0].length;
+          if (cursor !== null && cursor >= start && cursor <= end) continue;
+          if (!eigene.has(m[0]) && lokalFalsch[m[0]]) {
+            out.push({ start, end, word: m[0], art: "wort", frage: "", right: lokalFalsch[m[0]] });
+          }
+        }
+        return { marken: out, wortliste: true, fehler: null };
+      }
+      if (befehl === "schreiben_sprung") {
+        const ms = a!.marken as SchreibMarke[];
+        return ms[0] ?? null;
+      }
+      if (befehl === "schreiben_eigenes_wort") {
+        if (fehlschlag) throw new Error("Kein Vault offen.");
+        await new Promise<void>((r) => (gibFrei = r));
+        eigene.add(String(a!.wort));
+        return null;
+      }
+      if (befehl === "schreiben_ki") return { gefragt: 0, kosten_usd: 0, fehler: null };
+      return null;
+    });
+
+    const wortFehler: (string | null)[] = [];
+    st = coach(
+      "woerter",
+      (m) => (gemeldet = m),
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      (f) => wortFehler.push(f),
+    );
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: "Groesse.", selection: { anchor: 8 }, extensions: [st.erweiterung] }),
+    });
+    await zeit(RUHE_MS);
+    await st.springe();
+
+    // Error path reports instead of swallowing silently, keeping the red mark intact.
+    fehlschlag = true;
+    await st.wortStimmt();
+    expect(wortFehler.at(-1)).toContain("Kein Vault offen.");
+    expect(rot()).toEqual(["Groesse"]);
+
+    // Race path: switching to Schnell while wortStimmt is saving waits for wortStimmt first.
+    fehlschlag = false;
+    const lauf = st.wortStimmt();
+    st.setzeStufe("schnell");
+    await zeit(0);
+    expect(text()).toBe("Groesse.");
+    gibFrei();
+    await lauf;
+    await zeit(MARKEN_MS);
+    expect(text()).toBe("Groesse.");
+    expect(rot()).toEqual([]);
+  });
+
   it("does not fire schreiben_ki from the 2s idle timer while Überdenken is running, then catches up cleanly", async () => {
     let belegt = false;
     let beendeUeber!: () => void;

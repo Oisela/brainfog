@@ -80,7 +80,7 @@ export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: num
     return () => {
       lebt = false;
     };
-  }, [fach.id, stand, version]);
+  }, [fach, stand, version]);
 
   async function abhaken(id: string) {
     try {

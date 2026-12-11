@@ -132,10 +132,24 @@ pub fn marken_von(
             .1
             .extend(l.urteile(&offen, zusatz.eigene.unwrap_or(&leer), s));
     }
-    // What the AI freed or corrected wins, for the words that are judged at all.
+    // What the AI freed or corrected wins, for the words that are judged at all — except own words,
+    // which always stay valid even when the AI previously flagged them.
     for (w, r) in zusatz.ki.into_iter().flatten() {
+        if zusatz
+            .eigene
+            .is_some_and(|e| e.contains(&schreiben::normal(w)))
+        {
+            continue;
+        }
         if let Some(v) = urteile.1.get_mut(w) {
             *v = r.clone();
+        }
+    }
+    if let Some(eigene) = zusatz.eigene {
+        for (w, r) in &mut urteile.1 {
+            if eigene.contains(&schreiben::normal(w)) {
+                *r = w.clone();
+            }
         }
     }
     let leer = Findings::new();
@@ -613,6 +627,19 @@ pub fn schreiben_eigene_woerter(app_state: State<'_, AppState>) -> Vec<String> {
     w
 }
 
+fn eigenes_wort_uebernehmen(state: &SchreibState, wort: &str, an: bool) {
+    let n = schreiben::normal(wort);
+    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+    u.1.retain(|w, _| schreiben::normal(w) != n);
+    if an {
+        state
+            .ki_urteile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|w, _| schreiben::normal(w) != n);
+    }
+}
+
 /// „Das Wort stimmt“ (`an`) or taking it out again. The word is judged anew at the next check.
 #[tauri::command]
 pub fn schreiben_eigenes_wort(
@@ -628,9 +655,7 @@ pub fn schreiben_eigenes_wort(
         Ereignis::EigenesWortWeg { wort: wort.clone() }
     };
     schreiben::eintragen(&vault, &e).map_err(|e| e.to_string())?;
-    let n = schreiben::normal(&wort);
-    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
-    u.1.retain(|w, _| schreiben::normal(w) != n);
+    eigenes_wort_uebernehmen(&state, &wort, an);
     Ok(())
 }
 
@@ -969,5 +994,110 @@ mod tests {
         let r = tauri::async_runtime::block_on(ueberdenken_lauf(&f, &v, notiz, "  "));
         assert!(r.ergebnis.is_none());
         assert!(r.fehler.is_some());
+    }
+
+    #[test]
+    fn eigenes_wort_clears_cached_and_ai_verdicts_and_removes_mark() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let l = Wortliste::aus_bytes(
+            Wortliste::bauen(
+                ["Die", "Größe", "und", "dann"]
+                    .into_iter()
+                    .map(String::from),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let st = SchreibState::default();
+        let text = "Die Groesse und dan.";
+
+        {
+            let mut u = st.urteile.lock().unwrap();
+            let zusatz = Zusatz::default();
+            let vor = marken_von(
+                Some(&l),
+                &mut u,
+                text,
+                None,
+                true,
+                Schreibung::Eszett,
+                &zusatz,
+            );
+            assert_eq!(
+                vor.marken
+                    .iter()
+                    .map(|m| (m.word.as_str(), m.right.as_str()))
+                    .collect::<Vec<_>>(),
+                [("Groesse", ""), ("dan", "dann")]
+            );
+            st.ki_urteile
+                .lock()
+                .unwrap()
+                .insert("Groesse".into(), "Größe".into());
+            let ki = st.ki_urteile.lock().unwrap().clone();
+            let zusatz_ki = Zusatz {
+                eigene: None,
+                ki: Some(&ki),
+                findings: None,
+            };
+            let mit_ki = marken_von(
+                Some(&l),
+                &mut u,
+                text,
+                None,
+                true,
+                Schreibung::Eszett,
+                &zusatz_ki,
+            );
+            assert_eq!(
+                mit_ki
+                    .marken
+                    .iter()
+                    .map(|m| (m.word.as_str(), m.right.as_str()))
+                    .collect::<Vec<_>>(),
+                [("Groesse", "Größe"), ("dan", "dann")]
+            );
+        }
+
+        schreiben::eintragen(
+            &v,
+            &Ereignis::EigenesWort {
+                wort: "Groesse".into(),
+            },
+        )
+        .unwrap();
+        eigenes_wort_uebernehmen(&st, "Groesse", true);
+
+        let eigene = schreiben::eigene_woerter(&v).unwrap();
+        assert!(eigene.contains("Groesse"));
+        assert!(!st.ki_urteile.lock().unwrap().contains_key("Groesse"));
+
+        // Even if an older AI verdict arrives late, own words still win in marken_von.
+        let mut ki_spaet = Verdicts::new();
+        ki_spaet.insert("Groesse".into(), "Größe".into());
+        let mut u = st.urteile.lock().unwrap();
+        let zusatz = Zusatz {
+            eigene: Some(&eigene),
+            ki: Some(&ki_spaet),
+            findings: None,
+        };
+        let nach = marken_von(
+            Some(&l),
+            &mut u,
+            text,
+            None,
+            true,
+            Schreibung::Eszett,
+            &zusatz,
+        );
+        assert_eq!(
+            nach.marken
+                .iter()
+                .map(|m| (m.word.as_str(), m.right.as_str()))
+                .collect::<Vec<_>>(),
+            [("dan", "dann")]
+        );
     }
 }

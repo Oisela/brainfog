@@ -40,8 +40,8 @@ type TabId =
 
 /**
  * Interactive DEV prototype split cleanly into two areas:
- * - `bereich="gehirn"` (default, Strg+3): 4 calm daily user tabs (Gehirn-Visualisierung, Übersicht, Curator & Rückfragen, Individuelles A/B-Training).
- * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 6 deep engineering/admin tabs (Flowchart, Live-Assembler, Playbook, Vorlagen, Admin-A/B, System-Prüfstand).
+ * - `bereich="gehirn"` (default, Strg+3): 4 calm daily user tabs (Gehirn-Visualisierung, Flowchart, Curator & Rückfragen, Individuelles A/B-Training).
+ * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 7 deep engineering/admin tabs (Übersicht, Live-Assembler, Playbook, Vorlagen, Admin-A/B, Curator-Test, System-Prüfstand).
  */
 export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "einstellungen" } = {}) {
   const [sprache] = useAppSprache();
@@ -406,8 +406,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
           <p className="cw-klein cw-muted">
             {istWerkstatt
               ? t(
-                  `Aufklappbarer Schritt-für-Schritt-Flowchart (wer fragt was mit welchem Befehl), Live-Assembler mit Auto-Modus & Modell-IDs, Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, Admin-A/B und System-Prüfstand.`,
-                  `Expandable step-by-step flowchart (who asks what with which command), Live Assembler with auto mode & model IDs, playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, admin A/B, and system diagnostics.`,
+                  `Übersicht (G1–G6), Live-Assembler mit Auto-Modus & Modell-IDs, Regeln & Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, Admin-A/B, Curator-Test und System-Prüfstand (Flowchart unter Gehirn → Flowchart).`,
+                  `Overview (G1–G6), Live Assembler with auto mode & model IDs, Rules & Playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, Admin A/B, Curator Simulator, and System Diagnostics (flowchart under Brain → Flowchart).`,
                 )
               : t(
                   "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",

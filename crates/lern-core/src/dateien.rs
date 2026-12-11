@@ -1501,6 +1501,32 @@ pub fn pdf_notizen(v: &Vault, vault: Id, datei: Id) -> Result<Vec<crate::pdf_not
     crate::pdf_notizen::liste(&bytes)
 }
 
+fn pdf_notiz_aendern<T>(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    aendern: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T)>,
+) -> Result<(String, T)> {
+    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    if !rel.to_ascii_lowercase().ends_with(".pdf") {
+        return Err(abgelehnt(format!("{rel} ist keine PDF-Datei")));
+    }
+    let _sperre = crate::bruecke::sperre_nehmen(v)?;
+    let alt = std::fs::read(&pfad).map_err(io(&pfad))?;
+    let (neu, ergebnis) = aendern(&alt)?;
+    crate::pdf_anmerkungen::schreibe_pfad_aktuell(&pfad, &rel, &neu)?;
+    Ok((rel, ergebnis))
+}
+
+fn pdf_notiz_frage(
+    rel: &str,
+    notiz: crate::pdf_notizen::Notiz,
+) -> (crate::pdf_notizen::Notiz, Option<String>) {
+    let frage = crate::pdf_notizen::fragt_tutor(&notiz.text)
+        .then(|| crate::pdf_notizen::frage_an_tutor(rel, &notiz));
+    (notiz, frage)
+}
+
 /// Sets a sticky note inside a known PDF of a Datei-Vault; with `@Tutor` returns the tutor prompt.
 pub fn pdf_notiz_setzen(
     v: &Vault,
@@ -1510,19 +1536,32 @@ pub fn pdf_notiz_setzen(
     ort: (f64, f64),
     text: &str,
 ) -> Result<(crate::pdf_notizen::Notiz, Option<String>)> {
-    let (pfad, rel) = auf_platte(v, vault, datei)?;
-    if !rel.to_ascii_lowercase().ends_with(".pdf") {
-        return Err(abgelehnt(format!("{rel} ist keine PDF-Datei")));
-    }
-    let _sperre = crate::bruecke::sperre_nehmen(v)?;
-    let alt = std::fs::read(&pfad).map_err(io(&pfad))?;
-    let (neu, notiz) =
-        crate::pdf_notizen::setze(&alt, seite, Some(ort), text, crate::bretter::Wer::Ich)?;
-    let stand = crate::pdf_anmerkungen::stand(&alt);
-    crate::pdf_anmerkungen::schreibe_pfad(&pfad, &rel, &neu, &stand)?;
-    let frage = crate::pdf_notizen::fragt_tutor(&notiz.text)
-        .then(|| crate::pdf_notizen::frage_an_tutor(&rel, &notiz));
-    Ok((notiz, frage))
+    let (rel, notiz) = pdf_notiz_aendern(v, vault, datei, |alt| {
+        crate::pdf_notizen::setze(alt, seite, Some(ort), text, crate::bretter::Wer::Ich)
+    })?;
+    Ok(pdf_notiz_frage(&rel, notiz))
+}
+
+/// Updates the text of an existing sticky note inside a known PDF of a Datei-Vault.
+pub fn pdf_notiz_bearbeiten(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+    notiz: &str,
+    text: &str,
+) -> Result<(crate::pdf_notizen::Notiz, Option<String>)> {
+    let (rel, aktualisiert) = pdf_notiz_aendern(v, vault, datei, |alt| {
+        crate::pdf_notizen::bearbeite(alt, notiz, text)
+    })?;
+    Ok(pdf_notiz_frage(&rel, aktualisiert))
+}
+
+/// Deletes an existing sticky note inside a known PDF of a Datei-Vault.
+pub fn pdf_notiz_loeschen(v: &Vault, vault: Id, datei: Id, notiz: &str) -> Result<()> {
+    pdf_notiz_aendern(v, vault, datei, |alt| {
+        Ok((crate::pdf_notizen::loesche(alt, notiz)?, ()))
+    })?;
+    Ok(())
 }
 
 fn ist_md(pfad: &str) -> bool {
@@ -3139,5 +3178,14 @@ mod tests {
         assert_eq!(danach[0].notiz, notiz.notiz);
         assert!(d_dir.path().join("Skript.original.pdf").exists());
         assert!(pdf_notiz_setzen(&v, dv, md_id, 1, (0.5, 0.5), "x").is_err());
+
+        let (bearbeitet, frage2) =
+            pdf_notiz_bearbeiten(&v, dv, pdf_id, &notiz.notiz, "Geändert").unwrap();
+        assert_eq!(bearbeitet.text, "Geändert");
+        assert_eq!(frage2, None);
+        assert_eq!(pdf_notizen(&v, dv, pdf_id).unwrap()[0].text, "Geändert");
+
+        pdf_notiz_loeschen(&v, dv, pdf_id, &notiz.notiz).unwrap();
+        assert!(pdf_notizen(&v, dv, pdf_id).unwrap().is_empty());
     }
 }

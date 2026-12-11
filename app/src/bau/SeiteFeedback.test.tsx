@@ -48,4 +48,16 @@ describe("FeedbackListe als Tabelle", () => {
     expect(ziel.textContent).toContain("Bau / Neuerungen · Neuerung: Bau als eigener Bereich");
     act(() => root.unmount());
   });
+
+  it("shows the full body text for regular feedbacks when expanded (#1749)", async () => {
+    const ziel = document.createElement("div");
+    const root = createRoot(ziel);
+    const eintrag = fb("r1", "2026-11-12T10:00:00+01:00", "neu", {
+      titel: "Kurzer gekürzter Titel",
+      text: "Kurzer gekürzter Titel mit viel mehr Kontext dahinter.\nUnd einer zweiten Zeile.",
+    });
+    await act(async () => root.render(<FeedbackListe liste={[eintrag]} jetzt={new Date(2026, 10, 12, 12)} />));
+    expect(ziel.querySelector(".bau-text details > p")?.textContent).toBe(eintrag.text);
+    act(() => root.unmount());
+  });
 });

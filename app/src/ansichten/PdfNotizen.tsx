@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
-import { pdfNotizSetzen, pdfNotizen } from "../api";
+import { pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfNotizen } from "../api";
 import { protokolliere } from "../brett/api";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -10,13 +10,13 @@ const in01 = (n: number) => Math.min(1, Math.max(0, n));
 /**
  * The notes of one PDF, read once for all its pages (0.6, P2): real PDF notes in the file, which the
  * core reads and writes (`lern_core::pdf_notizen`). `neu` changes when they are to be read again
- * (the tutor showed a page). The second value adds one just set.
+ * (the tutor showed a page). Returns the notes and helpers to add, update, or remove one locally.
  */
 export function useNotizen(
   datei: string | null,
   neu?: number,
   lesen: (datei: string) => Promise<PdfNotiz[]> = pdfNotizen,
-): [PdfNotiz[], (n: PdfNotiz) => void] {
+): [PdfNotiz[], (n: PdfNotiz) => void, (n: PdfNotiz) => void, (notiz: string) => void] {
   const [notizen, setNotizen] = useState<PdfNotiz[]>([]);
   const lesenRef = useRef(lesen);
   lesenRef.current = lesen;
@@ -40,7 +40,12 @@ export function useNotizen(
       ab();
     };
   }, [datei, neu]);
-  return [notizen, (n) => setNotizen((alt) => [...alt, n])];
+  return [
+    notizen,
+    (n) => setNotizen((alt) => [...alt, n]),
+    (n) => setNotizen((alt) => alt.map((x) => (x.notiz === n.notiz ? n : x))),
+    (id) => setNotizen((alt) => alt.filter((x) => x.notiz !== id)),
+  ];
 }
 
 /**
@@ -52,9 +57,13 @@ export function PdfNotizen({
   seite,
   notizen,
   onNeu,
+  onAktualisiert,
+  onGeloescht,
   setzen,
   start,
   notizSetzen = pdfNotizSetzen,
+  notizBearbeiten = pdfNotizBearbeiten,
+  notizLoeschen = pdfNotizLoeschen,
   wo,
   onEntwurf,
   onGesetzt,
@@ -65,10 +74,14 @@ export function PdfNotizen({
   /** All notes of the file (`useNotizen`); this page shows its own. */
   notizen: PdfNotiz[];
   onNeu: (n: PdfNotiz) => void;
+  onAktualisiert?: (n: PdfNotiz) => void;
+  onGeloescht?: (notiz: string) => void;
   setzen: boolean;
   /** Opens a note draft immediately at this place (from the text selection menu). */
   start?: { x: number; y: number; nr: number } | null;
   notizSetzen?: (datei: string, seite: number, x: number, y: number, text: string) => Promise<[PdfNotiz, string | null]>;
+  notizBearbeiten?: ((datei: string, notiz: string, text: string) => Promise<[PdfNotiz, string | null]>) | null;
+  notizLoeschen?: ((datei: string, notiz: string) => Promise<void>) | null;
   /** How the log names this PDF, and the whiteboard beside it. */
   wo: object;
   /** A note is begun on this page. */
@@ -79,6 +92,8 @@ export function PdfNotizen({
   const [offen, setOffen] = useState<string | null>(null);
   const [entwurf, setEntwurf] = useState<{ x: number; y: number } | null>(null);
   const [text, setText] = useState("");
+  const [bearbeiten, setBearbeiten] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
   // The note whose question found no tutor listening.
   const [ungehoert, setUngehoert] = useState<string | null>(null);
 
@@ -103,6 +118,12 @@ export function PdfNotizen({
     onGesetzt();
   }
 
+  async function frageTutorNach(n: PdfNotiz, frage: string | null) {
+    if (frage === null) return;
+    await protokolliere({ art: "wb_pdf_frage", seite, notiz: n.notiz, ...wo });
+    if (!sendeAnTutor({ aktion: "weiter", text: frage })) setUngehoert(n.notiz);
+  }
+
   async function speichere(e: FormEvent) {
     e.preventDefault();
     if (!entwurf || !text.trim()) return;
@@ -110,11 +131,36 @@ export function PdfNotizen({
       const [n, frage] = await notizSetzen(datei, seite, entwurf.x, entwurf.y, text);
       onNeu(n);
       setOffen(n.notiz);
+      setBearbeiten(null);
       schliesse();
       await protokolliere({ art: "wb_pdf_notiz", seite, wer: "ich", notiz: n.notiz, ...wo });
-      if (frage === null) return;
-      await protokolliere({ art: "wb_pdf_frage", seite, notiz: n.notiz, ...wo });
-      if (!sendeAnTutor({ aktion: "weiter", text: frage })) setUngehoert(n.notiz);
+      await frageTutorNach(n, frage);
+    } catch (f) {
+      onFehler(String(f));
+    }
+  }
+
+  async function speichereBearbeitung(e: FormEvent, notizId: string) {
+    e.preventDefault();
+    if (!notizBearbeiten || !editText.trim()) return;
+    try {
+      const [aktualisiert, frage] = await notizBearbeiten(datei, notizId, editText);
+      onAktualisiert?.(aktualisiert);
+      setBearbeiten(null);
+      setUngehoert(null);
+      await frageTutorNach(aktualisiert, frage);
+    } catch (f) {
+      onFehler(String(f));
+    }
+  }
+
+  async function loesche(notizId: string) {
+    if (!notizLoeschen) return;
+    try {
+      await notizLoeschen(datei, notizId);
+      onGeloescht?.(notizId);
+      setBearbeiten(null);
+      setOffen((alt) => (alt === notizId ? null : alt));
     } catch (f) {
       onFehler(String(f));
     }
@@ -131,14 +177,75 @@ export function PdfNotizen({
         .filter((n) => n.seite === seite)
         .map((n) => (
           <div key={n.notiz} className="pdf-notiz" style={lage(n)}>
-            <button type="button" className="pdf-notiz-marke" style={schub(n, -100)} aria-expanded={offen === n.notiz} onClick={() => setOffen(offen === n.notiz ? null : n.notiz)}>
+            <button
+              type="button"
+              className="pdf-notiz-marke"
+              style={schub(n, -100)}
+              aria-expanded={offen === n.notiz}
+              onClick={() => {
+                setBearbeiten(null);
+                setOffen(offen === n.notiz ? null : n.notiz);
+              }}
+            >
               {n.wer === "tutor" ? "Notiz vom Tutor" : "Notiz"}
             </button>
             {offen === n.notiz && (
-              <div className="pdf-notiz-text" style={schub(n)} role="note">
-                {n.text}
-                {ungehoert === n.notiz && <p className="gedaempft klein">Der Tutor hört hier gerade nicht zu. Frag ihn auf der Seite „Tutor“.</p>}
-              </div>
+              bearbeiten === n.notiz ? (
+                <form
+                  onSubmit={(e) => void speichereBearbeitung(e, n.notiz)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape") return;
+                    e.stopPropagation();
+                    setBearbeiten(null);
+                  }}
+                >
+                  <div className="pdf-notiz-kasten" style={schub(n)}>
+                    <textarea
+                      aria-label="Notiz bearbeiten"
+                      autoFocus
+                      rows={3}
+                      maxLength={2000}
+                      value={editText}
+                      placeholder="Notiz. Mit @Tutor fragst du den Tutor."
+                      onChange={(e) => setEditText(e.target.value)}
+                    />
+                    <button type="submit" disabled={!editText.trim()}>
+                      Speichern
+                    </button>
+                    <button type="button" onClick={() => setBearbeiten(null)}>
+                      Abbrechen
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="pdf-notiz-kasten" style={schub(n)}>
+                  <div className="pdf-notiz-text" role="note">
+                    {n.text}
+                    {ungehoert === n.notiz && <p className="gedaempft klein">Der Tutor hört hier gerade nicht zu. Frag ihn auf der Seite „Tutor“.</p>}
+                  </div>
+                  {(notizBearbeiten || notizLoeschen) && (
+                    <div className="pdf-notiz-aktionen">
+                      {notizBearbeiten && (
+                        <button
+                          type="button"
+                          className="verweis klein"
+                          onClick={() => {
+                            setBearbeiten(n.notiz);
+                            setEditText(n.text);
+                          }}
+                        >
+                          Bearbeiten
+                        </button>
+                      )}
+                      {notizLoeschen && (
+                        <button type="button" className="verweis klein" onClick={() => void loesche(n.notiz)}>
+                          Löschen
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
             )}
           </div>
         ))}
@@ -148,10 +255,12 @@ export function PdfNotizen({
           style={lage(entwurf)}
           onSubmit={speichere}
           onKeyDown={(e) => {
-            if (e.key === "Escape") schliesse();
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            schliesse();
           }}
         >
-          <div className="pdf-notiz-text" style={schub(entwurf)}>
+          <div className="pdf-notiz-kasten" style={schub(entwurf)}>
             <textarea aria-label="Notiz" autoFocus rows={3} maxLength={2000} value={text} placeholder="Notiz. Mit @Tutor fragst du den Tutor." onChange={(e) => setText(e.target.value)} />
             <button type="submit" disabled={!text.trim()}>
               Speichern
