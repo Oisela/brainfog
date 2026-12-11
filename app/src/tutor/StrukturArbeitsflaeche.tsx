@@ -109,12 +109,12 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
   {
     nr: 3,
     kurz: "3 · Herleitung",
-    titel: "Spalte 3: Herleitung tan(α_B) = n₂ / n₁",
+    titel: "Spalte 3: Herleitung tan(θ_B) = n₂ / n₁",
     kacheln: [
       {
         id: "k3-1",
         titel: "3.1 Herleitung aus Snellius + 90°-Bedingung",
-        erklaerung: "Zielformel oben als Anker — jeder Schritt ersetzt direkt β = 90° − α_B in Snellius.",
+        erklaerung: "Zielformel oben als Anker — jeder Schritt ersetzt direkt θ_t = 90° − θ_B in Snellius.",
         vorlageKey: "herleitung-fluss",
         tafelIndex: 2,
       },
@@ -209,7 +209,7 @@ const UEBUNG_THEORIE_KACHELN: readonly UebungTheorieKachel[] = [
     badge: "Sitzt · kurz",
     badgeArt: "ok",
     erklaerung:
-      "Aus deinem Vorwissen (Messen): n₁·sin(α) = n₂·sin(β) sitzt sicher — hier kompakt als Referenz für alle 3 Aufgaben.",
+      "Aus deinem Vorwissen (Messen): n₁·sin(θ₁) = n₂·sin(θ_t) sitzt sicher — hier kompakt als Referenz für alle 3 Aufgaben.",
     vorlageKey: "strahlengang",
     tafelIndex: 0,
   },
@@ -219,17 +219,17 @@ const UEBUNG_THEORIE_KACHELN: readonly UebungTheorieKachel[] = [
     badge: "Lücke · vertieft",
     badgeArt: "warn",
     erklaerung:
-      "Im Vorwissen war noch offen, warum R_p genau bei α_B + β = 90° verschwindet — zieh θ₁ auf 56,3° und prüfe den 90°-Marker.",
+      "Im Vorwissen war noch offen, warum R_p genau bei θ_B + θ_t = 90° verschwindet — zieh θ₁ auf 56,3° und prüfe den 90°-Marker.",
     vorlageKey: "geometrie-schnitt",
     tafelIndex: 1,
   },
   {
     id: "ut-3",
-    titel: "1.3 Herleitung tan(α_B) = n₂ / n₁ (Formel-Anker)",
+    titel: "1.3 Herleitung tan(θ_B) = n₂ / n₁ (Formel-Anker)",
     badge: "Anker für 1a–2",
     badgeArt: "ok",
     erklaerung:
-      "Kompakte 3-Schritt-Herleitung aus Snellius + β = 90° − α_B — jederzeit aus dem Lösungsblatt per ‚Theorie‘ nachschlagbar.",
+      "Kompakte 3-Schritt-Herleitung aus Snellius + θ_t = 90° − θ_B — jederzeit aus dem Lösungsblatt per ‚Theorie‘ nachschlagbar.",
     vorlageKey: "herleitung-fluss",
     tafelIndex: 2,
   },
@@ -256,12 +256,12 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
     kurz: "Aufgabe 1a",
     titel: "Aufgabe 1a · Brewster-Winkel Luft → Kronglas",
     angabe:
-      "Berechne den Brewster-Winkel $\\alpha_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Kronglas ($n_2 = 1{,}52$) und gib den zugehörigen Brechungswinkel $\\beta$ an.",
+      "Berechne den Brewster-Winkel $\\theta_B$ beim Übergang von Luft ($n_1 = 1{,}00$) in Kronglas ($n_2 = 1{,}52$) und gib den zugehörigen Brechungswinkel $\\theta_t$ an.",
     ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.085, b: 0.9, h: 0.075 } },
     hilfen: [
       "Impuls: Welche Winkelbeziehung gilt zwischen reflektiertem und gebrochenem Strahl beim Brewster-Winkel?",
-      "Ansatz: Aus $\\alpha_B + \\beta = 90^\\circ$ und Snellius folgt direkt $\\tan(\\alpha_B) = n_2 / n_1$.",
-      "Erster Schritt: Setze $n_1 = 1{,}00$ und $n_2 = 1{,}52$ in $\\tan(\\alpha_B) = n_2/n_1$ ein und nimm $\\arctan$.",
+      "Ansatz: Aus $\\theta_B + \\theta_t = 90^\\circ$ und Snellius folgt direkt $\\tan(\\theta_B) = n_2 / n_1$.",
+      "Erster Schritt: Setze $n_1 = 1{,}00$ und $n_2 = 1{,}52$ in $\\tan(\\theta_B) = n_2/n_1$ ein und nimm $\\arctan$.",
     ],
     tafelIndex: 1,
     blatt: {
@@ -281,7 +281,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
         {
           id: "1a-ges",
           art: "gesucht",
-          zeilen: [{ id: "1a-z3", art: "satz", text: "Brewster-Winkel $\\alpha_B$ und Brechungswinkel $\\beta$", herkunft: "blatt" }],
+          zeilen: [{ id: "1a-z3", art: "satz", text: "Brewster-Winkel $\\theta_B$ und Brechungswinkel $\\theta_t$", herkunft: "blatt" }],
         },
         {
           id: "1a-s1",
@@ -299,7 +299,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1a-z5",
               art: "formel",
-              formel: "$\\alpha_B + \\beta = 90^\\circ \\;\\Rightarrow\\; \\tan(\\alpha_B) = \\frac{n_2}{n_1}$",
+              formel: "$\\theta_B + \\theta_t = 90^\\circ \\;\\Rightarrow\\; \\tan(\\theta_B) = \\frac{n_2}{n_1}$",
               nr: "1",
               herkunft: "angesagt",
               skript: { quelle: "Optik-Skript.pdf", seite: 42 },
@@ -317,8 +317,8 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
               id: "1a-z6",
               art: "kette",
               formeln: [
-                "$\\tan(\\alpha_B) = \\frac{1{,}52}{1{,}00} = 1{,}52$",
-                "$\\alpha_B = \\arctan(1{,}52) \\approx 56{,}66^\\circ$",
+                "$\\tan(\\theta_B) = \\frac{1{,}52}{1{,}00} = 1{,}52$",
+                "$\\theta_B = \\arctan(1{,}52) \\approx 56{,}66^\\circ$",
               ],
               herkunft: "angesagt",
               schicht: "zwischen",
@@ -327,7 +327,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1a-z7",
               art: "ergebnis",
-              formel: "$\\beta = 90^\\circ - 56{,}66^\\circ = 33{,}34^\\circ$",
+              formel: "$\\theta_t = 90^\\circ - 56{,}66^\\circ = 33{,}34^\\circ$",
               stufe: "zwischen",
               herkunft: "angesagt",
               schicht: "zwischen",
@@ -343,7 +343,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1a-z8",
               art: "ergebnis",
-              formel: "$\\alpha_B \\approx 56{,}7^\\circ, \\quad \\beta \\approx 33{,}3^\\circ$",
+              formel: "$\\theta_B \\approx 56{,}7^\\circ, \\quad \\theta_t \\approx 33{,}3^\\circ$",
               stufe: "schluss",
               herkunft: "angesagt",
               schicht: "ergebnis",
@@ -355,8 +355,8 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
       symbole: [
         { zeichen: "$n_1$", bedeutung: "Brechungsindex Medium 1 (Luft)" },
         { zeichen: "$n_2$", bedeutung: "Brechungsindex Medium 2 (Kronglas)" },
-        { zeichen: "$\\alpha_B$", bedeutung: "Brewster-Winkel", einheit: "°" },
-        { zeichen: "$\\beta$", bedeutung: "Brechungswinkel im Glas", einheit: "°" },
+        { zeichen: "$\\theta_B$", bedeutung: "Brewster-Winkel", einheit: "°" },
+        { zeichen: "$\\theta_t$", bedeutung: "Brechungswinkel im Glas", einheit: "°" },
       ],
     },
   },
@@ -365,12 +365,12 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
     kurz: "Aufgabe 1b",
     titel: "Aufgabe 1b · Rückweg Glas → Luft (innerer Brewster-Winkel)",
     angabe:
-      "Welcher Einfallswinkel $\\alpha'_B$ ergibt sich, wenn der Strahl aus Kronglas ($n_1 = 1{,}52$) zurück in Luft ($n_2 = 1{,}00$) tritt? Vergleiche mit 1a.",
+      "Welcher Einfallswinkel $\\theta'_B$ ergibt sich, wenn der Strahl aus Kronglas ($n_1 = 1{,}52$) zurück in Luft ($n_2 = 1{,}00$) tritt? Vergleiche mit 1a.",
     ausschnitt: { quelle: "blatt-optik.pdf", seite: 1, bereich: { x: 0.05, y: 0.38, b: 0.9, h: 0.22 } },
     hilfen: [
-      "Impuls: Was ändert sich in $\\tan(\\alpha_B) = n_2 / n_1$, wenn Medium 1 und 2 vertauscht werden?",
-      "Ansatz: $\\tan(\\alpha'_B) = 1 / 1{,}52 = 1 / \\tan(\\alpha_B) = \\cot(\\alpha_B)$.",
-      "Erster Schritt: $\\alpha'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$ — vergleiche mit $\\beta$ aus 1a!",
+      "Impuls: Was ändert sich in $\\tan(\\theta_B) = n_2 / n_1$, wenn Medium 1 und 2 vertauscht werden?",
+      "Ansatz: $\\tan(\\theta'_B) = 1 / 1{,}52 = 1 / \\tan(\\theta_B) = \\cot(\\theta_B)$.",
+      "Erster Schritt: $\\theta'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$ — vergleiche mit $\\theta_t$ aus 1a!",
     ],
     tafelIndex: 2,
     blatt: {
@@ -387,7 +387,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
         {
           id: "1b-ges",
           art: "gesucht",
-          zeilen: [{ id: "1b-z2", art: "satz", text: "Innerer Brewster-Winkel $\\alpha'_B$ und Vergleich mit $\\beta$ aus 1a", herkunft: "blatt" }],
+          zeilen: [{ id: "1b-z2", art: "satz", text: "Innerer Brewster-Winkel $\\theta'_B$ und Vergleich mit $\\theta_t$ aus 1a", herkunft: "blatt" }],
         },
         {
           id: "1b-s1",
@@ -397,7 +397,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1b-z3",
               art: "formel",
-              formel: "$\\tan(\\alpha'_B) = \\frac{n_2}{n_1} = \\frac{1}{1{,}52} = \\frac{1}{\\tan(\\alpha_B)} = \\cot(\\alpha_B)$",
+              formel: "$\\tan(\\theta'_B) = \\frac{n_2}{n_1} = \\frac{1}{1{,}52} = \\frac{1}{\\tan(\\theta_B)} = \\cot(\\theta_B)$",
               nr: "2",
               herkunft: "angesagt",
               skript: { quelle: "Optik-Skript.pdf", seite: 43 },
@@ -415,8 +415,8 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
               id: "1b-z4",
               art: "kette",
               formeln: [
-                "$\\alpha'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$",
-                "$\\alpha'_B = 90^\\circ - \\alpha_B = \\beta$",
+                "$\\theta'_B = \\arctan(0{,}658) \\approx 33{,}34^\\circ$",
+                "$\\theta'_B = 90^\\circ - \\theta_B = \\theta_t$",
               ],
               herkunft: "angesagt",
               schicht: "zwischen",
@@ -432,7 +432,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "1b-z5",
               art: "ergebnis",
-              formel: "$\\alpha'_B \\approx 33{,}3^\\circ = \\beta \\quad (\\text{Umkehrbarkeit des Lichtwegs})$",
+              formel: "$\\theta'_B \\approx 33{,}3^\\circ = \\theta_t \\quad (\\text{Umkehrbarkeit des Lichtwegs})$",
               stufe: "schluss",
               herkunft: "angesagt",
               schicht: "ergebnis",
@@ -465,7 +465,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
         {
           id: "2-geg",
           art: "gegeben",
-          zeilen: [{ id: "2-z1", art: "satz", text: "Unpolarisiertes Licht ($50\\,\\%$ p-Anteil, $50\\,\\%$ s-Anteil), Einfall unter $\\alpha_B$", herkunft: "blatt" }],
+          zeilen: [{ id: "2-z1", art: "satz", text: "Unpolarisiertes Licht ($50\\,\\%$ p-Anteil, $50\\,\\%$ s-Anteil), Einfall unter $\\theta_B$", herkunft: "blatt" }],
         },
         {
           id: "2-ges",
@@ -480,7 +480,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "2-z3",
               art: "satz",
-              text: "Nach Aufgabe 1b trifft der gebrochene Strahl auf die parallele Rückseite exakt unter $\\alpha'_B = \\beta$:",
+              text: "Nach Aufgabe 1b trifft der gebrochene Strahl auf die parallele Rückseite exakt unter $\\theta'_B = \\theta_t$:",
               herkunft: "angesagt",
               schicht: "ansatz",
               verdeckt: true,
@@ -488,7 +488,7 @@ const UEBUNG_LOESUNGSBLAETTER: readonly UebungAufgabeBlatt[] = [
             {
               id: "2-z4",
               art: "formel",
-              formel: "$R_p(\\alpha_B) = 0 \\quad \\land \\quad R_p(\\alpha'_B) = 0$",
+              formel: "$R_p(\\theta_B) = 0 \\quad \\land \\quad R_p(\\theta'_B) = 0$",
               nr: "3",
               herkunft: "angesagt",
               skript: { quelle: "Optik-Skript.pdf", seite: 44 },
@@ -1282,8 +1282,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       {k.vorlageKey === "merken" ? (
                         <div className="sf-stapel">
                           <p className="sf-antwort">
-                            <strong>Kern:</strong> <code>α_B + β = 90° ⇒ tan(α_B) = n₂ / n₁</code> (Luft → Glas:
-                            α_B ≈ 56,3°, R_p = 0 %).
+                            <strong>Kern:</strong> <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas:
+                            θ_B ≈ 56,3°, R_p = 0 %).
                           </p>
                           <div className="sf-aktionen">
                             <button
@@ -1450,7 +1450,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             {idx === lektionKapitel.length - 1 && (
               <div className="sf-wb-notiz-box">
                 <strong>Merksatz (G5):</strong>{" "}
-                <Text text={"$\\alpha_B + \\beta = 90^\\circ \\iff \\tan(\\alpha_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."} />
+                <Text text={"$\\theta_B + \\theta_t = 90^\\circ \\iff \\tan(\\theta_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."} />
               </div>
             )}
           </div>
@@ -1531,7 +1531,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       [...(a.blatt.notizen ?? []), ...(blattNotizen[a.id] ?? [])].map((n) => ({ aufgabe: a.kurz, text: n.text })),
     );
     const uebergaenge: Record<string, string> = {
-      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt β ≈ 33,3° als neuen Einfallswinkel α'_B.",
+      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt θ_t ≈ 33,3° als neuen Einfallswinkel θ'_B.",
       "1b": "Übergang 1b → 2 · Planparallele Glasplatte: Vorderseite (1a) und Rückseite (1b) erfüllen beide R_p = 0.",
     };
     const tafelGraphen = [
@@ -1565,15 +1565,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <ol className="sf-wb-plan-schritte">
               <li>
                 <strong>1. Geometrie prüfen:</strong>{" "}
-                <Text text={"Strahlengang & 90°-Bedingung ($\\alpha_B + \\beta = 90^\\circ$)"} />
+                <Text text={"Strahlengang & 90°-Bedingung ($\\theta_B + \\theta_t = 90^\\circ$)"} />
               </li>
               <li>
                 <strong>2. Formel anwenden:</strong>{" "}
-                <Text text={"Snellius $\\Rightarrow \\tan(\\alpha_B) = n_2 / n_1$ für Aufgabe 1a"} />
+                <Text text={"Snellius $\\Rightarrow \\tan(\\theta_B) = n_2 / n_1$ für Aufgabe 1a"} />
               </li>
               <li>
                 <strong>3. Übergang nutzen:</strong>{" "}
-                <Text text={"Umkehrbarkeit $\\alpha'_B = \\beta$ koppelt 1a → 1b → 2"} />
+                <Text text={"Umkehrbarkeit $\\theta'_B = \\theta_t$ koppelt 1a → 1b → 2"} />
               </li>
             </ol>
             {uebungTheorie.map((k) => (
@@ -1675,11 +1675,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   <>
                     <li>
                       <strong>Kernaussage:</strong>{" "}
-                      <Text text={"Am Brewster-Winkel gilt $\\alpha_B + \\beta = 90^\\circ$ und $R_p = 0$."} />
+                      <Text text={"Am Brewster-Winkel gilt $\\theta_B + \\theta_t = 90^\\circ$ und $R_p = 0$."} />
                     </li>
                     <li>
                       <strong>Übergang 1a → 1b → 2:</strong>{" "}
-                      <Text text={"$\\alpha'_B = \\beta \\approx 33{,}3^\\circ$ macht jede planparallele Glasplatte beidseitig reflexionsfrei für p-Licht."} />
+                      <Text text={"$\\theta'_B = \\theta_t \\approx 33{,}3^\\circ$ macht jede planparallele Glasplatte beidseitig reflexionsfrei für p-Licht."} />
                     </li>
                   </>
                 )}

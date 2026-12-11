@@ -15,26 +15,27 @@ function stoppEvent(e: React.SyntheticEvent) {
 
 const LOESUNG_1A_ZEILEN: readonly BrettRechenzeile[] = [
   {
-    links: "$\\alpha_B + \\beta$",
+    links: "$\\theta_B + \\theta_t$",
     rechts: "$90^\\circ$",
-    warum: "Brewster-Bedingung (90°)",
+    warum: "Brewster-Bedingung: Reflex $\\perp$ gebrochener Strahl",
   },
   {
-    links: "$\\tan(\\alpha_B)$",
+    links: "$\\tan(\\theta_B)$",
     rechts: "$\\frac{n_2}{n_1} = \\frac{1{,}52}{1{,}00}$",
-    warum: "Snellius + $\\sin\\beta = \\cos\\alpha_B$",
+    warum: "Snellius mit $\\sin\\theta_t = \\cos\\theta_B$",
   },
   {
-    links: "$\\alpha_B$",
+    links: "$\\theta_B$",
     rechts: "$\\arctan(1{,}52) \\approx 56{,}7^\\circ$",
-    warum: "$\\beta = 90^\\circ - 56{,}7^\\circ = 33{,}3^\\circ$",
+    warum: "Probe: $\\theta_t = 90^\\circ - 56{,}7^\\circ = 33{,}3^\\circ$",
   },
 ];
 
 function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
   const [mcWahl, setMcWahl] = useState<number | null>(null);
   const [stufe, setStufe] = useState<number>(1);
-  const [ansatzText, setAnsatzText] = useState<string>("tan(α_B) = n₂/n₁");
+  // Prefilled with a first step, not with the result: the scene shows help level 1.
+  const [ansatzText, setAnsatzText] = useState<string>("θ_B + θ_t = 90°");
   const [transferWahl, setTransferWahl] = useState<number | null>(null);
 
   if (art === "lektion-ruhig") {
@@ -118,10 +119,26 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
   }
 
   if (art === "tafel-mc-brewster") {
+    // Every option carries its own reason, so a wrong click teaches something instead of
+    // only turning red.
     const optionen = [
-      { text: "Dipol schwingt entlang des reflektierten Strahls ($90^\\circ$)", ok: true },
-      { text: "Totalreflexion verhindert den $p$-Anteil", ok: false },
-      { text: "Snellius gilt nur für $s$-Polarisation", ok: false },
+      {
+        text: "Die Dipole im Glas schwingen genau in Richtung des Reflexes, und längs seiner Achse strahlt ein Dipol nicht",
+        ok: true,
+        warum:
+          "✓ Genau: Bei $\\theta_B$ stehen Reflex und gebrochener Strahl senkrecht ($90^\\circ$). Die $p$-Dipole zeigen dann in Reflex-Richtung und strahlen dorthin nichts ab.",
+      },
+      {
+        text: "Totalreflexion verhindert den $p$-Anteil",
+        ok: false,
+        warum:
+          "✗ Totalreflexion gibt es nur vom dichten ins dünne Medium und erst über dem Grenzwinkel. Hier geht das Licht fast ganz durch.",
+      },
+      {
+        text: "Snellius gilt nur für $s$-Polarisation",
+        ok: false,
+        warum: "✗ Snellius gilt für jede Polarisation: Es legt nur die Richtung fest, nicht die Stärke des Reflexes.",
+      },
     ];
     return (
       <div className="cw-regie-szene" onClick={stoppEvent}>
@@ -148,6 +165,11 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
             );
           })}
         </div>
+        {mcWahl !== null && (
+          <div className={`cw-klein ${optionen[mcWahl].ok ? "cw-text-ok" : "cw-text-warn"}`}>
+            <Text text={optionen[mcWahl].warum} />
+          </div>
+        )}
       </div>
     );
   }
@@ -160,7 +182,7 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
           <span className="cw-pille cw-pille-warn">Stufe 1 / 3</span>
         </div>
         <div className="cw-formel-kasten">
-          <Text text={"Impuls: Setze $\\alpha_B + \\beta = 90^\\circ$ in $n_1\\sin(\\alpha_B) = n_2\\sin(\\beta)$ ein."} />
+          <Text text={"Impuls: Was gilt am Brewster-Winkel für $\\theta_B + \\theta_t$? Setze das in $n_1\\sin(\\theta_B) = n_2\\sin(\\theta_t)$ ein."} />
         </div>
         <div className="cw-zeile-abstand">
           <input
@@ -170,7 +192,11 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
             onChange={(e) => setAnsatzText(e.target.value)}
             style={{ flex: "1 1 auto", minWidth: 0, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--rule)" }}
           />
-          <span className="cw-pille cw-pille-ok">Ansatz erkannt ✓</span>
+          {ansatzText.trim().length > 0 ? (
+            <span className="cw-pille cw-pille-ok">Ansatz erkannt ✓</span>
+          ) : (
+            <span className="cw-pille cw-pille-neutral">Erst dein Ansatz</span>
+          )}
         </div>
       </div>
     );
@@ -213,8 +239,17 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
 
   if (art === "loesung-1b-transfer") {
     const opts = [
-      { tex: "$\\tan(\\alpha_B') = \\frac{1{,}00}{1{,}52} \\implies 33{,}3^\\circ$", ok: true },
-      { tex: "$\\tan(\\alpha_B') = \\frac{1{,}52}{1{,}00} \\implies 56{,}7^\\circ$", ok: false },
+      {
+        tex: "$\\tan(\\theta_B') = \\frac{1{,}00}{1{,}52} \\implies \\theta_B' \\approx 33{,}3^\\circ$",
+        ok: true,
+        warum:
+          "✓ Rückweg: Jetzt ist $n_1 = 1{,}52$ und $n_2 = 1{,}00$. Beide Brewster-Winkel ergänzen sich zu $90^\\circ$: $56{,}7^\\circ + 33{,}3^\\circ$.",
+      },
+      {
+        tex: "$\\tan(\\theta_B') = \\frac{1{,}52}{1{,}00} \\implies \\theta_B' \\approx 56{,}7^\\circ$",
+        ok: false,
+        warum: "✗ Das ist der Hinweg Luft → Glas. Im Tangens steht immer $\\frac{n_2}{n_1}$: Ziel durch Herkunft.",
+      },
     ];
     return (
       <div className="cw-regie-szene" onClick={stoppEvent}>
@@ -235,6 +270,11 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
             </button>
           ))}
         </div>
+        {transferWahl !== null && (
+          <div className={`cw-klein ${opts[transferWahl].ok ? "cw-text-ok" : "cw-text-warn"}`}>
+            <Text text={opts[transferWahl].warum} />
+          </div>
+        )}
       </div>
     );
   }
@@ -246,7 +286,7 @@ function SzeneVorschau({ art }: { art: RegieSzeneArt }) {
         <span className="cw-pille cw-pille-ok">Im Langzeit-Stand</span>
       </div>
       <div className="cw-formel-kasten">
-        <Text text="Merksatz: $\alpha_B + \beta = 90^\circ \iff \tan(\alpha_B) = \frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert ($\odot$)." />
+        <Text text="Merksatz: $\theta_B + \theta_t = 90^\circ \iff \tan(\theta_B) = \frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert ($\odot$)." />
       </div>
     </div>
   );
@@ -369,9 +409,9 @@ export function MinilektionBuehne({ variante }: { variante: AdminRegieVariante }
 }
 
 const IND_KONKRET_ZEILEN: readonly BrettRechenzeile[] = [
-  { links: "$f(z)$", rechts: "$\\frac{a_{-2}}{(z-z_0)^2} + \\frac{a_{-1}}{z-z_0} + a_0 + \\dots$", warum: "Pol 2. Ordnung" },
-  { links: "$(z-z_0)^2 f(z)$", rechts: "$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2$", warum: "mit $(z-z_0)^2$ multiplizieren" },
-  { links: "$\\frac{d}{dz}\\big[(z-z_0)^2 f(z)\\big]$", rechts: "$a_{-1} + 2a_0(z-z_0) \\xrightarrow{z\\to z_0} a_{-1}$", warum: "einmal ableiten" },
+  { links: "$f(z)$", rechts: "$\\frac{a_{-2}}{(z-z_0)^2} + \\frac{a_{-1}}{z-z_0} + a_0 + \\dots$", warum: "Pol 2. Ordnung: Laurent-Reihe" },
+  { links: "$(z-z_0)^2 f(z)$", rechts: "$a_{-2} + a_{-1}(z-z_0) + a_0(z-z_0)^2 + \\dots$", warum: "mal $(z-z_0)^2$: kein Nenner mehr" },
+  { links: "$\\frac{d}{dz}\\big[(z-z_0)^2 f(z)\\big]$", rechts: "$a_{-1} + 2a_0(z-z_0) + \\dots \\xrightarrow{z\\to z_0} a_{-1}$", warum: "ableiten: $a_{-2}$ fällt weg, dann $z \\to z_0$" },
 ];
 
 /**
@@ -395,7 +435,7 @@ export function IndividuellAbKachel({ variante }: { variante: AbVariante }) {
           </div>
         </div>
         <div className="cw-formel-kasten">
-          <Text text="Danach verallgemeinern: Bei Pol $m$ folgt der Vorfaktor $\frac{1}{(m-1)!}$." />
+          <Text text="Danach verallgemeinern: Bei Pol $m$ leitest du $(m-1)$-mal ab. Dabei entsteht vor $a_{-1}$ der Faktor $(m-1)!$, darum der Vorfaktor $\frac{1}{(m-1)!}$." />
         </div>
       </div>
     );
@@ -413,10 +453,13 @@ export function IndividuellAbKachel({ variante }: { variante: AbVariante }) {
             <span className="cw-klein"><strong>1. Nenner weg:</strong> <Text text="$(z-z_0)^m f(z)$" /></span>
           </div>
           <div className="cw-sort-zeile">
-            <span className="cw-klein"><strong>2. Vorlauf löschen:</strong> <Text text="$(m-1)$-mal $\frac{d}{dz}$" /></span>
+            <span className="cw-klein"><strong>2. Alles vor <Text text="$a_{-1}$" /> wegableiten:</strong> <Text text="$(m-1)$-mal $\frac{d}{dz}$" /></span>
+          </div>
+          <div className="cw-sort-zeile">
+            <span className="cw-klein"><strong>3. Alles dahinter verschwindet:</strong> <Text text="$z \to z_0$" /></span>
           </div>
           <div className="cw-sort-zeile ok">
-            <span className="cw-klein"><strong>3. Vorfaktor normieren:</strong> <Text text="$\div (m-1)!$" /></span>
+            <span className="cw-klein"><strong>4. Faktor ausgleichen:</strong> <Text text="$\div (m-1)!$" /></span>
           </div>
         </div>
       </div>
@@ -453,7 +496,7 @@ export function IndividuellAbKachel({ variante }: { variante: AbVariante }) {
         </div>
         {m3Wahl !== null && (
           <span className={`cw-klein ${opts[m3Wahl].ok ? "cw-text-ok" : "cw-text-warn"}`}>
-            {opts[m3Wahl].ok ? "✓ Genau: (m−1) = 2-mal ableiten, 1/2! korrigiert den Faktor." : "✗ Bei m=3 ist m−1 = 2, nicht 3."}
+            {opts[m3Wahl].ok ? "✓ Genau: (m−1) = 2-mal ableiten. Dabei entsteht der Faktor 2! vor a₋₁, 1/2! gleicht ihn aus." : "✗ Bei m = 3 ist m−1 = 2: Nach 2-mal Ableiten steht a₋₁ schon allein, ein drittes Mal löscht es."}
           </span>
         )}
       </div>
