@@ -1,0 +1,134 @@
+/* Drawing kit of an explanation tile (erklaer-bild.js): the page fills the tile, the canvas takes
+   what title, formula, numbers and the slider bar leave. One look for every tile of the library. */
+.bild-seite,
+.bild-seite body {
+  height: 100%;
+}
+.bild-seite body {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.bild-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s4);
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+}
+.bild-titel .bild-unter {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--muted);
+}
+/* The canvas grows with the tile; never so low that the views cannot be read. */
+.bild-flaeche {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 220px;
+}
+.bild-flaeche > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-sm);
+}
+.bild-marke {
+  display: none;
+}
+/* The formula with the current numbers, and the row of numbers that runs along. */
+.bild-formel {
+  min-height: 1.9em;
+  font-size: var(--t-l);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.bild-werte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s5);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+.bild-werte b {
+  margin-left: var(--s1);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+/* Ready-made settings: quiet buttons, the question comes from the tutor, not from the label. */
+.bild-faelle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.bild-faelle button {
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  /* Also inside the title, whose serif and weight a button must not take over. */
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 400;
+  cursor: pointer;
+}
+.bild-faelle button:hover {
+  background: var(--faint);
+}
+/* A handle: its centre lies on the point it moves (the transform sets the place). */
+.bild-griff {
+  position: absolute;
+  left: -11px;
+  top: -11px;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--sheet);
+  border-radius: 50%;
+  background: var(--griff-farbe, var(--accent));
+  cursor: grab;
+  touch-action: none;
+}
+.bild-griff:active {
+  cursor: grabbing;
+}
+.bild-griff:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+/* Five sliders in one row of a large tile: the frame's bar plans 260 px for each. */
+.bild-seite .erklaer-regler {
+  flex-basis: 200px;
+}
+.bild-seite .erklaer-regler input[type="range"] {
+  min-width: 100px;
+}
+/* A low tile (the small planned size 960 × 540) keeps the picture and the formula; the words
+   beside them go, the sliders still say every number. */
+@media (max-height: 620px) {
+  .bild-titel .bild-unter,
+  .bild-werte > :not(.bild-formel) {
+    display: none;
+  }
+  .bild-seite body {
+    padding-top: var(--s2);
+    padding-bottom: var(--s2);
+  }
+}
+/* A small handle for points that lie close together (measured points with error bars). */
+.bild-griff.bild-griff-klein {
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+}

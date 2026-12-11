@@ -18,6 +18,7 @@ import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./a
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
+import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
@@ -528,7 +529,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             }}
             onDragEnd={zugEnde}
             onClick={() => oeffne(vault, d)}
-            onDoubleClick={() => d.da && d.art === "whiteboard" && void brettOeffnen(vault, d)}
+            onDoubleClick={() =>
+              d.da &&
+              (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
+              void brettOeffnen(vault, d)
+            }
           >
             <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
             {name}
@@ -603,7 +608,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       // A folder (8. 12.): the same menu, with what a folder offers today (the "+" of its row).
       const o = { vault, pfad: kontext.k.pfad };
       return (
-        <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${kontext.k.name}`} style={{ left: x, top: y }}>
+        <KontextMenue x={x} y={y} ariaLabel={`Menü für ${kontext.k.name}`}>
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "notiz" }))}>
             <Zeichen name="notiz" groesse={14} /> Neue Notiz
           </button>
@@ -627,14 +632,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                 <SymbolBild name="gehirn" /> Zum Cortex machen
               </button>
             ))}
-        </div>
+        </KontextMenue>
       );
     }
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
     const fehlt = d.da ? undefined : "Diese Datei ist noch nicht auf diesem Gerät";
     return (
-      <div className="explorer-menue explorer-kontext" role="menu" aria-label={`Menü für ${nameVon(d.pfad)}`} style={{ left: x, top: y }}>
+      <KontextMenue x={x} y={y} ariaLabel={`Menü für ${nameVon(d.pfad)}`}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
           <SymbolBild name="oeffnen" /> Öffnen
         </button>
@@ -661,7 +666,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" onClick={tu(() => setUmbenannt(d.kennung))}>
           <SymbolBild name="stift" /> Umbenennen
         </button>
-      </div>
+      </KontextMenue>
     );
   }
 

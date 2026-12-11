@@ -1,0 +1,411 @@
+<!--
+  Kurvenintegral eines Vektorfelds F längs eines Wegs C von r_a nach r_b: ∫ F·dr ist die Summe der
+  Anteile von F längs des Wegs (F_t) mal Wegstück. Über der Weglänge s aufgetragen ist es die Fläche unter
+  F_t(s), über der Achse positiv (das Feld schiebt mit), darunter negativ (es bremst).
+  Bedienung: Der Lernende zieht Anfangs- und Endpunkt und je zwei Stützpunkte der beiden Wege (Maus, Finger
+  oder Pfeiltasten, Umschalt = fein). Ein Punkt läuft die Wege ab, die Fläche baut sich dabei auf; „tempo“ 0
+  hält ihn an. Der Tutor stellt Wege über den Regler „weg“; die Punkte selbst haben keine Regler.
+  Regler „feld“: 0 = Gradientenfeld F = (x; y)/2 = grad φ mit φ = (x² + y²)/4, 1 = Wirbelfeld
+  F = (−y; x)/2 (rot F = 1 überall, kein Potential).
+  Regler „weg“: 0 = frei (springt dorthin, sobald der Lernende zieht), 1 = zwei Bögen, 2 = C₁ gerade,
+  3 = C₁ senkrecht zum Feld (im Gradientenfeld ein Kreisbogen um den Ursprung, im Wirbelfeld ein Strahl
+  vom Ursprung weg), 4 = Rundweg (r_b = r_a, beide Wege geschlossen).
+  Farben (eine Größe, eine Farbe): Weg C₁ und I₁ blau, Weg C₂ und I₂ ocker, Anteil in Wegrichtung grün,
+  gegen die Wegrichtung rot, Feld grau, Bilanz Tinte.
+  Ansichten: Feld mit beiden Wegen (das Band am Weg zeigt Vorzeichen und Stärke von F_t); F_t über s für C₁
+  und für C₂ mit der Fläche bis zum laufenden Punkt; Balken I₁, I₂, Rundweg I₁ − I₂ und Vergleichswert.
+  Schritte: 1 Feld und Weg C₁, 2 laufender Punkt mit F und seinem Anteil längs des Wegs, Band am Weg,
+  3 F_t über s, Fläche = Integral, Formel, 4 zweiter Weg C₂ mit denselben Endpunkten, 5 Bilanz I₁, I₂ und
+  Rundweg, 6 Gradientenfeld: Niveaulinien von φ und φ(r_b) − φ(r_a); Wirbelfeld: Fläche zwischen den Wegen.
+  Gegenfälle (erst fragen, dann stellen): „Gradientenfeld“ und „Wirbelfeld“ (zwei Wege, gleiche Endpunkte:
+  gleich oder verschieden?), „gerader Weg“, „senkrecht zum Feld“ (F_t = 0, Integral 0), „Rundweg“
+  (Grenzfall r_b = r_a: im Gradientenfeld 0, im Wirbelfeld die umlaufene Fläche).
+-->
+<h2 class="bild-titel">
+  Kurvenintegral
+  <span class="bild-unter">$\int_C \vec F\cdot d\vec r$: Anteil $F_t$ von $\vec F$ längs des Wegs, aufsummiert</span>
+  <span class="bild-faelle" data-schritt="4" data-teil="faelle">
+    <button type="button" data-fall='{"feld": 0, "weg": 1}'>Gradientenfeld</button>
+    <button type="button" data-fall='{"feld": 1, "weg": 1}'>Wirbelfeld</button>
+    <button type="button" data-fall='{"weg": 2}'>gerader Weg</button>
+    <button type="button" data-fall='{"weg": 3}'>senkrecht zum Feld</button>
+    <button type="button" data-fall='{"weg": 4}'>Rundweg</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Vektorfeld mit zwei ziehbaren Wegen, daneben der Anteil des Felds längs jedes Wegs über der Weglänge und die Bilanz der Integrale"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-lauf" id="wert-lauf"></span>
+  <span data-schritt="5" data-teil="wert-vergleich" id="wert-vergleich"></span>
+  <span data-schritt="5" data-teil="wert-rund" id="wert-rund"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  // YH: half height of the plane in units. PXM, PYM: how far a point may be dragged.
+  const YH = 2.6, PXM = 2.8, PYM = 2.2, RASTER = 0.05, TEILE = 144, FMAX = 1.7;
+  // RUNDE: seconds for one run along the paths, then a short rest at the end.
+  const RUNDE = 7, RAST = 1.75;
+  const FELDER = [
+    { name: "Gradientenfeld", F: (x, y) => [x / 2, y / 2], phi: (x, y) => (x * x + y * y) / 4 },
+    { name: "Wirbelfeld", F: (x, y) => [-y / 2, x / 2], phi: null },
+  ];
+  let art = 0, wegNr = 1;
+  let A = [0, 0], B = [0, 0], P = [[0, 0], [0, 0]], Q = [[0, 0], [0, 0]];
+  const runde = (v) => Math.round(v / RASTER) * RASTER;
+
+  // The ready-made paths. C1 runs through P, C2 through Q, both from A to B.
+  function lege(nr) {
+    // C1 runs over the top (with the clock around the origin), C2 below (against the clock).
+    A = [-0.8, -0.6];
+    B = [2.4, 1.2];
+    P = [[-1.4, 1], [0.6, 1.9]];
+    Q = [[0.6, -1.6], [2.2, -0.4]];
+    if (nr === 2) {
+      P = [1, 2].map((k) => [A[0] + ((B[0] - A[0]) * k) / 3, A[1] + ((B[1] - A[1]) * k) / 3]);
+    } else if (nr === 3 && art === 0) {
+      // Along a circle around the origin: everywhere at right angles to the radial field.
+      A = [-1.2, -1.6];
+      B = [1.2, -1.6];
+      const r = Math.hypot(A[0], A[1]), w0 = Math.atan2(A[1], A[0]) + 2 * Math.PI, w1 = Math.atan2(B[1], B[0]) + 2 * Math.PI;
+      P = [1, 2].map((k) => [r * Math.cos(w0 + ((w1 - w0) * k) / 3), r * Math.sin(w0 + ((w1 - w0) * k) / 3)]);
+      Q = [[-0.8, 0.6], [0.8, 0.6]];
+    } else if (nr === 3) {
+      // Along a ray from the origin: everywhere at right angles to the circling field.
+      A = [0.6, 0.3];
+      B = [2.4, 1.2];
+      P = [[1.2, 0.6], [1.8, 0.9]];
+      Q = [[0, 1.5], [1.4, 2]];
+    } else if (nr === 4) {
+      A = [-1.6, -1];
+      B = [-1.6, -1];
+      P = [[1.6, -1.2], [0.2, 1.7]];
+      Q = [[0.3, -0.8], [-0.4, 0.6]];
+    }
+  }
+  // The learner changed a point: the path is no ready-made one any more, and the slider says so.
+  function frei() {
+    if (wegNr !== 0) {
+      Bild.stelle({ weg: 0 });
+    }
+  }
+
+  // Smooth curve through the points (centripetal Catmull-Rom: no loops between unevenly spaced points),
+  // sampled as a polygon. Returns the points with arc length, F_t per piece and the running integral.
+  function weg(punkte, feld) {
+    // One more point before the start and behind the end, each on the parabola through the three
+    // nearest points: so the ends bend on as the path does, and an arc stays close to its circle.
+    const n = punkte.length;
+    const weiter = (a, b, c) => [3 * a[0] - 3 * b[0] + c[0], 3 * a[1] - 3 * b[1] + c[1]];
+    const p = [weiter(punkte[0], punkte[1], punkte[2])].concat(punkte);
+    p.push(weiter(punkte[n - 1], punkte[n - 2], punkte[n - 3]));
+    const knoten = (a, b) => Math.sqrt(Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1e-4));
+    const misch = (a, b, ta, tb, t) => [(a[0] * (tb - t) + b[0] * (t - ta)) / (tb - ta), (a[1] * (tb - t) + b[1] * (t - ta)) / (tb - ta)];
+    const pkt = [punkte[0]];
+    for (let i = 1; i < p.length - 2; i++) {
+      const t0 = 0, t1 = t0 + knoten(p[i - 1], p[i]), t2 = t1 + knoten(p[i], p[i + 1]), t3 = t2 + knoten(p[i + 1], p[i + 2]);
+      for (let k = 1; k <= TEILE; k++) {
+        const t = t1 + ((t2 - t1) * k) / TEILE;
+        const a1 = misch(p[i - 1], p[i], t0, t1, t), a2 = misch(p[i], p[i + 1], t1, t2, t), a3 = misch(p[i + 1], p[i + 2], t2, t3, t);
+        pkt.push(misch(misch(a1, a2, t0, t2, t), misch(a2, a3, t1, t3, t), t1, t2, t));
+      }
+    }
+    // F is linear in x and y, so its value at the middle of a straight piece gives that piece exactly.
+    const s = [0], I = [0], ft = [];
+    let plus = 0, minus = 0;
+    for (let k = 1; k < pkt.length; k++) {
+      const dx = pkt[k][0] - pkt[k - 1][0], dy = pkt[k][1] - pkt[k - 1][1], dl = Math.hypot(dx, dy);
+      const f = feld.F((pkt[k][0] + pkt[k - 1][0]) / 2, (pkt[k][1] + pkt[k - 1][1]) / 2);
+      const dI = f[0] * dx + f[1] * dy;
+      ft.push(dl > 1e-12 ? dI / dl : 0);
+      s.push(s[k - 1] + dl);
+      I.push(I[k - 1] + dI);
+      if (dI > 0) {
+        plus += dI;
+      } else {
+        minus += dI;
+      }
+    }
+    return { pkt, s, I, ft, plus, minus, L: s[s.length - 1], wert: I[I.length - 1] };
+  }
+  // Place on a path at the fraction u of its length: point, unit tangent, index, integral up to there.
+  function ort(w, u) {
+    const ziel = u * w.L;
+    let k = 1;
+    while (k < w.s.length - 1 && w.s[k] < ziel) {
+      k++;
+    }
+    const dl = w.s[k] - w.s[k - 1], q = dl > 1e-12 ? (ziel - w.s[k - 1]) / dl : 0;
+    const a = w.pkt[k - 1], b = w.pkt[k];
+    return { x: a[0] + (b[0] - a[0]) * q, y: a[1] + (b[1] - a[1]) * q, tx: dl > 1e-12 ? (b[0] - a[0]) / dl : 1, ty: dl > 1e-12 ? (b[1] - a[1]) / dl : 0, k, s: ziel, I: w.I[k - 1] + (w.I[k] - w.I[k - 1]) * q };
+  }
+
+  lege(wegNr);
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    tempo: 1,
+    zeichne(g, t) {
+      const F = g.F;
+      const feld = FELDER[art];
+      const w1 = weg([A, P[0], P[1], B], feld), w2 = weg([A, Q[0], Q[1], B], feld);
+      const u = g.still ? 1 : Math.min(1, (t % (RUNDE + RAST)) / RUNDE);
+      const o1 = ort(w1, u), o2 = ort(w2, u);
+      const zu = Math.hypot(A[0] - B[0], A[1] - B[1]) < 1e-9;
+      // Round trip out along C1 and back along C2; its signed area by the shoelace rule.
+      const rund = w1.wert - w2.wert;
+      const ring = w1.pkt.concat(w2.pkt.slice().reverse());
+      let inhalt = 0;
+      ring.forEach((p, i) => {
+        const q = ring[(i + 1) % ring.length];
+        inhalt += (p[0] * q[1] - q[0] * p[1]) / 2;
+      });
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.58, 0.42], 10, [0.56, 0.44]);
+      const [rD1, rD2, rBilanz] = g.zeilen(rechts, [1, 1, 0.82], 8);
+
+      // ---- the plane: field, both paths, the running point ----
+      g.feld(links, "");
+      const pe = { x: links.x + 4, y: links.y + 4, b: links.b - 8, h: links.h - 8 };
+      const e = Math.min(pe.h / (2 * YH), pe.b / (2 * 3.05));
+      const cx = pe.x + pe.b / 2, cy = pe.y + pe.h / 2;
+      const X = (v) => cx + v * e, Y = (v) => cy - v * e;
+      const xyVon = (px, py) => [klemme(runde((px - cx) / e), -PXM, PXM), klemme(runde((cy - py) / e), -PYM, PYM)];
+      const band = (w, bis) => {
+        // Under the path: green where the field pushes along, red where it pushes against, wide where strong.
+        for (let k = 1; k <= bis; k++) {
+          const v = w.ft[k - 1];
+          g.linie(X(w.pkt[k - 1][0]), Y(w.pkt[k - 1][1]), X(w.pkt[k][0]), Y(w.pkt[k][1]), blass(v >= 0 ? F.gruen : F.rot, 0.42), 3 + 11 * Math.min(Math.abs(v) / 1.5, 1));
+        }
+      };
+      const linie = (w, farbe) => {
+        g.zug(w.pkt.map((p) => [X(p[0]), Y(p[1])]), farbe, 2.4);
+        // Arrow heads on the way: the sense in which the path is run through.
+        [0.3, 0.7].forEach((q) => {
+          const o = ort(w, q);
+          g.pfeil(X(o.x - o.tx * 0.08), Y(o.y - o.ty * 0.08), X(o.x + o.tx * 0.08), Y(o.y + o.ty * 0.08), farbe, 2.4, 10);
+        });
+      };
+      g.ausschnitt(pe, () => {
+        if (g.ab(6) && art === 0) {
+          // Level lines of the potential: circles. Only the circles of the two ends count.
+          for (let r = 0.5; r <= 4; r += 0.5) {
+            g.kreis(X(0), Y(0), r * e, null, blass(F.grau, 0.45), 1);
+          }
+          g.kreis(X(0), Y(0), Math.hypot(A[0], A[1]) * e, null, F.tinte, 1.2);
+          g.kreis(X(0), Y(0), Math.hypot(B[0], B[1]) * e, null, F.tinte, 1.2);
+        }
+        if (g.ab(6) && art === 1) {
+          g.zug(ring.map((p) => [X(p[0]), Y(p[1])]), null, 0, { fuellung: blass(F.tinte, 0.1), zu: true });
+        }
+        for (let i = -6; i <= 6; i++) {
+          for (let j = -5; j <= 5; j++) {
+            const x = i * 0.5, y = j * 0.5, f = feld.F(x, y), l = Math.hypot(f[0], f[1]);
+            if (l > 1e-6) {
+              const k = 0.36 * e;
+              g.pfeil(X(x) - f[0] * k * 0.5, Y(y) + f[1] * k * 0.5, X(x) + f[0] * k * 0.5, Y(y) - f[1] * k * 0.5, blass(F.grau, 0.62), 1.3, 5);
+            }
+          }
+        }
+        if (g.ab(2)) {
+          band(w1, w1.ft.length);
+        }
+        if (g.ab(4)) {
+          band(w2, w2.ft.length);
+          linie(w2, F.ocker);
+        }
+        linie(w1, F.blau);
+      });
+      if (g.ab(6)) {
+        if (art === 0) {
+          g.text("Niveaulinien von φ = (x² + y²)/4", pe.x + 10, pe.y + pe.h - 10, { groesse: 11, farbe: F.grau, hof: true });
+        } else {
+          g.text("Fläche zwischen den Wegen", pe.x + 10, pe.y + pe.h - 10, { groesse: 11, farbe: F.grau, hof: true });
+        }
+        g.teil("karte", { x: X(0) - 12, y: Y(0) - 12, b: 24, h: 24 });
+      }
+      // A bold r with its arrow and an index: the canvas has no letter for a vector.
+      const rvek = (index, x, y) => {
+        const b = g.text("r", x, y, { groesse: 13, fett: true, kursiv: true, hof: true });
+        g.pfeil(x - 1, y - 11, x + b + 3, y - 11, F.tinte, 1.1, 4);
+        g.text(index, x + b + 1, y + 4, { groesse: 10, fett: true, kursiv: true, hof: true });
+      };
+      rvek("a", X(A[0]) - 26, Y(A[1]) + 20);
+      if (!zu) {
+        rvek("b", X(B[0]) + 13, Y(B[1]) - 9);
+      }
+      if (pe.h > 190) {
+        g.marke("C_1", X(P[1][0]) + 12, Y(P[1][1]) - 10, { groesse: 13, farbe: F.blau, fett: true, hof: true });
+        if (g.ab(4)) {
+          g.marke("C_2", X(Q[0][0]) + 12, Y(Q[0][1]) + 20, { groesse: 13, farbe: F.ocker, fett: true, hof: true });
+        }
+      }
+      if (g.ab(2)) {
+        // At the running point: F, and its shadow on the direction of the path.
+        const laeufer = (o, w, farbe) => {
+          const f = feld.F(o.x, o.y), ft = f[0] * o.tx + f[1] * o.ty, k = 0.5;
+          const px = X(o.x), py = Y(o.y);
+          g.linie(X(o.x - o.tx * 0.7), Y(o.y - o.ty * 0.7), X(o.x + o.tx * 0.7), Y(o.y + o.ty * 0.7), blass(F.grau, 0.9), 1, [3, 3]);
+          g.linie(X(o.x + f[0] * k), Y(o.y + f[1] * k), X(o.x + o.tx * ft * k), Y(o.y + o.ty * ft * k), blass(F.grau, 0.9), 1, [2, 3]);
+          g.pfeil(px, py, X(o.x + f[0] * k), Y(o.y + f[1] * k), F.tinte, 2.2, 8);
+          g.pfeil(px, py, X(o.x + o.tx * ft * k), Y(o.y + o.ty * ft * k), ft >= 0 ? F.gruen : F.rot, 3.2, 9);
+          g.kreis(px, py, 5.5, farbe, F.blatt, 1.8);
+        };
+        if (g.ab(4)) {
+          laeufer(o2, w2, F.ocker);
+          g.teil("laeufer-2", { x: X(o2.x) - 10, y: Y(o2.y) - 10, b: 20, h: 20 });
+        }
+        laeufer(o1, w1, F.blau);
+        g.teil("laeufer", { x: X(o1.x) - 10, y: Y(o1.y) - 10, b: 20, h: 20 });
+      }
+      g.text(feld.name, links.x + 12, links.y + 20, { groesse: 13, farbe: F.tinte, fett: true, hof: true });
+      if (g.ab(2) && pe.h > 190) {
+        g.legende(links.x + 132, links.y + 16, [[blass(F.gruen, 0.7), "F schiebt mit"], [blass(F.rot, 0.7), "F bremst"]]);
+      }
+      g.teil("feld", links);
+      g.teil("weg-1", { x: X(P[1][0]) - 12, y: Y(P[1][1]) - 12, b: 24, h: 24 });
+      g.teil("anfang", { x: X(A[0]) - 12, y: Y(A[1]) - 12, b: 24, h: 24 });
+      g.teil("ende", { x: X(B[0]) - 12, y: Y(B[1]) - 12, b: 24, h: 24 });
+      const schritt = 4 * RASTER * e;
+      const stuetze = (name, titel, punkt, farbe) => {
+        g.griff(name, X(punkt[0]), Y(punkt[1]), {
+          titel: titel, farbe: farbe, klein: true, schritt: schritt,
+          zieh: (px, py) => {
+            const v = xyVon(px, py);
+            punkt[0] = v[0];
+            punkt[1] = v[1];
+            frei();
+          },
+        });
+      };
+      stuetze("p1", "Erster Stützpunkt von C₁", P[0], F.blau);
+      stuetze("p2", "Zweiter Stützpunkt von C₁", P[1], F.blau);
+      if (g.ab(4)) {
+        stuetze("q1", "Erster Stützpunkt von C₂", Q[0], F.ocker);
+        stuetze("q2", "Zweiter Stützpunkt von C₂", Q[1], F.ocker);
+        g.teil("weg-2", { x: X(Q[0][0]) - 12, y: Y(Q[0][1]) - 12, b: 24, h: 24 });
+      }
+      g.griff("anfang", X(A[0]), Y(A[1]), {
+        titel: "Anfangspunkt r_a ziehen", farbe: F.tinte, schritt: schritt,
+        zieh: (px, py) => {
+          A = xyVon(px, py);
+          frei();
+        },
+      });
+      g.griff("ende", X(B[0]), Y(B[1]), {
+        titel: "Endpunkt r_b ziehen", farbe: F.tinte, schritt: schritt,
+        zieh: (px, py) => {
+          B = xyVon(px, py);
+          frei();
+        },
+      });
+
+      // ---- F_t over the arc length: the area up to the running point is the integral so far ----
+      const Lmax = Math.max(w1.L, w2.L, 1);
+      const diagramm = (r, w, o, farbe, name, teil) => {
+        const p = g.feld(r, " ");
+        const hoch = p.h > 110;
+        const ax = g.achsen(p, { x: [0, Lmax * 1.02], y: [-FMAX, FMAX], xMarken: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter((v) => v < Lmax && (Lmax < 9 || v % 2 === 0)), yMarken: [-1, 1], links: 30, unten: 22, fmt: (v) => zahl(v, 0) });
+        g.ausschnitt(ax.p, () => {
+          for (let k = 1; k < o.k; k++) {
+            const v = klemme(w.ft[k - 1], -FMAX, FMAX);
+            g.rechteck(ax.X(w.s[k - 1]), Math.min(ax.Y(0), ax.Y(v)), ax.X(w.s[k]) - ax.X(w.s[k - 1]) + 0.6, Math.abs(ax.Y(v) - ax.Y(0)), { fuellung: blass(v >= 0 ? F.gruen : F.rot, 0.42) });
+          }
+          const kurve = [];
+          for (let k = 1; k < w.s.length; k++) {
+            kurve.push([ax.X((w.s[k - 1] + w.s[k]) / 2), ax.Y(w.ft[k - 1])]);
+          }
+          g.zug(kurve, farbe, 2.2);
+          g.linie(ax.X(w.L), ax.p.y, ax.X(w.L), ax.p.y + ax.p.h, blass(F.grau, 0.8), 1, [3, 3]);
+          g.linie(ax.X(o.s), ax.p.y, ax.X(o.s), ax.p.y + ax.p.h, blass(farbe, 0.7), 1, [3, 3]);
+          g.kreis(ax.X(o.s), ax.Y(klemme(w.ft[Math.max(0, o.k - 1)], -FMAX, FMAX)), 5, farbe, F.blatt, 1.5);
+        });
+        g.text("s", ax.p.x + ax.p.b, ax.Y(0) - 6, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        const b = g.marke(name, r.x + 12, r.y + 20, { groesse: 13, farbe: farbe, fett: true });
+        g.marke(r.b > 330 ? ": Anteil F_t längs des Wegs über der Weglänge s" : ": F_t über der Weglänge s", r.x + 12 + b, r.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+        g.teil(teil, r);
+        g.teil(teil + "-punkt", { x: ax.X(o.s) - 9, y: ax.Y(klemme(w.ft[Math.max(0, o.k - 1)], -FMAX, FMAX)) - 9, b: 18, h: 18 });
+      };
+      if (g.ab(3)) {
+        diagramm(rD1, w1, o1, F.blau, "C_1", "diagramm-1");
+      } else {
+        g.feld(rD1, "");
+      }
+      if (g.ab(4)) {
+        diagramm(rD2, w2, o2, F.ocker, "C_2", "diagramm-2");
+      } else {
+        g.feld(rD2, "");
+      }
+
+      // ---- the balance: both integrals, the round trip, and what they are compared with ----
+      const pb = g.feld(rBilanz, "");
+      if (g.ab(5)) {
+        const dphi = feld.phi ? feld.phi(B[0], B[1]) - feld.phi(A[0], A[1]) : inhalt;
+        const zeilen = [
+          ["I_1", w1.wert, F.blau, o1.I],
+          ["I_2", w2.wert, F.ocker, o2.I],
+          ["I_1 − I_2", rund, F.tinte, null],
+        ];
+        if (g.ab(6)) {
+          zeilen.push([feld.phi ? "φ_b − φ_a" : "Fläche", dphi, F.grau, null]);
+        }
+        // The running values may pass the final ones on the way: the scale holds both.
+        const groesst = Math.max(...zeilen.map((z) => Math.abs(z[1])), ...w1.I.map(Math.abs), ...w2.I.map(Math.abs), 0.5);
+        const S = [0.5, 1, 2, 3, 5, 8, 12].find((v) => v >= groesst) || 12;
+        const x0 = pb.x + 78, x1 = pb.x + pb.b - 50, mitte = (x0 + x1) / 2, halb = (x1 - x0) / 2;
+        const zh = Math.min(34, (pb.h + 6) / 4);
+        g.linie(mitte, pb.y - 2, mitte, pb.y + 4 * zh - 2, F.grau, 1.2);
+        zeilen.forEach((z, i) => {
+          const y = pb.y + zh * (i + 0.5) - 1, lang = (klemme(z[1], -S, S) / S) * halb;
+          g.marke(z[0], pb.x + 2, y + 4, { groesse: 12, farbe: z[2], fett: true });
+          if (z[3] == null) {
+            g.rechteck(Math.min(mitte, mitte + lang), y - zh * 0.3, Math.abs(lang), zh * 0.6, { fuellung: blass(z[2], 0.75), rand: z[2] });
+          } else {
+            // The bar runs with the point (the integral so far); the mark is where it will end.
+            const bisher = (klemme(z[3], -S, S) / S) * halb;
+            g.rechteck(Math.min(mitte, mitte + bisher), y - zh * 0.3, Math.abs(bisher), zh * 0.6, { fuellung: blass(z[2], 0.75), rand: z[2] });
+            g.linie(mitte + lang, y - zh * 0.42, mitte + lang, y + zh * 0.42, z[2], 3);
+          }
+          g.text(zahl(z[1]), x1 + 44, y + 4, { groesse: 12, farbe: z[2], fett: true, bei: "rechts" });
+        });
+        g.teil("bilanz", rBilanz);
+      }
+
+      // ---- the numbers of this moment ----
+      const tex = (farbe, s) => "\\textcolor{" + farbe + "}{" + s + "}";
+      // A narrow tile has no room for the integral signs: the numbers stay.
+      const eng = g.B < 1000;
+      const teil = (w, nr, farbe) => tex(farbe, "I_" + nr) + " = " + (eng ? "" : "\\int_{C_" + nr + "}\\!\\vec F\\cdot d\\vec r = ") + tex(F.gruen, zahlTex(w.plus)) + " " + tex(F.rot, "-\\," + zahlTex(Math.abs(w.minus))) + " = " + tex(farbe, zahlTex(w.wert));
+      let formel = teil(w1, 1, F.blau);
+      if (g.ab(4)) {
+        formel += ",\\quad " + teil(w2, 2, F.ocker);
+      }
+      if (g.ab(6) && feld.phi) {
+        const pa = feld.phi(A[0], A[1]), pbb = feld.phi(B[0], B[1]);
+        formel += ",\\quad \\varphi(\\vec r_b) - \\varphi(\\vec r_a) = " + (eng ? "" : zahlTex(pbb) + " - " + zahlTex(pa) + " = ") + zahlTex(pbb - pa);
+      }
+      Bild.formel("#formel", formel);
+      Bild.text("#wert-lauf", "Bis zum laufenden Punkt: " + zahl(o1.I) + " von I₁ = " + zahl(w1.wert));
+      const gleich = Math.abs(rund) < 0.005;
+      Bild.text("#wert-vergleich", zu ? "Anfangs- und Endpunkt fallen zusammen: zwei geschlossene Wege" : gleich ? "I₁ = I₂: hier zählen nur Anfangs- und Endpunkt" : "I₁ ≠ I₂: der Wert hängt vom Weg ab");
+      Bild.text("#wert-rund", "Rundweg C₁ hin, C₂ zurück: I₁ − I₂ = " + zahl(rund) + (art === 1 && g.ab(6) ? " = Fläche zwischen den Wegen (gegen den Uhrzeigersinn positiv)" : ""));
+    },
+  });
+
+  Bild.wahl("feld", { titel: "Feld", stufen: FELDER.map((f) => f.name) }, (i) => {
+    art = i;
+    // "At right angles to the field" is another path in each field.
+    if (wegNr === 3) {
+      lege(3);
+    }
+    bild.neu();
+  });
+  Bild.wahl("weg", { titel: "Weg", stufen: ["frei", "zwei Bögen", "gerade", "senkrecht", "Rundweg"], wert: wegNr }, (i) => {
+    wegNr = i;
+    if (i > 0) {
+      lege(i);
+    }
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

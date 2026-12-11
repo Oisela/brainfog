@@ -1,0 +1,346 @@
+<!--
+  Ideale Quantengase, großkanonisch: mittlere Besetzungszahl ⟨n_k⟩ eines Einteilchenzustands mit
+  Energie ε_k bei Temperatur T und chemischem Potential μ, für Fermi-Dirac 1/(e^x + 1),
+  Bose-Einstein 1/(e^x − 1) und Maxwell-Boltzmann e^{−x} mit x = β(ε_k − μ).
+  Modell (eigene Zahlen): elf Zustände ε_k = k·ε₁, k = 0 … 10; alle Energien in Einheiten von ε₁.
+  Farben (eine Größe, eine Farbe): Fermionen und Fermi-Dirac rot; Bosonen und Bose-Einstein blau;
+  klassisch (Maxwell-Boltzmann) ocker; chemisches Potential μ grün; gewählter Zustand k Tinte.
+  Schritte: 1 die Zustände mit ihren Besetzungszahlen (Fermionen höchstens eines je Zustand,
+  Bosonen stapeln sich; die Zahlen schwanken, weil Teilchen mit dem Reservoir getauscht werden),
+  2 ⟨n⟩ über ε für Fermi-Dirac mit μ und der Breite k_BT (ab hier Griff für den Zustand k und die
+  Formel), 3 Bose-Einstein dazu (ab hier die Fälle), 4 Maxwell-Boltzmann und die ganze Formel,
+  5 alle drei über x = β(ε − μ), 6 mittlere Teilchenzahl ⟨N⟩ = Σ ⟨n_k⟩ als Balken.
+  Gegenfälle (erst fragen, dann stellen): „kalt“ (T → 0, μ zwischen zwei Zuständen: Fermi-Kante,
+  alles unter μ besetzt), „warm“ (dieselbe Kante, über etwa k_BT aufgeweicht), „verdünnt“ (μ weit
+  unter ε₀: alle drei Kurven fallen zusammen, klassischer Grenzfall), „μ → ε₀“ (Bosonen: der
+  Grundzustand füllt sich stark, N₀ = z/(1 − z)). Liegt μ über ε₀, ist Bose-Einstein nicht erlaubt
+  (⟨n⟩ würde negativ); die Kachel sagt das und zeichnet die Kurve nur gestrichelt.
+  Der Tutor nutzt: „temperatur“ ist k_BT/ε₁, „mu“ ist μ/ε₁, „niveau“ der Zustand k, für den die
+  Formel rechnet (der Griff oben im Diagramm stellt ihn), „tempo“ 0 hält das Schwanken an.
+-->
+<h2 class="bild-titel">
+  Bose- und Fermi-Statistik
+  <span class="bild-unter">$\langle n_k\rangle = 1/(e^{\beta(\varepsilon_k-\mu)} \mp 1)$</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"temperatur": 0.05, "mu": 4.5}'>kalt</button>
+    <button type="button" data-fall='{"temperatur": 1, "mu": 4.5}'>warm</button>
+    <button type="button" data-fall='{"temperatur": 1, "mu": -3}'>verdünnt</button>
+    <button type="button" data-fall='{"temperatur": 1, "mu": -0.05}'>$\mu \to \varepsilon_0$</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Besetzungszahlen von Fermionen und Bosonen, mittlere Besetzungszahl über der Energie und über x, mittlere Teilchenzahl"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="2" data-teil="formel" id="formel"></span>
+  <span data-schritt="5" data-teil="wert-fugazitaet" id="wert-fugazitaet"></span>
+  <span data-schritt="6" data-teil="wert-grundzustand" id="wert-grundzustand"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const K = 11, RATE = 2.5, NOBEN = 2.6;   // states, tried exchanges per state and second, top of the ⟨n⟩ axis
+  let T = 1.5, mu = -0.5, wahl = 1;          // k_BT and μ in ε₁, the chosen state k
+  const wuerfel = Bild.zufall(3);
+
+  const xVon = (k) => (k - mu) / T;
+  const fd = (x) => 1 / (Math.exp(x) + 1);
+  const be = (x) => (x > 0 ? 1 / Math.expm1(x) : NaN);
+  const mb = (x) => Math.exp(-x);
+
+  // Occupation numbers right now. Each state keeps a quantile, so after a change of T or μ it shows
+  // the number that belongs to this quantile; afterwards the numbers fluctuate by exchange.
+  const quantil = [], nF = new Int32Array(K), nB = new Int32Array(K);
+  let offen = 0;
+  for (let k = 0; k < K; k++) {
+    quantil.push(0.15 + 0.7 * wuerfel.gleich());
+  }
+  function verteile() {
+    for (let k = 0; k < K; k++) {
+      const x = xVon(k);
+      nF[k] = quantil[k] < fd(x) ? 1 : 0;
+      // Bose: P(n) = (1 − q) q^n with q = e^{−x}, a geometric distribution.
+      nB[k] = x > 0 ? Math.min(999, Math.floor(Math.log(1 - quantil[k]) / -x)) : 0;
+    }
+  }
+  verteile();
+  // One tried exchange with the reservoir: a particle more or one less, accepted with the ratio of
+  // the grand-canonical weights e^{−x n}.
+  function tausche(k) {
+    const x = xVon(k), auf = wuerfel.gleich() < 0.5, r = wuerfel.gleich();
+    const nimmt = auf ? r < Math.exp(-x) : r < Math.exp(x);
+    if (wuerfel.gleich() < 0.5) {
+      if (nimmt && (auf ? nF[k] === 0 : nF[k] === 1)) {
+        nF[k] += auf ? 1 : -1;
+      }
+    } else if (x > 0 && nimmt && (auf || nB[k] > 0)) {
+      nB[k] += auf ? 1 : -1;
+    }
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      const flach = g.H < 420;
+      const boseErlaubt = mu < 0;          // μ must lie below the lowest state ε₀ = 0
+      const z = Math.exp(mu / T);          // fugacity
+
+      if (dt > 0) {
+        offen += dt * RATE * K;
+        while (offen >= 1) {
+          offen -= 1;
+          const k = Math.floor(wuerfel.gleich() * K);
+          // A well-filled Bose state gets more tries, or its long stack would hardly move.
+          const oft = 1 + Math.min(12, Math.floor(nB[k] / 2));
+          for (let j = 0; j < oft; j++) {
+            tausche(k);
+          }
+        }
+      }
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.62, 0.38], 10, [0.6, 0.4]);
+      const [rKurve, rBose, rFermi] = g.zeilen(links, flach ? [0.5, 0.28, 0.22] : [0.52, 0.28, 0.2], 8);
+      const [rX, rN] = g.zeilen(rechts, [0.56, 0.44], 8);
+
+      // ---- ⟨n⟩ over ε; the two rows below use its ε axis ----
+      const pk = g.feld(rKurve, g.ab(2) ? "Mittlere Besetzungszahl über der Energie" : "");
+      const marken = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      const ax = g.achsen(pk, { x: [-0.7, 10.7], y: [0, NOBEN], xMarken: marken, yMarken: [0, 1, 2], links: 34, unten: flach ? 20 : 30, still: !g.ab(2) });
+      const X = ax.X, schritt = X(1) - X(0);
+      const muDrin = mu >= -0.7 && mu <= 10.7, xMu = X(klemme(mu, -0.7, 10.7));
+      const band = (r) => {
+        g.rechteck(X(wahl) - schritt / 2, r.y + 1, schritt, r.h - 2, { fuellung: blass(F.tinte, 0.06) });
+      };
+      const muLinie = (y0, y1) => {
+        if (muDrin) {
+          g.linie(xMu, y0, xMu, y1, F.gruen, 1.6, [5, 3]);
+        }
+      };
+
+      if (g.ab(2)) {
+        band({ x: 0, y: ax.p.y - 1, b: 0, h: ax.p.h + 2 });
+        if (!flach) {
+          g.text("⟨n⟩", ax.p.x - 6, ax.p.y + 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+          g.marke("ε / ε_1", ax.p.x + ax.p.b, ax.p.y + ax.p.h + 27, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts" });
+        }
+        const kurve = (f, farbe, o) => {
+          g.kurve(ax, (e) => f((e - mu) / T), -0.7, 10.7, farbe, 2.2, Object.assign({ n: 400 }, o));
+        };
+        const punkte = (f, farbe) => {
+          g.ausschnitt(ax.p, () => {
+            for (let k = 0; k < K; k++) {
+              const v = f(xVon(k));
+              if (isFinite(v)) {
+                g.kreis(X(k), ax.Y(v), k === wahl ? 5.5 : 3, farbe, F.blatt, k === wahl ? 1.5 : 1);
+              }
+            }
+          });
+        };
+        if (g.ab(4)) {
+          kurve(mb, F.ocker);
+          punkte(mb, F.ocker);
+          g.teil("kurve-mb", { x: X(Math.max(0, mu) + T) - 10, y: ax.Y(mb(1)) - 10, b: 20, h: 20 });
+        }
+        if (g.ab(3)) {
+          // Above ε₀ a chemical potential is not allowed for bosons: drawn dashed, without points.
+          g.kurve(ax, (e) => be((e - mu) / T), Math.max(-0.7, mu + 0.002), 10.7, boseErlaubt ? F.blau : blass(F.blau, 0.5), 2.2, { n: 500, strich: boseErlaubt ? null : [4, 4] });
+          if (boseErlaubt) {
+            punkte(be, F.blau);
+            const n0 = be(xVon(0));
+            if (n0 > NOBEN) {
+              g.pfeil(X(0), ax.p.y + 22, X(0), ax.p.y + 4, F.blau, 2.2, 8);
+              g.marke("⟨n_0⟩ = " + zahl(n0, n0 < 100 ? 1 : 0), X(0) + 9, ax.p.y + 26, { groesse: 12, farbe: F.blau, fett: true, hof: true });
+            }
+          }
+          g.teil("kurve-be", { x: X(Math.max(0, mu + 0.6 * T)) - 10, y: ax.p.y + ax.p.h * 0.35, b: 20, h: 20 });
+        }
+        kurve(fd, F.rot);
+        punkte(fd, F.rot);
+        g.teil("kurve-fd", { x: X(klemme(mu - 2 * T, 0, 10)) - 10, y: ax.Y(fd(-2)) - 10, b: 20, h: 20 });
+        // μ, and the thermal energy as a length on the same axis: the edge is about that wide.
+        muLinie(ax.p.y, ax.p.y + ax.p.h);
+        const yT = ax.Y(2.25);
+        if (muDrin) {
+          g.text("μ", xMu + 5, ax.Y(1.5), { groesse: 13, farbe: F.gruen, fett: true, kursiv: true, hof: true });
+          g.kreis(xMu, ax.Y(0.5), 4, F.blatt, F.gruen, 2);
+          g.teil("fermi-kante", { x: xMu - 12, y: ax.Y(0.5) - 12, b: 24, h: 24 });
+        } else {
+          g.pfeil(ax.p.x + 22, ax.Y(1.5), ax.p.x + 4, ax.Y(1.5), F.gruen, 2, 7);
+          g.text("μ = " + zahl(mu), ax.p.x + 28, ax.Y(1.5) + 4, { groesse: 12, farbe: F.gruen, fett: true, hof: true });
+        }
+        const tx = Math.min(X(8), Math.max(X(5.2), xMu + 30));
+        g.linie(tx, yT, tx + T * schritt, yT, F.grau, 3);
+        g.linie(tx, yT - 4, tx, yT + 4, F.grau, 1.5);
+        g.linie(tx + T * schritt, yT - 4, tx + T * schritt, yT + 4, F.grau, 1.5);
+        g.marke("k_BT", tx + T * schritt + 7, yT + 4, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        g.teil("kt-marke", { x: tx - 4, y: yT - 8, b: Math.max(12, T * schritt + 8), h: 16 });
+        if (!flach) {
+          const eintraege = [[F.rot, "Fermi-Dirac"]];
+          if (g.ab(3)) {
+            eintraege.push([F.blau, "Bose-Einstein"]);
+          }
+          if (g.ab(4)) {
+            eintraege.push([F.ocker, "klassisch (Maxwell-Boltzmann)"]);
+          }
+          eintraege.forEach((eintrag, k) => {
+            g.legende(X(6.6), ax.Y(2.25) + 22 + 17 * k, [eintrag]);
+          });
+        }
+        g.teil("besetzung", rKurve);
+        g.griff("niveau", X(wahl), ax.p.y + 3, {
+          titel: "Zustand k", farbe: F.tinte, schritt: schritt, klein: true,
+          zieh: (px) => {
+            Bild.stelle({ niveau: klemme(Math.round(ax.xVon(px)), 0, K - 1) });
+          },
+        });
+      }
+
+      // ---- the states with their occupation numbers right now ----
+      const pb = g.feld(rBose, flach ? "Bosonen" : "Bosonen: beliebig viele je Zustand");
+      const pf = g.feld(rFermi, flach ? "Fermionen" : "Fermionen: höchstens eines je Zustand");
+      const rad = klemme(Math.min(schritt * 0.2, (pb.h - 16) / 9), 2.5, 7);
+      if (g.ab(2)) {
+        band({ y: pb.y - 3, h: pb.h + 8 });
+        band({ y: pf.y - 3, h: pf.h + 8 });
+      }
+      muLinie(pb.y - 2, pb.y + pb.h + 4);
+      muLinie(pf.y - 2, pf.y + pf.h + 4);
+      const fuss = pb.y + pb.h - 3, platz = Math.max(1, Math.floor((pb.h - 20) / (2 * rad + 1)));
+      for (let k = 0; k < K; k++) {
+        g.linie(X(k) - rad - 4, fuss, X(k) + rad + 4, fuss, F.grau, 1.4);
+        if (boseErlaubt) {
+          const n = nB[k];
+          for (let j = 0; j < Math.min(n, platz); j++) {
+            g.kreis(X(k), fuss - rad - 2 - j * (2 * rad + 1), rad, F.blau);
+          }
+          if (n > platz) {
+            // More than the row can show: the number stands above the stack.
+            g.text(String(n), X(k) + rad + 5, fuss - rad - 2 - (platz - 1) * (2 * rad + 1) + 4, { groesse: 12, farbe: F.blau, fett: true });
+          }
+        }
+        // One box per state: a fermion state holds one particle or none.
+        const yF = pf.y + pf.h / 2, halb = rad + 3;
+        g.rechteck(X(k) - halb, yF - halb, 2 * halb, 2 * halb, { rand: F.grau, r: 3 });
+        if (nF[k]) {
+          g.kreis(X(k), yF, rad, F.rot);
+        }
+      }
+      if (!boseErlaubt) {
+        g.marke("Für Bosonen muss μ < ε_0 sein", pb.x + pb.b / 2, pb.y + pb.h / 2, { groesse: 12, farbe: F.blau, fett: true, bei: "mitte", hof: true });
+      }
+      g.teil("bosonen", rBose);
+      g.teil("fermionen", rFermi);
+      g.teil("grundzustand", { x: X(0) - rad - 6, y: pb.y, b: 2 * rad + 12, h: pb.h });
+      g.teil("niveau-k", { x: X(wahl) - schritt / 2, y: rBose.y, b: schritt, h: rFermi.y + rFermi.h - rBose.y });
+
+      // ---- all three over x = β(ε − μ) ----
+      const pu = g.feld(rX, g.ab(5) ? "Dieselben Kurven über x = β(ε − μ)" : "");
+      if (g.ab(5)) {
+        const au = g.achsen(pu, { x: [-4, 6.2], y: [0, NOBEN], xMarken: [-4, -2, 0, 2, 4, 6], yMarken: [0, 1, 2], xTitel: flach ? "" : "x", links: 30, unten: flach ? 20 : 30 });
+        g.kurve(au, mb, -4, 6.2, F.ocker, 2.2, { n: 300 });
+        g.kurve(au, be, 0.002, 6.2, boseErlaubt ? F.blau : blass(F.blau, 0.5), 2.2, { n: 400, strich: boseErlaubt ? null : [4, 4] });
+        g.kurve(au, fd, -4, 6.2, F.rot, 2.2, { n: 300 });
+        // Every state is one place on this axis; T and μ only shift and stretch the row of marks.
+        g.ausschnitt({ x: au.p.x, y: au.p.y, b: au.p.b, h: au.p.h + 8 }, () => {
+          for (let k = 0; k < K; k++) {
+            const px = au.X(xVon(k));
+            g.linie(px, au.p.y + au.p.h - (k === wahl ? 9 : 5), px, au.p.y + au.p.h + (k === wahl ? 6 : 3), F.tinte, k === wahl ? 2.4 : 1.2);
+          }
+        });
+        const xw = xVon(wahl);
+        if (xw >= -4 && xw <= 6.2) {
+          const px = au.X(xw);
+          g.linie(px, au.p.y, px, au.p.y + au.p.h, blass(F.tinte, 0.45), 1.2, [4, 3]);
+          g.ausschnitt(au.p, () => {
+            g.kreis(px, au.Y(mb(xw)), 5, F.ocker, F.blatt, 1.5);
+            if (boseErlaubt && xw > 0) {
+              g.kreis(px, au.Y(be(xw)), 5, F.blau, F.blatt, 1.5);
+            }
+            g.kreis(px, au.Y(fd(xw)), 5, F.rot, F.blatt, 1.5);
+          });
+          g.teil("punkt-x", { x: px - 10, y: au.p.y, b: 20, h: au.p.h });
+        }
+        if (!flach) {
+          g.text("x ≫ 1: alle drei gleich", au.p.x + au.p.b - 2, au.Y(0.62), { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          g.text("Striche: die Zustände k", au.p.x + 8, au.Y(1.45), { groesse: 11, farbe: F.grau, hof: true });
+        }
+        g.teil("universell", rX);
+      }
+
+      // ---- mean number of particles in the eleven states ----
+      const pN = g.feld(rN, g.ab(6) ? (flach ? "Teilchenzahl ⟨N⟩" : "Mittlere Teilchenzahl ⟨N⟩ = Σ ⟨nₖ⟩") : "");
+      let sFD = 0, sBE = 0, sMB = 0;
+      for (let k = 0; k < K; k++) {
+        const x = xVon(k);
+        sFD += fd(x);
+        sBE += be(x);
+        sMB += mb(x);
+      }
+      if (g.ab(6)) {
+        const NMAX = 12, bx = pN.x + 30, bb = pN.b - 30 - 86;
+        const hoch = pN.h - 16, dick = klemme(hoch / 4.6, 7, 20);
+        const balken = (i, name, wert, farbe, erlaubt) => {
+          const y = pN.y + (hoch * (i + 0.5)) / 3;
+          g.text(name, pN.x + 4, y, { groesse: 12, farbe: farbe, fett: true, grund: "mitte" });
+          if (erlaubt) {
+            const voll = wert > NMAX;
+            g.rechteck(bx, y - dick / 2, bb * Math.min(1, wert / NMAX), dick, { fuellung: farbe, r: 3 });
+            g.text((voll ? "> " : "") + zahl(voll ? NMAX : wert, voll ? 0 : 2), bx + bb + 8, y, { groesse: 12, farbe: farbe, fett: true, grund: "mitte" });
+          } else {
+            g.text("nicht erlaubt", bx + 6, y, { groesse: 12, farbe: farbe, grund: "mitte" });
+          }
+          return y;
+        };
+        g.linie(bx, pN.y, bx, pN.y + hoch, F.grau, 1.2);
+        [0, 4, 8, 12].forEach((w) => {
+          g.linie(bx + (bb * w) / NMAX, pN.y, bx + (bb * w) / NMAX, pN.y + hoch, blass(F.linieStark, 0.4), 1);
+          g.text(String(w), bx + (bb * w) / NMAX, pN.y + hoch + 13, { groesse: 11, farbe: F.grau, bei: "mitte" });
+        });
+        balken(0, "FD", sFD, F.rot, true);
+        const yB = balken(1, "BE", sBE, F.blau, boseErlaubt);
+        balken(2, "MB", sMB, F.ocker, true);
+        if (boseErlaubt) {
+          // The share of the ground state: it takes over when μ comes close to ε₀.
+          const n0 = be(xVon(0)), b0 = bb * Math.min(1, n0 / NMAX);
+          g.rechteck(bx, yB + dick / 2 + 2, b0, 3, { fuellung: F.tinte });
+          if (!flach) {
+            g.marke("davon N_0 im Grundzustand", bx + 6, yB + dick / 2 + 18, { groesse: 11, farbe: F.tinte, hof: true });
+          }
+          g.teil("anteil-grundzustand", { x: bx, y: yB + dick / 2, b: Math.max(12, b0), h: 12 });
+        }
+        g.teil("teilchenzahl", rN);
+      }
+
+      // ---- the formula for the chosen state ----
+      const farbTex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      const x = xVon(wahl);
+      let tex = "x = \\beta(\\varepsilon_{" + wahl + "}-" + farbTex(F.gruen, "\\mu") + ") = \\frac{" + wahl + (mu < 0 ? " + " : " - ") + farbTex(F.gruen, zahlTex(Math.abs(mu))) + "}{" + zahlTex(T) + "} = " + zahlTex(x)
+        + ":\\quad " + farbTex(F.rot, "\\langle n\\rangle^{FD}") + " = \\frac{1}{e^{x}+1} = " + farbTex(F.rot, zahlTex(fd(x)));
+      if (g.ab(3)) {
+        tex += ",\\quad " + farbTex(F.blau, "\\langle n\\rangle^{BE}") + " = \\frac{1}{e^{x}-1} = " + farbTex(F.blau, boseErlaubt ? zahlTex(be(x)) : "\\text{–}");
+      }
+      if (g.ab(4)) {
+        tex += ",\\quad " + farbTex(F.ocker, "\\langle n\\rangle^{MB}") + " = e^{-x} = " + farbTex(F.ocker, zahlTex(mb(x)));
+      }
+      Bild.formel("#formel", tex);
+      Bild.formel("#wert-fugazitaet", "z = e^{\\beta" + farbTex(F.gruen, "\\mu") + "} " + (z < 1000 ? "= " + zahlTex(z) : "\\approx 10^{" + Math.round(mu / T / Math.LN10) + "}"));
+      Bild.formel("#wert-grundzustand", boseErlaubt ? farbTex(F.blau, "N_0") + " = \\frac{z}{1-z} = " + farbTex(F.blau, zahlTex(z / (1 - z))) : "\\text{Bosonen: nur } z < 1");
+    },
+  });
+
+  Erklaer.regler("temperatur", { titel: "$k_BT/\\varepsilon_1$", von: 0.05, bis: 3, wert: 1.5, schritt: 0.05 }, (v) => {
+    T = v;
+    verteile();
+    bild.neu();
+  });
+  Erklaer.regler("mu", { titel: "$\\mu/\\varepsilon_1$", von: -4, bis: 8, wert: -0.5, schritt: 0.05 }, (v) => {
+    mu = v;
+    verteile();
+    bild.neu();
+  });
+  Erklaer.regler("niveau", { titel: "Zustand $k$", von: 0, bis: 10, wert: 1, schritt: 1 }, (v) => {
+    wahl = klemme(Math.round(v), 0, K - 1);
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

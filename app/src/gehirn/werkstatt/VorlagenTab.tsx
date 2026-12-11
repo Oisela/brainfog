@@ -281,9 +281,7 @@ export function VorlagenTab({
         <section className="cw-karte cw-vorlage-detail">
           <div className="cw-spalten-2">
             <div className="cw-stapel-eng">
-              {detail.key === "geometrie-schnitt" ? (
-                <EchteKachelVorschau typ="brewster" />
-              ) : detail.key === "funktion-regler" ? (
+              {detail.key === "funktion-regler" ? (
                 <EchteKachelVorschau typ="funktion" />
               ) : (
                 (renderVorlagenKachelA(detail.key, "B", probeWert) ??

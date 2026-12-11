@@ -1,0 +1,401 @@
+<!--
+  Phasenübergang erster Ordnung am van-der-Waals-Fluid: Isotherme im P-v-Diagramm mit Schleife,
+  Maxwell-Konstruktion (gleiche Flächen), gekoppelt mit dem chemischen Potential μ(P) (molare freie
+  Enthalpie) samt Schleife, einem Zylinder mit Flüssigkeit und Gas (Hebelgesetz) und dem
+  Phasendiagramm P(T) mit der Koexistenzlinie (nur in der hohen Kachel).
+  Modell: (P + a/v²)(v - b) = RT in Einheiten des kritischen Punktes, also
+  P = 8T/(3v - 1) - 3/v². Das Gleichgewicht nimmt bei jedem Druck den Zweig mit dem kleinsten μ;
+  wo sich die Zweige von Flüssigkeit und Gas in μ(P) kreuzen, liegt der Koexistenzdruck P_s. Das ist
+  dieselbe Bedingung wie gleiche Flächen im P-v-Diagramm. μ ist in P_kr·v_kr gezeichnet, sein Nullpunkt
+  ist frei: unter T_kr liegt er auf der Kreuzung, sonst beim Druck P_kr. Der Ausschnitt von μ(P)
+  wandert mit P_s, sein Maßstab bleibt: so sieht man die Schleife zum kritischen Punkt hin schrumpfen.
+  Farben (eine Größe, eine Farbe): Flüssigkeit blau, Gas rot, Koexistenz (P_s, Plateau, Linie im
+  Phasendiagramm) grün, die zwei gleichen Flächen ocker, kritischer Punkt und überkritisches Fluid
+  violett, Zustand Tinte. Dick = stabil, dünn = metastabil, gestrichelt grau = instabil.
+  Schritte: 1 Zylinder und Gleichgewichts-Isotherme mit Plateau, Zustandspunkt mit Griff; 2 die Schleife
+  der Gleichung (metastabil, instabil); 3 Maxwell-Konstruktion mit Formel (ab hier Fälle); 4 μ(P) mit
+  Schleife und Kreuzung; 5 Hebelgesetz auf dem Plateau und Anteile im Zylinder; 6 Koexistenzgebiet,
+  kritischer Punkt, Phasendiagramm mit Steigung der Koexistenzlinie (Clausius-Clapeyron).
+  Gegenfälle (erst fragen, dann stellen): „unterkritisch“, „kälter“ (breiteres Plateau, größere Schleife),
+  „kritischer Punkt“ (Grenzfall: Plateau und Schleife schrumpfen auf einen Punkt), „überkritisch“
+  (keine zwei Phasen), „nur Flüssigkeit“.
+  Der Tutor nutzt: Regler „v“ fährt den Zustand entlang der Isotherme (der Griff stellt denselben
+  Regler), Regler „t“ wechselt die Isotherme. Sehr kleine v, deren Druck über dem Bild läge, hält die
+  Kachel am oberen Rand fest.
+-->
+<h2 class="bild-titel">
+  Maxwell-Konstruktion
+  <span class="bild-unter">$\big(P + \tfrac{a}{v^2}\big)(v - b) = RT$ in kritischen Einheiten</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"t": 0.9, "v": 1.5}'>unterkritisch</button>
+    <button type="button" data-fall='{"t": 0.85, "v": 1.5}'>kälter</button>
+    <button type="button" data-fall='{"t": 1, "v": 1}'>kritischer Punkt</button>
+    <button type="button" data-fall='{"t": 1.1, "v": 1.5}'>überkritisch</button>
+    <button type="button" data-fall='{"t": 0.9, "v": 0.56}'>nur Flüssigkeit</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Zylinder mit Flüssigkeit und Gas, van-der-Waals-Isotherme mit Maxwell-Konstruktion, chemisches Potential über dem Druck und Phasendiagramm"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="1" data-teil="wert-koexistenz" id="wert-koexistenz"></span>
+  <span data-schritt="3" data-teil="wert-flaechen" id="wert-flaechen"></span>
+  <span data-schritt="6" data-teil="wert-steigung" id="wert-steigung"></span>
+</div>
+<script>
+  const { blass, zahl, zahlTex, klemme } = Bild;
+  const VB = [0.3, 3.6], PB = [0, 1.6];
+  // Reduced van der Waals fluid: pressure, the integral of P dv, and the chemical potential up to
+  // a function of T alone (d mu = v dP along an isotherm).
+  const Pv = (v, T) => (8 * T) / (3 * v - 1) - 3 / (v * v);
+  const stamm = (v, T) => ((8 * T) / 3) * Math.log(3 * v - 1) + 3 / v;
+  const mu = (v, T) => -stamm(v, T) + Pv(v, T) * v;
+  const wurzel = (fn, a, b) => {
+    const steigt = fn(a) < 0;
+    for (let i = 0; i < 60; i++) {
+      const m = (a + b) / 2;
+      if (fn(m) < 0 === steigt) {
+        a = m;
+      } else {
+        b = m;
+      }
+    }
+    return (a + b) / 2;
+  };
+  // Coexistence below the critical temperature: the pressure at which the two lobes between the
+  // isotherm and a level line are equal, which is where liquid and gas have the same mu.
+  const koexistenz = (T) => {
+    if (T > 0.9999) {
+      return null;
+    }
+    const wende = (v) => 4 * T * v * v * v - (3 * v - 1) * (3 * v - 1);
+    const vs1 = wurzel(wende, 1 / 3 + 1e-9, 1), vs2 = wurzel(wende, 1, 12);
+    let pa = Math.max(Pv(vs1, T), 1e-4), pb = Pv(vs2, T), vl = vs1, vg = vs2, ps = pa;
+    for (let i = 0; i < 50; i++) {
+      ps = (pa + pb) / 2;
+      const rest = (v) => Pv(v, T) - ps;
+      vl = wurzel(rest, 1 / 3 + 1e-9, vs1);
+      vg = wurzel(rest, vs2, ((8 * T) / ps + 1) / 3 + 1);
+      if (stamm(vg, T) - stamm(vl, T) - ps * (vg - vl) > 0) {
+        pa = ps;
+      } else {
+        pb = ps;
+      }
+    }
+    const vm = wurzel((v) => Pv(v, T) - ps, vs1, vs2);
+    return { T: T, ps: ps, vl: vl, vg: vg, vs1: vs1, vs2: vs2, vm: vm, flaeche: ps * (vm - vl) - (stamm(vm, T) - stamm(vl, T)) };
+  };
+  // The coexistence line once, for the dome and the phase diagram.
+  const TAFEL = [];
+  for (let i = 0; i < 30; i++) {
+    TAFEL.push(koexistenz(0.85 + i * 0.005));
+  }
+
+  let tr = 0.9, vr = 1.5, ko = koexistenz(tr), koT = tr;
+  const M = 64, punkte = [];
+  let saat = 3;
+  const zufall = () => {
+    saat = (saat * 16807) % 2147483647;
+    return saat / 2147483647;
+  };
+  for (let i = 0; i < M; i++) {
+    punkte.push([zufall(), zufall()]);
+  }
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g) {
+      const F = g.F;
+      if (koT !== tr) {
+        ko = koexistenz(tr);
+        koT = tr;
+      }
+      // The steep liquid branch leaves the picture; the state stays at its upper edge.
+      const vMin = wurzel((v) => Pv(v, tr) - 1.55, 1 / 3 + 1e-9, 0.75);
+      const v = klemme(vr, vMin, 3.5);
+      const zwei = !!ko && v > ko.vl && v < ko.vg;
+      const P = zwei ? ko.ps : Pv(v, tr);
+      const xg = zwei ? (v - ko.vl) / (ko.vg - ko.vl) : 0;
+      const art = !ko ? "überkritisch" : v <= ko.vl ? "flüssig" : "Gas";
+      const farbeVon = (name) => (name === "flüssig" ? F.blau : name === "Gas" ? F.rot : F.violett);
+      const dichte = (vv) => 0.14 + 0.46 * klemme((1 / vv - 0.25) / 1.6, 0, 1);
+
+      // A name with a lowered index, as the canvas has no formula type: odd entries are set low.
+      const marke = (teile, x, y, o) => {
+        const c = g.ctx, gr = o.groesse || 12;
+        let w = 0;
+        c.save();
+        teile.forEach((st, i) => {
+          c.font = (o.kursiv ? "italic " : "") + (o.fett ? 650 : 400) + " " + (i % 2 ? gr - 3 : gr) + "px " + g.schrift;
+          w += c.measureText(st).width;
+        });
+        c.restore();
+        let xx = o.bei === "mitte" ? x - w / 2 : o.bei === "rechts" ? x - w : x;
+        teile.forEach((st, i) => {
+          xx += g.text(st, xx, y + (i % 2 ? 3 : 0), { groesse: i % 2 ? gr - 3 : gr, farbe: o.farbe, fett: o.fett, kursiv: o.kursiv, hof: o.hof });
+        });
+        return w;
+      };
+
+      const [rZyl, rPV, rRechts] = g.spalten(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.19, 0.47, 0.34], 10);
+      const hoch = rRechts.h >= 430;
+      const [rMu, rPT] = hoch ? g.zeilen(rRechts, [0.56, 0.44], 8) : [rRechts, null];
+
+      // ---- cylinder: its height is the molar volume on the scale of the P-v diagram ----
+      const zf = g.feld(rZyl, "Zylinder");
+      marke(["P = " + zahl(P) + " P", "kr"], zf.x + zf.b, rZyl.y + 20, { farbe: F.tinte, fett: true, bei: "rechts" });
+      const breit = Math.min(zf.b - 46, 150), xl = zf.x + 34 + (zf.b - 46 - breit) / 2, xr = xl + breit, cx = (xl + xr) / 2;
+      const yb = zf.y + zf.h - 6, yo = zf.y + 40, hoehe = yb - yo;
+      const H = (vv) => (hoehe * vv) / VB[1];
+      [0, 1, 2, 3].forEach((m) => {
+        g.linie(xl - 7, yb - H(m), xl - 1, yb - H(m), F.grau, 1);
+        g.text(zahl(m, 0), xl - 10, yb - H(m), { groesse: 11, farbe: F.grau, bei: "rechts", grund: "mitte" });
+      });
+      marke(["v / v", "kr"], xl - 2, yo - 12, { groesse: 11, farbe: F.grau, kursiv: true, bei: "rechts" });
+      const yk = yb - H(v);
+      // Layers from the bottom: [name, molar volume of the phase, share of the moles].
+      const lagen = zwei ? [["flüssig", ko.vl, 1 - xg], ["Gas", ko.vg, xg]] : [[art, v, 1]];
+      let unten = yb, erster = 0;
+      lagen.forEach((lage) => {
+        const h = H(lage[1] * lage[2]), f = farbeVon(lage[0]), zahlen = Math.round(M * lage[2]);
+        g.rechteck(xl, unten - h, breit, h, { fuellung: blass(f, dichte(lage[1])) });
+        for (let i = erster; i < Math.min(M, erster + zahlen); i++) {
+          g.kreis(xl + 5 + punkte[i][0] * (breit - 10), unten - 4 - punkte[i][1] * Math.max(0, h - 8), 2.4, f);
+        }
+        if (h > 17) {
+          g.text(lage[0] + (g.ab(5) && zwei ? " " + zahl(100 * lage[2], 0) + " %" : ""), cx, unten - h / 2, { groesse: 12, fett: true, bei: "mitte", grund: "mitte", hof: true });
+        }
+        g.teil(lage[0] === "flüssig" ? "fluessigkeit" : lage[0] === "Gas" ? "gas" : "fluid", { x: xl, y: unten - h, b: breit, h: Math.max(12, h) });
+        erster += zahlen;
+        unten -= h;
+      });
+      if (zwei) {
+        g.linie(xl, yb - H(ko.vl * (1 - xg)), xr, yb - H(ko.vl * (1 - xg)), F.blau, 2);
+      }
+      g.zug([[xl, yo - 6], [xl, yb], [xr, yb], [xr, yo - 6]], F.tinte, 3);
+      g.rechteck(xl + 2, yk - 9, breit - 4, 9, { fuellung: F.grau, r: 2 });
+      g.linie(cx, yk - 9, cx, Math.max(yo - 6, yk - 30), F.grau, 5);
+      g.teil("zylinder", rZyl);
+      g.teil("kolben", { x: xl, y: yk - 12, b: breit, h: 14 });
+
+      // ---- P-v diagram ----
+      const pf = g.feld(rPV, "P-v-Diagramm: Isotherme");
+      const ax = g.achsen(pf, { x: VB, y: PB, links: 50, unten: 30, xMarken: [0.5, 1, 1.5, 2, 2.5, 3, 3.5], yMarken: [0, 0.5, 1, 1.5] });
+      const X = ax.X, Y = ax.Y, pl = ax.p;
+      marke(["v / v", "kr"], pl.x + pl.b, pl.y + pl.h + 27, { farbe: F.grau, kursiv: true, bei: "rechts" });
+      // The steep liquid branch runs through the upper left corner, so this name lies along the axis.
+      g.ctx.save();
+      g.ctx.translate(pl.x - 36, pl.y + pl.h / 2);
+      g.ctx.rotate(-Math.PI / 2);
+      marke(["P / P", "kr"], 0, 0, { farbe: F.grau, kursiv: true, bei: "mitte" });
+      g.ctx.restore();
+      const iso = (a, b, farbe, breite, strich) => g.kurve(ax, (vv) => Pv(vv, tr), a, b, farbe, breite, { strich: strich, n: 90 });
+      if (g.ab(6)) {
+        // The dome of coexistence: all plateaus of the table, closed by the critical point.
+        const dom = TAFEL.map((e) => [X(e.vl), Y(e.ps)]).concat([[X(1), Y(1)]], TAFEL.slice().reverse().map((e) => [X(e.vg), Y(e.ps)]));
+        g.ausschnitt(pl, () => g.zug(dom, F.grau, 1.3, { strich: [5, 4], fuellung: blass(F.grau, 0.08) }));
+        g.text("Koexistenzgebiet", X(1.75), Y(0.52) + 16, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+        g.teil("binodale", { x: X(TAFEL[0].vl), y: Y(1), b: X(TAFEL[0].vg) - X(TAFEL[0].vl), h: Y(TAFEL[0].ps) - Y(1) });
+      }
+      if (!ko) {
+        iso(0.36, VB[1], F.violett, 3);
+      } else {
+        if (g.ab(3)) {
+          // The two lobes between the loop and the level line.
+          [[ko.vl, ko.vm, "flaeche-unten"], [ko.vm, ko.vg, "flaeche-oben"]].forEach((e) => {
+            const rand = [];
+            let hoechst = Y(ko.ps), tiefst = Y(ko.ps);
+            for (let i = 0; i <= 40; i++) {
+              const vv = e[0] + ((e[1] - e[0]) * i) / 40;
+              rand.push([X(vv), Y(Pv(vv, tr))]);
+              hoechst = Math.min(hoechst, Y(Pv(vv, tr)));
+              tiefst = Math.max(tiefst, Y(Pv(vv, tr)));
+            }
+            g.zug(rand, null, 0, { fuellung: blass(F.ocker, 0.42), zu: true });
+            g.teil(e[2], { x: X(e[0]), y: hoechst, b: X(e[1]) - X(e[0]), h: tiefst - hoechst });
+          });
+        }
+        g.linie(X(ko.vl), Y(ko.ps), X(ko.vl), pl.y + pl.h, blass(F.blau, 0.8), 1, [3, 3]);
+        g.linie(X(ko.vg), Y(ko.ps), X(ko.vg), pl.y + pl.h, blass(F.rot, 0.8), 1, [3, 3]);
+        g.linie(pl.x, Y(ko.ps), X(ko.vl), Y(ko.ps), blass(F.gruen, 0.8), 1, [3, 3]);
+        if (g.ab(2)) {
+          iso(ko.vl, ko.vs1, F.blau, 1.4);
+          iso(ko.vs1, ko.vs2, F.grau, 1.8, [5, 4]);
+          iso(ko.vs2, ko.vg, F.rot, 1.4);
+          g.teil("schleife", { x: X(ko.vl), y: Y(Pv(ko.vs2, tr)), b: X(ko.vg) - X(ko.vl), h: Math.max(12, Y(Math.max(0, Pv(ko.vs1, tr))) - Y(Pv(ko.vs2, tr))) });
+        }
+        iso(0.36, ko.vl, F.blau, 3);
+        iso(ko.vg, VB[1], F.rot, 3);
+        g.linie(X(ko.vl), Y(ko.ps), X(ko.vg), Y(ko.ps), F.gruen, 3);
+        if (g.ab(5) && zwei) {
+          // Lever rule: the arm on the liquid's side measures the share of the gas, and the other way round.
+          g.linie(X(ko.vl), Y(ko.ps), X(v), Y(ko.ps), F.rot, 5);
+          g.linie(X(v), Y(ko.ps), X(ko.vg), Y(ko.ps), F.blau, 5);
+          if (X(v) - X(ko.vl) > 26) {
+            marke(["x", "g"], (X(ko.vl) + X(v)) / 2, Y(ko.ps) - 9, { farbe: F.rot, fett: true, bei: "mitte", hof: true });
+          }
+          if (X(ko.vg) - X(v) > 26) {
+            marke(["x", "l"], (X(v) + X(ko.vg)) / 2, Y(ko.ps) - 9, { farbe: F.blau, fett: true, bei: "mitte", hof: true });
+          }
+          g.teil("hebel", { x: X(ko.vl), y: Y(ko.ps) - 20, b: X(ko.vg) - X(ko.vl), h: 28 });
+        }
+        g.kreis(X(ko.vl), Y(ko.ps), 4.5, F.blau, F.blatt, 1.5);
+        g.kreis(X(ko.vg), Y(ko.ps), 4.5, F.rot, F.blatt, 1.5);
+        marke(["v", "l"], X(ko.vl) + 5, pl.y + pl.h - 7, { farbe: F.blau, fett: true, hof: true });
+        marke(["v", "g"], X(ko.vg) - 5, pl.y + pl.h - 7, { farbe: F.rot, fett: true, bei: "rechts", hof: true });
+        marke(["P", "s"], pl.x + 5, Y(ko.ps) - 6, { farbe: F.gruen, fett: true, hof: true });
+        g.teil("plateau", { x: X(ko.vl), y: Y(ko.ps) - 8, b: X(ko.vg) - X(ko.vl), h: 16 });
+        g.teil("vl", { x: X(ko.vl) - 9, y: Y(ko.ps) - 9, b: 18, h: 18 });
+        g.teil("vg", { x: X(ko.vg) - 9, y: Y(ko.ps) - 9, b: 18, h: 18 });
+      }
+      if (g.ab(6)) {
+        g.kreis(X(1), Y(1), 5, F.violett, F.blatt, 1.5);
+        g.text("kritischer Punkt", X(1) + 9, Y(1) - 9, { groesse: 12, farbe: F.violett, fett: true, hof: true });
+        g.teil("kritischer-punkt", { x: X(1) - 10, y: Y(1) - 10, b: 20, h: 20 });
+      }
+      if (g.ab(2) && ko) {
+        // The legend lies where no isotherm of the slider's range comes: large volume, high pressure.
+        const lx = pl.x + pl.b - 104, ly = pl.y + 12, zeilen = [[F.tinte, 3, null, "stabil"], [F.tinte, 1.4, null, "metastabil"], [F.grau, 1.8, [5, 4], "instabil"]];
+        zeilen.forEach((e, i) => {
+          g.linie(lx, ly + i * 15, lx + 18, ly + i * 15, e[0], e[1], e[2]);
+          g.text(e[3], lx + 24, ly + i * 15, { groesse: 11, farbe: F.grau, grund: "mitte" });
+        });
+        if (g.ab(3)) {
+          g.rechteck(lx, ly + 40, 18, 10, { fuellung: blass(F.ocker, 0.42), rand: F.ocker });
+          g.text("gleiche Flächen", lx + 24, ly + 45, { groesse: 11, farbe: F.ocker, fett: true, grund: "mitte" });
+        }
+      }
+      g.linie(X(v), Y(P), X(v), pl.y + pl.h, blass(F.grau, 0.9), 1, [3, 3]);
+      g.griff("zustand", X(v), Y(P), {
+        titel: "Volumen ändern: Zustand entlang der Isotherme", farbe: F.tinte, schritt: 8,
+        zieh: (px) => {
+          Bild.stelle({ v: Math.round(klemme(ax.xVon(px), vMin, 3.5) * 100) / 100 });
+        },
+      });
+      g.teil("pv", rPV);
+      g.teil("punkt-pv", { x: X(v) - 11, y: Y(P) - 11, b: 22, h: 22 });
+
+      // ---- mu over P: the same isotherm, read as the molar free enthalpy ----
+      const mf = g.feld(rMu, g.ab(4) ? "Chemisches Potential μ(P)" : "");
+      if (g.ab(4)) {
+        // Below the critical temperature the window is centred on the crossing; else on P = P_kr.
+        const pRef = ko ? ko.ps : 1, vRef = ko ? ko.vl : wurzel((vv) => Pv(vv, tr) - 1, 1 / 3 + 1e-9, 60), muRef = mu(vRef, tr);
+        const pa = Math.max(0, pRef - 0.47), fenster = [pa, pa + 0.7];
+        const marken = [];
+        for (let m = Math.ceil(fenster[0] / 0.1 - 1e-9) * 0.1; m <= fenster[1] + 1e-9; m += 0.1) {
+          marken.push(Math.round(m * 10) / 10);
+        }
+        const am = g.achsen(mf, { x: fenster, y: [-0.35, 0.35], links: 38, unten: 30, xMarken: marken, yMarken: [-0.2, 0, 0.2] });
+        const pm = am.p;
+        marke(["P / P", "kr"], pm.x + pm.b, pm.y + pm.h + 27, { farbe: F.grau, kursiv: true, bei: "rechts" });
+        marke(ko ? ["μ − μ(P", "s", ")"] : ["μ − μ(P", "kr", ")"], pm.x + 6, pm.y + 11, { farbe: F.grau, kursiv: true, hof: true });
+        // A branch as a point list along v; equal factors in v keep the far gas branch smooth.
+        const liste = (a, b) => {
+          const reihe = [];
+          for (let i = 0; i <= 80; i++) {
+            const vv = a * Math.pow(b / a, i / 80);
+            reihe.push([am.X(Pv(vv, tr)), am.Y(mu(vv, tr) - muRef)]);
+          }
+          return reihe;
+        };
+        const ast = (a, b, farbe, breite, strich) => g.ausschnitt(pm, () => g.zug(liste(a, b), farbe, breite, { strich: strich }));
+        if (!ko) {
+          ast(0.36, 60, F.violett, 3);
+        } else {
+          g.linie(am.X(ko.ps), pm.y, am.X(ko.ps), pm.y + pm.h, blass(F.gruen, 0.8), 1.2, [4, 4]);
+          marke(["P", "s"], am.X(ko.ps) + 5, pm.y + pm.h - 7, { farbe: F.gruen, fett: true, hof: true });
+          // The loop as an area: everything in it lies above the lowest branch, so it is never the equilibrium.
+          g.ausschnitt(pm, () => g.zug(liste(ko.vl, ko.vg), null, 0, { fuellung: blass(F.grau, 0.16), zu: true }));
+          ast(ko.vs1, ko.vs2, F.grau, 1.8, [5, 4]);
+          ast(ko.vl, ko.vs1, F.blau, 1.4);
+          ast(ko.vs2, ko.vg, F.rot, 1.4);
+          ast(0.36, ko.vl, F.blau, 3);
+          ast(ko.vg, 60, F.rot, 3);
+          g.text("flüssig", am.X(ko.ps + 0.14), am.Y(mu(wurzel((vv) => Pv(vv, tr) - ko.ps - 0.14, 1 / 3 + 1e-9, ko.vl), tr) - muRef) + 18, { groesse: 12, farbe: F.blau, fett: true, hof: true });
+          g.text("Gas", am.X(Pv(wurzel((vv) => mu(vv, tr) - muRef + 0.24, ko.vg, 60), tr)) + 9, am.Y(-0.24) + 4, { groesse: 12, farbe: F.rot, fett: true, hof: true });
+          g.kreis(am.X(ko.ps), am.Y(0), 7, null, F.gruen, 2.5);
+          g.teil("mu-kreuzung", { x: am.X(ko.ps) - 10, y: am.Y(0) - 10, b: 20, h: 20 });
+          g.teil("mu-schleife", { x: am.X(Math.max(fenster[0], Pv(ko.vs1, tr))), y: am.Y(mu(ko.vs2, tr) - muRef), b: am.X(Pv(ko.vs2, tr)) - am.X(Math.max(fenster[0], Pv(ko.vs1, tr))), h: am.Y(mu(ko.vs1, tr) - muRef) - am.Y(mu(ko.vs2, tr) - muRef) });
+        }
+        const muJetzt = (zwei ? mu(ko.vl, tr) : mu(v, tr)) - muRef;
+        if (P >= fenster[0] && P <= fenster[1] && Math.abs(muJetzt) <= 0.35) {
+          g.kreis(am.X(P), am.Y(muJetzt), 6.5, F.tinte, F.blatt, 2);
+          g.teil("punkt-mu", { x: am.X(P) - 11, y: am.Y(muJetzt) - 11, b: 22, h: 22 });
+        } else {
+          // Outside the window: an arrow on the frame, where the state's branch leaves it.
+          const hin = P > pRef ? 1 : -1;
+          let vRand = v;
+          for (let i = 0; i < 200; i++) {
+            const pp = Pv(vRand, tr), mm = mu(vRand, tr) - muRef;
+            if (pp >= fenster[0] && pp <= fenster[1] && Math.abs(mm) <= 0.35) {
+              break;
+            }
+            vRand *= hin > 0 ? 1.004 : 0.985;
+          }
+          const xr2 = klemme(am.X(Pv(vRand, tr)), pm.x + 10, pm.x + pm.b - 10), yr2 = klemme(am.Y(mu(vRand, tr) - muRef), pm.y + 10, pm.y + pm.h - 10);
+          const wx = hin * 0.55, wy = -hin * 0.83;
+          g.pfeil(xr2 - wx * 22, yr2 - wy * 22, xr2, yr2, F.tinte, 3, 10);
+          g.teil("punkt-mu", { x: xr2 - 14, y: yr2 - 14, b: 28, h: 28 });
+        }
+        g.teil("mu", rMu);
+      }
+
+      // ---- phase diagram: the state moves up and down the line T = const ----
+      if (rPT) {
+        const tf = g.feld(rPT, g.ab(6) ? "Phasendiagramm P(T)" : "");
+        if (g.ab(6)) {
+          const at = g.achsen(tf, { x: [0.8, 1.2], y: PB, links: 38, unten: 30, xMarken: [0.8, 0.9, 1, 1.1, 1.2], yMarken: [0, 0.5, 1, 1.5] });
+          const pt = at.p;
+          marke(["T / T", "kr"], pt.x + pt.b, pt.y + pt.h + 27, { farbe: F.grau, kursiv: true, bei: "rechts" });
+          marke(["P / P", "kr"], pt.x + 6, pt.y + 11, { farbe: F.grau, kursiv: true, hof: true });
+          g.linie(at.X(tr), pt.y, at.X(tr), pt.y + pt.h, blass(F.grau, 0.9), 1, [3, 3]);
+          g.zug(TAFEL.map((e) => [at.X(e.T), at.Y(e.ps)]).concat([[at.X(1), at.Y(1)]]), F.gruen, 3);
+          g.text("flüssig", at.X(0.815), at.Y(1.3), { groesse: 12, farbe: F.blau, fett: true });
+          g.text("Gas", at.X(0.96), at.Y(0.3), { groesse: 12, farbe: F.rot, fett: true });
+          g.text("überkritisch", at.X(1.19), at.Y(1.3), { groesse: 12, farbe: F.violett, fett: true, bei: "rechts" });
+          g.kreis(at.X(1), at.Y(1), 5, F.violett, F.blatt, 1.5);
+          if (ko) {
+            // Clausius-Clapeyron: the slope of the line from the jumps of entropy and volume.
+            const ds = Math.log((3 * ko.vg - 1) / (3 * ko.vl - 1)), m = ((8 / 3) * ds) / (ko.vg - ko.vl), e = 0.11;
+            g.ausschnitt(pt, () => g.linie(at.X(tr - e), at.Y(ko.ps - m * e), at.X(tr + e), at.Y(ko.ps + m * e), F.tinte, 1.2));
+            g.teil("koexistenz-steigung", { x: at.X(tr) - 20, y: at.Y(ko.ps) - 20, b: 40, h: 40 });
+          }
+          g.kreis(at.X(tr), at.Y(P), 6.5, F.tinte, F.blatt, 2);
+          g.teil("phasendiagramm", rPT);
+          g.teil("koexistenzlinie", { x: at.X(0.85), y: at.Y(1), b: at.X(1) - at.X(0.85), h: at.Y(0.5) - at.Y(1) });
+          g.teil("punkt-pt", { x: at.X(tr) - 11, y: at.Y(P) - 11, b: 22, h: 22 });
+        }
+      }
+
+      // ---- formula and numbers ----
+      const tex = (f, s) => "\\textcolor{" + f + "}{" + s + "}";
+      if (!ko) {
+        Bild.formel("#formel", "\\frac{P}{P_{kr}} = \\frac{8\\,T/T_{kr}}{3\\,v/v_{kr} - 1} - \\frac{3}{(v/v_{kr})^2} = \\frac{8\\cdot " + zahlTex(tr) + "}{3\\cdot " + zahlTex(v) + " - 1} - \\frac{3}{" + zahlTex(v) + "^2} = " + zahlTex(P));
+      } else if (g.ab(5) && zwei) {
+        Bild.formel("#formel", tex(F.rot, "x_g") + " = \\frac{v - " + tex(F.blau, "v_l") + "}{" + tex(F.rot, "v_g") + " - " + tex(F.blau, "v_l") + "} = \\frac{" + zahlTex(v) + " - " + tex(F.blau, zahlTex(ko.vl)) + "}{"
+          + tex(F.rot, zahlTex(ko.vg)) + " - " + tex(F.blau, zahlTex(ko.vl)) + "} = " + tex(F.rot, zahlTex(xg)) + ",\\quad " + tex(F.blau, "x_l") + " = " + tex(F.blau, zahlTex(1 - xg)));
+      } else {
+        Bild.formel("#formel", "\\int_{" + tex(F.blau, "v_l") + "}^{" + tex(F.rot, "v_g") + "} P\\,\\mathrm{d}v = " + tex(F.gruen, "P_s") + "\\,(" + tex(F.rot, "v_g") + " - " + tex(F.blau, "v_l") + "):\\quad "
+          + zahlTex(stamm(ko.vg, tr) - stamm(ko.vl, tr), 3) + " = " + tex(F.gruen, zahlTex(ko.ps, 3)) + "\\cdot(" + tex(F.rot, zahlTex(ko.vg, 3)) + " - " + tex(F.blau, zahlTex(ko.vl, 3)) + ")");
+      }
+      if (ko) {
+        const ds = Math.log((3 * ko.vg - 1) / (3 * ko.vl - 1));
+        Bild.text("#wert-koexistenz", "Koexistenz bei P = " + zahl(ko.ps, 3) + ": Flüssigkeit mit v = " + zahl(ko.vl, 3) + ", Gas mit v = " + zahl(ko.vg, 3));
+        Bild.text("#wert-flaechen", "Beide Flächen: " + zahl(ko.flaeche, 3));
+        Bild.text("#wert-steigung", "Latente Wärme T·Δs = " + zahl(tr * ds) + " R·Tkr, Steigung der Koexistenzlinie Δs/Δv = " + zahl(((8 / 3) * ds) / (ko.vg - ko.vl)));
+      } else {
+        Bild.text("#wert-koexistenz", tr > 1.0001 ? "Über der kritischen Temperatur: keine Schleife, nur ein Fluid" : "Kritische Isotherme: Wendepunkt mit waagrechter Tangente bei v = 1, P = 1");
+        Bild.text("#wert-flaechen", "");
+        Bild.text("#wert-steigung", "Die Koexistenzlinie endet im kritischen Punkt");
+      }
+    },
+  });
+
+  Erklaer.regler("t", { titel: "$T/T_{kr}$", von: 0.85, bis: 1.15, wert: 0.9, schritt: 0.01 }, (w) => {
+    tr = w;
+    bild.neu();
+  });
+  Erklaer.regler("v", { titel: "$v/v_{kr}$", von: 0.5, bis: 3.5, wert: 1.5, schritt: 0.01 }, (w) => {
+    vr = w;
+    bild.neu();
+  });
+</script>

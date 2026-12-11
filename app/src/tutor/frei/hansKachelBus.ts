@@ -168,8 +168,7 @@ export const hansKachelBus = {
   ) {
     const { key, s } = hole(opts?.kontext);
     const neuIndex = index === undefined ? s.index : begrenze(index, s.kacheln.length);
-    const standardLabel =
-      key === "dateien" ? "PDF / Dokument" : key === "tutor" ? "Lektion / Übung" : key;
+    const standardLabel = key === "dateien" ? "PDF / Dokument" : undefined;
     setze(key, {
       ...s,
       offen: true,

@@ -357,4 +357,23 @@ describe("address #einstellungen/<seite>", () => {
     lektionFenster.schliesse();
     vi.mocked(listen).mockImplementation(async () => () => {});
   });
+
+  it("places button.fokus-ende after <Buehne> in DOM order and above PDF/toolbar layers (#1740)", async () => {
+    await zeige();
+    for (const zielOrt of ["Tutor", "Dateien"] as const) {
+      await klick(zielOrt);
+      await klick("Fokus-Modus");
+      const main = ziel.querySelector("main.hauptbereich")!;
+      const buehne = main.querySelector(".buehne-rahmen")!;
+      const knopf = main.querySelector("button.fokus-ende")!;
+      expect(knopf).not.toBeNull();
+      expect(Boolean(buehne.compareDocumentPosition(knopf) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.fokus-ende")!.click());
+      expect(ziel.querySelector("header.kopfzeile")).not.toBeNull();
+    }
+    const layoutCss = readFileSync("src/layout/layout.css", "utf8");
+    expect(layoutCss).toMatch(/\.fokus-ende\s*\{[^}]*z-index:\s*var\(--z-schwebend\);[^}]*background:\s*var\(--sheet\);/);
+    const probeCss = readFileSync("src/ansichten/probepruefung.css", "utf8");
+    expect(probeCss).toMatch(/\.pdf-flaeche\s*\{[^}]*z-index:\s*var\(--z-grund\);/);
+  });
 });

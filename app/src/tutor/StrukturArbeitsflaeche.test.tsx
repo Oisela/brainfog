@@ -9,6 +9,8 @@ import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
+import { HansKachelBuehne } from "./frei/HansKachelBuehne";
+import { hansKachelBus } from "./frei/hansKachelBus";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
 import { strukturBus, strukturKontextText } from "./strukturBus";
 
@@ -28,24 +30,26 @@ vi.mock("../brett/kacheln/loesungsblatt-pdf", () => ({
 let host: HTMLDivElement;
 let root: Root;
 
-beforeEach(() => {
-  host = document.createElement("div");
-  document.body.appendChild(host);
-  root = createRoot(host);
-  strukturBus.schliesse();
-  tutorBrett.setze(null);
-  vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockResolvedValue(null);
-});
-
-afterEach(async () => {
-  await act(async () => {
-    root.unmount();
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    strukturBus.schliesse();
+    hansKachelBus.zuruecksetzen();
+    tutorBrett.setze(null);
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(null);
   });
-  host.remove();
-  strukturBus.schliesse();
-  tutorBrett.setze(null);
-});
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+    strukturBus.schliesse();
+    hansKachelBus.zuruecksetzen();
+    tutorBrett.setze(null);
+  });
 
 describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsblatt)", () => {
   it("zeigt Spalte 1 als normale Theorie-Spalte und Spalte 2 als echtes Lösungsblatt mit stufenweisem Aufdecken", async () => {
@@ -384,5 +388,112 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(sfPos).toBeGreaterThan(cwPos);
 
     expect(werkstattCss).toMatch(/\.brett-el\.brett-rechnung\.cw-rechnung-wrap\s*\{[^}]*position:\s*relative/);
+  });
+
+  it("hält verstecktes PDF-<canvas hidden> im Lösungsblatt komplett auf display: none (#1694)", () => {
+    const strukturCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    const loesungsblattCss = readFileSync(resolve(__dirname, "../brett/kacheln/loesungsblatt.css"), "utf8");
+    const style = document.createElement("style");
+    style.textContent = `[hidden] { display: none; } ${loesungsblattCss} ${strukturCss}`;
+    document.head.appendChild(style);
+    try {
+      const box = document.createElement("div");
+      box.className = "lb-angabe-bild sf-lb-ausschnitt";
+      const hiddenCanvas = document.createElement("canvas");
+      hiddenCanvas.hidden = true;
+      const visibleCanvas = document.createElement("canvas");
+      box.append(hiddenCanvas, visibleCanvas);
+      host.appendChild(box);
+
+      expect(getComputedStyle(hiddenCanvas).display).toBe("none");
+      expect(getComputedStyle(visibleCanvas).display).toBe("block");
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("spoilert das Ergebnis von Aufgabe 1a nicht in der sichtbaren Schritt-3-Überschrift (#1695)", async () => {
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+        />,
+      );
+    });
+    const karte = host.querySelector('[data-testid="uebung-loesungsblatt-1a"]')!;
+    const ueberschriften = [...karte.querySelectorAll(".lb-ueberschrift")].map((el) => el.textContent ?? "");
+    expect(ueberschriften.some((t) => t === "3. Ergebnis")).toBe(true);
+    expect(ueberschriften.join(" ")).not.toMatch(/56[,.]7|33[,.]3|Probe:/);
+  });
+
+  it("übernimmt Sinus-Kachel samt Reglerwert und MC-Kachel originalgetreu und zeigt sie auf dem Übersichts-Whiteboard (#1705)", async () => {
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+
+    const renderBeides = () =>
+      act(async () => {
+        root.render(
+          <>
+            <StrukturArbeitsflaeche stand={strukturBus.stand()} />
+            <HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />
+          </>,
+        );
+      });
+
+    await renderBeides();
+
+    // 1. Kachel 1/5 (Sinus): Amplitude auf 2.2 stellen -> ↓ In Lektion
+    const buehne = () => host.querySelector<HTMLElement>('[data-testid="hans-kachel-buehne"]')!;
+    const ampRegler = buehne().querySelectorAll<HTMLInputElement>('input[type="range"]')[0];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(ampRegler, "2.2");
+      ampRegler.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const inLektionBtn = () =>
+      [...buehne().querySelectorAll<HTMLButtonElement>("button")].find((b) => /In Lektion/.test(b.textContent ?? ""))!;
+    await act(async () => {
+      inLektionBtn().click();
+    });
+
+    // 2. Kachel 5/5 (MC) -> ↓ In Lektion
+    await act(async () => {
+      hansKachelBus.waehle(4, "tutor");
+    });
+    await renderBeides();
+    await act(async () => {
+      inLektionBtn().click();
+    });
+    await renderBeides();
+
+    const karten = [...host.querySelectorAll<HTMLElement>(".sf-karte-uebernommen")];
+    expect(karten).toHaveLength(2);
+
+    // Sinus-Kachel bleibt Sinus (keine gedämpfte Schwingung) und behält A = 2.2
+    expect(karten[0].textContent).toContain("Brechung & Verlauf interaktiv");
+    expect(karten[0].textContent).toContain("2.2");
+    expect(karten[0].textContent).not.toContain("e^{-0,22");
+    expect(karten[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0].value).toBe("2.2");
+
+    // MC-Kachel zeigt echte MC-Frage statt Brewster-Geometrie
+    expect(karten[1].textContent).toContain("Nachfrage · Warum fällt R_p auf 0 %?");
+    expect(karten[1].querySelector('[data-testid="hans-kachel-mc"]')).not.toBeNull();
+    expect(karten[1].textContent).toContain("Warum verschwindet beim Brewster-Winkel nur der p-polarisierte Anteil?");
+    expect(karten[1].textContent).not.toContain("56.3");
+
+    // 3. Übersichts-Whiteboard zählt übernommene Kacheln mit und listet sie als Chips
+    const wbBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übersichts-Whiteboard/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => {
+      wbBtn.click();
+    });
+    await renderBeides();
+
+    const spalte1 = host.querySelector<HTMLElement>('[data-testid="wb-karte-lek-sp-1"]')!;
+    expect(spalte1).not.toBeNull();
+    expect(spalte1.textContent).toContain("6 echte Kacheln · Spalte 1 / 5");
+    expect(spalte1.textContent).toContain("(6 Kacheln)");
+    expect(spalte1.textContent).toContain("Brechung & Verlauf interaktiv");
+    expect(spalte1.textContent).toContain("Nachfrage · Warum fällt R_p auf 0 %?");
   });
 });

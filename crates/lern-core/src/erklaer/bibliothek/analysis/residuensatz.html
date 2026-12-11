@@ -1,0 +1,328 @@
+<!--
+  Residuensatz: geschlossenes Wegintegral über eine Kreislinie γ (positiv orientiert) in der z-Ebene.
+  f hat drei singuläre Punkte: z₁ = −1 (res 1), z₂ = 1 (res −1), z₃ = 2i (res 0,5).
+  Bedienung: Der Lernende zieht den Mittelpunkt des Wegs und einen zweiten Griff auf der Kreislinie
+  (Radius); Maus, Finger oder Pfeiltasten (Umschalt = fein). Ein Punkt läuft den Weg ab; rechts
+  wächst dazu der Wert des Integrals bis zu diesem Punkt als Bahn in der komplexen Ebene. Sie endet
+  bei 2πi · (Summe der Residuen innen), sonst bei 0.
+  Farben (eine Größe, eine Farbe): Weg γ grün; z₁ und sein Beitrag blau, z₂ rot, z₃ ocker; der Wert
+  des ganzen Integrals Tinte; der holomorphe Teil grau.
+  Das Integral wird wirklich aufsummiert (Gauß-Quadratur auf 1200 Wegstücken), nicht aus dem Satz
+  genommen: Der Satz steht als Ring am Ziel, die Zahl daneben ist gerechnet.
+  Schritte: 1 z-Ebene mit singulären Punkten und Weg; 2 laufender Punkt und rechts die Bahn des
+  Integrals (hier vorhersagen lassen, wo sie endet); 3 Ziel 2πi · Σ res und Formel; 4 Zerlegung:
+  Blicklinie und Blickwinkel von jedem singulären Punkt zum laufenden Punkt, rechts der Beitrag
+  jedes Punkts in seiner Farbe; 5 Bilanz als Tabelle und gerechnete Zahl.
+  Gegenfälle (erst fragen, dann stellen): „kein Pol innen“ (Satz von Cauchy: 0), „ein Pol“,
+  „zwei Pole“ (Residuen 1 und −1 heben sich auf), „knapp daneben“ (z₁ liegt gerade außen: den Weg
+  mit dem Griff über den Punkt schieben, der Wert springt von 0 auf 2πi; liegt der Punkt auf dem Weg,
+  ist das Integral nicht definiert), „doppelter Pol“ (1/(z − z₁)²: singulär, aber res = 0).
+  Regler „funktion“: 0 = nur einfache Pole, 1 = dazu der holomorphe Teil z/2 (trägt nichts bei),
+  2 = bei z₁ ein doppelter Pol. „mx“, „my“ Mittelpunkt, „r“ Radius, „tempo“ 0 hält den Punkt an.
+  Sind die Animationen der App aus, steht der Punkt am Ende des Wegs.
+-->
+<h2 class="bild-titel">
+  Residuensatz
+  <span class="bild-unter">$\int_\gamma f(z)\,dz = 2\pi i\sum_n \operatorname{res}_{z_n} f$ über die Punkte innen</span>
+  <span class="bild-faelle" data-schritt="3" data-teil="faelle">
+    <button type="button" data-fall='{"funktion": 0, "mx": 0, "my": -1.2, "r": 0.8}'>kein Pol innen</button>
+    <button type="button" data-fall='{"funktion": 0, "mx": -1, "my": 0, "r": 0.8}'>ein Pol</button>
+    <button type="button" data-fall='{"funktion": 0, "mx": 0, "my": 0, "r": 1.5}'>zwei Pole</button>
+    <button type="button" data-fall='{"funktion": 0, "mx": -1.9, "my": 0, "r": 0.8}'>knapp daneben</button>
+    <button type="button" data-fall='{"funktion": 2, "mx": -1, "my": 0, "r": 0.8}'>doppelter Pol</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="z-Ebene mit drei singulären Punkten und ziehbarem Kreisweg, daneben der laufende Wert des Wegintegrals"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="3" data-teil="formel" id="formel"></span>
+  <span data-schritt="2" data-teil="wert-lauf" id="wert-lauf"></span>
+  <span data-schritt="5" data-teil="wert-numerisch" id="wert-numerisch"></span>
+  <span data-schritt="4" data-teil="wert-warum" id="wert-warum"></span>
+</div>
+<script>
+  const { TAU, blass, zahl, zahlTex, klemme } = Bild;
+  const POLE = [{ x: -1, y: 0, res: 1, name: "z₁", ort: "−1" }, { x: 1, y: 0, res: -1, name: "z₂", ort: "1" }, { x: 0, y: 2, res: 0.5, name: "z₃", ort: "2i" }];
+  // M pieces of the path, each with three Gauss points: enough for a pole 0,02 beside the path.
+  const M = 1200, NAH = 0.02, RASTER = 0.05;
+  const GAUSS = [[-Math.sqrt(0.6), 5 / 9], [0, 8 / 9], [Math.sqrt(0.6), 5 / 9]];
+  const UMLAUF = 9, PAUSE = 2.5;
+  let art = 0, mx = 0, my = 0, rad = 1.5, lauf = 0;
+  // kum[k]: the integral of term k from the start of the path to the end of each piece (re, im);
+  // terms 0 to 2 belong to the poles, term 3 is the holomorphic part. blick[k]: the angle under
+  // which pole k has seen the running point turn so far.
+  let stand = "", kum = [], blick = [], abstand = [0, 0, 0], aufWeg = false;
+
+  const rund = (v) => Math.round(v / RASTER) * RASTER;
+  // The residue of term k: a double pole has none.
+  const res = (k) => (art === 2 && k === 0 ? 0 : POLE[k].res);
+  function glied(k, zr, zi) {
+    if (k === 3) {
+      return art === 1 ? [zr / 2, zi / 2] : [0, 0];
+    }
+    const dr = zr - POLE[k].x, di = zi - POLE[k].y, q = dr * dr + di * di;
+    if (art === 2 && k === 0) {
+      return [(dr * dr - di * di) / (q * q), (-2 * dr * di) / (q * q)];
+    }
+    return [(POLE[k].res * dr) / q, (-POLE[k].res * di) / q];
+  }
+  function rechne() {
+    const neu = art + "|" + mx + "|" + my + "|" + rad;
+    if (neu === stand) {
+      return;
+    }
+    stand = neu;
+    abstand = POLE.map((p) => Math.hypot(p.x - mx, p.y - my));
+    aufWeg = abstand.some((a) => Math.abs(a - rad) < NAH);
+    kum = [0, 1, 2, 3].map(() => new Float64Array(2 * (M + 1)));
+    blick = [0, 1, 2].map(() => new Float64Array(M + 1));
+    const h = TAU / M;
+    const zuletzt = POLE.map((p) => Math.atan2(my - p.y, mx + rad - p.x));
+    for (let j = 0; j < M; j++) {
+      const teil = [0, 0, 0, 0, 0, 0, 0, 0];
+      for (let q = 0; q < 3; q++) {
+        const t = (j + 0.5 + 0.5 * GAUSS[q][0]) * h, gew = 0.5 * h * GAUSS[q][1];
+        const c = Math.cos(t), s = Math.sin(t);
+        // gamma(t) = m + r e^{it}, its derivative is i r e^{it}.
+        const vr = -rad * s, vi = rad * c;
+        for (let k = 0; k < 4; k++) {
+          const f = glied(k, mx + rad * c, my + rad * s);
+          teil[2 * k] += gew * (f[0] * vr - f[1] * vi);
+          teil[2 * k + 1] += gew * (f[0] * vi + f[1] * vr);
+        }
+      }
+      for (let k = 0; k < 4; k++) {
+        kum[k][2 * j + 2] = kum[k][2 * j] + teil[2 * k];
+        kum[k][2 * j + 3] = kum[k][2 * j + 1] + teil[2 * k + 1];
+      }
+      const t1 = (j + 1) * h;
+      for (let k = 0; k < 3; k++) {
+        const a = Math.atan2(my + rad * Math.sin(t1) - POLE[k].y, mx + rad * Math.cos(t1) - POLE[k].x);
+        // Counted on without the jump of atan2 at pi.
+        let d = a - zuletzt[k];
+        d -= TAU * Math.round(d / TAU);
+        blick[k][j + 1] = blick[k][j] + d;
+        zuletzt[k] = a;
+      }
+    }
+  }
+  // Value of a kept row at the place u (in pieces) of the path.
+  const bei = (feld, u, breite, versatz) => {
+    const j = Math.min(M - 1, Math.floor(u)), a = u - j;
+    return feld[breite * j + versatz] * (1 - a) + feld[breite * (j + 1) + versatz] * a;
+  };
+  const komplex = (re, im) => zahl(re) + (im < 0 && zahl(im) !== zahl(0) ? " − " : " + ") + zahl(Math.abs(im)) + " i";
+
+  const bild = Bild.start("#bild", {
+    schritte: 5,
+    tempo: 1,
+    zeichne(g, t, dt) {
+      const F = g.F;
+      rechne();
+      lauf += dt;
+      // One round, then a rest at the end, so the final value can be read.
+      const u = g.still ? M : Math.min(1, (lauf % (UMLAUF + PAUSE)) / UMLAUF) * M;
+      const winkel = (u / M) * TAU;
+      const farbe = [F.blau, F.rot, F.ocker, F.grau];
+      const innen = POLE.map((p, k) => abstand[k] < rad);
+      const summeRes = POLE.reduce((a, p, k) => a + (innen[k] ? res(k) : 0), 0);
+      const ganz = [0, 1].map((v) => kum.reduce((a, f) => a + f[2 * M + v], 0));
+      const jetzt = [0, 1].map((v) => kum.reduce((a, f) => a + bei(f, u, 2, v), 0));
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.62, 0.38], 10, [0.56, 0.44]);
+
+      // ---- z-plane: the singular points and the path ----
+      const e = g.feld(links, "");
+      const s = Math.min(e.b / 7.6, e.h / 5.4);
+      // The view is centred on y = 0,5: the third point lies at 2i.
+      const cx = e.x + e.b / 2, cy = e.y + e.h / 2 + 0.5 * s;
+      const X = (v) => cx + v * s, Y = (v) => cy - v * s;
+      const px = X(mx + rad * Math.cos(winkel)), py = Y(my + rad * Math.sin(winkel));
+      g.ausschnitt(e, () => {
+        for (let i = -6; i <= 6; i++) {
+          g.linie(X(i), e.y, X(i), e.y + e.h, blass(F.linieStark, 0.28), 1);
+          g.linie(e.x, Y(i), e.x + e.b, Y(i), blass(F.linieStark, 0.28), 1);
+          // No numbers at -1 and 1: the two points on the real axis sit there.
+          if (Math.abs(i) >= 2 && Math.abs(i) <= 3) {
+            g.text(zahl(i, 0), X(i), cy + 15, { groesse: 11, farbe: F.grau, bei: "mitte", hof: true });
+          }
+          if (i !== 0 && i >= -2 && i <= 3) {
+            g.text((i === 1 ? "" : i === -1 ? "−" : zahl(i, 0)) + "i", cx - 7, Y(i) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true });
+          }
+        }
+        g.pfeil(e.x, cy, e.x + e.b, cy, F.grau, 1.2, 8);
+        g.pfeil(cx, e.y + e.h, cx, e.y, F.grau, 1.2, 8);
+        // The path: pale as a whole, strong where the point has been.
+        g.kreis(X(mx), Y(my), rad * s, null, g.ab(2) ? blass(F.gruen, 0.5) : F.gruen, 2.4);
+        [0.7, 2.8, 4.9].forEach((a) => g.bogen(X(mx), Y(my), rad * s, -(a - 0.1), -a, blass(F.gruen, 0.9), 2, 8));
+        g.linie(X(mx + rad) - 5, Y(my), X(mx + rad) + 5, Y(my), F.gruen, 2);
+        if (g.ab(2) && winkel > 0.001) {
+          g.bogen(X(mx), Y(my), rad * s, 0, -winkel, F.gruen, 4.5);
+        }
+        if (g.ab(4)) {
+          POLE.forEach((p, k) => {
+            // The line of sight from the point, and how far it has turned since the start.
+            g.linie(X(p.x), Y(p.y), px, py, blass(farbe[k], 0.75), 1.3);
+            const a0 = Math.atan2(my - p.y, mx + rad - p.x), d = bei(blick[k], u, 1, 0);
+            if (Math.abs(d) >= TAU - 0.02) {
+              g.kreis(X(p.x), Y(p.y), 17, null, farbe[k], 2.6);
+            } else if (Math.abs(d) > 0.03) {
+              g.bogen(X(p.x), Y(p.y), 17, -a0, -a0 - d, farbe[k], 2.6, 6);
+            }
+          });
+        }
+        POLE.forEach((p, k) => {
+          // Long enough to look out from under the small handle when the path is centred on the point.
+          g.linie(X(p.x) - 8.5, Y(p.y) - 8.5, X(p.x) + 8.5, Y(p.y) + 8.5, farbe[k], 2.6);
+          g.linie(X(p.x) - 8.5, Y(p.y) + 8.5, X(p.x) + 8.5, Y(p.y) - 8.5, farbe[k], 2.6);
+        });
+        if (g.ab(2)) {
+          g.kreis(px, py, 6, F.tinte, F.blatt, 2);
+        }
+      });
+      POLE.forEach((p, k) => {
+        g.text(p.name, X(p.x) + 11, Y(p.y) - 22, { groesse: 13, farbe: farbe[k], fett: true, hof: true });
+        if (e.h > 240) {
+          g.text(art === 2 && k === 0 ? "doppelt" : "res " + zahl(p.res, p.res % 1 ? 1 : 0), X(p.x) + 29, Y(p.y) - 22, { groesse: 11, farbe: F.grau, hof: true });
+        }
+        g.teil("pol-" + (k + 1), { x: X(p.x) - 11, y: Y(p.y) - 11, b: 22, h: 22 });
+      });
+      g.text("Re z", e.x + e.b - 4, cy - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+      g.text("Im z", cx + 8, e.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+      g.text("z-Ebene: Weg γ um die singulären Punkte", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+      const gx = X(mx + (rad + 0.16) * Math.cos(2.2)), gy = Y(my + (rad + 0.16) * Math.sin(2.2));
+      if (gx > e.x + 8 && gx < e.x + e.b - 8 && gy > e.y + 30 && gy < e.y + e.h - 4) {
+        g.text("γ", gx, gy + 4, { groesse: 14, farbe: F.gruen, fett: true, kursiv: true, bei: "mitte", hof: true });
+      }
+      g.teil("z-ebene", links);
+      g.teil("weg", { x: X(mx - rad), y: Y(my + rad), b: 2 * rad * s, h: 2 * rad * s });
+      if (g.ab(2)) {
+        g.teil("laufpunkt", { x: klemme(px, e.x, e.x + e.b) - 10, y: klemme(py, e.y, e.y + e.h) - 10, b: 20, h: 20 });
+      }
+      // Both handles write into the sliders, so the tutor reads and sets the same path.
+      g.griff("mitte", X(mx), Y(my), {
+        titel: "Mittelpunkt des Wegs ziehen",
+        farbe: F.gruen,
+        klein: true,
+        schritt: 0.2 * s,
+        zieh: (qx, qy) => Bild.stelle({ mx: klemme(rund((qx - cx) / s), -3, 3), my: klemme(rund((cy - qy) / s), -1.5, 2.5) }),
+      });
+      g.griff("radius", X(mx + rad * Math.SQRT1_2), Y(my - rad * Math.SQRT1_2), {
+        titel: "Radius des Wegs ziehen",
+        farbe: F.gruen,
+        klein: true,
+        schritt: 0.2 * s,
+        zieh: (qx, qy) => Bild.stelle({ r: klemme(rund(Math.hypot((qx - cx) / s - mx, (cy - qy) / s - my)), 0.3, 2) }),
+      });
+
+      // ---- the value of the integral up to the running point, as a track ----
+      const th = klemme(rechts.h * 0.27, 112, 146);
+      const [rOben, rUnten] = g.schmal ? g.spalten(rechts, [1, 1.2], 8) : g.zeilen(rechts, [rechts.h - 8 - th, th], 8);
+      const w = g.feld(rOben, "");
+      if (g.ab(2)) {
+        // Imaginary part from -8 to 11: room for the sums -1 to 1,5 of the residues, times 2 pi.
+        const s2 = w.h / 19, bx = w.x + w.b / 2, by = w.y + w.h / 2 + 1.5 * s2;
+        const U = (v) => bx + v * s2, V = (v) => by - v * s2;
+        const spur = (k, bis, farb, breite) => {
+          const punkte = [];
+          for (let j = 0; j <= bis; j += 2) {
+            punkte.push(k < 0 ? [U(kum[0][2 * j] + kum[1][2 * j] + kum[2][2 * j] + kum[3][2 * j]), V(kum[0][2 * j + 1] + kum[1][2 * j + 1] + kum[2][2 * j + 1] + kum[3][2 * j + 1])]
+              : [U(kum[k][2 * j]), V(kum[k][2 * j + 1])]);
+          }
+          g.zug(punkte, farb, breite);
+        };
+        g.ausschnitt(w, () => {
+          for (let i = -2; i <= 3; i++) {
+            g.linie(w.x, V(i * Math.PI), w.x + w.b, V(i * Math.PI), blass(F.linieStark, i === 0 ? 0 : 0.4), 1);
+          }
+          g.pfeil(w.x, by, w.x + w.b, by, F.grau, 1.2, 8);
+          g.pfeil(bx, w.y + w.h, bx, w.y, F.grau, 1.2, 8);
+          const namen = { "-2": "−2πi", "-1": "−πi", 1: "πi", 2: "2πi", 3: "3πi" };
+          Object.keys(namen).forEach((i) => g.text(namen[i], bx - 7, V(i * Math.PI) + 4, { groesse: 11, farbe: F.grau, bei: "rechts", hof: true }));
+          if (!aufWeg) {
+            spur(-1, M, blass(F.tinte, 0.22), 1.6);
+            if (g.ab(4)) {
+              for (let k = 3; k >= 0; k--) {
+                if (k < 3 || art === 1) {
+                  spur(k, Math.floor(u), farbe[k], 1.5);
+                }
+              }
+            }
+            spur(-1, Math.floor(u), F.tinte, 2.8);
+            if (g.ab(3)) {
+              g.kreis(U(0), V(TAU * summeRes), 9, null, F.tinte, 2);
+            }
+            g.kreis(U(jetzt[0]), V(jetzt[1]), 6, F.tinte, F.blatt, 2);
+          }
+        });
+        g.text("Re", w.x + w.b - 4, by - 8, { groesse: 12, farbe: F.grau, kursiv: true, bei: "rechts", hof: true });
+        g.text("Im", bx + 8, w.y + 12, { groesse: 12, farbe: F.grau, kursiv: true, hof: true });
+        g.text("Wert des Integrals", rOben.x + 12, rOben.y + 20, { groesse: 12, farbe: F.grau, fett: true, hof: true });
+        if (aufWeg) {
+          g.text("nicht definiert: Punkt auf dem Weg", w.x + w.b / 2, w.y + w.h - 12, { groesse: 12, farbe: F.tinte, bei: "mitte", hof: true });
+        } else if (g.ab(3)) {
+          g.text("Ziel: 2πi · " + zahl(summeRes, summeRes % 1 ? 1 : 0), U(0) + 15, V(TAU * summeRes) + (summeRes === 0 ? 17 : 4), { groesse: 12, farbe: F.tinte, fett: true, hof: true });
+          g.teil("ziel", { x: U(0) - 11, y: V(TAU * summeRes) - 11, b: 22, h: 22 });
+        }
+        g.teil("wert-bahn", rOben);
+      }
+
+      // ---- the balance: which points lie inside, and what each one gives ----
+      const tb = g.feld(rUnten, g.ab(5) ? "Bilanz" : "");
+      if (g.ab(5)) {
+        const gr = tb.b < 300 ? 11 : 12, zh = klemme(tb.h / 4, 14, 22);
+        const sp = [tb.x + 2, tb.x + tb.b * 0.24, tb.x + tb.b * 0.53, tb.x + tb.b * 0.78];
+        POLE.forEach((p, k) => {
+          const y = tb.y + zh * (k + 0.7), r = res(k), nah = Math.abs(abstand[k] - rad) < NAH;
+          g.text(p.name + " = " + p.ort, sp[0], y, { groesse: gr, farbe: farbe[k], fett: true });
+          g.text("res " + zahl(r, r % 1 ? 1 : 0) + (art === 2 && k === 0 ? " (doppelt)" : ""), sp[1], y, { groesse: gr, farbe: farbe[k] });
+          g.text(nah ? "auf dem Weg" : innen[k] ? "innen" : "außen", sp[2], y, { groesse: gr, farbe: nah || innen[k] ? F.tinte : F.grau, fett: innen[k] && !nah });
+          g.text(nah ? "–" : innen[k] ? "2πi · " + zahl(r, r % 1 ? 1 : 0) : "0", sp[3], y, { groesse: gr, farbe: innen[k] && !nah ? farbe[k] : F.grau });
+        });
+        const y = tb.y + zh * 3.75;
+        g.linie(tb.x, y - zh * 0.75, tb.x + tb.b, y - zh * 0.75, F.linieStark, 1);
+        g.text(aufWeg ? "Summe nicht definiert" : "Summe der Residuen innen: " + zahl(summeRes, summeRes % 1 ? 1 : 0), sp[0], y, { groesse: gr, farbe: F.tinte, fett: true });
+        if (!aufWeg) {
+          g.text(summeRes === 0 ? "0" : zahl(TAU * summeRes) + " i", sp[3], y, { groesse: gr, farbe: F.tinte, fett: true });
+        }
+        g.teil("bilanz", rUnten);
+      }
+
+      // ---- the theorem with the residues of the points inside ----
+      const C = (f, t2) => "\\textcolor{" + f + "}{" + t2 + "}";
+      const drin = [0, 1, 2].filter((k) => innen[k]);
+      if (aufWeg) {
+        Bild.formel("#formel", "\\int_\\gamma f(z)\\,dz \\text{ ist nicht definiert: ein singulärer Punkt liegt auf dem Weg}");
+      } else if (!drin.length) {
+        Bild.formel("#formel", "\\int_\\gamma f(z)\\,dz = 0 \\quad \\text{(innen kein singulärer Punkt: Satz von Cauchy)}");
+      } else {
+        const zahlR = (k) => (res(k) < 0 ? "(" : "") + zahlTex(res(k), res(k) % 1 ? 1 : 0) + (res(k) < 0 ? ")" : "");
+        Bild.formel("#formel", "\\int_\\gamma f(z)\\,dz = 2\\pi i\\,\\bigl(" + drin.map((k) => C(farbe[k], "\\operatorname{res}_{z_" + (k + 1) + "}f")).join(" + ") + "\\bigr) = 2\\pi i\\,\\bigl("
+          + drin.map((k) => C(farbe[k], zahlR(k))).join(" + ") + "\\bigr) = " + (summeRes === 0 ? "0" : zahlTex(TAU * summeRes) + "\\,i"));
+      }
+      Bild.text("#wert-lauf", aufWeg ? "" : "Bis hier (" + zahl((u / M) * 100, 0) + " % des Wegs): " + komplex(jetzt[0], jetzt[1]));
+      Bild.text("#wert-numerisch", aufWeg ? "" : "Aufsummiert über den ganzen Weg: " + komplex(ganz[0], ganz[1]));
+      Bild.text("#wert-warum", art === 1 ? "Der holomorphe Teil z/2 (grau) läuft eine geschlossene Schleife: Beitrag 0"
+        : art === 2 ? "Doppelter Pol z₁: f ist dort singulär, aber die Bahn schließt sich, res = 0"
+        : "Punkt innen: sein Blickwinkel wächst um 2π. Punkt außen: er kehrt auf 0 zurück");
+    },
+  });
+
+  Bild.wahl("funktion", { titel: "$f$", stufen: ["einfach", "mit z/2", "doppelt"] }, (i) => {
+    art = i;
+    bild.neu();
+  });
+  Erklaer.regler("mx", { titel: "Mitte Re", von: -3, bis: 3, wert: mx, schritt: RASTER }, (v) => {
+    mx = v;
+    bild.neu();
+  });
+  Erklaer.regler("my", { titel: "Mitte Im", von: -1.5, bis: 2.5, wert: my, schritt: RASTER }, (v) => {
+    my = v;
+    bild.neu();
+  });
+  Erklaer.regler("r", { titel: "Radius", von: 0.3, bis: 2, wert: rad, schritt: RASTER }, (v) => {
+    rad = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

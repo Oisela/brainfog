@@ -258,6 +258,23 @@ kbd {
 .stapel > * + * {
   margin-top: var(--s2);
 }
+.zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.zeile-knoepfe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.liste-schlicht {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
 
 /* Small sans label above a block: sentence case, never all caps. */
 .etikett {

@@ -24,8 +24,8 @@ use crate::{lektion, Id, Vault};
 mod tag;
 pub use tag::{
     checkin_abschliessen, checkin_faellig, checkin_vorschau, checkout_abschliessen,
-    checkout_vorschau, dein_tag, fristen, punkt_abhaken, CheckinVorschau, CheckoutVorschau, Frist,
-    FristArt, PunktArt, TagesPunkt,
+    checkout_vorschau, dein_tag, fristen, punkt_abhaken, punkt_abhaken_am, CheckinVorschau,
+    CheckoutVorschau, Frist, FristArt, PunktArt, TagesPunkt,
 };
 
 /// From this many days without a learning session the coach starts at stage 2.

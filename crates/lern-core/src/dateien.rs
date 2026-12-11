@@ -1529,11 +1529,17 @@ fn ist_md(pfad: &str) -> bool {
     pfad.to_lowercase().ends_with(".md")
 }
 
-/// The text of a known Markdown file, as it is: a file without frontmatter stays without.
+fn ist_whiteboard(pfad: &str) -> bool {
+    pfad.to_lowercase().ends_with(".whiteboard")
+}
+
+/// The text of a known Markdown or `.whiteboard` file, as it is: a file without frontmatter stays without.
 pub fn text_lesen(v: &Vault, vault: Id, datei: Id) -> Result<String> {
     let (pfad, rel) = auf_platte(v, vault, datei)?;
-    if !ist_md(&rel) {
-        return Err(abgelehnt(format!("{rel} ist keine Markdown-Datei")));
+    if !ist_md(&rel) && !ist_whiteboard(&rel) {
+        return Err(abgelehnt(format!(
+            "{rel} ist keine Markdown- oder Whiteboard-Datei"
+        )));
     }
     // Not lossy: a file that is not UTF-8 would be damaged by saving it back.
     String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?)
@@ -2706,6 +2712,21 @@ mod tests {
         assert!(text_lesen(&v, id, pdf).is_err());
         assert!(text_schreiben(&v, id, pdf, "pdf", "x").is_err());
         assert_eq!(lies(&v, id, pdf).unwrap(), b"pdf");
+
+        // `.whiteboard` pointer files are readable via `text_lesen` for Explorer preview & double-click (#1691),
+        // while `text_schreiben` remains restricted to Markdown notes.
+        datei(
+            drive.path(),
+            "T3/Whiteboards/Gauß und Coulomb.whiteboard",
+            "{\"brett\":\"B1\",\"schema\":1}\n",
+        );
+        einlesen(&v, id).unwrap();
+        let wb = nach_pfad(&v, id)["T3/Whiteboards/Gauß und Coulomb.whiteboard"].kennung;
+        assert_eq!(
+            text_lesen(&v, id, wb).unwrap(),
+            "{\"brett\":\"B1\",\"schema\":1}\n"
+        );
+        assert!(text_schreiben(&v, id, wb, "{\"brett\":\"B1\",\"schema\":1}\n", "{}").is_err());
 
         let neu = notiz_anlegen(&v, id, "leer/tief/Idee.md").unwrap();
         assert_eq!(nach_pfad(&v, id)["leer/tief/Idee.md"].kennung, neu);

@@ -993,7 +993,13 @@ fn thema_aus_quellen(vault: &Vault, w: &LektionWunsch) -> Result<String> {
     Ok(teile.join("; "))
 }
 
-/// The file of a fixed ID on this device: its path in its Datei-Vault and where it lies.
+/// The file identifier stored in a [`Quelle`]: fixed Datei-Vault ULID or PDF source path.
+pub(super) fn quelle_ort(q: &Quelle) -> Option<&str> {
+    q.datei.as_deref().or(q.pdf.as_deref())
+}
+
+/// The file of a fixed ID on this device: its path in its Datei-Vault and where it lies,
+/// or a matching vault PDF in `quellen/dateien/` / PDF folders when `id` names a `.pdf`.
 pub(super) fn datei_von(vault: &Vault, id: &str) -> Result<Option<(String, std::path::PathBuf)>> {
     for dv in dateien::vaults(vault)? {
         let Some(wurzel) = dv.pfad.clone() else {
@@ -1005,6 +1011,14 @@ pub(super) fn datei_von(vault: &Vault, id: &str) -> Result<Option<(String, std::
         {
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             return Ok(Some((d.pfad, ort)));
+        }
+    }
+    if id.to_lowercase().ends_with(".pdf") {
+        if let Some(f) = crate::pdf::fund(vault, id)? {
+            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+            if !crate::steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
+                return Ok(Some((f.quelle, f.pfad)));
+            }
         }
     }
     Ok(None)
@@ -2469,7 +2483,7 @@ fn mit_skriptum(
     let zu = zuletzt_gezeigt(vault, brett, &l.plan)?.is_some()
         && buehne::zustand_frisch(vault, jetzt).is_some_and(|z| z.pdf.is_none());
     if zu {
-        for id in l.quellen.iter().filter_map(|q| q.datei.as_deref()) {
+        for id in l.quellen.iter().filter_map(quelle_ort) {
             if let Some((pfad, _)) = datei_von(vault, id)? {
                 *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
             }
@@ -2528,7 +2542,7 @@ fn stelle(
 ) -> Result<Option<(String, Quelle, Option<String>)>> {
     let mut pdf = None;
     for q in &l.quellen {
-        let Some(id) = q.datei.as_deref() else {
+        let Some(id) = quelle_ort(q) else {
             continue;
         };
         if let Some((pfad, _)) =
@@ -2583,9 +2597,9 @@ fn stelle(
         pfad,
         Quelle {
             datei: q.datei.clone(),
+            pdf: q.pdf.clone(),
             seite: Some(x.seite),
             abschnitt: q.abschnitt.clone(),
-            ..Quelle::default()
         },
         zeile,
     )))
@@ -2644,10 +2658,10 @@ fn zuletzt_gezeigt(vault: &Vault, brett: &str, plan: &str) -> Result<Option<(Str
     else {
         return Ok(None);
     };
-    let (Some(id), Some(seite)) = (q.datei, q.seite) else {
+    let (Some(id), Some(seite)) = (quelle_ort(&q), q.seite) else {
         return Ok(None);
     };
-    Ok(datei_von(vault, &id)?.map(|(pfad, _)| (pfad, seite)))
+    Ok(datei_von(vault, id)?.map(|(pfad, _)| (pfad, seite)))
 }
 
 /// Characters of the line framed in the script; a mark has at most 300 (`buehne`).
@@ -3297,7 +3311,7 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
     }
     let mut namen = Vec::new();
     for q in &l.quellen {
-        let Some(id) = q.datei.as_deref() else {
+        let Some(id) = quelle_ort(q) else {
             continue;
         };
         let pfad = datei_von(vault, id)?.map(|(p, _)| p);
@@ -3312,9 +3326,12 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
             .abschnitt
             .as_deref()
             .map_or(String::new(), |a| format!(", daraus: {a}"));
-        auftrag.push_str(&format!(
-            "\nQuelle {name}{was} (lesen: `datei_lesen` mit `datei` {id}{zeigen})."
-        ));
+        let lesen = if q.datei.is_some() {
+            format!("`datei_lesen` mit `datei` {id}")
+        } else {
+            format!("`lies` mit `quelle` {id}")
+        };
+        auftrag.push_str(&format!("\nQuelle {name}{was} (lesen: {lesen}{zeigen})."));
         namen.push(name);
     }
     // Free mode has no Go: the board and its name are there already.

@@ -863,6 +863,7 @@
     grid-column: 2;
     grid-row: 2;
     min-height: 0;
+    overflow: hidden;
     justify-content: flex-end;
     padding: 0;
     background: var(--sheet);
@@ -904,11 +905,17 @@
   /* Too narrow for figure, field and buttons in one row: Hans sits above, the field gets the whole
      width so its hint stays readable, the buttons go below it with their full names. */
   .shell:has(> .hans-unten.hans-seite) .hans-leiste {
+    flex: none;
     width: 100%;
     flex-wrap: wrap;
     border: 0;
     border-top: 1px solid var(--rule);
     border-radius: 0;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-zahnrad {
+    min-width: min(22rem, calc(100% - 2 * var(--s3)));
+    max-width: calc(100% - 2 * var(--s3));
+    right: var(--s3);
   }
   .shell:has(> .hans-unten.hans-seite) .hans-rechts {
     flex-basis: 100%;
@@ -948,6 +955,7 @@
     border-radius: 0;
   }
   .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf {
+    flex: none;
     padding-left: calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
   }
   .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt {
@@ -959,16 +967,16 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -5px;
+  left: 0;
   z-index: var(--z-inhalt);
-  width: 10px;
+  width: 8px;
   cursor: col-resize;
   touch-action: none;
 }
 .hans-spalte-griff:hover,
 .hans-spalte-griff:focus-visible {
   outline: none;
-  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+  background: linear-gradient(var(--accent), var(--accent)) left / 2px 100% no-repeat;
 }
 .shell:has(> .hans-unten.hans-seite) > .hans-unten {
   position: relative;
@@ -991,7 +999,11 @@
   }
   .hans-links > .hans-spalte-griff {
     left: auto;
-    right: -5px;
+    right: 0;
+  }
+  .hans-links > .hans-spalte-griff:hover,
+  .hans-links > .hans-spalte-griff:focus-visible {
+    background-position: right;
   }
 }
 
@@ -1000,20 +1012,32 @@
 @media (min-width: 1000px) {
   .shell:has(> .hans-unten.hans-seite) .hans-karte {
     flex: 1 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-karte.hans-start {
+    overflow: auto;
   }
   .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt {
     flex: 1 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     overflow-y: auto;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt > * {
+    flex-shrink: 0;
   }
   .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt > :first-child {
     margin-top: auto;
   }
   .hans-spalte-griff {
-    background: linear-gradient(var(--rule), var(--rule)) center / 2px 100% no-repeat;
+    background: linear-gradient(var(--rule), var(--rule)) left / 2px 100% no-repeat;
+  }
+  .hans-links > .hans-spalte-griff {
+    background-position: right;
   }
 }
 
@@ -1118,13 +1142,20 @@
 .hans-kachel-kopf {
   flex: none;
   display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+.hans-kachel-kopf-oben {
+  min-height: var(--knopf-h-klein);
+  padding-left: calc(var(--knopf-h-klein) + var(--s2));
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  min-height: calc(var(--knopf-h-klein) + var(--s2));
-  padding: var(--s2) var(--s2) var(--s2) calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
-  background: var(--sheet);
-  border-bottom: 1px solid var(--rule);
+  flex-wrap: wrap;
 }
 .hans-kachel-titelgruppe {
   min-width: 0;
@@ -1144,7 +1175,9 @@
   white-space: nowrap;
 }
 .hans-kachel-titel {
+  display: block;
   min-width: 0;
+  padding-inline: var(--s1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

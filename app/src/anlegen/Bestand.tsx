@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { tauriAnlegenApi, type AnlegenApi, type FachBestand } from "./api";
 import "./anlegen.css";
 
@@ -48,10 +49,10 @@ export function Bestand({
   async function kopiere() {
     if (!b) return;
     try {
-      await navigator.clipboard.writeText(b.auftrag);
+      await kopiereInZwischenablage(b.auftrag);
       setKopiert("ja");
     } catch {
-      // The text stays selectable; the webview may refuse the clipboard.
+      // The text stays selectable; both Tauri and webview clipboard failed.
       setKopiert("nein");
     }
   }
@@ -68,8 +69,8 @@ export function Bestand({
         <h3>Inhalte über eine KI bauen</h3>
         <p className="klein gedaempft">
           Die App baut aus den Dateien keine Inhalte, das macht eine KI über die MCP-Brücke. Trag den Server unter
-          Einstellungen › MCP ein und gib dort das Schreiben frei. Dann kopier den Auftrag in die KI und häng die PDFs
-          an.
+          Einstellungen › Verbindungen & MCP ein und gib dort das Schreiben frei. Dann kopier den Auftrag in die KI und
+          häng die PDFs an.
         </p>
         <button type="button" onClick={() => void kopiere()}>
           {kopiert === "ja" ? "Kopiert" : "Auftrag kopieren"}

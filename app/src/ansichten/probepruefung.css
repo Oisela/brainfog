@@ -234,6 +234,7 @@
   min-height: 0;
   overflow: auto;
   position: relative;
+  z-index: var(--z-grund);
   padding-bottom: var(--s2);
   background: var(--faint);
 }
@@ -377,11 +378,6 @@
 }
 .limit input {
   width: 6em;
-}
-.liste-schlicht {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 
 /* ---- The parts of the exam: sheets side by side, as many as the window holds ---- */
@@ -770,6 +766,12 @@
   color: var(--pdf-text);
   font-size: var(--t-xs);
   white-space: nowrap;
+}
+button.pdf-notiz-marke:hover,
+button.pdf-notiz-marke:focus-visible {
+  background: color-mix(in srgb, var(--pdf-marke) 85%, var(--pdf-rahmen));
+  border-color: var(--pdf-rahmen);
+  color: var(--pdf-text);
 }
 .pdf-notiz-text {
   position: absolute;

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CortexWerkstatt } from "./CortexWerkstatt";
+import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import * as kalibrierungStore from "./kalibrierungStore";
 import {
   assembleCortexBriefing,
@@ -178,7 +179,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Wer darf was fragen & ändern?");
   });
 
-  it("rendert echte interaktive Erklärkacheln (vorhersage_stopp & regler_aufgabe) im Vorlagen-Katalog", async () => {
+  it("rendert echte interaktive Erklärkacheln inkl. GeometrieSchnittKachel im Vorlagen-Katalog", async () => {
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
@@ -189,9 +190,58 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Bestätigt!");
 
     await klickText(/Grenzfläche & Winkel-Skizze/);
+    const svg = host.querySelector(".cw-vorlage-detail svg.cw-echte-svg")!;
+    expect(svg).toBeTruthy();
+    // GeometrieSchnittKachel nutzt <tspan>-Indizes & deutsche Kommas statt EchteKachelVorschau
+    expect(svg.querySelectorAll("tspan").length).toBeGreaterThan(0);
+    expect(svg.textContent).not.toContain("θ_t");
+    expect(svg.textContent).not.toContain("R_p:");
+    expect(svg.textContent).not.toContain("R_s:");
+    const regler = host.querySelector<HTMLInputElement>('.cw-vorlage-detail .cw-echte-kachel input[type="range"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(regler, "55");
+      regler.dispatchEvent(new Event("input", { bubbles: true }));
+      regler.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector(".cw-vorlage-detail .cw-pille")?.textContent).not.toContain("≈ 90°");
+    await act(async () => {
+      setter.call(regler, "56");
+      regler.dispatchEvent(new Event("input", { bubbles: true }));
+      regler.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector(".cw-vorlage-detail .cw-pille")?.textContent).toContain("≈ 90°");
+  });
+
+  it("prüft Brewster-Toleranz (0,5°), Kommaformat & Indizes auch in EchteKachelVorschau", async () => {
+    await act(async () => {
+      root.render(<EchteKachelVorschau typ="brewster" />);
+    });
+    expect(host.textContent).not.toContain("`regler_aufgabe`");
     expect(host.textContent).toContain("Wert prüfen (Rust-Check)");
+    const svg = host.querySelector("svg.cw-echte-svg")!;
+    expect(svg.querySelectorAll("tspan").length).toBeGreaterThan(0);
+    expect(svg.textContent).not.toContain("θ_t");
+
+    const thetaRegler = host.querySelectorAll<HTMLInputElement>('input[type="range"]')[0];
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(thetaRegler, "55");
+      thetaRegler.dispatchEvent(new Event("input", { bubbles: true }));
+      thetaRegler.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await klickText(/Wert prüfen \(Rust-Check\)/);
     expect(host.textContent).toContain("Zu klein");
+    expect(svg.textContent).not.toContain("Brewster!");
+
+    await act(async () => {
+      setter.call(thetaRegler, "56");
+      thetaRegler.dispatchEvent(new Event("input", { bubbles: true }));
+      thetaRegler.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await klickText(/Wert prüfen \(Rust-Check\)/);
+    expect(host.textContent).toContain("Getroffen");
+    expect(svg.textContent).toContain("≈ 90° (Brewster!)");
   });
 
   it("startet im Admin-A/B-Training bei Confidence < 75 % den Verzweigungs-Verlauf ohne Individuell-Umschalter", async () => {
@@ -200,6 +250,10 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     });
     await klickText(/Admin-A\/B-Training/);
     expect(host.textContent).not.toContain("B · Individuell (Nutzer / Stil");
+    const varianteB = host.querySelectorAll(".cw-ab-karte")[1]!;
+    expect(varianteB.querySelector(".cw-pille")).toBeTruthy();
+    expect(varianteB.querySelectorAll("svg.cw-echte-svg tspan").length).toBeGreaterThan(0);
+    expect(varianteB.textContent).not.toContain("Reflexion R(θ₁)");
     await klickText(/Direktbeschriftung \+ 90°-Marker/);
 
     const slider = host.querySelector<HTMLInputElement>('input[aria-label="Confidence-Level"]')!;

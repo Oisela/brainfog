@@ -110,8 +110,12 @@ pub(super) fn kachel_legen(
         .as_ref()
         .and_then(|b| b.datei.map(|d| d.to_string()))
         .or_else(|| {
-            lauf.as_ref()
-                .and_then(|l| l.quellen.iter().find_map(|q| q.datei.clone()))
+            lauf.as_ref().and_then(|l| {
+                l.quellen
+                    .iter()
+                    .find_map(plan::quelle_ort)
+                    .map(str::to_string)
+            })
         })
         .and_then(|id| plan::datei_von(vault, &id).ok().flatten())
         .map(|(p, _)| p);

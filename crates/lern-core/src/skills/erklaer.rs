@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::{trocken, Klasse, Werkzeug};
 use crate::bretter::MAX_SATZ;
+use crate::erklaer::bibliothek::BIBLIOTHEK;
 use crate::erklaer::vorlagen::VORLAGEN;
 use crate::erklaer::{MAX_BEFEHLE, MAX_DREHBUCH, MAX_FORMELN, MAX_FRAGEN, MAX_NAME};
 
@@ -19,12 +20,16 @@ fn name(was: &str) -> Value {
 }
 
 fn schema_erklaer_vorlagen() -> Value {
-    let keys: Vec<&str> = VORLAGEN.iter().map(|v| v.key).collect();
+    let keys: Vec<&str> = VORLAGEN
+        .iter()
+        .map(|v| v.key)
+        .chain(BIBLIOTHEK.iter().map(|k| k.key))
+        .collect();
     json!({
         "type": "object",
         "properties": {
             "key": {"type": "string", "enum": keys,
-                "description": "mit `key` kommt die ganze Seite dieser Vorlage, ohne nur die Liste"},
+                "description": "mit `key` kommt die ganze Seite dieser Vorlage oder dieser Kachel der Bibliothek, ohne nur die Listen"},
         },
     })
 }
@@ -127,10 +132,13 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "erklaer_vorlagen",
         klasse: Klasse::Lesen,
-        beschreibung: "Die Vorlagen der Erklärkachel: Grundgerüst, Achsen mit Funktion, \
-                       Strahlengang, Feldlinien, Vektoren, 3D. Ohne `key` die Liste mit je einer \
-                       Zeile, mit `key` dazu die ganze Seite. Nimm eine, ändere frei und schick \
-                       sie mit `erklaer_bauen`. Beim Vorbereiten einer Lektion stehen alle schon \
+        beschreibung: "Die Vorlagen der Erklärkachel (Grundgerüst, Achsen mit Funktion, \
+                       Strahlengang, Feldlinien, Vektoren, 3D) und die Bibliothek fertiger \
+                       Kacheln zu einzelnen Themen. Ohne `key` beide Listen mit je einer Zeile, \
+                       mit `key` die ganze Seite einer Vorlage oder einer Kachel der Bibliothek. \
+                       Passt eine fertige Kachel, schick sie unverändert oder angepasst mit \
+                       `erklaer_bauen`; sonst nimm eine Vorlage und ändere frei. Beim Vorbereiten \
+                       einer Lektion stehen die Vorlagen ganz und die Bibliothek als Liste schon \
                        im Auftrag.",
         schema: schema_erklaer_vorlagen,
     },
@@ -259,8 +267,10 @@ mod tests {
             .as_array()
             .unwrap()
             .clone();
-        assert_eq!(keys.len(), VORLAGEN.len());
+        // A key the schema does not name is a page the model cannot ask for.
+        assert_eq!(keys.len(), VORLAGEN.len() + BIBLIOTHEK.len());
         assert_eq!(keys[0], "geruest");
+        assert_eq!(keys[VORLAGEN.len()], BIBLIOTHEK[0].key);
     }
 
     /// Abo and API take their tools from the skills of a free turn: only there the tutor of the

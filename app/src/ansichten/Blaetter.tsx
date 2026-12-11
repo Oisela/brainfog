@@ -15,6 +15,7 @@ import { Formeltext } from "../markdown/Formeltext";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { Bearbeitfeld } from "./Bearbeiten";
 import { abgabeText, nachAufgabe, standWort, uebungWort } from "./blatt-darstellung";
+import { themenNamen, type ThemaKern } from "./faecher-darstellung";
 import { blattZweckSetzen, notationSetzen, uebungZweckSetzen } from "../cortex/fachApi";
 import type { FachZeile } from "../../../typen/FachZeile";
 import type { Zweck } from "../../../typen/Zweck";
@@ -27,6 +28,7 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
 import { BlattUebung } from "../cortex/BlattUebung";
 import "./blatt.css";
+import "./faecher.css";
 
 const STAENDE: readonly TeilStand[] = ["allein", "hilfe", "offen"];
 
@@ -38,6 +40,7 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
   const [meldung, setMeldung] = useState<string | null>(null);
 
   async function zeige(link: string) {
+    setMeldung(null);
     try {
       const s = await pdfStand(link);
       if (s?.vorhanden) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
@@ -57,7 +60,16 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
         </button>
       )}
       {meldung && <p className="klein gedaempft">{meldung}</p>}
-      {pdf && <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />}
+      {pdf && (
+        <div className="blatt-skript-pdf">
+          <div className="blatt-pdf-kopf">
+            <button className="klein" onClick={() => setPdf(null)}>
+              Schließen
+            </button>
+          </div>
+          <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />
+        </div>
+      )}
     </>
   );
 }
@@ -147,6 +159,7 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
 function TeilZeile({
   blatt,
   teil,
+  titelVon,
   onLektion,
   onGeaendert,
   uebung,
@@ -154,6 +167,7 @@ function TeilZeile({
 }: {
   blatt: Blatt;
   teil: BlattTeil;
+  titelVon: ReadonlyMap<string, string>;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung?: boolean;
@@ -205,7 +219,7 @@ function TeilZeile({
         {teil.abgabe && <span className="klein gedaempft">{abgabeText(teil.abgabe, teil.abgabe_ab)}</span>}
         {teil.themen.map((t) => (
           <span key={t} className="chip">
-            {t}
+            {titelVon.get(t.trim().toLowerCase()) ?? t}
           </span>
         ))}
       </span>
@@ -309,12 +323,14 @@ function AufgabenKaestchen({ teile }: { teile: readonly BlattTeil[] }) {
 /** The sheet opened: its deadlines stay editable, its parts carry where they stand. */
 function BlattOffen({
   blatt,
+  titelVon,
   onLektion,
   onGeaendert,
   uebung,
   teil,
 }: {
   blatt: Blatt;
+  titelVon: ReadonlyMap<string, string>;
   onLektion: (lektion: string, titel: string) => void;
   onGeaendert: () => void;
   uebung: { nr: string } | null;
@@ -367,6 +383,7 @@ function BlattOffen({
               key={t.nr === uebung?.nr ? "uebung-" + t.nr : t.nr}
               blatt={blatt}
               teil={t}
+              titelVon={titelVon}
               onLektion={onLektion}
               onGeaendert={onGeaendert}
               uebung={t.nr === uebung?.nr}
@@ -476,6 +493,7 @@ export function BlattNeu({
 /** The sheets of a subject in chapter order, with their existing details below the cards. */
 export function Blaetter({
   blaetter,
+  themen = [],
   kapitel = [{ titel: "", blaetter }],
   offen,
   onOffen,
@@ -484,6 +502,8 @@ export function Blaetter({
   teil,
 }: {
   blaetter: readonly Blatt[];
+  /** Topics of the subject so part chips show readable names instead of raw topic IDs. */
+  themen?: readonly Pick<ThemaKern, "id" | "titel" | "kapitel" | "nr">[];
   kapitel?: readonly { titel: string; blaetter: readonly Blatt[] }[];
   offen: string | null;
   onOffen: (blatt: string | null) => void;
@@ -492,6 +512,7 @@ export function Blaetter({
   /** The part (`nr`) of the open sheet a jump named. */
   teil?: string | null;
 }) {
+  const titelVon = themenNamen(themen);
   return (
     <section className="blaetter" aria-labelledby="blaetter-titel" data-testid="blaetter">
       <h3 id="blaetter-titel">
@@ -510,6 +531,7 @@ export function Blaetter({
               <BlattKachel
                 key={b.id}
                 blatt={b}
+                titelVon={titelVon}
                 offen={offen === b.id}
                 onOffen={() => onOffen(b.id)}
                 onUmschalten={() => onOffen(offen === b.id ? null : b.id)}
@@ -527,6 +549,7 @@ export function Blaetter({
 
 function BlattKachel({
   blatt,
+  titelVon,
   offen,
   onOffen,
   onUmschalten,
@@ -535,6 +558,7 @@ function BlattKachel({
   teil,
 }: {
   blatt: Blatt;
+  titelVon: ReadonlyMap<string, string>;
   offen: boolean;
   onOffen: () => void;
   onUmschalten: () => void;
@@ -583,15 +607,17 @@ function BlattKachel({
     if (!naechste) return;
     const nr = naechste.nr;
     const direkt = () => {
+      setFehler(null);
       setTeilUebung({ nr });
       onOffen();
     };
     const lektion = naechste.lektionen[0];
     if (lektion) {
+      setFehler(null);
       onLektion(lektion, naechste.titel ?? `Teilaufgabe ${nr}`);
       return;
     }
-    const nummer = /^(\d+)([a-z]?)$/i.exec(nr.trim());
+    const nummer = /^(?:\d+\.)?(\d+)([a-z]?)$/i.exec(nr.trim());
     if (link && nummer && Number(nummer[1]) > 0) {
       void aktion(async (signal) => {
         const quelle = await blattDatei(link);
@@ -599,6 +625,17 @@ function BlattKachel({
         if (quelle && /\.(pdf|md)$/i.test(quelle.datei.pfad)) {
           setUebung({
             datei: quelle.datei.kennung,
+            nr,
+            aufgabe: Number(nummer[1]),
+            buchstabe: nummer[2].toLowerCase(),
+          });
+          return;
+        }
+        const s = await pdfStand(link).catch(() => null);
+        if (signal.aborted) return;
+        if (s?.vorhanden && /\.pdf$/i.test(s.datei)) {
+          setUebung({
+            datei: s.datei,
             nr,
             aufgabe: Number(nummer[1]),
             buchstabe: nummer[2].toLowerCase(),
@@ -657,11 +694,22 @@ function BlattKachel({
               })}>PDF</button>
               <button className="klein" disabled={wartet} onClick={() => void aktion(async (signal) => {
                 const quelle = await blattDatei(link);
-                const brett = quelle && await blattWhiteboard(quelle.datei.kennung, signal);
+                const s = quelle ? null : await pdfStand(link).catch(() => null);
+                const ziele = [
+                  ...new Set(
+                    [
+                      quelle?.datei.kennung,
+                      quelle?.datei.pfad,
+                      s?.vorhanden ? s.datei : undefined,
+                      link.split("#", 1)[0].trim(),
+                    ].filter((x): x is string => Boolean(x)),
+                  ),
+                ];
+                const brett = await blattWhiteboard(ziele, signal, blatt.id);
                 if (signal.aborted) return;
                 if (!brett) throw new Error("Zu diesem Blatt gibt es noch kein Übungs-Whiteboard.");
-                const s = await whiteboardOeffnen(brett.id);
-                tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
+                const wb = await whiteboardOeffnen(brett.id);
+                tutorBrett.setze({ art: "brett", brett: wb.id, titel: wb.titel });
                 await freiSteuerung.frisch();
                 if (!signal.aborted) geheZu("tutor");
               })}>Whiteboard</button>
@@ -674,11 +722,13 @@ function BlattKachel({
         {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
       </article>
       {offen && (
-        <BlattOffen blatt={blatt} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
+        <BlattOffen blatt={blatt} titelVon={titelVon} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} />
       )}
       {pdf && (
         <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>
-          <button onClick={() => setPdf(null)}>Schließen</button>
+          <div className="blatt-pdf-kopf">
+            <button onClick={() => setPdf(null)}>Schließen</button>
+          </div>
           <PdfFenster
             datei={pdf.datei}
             seite={pdf.seite}

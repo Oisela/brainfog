@@ -1,0 +1,317 @@
+<!--
+  Wärmeleitungsgleichung (∂/∂t − κ ∂²/∂x²) u(t, x) = 0: eine Anfangsverteilung u₀ zerfließt.
+  Modell (eigene Zahlen): isolierter Stab 0 ≤ x ≤ π (kein Wärmeaustausch an den Enden, ∂u/∂x = 0),
+  u(t, x) = a₀/2 + Σ aₙ(t) cos(nx) mit aₙ(t) = aₙ(0) · e^{−κ n² t}. Die Mode n = 0 (der Mittelwert)
+  klingt nicht ab: die Gesamtwärme ∫ u dx bleibt erhalten, am Ende ist der Stab überall gleich warm.
+  Wärmeleitungskern K(t, x) = e^{−x²/(4κt)} / √(4πκt): eine Gauß-Glocke mit Fläche 1 und Breite
+  σ = √(2κt). u(t, x) ist die Faltung von u₀ mit dem Kern, im Stab mit Spiegelquellen an beiden Enden.
+  Anfang: „Peak“ (schmale Glocke bei x = 1,2, Wärmemenge 0,6), „Stufe“ (links 1, rechts 0),
+  „1 Mode“ (½ + ½ cos(nx)), „2 Moden“ (½ + ¼ cos(x) + ¼ cos(nx)). Der Regler „n“ wählt die Mode,
+  die die Formel zeigt (und bei „1 Mode“, „2 Moden“ die kurze Welle selbst).
+  Zeit: läuft von 0 bis 1,5 (oder bis alles abgeklungen ist), bleibt kurz stehen und beginnt von vorn.
+  Farben (eine Größe, eine Farbe): Temperatur u rot, Moden aₙ blau, Mittelwert (Mode 0) Tinte,
+  Kern K ocker, Breite σ grün, Anfangsverteilung grau gestrichelt.
+  Schritte: 1 u(t, x) über dem Stab, läuft; 2 Balken der Moden aₙ(t) und die gewählte Mode als dünne
+  Kurve; 3 Mittelwert und Gesamtwärme; 4 Formel für das Abklingen mit Zahlen; 5 Wärmeleitungskern mit
+  Breite σ ∝ √t (grau: vierfache Zeit, doppelte Breite); 6 Punkt x zum Ziehen: u(t, x) ist das mit
+  dem Kern gewichtete Mittel der Anfangswerte um x.
+  Gegenfälle (erst fragen, dann stellen): „Peak“, „Stufe“ (die Kante wird sofort glatt), „lange Welle“
+  und „kurze Welle“ (eine Mode behält ihre Form und klingt nur ab, die kurze n² = 9-mal so schnell),
+  „lang und kurz“ (die kurze Welle ist weg, lange bevor sich die lange merklich ändert).
+  Der Tutor nutzt: „tempo“ 0 hält an. Jeder Knopf und die Regler „anfang“ und „n“ setzen die Zeit
+  auf 0. Der gezogene Punkt steht im Regler „ort“.
+-->
+<h2 class="bild-titel">
+  Wärmeleitung
+  <span class="bild-unter">$(\partial_t - \kappa\,\partial_x^2)\,u = 0$: jede Mode klingt mit $e^{-\kappa n^2 t}$ ab</span>
+  <span class="bild-faelle" data-schritt="2" data-teil="faelle">
+    <button type="button" data-fall='{"anfang": 0}'>Peak</button>
+    <button type="button" data-fall='{"anfang": 1}'>Stufe</button>
+    <button type="button" data-fall='{"anfang": 2, "n": 1}'>lange Welle</button>
+    <button type="button" data-fall='{"anfang": 2, "n": 3}'>kurze Welle</button>
+    <button type="button" data-fall='{"anfang": 3, "n": 3}'>lang und kurz</button>
+  </span>
+</h2>
+<div class="bild-flaeche" data-schritt="1"><canvas id="bild" aria-label="Temperatur in einem isolierten Stab, Balken der Fourier-Moden und Wärmeleitungskern"></canvas></div>
+<div class="bild-werte">
+  <span class="bild-formel" data-schritt="4" data-teil="formel" id="formel"></span>
+  <span data-schritt="3" data-teil="wert-waerme" id="wert-waerme"></span>
+  <span data-schritt="4" data-teil="wert-schnell" id="wert-schnell"></span>
+</div>
+<script>
+  const { TAU, blass, misch, zahl, zahlTex, klemme } = Bild;
+  // Pure functions first: the numbers of the tile, apart from the drawing, so they can be checked alone.
+  // Modes kept in the sum; place, width and heat of the peak; end of the shown time.
+  const N_MODEN = 120, XC = 1.2, S0 = 0.2, Q = 0.6, T_ENDE = 1.5;
+  const glocke = (x, s) => Math.exp((-x * x) / (2 * s * s)) / (s * Math.sqrt(TAU));
+  // The heat kernel is a bell of area 1 whose width grows as the square root of the time.
+  const sigma = (kappa, t) => Math.sqrt(2 * kappa * t);
+  const kern = (kappa, t, x) => glocke(x, sigma(kappa, t));
+  // Green's function of the insulated rod: the kernel around x and around its mirror images at both ends.
+  const kernStab = (kappa, t, x, xs) => {
+    let s = 0;
+    for (let k = -3; k <= 3; k++) {
+      s += kern(kappa, t, xs - x + 2 * Math.PI * k) + kern(kappa, t, xs + x + 2 * Math.PI * k);
+    }
+    return s;
+  };
+  // The initial profile on the rod, anfang: 0 peak, 1 step, 2 one mode, 3 two modes; n is the chosen mode.
+  const u0 = (anfang, n, x) => {
+    if (anfang === 0) {
+      let s = 0;
+      for (let k = -1; k <= 1; k++) {
+        s += glocke(x - XC + 2 * Math.PI * k, S0) + glocke(x + XC + 2 * Math.PI * k, S0);
+      }
+      return Q * s;
+    }
+    if (anfang === 1) {
+      return x < Math.PI / 2 ? 1 : x > Math.PI / 2 ? 0 : 0.5;
+    }
+    return anfang === 2 ? 0.5 + 0.5 * Math.cos(n * x) : 0.5 + 0.25 * Math.cos(x) + 0.25 * Math.cos(n * x);
+  };
+  // Its coefficients: u0(x) = a[0]/2 + sum of a[n] cos(n x).
+  const koeffizienten = (anfang, n) => {
+    const a = new Array(N_MODEN + 1).fill(0);
+    if (anfang === 0) {
+      for (let m = 0; m <= N_MODEN; m++) {
+        a[m] = ((2 * Q) / Math.PI) * Math.cos(m * XC) * Math.exp((-m * m * S0 * S0) / 2);
+      }
+    } else if (anfang === 1) {
+      a[0] = 1;
+      for (let m = 1; m <= N_MODEN; m++) {
+        a[m] = (2 / (Math.PI * m)) * Math.sin((m * Math.PI) / 2);
+      }
+    } else if (anfang === 2) {
+      a[0] = 1;
+      a[n] = 0.5;
+    } else {
+      a[0] = 1;
+      a[1] += 0.25;
+      a[n] += 0.25;
+    }
+    return a;
+  };
+  // The coefficients at time t, cut where the rest no longer shows.
+  const moden = (a, kappa, t) => {
+    const d = [];
+    for (let m = 0; m <= N_MODEN; m++) {
+      d.push(a[m] * Math.exp(-kappa * m * m * t));
+    }
+    while (d.length > 1 && Math.abs(d[d.length - 1]) < 1e-7) {
+      d.pop();
+    }
+    return d;
+  };
+  const summe = (d, x) => {
+    let s = d[0] / 2;
+    for (let m = 1; m < d.length; m++) {
+      s += d[m] * Math.cos(m * x);
+    }
+    return s;
+  };
+  // Drawing from here on.
+  // Time units per second at tempo 1, and the seconds the flat end stays before the time starts again.
+  const RATE = 0.1, RUHE = 2;
+  let anfang = 0, n = 3, kappa = 1, ort = 2, zeit = 0, ruhe = 0;
+
+  const bild = Bild.start("#bild", {
+    schritte: 6,
+    zeichne(g, t, dt) {
+      const F = g.F, PI = Math.PI;
+      const a = koeffizienten(anfang, n);
+      // Without animation the picture shows a moment at which the short waves are gone and the long ones are not.
+      let jetzt = g.still ? 0.1 / kappa : zeit;
+      let d = moden(a, kappa, jetzt);
+      const flach = d.slice(1).every((v) => Math.abs(v) < 0.004);
+      if (!g.still) {
+        if (flach || zeit >= T_ENDE) {
+          ruhe += dt;
+          if (ruhe > RUHE) {
+            zeit = 0;
+            ruhe = 0;
+          }
+        } else {
+          zeit = Math.min(T_ENDE, zeit + dt * RATE);
+        }
+      }
+      const u = (x) => (jetzt === 0 ? u0(anfang, n, x) : summe(d, x));
+      const sg = sigma(kappa, jetzt);
+
+      const [links, rechts] = g.teilung(g.rand({ x: 0, y: 0, b: g.B, h: g.H }, 2), [0.6, 0.4], 10, [0.6, 0.4]);
+      const [rM, rK] = g.zeilen(rechts, [0.5, 0.5], 8);
+      const niedrig = rM.h < 170;
+
+      // ---- the rod: temperature as a curve, and below it as the colour of the rod itself ----
+      const pA = g.feld(links, "Temperatur u(t, x) im isolierten Stab");
+      const bt = g.text("Temperatur u(t, x) im isolierten Stab", links.x + 12, links.y + 20, { groesse: 12, farbe: F.grau, fett: true });
+      g.text("bei t = " + zahl(jetzt), links.x + 12 + bt + 7, links.y + 20, { groesse: 12, farbe: F.grau });
+      const Y_VON = -0.2, Y_BIS = 1.3, hStab = 18;
+      const piMarken = [0, PI / 4, PI / 2, (3 * PI) / 4, PI];
+      const piNamen = ["0", "π/4", "π/2", "3π/4", "π"];
+      const ax = g.achsen({ x: pA.x, y: pA.y, b: pA.b, h: pA.h - hStab - 12 }, {
+        x: [0, PI], y: [Y_VON, Y_BIS], xMarken: piMarken, xFmt: (v) => piNamen[Math.round((4 * v) / PI)], yMarken: [0, 0.5, 1], xTitel: "x",
+      });
+      const X = ax.X, Y = ax.Y, anzahl = Math.round(ax.p.b / 2);
+      const kurve = [];
+      let waerme = 0;
+      for (let i = 0; i <= anzahl; i++) {
+        const x = (PI * i) / anzahl, v = u(x);
+        kurve.push([X(x), Y(v)]);
+        // Trapezoid sum of what is drawn: the shown total heat is measured, not assumed.
+        waerme += (i === 0 || i === anzahl ? 0.5 : 1) * v * (PI / anzahl);
+      }
+      const yStab = links.y + links.h - 10 - hStab;
+      for (let i = 0; i < 90; i++) {
+        const x = (PI * (i + 0.5)) / 90;
+        g.rechteck(X((PI * i) / 90), yStab, ax.p.b / 90 + 0.6, hStab, { fuellung: misch(F.blatt, F.rot, klemme(u(x) / 1.1, 0, 1)) });
+      }
+      g.rechteck(X(0), yStab, ax.p.b, hStab, { rand: F.linieStark });
+      [X(0), X(PI)].forEach((x) => g.linie(x, yStab - 3, x, yStab + hStab + 3, F.tinte, 4));
+      g.text("Stab", X(0) - 8, yStab + hStab / 2, { groesse: 11, farbe: F.grau, bei: "rechts", grund: "mitte" });
+      g.teil("stab", { x: X(0), y: yStab - 2, b: ax.p.b, h: hStab + 4 });
+
+      g.ausschnitt(ax.p, () => g.zug([[X(0), Y(0)]].concat(kurve, [[X(PI), Y(0)]]), null, 0, { fuellung: blass(F.rot, 0.1), zu: true }));
+      g.kurve(ax, (x) => u0(anfang, n, x), 0, PI, blass(F.grau, 0.9), 1.3, { strich: [4, 4], n: anzahl });
+      g.marke("u_0", anfang === 0 ? X(XC) + 16 : X(0.1), anfang === 0 ? Y(1.15) : Y(u0(anfang, n, 0.1)) - 8, { groesse: 11, farbe: F.grau, kursiv: true, hof: true });
+      if (g.ab(3)) {
+        g.linie(X(0), Y(a[0] / 2), X(PI), Y(a[0] / 2), F.tinte, 1.4, [6, 4]);
+        g.text("Mittelwert " + zahl(a[0] / 2), X(PI) - 4, Y(a[0] / 2) - 6, { groesse: 11, farbe: F.tinte, fett: true, bei: "rechts", hof: true });
+        g.teil("mittelwert", { x: X(PI) - 110, y: Y(a[0] / 2) - 18, b: 110, h: 24 });
+      }
+      if (g.ab(2) && d.length > n) {
+        // The chosen mode alone, around the mean: what the bar of the same number stands for.
+        g.kurve(ax, (x) => d[0] / 2 + d[n] * Math.cos(n * x), 0, PI, F.blau, 1.5, { n: anzahl });
+      }
+      if (g.ab(6)) {
+        // The value at x is the mean of the initial profile, weighted with the kernel around x.
+        const fenster = [[X(0), Y(0)]];
+        for (let i = 0; i <= anzahl; i++) {
+          const x = (PI * i) / anzahl;
+          fenster.push([X(x), Y(jetzt === 0 ? 0 : 0.22 * kernStab(kappa, jetzt, ort, x))]);
+        }
+        fenster.push([X(PI), Y(0)]);
+        g.ausschnitt(ax.p, () => g.zug(fenster, F.ocker, 1.3, { fuellung: blass(F.ocker, 0.2) }));
+        g.linie(X(ort), Y(0), X(ort), Y(u(ort)), blass(F.ocker, 0.8), 1, [3, 3]);
+        const yS = Y(-0.06), xa = X(klemme(ort - sg, 0, PI)), xb = X(klemme(ort + sg, 0, PI));
+        g.linie(xa, yS, xb, yS, F.gruen, 3.5);
+        [xa, xb].forEach((x) => g.linie(x, yS - 5, x, yS + 5, F.gruen, 2));
+        if (Y(Y_VON) - yS > 24) {
+          g.text("u = " + zahl(u(ort)) + ": Mittel von u₀ über ±σ um x", klemme((xa + xb) / 2, X(0) + 100, X(PI) - 100), yS + 17, { groesse: 11, farbe: F.gruen, fett: true, hof: true, bei: "mitte" });
+        }
+        g.teil("fenster", { x: xa - 4, y: Y(0.5), b: xb - xa + 8, h: Y(-0.1) - Y(0.5) });
+      }
+      g.ausschnitt(ax.p, () => g.zug(kurve, F.rot, 2.8));
+      if (g.ab(6)) {
+        g.griff("ort", X(ort), Y(u(ort)), {
+          titel: "Ort x im Stab",
+          farbe: F.rot,
+          schritt: ax.p.b / 60,
+          zieh: (px) => Bild.stelle({ ort: klemme(Math.round(ax.xVon(px) * 50) / 50, 0, 3.14) }),
+        });
+        g.teil("punkt", { x: X(ort) - 13, y: Y(u(ort)) - 13, b: 26, h: 26 });
+      }
+      g.teil("temperatur", links);
+
+      // ---- the modes: each bar shrinks at its own rate, the mean does not ----
+      const pM = g.feld(rM, g.ab(2) ? "Moden aₙ(t)" : "");
+      if (g.ab(2)) {
+        const NB = 12;
+        const axM = g.achsen(pM, { x: [-0.8, NB + 0.8], y: [-0.44, 0.74], xMarken: [0, 2, 4, 6, 8, 10, 12], yMarken: niedrig ? [0] : [0, 0.5], xTitel: "n", gitter: false });
+        g.linie(axM.p.x, axM.Y(0.5), axM.p.x + axM.p.b, axM.Y(0.5), blass(F.linieStark, 0.3), 1);
+        const bb = (axM.X(1) - axM.X(0)) * 0.62;
+        for (let m = 0; m <= NB; m++) {
+          const start = m === 0 ? a[0] / 2 : a[m], wert = m === 0 ? d[0] / 2 : m < d.length ? d[m] : 0;
+          const farbe = m === 0 && g.ab(3) ? F.tinte : F.blau;
+          if (m === 0 && !g.ab(3)) {
+            continue;
+          }
+          // Pale frame: the size at the start. Filled: what is left of it now.
+          g.rechteck(axM.X(m) - bb / 2, Math.min(axM.Y(0), axM.Y(start)), bb, Math.abs(axM.Y(start) - axM.Y(0)), { fuellung: blass(farbe, 0.13), rand: blass(farbe, 0.55) });
+          g.rechteck(axM.X(m) - bb / 2, Math.min(axM.Y(0), axM.Y(wert)), bb, Math.abs(axM.Y(wert) - axM.Y(0)), { fuellung: farbe });
+        }
+        if (g.ab(3)) {
+          g.teil("mode-0", { x: axM.X(0) - bb / 2 - 3, y: axM.Y(a[0] / 2) - 3, b: bb + 6, h: axM.Y(0) - axM.Y(a[0] / 2) + 6 });
+        }
+        // The chosen mode: a mark under its bar and the factor that is left of it.
+        const xn = axM.X(n), yn = axM.Y(-0.44) - 2;
+        g.zug([[xn - 6, yn], [xn + 6, yn], [xn, yn - 9]], F.blau, 0, { fuellung: F.blau, zu: true });
+        const faktor = Math.exp(-kappa * n * n * jetzt);
+        g.text("n = " + n + ": noch " + zahl(100 * faktor, 0) + " %", axM.p.x + axM.p.b - 2, axM.p.y + 11, { groesse: 12, farbe: F.blau, fett: true, bei: "rechts", hof: true });
+        g.teil("mode-n", { x: xn - bb / 2 - 3, y: axM.Y(0.6), b: bb + 6, h: yn - axM.Y(0.6) });
+        g.teil("moden", rM);
+      }
+
+      // ---- the heat kernel: area 1, width sigma = sqrt(2 kappa t) ----
+      const pK = g.feld(rK, g.ab(5) ? "Wärmeleitungskern K(t, x)" : "");
+      if (g.ab(5)) {
+        const KM = 3.3;
+        const axK = g.achsen(pK, { x: [-2, 2], y: [-0.62, KM], xMarken: [-2, -1, 0, 1, 2], yMarken: niedrig ? [0, 2] : [0, 1, 2, 3], xTitel: "x" });
+        const m = Math.round(axK.p.b / 1.5);
+        // Each grey bell belongs to four times the time of the one before: twice as wide, half as high.
+        [0.01, 0.04, 0.16, 0.64].forEach((kt, i) => {
+          g.kurve(axK, (x) => glocke(x, Math.sqrt(2 * kt)), -2, 2, blass(F.grau, 0.75), 1, { n: m });
+          if (!niedrig) {
+            g.text((i === 0 ? "κt = " : "") + zahl(kt), axK.X(0.75 * Math.sqrt(2 * kt)) + 5, axK.Y(glocke(0.75 * Math.sqrt(2 * kt), Math.sqrt(2 * kt))) - 3, { groesse: 10, farbe: F.grau, hof: true });
+          }
+        });
+        if (jetzt > 0) {
+          const rund = [[axK.X(-2), axK.Y(0)]];
+          for (let i = 0; i <= m; i++) {
+            const x = -2 + (4 * i) / m;
+            rund.push([axK.X(x), axK.Y(kern(kappa, jetzt, x))]);
+          }
+          rund.push([axK.X(2), axK.Y(0)]);
+          g.ausschnitt(axK.p, () => g.zug(rund, F.ocker, 2.4, { fuellung: blass(F.ocker, 0.18) }));
+        } else {
+          g.pfeil(axK.X(0), axK.Y(0), axK.X(0), axK.p.y + 2, F.ocker, 2.4, 9);
+        }
+        const yS = axK.Y(-0.24), xa = Math.max(axK.p.x, axK.X(-sg)), xb = Math.min(axK.p.x + axK.p.b, axK.X(sg));
+        g.linie(xa, yS, xb, yS, F.gruen, 3.5);
+        [xa, axK.X(0), xb].forEach((x) => g.linie(x, yS - 5, x, yS + 5, F.gruen, 2));
+        if (niedrig) {
+          g.text("σ = " + zahl(sg), axK.p.x + axK.p.b - 2, axK.p.y + 26, { groesse: 12, farbe: F.gruen, fett: true, bei: "rechts", hof: true });
+        } else {
+          g.text("σ = " + zahl(sg), axK.X(0) + 5, yS + 18, { groesse: 12, farbe: F.gruen, fett: true, hof: true });
+        }
+        g.text("Fläche 1", axK.p.x + axK.p.b - 2, axK.p.y + 11, { groesse: 11, farbe: F.ocker, fett: true, bei: "rechts", hof: true });
+        g.teil("sigma", { x: xa - 4, y: yS - 8, b: xb - xa + 8, h: 16 });
+        g.teil("kern", rK);
+      }
+
+      // ---- the decay of the chosen mode and the width of the kernel, with the numbers of this moment ----
+      const farbTex = (farbe, tex) => "\\textcolor{" + farbe + "}{" + tex + "}";
+      Bild.formel("#formel", farbTex(F.blau, "a_{" + n + "}(t)") + " = " + farbTex(F.blau, "a_{" + n + "}(0)") + "\\,e^{-\\kappa n^2 t} = "
+        + farbTex(F.blau, zahlTex(a[n])) + "\\cdot e^{-" + zahlTex(kappa) + "\\cdot " + n * n + "\\cdot " + zahlTex(jetzt) + "} = " + farbTex(F.blau, zahlTex(a[n] * Math.exp(-kappa * n * n * jetzt)))
+        + (g.ab(5) ? ",\\quad " + farbTex(F.gruen, "\\sigma") + " = \\sqrt{2\\kappa t} = " + farbTex(F.gruen, zahlTex(sg)) : ""));
+      Bild.text("#wert-waerme", "Gesamtwärme ∫u dx = " + zahl(waerme) + " (Anfang " + zahl((PI * a[0]) / 2) + ")");
+      Bild.text("#wert-schnell", n === 1 ? "Mode 1 ist die langsamste" : n * n + "-mal so schnell wie Mode 1");
+    },
+  });
+
+  Bild.wahl("anfang", { titel: "Anfang", stufen: ["Peak", "Stufe", "1 Mode", "2 Moden"] }, (i) => {
+    anfang = i;
+    zeit = 0;
+    ruhe = 0;
+    bild.neu();
+  });
+  Erklaer.regler("n", { titel: "Mode $n$", von: 1, bis: 8, wert: 3, schritt: 1 }, (v) => {
+    n = Math.round(v);
+    // For the first two profiles n only picks the bar that the formula follows; the picture runs on.
+    if (anfang >= 2) {
+      zeit = 0;
+      ruhe = 0;
+    }
+    bild.neu();
+  });
+  Erklaer.regler("kappa", { titel: "$\\kappa$", von: 0.25, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    kappa = v;
+    bild.neu();
+  });
+  Erklaer.regler("ort", { titel: "Ort $x$", von: 0, bis: 3.14, wert: 2, schritt: 0.02 }, (v) => {
+    ort = v;
+    bild.neu();
+  });
+  Erklaer.regler("tempo", { titel: "Tempo", von: 0, bis: 2, wert: 1, schritt: 0.25 }, (v) => {
+    bild.tempo = v;
+  });
+</script>

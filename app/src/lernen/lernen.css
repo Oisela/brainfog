@@ -124,19 +124,32 @@
   max-height: 820px;
 }
 
-/* Two columns: steps over the applet on the left, the field on the right. */
+/* Two columns: steps over the applet on the left, the field sticky on the right; the outer container scrolls so neither steps nor applet clip vertically. */
 @container (max-width: 999px) {
   .spieler.drei {
     grid-template-columns: minmax(0, 1fr) minmax(240px, 0.75fr);
-    grid-template-rows: minmax(160px, 1fr) auto;
+    grid-template-rows: auto auto;
     grid-template-areas:
       "schritte feld"
       "applet feld";
+    height: auto;
+    min-height: 100%;
+    align-content: start;
+  }
+  .spieler-schritte,
+  .spieler-applet {
+    overflow: visible;
+  }
+  .spieler-feld {
+    position: sticky;
+    top: var(--s8);
+    align-self: start;
+    max-height: calc(100vh - 2 * var(--s8));
   }
   .spieler-applet .applet-rahmen iframe {
     flex: none;
-    height: clamp(300px, 55vh, 440px);
-    min-height: 0;
+    height: clamp(440px, 65vh, 620px);
+    min-height: 440px;
   }
 }
 /* One column, the page scrolls; the steps keep their own scrolling. */
@@ -155,7 +168,12 @@
     grid-template-areas: "schritte" "feld";
   }
   .spieler-schritte {
+    overflow: auto;
     max-height: 60vh;
+  }
+  .spieler-feld {
+    position: static;
+    max-height: none;
   }
 }
 

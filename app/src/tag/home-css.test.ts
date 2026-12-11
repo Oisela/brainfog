@@ -32,4 +32,26 @@ describe("Home CSS (NA1)", () => {
     expect(home).toMatch(/\.home-woche-kette \.lk-info \{[^}]*right: var\(--s3\);[^}]*bottom: var\(--s3\);/);
     expect(lk).toMatch(/\.lk-flaeche \{[^}]*margin: 0 auto;/);
   });
+
+  it("keeps Home sub-tabs in a single non-wrapping row at narrow widths (#1698)", () => {
+    const heute = css("src/ansichten/heute.css");
+    const regel = (selektor: RegExp, prop: RegExp) => {
+      let wert: string | undefined;
+      for (const m of heute.matchAll(selektor)) {
+        const treffer = m[1].match(prop);
+        if (treffer) wert = treffer[1].trim();
+      }
+      return wert;
+    };
+    // Verify the final cascaded properties (an earlier .heute-kopf block must not win with column).
+    expect(regel(/(?:^|\})\s*\.heute-kopf\s*\{([^}]*)\}/gm, /display:\s*([^;]+);/)).toBe("flex");
+    expect(regel(/(?:^|\})\s*\.heute-kopf\s*\{([^}]*)\}/gm, /flex-direction:\s*([^;]+);/)).toBe("row");
+    expect(regel(/(?:^|\})\s*\.heute-kopf\s*\{([^}]*)\}/gm, /flex-wrap:\s*([^;]+);/)).toBe("wrap");
+    expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /order:\s*([^;]+);/)).toBe("1");
+    expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /flex:\s*([^;]+);/)).toBe("1 0 100%");
+    expect(heute).toMatch(
+      /\.heute-kopf\s*>\s*\.home-reiter\s*\{[^}]*flex:\s*0 0 auto;[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap;/,
+    );
+    expect(heute).toMatch(/\.home-kw-zeile\s*\{[^}]*white-space:\s*nowrap;/);
+  });
 });

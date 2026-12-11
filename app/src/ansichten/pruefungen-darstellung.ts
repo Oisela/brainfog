@@ -225,8 +225,9 @@ export const HILFSMITTEL_MODI: readonly { modus: string; text: string }[] = Obje
   ([modus, text]) => ({ modus, text }),
 );
 
-/** The subject's own words win; the mode alone still says something. */
+/** "No aids" wins over preserved custom wording; otherwise the subject's words win. */
 export function hilfsmittelText(h: Hilfsmittel | null | undefined): string | null {
+  if (h?.modus === "keine") return HILFSMITTEL.keine;
   return h?.text ?? (h?.modus ? (HILFSMITTEL[h.modus] ?? null) : null);
 }
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { SANDBOX, appletUrl, type AppletQuelle } from "./rahmen";
@@ -165,13 +165,25 @@ describe("tafel", () => {
     expect(d.daten).toBeNull();
   });
 
-  it("loads the Grundgerüst of an explanation tile before the page's script, and only for one", () => {
+  it("loads the Grundgerüst of an explanation tile and then its drawing kit before the page's script, and only for one", () => {
     const d = daten({ ...tafel, geruest: true });
-    expect(d.skripte).toHaveLength(6);
-    expect(d.skripte[4]).toBe("http://localhost:4173/applet/erklaer.js");
-    expect(d.skripte[5]).toBe("http://localhost:4173/vault/tafeln/x/tafel.js");
-    expect(d.stile.at(-1)).toBe("http://localhost:4173/applet/erklaer.css");
-    expect(daten(tafel).skripte.some((u: string) => u.includes("erklaer"))).toBe(false);
+    expect(d.skripte).toHaveLength(7);
+    // The kit `Bild` gives up without `Erklaer`, so the order is fixed.
+    expect(d.skripte.slice(4)).toEqual([
+      "http://localhost:4173/applet/erklaer.js",
+      "http://localhost:4173/applet/erklaer-bild.js",
+      "http://localhost:4173/vault/tafeln/x/tafel.js",
+    ]);
+    expect(d.stile.slice(-2)).toEqual(["http://localhost:4173/applet/erklaer.css", "http://localhost:4173/applet/erklaer-bild.css"]);
+    const ohne = daten(tafel);
+    expect([...ohne.skripte, ...ohne.stile].some((u: string) => u.includes("erklaer"))).toBe(false);
+  });
+
+  it("names only files of the Grundgerüst that the app ships", () => {
+    const d = daten({ ...tafel, geruest: true });
+    for (const u of [...d.skripte, ...d.stile].filter((u: string) => u.includes("/applet/erklaer"))) {
+      expect(existsSync(new URL(`../../public${new URL(u).pathname}`, import.meta.url)), u).toBe(true);
+    }
   });
 
   const html = readFileSync(new URL("../../public/applet/tafel.html", import.meta.url), "utf8");

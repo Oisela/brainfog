@@ -489,6 +489,7 @@ export function HomeHeute({
   bereit,
   karten,
   vorschlaege,
+  vorlesung,
   onGeaendert,
   onPlan,
   api = tauriTagApi,
@@ -500,6 +501,8 @@ export function HomeHeute({
   bereit: Record<string, Bereit>;
   karten: number;
   vorschlaege: number;
+  /** Optional evening lecture card rendered inside the scrollable Home container. */
+  vorlesung?: ReactNode;
   /** Reads Home anew after a tick or a new deadline: the core decides what is done. */
   onGeaendert: () => Promise<void>;
   /** Opens the tab behind this one: why the plan is as it is. */
@@ -515,10 +518,14 @@ export function HomeHeute({
   const [weiter, setWeiter] = useState<VorschlagPunkt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
+  const fristUntenRef = useRef<HTMLDivElement>(null);
   // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
   const [kw, setKw] = useState<string | null>(null);
   const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
   useEffect(() => setKwPlatz(document.getElementById("home-kw-platz")), []);
+  useEffect(() => {
+    if (fristTag) fristUntenRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [fristTag]);
 
   useEffect(() => {
     let aktuell = true;
@@ -629,6 +636,7 @@ export function HomeHeute({
 
   return (
     <div className="home-aufbau">
+      {vorlesung}
       <div className="home-gitter">
         {/* Left: the weeks of the plan from this one on, each subject with its single posten. */}
         <div className="home-links" data-testid="home-tag">
@@ -694,77 +702,80 @@ export function HomeHeute({
               alle
             />
 
-            {fristTag && gewaehlteFristen.length > 0 ? (
-              <div className="home-frist-detail" data-testid="frist-detail">
-                <div className="home-frist-detail-kopf">
-                  <strong className="klein">
-                    {todoBisText(fristTag)} · {inTagen(gewaehlteFristen[0].tage)}
-                  </strong>
-                  <button type="button" className="verweis klein" onClick={() => setFristTag(null)}>
-                    ×
-                  </button>
-                </div>
-                <ul className="home-liste">
-                  {gewaehlteFristen.map((f, i) => {
-                    const text = (
-                      <>
-                        <FachMarke faecher={faecher} id={f.fach} ersatz={f.fach_titel} />
-                        {f.titel}
-                        {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
-                      </>
-                    );
-                    return (
-                      <li key={f.id ?? `${f.tag}-${i}`}>
-                        {f.abhakbar && f.id ? (
-                          <label>
-                            <input type="checkbox" checked={false} onChange={() => void abhaken(f.id!)} />
+            <div ref={fristUntenRef} className="home-frist-unten">
+              {fristTag && gewaehlteFristen.length > 0 ? (
+                <div className="home-frist-detail" data-testid="frist-detail">
+                  <div className="home-frist-detail-kopf">
+                    <strong className="klein">
+                      {todoBisText(fristTag)} · {inTagen(gewaehlteFristen[0].tage)}
+                    </strong>
+                    <button type="button" className="verweis klein" onClick={() => setFristTag(null)}>
+                      ×
+                    </button>
+                  </div>
+                  <ul className="home-liste">
+                    {gewaehlteFristen.map((f, i) => {
+                      const text = (
+                        <>
+                          <FachMarke faecher={faecher} id={f.fach} ersatz={f.fach_titel} />
+                          {f.titel}
+                          {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
+                        </>
+                      );
+                      return (
+                        <li key={f.id ?? `${f.tag}-${i}`}>
+                          {f.abhakbar && f.id ? (
+                            <label>
+                              <input type="checkbox" checked={false} onChange={() => void abhaken(f.id!)} />
+                              <span>{text}</span>
+                            </label>
+                          ) : f.art === "blatt" && f.id && f.fach ? (
+                            <button
+                              type="button"
+                              className="verweis"
+                              onClick={() => nav.oeffneFach({ fach: f.fach!, reiter: "aufgaben", blatt: f.id! })}
+                            >
+                              {text}
+                            </button>
+                          ) : (
                             <span>{text}</span>
-                          </label>
-                        ) : f.art === "blatt" && f.id && f.fach ? (
-                          <button
-                            type="button"
-                            className="verweis"
-                            onClick={() => nav.oeffneFach({ fach: f.fach!, reiter: "aufgaben", blatt: f.id! })}
-                          >
-                            {text}
-                          </button>
-                        ) : (
-                          <span>{text}</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : naechsteFrist ? (
-              <button
-                type="button"
-                className="home-frist-naechste"
-                onClick={() => setFristTag(naechsteFrist.tag)}
-              >
-                <span className="klein gedaempft">Nächste:</span>
-                <span>
-                  <FachMarke faecher={faecher} id={naechsteFrist.fach} ersatz={naechsteFrist.fach_titel} />
-                  {naechsteFrist.titel}
-                </span>
-                <span className="home-wann klein gedaempft">
-                  <b>{todoBisText(naechsteFrist.tag)}</b> · {inTagen(naechsteFrist.tage)}
-                </span>
-              </button>
-            ) : (
-              <p className="klein gedaempft">Keine Fristen eingetragen.</p>
-            )}
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : naechsteFrist ? (
+                <button
+                  type="button"
+                  className="home-frist-naechste"
+                  onClick={() => setFristTag(naechsteFrist.tag)}
+                >
+                  <span className="klein gedaempft">Nächste:</span>
+                  <span>
+                    <FachMarke faecher={faecher} id={naechsteFrist.fach} ersatz={naechsteFrist.fach_titel} />
+                    {naechsteFrist.titel}
+                  </span>
+                  <span className="home-wann klein gedaempft">
+                    <b>{todoBisText(naechsteFrist.tag)}</b> · {inTagen(naechsteFrist.tage)}
+                  </span>
+                </button>
+              ) : (
+                <p className="klein gedaempft">Keine Fristen eingetragen.</p>
+              )}
 
-            <FristNeu
-              key={fristTag ?? ""}
-              tag={fristTag ?? undefined}
-              faecher={faecher}
-              lerntag={heute.lerntag}
-              onAngelegt={async (bis) => {
-                await onGeaendert();
-                if (bis) setFristTag(bis);
-              }}
-            />
+              <FristNeu
+                key={fristTag ?? ""}
+                tag={fristTag ?? undefined}
+                startOffen={Boolean(fristTag) && gewaehlteFristen.length === 0}
+                faecher={faecher}
+                lerntag={heute.lerntag}
+                onAngelegt={async (bis) => {
+                  await onGeaendert();
+                  if (bis) setFristTag(bis);
+                }}
+              />
+            </div>
           </section>
 
           <section className="home-karte" data-testid="home-pruefungen" aria-labelledby="home-pruefungen-h">
@@ -788,7 +799,7 @@ export function HomeHeute({
                         className="verweis klein"
                         aria-label={`${name.name}: Prüfungen auswerten`}
                         title="Wer prüft und wo die Punkte der Prüfungen liegen"
-                        onClick={() => nav.oeffneFach({ fach: f.id, reiter: "probe" })}
+                        onClick={() => nav.oeffneFach({ fach: f.id, reiter: "probe", bereich: "auswertung" })}
                       >
                         Auswerten
                       </button>
@@ -849,25 +860,50 @@ export function FristNeu({
   onAngelegt,
   fachVorgabe = "",
   tag,
+  startOffen = Boolean(tag),
 }: {
   /** The day picked in the calendar: the form stands open and the deadline falls on it. */
   tag?: string;
+  startOffen?: boolean;
   faecher: readonly FachZeile[];
   lerntag: string;
   onAngelegt: (bis?: string) => Promise<void>;
   fachVorgabe?: string;
 }) {
-  const [offen, setOffen] = useState(Boolean(tag));
+  const [offen, setOffen] = useState(startOffen);
   const [eingabe, setEingabe] = useState("");
   const [fach, setFach] = useState(fachVorgabe);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [speichert, setSpeichert] = useState(false);
   const feldRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const geradeGeoeffnet = useRef(false);
+
+  useEffect(() => {
+    if (!geradeGeoeffnet.current) return;
+    geradeGeoeffnet.current = false;
+    formRef.current?.scrollIntoView?.({ block: "nearest" });
+    feldRef.current?.focus();
+  }, [offen]);
+
+  function schliesse() {
+    setOffen(false);
+    setEingabe("");
+    setFach(fachVorgabe);
+    setHinweis(null);
+  }
 
   if (!offen) {
     return (
       <p className="klein gedaempft home-frist-neu">
-        <button type="button" className="verweis" onClick={() => setOffen(true)}>
+        <button
+          type="button"
+          className="verweis"
+          onClick={() => {
+            geradeGeoeffnet.current = true;
+            setOffen(true);
+          }}
+        >
           + Frist
         </button>
       </p>
@@ -888,7 +924,7 @@ export function FristNeu({
     setHinweis(null);
     try {
       await todoAnlegen(text, bis, fach || null);
-      setEingabe("");
+      schliesse();
       await onAngelegt(bis);
     } catch (err) {
       setHinweis(String(err));
@@ -898,7 +934,18 @@ export function FristNeu({
   }
 
   return (
-    <form className="home-frist-form" onSubmit={(e) => void absenden(e)}>
+    <form
+      ref={formRef}
+      className="home-frist-form"
+      onSubmit={(e) => void absenden(e)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          schliesse();
+        }
+      }}
+    >
       <input
         ref={feldRef}
         data-testid="frist-eingabe"
@@ -919,6 +966,9 @@ export function FristNeu({
       <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={speichert} />
       <button type="submit" disabled={speichert || !eingabe.trim()}>
         Anlegen
+      </button>
+      <button type="button" onClick={schliesse} disabled={speichert}>
+        Abbrechen
       </button>
       {hinweis && (
         <p className="klein gedaempft" role="status">
