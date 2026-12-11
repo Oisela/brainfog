@@ -337,9 +337,10 @@ describe("Einschätzung einer Altprüfung", () => {
 });
 
 describe("Hilfsmittel", () => {
-  it("prefers the subject's words, then its mode", () => {
+  it("prefers the subject's words, then its mode, unless modus is keine", () => {
     expect(hilfsmittelText({ modus: "eigene", text: "A4" })).toBe("A4");
     expect(hilfsmittelText({ modus: "keine", text: null })).toBe("Keine Hilfsmittel");
+    expect(hilfsmittelText({ modus: "keine", text: "1 Blatt A4 beidseitig" })).toBe("Keine Hilfsmittel");
     expect(hilfsmittelText({ modus: null, text: null })).toBeNull();
     expect(hilfsmittelText(null)).toBeNull();
   });
@@ -353,6 +354,9 @@ describe("Hilfsmittel", () => {
       form: null,
     };
     expect(erlaubtText(angaben, { hilfsmittel: "A4" })).toBe("Keine Hilfsmittel");
+    expect(
+      erlaubtText({ ...angaben, hilfsmittel: { modus: "keine", text: "1 Blatt A4 beidseitig" } }, { hilfsmittel: "A4" }),
+    ).toBe("Keine Hilfsmittel");
     expect(erlaubtText(null, { hilfsmittel: "A4" })).toBe("A4");
     expect(erlaubtText(undefined, {})).toBeNull();
   });

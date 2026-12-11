@@ -48,9 +48,30 @@ export interface FreiKontext {
   bezug?: string;
   /** Active structured Tutor workspace location (`strukturKontextText`). */
   struktur?: string | null;
+  /** Active flashcard in "Wiederholen" (`null`/`undefined` outside or when cleared). */
+  karte?: OffeneKarte | null;
+}
+
+/** Card currently shown in "Wiederholen", forwarded only while that view is active. */
+export interface OffeneKarte {
+  id: string;
+  art: string;
+  frage: string;
+  auftrag?: string;
+  antwort: string;
+  optionen?: string[];
+  luecke?: string | null;
+  thema?: string | null;
+  thema_titel?: string | null;
+  quelle?: string | null;
+  gueltig_wenn?: string | null;
+  grenzfaelle?: string[];
+  fallen?: string[];
+  aufgedeckt?: boolean;
 }
 
 let offen: string | null = null;
+let karteOffen: OffeneKarte | null = null;
 
 /** Reports the open Explorer Markdown file ID to the tutor bar (`null` when none is open). */
 export function meldeOffeneDatei(id: string | null): void {
@@ -59,6 +80,21 @@ export function meldeOffeneDatei(id: string | null): void {
 
 /** Fixed ID of the Markdown file currently open in the Explorer, if any. */
 export const offeneDatei = (): string | null => offen;
+
+/** Reports the open "Wiederholen" card to the tutor (`null` when not in a card round). */
+export function meldeOffeneKarte(karte: OffeneKarte | null): void {
+  karteOffen = karte;
+}
+
+/** Currently open "Wiederholen" card, if any. */
+export const offeneKarte = (): OffeneKarte | null => karteOffen;
+
+function mitOffenerKarte(kontext: FreiKontext): FreiKontext {
+  if (kontext.ansicht !== "wiederholen" || kontext.karte !== undefined || !karteOffen) {
+    return kontext;
+  }
+  return { ...kontext, karte: karteOffen };
+}
 
 export interface FreiErgebnis {
   text: string;
@@ -117,11 +153,16 @@ export const tauriFreiApi: FreiApi = {
   frage: (frage, kontext, stueck) => {
     const kanal = new Channel<{ text: string; vorschau?: Vorschau }>();
     kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
-    return invoke<FreiErgebnis>("tutor_frei_frage", { frage, kontext, kanal });
+    return invoke<FreiErgebnis>("tutor_frei_frage", { frage, kontext: mitOffenerKarte(kontext), kanal });
   },
   hintergrundAnsage: (frage) => invoke<string | null>("tutor_hintergrund_ansage", { frage }),
   vorbereiten: (id, frage, kontext) =>
-    invoke<FreiErgebnis>("tutor_frei_vorbereiten", { frage, kontext, kanal: new Channel(), vorbereitung: id }),
+    invoke<FreiErgebnis>("tutor_frei_vorbereiten", {
+      frage,
+      kontext: mitOffenerKarte(kontext),
+      kanal: new Channel(),
+      vorbereitung: id,
+    }),
   leeren: () => invoke<void>("tutor_frei_leeren"),
   oeffnen: (id) => invoke<void>("tutor_frei_oeffnen", { id }),
   loeschen: (id) => invoke<void>("tutor_frei_loeschen", { id }),

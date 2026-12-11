@@ -5,6 +5,7 @@ import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
 import { Markdown } from "../markdown/Markdown";
 import { useLernt } from "../pomodoro/lernt";
+import { meldeOffeneKarte } from "../tutor/frei/api";
 import { useVault } from "../vault";
 import { nachNote, neueRunde, rundeZahlen, rundenTaste, waehle, wirkungSatz, type Runde } from "./ablauf";
 import {
@@ -186,6 +187,30 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     // After a long answer the next card must not start scrolled down.
     if (flaeche.current) flaeche.current.scrollTop = 0;
   }, [karte?.id]);
+
+  useEffect(() => {
+    if (lage.art === "laeuft" && !stimme.an && karte) {
+      meldeOffeneKarte({
+        id: karte.id,
+        art: ARTEN[karte.art],
+        frage: karte.frage,
+        ...(karte.auftrag ? { auftrag: karte.auftrag } : {}),
+        antwort: karte.antwort,
+        ...(karte.optionen.length > 0 ? { optionen: karte.optionen.map((o) => o.text) } : {}),
+        ...(karte.luecke ? { luecke: karte.luecke } : {}),
+        ...(karte.thema ? { thema: karte.thema } : {}),
+        ...(karte.thema_titel ? { thema_titel: karte.thema_titel } : {}),
+        ...(karte.quelle ? { quelle: karte.quelle } : {}),
+        ...(karte.gueltig_wenn ? { gueltig_wenn: karte.gueltig_wenn } : {}),
+        ...(karte.grenzfaelle.length > 0 ? { grenzfaelle: karte.grenzfaelle } : {}),
+        ...(karte.fallen.length > 0 ? { fallen: karte.fallen } : {}),
+        aufgedeckt: runde.phase === "antwort" || runde.phase === "ergebnis",
+      });
+    } else {
+      meldeOffeneKarte(null);
+    }
+    return () => meldeOffeneKarte(null);
+  }, [lage.art, karte, runde.phase, stimme.an]);
 
   useEffect(() => {
     if (runde.phase === "stichworte") feld.current?.focus();

@@ -358,6 +358,25 @@ describe("the subject", () => {
     await ende();
   });
 
+  it("shows Keine Hilfsmittel when modus is keine even if custom words are preserved", async () => {
+    const mit: FachZeile = {
+      ...fach,
+      angaben: {
+        prof: null,
+        hilfsmittel: { modus: "keine", text: "1 Blatt A4 beidseitig" },
+        termine: [],
+        taschenrechner: null,
+        form: null,
+      },
+    };
+    const { wurzel, ende } = await zeige(ansicht(mit));
+    expect(wurzel.querySelector(".fach-zeile")?.textContent).toContain("Keine Hilfsmittel");
+    expect(wurzel.querySelector(".fach-zeile")?.textContent).not.toContain("1 Blatt A4 beidseitig");
+    expect(wurzel.querySelector(".fach-angaben")?.textContent).toContain("Keine Hilfsmittel");
+    expect(wurzel.querySelector(".fach-angaben")?.textContent).not.toContain("1 Blatt A4 beidseitig");
+    await ende();
+  });
+
   it("moves a topic to another chapter without the mouse", async () => {
     const { wurzel, ende } = await zeige(ansicht(fach));
     await act(async () => knopf(wurzel, "Bearbeiten").click());

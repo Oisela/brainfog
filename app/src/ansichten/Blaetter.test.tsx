@@ -5,13 +5,29 @@ import { describe, expect, it, vi } from "vitest";
 import * as api from "../api";
 import type { Blatt, BlattTeil } from "../api";
 import { AbgabeZeile } from "./AbgabeZeile";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
+import * as brettApi from "../brett/api";
+import { tutorBrett } from "../brett/seite";
+import * as aufgaben from "../cortex/aufgaben";
 import * as fachApi from "../cortex/fachApi";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { FachZeile } from "../../../typen/FachZeile";
 import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
 import { abgabeText, fristWort, nachAufgabe, standWort } from "./blatt-darstellung";
 
+vi.mock("./PdfFenster", () => ({
+  PdfFenster: ({ datei, seite }: { datei: string; seite: number }) => (
+    <section className="pdf-fenster">{datei}#{seite}</section>
+  ),
+}));
+vi.mock("../cortex/BlattUebung", () => ({
+  BlattUebung: ({ datei, nr, aufgabe }: { datei: string; nr: string; aufgabe: number }) => (
+    <div data-testid="blatt-uebung">{`${datei}:${nr}:${aufgabe}`}</div>
+  ),
+}));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof api>()),
+  pdfStand: vi.fn(async () => null),
   blattStandSetzen: vi.fn(async () => {}),
   blattAnsatzSetzen: vi.fn(async () => {}),
   blattSchreiben: vi.fn(async () => "B1"),
@@ -410,5 +426,139 @@ describe("Darstellung", () => {
     expect(abgabeText("2026-11-04", "2026-11-02")).toBe("Mo 2. 11. 2026 bis Mi 4. 11. 2026");
     expect([0, 1, 3].map(fristWort)).toEqual(["heute", "morgen", "in 3 Tagen"]);
     expect(standWort("hilfe")).toBe("mit Hilfe");
+  });
+});
+
+describe("Cortex → Blätter Aktionen (#1702)", () => {
+  it("opens BlattUebung via pdfStand for dotted numbers like 1.3 and opens matching whiteboard", async () => {
+    const bd = vi.spyOn(aufgaben, "blattDatei").mockResolvedValue(null as never);
+    const bw = vi.spyOn(aufgaben, "blattWhiteboard").mockResolvedValue({
+      id: "wb-qm",
+      titel: "QM Blatt 1",
+    } as never);
+    const wo = vi.spyOn(brettApi, "whiteboardOeffnen").mockResolvedValue({
+      id: "wb-qm",
+      titel: "QM Blatt 1",
+    } as never);
+    const fr = vi.spyOn(freiSteuerung, "frisch").mockResolvedValue();
+    vi.mocked(api.pdfStand).mockResolvedValue({
+      datei: "qm-blatt-1.pdf",
+      pfad: "/vault/quellen/dateien/qm-blatt-1.pdf",
+      vorhanden: true,
+      seite: 1,
+    } as never);
+    const geheZu = vi.fn();
+    const nav = { geheZu } as unknown as Navigation;
+
+    try {
+      const { wurzel, ende } = await zeige(
+        <NavigationKontext.Provider value={nav}>
+          <Blaetter
+            blaetter={[
+              blatt({
+                id: "B-QM",
+                link: "qm-blatt-1.pdf",
+                weiter: "1.3",
+                teile: [teil("1.1", { stand: "allein" }), teil("1.3", { stand: "offen" })],
+              }),
+            ]}
+            offen={null}
+            onOffen={() => {}}
+            onLektion={() => {}}
+            onGeaendert={() => {}}
+          />
+        </NavigationKontext.Provider>,
+      );
+
+      await act(async () => knopf(wurzel, "Weitermachen").click());
+      expect(wurzel.querySelector('[data-testid="blatt-uebung"]')?.textContent).toBe("qm-blatt-1.pdf:1.3:3");
+
+      await act(async () => knopf(wurzel, "Whiteboard").click());
+      expect(bw).toHaveBeenCalledWith(["qm-blatt-1.pdf"], expect.any(AbortSignal), "B-QM");
+      expect(wo).toHaveBeenCalledWith("wb-qm");
+      expect(geheZu).toHaveBeenCalledWith("tutor");
+      expect(tutorBrett.zustand()).toMatchObject({ art: "brett", brett: "wb-qm" });
+      await ende();
+    } finally {
+      bd.mockRestore();
+      bw.mockRestore();
+      wo.mockRestore();
+      fr.mockRestore();
+    }
+  });
+
+  it("clears a prior Whiteboard error on Weitermachen even when falling back to direkt()", async () => {
+    const bd = vi.spyOn(aufgaben, "blattDatei").mockResolvedValue(null as never);
+    const bw = vi.spyOn(aufgaben, "blattWhiteboard").mockResolvedValue(null);
+    vi.mocked(api.pdfStand).mockResolvedValue(null as never);
+    const onOffen = vi.fn();
+
+    try {
+      const { wurzel, ende } = await zeige(
+        <Blaetter
+          blaetter={[blatt({ link: "unbekannt.pdf", weiter: "Bonus", teile: [teil("Bonus")] })]}
+          offen={null}
+          onOffen={onOffen}
+          onLektion={() => {}}
+          onGeaendert={() => {}}
+        />,
+      );
+      await act(async () => knopf(wurzel, "Whiteboard").click());
+      expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Übungs-Whiteboard");
+
+      await act(async () => knopf(wurzel, "Weitermachen").click());
+      expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+      expect(onOffen).toHaveBeenCalledTimes(1);
+      await ende();
+    } finally {
+      bd.mockRestore();
+      bw.mockRestore();
+    }
+  });
+
+  it("puts modal PDF close button in header container and inline Skriptstelle PDF has a close button", async () => {
+    const bd = vi.spyOn(aufgaben, "blattDatei").mockResolvedValue(null as never);
+    vi.mocked(api.pdfStand).mockResolvedValue({
+      datei: "Skript.pdf",
+      pfad: "/vault/quellen/dateien/Skript.pdf",
+      vorhanden: true,
+      seite: 12,
+    } as never);
+
+    try {
+      const { wurzel, ende } = await zeige(
+        <Blaetter
+          blaetter={[
+            blatt({
+              link: "Blatt.pdf",
+              teile: [teil("1.1", { quelle: "Skript S. 12", link: "Skript.pdf#page=12" })],
+            }),
+          ]}
+          offen="B1"
+          onOffen={() => {}}
+          onLektion={() => {}}
+          onGeaendert={() => {}}
+        />,
+      );
+
+      await act(async () => knopf(wurzel, "PDF").click());
+      const dialog = document.body.querySelector(".blatt-pdf-dialog")!;
+      expect(dialog.querySelector(".blatt-pdf-kopf > button")?.textContent).toBe("Schließen");
+      await act(async () => dialog.querySelector<HTMLButtonElement>(".blatt-pdf-kopf > button")!.click());
+      expect(document.body.querySelector(".blatt-pdf-dialog")).toBeNull();
+
+      await act(async () => wurzel.querySelector<HTMLButtonElement>('.teil-zeile > button[aria-expanded]')!.click());
+      for (const schritt of ["Eigene Notiz", "Skriptstelle"]) {
+        await act(async () => knopf(wurzel, `Weiter: ${schritt}`).click());
+      }
+      await act(async () => knopf(wurzel, "PDF zeigen").click());
+      const inlineBox = wurzel.querySelector(".blatt-skript-pdf")!;
+      expect(inlineBox.querySelector(".pdf-fenster")?.textContent).toBe("Skript.pdf#12");
+      await act(async () => inlineBox.querySelector<HTMLButtonElement>(".blatt-pdf-kopf > button")!.click());
+      expect(wurzel.querySelector(".blatt-skript-pdf")).toBeNull();
+      await ende();
+    } finally {
+      bd.mockRestore();
+    }
   });
 });

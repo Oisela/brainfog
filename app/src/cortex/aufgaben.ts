@@ -46,18 +46,40 @@ export async function blattDatei(link: string) {
   return treffer[0] ?? null;
 }
 
-export async function blattWhiteboard(datei: string, signal: AbortSignal) {
+export async function blattWhiteboard(
+  datei: string | readonly string[],
+  signal: AbortSignal,
+  pruefung?: string,
+) {
+  const ziele = new Set((typeof datei === "string" ? [datei] : datei).filter(Boolean));
   for (const brett of await whiteboardsListe()) {
     if (signal.aborted) return null;
     const verlauf = await tauriBrettApi.verlauf(brett.id);
-    if (verlauf.some((e) => e.art === "wb_plan" && e.ablauf === "uebung" &&
-      Array.isArray(e.quellen) && e.quellen.some((q) => q?.datei === datei))) return brett;
+    if (
+      verlauf.some(
+        (e) =>
+          e.art === "wb_plan" &&
+          e.ablauf === "uebung" &&
+          ((pruefung !== undefined && e.pruefung === pruefung) ||
+            (Array.isArray(e.quellen) &&
+              e.quellen.some((q) => (q?.datei && ziele.has(q.datei)) || (q?.pdf && ziele.has(q.pdf))))),
+      )
+    ) {
+      return brett;
+    }
   }
   return null;
 }
 
+function aufgabeZahl(titel: string): number | null {
+  const m = /(\d+)(?:\.(\d+))?/.exec(titel);
+  if (!m) return null;
+  const nach = m[2] ? Number(m[2]) : 0;
+  return nach > 0 ? nach : Number(m[1]);
+}
+
 export function planAbAufgabe(plan: LektionPlan, aufgabe: number, buchstabe: string): LektionPlan {
-  const schritt = plan.schritte.find((s) => Number(s.titel.match(/\d+/)?.[0]) === aufgabe);
+  const schritt = plan.schritte.find((s) => aufgabeZahl(s.titel) === aufgabe);
   if (!schritt) throw new Error(`Im Übungsplan fehlt Aufgabe ${aufgabe}.`);
   if (!buchstabe) return { ...plan, schritte: [schritt] };
 
