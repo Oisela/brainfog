@@ -3,7 +3,8 @@ import type { BrettEreignis } from "./api";
 import { gefaerbt, letzterBlock, stelleKiste } from "./block";
 import { mitte, spitze, type Kiste } from "./geometrie";
 import { farbe } from "./karten";
-import { fuehrung, type Ort } from "./fuehrung";
+import { fuehrung, reglerZug, spieleRegler, type Ort } from "./fuehrung";
+import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { tempo } from "./tempo";
 import { dreidStelle } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
@@ -143,6 +144,29 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
     return () => clearTimeout(t);
   }, []);
   const orte = useOrte(svg, zeiger, kisten, elemente, da);
+  // E3: a term shown lights up the slider of the same name in every graph; E4: a slider is moved.
+  const [gekoppelt, setGekoppelt] = useState<Kiste[]>([]);
+  useLayoutEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    if (!da || !welt) return;
+    const namen = zeiger.flatMap((z) => (z.art === "zeigen" && z.stelle.marke ? [z.stelle.marke.slice(2)] : []));
+    setGekoppelt(
+      [...welt.querySelectorAll<HTMLInputElement>(".brett-graph-regler input")]
+        .filter((i) => namen.includes(i.getAttribute("aria-label") ?? ""))
+        .flatMap((i) => {
+          const kachel = (i.closest("[data-id]") as HTMLElement | null)?.dataset.id;
+          return (kachel && ortKiste(welt, kisten, { kachel, el: i.closest("label") ?? i })) || [];
+        }),
+    );
+  }, [zeiger, kisten, da]);
+  useEffect(() => {
+    const welt = svg.current?.closest(".brett-welt") ?? svg.current?.parentElement;
+    const z = zeiger.find((x) => x.art === "regler");
+    if (!da || !welt || !z?.regler || z.wert === undefined) return;
+    // E8: with "Weniger Bewegung" the slider just stands at its new value, no pointer moves.
+    if (stillGewuenscht()) return void reglerZug.setze({ kachel: z.stelle.kachel, regler: z.regler, wert: z.wert, ms: 0 });
+    return spieleRegler(welt, z.stelle.kachel, z.regler, z.wert, tempo.wert());
+  }, [da]);
   // The circles around terms of this step, laid out together so none covers another (UZ1).
   const umTerm = (z: Zeiger) => z.art === "kreis" && (z.stelle.zeile !== undefined || !!z.stelle.marke || !!z.stelle.punkt);
   const kreise = zeiger.flatMap((z, i) => (umTerm(z) && orte[i]?.[0] ? [i] : []));
@@ -157,8 +181,8 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
           const [a, b] = orte[i] ?? [null, null];
           if (!a) return null;
           const stil = { color: farbe(z.farbe) };
-          if (z.art === "streichen") return null;
-          if (z.art === "farbe") return <rect key={i} className="gefuellt" style={stil} x={a.x - 2} y={a.y - 2} width={a.b + 4} height={a.h + 4} rx={4} />;
+          if (z.art === "streichen" || z.art === "regler") return null;
+          if (z.art === "farbe" || z.art === "zeigen") return <rect key={i} className="gefuellt" style={stil} x={a.x - 2} y={a.y - 2} width={a.b + 4} height={a.h + 4} rx={4} />;
           if (z.art === "kreis") {
             // Without a place inside, the whole tile: a frame, not an ellipse far around it.
             const s = z.stelle;
@@ -175,6 +199,7 @@ export function Zeichen({ zeiger, kisten, elemente, dauer, ab = 0 }: { zeiger: Z
             </g>
           );
         })}
+        {gekoppelt.map((k, i) => <rect key={`g${i}`} className="gefuellt" x={k.x - 2} y={k.y - 2} width={k.b + 4} height={k.h + 4} rx={4} />)}
       </svg>
       <svg className="brett-gestrichen brett-streicht" aria-hidden="true">
         {zeiger.map((z, i) => {
@@ -191,11 +216,13 @@ function ortKiste(welt: Element | null | undefined, kisten: Map<string, Kiste>, 
   const kiste = kisten.get(o.kachel);
   const kachel = [...(welt?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === o.kachel);
   if (!kiste || !kachel || !o.el.isConnected) return null;
-  return stelleKiste(kiste, kachel.getBoundingClientRect(), o.el.getBoundingClientRect());
+  const r = o.el.getBoundingClientRect();
+  const innen = o.anteil ? new DOMRect(r.left + r.width * o.anteil[0], r.top + r.height * o.anteil[1], 0, 0) : r;
+  return stelleKiste(kiste, kachel.getBoundingClientRect(), innen);
 }
 
 /** Where the tip goes on a place: at its lower part, as in the design (erklaeren, `point`). */
-const spitzeAuf = (k: Kiste): [number, number] => [k.x + Math.min(k.b * 0.4, 60), k.y + k.h - 6];
+const spitzeAuf = (k: Kiste): [number, number] => (k.b === 0 && k.h === 0 ? [k.x, k.y] : [k.x + Math.min(k.b * 0.4, 60), k.y + k.h - 6]);
 
 /**
  * The tutor's mouse (0.7, A2; UZ1; 0.8.34, E1): the one drawn pointer of the board. It points at
@@ -221,7 +248,10 @@ export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stell
   }, [schluessel]);
   const zeiger = useMemo<Zeiger[]>(() => (jetzt && !jetzt.ruht ? [{ art: "kreis", stelle: jetzt.stelle }] : []), [JSON.stringify(jetzt)]);
   const ziel = useOrte(svg, zeiger, kisten, elemente, true)[0]?.[0];
-  const ruheKiste = jetzt?.ruht ? kisten.get(jetzt.stelle.kachel) : undefined;
+  // E5: a tafel or applet plays its steps with its own mouse (erklaer.js); the board's hands over
+  // there, out of the way and faded, so there is always one pointer to follow.
+  const drin = !!jetzt && !jetzt.ruht && ["tafel", "applet"].includes(elemente.find((e) => e.id === jetzt.stelle.kachel)?.art ?? "");
+  const ruheKiste = jetzt?.ruht || drin ? kisten.get(jetzt!.stelle.kachel) : undefined;
   const f = useSyncExternalStore(fuehrung.abonniere, fuehrung.wert);
   const [gefuehrt, setGefuehrt] = useState<{ nach: Kiste; leuchten: Kiste[] } | null>(null);
   useLayoutEffect(() => {
@@ -237,17 +267,18 @@ export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stell
       ? spitzeAuf(gefuehrt.nach)
       : ruheKiste
         ? [ruheKiste.x + ruheKiste.b + 14, ruheKiste.y + ruheKiste.h + 10]
-        : ziel
+        : ziel && !drin
           ? spitzeAuf(ziel)
           : maus;
     if (!nach) return;
     const von = maus ?? nach;
     maus = nach;
-    const ms = (gefuehrt && f ? f.ms : GLEITEN) / tempo.wert();
+    // E8: with "Weniger Bewegung" it stands where it goes, no gliding.
+    const ms = stillGewuenscht() ? 0 : (gefuehrt && f ? f.ms : GLEITEN) / tempo.wert();
     g.style.transition = "none";
     g.style.transform = `translate(${von[0]}px, ${von[1]}px)`;
     g.getBoundingClientRect(); // the start has to be laid out before it glides
-    g.style.transition = `transform ${ms}ms ease-in-out`;
+    g.style.transition = `transform ${ms}ms ease-in-out, opacity ${300 / tempo.wert()}ms`;
     g.style.transform = `translate(${nach[0]}px, ${nach[1]}px)`;
     if (!steht) setSteht(nach);
   }, [ziel?.x, ziel?.y, ziel?.b, ziel?.h, ruheKiste?.x, ruheKiste?.y, ruheKiste?.b, ruheKiste?.h, gefuehrt, !!steht]);
@@ -255,7 +286,7 @@ export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stell
     <svg ref={svg} className="brett-mausbahn" aria-hidden="true">
       {gefuehrt?.leuchten.map((k, i) => <rect key={i} className="brett-leuchtet" x={k.x - 3} y={k.y - 3} width={k.b + 6} height={k.h + 6} rx={5} />)}
       {(ziel || ruheKiste || gefuehrt || steht) && (
-        <g ref={zeigt} className="brett-maus">
+        <g ref={zeigt} className={drin && !gefuehrt ? "brett-maus drin" : "brett-maus"}>
           {f?.traegt && (
             <foreignObject className="brett-traegt" x={-14} y={-34} width={240} height={60}>
               <div dangerouslySetInnerHTML={{ __html: f.traegt }} />

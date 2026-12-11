@@ -196,6 +196,12 @@ pub enum ZeigerArt {
     /// Struck through (cancelling a term, 0.7). The one sign that stays: the app draws it from
     /// the blocks in the log for as long as the tile lies.
     Streichen,
+    /// The board's pointer goes there and the place lights up; a term `t-<name>` lights up the
+    /// slider `<name>` of every graph too (0.8.34, E3).
+    Zeigen,
+    /// The pointer takes the slider `regler` of the graph `stelle.kachel` and moves it to `wert`;
+    /// the graph keeps the curve from before (0.8.34, E4).
+    Regler,
 }
 
 /// A fleeting sign that fades by itself (only `streichen` stays); a lasting arrow is a
@@ -215,6 +221,14 @@ pub struct Zeiger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub farbe: Option<Farbe>,
+    /// The slider a `regler` moves: its `name` in the graph; only there and required there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub regler: Option<String>,
+    /// Where a `regler` moves its slider to, inside its range; only there and required there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub wert: Option<f64>,
 }
 
 /// A place on a tile. Without `zeile`, `marke` and `punkt` it is the whole tile.
@@ -792,6 +806,46 @@ fn formeln(el: &Map<String, Value>) -> Vec<(String, &str)> {
 }
 
 /// Checks a place against what lies on the board.
+/// A `regler` names a slider of its graph and a value inside its range; no other sign has either.
+fn pruefe_regler(stand: &BrettStand, feld: &str, z: &Zeiger) -> Result<(), String> {
+    if z.art != ZeigerArt::Regler {
+        if z.regler.is_some() || z.wert.is_some() {
+            return Err(format!(
+                "`{feld}`: `regler` und `wert` gibt es nur bei der Art `regler`."
+            ));
+        }
+        return Ok(());
+    }
+    let (Some(name), Some(wert)) = (&z.regler, z.wert) else {
+        return Err(format!(
+            "`{feld}`: Ein `regler` braucht `regler` (Name des Reglers) und `wert`."
+        ));
+    };
+    let el = liegt(stand, feld, &z.stelle.kachel)?;
+    let r = el
+        .get("regler")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|r| r["name"].as_str() == Some(name.as_str()));
+    let Some(r) = r.filter(|_| el.get("art").and_then(Value::as_str) == Some("graph")) else {
+        return Err(format!(
+            "`{feld}`: Die Kachel {} ist kein `graph` mit dem Regler `{name}`.",
+            z.stelle.kachel
+        ));
+    };
+    let (von, bis) = (
+        r["von"].as_f64().unwrap_or(f64::NAN),
+        r["bis"].as_f64().unwrap_or(f64::NAN),
+    );
+    if !(wert.is_finite() && wert >= von && wert <= bis) {
+        return Err(format!(
+            "`{feld}.wert` liegt zwischen {von} und {bis} (Regler `{name}`)."
+        ));
+    }
+    Ok(())
+}
+
 pub fn pruefe_stelle(stand: &BrettStand, feld: &str, s: &Stelle) -> Result<(), String> {
     let el = liegt(stand, feld, &s.kachel)?;
     let art = el["art"].as_str().unwrap_or_default();
@@ -1038,6 +1092,7 @@ pub fn pruefe(stand: &BrettStand, block: &Block) -> Result<(), String> {
                 (Some(_), _) => return Err(format!("`{feld}.nach` gibt es nur bei `pfeil`.")),
                 (None, _) => {}
             }
+            pruefe_regler(stand, &feld, z)?;
         }
     }
     Ok(())
@@ -1548,6 +1603,38 @@ mod tests {
         nein(
             zeiger(json!({"art": "pfeil", "stelle": {"kachel": RECHNUNG}})),
             "braucht `nach`",
+        );
+        // E4: a slider move names a slider of a graph and a value inside its range.
+        let regler = |z: Value| pruefe(&brett(), &block(zeiger(z)));
+        assert!(regler(
+            json!({"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "Q", "wert": 2.5})
+        )
+        .is_ok());
+        assert!(
+            regler(json!({"art": "zeigen", "stelle": {"kachel": RECHNUNG, "marke": "t-e"}}))
+                .is_ok()
+        );
+        nein(
+            zeiger(json!({"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "Q"})),
+            "braucht `regler`",
+        );
+        nein(
+            zeiger(json!({"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "k", "wert": 2})),
+            "mit dem Regler `k`",
+        );
+        nein(
+            zeiger(
+                json!({"art": "regler", "stelle": {"kachel": RECHNUNG}, "regler": "Q", "wert": 2}),
+            ),
+            "kein `graph`",
+        );
+        nein(
+            zeiger(json!({"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "Q", "wert": 4})),
+            "zwischen 1 und 3",
+        );
+        nein(
+            zeiger(json!({"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 0}, "wert": 2})),
+            "nur bei der Art `regler`",
         );
         nein(
             zeiger(

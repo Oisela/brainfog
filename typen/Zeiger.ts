@@ -6,8 +6,16 @@ import type { Stelle } from "./Stelle";
  * A fleeting sign that fades by itself (only `streichen` stays); a lasting arrow is a
  * connection (`brett_verbinde`).
  */
-export type Zeiger = { art: "kreis" | "pfeil" | "farbe" | "streichen", stelle: Stelle, 
+export type Zeiger = { art: "kreis" | "pfeil" | "farbe" | "streichen" | "zeigen" | "regler", stelle: Stelle, 
 /**
  * Where a `pfeil` ends; only there and required there.
  */
-nach?: Stelle, farbe?: Farbe, };
+nach?: Stelle, farbe?: Farbe, 
+/**
+ * The slider a `regler` moves: its `name` in the graph; only there and required there.
+ */
+regler?: string, 
+/**
+ * Where a `regler` moves its slider to, inside its range; only there and required there.
+ */
+wert?: number, };

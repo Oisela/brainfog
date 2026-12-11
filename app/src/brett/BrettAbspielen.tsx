@@ -15,6 +15,7 @@ import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatzMitTheorie } from "
 import { werkzeug } from "./werkzeug";
 import { vorschau } from "./vorschau";
 import { Maus, Zeichen } from "./Zeichen";
+import { REGLER_DAUER } from "./fuehrung";
 import { meldeBrett } from "../buehne/zustand";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -177,7 +178,10 @@ export function BrettAbspielen({
     const r = st?.zeile !== undefined && akt!.kacheln.includes(st.kachel) ? ganz.elemente.find((e) => e.id === st.kachel && e.art === "rechnung") : undefined;
     const zeile = r?.art === "rechnung" && !stillGewuenscht() ? rechnungDauer(r.zeilen, st!.zeile!) / faktor : 0;
     const vorlauf = st?.zeiger?.length ? zeile : 0;
-    return { vorlauf, zeile, dauer: vorlauf + Math.max(lesezeit(st?.satz, faktor), zeile - vorlauf) };
+    // E4: a slider the pointer moves comes after the line, and the step waits for it like for the line.
+    const engine = st?.zeiger?.some((z) => z.art === "regler") && !stillGewuenscht() ? REGLER_DAUER / faktor : 0;
+    const nachLauf = Math.max(zeile - vorlauf, engine);
+    return { vorlauf, zeile: vorlauf + nachLauf, dauer: vorlauf + Math.max(lesezeit(st?.satz, faktor), nachLauf) };
   };
   const dauer = zeitVon(spiel.n).dauer;
   const amEnde = !!akt && spiel.n >= akt.schritte.length;

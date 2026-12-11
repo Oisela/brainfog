@@ -549,6 +549,9 @@ textarea.brett-eigen {
   filter: blur(0.6px);
   opacity: 0.9;
 }
+.brett-mausbahn .brett-maus.drin {
+  opacity: 0;
+}
 .brett-mausbahn .brett-maus polygon {
   fill: currentColor;
   stroke: var(--sheet);
