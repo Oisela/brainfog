@@ -1113,12 +1113,37 @@ describe("Bühne", () => {
 
       it("leaves no button on the whiteboard: the way back is the tab Tafel (0.8.11, B3)", async () => {
         await befehl(tafel);
-        // A click on "Tutor" in the header: back to the whiteboard, the tafel goes.
+        // Active large tafel marks the header tab Tafel (AT1669) instead of staying on Tutor.
+        expect(ziel.querySelector('header.kopfzeile [aria-current="page"]')?.getAttribute("aria-label")).toBe("Tafel");
+        // A click on "Tutor" in the header: back to the whiteboard, the tafel goes and Tutor is active again.
         await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tutor"]')!.click());
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(ansicht()).toBe("tutor");
+        expect(ziel.querySelector('header.kopfzeile [aria-current="page"]')?.getAttribute("aria-label")).toBe("Tutor");
         expect(ziel.querySelector(".buehne-zurueck")).toBeNull();
         expect(tafelReiter.stand().tafeln).toEqual([tafel]);
+      });
+
+      it("switches header to Tafel on open, restores previous tab on Esc, and closes both via header minus (AT1669)", async () => {
+        const aktuellerOrt = () => ziel.querySelector('header.kopfzeile [aria-current="page"]')?.getAttribute("aria-label");
+        expect(aktuellerOrt()).toBe("Tutor");
+
+        await befehl(tafel);
+        expect(aktuellerOrt()).toBe("Tafel");
+        expect(ziel.querySelector('header.kopfzeile button[aria-label="Tafel"]')?.hasAttribute("data-neu")).toBe(false);
+        expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
+
+        await esc();
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(aktuellerOrt()).toBe("Tutor");
+
+        // Re-opening a tafel and closing it with the header close button clears both stage and tab.
+        await befehl(tafel);
+        expect(aktuellerOrt()).toBe("Tafel");
+        await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel schließen"]')!.click());
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(aktuellerOrt()).toBe("Tutor");
+        expect(ziel.querySelector('header.kopfzeile button[aria-label="Tafel"]')).toBeNull();
       });
     });
 

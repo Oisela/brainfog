@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
@@ -6,6 +6,7 @@ import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
 import { FeedbackOverlay } from "../feedback/FeedbackOverlay";
@@ -208,6 +209,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
 
   // Wiederholen left Cortex for a place of its own (NO1); the tutor stays beside it.
   const lernort = z.ansicht === "wiederholen" || ORTE.find((o) => o.id === ortVon(z.ansicht))?.bereich === "lernen";
+  const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
 
   const waehle = (id: AnsichtId) => {
     setFachZiel(null);
@@ -216,7 +218,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   };
 
   return (
-    <div className={z.fokus ? "shell fokus" : "shell"} data-ansicht={z.ansicht} data-ort={ortVon(z.ansicht)}>
+    <div className={z.fokus ? "shell fokus" : "shell"} data-ansicht={z.ansicht} data-ort={tafelOffen ? "tafel" : ortVon(z.ansicht)}>
       {!z.fokus && (
         <Kopfzeile
           aktiv={z.ansicht}
@@ -248,11 +250,11 @@ export function Shell({ inhalt, start = "heute" }: Props) {
           </NotizNavigationKontext.Provider>
         </NavigationKontext.Provider>
       </main>
-      {/* Hans' bar at the side of the places to learn, not in the workshop (UI-G-2), nor on the tab
-          Tafel: there a tutor outside the app teaches (0.8.11, B3). */}
-      {lernort && z.ansicht !== "tafel" && !z.fokus && (
+      {/* Hans' bar at the side of every place to learn (including Tafel and active stage tafeln, AT1669),
+          not in the workshop (UI-G-2). */}
+      {(lernort || tafelOffen) && !z.fokus && (
         <NavigationKontext.Provider value={navigation}>
-          <HansLeiste ansicht={z.ansicht} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
+          <HansLeiste ansicht={tafelOffen ? "tafel" : z.ansicht} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
         </NavigationKontext.Provider>
       )}
       <NavigationKontext.Provider value={navigation}>

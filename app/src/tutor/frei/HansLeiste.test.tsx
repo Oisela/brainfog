@@ -1239,4 +1239,23 @@ describe("Hans' bar", () => {
       frage.mockRestore();
     }
   });
+
+  it("shows the full tutor history and tafel placeholder when mounted beside a large tafel (AT1669)", async () => {
+    zustand = {
+      ...LEER,
+      stand: {
+        ...STAND,
+        verlauf: [
+          { frage: "Erste Frage", antwort: "Erste Antwort" },
+          { frage: "Zweite Frage", antwort: "Zweite Antwort" },
+        ],
+      },
+    };
+    await zeige(null, "tafel");
+    expect(feld().placeholder).toBe("Frag etwas zur Tafel, oder / für Befehle");
+    const verlaufEl = box.querySelector("ol.tutor-verlauf")!;
+    expect(verlaufEl).not.toBeNull();
+    expect(verlaufEl.textContent).toContain("Erste Antwort");
+    expect(verlaufEl.textContent).toContain("Zweite Antwort");
+  });
 });

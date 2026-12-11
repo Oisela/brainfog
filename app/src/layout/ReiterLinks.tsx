@@ -3,6 +3,7 @@ import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../b
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
 import { halteBrett } from "../brett/lektion";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
@@ -82,12 +83,13 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
-  // Folded or not is kept per page: default open ONLY on Tutor, collapsed on Home/Gehirn/Cortex/Dateien.
-  const ort = ortVon(aktiv);
+  // Folded or not is kept per page: default open on Tutor and Tafel (AT1669), collapsed on Home/Gehirn/Cortex/Dateien.
+  const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
+  const ort = tafelOffen ? "tafel" : ortVon(aktiv);
   const zuKey = `${ZU_KEY}.${ort}`;
   const zuWert = lies(zuKey);
   const standardZu =
-    ort !== "tutor" ||
+    (ort !== "tutor" && ort !== "tafel") ||
     (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
   const zu = zuWert ? zuWert === "1" : standardZu;
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
@@ -96,7 +98,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
       {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => {
         const titel = sprache === "en" ? (ORTE_EN[o.id] ?? o.titel) : o.titel;
         return (
-          <button key={o.id} type="button" className="reiter-ort" title={titel} aria-label={titel} aria-current={ortVon(aktiv) === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
+          <button key={o.id} type="button" className="reiter-ort" title={titel} aria-label={titel} aria-current={ort === o.id ? "page" : undefined} onClick={() => onWaehle(o.ansicht)}>
             {o.symbol ? <SymbolBild name={o.symbol} /> : titel}
           </button>
         );

@@ -274,6 +274,27 @@ describe("Kopfzeile", () => {
     expect(tafelReiter.stand().tafeln).toEqual([]);
   });
 
+  it("switches the active tab to Tafel while a large tafel is open on the stage, and restores the previous tab on close (AT1669)", async () => {
+    await zeige("tutor");
+    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Tutor")]);
+    await act(async () => {
+      tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" });
+      tafelReiter.setzeOffen(true);
+    });
+    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Tafel")]);
+    expect(knopf("Tafel").hasAttribute("data-neu")).toBe(false);
+    expect(knopf("Tafel schließen")).not.toBeNull();
+
+    // Also clears Wiederholen aria-pressed while a large tafel is open.
+    await zeige("wiederholen");
+    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Tafel")]);
+    expect(knopf("Karten wiederholen").getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => tafelReiter.setzeOffen(false));
+    expect(ziel.querySelector('header [aria-current="page"]')).toBeNull();
+    expect(knopf("Karten wiederholen").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("leads each place to its view", async () => {
     await zeige("heute");
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));

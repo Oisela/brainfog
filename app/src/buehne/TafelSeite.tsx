@@ -48,7 +48,7 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
           </button>
         </div>
       </header>
-      <div className="applet-buehne-flaeche">
+      <div className="applet-buehne-flaeche" data-ruhig="">
         <TafelFlaeche key={`${i}-${tafelReiter.fassung(t.tafel)}`} id={t.tafel} api={api} />
       </div>
       <Vorlagen api={api} />

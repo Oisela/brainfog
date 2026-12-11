@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { obersterDialog } from "../design/Dialog";
 import { NavigationKontext, useNavigation, type LernZiel, type Navigation } from "../layout/navigation";
@@ -409,6 +409,12 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     return () => meldeBuehne(null, true);
   }, [links]);
   useTutorFensterZeigen(!!gezeigt || !!links);
+  // Keep the header tab "Tafel" active while a large tafel is open on the stage (AT1669).
+  const tafelOffen = gezeigt?.art === "tafel" || links?.art === "tafel";
+  useLayoutEffect(() => {
+    tafelReiter.setzeOffen(tafelOffen);
+    return () => tafelReiter.setzeOffen(false);
+  }, [tafelOffen]);
 
   // Another view or a click in the sidebar closes the window, as leaving any view does; beside the
   // view it stays, so he can turn to his sheet while the window keeps what it shows. The left

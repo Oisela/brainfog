@@ -166,6 +166,7 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
   if (!bereit) return "/ für Befehle";
   // As in the design, also for his start: Hans' question says what; a longer text was cut at 1000 px (F5, point 5).
   if (ansatz || ansicht === "tutor") return "oder schreib hier …";
+  if (ansicht === "tafel") return "Frag etwas zur Tafel, oder / für Befehle";
   if (ansicht === "notizen") return "Frag etwas zu deinen Notizen, oder / für Befehle";
   return "Frag etwas zu deinen Dateien, oder / für Befehle";
 }
@@ -334,7 +335,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
   const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && kachelStand.offen);
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
-  const voll = gross || spalte || ansicht === "tutor";
+  const voll = gross || spalte || ansicht === "tutor" || ansicht === "tafel";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).

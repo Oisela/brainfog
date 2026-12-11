@@ -159,7 +159,7 @@ describe("address #einstellungen/<seite>", () => {
     }
   });
 
-  it("has Hans' bar below every place to learn but Tafel, after the main area, and none in the workshop", async () => {
+  it("has Hans' bar beside every place to learn (including Tafel), after the main area, and none in the workshop (AT1669)", async () => {
     await zeige();
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     for (const [name, da] of [
@@ -168,8 +168,7 @@ describe("address #einstellungen/<seite>", () => {
       ["Gehirn", true],
       ["Cortex", true],
       ["Dateien", true],
-      // The tab Tafel is for the tutor outside the app: no tutor of the app beside it (0.8.11, B3).
-      ["Tafel", false],
+      ["Tafel", true],
       ["Einstellungen", false],
     ] as const) {
       await klick(name);
@@ -177,6 +176,28 @@ describe("address #einstellungen/<seite>", () => {
       expect(!!leiste, name).toBe(da);
       if (leiste) expect(ziel.querySelector("main + .hans-unten"), name).not.toBeNull();
     }
+  });
+
+  it("keeps Tutor (HansLeiste) and the history rail reachable on Tafel and when a large tafel opens over Einstellungen (AT1669)", async () => {
+    await zeige();
+    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
+    await klick("Tafel");
+    expect(ort()).toBe("Tafel");
+    expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+
+    // Even when a large tafel opens over a workshop view, header switches to Tafel and Tutor + history rail appear.
+    await klick("Einstellungen");
+    expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
+    await act(async () => tafelReiter.setzeOffen(true));
+    expect(ort()).toBe("Tafel");
+    expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
+    expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+
+    await act(async () => tafelReiter.setzeOffen(false));
+    expect(ort()).toBe("Einstellungen");
+    expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
   });
 
   it("switches the places with Ctrl+1..5 and Ctrl+comma", async () => {
@@ -226,13 +247,14 @@ describe("address #einstellungen/<seite>", () => {
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     await act(async () => symbolRoot.render(<FeedbackSymbol />));
 
-    // Check Tutor (open rail) before folded places so happy-dom doesn't carry a stale :has(.reiter-zu) cache.
-    const reihenfolge = [...ORTE.filter((o) => o.id === "tutor"), ...ORTE.filter((o) => o.id !== "tutor")];
+    // Check Tutor and Tafel (open rail) before folded places so happy-dom doesn't carry a stale :has(.reiter-zu) cache.
+    const offenStandard = (id: string) => id === "tutor" || id === "tafel";
+    const reihenfolge = [...ORTE.filter((o) => offenStandard(o.id)), ...ORTE.filter((o) => !offenStandard(o.id))];
     for (const o of reihenfolge) {
       await klick(o.titel);
       expect(sichtbar(), o.titel).toHaveLength(1);
-      // Tutor starts with the rail open (feedback in .reiter-links); other places start folded (feedback in .kopfzeile).
-      const ortContainer = o.id === "tutor" ? ".reiter-links" : ".kopfzeile";
+      // Tutor and Tafel start with the rail open (feedback in .reiter-links); other places start folded (feedback in .kopfzeile).
+      const ortContainer = offenStandard(o.id) ? ".reiter-links" : ".kopfzeile";
       expect(sichtbar()[0].closest(ortContainer), o.titel).not.toBeNull();
     }
     const probe = document.createElement("div");
