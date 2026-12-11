@@ -79,7 +79,16 @@ fn mul_3x3(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 
 /// Projective map from the unit square `[(0,0), (1,0), (1,1), (0,1)]` to `quad`.
 fn einheitsquadrat_zu_viereck(quad: Ecken) -> Option<[[f64; 3]; 3]> {
-    if !quad.iter().flatten().all(|v| v.is_finite()) {
+    let turns: [f64; 4] = std::array::from_fn(|i| {
+        let [ax, ay] = quad[i];
+        let [bx, by] = quad[(i + 1) % 4];
+        let [cx, cy] = quad[(i + 2) % 4];
+        (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+    });
+    // Crossed or concave corners can put the projection's pole inside the unit square.
+    if !turns.iter().all(|turn| {
+        turn.is_finite() && *turn != 0.0 && turn.is_sign_positive() == turns[0].is_sign_positive()
+    }) {
         return None;
     }
     let [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = quad;
@@ -106,6 +115,7 @@ fn einheitsquadrat_zu_viereck(quad: Ecken) -> Option<[[f64; 3]; 3]> {
 }
 
 /// Computes the 3×3 homography `H` mapping `quelle[i]` to `ziel[i]` for all 4 corners.
+/// Both sets of corners must describe convex quadrilaterals in perimeter order.
 pub fn homographie(quelle: Ecken, ziel: Ecken) -> Option<[[f64; 3]; 3]> {
     let m_q = einheitsquadrat_zu_viereck(quelle)?;
     let m_z = einheitsquadrat_zu_viereck(ziel)?;
@@ -313,14 +323,17 @@ pub fn diff_anteil(a: &RgbImage, b: &RgbImage, schwelle: u8) -> f32 {
 
 /// Bounding box `[x0, y0, x1, y1]` (inclusive) of all pixels that differ by more than `schwelle`
 /// on any RGB channel. Without `alt`, compares against a white background (`255, 255, 255`).
+/// When the dimensions change, the entire new frame is the changed region.
 pub fn diff_bereich(alt: Option<&RgbImage>, neu: &RgbImage, schwelle: u8) -> Option<[u32; 4]> {
-    let breite = neu.width() as usize;
-    if breite == 0 || neu.height() == 0 {
+    let (width, height) = neu.dimensions();
+    if width == 0 || height == 0 {
         return None;
     }
-    let alt_chunks = alt
-        .filter(|a| a.dimensions() == neu.dimensions())
-        .map(|a| a.as_raw().as_chunks::<3>().0);
+    if alt.is_some_and(|previous| previous.dimensions() != (width, height)) {
+        return Some([0, 0, width - 1, height - 1]);
+    }
+    let breite = width as usize;
+    let alt_chunks = alt.map(|a| a.as_raw().as_chunks::<3>().0);
     let mut r: Option<[u32; 4]> = None;
     for (i, p) in neu.as_raw().as_chunks::<3>().0.iter().enumerate() {
         let vorher = alt_chunks
@@ -748,6 +761,19 @@ mod tests {
     }
 
     #[test]
+    fn rectification_rejects_crossed_and_concave_frames() {
+        let image = weiss_bild(20, 20);
+        let crossed = [[0.0, 0.0], [19.0, 0.0], [0.0, 19.0], [19.0, 19.0]];
+        let concave = [[0.0, 0.0], [19.0, 0.0], [5.0, 5.0], [0.0, 19.0]];
+        for corners in [crossed, concave] {
+            assert!(matches!(
+                entzerren(&image, corners, 20, 20),
+                Err(Error::Rejected(_))
+            ));
+        }
+    }
+
+    #[test]
     fn entzerren_rectifies_perspective_quad_with_bilinear_interpolation() {
         // Synthesize a 200x160 scene containing a perspective-warped 80x60 whiteboard
         // with distinct colored blocks in its four quadrants.
@@ -853,6 +879,35 @@ mod tests {
         let jpg_bytes = als_jpeg(&zugeschnitten, 85).unwrap();
         assert!(png_bytes.starts_with(b"\x89PNG"));
         assert!(jpg_bytes.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn resized_white_frame_has_a_full_diff_region() {
+        let mut filter = StabilitaetsFilter::neu(FilterKonfig {
+            stabile_frames: 1,
+            ..FilterKonfig::default()
+        });
+        let mut previous = weiss_bild(10, 10);
+        previous.put_pixel(3, 5, Rgb([0, 0, 0]));
+        filter.markiere_gesendet(previous);
+        let resized = weiss_bild(20, 15);
+
+        assert_eq!(
+            filter.pruefen(&resized),
+            FilterZustand::Bewegung { diff: 1.0 }
+        );
+        assert_eq!(
+            filter.pruefen(&resized),
+            FilterZustand::Bereit {
+                diff: 1.0,
+                bereich: Some([0, 0, 19, 14]),
+            }
+        );
+        filter.markiere_gesendet(resized.clone());
+        assert_eq!(
+            filter.pruefen(&resized),
+            FilterZustand::Unveraendert { diff: 0.0 }
+        );
     }
 
     #[test]
