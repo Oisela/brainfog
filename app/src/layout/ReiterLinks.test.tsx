@@ -100,19 +100,28 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(css).toContain("padding-left: calc(var(--reiter-klapp-breite) + var(--s2));");
   });
 
-  it("keeps the history rail open by default on Tafel and when a large tafel is active on the stage (AT1669)", async () => {
+  it("keeps the history rail open by default on Tafel, preserves Tutor's fold state on a stage tafel, and clears Einstellungen's active mark (AT1669)", async () => {
     await zeige("tafel");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
     expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
 
-    // On Einstellungen, opening a large tafel clears Einstellungen's active mark and opens the history rail.
-    await zeige("einstellungen");
+    // On Tutor, a user-collapsed rail stays collapsed when a stage tafel opens instead of flapping.
+    await zeige("tutor");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    await act(async () => knopf("Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => {
       tafelReiter.nimm({ art: "tafel", tafel: "T1", titel: "Gitter" });
       tafelReiter.setzeOffen(true);
     });
-    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+
+    // On Einstellungen (expanded), opening a large tafel clears Einstellungen's active mark.
+    await act(async () => tafelReiter.setzeOffen(false));
+    await zeige("einstellungen");
+    await act(async () => knopf("Verlauf ausklappen").click());
+    expect(knopf("Einstellungen").getAttribute("aria-current")).toBe("page");
+    await act(async () => tafelReiter.setzeOffen(true));
     expect(knopf("Einstellungen").getAttribute("aria-current")).toBeNull();
   });
 });

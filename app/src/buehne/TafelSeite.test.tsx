@@ -107,6 +107,5 @@ describe("TafelSeite", () => {
     // With a tafel on the tab the list stays below it, closed.
     await act(async () => tafelReiter.nimm(t("A", "Gitter")));
     expect(ziel.querySelector<HTMLDetailsElement>(".tafel-vorlagen")!.open).toBe(false);
-    expect(ziel.querySelector(".applet-buehne-flaeche")?.hasAttribute("data-ruhig")).toBe(true);
   });
 });

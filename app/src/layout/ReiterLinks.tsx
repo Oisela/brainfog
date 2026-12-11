@@ -84,12 +84,14 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
   // Folded or not is kept per page: default open on Tutor and Tafel (AT1669), collapsed on Home/Gehirn/Cortex/Dateien.
+  // Keep the fold key bound to the underlying view so a stage tafel does not flap a folded rail open and closed.
   const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
-  const ort = tafelOffen ? "tafel" : ortVon(aktiv);
-  const zuKey = `${ZU_KEY}.${ort}`;
+  const basisOrt = ortVon(aktiv);
+  const ort = tafelOffen ? "tafel" : basisOrt;
+  const zuKey = `${ZU_KEY}.${basisOrt}`;
   const zuWert = lies(zuKey);
   const standardZu =
-    (ort !== "tutor" && ort !== "tafel") ||
+    (basisOrt !== "tutor" && basisOrt !== "tafel") ||
     (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
   const zu = zuWert ? zuWert === "1" : standardZu;
   const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));

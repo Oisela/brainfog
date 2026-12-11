@@ -178,26 +178,58 @@ describe("address #einstellungen/<seite>", () => {
     }
   });
 
-  it("keeps Tutor (HansLeiste) and the history rail reachable on Tafel and when a large tafel opens over Einstellungen (AT1669)", async () => {
-    await zeige();
-    await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
-    await klick("Tafel");
-    expect(ort()).toBe("Tafel");
-    expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
-    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+  it("keeps HansLeiste in Tutor mode beside a stage tafel on Tutor, and mounts it in tafel mode over Einstellungen (AT1669)", async () => {
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl === "feedback_liste") return [];
+      if (befehl === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      throw `unbekannter Befehl ${befehl}`;
+    });
+    try {
+      await zeige();
+      await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
+      await klick("Tafel");
+      await warte();
+      expect(ort()).toBe("Tafel");
+      expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
+      expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe(
+        "Frag etwas zur Tafel, oder / für Befehle",
+      );
+      expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
 
-    // Even when a large tafel opens over a workshop view, header switches to Tafel and Tutor + history rail appear.
-    await klick("Einstellungen");
-    expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
-    await act(async () => tafelReiter.setzeOffen(true));
-    expect(ort()).toBe("Tafel");
-    expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
-    expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
-    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+      // On Tutor, opening a stage tafel switches the header to Tafel while keeping HansLeiste in Tutor mode.
+      await klick("Tutor");
+      await warte();
+      expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe("oder schreib hier …");
+      await act(async () => tafelReiter.setzeOffen(true));
+      await warte();
+      expect(ort()).toBe("Tafel");
+      expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
+      expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe("oder schreib hier …");
+      expect(ziel.querySelector(".hans-zahnrad-knopf")).not.toBeNull();
+      await act(async () => tafelReiter.setzeOffen(false));
 
-    await act(async () => tafelReiter.setzeOffen(false));
-    expect(ort()).toBe("Einstellungen");
-    expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
+      // Over a workshop view, a stage tafel switches the header to Tafel and mounts HansLeiste in tafel mode.
+      await klick("Einstellungen");
+      await warte();
+      expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
+      await act(async () => tafelReiter.setzeOffen(true));
+      await warte();
+      expect(ort()).toBe("Tafel");
+      expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
+      expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
+      expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe(
+        "Frag etwas zur Tafel, oder / für Befehle",
+      );
+
+      await act(async () => tafelReiter.setzeOffen(false));
+      expect(ort()).toBe("Einstellungen");
+      expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
+    } finally {
+      vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+        if (befehl === "feedback_liste") return [];
+        throw `unbekannter Befehl ${befehl}`;
+      });
+    }
   });
 
   it("switches the places with Ctrl+1..5 and Ctrl+comma", async () => {

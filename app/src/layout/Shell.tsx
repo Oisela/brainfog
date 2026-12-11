@@ -251,10 +251,10 @@ export function Shell({ inhalt, start = "heute" }: Props) {
         </NavigationKontext.Provider>
       </main>
       {/* Hans' bar at the side of every place to learn (including Tafel and active stage tafeln, AT1669),
-          not in the workshop (UI-G-2). */}
+          not in the workshop (UI-G-2). Keep the real learning view so Tutor mode stays intact beside a stage tafel. */}
       {(lernort || tafelOffen) && !z.fokus && (
         <NavigationKontext.Provider value={navigation}>
-          <HansLeiste ansicht={tafelOffen ? "tafel" : z.ansicht} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
+          <HansLeiste ansicht={lernort ? z.ansicht : "tafel"} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
         </NavigationKontext.Provider>
       )}
       <NavigationKontext.Provider value={navigation}>
