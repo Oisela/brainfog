@@ -168,6 +168,7 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
   if (ansicht === "tafel") return "Frag etwas zur Tafel, oder / für Befehle";
   if (ansicht === "notizen") return "Frag etwas zu deinen Notizen, oder / für Befehle";
   if (ansicht === "wiederholen") return "Frag etwas zu deinen Karten, oder / für Befehle";
+  if (ansicht === "faecher" || ansicht === "lernen") return "Frag etwas zu diesem Fach, oder / für Befehle";
   return "Frag etwas zu deinen Dateien, oder / für Befehle";
 }
 
@@ -312,6 +313,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const zahnradId = useId();
   const feld = useRef<HTMLTextAreaElement>(null);
+  const befehleListe = useRef<HTMLUListElement>(null);
   const senden = useRef<HTMLButtonElement>(null);
   const wurzel = useRef<HTMLDivElement>(null);
   const verlaufListe = useRef<HTMLOListElement>(null);
@@ -347,12 +349,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
-  const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt;
+  const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt || !!c.satz;
   // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
-  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && kachelStand.offen);
+  const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && (kachelStand.offen || (ansicht === "tutor" && !!brettDa)));
   // On the whiteboard, unfolded is one talk (finding F5): the whole history with the sentence now at its end.
   const voll = gross || spalte || ansicht === "tutor" || ansicht === "tafel";
   const imVerlauf = zeigeKarte && ansicht === "tutor";
+
+  useEffect(() => {
+    if (gewaehlt < 0) return;
+    befehleListe.current?.children[gewaehlt]?.scrollIntoView?.({ block: "nearest" });
+  }, [gewaehlt, liste.length]);
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).
   useEffect(() => {
@@ -482,13 +489,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, []);
 
   // What floats in the bottom corner (notices, the feedback dialog) sits above the bar (layout.css).
+  // Docked side-by-side (`.hans-seite`), the bar stands in its own column beside the view (#1722).
   useLayoutEffect(() => {
     const el = wurzel.current?.querySelector(".hans-leiste");
     if (!el || dateienSpalteZu) return;
     const ds = document.documentElement;
     const setze = () => {
       const r = el.getBoundingClientRect();
-      ds.style.setProperty("--leiste-unten", r.height > 0 ? `${Math.round(window.innerHeight - r.top)}px` : "0px");
+      const haupt = document.querySelector(".hauptbereich")?.getBoundingClientRect();
+      const neben = seite && (haupt && r.width > 0 && haupt.width > 0 ? Math.min(r.right, haupt.right) <= Math.max(r.left, haupt.left) + 1 : window.innerWidth >= 1000);
+      if (neben || r.height <= 0) ds.style.removeProperty("--leiste-unten");
+      else ds.style.setProperty("--leiste-unten", `${Math.round(window.innerHeight - r.top)}px`);
     };
     setze();
     const beobachter = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(setze);
@@ -499,18 +510,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       window.removeEventListener("resize", setze);
       ds.style.removeProperty("--leiste-unten");
     };
-  }, [belegt, dateienSpalteZu]);
+  }, [belegt, dateienSpalteZu, seite]);
 
   if (belegt) return null;
 
   function fuehreAus(b: Befehl) {
+    const h = b.handlung;
+    if (!h) return;
     setEingabe("");
     setWahl(0);
-    const h = b.handlung;
-    if (!h) {
-      setHinweis(`${b.name} ${KOMMT_SPAETER}.`);
-      return;
-    }
     setHinweis(null);
     switch (h.art) {
       case "frage":
@@ -550,7 +558,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }
 
   async function schicke() {
-    if (gewaehlt >= 0) return fuehreAus(liste[gewaehlt]);
+    if (gewaehlt >= 0) {
+      if (liste[gewaehlt]?.handlung) fuehreAus(liste[gewaehlt]);
+      return;
+    }
     const t = eingabe;
     // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3).
     if (!t.trim() && !neueStriche) return chat.zustand().weiter?.los();
@@ -787,7 +798,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           )}
           <div className="hans-status">
             {/* Unfolded, what he says stands in the talk above; only a notice stays here. */}
-            {(!imVerlauf || !!hinweis || !!z.zeile || !bereit) && (
+            {(!imVerlauf || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
               // A new arrow each render on purpose: the check runs again with every new line.
               <span className="hans-status-text" role="status" title={zeile} ref={(n) => mehrDa(n)} onScroll={(e) => mehrDa(e.currentTarget)}>
                 <Zeile text={kurzeZeile(zeile)} />
@@ -906,7 +917,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             </div>
           )}
           {liste.length > 0 && (
-            <ul className="hans-befehle" id={listeId} role="listbox" aria-label="Befehle">
+            <ul ref={befehleListe} className="hans-befehle" id={listeId} role="listbox" aria-label="Befehle">
               {liste.map((b, i) => (
                 <li
                   key={b.name}
@@ -916,7 +927,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   aria-disabled={!b.handlung || undefined}
                   // Keep the focus in the field: a mousedown would take it before the click.
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => fuehreAus(b)}
+                  onClick={() => b.handlung && fuehreAus(b)}
                 >
                   <b>{b.name}</b>
                   <span>{b.handlung ? b.text : `${b.text}, ${KOMMT_SPAETER}`}</span>
@@ -965,6 +976,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                    if (gewaehlt >= 0 && !liste[gewaehlt]?.handlung) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
                     if (gewaehlt >= 0 || eingabe.trim() || neueStriche || weiterDran) {
                       e.preventDefault();
                       e.stopPropagation();
@@ -1050,21 +1066,19 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   // Only the voice to hold (VP1): it pauses on its word and goes on from there; the
                   // next answer meets nothing paused, because the pause ends with the voice.
                   if (nurStimme) return leiste.pausiere();
-                  // BG2 (#1747): a background preparation with nothing playing on a board stops directly
-                  // without toggling the board into a stuck paused state.
-                  if (!c.angehalten && !laeuft && hintergrundLaeuft && !c.spielt && !c.satz) {
-                    freiSteuerung.abbrechen();
-                    return;
-                  }
-                  freiSteuerung.gestoppt = c.angehalten ? null : freiSteuerung.runde();
                   const aktBrett = tutorBrett.zustand()?.brett;
+                  const brettSpielt = !!(c.spielt || c.satz || abspiel.laeuft());
                   if (c.angehalten) {
+                    freiSteuerung.gestoppt = null;
                     if (aktBrett) starteBrett(aktBrett);
                     chat.setze({ angehalten: false, halt: false });
                   } else {
-                    if (aktBrett) halteBrett(aktBrett);
-                    chat.setze({ angehalten: true });
-                    if (laeuft) freiSteuerung.abbrechen();
+                    if (brettSpielt) {
+                      freiSteuerung.gestoppt = freiSteuerung.runde();
+                      if (aktBrett) halteBrett(aktBrett);
+                      chat.setze({ angehalten: true });
+                    }
+                    if (laeuft || hintergrundLaeuft) freiSteuerung.abbrechen();
                   }
                 }}
               >
@@ -1076,7 +1090,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 className="hans-senden primaer"
                 data-tat={weiterDran ? "weiter" : "senden"}
                 title={weiterDran?.titel}
-                disabled={weiterDran ? !weiterDran.frei : gewaehlt < 0 && (!bereit || (!eingabe.trim() && !neueStriche))}
+                disabled={weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche)}
               >
                 {weiterDran ? (weiterDran.lauf ? "Anhalten" : "Weiter") : "Senden"} <kbd>↵</kbd>
               </button>

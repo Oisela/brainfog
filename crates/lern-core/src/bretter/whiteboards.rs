@@ -389,9 +389,14 @@ pub fn thema_als_name(
             .filter(|e| e.get("art").and_then(Value::as_str) == Some(art))
             .count()
     };
-    // Called after its block is written: one made up after the last „weiter“ names nothing (Z1).
+    // Called after its block is written: one made up after the last „weiter“ names nothing (Z1),
+    // and an existing whiteboard that already carries a name keeps its title (#1722).
     let erster = zahl("wb_block") <= 1;
-    if !(kopf.cortex.is_some() || zahl("wb_angelegt") > 0) || zahl("wb_umbenannt") > 0 || !erster {
+    if !(kopf.cortex.is_some() || zahl("wb_angelegt") > 0)
+        || !kopf.titel.starts_with("Whiteboard vom ")
+        || zahl("wb_umbenannt") > 0
+        || !erster
+    {
         return Ok(false);
     }
     umbenennen(vault, id, thema, Wer::Tutor, jetzt).map(|_| true)
@@ -852,5 +857,21 @@ mod tests {
         // Gone is gone: a second time says so instead of doing nothing.
         let e = loeschen(&v, &kopf.id).unwrap_err().to_string();
         assert!(e.contains("Kein Brett"), "{e}");
+    }
+
+    #[test]
+    fn an_existing_named_whiteboard_keeps_its_title_on_first_block_topic() {
+        let (_d, v) = vault();
+        let (drive, _) = drive(&v);
+        let t = um("2026-12-01T10:00:00+01:00");
+        let kopf = anlegen_als(&v, "T3", "Gauß und Coulomb", None, None, t).unwrap();
+
+        // Even with zero `wb_umbenannt` events and first block topic (#1722), an existing named board keeps its title.
+        assert!(!thema_als_name(&v, &kopf.id, "Wofür steht Q_in in dieser Formel?", t).unwrap());
+        assert_eq!(lesen(&v, &kopf.id).unwrap().titel, "Gauß und Coulomb");
+        assert!(drive
+            .path()
+            .join("T3/Whiteboards/Gauß und Coulomb.whiteboard")
+            .is_file());
     }
 }

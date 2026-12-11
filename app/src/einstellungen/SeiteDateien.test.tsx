@@ -102,6 +102,7 @@ describe("Einstellungen › Dateien", () => {
     for (const titel of ["Ist ein Cortex", "Tutor darf hier lesen", "Tutor darf hier ablegen", "Verschieben erlaubt"]) {
       expect(schalterVon(titel), titel).toBeDefined();
     }
+    expect(wurzel.textContent).not.toContain("In 0.5");
     await act(async () => schalterVon("Tutor darf hier lesen")!.click());
     expect(a.schalterSetzen).toHaveBeenCalledWith("a", "T3", "lesen", false);
     expect(schalterVon("Tutor darf hier lesen")!.getAttribute("aria-checked")).toBe("false");

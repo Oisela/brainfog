@@ -18,7 +18,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
-import { renderVorlagenKachelA } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
+import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
 import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
@@ -33,6 +33,8 @@ interface LektionKachelDef {
   titel: string;
   erklaerung: string;
   vorlageKey: string | "merken";
+  varianteId?: string;
+  parameter?: number;
   tafelIndex: number;
 }
 
@@ -53,7 +55,9 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
         id: "k1-1",
         titel: "1.1 Strahlengang an der Grenzfläche",
         erklaerung: "Verfolge einfallenden, reflektierten und gebrochenen Strahl beim Übergang Luft → Glas.",
-        vorlageKey: "strahlengang",
+        vorlageKey: "geometrie-schnitt",
+        varianteId: "snellius",
+        parameter: 42,
         tafelIndex: 0,
       },
       {
@@ -200,6 +204,8 @@ interface UebungTheorieKachel {
   badgeArt: "ok" | "warn";
   erklaerung: string;
   vorlageKey: string;
+  varianteId?: string;
+  parameter?: number;
   tafelIndex: number;
 }
 
@@ -211,7 +217,9 @@ const UEBUNG_THEORIE_KACHELN: readonly UebungTheorieKachel[] = [
     badgeArt: "ok",
     erklaerung:
       "Aus deinem Vorwissen (Messen): n₁·sin(θ₁) = n₂·sin(θ_t) sitzt sicher — hier kompakt als Referenz für alle 3 Aufgaben.",
-    vorlageKey: "strahlengang",
+    vorlageKey: "geometrie-schnitt",
+    varianteId: "snellius",
+    parameter: 42,
     tafelIndex: 0,
   },
   {
@@ -634,15 +642,23 @@ function UebungPdfAusschnitt({
   );
 }
 
-function kachelFuer(key: string) {
+function kachelFuer(key: string, opts?: { varianteId?: string; parameter?: number }) {
+  const param = opts?.parameter ?? 56;
+  const kontext: KachelKontext | undefined =
+    opts?.varianteId || key === "herleitung-fluss"
+      ? {
+          ...(opts?.varianteId ? { varianteId: opts.varianteId } : {}),
+          ...(key === "herleitung-fluss" ? { thema: "brewster" as const } : {}),
+        }
+      : undefined;
   return (
-    renderVorlagenKachelB(key, "B", 56, { thema: key === "herleitung-fluss" ? "brewster" : undefined }) ??
-    renderVorlagenKachelA(key, "B", 56) ??
-    renderVorlagenKachelErweitert(key, "B", 56)
+    renderVorlagenKachelB(key, "B", param, kontext) ??
+    renderVorlagenKachelA(key, "B", param, kontext) ??
+    renderVorlagenKachelErweitert(key, "B", param, kontext)
   );
 }
 
-function uebernommeneKachelInhalt(ex: UebernommeneKachel, g5Gemerk: number) {
+function uebernommeneKachelInhalt(ex: UebernommeneKachel, g5Gemerk: number, kapIdx: number) {
   const art: HansKachelArt | null =
     ex.tafel?.art ??
     (ex.vorlageKey.startsWith("tafel:") ? (ex.vorlageKey.slice("tafel:".length) as HansKachelArt) : null);
@@ -652,7 +668,10 @@ function uebernommeneKachelInhalt(ex: UebernommeneKachel, g5Gemerk: number) {
         kachel={{ id: ex.id, kurz: ex.titel, titel: ex.titel, art, html: ex.tafel?.html }}
         g5Trigger={g5Gemerk}
         initialWahl={ex.tafel?.mcWahl}
+        onWahl={(id) => strukturBus.aktualisiereUebernommen(kapIdx, ex.id, { mcWahl: id })}
         initialRegler={ex.tafel?.regler}
+        onRegler={(werte) => strukturBus.aktualisiereUebernommen(kapIdx, ex.id, { regler: werte })}
+        zeigTafelHinweis={false}
       />
     );
   }
@@ -1328,7 +1347,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                           </div>
                         </div>
                       ) : (
-                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
                       )}
                       {markiert && eingekreist && (
                         <svg
@@ -1358,7 +1377,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                         <strong>{ex.titel}</strong>
                         <span className="sf-badge ok">{ex.quelleHinweis}</span>
                       </div>
-                      <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk)}</div>
+                      <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
                     </article>
                   );
                 })}
@@ -1472,7 +1491,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               ))}
             </div>
             {hauptKachel && hauptKachel.vorlageKey !== "merken" && (
-              <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey)}</div>
+              <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey, hauptKachel)}</div>
             )}
             {idx === lektionKapitel.length - 1 && (
               <div className="sf-wb-notiz-box">
@@ -1609,7 +1628,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   <strong>{k.titel}</strong>
                   <span className={k.badgeArt === "ok" ? "sf-pille sf-pille-ok" : "sf-pille"}>{k.badge}</span>
                 </header>
-                <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+                <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
               </article>
             ))}
           </div>
@@ -1990,7 +2009,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                           </div>
                         </div>
                         <p className="sf-text">{k.erklaerung}</p>
-                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey)}</div>
+                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
                         {markiert && eingekreist && (
                           <svg
                             className="sf-zeigen-svg"

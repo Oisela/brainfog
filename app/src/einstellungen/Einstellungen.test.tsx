@@ -355,7 +355,7 @@ describe("Einstellungen als Seiten", () => {
     await zeige();
     expect(gewaehlt()).toBe("Über & Updates");
     expect(ziel.querySelector(".ub-liste")).toBeNull();
-    expect(ziel.textContent).toContain("Zu den Vault-Ständen unter Daten …");
+    expect(ziel.textContent).toContain("Zu den Vault-Ständen unter Dateien & Daten …");
   });
 
   it("scrolls to #e-update and focuses it when clicking the link button on 'Über & Updates'", async () => {
@@ -364,7 +364,7 @@ describe("Einstellungen als Seiten", () => {
     expect(gewaehlt()).toBe("Über & Updates");
 
     const knopf = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.includes("Zu den Vault-Ständen unter Daten"),
+      (b) => b.textContent?.includes("Zu den Vault-Ständen unter Dateien & Daten"),
     );
     expect(knopf).toBeDefined();
 
@@ -434,5 +434,79 @@ describe("Einstellungen als Seiten", () => {
     await zeige();
     expect(gewaehlt()).toBe("Tutor & Stimme");
     expect(ziel.querySelector('[data-testid="tutor-modelle"]')).not.toBeNull();
+  });
+
+  it("uses aufAkzent contrast for the custom accent preview button in both Hell and Dunkel modes (#1737)", async () => {
+    await zeige();
+    expect(gewaehlt()).toBe("Darstellung");
+
+    const farbwahl = () => ziel.querySelector<HTMLInputElement>('input[type="color"][aria-label="Eigene Akzentfarbe"]')!;
+    const vorschauKnopf = () => ziel.querySelector<HTMLElement>(".farben-vorschau-knopf")!;
+    const setzeFarbe = async (hex: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(farbwahl(), hex);
+        farbwahl().dispatchEvent(new Event("input", { bubbles: true }));
+        farbwahl().dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    const waehleBearbeiteModus = async (modus: "Hell" | "Dunkel") => {
+      const btn = [...ziel.querySelectorAll<HTMLButtonElement>('[aria-label="Modus für Farben"] button')].find(
+        (b) => b.textContent?.trim() === modus,
+      )!;
+      await act(async () => {
+        btn.click();
+      });
+    };
+
+    try {
+      // Hell: helles Gelb braucht dunkle Schrift, dunkles Blau braucht weiße Schrift
+      await waehleBearbeiteModus("Hell");
+      await setzeFarbe("#ffee00");
+      expect(vorschauKnopf().style.color).toBe("#16181a");
+      await setzeFarbe("#102a5c");
+      expect(vorschauKnopf().style.color).toBe("#ffffff");
+
+      // Dunkel: dunkles Blau braucht weiße Schrift (nicht hartkodiertes #16181a!), Gelb dunkle Schrift
+      await waehleBearbeiteModus("Dunkel");
+      await setzeFarbe("#102a5c");
+      expect(vorschauKnopf().style.color).toBe("#ffffff");
+      await setzeFarbe("#ffee00");
+      expect(vorschauKnopf().style.color).toBe("#16181a");
+    } finally {
+      // Zustand zurücksetzen, damit Folgetests Standard-Darstellung behalten
+      await waehleBearbeiteModus("Hell");
+      await act(async () => {
+        ziel.querySelector<HTMLButtonElement>('button[aria-label="Salbei"]')?.click();
+      });
+      await waehleBearbeiteModus("Dunkel");
+      await act(async () => {
+        ziel.querySelector<HTMLButtonElement>('button[aria-label="Salbei"]')?.click();
+      });
+    }
+  });
+
+  it("resets 'Gespeichert HH:MM' header status when switching tabs to read-only pages (#1709)", async () => {
+    await zeige();
+    expect(gewaehlt()).toBe("Darstellung");
+    const kopf = () => ziel.querySelector<HTMLElement>('[data-testid="gespeichert-kopf"]')!;
+    expect(kopf().textContent).toBe("Änderungen werden sofort gespeichert");
+
+    // Einstellung ändern -> zeigt "Gespeichert HH:MM"
+    const schalter = ziel.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => {
+      schalter.click();
+    });
+    expect(kopf().textContent).toMatch(/^Gespeichert \d{2}:\d{2}$/);
+
+    // Wechsel auf Über & Updates -> setzt "Gespeichert HH:MM" zurück
+    const ueberTab = reiter().find((r) => r.textContent === "Über & Updates")!;
+    await act(async () => {
+      ueberTab.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(gewaehlt()).toBe("Über & Updates");
+    expect(kopf().textContent).toBe("Änderungen werden sofort gespeichert");
   });
 });

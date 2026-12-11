@@ -303,6 +303,38 @@ export const strukturBus = {
     };
     melde();
   },
+  /** Persists post-transfer slider or Multiple Choice edits inside an adopted lesson tile (#1733). */
+  aktualisiereUebernommen(
+    kapitelIdx: number,
+    kachelId: string,
+    aenderung: Partial<Pick<UebernommeneTafelDaten, "mcWahl" | "regler">>,
+  ) {
+    const bisher = stand.uebernommen[kapitelIdx];
+    if (!bisher) return;
+    let geaendert = false;
+    const neuListe = bisher.map((k) => {
+      if (k.id !== kachelId) return k;
+      const basis: UebernommeneTafelDaten | null =
+        k.tafel ??
+        (k.vorlageKey.startsWith("tafel:") ? { art: k.vorlageKey.slice("tafel:".length) as HansKachelArt } : null);
+      if (!basis) return k;
+      const selbeWahl = aenderung.mcWahl === undefined || basis.mcWahl === aenderung.mcWahl;
+      const selbeRegler =
+        aenderung.regler === undefined ||
+        (basis.regler !== undefined &&
+          basis.regler.length === aenderung.regler.length &&
+          basis.regler.every((v, i) => Math.abs(v - aenderung.regler![i]) < 1e-6));
+      if (selbeWahl && selbeRegler) return k;
+      geaendert = true;
+      return { ...k, tafel: { ...basis, ...aenderung } };
+    });
+    if (!geaendert) return;
+    stand = {
+      ...stand,
+      uebernommen: { ...stand.uebernommen, [kapitelIdx]: neuListe },
+    };
+    melde();
+  },
   schliesse() {
     wbZeichnungen = {};
     speichereWbZeichnungen(wbZeichnungen);
