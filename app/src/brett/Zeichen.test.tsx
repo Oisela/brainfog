@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Gestrichen, Maus, ovale, striche, Zeichen } from "./Zeichen";
 import { fuehrung, reglerZug } from "./fuehrung";
+import { abspiel } from "./lektion";
 import { registriereDreid } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -366,6 +367,7 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
   });
 
   it("hands over to a tafel's own mouse: out of the way and faded, one pointer to follow (E5)", async () => {
+    const uebergabe = vi.spyOn(abspiel, "mausAn").mockImplementation(() => {});
     await act(async () =>
       root.render(
         <>
@@ -376,6 +378,11 @@ describe("Zeichen an Zeile, Term und Kachel", () => {
     );
     const maus = host.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus")!;
     expect(maus.classList.contains("drin")).toBe(true);
+    // Told where it was, as shares of the tile, so the tile's mouse goes on from there.
+    expect(uebergabe).toHaveBeenCalledTimes(1);
+    expect(uebergabe.mock.calls[0][0]).toBe("T");
+    expect(uebergabe.mock.calls[0][1].every((v: number) => v >= 0 && v <= 1)).toBe(true);
+    uebergabe.mockRestore();
     expect(maus.style.transform).toBe("translate(314px, 430px)");
   });
 

@@ -716,6 +716,10 @@ export const abspiel = {
   beginne(brett: string, abschnitte: ErklaerAbschnitt[]) {
     abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, tafel: null });
   },
+  /** E5: the board's pointer hands over to the explanation tile laid as element `el`, at `punkt` (shares of the tile). */
+  mausAn(el: string, punkt: [number, number]) {
+    for (const [tafel, e] of kachelEl) if (e === el) kacheln.get(tafel)?.befehl({ maus: punkt });
+  },
   /** An explanation tile signs on with its bridge once ready (again after „Neu starten“), off with `null`. */
   kachel(tafel: string, bruecke: Bruecke | null, el?: string) {
     if (!bruecke) {

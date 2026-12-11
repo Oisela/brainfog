@@ -146,6 +146,10 @@ describe("Teile und Zeige-Schicht", () => {
     befehl({ zeige: { art: "zeiger", teil: "linie" } });
     befehl({ schritt: 0 });
     expect(maeuse()).toBe(0);
+    // E5: the board's pointer hands over at a point of the tile; the tile's mouse stands there.
+    expect(befehl({ maus: [0.5, 0.25] })?.typ).toBe("getan");
+    expect(maeuse()).toBe(1);
+    expect(befehl({ maus: ["x", 1] } as never)?.typ).toBe("befehl_fehler");
   });
 
   it("takes parts from canvas or 3D as a function, and only valid names", () => {

@@ -5,6 +5,7 @@ import { mitte, spitze, type Kiste } from "./geometrie";
 import { farbe } from "./karten";
 import { fuehrung, reglerZug, spieleRegler, type Ort } from "./fuehrung";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
+import { abspiel } from "./lektion";
 import { tempo } from "./tempo";
 import { dreidStelle } from "./kacheln/dreid-orte";
 import { graphPunkt } from "./kacheln/Graph";
@@ -261,6 +262,17 @@ export function Maus({ stelle, kisten, elemente, ab = 0, ruht = false }: { stell
     const nach = f && ortKiste(welt, kisten, f.nach);
     setGefuehrt(nach ? { nach, leuchten: (f!.leuchten ?? []).flatMap((o) => ortKiste(welt, kisten, o) ?? []) } : null);
   }, [f, kisten]);
+  // E5: where the board's pointer was when it handed over, told to the tile so its mouse goes on from there.
+  const drinId = drin ? jetzt!.stelle.kachel : null;
+  const uebergeben = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // Before the pointer moves on: `maus` is still where it was.
+    const k = drinId ? kisten.get(drinId) : undefined;
+    if (drinId === uebergeben.current) return;
+    uebergeben.current = drinId;
+    if (!drinId || !k || !maus || !(k.b > 0 && k.h > 0)) return;
+    abspiel.mausAn(drinId, [Math.min(1, Math.max(0, (maus[0] - k.x) / k.b)), Math.min(1, Math.max(0, (maus[1] - k.y) / k.h))]);
+  }, [drinId]);
   const [steht, setSteht] = useState(maus);
   useLayoutEffect(() => {
     const g = zeigt.current;
