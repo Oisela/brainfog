@@ -371,12 +371,25 @@ pub fn tutor_messen_abgeben(
 }
 
 /// The runs the header brings back after a start or a reload, newest first (VH1).
+/// Free background questions (`Was::Frage`) answer directly into the free chat and carry no lesson plan.
+fn offene_vorbereitungen(
+    vault: &Vault,
+    prozess: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Vec<vorbereitung::Vorbereitung>, String> {
+    Ok(vorbereitung::offene(vault, prozess, jetzt)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|v| v.was != Was::Frage)
+        .collect())
+}
+
 #[tauri::command]
 pub fn tutor_vorbereitungen(
     state: State<'_, AppState>,
 ) -> Result<Vec<vorbereitung::Vorbereitung>, String> {
     let vault = aktueller_vault(&state)?;
-    vorbereitung::offene(&vault, prozess(), Local::now().fixed_offset()).map_err(|e| e.to_string())
+    offene_vorbereitungen(&vault, prozess(), Local::now().fixed_offset())
 }
 
 /// He put run `id` away („Abbrechen“, or the window closed without Go).
@@ -486,6 +499,62 @@ pub fn tutor_hintergrund_ansage(frage: String) -> Option<String> {
     vorbereitung::hintergrund_ansage(&frage).map(str::to_string)
 }
 
+struct FreiLaufGuard(Option<(Vault, String)>);
+
+impl FreiLaufGuard {
+    fn neu(vault: &Vault, id: Option<&str>) -> Self {
+        Self(id.map(|id| (vault.clone(), id.to_string())))
+    }
+
+    fn nimm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for FreiLaufGuard {
+    fn drop(&mut self) {
+        if let Some((vault, id)) = self.0.take() {
+            lauf_weg(&vault, Some(&id));
+            lauf_beenden(&id);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frei_vorbereitung_abschliessen(
+    vault: &Vault,
+    offen: &TutorState,
+    stand: u64,
+    seit: DateTime<FixedOffset>,
+    frage: &str,
+    lauf: &Lauf,
+    id: Option<&str>,
+    r: &Result<FreiErgebnis, String>,
+) -> Result<(), String> {
+    lauf.ende(vault, r);
+    let gemerkt = if let Ok(a) = r {
+        crate::tutor_frei::merke(
+            offen,
+            vault,
+            stand,
+            seit,
+            &format!("Fertig: {frage}"),
+            &a.text,
+            &a.meldung.gewaehlt,
+            &a.meldung.aufwand,
+            None,
+        )
+    } else {
+        Ok(())
+    };
+    // The answer is in his talk now (or failed); nothing reads the run's own state any more.
+    lauf_weg(vault, id);
+    if let Some(id) = id {
+        lauf_beenden(id);
+    }
+    gemerkt
+}
+
 /// BG2: a bigger free question, answered in a run of its own (own chat, own slot, as a lesson's
 /// preparation), so the free tutor stays free to talk. The run is logged like any preparation
 /// (`vb_*`), so the header's list shows „bereitet vor“ and it outlives a reload. What he builds
@@ -525,6 +594,7 @@ pub async fn tutor_frei_vorbereiten(
         Was::Frage,
         &serde_json::json!({ "frage": frage }),
     )?;
+    let mut schutz = FreiLaufGuard::neu(&vault, id.as_deref());
     let runde = frage_runde(
         app,
         state,
@@ -536,24 +606,17 @@ pub async fn tutor_frei_vorbereiten(
         Zweck::Vorbereiten,
     );
     let r = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await;
-    lauf.ende(&vault, &r);
-    if let Ok(a) = &r {
-        crate::tutor_frei::merke(
-            &offen,
-            &vault,
-            stand,
-            seit,
-            &format!("Fertig: {frage}"),
-            &a.text,
-            &a.meldung.gewaehlt,
-            &a.meldung.aufwand,
-            None,
-        )?;
-    }
-    // The answer is in his talk now; nothing reads the run's own state any more.
-    if let Some(id) = id {
-        lauf_beenden(&id);
-    }
+    schutz.nimm();
+    frei_vorbereitung_abschliessen(
+        &vault,
+        &offen,
+        stand,
+        seit,
+        &frage,
+        &lauf,
+        id.as_deref(),
+        &r,
+    )?;
     r
 }
 
@@ -987,5 +1050,95 @@ mod tests {
         assert_eq!(nach.plan, neu);
         assert_eq!(nach.ablauf, "frei");
         assert!(!nach.fertig);
+    }
+
+    /// #1745: free background questions (`Was::Frage`) log a `FreiErgebnis` without `.plan` and
+    /// must be cleaned up on finish and never returned as open lesson/exercise preparations.
+    #[test]
+    fn free_background_questions_are_cleaned_up_and_never_returned_as_open_preparations() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let frage_id = lern_core::Id::new().to_string();
+        let lektion_id = lern_core::Id::new().to_string();
+        let _tutor_slot = lauf_tutor(Some(&frage_id));
+        let lauf_frage = Lauf::beginnt(
+            &v,
+            Some(frage_id.clone()),
+            Was::Frage,
+            &serde_json::json!({ "frage": "Erklär die Theorie" }),
+        )
+        .unwrap();
+        let _lauf_lektion = Lauf::beginnt(
+            &v,
+            Some(lektion_id.clone()),
+            Was::Lektion,
+            &serde_json::json!({ "was": "Gauß" }),
+        )
+        .unwrap();
+
+        // While running (or even if left behind with a FreiErgebnis), Was::Frage is excluded.
+        let ergebnis = FreiErgebnis {
+            text: "Antwort".into(),
+            karten: vec![],
+            vorhaben: vec![],
+            warnungen: vec![],
+            abgelehnt: false,
+            kosten_usd: 0.0,
+            meldung: lern_core::modellmeldung::melde("test", "normal", None),
+        };
+        lauf_frage.ende(&v, &Ok(ergebnis.clone()));
+        let offene = offene_vorbereitungen(&v, prozess(), jetzt).unwrap();
+        assert_eq!(offene.len(), 1);
+        assert_eq!(offene[0].id, lektion_id);
+        assert_eq!(offene[0].was, Was::Lektion);
+
+        // Completing the free background preparation removes its `vb_*` run and releases its tutor slot.
+        let t = TutorState::default();
+        let stand = t.frei_stand.load(Ordering::SeqCst);
+        frei_vorbereitung_abschliessen(
+            &v,
+            &t,
+            stand,
+            jetzt,
+            "Erklär die Theorie",
+            &lauf_frage,
+            Some(&frage_id),
+            &Ok(ergebnis),
+        )
+        .unwrap();
+        assert!(vorbereitung::offene(&v, prozess(), jetzt)
+            .unwrap()
+            .iter()
+            .all(|o| o.id != frage_id));
+        assert!(!Arc::ptr_eq(&_tutor_slot, &lauf_tutor(Some(&frage_id))));
+        lauf_beenden(&frage_id);
+
+        // Even on failure, `frei_vorbereitung_abschliessen` puts the `Was::Frage` run away.
+        let err_id = lern_core::Id::new().to_string();
+        let lauf_err = Lauf::beginnt(
+            &v,
+            Some(err_id.clone()),
+            Was::Frage,
+            &serde_json::json!({ "frage": "Noch eins" }),
+        )
+        .unwrap();
+        frei_vorbereitung_abschliessen(
+            &v,
+            &t,
+            stand,
+            jetzt,
+            "Noch eins",
+            &lauf_err,
+            Some(&err_id),
+            &Err("Abgebrochen".into()),
+        )
+        .unwrap();
+        assert!(vorbereitung::offene(&v, prozess(), jetzt)
+            .unwrap()
+            .iter()
+            .all(|o| o.id != err_id));
     }
 }

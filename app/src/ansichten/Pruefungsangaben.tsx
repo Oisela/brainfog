@@ -69,22 +69,29 @@ export function Pruefungsangaben({
   }
 
   /** Calculator and form log their change in the core like every exam detail. */
-  async function setze(tu: () => Promise<void>) {
+  async function setze(tu: () => Promise<void>, durchreichen = false) {
     try {
       await tu();
       setFehler(null);
       onGeaendert();
     } catch (e) {
-      setFehler(String(e));
+      if (durchreichen) {
+        setFehler(null);
+        throw e;
+      }
+      setFehler(e instanceof Error ? e.message : String(e));
     }
   }
 
-  const setzeForm = (teil: Partial<Form>) => setze(() => formSetzen(fach.id, { ...form, ...teil }));
-  /** A typo like "neunzig" must not silently clear the number, so it stops the save. */
+  const setzeForm = (teil: Partial<Form>, durchreichen = false) =>
+    setze(() => formSetzen(fach.id, { ...form, ...teil }), durchreichen);
+  /** Only non-negative whole numbers without suffixes fit the core's integer fields. */
   const zahl = (t: string) => {
-    if (!t.trim()) return null;
-    const n = Number.parseInt(t, 10);
-    if (Number.isNaN(n)) throw new Error("Bitte eine Zahl.");
+    const s = t.trim();
+    if (!s) return null;
+    if (!/^\d+$/.test(s)) throw new Error("Bitte eine ganze Zahl ab 0.");
+    const n = Number(s);
+    if (!Number.isSafeInteger(n) || n > 4_294_967_295) throw new Error("Die Zahl ist zu groß.");
     return n;
   };
   const tr = a?.taschenrechner ?? null;
@@ -171,11 +178,11 @@ export function Pruefungsangaben({
         </label>
         <label>
           <span className="etikett">Minuten</span>
-          <Bearbeitfeld name="Dauer in Minuten" wert={form.dauer?.toString() ?? ""} onSpeichern={(t) => setze(() => formSetzen(fach.id, { ...form, dauer: zahl(t) }))} />
+          <Bearbeitfeld name="Dauer in Minuten" wert={form.dauer?.toString() ?? ""} onSpeichern={(t) => setze(() => formSetzen(fach.id, { ...form, dauer: zahl(t) }), true)} />
         </label>
         <label>
           <span className="etikett">Punkte</span>
-          <Bearbeitfeld name="Punkte" wert={form.punkte?.toString() ?? ""} onSpeichern={(t) => setze(() => formSetzen(fach.id, { ...form, punkte: zahl(t) }))} />
+          <Bearbeitfeld name="Punkte" wert={form.punkte?.toString() ?? ""} onSpeichern={(t) => setze(() => formSetzen(fach.id, { ...form, punkte: zahl(t) }), true)} />
         </label>
         <label>
           <span className="etikett">Aufgaben</span>
@@ -183,7 +190,7 @@ export function Pruefungsangaben({
             name="Form genauer"
             wert={form.text ?? ""}
             platzhalter="z. B. fünf Rechenaufgaben"
-            onSpeichern={(t) => setzeForm({ text: t || null })}
+            onSpeichern={(t) => setzeForm({ text: t || null }, true)}
           />
         </label>
       </div>

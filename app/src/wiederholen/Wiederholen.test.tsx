@@ -534,16 +534,38 @@ describe("Lückentext und „Karte ist schlecht“ (0.8.5, I1)", () => {
     expect(wurzel.querySelector('[data-testid="wirkung"]')).not.toBeNull();
   });
 
-  it("marks a card bad: it leaves the round without a review and the next one comes", async () => {
+  it("marks a card bad only after inline confirmation, then leaves the round without a review (#1748)", async () => {
     const a = api(runde([SCHNELL, { ...SCHNELL, id: "K9", frage: "Nächste Karte" }]));
     await zeige(<Wiederholen api={a} />);
     await taste(" ");
     await act(async () => knopf("Karte ist schlecht").click());
+    expect(a.schlecht).not.toHaveBeenCalled();
+    expect(knopf("Wirklich löschen?")).toBeTruthy();
+    expect(knopf("Abbrechen")).toBeTruthy();
+    await act(async () => knopf("Wirklich löschen?").click());
     await act(async () => {});
     expect(a.schlecht).toHaveBeenCalledWith("S", "K1");
     expect(a.bewerten).not.toHaveBeenCalled();
     expect(text()).toContain("Nächste Karte");
     expect(a.beenden).not.toHaveBeenCalled();
+  });
+
+  it("cancels „Karte ist schlecht“ on Abbrechen or Esc without deleting or ending the round (#1748)", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+    await act(async () => knopf("Karte ist schlecht").click());
+    expect(knopf("Wirklich löschen?")).toBeTruthy();
+    await act(async () => knopf("Abbrechen").click());
+    expect(a.schlecht).not.toHaveBeenCalled();
+    expect(knopf("Karte ist schlecht")).toBeTruthy();
+
+    await act(async () => knopf("Karte ist schlecht").click());
+    expect(knopf("Wirklich löschen?")).toBeTruthy();
+    await taste("Escape");
+    expect(a.schlecht).not.toHaveBeenCalled();
+    expect(a.beenden).not.toHaveBeenCalled();
+    expect(knopf("Karte ist schlecht")).toBeTruthy();
   });
 
   it("offers „Karte ist schlecht“ after a multiple choice answer too, and ends with the last card", async () => {
@@ -553,6 +575,7 @@ describe("Lückentext und „Karte ist schlecht“ (0.8.5, I1)", () => {
     await taste("1");
     await taste(" ");
     await act(async () => knopf("Karte ist schlecht").click());
+    await act(async () => knopf("Wirklich löschen?").click());
     await act(async () => {});
     expect(a.schlecht).toHaveBeenCalledWith("S", "K2");
     expect(a.beenden).toHaveBeenCalledWith("S");
@@ -564,6 +587,7 @@ describe("Lückentext und „Karte ist schlecht“ (0.8.5, I1)", () => {
     await zeige(<Wiederholen api={a} />);
     await taste(" ");
     await act(async () => knopf("Karte ist schlecht").click());
+    await act(async () => knopf("Wirklich löschen?").click());
     await act(async () => {});
     expect(text()).toContain("Platte voll");
     expect(knopf("Karte ist schlecht")).toBeTruthy();

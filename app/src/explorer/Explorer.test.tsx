@@ -78,6 +78,8 @@ function api(texte: Record<string, string> = {}) {
     pdfSchreiben: vi.fn(async () => {}),
     pdfNotizen: vi.fn(async () => []),
     pdfNotizSetzen: vi.fn(async () => [{ notiz: "N1", seite: 1, x: 0.5, y: 0.5, text: "", wer: "ich" as const }, null as string | null]),
+    pdfNotizBearbeiten: vi.fn(async () => [{ notiz: "N1", seite: 1, x: 0.5, y: 0.5, text: "", wer: "ich" as const }, null as string | null]),
+    pdfNotizLoeschen: vi.fn(async () => {}),
     textLesen: vi.fn(async (_v: string, d: string) => texte[d] ?? ""),
     lektion: vi.fn(async (_v: string, d: string) => ({ id: d, titel: "Lektion", text: texte[d] ?? "" })),
     whiteboards: vi.fn(async () => [{ id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "2026-12-01T10:00:00" }]),
@@ -855,9 +857,12 @@ describe("Explorer", () => {
     expect(neu.closest(".explorer-symbole")).not.toBeNull();
     expect(neu.textContent).toBe("1");
     expect(wurzel.querySelector("[role=dialog][aria-label='Neue Dateien']")).not.toBeNull();
-    // Esc closes it, the symbol opens it again.
-    const dialog = wurzel.querySelector("[role=dialog]")!;
-    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    // Esc closes it even when focus stays on the trigger button or document (#1751).
+    await act(async () => neu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(wurzel.querySelector("[role=dialog]")).toBeNull();
+    await klick(neu);
+    expect(wurzel.querySelector("[role=dialog]")?.textContent).toContain("Blatt 5.pdf");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(wurzel.querySelector("[role=dialog]")).toBeNull();
     await klick(neu);
     expect(wurzel.querySelector("[role=dialog]")?.textContent).toContain("Blatt 5.pdf");

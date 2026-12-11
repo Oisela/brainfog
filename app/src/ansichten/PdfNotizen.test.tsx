@@ -9,6 +9,8 @@ import { PdfNotizen, useNotizen } from "./PdfNotizen";
 const api = vi.hoisted(() => ({
   pdfNotizen: vi.fn(async (_datei: string): Promise<Notiz[]> => []),
   pdfNotizSetzen: vi.fn(),
+  pdfNotizBearbeiten: vi.fn(),
+  pdfNotizLoeschen: vi.fn(),
 }));
 vi.mock("../api", () => api);
 const protokolliere = vi.hoisted(() => vi.fn(async (_e: Record<string, unknown>) => {}));
@@ -37,8 +39,21 @@ const onFehler = vi.fn();
 
 // As PdfFenster has it: the notes read once for the file, drawn on a page.
 function Seite({ seite, setzen }: { seite: number; setzen: boolean }) {
-  const [notizen, neu] = useNotizen("Skript.pdf");
-  return <PdfNotizen datei="Skript.pdf" seite={seite} notizen={notizen} onNeu={neu} setzen={setzen} wo={WO} onGesetzt={onGesetzt} onFehler={onFehler} />;
+  const [notizen, neu, aktualisiert, geloescht] = useNotizen("Skript.pdf");
+  return (
+    <PdfNotizen
+      datei="Skript.pdf"
+      seite={seite}
+      notizen={notizen}
+      onNeu={neu}
+      onAktualisiert={aktualisiert}
+      onGeloescht={geloescht}
+      setzen={setzen}
+      wo={WO}
+      onGesetzt={onGesetzt}
+      onFehler={onFehler}
+    />
+  );
 }
 
 async function zeige(setzen: boolean, seite = 42) {
@@ -154,5 +169,47 @@ describe("PdfNotizen", () => {
     expect(regel![1]).toContain("background:");
     expect(regel![1]).toContain("--pdf-marke");
     expect(regel![1]).toContain("color: var(--pdf-text);");
+  });
+
+  it("allows editing (with Esc cancel and @Tutor re-ask) and deleting notes (#1746c)", async () => {
+    const eigen: Notiz = { ...FRAGE, text: "Alter Text" };
+    api.pdfNotizen.mockResolvedValue([eigen]);
+    api.pdfNotizBearbeiten.mockResolvedValue([
+      { ...eigen, text: "@Tutor neue Frage" },
+      "PDF-Notiz (Skript.pdf, Seite 42, `notiz` N1): @Tutor neue Frage",
+    ]);
+    api.pdfNotizLoeschen.mockResolvedValue(undefined);
+    await zeige(false);
+
+    await act(async () => wurzel.querySelector<HTMLElement>(".pdf-notiz-marke")!.click());
+    const knopf = (name: string) =>
+      [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name)!;
+
+    // Open editor, cancel via Esc without saving.
+    await act(async () => knopf("Bearbeiten").click());
+    const feld = wurzel.querySelector<HTMLTextAreaElement>('[aria-label="Notiz bearbeiten"]')!;
+    expect(feld.value).toBe("Alter Text");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(api.pdfNotizBearbeiten).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('[role="note"]')!.textContent).toBe("Alter Text");
+
+    // Edit and save.
+    await act(async () => knopf("Bearbeiten").click());
+    const feld2 = wurzel.querySelector<HTMLTextAreaElement>('[aria-label="Notiz bearbeiten"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld2, "@Tutor neue Frage");
+      feld2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => wurzel.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(api.pdfNotizBearbeiten).toHaveBeenCalledWith("Skript.pdf", "N1", "@Tutor neue Frage");
+    expect(wurzel.querySelector('[role="note"]')!.textContent).toBe("@Tutor neue Frage");
+    expect(sendeAnTutor).toHaveBeenCalledWith({ aktion: "weiter", text: expect.stringContaining("neue Frage") });
+
+    // Delete removes the note from the page.
+    await act(async () => knopf("Löschen").click());
+    expect(api.pdfNotizLoeschen).toHaveBeenCalledWith("Skript.pdf", "N1");
+    expect(wurzel.querySelector(".pdf-notiz-marke")).toBeNull();
   });
 });

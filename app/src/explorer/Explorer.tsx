@@ -184,13 +184,23 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     [api],
   );
 
-  // The pop-up of new files closes on a click outside it and its symbol.
+  const neuOffen = zeigeNeu && vorschlaege.length > 0;
+  // The pop-up of new files closes on a click outside it and its symbol, and on Esc.
   useEffect(() => {
-    if (!zeigeNeu) return;
+    if (!neuOffen) return;
     const zu = (e: PointerEvent) => neuRef.current?.contains(e.target as Node) || setZeigeNeu(false);
+    const taste = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.stopPropagation();
+      setZeigeNeu(false);
+    };
     document.addEventListener("pointerdown", zu);
-    return () => document.removeEventListener("pointerdown", zu);
-  }, [zeigeNeu]);
+    document.addEventListener("keydown", taste);
+    return () => {
+      document.removeEventListener("pointerdown", zu);
+      document.removeEventListener("keydown", taste);
+    };
+  }, [neuOffen]);
 
   // The right-click menu closes on a click outside it, on Esc and on scrolling.
   useEffect(() => {
@@ -753,6 +763,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           schreiben={(_d, daten, stand) => api.pdfSchreiben(vault, datei.kennung, daten, stand)}
           notizenLesen={() => api.pdfNotizen(vault, datei.kennung)}
           notizSetzen={(_d, s, x, y, t) => api.pdfNotizSetzen(vault, datei.kennung, s, x, y, t)}
+          notizBearbeiten={(_d, id, t) => api.pdfNotizBearbeiten(vault, datei.kennung, id, t)}
+          notizLoeschen={(_d, id) => api.pdfNotizLoeschen(vault, datei.kennung, id)}
           kennung={datei.kennung}
           cortex={datei.cortex ?? undefined}
           onFehler={setAnzeigeFehler}
@@ -886,16 +898,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             <Zeichen name="abgleich" groesse={15} />
             {vorschlaege.length > 0 && <span className="explorer-punkt" data-testid="abgleich-punkt" aria-hidden="true" />}
           </button>
-          {zeigeNeu && vorschlaege.length > 0 && (
+          {neuOffen && (
             <section
               className="explorer-neu"
               role="dialog"
               aria-label="Neue Dateien"
-              onKeyDown={(e) => {
-                if (e.key !== "Escape") return;
-                e.stopPropagation();
-                setZeigeNeu(false);
-              }}
             >
               <div className="explorer-neu-kopf">
                 <span>Neue Dateien ({vorschlaege.length})</span>

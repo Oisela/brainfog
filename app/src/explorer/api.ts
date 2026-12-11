@@ -45,6 +45,10 @@ export const explorerApi = {
   pdfNotizen: (vault: string, datei: string) => invoke<PdfNotiz[]>("dateien_pdf_notizen", { vault, datei }),
   pdfNotizSetzen: (vault: string, datei: string, seite: number, x: number, y: number, text: string) =>
     invoke<[PdfNotiz, string | null]>("dateien_pdf_notiz_setzen", { vault, datei, seite, x, y, text }),
+  pdfNotizBearbeiten: (vault: string, datei: string, notiz: string, text: string) =>
+    invoke<[PdfNotiz, string | null]>("dateien_pdf_notiz_bearbeiten", { vault, datei, notiz, text }),
+  pdfNotizLoeschen: (vault: string, datei: string, notiz: string) =>
+    invoke<void>("dateien_pdf_notiz_loeschen", { vault, datei, notiz }),
   textLesen: (vault: string, datei: string) => invoke<string>("dateien_text_lesen", { vault, datei }),
   /** The whiteboards the file of a `.whiteboard` points at (EX2): title and Cortex for the preview. */
   whiteboards: (): Promise<Whiteboard[]> => whiteboardsListe(),

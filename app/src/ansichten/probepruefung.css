@@ -796,6 +796,14 @@ button.pdf-notiz-marke:focus-visible {
 .pdf-notiz-text textarea {
   width: 100%;
 }
+.pdf-notiz-inhalt {
+  width: 100%;
+}
+.pdf-notiz-aktionen {
+  width: 100%;
+  display: flex;
+  gap: var(--s2);
+}
 /* pdf.js's own editor pieces under our base styles: the bar of a chosen stroke stays small and its
    color a round dot (base.css would stretch them to full button height). */
 .pdf-blatt .editToolbar button,

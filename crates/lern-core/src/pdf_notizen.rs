@@ -270,21 +270,68 @@ pub fn setze(
     Ok((speichere(inc)?, notiz))
 }
 
-/// The tutor answers in the note `notiz`: his text goes below what stands there.
-pub fn antworte(bytes: &[u8], notiz: &str, text: &str) -> Result<(Vec<u8>, Notiz)> {
-    let text = text_pruefen(text)?;
-    let doc = lade(bytes)?;
-    let (mut n, id) = alle(&doc)
+fn finde_notiz(doc: &Document, notiz: &str) -> Result<(Notiz, ObjectId)> {
+    let (n, id) = alle(doc)
         .into_iter()
         .find(|(n, _)| n.notiz == notiz)
         .ok_or_else(|| abgelehnt(format!("Eine Notiz {notiz} gibt es in diesem PDF nicht.")))?;
     let id = id.ok_or_else(|| {
         abgelehnt("Diese Notiz stammt aus einem anderen Programm und lässt sich hier nicht ändern.")
     })?;
+    Ok((n, id))
+}
+
+/// The tutor answers in the note `notiz`: his text goes below what stands there.
+pub fn antworte(bytes: &[u8], notiz: &str, text: &str) -> Result<(Vec<u8>, Notiz)> {
+    let text = text_pruefen(text)?;
+    let doc = lade(bytes)?;
+    let (mut n, id) = finde_notiz(&doc, notiz)?;
     n.text = format!("{}\n\n{TUTOR}: {text}", n.text);
     let mut inc = IncrementalDocument::create_from(bytes.to_vec(), doc);
     schreibe_text(&mut inc, id, &n.text)?;
     Ok((speichere(inc)?, n))
+}
+
+/// Replaces the text of note `notiz` in the PDF.
+pub fn bearbeite(bytes: &[u8], notiz: &str, text: &str) -> Result<(Vec<u8>, Notiz)> {
+    let text = text_pruefen(text)?;
+    let doc = lade(bytes)?;
+    let (mut n, id) = finde_notiz(&doc, notiz)?;
+    n.text = text.to_string();
+    let mut inc = IncrementalDocument::create_from(bytes.to_vec(), doc);
+    schreibe_text(&mut inc, id, &n.text)?;
+    Ok((speichere(inc)?, n))
+}
+
+/// Removes note `notiz` from its page's `/Annots` array in an incremental update.
+pub fn loesche(bytes: &[u8], notiz: &str) -> Result<Vec<u8>> {
+    let doc = lade(bytes)?;
+    let (n, id) = finde_notiz(&doc, notiz)?;
+    let seite_id = *doc
+        .get_pages()
+        .get(&n.seite)
+        .ok_or_else(|| abgelehnt("Die Seite der Notiz fehlt im PDF."))?;
+    let mut inc = IncrementalDocument::create_from(bytes.to_vec(), doc);
+    let annots_ref = inc
+        .get_prev_documents()
+        .get_dictionary(seite_id)
+        .map_err(kaputt)?
+        .get(b"Annots")
+        .ok()
+        .and_then(|o| o.as_reference().ok());
+    let ziel = annots_ref.unwrap_or(seite_id);
+    inc.opt_clone_object_to_new_document(ziel).map_err(kaputt)?;
+    let objekt = inc.new_document.get_object_mut(ziel).map_err(kaputt)?;
+    let eintraege = match (annots_ref, objekt) {
+        (Some(_), Object::Array(a)) => a,
+        (None, Object::Dictionary(d)) => match d.get_mut(b"Annots") {
+            Ok(Object::Array(a)) => a,
+            _ => return Err(abgelehnt("Die Anmerkungen dieser Seite sind beschädigt.")),
+        },
+        _ => return Err(abgelehnt("Die Anmerkungen dieser Seite sind beschädigt.")),
+    };
+    eintraege.retain(|o| !matches!(o, Object::Reference(r) if *r == id));
+    speichere(inc)
 }
 
 fn schreibe_text(inc: &mut IncrementalDocument, id: ObjectId, text: &str) -> Result<()> {
@@ -382,17 +429,33 @@ pub fn antworte_in(
     aendere(vault, quelle, |b| antworte(b, notiz, text), vor)
 }
 
-fn aendere(
+/// [`bearbeite`] in the PDF `quelle` of the vault, locked as [`setze_in`].
+pub fn bearbeite_in(
     vault: &Vault,
     quelle: &str,
-    aendern: impl FnOnce(&[u8]) -> Result<(Vec<u8>, Notiz)>,
+    notiz: &str,
+    text: &str,
     vor: impl FnOnce(&Notiz) -> Result<()>,
 ) -> Result<Notiz> {
+    aendere(vault, quelle, |b| bearbeite(b, notiz, text), vor)
+}
+
+/// [`loesche`] in the PDF `quelle` of the vault, locked as [`setze_in`].
+pub fn loesche_in(vault: &Vault, quelle: &str, notiz: &str) -> Result<()> {
+    aendere(vault, quelle, |b| Ok((loesche(b, notiz)?, ())), |_| Ok(()))
+}
+
+fn aendere<T>(
+    vault: &Vault,
+    quelle: &str,
+    aendern: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T)>,
+    vor: impl FnOnce(&T) -> Result<()>,
+) -> Result<T> {
     let _sperre = bruecke::sperre_nehmen(vault)?;
-    let (bytes, notiz) = aendern(&pdf::lies(vault, quelle)?)?;
-    vor(&notiz)?;
+    let (bytes, ergebnis) = aendern(&pdf::lies(vault, quelle)?)?;
+    vor(&ergebnis)?;
     pdf_anmerkungen::schreibe_aktuell(vault, quelle, &bytes)?;
-    Ok(notiz)
+    Ok(ergebnis)
 }
 
 #[cfg(test)]
@@ -692,5 +755,49 @@ mod tests {
         let gelesen = liste(&pdf::lies(&vault, "Skript.pdf").unwrap()).unwrap();
         assert_eq!(gelesen.len(), 1);
         assert_eq!(gelesen[0].text, "Wichtig");
+    }
+
+    #[test]
+    fn a_note_can_be_edited_and_deleted_on_direct_and_indirect_annots_pages() {
+        let pdf = zwei_seiten();
+        let (pdf, eins) = setze(&pdf, 1, Some((0.2, 0.3)), "Ersttext", Wer::Ich).unwrap();
+        let (pdf, zwei) = setze(&pdf, 2, Some((0.4, 0.5)), "Zweittext", Wer::Ich).unwrap();
+
+        let (pdf, geaendert) = bearbeite(&pdf, &eins.notiz, "  Neu  ").unwrap();
+        assert_eq!(geaendert.text, "Neu");
+        assert!(bearbeite(&pdf, &eins.notiz, "   ").is_err());
+        assert!(bearbeite(&pdf, "gibt-es-nicht", "Neu").is_err());
+
+        let nach_edit = liste(&pdf).unwrap();
+        assert_eq!(nach_edit.len(), 2);
+        assert_eq!(nach_edit[0].text, "Neu");
+
+        // Page 1 (inline /Annots) and Page 2 (indirect /Annots array) both delete cleanly.
+        let pdf = loesche(&pdf, &eins.notiz).unwrap();
+        assert_eq!(
+            liste(&pdf)
+                .unwrap()
+                .iter()
+                .map(|n| &n.notiz)
+                .collect::<Vec<_>>(),
+            [&zwei.notiz]
+        );
+        let pdf = loesche(&pdf, &zwei.notiz).unwrap();
+        assert!(liste(&pdf).unwrap().is_empty());
+        // The foreign Highlight annotation on page 2 remains untouched.
+        let doc = Document::load_mem(&pdf).unwrap();
+        assert_eq!(
+            doc.get_page_annotations(doc.get_pages()[&2]).unwrap().len(),
+            1
+        );
+        assert!(loesche(&pdf, &zwei.notiz).is_err());
+
+        // Incremental edit & delete also work on real pdflatex PDFs with object/xref streams.
+        let real = include_bytes!("testdaten/pdflatex.pdf");
+        let (real, rn) = setze(real, 1, Some((0.25, 0.25)), "Alt", Wer::Ich).unwrap();
+        let (real, _) = bearbeite(&real, &rn.notiz, "Geändert").unwrap();
+        assert_eq!(liste(&real).unwrap()[0].text, "Geändert");
+        let real = loesche(&real, &rn.notiz).unwrap();
+        assert!(liste(&real).unwrap().is_empty());
     }
 }

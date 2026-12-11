@@ -113,6 +113,10 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   // "Zum Verbessern": the open sentence (`null` closed) and the card already marked.
   const [grund, setGrund] = useState<string | null>(null);
   const [vorgemerkt, setVorgemerkt] = useState<string | null>(null);
+  // #1748: "Karte ist schlecht" deletes permanently, so require a second click to confirm.
+  const [schlechtSicher, setSchlechtSicher] = useState(false);
+  const schlechtSicherRef = useRef(schlechtSicher);
+  schlechtSicherRef.current = schlechtSicher;
   const sitzung = useRef<string | null>(null);
   // A round by voice (`kartenStimme`) grades cards on its own; after it the day is read again.
   const stimme = useKartenStimme();
@@ -183,6 +187,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
     setVerstehe(false);
+    setSchlechtSicher(false);
     setGespeichert(null);
     // After a long answer the next card must not start scrolled down.
     if (flaeche.current) flaeche.current.scrollTop = 0;
@@ -258,6 +263,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     setEingabe("");
     setGetippt(null);
     setGrund(null);
+    setSchlechtSicher(false);
     if (neu.schlange.length === 0) void beende();
   }
 
@@ -298,6 +304,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
   function schlecht() {
     if (!karte) return;
+    setSchlechtSicher(false);
     void schreibend(async (id) => {
       await api.schlecht(id, karte.id);
       // Any grade but 1 takes the card out of the round; no review is written for it.
@@ -306,8 +313,24 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   }
 
   /** Next to the grades, as in the design: a bad card is a verdict on the card, not on him. */
-  const schlechtKnopf = (
-    <button className="verweis" onClick={schlecht}>
+  const schlechtKnopf = schlechtSicher ? (
+    <span className="zeile" role="group" aria-label="Karte wirklich löschen?">
+      <button type="button" className="verweis" onClick={schlecht}>
+        Wirklich löschen?
+      </button>
+      <button type="button" className="verweis" onClick={() => setSchlechtSicher(false)}>
+        Abbrechen
+      </button>
+    </span>
+  ) : (
+    <button
+      type="button"
+      className="verweis"
+      onClick={() => {
+        setGrund(null);
+        setSchlechtSicher(true);
+      }}
+    >
       Karte ist schlecht
     </button>
   );
@@ -331,7 +354,14 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
         Unter „zum Verbessern“ vorgemerkt.
       </span>
     ) : grund === null ? (
-      <button className="verweis" onClick={() => setGrund("")}>
+      <button
+        type="button"
+        className="verweis"
+        onClick={() => {
+          setSchlechtSicher(false);
+          setGrund("");
+        }}
+      >
         Zum Verbessern
       </button>
     ) : (
@@ -419,6 +449,11 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!laeuft) return;
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented) return;
+      if (schlechtSicherRef.current && e.key === "Escape" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        setSchlechtSicher(false);
+        return;
+      }
       const aktiv = document.activeElement;
       const taste = rundenTaste(e, {
         phase: phase.current,

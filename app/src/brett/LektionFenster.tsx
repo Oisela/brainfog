@@ -206,9 +206,15 @@ export interface Vorbereiter<W> {
 /** How often a running preparation's list is read from the core (VH1); the log is read cached. */
 const ZEILEN_MS = 1500;
 
+function istLektionVorbereitet(ergebnis: unknown): ergebnis is LektionVorbereitet {
+  if (!ergebnis || typeof ergebnis !== "object") return false;
+  const v = ergebnis as Partial<LektionVorbereitet>;
+  return !!v.plan && Array.isArray(v.plan.schritte);
+}
+
 /** What the window starts with when the header brings a run back (VH1). */
 function laufVon(w: Vorbereitung | undefined): Lauf | null {
-  if (w?.art === "bereit" && w.ergebnis) return { art: "bereit", v: w.ergebnis as LektionVorbereitet };
+  if (w?.art === "bereit" && istLektionVorbereitet(w.ergebnis)) return { art: "bereit", v: w.ergebnis };
   if (w?.art !== "laeuft") return null;
   const jetzt = Date.now();
   return { art: "liest", text: "", gelesen: [], aktion: null, letzteAktivitaet: jetzt, seit: jetzt, schreibt: 0, aktionen: [] };
@@ -283,7 +289,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         setZeilen(st.zeilen);
         if (i !== wieder?.id || st.art === "laeuft") return;
         laufSpeicher.weg(i);
-        if (st.art === "bereit" && st.ergebnis) setLauf({ art: "bereit", v: st.ergebnis as LektionVorbereitet });
+        if (st.art === "bereit" && istLektionVorbereitet(st.ergebnis)) setLauf({ art: "bereit", v: st.ergebnis });
         else {
           setLauf(null);
           setFehler(vorbereitungFehler(st.fehler ?? "Die Vorbereitung ist abgebrochen.", was));
@@ -619,7 +625,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     .filter((q) => gewaehlt.has(q.datei))
     .map((q) => name(q.pfad));
 
-  const v = lauf?.art === "bereit" ? lauf.v : null;
+  const v = lauf?.art === "bereit" && istLektionVorbereitet(lauf.v) ? lauf.v : null;
   const idDerAbschnitte = v ? (v.abschnitte ?? null) : lauf?.art === "liest" ? abschnittPlan : null;
   const zahlGeplant = v ? v.plan.schritte.length : lauf?.art === "liest" ? geplant(lauf.text) : 0;
   useEffect(() => {
