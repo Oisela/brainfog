@@ -9,6 +9,7 @@ import { tafelReiter } from "../buehne/tafelReiter";
 import { Einstellungen } from "../ansichten/Einstellungen";
 import { lektionFenster } from "../brett/lektion";
 import { SEITE_KEY } from "../einstellungen/seiten";
+import { Dialog } from "../design/Dialog";
 import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
@@ -375,5 +376,54 @@ describe("address #einstellungen/<seite>", () => {
     expect(layoutCss).toMatch(/\.fokus-ende\s*\{[^}]*z-index:\s*var\(--z-schwebend\);[^}]*background:\s*var\(--sheet\);/);
     const probeCss = readFileSync("src/ansichten/probepruefung.css", "utf8");
     expect(probeCss).toMatch(/\.pdf-flaeche\s*\{[^}]*z-index:\s*var\(--z-grund\);/);
+  });
+
+  it("blocks Ctrl+1..5 and Ctrl+Shift+M while modal Schnellwechsler is open, but ignores minimized hidden dialogs (#1765)", async () => {
+    await zeige();
+    expect(ansicht()).toBe("heute");
+
+    // Open modal Schnellwechsler with Ctrl+O.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "o", ctrlKey: true, cancelable: true }));
+    });
+    await warte();
+    expect(ziel.querySelector('[data-testid="wechsler"]')).not.toBeNull();
+
+    // Ctrl+2..5 must not change view behind the modal dialog.
+    for (const key of ["2", "3", "4", "5"]) {
+      const ev = new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true });
+      await act(async () => {
+        window.dispatchEvent(ev);
+      });
+      expect(ansicht()).toBe("heute");
+    }
+
+    // Ctrl+Shift+M must not trigger feedback state while modal dialog is open.
+    const feedbackTaste = new KeyboardEvent("keydown", { key: "m", ctrlKey: true, shiftKey: true, cancelable: true });
+    await act(async () => {
+      window.dispatchEvent(feedbackTaste);
+    });
+    expect(feedbackTaste.defaultPrevented).toBe(false);
+
+    // Close Schnellwechsler; afterwards Ctrl+2 switches normally, even with a minimized hidden dialog mounted.
+    await act(async () => notizWechsler.schliesse());
+    await warte();
+    const verstecktBox = document.createElement("div");
+    document.body.appendChild(verstecktBox);
+    const verstecktRoot = createRoot(verstecktBox);
+    try {
+      await act(async () => {
+        verstecktRoot.render(
+          <Dialog label="Minimierte Lektion" versteckt>
+            <button type="button">Pause</button>
+          </Dialog>,
+        );
+      });
+      await taste("2");
+      expect(ansicht()).toBe("tutor");
+    } finally {
+      await act(async () => verstecktRoot.unmount());
+      verstecktBox.remove();
+    }
   });
 });

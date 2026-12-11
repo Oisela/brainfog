@@ -6,6 +6,7 @@ import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
 import { Buehne } from "../buehne/Buehne";
+import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
@@ -175,8 +176,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       // A view that consumed the key (e.g. Esc in a text field) has the last word.
-      // Held keys would toggle focus mode back and forth.
-      if (e.defaultPrevented || e.repeat) return;
+      // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765).
+      if (e.defaultPrevented || e.repeat || obersterDialog()) return;
       const aktion = aktionFuer(e);
       if (!aktion) return;
       const neu = wendeAn(aktion, zRef.current);

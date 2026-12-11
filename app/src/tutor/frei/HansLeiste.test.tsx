@@ -1437,6 +1437,20 @@ describe("Hans' bar", () => {
     expect(verlaufEl.textContent).not.toContain("schlecht markiert");
   });
 
+  it("keeps || enabled during free background preparation and cancels it without pausing the board (#1747)", async () => {
+    const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
+    zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: null, hintergrund: "bg-1" };
+    await zeige(null, "dateien");
+    const stopp = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(stopp).not.toBeNull();
+    expect(stopp.disabled).toBe(false);
+
+    await act(async () => stopp.click());
+    expect(abbrechen).toHaveBeenCalledTimes(1);
+    expect(chat.zustand().angehalten).toBe(false);
+    expect(box.querySelector('button[aria-label="Weiter abspielen"]')).toBeNull();
+  });
+
   it("activates the tutor side-column grid from 760 px and keeps inner wrapping and min-width rules below 1000 px (#1752, AT1668)", () => {
     const hansCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
     const explorerCss = readFileSync("src/explorer/explorer.css", "utf8");

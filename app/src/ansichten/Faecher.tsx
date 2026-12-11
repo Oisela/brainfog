@@ -34,6 +34,7 @@ import { Anlegen } from "../anlegen/Anlegen";
 import type { AnlegeArt } from "../anlegen/ablauf";
 import { Abdeckung } from "../anlegen/Abdeckung";
 import { Bestand } from "../anlegen/Bestand";
+import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
 import { FACH_REITER, MEHR_REITER, useNavigation, type FachReiter, type FachZiel, type LernZiel } from "../layout/navigation";
@@ -479,7 +480,7 @@ export function FachAnsicht({
   useEffect(() => {
     if (ruht || bearbeiten || buehne) return;
     function onTaste(e: globalThis.KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || obersterDialog()) return;
       if (schreibtGerade(e.target)) return;
       const r = FACH_REITER.find((x) => x.taste === e.key);
       if (r && sichtbarSchluessel.split(" ").includes(r.id)) setFachReiter(r.id);

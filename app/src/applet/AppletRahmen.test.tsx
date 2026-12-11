@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppletRahmen, BEREIT_FRIST_MS, PULS_FRIST_MS } from "./AppletRahmen";
+import { Dialog } from "../design/Dialog";
 import type { AppletQuelle } from "./rahmen";
 import { imVerstecktenRahmen } from "./selbsttest";
 import { acquireWebglSlot, WEBGL_LIMIT } from "./webgl";
@@ -241,5 +242,20 @@ describe("AppletRahmen mit einer Tafel", () => {
       post.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("re-dispatches iframe Escape so an outer Dialog (AppletBuehne) closes without leaking to shell (#1765)", async () => {
+    const schliessen = vi.fn();
+    await act(async () =>
+      root.render(
+        <Dialog label="Applet-Bühne" schleier={false} onSchliessen={schliessen}>
+          <AppletRahmen applet={{ ...tafel, html: undefined }} farbschema="hell" />
+        </Dialog>,
+      ),
+    );
+    tasten = [];
+    vomRahmen({ typ: "taste", taste: "Escape" });
+    expect(schliessen).toHaveBeenCalledTimes(1);
+    expect(tasten).toEqual([]);
   });
 });

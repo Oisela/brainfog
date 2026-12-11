@@ -337,6 +337,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const stand = z.stand;
   const bereit = !!stand?.bereit;
   const laeuft = z.frage !== null;
+  const hintergrundLaeuft = !!z.hintergrund;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
   const verlauf = (stand?.verlauf ?? [])
@@ -585,7 +586,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const schild = schildVon(z, c);
   const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
-  const kannAnhalten = (laeuft && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
+  const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
   // The tempo belongs to the whiteboard; elsewhere the gear shows only once a piece fills it.
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
   // The button shows what plays (VP1): an answer read aloud while the board is held (a question in
@@ -1076,7 +1077,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                       if (aktBrett) halteBrett(aktBrett);
                       chat.setze({ angehalten: true });
                     }
-                    if (laeuft) freiSteuerung.abbrechen();
+                    if (laeuft || hintergrundLaeuft) freiSteuerung.abbrechen();
                   }
                 }}
               >

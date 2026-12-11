@@ -1719,11 +1719,23 @@ async fn api_frage<A: Anbieter + Sync>(
     })
 }
 
-/// "Abbrechen": ends the question in flight, on the subscription its process. Takes no slot, the
-/// running question holds it.
+/// "Abbrechen": ends the question in flight (or the named/running free background
+/// preparation), on the subscription its process. Takes no slot, the running question holds it.
 #[tauri::command]
-pub fn tutor_frei_abbrechen(tutor: State<'_, TutorState>) {
+pub fn tutor_frei_abbrechen(tutor: State<'_, TutorState>, vorbereitung: Option<String>) {
+    frei_abbrechen_mit_vorbereitung(&tutor, vorbereitung.as_deref());
+}
+
+pub(crate) fn frei_abbrechen_mit_vorbereitung(tutor: &TutorState, vorbereitung: Option<&str>) {
+    if let Some(id) = vorbereitung {
+        crate::tutor_lektion::frei_vorbereitungen_abbrechen(Some(id));
+        return;
+    }
+    let vordergrund_laeuft = tutor.frei_runde.try_lock().is_err();
     tutor.frei_abbrechen();
+    if !vordergrund_laeuft {
+        crate::tutor_lektion::frei_vorbereitungen_abbrechen(None);
+    }
 }
 
 /// Leaves the running chat with nothing unsaved. If that fails it stays open: a new chat must not
@@ -3284,5 +3296,17 @@ mod tests {
             ..Default::default()
         };
         assert!(!kontext_text(&vault, &woanders).contains("Offene Karte im Wiederholen"));
+    }
+
+    #[test]
+    fn frei_abbrechen_mit_vorbereitung_respects_targeted_id_and_foreground() {
+        let t = TutorState::default();
+        let rx = t.frei_abbruch.subscribe();
+        // Passing an explicit preparation ID must not cancel the foreground chat slot.
+        frei_abbrechen_mit_vorbereitung(&t, Some("bg-unbekannt"));
+        assert!(!rx.has_changed().unwrap());
+        // Calling without ID signals the foreground turn.
+        frei_abbrechen_mit_vorbereitung(&t, None);
+        assert!(rx.has_changed().unwrap());
     }
 }

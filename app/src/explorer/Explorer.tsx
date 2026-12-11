@@ -681,7 +681,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }
 
   function rechts() {
-    if (anzeigeFehler) return <p className="fehler" role="alert">{anzeigeFehler}</p>;
     if (!offen) {
       return (
         <p className="gedaempft explorer-leer">
@@ -867,7 +866,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             aria-label="Dateien suchen"
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setSuche("")}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && suche !== "") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSuche("");
+              }
+            }}
           />
           {vorschlaege.length > 0 && (
             <button
@@ -967,7 +972,23 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {baum}
       </nav>
       <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
-      <div className="explorer-inhalt">{rechts()}</div>
+      <div className="explorer-inhalt">
+        {anzeigeFehler && (
+          <div className="explorer-fehler" role="alert" data-testid="explorer-fehler">
+            <p className="fehler">{anzeigeFehler}</p>
+            <button
+              type="button"
+              className="explorer-fehler-zu"
+              aria-label="Fehlermeldung schließen"
+              title="Schließen"
+              onClick={() => setAnzeigeFehler(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {rechts()}
+      </div>
       {kontextMenue()}
       {einrichten && (
         <CortexEinrichten

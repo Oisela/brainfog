@@ -408,6 +408,29 @@ describe("Dialog", () => {
 
     const tab = taste("Tab");
     expect(tab.defaultPrevented).toBe(false);
+    expect(obersterDialog()).toBeNull();
+  });
+
+  it("obersterDialog skips hidden dialogs and lets lower visible dialogs receive Escape (#1765)", async () => {
+    const untenZu = vi.fn();
+    const verstecktZu = vi.fn();
+    await zeige(
+      <>
+        <Dialog label="Unten" onSchliessen={untenZu}>
+          <button type="button">Sichtbar</button>
+        </Dialog>
+        <Dialog label="Versteckt" versteckt onSchliessen={verstecktZu}>
+          <button type="button">Minimiert</button>
+        </Dialog>
+      </>,
+    );
+    const sichtbar = box.querySelector<HTMLElement>('[aria-label="Unten"]')!;
+    expect(obersterDialog()).toBe(sichtbar);
+
+    const esc = taste("Escape");
+    expect(esc.defaultPrevented).toBe(true);
+    expect(untenZu).toHaveBeenCalledTimes(1);
+    expect(verstecktZu).not.toHaveBeenCalled();
   });
 });
 

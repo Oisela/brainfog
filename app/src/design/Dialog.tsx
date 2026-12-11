@@ -26,9 +26,13 @@ const FOKUS_SELEKTOR = [
 
 const stapel: HTMLDivElement[] = [];
 
-/** Topmost open dialog element, or null if no dialog is open. */
+/** Topmost open visible dialog element, or null if no visible dialog is open. */
 export function obersterDialog(): HTMLDivElement | null {
-  return stapel[stapel.length - 1] ?? null;
+  for (let i = stapel.length - 1; i >= 0; i--) {
+    const d = stapel[i];
+    if (!d.closest("[hidden]")) return d;
+  }
+  return null;
 }
 
 function focusableElements(container: HTMLElement): HTMLElement[] {
@@ -182,7 +186,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const container = dialogRef.current;
-      if (!container || e.defaultPrevented || stapel[stapel.length - 1] !== container) return;
+      if (!container || e.defaultPrevented || obersterDialog() !== container) return;
       if (container.closest("[hidden]")) return;
 
       if (fangTasten) {

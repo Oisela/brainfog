@@ -243,6 +243,7 @@
   // Esc and Alt+T belong to the app (close the window, tutor bar): passed on, so a focused tafel
   // does not trap them. Esc only when the page did not use it itself (its listeners may run later).
   window.addEventListener("keydown", function (e) {
+    if (document.querySelector(".kit")) return;
     var esc = e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
     var altT = (e.key === "t" || e.key === "T") && e.altKey && !e.ctrlKey && !e.metaKey;
     if (!esc && !altT) return;

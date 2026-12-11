@@ -153,6 +153,18 @@
   padding: 0 var(--s1);
   gap: var(--s1);
 }
+span.kopf-lauf {
+  gap: var(--s1);
+  padding: 0 var(--s2);
+}
+span.kopf-lauf > .kopf-knopf {
+  color: inherit;
+  padding: 0 var(--s1);
+  gap: var(--s2);
+}
+span.kopf-lauf > .kopf-knopf:hover {
+  color: var(--ink);
+}
 .kopf-lauf[data-art="wartet"] {
   border-color: var(--due);
   background: var(--sheet);

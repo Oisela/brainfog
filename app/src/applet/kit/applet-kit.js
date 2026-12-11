@@ -1193,6 +1193,20 @@
     }
 
     // --- protocol: app -> applet --------------------------------------------------------
+    // Esc and Alt+T belong to the app (close modal stage/dialog, tutor bar): forwarded from the
+    // iframe unless consumed by the applet itself or exiting fullscreen.
+    window.addEventListener("keydown", function (e) {
+      var esc = e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+      var altT = (e.key === "t" || e.key === "T") && e.altKey && !e.ctrlKey && !e.metaKey;
+      if (!esc && !altT) return;
+      if (esc && document.fullscreenElement) return;
+      if (altT) e.preventDefault();
+      setTimeout(function () {
+        if (esc && (e.defaultPrevented || document.fullscreenElement)) return;
+        nachricht("taste", { taste: esc ? "Escape" : "Alt+T" });
+      });
+    });
+
     window.addEventListener("message", function (e) {
       if (e.source !== window.parent) return;
       var d = e.data;

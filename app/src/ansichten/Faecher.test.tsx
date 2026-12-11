@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { altpruefungen, blaetter, faecherUebersicht, kapitelTitelSetzen, prioSetzen, themenTauschen, type AnschauenThema, type AppletZeile, type FachZeile, type Stufe } from "../api";
 import type { FachZiel, LernZiel } from "../layout/navigation";
 import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
+import { Dialog } from "../design/Dialog";
 import { aktiverPapierHex, hexZuRgb, kontrastVerhaeltnis } from "../einstellungen/darstellung";
 import { fachFarbe, Faecher, FachAnsicht } from "./Faecher";
 
@@ -783,6 +784,47 @@ describe("FachAnsicht: Bearbeiten, Priorität und Pause", () => {
     await act(async () => knopf(wurzel, "Bearbeiten").click());
     expect(wurzel.textContent).not.toContain("Dieses Fach hat noch keine Themen.");
     expect(wurzel.textContent).toContain("In diesem Fach gibt es noch keine Themen.");
+    await ende();
+  });
+
+  it("ignores bare digits 1..4 while a modal Dialog (such as FeedbackOverlay) is open (#1765)", async () => {
+    appletDaten.liste = [];
+    kartenDaten.zeilen = [];
+    const { wurzel, ende } = await zeige(
+      <FachAnsicht
+        fach={fach}
+        index={0}
+        start={{ fach: "F-E4" }}
+        onZurueck={() => {}}
+        onLernpfad={() => {}}
+        onProbe={() => {}}
+        version={0}
+      />,
+    );
+    await act(async () => {});
+    expect(offenerReiter(wurzel)).toBe("Themen");
+
+    const dialogBox = document.createElement("div");
+    document.body.appendChild(dialogBox);
+    const dialogRoot = createRoot(dialogBox);
+    try {
+      await act(async () => {
+        dialogRoot.render(
+          <Dialog label="Feedback" schleier={false}>
+            <textarea />
+          </Dialog>,
+        );
+      });
+      await drueck("2");
+      await drueck("4");
+      expect(offenerReiter(wurzel)).toBe("Themen");
+    } finally {
+      await act(async () => dialogRoot.unmount());
+      dialogBox.remove();
+    }
+
+    await drueck("2");
+    expect(offenerReiter(wurzel)).toBe("Prüfung");
     await ende();
   });
 

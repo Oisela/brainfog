@@ -1181,4 +1181,67 @@ describe("Explorer", () => {
       if (origH) Object.defineProperty(window, "innerHeight", origH);
     }
   });
+
+  it("shows filename errors as a dismissible banner without hiding the open file editor (#1708)", async () => {
+    const a = api({ "id-T3/alt.md": "Offener Inhalt bleibt sichtbar.\n" });
+    a.verschieben.mockRejectedValue(new Error("Ungültiger Dateiname: Pfad außerhalb des Vaults"));
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("alt.md"));
+    const cm = await editor();
+    expect(cm.textContent).toContain("Offener Inhalt bleibt sichtbar.");
+
+    // Rename open file to an invalid path; error banner must appear above the kept editor.
+    const nameBtn = wurzel.querySelector<HTMLButtonElement>(".explorer-md-name button")!;
+    await klick(nameBtn);
+    const feld = wurzel.querySelector<HTMLInputElement>(".explorer-md [data-testid=baum-name]")!;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(feld, "../boese_traversal");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+
+    const banner = wurzel.querySelector<HTMLElement>('[data-testid="explorer-fehler"][role="alert"]');
+    expect(banner?.textContent).toContain("Ungültiger Dateiname");
+    expect(wurzel.querySelector(".explorer-md .cm-editor")?.textContent).toContain("Offener Inhalt bleibt sichtbar.");
+
+    // Closing the banner keeps the open file intact.
+    await klick(banner!.querySelector<HTMLButtonElement>('button[aria-label="Fehlermeldung schließen"]')!);
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')).toBeNull();
+    expect(wurzel.querySelector(".explorer-md .cm-editor")?.textContent).toContain("Offener Inhalt bleibt sichtbar.");
+  });
+
+  it("stops Escape once when clearing the search field, and lets a second Escape bubble (#1765)", async () => {
+    const a = api();
+    await render(a);
+    const suche = wurzel.querySelector<HTMLInputElement>('input[aria-label="Dateien suchen"]')!;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(suche, "alt");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(suche.value).toBe("alt");
+
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      const erster = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        suche.dispatchEvent(erster);
+      });
+      expect(suche.value).toBe("");
+      expect(erster.defaultPrevented).toBe(true);
+      expect(fensterEsc).not.toHaveBeenCalled();
+
+      const zweiter = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        suche.dispatchEvent(zweiter);
+      });
+      expect(zweiter.defaultPrevented).toBe(false);
+      expect(fensterEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
+  });
 });
