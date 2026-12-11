@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tafelReiter } from "../buehne/tafelReiter";
 import { ReiterLinks } from "./ReiterLinks";
 
 const liste = vi.fn();
@@ -24,6 +25,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
   beforeEach(() => {
     // happy-dom's window is 1024 px wide; the rail starts open from 1280 px on.
     vi.spyOn(window, "matchMedia").mockImplementation((q: string) => ({ matches: false, media: q }) as MediaQueryList);
+    tafelReiter.leere();
     localStorage.clear();
     onWaehle.mockClear();
     liste.mockResolvedValue([tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")]);
@@ -37,7 +39,8 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     ziel.remove();
   });
 
-  const zeige = (aktiv: "heute" | "tutor" | "dateien") => act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
+  const zeige = (aktiv: "heute" | "tutor" | "dateien" | "tafel" | "einstellungen") =>
+    act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
   const eintraege = () => [...ziel.querySelectorAll(".reiter-verlauf-eintrag")].map((e) => e.textContent);
   const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 
@@ -95,5 +98,30 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(breite, "--reiter-klapp-breite").not.toBeNull();
     expect(Number(breite![1])).toBeGreaterThanOrEqual(24);
     expect(css).toContain("padding-left: calc(var(--reiter-klapp-breite) + var(--s2));");
+  });
+
+  it("keeps the history rail open by default on Tafel, preserves Tutor's fold state on a stage tafel, and clears Einstellungen's active mark (AT1669)", async () => {
+    await zeige("tafel");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
+
+    // On Tutor, a user-collapsed rail stays collapsed when a stage tafel opens instead of flapping.
+    await zeige("tutor");
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    await act(async () => knopf("Verlauf einklappen").click());
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+    await act(async () => {
+      tafelReiter.nimm({ art: "tafel", tafel: "T1", titel: "Gitter" });
+      tafelReiter.setzeOffen(true);
+    });
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+
+    // On Einstellungen (expanded), opening a large tafel clears Einstellungen's active mark.
+    await act(async () => tafelReiter.setzeOffen(false));
+    await zeige("einstellungen");
+    await act(async () => knopf("Verlauf ausklappen").click());
+    expect(knopf("Einstellungen").getAttribute("aria-current")).toBe("page");
+    await act(async () => tafelReiter.setzeOffen(true));
+    expect(knopf("Einstellungen").getAttribute("aria-current")).toBeNull();
   });
 });

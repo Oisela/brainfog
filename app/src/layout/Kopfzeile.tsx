@@ -76,12 +76,14 @@ function OrtKnopf({ ort, aktiv, neu, sprache, onWaehle }: { ort: Ort; aktiv: boo
 export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const ort = ortVon(aktiv);
   const kopf = useRef<HTMLElement>(null);
   // A tafel came while he was elsewhere: a dot on the tab, the app does not jump there (0.8.11, B3).
   const tafelNeu = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().neu);
   // The tab exists only while there is a tafel; the minus on the open tab puts it away.
   const tafelDa = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().tafeln.length > 0);
+  // While a large tafel is open on the stage, the header switches its active tab to Tafel (AT1669).
+  const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
+  const ort = tafelOffen ? "tafel" : ortVon(aktiv);
   const orte = (bereich: Ort["bereich"]) =>
     ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>
       o.id === "tafel" && ort === "tafel" ? (
@@ -158,7 +160,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           className="kopf-knopf kopf-wieder"
           aria-label={t("Karten wiederholen", "Review cards")}
           title={t("Wiederholen", ORTE_EN.wiederholen)}
-          aria-pressed={aktiv === "wiederholen"}
+          aria-pressed={!tafelOffen && aktiv === "wiederholen"}
           onClick={() => onWaehle("wiederholen")}
         >
           <SymbolBild name="wiederholen" />
