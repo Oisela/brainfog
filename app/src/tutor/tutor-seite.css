@@ -1234,14 +1234,14 @@
   font-size: var(--t-xs);
 }
 /* When the whiteboard gets narrow (small window, PDF sidebar or side tutor open), wrap the tools
-   cleanly onto a centered second row so nothing squishes or collides (4. 12.). 920 px: with the
-   view controls of a lesson („Zum Tutor“) the three groups need about 900 px; at 800 px the
-   tools lay over the zoom (UI1). */
+   cleanly onto a centered second row so nothing squishes or collides (4. 12.). Keep col 2 at `auto`
+   so `.wb-kopf-ansicht` never shrinks below its buttons and pokes into `.wb-pdf`, while `6rem`
+   protects the folder and `+` buttons in col 1. 920 px: with „Zum Tutor“ the three groups need ~900 px. */
 @container wb (max-width: 920px) {
   .tutor-whiteboard > .wb-kopf,
   .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
   .tutor-whiteboard.pdf-offen > .wb-kopf {
-    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
+    grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
     row-gap: var(--s1);
   }
   .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
@@ -1258,7 +1258,7 @@
 }
 @container wb (max-width: 1240px) {
   .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf {
-    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
+    grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
     row-gap: var(--s1);
   }
   .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-kopf-rechts {
@@ -1275,7 +1275,7 @@
 }
 @container wb (max-width: 1460px) {
   .tutor-whiteboard.pdf-offen > .wb-kopf {
-    grid-template-columns: minmax(min(100%, 10rem), 1fr) minmax(0, auto);
+    grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
     row-gap: var(--s1);
   }
   .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts {

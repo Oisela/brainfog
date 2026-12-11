@@ -149,5 +149,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     const tutorCss = lies("./tutor-seite.css");
     expect(tutorCss).toContain("@container wb (max-width: 1240px)");
     expect(tutorCss).toContain("@container wb (max-width: 1460px)");
+    expect(tutorCss).not.toContain("minmax(min(100%, 10rem), 1fr)");
+    expect(tutorCss.match(/grid-template-columns:\s*minmax\(min\(100%, 6rem\), 1fr\) auto;/g)).toHaveLength(3);
   });
 });
