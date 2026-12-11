@@ -199,7 +199,7 @@ export function PdfNotizen({
                     setBearbeiten(null);
                   }}
                 >
-                  <div className="pdf-notiz-text" style={schub(n)}>
+                  <div className="pdf-notiz-kasten" style={schub(n)}>
                     <textarea
                       aria-label="Notiz bearbeiten"
                       autoFocus
@@ -218,11 +218,11 @@ export function PdfNotizen({
                   </div>
                 </form>
               ) : (
-                <div className="pdf-notiz-text" style={schub(n)}>
-                  <div className="pdf-notiz-inhalt" role="note">
+                <div className="pdf-notiz-kasten" style={schub(n)}>
+                  <div className="pdf-notiz-text" role="note">
                     {n.text}
+                    {ungehoert === n.notiz && <p className="gedaempft klein">Der Tutor hört hier gerade nicht zu. Frag ihn auf der Seite „Tutor“.</p>}
                   </div>
-                  {ungehoert === n.notiz && <p className="gedaempft klein">Der Tutor hört hier gerade nicht zu. Frag ihn auf der Seite „Tutor“.</p>}
                   {(notizBearbeiten || notizLoeschen) && (
                     <div className="pdf-notiz-aktionen">
                       {notizBearbeiten && (
@@ -260,7 +260,7 @@ export function PdfNotizen({
             schliesse();
           }}
         >
-          <div className="pdf-notiz-text" style={schub(entwurf)}>
+          <div className="pdf-notiz-kasten" style={schub(entwurf)}>
             <textarea aria-label="Notiz" autoFocus rows={3} maxLength={2000} value={text} placeholder="Notiz. Mit @Tutor fragst du den Tutor." onChange={(e) => setText(e.target.value)} />
             <button type="submit" disabled={!text.trim()}>
               Speichern

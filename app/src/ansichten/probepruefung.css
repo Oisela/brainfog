@@ -773,7 +773,7 @@ button.pdf-notiz-marke:focus-visible {
   border-color: var(--pdf-rahmen);
   color: var(--pdf-text);
 }
-.pdf-notiz-text {
+.pdf-notiz-kasten {
   position: absolute;
   top: 0;
   left: 0;
@@ -793,16 +793,24 @@ button.pdf-notiz-marke:focus-visible {
   font-size: var(--t-s);
   white-space: pre-wrap;
 }
-.pdf-notiz-text textarea {
+.pdf-notiz-kasten textarea {
   width: 100%;
 }
-.pdf-notiz-inhalt {
+.pdf-notiz-text {
   width: 100%;
+  overflow-wrap: anywhere;
 }
 .pdf-notiz-aktionen {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s2);
+}
+.pdf-notiz-aktionen button.verweis {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
 }
 /* pdf.js's own editor pieces under our base styles: the bar of a chosen stroke stays small and its
    color a round dot (base.css would stretch them to full button height). */

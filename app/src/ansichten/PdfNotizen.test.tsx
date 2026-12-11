@@ -100,10 +100,10 @@ describe("PdfNotizen", () => {
     ]);
     expect(sendeAnTutor).toHaveBeenCalledWith({ aktion: "weiter", text: expect.stringContaining("`notiz` N1") });
     expect(onGesetzt).toHaveBeenCalled();
-    // The new note stands open at its place.
+    // The new note stands open at its place with `.pdf-notiz-text[role="note"]` for ui-bilder/accessibility.
     const notiz = wurzel.querySelector<HTMLElement>(".pdf-notiz")!;
     expect([notiz.style.left, notiz.style.top]).toEqual(["25%", "50%"]);
-    expect(wurzel.querySelector('[role="note"]')!.textContent).toBe(FRAGE.text);
+    expect(wurzel.querySelector('.pdf-notiz-text[role="note"]')!.textContent).toBe(FRAGE.text);
     expect(wurzel.querySelector("form")).toBeNull();
   });
 
