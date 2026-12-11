@@ -403,7 +403,9 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
   const thetaT = Math.asin(Math.min(0.999, (n1 / n2) * Math.sin(thetaRad)));
   const thetaTDeg = (thetaT * 180) / Math.PI;
   const brewsterDeg = (Math.atan(n2 / n1) * 180) / Math.PI;
-  const istBrewster = Math.abs(thetaDeg - brewsterDeg) <= 1.5;
+  // The slider moves in whole degrees: half a degree picks exactly the nearest step, so no
+  // neighbour that visibly misses 90° is called the Brewster angle.
+  const istBrewster = Math.abs(thetaDeg - brewsterDeg) <= 0.5;
 
   const fresnel = (deg: number, idxN2 = n2) => {
     const r = (deg * Math.PI) / 180;
@@ -527,7 +529,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
             <Text text={`$R_p(${thetaDeg}^\\circ) = ${deTex(rpClamped * 100)}\\,\\%,\\quad R_s = ${deTex(rsClamped * 100)}\\,\\%$`} />
           </strong>
           <span className={`cw-pille ${istBrewster ? "cw-pille-ok" : "cw-pille-info"}`}>
-            <span>{mitIndex(istBrewster ? "R_p = 0 ✓" : `θ_B = ${de(brewsterDeg)}°`, "html")}</span>
+            <span>{mitIndex(istBrewster ? "R_p ≈ 0 ✓" : `θ_B = ${de(brewsterDeg)}°`, "html")}</span>
           </span>
         </div>
         <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Gekoppelte Geometrie links und Reflexionskurven rechts">
@@ -597,7 +599,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           />
         </strong>
         <span className={`cw-pille ${istBrewster ? "cw-pille-ok" : "cw-pille-info"}`}>
-          <span>{mitIndex(istBrewster ? "90° → rein s ✓" : `θ₁ + θ_t = ${de(thetaDeg + thetaTDeg)}°`, "html")}</span>
+          <span>{mitIndex(istBrewster ? "≈ 90°: rein s ✓" : `θ₁ + θ_t = ${de(thetaDeg + thetaTDeg)}°`, "html")}</span>
         </span>
       </div>
       <svg className="cw-echte-svg" viewBox="0 0 340 165" role="img" aria-label="Brewster-Winkel mit Polarisation und Dipol-Keule">
@@ -644,7 +646,7 @@ function GeometrieSchnittKachel({ variante, parameter, kontext }: KachelProps) {
           strokeWidth={istBrewster ? 2.4 : 1.5}
         />
         <text x={cx + 26} y={cy - 4} fontSize="9.2" fontWeight="600" fill={istBrewster ? "var(--ok)" : "var(--due)"}>
-          {istBrewster ? "90° (θ_B)" : `${(180 - thetaDeg - thetaTDeg).toFixed(0)}°`}
+          {istBrewster ? mitIndex("≈ 90° (θ_B)") : `${(180 - thetaDeg - thetaTDeg).toFixed(0)}°`}
         </text>
 
         {/* Polarisations-Symbole */}
@@ -1616,6 +1618,9 @@ function MatrixAbbildungKachel({ variante, parameter }: KachelProps) {
   const a21 = 0;
   const a22 = 1;
   const det = a11 * a22 - a12 * a21;
+  // At k = 0 both modes give the identity: every direction is an eigen-direction, so neither
+  // "only one" nor "two" is true there.
+  const einheit = Math.abs(k) < 1e-9;
 
   const ox = 122;
   const oy = 116;
@@ -1704,16 +1709,16 @@ function MatrixAbbildungKachel({ variante, parameter }: KachelProps) {
           {modus === "scherung" ? "λ₁ = λ₂ = 1" : `λ₁ = ${de(a11, 2)}`}
         </text>
         <text x="242" y="40" fontSize="8.6" fontWeight="600" fill={modus === "streckung" ? "var(--ok)" : "var(--muted)"}>
-          {modus === "streckung" ? "λ₂ = 1 (e₂ bleibt)" : k === 0 ? "k = 0: A = Einheit" : "e₂ kippt weg"}
+          {einheit ? "k = 0: A = Einheit" : modus === "streckung" ? "λ₂ = 1 (e₂ bleibt)" : "e₂ kippt weg"}
         </text>
         <text x="242" y="56" fontSize="8.4" fill="var(--accent)">
           {modus === "scherung" ? "det = 1: flächentreu" : `det = λ₁·λ₂ = ${de(det, 2)}`}
         </text>
         <text x="242" y="72" fontSize="8" fill="var(--muted)">
-          {modus === "scherung" ? "nur 1 Eigenrichtung:" : "2 Eigenrichtungen:"}
+          {einheit ? "jede Richtung ist" : modus === "scherung" ? "nur 1 Eigenrichtung:" : "2 Eigenrichtungen:"}
         </text>
         <text x="242" y="85" fontSize="8" fill="var(--muted)">
-          {modus === "scherung" ? "nicht diagonalisierbar" : "A ist schon diagonal"}
+          {einheit ? "Eigenrichtung (λ = 1)" : modus === "scherung" ? "nicht diagonalisierbar" : "A ist schon diagonal"}
         </text>
       </svg>
 
