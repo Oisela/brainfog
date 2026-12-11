@@ -16,6 +16,9 @@ Merge (`git merge-tree --write-tree A <main-commit>`: keine Konflikte, keine Han
 MERGEN von A, solange es zu A und zum Kopf kein NACHBESSERN gibt. Läuft dafür auch auf workflow_run des
 PR-Prüflaufs `Namen` (UE2: pull_request_target sperrt GitHub in öffentlichen Repos). Auch eine Kette solcher
 Merges übernimmt das Urteil.
+Text-PR: Ändert ein PR aus diesem Repo nur Markdown unter docs/ (nicht docs/beispiel), braucht er kein Urteil
+und bekommt hier `success` mit „Text-PR“, solange kein NACHBESSERN zum Kopf steht. Das setzt nur dieses Skript
+von main, nie ein Lauf mit dem Code des PR: ci.yml hat dafür kein Recht mehr, Status zu schreiben.
 
 Aufruf: urteil-status.py            (im Workflow, liest GITHUB_EVENT_PATH, setzt den Status mit gh)
         urteil-status.py --selbsttest
@@ -124,6 +127,21 @@ def urteil(kommentare, erlaubt, kopf, status_da, cwd, main_ref, tiefe=10):
     return zustand, grund
 
 
+def nur_doku(dateien):
+    """True if every changed path is Markdown under docs/, outside the test fixtures docs/beispiel/. Agent and
+    reviewer instructions (AGENTS.md, CLAUDE.md, .claude/**), scripts and workflows still need a verdict. No
+    files at all is not a text PR: an unreadable list must never turn into a green status."""
+    return bool(dateien) and all(
+        d.startswith("docs/") and d.endswith(".md") and not d.startswith("docs/beispiel/") for d in dateien)
+
+
+def mit_text_pr(zustand, grund, text_pr):
+    """A text PR is green without a verdict. A verdict for the head still decides: NACHBESSERN stays red."""
+    if text_pr and zustand in (None, "pending"):
+        return "success", "Text-PR"
+    return zustand, grund
+
+
 def gh_json(*args):
     return json.loads(subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout)
 
@@ -158,12 +176,18 @@ def main():
     # Every run reads all comments, so a run that concurrency drops loses nothing: the next one sees it too.
     seiten = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/issues/{nr}/comments?per_page=100")
     kommentare = [(k["body"], k["user"]["login"]) for seite in seiten for k in seite]
-    # "Text-PR" is the green that ci.yml (`fertig`) gives text-only PRs without a verdict: once it is on the
-    # head, a deleted verdict never turns it back to pending.
+    # "Text-PR" is the green a text-only PR gets without a verdict (below; older heads got it from ci.yml):
+    # once it is on the head, a deleted verdict never turns it back to pending.
     eigene = [st["description"] for st in gh_json("api", f"repos/{repo}/commits/{kopf}/statuses")
               if st["context"] == "pruefer"]
     status_da = bool(eigene) and "Text-PR" not in eigene
     zustand, grund = urteil(kommentare, erlaubt, kopf, status_da, ".", "origin/main")
+    # Never for a PR from a fork: a stranger's text PR still needs a verdict. Renames count with both names.
+    eigenes_repo = ((pr["head"].get("repo") or {}).get("full_name") or "").lower() == repo.lower()
+    if zustand in (None, "pending") and eigenes_repo:
+        seiten = gh_json("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{nr}/files?per_page=100")
+        dateien = [n for seite in seiten for d in seite for n in (d["filename"], d.get("previous_filename")) if n]
+        zustand, grund = mit_text_pr(zustand, grund, nur_doku(dateien))
     print(f"#{nr}: {grund}")
     if zustand:
         subprocess.run(["gh", "api", f"repos/{repo}/statuses/{kopf}", "-f", f"state={zustand}",
@@ -242,6 +266,18 @@ def selbsttest():
             worte = [w for w, _ in freigabe.urteile([{"body": b} for b, l in liste if l == "Oisela"], kopf)]
             assert ("NACHBESSERN" in worte) == (soll == "failure"), (name, worte)
     assert konten("Oisela, claude-bot ,") == {"oisela", "claude-bot"}
+    assert nur_doku(["docs/RELEASES.md", "docs/format/sync.md"])
+    for name, dateien in [("leer", []), ("Beispiel-Vault", ["docs/beispiel/vault/fach.md"]),
+                          ("Code dabei", ["docs/MCP.md", "app/src/main.tsx"]),
+                          ("Workflow", [".github/workflows/ci.yml"]),
+                          ("Markdown außerhalb", ["README.md"]), ("Anweisung", ["AGENTS.md"]),
+                          ("kein Markdown", ["docs/bild.svg"]), ("umbenannt aus Code", ["docs/a.md", "scripts/a.sh"])]:
+        assert not nur_doku(dateien), name
+    assert mit_text_pr(None, "kein Urteil", True) == ("success", "Text-PR")
+    assert mit_text_pr("pending", "kein Urteil mehr", True) == ("success", "Text-PR")
+    assert mit_text_pr("failure", "Urteil NACHBESSERN", True)[0] == "failure", "NACHBESSERN sperrt auch Text"
+    assert mit_text_pr("success", "Urteil MERGEN", True) == ("success", "Urteil MERGEN")
+    assert mit_text_pr(None, "kein Urteil", False) == (None, "kein Urteil")
     assert pr_nummer({"issue": {"number": 7, "pull_request": {}}}) == 7
     assert pr_nummer({"issue": {"number": 7}}) is None, "Kommentar an einem Issue"
     assert pr_nummer({"workflow_run": {"pull_requests": [{"number": 9}]}}) == 9
