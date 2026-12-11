@@ -105,6 +105,11 @@ ol.steps p { margin: 0; color: var(--muted); font-size: 15.5px; }
 .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
 .shots img, .plain img { border: 1px solid var(--rule-stark); border-radius: 8px; background: var(--sheet); }
 .wide { margin-bottom: 24px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px; align-items: start; }
+.wip { border: 1px dashed var(--rule-stark); border-radius: 8px; padding: 20px; background: color-mix(in srgb, var(--sheet) 70%, transparent); }
+.wip h3 { font-size: 17px; margin-top: 14px; }
+.wip h3:first-of-type { margin-top: 0; }
+.wip p { margin: 0; color: var(--muted); font-size: 15.5px; }
 
 /* Design section */
 .stamp { display: inline-block; font-size: 13px; color: var(--due); border: 1px dashed currentColor; border-radius: 4px; padding: 1px 8px; margin-bottom: 14px; }
@@ -225,6 +230,33 @@ footer .grow { flex: 1 1 320px; }
       <li><h3><span lang="en">It remembers</span><span lang="de">Die App merkt es sich</span></h3>
           <p><span lang="en">Where you got stuck and what helped is read from the logs, so the next session starts there.</span><span lang="de">Wo es hakte und was geholfen hat, wird aus den Logs gelesen. Dort setzt die nächste Stunde an.</span></p></li>
     </ol>
+  </section>
+
+  <section id="interactive">
+    <h2><span lang="en">Not one slider to play with. <em>Several, and a reason.</em></span><span lang="de">Nicht ein Regler zum Spielen. <em>Mehrere, und ein Warum.</em></span></h2>
+    <p class="sub">
+      <span lang="en">Pushing a slider back and forth teaches little. Here you get several levers and a goal, and you have to find out what to set, how, and why it works. Both clips are the real app.</span>
+      <span lang="de">Einen Regler hin und her schieben bringt wenig. Hier bekommst du mehrere Hebel und ein Ziel und musst herausfinden, was du wie einstellst und warum das klappt. Beide Clips zeigen die echte App.</span>
+    </p>
+    <figure class="plain wide">
+      <img src="media/levers.gif" width="900" height="317" loading="lazy" alt="A graph with two sliders is set so that the zero of a curve lands at 60 degrees, then a question is answered">
+      <figcaption><span lang="en"><strong>Several levers, one goal.</strong> The tutor asks: put the zero of the curve at 60°. From air, one slider does it. From water it takes both, and you see that only the ratio counts. You commit to an answer first. Then comes the explanation.</span><span lang="de"><strong>Mehrere Hebel, ein Ziel.</strong> Der Tutor fragt: Leg die Nullstelle der Kurve auf 60°. Von Luft aus reicht ein Regler. Von Wasser aus brauchst du beide und siehst, dass nur das Verhältnis zählt. Erst legst du dich fest. Dann kommt die Erklärung.</span></figcaption>
+    </figure>
+    <div class="pair">
+      <figure class="plain">
+        <img src="media/math.gif" width="600" height="320" loading="lazy" alt="A derivation is written line by line with a cursor; each new line starts as the line above and is changed in place">
+        <figcaption><span lang="en"><strong>Math that is written, not dumped.</strong> A cursor types the first line. Every next line starts as the one above and is changed in place, so you see what goes away and what is new. The app works that out from the two lines. The tutor only writes them.</span><span lang="de"><strong>Mathe, die geschrieben wird, statt einfach dazustehen.</strong> Ein Cursor tippt die erste Zeile. Jede weitere beginnt als die Zeile darüber und wird an Ort und Stelle umgeformt. So siehst du, was wegfällt und was neu ist. Das rechnet die App aus den zwei Zeilen aus. Der Tutor schreibt nur die Zeilen.</span></figcaption>
+      </figure>
+      <div class="wip">
+        <span class="stamp"><span lang="en">In progress</span><span lang="de">In Arbeit</span></span>
+        <h3><span lang="en">The tile checks the goal itself</span><span lang="de">Die Kachel prüft das Ziel selbst</span></h3>
+        <p><span lang="en">Today the tutor can set the sliders of its explanation tiles and read what you set, and it checks you with a question. A tile that says "reached" on its own is not built yet.</span><span lang="de">Heute kann der Tutor die Regler seiner Erklärkacheln stellen und ablesen, was du eingestellt hast, und er prüft dich mit einer Frage. Eine Kachel, die von selbst „erreicht“ sagt, ist noch nicht gebaut.</span></p>
+        <h3><span lang="en">Richer tiles</span><span lang="de">Reichere Kacheln</span></h3>
+        <p><span lang="en">The tutor has six simple templates today. A larger set with linked views, counter-examples and limiting cases is being built.</span><span lang="de">Der Tutor hat heute sechs einfache Vorlagen. Ein größerer Satz mit gekoppelten Ansichten, Gegenbeispielen und Grenzfällen wird gerade gebaut.</span></p>
+        <h3><span lang="en">Smoother math</span><span lang="de">Flüssigere Mathe</span></h3>
+        <p><span lang="en">The writing is not as smooth as it should be yet. It is being reworked together with the tiles.</span><span lang="de">Das Schreiben läuft noch nicht so flüssig, wie es soll. Es wird zusammen mit den Kacheln überarbeitet.</span></p>
+      </div>
+    </div>
   </section>
 
   <section id="look">
