@@ -5,6 +5,7 @@ import { AbTrainingTab } from "./AbTrainingTab";
 import type { AdminAbBereich } from "./AdminRegieDaten";
 import { AssemblerTab } from "./AssemblerTab";
 import {
+  BEISPIEL_WUENSCHE,
   FAECHER_THEMEN,
   INITIAL_BAUSTEINE,
   INITIAL_DIFFS,
@@ -94,7 +95,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     modell: "claude-sonnet",
     redemenge: "normal",
     skriptumDatei: "",
-    wunsch: "Erkläre den Brewster-Winkel an der Grenzfläche mit Polarisation und Herleitung von tan(θ_B)",
+    wunsch: BEISPIEL_WUENSCHE[FAECHER_THEMEN[0].id],
     tiefe: "auto",
     skriptum: "auto",
   });
