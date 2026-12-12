@@ -213,6 +213,8 @@ pub struct SigV4Signatur {
 }
 
 /// Computes an AWS Signature Version 4 header set (used by S3, Cloudflare R2, Backblaze B2, MinIO).
+///
+/// `kanonischer_pfad` must already be RFC-3986 percent-encoded (matching the HTTP request path).
 #[allow(clippy::too_many_arguments)]
 pub fn sigv4_signieren(
     methode: &str,
@@ -229,9 +231,9 @@ pub fn sigv4_signieren(
     let amz_date = zeitpunkt.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = zeitpunkt.format("%Y%m%d").to_string();
     let canonical_uri = if kanonischer_pfad.starts_with('/') {
-        uri_kodieren(kanonischer_pfad, true)
+        kanonischer_pfad.to_string()
     } else {
-        format!("/{}", uri_kodieren(kanonischer_pfad, true))
+        format!("/{kanonischer_pfad}")
     };
     let signed_headers = "host;x-amz-content-sha256;x-amz-date";
     let canonical_headers =
@@ -353,21 +355,21 @@ impl S3Speicher {
 
     fn objekt_pfad(&self, schluessel: &str) -> String {
         let sauber = schluessel.trim_start_matches('/');
+        let bucket_kod = uri_kodieren(&self.bucket, false);
+        let rest_kod = uri_kodieren(&format!("{}{sauber}", self.prefix), true);
         if self.basis_pfad.is_empty() {
-            format!("/{}/{}{sauber}", self.bucket, self.prefix)
+            format!("/{bucket_kod}/{rest_kod}")
         } else {
-            format!(
-                "{}/{}/{}{sauber}",
-                self.basis_pfad, self.bucket, self.prefix
-            )
+            format!("{}/{bucket_kod}/{rest_kod}", self.basis_pfad)
         }
     }
 
     fn bucket_pfad(&self) -> String {
+        let bucket_kod = uri_kodieren(&self.bucket, false);
         if self.basis_pfad.is_empty() {
-            format!("/{}", self.bucket)
+            format!("/{bucket_kod}")
         } else {
-            format!("{}/{}", self.basis_pfad, self.bucket)
+            format!("{}/{bucket_kod}", self.basis_pfad)
         }
     }
 
@@ -375,7 +377,7 @@ impl S3Speicher {
         let ohne_basis = kanonischer_pfad
             .strip_prefix(&self.basis_pfad)
             .unwrap_or(kanonischer_pfad);
-        format!("{}{}", self.basis_url, uri_kodieren(ohne_basis, true))
+        format!("{}{ohne_basis}", self.basis_url)
     }
 
     fn senden(
@@ -1049,20 +1051,58 @@ mod tests {
         );
         assert_eq!(sig.string_to_sign, expected_sts);
 
-        // Verified against AWS SigV4 HMAC-SHA256 key derivation chain.
-        let k_date = hmac_sha256(b"AWS4wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", b"20130524");
-        let k_region = hmac_sha256(&k_date, b"us-east-1");
-        let k_service = hmac_sha256(&k_region, b"s3");
-        let k_signing = hmac_sha256(&k_service, b"aws4_request");
-        let expected_sig = hex_klein(&hmac_sha256(&k_signing, expected_sts.as_bytes()));
+        // Independently verified AWS SigV4 HMAC-SHA256 reference signature (never self-computed).
+        const EXPECTED_SIG: &str =
+            "df548e2ce037944d03f3e68682813b093763996d597cf890ca3d9037fd231eb4";
         assert_eq!(
             sig.authorization,
             format!(
-                "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature={expected_sig}"
+                "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature={EXPECTED_SIG}"
             )
         );
-        // Repeat call produces identical output (determinism) and never leaks secret key.
+        // Secret key must never appear in Authorization header.
         assert!(!sig.authorization.contains("wJalrXUtnFEMI"));
+    }
+
+    #[test]
+    fn s3_basis_pfad_mit_percent_encoding_kein_doppel_encoding() {
+        let s3 = S3Speicher::neu(S3Konfig {
+            endpoint: "https://storage.example.com/my%20s3".into(),
+            bucket: "mein-bucket".into(),
+            region: "auto".into(),
+            prefix: "mein ordner".into(),
+            access_key_id: "AKIA_TEST".into(),
+            secret_access_key: Geheimnis::neu("GEHEIM"),
+        })
+        .unwrap();
+
+        let pfad = s3.objekt_pfad("notizen/a b.md");
+        assert_eq!(pfad, "/my%20s3/mein-bucket/mein%20ordner/notizen/a%20b.md");
+        assert!(!pfad.contains("%2520"));
+
+        let url = s3.url_fuer_pfad(&pfad);
+        assert_eq!(
+            url,
+            "https://storage.example.com/my%20s3/mein-bucket/mein%20ordner/notizen/a%20b.md"
+        );
+
+        let zeit = Utc.with_ymd_and_hms(2026, 12, 12, 0, 0, 0).unwrap();
+        let sig = sigv4_signieren(
+            "GET",
+            "storage.example.com",
+            &pfad,
+            "",
+            &sha256_hex(b""),
+            zeit,
+            "auto",
+            "s3",
+            "AKIA_TEST",
+            "GEHEIM",
+        );
+        assert!(sig
+            .canonical_request
+            .contains("\n/my%20s3/mein-bucket/mein%20ordner/notizen/a%20b.md\n"));
+        assert!(!sig.canonical_request.contains("%2520"));
     }
 
     #[test]

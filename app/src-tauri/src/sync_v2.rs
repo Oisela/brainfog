@@ -11,8 +11,11 @@ use std::sync::{LazyLock, Mutex};
 use chrono::Utc;
 use lern_core::atomic::write_atomic;
 use lern_core::sync_v2::abgleich::{abgleichen, AbgleichBericht, AbgleichOptionen, Dateikonflikt};
+use lern_core::sync_v2::blob::sha256_hex;
 use lern_core::sync_v2::krypto::SyncSchluessel;
-use lern_core::sync_v2::manifest::{lokalen_pfad_pruefen, SelektiverSync};
+use lern_core::sync_v2::manifest::{
+    lokalen_pfad_pruefen, pfad_pruefen, ManifestEintrag, SelektiverSync, SyncManifest,
+};
 use lern_core::sync_v2::merge::{
     konflikt_loesen, BlockWahl, KonfliktBlock, KonfliktLoesung, LoesungsErgebnis,
 };
@@ -383,36 +386,76 @@ fn kopie_relativpfad(pfad: &str, zeitstempel: &str) -> String {
     }
 }
 
+fn basis_manifest_pfad(vault_wurzel: &Path) -> PathBuf {
+    vault_wurzel.join(".sync-v2").join("basis-manifest.json")
+}
+
 pub(crate) fn konflikt_loesen_in(
     vault_wurzel: &Path,
     eingabe: &SyncV2KonfliktEingabe,
 ) -> Result<SyncV2KonfliktAntwort, String> {
-    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &eingabe.pfad).map_err(|e| e.to_string())?;
+    let pfad_norm = pfad_pruefen(&eingabe.pfad).map_err(|e| e.to_string())?;
+    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
     let loesung: KonfliktLoesung = eingabe.loesung.clone().into();
     let ergebnis = konflikt_loesen(&eingabe.lokal, &eingabe.remote, &eingabe.markiert, &loesung)
         .map_err(|e| e.to_string())?;
 
-    match ergebnis {
+    let antwort = match ergebnis {
         LoesungsErgebnis::EineDatei(inhalt) => {
             write_atomic(&vollpfad, inhalt.as_bytes()).map_err(|e| e.to_string())?;
-            Ok(SyncV2KonfliktAntwort {
-                haupt_pfad: eingabe.pfad.clone(),
+            SyncV2KonfliktAntwort {
+                haupt_pfad: pfad_norm.clone(),
                 kopie_pfad: None,
-            })
+            }
         }
         LoesungsErgebnis::ZweiDateien { haupt, kopie } => {
             let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
-            let kopie_rel = kopie_relativpfad(&eingabe.pfad, &ts);
+            let kopie_rel = kopie_relativpfad(&pfad_norm, &ts);
             let kopie_voll =
                 lokalen_pfad_pruefen(vault_wurzel, &kopie_rel).map_err(|e| e.to_string())?;
             write_atomic(&vollpfad, haupt.as_bytes()).map_err(|e| e.to_string())?;
             write_atomic(&kopie_voll, kopie.as_bytes()).map_err(|e| e.to_string())?;
-            Ok(SyncV2KonfliktAntwort {
-                haupt_pfad: eingabe.pfad.clone(),
+            SyncV2KonfliktAntwort {
+                haupt_pfad: pfad_norm.clone(),
                 kopie_pfad: Some(kopie_rel),
-            })
+            }
+        }
+    };
+
+    // Advance basis manifest to the acknowledged remote revision so the next `abgleichen`
+    // sees `zr == zb` and uploads the resolved file instead of re-entering the same conflict.
+    let basis_pfad = basis_manifest_pfad(vault_wurzel);
+    let mut basis = SyncManifest::laden(&basis_pfad).map_err(|e| e.to_string())?;
+    let remote_hash = sha256_hex(eingabe.remote.as_bytes());
+    let jetzt = Utc::now();
+    match basis.eintraege.get_mut(&pfad_norm) {
+        Some(eintrag) => {
+            eintrag.sha256 = remote_hash.clone();
+            eintrag.groesse = eingabe.remote.len() as u64;
+            eintrag.geaendert = jetzt;
+            eintrag.basis_hash = Some(remote_hash);
+            eintrag.geloescht = false;
+        }
+        None => {
+            basis.eintraege.insert(
+                pfad_norm.clone(),
+                ManifestEintrag {
+                    id: format!("konflikt-{}", &remote_hash[..16]),
+                    pfad: pfad_norm,
+                    sha256: remote_hash.clone(),
+                    groesse: eingabe.remote.len() as u64,
+                    geaendert: jetzt,
+                    basis_hash: Some(remote_hash),
+                    geloescht: false,
+                    geraet: "konflikt".into(),
+                    chunks: Vec::new(),
+                },
+            );
         }
     }
+    basis.speichern(&basis_pfad).map_err(|e| e.to_string())?;
+
+    Ok(antwort)
 }
 
 /// Reads Sync v2 config and whether credentials / E2E key exist in the OS keychain (never plaintext).
@@ -529,7 +572,7 @@ pub async fn sync_v2_abgleichen(
         optionen.selektiv = konfig.selektiv;
         optionen.schluessel = schluessel;
 
-        let basis_pfad = vault_wurzel.join(".sync-v2").join("basis-manifest.json");
+        let basis_pfad = basis_manifest_pfad(&vault_wurzel);
         let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
             .map_err(|e| e.to_string())?;
         Ok(bericht.into())
@@ -557,7 +600,11 @@ pub async fn sync_v2_konflikt_loesen(
 ) -> Result<SyncV2KonfliktAntwort, String> {
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
-    blockierend(move || konflikt_loesen_in(&vault_wurzel, &eingabe)).await
+    blockierend(move || {
+        let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
+        konflikt_loesen_in(&vault_wurzel, &eingabe)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -690,5 +737,101 @@ mod tests {
             ..eingabe
         };
         assert!(konflikt_loesen_in(tmp.path(), &traversal).is_err());
+    }
+
+    #[test]
+    fn konflikt_loesen_roundtrip_mit_abgleichen_ohne_endlosschleife() {
+        use lern_core::sync_v2::speicher::SpeicherAttrappe;
+
+        let strategien = [
+            (
+                KonfliktLoesungDto::LokalBehalten,
+                "Kopf\nLokal A\nFuss\n",
+                false,
+            ),
+            (
+                KonfliktLoesungDto::BeideBehalten,
+                "Kopf\nLokal A\nFuss\n",
+                true,
+            ),
+            (
+                KonfliktLoesungDto::AbsatzweiseZusammenfuehren {
+                    wahlen: vec![BlockWahlDto::Beide],
+                },
+                "Kopf\nLokal A\nRemote A\nFuss\n",
+                false,
+            ),
+        ];
+
+        for (loesung, erwartet_inhalt, erwartet_kopie) in strategien {
+            let speicher = SpeicherAttrappe::neu();
+            let vault_a = TempDir::new().unwrap();
+            let vault_b = TempDir::new().unwrap();
+            let basis_a = basis_manifest_pfad(vault_a.path());
+            let basis_b = basis_manifest_pfad(vault_b.path());
+            let opts_a = AbgleichOptionen::neu("geraet-a", "PC A");
+            let opts_b = AbgleichOptionen::neu("geraet-b", "PC B");
+
+            // Initial common base synced to both devices.
+            write_atomic(
+                &vault_a.path().join("notizen/quanten.md"),
+                b"Kopf\nBasis\nFuss\n",
+            )
+            .unwrap();
+            let b0 = abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+            assert!(b0.konflikte.is_empty());
+            let b0_b = abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b).unwrap();
+            assert!(b0_b.konflikte.is_empty());
+
+            // Conflicting offline edits on both devices; device B syncs first.
+            write_atomic(
+                &vault_a.path().join("notizen/quanten.md"),
+                b"Kopf\nLokal A\nFuss\n",
+            )
+            .unwrap();
+            write_atomic(
+                &vault_b.path().join("notizen/quanten.md"),
+                b"Kopf\nRemote A\nFuss\n",
+            )
+            .unwrap();
+            let b1_b = abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b).unwrap();
+            assert!(b1_b.konflikte.is_empty());
+
+            // Device A sees 1 conflict.
+            let b1_a = abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+            assert_eq!(b1_a.konflikte.len(), 1);
+            let k = &b1_a.konflikte[0];
+
+            // Resolve conflict on device A (updates file(s) and basis-manifest.json).
+            let antwort = konflikt_loesen_in(
+                vault_a.path(),
+                &SyncV2KonfliktEingabe {
+                    pfad: k.pfad.clone(),
+                    lokal: k.lokal.clone(),
+                    remote: k.remote.clone(),
+                    markiert: k.markiert.clone(),
+                    loesung,
+                },
+            )
+            .unwrap();
+            assert_eq!(antwort.kopie_pfad.is_some(), erwartet_kopie);
+
+            // Second sync on device A must have 0 conflicts and upload the resolved file cleanly.
+            let b2_a = abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+            assert!(
+                b2_a.konflikte.is_empty(),
+                "expected 0 conflicts after resolution, got {:?}",
+                b2_a.konflikte
+            );
+            assert!(b2_a.hochgeladen.contains(&"notizen/quanten.md".to_string()));
+
+            // Device B pulls the resolved revision cleanly with 0 conflicts.
+            let b2_b = abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b).unwrap();
+            assert!(b2_b.konflikte.is_empty());
+            assert_eq!(
+                std::fs::read_to_string(vault_b.path().join("notizen/quanten.md")).unwrap(),
+                erwartet_inhalt
+            );
+        }
     }
 }
