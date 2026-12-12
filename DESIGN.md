@@ -29,12 +29,12 @@ Jede neue oder überarbeitete Ansicht nutzt **ausschließlich** diese Bausteine 
 | # | Baustein | Klasse / Komponente | Verbindliches Aussehen |
 |---|---|---|---|
 | **1** | **Filter- & Impuls-Knöpfe** | `button` / `.chip` | **Eckig** (`--r-sm` 6 px / `--r-xs` 4 px). **Keine Pillen (`999 px`).** |
-| **2** | **Symbol-Knöpfe (Icon-only)** | `button.symbol-knopf` + `<SymbolBild />` | **Kompakt eckig:** `30 × 30 px`, `--r-xs` (4 px), rahmenlos, Hover `--faint`. Neben Eingabefeldern Höhe `--knopf-h` (32 px). Keine kreisrunden `50 %`-Icon-Knöpfe in Leisten. |
+| **2** | **Symbol-Knöpfe (Icon-only)** | `<SymbolBild />`; noch keine Basisklasse (erst in `base.css` anlegen, wenn eine Ansicht sie braucht) | **Kompakt eckig:** `30 × 30 px`, `--r-xs` (4 px), rahmenlos, Hover `--faint`. Neben Eingabefeldern Höhe `--knopf-h` (32 px). Keine kreisrunden `50 %`-Icon-Knöpfe in Leisten. |
 | **3** | **Aktions-Knöpfe** | `button`, `button.primaer`, `button.gefahr`, `button.verweis` | **Alle gleich hoch (`--knopf-h` = 32 px, kompakt 28 px)**, `--r-sm` (6 px). Haupt- (`primaer`), Neben- (`button`) und Gefahr-Knopf (`gefahr`) unterscheiden sich **nur durch die Farbe**, nie durch die Größe. Pro Ansicht genau **ein** `button.primaer` (D20). |
 | **4** | **Menüs & Popovers** | `.menue` (+ `.menue > button`, `.gefahr`) | **Kompakt:** `--sheet`, `1 px solid var(--rule)`, `--r-sm` (6 px), zarter Schatten `var(--schatten-menue)`, `28 px`-Zeilen, ruhiger `--faint`-Hover (**kein** grüner Hover-Rahmen!). |
-| **5** | **Listen** | `.liste-zeile` (Hauptliste) / `.liste-weich` (Seitenleiste & Baum) | **Genau 2 Typen:** Hauptlisten (Themen, Lektionen, Karten, Einstellungen) sind **eckig mit Haarlinie** (`1 px solid var(--rule)`) + `--faint`-Hover. Seitenleiste, Baum & Verlauf sind **weich gerundet** (`--r-sm` 6 px) ohne Haarlinie + sanftem Hover (`color-mix(in srgb, var(--ink) 6%, transparent)`), aktiv `--accent-soft`. |
+| **5** | **Listen** | noch keine Basisklasse (erst in `base.css` anlegen, wenn eine Ansicht sie braucht) | **Genau 2 Typen:** Hauptlisten (Themen, Lektionen, Karten, Einstellungen) sind **eckig mit Haarlinie** (`1 px solid var(--rule)`) + `--faint`-Hover. Seitenleiste, Baum & Verlauf sind **weich gerundet** (`--r-sm` 6 px) ohne Haarlinie + sanftem Hover (`color-mix(in srgb, var(--ink) 6%, transparent)`), aktiv `--accent-soft`. |
 | **6** | **Karten & Kacheln** | `.karte` / `.rahmen` (Notizbuch) | **Streng `--r-md` (8 px)**, `--sheet`, `1 px solid var(--rule)`, **kein Schatten** (auch Whiteboard-Kacheln & Dialoge nutzen `--r-md`). Nur die 1–2 wichtigsten Blöcke einer Seite tragen den handgezeichneten `.rahmen` (`notizbuch.css`). Keine Karten in Karten. |
-| **7** | **Tabellen** | `.tabelle` | **Offen mit Haarlinie unten** (`1 px solid var(--rule)`), `th` in `--t-xs` halbfett `--muted`, keine senkrechten Linien, kein grauer Kopf, zarter Zeilen-Hover `--faint`. |
+| **7** | **Tabellen** | noch keine Basisklasse (erst in `base.css` anlegen, wenn eine Ansicht sie braucht) | **Offen mit Haarlinie unten** (`1 px solid var(--rule)`), `th` in `--t-xs` halbfett `--muted`, keine senkrechten Linien, kein grauer Kopf, zarter Zeilen-Hover `--faint`. |
 | **8** | **Horizontale Reiter (Tabs)** | `.reiter` | **Unterstrichen:** `2 px` grüne Linie (`--accent`) unten auf einer durchgehenden Haarlinie (`1 px solid var(--rule)`), kein graues Kästchen, keine gefüllten Mini-Reiter. |
 | **9** | **Segmentwahl** | `.auswahl` | **Schmal (`26 px`)** in `--faint`-Mulde (`1 px solid var(--rule)`, `--r-sm`), enger Abstand `--s-fein`, aktiver Teil **voll grün** (`--accent` / `--on-accent`, `--r-xs`). |
 | **10** | **Chips, Marken & Suche** | `.chip`, `.status`, `.mk`, `input[type="search"]` | **Chips eckig** (`--r-xs` 4 px, `22 px`, `1 px solid var(--rule)`). **Suchfelder eckig** (`--r-sm` 6 px, `--knopf-h` = 32 px). Keine runden Pillen-Chips oder Pillen-Suchfelder. |
@@ -95,7 +95,7 @@ Ein Verstoß im PR nennt die Nummer (z. B. „D4 verletzt“). Automatisch gepr�
 
 ---
 
-## 5. Abläufe, Notizbuch, Zustände, Hierarchie (aus `REGELN.md` übernommen)
+## 5. Abläufe, Schrift, Raster, Formen, Notizbuch, Erklärtext, Zustände, Hierarchie (aus `REGELN.md` übernommen)
 
 ### Die drei Abläufe (daran richten sich die Ansichten aus)
 Höchstens 2–3 Klicks, klare Beschriftungen, keine Sackgassen. Jede Ansicht zeigt, wo man ist (Titel oder Brotkrumen „Fächer / E4“, „Lektionen / Titel“) und wie man zurückkommt.
@@ -110,6 +110,30 @@ Höchstens 2–3 Klicks, klare Beschriftungen, keine Sackgassen. Jede Ansicht ze
 - Status (`.status` in `base.css`): `status-offen` grau, `status-laeuft` Blau, `status-geloest` Grün, `status-hilfe` Ocker, `status-fehler` gedämpftes Rot. Nur als kleine Marke, Randlinie oder Wort, nie als Fläche; das Wort sagt es immer mit. Gilt in Lektionsliste, Spieler (Ergebnis, Hinweise, Lösung) und Bilanz.
 - Fortschritt auf Heute in der Fachfarbe (`x1`–`x5`), nie in Stufenfarben und nie mit „noch offen“-Zahlen; `x1`–`x5` nie als Stufenfarbe. Die Ringe (UI-NEU-2) zeigen je Fach den Anteil bearbeiteter Lernpfade, keine Stufen. Das Infofeld ist grau: „hinter dem Plan“ ist ein Wort in `muted`, nie eine Farbe und nie eine Zahl, und Netzfehler zeigen nichts.
 - `pause` ist die eine farbige Vollfläche der App (Pausen), je Schema eigens gesetzt.
+
+### Farbschema
+- Ein Aussehen, hell und dunkel; das dunkle Schema ist aus dem hellen abgeleitet (dieselben Rollen, das Grün angehoben). Farbschema Hell, Dunkel oder System, Standard ist Hell. Grau, Rost und die Fachfarben sind etwas dunkler als im Entwurf, damit jede Textfarbe 4,5 : 1 hält.
+- `accent` gilt für Hauptknopf, aktuellen Ort, gewählte Option, heute, Fokus, Verweise, das eine Wort im Titel und Handschrift; `accent-soft` ist seine Fläche für den aktuellen Ort. „Nicht überall grün.“
+
+### Schrift
+- Die Handschrift des Entwurfs (Excalifont) ist nicht eingebaut: Ihre Lizenz ließ sich nicht belegen. Nie eine nur auf dem Rechner installierte Schrift.
+- Lesetext in `--lesefont` (Standard Inter, umschaltbar auf Atkinson oder Serif, Lesemodus = serifenlos + 2 px).
+- Bedienung (Knöpfe, Reiter, Seitenleiste, Zahlen, Etiketten) und Überschriften in `--sans`. Titel in 650, Abschnitte in 600, leicht eng gesetzt.
+- Etiketten in Satzschreibung, nie in Großbuchstaben. Zahlen tabellarisch (`tabular-nums`). Monospace nur für Pfade und Code.
+
+### Abstände und Raster
+- Dichte „kompakt“ verkleinert die Abstände, nicht die Schrift.
+- Seiten wachsen mit dem Fenster und halten nur den kleinen Rand `--seite-rand`; die Einstellung „Breite der Seiten“ begrenzt `--seite-max` auf Wunsch (1440 oder 1120 px). Fließtext bleibt bei 68 Zeichen (`--zeile-max`).
+- Was auf breiten Fenstern zu lang würde, teilt sich in Spalten (`repeat(auto-fill, minmax(…))`), nicht in leere Ränder: Themen, Lektionen, Abschnitte der Einstellungen, Teilaufgaben.
+- Kanten fluchten: Karteninhalt, Raster und Knöpfe auf derselben linken Linie.
+
+### Formen
+- Kleines (Tastenkürzel, Balken) bekommt die halbe Ecke. Listenzeilen mit Haarlinie bleiben eckig. Ringe sind Kreise. Keine festen Pixel-Radien in Komponenten.
+- **Symbole** kommen aus `design/SymbolBild.tsx`: eigene Inline-SVG auf 20-px-Raster, eine Strichstärke, `currentColor`. Immer Beiwerk: Das Wort oder `aria-label` trägt die Bedeutung. Keine Symbolbibliothek.
+- Knöpfe in einer Zeile sind gleich hoch; nur Chips (Fehlertypen) nutzen `--knopf-h-klein`.
+- **Tastenkürzel** stehen als kleines `<kbd>` rechts neben dem Wort, nie darunter; ein Knopf mit Kürzel bricht nicht um.
+- **Ein/Aus** ist ein echter Schalter (`design/Schalter.tsx`, `role="switch"`), kein Knopf mit „ja/nein“ im Text.
+- Karte = `sheet` + 1 px `rule`. Nicht alles in Karten packen: Listen und Reiter stehen frei auf dem Papier.
 
 ### Notizbuch
 Woraus die Seiten gebaut werden (`design/notizbuch.css`). Alles ist selbst gezeichnet oder gerechnet; die Striche sind Masken aus `tokens.css` (`--tinte-*`), nehmen also jede Farbe und beide Schemata. Ein Strich ist immer Beiwerk: Das Wort daneben trägt die Bedeutung.
@@ -129,6 +153,11 @@ Woraus die Seiten gebaut werden (`design/notizbuch.css`). Alles ist selbst gezei
 | Logo | `design/Logo.tsx` | „Brainfog“ mit dem Licht als i-Punkt, immer so; steht in der Kopfzeile und als Titel der Vault-Wahl |
 | Start | `design/Start.tsx` | läuft in `App.tsx` über der ladenden App, Klick oder Taste überspringt; entfällt mit „Weniger Bewegung“ |
 
+### Erklärtext
+- Erklärender Kleintext steht nicht auf der Seite, sondern in `design/Hilfe.tsx`: ein stilles Zeichen neben dem, was es erklärt, der Text beim Drüberfahren, bei Tastatur-Fokus und beim Antippen. Nicht `title=`, das erreicht weder Tastatur noch Touch.
+- Auf der Seite bleibt, was man zum Handeln braucht: Fehler, Warnungen, Status, Zahlen, der Hinweis auf den nächsten Schritt. Pflicht-Erklärungen zeigen sich einmal, wie im Plan.
+- In Lernansichten (Lektion, Runde, Probeprüfung) wird nichts versteckt, was beim Lernen gebraucht wird.
+
 ### Zustände und Bewegung
 - Jede Bedienung reagiert: Hover (`faint`, dunklerer Rand), Fokus (2 px `accent`-Ring, nur Tastatur), gedrückt (1 px nach unten), deaktiviert (45 %).
 - Bewegung antwortet auf eine Handlung und läuft nur über `opacity` und `transform`, damit sie nie ein Layout auslöst; die Breite der Seitenleiste springt deshalb, nur ihre Wörter blenden ein.
@@ -138,3 +167,12 @@ Woraus die Seiten gebaut werden (`design/notizbuch.css`). Alles ist selbst gezei
 ### Hierarchie
 - Pro Ansicht **ein** Hauptziel und **ein** Hauptknopf (`button.primaer`). Alles andere ist Rahmenknopf oder Verweis.
 - Titelzeile: Titel links, höchstens eine stille Aktion rechts.
+
+### Nicht
+- Lila oder blaue Verläufe, Schatten unter jeder Karte, Emojis als Marker, alles zentriert.
+- Großbuchstaben-Etiketten über jedem Block, Pfeile an Knopftexten, Ausrufezeichen.
+
+### Bewusst geändert gegenüber `REGELN.md`
+- Knopfhöhe `--knopf-h` 32 px (kompakt 28 px) statt 44/30 px (Abschnitt 2, D4).
+- `pause` ist je Schema eigens gesetzt statt hell und dunkel gleich.
+- Die Seitenfläche ist schlichtes `--paper`; gepunktetes Papier nur am Whiteboard (Abschnitt 1).

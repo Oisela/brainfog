@@ -155,7 +155,7 @@
   box-sizing: border-box;
   padding: 0 var(--s3);
   border: 1px solid var(--rule);
-  /* No pills (REGELN.md): a chip has the small corner. */
+  /* No pills (DESIGN.md): a chip has the small corner. */
   border-radius: var(--r-xs);
   color: var(--muted);
   cursor: pointer;

@@ -588,7 +588,7 @@ export function DesignVergleich() {
             <li><strong>Eine einzige <code>DESIGN.md</code></strong> direkt in <code>brainfog</code> (vereint <code>REGELN.md</code> + <code>DESIGN-REGELN.md</code> D1–D22 + Baustein-Katalog, inkl. Fix „gepunktetes Papier nur am Whiteboard“).</li>
             <li><strong>Defekte Tokens reparieren:</strong> <code>--err</code> → <code>--bad</code>, <code>--line</code> → <code>--rule</code>, <code>--t-sm/--t-md/--t-base/--t-h2</code> → <code>--t-s/--t-m/--t-l/--t-xl</code>, fehlendes <code>--schatten-mittel</code>.</li>
             <li><strong>Doppelte Aliase abbauen:</strong> <code>--bg</code>/<code>--flaeche</code>/<code>--r1..r4</code> auf die echten Namen (<code>--paper</code>, <code>--sheet</code>, <code>--r-sm</code>, <code>--r-md</code>).</li>
-            <li><strong>Gemeinsame Bausteine in <code>base.css</code>:</strong> <code>button.gefahr</code>, <code>.menue</code>, <code>.tabelle</code>, <code>.chip</code>, <code>.suche</code>, <code>.symbol-knopf</code> — statt 10 Kopien je Ansicht.</li>
+            <li><strong>Gemeinsame Bausteine in <code>base.css</code>:</strong> <code>button.gefahr</code>, <code>.menue</code>, <code>.chip</code>, <code>.suche</code> — statt 10 Kopien je Ansicht.</li>
             <li><strong>CSS-Wächter-Altlasten runterdrücken:</strong> rohe Hex-/<code>rgba()</code>-Farben (z. B. <code>.kaputt-hinweis</code>) und unnötige rohe <code>px</code>-Werte aufräumen.</li>
           </ul>
         </section>

@@ -141,21 +141,6 @@ button.gefahr:hover {
   background: color-mix(in srgb, var(--bad) 12%, transparent);
   border-color: var(--bad);
 }
-/* Compact icon-only button for toolbars and list rows (30 x 30 px, --r-xs, borderless). */
-button.symbol-knopf {
-  width: 30px;
-  height: 30px;
-  min-height: 0;
-  padding: 0;
-  border-color: transparent;
-  border-radius: var(--r-xs);
-  display: inline-grid;
-  place-items: center;
-}
-button.symbol-knopf:hover {
-  background: var(--faint);
-  border-color: transparent;
-}
 /* A symbol beside a word; the symbol stays decoration, the word names the action. */
 button.mit-symbol {
   display: inline-flex;
@@ -520,30 +505,6 @@ kbd {
   background: color-mix(in srgb, var(--bad) 12%, transparent);
 }
 
-/* ---- Shared data table (open, hairline bottom, quiet bold header, subtle row hover). ---- */
-.tabelle {
-  width: 100%;
-  border-collapse: collapse;
-  font-family: var(--sans);
-  font-size: var(--t-s);
-  line-height: var(--lh-s);
-}
-.tabelle th {
-  text-align: left;
-  font-size: var(--t-xs);
-  font-weight: 600;
-  color: var(--muted);
-  padding: var(--s1) var(--s3) var(--s1) 0;
-  border-bottom: 1px solid var(--rule);
-}
-.tabelle td {
-  padding: var(--s2) var(--s3) var(--s2) 0;
-  border-bottom: 1px solid var(--rule);
-}
-.tabelle tbody tr:hover {
-  background: var(--faint);
-}
-
 /* ---- Shared angular badge / chip (--r-xs, no pills). ---- */
 .chip {
   display: inline-flex;
@@ -558,35 +519,6 @@ kbd {
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
   color: var(--muted);
-}
-
-/* ---- Shared list styles: main lists (square hairline) & sidebar/tree lists (soft --r-sm). ---- */
-.liste-zeile {
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: var(--s2);
-  text-align: left;
-}
-.liste-zeile:hover {
-  background: var(--faint);
-}
-.liste-weich {
-  width: 100%;
-  border: 0;
-  border-radius: var(--r-sm);
-  padding: var(--s1) var(--s2);
-  text-align: left;
-}
-.liste-weich:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-}
-.liste-weich[aria-current="true"],
-.liste-weich[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
 }
 
 input[type="range"] {

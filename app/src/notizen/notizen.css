@@ -1,7 +1,7 @@
 /* The notes area: a list on the paper, and a whole page that fills the window. */
 
 /* ---- Area ---- */
-/* As in entwuerfe/gesamt: one sheet on the paper (no dot grid and the card radius of design/REGELN.md,
+/* As in entwuerfe/gesamt: one sheet on the paper (no dot grid and the card radius of DESIGN.md,
    until the rules change), the folders from the left and the outline
    from the right only on request. Below stays room for Hans' bar (UI-G-2, not built yet). */
 .notizen-flaeche {

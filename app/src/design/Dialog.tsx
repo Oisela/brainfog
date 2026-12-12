@@ -71,7 +71,7 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Standard modal dialog component (REGELN.md, D14, D16):
+ * Standard modal dialog component (DESIGN.md, D14, D16):
  * - Traps Tab navigation inside the topmost open dialog
  * - Intercepts Esc in the capture phase to close without triggering background shortcuts
  * - Returns focus to the opener (or fallback) on close/unmount
