@@ -9,6 +9,7 @@ import {
   type Uebersicht,
 } from "../api";
 import { tauriEingangApi } from "../eingang/api";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useUhr } from "../heute-himmel/bewegung";
 import { grussText, stundeVon } from "../heute-himmel/szene";
 import { TESTVAULT_TAG_EVENT, TESTVAULT_TAG_KEY } from "../layout/TestvaultRahmen";
@@ -39,7 +40,24 @@ const MONATE = [
   "Dezember",
 ];
 
-function heuteText(d: Date): string {
+const TAGE_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONATE_EN = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+function heuteText(d: Date, sprache: AppSprache = "de"): string {
+  if (sprache === "en") return `${TAGE_EN[d.getDay()]}, ${MONATE_EN[d.getMonth()]} ${d.getDate()}`;
   return `${TAGE[d.getDay()]}, ${d.getDate()}. ${MONATE[d.getMonth()]}`;
 }
 
@@ -53,6 +71,8 @@ export const VERGESSEN_FRAGE = "5 Minuten: Hol mir Vergessenes zurück.";
  * exams on one page; "Schluss für heute" leads to the check-out and the rest until tomorrow.
  */
 export function Heute() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
   const [daten, setDaten] = useState<Uebersicht | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -163,25 +183,28 @@ export function Heute() {
       <header className="heute-kopf">
         <div className="heute-kopf-zeile">
           <div>
-            <p className="heute-tag gedaempft">{heuteText(uhr)}</p>
-            <h1>{grussText(uhrStunde)}</h1>
+            <p className="heute-tag gedaempft">{heuteText(uhr, sprache)}</p>
+            <h1>{grussText(uhrStunde, sprache)}</h1>
           </div>
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
           {(zeigeVergessenKnopf || zeigeSchlussKnopf) && (
             <div className="heute-kopf-knoepfe">
               {zeigeVergessenKnopf && (
                 <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
-                  Vergessenes holen ({vergessen} {vergessen === 1 ? "Thema" : "Themen"})
+                  {t(
+                    `Vergessenes holen (${vergessen} ${vergessen === 1 ? "Thema" : "Themen"})`,
+                    `Refresh forgotten (${vergessen} ${vergessen === 1 ? "topic" : "topics"})`,
+                  )}
                 </button>
               )}
               {zeigeSchlussKnopf && (
-                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title="Schluss für heute" onClick={() => setAbendOffen(true)}>
+                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title={t("Schluss für heute", "Done for today")} onClick={() => setAbendOffen(true)}>
                   <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
                     <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
                     <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
                   </svg>
-                  Schluss für heute
+                  {t("Schluss für heute", "Done for today")}
                 </button>
               )}
             </div>
@@ -190,13 +213,13 @@ export function Heute() {
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
           {(["heute", "monat", "plan"] as const).map((r) => (
             <button key={r} type="button" role="tab" data-testid={`reiter-${r}`} aria-selected={reiter === r} onClick={() => setReiter(r)}>
-              {r === "heute" ? "Woche" : r === "monat" ? "Jahresplanung" : "Planungsinfo"}
+              {r === "heute" ? t("Woche", "Week") : r === "monat" ? t("Jahresplanung", "Year plan") : t("Planungsinfo", "Plan info")}
             </button>
           ))}
         </div>
         {/* The tabs at the very top, beside them the date and the week to pick (Home fills the place; 8. 12.). */}
         <span className="home-kw-zeile">
-          <span>{heuteText(uhr)}</span>
+          <span>{heuteText(uhr, sprache)}</span>
           <span id="home-kw-platz" />
         </span>
       </header>
@@ -204,8 +227,8 @@ export function Heute() {
     </section>
   );
 
-  if (fehler) return seite(<p className="fehler">Die Cortexe konnten nicht gelesen werden: {fehler}</p>);
-  if (!daten) return seite(<p className="gedaempft">Dein Stand wird gelesen …</p>);
+  if (fehler) return seite(<p className="fehler">{t(`Die Cortexe konnten nicht gelesen werden: ${fehler}`, `Could not load Cortex subjects: ${fehler}`)}</p>);
+  if (!daten) return seite(<p className="gedaempft">{t("Dein Stand wird gelesen …", "Loading your status …")}</p>);
   // Test-vault shortcuts open Check-in or Check-out regardless of whether today's already ran.
   if (testTag.art === "checkin") {
     return (
@@ -262,7 +285,7 @@ export function Heute() {
   }
 
   if (reiter === "plan") return seite(<PlanSeite faecher={daten.faecher} fristen={heute?.fristen ?? []} bereit={bereit} />);
-  if (!heute) return seite(<p className="gedaempft">Dein Stand wird gelesen …</p>);
+  if (!heute) return seite(<p className="gedaempft">{t("Dein Stand wird gelesen …", "Loading your status …")}</p>);
 
   return seite(
     <HomeHeute

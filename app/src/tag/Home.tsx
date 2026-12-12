@@ -4,10 +4,11 @@ import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
 import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
-import { besondereTage, datum, iso, KURZ, plus, wochenName } from "./Plan";
+import { besondereTage, datum, iso, KURZ, KURZ_EN, plus, wochenName } from "./Plan";
 import { zahl } from "./PlanTutor";
 import { UebungenWiederholen } from "./UebungenWiederholen";
 import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
@@ -20,6 +21,7 @@ import "./home.css";
 // what he picked for today is only marked in it. Right: the deadline calendar and the exams.
 
 const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const MONATE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function isoTag(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -32,6 +34,12 @@ function datumAusIso(iso: string): Date {
 
 /** "heute", "morgen", "in 3 Tagen"; overdue calmly as "seit gestern", "seit 3 Tagen". */
 export function inTagen(tage: number): string {
+  if (leseAppSprache() === "en") {
+    if (tage < 0) return tage === -1 ? "since yesterday" : `${-tage} days overdue`;
+    if (tage === 0) return "today";
+    if (tage === 1) return "tomorrow";
+    return `in ${tage} days`;
+  }
   if (tage < 0) return tage === -1 ? "seit gestern" : `seit ${-tage} Tagen`;
   if (tage === 0) return "heute";
   if (tage === 1) return "morgen";
@@ -85,6 +93,10 @@ function FristenKalender({
   auswahlTag: string | null;
   onWaehle: (tag: string | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const monateNamen = sprache === "en" ? MONATE_EN : MONATE;
+  const wochentage = sprache === "en" ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
   const start = datumAusIso(lerntag);
   const [versatz, setVersatz] = useState(0);
   const radSperre = useRef(0);
@@ -131,28 +143,28 @@ function FristenKalender({
   }, []);
 
   return (
-    <div ref={rahmenRef} className="home-kalender-einzel" aria-label="Fristen-Kalender">
+    <div ref={rahmenRef} className="home-kalender-einzel" aria-label={t("Fristen-Kalender", "Deadline calendar")}>
       <div className="home-monat-kopf">
         <strong className="home-monat-titel">
-          {MONATE[monat.getMonth()]} {monat.getFullYear()}
+          {monateNamen[monat.getMonth()]} {monat.getFullYear()}
         </strong>
         <div className="home-monat-nav">
           {versatz !== 0 && (
             <button type="button" className="verweis klein" onClick={() => setVersatz(0)}>
-              Heute
+              {t("Heute", "Today")}
             </button>
           )}
-          <button type="button" className="home-monat-pfeil" aria-label="Vorheriger Monat" title="Vorheriger Monat" onClick={() => schiebe(-1)}>
+          <button type="button" className="home-monat-pfeil" aria-label={t("Vorheriger Monat", "Previous month")} title={t("Vorheriger Monat", "Previous month")} onClick={() => schiebe(-1)}>
             ‹
           </button>
-          <button type="button" className="home-monat-pfeil" aria-label="Nächster Monat" title="Nächster Monat" onClick={() => schiebe(1)}>
+          <button type="button" className="home-monat-pfeil" aria-label={t("Nächster Monat", "Next month")} title={t("Nächster Monat", "Next month")} onClick={() => schiebe(1)}>
             ›
           </button>
         </div>
       </div>
 
       <div className="home-kal-gitter">
-        {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((wt) => (
+        {wochentage.map((wt) => (
           <span key={wt} className="home-kal-wt">
             {wt}
           </span>
@@ -222,12 +234,14 @@ function FachZelle({
   onAbhaken: (id: string) => void;
   onOeffne: (id: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const fs = seite.fortschritt?.wochen.find((x) => x.ab === woche)?.faecher.find((x) => x.fach === f.fach);
   const info = fachVon(faecher, f.fach);
-  const name = info?.name ?? "Fach";
+  const name = info?.name ?? t("Fach", "Subject");
   const posten = (f.posten ?? []).map((p) => {
     const ps = fs?.posten.find((x) => x.id === p.id);
-    return { id: p.id, titel: seite.titel[p.id] ?? p.text ?? "Posten", fertig: Boolean(ps?.stand === "allein" || ps?.abgehakt) };
+    return { id: p.id, titel: seite.titel[p.id] ?? p.text ?? t("Posten", "Item"), fertig: Boolean(ps?.stand === "allein" || ps?.abgehakt) };
   });
   // Open first, done below: what is left to do is what he looks for.
   posten.sort((a, b) => Number(a.fertig) - Number(b.fertig));
@@ -240,29 +254,29 @@ function FachZelle({
           {name}
         </b>
         <span className="klein gedaempft">
-          {zahl(soll)} {soll === 1 ? "Lerntag" : "Lerntage"}
+          {zahl(soll)} {soll === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
         </span>
         {posten.length > 0 && (
           <span className="home-fach-zahl klein gedaempft">
-            {erledigt} von {posten.length} erledigt
+            {t(`${erledigt} von ${posten.length} erledigt`, `${erledigt} of ${posten.length} done`)}
           </span>
         )}
       </div>
-      {jetzt && posten.length > 0 && <Balken anteil={erledigt / posten.length} farbe={info?.farbe} name={`${name} diese Woche`} />}
+      {jetzt && posten.length > 0 && <Balken anteil={erledigt / posten.length} farbe={info?.farbe} name={t(`${name} diese Woche`, `${name} this week`)} />}
       {posten.length > 0 ? (
         <ul className="home-liste home-posten">
           {posten.map((p) => (
             <li key={p.id} className={p.fertig ? "fertig" : undefined}>
-              <input type="checkbox" aria-label={`${p.titel} abhaken`} checked={p.fertig} disabled={p.fertig} onChange={() => onAbhaken(p.id)} />
+              <input type="checkbox" aria-label={t(`${p.titel} abhaken`, `Check off ${p.titel}`)} checked={p.fertig} disabled={p.fertig} onChange={() => onAbhaken(p.id)} />
               <button type="button" className="verweis" onClick={() => onOeffne(p.id)}>
                 {p.titel}
               </button>
-              {heuteIds.has(p.id) && !p.fertig && <span className="home-heute-marke klein">heute</span>}
+              {heuteIds.has(p.id) && !p.fertig && <span className="home-heute-marke klein">{t("heute", "today")}</span>}
             </li>
           ))}
         </ul>
       ) : (
-        <p className="klein gedaempft">Zeit eingeplant, noch nichts Einzelnes.</p>
+        <p className="klein gedaempft">{t("Zeit eingeplant, noch nichts Einzelnes.", "Time planned, no specific items yet.")}</p>
       )}
     </div>
   );
@@ -303,18 +317,21 @@ function WocheBlock({
   onOeffne: (id: string) => void;
   onPlan: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const kurz = sprache === "en" ? KURZ_EN : KURZ;
   const bis = iso(plus(datum(w.ab), 6));
   const imWoche = (tag: string) => tag >= w.ab && tag <= bis;
   const jetzt = imWoche(seite.tag);
   const lerntage = Object.values(w.tage).reduce((s, a) => s + (a === "ganz" ? 1 : a === "halb" ? 0.5 : 0), 0);
-  const wann = (tag: string) => `${KURZ[datum(tag).getDay()]} ${datum(tag).getDate()}.`;
+  const wann = (tag: string) => `${kurz[datum(tag).getDay()]} ${datum(tag).getDate()}.`;
   const fest = [
     ...fristen.filter((f) => f.art !== "posten" && imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
     ...(seite.plan?.meilensteine ?? [])
       .filter((m) => imWoche(m.tag))
       .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),
   ].sort((a, b) => a.tag.localeCompare(b.tag));
-  const besonders = besondereTage(w);
+  const besonders = besondereTage(w, sprache);
   // 7. 12.: this week as a chain of lights. A subject's share of the week is split over its posten.
   const summe = w.faecher.reduce((s, f) => s + f.lerntage, 0) || 1;
   const stand = seite.fortschritt?.wochen.find((x) => x.ab === w.ab);
@@ -328,19 +345,23 @@ function WocheBlock({
         const fertig = Boolean(ps?.stand === "allein" || ps?.abgehakt);
         return {
           id: p.id,
-          titel: seite.titel[p.id] ?? p.text ?? "Posten",
+          titel: seite.titel[p.id] ?? p.text ?? t("Posten", "Item"),
           fach: info?.name,
           farbe: info?.farbe,
           fertig,
           gewicht: f.lerntage / summe / posten.length,
-          stand: fertig ? "geschafft" : ps?.stand === "mit_hilfe" ? "mit Hilfe geschafft, allein noch offen" : "noch offen",
+          stand: fertig
+            ? t("geschafft", "done")
+            : ps?.stand === "mit_hilfe"
+              ? t("mit Hilfe geschafft, allein noch offen", "done with help, still open solo")
+              : t("noch offen", "still open"),
           heute: heuteIds.has(p.id),
         };
       });
     }),
-    ...fest.map((t): Licht => ({ id: `fest:${t.tag}${t.text}`, titel: t.text, fach: fachVon(faecher, t.fach)?.name ?? t.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(t.tag).toLocaleDateString("de-AT", { day: "numeric", month: "short" }) })),
+    ...fest.map((f): Licht => ({ id: `fest:${f.tag}${f.text}`, titel: f.text, fach: fachVon(faecher, f.fach)?.name ?? f.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(f.tag).toLocaleDateString(sprache === "en" ? "en-US" : "de-AT", { day: "numeric", month: "short" }) })),
     // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
-    ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? "geschafft" : "noch offen", heute: true })),
+    ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? t("geschafft", "done") : t("noch offen", "still open"), heute: true })),
   ];
   const wochenPostenIds = new Set(w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id)));
   const ketteHier =
@@ -348,7 +369,7 @@ function WocheBlock({
       ? hier
       : (lichter.find((l) => wochenPostenIds.has(l.id) && !l.fertig)?.id ?? null);
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
-  const name = w.titel ?? wochenName(w.ab, seite.tag);
+  const name = w.titel ?? wochenName(w.ab, seite.tag, sprache);
   return (
     <section className={`home-woche${nurKette ? " home-woche-kette" : jetzt ? " home-woche-jetzt rahmen" : ""}`} data-woche={w.ab} aria-label={name}>
       {nurKette && <HomeGruss />}
@@ -357,26 +378,26 @@ function WocheBlock({
         {nurKette ? (
           // The numbers of the week as small labels, not one grey sentence (8. 12.).
           <span className="home-schilder">
-            {[wochenText(w.ab), `${zahl(lerntage)} ${lerntage === 1 ? "Lerntag" : "Lerntage"}`, ...(besonders ? besonders.split(" · ") : [])].map((t) => (
-              <span key={t}>{t}</span>
+            {[wochenText(w.ab), `${zahl(lerntage)} ${lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}`, ...(besonders ? besonders.split(" · ") : [])].map((lbl) => (
+              <span key={lbl}>{lbl}</span>
             ))}
           </span>
         ) : (
           <span className="klein gedaempft">
-            {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? "Lerntag" : "Lerntage"}
+            {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
             {besonders ? ` · ${besonders}` : ""}
           </span>
         )}
         {kopf}
       </header>
       {nurKette && <Lichterkette lichter={lichter} onOeffne={onOeffne} onAbhaken={onAbhaken} hier={ketteHier} info={info} />}
-      {nurKette && lichter.length === 0 && <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>}
+      {nurKette && lichter.length === 0 && <p className="klein gedaempft">{t("Für diese Woche ist noch nichts geplant.", "Nothing planned for this week yet.")}</p>}
       {!nurKette && fest.length > 0 && (
         <ul className="home-fest klein">
-          {fest.map((t) => (
-            <li key={`${t.tag}${t.text}`} className={t.pruefung ? "pruefung" : undefined}>
-              <b>{wann(t.tag)}</b> <FachMarke faecher={faecher} id={t.fach} ersatz={t.ersatz} />
-              {t.text}
+          {fest.map((f) => (
+            <li key={`${f.tag}${f.text}`} className={f.pruefung ? "pruefung" : undefined}>
+              <b>{wann(f.tag)}</b> <FachMarke faecher={faecher} id={f.fach} ersatz={f.ersatz} />
+              {f.text}
             </li>
           ))}
         </ul>
@@ -394,11 +415,11 @@ function WocheBlock({
           })}
         </div>
       ) : (
-        <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
+        <p className="klein gedaempft">{t("Für diese Woche ist noch nichts geplant.", "Nothing planned for this week yet.")}</p>
       )}
       {rest && (
         <p className="home-rest-zeile klein">
-          Offen am Ende der Woche:{" "}
+          {t("Offen am Ende der Woche:", "Open at the end of the week:")}{" "}
           {rest.faecher.map((f, i) => (
             <span key={f.fach}>
               {i > 0 && ", "}
@@ -408,7 +429,7 @@ function WocheBlock({
           ))}
           .{" "}
           <button type="button" className="verweis" onClick={onPlan}>
-            Im Plan klären
+            {t("Im Plan klären", "Resolve in plan")}
           </button>
         </p>
       )}
@@ -425,6 +446,14 @@ const SPRUECHE: [number, string[]][] = [
   [22, ["Spät geworden. Mach bald Schluss für heute.", "Nachtschicht. Denk an Schlaf.", "Spät dran. Morgen ist auch noch ein Tag."]],
 ];
 
+const SPRUECHE_EN: [number, string[]][] = [
+  [5, ["Good morning. One step at a time.", "Good morning. Start with the smallest piece.", "Good morning. Calm start today."]],
+  [11, ["Midday. Don't forget a short break.", "Halfway through. Keep your own pace.", "Midday. What's up next?"]],
+  [14, ["Good afternoon. One block is often enough.", "Afternoon. One thing at a time.", "Good afternoon. Short focus, then a break."]],
+  [18, ["Good evening. One small piece, then call it a day.", "Good evening. No rush left today.", "Good evening. Just grab what matters most."]],
+  [22, ["Getting late. Wrap up soon for today.", "Late shift. Remember sleep.", "Running late. Tomorrow is another day."]],
+];
+
 /**
  * A line for the time of day (8. 12.), written out letter by letter with a cursor the
  * first time he comes to Home; the line stays centred while it grows. After that it just stands.
@@ -435,11 +464,14 @@ export function resetHomeGrussFuerTest() {
   grussGetippt = false;
 }
 export function HomeGruss() {
-  const [spruch] = useState(() => {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const spruch = (() => {
     const h = new Date().getHours();
-    const liste = (h < 5 ? SPRUECHE[4] : [...SPRUECHE].reverse().find(([ab]) => h >= ab)!)[1];
+    const tabelle = sprache === "en" ? SPRUECHE_EN : SPRUECHE;
+    const liste = (h < 5 ? tabelle[4] : [...tabelle].reverse().find(([ab]) => h >= ab)!)[1];
     return liste[new Date().getDate() % liste.length];
-  });
+  })();
   const wartetAufStart = useSyncExternalStore(startStand.abonniere, startStand.laeuft);
   // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
   const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
@@ -447,11 +479,11 @@ export function HomeGruss() {
     // VB1: wait until the start animation has finished so the line does not finish behind it.
     if (wartetAufStart) return;
     if (n >= spruch.length) return void (grussGetippt = true);
-    const t = window.setTimeout(() => setN(n + 1), 45);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setN(n + 1), 45);
+    return () => window.clearTimeout(timer);
   }, [n, spruch, wartetAufStart]);
   return (
-    <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title="Nochmal schreiben" onClick={() => setN(0)}>
+    <p className="home-gruss" aria-label={spruch} data-fertig={n >= spruch.length ? "" : undefined} title={t("Nochmal schreiben", "Replay")} onClick={() => setN(0)}>
       {/* One inline run, so text and cursor are centred together as the line grows. */}
       <span aria-hidden="true">
         {spruch.slice(0, n)}
@@ -469,21 +501,22 @@ export function kwNr(tag: string): number {
 }
 
 /** All weeks of the plan as points of one line (7. 12.): size by study days, colour once every posten is done. */
-function kwLichter(wochen: readonly Woche[], seite: PlanSeiteDaten): Licht[] {
+function kwLichter(wochen: readonly Woche[], seite: PlanSeiteDaten, sprache: AppSprache = "de"): Licht[] {
   const tage = (w: Woche) => w.faecher.reduce((s, f) => s + f.lerntage, 0);
   const summe = wochen.reduce((s, w) => s + tage(w), 0) || 1;
   const kurz = (d: Date) => `${d.getDate()}. ${d.getMonth() + 1}.`;
+  const kwLabel = sprache === "en" ? "W" : "KW ";
   return wochen.map((w) => {
     const posten = seite.fortschritt?.wochen.find((x) => x.ab === w.ab)?.faecher.flatMap((f) => f.posten) ?? [];
     const fertig = posten.filter((p) => p.stand === "allein" || p.abgehakt).length;
     return {
       id: w.ab,
-      titel: `KW ${kwNr(w.ab)} · ${kurz(datum(w.ab))} – ${kurz(plus(datum(w.ab), 6))}`,
-      marke: `KW ${kwNr(w.ab)}`,
+      titel: `${kwLabel}${kwNr(w.ab)} · ${kurz(datum(w.ab))} – ${kurz(plus(datum(w.ab), 6))}`,
+      marke: `${kwLabel}${kwNr(w.ab)}`,
       farbe: "var(--ok)",
       fertig: posten.length > 0 && fertig === posten.length,
       gewicht: tage(w) / summe,
-      stand: `${fertig} von ${posten.length} geschafft`,
+      stand: sprache === "en" ? `${fertig} of ${posten.length} done` : `${fertig} von ${posten.length} geschafft`,
     };
   });
 }
@@ -517,6 +550,8 @@ export function HomeHeute({
   api?: TagApi;
   plan?: PlanApi;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const nav = useNavigation();
   const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
@@ -613,7 +648,7 @@ export function HomeHeute({
     <span className="home-weiter">
       <span className="klein gedaempft">{weiter.titel}</span>
       <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter)}>
-        Weiter
+        {t("Weiter", "Continue")}
       </button>
     </span>
   );
@@ -655,18 +690,18 @@ export function HomeHeute({
           )}
           {planFehler ? (
             <p className="fehler" role="alert">
-              Der Plan konnte nicht gelesen werden: {planFehler}
+              {t(`Der Plan konnte nicht gelesen werden: ${planFehler}`, `Could not load the plan: ${planFehler}`)}
             </p>
           ) : !seite ? (
-            <p className="gedaempft">Der Plan wird gelesen …</p>
+            <p className="gedaempft">{t("Der Plan wird gelesen …", "Loading plan …")}</p>
           ) : !seite.plan ? (
             <section className="home-woche" data-testid="home-woche">
-              <h2>Noch nichts geplant</h2>
-              <p className="gedaempft">Hier stehen deine Wochen, sobald es einen Plan gibt: je Fach die einzelnen Aufgaben und Kapitel.</p>
+              <h2>{t("Noch nichts geplant", "Nothing planned yet")}</h2>
+              <p className="gedaempft">{t("Hier stehen deine Wochen, sobald es einen Plan gibt: je Fach die einzelnen Aufgaben und Kapitel.", "Your weeks appear here once you have a plan: each subject's tasks and chapters.")}</p>
               <p className="home-ohne-plan">
                 {/* One main button per view: with something to go on with, that is "Weiter". */}
                 <button type="button" className={weiterKnopf ? undefined : "primaer"} onClick={onPlan}>
-                  Plan schreiben
+                  {t("Plan schreiben", "Write plan")}
                 </button>
                 {weiterKnopf}
               </p>
@@ -674,20 +709,20 @@ export function HomeHeute({
           ) : (
             <div className="home-wochen" data-testid="home-woche">
               {kommend.length === 0 && !wochen.some((w) => w.ab === kw) ? (
-                <p className="gedaempft">Der Plan ist zu Ende: keine Woche mehr vor dir.</p>
+                <p className="gedaempft">{t("Der Plan ist zu Ende: keine Woche mehr vor dir.", "The plan has ended: no weeks remaining.")}</p>
               ) : ansicht === "woche" ? (
                 wocheBlock(wochen.find((w) => w.ab === kw) || kommend[0], 0, true)
               ) : wochen.some((w) => w.ab === kw) ? (
                 <>
                   <button type="button" className="verweis" onClick={() => setKw(null)}>
-                    ← Alle Wochen
+                    {t("← Alle Wochen", "← All weeks")}
                   </button>
                   {wocheBlock(wochen.find((w) => w.ab === kw)!, 0, true)}
                 </>
               ) : (
-                <section className="home-woche home-woche-kette" aria-label="Jahresplanung">
+                <section className="home-woche home-woche-kette" aria-label={t("Jahresplanung", "Year plan")}>
                   {/* The year: the line of all weeks, like the week (8. 12.). */}
-                  <Lichterkette lichter={kwLichter(wochen, seite!)} onOeffne={setKw} hier={kommend[0].ab} oeffnen="Zur Woche" />
+                  <Lichterkette lichter={kwLichter(wochen, seite!, sprache)} onOeffne={setKw} hier={kommend[0].ab} oeffnen={t("Zur Woche", "Open week")} />
                 </section>
               )}
             </div>
@@ -698,8 +733,8 @@ export function HomeHeute({
         <div className="home-rechts">
           <section className="home-karte" data-testid="home-fristen" aria-labelledby="home-fristen-h">
             <div className="home-karte-kopf">
-              <h2 id="home-fristen-h">Fristen</h2>
-              <small className="klein gedaempft">scrollen oder blättern</small>
+              <h2 id="home-fristen-h">{t("Fristen", "Deadlines")}</h2>
+              <small className="klein gedaempft">{t("scrollen oder blättern", "scroll or flip")}</small>
             </div>
 
             <FristenKalender
@@ -727,7 +762,7 @@ export function HomeHeute({
                         <>
                           <FachMarke faecher={faecher} id={f.fach} ersatz={f.fach_titel} />
                           {f.titel}
-                          {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
+                          {f.gesamt ? t(` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig`, ` · ${f.fertig ?? 0} of ${f.gesamt} tasks done`) : ""}
                         </>
                       );
                       return (
@@ -759,7 +794,7 @@ export function HomeHeute({
                   className="home-frist-naechste"
                   onClick={() => setFristTag(naechsteFrist.tag)}
                 >
-                  <span className="klein gedaempft">Nächste:</span>
+                  <span className="klein gedaempft">{t("Nächste:", "Next:")}</span>
                   <span>
                     <FachMarke faecher={faecher} id={naechsteFrist.fach} ersatz={naechsteFrist.fach_titel} />
                     {naechsteFrist.titel}
@@ -769,7 +804,7 @@ export function HomeHeute({
                   </span>
                 </button>
               ) : (
-                <p className="klein gedaempft">Keine Fristen eingetragen.</p>
+                <p className="klein gedaempft">{t("Keine Fristen eingetragen.", "No deadlines added.")}</p>
               )}
 
               <FristNeu
@@ -788,7 +823,7 @@ export function HomeHeute({
 
           <section className="home-karte" data-testid="home-pruefungen" aria-labelledby="home-pruefungen-h">
             <div className="home-karte-kopf">
-              <h2 id="home-pruefungen-h">Prüfungen</h2>
+              <h2 id="home-pruefungen-h">{t("Prüfungen", "Exams")}</h2>
             </div>
             {pruefungen.length > 0 ? (
               <ul className="home-liste home-pruefungen">
@@ -805,28 +840,28 @@ export function HomeHeute({
                       <button
                         type="button"
                         className="verweis klein"
-                        aria-label={`${name.name}: Prüfungen auswerten`}
-                        title="Wer prüft und wo die Punkte der Prüfungen liegen"
+                        aria-label={t(`${name.name}: Prüfungen auswerten`, `${name.name}: analyze exams`)}
+                        title={t("Wer prüft und wo die Punkte der Prüfungen liegen", "Who examines and where exam points sit")}
                         onClick={() => nav.oeffneFach({ fach: f.id, reiter: "probe", bereich: "auswertung" })}
                       >
-                        Auswerten
+                        {t("Auswerten", "Analyze")}
                       </button>
                       {b && b.muss > 0 && (
                         <span className="home-bereit">
-                          <Balken anteil={b.bereit / b.muss} farbe={name.farbe} name={`${name.name} allein gekonnt`} />
+                          <Balken anteil={b.bereit / b.muss} farbe={name.farbe} name={t(`${name.name} allein gekonnt`, `${name.name} mastered solo`)} />
                           <span className="klein gedaempft">
-                            {b.bereit} von {b.muss} Themen allein gekonnt
+                            {t(`${b.bereit} von ${b.muss} Themen allein gekonnt`, `${b.bereit} of ${b.muss} topics mastered solo`)}
                           </span>
                         </span>
                       )}
                       {/* UI3: without topics marked for the exam there is nothing to count; say so instead of a gap. */}
-                      {b && b.muss === 0 && <span className="klein gedaempft home-bereit">Noch kein Thema auf „muss ich wirklich können“</span>}
+                      {b && b.muss === 0 && <span className="klein gedaempft home-bereit">{t("Noch kein Thema auf „muss ich wirklich können“", "No topic marked \"must really know\" yet")}</span>}
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <p className="klein gedaempft">Keine Prüfung eingetragen.</p>
+              <p className="klein gedaempft">{t("Keine Prüfung eingetragen.", "No exams scheduled.")}</p>
             )}
           </section>
         </div>
@@ -838,17 +873,17 @@ export function HomeHeute({
         createPortal(
           <select
             className="home-kw-wahl"
-            aria-label="Kalenderwoche wählen"
+            aria-label={t("Kalenderwoche wählen", "Choose calendar week")}
             value={ansicht === "monat" ? (kw ?? "") : (kw ?? kommend[0]?.ab ?? "")}
             onChange={(e) => {
               const wert = e.target.value;
               setKw(wert === "" || (ansicht === "woche" && wert === kommend[0]?.ab) ? null : wert);
             }}
           >
-            {ansicht === "monat" && <option value="">Alle Wochen</option>}
+            {ansicht === "monat" && <option value="">{t("Alle Wochen", "All weeks")}</option>}
             {wochen.map((w) => (
               <option key={w.ab} value={w.ab}>
-                KW {kwNr(w.ab)} · {wochenText(w.ab)}
+                {t("KW ", "W")}{kwNr(w.ab)} · {wochenText(w.ab)}
               </option>
             ))}
           </select>,
@@ -857,13 +892,13 @@ export function HomeHeute({
       <UebungenWiederholen />
 
       <p className="klein gedaempft home-tiefer">
-        Eine Ebene tiefer:{" "}
+        {t("Eine Ebene tiefer:", "One level deeper:")}{" "}
         <button type="button" className="verweis" onClick={() => nav.geheZu("eingang")}>
-          {eingang ?? "Eingang"}
+          {eingang ?? t("Eingang", "Inbox")}
         </button>
         {" · "}
         <button type="button" className="verweis" onClick={() => nav.geheZu("wiederholen")}>
-          {karten > 0 ? `${karten} Karten für heute` : "Karten"}
+          {karten > 0 ? t(`${karten} Karten für heute`, `${karten} cards due today`) : t("Karten", "Cards")}
         </button>
       </p>
     </div>
@@ -887,6 +922,8 @@ export function FristNeu({
   onAngelegt: (bis?: string) => Promise<void>;
   fachVorgabe?: string;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [offen, setOffen] = useState(startOffen);
   const [eingabe, setEingabe] = useState("");
   const [fach, setFach] = useState(fachVorgabe);
@@ -921,7 +958,7 @@ export function FristNeu({
             setOffen(true);
           }}
         >
-          + Frist
+          {t("+ Frist", "+ Deadline")}
         </button>
       </p>
     );
@@ -934,7 +971,7 @@ export function FristNeu({
     const bis = gelesen.bis ?? tag;
     if (!text) return;
     if (!bis) {
-      setHinweis("Sag noch, bis wann, z. B. „Blatt 10 abgeben bis 12. 1.“");
+      setHinweis(t("Sag noch, bis wann, z. B. „Blatt 10 abgeben bis 12. 1.“", "Add a due date, e.g. \"Submit sheet 10 by 12. 1.\""));
       return;
     }
     setSpeichert(true);
@@ -966,14 +1003,14 @@ export function FristNeu({
       <input
         ref={feldRef}
         data-testid="frist-eingabe"
-        aria-label="Neue Frist"
-        placeholder={tag ? `Was ist fällig? (${todoBisText(tag)})` : "Blatt 10 abgeben bis 12. 1."}
+        aria-label={t("Neue Frist", "New deadline")}
+        placeholder={tag ? t(`Was ist fällig? (${todoBisText(tag)})`, `What is due? (${todoBisText(tag)})`) : t("Blatt 10 abgeben bis 12. 1.", "Submit sheet 10 by 12. 1.")}
         value={eingabe}
         onChange={(e) => setEingabe(e.target.value)}
         disabled={speichert}
       />
-      <select data-testid="frist-fach" aria-label="Fach der Frist" value={fach} onChange={(e) => setFach(e.target.value)}>
-        <option value="">ohne Fach</option>
+      <select data-testid="frist-fach" aria-label={t("Fach der Frist", "Deadline subject")} value={fach} onChange={(e) => setFach(e.target.value)}>
+        <option value="">{t("ohne Fach", "no subject")}</option>
         {faecher.map((f) => (
           <option key={f.id} value={f.id}>
             {f.kurz ?? f.titel}
@@ -982,10 +1019,10 @@ export function FristNeu({
       </select>
       <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={speichert} />
       <button type="submit" disabled={speichert || !eingabe.trim()}>
-        Anlegen
+        {t("Anlegen", "Add")}
       </button>
       <button type="button" onClick={schliesse} disabled={speichert}>
-        Abbrechen
+        {t("Abbrechen", "Cancel")}
       </button>
       {hinweis && (
         <p className="klein gedaempft" role="status">

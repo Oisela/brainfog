@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 
 type RegionId = "G1" | "G2" | "G3" | "G4" | "G5" | "G6";
 type Timeframe = "last" | "7d" | "all";
@@ -7,7 +8,9 @@ type Timeframe = "last" | "7d" | "all";
 interface RegionMeta {
   id: RegionId;
   shortName: string;
+  shortNameEn: string;
   lobe: string;
+  lobeEn: string;
   mainNodeId: string;
   centroid: [number, number, number];
   pillPos: [number, number, number];
@@ -104,7 +107,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G1",
     shortName: "Gold-Kern",
+    shortNameEn: "Gold Core",
     lobe: "Stammhirn",
+    lobeEn: "Brainstem",
     mainNodeId: "g1_loop",
     centroid: [0, 12, 0],
     pillPos: [0, 38, 8],
@@ -116,7 +121,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G2",
     shortName: "Vorlagen",
+    shortNameEn: "Templates",
     lobe: "Okzipitallappen",
+    lobeEn: "Occipital lobe",
     mainNodeId: "g2_strahl",
     centroid: [120, 4, -5],
     pillPos: [148, -14, -14],
@@ -128,7 +135,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G3",
     shortName: "Stil",
+    shortNameEn: "Style",
     lobe: "Frontallappen",
+    lobeEn: "Frontal lobe",
     mainNodeId: "g3_bild",
     centroid: [-106, -8, 12],
     pillPos: [-144, -26, 8],
@@ -140,7 +149,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G4",
     shortName: "Fächer",
+    shortNameEn: "Subjects",
     lobe: "Parietallappen",
+    lobeEn: "Parietal lobe",
     mainNodeId: "g4_optik",
     centroid: [10, -68, 2],
     pillPos: [6, -104, -6],
@@ -152,7 +163,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G5",
     shortName: "Stand",
+    shortNameEn: "Mastery",
     lobe: "Temporallappen",
+    lobeEn: "Temporal lobe",
     mainNodeId: "g5_brew",
     centroid: [-38, 56, -27],
     pillPos: [-70, 88, -42],
@@ -164,7 +177,9 @@ const REGIONS: readonly RegionMeta[] = [
   {
     id: "G6",
     shortName: "Pflege",
+    shortNameEn: "Curation",
     lobe: "Kleinhirn",
+    lobeEn: "Cerebellum",
     mainNodeId: "g6_cur",
     centroid: [104, 82, 2],
     pillPos: [132, 102, 6],
@@ -1081,6 +1096,7 @@ const GROWTH_DURATION_MS = 2600;
 interface GrowthPhase {
   step: number;
   label: string;
+  labelEn: string;
   region: RegionId;
   nodeId: string;
   fromId: string;
@@ -1092,6 +1108,7 @@ const GROWTH_PHASES: readonly GrowthPhase[] = [
   {
     step: 1,
     label: "1/4 · G5 Stand: Brewster-Winkel gelöst (unsicher → 94 % sitzt)",
+    labelEn: "1/4 · G5 Mastery: Brewster angle solved (shaky → 94% solid)",
     region: "G5",
     nodeId: "g5_brew",
     fromId: "g5_brew",
@@ -1101,6 +1118,7 @@ const GROWTH_PHASES: readonly GrowthPhase[] = [
   {
     step: 2,
     label: "2/4 · G6 Reflector: wertet Sitzung & Hänger im Hintergrund aus",
+    labelEn: "2/4 · G6 Reflector: evaluates session & blockers in the background",
     region: "G6",
     nodeId: "g6_cur",
     fromId: "g6_cur",
@@ -1110,6 +1128,7 @@ const GROWTH_PHASES: readonly GrowthPhase[] = [
   {
     step: 3,
     label: "3/4 · G4 Fach-Cortex: +1 neue Optik-Regel (p-/s-Polarisation am Strahl)",
+    labelEn: "3/4 · G4 Subject Cortex: +1 new Optics rule (p-/s-polarization on ray)",
     region: "G4",
     nodeId: "g4_optik",
     fromId: "g4_optik",
@@ -1119,6 +1138,7 @@ const GROWTH_PHASES: readonly GrowthPhase[] = [
   {
     step: 4,
     label: "4/4 · G3 Stil: ‚Erst Bild → Formel‘ bestätigt (12×) · G1 Gold-Kern 🔒 unverändert",
+    labelEn: "4/4 · G3 Style: 'Visual → formula' confirmed (12×) · G1 Gold Core 🔒 unchanged",
     region: "G3",
     nodeId: "g3_bild",
     fromId: "g3_bild",
@@ -1127,9 +1147,9 @@ const GROWTH_PHASES: readonly GrowthPhase[] = [
   },
 ];
 
-function zoomStufeLabel(zoom: number): "Überblick" | "Themen" | "Detail" {
-  if (zoom < 0.95) return "Überblick";
-  if (zoom < 1.35) return "Themen";
+function zoomStufeLabel(zoom: number, sprache: AppSprache = "de"): string {
+  if (zoom < 0.95) return sprache === "en" ? "Overview" : "Überblick";
+  if (zoom < 1.35) return sprache === "en" ? "Topics" : "Themen";
   return "Detail";
 }
 
@@ -1289,21 +1309,29 @@ interface OffenerAbschluss {
   simuliertGehirn?: boolean;
 }
 
-const OFFENE_ABSCHLUESSE: readonly OffenerAbschluss[] = [
+const OFFENE_ABSCHLUESSE: readonly (OffenerAbschluss & { titelEn: string; zusammenfassungEn: string })[] = [
   {
     id: "optik-brewster",
     titel: "Optik · Brewster-Winkel",
+    titelEn: "Optics · Brewster angle",
     zusammenfassung: "G5 94 % sitzt · G4 Optik +1 · G3 Erst Bild → Formel",
+    zusammenfassungEn: "G5 94% solid · G4 Optics +1 · G3 Visual → formula",
     simuliertGehirn: true,
   },
   {
     id: "ana3-residuensatz",
     titel: "Analysis III · Residuensatz",
+    titelEn: "Analysis III · Residue theorem",
     zusammenfassung: "G5 Polstellen-Check · G4 Analysis III +1",
+    zusammenfassungEn: "G5 Pole check · G4 Analysis III +1",
   },
 ];
 
 export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTabProps = {}) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const spracheRef = useRef<AppSprache>(sprache);
+  spracheRef.current = sprache;
   const [selectedId, setSelectedId] = useState<string>("g4_optik");
   const [activeRegion, setActiveRegion] = useState<RegionId | "all">("all");
   const [timeframe, setTimeframe] = useState<Timeframe>("last");
@@ -1569,7 +1597,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       if (angleRef.current) {
         const degY = Math.round((((cam.yaw * 180) / Math.PI) % 360 + 360) % 360);
         const degP = Math.round((cam.pitch * 180) / Math.PI);
-        angleRef.current.textContent = `3D-Winkel: ${degY}° / ${degP}°`;
+        angleRef.current.textContent = `${spracheRef.current === "en" ? "3D angle" : "3D-Winkel"}: ${degY}° / ${degP}°`;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1865,7 +1893,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       // 6. Floating 3D Region Pills (G1–G6) & collision-free 2D label placement
       const pillsToDraw: ProjectedPill[] = REGIONS.map((reg) => {
         const p = project3D(reg.pillPos[0], reg.pillPos[1], reg.pillPos[2], 1);
-        const text = `${reg.id} ${reg.shortName}`;
+        const text = `${reg.id} ${spracheRef.current === "en" ? reg.shortNameEn : reg.shortName}`;
         ctx.font = '600 9.5px ui-monospace, monospace';
         const textW = ctx.measureText(text).width;
         return {
@@ -1969,7 +1997,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         ctx.fillStyle = "#F3F6FC";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(`${reg.id} ${reg.shortName}`, px + 15, pill.sy + 0.5);
+        ctx.fillText(`${reg.id} ${spracheRef.current === "en" ? reg.shortNameEn : reg.shortName}`, px + 15, pill.sy + 0.5);
         ctx.restore();
       }
       ctx.textBaseline = "alphabetic";
@@ -2125,36 +2153,36 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     () => [
       {
         nodeId: "g4_optik",
-        title: simuliert ? "+1 Fachregel Optik (Optik +1)" : "+1 Fachregel Optik",
-        sub: "p-/s-Polarisation am Strahl",
+        title: simuliert ? t("+1 Fachregel Optik (Optik +1)", "+1 Optics rule (Optics +1)") : t("+1 Fachregel Optik", "+1 Optics rule"),
+        sub: t("p-/s-Polarisation am Strahl", "p-/s-polarization on ray"),
       },
       {
         nodeId: "g3_bild",
-        title: "Erst Bild, dann Formel",
-        sub: simuliert ? "12× hilfreich (+1 bestätigt)" : "11× hilfreich",
+        title: t("Erst Bild, dann Formel", "Visual first, then formula"),
+        sub: simuliert ? t("12× hilfreich (+1 bestätigt)", "12× helpful (+1 confirmed)") : t("11× hilfreich", "11× helpful"),
       },
       ...(simuliert
         ? [
             {
               nodeId: "g5_brew",
-              title: "Brewster-Winkel: unsicher → sitzt",
-              sub: "94 % · Regler-Aufgabe im 1. Versuch",
+              title: t("Brewster-Winkel: unsicher → sitzt", "Brewster angle: shaky → solid"),
+              sub: t("94 % · Regler-Aufgabe im 1. Versuch", "94% · Slider task on 1st try"),
             },
           ]
         : []),
     ],
-    [simuliert],
+    [simuliert, sprache],
   );
 
   const inspectorScore = isSelectedUndone
-    ? "Rückgängig"
+    ? t("Rückgängig", "Undone")
     : simuliert && selectedNode.scoreSim
       ? selectedNode.scoreSim
       : selectedNode.score;
   const inspectorBody =
     simuliert && selectedNode.bodySim && !isSelectedUndone ? selectedNode.bodySim : selectedNode.body;
   const inspectorImpact = isSelectedUndone
-    ? "Zurückgenommen"
+    ? t("Zurückgenommen", "Reverted")
     : simuliert && selectedNode.impactSim
       ? selectedNode.impactSim
       : selectedNode.impact;
@@ -2167,13 +2195,13 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     }
   }
 
-  const aktuelleZoomStufe = zoomStufeLabel(zoomPct / 100);
+  const aktuelleZoomStufe = zoomStufeLabel(zoomPct / 100, sprache);
   const aktiveGrowthPhase = growthPhaseIdx !== null ? GROWTH_PHASES[growthPhaseIdx] : null;
 
   // PDF-Stil Zoom-Leiste: − · 100 % · + · Zurücksetzen · Vollbild (ohne Drehung!)
   const camBar = (
     <div className="cw-c3d-cam-bar">
-      <span className="cw-c3d-lod-pille" title="Zoom-Stufe (Überblick → Themen → Detail)">
+      <span className="cw-c3d-lod-pille" title={t("Zoom-Stufe (Überblick → Themen → Detail)", "Zoom level (Overview → Topics → Detail)")}>
         {aktuelleZoomStufe}
       </span>
       <span className="cw-c3d-pdf-zoom" role="group" aria-label="Zoom">
@@ -2181,8 +2209,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           type="button"
           className="cw-c3d-tool-btn cw-c3d-ico-only"
           onClick={() => adjustZoom(-0.25)}
-          aria-label="Herauszoomen"
-          title="Herauszoomen"
+          aria-label={t("Herauszoomen", "Zoom out")}
+          title={t("Herauszoomen", "Zoom out")}
         >
           <Icon name="minus" />
         </button>
@@ -2190,8 +2218,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           type="button"
           className="cw-c3d-tool-btn cw-c3d-zoom-btn"
           onClick={resetCamera}
-          title="Ansicht & Zoom zurücksetzen"
-          aria-label="Ansicht zurücksetzen"
+          title={t("Ansicht & Zoom zurücksetzen", "Reset view & zoom")}
+          aria-label={t("Ansicht zurücksetzen", "Reset view")}
         >
           {zoomPct} %
         </button>
@@ -2199,8 +2227,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           type="button"
           className="cw-c3d-tool-btn cw-c3d-ico-only"
           onClick={() => adjustZoom(0.25)}
-          aria-label="Hineinzoomen"
-          title="Hineinzoomen"
+          aria-label={t("Hineinzoomen", "Zoom in")}
+          title={t("Hineinzoomen", "Zoom in")}
         >
           <Icon name="plus" />
         </button>
@@ -2209,8 +2237,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         type="button"
         className="cw-c3d-tool-btn cw-c3d-ico-only"
         onClick={resetCamera}
-        title="Kamera zurücksetzen"
-        aria-label="Kamera zurücksetzen"
+        title={t("Kamera zurücksetzen", "Reset camera")}
+        aria-label={t("Kamera zurücksetzen", "Reset camera")}
       >
         <Icon name="reset" />
       </button>
@@ -2220,7 +2248,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         onClick={() => setIsFullscreen((f) => !f)}
       >
         <Icon name={isFullscreen ? "fsClose" : "fs"} />
-        <span>{isFullscreen ? "Schließen" : "Vollbild"}</span>
+        <span>{isFullscreen ? t("Schließen", "Close") : t("Vollbild", "Fullscreen")}</span>
       </button>
     </div>
   );
@@ -2229,14 +2257,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     <div className="cw-c3d-cam-bar">
       <button type="button" className="cw-c3d-tool-btn" onClick={replayGrowth}>
         <Icon name="replay" />
-        <span>Wachstum abspielen</span>
+        <span>{t("Wachstum abspielen", "Replay growth")}</span>
       </button>
-      <div role="tablist" aria-label="Zeitraum" className="cw-c3d-seg">
+      <div role="tablist" aria-label={t("Zeitraum", "Timeframe")} className="cw-c3d-seg">
         {(
           [
-            ["last", "Letzte Lektion"],
-            ["7d", "7 Tage"],
-            ["all", "Gesamt"],
+            ["last", t("Letzte Lektion", "Last lesson")],
+            ["7d", t("7 Tage", "7 days")],
+            ["all", t("Gesamt", "All time")],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -2258,14 +2286,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   );
 
   const regionBar = (
-    <div className="cw-c3d-region-bar" role="group" aria-label="Gehirn-Regionen G1 bis G6 fokussieren">
+    <div className="cw-c3d-region-bar" role="group" aria-label={t("Gehirn-Regionen G1 bis G6 fokussieren", "Focus brain regions G1 to G6")}>
       <button
         type="button"
         className={`cw-c3d-region-chip${activeRegion === "all" ? " aktiv" : ""}`}
         aria-pressed={activeRegion === "all"}
         onClick={() => focusRegion("all")}
       >
-        Alle
+        {t("Alle", "All")}
       </button>
       {REGIONS.map((reg) => (
         <button
@@ -2273,11 +2301,12 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           type="button"
           className={`cw-c3d-region-chip cw-c3d-reg-${reg.cssKey}${activeRegion === reg.id ? " aktiv" : ""}`}
           aria-pressed={activeRegion === reg.id}
+          title={sprache === "en" ? reg.lobeEn : reg.lobe}
           onClick={() => focusRegion(reg.id)}
         >
           <span className={`cw-c3d-dot cw-c3d-dot-${reg.cssKey}`} aria-hidden="true" />
           <span>
-            {reg.id} {reg.shortName}
+            {reg.id} {sprache === "en" ? reg.shortNameEn : reg.shortName}
           </span>
         </button>
       ))}
@@ -2287,7 +2316,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   const inspectorCard = (
     <aside
       className={`cw-karte cw-c3d-inspector${isFullscreen ? " cw-c3d-inspector-fs" : ""}`}
-      aria-label="Neuron-Inspektor"
+      aria-label={t("Neuron-Inspektor", "Neuron inspector")}
     >
       <div className="cw-c3d-inspector-body">
         <div className="cw-zeile-abstand">
@@ -2306,11 +2335,11 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
         <div className="cw-c3d-stats">
           <div>
-            <span className="cw-c3d-stat-label">VERKNÜPFUNGEN</span>
+            <span className="cw-c3d-stat-label">{t("VERKNÜPFUNGEN", "CONNECTIONS")}</span>
             <strong className="cw-c3d-stat-val">{selectedNode.links}</strong>
           </div>
           <div>
-            <span className="cw-c3d-stat-label">WIRKUNG</span>
+            <span className="cw-c3d-stat-label">{t("WIRKUNG", "IMPACT")}</span>
             <strong className={`cw-c3d-stat-val ${selectedNode.isWarn ? "cw-text-warn" : "cw-text-ok"}`}>
               {inspectorImpact}
             </strong>
@@ -2319,8 +2348,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
         <div className="cw-c3d-links-wrap">
           <div className="cw-zeile-abstand">
-            <span className="cw-c3d-stat-label">VERKNÜPFTE NEURONEN</span>
-            <span className="cw-c3d-mono cw-c3d-accent-txt">Klick springt</span>
+            <span className="cw-c3d-stat-label">{t("VERKNÜPFTE NEURONEN", "CONNECTED NEURONS")}</span>
+            <span className="cw-c3d-mono cw-c3d-accent-txt">{t("Klick springt", "Click to jump")}</span>
           </div>
           <div className="cw-c3d-links-list">
             {linkedNodes.map((ln) => {
@@ -2349,7 +2378,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       <div className="cw-c3d-inspector-foot">
         {selectedNode.region === "G1" ? (
           <span className="cw-pille cw-pille-warn">
-            <Icon name="lock" /> Gold-Kern geschützt
+            <Icon name="lock" /> {t("Gold-Kern geschützt", "Gold Core protected")}
           </span>
         ) : (
           <button
@@ -2358,7 +2387,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             onClick={() => toggleUndoNode(selectedNode.id)}
           >
             <Icon name="undo" />
-            <span>{isSelectedUndone ? "Wiederherstellen" : "1-Klick-Undo"}</span>
+            <span>{isSelectedUndone ? t("Wiederherstellen", "Restore") : t("1-Klick-Undo", "1-click undo")}</span>
           </button>
         )}
         <span className="cw-c3d-mono cw-muted">G6 · Vault</span>
@@ -2374,14 +2403,17 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       height={CANVAS_H}
       className={isFullscreen ? "cw-c3d-canvas-fs" : "cw-c3d-canvas"}
       role="img"
-      aria-label="Interaktiver 3D-Kortex mit den 6 Gedächtnis-Regionen G1 bis G6 und 21 Neuronen"
+      aria-label={t(
+        "Interaktiver 3D-Kortex mit den 6 Gedächtnis-Regionen G1 bis G6 und 21 Neuronen",
+        "Interactive 3D cortex with 6 memory regions G1 to G6 and 21 neurons",
+      )}
     />
   );
 
   const fullscreenOverlay =
     isFullscreen && typeof document !== "undefined"
       ? createPortal(
-          <div className="cw-c3d-fs-portal" data-theme="dunkel" role="dialog" aria-modal="true" aria-label="3D-Kortex Vollbild">
+          <div className="cw-c3d-fs-portal" data-theme="dunkel" role="dialog" aria-modal="true" aria-label={t("3D-Kortex Vollbild", "3D Cortex fullscreen")}>
             {canvasElement}
             <div className="cw-c3d-fs-hud">
               {camBar}
@@ -2390,9 +2422,9 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             </div>
             {inspectorCard}
             <div className="cw-c3d-fs-fuss">
-              <span>Ziehen = 3D drehen · Shift+Ziehen = verschieben · Mausrad = Zoom · Esc = Schließen</span>
+              <span>{t("Ziehen = 3D drehen · Shift+Ziehen = verschieben · Mausrad = Zoom · Esc = Schließen", "Drag = rotate 3D · Shift+Drag = pan · Wheel = zoom · Esc = close")}</span>
               <span ref={angleRef} className="cw-c3d-mono">
-                3D-Winkel: 15° / 8°
+                {t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}
               </span>
             </div>
           </div>,
@@ -2415,20 +2447,25 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     <div className="cw-stapel">
       {/* Kompakte Abschluss-Leiste (1 Zeile pro fertiger Lektion, feste Höhe ohne Layout-Sprung) */}
       {sichtbareAbschluesse.length > 0 && (
-        <section className="cw-karte cw-c3d-header-card" aria-label="Offene Lektions-Abschlüsse">
+        <section className="cw-karte cw-c3d-header-card" aria-label={t("Offene Lektions-Abschlüsse", "Open lesson completions")}>
           <div className="cw-c3d-abschluss-kopf">
             <span className="cw-c3d-eyebrow">
-              OFFENE ABSCHLÜSSE ({sichtbareAbschluesse.length}) · INS GEHIRN ÜBERNEHMEN
+              {t(
+                `OFFENE ABSCHLÜSSE (${sichtbareAbschluesse.length}) · INS GEHIRN ÜBERNEHMEN`,
+                `OPEN COMPLETIONS (${sichtbareAbschluesse.length}) · APPLY TO BRAIN`,
+              )}
             </span>
             {onOeffneWerkstatt && (
               <button type="button" className="cw-mini-knopf" onClick={onOeffneWerkstatt}>
-                Tutor-Werkstatt →
+                {t("Tutor-Werkstatt →", "Tutor Workshop →")}
               </button>
             )}
           </div>
           <div className="cw-c3d-abschluss-liste">
             {sichtbareAbschluesse.map((a) => {
               const istBestaetigt = abschlussStand[a.id] === "bestaetigt";
+              const aTitel = sprache === "en" ? a.titelEn : a.titel;
+              const aMeta = sprache === "en" ? a.zusammenfassungEn : a.zusammenfassung;
               return (
                 <div
                   key={a.id}
@@ -2437,9 +2474,9 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                   <div className="cw-c3d-abschluss-info">
                     <strong>
                       {istBestaetigt ? "✓ " : ""}
-                      {a.titel}
+                      {aTitel}
                     </strong>
-                    <span className="cw-c3d-abschluss-meta">{a.zusammenfassung}</span>
+                    <span className="cw-c3d-abschluss-meta">{aMeta}</span>
                   </div>
                   <div className="cw-c3d-abschluss-aktionen">
                     {!istBestaetigt ? (
@@ -2447,17 +2484,17 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                         <button
                           type="button"
                           className="cw-mini-knopf aktiv"
-                          aria-label={`Lektion „${a.titel}“ abschließen`}
+                          aria-label={t(`Lektion „${aTitel}“ abschließen`, `Complete lesson "${aTitel}"`)}
                           onClick={() => bestaetigeAbschluss(a)}
                         >
-                          Abschließen
+                          {t("Abschließen", "Complete")}
                         </button>
                         <button
                           type="button"
                           className="cw-mini-knopf"
                           onClick={() => setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }))}
                         >
-                          Später
+                          {t("Später", "Later")}
                         </button>
                       </>
                     ) : (
@@ -2466,7 +2503,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                         className="cw-mini-knopf aktiv"
                         onClick={() => setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }))}
                       >
-                        Fertig ✓
+                        {t("Fertig ✓", "Done ✓")}
                       </button>
                     )}
                   </div>
@@ -2479,21 +2516,21 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
       {/* Hero 12-Col Grid (inline when not fullscreen; full-app portal overlay when fullscreen) */}
       {fullscreenOverlay ?? (
-        <section className="cw-c3d-hero" aria-label="3D Cortex und Neuron-Inspektor">
+        <section className="cw-c3d-hero" aria-label={t("3D Cortex und Neuron-Inspektor", "3D Cortex and Neuron Inspector")}>
           <div className="cw-karte cw-c3d-brain-card">
             <div className="cw-c3d-toolbar">
               <div className="cw-tags">
-                <strong className="cw-klein">Was hat mein Gehirn / Cortex gerade von mir gelernt?</strong>
+                <strong className="cw-klein">{t("Was hat mein Gehirn / Cortex gerade von mir gelernt?", "What has my Brain / Cortex just learned from me?")}</strong>
                 {simuliert ? (
                   <>
-                    <span className="cw-pille cw-pille-ok">Optik +1</span>
-                    <span className="cw-pille cw-pille-ok">{activeUpdatedRegionsCount} Bereiche</span>
-                    <span className="cw-pille cw-pille-ok">Brewster: 94 % sitzt</span>
+                    <span className="cw-pille cw-pille-ok">{t("Optik +1", "Optics +1")}</span>
+                    <span className="cw-pille cw-pille-ok">{t(`${activeUpdatedRegionsCount} Bereiche`, `${activeUpdatedRegionsCount} regions`)}</span>
+                    <span className="cw-pille cw-pille-ok">{t("Brewster: 94 % sitzt", "Brewster: 94% solid")}</span>
                   </>
                 ) : (
-                  <span className="cw-pille cw-pille-ok">Brewster: 94 % sitzt</span>
+                  <span className="cw-pille cw-pille-ok">{t("Brewster: 94 % sitzt", "Brewster: 94% solid")}</span>
                 )}
-                <span className="cw-pille cw-pille-warn">Analysis III: 3× Hänger</span>
+                <span className="cw-pille cw-pille-warn">{t("Analysis III: 3× Hänger", "Analysis III: 3× stuck")}</span>
               </div>
 
               {camBar}
@@ -2505,11 +2542,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
               {canvasElement}
               {aktiveGrowthPhase && (
                 <div className="cw-c3d-growth-hud" role="status">
-                  <strong>▶ Wachstum:</strong> {aktiveGrowthPhase.label}
+                  <strong>{t("▶ Wachstum:", "▶ Growth:")}</strong> {sprache === "en" ? aktiveGrowthPhase.labelEn : aktiveGrowthPhase.label}
                 </div>
               )}
               <div className="cw-c3d-hint" aria-hidden="true">
-                Ziehen = 3D drehen · Shift+Ziehen = verschieben · Mausrad = Zoom-Stufen (Überblick → Themen → Detail)
+                {t(
+                  "Ziehen = 3D drehen · Shift+Ziehen = verschieben · Mausrad = Zoom-Stufen (Überblick → Themen → Detail)",
+                  "Drag = rotate 3D · Shift+Drag = pan · Wheel = zoom levels (Overview → Topics → Detail)",
+                )}
               </div>
             </div>
 
@@ -2518,19 +2558,19 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
               <div className="cw-c3d-legend">
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g1" aria-hidden="true" />
-                  NEU / Gold-Kern
+                  {t("NEU / Gold-Kern", "NEW / Gold Core")}
                 </span>
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g5" aria-hidden="true" />
-                  Sitzt sicher
+                  {t("Sitzt sicher", "Solid")}
                 </span>
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g6" aria-hidden="true" />
-                  Hänger
+                  {t("Hänger", "Stuck")}
                 </span>
               </div>
               <span ref={angleRef} className="cw-c3d-mono cw-muted">
-                3D-Winkel: 15° / 8°
+                {t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}
               </span>
             </div>
           </div>
@@ -2540,13 +2580,13 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       )}
 
       {/* Bottom 3-Card Row */}
-      <section className="cw-c3d-bottom-grid" aria-label="Was sich geändert hat, Curator-Freigaben und A/B-Training">
+      <section className="cw-c3d-bottom-grid" aria-label={t("Was sich geändert hat, Curator-Freigaben und A/B-Training", "What changed, Curator approvals and A/B training")}>
         {/* Card 1: Was sich geändert hat (automatische Updates mit 1-Klick-Undo) */}
         <article className="cw-karte cw-c3d-bottom-card">
           <header className="cw-zeile-abstand">
-            <h4 className="cw-c3d-card-h">Was sich geändert hat</h4>
+            <h4 className="cw-c3d-card-h">{t("Was sich geändert hat", "What changed")}</h4>
             <span className="cw-c3d-mono cw-muted">
-              {simuliert ? `Auto · ${activeUpdatedRegionsCount} Bereiche` : "Auto · G3–G5"}
+              {simuliert ? t(`Auto · ${activeUpdatedRegionsCount} Bereiche`, `Auto · ${activeUpdatedRegionsCount} regions`) : "Auto · G3–G5"}
             </span>
           </header>
           <div className="cw-stapel-eng">
@@ -2561,7 +2601,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                   >
                     <div>
                       <strong className="cw-klein">{item.title}</strong>
-                      <div className="cw-klein cw-muted">{undone ? "Zurückgenommen" : item.sub}</div>
+                      <div className="cw-klein cw-muted">{undone ? t("Zurückgenommen", "Reverted") : item.sub}</div>
                     </div>
                   </button>
                   <button
@@ -2569,7 +2609,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                     className="cw-mini-knopf cw-c3d-undo-link"
                     onClick={() => toggleUndoNode(item.nodeId)}
                   >
-                    {undone ? "Wiederherstellen" : "Undo"}
+                    {undone ? t("Wiederherstellen", "Restore") : "Undo"}
                   </button>
                 </div>
               );
@@ -2581,10 +2621,10 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
               onClick={() => selectNode("g5_res", true)}
             >
               <div>
-                <strong>Analysis III · Residuensatz</strong>
-                <div className="cw-klein cw-muted">Hakt bei Schritt 3</div>
+                <strong>{t("Analysis III · Residuensatz", "Analysis III · Residue theorem")}</strong>
+                <div className="cw-klein cw-muted">{t("Hakt bei Schritt 3", "Stuck at step 3")}</div>
               </div>
-              <span className="cw-pille cw-pille-warn">3× Hänger</span>
+              <span className="cw-pille cw-pille-warn">{t("3× Hänger", "3× stuck")}</span>
             </button>
           </div>
         </article>
@@ -2592,18 +2632,21 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         {/* Card 2: Curator · Dein OK nötig (nur geschützte G1/G2-Vorschläge) */}
         <article className="cw-karte cw-c3d-bottom-card">
           <header className="cw-zeile-abstand">
-            <h4 className="cw-c3d-card-h">Curator · Dein OK nötig</h4>
+            <h4 className="cw-c3d-card-h">{t("Curator · Dein OK nötig", "Curator · Your OK needed")}</h4>
             <span className="cw-c3d-mono cw-muted">
-              {curatorEntscheid["g2-herleitung"] ? "0 offen" : "1 offen · G1/G2"}
+              {curatorEntscheid["g2-herleitung"] ? t("0 offen", "0 open") : t("1 offen · G1/G2", "1 open · G1/G2")}
             </span>
           </header>
           <div className="cw-stapel-eng">
             {!curatorEntscheid["g2-herleitung"] ? (
               <div className="cw-c3d-proto-row">
                 <div>
-                  <strong className="cw-klein">G2 Vorlage · Herleitung-Fluss</strong>
+                  <strong className="cw-klein">{t("G2 Vorlage · Herleitung-Fluss", "G2 Template · Derivation flow")}</strong>
                   <div className="cw-klein cw-muted">
-                    Zielformel oben + 3 Schritte als Vorlage schärfen (geschützter Bereich)
+                    {t(
+                      "Zielformel oben + 3 Schritte als Vorlage schärfen (geschützter Bereich)",
+                      "Sharpen target formula on top + 3 steps as template (protected area)",
+                    )}
                   </div>
                 </div>
                 <div className="cw-zeile-eng">
@@ -2615,25 +2658,25 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                       selectNode("g2_herl", true);
                     }}
                   >
-                    Übernehmen
+                    {t("Übernehmen", "Apply")}
                   </button>
                   <button
                     type="button"
                     className="cw-mini-knopf"
                     onClick={() => setCuratorEntscheid((p) => ({ ...p, "g2-herleitung": "nein" }))}
                   >
-                    Ablehnen
+                    {t("Ablehnen", "Decline")}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="cw-c3d-proto-row">
                 <div>
-                  <strong className="cw-klein">✓ Nichts offen</strong>
+                  <strong className="cw-klein">{t("✓ Nichts offen", "✓ Nothing open")}</strong>
                   <div className="cw-klein cw-muted">
                     {curatorEntscheid["g2-herleitung"] === "ok"
-                      ? "G2-Vorlage übernommen · Persönliches (G3–G5) läuft automatisch."
-                      : "Vorschlag abgelehnt · Persönliches (G3–G5) läuft automatisch."}
+                      ? t("G2-Vorlage übernommen · Persönliches (G3–G5) läuft automatisch.", "G2 template applied · Personal (G3–G5) runs automatically.")
+                      : t("Vorschlag abgelehnt · Persönliches (G3–G5) läuft automatisch.", "Proposal declined · Personal (G3–G5) runs automatically.")}
                   </div>
                 </div>
                 <button
@@ -2653,7 +2696,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             )}
 
             <div className="cw-c3d-gold-row">
-              <span className="cw-klein">G1 Gold-Kern geschützt · fragt nur bei Änderung</span>
+              <span className="cw-klein">{t("G1 Gold-Kern geschützt · fragt nur bei Änderung", "G1 Gold Core protected · asks only on change")}</span>
               <Icon name="lock" />
             </div>
           </div>
@@ -2663,11 +2706,11 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         <article className="cw-karte cw-c3d-bottom-card cw-c3d-ab-card">
           <div className="cw-stapel-eng">
             <div>
-              <span className="cw-pille cw-pille-warn">Empfohlen</span>
+              <span className="cw-pille cw-pille-warn">{t("Empfohlen", "Recommended")}</span>
             </div>
-            <h4 className="cw-c3d-card-h">60-Sek-A/B-Training</h4>
+            <h4 className="cw-c3d-card-h">{t("60-Sek-A/B-Training", "60-sec A/B training")}</h4>
             <p className="cw-klein cw-muted cw-c3d-inspector-desc">
-              3× Hänger bei Herleitungen. Stile in 60 Sek. kalibrieren.
+              {t("3× Hänger bei Herleitungen. Stile in 60 Sek. kalibrieren.", "3× stuck on derivations. Calibrate styles in 60 sec.")}
             </p>
             {abNote && (
               <p className="cw-klein cw-text-ok" role="status">
@@ -2682,28 +2725,31 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             onClick={handleStartAb}
           >
             <Icon name="compare" />
-            <span>60-Sek-A/B starten</span>
+            <span>{t("60-Sek-A/B starten", "Start 60-sec A/B")}</span>
           </button>
         </article>
       </section>
 
       {/* Fallback Quick A/B Dialog when GehirnVisualTab is mounted standalone without onStartAb */}
       {abFallbackOpen && (
-        <div className="cw-c3d-modal-backdrop" role="dialog" aria-modal="true" aria-label="60-Sek-A/B Herleitungen">
+        <div className="cw-c3d-modal-backdrop" role="dialog" aria-modal="true" aria-label={t("60-Sek-A/B Herleitungen", "60-sec A/B derivations")}>
           <div className="cw-karte cw-c3d-modal">
             <div className="cw-zeile-abstand">
-              <h4 className="cw-c3d-card-h">60-Sek-A/B · Herleitungen</h4>
+              <h4 className="cw-c3d-card-h">{t("60-Sek-A/B · Herleitungen", "60-sec A/B · Derivations")}</h4>
               <button
                 type="button"
                 className="cw-mini-knopf"
                 onClick={() => setAbFallbackOpen(false)}
-                aria-label="Dialog schließen"
+                aria-label={t("Dialog schließen", "Close dialog")}
               >
                 ✕
               </button>
             </div>
             <p className="cw-klein cw-muted">
-              Welche Darstellung hilft dir bei Analysis-III-Herleitungen schneller über Schritt 3?
+              {t(
+                "Welche Darstellung hilft dir bei Analysis-III-Herleitungen schneller über Schritt 3?",
+                "Which layout helps you get past step 3 faster in Analysis III derivations?",
+              )}
             </p>
             <div className="cw-c3d-modal-grid">
               <button
@@ -2712,13 +2758,13 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                 onClick={() => {
                   setAbFallbackOpen(false);
                   selectNode("g3_ziel", true);
-                  setAbNote("Variante A (Schritt-für-Schritt-Fluss) für G3 vorgemerkt.");
+                  setAbNote(t("Variante A (Schritt-für-Schritt-Fluss) für G3 vorgemerkt.", "Variant A (Step-by-step flow) queued for G3."));
                 }}
               >
                 <div>
-                  <span className="cw-c3d-mono">VARIANTE A</span>
+                  <span className="cw-c3d-mono">{t("VARIANTE A", "VARIANT A")}</span>
                   <div>
-                    <strong>Schritt-für-Schritt-Fluss</strong>
+                    <strong>{t("Schritt-für-Schritt-Fluss", "Step-by-step flow")}</strong>
                   </div>
                 </div>
               </button>
@@ -2728,13 +2774,13 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                 onClick={() => {
                   setAbFallbackOpen(false);
                   selectNode("g3_ziel", true);
-                  setAbNote("Variante B (Zielformel oben + 3 Schritte) für G3 vorgemerkt.");
+                  setAbNote(t("Variante B (Zielformel oben + 3 Schritte) für G3 vorgemerkt.", "Variant B (Target formula on top + 3 steps) queued for G3."));
                 }}
               >
                 <div>
-                  <span className="cw-c3d-mono">VARIANTE B</span>
+                  <span className="cw-c3d-mono">{t("VARIANTE B", "VARIANT B")}</span>
                   <div>
-                    <strong>Zielformel oben + 3 Schritte</strong>
+                    <strong>{t("Zielformel oben + 3 Schritte", "Target formula on top + 3 steps")}</strong>
                   </div>
                 </div>
               </button>

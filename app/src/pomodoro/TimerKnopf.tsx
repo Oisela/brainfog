@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
@@ -12,6 +13,8 @@ const UMFANG = 2 * Math.PI * 80;
  * - Pomodoro: configurable work/break minutes on a round dial, triggers the break overlay automatically.
  */
 export function TimerKnopf() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const s = useSyncExternalStore(timerStore.abonniere, timerStore.zustand);
   const [offen, setOffen] = useState(false);
   const [ort, setOrt] = useState({ top: 48, right: 12 });
@@ -99,7 +102,13 @@ export function TimerKnopf() {
         aria-label="Timer"
         aria-expanded={offen}
         aria-haspopup="dialog"
-        title={aktiv ? (istFokus ? "Fokus läuft – klicken zum Nachsehen & Stoppen" : `Pomodoro (${zeitText(anzeigeMs)})`) : "Timer (Fokus & Pomodoro)"}
+        title={
+          aktiv
+            ? istFokus
+              ? t("Fokus läuft – klicken zum Nachsehen & Stoppen", "Focus running — click to check or stop")
+              : `Pomodoro (${zeitText(anzeigeMs)})`
+            : t("Timer (Fokus & Pomodoro)", "Timer (Focus & Pomodoro)")
+        }
         onClick={() => setOffen((o) => !o)}
       >
         <svg className="symbol" viewBox="0 0 20 20" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -113,9 +122,9 @@ export function TimerKnopf() {
       {offen &&
         createPortal(
           <div ref={feldRef} className="timer-feld" role="dialog" aria-label="Timer" style={{ top: ort.top, right: ort.right }}>
-          <div className="timer-modi" role="tablist" aria-label="Timer-Modus">
+          <div className="timer-modi" role="tablist" aria-label={t("Timer-Modus", "Timer mode")}>
             <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
-              Fokus
+              {t("Fokus", "Focus")}
             </button>
             <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
               Pomodoro
@@ -144,8 +153,8 @@ export function TimerKnopf() {
                     <button
                       type="button"
                       className="timer-rund-klein"
-                      aria-label="Zurücksetzen"
-                      title="Zurücksetzen"
+                      aria-label={t("Zurücksetzen", "Reset")}
+                      title={t("Zurücksetzen", "Reset")}
                       onClick={() => timerStore.zuruecksetzen()}
                     >
                       <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -159,8 +168,8 @@ export function TimerKnopf() {
                     <button
                       type="button"
                       className="timer-rund primaer"
-                      aria-label="Anhalten"
-                      title="Anhalten"
+                      aria-label={t("Anhalten", "Pause")}
+                      title={t("Anhalten", "Pause")}
                       onClick={() => timerStore.pausiere()}
                     >
                       <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
@@ -172,8 +181,8 @@ export function TimerKnopf() {
                     <button
                       type="button"
                       className="timer-rund primaer"
-                      aria-label={s.status === "pausiert" ? "Weiter" : "Starten"}
-                      title={s.status === "pausiert" ? "Weiter" : "Starten"}
+                      aria-label={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
+                      title={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
                       onClick={() => timerStore.starte()}
                     >
                       <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
@@ -186,8 +195,16 @@ export function TimerKnopf() {
                     <button
                       type="button"
                       className={`timer-rund-klein${istFokus && s.vergangenMs >= 60_000 ? " timer-stopp-bereit" : ""}`}
-                      aria-label={istFokus && s.vergangenMs >= 60_000 ? `Stoppen und ${pauseMinFokus} min Pause starten` : "Stoppen"}
-                      title={istFokus && s.vergangenMs >= 60_000 ? `Stopp → ${pauseMinFokus} min Pause` : "Stoppen"}
+                      aria-label={
+                        istFokus && s.vergangenMs >= 60_000
+                          ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
+                          : t("Stoppen", "Stop")
+                      }
+                      title={
+                        istFokus && s.vergangenMs >= 60_000
+                          ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
+                          : t("Stoppen", "Stop")
+                      }
                       onClick={stoppeUndPause}
                     >
                       <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
@@ -202,8 +219,8 @@ export function TimerKnopf() {
             {istFokus && (
               <p className="klein gedaempft timer-hinweis">
                 {s.vergangenMs >= 60_000
-                  ? `Stopp startet ${pauseMinFokus} min Pause`
-                  : "Zählt leise mit – Stopp startet deine Pause."}
+                  ? t(`Stopp startet ${pauseMinFokus} min Pause`, `Stop starts a ${pauseMinFokus} min break`)
+                  : t("Zählt leise mit – Stopp startet deine Pause.", "Counts quietly — stop starts your break.")}
               </p>
             )}
           </div>
@@ -211,7 +228,7 @@ export function TimerKnopf() {
           {!istFokus && (
             <div className="timer-laengen">
               <label>
-                <span className="klein gedaempft">Lernen</span>
+                <span className="klein gedaempft">{t("Lernen", "Study")}</span>
                 <span className="timer-min">
                   <input
                     type="number"
@@ -226,7 +243,7 @@ export function TimerKnopf() {
                 </span>
               </label>
               <label>
-                <span className="klein gedaempft">Pause</span>
+                <span className="klein gedaempft">{t("Pause", "Break")}</span>
                 <span className="timer-min">
                   <input
                     type="number"

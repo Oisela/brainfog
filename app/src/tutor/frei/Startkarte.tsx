@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { heuteWeiter } from "../../api";
 import { fristWort } from "../../ansichten/blatt-darstellung";
 import { obersterDialog } from "../../design/Dialog";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { useNavigation } from "../../layout/navigation";
 import { istTextfeld } from "../../layout/tastatur";
 import { Formeltext } from "../../markdown/Formeltext";
@@ -10,7 +11,8 @@ import { useZielOeffnen, zielKnopf, zielName } from "../../steuerung/ziel";
 import { Hineinspringen, type Sprung } from "../Hineinspringen";
 import { sitzungswahl } from "../sitzungswahl";
 
-export function gruss(stunde: number): string {
+export function gruss(stunde: number, sprache: AppSprache = "de"): string {
+  if (sprache === "en") return stunde < 11 ? "Good morning" : stunde < 18 ? "Good afternoon" : "Good evening";
   return stunde < 11 ? "Guten Morgen" : stunde < 18 ? "Guten Tag" : "Guten Abend";
 }
 
@@ -22,19 +24,33 @@ export function uebenFrage(knoten: readonly SteuerKnoten[]): string {
 }
 
 /** The two lines of a way: what it is, and what lies behind it. `null` if its part is missing. */
-export function wegZeile(w: Weg, s: Stunde): { titel: string; text: string } | null {
+export function wegZeile(w: Weg, s: Stunde, sprache: AppSprache = "de"): { titel: string; text: string } | null {
   switch (w.art) {
     case "weiter":
       if (!s.weiter) return null;
       return {
-        titel: "Weiter lernen",
-        text: s.weiter.schritte > 0 ? `${s.weiter.titel}, Schritt ${s.weiter.nummer} von ${s.weiter.schritte}` : s.weiter.titel,
+        titel: uebersetze(sprache, "Weiter lernen", "Continue learning"),
+        text:
+          s.weiter.schritte > 0
+            ? uebersetze(
+                sprache,
+                `${s.weiter.titel}, Schritt ${s.weiter.nummer} von ${s.weiter.schritte}`,
+                `${s.weiter.titel}, step ${s.weiter.nummer} of ${s.weiter.schritte}`,
+              )
+            : s.weiter.titel,
       };
     case "blatt":
       if (!s.blatt) return null;
-      return { titel: "Übungsblatt rechnen", text: `${s.blatt.titel}, Abgabe ${fristWort(s.blatt.frist.tage)}` };
+      return {
+        titel: uebersetze(sprache, "Übungsblatt rechnen", "Work on exercise sheet"),
+        text: uebersetze(
+          sprache,
+          `${s.blatt.titel}, Abgabe ${fristWort(s.blatt.frist.tage)}`,
+          `${s.blatt.titel}, due ${fristWort(s.blatt.frist.tage)}`,
+        ),
+      };
     case "ueben":
-      return { titel: "Einfach üben", text: w.knoten.map((k) => k.titel).join(", ") };
+      return { titel: uebersetze(sprache, "Einfach üben", "Quick practice"), text: w.knoten.map((k) => k.titel).join(", ") };
   }
 }
 
@@ -44,6 +60,8 @@ export function wegZeile(w: Weg, s: Stunde): { titel: string; text: string } | n
  * worked out here, the card only says what the core put together.
  */
 export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frage: string) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { geheZu, oeffneFach } = useNavigation();
   const { oeffne, fehler: zielFehler } = useZielOeffnen();
   const [fehler, setFehler] = useState<string | null>(null);
@@ -51,7 +69,7 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
   const wahl = useSyncExternalStore(sitzungswahl.abonniere, sitzungswahl.zustand, sitzungswahl.zustand);
   const titelId = useId();
   const wege = stunde.wege.flatMap((w) => {
-    const z = wegZeile(w, stunde);
+    const z = wegZeile(w, stunde, sprache);
     return z ? [{ weg: w, ...z }] : [];
   });
 
@@ -106,7 +124,7 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
   return (
     <section className="hans-karte hans-start" aria-labelledby={titelId} data-testid="startkarte">
       <header className="hans-karte-kopf">
-        <h2 id={titelId}>{gruss(new Date().getHours())}</h2>
+        <h2 id={titelId}>{gruss(new Date().getHours(), sprache)}</h2>
       </header>
       <div className="hans-start-inhalt">
         {dran ? (
@@ -117,7 +135,14 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
             </button>
           </p>
         ) : (
-          wege.length === 0 && <p className="hans-start-satz">Gerade steht nichts an. Hol dir etwas aus deinen Dateien oder frag Hans.</p>
+          wege.length === 0 && (
+            <p className="hans-start-satz">
+              {t(
+                "Gerade steht nichts an. Hol dir etwas aus deinen Dateien oder frag Hans.",
+                "Nothing due right now. Pick something from your files or ask Hans.",
+              )}
+            </p>
+          )
         )}
         {stunde.hinweise.map((h) => (
           <p key={h} className="klein gedaempft">
@@ -142,21 +167,21 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
             ))}
           </div>
         )}
-        <p className="hans-start-reihe" role="group" aria-label="Übung oder Lektion">
+        <p className="hans-start-reihe" role="group" aria-label={t("Übung oder Lektion", "Exercise or lesson")}>
           <button aria-keyshortcuts="U" onClick={() => setSprung("uebung")}>
-            Übung <kbd>U</kbd>
+            {t("Übung", "Exercise")} <kbd>U</kbd>
           </button>
           <button aria-keyshortcuts="L" onClick={() => setSprung("lektion")}>
-            Lektion <kbd>L</kbd>
+            {t("Lektion", "Lesson")} <kbd>L</kbd>
           </button>
         </p>
         <p className="hans-start-reihe">
           <button aria-keyshortcuts="O" onClick={() => geheZu("dateien")}>
-            Etwas aus den Dateien holen <kbd>O</kbd>
+            {t("Etwas aus den Dateien holen", "Pick something from Files")} <kbd>O</kbd>
           </button>
           {!wahl && (
             <button className="verweis" onClick={() => sitzungswahl.setze("alle")}>
-              Geführte Sitzung oder frühere Sitzungen
+              {t("Geführte Sitzung oder frühere Sitzungen", "Guided session or past sessions")}
             </button>
           )}
         </p>

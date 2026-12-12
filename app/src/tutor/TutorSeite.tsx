@@ -15,6 +15,7 @@ import { werkzeug, type Werkzeug } from "../brett/werkzeug";
 import { meldeSeite } from "../buehne/zustand";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
 import { freiSteuerung } from "./frei/steuerung";
@@ -27,14 +28,14 @@ import "./tutor-seite.css";
 const LEER: BrettStand = { id: "", titel: "Whiteboard", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
 
 /** His tools in the order of the design; the hint says what the pointer does with it. */
-const WERKZEUGE: { w: Werkzeug; name: string; symbol: SymbolName; tipp?: string }[] = [
-  { w: "schieben", name: "Auswählen und schieben", symbol: "zeiger" },
-  { w: "zeigen", name: "Zeigen", symbol: "zeigen", tipp: "etwas einkreisen, dann den Tutor fragen" },
-  { w: "stift", name: "Stift", symbol: "stift" },
-  { w: "text", name: "Text", symbol: "text", tipp: "auf die Fläche klicken und schreiben" },
-  { w: "formel", name: "Formel (LaTeX)", symbol: "formel", tipp: "auf die Fläche klicken und LaTeX tippen" },
-  { w: "verbinden", name: "Verbinden", symbol: "verbinden", tipp: "von einer Kachel zur anderen ziehen" },
-  { w: "radierer", name: "Radierer", symbol: "radierer", tipp: "nimmt weg, was du selbst gelegt hast" },
+const WERKZEUGE: { w: Werkzeug; name: string; nameEn: string; symbol: SymbolName; tipp?: string; tippEn?: string }[] = [
+  { w: "schieben", name: "Auswählen und schieben", nameEn: "Select and move", symbol: "zeiger" },
+  { w: "zeigen", name: "Zeigen", nameEn: "Point", symbol: "zeigen", tipp: "etwas einkreisen, dann den Tutor fragen", tippEn: "circle something, then ask the tutor" },
+  { w: "stift", name: "Stift", nameEn: "Pen", symbol: "stift" },
+  { w: "text", name: "Text", nameEn: "Text", symbol: "text", tipp: "auf die Fläche klicken und schreiben", tippEn: "click on the board and type" },
+  { w: "formel", name: "Formel (LaTeX)", nameEn: "Formula (LaTeX)", symbol: "formel", tipp: "auf die Fläche klicken und LaTeX tippen", tippEn: "click on the board and type LaTeX" },
+  { w: "verbinden", name: "Verbinden", nameEn: "Connect", symbol: "verbinden", tipp: "von einer Kachel zur anderen ziehen", tippEn: "drag from one tile to another" },
+  { w: "radierer", name: "Radierer", nameEn: "Eraser", symbol: "radierer", tipp: "nimmt weg, was du selbst gelegt hast", tippEn: "removes what you placed yourself" },
 ];
 
 /**
@@ -44,6 +45,8 @@ const WERKZEUGE: { w: Werkzeug; name: string; symbol: SymbolName; tipp?: string 
  * sidebar the board makes room for (A8, `PdfLeiste`).
  */
 export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   useEffect(() => {
     meldeSeite(brett);
@@ -107,7 +110,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
   if (struktur.modus !== null) {
     return (
-      <section className="tutor-whiteboard" aria-label="Strukturierter Tutor">
+      <section className="tutor-whiteboard" aria-label={t("Strukturierter Tutor", "Structured tutor")}>
         <StrukturArbeitsflaeche stand={struktur} />
       </section>
     );
@@ -120,19 +123,22 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       {zeigeStartKarte && (
         <div className="tutor-start-mitte" data-testid="tutor-start-karte">
           <div className="tutor-start-karte">
-            <span className="tutor-start-eyebrow">Vorschlag für jetzt</span>
+            <span className="tutor-start-eyebrow">{t("Vorschlag für jetzt", "Suggested for now")}</span>
             <div className="tutor-start-titelzeile">
-              <h2>Optik · Brewster-Winkel &amp; Polarisation</h2>
+              <h2>{t("Optik · Brewster-Winkel & Polarisation", "Optics · Brewster angle & polarization")}</h2>
               <button
                 type="button"
                 className="tutor-start-btn primaer"
                 onClick={() => strukturBus.oeffne("lektion", { kapitelIdx: 0 })}
               >
-                Diesen Punkt starten →
+                {t("Diesen Punkt starten →", "Start this item →")}
               </button>
             </div>
             <p className="tutor-start-text">
-              Starte direkt in die strukturierte Lektion, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.
+              {t(
+                "Starte direkt in die strukturierte Lektion, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.",
+                "Jump straight into the structured lesson, ask your tutor on the right, or open the whiteboard menu.",
+              )}
             </p>
             <div className="tutor-start-aktionen">
               <button
@@ -145,21 +151,21 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
                   }, 30);
                 }}
               >
-                Whiteboard öffnen
+                {t("Whiteboard öffnen", "Open whiteboard")}
               </button>
               <button
                 type="button"
                 className="tutor-start-btn"
                 onClick={() => lektionFenster.oeffne({})}
               >
-                Lektion erstellen
+                {t("Lektion erstellen", "Create lesson")}
               </button>
               <button
                 type="button"
                 className="tutor-start-btn"
                 onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
               >
-                Übung + Theorie
+                {t("Übung + Theorie", "Exercise + theory")}
               </button>
             </div>
           </div>
@@ -168,29 +174,33 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       <WhiteboardKopf
         api={api}
         mitte={
-      <div className="wb-werkzeuge" role="toolbar" aria-label="Werkzeuge" aria-orientation="horizontal">
-        {WERKZEUGE.map(({ w, name, symbol, tipp }) => (
-          <button
-            key={w}
-            type="button"
-            className="mit-symbol"
-            // Before there is a whiteboard there is nothing to write on: only the view moves.
-            aria-pressed={w === (brett ? wahl : "schieben")}
-            disabled={!brett && w !== "schieben"}
-            aria-label={name}
-            title={brett || w === "schieben" ? (tipp ? `${name}: ${tipp}` : name) : `${name}: erst, wenn ein Whiteboard offen ist`}
-            // Taken again, a tool is put down (feedback 1. 12., B5: „Stift abwählen“ kept drawing).
-            onClick={() => werkzeug.setze(w === wahl ? "schieben" : w)}
-          >
-            <SymbolBild name={symbol} />
-          </button>
-        ))}
+      <div className="wb-werkzeuge" role="toolbar" aria-label={t("Werkzeuge", "Tools")} aria-orientation="horizontal">
+        {WERKZEUGE.map(({ w, name, nameEn, symbol, tipp, tippEn }) => {
+          const wName = sprache === "en" ? nameEn : name;
+          const wTipp = sprache === "en" ? tippEn : tipp;
+          return (
+            <button
+              key={w}
+              type="button"
+              className="mit-symbol"
+              // Before there is a whiteboard there is nothing to write on: only the view moves.
+              aria-pressed={w === (brett ? wahl : "schieben")}
+              disabled={!brett && w !== "schieben"}
+              aria-label={wName}
+              title={brett || w === "schieben" ? (wTipp ? `${wName}: ${wTipp}` : wName) : t(`${wName}: erst, wenn ein Whiteboard offen ist`, `${wName}: available once a whiteboard is open`)}
+              // Taken again, a tool is put down (feedback 1. 12., B5: „Stift abwählen“ kept drawing).
+              onClick={() => werkzeug.setze(w === wahl ? "schieben" : w)}
+            >
+              <SymbolBild name={symbol} />
+            </button>
+          );
+        })}
         <button
           type="button"
           className="mit-symbol"
           disabled={!brett || tiefe === 0}
-          aria-label="Rückgängig"
-          title="Rückgängig (Strg+Z)"
+          aria-label={t("Rückgängig", "Undo")}
+          title={t("Rückgängig (Strg+Z)", "Undo (Ctrl+Z)")}
           onClick={() => {
             setFehler(null);
             if (brett) werkzeug.zurueck(brett.brett, (e) => api.anhaengen(brett.brett, e)).catch((f) => setFehler(String(f)));
@@ -202,8 +212,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           type="button"
           className="mit-symbol"
           disabled={!brett}
-          aria-label="Whiteboard leeren"
-          title="Whiteboard leeren (danach mit Rückgängig zurückholen)"
+          aria-label={t("Whiteboard leeren", "Clear whiteboard")}
+          title={t("Whiteboard leeren (danach mit Rückgängig zurückholen)", "Clear whiteboard (undo to restore)")}
           onClick={() => {
             setFehler(null);
             if (brett) leereBrett(api, brett.brett, () => setLeerHinweis(true)).catch((f) => setFehler(String(f)));
@@ -216,7 +226,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       />
       {leerHinweis && !fehler && (
         <p className="brett-hinweis" role="status">
-          Whiteboard geleert. Rückgängig mit Strg+Z, solange die App offen ist.
+          {t("Whiteboard geleert. Rückgängig mit Strg+Z, solange die App offen ist.", "Whiteboard cleared. Undo with Ctrl+Z while the app is open.")}
         </p>
       )}
       {fehler && (

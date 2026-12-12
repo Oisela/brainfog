@@ -23,29 +23,29 @@ export type Inhaltsbreite = "voll" | "breit" | "mittel";
 
 /** Curated accent presets with tuned contrast for both schemes; custom hex `#rrggbb` is also accepted. */
 export const AKZENTE = [
-  { id: "salbei", titel: "Salbei", hell: "#4a5d4e", dunkel: "#a7c0ab" },
-  { id: "blau", titel: "Blau", hell: "#2f5d8a", dunkel: "#8eb8e5" },
-  { id: "petrol", titel: "Petrol", hell: "#246661", dunkel: "#7ec4be" },
-  { id: "violett", titel: "Violett", hell: "#5b538a", dunkel: "#b5aee0" },
-  { id: "bernstein", titel: "Bernstein", hell: "#8c5a18", dunkel: "#e0b56c" },
-  { id: "rost", titel: "Rost", hell: "#944734", dunkel: "#e29a88" },
-  { id: "schiefer", titel: "Schiefer", hell: "#3f4652", dunkel: "#b8c0cc" },
+  { id: "salbei", titel: "Salbei", titelEn: "Sage", hell: "#4a5d4e", dunkel: "#a7c0ab" },
+  { id: "blau", titel: "Blau", titelEn: "Blue", hell: "#2f5d8a", dunkel: "#8eb8e5" },
+  { id: "petrol", titel: "Petrol", titelEn: "Teal", hell: "#246661", dunkel: "#7ec4be" },
+  { id: "violett", titel: "Violett", titelEn: "Violet", hell: "#5b538a", dunkel: "#b5aee0" },
+  { id: "bernstein", titel: "Bernstein", titelEn: "Amber", hell: "#8c5a18", dunkel: "#e0b56c" },
+  { id: "rost", titel: "Rost", titelEn: "Rust", hell: "#944734", dunkel: "#e29a88" },
+  { id: "schiefer", titel: "Schiefer", titelEn: "Slate", hell: "#3f4652", dunkel: "#b8c0cc" },
   // The green of the public optics page (assets/site.css), so the app can wear the same look.
-  { id: "optik", titel: "Optik", hell: "#3f6a4c", dunkel: "#9fd0ad" },
+  { id: "optik", titel: "Optik", titelEn: "Optics", hell: "#3f6a4c", dunkel: "#9fd0ad" },
 ] as const;
 
-export const GRUND_HELL: readonly { id: GrundHell; titel: string; farbe: string; flaeche: string }[] = [
-  { id: "papier", titel: "Papier", farbe: "#f2f3f3", flaeche: "#fbfcfc" },
-  { id: "weiss", titel: "Reinweiß", farbe: "#ffffff", flaeche: "#f5f6f7" },
-  { id: "warm", titel: "Warm", farbe: "#f6f2ea", flaeche: "#fcfaf5" },
+export const GRUND_HELL: readonly { id: GrundHell; titel: string; titelEn: string; farbe: string; flaeche: string }[] = [
+  { id: "papier", titel: "Papier", titelEn: "Paper", farbe: "#f2f3f3", flaeche: "#fbfcfc" },
+  { id: "weiss", titel: "Reinweiß", titelEn: "Pure white", farbe: "#ffffff", flaeche: "#f5f6f7" },
+  { id: "warm", titel: "Warm", titelEn: "Warm", farbe: "#f6f2ea", flaeche: "#fcfaf5" },
 ];
 
-export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; farbe: string; flaeche: string }[] = [
-  { id: "graphit", titel: "Graphit", farbe: "#16181a", flaeche: "#1e2123" },
-  { id: "schwarz", titel: "Tiefschwarz", farbe: "#000000", flaeche: "#0c0d0f" },
-  { id: "nacht", titel: "Nachtblau", farbe: "#0c111a", flaeche: "#141b28" },
-  { id: "warm", titel: "Warmes Schwarz", farbe: "#121110", flaeche: "#1b1917" },
-  { id: "optik", titel: "Optik", farbe: "#141618", flaeche: "#1c1f21" },
+export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; titelEn: string; farbe: string; flaeche: string }[] = [
+  { id: "graphit", titel: "Graphit", titelEn: "Graphite", farbe: "#16181a", flaeche: "#1e2123" },
+  { id: "schwarz", titel: "Tiefschwarz", titelEn: "Pure black", farbe: "#000000", flaeche: "#0c0d0f" },
+  { id: "nacht", titel: "Nachtblau", titelEn: "Night blue", farbe: "#0c111a", flaeche: "#141b28" },
+  { id: "warm", titel: "Warmes Schwarz", titelEn: "Warm black", farbe: "#121110", flaeche: "#1b1917" },
+  { id: "optik", titel: "Optik", titelEn: "Optics", farbe: "#141618", flaeche: "#1c1f21" },
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;

@@ -3,6 +3,7 @@ import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/Faecher";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import type { FachZiel } from "../layout/navigation";
 import { inTagen } from "../tag/Home";
 import { tauriTagApi, type WocheStand } from "../tag/api";
@@ -42,6 +43,8 @@ function Zeile({
   onOeffne: (ziel: FachZiel) => void;
   onGeaendert: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [fehler, setFehler] = useState<string | null>(null);
   const farbe = fachFarbe(index, fach.farbe);
   const name = fach.kurz ?? fach.titel;
@@ -64,10 +67,10 @@ function Zeile({
       data-testid="cortex-zeile"
       style={{ "--strich-farbe": farbe, "--fach": farbe } as CSSProperties}
     >
-      <label className="cortex-farbe" title="Farbe des Fachs ändern">
+      <label className="cortex-farbe" title={t("Farbe des Fachs ändern", "Change subject color")}>
         <input
           type="color"
-          aria-label={`Farbe von ${name}`}
+          aria-label={t(`Farbe von ${name}`, `Color of ${name}`)}
           value={farbFeldWert(fach, index)}
           onChange={(e) => void tue(() => fachFarbeSetzen(fach.id, e.target.value))}
         />
@@ -81,15 +84,18 @@ function Zeile({
       {fach.pausiert ? (
         <>
           <div>
-            pausiert
+            {t("pausiert", "paused")}
             <br />
-            <span className="klein gedaempft">{fach.termin && (fach.tage_bis ?? -1) >= 0 ? datumText(fach.termin) : "Termin offen"}</span>
+            <span className="klein gedaempft">{fach.termin && (fach.tage_bis ?? -1) >= 0 ? datumText(fach.termin) : t("Termin offen", "No date set")}</span>
           </div>
           <div className="cortex-breit klein gedaempft">
-            {fach.themen.length} {fach.themen.length === 1 ? "Thema" : "Themen"}, Stand bleibt erhalten. Karten ruhen.
+            {t(
+              `${fach.themen.length} ${fach.themen.length === 1 ? "Thema" : "Themen"}, Stand bleibt erhalten. Karten ruhen.`,
+              `${fach.themen.length} ${fach.themen.length === 1 ? "topic" : "topics"}, progress is kept. Cards are paused.`,
+            )}
           </div>
           <div>
-            <button onClick={() => void tue(() => fachPauseSetzen(fach.id, false))}>Pause beenden</button>
+            <button onClick={() => void tue(() => fachPauseSetzen(fach.id, false))}>{t("Pause beenden", "Resume")}</button>
           </div>
         </>
       ) : (
@@ -98,7 +104,7 @@ function Zeile({
             {fach.termin && (fach.tage_bis ?? -1) >= 0 ? datumText(fach.termin) : <span className="gedaempft">–</span>}
             <br />
             <span className="klein gedaempft">
-              {[fach.tage_bis !== null && fach.tage_bis >= 0 ? `${fach.tage_bis} Tage` : null, erlaubt].filter(Boolean).join(" · ")}
+              {[fach.tage_bis !== null && fach.tage_bis >= 0 ? t(`${fach.tage_bis} Tage`, `${fach.tage_bis} days`) : null, erlaubt].filter(Boolean).join(" · ")}
             </span>
           </div>
           <div>
@@ -118,11 +124,11 @@ function Zeile({
             {bloecke && bloecke.length > 0 && (
               <>
                 <KaestchenReihe bloecke={bloecke} klein />
-                <span className="klein gedaempft">{sitzenText(bloecke)}</span>
+                <span className="klein gedaempft">{sitzenText(bloecke, sprache)}</span>
               </>
             )}
           </div>
-          <div>{w ? tageText(w.ist_lerntage, w.soll_lerntage) : <span className="gedaempft">–</span>}</div>
+          <div>{w ? tageText(w.ist_lerntage, w.soll_lerntage, sprache) : <span className="gedaempft">–</span>}</div>
         </>
       )}
       {fehler && (
@@ -147,6 +153,8 @@ export function CortexUebersicht({
   onOeffne: (ziel: FachZiel) => void;
   onGeaendert: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [woche, setWoche] = useState<WocheStand | null>(null);
   const [fristen, setFristen] = useState<Frist[]>([]);
   const [bloecke, setBloecke] = useState<Record<string, ThemenBlock[]>>({});
@@ -179,11 +187,11 @@ export function CortexUebersicht({
     <div className="cortex-liste">
       <div className="cortex-spalten klein gedaempft" aria-hidden="true">
         <span />
-        <span>Fach</span>
-        <span>Prüfung</span>
-        <span>Nächste Frist</span>
-        <span>Themen</span>
-        <span>Diese Woche</span>
+        <span>{t("Fach", "Subject")}</span>
+        <span>{t("Prüfung", "Exam")}</span>
+        <span>{t("Nächste Frist", "Next deadline")}</span>
+        <span>{t("Themen", "Topics")}</span>
+        <span>{t("Diese Woche", "This week")}</span>
       </div>
       <ul className="cortex-zeilen">
         {reihe.map((f) => (

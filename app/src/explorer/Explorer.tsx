@@ -11,6 +11,7 @@ import { useNavigation } from "../layout/navigation";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./abgleich";
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
@@ -76,6 +77,8 @@ function ablageVon(el: Element | null): Ort | null {
  * a PDF in `PdfFenster`, a Markdown file in the notes' editor. Replaces Ablage and Notizen.
  */
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [vaults, setVaults] = useState<DateiVault[] | null>(null);
   const [baeume, setBaeume] = useState<Record<string, Baum>>({});
   const baeumeRef = useRef(baeume);
@@ -547,7 +550,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           >
             <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
             {name}
-            {!d.da && <span className="gedaempft"> kommt noch</span>}
+            {!d.da && <span className="gedaempft"> {t("kommt noch", "pending")}</span>}
             {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
           </button>
         </div>
@@ -576,30 +579,30 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <li key={p.kennung} className="explorer-vorschlag">
         <span className="explorer-vorschlag-name">{name}</span>
         <span className="gedaempft explorer-vorschlag-wo">
-          in {wo} → {p.cortex ?? "kein Cortex"}, {ARTEN[p.art] ?? p.art}
+          in {wo} → {p.cortex ?? t("kein Cortex", "no Cortex")}, {ARTEN[p.art] ?? p.art}
         </span>
         {a ? (
           <span className="explorer-vorschlag-knoepfe">
             {artAuswahl(name, a.art, (art) => setAenderung({ ...a, art }))}
             <select
-              aria-label={`Cortex von ${name}`}
+              aria-label={t(`Cortex von ${name}`, `Cortex of ${name}`)}
               value={a.cortex ?? ""}
               onChange={(e) => setAenderung({ ...a, cortex: e.target.value || null })}
             >
-              <option value="">kein Cortex</option>
+              <option value="">{t("kein Cortex", "no Cortex")}</option>
               {cortexe.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
             </select>
-            <button onClick={() => uebernimm(p, a.art, a.cortex)}>Speichern</button>
-            <button onClick={() => setAenderung(null)}>Abbrechen</button>
+            <button onClick={() => uebernimm(p, a.art, a.cortex)}>{t("Speichern", "Save")}</button>
+            <button onClick={() => setAenderung(null)}>{t("Abbrechen", "Cancel")}</button>
           </span>
         ) : (
           <span className="explorer-vorschlag-knoepfe">
-            <button onClick={() => uebernimm(p, p.art, p.cortex)}>Zustimmen</button>
-            <button onClick={() => setAenderung({ kennung: p.kennung, art: p.art, cortex: p.cortex })}>Ändern</button>
+            <button onClick={() => uebernimm(p, p.art, p.cortex)}>{t("Zustimmen", "Approve")}</button>
+            <button onClick={() => setAenderung({ kennung: p.kennung, art: p.art, cortex: p.cortex })}>{t("Ändern", "Edit")}</button>
           </span>
         )}
       </li>
@@ -618,12 +621,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       // A folder (8. 12.): the same menu, with what a folder offers today (the "+" of its row).
       const o = { vault, pfad: kontext.k.pfad };
       return (
-        <KontextMenue x={x} y={y} ariaLabel={`Menü für ${kontext.k.name}`}>
+        <KontextMenue x={x} y={y} ariaLabel={t(`Menü für ${kontext.k.name}`, `Menu for ${kontext.k.name}`)}>
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "notiz" }))}>
-            <Zeichen name="notiz" groesse={14} /> Neue Notiz
+            <Zeichen name="notiz" groesse={14} /> {t("Neue Notiz", "New note")}
           </button>
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "ordner" }))}>
-            <Zeichen name="ordner" groesse={14} /> Neuer Ordner
+            <Zeichen name="ordner" groesse={14} /> {t("Neuer Ordner", "New folder")}
           </button>
           {/* NO6: only a top-level folder can be a Cortex; a folder inside one offers nothing here. */}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) && <hr />}
@@ -631,15 +634,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             (kontext.lage.ist_cortex ? (
               <>
                 <button type="button" role="menuitem" onClick={tu(() => setEinrichten(o))}>
-                  <SymbolBild name="gehirn" /> Cortex neu einrichten
+                  <SymbolBild name="gehirn" /> {t("Cortex neu einrichten", "Reconfigure Cortex")}
                 </button>
-                <button type="button" role="menuitem" title="Die Dateien und der Lernstand bleiben" onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
-                  <SymbolBild name="gehirn" /> Cortex entfernen
+                <button type="button" role="menuitem" title={t("Die Dateien und der Lernstand bleiben", "Files and learning progress remain")} onClick={tu(() => void tue(() => api.cortexEntfernen(vault, o.pfad)))}>
+                  <SymbolBild name="gehirn" /> {t("Cortex entfernen", "Remove Cortex")}
                 </button>
               </>
             ) : (
               <button type="button" role="menuitem" onClick={tu(() => setEinrichten(o))}>
-                <SymbolBild name="gehirn" /> Zum Cortex machen
+                <SymbolBild name="gehirn" /> {t("Zum Cortex machen", "Make Cortex")}
               </button>
             ))}
         </KontextMenue>
@@ -647,34 +650,34 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
-    const fehlt = d.da ? undefined : "Diese Datei ist noch nicht auf diesem Gerät";
+    const fehlt = d.da ? undefined : t("Diese Datei ist noch nicht auf diesem Gerät", "This file is not on this device yet");
     return (
-      <KontextMenue x={x} y={y} ariaLabel={`Menü für ${nameVon(d.pfad)}`}>
+      <KontextMenue x={x} y={y} ariaLabel={t(`Menü für ${nameVon(d.pfad)}`, `Menu for ${nameVon(d.pfad)}`)}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
-          <SymbolBild name="oeffnen" /> Öffnen
+          <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}
         </button>
         <hr />
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); geheZu("tutor"); })}>
-          <SymbolBild name="buch" /> Lektion erstellen
+          <SymbolBild name="buch" /> {t("Lektion erstellen", "Create lesson")}
         </button>
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); geheZu("tutor"); })}>
-          <SymbolBild name="aufgaben" /> Übung erstellen
+          <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
         {d.art && d.art in ARTEN && (
           <>
             <hr />
-            <span className="explorer-kontext-titel">Art</span>
-            {Object.entries(ARTEN).map(([k, t]) => (
+            <span className="explorer-kontext-titel">{t("Art", "Type")}</span>
+            {Object.entries(ARTEN).map(([k, artLabel]) => (
               <button key={k} type="button" role="menuitemradio" aria-checked={k === d.art} onClick={tu(() => ordneEin(vault, d, k, cortex))}>
                 <span className="explorer-kontext-haken">{k === d.art ? "✓" : ""}</span>
-                {t}
+                {artLabel}
               </button>
             ))}
           </>
         )}
         <hr />
         <button type="button" role="menuitem" onClick={tu(() => setUmbenannt(d.kennung))}>
-          <SymbolBild name="stift" /> Umbenennen
+          <SymbolBild name="stift" /> {t("Umbenennen", "Rename")}
         </button>
       </KontextMenue>
     );
@@ -685,15 +688,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       return (
         <p className="gedaempft explorer-leer">
           {vorschlaege.length > 0
-            ? `Wähle links eine Datei. Für „Lektion daraus“ zuerst oben links unter „Neu (${vorschlaege.length})“ zustimmen.`
-            : "Wähle links eine Datei."}
+            ? t(
+                `Wähle links eine Datei. Für „Lektion daraus“ zuerst oben links unter „Neu (${vorschlaege.length})“ zustimmen.`,
+                `Select a file on the left. For "Lesson from this", first approve under "New (${vorschlaege.length})" at top left.`,
+              )
+            : t("Wähle links eine Datei.", "Select a file on the left.")}
         </p>
       );
     }
     const { vault, datei } = offen;
     if (!datei.pfad) return null;
     if (!datei.da) {
-      return <p className="gedaempft explorer-leer">Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.</p>;
+      return <p className="gedaempft explorer-leer">{t("Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.", "This file is still syncing: Google Drive hasn't downloaded it to this device yet.")}</p>;
     }
     const art = endung(datei.pfad);
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
@@ -703,15 +709,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <button
         type="button"
         className="mit-symbol"
-        aria-label="Lektion daraus"
-        title="Lektion daraus"
+        aria-label={t("Lektion daraus", "Lesson from this")}
+        title={t("Lektion daraus", "Lesson from this")}
         onClick={() => {
           lektionFenster.oeffne({ datei: datei.kennung });
           geheZu("tutor");
         }}
       >
         <SymbolBild name="buch" />
-        {!kurz && "Lektion"}
+        {!kurz && t("Lektion", "Lesson")}
       </button>
     );
     // Beside it the exercise (0.7, A7): the window of the exercise, this file the sheet.
@@ -719,8 +725,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <button
         type="button"
         className="mit-symbol"
-        aria-label="Übung daraus"
-        title="Übung daraus"
+        aria-label={t("Übung daraus", "Exercise from this")}
+        title={t("Übung daraus", "Exercise from this")}
         onClick={() => {
           lektionFenster.oeffne({ datei: datei.kennung, uebung: true });
           geheZu("tutor");
@@ -728,12 +734,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       >
         {/* The bar of a PDF has the pen as a tool already. */}
         <SymbolBild name={kurz ? "aufgaben" : "stift"} />
-        {!kurz && "Übung"}
+        {!kurz && t("Übung", "Exercise")}
       </button>
     );
     // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing (0.7, Z3-A, point 1).
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
-    const warum = neuOffen ? `erst unter „Neu (${vorschlaege.length})“ zustimmen` : "erst in einen Cortex legen";
+    const warum = neuOffen
+      ? t(`erst unter „Neu (${vorschlaege.length})“ zustimmen`, `approve under "New (${vorschlaege.length})" first`)
+      : t("erst in einen Cortex legen", "place in a Cortex first");
     const kopf = datei.cortex ? (
       <>
         {lektion}
@@ -742,15 +750,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     ) : kurz ? (
       // Greyed out, the reason is the name the bar shows under the pointer.
       <>
-        <button type="button" disabled aria-label={`Lektion daraus: ${warum}`} title={`Lektion daraus: ${warum}`}>
+        <button type="button" disabled aria-label={t(`Lektion daraus: ${warum}`, `Lesson from this: ${warum}`)} title={t(`Lektion daraus: ${warum}`, `Lesson from this: ${warum}`)}>
           <SymbolBild name="buch" />
         </button>
-        <button type="button" disabled aria-label={`Übung daraus: ${warum}`} title={`Übung daraus: ${warum}`}>
+        <button type="button" disabled aria-label={t(`Übung daraus: ${warum}`, `Exercise from this: ${warum}`)} title={t(`Übung daraus: ${warum}`, `Exercise from this: ${warum}`)}>
           <SymbolBild name="aufgaben" />
         </button>
       </>
     ) : (
-      <span className="gedaempft klein">Für Lektion oder Übung {warum}.</span>
+      <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>
     );
     if (art === "pdf") {
       return (
@@ -811,21 +819,21 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         />
       );
     }
-    return <p className="gedaempft explorer-leer">Diese Art Datei kann die App noch nicht zeigen.</p>;
+    return <p className="gedaempft explorer-leer">{t("Diese Art Datei kann die App noch nicht zeigen.", "This file type cannot be displayed yet.")}</p>;
   }
 
   let baum;
   if (fehler) {
     baum = (
       <div role="alert">
-        <p className="fehler">Die Dateien lassen sich nicht lesen: {fehler}</p>
-        <button onClick={() => void laden()}>Erneut versuchen</button>
+        <p className="fehler">{t(`Die Dateien lassen sich nicht lesen: ${fehler}`, `Could not load files: ${fehler}`)}</p>
+        <button onClick={() => void laden()}>{t("Erneut versuchen", "Try again")}</button>
       </div>
     );
   } else if (!vaults) {
-    baum = langsam ? <p className="gedaempft">Die Dateien werden gelesen …</p> : null;
+    baum = langsam ? <p className="gedaempft">{t("Die Dateien werden gelesen …", "Loading files …")}</p> : null;
   } else if (vaults.length === 0) {
-    baum = <p className="gedaempft">Hier ist noch kein Ordner eingerichtet. Beim ersten Start wählst du deine Vaults.</p>;
+    baum = <p className="gedaempft">{t("Hier ist noch kein Ordner eingerichtet. Beim ersten Start wählst du deine Vaults.", "No folder configured yet. Choose your vaults on first start.")}</p>;
   } else {
     baum = vaults.map((v) => {
       const b = baeume[v.id];
@@ -853,7 +861,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     <div className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
       <nav
         className="explorer-baum"
-        aria-label="Dateien"
+        aria-label={t("Dateien", "Files")}
         data-testid="explorer-baum"
         onDragOver={zugUeber}
         onDrop={zugAb}
@@ -862,8 +870,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <input
             type="search"
             className="explorer-suche"
-            placeholder="Suchen"
-            aria-label="Dateien suchen"
+            placeholder={t("Suchen", "Search")}
+            aria-label={t("Dateien suchen", "Search files")}
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
             onKeyDown={(e) => {
@@ -877,8 +885,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {vorschlaege.length > 0 && (
             <button
               className="baum-knopf explorer-neu-knopf"
-              aria-label={`Neu (${vorschlaege.length})`}
-              title="Neue Dateien"
+              aria-label={t(`Neu (${vorschlaege.length})`, `New (${vorschlaege.length})`)}
+              title={t("Neue Dateien", "New files")}
               aria-haspopup="dialog"
               aria-expanded={zeigeNeu}
               onClick={() => setZeigeNeu(!zeigeNeu)}
@@ -887,16 +895,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               <span className="explorer-zahl">{vorschlaege.length}</span>
             </button>
           )}
-          <button className="baum-knopf" aria-label="Neue Notiz" title="Neue Notiz" disabled={!vaults?.length} onClick={() => oben("notiz")}>
+          <button className="baum-knopf" aria-label={t("Neue Notiz", "New note")} title={t("Neue Notiz", "New note")} disabled={!vaults?.length} onClick={() => oben("notiz")}>
             <Zeichen name="notiz-neu" groesse={15} />
           </button>
-          <button className="baum-knopf" aria-label="Neuer Ordner" title="Neuer Ordner" disabled={!vaults?.length} onClick={() => oben("ordner")}>
+          <button className="baum-knopf" aria-label={t("Neuer Ordner", "New folder")} title={t("Neuer Ordner", "New folder")} disabled={!vaults?.length} onClick={() => oben("ordner")}>
             <Zeichen name="ordner-neu" groesse={15} />
           </button>
           <button
             className="baum-knopf explorer-abgleich"
-            aria-label={vorschlaege.length ? `Abgleich, ${vorschlaege.length} neu` : "Abgleich"}
-            title={zeile ? `Abgleich (${zeile.text})` : "Abgleich"}
+            aria-label={vorschlaege.length ? t(`Abgleich, ${vorschlaege.length} neu`, `Sync, ${vorschlaege.length} new`) : t("Abgleich", "Sync")}
+            title={zeile ? t(`Abgleich (${zeile.text})`, `Sync (${zeile.text})`) : t("Abgleich", "Sync")}
             disabled={abgleich.laeuft}
             onClick={() => void abgleichKlick()}
           >
@@ -907,14 +915,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             <section
               className="explorer-neu"
               role="dialog"
-              aria-label="Neue Dateien"
+              aria-label={t("Neue Dateien", "New files")}
             >
               <div className="explorer-neu-kopf">
-                <span>Neue Dateien ({vorschlaege.length})</span>
-                <button className="explorer-alle" aria-label="Allen neuen Dateien zustimmen" onClick={() => alleZustimmen(null, null)}>
-                  Alle zustimmen
+                <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
+                <button className="explorer-alle" aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")} onClick={() => alleZustimmen(null, null)}>
+                  {t("Alle zustimmen", "Approve all")}
                 </button>
-                <button className="explorer-neu-zu" aria-label="Schließen" title="Schließen" onClick={() => setZeigeNeu(false)}>
+                <button className="explorer-neu-zu" aria-label={t("Schließen", "Close")} title={t("Schließen", "Close")} onClick={() => setZeigeNeu(false)}>
                   ×
                 </button>
               </div>
@@ -928,10 +936,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                       </span>
                       <button
                         className="explorer-alle"
-                        aria-label={`Alle in ${woVon(ps[0])} zustimmen`}
+                        aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
                         onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
                       >
-                        Alle zustimmen
+                        {t("Alle zustimmen", "Approve all")}
                       </button>
                     </li>
                     {ps.map(vorschlagZeile)}
@@ -958,12 +966,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             )}
             <div className="explorer-abgleich-aktionen">
               <button type="button" onClick={() => void abgleichKlick()} disabled={abgleich.laeuft}>
-                Erneut versuchen
+                {t("Erneut versuchen", "Try again")}
               </button>
             </div>
             {zeile.details && (
               <details className="explorer-abgleich-details">
-                <summary>Details</summary>
+                <summary>{t("Details", "Details")}</summary>
                 <pre>{zeile.details}</pre>
               </details>
             )}
@@ -971,7 +979,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         )}
         {baum}
       </nav>
-      <div className="explorer-ziehgriff" aria-label="Breite des Baums anpassen" title="Ziehen, Doppelklick: Standardbreite" {...griff} />
+      <div className="explorer-ziehgriff" aria-label={t("Breite des Baums anpassen", "Adjust tree width")} title={t("Ziehen, Doppelklick: Standardbreite", "Drag, double-click: default width")} {...griff} />
       <div className="explorer-inhalt">
         {anzeigeFehler && (
           <div className="explorer-fehler" role="alert" data-testid="explorer-fehler">
@@ -979,8 +987,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             <button
               type="button"
               className="explorer-fehler-zu"
-              aria-label="Fehlermeldung schließen"
-              title="Schließen"
+              aria-label={t("Fehlermeldung schließen", "Close error message")}
+              title={t("Schließen", "Close")}
               onClick={() => setAnzeigeFehler(null)}
             >
               ×

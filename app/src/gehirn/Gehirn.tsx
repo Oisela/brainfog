@@ -5,6 +5,7 @@ import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { gehirnAnsicht, gehirnThemaAendern } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
@@ -89,11 +90,12 @@ const CortexWerkstatt = lazy(() =>
  * individual A/B training). Unit tests in `Gehirn.test.tsx` continue to exercise `GehirnSternbild`.
  */
 export function Gehirn() {
+  const [sprache] = useAppSprache();
   if (import.meta.env.MODE === "test") {
     return <GehirnSternbild />;
   }
   return (
-    <Suspense fallback={<p className="gedaempft" role="status">Cortex-Werkstatt lädt …</p>}>
+    <Suspense fallback={<p className="gedaempft" role="status">{uebersetze(sprache, "Cortex-Werkstatt lädt …", "Loading Brain & Cortex …")}</p>}>
       <CortexWerkstatt bereich="gehirn" />
     </Suspense>
   );

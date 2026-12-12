@@ -79,6 +79,7 @@ import {
   wirkungSatz,
 } from "./faecher-darstellung";
 import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { kontrastFarbe } from "../einstellungen/darstellung";
 import "./faecher.css";
 
@@ -104,6 +105,8 @@ function kapitelSchluessel(t: ThemaZeile): string {
  * way of fields and of exams that are over, unless a value is there to be taken back.
  */
 function PrioWahl({ fach, onGeaendert }: { fach: FachZeile; onGeaendert: () => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [fehler, setFehler] = useState<string | null>(null);
   const wirkt = !fach.gebiet && (fach.tage_bis === null || fach.tage_bis >= 0);
   if (!wirkt && !fach.prio) return null;
@@ -120,12 +123,12 @@ function PrioWahl({ fach, onGeaendert }: { fach: FachZeile; onGeaendert: () => v
 
   return (
     <span className="prio-wahl klein">
-      {fach.prio && <span className="status status-laeuft">von Hand</span>}
-      <select aria-label={`Priorität von ${fach.titel}`} value={fach.prio ?? ""} onChange={(e) => void setze(e.target.value)}>
-        <option value="">Aus dem Termin</option>
-        <option value="hoch">Hoch</option>
-        <option value="mittel">Mittel</option>
-        <option value="niedrig">Niedrig</option>
+      {fach.prio && <span className="status status-laeuft">{t("von Hand", "manual")}</span>}
+      <select aria-label={t(`Priorität von ${fach.titel}`, `Priority of ${fach.titel}`)} value={fach.prio ?? ""} onChange={(e) => void setze(e.target.value)}>
+        <option value="">{t("Aus dem Termin", "From exam date")}</option>
+        <option value="hoch">{t("Hoch", "High")}</option>
+        <option value="mittel">{t("Mittel", "Medium")}</option>
+        <option value="niedrig">{t("Niedrig", "Low")}</option>
       </select>
       {fehler && (
         <span className="fehler" role="alert">
@@ -174,6 +177,8 @@ export function FachAnsicht({
   ruht = false,
   cortexWahl,
 }: AnsichtProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { meldeFachOffen } = useNavigation();
   const [bearbeiten, setBearbeiten] = useState(false);
   const [buehne, setBuehne] = useState<{ key: string; titel: string } | null>(null);
@@ -609,7 +614,7 @@ export function FachAnsicht({
                 }
               }}
             >
-              {fach.pausiert ? "Pause beenden" : "Fach pausieren"}
+              {fach.pausiert ? t("Pause beenden", "Resume") : t("Fach pausieren", "Pause subject")}
             </button>
             {pauseFehler && (
               <span className="klein fehler" role="alert">
@@ -619,41 +624,44 @@ export function FachAnsicht({
             )}
           </p>
           <details className="bestand-klappe" onToggle={(e) => setBestandOffen(e.currentTarget.open)}>
-            <summary>Bestand und Auftrag für eine KI</summary>
+            <summary>{t("Bestand und Auftrag für eine KI", "Inventory & AI prompt")}</summary>
             {bestandOffen && <Bestand fachId={fach.id} pruefung={!fach.gebiet} />}
           </details>
           <details className="bestand-klappe" onToggle={(e) => setAbdeckungOffen(e.currentTarget.open)}>
-            <summary>Abdeckung der Lernpfade</summary>
+            <summary>{t("Abdeckung der Lernpfade", "Learning path coverage")}</summary>
             {abdeckungOffen && <Abdeckung fachId={fach.id} />}
           </details>
         </div>
       ) : (
         <header>
           <h1>{fach.titel}</h1>
-          {fach.pausiert && <p className="klein gedaempft">pausiert</p>}
+          {fach.pausiert && <p className="klein gedaempft">{t("pausiert", "paused")}</p>}
           <FachKopf fach={fach} version={version + blattStand + kopfStand} />
         </header>
       )}
 
-      <div className="fach-reiter" role="tablist" aria-label="Reiter des Fachs">
-        {sichtbar.map((r) => (
-          <button
-            key={r.id}
-            role="tab"
-            data-testid={`fach-reiter-${r.id}`}
-            aria-label={r.titel}
-            aria-keyshortcuts={r.taste}
-            aria-selected={r.id === "stufen" ? imMehr : zeigeReiter === r.id}
-            onClick={() => {
-              pruefeBlattReiter.current = false;
-              setFachReiter(r.id);
-            }}
-          >
-            <SymbolBild name={r.symbol} groesse={16} />
-            {r.titel}
-            <kbd>{r.taste}</kbd>
-          </button>
-        ))}
+      <div className="fach-reiter" role="tablist" aria-label={t("Reiter des Fachs", "Subject tabs")}>
+        {sichtbar.map((r) => {
+          const rTitel = sprache === "en" ? r.titelEn : r.titel;
+          return (
+            <button
+              key={r.id}
+              role="tab"
+              data-testid={`fach-reiter-${r.id}`}
+              aria-label={rTitel}
+              aria-keyshortcuts={r.taste}
+              aria-selected={r.id === "stufen" ? imMehr : zeigeReiter === r.id}
+              onClick={() => {
+                pruefeBlattReiter.current = false;
+                setFachReiter(r.id);
+              }}
+            >
+              <SymbolBild name={r.symbol} groesse={16} />
+              {rTitel}
+              <kbd>{r.taste}</kbd>
+            </button>
+          );
+        })}
         {!bearbeiten && (
           <button
             className="fach-reiter-neu klein"
@@ -663,7 +671,7 @@ export function FachAnsicht({
               setFachReiter("aufgaben");
             }}
           >
-            Blatt anlegen
+            {t("Blatt anlegen", "Add sheet")}
           </button>
         )}
         {!bearbeiten && <DateiKnopf stand={datei} onWaehlen={() => void datei.waehle()} />}
@@ -686,7 +694,7 @@ export function FachAnsicht({
       )}
 
       {imMehr && !bearbeiten && (
-        <div className="reiter" role="tablist" aria-label="Mehr">
+        <div className="reiter" role="tablist" aria-label={t("Mehr", "More")}>
           {MEHR_REITER.filter((r) => belegt[r.id]).map((r) => (
             <button
               key={r.id}
@@ -697,7 +705,7 @@ export function FachAnsicht({
                 setFachReiter(r.id);
               }}
             >
-              {r.titel}
+              {sprache === "en" ? r.titelEn : r.titel}
             </button>
           ))}
         </div>
@@ -742,18 +750,18 @@ export function FachAnsicht({
           </>
         ) : bloeckeFehler ? (
           <p className="klein fehler" role="alert">
-            Die Themen konnten nicht gelesen werden: {bloeckeFehler}
+            {t(`Die Themen konnten nicht gelesen werden: ${bloeckeFehler}`, `Could not load topics: ${bloeckeFehler}`)}
           </p>
         ) : (
-          <p className="gedaempft">Themen werden gelesen …</p>
+          <p className="gedaempft">{t("Themen werden gelesen …", "Loading topics …")}</p>
         )
       ) : zeigeReiter === "karten" ? (
         <FachKarten fachId={fach.id} alle={karten} onGeaendert={() => setKartenStand((n) => n + 1)} />
       ) : zeigeReiter === "lesen" ? (
-        <div role="tabpanel" aria-label="Lesen">
+        <div role="tabpanel" aria-label={t("Lesen", "Reading")}>
           {planFehler && (
             <p className="klein fehler" role="alert">
-              Der Leseplan konnte nicht gelesen werden: {planFehler}
+              {t(`Der Leseplan konnte nicht gelesen werden: ${planFehler}`, `Could not load reading plan: ${planFehler}`)}
             </p>
           )}
           {plan && <LeseplanListe plan={plan} onThema={zeigeThema} onGeaendert={() => setLeseStand((n) => n + 1)} />}
@@ -1102,6 +1110,8 @@ export function FachAnsicht({
 }
 
 export function Faecher() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
   const [daten, setDaten] = useState<Uebersicht | null>(null);
   const [bewegt, setBewegt] = useState<Wirkung[]>([]);
@@ -1163,7 +1173,7 @@ export function Faecher() {
     return (
       <section className="ansicht">
         <h1>Cortex</h1>
-        <p className="fehler">Die Fächer konnten nicht gelesen werden: {fehler}</p>
+        <p className="fehler">{t(`Die Fächer konnten nicht gelesen werden: ${fehler}`, `Could not load subjects: ${fehler}`)}</p>
       </section>
     );
   }
@@ -1171,7 +1181,7 @@ export function Faecher() {
     return (
       <section className="ansicht">
         <h1>Cortex</h1>
-        <p className="gedaempft">Fächer werden gelesen …</p>
+        <p className="gedaempft">{t("Fächer werden gelesen …", "Loading subjects …")}</p>
       </section>
     );
   }
@@ -1194,7 +1204,7 @@ export function Faecher() {
   const cortexWahl = (reiter?: FachReiter) => (
     <select
       ref={cortexRef}
-      aria-label="Cortex wählen"
+      aria-label={t("Cortex wählen", "Choose Cortex")}
       value={index >= 0 ? daten.faecher[index].id : ""}
       onChange={(e) => {
         const fokussiert = document.activeElement === e.currentTarget;
@@ -1202,7 +1212,7 @@ export function Faecher() {
         if (fokussiert) requestAnimationFrame(() => cortexRef.current?.focus());
       }}
     >
-      {index < 0 && <option value="" disabled>Cortex wählen</option>}
+      {index < 0 && <option value="" disabled>{t("Cortex wählen", "Choose Cortex")}</option>}
       {daten.faecher.map((f) => <option key={f.id} value={f.id}>{f.titel}</option>)}
     </select>
   );
@@ -1247,18 +1257,21 @@ export function Faecher() {
         <div className="faecher-neu">
           {daten.faecher.length > 0 && cortexWahl()}
           <button data-testid="neue-pruefung" onClick={() => setAnlegen("pruefung")}>
-            Ich habe jetzt eine Prüfung
+            {t("Ich habe jetzt eine Prüfung", "I have an exam")}
           </button>
           <button data-testid="neues-gebiet" onClick={() => setAnlegen("gebiet")}>
-            Neuer Bereich
+            {t("Neuer Bereich", "New area")}
           </button>
         </div>
       </header>
 
       {daten.faecher.length === 0 ? (
         <p className="gedaempft">
-          Noch keine Fächer im Vault. Ein Fach ist ein Ordner unter <span className="mono">faecher/</span> mit einer
-          Datei <span className="mono">fach.md</span>.
+          {t("Noch keine Fächer im Vault. Ein Fach ist ein Ordner unter ", "No subjects in the vault yet. A subject is a folder under ")}
+          <span className="mono">faecher/</span>
+          {t(" mit einer Datei ", " with a ")}
+          <span className="mono">fach.md</span>
+          {t(".", " file.")}
         </p>
       ) : (
         uni.length > 0 && zeilen(uni)
@@ -1267,8 +1280,8 @@ export function Faecher() {
       {gebiete.length > 0 && (
         <section className="gebiete-block" aria-labelledby="gebiete-titel" data-testid="gebiete">
           <h2 id="gebiete-titel">
-            <Hilfe name="Bereiche" text="Ohne Prüfung, einfach weil es dich interessiert. Die Uni geht vor.">
-              Bereiche
+            <Hilfe name={t("Bereiche", "Areas")} text={t("Ohne Prüfung, einfach weil es dich interessiert. Die Uni geht vor.", "Without an exam, just because it interests you. University comes first.")}>
+              {t("Bereiche", "Areas")}
             </Hilfe>
           </h2>
           {zeilen(gebiete)}
@@ -1277,7 +1290,7 @@ export function Faecher() {
 
       {bewegt.length > 0 && (
         <section className="bewegt-block" aria-labelledby="bewegt-titel">
-          <h2 id="bewegt-titel">Was sich bewegt hat</h2>
+          <h2 id="bewegt-titel">{t("Was sich bewegt hat", "Recent progress")}</h2>
           <ul className="bewegt">
             {bewegt.map((w) => (
               <li key={`${w.t}-${w.thema}-${w.nach}`}>
@@ -1293,8 +1306,8 @@ export function Faecher() {
         <details className="gedaempft kaputt">
           <summary>
             {daten.kaputt.length === 1
-              ? "Eine Datei konnte nicht gelesen werden."
-              : `${daten.kaputt.length} Dateien konnten nicht gelesen werden.`}
+              ? t("Eine Datei konnte nicht gelesen werden.", "One file could not be read.")
+              : t(`${daten.kaputt.length} Dateien konnten nicht gelesen werden.`, `${daten.kaputt.length} files could not be read.`)}
           </summary>
           <ul>
             {daten.kaputt.map((k) => (

@@ -125,10 +125,10 @@ function RechnungWahl({ t }: { t: (de: string, en: string) => string }) {
 }
 
 /** Little picture of the lesson player, drawn from the current choices. */
-function SpielerSkizze({ d }: { d: Darstellung }) {
+function SpielerSkizze({ d, t }: { d: Darstellung; t: (de: string, en: string) => string }) {
   const applet = <div className="skizze-applet">Applet</div>;
-  const text = <div className="skizze-text">Schritte</div>;
-  const feld = <div className="skizze-feld">Denkfeld</div>;
+  const text = <div className="skizze-text">{t("Schritte", "Steps")}</div>;
+  const feld = <div className="skizze-feld">{t("Denkfeld", "Scratchpad")}</div>;
   const breite = `${d.appletBreite}fr`;
   if (d.denkfeld === "unten") {
     const links = d.appletLage === "links";
@@ -289,7 +289,7 @@ function SeiteDarstellung() {
               <span className="grund-muster" style={{ background: "#141618" }} aria-hidden="true">
                 <i style={{ background: "#9fd0ad" }} />
               </span>
-              Optik
+              {t("Optik", "Optics")}
             </button>
           </div>
         </Zeile>
@@ -324,7 +324,7 @@ function SeiteDarstellung() {
                 <span className="grund-muster" style={{ background: g.farbe }} aria-hidden="true">
                   <i style={{ background: g.flaeche }} />
                 </span>
-                {g.titel}
+                {sprache === "en" ? g.titelEn : g.titel}
               </button>
             ))}
           </div>
@@ -334,13 +334,14 @@ function SeiteDarstellung() {
           <div className="farbwahl-reihe" role="group" aria-label={t("Akzentfarbe", "Accent color")}>
             {AKZENTE.map((a) => {
               const hex = a[bearbeiteModus];
+              const name = sprache === "en" ? a.titelEn : a.titel;
               return (
                 <button
                   key={a.id}
                   type="button"
                   className="akzent-punkt"
-                  aria-label={a.titel}
-                  title={a.titel}
+                  aria-label={name}
+                  title={name}
                   aria-pressed={akzentWert === a.id}
                   style={{ background: hex }}
                   onClick={() => aendere(bearbeiteModus === "dunkel" ? { akzentDunkel: a.id } : { akzentHell: a.id })}
@@ -443,8 +444,10 @@ function SeiteDarstellung() {
           </label>
         </Zeile>
         <p className="schrift-probe">
-          Im reziproken Gitter liegt zu jeder Netzebenenschar ein Gittervektor senkrecht auf ihr, seine Länge ist 2π
-          durch den Ebenenabstand.
+          {t(
+            "Im reziproken Gitter liegt zu jeder Netzebenenschar ein Gittervektor senkrecht auf ihr, seine Länge ist 2π durch den Ebenenabstand.",
+            "In the reciprocal lattice, each family of lattice planes has a perpendicular lattice vector whose length is 2π divided by the plane spacing.",
+          )}
         </p>
       </section>
 
@@ -524,7 +527,7 @@ function SeiteDarstellung() {
               <span className="regler-wert">{d.appletBreite.toFixed(1).replace(".", ",")} : 1</span>
             </label>
           </Zeile>
-          <SpielerSkizze d={d} />
+          <SpielerSkizze d={d} t={t} />
         </details>
         <p className="zuruecksetzen">
           <button

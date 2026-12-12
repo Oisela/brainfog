@@ -18,6 +18,7 @@ import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
 import { SymbolBild } from "../../design/SymbolBild";
 import { guthabenText } from "../../ansichten/infofeld-text";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../../einstellungen/darstellung";
 import { hashFuer } from "../../einstellungen/seiten";
 import { lies, schreib } from "../../einstellungen/speicher";
@@ -35,7 +36,7 @@ import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
 import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
-import { KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
+import { befehlText, KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
 import { ChatFrage } from "./ChatFrage";
@@ -69,9 +70,13 @@ export function frageAmEnde(text: string): string | null {
 }
 
 /** The one line of what the tutor is doing; calm when nothing happens. */
-export function statusZeile(z: FreiZustand, satz: string | null = null): string {
-  if (!z.stand) return "Tutor lädt …";
-  if (z.blatt?.art === "liest") return z.blatt.name ? `${z.blatt.name} wird gelesen …` : "Blatt wird gelesen …";
+export function statusZeile(z: FreiZustand, satz: string | null = null, sprache: AppSprache = "de"): string {
+  if (!z.stand) return uebersetze(sprache, "Tutor lädt …", "Loading tutor …");
+  if (z.blatt?.art === "liest") {
+    return z.blatt.name
+      ? uebersetze(sprache, `${z.blatt.name} wird gelesen …`, `Reading ${z.blatt.name} …`)
+      : uebersetze(sprache, "Blatt wird gelesen …", "Reading sheet …");
+  }
   const sichtbar = z.stand.verlauf.filter((e) => !istVerdeckteRunde(e.frage));
   // A failed or refused round must still be seen while a block plays; a mere hint must not hide the sentence.
   if (satz) {
@@ -84,16 +89,18 @@ export function statusZeile(z: FreiZustand, satz: string | null = null): string 
     const urteil = istAnsatzRunde(runde.frage) ? ersterSatz(text) : "";
     return [urteil, satz, frageAmEnde(text)].filter((t, i, alle) => t && (t === satz || !satz.includes(t)) && alle.indexOf(t) === i).join(" ");
   }
-  if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || "Hans denkt nach …";
+  if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || uebersetze(sprache, "Hans denkt nach …", "Hans is thinking …");
   if (z.zeile) return z.zeile;
-  if (!z.stand.bereit) return z.stand.grund ?? "Der Tutor ist gerade nicht bereit.";
+  if (!z.stand.bereit) return z.stand.grund ?? uebersetze(sprache, "Der Tutor ist gerade nicht bereit.", "The tutor is not ready right now.");
   const letzte = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
   // The first sentence answers; the last is often a remark on what he did with his tools (finding 6),
   // unless it asks him something ("Soll ich mir das merken?", N4).
   const antwortSatz = ersterSatz(letzte);
   const frage = frageAmEnde(letzte);
   if (antwortSatz) return frage && frage !== antwortSatz ? `${antwortSatz} ${frage}` : antwortSatz;
-  return z.stand.verbindung ? `Bereit, über ${z.stand.verbindung}.` : "Bereit.";
+  return z.stand.verbindung
+    ? uebersetze(sprache, `Bereit, über ${z.stand.verbindung}.`, `Ready, via ${z.stand.verbindung}.`)
+    : uebersetze(sprache, "Bereit.", "Ready.");
 }
 
 /** What the sign above the field says (entwuerfe/v0.7, "Tutor-Fenster und Leiste"), by the name of its state. */
@@ -117,6 +124,20 @@ export const SCHILD = {
   angehalten: "angehalten",
   wartet: "wartet auf dich",
 } as const;
+
+const SCHILD_EN: Record<keyof typeof SCHILD, string> = {
+  denkt: "thinking",
+  schreibt: "writing",
+  spricht: "speaking",
+  hoert: "listening",
+  nimmt_auf: "recording",
+  angehalten: "paused",
+  wartet: "waiting for you",
+};
+
+export function schildText(s: keyof typeof SCHILD, sprache: AppSprache = "de"): string {
+  return sprache === "en" ? SCHILD_EN[s] : SCHILD[s];
+}
 
 /**
  * What the tutor does right now, for the sign (test point 39): he always sees whether the tutor
@@ -161,7 +182,16 @@ export function Zeile({ text }: { text: string }) {
   );
 }
 
-function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): string {
+function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean, sprache: AppSprache = "de"): string {
+  if (sprache === "en") {
+    if (!bereit) return "/ for commands";
+    if (ansatz || ansicht === "tutor") return "or type here …";
+    if (ansicht === "tafel") return "Ask about the board, or / for commands";
+    if (ansicht === "notizen") return "Ask about your notes, or / for commands";
+    if (ansicht === "wiederholen") return "Ask about your cards, or / for commands";
+    if (ansicht === "faecher" || ansicht === "lernen") return "Ask about this subject, or / for commands";
+    return "Ask about your files, or / for commands";
+  }
   if (!bereit) return "/ für Befehle";
   // As in the design, also for his start: Hans' question says what; a longer text was cut at 1000 px (F5, point 5).
   if (ansatz || ansicht === "tutor") return "oder schreib hier …";
@@ -177,6 +207,7 @@ const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
 const TUTOR_SEITE_KEY = "lern.tutorSeite";
 type Stellung = "unten" | "rechts" | "links";
 const WOHIN: Record<Stellung, string> = { unten: "in die Mitte", rechts: "an die Seite", links: "an die Seite" };
+const WOHIN_EN: Record<Stellung, string> = { unten: "to the center", rechts: "to the side", links: "to the side" };
 export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
 
 /**
@@ -189,6 +220,8 @@ export const DATEIEN_TUTOR_ZU_KEY = "lern.dateienTutorZu";
  * tutor and in a mock exam there is none, so the bar steps back for both.
  */
 export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach: string | null; blatt: string | null }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const z = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const c = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand);
   const kachelStand = useSyncExternalStore(
@@ -581,7 +614,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     await sendeFrei(t.trim() ? t : STIFT_FRAGE, v && t.startsWith(v.text.trimEnd()) ? v.kennung : undefined);
   }
 
-  const zeile = hinweis ?? statusZeile(z, c.satz);
+  const zeile = hinweis ?? statusZeile(z, c.satz, sprache);
   const weiter = startOffen ? stunde?.weiter : null;
   const schild = schildVon(z, c);
   const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche ? c.weiter : null;
@@ -626,14 +659,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   );
   return (
     <div className={`hans-unten${seite ? " hans-seite" : ""}${stellung === "links" ? " hans-links" : ""}${dateienSpalteZu ? " hans-spalte-zu" : ""}${mitHans ? "" : " hans-ohne"}`} ref={wurzel}>
-      {spalte && <div className="hans-spalte-griff" aria-label="Breite des Tutors anpassen" title="Ziehen, Doppelklick: wie vorher" {...spaltenGriff} />}
+      {spalte && <div className="hans-spalte-griff" aria-label={t("Breite des Tutors anpassen", "Adjust tutor width")} title={t("Ziehen, Doppelklick: wie vorher", "Drag, double-click: reset")} {...spaltenGriff} />}
       {seite && (
         <button
           type="button"
           className="hans-spalte-knopf"
           data-testid="dateien-tutor-klappen"
-          aria-label={spalteZu ? "Tutor ausklappen" : "Tutor einklappen"}
-          title={spalteZu ? "Tutor ausklappen" : "Tutor einklappen"}
+          aria-label={spalteZu ? t("Tutor ausklappen", "Expand tutor") : t("Tutor einklappen", "Collapse tutor")}
+          title={spalteZu ? t("Tutor ausklappen", "Expand tutor") : t("Tutor einklappen", "Collapse tutor")}
           aria-expanded={!spalteZu}
           onClick={() => klappeSpalte(!spalteZu)}
         >
@@ -644,13 +677,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       {spalte && strukturKontext && (
         <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste">
           <span className="hans-kontext-ort">
-            <strong>Kontext:</strong> {strukturKontext}
+            <strong>{t("Kontext:", "Context:")}</strong> {strukturKontext}
           </span>
           {strukturStand.pausiert && (
             <button
               type="button"
               className="hans-kontext-zurueck"
-              title="Direkt an die pausierte Stelle zurückspringen"
+              title={t("Direkt an die pausierte Stelle zurückspringen", "Jump back to the paused spot")}
               onClick={() => strukturBus.zurueckZumPausierten()}
             >
               ↩ {strukturStand.pausiert.titel}
@@ -673,7 +706,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       {zeigeKarte && (
         <section
           className={gross ? "hans-karte gross" : "hans-karte"}
-          aria-label="Antwort des Tutors"
+          aria-label={t("Antwort des Tutors", "Tutor reply")}
           data-testid="hans-karte"
           onKeyDown={(e) => {
             if (e.key === "Escape") {
@@ -691,43 +724,46 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 type="button"
                 className={`hans-kachel-knopf${kachelStand.offen ? " aktiv" : ""}`}
                 aria-pressed={kachelStand.offen}
-                title={kachelStand.offen ? "Tafel ausblenden" : "Tafel über dem Tutor-Chat einblenden"}
+                title={kachelStand.offen ? t("Tafel ausblenden", "Hide board") : t("Tafel über dem Tutor-Chat einblenden", "Show board above tutor chat")}
                 onClick={() => hansKachelBus.umschalten(ansicht)}
               >
-                Tafel
+                {t("Tafel", "Board")}
               </button>
             )}
             {/* Concept 8. 12.: the helps stand beside the title, always in the same place, as signs, while a board is open. */}
             {spalte && brettDa && (
-              <span className="hans-hilfen" role="group" aria-label="Hilfen">
+              <span className="hans-hilfen" role="group" aria-label={t("Hilfen", "Help")}>
                 {(
                   [
-                    ["Verstehe ich nicht", "info"],
-                    ["Hinweis", "idee"],
-                    ["Schritt vorrechnen", "formel"],
+                    ["Verstehe ich nicht", "I don't understand", "info"],
+                    ["Hinweis", "Hint", "idee"],
+                    ["Schritt vorrechnen", "Show next step", "formel"],
                   ] as const
-                ).map(([h, symbol]) => (
-                  <button key={h} type="button" className="mit-symbol" title={h} aria-label={h} disabled={!bereit} onClick={() => sendeFrei(h)}>
-                    <SymbolBild name={symbol} />
-                  </button>
-                ))}
+                ).map(([hDe, hEn, symbol]) => {
+                  const label = t(hDe, hEn);
+                  return (
+                    <button key={hDe} type="button" className="mit-symbol" title={label} aria-label={label} disabled={!bereit} onClick={() => sendeFrei(hDe)}>
+                      <SymbolBild name={symbol} />
+                    </button>
+                  );
+                })}
               </span>
             )}
             {schild && schild !== "wartet" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
-                {SCHILD[schild]}
+                {schildText(schild, sprache)}
               </span>
             )}
             <button
               type="button"
-              title="Einklappen"
+              title={t("Einklappen", "Collapse")}
               aria-expanded={true}
               onClick={() => {
                 setKarteAuf(false);
                 setGross(false);
               }}
             >
-              Einklappen
+              {t("Einklappen", "Collapse")}
             </button>
           </header>
           <ol
@@ -806,15 +842,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.). */}
             {!zeigeKarte && schild && schild !== "wartet" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
-                {SCHILD[schild]}
+                {schildText(schild, sprache)}
               </span>
             )}
             {weiter && weiter.schritte > 0 && (
               <span
                 className="hans-balken"
                 role="img"
-                aria-label={`${weiter.titel}: Schritt ${weiter.nummer} von ${weiter.schritte}`}
-                title={`${weiter.titel}: Schritt ${weiter.nummer} von ${weiter.schritte}`}
+                aria-label={t(`${weiter.titel}: Schritt ${weiter.nummer} von ${weiter.schritte}`, `${weiter.titel}: step ${weiter.nummer} of ${weiter.schritte}`)}
+                title={t(`${weiter.titel}: Schritt ${weiter.nummer} von ${weiter.schritte}`, `${weiter.titel}: step ${weiter.nummer} of ${weiter.schritte}`)}
               >
                 <i style={{ width: `${(weiter.nummer / weiter.schritte) * 100}%` }} />
               </span>
@@ -823,12 +859,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <BudgetLink />
             ) : (
               <a className="gefuehrt-budget-knopf" href={hashFuer("verbindungen")}>
-                Verbindungen
+                {t("Verbindungen", "Connections")}
               </a>
             ))}
             {!karteAuf && hatKarte && (
-              <button type="button" className="hans-antwort-zeigen" title="Antwort zeigen" aria-expanded={false} onClick={() => setKarteAuf(true)}>
-                Antwort zeigen
+              <button type="button" className="hans-antwort-zeigen" title={t("Antwort zeigen", "Show reply")} aria-expanded={false} onClick={() => setKarteAuf(true)}>
+                {t("Antwort zeigen", "Show reply")}
               </button>
             )}
             {spalte && !zeigeKarte && (
@@ -836,16 +872,16 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 type="button"
                 className="hans-kachel-knopf"
                 aria-pressed={false}
-                title="Tafel über dem Tutor-Chat einblenden"
+                title={t("Tafel über dem Tutor-Chat einblenden", "Show board above tutor chat")}
                 onClick={() => hansKachelBus.oeffne(undefined, { kontext: ansicht })}
               >
-                Tafel
+                {t("Tafel", "Board")}
               </button>
             )}
             <Steckplatz platz="ueber" ansicht={ansicht} />
           </div>
           {/* How long he will think nobody knows: the bar runs, it does not fill. */}
-          {schild === "denkt" && <span className="hans-denkt" role="progressbar" aria-label="Der Tutor denkt nach" />}
+          {schild === "denkt" && <span className="hans-denkt" role="progressbar" aria-label={t("Der Tutor denkt nach", "Tutor is thinking")} />}
           <div className="hans-knoepfe">
             <Steckplatz platz="knoepfe" ansicht={ansicht} />
           </div>
@@ -855,7 +891,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               className="hans-zahnrad"
               id={zahnradId}
               role="group"
-              aria-label="Einstellungen des Tutors"
+              aria-label={t("Einstellungen des Tutors", "Tutor settings")}
             >
               {/* Model, thinking level, then tempo, as in the design. */}
               <Steckplatz platz="zahnrad" ansicht={ansicht} />
@@ -870,7 +906,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                     neuLesen((n) => n + 1);
                   }}
                 />
-                Tutor auf allen Seiten am selben Platz
+                {t("Tutor auf allen Seiten am selben Platz", "Keep tutor in same spot on all pages")}
               </label>
               <label className="hans-zahnrad-zeile">
                 <input
@@ -881,10 +917,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                     neuLesen((n) => n + 1);
                   }}
                 />
-                Hans zeigen
+                {t("Hans zeigen", "Show Hans")}
               </label>
               <label className="hans-zahnrad-zeile">
-                Seite des Tutors
+                {t("Seite des Tutors", "Tutor side")}
                 <select
                   value={welcheSeite}
                   onChange={(e) => {
@@ -892,23 +928,23 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                     neuLesen((n) => n + 1);
                   }}
                 >
-                  <option value="links">links</option>
-                  <option value="rechts">rechts</option>
+                  <option value="links">{t("links", "left")}</option>
+                  <option value="rechts">{t("rechts", "right")}</option>
                 </select>
               </label>
               <div className="hans-zahnrad-fuss">
                 <a href={hashFuer("tutor")} className="hans-zahnrad-link" onClick={() => setZahnradAuf(false)}>
-                  <SymbolBild name="live" /> Sprache und Live-Modus
+                  <SymbolBild name="live" /> {t("Sprache und Live-Modus", "Voice & live mode")}
                 </a>
                 <details className="hans-guthaben">
-                  <summary aria-label="Guthaben" title="Guthaben">
+                  <summary aria-label={t("Guthaben", "Balance")} title={t("Guthaben", "Balance")}>
                     <SymbolBild name="guthaben" />
                   </summary>
                   <div className="hans-guthaben-liste">
                     <span>API</span>
-                    <span>{stand?.budget ? guthabenText(stand.budget) : "unbekannt"}</span>
+                    <span>{stand?.budget ? guthabenText(stand.budget) : t("unbekannt", "unknown")}</span>
                     <a href={hashFuer("verbindungen")} onClick={() => setZahnradAuf(false)}>
-                      Verbindungen
+                      {t("Verbindungen", "Connections")}
                     </a>
                   </div>
                 </details>
@@ -916,7 +952,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             </div>
           )}
           {liste.length > 0 && (
-            <ul ref={befehleListe} className="hans-befehle" id={listeId} role="listbox" aria-label="Befehle">
+            <ul ref={befehleListe} className="hans-befehle" id={listeId} role="listbox" aria-label={t("Befehle", "Commands")}>
               {liste.map((b, i) => (
                 <li
                   key={b.name}
@@ -929,7 +965,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   onClick={() => b.handlung && fuehreAus(b)}
                 >
                   <b>{b.name}</b>
-                  <span>{b.handlung ? b.text : `${b.text}, ${KOMMT_SPAETER}`}</span>
+                  <span>{b.handlung ? befehlText(b, sprache) : `${befehlText(b, sprache)}, ${t(KOMMT_SPAETER, "currently unavailable")}`}</span>
                 </li>
               ))}
             </ul>
@@ -958,12 +994,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 aria-controls={listeId}
                 aria-activedescendant={gewaehlt >= 0 ? `${listeId}-${gewaehlt}` : undefined}
                 aria-autocomplete="list"
-                aria-label="Frage an den Tutor oder Befehl"
+                aria-label={t("Frage an den Tutor oder Befehl", "Question for the tutor or command")}
                 aria-keyshortcuts="Alt+T"
                 data-testid="frei-feld"
                 data-entwurf=""
                 autoComplete="off"
-                placeholder={platzhalter(ansicht, bereit, !!ansatzBrett)}
+                placeholder={platzhalter(ansicht, bereit, !!ansatzBrett, sprache)}
                 onChange={(e) => {
                   const neu = e.target.value;
                   setEingabe(neu);
@@ -1010,8 +1046,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <button
                 type="button"
                 className="tutor-symbol"
-                aria-label={`Tutor ${WOHIN[naechste]}`}
-                title={`Tutor ${WOHIN[naechste]} stellen (gemerkt ${ueberall ? "für alle Seiten" : "für diese Seite"})`}
+                aria-label={t(`Tutor ${WOHIN[naechste]}`, `Move tutor ${WOHIN_EN[naechste]}`)}
+                title={t(
+                  `Tutor ${WOHIN[naechste]} stellen (gemerkt ${ueberall ? "für alle Seiten" : "für diese Seite"})`,
+                  `Move tutor ${WOHIN_EN[naechste]} (remembered ${ueberall ? "for all pages" : "for this page"})`,
+                )}
                 onClick={() => {
                   schreib(platzKey, naechste === "unten" ? "unten" : "seite");
                   neuLesen((n) => n + 1);
@@ -1024,8 +1063,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   ref={zahnradKnopfRef}
                   type="button"
                   className="tutor-symbol hans-zahnrad-knopf"
-                  aria-label="Einstellungen des Tutors"
-                  title="Einstellungen des Tutors"
+                  aria-label={t("Einstellungen des Tutors", "Tutor settings")}
+                  title={t("Einstellungen des Tutors", "Tutor settings")}
                   aria-expanded={zahnradAuf}
                   aria-controls={zahnradId}
                   onClick={() => setZahnradAuf(!zahnradAuf)}
@@ -1038,8 +1077,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 <button
                   type="button"
                   className="tutor-symbol hans-gross-knopf"
-                  aria-label="Vergrößern: ganzer Verlauf"
-                  title="Vergrößern: ganzer Verlauf"
+                  aria-label={t("Vergrößern: ganzer Verlauf", "Expand: full history")}
+                  title={t("Vergrößern: ganzer Verlauf", "Expand: full history")}
                   aria-expanded={gross}
                   onClick={() => {
                     if (gross) setGross(false);
@@ -1056,8 +1095,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <button
                 type="button"
                 className="tutor-symbol"
-                aria-label={zeigtWeiter ? "Weiter abspielen" : "Tutor anhalten"}
-                title={zeigtWeiter ? "Weiter abspielen" : "Tutor anhalten"}
+                aria-label={zeigtWeiter ? t("Weiter abspielen", "Resume playback") : t("Tutor anhalten", "Pause tutor")}
+                title={zeigtWeiter ? t("Weiter abspielen", "Resume playback") : t("Tutor anhalten", "Pause tutor")}
                 aria-pressed={zeigtWeiter}
                 // Always there, so nothing beside it moves when the tutor starts.
                 disabled={!kannAnhalten}
@@ -1091,7 +1130,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 title={weiterDran?.titel}
                 disabled={weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche)}
               >
-                {weiterDran ? (weiterDran.lauf ? "Anhalten" : "Weiter") : "Senden"} <kbd>↵</kbd>
+                {weiterDran ? (weiterDran.lauf ? t("Anhalten", "Pause") : t("Weiter", "Continue")) : t("Senden", "Send")} <kbd>↵</kbd>
               </button>
               <Steckplatz platz="hinten" ansicht={ansicht} />
             </div>
