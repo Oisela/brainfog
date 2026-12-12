@@ -177,6 +177,11 @@ export function EchteBloch3dBuehne({
         preserveDrawingBuffer: true,
         powerPreference: "high-performance",
       });
+      if (renderer.getContext?.()?.isContextLost?.()) {
+        renderer.dispose();
+        setKeinWebgl(true);
+        return;
+      }
     } catch {
       setKeinWebgl(true);
       return;
@@ -400,9 +405,47 @@ export function EchteBloch3dBuehne({
   }, [thetaDeg, phiDeg, modus]);
 
   if (keinWebgl) {
+    const cx = 130;
+    const cy = 114;
+    const R = 70;
+    const th = (thetaDeg * Math.PI) / 180;
+    const ph = (phiDeg * Math.PI) / 180;
+    const proj = (x: number, y: number, z: number) => ({
+      sx: cx + R * (y * 0.92 - x * 0.42),
+      sy: cy - R * (z * 0.95 - x * 0.28 - y * 0.14),
+    });
+    const tip3 = { x: Math.sin(th) * Math.cos(ph), y: Math.sin(th) * Math.sin(ph), z: Math.cos(th) };
+    const tip = proj(tip3.x, tip3.y, tip3.z);
+    const eq = proj(tip3.x, tip3.y, 0);
+    const pZ = proj(0, 0, 1.15);
+    const pZm = proj(0, 0, -1.12);
+    const pX = proj(1.15, 0, 0);
+    const pY = proj(0, 1.15, 0);
+    const arrowCol = modus === "bloch" ? "var(--accent)" : "var(--ok)";
     return (
-      <div className="cw-3d-fallback">
-        <span>3D-Szene ({modus === "bloch" ? "Bloch" : "Poincaré"} · θ={thetaDeg}°, φ={phiDeg}°)</span>
+      <div
+        className="cw-3d-buehne"
+        aria-label={`2D-Projektion der ${modus === "bloch" ? "Bloch" : "Poincaré"}-Kugel`}
+      >
+        <svg className="cw-3d-canvas" viewBox="0 0 260 225" role="img">
+          <circle cx={cx} cy={cy} r={R} fill="color-mix(in srgb, var(--x1) 10%, var(--sheet))" stroke="var(--rule-stark)" strokeWidth="1.2" />
+          <ellipse cx={cx} cy={cy} rx={R} ry={R * 0.3} fill="none" stroke="var(--rule-stark)" strokeWidth="1" strokeDasharray="4 3" />
+          <line x1={pZm.sx} y1={pZm.sy} x2={pZ.sx} y2={pZ.sy} stroke="var(--ok)" strokeWidth="1.3" />
+          <line x1={cx} y1={cy} x2={pX.sx} y2={pX.sy} stroke="var(--x1)" strokeWidth="1.3" />
+          <line x1={cx} y1={cy} x2={pY.sx} y2={pY.sy} stroke="var(--muted)" strokeWidth="1.3" />
+          <line x1={cx} y1={cy} x2={eq.sx} y2={eq.sy} stroke="var(--due)" strokeWidth="1.2" strokeDasharray="3 2" />
+          <line x1={eq.sx} y1={eq.sy} x2={tip.sx} y2={tip.sy} stroke="var(--due)" strokeWidth="1.2" strokeDasharray="3 2" />
+          <line x1={cx} y1={cy} x2={tip.sx} y2={tip.sy} stroke={arrowCol} strokeWidth="2.6" />
+          <circle cx={tip.sx} cy={tip.sy} r="4.5" fill={arrowCol} />
+          <text x={pZ.sx + 6} y={pZ.sy + 4} fontSize="10" fontWeight="600" fill="var(--ok)">{modus === "bloch" ? "|0⟩ (+z)" : "R (+S₃)"}</text>
+          <text x={pZm.sx + 6} y={pZm.sy + 4} fontSize="9.5" fill="var(--muted)">{modus === "bloch" ? "|1⟩ (−z)" : "L (−S₃)"}</text>
+          <text x={pX.sx - 6} y={pX.sy + 12} textAnchor="end" fontSize="9.5" fill="var(--x1)">{modus === "bloch" ? "|+⟩ (x)" : "H (+S₁)"}</text>
+          <text x={pY.sx + 4} y={pY.sy + 4} fontSize="9.5" fill="var(--muted)">{modus === "bloch" ? "|+i⟩ (y)" : "D (+S₂)"}</text>
+          <text x={Math.min(242, Math.max(18, tip.sx + 8))} y={Math.max(16, tip.sy - 6)} fontSize="10.5" fontWeight="700" fill={arrowCol}>
+            {modus === "bloch" ? "|ψ⟩" : "S⃗"}
+          </text>
+        </svg>
+        <span className="cw-3d-hud-tip">2D-Projektion</span>
       </div>
     );
   }
@@ -472,6 +515,11 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
         preserveDrawingBuffer: true,
         powerPreference: "high-performance",
       });
+      if (renderer.getContext?.()?.isContextLost?.()) {
+        renderer.dispose();
+        setKeinWebgl(true);
+        return;
+      }
     } catch {
       setKeinWebgl(true);
       return;
@@ -661,9 +709,35 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
   }, [radius, laenge]);
 
   if (keinWebgl) {
+    const cx = 130;
+    const cy = 116;
+    const rx = Math.round(28 + radius * 24);
+    const ry = Math.round(rx * 0.3);
+    const hh = Math.round(36 + laenge * 22);
+    const eLen = Math.round(Math.max(20, Math.min(44, 38 / Math.max(0.5, radius))));
     return (
-      <div className="cw-3d-fallback">
-        <span>3D Gauß-Zylinder (r={radius.toFixed(1)}, L={laenge.toFixed(1)})</span>
+      <div className="cw-3d-buehne" aria-label="2D-Projektion des Gauß-Zylinders">
+        <svg className="cw-3d-canvas" viewBox="0 0 260 225" role="img">
+          <rect x={cx - rx} y={cy - hh} width={rx * 2} height={hh * 2} fill="color-mix(in srgb, var(--accent) 14%, transparent)" stroke="none" />
+          <line x1={cx - rx} y1={cy - hh} x2={cx - rx} y2={cy + hh} stroke="var(--accent)" strokeWidth="1.5" />
+          <line x1={cx + rx} y1={cy - hh} x2={cx + rx} y2={cy + hh} stroke="var(--accent)" strokeWidth="1.5" />
+          <ellipse cx={cx} cy={cy - hh} rx={rx} ry={ry} fill="color-mix(in srgb, var(--x1) 14%, transparent)" stroke="var(--accent)" strokeWidth="1.4" />
+          <ellipse cx={cx} cy={cy + hh} rx={rx} ry={ry} fill="color-mix(in srgb, var(--x1) 12%, transparent)" stroke="var(--accent)" strokeWidth="1.4" />
+          <line x1={cx} y1={18} x2={cx} y2={208} stroke="var(--bad)" strokeWidth="3.2" />
+          <line x1={cx} y1={cy + hh} x2={cx + rx} y2={cy + hh} stroke="var(--x1)" strokeWidth="1.5" />
+          <line x1={cx + rx} y1={cy - 18} x2={cx + rx + eLen} y2={cy - 18} stroke="var(--due)" strokeWidth="2.2" />
+          <line x1={cx - rx} y1={cy - 18} x2={cx - rx - eLen} y2={cy - 18} stroke="var(--due)" strokeWidth="2.2" />
+          <line x1={cx + rx} y1={cy + 18} x2={cx + rx + eLen} y2={cy + 18} stroke="var(--due)" strokeWidth="2.2" />
+          <line x1={cx - rx} y1={cy + 18} x2={cx - rx - eLen} y2={cy + 18} stroke="var(--due)" strokeWidth="2.2" />
+          <line x1={cx - rx * 0.45} y1={cy - hh} x2={cx - rx * 0.45} y2={cy - hh - 28} stroke="var(--ok)" strokeWidth="2" />
+          <line x1={cx + rx} y1={cy} x2={cx + rx + 26} y2={cy} stroke="var(--ok)" strokeWidth="2" />
+          <text x={cx + 6} y={28} fontSize="10" fontWeight="600" fill="var(--bad)">+λ Draht</text>
+          <text x={Math.min(246, cx + rx + eLen + 3)} y={cy - 14} fontSize="9.5" fontWeight="600" fill="var(--due)">E⃗(r)</text>
+          <text x={cx - rx * 0.45 - 6} y={cy - hh - 30} textAnchor="end" fontSize="9" fontWeight="600" fill="var(--ok)">dA⃗_Deckel (⊥)</text>
+          <text x={Math.min(252, cx + rx + 28)} y={cy + 4} fontSize="9" fontWeight="600" fill="var(--ok)">dA⃗ (∥)</text>
+          <text x={cx + rx * 0.5} y={cy + hh + 14} textAnchor="middle" fontSize="9.5" fill="var(--x1)">r = {radius.toFixed(1)}</text>
+        </svg>
+        <span className="cw-3d-hud-tip">2D-Projektion</span>
       </div>
     );
   }

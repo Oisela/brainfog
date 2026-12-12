@@ -1,3 +1,4 @@
+import * as tauriCore from "@tauri-apps/api/core";
 import { invoke } from "@tauri-apps/api/core";
 import type { VorlageGrundtyp } from "./daten";
 
@@ -104,6 +105,22 @@ function schreibeLokal(daten: G2KalibrierDatei): void {
 
 export async function erzeugeLiveAbVarianten(anfrage: LiveAbAnfrage): Promise<LiveAbAntwort> {
   return invoke<LiveAbAntwort>("ab_varianten_erzeugen", { anfrage });
+}
+
+/**
+ * Persists an extracted live tile script under `<daten_ordner>/tafeln/live-kachel-<hash>/tafel.js`
+ * and returns its `asset:` URL so the hardened `tafel.html` sandbox frame can execute it under
+ * Tauri's strict CSP without allowing inline scripts.
+ */
+export async function speichereLiveKachelSkript(skript: string): Promise<string | null> {
+  if (!hatTauriBackend() || !skript.trim()) return null;
+  try {
+    const pfad = await invoke<string>("ab_kachel_skript_speichern", { skript });
+    if (typeof pfad !== "string" || !pfad.trim()) return null;
+    return typeof tauriCore.convertFileSrc === "function" ? tauriCore.convertFileSrc(pfad) : pfad;
+  } catch {
+    return null;
+  }
 }
 
 export async function ladeG2VorlageHtml(key: string): Promise<string | null> {

@@ -2014,6 +2014,7 @@ pub fn run() {
             buehne::anschauen_zeigen,
             buehne::ablage_befehl,
             ab_training::ab_varianten_erzeugen,
+            ab_training::ab_kachel_skript_speichern,
             ab_training::ab_persoenlich_laden,
             ab_training::ab_persoenlich_speichern,
             ab_training::g2_kalibrierung_laden,
