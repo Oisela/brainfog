@@ -340,7 +340,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                     : pruefung
                       ? pruefung.mit_ki
                         ? "KI-Prüfung"
-                        : "Kernaussagen-Prüfung"
+                        : "Nicht bewertet (ohne KI)"
                       : "Noch nicht geprüft"}
                 </span>
               </div>

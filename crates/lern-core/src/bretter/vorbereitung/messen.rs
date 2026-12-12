@@ -44,8 +44,11 @@ const META_FRAGE_PHRASEN: &[&str] = &[
     "wie sicher",
     "sicher sitzen",
     "was bringst du",
-    "findest du",
-    "schätzt du",
+    "wie findest du",
+    "was findest du",
+    "findest du das",
+    "schätzt du dich",
+    "schätzt du dein",
     "einschätz",
     "wie gut kennst",
     "wie gut kannst",
@@ -1172,10 +1175,11 @@ pub fn feynman_pruefen_lokal(punkte: &[FeynmanPunkt], erklaerung: &str) -> Feynm
             || (treffer >= 2 && treffer * 2 >= gesamt)
             || treffer >= 3
         {
+            // Keyword hits cannot see negation ("keine Ahnung, was tan soll"): never "gekonnt" without AI.
             (
-                FeynmanStand::Gekonnt,
-                "Fachlicher Kern in deiner Erklärung getroffen.".into(),
-                None,
+                FeynmanStand::Teilweise,
+                "Kernbegriffe kommen vor; ohne KI-Verbindung nicht inhaltlich bewertet.".into(),
+                Some(p.frage.clone()),
             )
         } else {
             (
@@ -1193,7 +1197,10 @@ pub fn feynman_pruefen_lokal(punkte: &[FeynmanPunkt], erklaerung: &str) -> Feynm
         });
     }
 
-    let zusammenfassung = fasse_urteile_zusammen(&urteile);
+    let zusammenfassung = format!(
+        "{} Ohne KI-Verbindung nicht bewertet: höchstens „teilweise“.",
+        fasse_urteile_zusammen(&urteile)
+    );
     FeynmanPruefung {
         punkte: urteile,
         zusammenfassung,
@@ -1457,8 +1464,9 @@ pub fn abgeben_feynman(
             ));
         }
         let (richtig, ergebnis) = match u.stand {
-            FeynmanStand::Gekonnt => (true, Einschaetzung::Gekonnt),
-            FeynmanStand::Teilweise => (false, Einschaetzung::Unsicher),
+            FeynmanStand::Gekonnt if pruefung.mit_ki => (true, Einschaetzung::Gekonnt),
+            // Without AI nothing may land as "sitzt" in the brain.
+            FeynmanStand::Gekonnt | FeynmanStand::Teilweise => (false, Einschaetzung::Unsicher),
             FeynmanStand::Fehlt => (false, Einschaetzung::Fehlt),
         };
         for &k in &f.knoten {

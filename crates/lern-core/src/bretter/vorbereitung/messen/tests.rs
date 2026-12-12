@@ -465,9 +465,74 @@ fn feynman_local_check_judges_domain_content_not_word_count_or_uncertainty_words
     // 2) Short, accurate explanation (< 16 words!) mentioning uncertainty word still passes on content!
     let kurz_richtig = "Ich bin unsicher, aber reflektierter und gebrochener Strahl stehen bei 90 Grad, p-Polarisation weg, tan(alpha_B) = n2/n1.";
     let r_kurz = feynman_pruefen_lokal(&punkte, kurz_richtig);
-    assert_eq!(r_kurz.punkte[0].stand, FeynmanStand::Gekonnt, "{r_kurz:?}");
-    assert_eq!(r_kurz.punkte[1].stand, FeynmanStand::Gekonnt, "{r_kurz:?}");
+    // Without AI the best a keyword hit can earn is "teilweise".
+    assert_eq!(
+        r_kurz.punkte[0].stand,
+        FeynmanStand::Teilweise,
+        "{r_kurz:?}"
+    );
+    assert_eq!(
+        r_kurz.punkte[1].stand,
+        FeynmanStand::Teilweise,
+        "{r_kurz:?}"
+    );
     assert!(!r_kurz.mit_ki);
+}
+
+#[test]
+fn feynman_ohne_ki_verneinung_sitzt_nie() {
+    let w = welt();
+    let brewster = vec![EinstufungsFrage::wahl(
+        "fach:1",
+        "Wie lautet die Formel für den Brewster-Winkel?",
+        vec![
+            KartenOption {
+                index: 0,
+                text: "tan(theta_B) = n2/n1".into(),
+            },
+            KartenOption {
+                index: 1,
+                text: "sin(theta_B) = n2/n1".into(),
+            },
+        ],
+        vec![0],
+        "tan θ_B = n2/n1",
+    )];
+    let punkte = feynman_punkte(&brewster);
+    let erklaerung = "keine Ahnung, was tan und n2/n1 hier sollen";
+    let p = feynman_pruefen_lokal(&punkte, erklaerung);
+    assert!(
+        p.punkte.iter().all(|u| u.stand != FeynmanStand::Gekonnt),
+        "{p:?}"
+    );
+    // Even an offline verdict marked "gekonnt" (e.g. by the client) must not log "sitzt".
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let mut offline = feynman_pruefen_lokal(&feynman_punkte(&m.fragen), erklaerung);
+    for u in &mut offline.punkte {
+        u.stand = FeynmanStand::Gekonnt;
+    }
+    let lauf = Id::new().to_string();
+    let r = abgeben_feynman(
+        &w.v,
+        &lauf,
+        &w.thema,
+        &m.fragen,
+        erklaerung,
+        &offline,
+        jetzt(),
+    )
+    .unwrap();
+    assert!(r.sitzt.is_empty() && r.fragen.iter().all(|f| !f.richtig));
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert!(zeilen.iter().all(|z| z.ergebnis == Einschaetzung::Unsicher));
+}
+
+#[test]
+fn meta_filter_laesst_fachfragen_mit_findest_du_durch() {
+    assert!(!ist_meta_text("Welchen Wert findest du für ω₀?"));
+    assert!(!ist_meta_text("Wie groß schätzt du die Zahl der Atome ab?"));
+    assert!(ist_meta_text("Wie findest du das Thema?"));
+    assert!(ist_meta_text("Wie schätzt du dich hier ein?"));
 }
 
 #[test]
