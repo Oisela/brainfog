@@ -511,7 +511,7 @@ export function V09LatexSpiel({
   });
 
   const [aktiveDatei, setAktiveDatei] = useState("main.tex");
-  const [autoBuild, setAutoBuild] = useState(false);
+  const [autoBuild, setAutoBuild] = useState(true);
   const [kompilierStand, setKompilierStand] = useState<KompilierStand>("ok");
   const [fehlerListe, setFehlerListe] = useState<LatexFehler[]>([STANDARD_WARNUNG]);
   const [rohLog, setRohLog] = useState(
