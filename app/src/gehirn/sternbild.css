@@ -78,7 +78,7 @@
 .sternbild-chip {
   min-height: 0;
   height: auto;
-  padding: 5px 12px;
+  padding: var(--s1) var(--s3);
   border: 1px solid var(--sb-linie);
   border-radius: var(--r-xs);
   background: #0c111ca6;
@@ -99,7 +99,7 @@
 .sternbild-legende {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 11px;
+  gap: var(--s1) var(--s3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -109,7 +109,7 @@
 .sternbild-legende li {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s1);
 }
 .sternbild-legende i {
   display: inline-block;
@@ -191,11 +191,11 @@
   right: var(--s1);
   min-height: 0;
   height: auto;
-  padding: 6px;
+  padding: var(--s2);
   border: 0;
   background: none;
   color: var(--sb-leise);
-  font-size: 18px;
+  font-size: var(--t-l);
   line-height: 1;
 }
 .sternbild-zu:hover {
@@ -214,7 +214,7 @@
   flex: 1;
   height: 5px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--sb-linie);
 }
 .sternbild-mess i {
@@ -236,7 +236,7 @@
   width: 100%;
   min-height: 0;
   height: auto;
-  padding: 7px 8px;
+  padding: var(--s2) var(--s2);
   border: 0;
   border-radius: var(--r-sm);
   background: none;
@@ -264,12 +264,12 @@
 .sternbild-tat {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s2);
 }
 .sternbild-knopf {
   min-height: 0;
   height: auto;
-  padding: 9px 11px;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--sb-linie);
   border-radius: var(--r-sm);
   background: none;

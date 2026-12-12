@@ -158,7 +158,7 @@
 .timer-knopf {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s1);
   padding-inline: var(--s2);
 }
 .timer-knopf.aktiv {
@@ -259,7 +259,7 @@
   padding-top: var(--s1);
 }
 .timer-zeit {
-  font-size: 30px;
+  font-size: var(--t-titel);
   line-height: 1.05;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -311,7 +311,7 @@
 .timer-laengen label {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--s1);
 }
 .timer-min {
   display: flex;

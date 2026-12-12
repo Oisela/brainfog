@@ -437,7 +437,7 @@
   right: 0;
   border: 1px solid var(--rule);
   border-right: 0;
-  border-radius: 8px 0 0 8px;
+  border-radius: var(--r-md) 0 0 var(--r-md);
 }
 .shell.shell.shell:has(> .reiter-links) > .hans-unten.hans-links.hans-spalte-zu > .hans-spalte-knopf {
   left: var(--reiter-breite, 172px);

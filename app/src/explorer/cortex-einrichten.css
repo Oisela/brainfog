@@ -75,7 +75,7 @@
   width: 64px;
   min-height: 24px;
   padding: 0 var(--s1);
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 .dialog.lektion-fenster button.cortex-start-weg {
   display: inline-grid;
@@ -90,7 +90,7 @@
 }
 .cortex-start-dazu {
   align-self: flex-start;
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 
 .cortex-start-genauer {
@@ -102,5 +102,5 @@
   flex: 1;
   min-width: 0;
   min-height: 26px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }

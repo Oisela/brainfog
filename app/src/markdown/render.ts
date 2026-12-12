@@ -58,7 +58,7 @@ function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen =
     throwOnError: werfen,
     // Errors (and refused commands) show their source in the muted theme color,
     // not KaTeX's default red.
-    errorColor: "var(--gedaempft)",
+    errorColor: "var(--muted)",
     strict: "ignore",
     trust: (ctx) => ctx.command === "\\htmlClass" && TRAUT[vertrauen](ctx.class),
     macros: { ...MAKROS },

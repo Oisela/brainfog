@@ -128,7 +128,7 @@ button.cortex-stufe {
 .cortex-wochentage .minuten-feld input {
   width: 3.4em;
   min-height: 28px;
-  padding: 0 6px;
+  padding: 0 var(--s2);
   font-size: var(--t-s);
   text-align: center;
 }

@@ -520,7 +520,7 @@
 .hans-schritte-platz .brett-schritte button {
   min-height: 0;
   padding: var(--s-fein) var(--s2);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 /* Back and on are the arrows of the JSX (BrettAbspielen.tsx, `ImTutor`). */
 .hans-schritte-platz .brett-schritte > .schritt-pfeil {
@@ -581,7 +581,7 @@
 .hans-zahnrad {
   gap: var(--s2);
   padding: var(--s2) var(--s3);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: var(--t-s);
   min-width: 22rem;
 }
@@ -600,7 +600,7 @@
   min-height: 0;
   height: 26px;
   padding: 0 var(--s1);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--t-s);
 }
 .modellwahl-fehler {
@@ -644,7 +644,7 @@
   width: 26px;
   height: 26px;
   list-style: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--muted);
   cursor: pointer;
 }
@@ -666,7 +666,7 @@
   white-space: nowrap;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .hans-guthaben-liste a {
   grid-column: 1 / -1;
@@ -713,7 +713,7 @@
   padding: var(--s1) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   white-space: nowrap;
 }
 /* The tail of the bubble points at his beak. */
@@ -1373,7 +1373,7 @@
   transform: scale(1.2);
 }
 .hans-kachel-punkt.loesung {
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 .hans-kachel-punkt.aktiv {
   height: 18px;

@@ -117,7 +117,7 @@
   text-align: center;
   padding: var(--brett-abstand);
   border: 1.5px dashed var(--rule);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: repeating-linear-gradient(135deg, transparent 0 10px, var(--faint) 10px 20px);
   color: var(--muted);
   font-size: var(--brett-schrift-notiz, var(--t-s));

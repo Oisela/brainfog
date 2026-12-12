@@ -9,7 +9,7 @@
 .kette-zeichen {
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   font-weight: 700;
   display: inline-flex;

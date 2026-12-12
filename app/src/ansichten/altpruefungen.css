@@ -17,7 +17,7 @@
   font-family: var(--sans);
   font-size: var(--t-s);
   line-height: var(--lh-s);
-  color: var(--gedaempft);
+  color: var(--muted);
   margin: 0;
 }
 .pruefung-einschaetzung {
@@ -49,7 +49,7 @@
 }
 .ausblick-stufe {
   display: inline-flex;
-  gap: 3px;
+  gap: var(--s1);
 }
 .ausblick-stufe i {
   width: 8px;
@@ -80,8 +80,8 @@
 }
 .ki-kasten,
 .mini-frage {
-  border: 1px solid var(--rand);
-  border-radius: var(--r2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
   padding: var(--s3);
 }
 .ki-aktionen,
@@ -154,21 +154,21 @@
 .heat-balken {
   display: block;
   height: var(--s2);
-  border-radius: var(--r1);
-  background: var(--stufe-offen);
+  border-radius: var(--r-sm);
+  background: var(--faint);
   overflow: hidden;
 }
 .heat-fuellung {
   display: block;
   height: 100%;
-  background: var(--stufe-h);
+  background: var(--st2);
 }
 .heat-zeile.ohne .heat-fuellung {
-  background: var(--gedaempft);
+  background: var(--muted);
   opacity: 0.5;
 }
 .heat-zeile.ohne .heat-name {
-  color: var(--gedaempft);
+  color: var(--muted);
 }
 .vorschlag {
   display: flex;
@@ -176,7 +176,7 @@
   align-items: center;
   gap: var(--s2);
   background: var(--neu);
-  border-radius: var(--r2);
+  border-radius: var(--r-sm);
   padding: var(--s2) var(--s3);
 }
 .vorschlag span {
@@ -204,7 +204,7 @@
 .marke {
   font-family: var(--mono);
   font-size: var(--t-xs);
-  border: 1px solid var(--rand);
+  border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
 }

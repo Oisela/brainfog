@@ -79,7 +79,7 @@
   margin-left: calc(-1 * var(--s2));
   padding: 0 0.3em;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
   font-size: var(--t-s, 0.8em);
@@ -254,7 +254,7 @@ span.kopf-lauf > .kopf-knopf:hover {
   right: var(--s3);
   z-index: var(--z-schwebend);
   background: var(--sheet);
-  color: var(--gedaempft);
+  color: var(--muted);
   border-color: var(--rule);
 }
 
@@ -280,11 +280,11 @@ span.kopf-lauf > .kopf-knopf:hover {
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-entwicklung);
-  padding: 3px 14px;
+  padding: var(--s1) var(--s4);
   border-radius: 0 0 var(--r-xs) var(--r-xs);
   background: #b3261e;
   color: white;
-  font: 700 12px/1.4 system-ui, sans-serif;
+  font: 700 var(--t-xs) / var(--lh-xs) var(--sans);
   letter-spacing: 0.04em;
   pointer-events: none;
 }
@@ -327,7 +327,7 @@ body:has(.testvault-streifen) .live-marke {
   gap: var(--s2);
   margin: var(--s2) 0 0;
   padding: 0 var(--s2);
-  color: var(--gedaempft);
+  color: var(--muted);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
   min-width: 0;
@@ -382,7 +382,7 @@ body:has(.testvault-streifen) .live-marke {
   margin-left: var(--s1);
   padding: 0 0.5em;
   border: 1px solid currentColor;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: none;
   color: inherit;
   font: inherit;
@@ -408,7 +408,7 @@ body:has(.testvault-streifen) .live-marke {
 .kopfzeile > .kopf-symbol {
   align-self: center;
   margin-right: var(--s2);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 /* Hover marks only the line below, never one above (the base button's hover border lit both). */
 .ort:hover,

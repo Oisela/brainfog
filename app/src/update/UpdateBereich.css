@@ -97,7 +97,7 @@
   border: 2px solid var(--bad);
   border-radius: var(--r-md);
   padding: var(--s4);
-  box-shadow: 0 8px 32px color-mix(in srgb, black 25%, transparent);
+  box-shadow: var(--schatten-menue);
 }
 .start-hinweis > * + * {
   margin-top: var(--s3);

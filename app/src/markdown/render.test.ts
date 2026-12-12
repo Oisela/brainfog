@@ -101,7 +101,7 @@ describe("Formeln", () => {
     // Unknown commands and parse errors both show their source in the muted color.
     for (const quelle of ["$\\unbekannt{x}$", "$\\frac{1}{$", "$$\\begin{foo}$$"]) {
       const html = renderMarkdown(quelle);
-      expect(html, quelle).toContain("var(--gedaempft)");
+      expect(html, quelle).toContain("var(--muted)");
     }
     expect(renderMarkdown("$\\unbekannt{x}$")).toContain("\\unbekannt");
   });

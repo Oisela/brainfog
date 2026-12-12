@@ -85,7 +85,7 @@
   }
 }
 .home-rechts :is(input, select, textarea) {
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 .home-karte-kopf {
   display: flex;
@@ -169,7 +169,7 @@
   background: var(--due);
 }
 .home-fest li.pruefung::before {
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--ink);
 }
 .home-faecher {
@@ -270,7 +270,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s1) var(--s2);
-  padding: 3px 0;
+  padding: var(--s1) 0;
   min-width: 0;
 }
 .home-liste li > button,
@@ -345,18 +345,18 @@
   min-width: 26px;
   min-height: 26px;
   padding: 0;
-  border-radius: 4px;
-  font-size: 16px;
+  border-radius: var(--r-xs);
+  font-size: var(--t-m);
   line-height: 1;
 }
 .home-kal-gitter {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: var(--s1);
 }
 .home-kal-wt {
   text-align: center;
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--muted);
   padding-bottom: var(--s-fein);
 }
@@ -372,9 +372,9 @@
   line-height: 1;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: none;
-  font-size: 12px;
+  font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -521,7 +521,7 @@ button.home-kal-tag:hover {
 }
 .home-pruefungen li {
   padding: var(--s2) var(--s2);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border-bottom: 1px solid var(--faint);
 }
 .home-pruefungen li:hover {

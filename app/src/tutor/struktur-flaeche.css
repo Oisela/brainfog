@@ -55,18 +55,49 @@
   flex-wrap: wrap;
 }
 
-.sf-tab,
+.sf-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h);
+  min-width: 0;
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.sf-tab:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.sf-tab.aktiv {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .sf-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.25rem;
-  min-height: 0;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
   min-width: 0;
-  height: 25px;
-  padding: 0 0.5625rem;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--rule);
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--t-xs);
@@ -77,18 +108,17 @@
   box-sizing: border-box;
 }
 
-.sf-tab:hover,
 .sf-btn:hover {
-  border-color: var(--rule-stark);
+  border-color: var(--muted);
   background: var(--faint);
 }
 
-.sf-tab.aktiv,
 .sf-btn.aktiv,
 .sf-btn.primaer {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+  font-weight: 600;
 }
 
 .sf-koerper {

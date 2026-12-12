@@ -723,7 +723,7 @@ button.plan-schritt:hover {
 /* LK7: the goal of the sketch above the dots; wraps on a narrow window. */
 .lektion-ziel {
   margin: var(--s2) 0 0;
-  color: var(--text);
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 /* „Übung starten“ (7. 12.): the chosen sheet first, plain, on its own ground; the list below is optional. */

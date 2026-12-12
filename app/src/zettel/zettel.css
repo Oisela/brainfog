@@ -129,7 +129,7 @@
   position: absolute;
   pointer-events: none;
   border-left: 5px solid var(--farbe-skript);
-  border-radius: 12px 0 0 12px;
+  border-radius: var(--r-md) 0 0 var(--r-md);
 }
 .zettel-antwort-nr {
   position: absolute;

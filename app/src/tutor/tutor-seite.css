@@ -176,7 +176,7 @@
   width: 100%;
   min-width: 0;
   border: 1px solid var(--accent);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--sheet);
 }
 
@@ -257,7 +257,7 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
   bottom: 100%;
   border-bottom: 0;
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
 }
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .hans-karte:not(.hans-start)) .hans-leiste {
   border-radius: 0 0 20px 20px;
@@ -783,7 +783,7 @@
 .wb-pdf .pdf-leiste {
   flex-wrap: wrap;
   gap: var(--s-fein);
-  padding: 3px var(--s2);
+  padding: var(--s1) var(--s2);
   background: var(--faint);
   position: relative;
 }
@@ -794,7 +794,7 @@
   height: 26px;
   padding: 0 var(--s1);
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   box-shadow: none;
   color: var(--muted);
@@ -850,7 +850,7 @@
   max-width: calc(100% - 2 * var(--s2));
   margin-top: var(--s-fein);
   padding: var(--s-fein) var(--s2);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ink);
   color: var(--paper);
   font-size: var(--t-xs);
@@ -879,7 +879,7 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
-  box-shadow: 0 6px 24px color-mix(in srgb, black 12%, transparent);
+  box-shadow: var(--schatten-menue);
 }
 .wb-kopf-menue button {
   display: flex;
@@ -972,7 +972,7 @@
   padding: var(--s-fein) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 .wb-kopf-rechts .wb-kopf-aufraeumen .brett-wort {
   display: none;
@@ -1027,7 +1027,7 @@
 }
 /* The menu at the plus: every field round. */
 .wb-kopf-menue {
-  border-radius: 1.2rem;
+  border-radius: var(--r-md);
 }
 .wb-kopf-menue button,
 .wb-kopf-menue .wb-kopf-menue-breit {
@@ -1047,7 +1047,7 @@
 .dialog.wb-uebersicht {
   gap: var(--s3);
   width: min(560px, calc(100vw - 2 * var(--s6)));
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .wb-uebersicht-kopf {
   justify-content: center;
@@ -1080,7 +1080,7 @@
   min-height: 0;
   max-width: none;
   padding: var(--s2) var(--s3);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1117,7 +1117,7 @@
   min-height: var(--knopf-h-klein);
   padding: var(--s1) var(--s2);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   text-align: left;
 }
 .wb-reihe-name[aria-expanded="true"] {
@@ -1142,7 +1142,7 @@
   min-height: 0;
   padding: 0 var(--s2);
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--muted);
   font-size: var(--t-xs);
 }
@@ -1165,7 +1165,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--s-fein) var(--s1);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .wb-uebersicht .wb-kachel-gruppe:hover {
   background: var(--faint);
@@ -1180,9 +1180,9 @@
   gap: var(--s3);
   width: auto;
   min-height: 28px;
-  padding: 3px var(--s2);
+  padding: var(--s1) var(--s2);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: none;
 }
 .wb-uebersicht .wb-kachel[aria-current="true"] {
@@ -1202,7 +1202,7 @@
   flex: none;
   min-height: 0;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--s2);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1219,7 +1219,7 @@
 .wb-kopf-menue,
 .wb-kopf-menue button,
 .wb-kopf-menue .wb-kopf-menue-breit {
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 /* The view controls in the head: symbols, as small as the tools. */
 .brett-steuerung .symbol {

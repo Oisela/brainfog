@@ -202,7 +202,7 @@
 .brett-verbindung-text {
   background: var(--paper);
   padding: 0 var(--brett-luft);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 /* Above the middle of a flat arrow, beside a steep one (test Z1: the label lay on the arrow). The
    label of a connection has its corner from `beschriftung` (geometrie.ts). */

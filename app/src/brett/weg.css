@@ -23,7 +23,7 @@
   justify-content: center;
   box-sizing: border-box;
   border: 2px dashed var(--rule-stark);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   /* T6l: a tile still to come is grey underneath, not only dashed, so what comes shows at once. */
   background: color-mix(in srgb, var(--muted) 14%, transparent);
   color: var(--muted);
@@ -36,7 +36,7 @@
 .weg-blass {
   position: absolute;
   background: color-mix(in srgb, var(--paper) 45%, transparent);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   pointer-events: none;
 }
 /* UI1: the row above a tile of the way: number, title, exam mark. It sits in the gap above the
@@ -120,7 +120,7 @@
 .weg-pruefung {
   flex: none;
   padding: 0 var(--s1);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -128,7 +128,7 @@
 .weg-eingefuegt {
   flex: none;
   padding: 0 var(--s1);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   color: var(--muted);

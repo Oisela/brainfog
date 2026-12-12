@@ -187,8 +187,9 @@
      and secondary buttons differ by color only). Compact toolbar controls use --knopf-h-klein. */
   --knopf-h: 32px;
   --knopf-h-klein: 28px;
-  /* Shared subtle elevation for floating menus and popovers only (cards stay flat). */
-  --schatten-menue: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
+  /* Shared subtle elevation for floating menus and popovers only (cards stay flat).
+     Uses black instead of --ink so dark mode never gets a white glow. */
+  --schatten-menue: 0 6px 20px color-mix(in srgb, black 16%, transparent);
 
   /* Corners as on the whiteboard's tools (4. 12.): 6 px for
      controls and cells, 8 px for cards and dialogs, 4 px for small marks and squares. Round only
@@ -298,6 +299,7 @@
   --papier-bild: radial-gradient(rgb(230 232 234 / 0.07) 0.7px, transparent 1px);
   --papier-mass: 22px 22px;
   --tinte-schatten: rgb(0 0 0 / 0.3);
+  --schatten-menue: 0 8px 24px color-mix(in srgb, black 45%, transparent);
   --logo-grund: #0f1113;
 }
 

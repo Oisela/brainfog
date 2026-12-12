@@ -286,7 +286,7 @@
   position: relative;
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--rule-stark);
   overflow: hidden;
   flex: none;
@@ -938,7 +938,7 @@
   padding: var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
-  background: var(--bg);
+  background: var(--paper);
   color: var(--ink);
   font-family: inherit;
   font-size: var(--t-m);
@@ -977,7 +977,7 @@ select.idee-status-wahl {
   padding: var(--s-fein) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
-  background: var(--bg);
+  background: var(--paper);
   color: var(--ink);
   font-size: var(--t-s);
   cursor: pointer;
@@ -1114,7 +1114,7 @@ select.idee-status-wahl {
 
 /* Guthaben (Bau › Stand): one block per provider, a quiet small heading, no frame. */
 .guthaben-anbieter h4 {
-  margin: var(--abstand-2, 0.75rem) 0 var(--abstand-1, 0.25rem);
+  margin: var(--s3) 0 var(--s1);
   font-size: 0.85em;
   font-weight: 600;
   color: var(--text-gedaempft, inherit);
