@@ -21,6 +21,7 @@ import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
 import { tauriBrettApi } from "./api";
 import { tutorWartet } from "./wartet";
 import { messen, messenApi } from "./messen/messen";
+import "./messen/messen.css";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
@@ -380,13 +381,15 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       schreibt: 0,
       aktionen: [],
     });
-    // NO7: the core decides whether this run measures; his answers reach the tutor through the Zettel.
+    // NO7 / #1950: MC/Feynman measurement runs strictly before lessons, never before exercises.
     if (schluessel) {
       messen.weg(schluessel);
-      void messenApi.fragen(was === "Lektion" ? "lektion" : "uebung", wunsch).then(
-        (m) => m && aktuell() && messen.frage(schluessel, neu, m),
-        () => {},
-      );
+      if (was === "Lektion") {
+        void messenApi.fragen("lektion", wunsch).then(
+          (m) => m && aktuell() && messen.frage(schluessel, neu, m),
+          () => {},
+        );
+      }
     }
     try {
       const v = await (runde.current = api.vorbereiten(
@@ -753,7 +756,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     plan: {
                       ...lauf.v.plan,
                       fragen: lauf.v.plan.fragen?.map(
-                        ({ gewaehlt: _, weiss_nicht: __, ...f }) => f,
+                        ({ gewaehlt: _, weiss_nicht: __, geraten: ___, ...f }) => f,
                       ),
                     },
                   }
@@ -820,6 +823,20 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 ? { ...f, weiss_nicht: true }
                 : { ...f, gewaehlt: Number(w) },
           ),
+        },
+      },
+    });
+  // #1930 (MC1829): after a right pick, let the learner mark it as guessed/unsure so it won't count as `sitzt`.
+  const toggleGeraten = (i: number) =>
+    v &&
+    fragen[i].gewaehlt === fragen[i].richtig &&
+    setLauf({
+      art: "bereit",
+      v: {
+        ...v,
+        plan: {
+          ...v.plan,
+          fragen: fragen.map((f, j) => (j !== i ? f : { ...f, geraten: !f.geraten })),
         },
       },
     });
@@ -1027,7 +1044,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
                   {v?.plan.skizze?.ziel && (
                     <p className="lektion-ziel">
-                      Am Ende kannst du: <b>{v.plan.skizze.ziel}</b>
+                      Am Ende kannst du:{" "}
+                      <b>
+                        <Text text={v.plan.skizze.ziel} />
+                      </b>
                     </p>
                   )}
                   {messenHinweis && (
@@ -1158,14 +1178,28 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                             onWahl={(w) => waehle(i, w)}
                           />
                           {(f.gewaehlt !== undefined || f.weiss_nicht) && (
-                            <p className="gedaempft">
+                            <p className="gedaempft lektion-frage-rueckmeldung">
                               {f.weiss_nicht ? (
                                 <>
                                   Richtig ist:{" "}
                                   <Text text={f.optionen[f.richtig]} />
                                 </>
                               ) : f.gewaehlt === f.richtig ? (
-                                "✓ Stimmt."
+                                <>
+                                  <span>
+                                    {f.geraten
+                                      ? "? Unsicher – wird mit erklärt."
+                                      : "✓ Stimmt."}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className={`messen-unsicher-knopf${f.geraten ? " aktiv" : ""}`}
+                                    aria-pressed={!!f.geraten}
+                                    onClick={() => toggleGeraten(i)}
+                                  >
+                                    War geraten / Unsicher
+                                  </button>
+                                </>
                               ) : (
                                 <>
                                   ✗ Richtig ist:{" "}

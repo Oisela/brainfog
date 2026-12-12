@@ -3857,22 +3857,34 @@ fn vorbereiten_names_prio1_hauptskriptum_with_1to1_notation_and_given_source_rul
     );
 }
 
-/// UE3 / UG1828: tasks whose prior-knowledge check questions were all answered right are recorded
-/// in `wb_plan.sitzen` (keeping all calculation sub-tasks), and when the learner explicitly chose
-/// „Erst Theorie“, theory is NOT silently skipped — it stays offered as a compact refresher.
+/// UE3 / UG1828: if a plan carries `sitzen` steps, `beginne` keeps all calculation sub-tasks,
+/// and when the learner explicitly chose „Erst Theorie“, theory is NOT silently skipped — it stays
+/// offered as a compact refresher.
 #[test]
 fn beginne_records_sitzen_from_prior_knowledge_without_skipping_erst_theorie() {
     let (_d, _drive, v, blatt) = vault();
     let w = wunsch(&blatt, true, true);
-    let plan_text = format!(
-        "{PLAN}\nF1: Was ist konstant bei isotherm? | Temperatur | Druck | Volumen\n\
-         F2: Was ist Carnot? | Maximaler Wirkungsgrad | Null | Unendlich\n"
-    );
-    let mut p = plan_fuer(&v, &w, &plan_text).unwrap();
-    assert_eq!(p.fragen.len(), 2);
-    // Task 1 answered right, task 2 wrong.
-    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
-    p.fragen[1].gewaehlt = Some((p.fragen[1].richtig + 1) % p.fragen[1].optionen.len());
+    let mut p = plan_fuer(&v, &w, PLAN).unwrap();
+    p.fragen = vec![
+        plan::EinstiegFrage {
+            schritt: 0,
+            text: "Was ist konstant bei isotherm?".into(),
+            optionen: vec!["Temperatur".into(), "Druck".into()],
+            richtig: 0,
+            gewaehlt: Some(0),
+            weiss_nicht: false,
+            geraten: false,
+        },
+        plan::EinstiegFrage {
+            schritt: 1,
+            text: "Was ist Carnot?".into(),
+            optionen: vec!["Maximaler Wirkungsgrad".into(), "Null".into()],
+            richtig: 0,
+            gewaehlt: Some(1),
+            weiss_nicht: false,
+            geraten: false,
+        },
+    ];
 
     let b = beginne(&v, &w, &p, um()).unwrap();
     let brett = b.kopf.id.as_str();
@@ -3895,20 +3907,28 @@ fn beginne_records_sitzen_from_prior_knowledge_without_skipping_erst_theorie() {
     );
 }
 
-/// UG1828: even when task 0's prior-knowledge question was answered right (`sitzen`), a prepared
-/// theory tile (`wb_abschnitt`) is still laid and played before the solution sheet.
+/// UG1828: even when task 0 is in `sitzen`, a prepared theory tile (`wb_abschnitt`) is still laid
+/// and played before the solution sheet.
 #[test]
 fn vorbereitete_theorie_still_plays_when_sitzen_contains_task() {
     let (_d, _drive, v, blatt) = vault();
     let w = wunsch(&blatt, true, true);
-    let plan_mit_frage = format!(
-        "{PLAN}\nF1: Was ist konstant bei isotherm? | Temperatur | Druck | Volumen\n\
+    let plan_mit_loesung = format!(
+        "{PLAN}\n\
          ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
          {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
            \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
     );
-    let mut p = plan_fuer(&v, &w, &plan_mit_frage).unwrap();
-    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
+    let mut p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    p.fragen = vec![plan::EinstiegFrage {
+        schritt: 0,
+        text: "Was ist konstant bei isotherm?".into(),
+        optionen: vec!["Temperatur".into(), "Druck".into()],
+        richtig: 0,
+        gewaehlt: Some(0),
+        weiss_nicht: false,
+        geraten: false,
+    }];
     let b = beginne(&v, &w, &p, um()).unwrap();
     let brett = b.kopf.id.as_str();
     assert_eq!(plan::lauf(&v, brett).unwrap().unwrap().sitzen, vec![0]);
@@ -4427,4 +4447,46 @@ fn zeile_angesagt_uncovers_equivalent_solution_with_notation_or_tutor_confirmati
     );
     weiter(&v, brett, um()).unwrap();
     assert!(teilaufgaben(&v, brett).unwrap()[0].fertig);
+}
+
+/// #1950 & #1952: exercises never ask upfront MC prior-knowledge questions (neither direct nor
+/// theory-first), drop hallucinated `F<nr>:` lines in `plan_fuer`, and never instruct the tutor to
+/// open with „auf dem neuen Whiteboard“.
+#[test]
+fn exercise_never_uses_upfront_mc_or_whiteboard_opening() {
+    let (_d, _drive, v, blatt) = vault();
+    for theorie_zuerst in [false, true] {
+        let w = wunsch(&blatt, theorie_zuerst, true);
+        let vor = vorbereiten(&v, &w).unwrap();
+        assert!(
+            !vor.auftrag.contains("Vorwissen-Fragen"),
+            "exercise preparation must never ask for MC questions (theorie_zuerst={theorie_zuerst}): {}",
+            vor.auftrag
+        );
+        assert!(
+            !vor.auftrag.contains("Whiteboard"),
+            "exercise preparation must not mention Whiteboard: {}",
+            vor.auftrag
+        );
+    }
+
+    let w_direkt = wunsch(&blatt, false, true);
+    let mit_mc = format!("{PLAN}\nF1: Was ist <n|E|n> im Fock-Zustand? | 0 | n | 1\n");
+    let p = plan_fuer(&v, &w_direkt, &mit_mc).unwrap();
+    assert!(
+        p.fragen.is_empty(),
+        "exercise plan_fuer must drop F-lines: {:?}",
+        p.fragen
+    );
+
+    let b = beginne(&v, &w_direkt, &p, um()).unwrap();
+    let start = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        !start.contains("auf dem neuen Whiteboard"),
+        "exercise Go prompt must not say 'auf dem neuen Whiteboard': {start}"
+    );
+    assert!(
+        start.contains("Lösungsblatt") && start.contains("Theorie-Spalte"),
+        "exercise Go prompt must name Lösungsblatt / Theorie-Spalte / Kachel / Tafel: {start}"
+    );
 }

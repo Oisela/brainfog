@@ -595,6 +595,76 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     ).toEqual([{ ...fragen[0], weiss_nicht: true }, fragen[1]]);
   });
 
+  it("renders LaTeX in skizze.ziel via KaTeX and offers „War geraten / Unsicher“ on right MC answers (#1930)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    const fragen = [
+      {
+        schritt: 0,
+        text: "Wie lautet die Lagrange-Funktion?",
+        optionen: ["$L = T - V$", "$L = T + V$"],
+        richtig: 0,
+      },
+      {
+        schritt: 1,
+        text: "Wofür steht $\\lambda$?",
+        optionen: ["Energie", "Lagrange-Multiplikator"],
+        richtig: 1,
+      },
+    ];
+    befehle.tutor_lektion_vorbereiten = () => ({
+      plan: {
+        titel: "Lagrange",
+        schritte: [{ titel: "Wirkungsprinzip" }, { titel: "Zwangsbedingungen" }],
+        skizze: {
+          ziel: "Zwangsbedingungen mit $\\lambda$ oder generalisierten Koordinaten einbauen.",
+          rollen: [],
+        },
+        fragen,
+      },
+      gelesen: [],
+      antwort: ergebnis("…"),
+      chat: "C1",
+    });
+    befehle.tutor_lektion_go = () => Promise.reject("nein");
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await klick("Los");
+
+    // LaTeX in skizze.ziel renders via KaTeX instead of raw `$\lambda$`.
+    const ziel = document.querySelector(".lektion-ziel")!;
+    expect(ziel.querySelector(".katex")).not.toBeNull();
+    expect(ziel.textContent).not.toContain("$\\lambda$");
+
+    const wahl = (frage: number, i: number) =>
+      act(async () =>
+        [...document.querySelectorAll<HTMLInputElement>(`input[name="frage-${frage}"]`)][i].click(),
+      );
+
+    // Wrong pick on Q2: no „War geraten / Unsicher“ button.
+    await wahl(1, 0);
+    expect(document.querySelectorAll(".messen-unsicher-knopf")).toHaveLength(0);
+
+    // Right pick on Q1: „War geraten / Unsicher“ appears and toggles `geraten: true`.
+    await wahl(0, 0);
+    const knopf = document.querySelector<HTMLButtonElement>(".messen-unsicher-knopf");
+    expect(knopf?.textContent).toBe("War geraten / Unsicher");
+    expect(knopf?.getAttribute("aria-pressed")).toBe("false");
+    expect(document.body.textContent).toContain("✓ Stimmt.");
+
+    await act(async () => knopf!.click());
+    expect(knopf?.getAttribute("aria-pressed")).toBe("true");
+    expect(knopf?.className).toContain("aktiv");
+    expect(document.body.textContent).toContain("? Unsicher – wird mit erklärt.");
+
+    await klick("Go");
+    expect((aufrufe("tutor_lektion_go")[0].plan as { fragen: unknown }).fragen).toEqual([
+      { ...fragen[0], gewaehlt: 0, geraten: true },
+      { ...fragen[1], gewaehlt: 0 },
+    ]);
+  });
+
   it("shows each source's line the moment the core has read it, before Bereit (K4b, design „Er arbeitet“)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",

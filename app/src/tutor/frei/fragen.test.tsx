@@ -159,6 +159,31 @@ describe("Fragen im Tutor-Fenster (0.7, A4)", () => {
     expect(box.querySelector('[data-testid="frage-offen"]')).toBeNull();
   });
 
+  it("does not duplicate normal tutor chat messages into IN EIGENEN WORTEN (#1929)", async () => {
+    verlauf = [BLOCK, { art: "wb_frage_offen", brett: "B1", frage: "E1", form: "eigene_worte", text: "Begründe die Niveauabstoßung.", punkte: ["Kopplung", "Abstand"] }];
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Störungstheorie" });
+    let frage: string | null = null;
+    const z = freiSteuerung.zustand();
+    vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => ({ ...z, frage }));
+    await act(async () => root.render(<FragenImFenster ansicht="tutor" />));
+    expect(box.querySelector(".frage-kopf")?.textContent).toBe("In eigenen Worten0 von 2");
+
+    // Normal chat/sketch requests sent via „oder schreib hier …“ must stay in the main chat only.
+    frage = "Zeichne mir bitte kurz auf der Tafel eine Skizze zur Niveauabstoßung.";
+    await act(async () => root.render(<FragenImFenster ansicht="tutor" />));
+    frage = "Warum ist die Energiekorrektur zweiter Ordnung negativ?";
+    await act(async () => root.render(<FragenImFenster ansicht="tutor" />));
+    expect(box.querySelectorAll(".frage-du")).toHaveLength(0);
+    expect(box.textContent).not.toContain("Zeichne mir bitte");
+    expect(box.textContent).not.toContain("Energiekorrektur");
+
+    // Evaluated points still fill the box as intended.
+    verlauf = [...verlauf, { art: "wb_frage_bewertet", brett: "B1", frage: "E1", urteil: "allein", punkt: 0, text: "Off-Diagonalelemente koppeln" }];
+    await gewachsen();
+    expect(box.querySelector(".frage-kopf")?.textContent).toBe("In eigenen Worten1 von 2");
+    expect(box.querySelector(".frage-punkt.voll")?.textContent).toBe("Off-Diagonalelemente koppeln");
+  });
+
   it("keeps what he sends while a question stands as its transcript, not what asked it (test point 28)", async () => {
     verlauf = [BLOCK, { art: "wb_frage_offen", brett: "B1", frage: "W1", form: "was_waere_wenn", text: "Und wenn die Ladung negativ ist?" }];
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Wellen" });
