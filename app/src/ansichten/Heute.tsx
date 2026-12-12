@@ -234,7 +234,7 @@ export function Heute() {
     return (
       <Checkin
         key={testTag.seq}
-        datum={heuteText(uhr)}
+        datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
         onFertig={() => {
           schliesseTestTag();
@@ -248,7 +248,7 @@ export function Heute() {
     return (
       <Checkout
         key={testTag.seq}
-        datum={heuteText(uhr)}
+        datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
         onAbbrechen={schliesseTestTag}
         onFertig={() => {
@@ -263,7 +263,7 @@ export function Heute() {
   if (abendOffen) {
     return (
       <Checkout
-        datum={heuteText(uhr)}
+        datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
         onAbbrechen={() => setAbendOffen(false)}
         onFertig={() => {
@@ -276,7 +276,7 @@ export function Heute() {
   if (heute?.checkin_faellig) {
     return (
       <Checkin
-        datum={heuteText(uhr)}
+        datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
         // Read anew: the core now holds the chosen day.
         onFertig={() => void heuteLaden().then(setHeute, () => {})}

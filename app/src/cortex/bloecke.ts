@@ -13,6 +13,17 @@ export const KAESTCHEN_WORT: Record<Kaestchen, string> = {
   offen: "offen",
 };
 
+const KAESTCHEN_WORT_EN: Record<Kaestchen, string> = {
+  sitzt: "solid (solo)",
+  mit_hilfe: "with help",
+  diese_woche: "planned this week",
+  offen: "open",
+};
+
+export function kaestchenWort(k: Kaestchen, sprache: AppSprache = "de"): string {
+  return sprache === "en" ? KAESTCHEN_WORT_EN[k] : KAESTCHEN_WORT[k];
+}
+
 /** "3 von 21 Themen sitzen". */
 export function sitzenText(bloecke: readonly Pick<ThemenBlock, "kaestchen">[], sprache: AppSprache = "de"): string {
   const n = bloecke.filter((b) => b.kaestchen === "sitzt").length;
@@ -29,8 +40,9 @@ export function alleinText(aufgaben: readonly Pick<BlockAufgabe, "zweck" | "stan
 }
 
 /** "Skript S. 12–18", or the title of a section without pages. */
-export function skriptText(a: Pick<LeseAbschnitt, "quelle" | "seiten" | "titel">): string {
-  return a.seiten ? `${a.quelle ?? "Skript"} S. ${a.seiten}` : a.titel;
+export function skriptText(a: Pick<LeseAbschnitt, "quelle" | "seiten" | "titel">, sprache: AppSprache = "de"): string {
+  if (!a.seiten) return a.titel;
+  return sprache === "en" ? `${a.quelle ?? "Notes"} p. ${a.seiten}` : `${a.quelle ?? "Skript"} S. ${a.seiten}`;
 }
 
 /** The sheets behind a topic's tasks, once each: id and title ("Blatt 2, 2.1" gives "Blatt 2"). */

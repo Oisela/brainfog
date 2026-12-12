@@ -11,6 +11,7 @@ import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
 import type { PlanSeiteDaten } from "../tag/planApi";
 import { lektionFenster } from "../brett/lektion";
 import { inTagen } from "../tag/Home";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { VaultContext } from "../vault";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { Heute, VERGESSEN_FRAGE } from "./Heute";
@@ -826,5 +827,32 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
     delete zustand.ziele["P-2"];
     await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
     expect(geoeffnet).toEqual([{ fach: "F-T3" }]);
+  });
+
+  it("passes the English date to Checkin and Checkout when appSprache is en (AT1731)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 12, 10, 0, 0));
+    setzeAppSprache("en");
+    try {
+      basisZustand();
+      zustand.heute!.checkin_faellig = true;
+      await zeige();
+      expect(wurzel.textContent).toContain("Saturday, December 12");
+      expect(wurzel.textContent).not.toContain("Samstag, 12. Dezember");
+
+      await act(async () => root?.unmount());
+      root = null;
+      wurzel.remove();
+
+      basisZustand();
+      await zeige();
+      await act(async () => abschnitt("schluss-fuer-heute").click());
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("Saturday, December 12");
+      expect(wurzel.textContent).not.toContain("Samstag, 12. Dezember");
+    } finally {
+      setzeAppSprache("de");
+      vi.useRealTimers();
+    }
   });
 });

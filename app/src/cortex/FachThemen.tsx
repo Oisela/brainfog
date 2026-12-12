@@ -3,12 +3,13 @@ import type { FachZeile } from "../api";
 import { datumText, kapitelVon, themaNummer } from "../ansichten/faecher-darstellung";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
 import { Haken, Kreis } from "../design/Tinte";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import type { LernZiel } from "../layout/navigation";
 import { inTagen } from "../tag/Home";
 import { tauriTagApi } from "../tag/api";
 import { tageText } from "../tag/teile";
 import type { Frist } from "../../../typen/Frist";
-import { alleinText, blaetterVon, KAESTCHEN_WORT, skriptText } from "./bloecke";
+import { alleinText, blaetterVon, kaestchenWort, skriptText } from "./bloecke";
 import { fristenLaden, type BlockAufgabe, type Kaestchen, type ThemenBlock } from "./fachApi";
 import "./fach.css";
 
@@ -28,11 +29,12 @@ export function KaestchenReihe({
   klein?: boolean;
   onThema?: (id: string) => void;
 }) {
+  const [sprache] = useAppSprache();
   return (
     <div className={klein ? "kq klein" : "kq"} aria-hidden={klein || undefined}>
       {kapitelVon(bloecke).map((k) => (
         <div className="kap" key={k.schluessel}>
-          {!klein && <span className="klein gedaempft">{k.nr !== null ? `Kap. ${k.nr}` : k.titel}</span>}
+          {!klein && <span className="klein gedaempft">{k.nr !== null ? (sprache === "en" ? `Ch. ${k.nr}` : `Kap. ${k.nr}`) : k.titel}</span>}
           <div className="qs">
             {k.themen.map((b) =>
               klein ? (
@@ -42,7 +44,7 @@ export function KaestchenReihe({
                   key={b.id}
                   className={`q ${b.kaestchen}`}
                   data-testid="kaestchen"
-                  aria-label={`${b.titel}: ${KAESTCHEN_WORT[b.kaestchen]}`}
+                  aria-label={`${b.titel}: ${kaestchenWort(b.kaestchen, sprache)}`}
                   onClick={() => onThema?.(b.id)}
                 >
                   {b.nr ?? ""}
@@ -58,7 +60,9 @@ export function KaestchenReihe({
 
 /** The line under the title and the subject's deadlines (0.8.20, S4: "Fristen des Fachs oben"). */
 export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: number }) {
-  const [woche, setWoche] = useState<string | null>(null);
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const [woche, setWoche] = useState<{ ist: number; soll: number } | null>(null);
   const [fristen, setFristen] = useState<Frist[]>([]);
   const [stand, setStand] = useState(0);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -69,7 +73,7 @@ export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: num
     tauriTagApi.woche().then(
       (w) => {
         const f = w?.faecher.find((x) => x.fach === fach.id);
-        if (lebt) setWoche(f ? `diese Woche ${tageText(f.ist_lerntage, f.soll_lerntage)}` : null);
+        if (lebt) setWoche(f ? { ist: f.ist_lerntage, soll: f.soll_lerntage } : null);
       },
       () => {},
     );
@@ -92,18 +96,19 @@ export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: num
     }
   }
 
+  const wocheText = woche ? `${t("diese Woche", "this week")} ${tageText(woche.ist, woche.soll, sprache)}` : null;
   const zeile = [
     fach.termin && (fach.tage_bis ?? -1) >= 0 ? datumText(fach.termin) : null,
-    fach.tage_bis !== null && fach.tage_bis >= 0 ? `${fach.tage_bis} Tage` : null,
-    woche,
+    fach.tage_bis !== null && fach.tage_bis >= 0 ? t(`${fach.tage_bis} Tage`, `${fach.tage_bis} days`) : null,
+    wocheText,
     hilfsmittelText(fach.angaben?.hilfsmittel),
   ].filter(Boolean);
   return (
     <>
       {zeile.length > 0 && <p className="klein fach-zeile">{zeile.join(" · ")}</p>}
       {fristen.length > 0 && (
-        <section className="rahmen rahmen-frist fach-fristen" aria-label="Fristen" data-testid="fach-fristen">
-          <span className="klein gedaempft">Fristen</span>
+        <section className="rahmen rahmen-frist fach-fristen" aria-label={t("Fristen", "Deadlines")} data-testid="fach-fristen">
+          <span className="klein gedaempft">{t("Fristen", "Deadlines")}</span>
           <ul>
             {fristen.map((f) => (
               <li key={`${f.art}-${f.id}`}>
@@ -117,7 +122,7 @@ export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: num
                 <span className="klein gedaempft">
                   {" "}
                   · {datumText(f.tag)} · {inTagen(f.tage)}
-                  {f.gesamt !== null && ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig`}
+                  {f.gesamt !== null && t(` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig`, ` · ${f.fertig ?? 0} of ${f.gesamt} tasks done`)}
                 </span>
               </li>
             ))}
@@ -134,6 +139,8 @@ export function FachKopf({ fach, version = 0 }: { fach: FachZeile; version?: num
 }
 
 function Aufgabe({ a, onOeffne }: { a: BlockAufgabe; onOeffne: (a: BlockAufgabe) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const titel = (
     <button className="verweis" onClick={() => onOeffne(a)}>
       {a.titel}
@@ -143,7 +150,7 @@ function Aufgabe({ a, onOeffne }: { a: BlockAufgabe; onOeffne: (a: BlockAufgabe)
     const durch = a.stand !== "offen";
     return (
       <li>
-        <span className="z" aria-label={durch ? "durchgegangen" : "noch nicht durchgegangen"}>
+        <span className="z" aria-label={durch ? t("durchgegangen", "reviewed") : t("noch nicht durchgegangen", "not reviewed yet")}>
           {durch ? <Haken /> : <Kreis />}
         </span>
         {titel}
@@ -157,7 +164,10 @@ function Aufgabe({ a, onOeffne }: { a: BlockAufgabe; onOeffne: (a: BlockAufgabe)
       <span
         className="z2"
         role="img"
-        aria-label={`mit Hilfe ${hilfe ? "geschafft" : "offen"}, allein ${allein ? "geschafft" : "offen"}`}
+        aria-label={t(
+          `mit Hilfe ${hilfe ? "geschafft" : "offen"}, allein ${allein ? "geschafft" : "offen"}`,
+          `with help ${hilfe ? "done" : "open"}, solo ${allein ? "done" : "open"}`,
+        )}
       >
         <i className={hilfe ? "k voll" : "k"} />
         <i className={allein ? "k voll" : "k"} />
@@ -186,11 +196,14 @@ function Block({
   onLesen: () => void;
   onKarten: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const verstehen = b.aufgaben.filter((a) => a.zweck === "verstehen");
   const koennen = b.aufgaben.filter((a) => a.zweck === "koennen");
   const oeffne = (a: BlockAufgabe) =>
     a.lektion ? onLernpfad({ thema: b.id, titel: a.titel, lektion: a.lektion }) : a.pruefung && onAufgabe(a.pruefung, a.nr);
   const nr = themaNummer(b);
+  const allein = alleinText(b.aufgaben, sprache);
   return (
     <section className="fach-block" id={`block-${b.id}`} data-testid="themen-block" aria-label={b.titel}>
       <header className="tinte-unter">
@@ -199,14 +212,14 @@ function Block({
             {nr && <span className="nr">{nr}</span>} {b.titel}
           </h3>
         </button>
-        <span className={b.kaestchen === "sitzt" ? "klein gut" : "klein gedaempft"}>{KAESTCHEN_WORT[b.kaestchen]}</span>
-        {alleinText(b.aufgaben) && <span className="klein gedaempft">{alleinText(b.aufgaben)}</span>}
+        <span className={b.kaestchen === "sitzt" ? "klein gut" : "klein gedaempft"}>{kaestchenWort(b.kaestchen, sprache)}</span>
+        {allein && <span className="klein gedaempft">{allein}</span>}
       </header>
       {offen && (
         <div className="fach-block-innen">
           {verstehen.length > 0 && (
             <>
-              <h4 className="klein gedaempft">Zum Verstehen · einmal durchgehen</h4>
+              <h4 className="klein gedaempft">{t("Zum Verstehen · einmal durchgehen", "To understand · go through once")}</h4>
               <ul className="posten">
                 {verstehen.map((a) => (
                   <Aufgabe key={`${a.titel}-${a.lektion ?? a.pruefung}`} a={a} onOeffne={oeffne} />
@@ -216,7 +229,7 @@ function Block({
           )}
           {koennen.length > 0 && (
             <>
-              <h4 className="klein gedaempft">Muss ich können · mit Hilfe, allein</h4>
+              <h4 className="klein gedaempft">{t("Muss ich können · mit Hilfe, allein", "Must master · with help, solo")}</h4>
               <ul className="posten">
                 {koennen.map((a) => (
                   <Aufgabe key={`${a.titel}-${a.lektion ?? a.pruefung}`} a={a} onOeffne={oeffne} />
@@ -224,14 +237,14 @@ function Block({
               </ul>
             </>
           )}
-          <h4 className="klein gedaempft">Dateien</h4>
+          <h4 className="klein gedaempft">{t("Dateien", "Files")}</h4>
           <p className="klein marken">
             <button className="marke" onClick={() => onLernpfad({ thema: b.id, titel: b.titel })}>
-              Lernpfad
+              {t("Lernpfad", "Learning path")}
             </button>
             {b.skript.map((s) => (
               <button key={s.nr} className="marke" onClick={onLesen}>
-                {skriptText(s)}
+                {skriptText(s, sprache)}
               </button>
             ))}
             {blaetterVon(b.aufgaben).map((bl) => (
@@ -246,7 +259,7 @@ function Block({
             ))}
             {b.karten > 0 && (
               <button className="marke" onClick={onKarten}>
-                {b.karten} {b.karten === 1 ? "Karte" : "Karten"}
+                {b.karten} {b.karten === 1 ? t("Karte", "card") : t("Karten", "cards")}
               </button>
             )}
           </p>
@@ -275,6 +288,8 @@ export function FachThemen({
   onLesen: () => void;
   onKarten: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   // What is going on stays open: started with help or planned this week.
   const [offen, setOffen] = useState<ReadonlySet<string>>(
     () => new Set([...(start ? [start] : []), ...bloecke.filter((b) => b.kaestchen === "mit_hilfe" || b.kaestchen === "diese_woche").map((b) => b.id)]),
@@ -301,14 +316,14 @@ export function FachThemen({
     });
   }
 
-  if (bloecke.length === 0) return <p className="gedaempft">In diesem Fach gibt es noch keine Themen.</p>;
+  if (bloecke.length === 0) return <p className="gedaempft">{t("In diesem Fach gibt es noch keine Themen.", "There are no topics in this subject yet.")}</p>;
   return (
-    <div role="tabpanel" aria-label="Themen" className="fach-themen">
+    <div role="tabpanel" aria-label={t("Themen", "Topics")} className="fach-themen">
       <section aria-labelledby="ueberblick-h">
         <h2 id="ueberblick-h">
-          Überblick{" "}
+          {t("Überblick", "Overview")}{" "}
           <small className="klein gedaempft">
-            {bloecke.length} {bloecke.length === 1 ? "Thema" : "Themen"} · {bloecke.filter((b) => b.kaestchen === "sitzt").length} sitzen
+            {bloecke.length} {bloecke.length === 1 ? t("Thema", "topic") : t("Themen", "topics")} · {bloecke.filter((b) => b.kaestchen === "sitzt").length} {t("sitzen", "solid")}
           </small>
         </h2>
         <KaestchenReihe bloecke={bloecke} onThema={springe} />
@@ -316,7 +331,7 @@ export function FachThemen({
           {LEGENDE.map((k) => (
             <span key={k}>
               <i className={`q ${k}`} aria-hidden="true" />
-              {KAESTCHEN_WORT[k]}
+              {kaestchenWort(k, sprache)}
             </span>
           ))}
         </p>

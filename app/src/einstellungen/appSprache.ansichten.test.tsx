@@ -10,6 +10,7 @@ import { inTagen } from "../tag/Home";
 import { wochenName } from "../tag/Plan";
 import { GehirnVisualTab } from "../gehirn/werkstatt/GehirnVisualTab";
 import { CortexUebersicht } from "../cortex/CortexUebersicht";
+import { FachKopf, FachThemen } from "../cortex/FachThemen";
 import { Explorer } from "../explorer/Explorer";
 import type { ExplorerApi } from "../explorer/api";
 import { TutorSeite } from "../tutor/TutorSeite";
@@ -24,7 +25,22 @@ import type { FreiZustand } from "../tutor/frei/steuerung";
 vi.mock("../cortex/fachApi", () => ({
   fachFarbeSetzen: vi.fn().mockResolvedValue(undefined),
   fachPauseSetzen: vi.fn().mockResolvedValue(undefined),
-  fristenLaden: vi.fn().mockResolvedValue([]),
+  fristenLaden: vi.fn().mockResolvedValue([
+    {
+      id: "B-1",
+      art: "blatt",
+      titel: "Sheet 1",
+      tag: "2027-01-15",
+      tage: 3,
+      bis: null,
+      ab: null,
+      fach: "optik",
+      fach_titel: "Optics",
+      fertig: 1,
+      gesamt: 4,
+      abhakbar: false,
+    },
+  ]),
   themenBloecke: vi.fn().mockResolvedValue([]),
 }));
 
@@ -34,7 +50,9 @@ vi.mock("../tag/api", async () => {
     ...actual,
     tauriTagApi: {
       ...actual.tauriTagApi,
-      woche: vi.fn().mockResolvedValue({ faecher: [] }),
+      woche: vi.fn().mockResolvedValue({
+        faecher: [{ fach: "optik", ist_lerntage: 1.5, soll_lerntage: 2.5, offen_lerntage: 1, anteil: 0.6 }],
+      }),
     },
   };
 });
@@ -149,6 +167,112 @@ describe("appSprache English UI coverage (AT1731)", () => {
     expect(text).toContain("Resume");
     expect(text).not.toContain("Nächste Frist");
     expect(text).not.toContain("Pause beenden");
+  });
+
+  it("renders Cortex FachKopf and FachThemen in English without German leftovers", async () => {
+    const fach = {
+      id: "optik",
+      titel: "Optics",
+      kurz: "Optics",
+      farbe: "#3f6a4c",
+      gebiet: false,
+      pausiert: false,
+      termin: "2027-01-28",
+      datum: "2027-01-28",
+      tage_bis: 12,
+      prio: null,
+      rang: 1,
+      themen: [],
+      angaben: null,
+    };
+    const bloecke = [
+      {
+        id: "T-1",
+        titel: "Brewster angle",
+        kapitel: 1,
+        kapitel_titel: "Polarization",
+        nr: 1,
+        kaestchen: "diese_woche",
+        aufgaben: [
+          {
+            herkunft: "lektion",
+            titel: "Fresnel reflection",
+            lektion: "L-1",
+            pruefung: null,
+            nr: null,
+            zweck: "verstehen",
+            stand: "offen",
+            uebung: null,
+            angabe: null,
+            seite: null,
+          },
+          {
+            herkunft: "blatt",
+            titel: "Sheet 1, 1.1",
+            lektion: null,
+            pruefung: "B-1",
+            nr: "1.1",
+            zweck: "koennen",
+            stand: "allein",
+            uebung: null,
+            angabe: null,
+            seite: null,
+          },
+          {
+            herkunft: "blatt",
+            titel: "Sheet 1, 1.2",
+            lektion: null,
+            pruefung: "B-1",
+            nr: "1.2",
+            zweck: "koennen",
+            stand: "offen",
+            uebung: null,
+            angabe: null,
+            seite: null,
+          },
+        ],
+        skript: [{ nr: 1, quelle: null, seiten: "12–18", titel: "Polarization" }],
+        whiteboards: [],
+        karten: 2,
+      },
+    ];
+    await act(async () => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(FachKopf, { fach: fach as never }),
+          createElement(FachThemen, {
+            bloecke: bloecke as never,
+            onLernpfad: () => {},
+            onAufgabe: () => {},
+            onBlatt: () => {},
+            onLesen: () => {},
+            onKarten: () => {},
+          }),
+        ),
+      );
+    });
+    const text = ziel.textContent ?? "";
+    expect(text).toContain("12 days");
+    expect(text).toContain("this week 1.5 of 2.5 days");
+    expect(text).toContain("Deadlines");
+    expect(text).toContain("1 of 4 tasks done");
+    expect(text).toContain("Overview");
+    expect(text).toContain("1 topic · 0 solid");
+    expect(text).toContain("Ch. 1");
+    expect(text).toContain("planned this week");
+    expect(text).toContain("1 of 2 solo");
+    expect(text).toContain("To understand · go through once");
+    expect(text).toContain("Must master · with help, solo");
+    expect(text).toContain("Files");
+    expect(text).toContain("Learning path");
+    expect(text).toContain("Notes p. 12–18");
+    expect(text).toContain("2 cards");
+    expect(text).not.toContain("diese Woche");
+    expect(text).not.toContain("von 2 allein");
+    expect(text).not.toContain("Überblick");
+    expect(text).not.toContain("Lernpfad");
   });
 
   it("renders Files (Explorer) search, empty state, and toolbar tooltips in English", async () => {
