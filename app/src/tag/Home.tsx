@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { createPortal } from "react-dom";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
+import { Dialog } from "../design/Dialog";
 import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
 import { useNavigation, type Navigation } from "../layout/navigation";
@@ -47,8 +48,8 @@ export function oeffneZiel(nav: Pick<Navigation, "oeffneFach" | "lernpfad">, p: 
     nav.oeffneFach({ fach, reiter: "aufgaben", blatt: z.pruefung, ...(z.nr ? { nr: z.nr } : {}) });
     return true;
   }
-  if (z.art === "posten" && z.thema) {
-    nav.lernpfad({ thema: z.thema, titel: p.titel, ...(z.lektion ? { lektion: z.lektion } : {}) });
+  if (z.art === "posten" && (z.thema || z.lektion)) {
+    nav.lernpfad({ thema: z.thema ?? "", titel: p.titel, ...(z.lektion ? { lektion: z.lektion } : {}) });
     return true;
   }
   // shortcut: a posten on a PDF page opens its subject, not the page; upgrade when Home can show PDFs.
@@ -520,6 +521,7 @@ export function HomeHeute({
   const nav = useNavigation();
   const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
+  const [todo, setTodo] = useState<VorschlagPunkt | null>(null);
   const [weiter, setWeiter] = useState<VorschlagPunkt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
@@ -559,6 +561,7 @@ export function HomeHeute({
     try {
       await api.punktAbhaken(id);
       await onGeaendert();
+      setTodo(null);
     } catch (e) {
       setFehler(String(e));
     }
@@ -568,7 +571,20 @@ export function HomeHeute({
     setFehler(null);
     try {
       const ziel = await api.ziel(id);
-      if (ziel) oeffneZiel(nav, ziel);
+      if (ziel?.ziel.art === "todo") {
+        setTodo(ziel);
+        return;
+      }
+      if (ziel && oeffneZiel(nav, ziel)) return;
+      // Fallback to the loaded plan's subject if the core returned no direct target (#1807).
+      const fach =
+        seite?.plan?.wochen.flatMap((w) => w.faecher).find((f) => f.posten?.some((p) => p.id === id))?.fach ??
+        heute.dein_tag.find((p) => p.id === id)?.fach;
+      if (fach) {
+        nav.oeffneFach({ fach });
+        return;
+      }
+      setFehler("Diese Aufgabe hat kein Ziel zum Öffnen.");
     } catch (e) {
       setFehler(String(e));
     }
@@ -644,6 +660,16 @@ export function HomeHeute({
 
   return (
     <div className="home-aufbau">
+      {todo?.ziel.art === "todo" && (
+        <Dialog portal label="Aufgabe" onSchliessen={() => setTodo(null)}>
+          <h2>{todo.titel}</h2>
+          <FachMarke faecher={faecher} id={todo.fach ?? null} />
+          {todo.ziel.bis && <p>Fällig am {todoBisText(todo.ziel.bis)}</p>}
+          {fehler && <p role="alert">{fehler}</p>}
+          <button type="button" className="primaer" onClick={() => void abhaken(todo.punkt_id)}>Abhaken</button>
+          <button type="button" onClick={() => setTodo(null)}>Schließen</button>
+        </Dialog>
+      )}
       {vorlesung}
       <div className="home-gitter">
         {/* Left: the weeks of the plan from this one on, each subject with its single posten. */}

@@ -61,9 +61,14 @@ function gemerkt(): Gemerkt {
 
 const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
-const endung = (pfad: string) => pfad.slice(pfad.lastIndexOf(".") + 1).toLowerCase();
-const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
+/** File extension of the basename without leading dot; `""` for extensionless or dotfiles (#1807). */
+export function endung(pfad: string): string {
+  const n = nameVon(pfad);
+  const i = n.lastIndexOf(".");
+  return i > 0 ? n.slice(i + 1).toLowerCase() : "";
+}
+const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 
 /** The folder a row of the tree stands for, from its `data-ablage-*` (a file: the folder it lies in). */
 function ablageVon(el: Element | null): Ort | null {
@@ -147,12 +152,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       setBaeume(neuBaeume);
       setVorschlaege(p.flat());
       setVaults(v);
-      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A).
+      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A)
+      // and clear deleted files instead of keeping a stale editor open (#1807).
       setOffen((o) => {
         if (!o) return o;
         const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-        // A file known only by its ID (`ohnePfad`) that is no longer there is not shown.
-        return frisch ? { vault: o.vault, datei: frisch } : o.datei.pfad ? o : null;
+        return frisch ? { vault: o.vault, datei: frisch } : null;
       });
     } catch (e) {
       setFehler(String(e));
@@ -206,7 +211,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   useEffect(() => {
     if (!kontext) return;
     const zu = (e: Event) => {
-      if (e.type === "keydown" && (e as globalThis.KeyboardEvent).key !== "Escape") return;
+      if (e.type === "keydown") {
+        if ((e as globalThis.KeyboardEvent).key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+      }
       if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".explorer-kontext")) return;
       setKontext(null);
     };
@@ -379,7 +388,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }
 
   function oben(art: Neu["art"]) {
-    const ziel = hier ?? (vaults?.[0] ? { vault: vaults[0].id, pfad: "" } : null);
+    const hatVault = hier && vaults?.some((v) => v.id === hier.vault);
+    const b = hatVault ? baeume[hier.vault] : undefined;
+    const ordnerDa =
+      hatVault &&
+      (!hier.pfad ||
+        b?.ordner.includes(hier.pfad) ||
+        b?.dateien.some((d) => ordnerVon(d.pfad) === hier.pfad || d.pfad.startsWith(`${hier.pfad}/`)));
+    const ziel = ordnerDa
+      ? hier
+      : hatVault
+        ? { vault: hier.vault, pfad: "" }
+        : vaults?.[0]
+          ? { vault: vaults[0].id, pfad: "" }
+          : null;
     if (ziel) beginne({ ...ziel, art });
   }
 
@@ -829,6 +851,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   } else {
     baum = vaults.map((v) => {
       const b = baeume[v.id];
+      if (!b) return null;
       return (
         <section
           key={v.id}
@@ -840,7 +863,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         >
           <h2 className="explorer-vault-name">{v.name}</h2>
           {suche.trim()
-            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), []), "", b.cortex)
+            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), [], b.cortex), "", b.cortex)
             : zeilen(v.id, baueBaum(b.dateien, b.ordner, b.cortex), "", b.cortex)}
         </section>
       );

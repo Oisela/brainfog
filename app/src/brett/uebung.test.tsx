@@ -266,6 +266,68 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
   });
 
+  it("mounts ProbeLaeufer while preparing, applies edited options on retry after error, and allows cancelling a failed run (#1807)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true },
+        { datei: "D6", pfad: "T3/Übungsblatt 6.pdf", gewaehlt: false },
+      ],
+    });
+    befehle.erklaer_proben_offen = () => [];
+    let fehlschlag: (e: unknown) => void = () => {};
+    befehle.tutor_uebung_vorbereiten = () => new Promise((_ja, nein) => (fehlschlag = nein));
+    const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+
+    await klick("Los");
+    // ProbeLaeufer must poll erklaer_proben_offen while preparing so theory tiles never deadlock.
+    expect(aufrufe("erklaer_proben_offen").length).toBeGreaterThanOrEqual(1);
+
+    await act(async () => fehlschlag("context_length_exceeded"));
+    expect(document.body.textContent).toContain("zu lang");
+
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "abc");
+    expect(knopf("Los").disabled).toBe(true);
+    await klick("Los");
+    await act(async () => void lektionFenster.nochmal(key));
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(1);
+
+    // Changing the sheet and task numbers after a failure must send the updated wish, not the stale failed one.
+    await act(async () => document.querySelector<HTMLInputElement>('input[name="Blatt"]')!.click());
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "2");
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[1].wunsch).toMatchObject({ blatt: "D6", aufgaben: [2] });
+
+    // Failing again still exposes Abbrechen to cleanly close the window.
+    await act(async () => fehlschlag("Netzwerkfehler"));
+    await klick("Abbrechen");
+    expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("marks a stalled exercise preparation as error in the header and wires Retry (#1807)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+      befehle.erklaer_proben_offen = () => [];
+      befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+      const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      await act(async () => root.render(<StartFenster />));
+      await klick("Los");
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
+
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "fehler" });
+      expect(lektionFenster.laeufe()[0].fehler).toContain("antwortet seit");
+      expect(lektionFenster.nochmal(key)).toBe(true);
+      expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the menu of the plus opens the exercise's window with the board's Cortex, not the lesson's", async () => {
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
     befehle.whiteboards_liste = () => [{ id: "B1", titel: "Gauß", cortex: "T3", zuletzt: "" }];
