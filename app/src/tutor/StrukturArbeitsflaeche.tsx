@@ -2428,18 +2428,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             </div>
           </div>
 
-          {/* Vertikale Kachel-Punkte-Steuerung am rechten Rand (direkt neben dem Tutor) */}
+          {/* Schmale vertikale Kachel-Punkte-Steuerung am rechten Rand (nur Punkte, ohne Pfeile) */}
           <nav className="sf-kachel-rail" aria-label="Kacheln von oben nach unten wechseln">
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Kachel zurück"
-              title="Vorherige Kachel (oben)"
-              disabled={sicherKachelIdx <= 0}
-              onClick={() => springeZuKachel(sicherKachelIdx - 1)}
-            >
-              ↑
-            </button>
             <div className="sf-kachel-rail-punkte">
               {alleKacheln.map((k, idx) => (
                 <button
@@ -2453,16 +2443,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 />
               ))}
             </div>
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Kachel weiter"
-              title="Nächste Kachel (unten)"
-              disabled={sicherKachelIdx >= alleKacheln.length - 1}
-              onClick={() => springeZuKachel(sicherKachelIdx + 1)}
-            >
-              ↓
-            </button>
           </nav>
         </div>
       </section>
@@ -3430,16 +3410,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           className="sf-kachel-rail"
           aria-label={istTheorieSpalte ? "Theorie-Kacheln wechseln" : "Aufgaben auf dem Lösungsblatt wechseln"}
         >
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Zurück nach oben"
-            title="Vorherige Kachel (oben)"
-            disabled={sicherUebIdx <= 0}
-            onClick={() => springeZuUebKachel(sicherUebIdx - 1)}
-          >
-            ↑
-          </button>
           <div className="sf-kachel-rail-punkte">
             {uebKacheln.map((k, idx) => (
               <button
@@ -3453,16 +3423,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               />
             ))}
           </div>
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Weiter nach unten"
-            title="Nächste Kachel (unten)"
-            disabled={sicherUebIdx >= uebKacheln.length - 1}
-            onClick={() => springeZuUebKachel(sicherUebIdx + 1)}
-          >
-            ↓
-          </button>
         </nav>
       </div>
     </section>

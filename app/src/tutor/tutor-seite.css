@@ -1379,10 +1379,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   min-height: 0;
-  height: 30px;
-  padding: 0 0.75rem;
-  border-radius: var(--r-xs);
+  height: var(--knopf-h);
+  padding: 0 var(--s3);
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--ink);
