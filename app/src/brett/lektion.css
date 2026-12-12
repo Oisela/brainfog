@@ -307,6 +307,12 @@
   align-items: flex-start;
   gap: var(--s2);
 }
+.lektion-frage-rueckmeldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
 .lektion-fuss {
   display: flex;
   justify-content: flex-end;

@@ -20,4 +20,8 @@ gewaehlt?: number,
 /**
  * „Weiß ich nicht mehr“, set by the window: an answer too, logged as asked without one.
  */
-weiss_nicht?: boolean, };
+weiss_nicht?: boolean, 
+/**
+ * Marked „War geraten / Unsicher“ after picking the right option: must not count as `sitzt` (#1930).
+ */
+geraten?: boolean, };

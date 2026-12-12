@@ -755,7 +755,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             <button
               type="button"
               className="hans-kontext-zurueck"
-              title={t("Direkt an die pausierte Stelle zurückspringen", "Jump back to the paused spot")}
+              title={`${strukturStand.pausiert.titel} — ${t("Direkt an die pausierte Stelle zurückspringen", "Jump back to the paused spot")}`}
               onClick={() => strukturBus.zurueckZumPausierten()}
             >
               ↩ {strukturStand.pausiert.titel}

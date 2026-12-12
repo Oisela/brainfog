@@ -34,11 +34,15 @@ export function FragenImFenster({ ansicht }: Plaetze["inhalt"]) {
   const vorschlag = useSyncExternalStore(abonniereDran, () => !!brett && planDran(brett) === "vorschlag");
   // What he sends while a question stands is its transcript; the log keeps it only in short.
   const [mitschrift, setMitschrift] = useState<Record<string, string[]>>({});
-  const jetzt = useRef<string | undefined>(undefined);
-  jetzt.current = g?.fragen.at(-1)?.frage;
+  const jetzt = useRef<{ frage: string; form: string } | undefined>(undefined);
+  const letzte = g?.fragen.at(-1);
+  jetzt.current = g && letzte ? { frage: letzte.frage, form: g.form } : undefined;
   useEffect(() => {
-    const f = jetzt.current;
-    if (f && frage) setMitschrift((m) => ({ ...m, [f]: [...(m[f] ?? []), frage] }));
+    const akt = jetzt.current;
+    // #1929: IN EIGENEN WORTEN fills only via evaluated points (`wb_frage_bewertet`), never by mirroring every chat message.
+    if (akt && akt.form !== "eigene_worte" && frage) {
+      setMitschrift((m) => ({ ...m, [akt.frage]: [...(m[akt.frage] ?? []), frage] }));
+    }
   }, [frage]);
   if (!g || wartet || (vorschlag && !frage)) return null;
   // Every question of the talk judged and his turn over: the window is small again (A5, design "Lektion" 2.15).
@@ -116,7 +120,7 @@ export function FragenImFenster({ ansicht }: Plaetze["inhalt"]) {
           ))}
         </ol>
       )}
-      {du(f)}
+      {g.form !== "eigene_worte" && du(f)}
     </div>
   );
 }

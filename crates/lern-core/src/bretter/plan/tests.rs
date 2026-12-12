@@ -5234,3 +5234,41 @@ fn preparation_prompt_anchors_didactic_structure_for_step_one_and_comparisons() 
     assert!(a.contains("Vergleich"), "{a}");
     assert!(a.contains("Beobachtung/Experiment"), "{a}");
 }
+
+#[test]
+fn geraten_einstieg_answer_prevents_sitzen_and_reports_unsure() {
+    let (_d, _dr, v, _vid) = vault();
+    let mut p = plan_aus(
+        "Titel: Lagrange\n1. Wirkungsprinzip\n   - Variation\n2. Zwangsbedingungen\n\
+         F1: Was ist L? | T - V | T + V\n\
+         F2: Wofür steht lambda? | Zwangsbedingung | Energie",
+    )
+    .unwrap();
+    // Both picked right, but Q1 was marked „War geraten / Unsicher“.
+    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
+    p.fragen[0].geraten = true;
+    p.fragen[1].gewaehlt = Some(p.fragen[1].richtig);
+
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Lagrange".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let l = lauf(&v, &b.kopf.id).unwrap().unwrap();
+    // Step 0 (guessed) must NOT be in sitzen and keeps its sub-step; step 1 (confident) is in sitzen.
+    assert_eq!(l.sitzen, vec![1]);
+    assert_eq!(l.schritte[0].teile.len(), 1);
+
+    let start = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        start.contains("richtig, aber geraten / unsicher"),
+        "expected unsure note in first Go prompt: {start}"
+    );
+    assert!(
+        !start.contains("auf dem neuen Whiteboard"),
+        "lesson Go prompt must not say 'auf dem neuen Whiteboard': {start}"
+    );
+}

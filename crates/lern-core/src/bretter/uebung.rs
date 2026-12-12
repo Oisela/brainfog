@@ -217,29 +217,20 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     } else {
         (None, String::new(), String::new())
     };
-    // KT1830: „Erst Theorie“ exercises skip forced upfront MC and start with Task 1 + open question.
-    let vorwissen_block = if w.theorie_zuerst {
-        String::new()
-    } else {
-        "Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
-         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
-         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n"
-            .to_string()
-    };
+    // #1950 / SOLL-VERHALTEN §2: exercises never ask upfront MC prior-knowledge questions
+    // (MC/Feynman measurement is strictly for lessons).
     let auftrag = format!(
-        "Bereite eine Übung vor. Zeichne noch nichts und schreib nichts aufs Whiteboard.\n\
+        "Bereite eine Übung vor. Zeichne noch nichts und schreib noch nichts aufs Lösungsblatt oder in die Theorie-Spalte.\n\
          Blatt: {name}. {aufgaben}\n\
          Lies das Blatt: Aufgaben, Teilaufgaben, Angaben, Hinweise vom Blatt. Such mit `suche`{suche_fach} \
          die passenden Stellen im Skriptum und rechne jede Teilaufgabe für dich durch. \
          Suche ohne Zwischenmeldungen. Kündige die Aufgabe in der Vorbereitung nicht an.\n\
          Antworte genau in dieser Form:\n\
-         {thema_form}Titel: <Name des Whiteboards, kurz>\n\
+         {thema_form}Titel: <Name der Übung, kurz>\n\
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
          - <b) Teilaufgabe>\n2. <Aufgabe <Nummer auf dem Blatt>: …>\n\
-         {vorwissen_block}\
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
-         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX (LaTeX in $…$ \
-         nur in den F-Fragen und Antworten). Darunter je \
+         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
          man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
@@ -518,16 +509,12 @@ pub fn plan_aus(text: &str) -> Result<LektionPlan> {
         let aufgabe = z.split_once(['.', ')']).is_some_and(|(nr, t)| {
             !nr.is_empty() && nr.chars().all(|c| c.is_ascii_digit()) && !t.trim().is_empty()
         });
-        let frage = z
-            .strip_prefix(['F', 'f'])
-            .and_then(|r| r.split_once(':'))
-            .is_some_and(|(nr, _)| !nr.is_empty() && nr.chars().all(|c| c.is_ascii_digit()));
         if let Some(t) = plan::kopf(z, "Thema") {
             let t = t.trim_matches(['`', '<', '>', '„', '“', '"']);
             thema = Some(t.trim().to_string()).filter(|t| !t.is_empty());
         } else if let Some(t) = plan::kopf(z, "Titel") {
             kern.push_str(&format!("Titel: {t}\n"));
-        } else if aufgabe || (punkt && offen) || frage {
+        } else if aufgabe || (punkt && offen) {
             kern.push_str(z);
             kern.push('\n');
         }
@@ -2631,7 +2618,7 @@ fn skript_ort(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) 
         },
         None => "Kein passendes Skriptum im Ordner der Übung gefunden: nutze nur die Stelle aus \
                  deiner Vorbereitung, falls sie wirklich passt; suche nicht erst live nach einer \
-                 Stelle und lege kein unpassendes PDF aufs Whiteboard."
+                 Stelle und öffne kein unpassendes PDF in der Theorie-Spalte."
             .to_string(),
     } + &fehler)
 }
@@ -3494,8 +3481,9 @@ fn punkt_auftrag(
     if (s, t) == (0, l.schritte[0].teile.first().map(|_| 0)) {
         let (_, kopf) = super::finde(vault, brett)?;
         a = format!(
-            "Go: Die Übung beginnt auf dem neuen Whiteboard „{titel}“ (`brett` {brett}). Sag \
-             in einem Satz, wie es heißt und was dran ist.\n{a}",
+            "Go: Die Übung beginnt auf dem Lösungsblatt „{titel}“ (`brett` {brett}). Sag \
+             in einem Satz, wie sie heißt und was dran ist — sag dabei nie „auf dem Whiteboard“, \
+             sondern Lösungsblatt, Theorie-Spalte, Kachel oder Tafel.\n{a}",
             titel = kopf.titel,
         );
     }

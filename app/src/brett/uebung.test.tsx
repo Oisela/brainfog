@@ -269,6 +269,33 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(document.body.textContent).not.toContain("1 Aufgaben");
   });
 
+  it("never renders MC prior-knowledge questions in UebungFenster (#1950)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () => ({
+      plan: {
+        titel: "Optik Blatt 9",
+        schritte: [{ titel: "Aufgabe 1: Fock-Zustand" }],
+        fragen: [
+          {
+            schritt: 0,
+            text: "Was ist ⟨n|Ê|n⟩ in einem Fock-Zustand?",
+            optionen: ["0", "n"],
+            richtig: 0,
+          },
+        ],
+      },
+      gelesen: [],
+      antwort: ergebnis("…"),
+      chat: "C1",
+    });
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
+    await klick("Los");
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.querySelector(".lektion-fragen")).toBeNull();
+    expect(document.body.textContent).not.toContain("Vorwissen-Fragen");
+    expect(document.body.textContent).not.toContain("Fock-Zustand?");
+  });
+
   it("reports a minimized preparation failure on the header error mark without popping up (NO2b)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
     let fehlschlag: (e: unknown) => void = () => {};

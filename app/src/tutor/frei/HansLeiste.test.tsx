@@ -1410,6 +1410,10 @@ describe("Hans' bar", () => {
     expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) > \.hans-unten\s*\{[^}]*min-height:\s*0;\s*overflow:\s*hidden;/);
     expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-leiste\s*\{[^}]*flex:\s*none;/);
     expect(css).toMatch(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-karte-kopf\s*\{[^}]*flex:\s*none;/);
+    // #1964: long return-anchor labels must stay single-line with ellipsis instead of clipping vertically at height: 24px.
+    expect(css).toMatch(
+      /\.hans-kontext-zurueck\s*\{[^}]*max-width:\s*100%;[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+    );
   });
 
   it("hides card-improvement prompts and raw ULID JSON from the visible tutor bar and card (#1726)", async () => {

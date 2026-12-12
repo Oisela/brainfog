@@ -311,6 +311,10 @@ pub struct EinstiegFrage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub weiss_nicht: bool,
+    /// Marked „War geraten / Unsicher“ after picking the right option: must not count as `sitzt` (#1930).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub geraten: bool,
 }
 
 /// What preparing reads before the tutor plans: his order, and one line per source for the
@@ -1529,6 +1533,7 @@ fn einstieg_aus(z: &str) -> Option<EinstiegFrage> {
         richtig: 0,
         gewaehlt: None,
         weiss_nicht: false,
+        geraten: false,
     })
 }
 
@@ -1715,6 +1720,7 @@ pub fn beginne(
     if plan.fragen.iter().any(|f| {
         f.gewaehlt
             .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
+            || (f.geraten && f.gewaehlt != Some(f.richtig))
             || f.schritt >= plan.schritte.len()
             || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
     }) {
@@ -1747,9 +1753,9 @@ pub fn beginne(
     let mut schritte = plan.schritte.clone();
     let mut sitzen = Vec::new();
     for (i, s) in schritte.iter_mut().enumerate() {
-        // Every question of the step right: one he did not know or left open keeps it.
+        // Every question of the step right and confident: one he did not know, guessed, or left open keeps it (#1930).
         let mut dazu = plan.fragen.iter().filter(|f| f.schritt == i).peekable();
-        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig)) {
+        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig) && !f.geraten) {
             sitzen.push(i);
             s.teile.clear();
         }
@@ -1856,8 +1862,11 @@ pub(crate) fn schreibe_einstieg(
         let id = Id::new().to_string();
         protokoll::schreibe(vault, frage(brett, &id, plan_id, f), jetzt)?;
         if let Some(g) = f.gewaehlt {
-            let antwort = json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": id,
+            let mut antwort = json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": id,
                 "gewaehlt": g});
+            if f.geraten {
+                antwort["geraten"] = true.into();
+            }
             protokoll::schreibe(
                 vault,
                 antwort.as_object().cloned().unwrap_or_default(),
@@ -3351,8 +3360,8 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
             None => "Sag in einem Satz, wie es heißt und was dabei ist.",
         };
         auftrag = format!(
-            "Go: Die Lektion beginnt auf dem neuen Whiteboard „{titel}“ (`brett` {brett}), \
-             {dabei}. {satz}\n{einstieg}{auftrag}",
+            "Go: Die Lektion „{titel}“ beginnt (`brett` {brett}), \
+             {dabei}. {satz} (Sag dabei nie „auf dem Whiteboard“, sondern Kachel oder Tafel.)\n{einstieg}{auftrag}",
             titel = kopf.titel,
             einstieg = einstieg_zeilen(vault, brett, &l.plan)?,
         );
@@ -3390,7 +3399,13 @@ fn einstieg_zeilen(vault: &Vault, brett: &str, plan: &str) -> Result<String> {
         };
         let richtig = option(f["richtig"][0].as_u64());
         let urteil = match (von("wb_frage_beantwortet"), von("wb_frage_uebergangen")) {
-            (Some(a), _) if a["richtig"] == json!(true) => "richtig".to_string(),
+            (Some(a), _)
+                if a.get("richtig") == Some(&json!(true))
+                    && a.get("geraten") == Some(&json!(true)) =>
+            {
+                "richtig, aber geraten / unsicher (nicht als sicher behandeln)".to_string()
+            }
+            (Some(a), _) if a.get("richtig") == Some(&json!(true)) => "richtig".to_string(),
             (Some(a), _) => format!(
                 "falsch, er wählte „{}“, richtig ist „{richtig}“",
                 option(a["gewaehlt"].as_u64())

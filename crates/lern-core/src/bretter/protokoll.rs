@@ -406,7 +406,7 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_frage_beantwortet",
         &[BRETT, ("frage", F::Id), ("gewaehlt", F::Index)],
-        &[],
+        &[("geraten", F::Bool)],
     ),
     (
         "wb_frage_uebergangen",
