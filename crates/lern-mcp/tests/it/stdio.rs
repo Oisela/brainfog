@@ -159,8 +159,6 @@ fn initialize_list_search_and_propose() {
         "feedback_beantworten",
         "ideen_liste",
         "idee_vorschlagen",
-        "features_liste",
-        "features_schreiben",
         "leseplan_schreiben",
     ] {
         assert!(names.contains(&name), "{name} fehlt in {names:?}");

@@ -29,7 +29,7 @@ Die Bilder werden zuerst geschrieben, die Markdown-Datei zuletzt, alle atomar (`
 | `status` | Stand bei der Leitung: `neu`, `geplant`, `in-arbeit`, `erledigt` oder `verworfen`. Fehlt er (oder ist er unbekannt), gilt `neu`. Seit 30. 10. |
 | `antwort` | Antwort der Leitung an den Lernenden, freier Text (gern als YAML-Block mit `\|`). Seit 30. 10. |
 | `antwort_am` | Wann geantwortet wurde, ISO-Datum oder ISO mit Zeitzone. Seit 30. 10. |
-| `feature` | Kommentar zu einem Feature aus Bau › Features: dessen `id` in `features.json`. Seit 12. 11., siehe [Features](features.md). |
+| `feature` | Kommentar zu einem Feature der früheren Seite Bau › Features (12. 11. bis 12. 12. 2026). Nur noch in alten Feedbacks; die Features stehen seither als Issues im Dashboard. |
 | `unterpunkt` | Nur mit `feature`: die `id` des Unterpunkts, zu dem der Kommentar gehört. Fehlt er, gilt der Kommentar der ganzen Kachel. Seit 12. 11. |
 | `neuerung` | Feedback zu einer Neuerung aus Bau › Neuerungen („Feedback dazu“): deren `id` in `app/src/neu/neuigkeiten.ts`. Seit 12. 11. |
 | `quelle` | `sprache` für ein Sprach-Feedback, siehe „Sprach-Feedback“. Fehlt bei geschriebenem Feedback. Seit 0.8.18. |
