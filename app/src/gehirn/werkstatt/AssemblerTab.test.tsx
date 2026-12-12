@@ -324,8 +324,23 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
 
     const iframes = host.querySelectorAll<HTMLIFrameElement>('iframe[sandbox="allow-scripts"]');
     expect(iframes).toHaveLength(2);
-    expect(iframes[0].getAttribute("srcdoc")).toContain("Hilbertraum A");
-    expect(iframes[1].getAttribute("srcdoc")).toContain("Hilbertraum B");
+    expect(iframes[0].getAttribute("srcdoc")).toBeNull();
+    expect(iframes[1].getAttribute("srcdoc")).toBeNull();
+    expect(iframes[0].getAttribute("src")).toMatch(/\/applet\/kachel\.html$/);
+    expect(iframes[1].getAttribute("src")).toMatch(/\/applet\/kachel\.html$/);
+
+    const gesendetA: unknown[] = [];
+    const gesendetB: unknown[] = [];
+    const winA = { postMessage: (m: unknown) => gesendetA.push(m) } as unknown as Window;
+    const winB = { postMessage: (m: unknown) => gesendetB.push(m) } as unknown as Window;
+    Object.defineProperty(iframes[0], "contentWindow", { value: winA, configurable: true });
+    Object.defineProperty(iframes[1], "contentWindow", { value: winB, configurable: true });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: winA, origin: "null", data: { typ: "kachel-bereit" } }));
+      window.dispatchEvent(new MessageEvent("message", { source: winB, origin: "null", data: { typ: "kachel-bereit" } }));
+    });
+    expect(JSON.stringify(gesendetA)).toContain("Hilbertraum A");
+    expect(JSON.stringify(gesendetB)).toContain("Hilbertraum B");
     expect(host.textContent).toContain("Hilbertraum: Projektion auf Orthonormalbasis");
     expect(host.textContent).toContain("Hilbertraum: Fehler-Check Parseval");
     expect(host.textContent).toContain("claude-opus-4-6");

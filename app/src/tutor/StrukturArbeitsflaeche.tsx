@@ -1373,6 +1373,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     });
   }, [weiterAktiv, fragtAnsatz, planFertig, planDa, laeuft, weiterLos]);
   useEffect(() => () => chat.setze({ weiter: null }), []);
+  useEffect(() => () => chat.setze({ satz: null }), [brettId]);
 
   // Follow the plan when "Weiter" advances a real lesson to a new active step, without overriding manual browsing.
   const aktPlanIdx = plan?.ablauf === "lektion" ? plan.schritte.findIndex((s) => s.stand === "aktuell") : -1;

@@ -253,17 +253,171 @@ pub(super) fn teil_zeilen<'a>(
     eigene
 }
 
-/// LaTeX as compared: without `$`, spaces, `\left`/`\right` and spacing commands, and without a
-/// closing full stop or comma. Braces stay: they carry the structure (`\frac{1}{2m}` is not
-/// `\frac{12}{m}`).
+/// Unwraps purely stylistic single-argument LaTeX macros (`\hat{E}` -> `E`, `\mathrm{J/K}` ->
+/// `J/K`, `\hat E` -> `E`) without touching structural macros like `\frac`.
+fn entpacke_makros(eingabe: &str) -> String {
+    const MAKROS: &[&str] = &[
+        "\\operatorname",
+        "\\boldsymbol",
+        "\\overline",
+        "\\mathcal",
+        "\\mathrm",
+        "\\mathbf",
+        "\\mathit",
+        "\\tilde",
+        "\\text",
+        "\\hat",
+        "\\vec",
+        "\\bar",
+    ];
+    let mut aus = String::with_capacity(eingabe.len());
+    let mut rest = eingabe;
+    while !rest.is_empty() {
+        let getroffen = MAKROS.iter().find(|m| {
+            rest.starts_with(*m)
+                && !rest[m.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+        });
+        let Some(makro) = getroffen else {
+            let ch = rest.chars().next().unwrap();
+            aus.push(ch);
+            rest = &rest[ch.len_utf8()..];
+            continue;
+        };
+        let nach = rest[makro.len()..].trim_start();
+        if let Some(mut innen) = nach.strip_prefix('{') {
+            let mut tiefe = 1usize;
+            let mut ende = None;
+            for (idx, c) in innen.char_indices() {
+                match c {
+                    '{' => tiefe += 1,
+                    '}' => {
+                        tiefe -= 1;
+                        if tiefe == 0 {
+                            ende = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(idx) = ende {
+                aus.push_str(&entpacke_makros(&innen[..idx]));
+                innen = &innen[idx + 1..];
+                rest = innen;
+                continue;
+            }
+        } else if let Some(ch) = nach.chars().next() {
+            aus.push(ch);
+            rest = &nach[ch.len_utf8()..];
+            continue;
+        }
+        aus.push_str(makro);
+        rest = &rest[makro.len()..];
+    }
+    aus
+}
+
+/// Drops redundant braces around a single token directly after `_` or `^` (`^{2}` -> `^2`,
+/// `_{\omega}` -> `_\omega`) while keeping structural braces (`\frac{1}{2m}`, `_{n+1}`).
+fn vereinfache_indizes(eingabe: &str) -> String {
+    let mut aus = String::with_capacity(eingabe.len());
+    let mut rest = eingabe;
+    while let Some(ch) = rest.chars().next() {
+        aus.push(ch);
+        rest = &rest[ch.len_utf8()..];
+        if (ch == '_' || ch == '^') && rest.starts_with('{') {
+            if let Some(zu) = rest[1..].find('}') {
+                let innen = &rest[1..1 + zu];
+                let ein_zeichen = innen.chars().count() == 1 && !innen.contains(['{', '}']);
+                let ein_befehl = innen
+                    .strip_prefix('\\')
+                    .is_some_and(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_alphabetic()));
+                if ein_zeichen || ein_befehl {
+                    aus.push_str(innen);
+                    rest = &rest[2 + zu..];
+                }
+            }
+        }
+    }
+    aus
+}
+
+/// LaTeX/Unicode as compared: strips `$`, whitespace, spacing/sizing macros, stylistic wrappers
+/// (`\hat`, `\mathrm`, …), and maps common Unicode math & LaTeX aliases (`<`/`\langle`, `ε`/
+/// `\varepsilon`/`\epsilon`, `5{,}76`/`5.76`) to one canonical form. Structural braces stay
+/// (`\frac{1}{2m}` is not `\frac{12}{m}`).
 fn normal(f: &str) -> String {
-    let mut s = f.trim().trim_matches('$').to_string();
+    let mut s = entpacke_makros(f.trim().trim_matches('$'));
+    for (von, zu) in [
+        ("⟨", "<"),
+        ("⟩", ">"),
+        ("\\langle", "<"),
+        ("\\rangle", ">"),
+        ("\\Vert", "||"),
+        ("\\vert", "|"),
+        ("\\mid", "|"),
+        ("−", "-"),
+        ("–", "-"),
+        ("²", "^2"),
+        ("³", "^3"),
+        ("†", "^\\dagger"),
+        ("·", ""),
+        ("⋅", ""),
+        ("×", "\\times"),
+        ("\\varepsilon", "\\epsilon"),
+        ("ε", "\\epsilon"),
+        ("ϵ", "\\epsilon"),
+        ("\\varphi", "\\phi"),
+        ("φ", "\\phi"),
+        ("ϕ", "\\phi"),
+        ("\\vartheta", "\\theta"),
+        ("θ", "\\theta"),
+        ("ϑ", "\\theta"),
+        ("ω", "\\omega"),
+        ("Ω", "\\Omega"),
+        ("Δ", "\\Delta"),
+        ("π", "\\pi"),
+        ("α", "\\alpha"),
+        ("β", "\\beta"),
+        ("γ", "\\gamma"),
+        ("δ", "\\delta"),
+        ("λ", "\\lambda"),
+        ("μ", "\\mu"),
+        ("ν", "\\nu"),
+        ("ρ", "\\rho"),
+        ("σ", "\\sigma"),
+        ("τ", "\\tau"),
+        ("ψ", "\\psi"),
+        ("ħ", "\\hbar"),
+        ("\\tfrac", "\\frac"),
+        ("\\dfrac", "\\frac"),
+        ("{,}", "."),
+    ] {
+        s = s.replace(von, zu);
+    }
     for weg in [
         "\\left",
         "\\right",
+        "\\Biggl",
+        "\\Biggr",
+        "\\biggl",
+        "\\biggr",
+        "\\Bigr",
+        "\\Bigl",
+        "\\bigr",
+        "\\bigl",
+        "\\Bigg",
+        "\\bigg",
+        "\\Big",
+        "\\big",
+        "\\middle",
         "\\displaystyle",
         "\\qquad",
         "\\quad",
+        "\\cdot",
         "\\,",
         "\\;",
         "\\!",
@@ -272,7 +426,22 @@ fn normal(f: &str) -> String {
         s = s.replace(weg, "");
     }
     s.retain(|c| !c.is_whitespace());
-    s.trim_end_matches(['.', ',']).to_string()
+    // Decimal comma between digits (`5,76` -> `5.76`).
+    let zeichen: Vec<char> = s.chars().collect();
+    let mut mit_punkt = String::with_capacity(s.len());
+    for (idx, &c) in zeichen.iter().enumerate() {
+        if c == ','
+            && idx > 0
+            && idx + 1 < zeichen.len()
+            && zeichen[idx - 1].is_ascii_digit()
+            && zeichen[idx + 1].is_ascii_digit()
+        {
+            mit_punkt.push('.');
+        } else {
+            mit_punkt.push(c);
+        }
+    }
+    vereinfache_indizes(mit_punkt.trim_end_matches(['.', ',']))
 }
 
 /// His formula matches the line: the same as the line, or as one link of its chain.
@@ -286,12 +455,8 @@ pub fn passt(seine: &str, z: &Zeile) -> bool {
             .any(|f| normal(f) == seine)
 }
 
-/// Up to which line of `zeilen` his formula reaches: the last covered line it matches, with
-/// every covered line before it in the part (he got there himself) and the rest of its stage.
-pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
-    let Some(i) = zeilen.iter().rposition(|z| z.verdeckt && passt(seine, z)) else {
-        return Vec::new();
-    };
+/// Every covered line of `zeilen` up to index `i` plus the rest of its layer.
+fn bis_index(zeilen: &[&Zeile], i: usize) -> Vec<Id> {
     let schicht = zeilen[i].schicht;
     let ende = i + zeilen[i + 1..]
         .iter()
@@ -302,6 +467,64 @@ pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
         .filter(|z| z.verdeckt)
         .map(|z| z.id)
         .collect()
+}
+
+/// Up to which line of `zeilen` his formula reaches: the last covered line it matches, with
+/// every covered line before it in the part (he got there himself) and the rest of its stage.
+pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
+    let Some(i) = zeilen.iter().rposition(|z| z.verdeckt && passt(seine, z)) else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
+}
+
+/// Relaxed match used ONLY when the tutor explicitly confirms that the student's formula is
+/// mathematically equivalent to a covered line (e.g. `|f|^2 = 1` omitted, different algebraic form):
+/// matches the last covered line sharing the same normalized LHS (or non-trivial RHS).
+pub(super) fn treffer_locker(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
+    let direkt = treffer(zeilen, seine);
+    if !direkt.is_empty() {
+        return direkt;
+    }
+    let norm = normal(seine);
+    if norm.is_empty() {
+        return Vec::new();
+    }
+    let seiten = norm.split_once('=');
+    let passt_locker = |z: &&Zeile| {
+        z.verdeckt
+            && z.fassung.inhalt.formeln().iter().any(|f| {
+                let fn_ = normal(f);
+                match (seiten, fn_.split_once('=')) {
+                    (Some((sl, sr)), Some((zl, zr))) => {
+                        (!sl.is_empty() && sl == zl) || (sr.len() >= 3 && sr == zr)
+                    }
+                    (None, Some((_, zr))) => norm.len() >= 3 && norm == zr,
+                    _ => false,
+                }
+            })
+    };
+    let Some(i) = zeilen.iter().rposition(passt_locker) else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
+}
+
+/// Uncovers up to an explicitly named covered line ID in `zeilen`; `None` if unknown/already open.
+pub(super) fn treffer_zeile(zeilen: &[&Zeile], id: Id) -> Option<Vec<Id>> {
+    let i = zeilen.iter().position(|z| z.id == id && z.verdeckt)?;
+    Some(bis_index(zeilen, i))
+}
+
+/// Uncovers up to the last covered line of `schicht` in `zeilen`.
+pub(super) fn treffer_schicht(zeilen: &[&Zeile], schicht: Schicht) -> Vec<Id> {
+    let Some(i) = zeilen
+        .iter()
+        .rposition(|z| z.verdeckt && z.schicht == Some(schicht))
+    else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
 }
 
 /// Lays the prepared sheet on the new board of the exercise at Go, every line covered, with its

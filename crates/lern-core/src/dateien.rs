@@ -721,18 +721,13 @@ pub fn schalter_setzen(
 const WOERTER: &[(&str, &[&str])] = &[
     (
         "altpruefung",
-        &[
-            "loesung",
-            "solution",
-            "altpruefung",
-            "altklausur",
-            "klausur",
-            "pruefung",
-        ],
+        &["altpruefung", "altklausur", "klausur", "pruefung"],
     ),
     (
         "uebungsblatt",
-        &["blatt", "uebung", "aufgabe", "exercise", "sheet"],
+        &[
+            "blatt", "uebung", "aufgabe", "exercise", "sheet", "loesung", "solution",
+        ],
     ),
     (
         "skript",
@@ -2365,6 +2360,26 @@ mod tests {
         assert_eq!(fall("T3/Blatt 5.pdf"), ("uebungsblatt", Some("T3".into())));
         assert_eq!(
             fall("00_Inbox/T3 Lösung Blatt 5.pdf"),
+            ("uebungsblatt", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Problem 1a Lösung.pdf"),
+            ("uebungsblatt", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Blatt 3 Loesung.pdf"),
+            ("uebungsblatt", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Musterlösung.pdf"),
+            ("uebungsblatt", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Exercise 2 Solution.pdf"),
+            ("uebungsblatt", Some("T3".into()))
+        );
+        assert_eq!(
+            fall("T3/Klausur 2024 Lösung.pdf"),
             ("altpruefung", Some("T3".into()))
         );
         assert_eq!(fall("00_Inbox/Blatt 5.pdf"), ("uebungsblatt", None));
