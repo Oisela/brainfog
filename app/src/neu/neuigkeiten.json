@@ -1,4 +1,36 @@
 {
+  "0.8.34": [
+    {
+      "id": "struktur-arbeitsflaeche-0834",
+      "titel": "Übungen und Lektionen in der Struktur-Arbeitsfläche",
+      "satz": "Echte Übungen und Lektionen öffnen jetzt über alle Wege direkt in der neuen Struktur-Arbeitsfläche; „Weiter“ und Enter funktionieren in Lektionen, die Ansatz-Sperre bleibt intakt."
+    },
+    {
+      "id": "messen-pruefragen-0834",
+      "titel": "Messen mit echten Prüffragen",
+      "satz": "Multiple Choice und Feynman-Check stellen jetzt fachliche Fragen zum Stoff statt einer Selbsteinschätzung und eines Wortzählers."
+    },
+    {
+      "id": "tutor-engines-0834",
+      "titel": "Tutor zeigt, setzt ein und regelt",
+      "satz": "Der Tutor arbeitet mit einem einzigen Zeiger, setzt Schritte ein, zeigt auf Stellen und bietet Regler; „Weniger Bewegung“ wird dabei beachtet."
+    },
+    {
+      "id": "design-fokuspause-0834",
+      "titel": "Einheitliches Design, Fokus-Pause und Cortex-Kopfzeile",
+      "satz": "Ein gemeinsames Design-System für die ganze App, eine Fokus-Pause im Pomodoro und eine kompakte Kopfzeile im Cortex."
+    },
+    {
+      "id": "feedback-fixes-0834",
+      "titel": "Vier Fehler aus deinem Feedback behoben",
+      "satz": "Das Feedback-Fenster liegt über Dialogen und schickt auch nur ein Bild mit zweimal Enter; der Wochenplan verlinkt zu den To-dos; der Übungs-Generator läuft stabiler und der Drive-Abgleich im AppImage klappt ohne OpenSSL-Konflikt."
+    },
+    {
+      "id": "kern-09-0834",
+      "titel": "Fundament für 0.9",
+      "satz": "Im Hintergrund liegen Dateien-Sortieren, Podcasts, der neue Abgleich, die mündliche Prüfung und der Altprüfungs-Import bereit."
+    }
+  ],
   "0.8.33": [
     {
       "id": "cw-kacheln-werkstatt-0833",
