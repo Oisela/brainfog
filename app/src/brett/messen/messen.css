@@ -166,6 +166,11 @@
   border-left-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, var(--sheet));
 }
+.messen-option.unsicher {
+  border-color: color-mix(in srgb, var(--status-hilfe) 55%, var(--rule));
+  border-left-color: var(--status-hilfe);
+  background: color-mix(in srgb, var(--status-hilfe) 12%, var(--sheet));
+}
 .messen-option.falsch {
   border-color: color-mix(in srgb, var(--bad) 55%, var(--rule));
   border-left-color: var(--bad);
@@ -204,6 +209,11 @@
   background: var(--ok);
   color: var(--on-accent);
 }
+.messen-option.unsicher .messen-option-nr {
+  border-color: var(--status-hilfe);
+  background: var(--status-hilfe);
+  color: var(--on-accent);
+}
 .messen-option.falsch .messen-option-nr {
   border-color: var(--bad);
   background: var(--bad);
@@ -228,6 +238,14 @@
 .messen-mc-hinweis.richtig strong {
   color: var(--ok);
 }
+.messen-mc-hinweis.unsicher {
+  border-color: color-mix(in srgb, var(--status-hilfe) 45%, var(--rule));
+  border-left-color: var(--status-hilfe);
+  background: color-mix(in srgb, var(--status-hilfe) 10%, var(--paper));
+}
+.messen-mc-hinweis.unsicher strong {
+  color: var(--status-hilfe);
+}
 .messen-mc-hinweis.falsch {
   border-color: color-mix(in srgb, var(--bad) 45%, var(--rule));
   border-left-color: var(--bad);
@@ -235,6 +253,44 @@
 }
 .messen-mc-hinweis.falsch strong {
   color: var(--bad);
+}
+.messen-mc-hinweis-zeile {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.messen-mc-hinweis-text {
+  flex: 1;
+  min-width: 0;
+}
+.messen-unsicher-knopf {
+  flex: none;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.messen-unsicher-knopf:hover {
+  border-color: var(--status-hilfe);
+  background: var(--faint);
+}
+.messen-unsicher-knopf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.messen-unsicher-knopf.aktiv {
+  border-color: var(--status-hilfe);
+  background: color-mix(in srgb, var(--status-hilfe) 16%, var(--sheet));
+  color: var(--status-hilfe);
+  font-weight: 600;
 }
 .messen-option-text {
   flex: 1;

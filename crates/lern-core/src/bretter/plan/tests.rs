@@ -649,13 +649,25 @@ fn the_questions_at_the_start_come_with_the_plan() {
             (1, "Was sagt Gauß?", "Fluss gleich Ladung"),
         ]
     );
-    // Where the right one stands follows from the question, not from its number.
-    assert_eq!(
-        plan.fragen.iter().map(|f| f.richtig).collect::<Vec<_>>(),
-        [2, 0, 0]
-    );
+    // Where the right one stands follows deterministically from the question content and spreads
+    // across all option slots rather than staying stuck at 0.
+    assert!(plan.fragen.iter().all(|f| f.richtig < f.optionen.len()));
+    assert!(plan.fragen.iter().any(|f| f.richtig != 0));
     assert_eq!(plan_aus(&text).unwrap().fragen, plan.fragen);
     assert!(plan.fragen.iter().all(|f| f.gewaehlt.is_none()));
+    // Across varied 4-option questions, Fisher-Yates distributes the right answer across all 4 slots.
+    let slots: std::collections::BTreeSet<usize> = (0..40)
+        .map(|i| {
+            let p = plan_aus(&format!(
+                "{PLAN}\nF1: Frage Nummer {i}? | Richtig {i} | Falsch A {i} | Falsch B {i} | Falsch C {i}"
+            ))
+            .unwrap();
+            let q = &p.fragen[0];
+            assert_eq!(q.optionen[q.richtig], format!("Richtig {i}"));
+            q.richtig
+        })
+        .collect();
+    assert_eq!(slots, std::collections::BTreeSet::from([0, 1, 2, 3]));
     // LaTeX (16. 11.: „LaTeX überall, auch in den Antworten“): `|` in `$…$` splits nothing.
     let mit = plan_aus(&format!(
         "{PLAN}\nF3: Wie groß ist $|\\vec E|$ außen? | $\\frac{{Q}}{{r^2}}$ | $|Q|\\,r$"

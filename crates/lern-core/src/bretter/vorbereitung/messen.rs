@@ -770,6 +770,29 @@ pub fn fragen_bitte(kontext: &MessKontext) -> Bitte {
     }
 }
 
+/// Shuffles MC options with `seed` (Fisher-Yates via `frage::reihenfolge`), assigns contiguous
+/// indices `0..n`, and returns the remapped index of the correct option.
+pub fn mische_optionen(
+    optionen: Vec<KartenOption>,
+    richtig: usize,
+    seed: &str,
+) -> (Vec<KartenOption>, usize) {
+    if optionen.len() < 2 || richtig >= optionen.len() {
+        return (optionen, richtig);
+    }
+    let ordnung = crate::frage::reihenfolge(seed, optionen.len());
+    let gemischt = ordnung
+        .iter()
+        .enumerate()
+        .map(|(neu_idx, &alt_idx)| KartenOption {
+            index: neu_idx,
+            text: optionen[alt_idx].text.clone(),
+        })
+        .collect();
+    let neu_richtig = ordnung.iter().position(|&alt| alt == richtig).unwrap_or(0);
+    (gemischt, neu_richtig)
+}
+
 /// Validates and converts AI-generated MC questions into a [`Messung`].
 /// Explicitly rejects any meta/self-assessment question or malformed entry.
 pub fn fragen_annehmen(kontext: &MessKontext, eingabe: &Value) -> Result<Messung> {
@@ -832,13 +855,9 @@ pub fn fragen_annehmen(kontext: &MessKontext, eingabe: &Value) -> Result<Messung
             .filter_map(|s| s.parse::<Id>().ok())
             .filter(|id| bekannte_knoten.contains(id))
             .collect();
-        let mut f = EinstufungsFrage::wahl(
-            format!("{FACH_PRAEFIX}{}", Id::new()),
-            frage,
-            optionen,
-            vec![richtig],
-            begruendung,
-        );
+        let id = format!("{FACH_PRAEFIX}{}", Id::new());
+        let (optionen, richtig) = mische_optionen(optionen, richtig, &id);
+        let mut f = EinstufungsFrage::wahl(id, frage, optionen, vec![richtig], begruendung);
         f.knoten = knoten;
         fragen.push(f);
         if fragen.len() == MAX_FRAGEN {
@@ -1388,12 +1407,17 @@ pub fn abgeben_fragen(
         }
         let gewaehlt_set: BTreeSet<usize> = gewaehlt.iter().copied().collect();
         let richtig_set: BTreeSet<usize> = f.richtig.iter().copied().collect();
-        let richtig = !richtig_set.is_empty() && gewaehlt_set == richtig_set;
-        let u = if richtig {
-            Einschaetzung::Gekonnt
+        let treffer = !richtig_set.is_empty() && gewaehlt_set == richtig_set;
+        let u = if treffer {
+            if a.geraten {
+                Einschaetzung::Unsicher
+            } else {
+                Einschaetzung::Gekonnt
+            }
         } else {
             Einschaetzung::Fehlt
         };
+        let richtig = u == Einschaetzung::Gekonnt;
         for &k in &f.knoten {
             let e = knoten_stand.entry(k).or_insert(true);
             *e &= richtig;

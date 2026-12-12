@@ -195,4 +195,55 @@ describe("Messen (NO7)", () => {
     expect(fenster()).toBeNull();
     act(() => messen.weg(a));
   });
+
+  it("shows „War geraten / Unsicher“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01RATE", MESSUNG);
+      messen.zeige(a, true);
+    });
+    expect(fenster()).not.toBeNull();
+    const radios = () => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]");
+    const unsicherKnopf = () =>
+      [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("War geraten / Unsicher"),
+      ) ?? null;
+
+    // Wrong option: no "War geraten / Unsicher" button.
+    act(() => radios()[0].click());
+    expect(unsicherKnopf()).toBeNull();
+    expect(fenster()!.querySelector(".messen-mc-hinweis.falsch")).not.toBeNull();
+
+    // Right option: button appears right beside feedback; initially not pressed.
+    act(() => radios()[1].click());
+    expect(fenster()!.querySelector(".messen-mc-hinweis.richtig")).not.toBeNull();
+    expect(unsicherKnopf()).not.toBeNull();
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("false");
+
+    // Clicking downgrades UI state from richtig to unsicher.
+    act(() => unsicherKnopf()!.click());
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("true");
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")).not.toBeNull();
+    expect(fenster()!.querySelector(".messen-option.unsicher")).not.toBeNull();
+
+    // Clicking again toggles back to richtig.
+    act(() => unsicherKnopf()!.click());
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("false");
+    expect(fenster()!.querySelector(".messen-mc-hinweis.richtig")).not.toBeNull();
+
+    // Mark as guessed again and submit -> backend receives `geraten: true`.
+    act(() => unsicherKnopf()!.click());
+    const ergebnis = { fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }], fehlt: [], sitzt: [] };
+    invoke.mockImplementation((befehl: string) => (befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {})));
+    await act(async () => knopf("Abgeben").click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_abgeben", {
+      id: "01RATE",
+      thema: "01THEMA",
+      antworten: [{ frage: "aufgabe:L#s-1", gewaehlt: [1], geraten: true }],
+    });
+    expect(fenster()).toBeNull();
+    act(() => messen.weg(a));
+  });
 });

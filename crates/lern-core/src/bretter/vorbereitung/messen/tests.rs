@@ -367,18 +367,23 @@ fn meta_and_self_assessment_questions_are_rejected_and_real_fach_questions_pass(
     assert_eq!(m.fragen.len(), 1);
     assert!(m.fragen[0].id.starts_with(FACH_PRAEFIX));
     assert!(!ist_meta_frage(&m.fragen[0].frage, &m.fragen[0].optionen));
-    assert_eq!(m.fragen[0].richtig, vec![0]);
+    assert_eq!(m.fragen[0].richtig.len(), 1);
+    let richtig_idx = m.fragen[0].richtig[0];
+    assert_eq!(
+        m.fragen[0].optionen[richtig_idx].text,
+        "b < a (zum Lot hin gebrochen)"
+    );
     // Unknown node IDs from the model are filtered out at the trust boundary.
     assert_eq!(m.fragen[0].knoten, vec![k.knoten[0].id]);
 
-    // Grading checks against the actual `richtig` index (0 here, not hardcoded 2).
+    // Grading checks against the shuffled `richtig` index.
     let lauf = Id::new().to_string();
     let res = abgeben_fragen(
         &w.v,
         &lauf,
         &m.thema.id,
         &m.fragen,
-        &[gewaehlt(&m.fragen[0].id, 0)],
+        &[gewaehlt(&m.fragen[0].id, richtig_idx)],
         jetzt(),
     )
     .unwrap();
@@ -391,12 +396,15 @@ fn meta_and_self_assessment_questions_are_rejected_and_real_fach_questions_pass(
     assert_eq!(zeilen[0].ergebnis, Einschaetzung::Gekonnt);
 
     // Wrong option is graded false and logged as Fehlt.
+    let falsch_idx = (0..m.fragen[0].optionen.len())
+        .find(|&i| i != richtig_idx)
+        .unwrap();
     let res_falsch = abgeben_fragen(
         &w.v,
         &Id::new().to_string(),
         &m.thema.id,
         &m.fragen,
-        &[gewaehlt(&m.fragen[0].id, 1)],
+        &[gewaehlt(&m.fragen[0].id, falsch_idx)],
         jetzt(),
     )
     .unwrap();
@@ -582,4 +590,163 @@ fn feynman_ai_verdict_validation_and_logging_writes_vb_messung() {
     assert_eq!(zeilen[0].ergebnis, Einschaetzung::Gekonnt);
     assert_eq!(zeilen[1].ergebnis, Einschaetzung::Fehlt);
     assert_eq!(zeilen[0].antwort, "Das Bild entsteht hinter der Linse.");
+}
+
+#[test]
+fn mc_options_are_shuffled_in_code_preserving_all_options_and_correct_index() {
+    let w = welt();
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let eingabe = json!({
+        "fragen": [
+            {
+                "konzept": "Brewster-Winkel",
+                "frage": "Welcher Winkel liegt beim Brewster-Winkel zwischen reflektiertem und gebrochenem Strahl?",
+                "optionen": ["90 Grad", "45 Grad", "180 Grad", "0 Grad"],
+                "richtig": 0,
+                "begruendung": "Am Brewster-Winkel stehen reflektierter und gebrochener Strahl senkrecht aufeinander."
+            }
+        ]
+    });
+
+    // Across multiple runs with AI always putting the right answer at index 0, the engine shuffles
+    // options uniformly so the target index does not stay stuck at 0.
+    let mut positionen = BTreeSet::new();
+    let erwartet: BTreeSet<&str> = BTreeSet::from(["90 Grad", "45 Grad", "180 Grad", "0 Grad"]);
+    for _ in 0..48 {
+        let m = fragen_annehmen(&k, &eingabe).unwrap();
+        let f = &m.fragen[0];
+        let texte: BTreeSet<&str> = f.optionen.iter().map(|o| o.text.as_str()).collect();
+        assert_eq!(texte, erwartet, "shuffle must keep every option");
+        assert!(
+            f.optionen.iter().enumerate().all(|(i, o)| o.index == i),
+            "shuffled options must carry contiguous indices 0..n"
+        );
+        assert_eq!(f.richtig.len(), 1);
+        let r = f.richtig[0];
+        assert_eq!(f.optionen[r].text, "90 Grad");
+        positionen.insert(r);
+    }
+    assert!(
+        positionen.len() >= 3,
+        "right answer must spread across positions, not stay at 0: {positionen:?}"
+    );
+
+    // Deterministic seed check: same seed yields identical order, varied seeds cover all 4 slots.
+    let basis = || {
+        ["A-richtig", "B-falsch", "C-falsch", "D-falsch"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| KartenOption {
+                index,
+                text: text.into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a1, r1) = mische_optionen(basis(), 0, "seed-42");
+    let (a2, r2) = mische_optionen(basis(), 0, "seed-42");
+    assert_eq!((&a1, r1), (&a2, r2));
+    assert_eq!(a1[r1].text, "A-richtig");
+
+    let alle_slots: BTreeSet<usize> = (0..40)
+        .map(|i| {
+            let (opt, r) = mische_optionen(basis(), 0, &format!("seed-{i}"));
+            assert_eq!(opt[r].text, "A-richtig");
+            r
+        })
+        .collect();
+    assert_eq!(alle_slots, BTreeSet::from([0, 1, 2, 3]));
+}
+
+#[test]
+fn guessed_right_answer_is_downgraded_to_unsicher_in_abgeben_and_abgeben_fragen() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = m.fragen.iter().find(|f| f.knoten == vec![w.a]).unwrap();
+    let fb = m.fragen.iter().find(|f| f.knoten == vec![w.b]).unwrap();
+
+    // Vault card/task path (`abgeben`): right pick flagged `geraten: true` becomes `unsicher`
+    // (not `gekonnt`), so the node lands in `fehlt` and the tutor does not skip it.
+    let geraten_richtig = EinstufungsAntwort {
+        frage: fa.id.clone(),
+        gewaehlt: Some(fa.richtig.clone()),
+        geraten: true,
+        ..Default::default()
+    };
+    // Wrong pick flagged `geraten: true` stays `fehlt` (never upgraded to `unsicher`).
+    let falsch_idx = fa
+        .optionen
+        .iter()
+        .find(|o| !fb.richtig.contains(&o.index))
+        .map(|o| o.index)
+        .unwrap_or(0);
+    let geraten_falsch = EinstufungsAntwort {
+        frage: fb.id.clone(),
+        gewaehlt: Some(vec![falsch_idx]),
+        geraten: true,
+        ..Default::default()
+    };
+    let lauf = Id::new().to_string();
+    let res = abgeben(
+        &w.v,
+        &lauf,
+        &w.thema,
+        &[geraten_richtig, geraten_falsch],
+        jetzt(),
+    )
+    .unwrap();
+    assert!(res.sitzt.is_empty(), "guessed right answer must not sit");
+    assert!(res.fehlt.iter().any(|k| k.titel == "Bildort"));
+    assert!(!res.fragen[0].richtig);
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen.len(), 2);
+    assert!(!zeilen[0].richtig);
+    assert_eq!(zeilen[0].ergebnis, Einschaetzung::Unsicher);
+    assert!(!zeilen[1].richtig);
+    assert_eq!(zeilen[1].ergebnis, Einschaetzung::Fehlt);
+    let (fehlt, sitzt) = nachgeprueft(&w.v, &w.thema).unwrap().unwrap();
+    assert!(sitzt.is_empty());
+    assert!(fehlt.contains(&w.a));
+
+    // AI-generated domain MC path (`abgeben_fragen`): same downgrade from `gekonnt` to `unsicher`.
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let knoten_id = k.knoten[0].id.to_string();
+    let eingabe = json!({
+        "fragen": [
+            {
+                "konzept": "Snellius",
+                "frage": "Wie lautet das Snelliussche Brechungsgesetz?",
+                "optionen": ["n1 sin(a) = n2 sin(b)", "n1 cos(a) = n2 cos(b)", "n1/sin(a) = n2/sin(b)"],
+                "richtig": 0,
+                "begruendung": "n1 sin(a) = n2 sin(b).",
+                "knoten": [knoten_id]
+            }
+        ]
+    });
+    let fm = fragen_annehmen(&k, &eingabe).unwrap();
+    let f = &fm.fragen[0];
+    let r_idx = f.richtig[0];
+    let res_ki = abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &[EinstufungsAntwort {
+            frage: f.id.clone(),
+            gewaehlt: Some(vec![r_idx]),
+            geraten: true,
+            ..Default::default()
+        }],
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!res_ki.fragen[0].richtig);
+    assert!(res_ki.sitzt.is_empty());
+    assert_eq!(res_ki.fehlt.len(), 1);
+    assert_eq!(res_ki.fehlt[0].titel, "Brechungsgesetz");
+    let ki_zeilen = lesen(&w.v, Some(&fm.thema.id)).unwrap();
+    assert_eq!(ki_zeilen.len(), 1);
+    assert!(!ki_zeilen[0].richtig);
+    assert_eq!(ki_zeilen[0].ergebnis, Einschaetzung::Unsicher);
 }
