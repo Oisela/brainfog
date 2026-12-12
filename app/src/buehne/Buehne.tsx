@@ -337,7 +337,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     // it needs no question, however much he clicked in the PDF beside it (0.8.12, Splitscreen).
     const gezeigtHier = seite === "links" ? linksSichtbarRef.current : stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
     const tafelErsetzt = g.art === "tafel" && gezeigtHier?.art === "tafel";
-    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && pdfLeiste.da() && seite !== "links");
+    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && pdfLeiste.da() && (strukturAktiv || seite !== "links"));
     // Only the newest of a side waits; the others are in the history.
     if ((!sofort && istBeschaeftigt()) || verliert(g)) {
       const w = { ...wartetRef.current, [seite]: { pos, seit: new Date().toISOString() }, hinweis: undefined };
@@ -553,6 +553,13 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       if (!geteiltRef.current) setStelle(null);
       // shortcut: during a guided session the page "Tutor" is not mounted, so the board is not
       // reported and the core resends it on every brett_lege; decide when the session shows boards.
+      return;
+    }
+    // In StrukturArbeitsflaeche (exercise & lesson) `zeige_pdf` always opens in the PdfLeiste sidebar
+    // beside the workspace instead of the legacy center stage window or an invisible board column (#1953).
+    if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
+      pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      if (!geteiltRef.current) setStelle(null);
       return;
     }
     // A new PDF while he sees a tafel: PDF links, tafel right, never the other way (0.8.12, L7).

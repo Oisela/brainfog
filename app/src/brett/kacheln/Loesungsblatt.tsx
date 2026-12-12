@@ -267,7 +267,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       setGespeichert({ art: "da", pfad });
     } catch (e) {
       setGespeichert(null);
-      setPdfFehler(String(e));
+      setPdfFehler(
+        e instanceof Error && e.message
+          ? e.message
+          : typeof e === "string" && e.trim()
+            ? e
+            : "PDF-Export fehlgeschlagen.",
+      );
     }
   };
 

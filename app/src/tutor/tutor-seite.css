@@ -601,10 +601,10 @@
 .tutor-whiteboard:not(.pdf-offen) > .brett-hinweis {
   top: calc(2 * var(--s3) + var(--knopf-h) + 2 * var(--s1) + 2px);
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett) {
+.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett, .sf-seite) {
   right: var(--wb-pdf);
 }
-.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett) {
+.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett, .sf-seite) {
   left: var(--wb-pdf);
 }
 .tutor-whiteboard.pdf-offen.pdf-links :is(.wb-kopf, .wb-werkzeuge) {

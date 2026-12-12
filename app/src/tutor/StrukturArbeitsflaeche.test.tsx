@@ -2495,4 +2495,65 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(chat.zustand().weiter).toBeNull();
     root = createRoot(host);
   });
+
+  it("zeigt beim Mindmap-PDF-Export eine lesbare Fehlermeldung statt rohem [object Event] (#1960)", async () => {
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1960-ERR",
+      titel: "Gauß: Vollkugel",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "formel", formel: "$E = Q / r^2$", herkunft: "vorbereitet", schicht: "ansatz" }],
+        },
+      ],
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1960-ERR",
+          titel: "Gauß: Vollkugel",
+          elemente: [{ art: "loesungsblatt", id: "K-1960", ziel: "LB-1960-ERR", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") return [];
+      return null;
+    });
+    vi.mocked(seitenAlsJpeg).mockRejectedValueOnce(new Event("error"));
+
+    tutorBrett.setze({ art: "brett", brett: "B-1960-ERR", titel: "Gauß: Vollkugel" });
+    strukturBus.oeffne("uebung_mindmap", { brettId: "B-1960-ERR", titel: "Gauß: Vollkugel", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const btn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Fertiges Lösungsblatt \(PDF\)/.test(b.textContent ?? ""),
+    )!;
+    expect(btn).toBeTruthy();
+    await act(async () => {
+      btn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBeTruthy();
+    expect(alert?.textContent).not.toContain("[object Event]");
+    expect(alert?.textContent).toMatch(/PDF-Export fehlgeschlagen/i);
+  });
 });

@@ -1881,10 +1881,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       setPdfExportiert((p) => ({ ...p, [key]: true }));
     } catch (e) {
       setPdfExportiert((p) => ({ ...p, [key]: false }));
-      setPdfFehler((p) => ({
-        ...p,
-        [key]: e instanceof Error ? e.message : String(e),
-      }));
+      const text =
+        e instanceof Error && e.message
+          ? e.message
+          : typeof e === "string" && e.trim()
+            ? e
+            : "PDF-Export fehlgeschlagen (Seiten konnten nicht gerendert werden).";
+      setPdfFehler((p) => ({ ...p, [key]: text }));
     }
   }
 

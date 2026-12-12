@@ -506,4 +506,40 @@ describe("Seite Tutor (0.6, A1)", () => {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
+
+  it("mounts PdfLeiste beside StrukturArbeitsflaeche for exercises and lessons so zeige_pdf opens in the sidebar (#1953)", async () => {
+    const { pdfLeiste } = await import("../brett/pdf-leiste");
+    try {
+      await act(async () => {
+        strukturBus.oeffne("uebung", { brettId: "B-UEB-1953", titel: "10-Quantenmechanik" });
+      });
+      await act(() =>
+        vi.waitFor(() =>
+          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')).not.toBeNull(),
+        ),
+      );
+      expect(pdfLeiste.da()).toBe(true);
+      await act(async () => {
+        pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 14, "tutor");
+      });
+      expect(ziel.querySelector(".tutor-whiteboard.pdf-offen")).not.toBeNull();
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+
+      // Same for Lektion in StrukturArbeitsflaeche
+      await act(async () => {
+        pdfLeiste.schliesse();
+        strukturBus.oeffne("lektion", { brettId: "B-LEK-1953", titel: "Potentialtopf" });
+      });
+      expect(pdfLeiste.da()).toBe(true);
+      await act(async () => {
+        pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 21, "tutor");
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+    } finally {
+      await act(async () => {
+        pdfLeiste.schliesse();
+        strukturBus.schliesse();
+      });
+    }
+  });
 });

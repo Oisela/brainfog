@@ -34,6 +34,88 @@ export function seitenUmbrueche(bloecke: { oben: number; unten: number }[], gesa
   return enden;
 }
 
+/**
+ * Renders one A4 page to a canvas, retrying once at `pixelRatio: 1` when WebKit/html-to-image
+ * rejects the high-DPI SVG data URL (which rejects with a raw DOM `Event`).
+ */
+async function rendereSeite(el: HTMLElement): Promise<HTMLCanvasElement> {
+  const basis = { fontEmbedCSS: SCHRIFTEN, backgroundColor: "#ffffff", width: A4_BREITE, height: A4_HOEHE };
+  try {
+    return await toCanvas(el, { ...basis, pixelRatio: DICHTE });
+  } catch {
+    try {
+      return await toCanvas(el, { ...basis, pixelRatio: 1 });
+    } catch (e) {
+      throw new Error(
+        e instanceof Error && e.message
+          ? `PDF-Seite konnte nicht gerendert werden: ${e.message}`
+          : "PDF-Seite konnte nicht gerendert werden.",
+      );
+    }
+  }
+}
+
+/** Clones only the blocks intersecting `[start, ende)` into one A4-sized page container. */
+function baueSeitenBox(
+  seite: HTMLElement,
+  start: number,
+  ende: number,
+  masse: Map<Element, { oben: number; unten: number }>,
+): HTMLElement {
+  const box = seite.cloneNode(false) as HTMLElement;
+  box.style.cssText = `position:relative;width:${A4_BREITE}px;height:${A4_HOEHE}px;overflow:hidden;box-sizing:border-box`;
+  let erstesEl: HTMLElement | null = null;
+  let erstesOben = start;
+  const passt = (el: Element) => {
+    const m = masse.get(el);
+    return !!m && m.unten > start && m.oben < ende;
+  };
+  for (const kind of [...seite.children]) {
+    if (masse.has(kind)) {
+      if (!passt(kind)) continue;
+      const klon = kind.cloneNode(true) as HTMLElement;
+      if (!erstesEl) {
+        erstesEl = klon;
+        erstesOben = masse.get(kind)!.oben;
+      }
+      box.append(klon);
+      continue;
+    }
+    const sichtbar = [...kind.children].filter(passt);
+    if (sichtbar.length === 0) continue;
+    const sec = kind.cloneNode(false) as HTMLElement;
+    for (const k of sichtbar) {
+      const klon = k.cloneNode(true) as HTMLElement;
+      if (!erstesEl) {
+        erstesEl = klon;
+        erstesOben = masse.get(k)!.oben;
+      }
+      sec.append(klon);
+    }
+    box.append(sec);
+  }
+  if (erstesEl && erstesOben < start) {
+    erstesEl.style.marginTop = `${erstesOben - start}px`;
+  }
+  return box;
+}
+
+function canvasAlsJpeg(bild: HTMLCanvasElement): string {
+  const zielB = A4_BREITE * DICHTE;
+  const zielH = A4_HOEHE * DICHTE;
+  if (bild.width === zielB && bild.height === zielH) {
+    return bild.toDataURL("image/jpeg", JPEG_QUALITAET).replace(/^data:image\/jpeg;base64,/, "");
+  }
+  const leinwand = document.createElement("canvas");
+  leinwand.width = zielB;
+  leinwand.height = zielH;
+  const ctx = leinwand.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, zielB, zielH);
+  ctx.drawImage(bild, 0, 0, bild.width, bild.height, 0, 0, zielB, zielH);
+  return leinwand.toDataURL("image/jpeg", JPEG_QUALITAET).replace(/^data:image\/jpeg;base64,/, "");
+}
+
 /** The sheet's A4 pages as JPEG, base64 without the `data:` prefix. */
 export async function seitenAlsJpeg(blatt: Loesungsblatt): Promise<string[]> {
   const huelle = document.createElement("div");
@@ -50,27 +132,31 @@ export async function seitenAlsJpeg(blatt: Loesungsblatt): Promise<string[]> {
     await document.fonts?.ready;
     passeFormelnAn(seite);
     const oben = seite.getBoundingClientRect().top;
+    const masse = new Map<Element, { oben: number; unten: number }>();
     const bloecke = [...seite.querySelectorAll<HTMLElement>(".lb-titel, .lb-ueberschrift, .lb-zeile")].map((e) => {
       const r = e.getBoundingClientRect();
-      return { oben: r.top - oben, unten: r.bottom - oben };
+      const m = { oben: r.top - oben, unten: r.bottom - oben };
+      masse.set(e, m);
+      return m;
     });
     const gesamt = Math.max(seite.scrollHeight, A4_HOEHE);
     const rand = parseFloat(getComputedStyle(seite).paddingTop) || 0;
     const enden = seitenUmbrueche(bloecke, gesamt, A4_HOEHE, rand);
-    const bild = await toCanvas(seite, { pixelRatio: DICHTE, fontEmbedCSS: SCHRIFTEN, backgroundColor: "#ffffff", width: A4_BREITE, height: gesamt });
+    if (enden.length <= 1) {
+      const bild = await rendereSeite(seite);
+      return [canvasAlsJpeg(bild)];
+    }
     const seiten: string[] = [];
     let start = 0;
-    for (const [i, ende] of enden.entries()) {
-      const leinwand = document.createElement("canvas");
-      leinwand.width = A4_BREITE * DICHTE;
-      leinwand.height = A4_HOEHE * DICHTE;
-      const ctx = leinwand.getContext("2d")!;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, leinwand.width, leinwand.height);
-      const versatz = i === 0 ? 0 : rand;
-      const h = ende - start;
-      ctx.drawImage(bild, 0, start * DICHTE, A4_BREITE * DICHTE, h * DICHTE, 0, versatz * DICHTE, A4_BREITE * DICHTE, h * DICHTE);
-      seiten.push(leinwand.toDataURL("image/jpeg", JPEG_QUALITAET).replace(/^data:image\/jpeg;base64,/, ""));
+    for (const ende of enden) {
+      const box = baueSeitenBox(seite, start, ende, masse);
+      huelle.append(box);
+      try {
+        const bild = await rendereSeite(box);
+        seiten.push(canvasAlsJpeg(bild));
+      } finally {
+        box.remove();
+      }
       start = ende;
     }
     return seiten;
