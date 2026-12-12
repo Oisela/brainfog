@@ -8,7 +8,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { chat } from "../brett/chat";
+import { zeichnungVon } from "../brett/karten";
 import { abspiel, lektionFenster, plan as brettPlan } from "../brett/lektion";
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import { Bruecke } from "../applet/bruecke";
 import { tutorBrett } from "../brett/seite";
 import { pdfLeiste } from "../brett/pdf-leiste";
@@ -2360,5 +2362,59 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     // Wechsel aus VERLAUF auf ein anderes Brett setzt pausiert zurück
     strukturBus.oeffne("lektion", { brettId: "B-LEK-NEU", titel: "Elektrodynamik", kapitelIdx: 0 });
     expect(strukturBus.stand().pausiert).toBeNull();
+  });
+
+  it("rendert Bild und daran angelegte Formel-Beschriftung je genau einmal und dupliziert Kasten-Kinder nicht (#1921)", async () => {
+    const elemente: BrettLiegend[] = [
+      { id: "el-bild1", art: "bild", wer: "tutor", pfad: "anhang/skizze.svg", text: "Strahlengang", x: 0, y: 0, b: 20, h: 10 },
+      { id: "el-bild-f1", art: "formel", wer: "tutor", x: 21, y: 4, formel: "$n_1 \\sin\\alpha_1 = n_2 \\sin\\alpha_2$" },
+      { id: "el-kasten1", art: "kasten", wer: "tutor", x: 0, y: 20, b: 30, h: 10, titel: "Merksatz-Kasten" },
+      { id: "el-kasten-txt", art: "text", wer: "tutor", x: 2, y: 23, text: "Nur im Kasten gerendert." },
+    ];
+    expect(zeichnungVon(elemente[1], elemente)?.id).toBe("el-bild1");
+    expect(zeichnungVon(elemente[3], elemente)?.id).toBe("el-kasten1");
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-BILD",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          theorie: [{ titel: "Optik-Skizze", stand: "kommend", teile: [] }],
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-BILD",
+          titel: "Optik Blatt 3",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "wb_verlauf") return [];
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-BILD", titel: "Optik Blatt 3" });
+    strukturBus.oeffne("uebung", { brettId: "B-BILD", titel: "Optik Blatt 3", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelectorAll('[data-id="el-bild1"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-id="el-bild-f1"]')).toHaveLength(1);
+    expect(host.querySelector('[data-id="el-bild-f1"]')?.textContent).toContain("sin");
+    expect(host.querySelectorAll('[data-id="el-kasten1"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-id="el-kasten-txt"]')).toHaveLength(1);
+    expect(host.querySelector('[data-id="el-kasten1"] [data-id="el-kasten-txt"]')).not.toBeNull();
   });
 });

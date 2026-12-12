@@ -696,7 +696,7 @@ export const istBrettGestoppt = (brett: string) => gestoppteBretter.has(brett);
  * T6k (decided 5. 12.): one „Weiter“ is one whole tile. From line `a.zeile` the section plays
  * through by itself, each sentence once the one before is said; then it waits for „Weiter“.
  */
-function spieleKachel(a: Abspiel) {
+function spieleKachel(a: Abspiel, weiterlaufen = true) {
   halte(a);
   const el = a.tafel ? kachelEl.get(a.tafel) : undefined;
   if (el) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: el }));
@@ -705,7 +705,7 @@ function spieleKachel(a: Abspiel) {
     for (;;) {
       await spiele(a, lauf.signal);
       const ab = abschnittVon(a);
-      if (lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
+      if (!weiterlaufen || lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
       a.zeile++;
     }
     if (a.lauf === lauf) a.lauf = undefined;
@@ -855,10 +855,11 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   const a = abspiele.get(brett)!;
   const ab = abschnittVon(a);
   if (ab && a.zeile + 1 < ab.drehbuch.length) {
-    // #1928: step through the Drehbuch line-by-line on Weiter instead of skipping remaining substeps.
+    // #1928: step through the Drehbuch line-by-line on manual Weiter without auto-advancing afterwards.
+    const neustart = a.zeile < 0;
     halte(a);
     a.zeile++;
-    spieleKachel(a);
+    spieleKachel(a, neustart);
     return "gespielt";
   }
   if (ab) halte(a);
@@ -895,9 +896,10 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
   const ab = abschnittVon(a);
   if (ab) {
     if (a.zeile + 1 < ab.drehbuch.length) {
+      const neustart = a.zeile < 0;
       halte(a);
       a.zeile++;
-      spieleKachel(a);
+      spieleKachel(a, neustart);
       return "gespielt";
     }
     halte(a);

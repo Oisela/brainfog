@@ -312,13 +312,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       neuLesen((n) => n + 1);
     }
   }, [kachelStand.offen, platzKey, zuKey]);
+  const schmal = window.innerWidth <= 1000;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
     key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
-    standard: Math.round(Math.min(440, Math.max(280, window.innerWidth * 0.32))),
-    min: 260,
+    standard: Math.round(Math.min(440, Math.max(schmal ? 280 : 400, window.innerWidth * 0.32))),
+    min: schmal ? 260 : 300,
     max: 1200,
     schritt: stellung === "links" ? -20 : 20,
-    grenze: () => Math.min(window.innerWidth * 0.6, Math.max(260, window.innerWidth - 360)),
+    grenze: () =>
+      window.innerWidth <= 1000
+        ? Math.min(window.innerWidth * 0.6, Math.max(260, window.innerWidth - 360))
+        : window.innerWidth * 0.6,
     // On the left the handle is on the right edge: drag and arrow keys invert direction.
     proPx: () => (linksRef.current ? -1 : 1),
   });

@@ -562,27 +562,43 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
   });
 
-  it("advances Drehbuch step-by-step on Weiter without skipping substeps and clears stale satz on new model turn (#1928)", async () => {
-    abspiel.beginne("B", abschnitte);
-    await act(async () => planWeiter("B"));
-    await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
-    await warte();
-    expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
-    // First Weiter while line 0 is playing advances cleanly to substep line 1 (never skips to tile 2!).
-    await act(async () => planWeiter("B"));
-    expect(chat.zustand().satz).toBe("Das setzen wir ein.");
-    expect(elemente).toHaveLength(1);
-    // Second Weiter advances cleanly to substep line 2 (slider command).
-    await act(async () => planWeiter("B"));
-    expect(chat.zustand().satz).toBe("Doppelt so viel.");
-    expect(befehleAn().at(-1)).toEqual({ regler: { name: "lambda", wert: 2 } });
-    expect(elemente).toHaveLength(1);
-    // Third Weiter after the final substep leaves tile 1 and lays tile 2.
-    await act(async () => planWeiter("B"));
-    expect(befehleAn()).toContainEqual({ maus: false });
-    expect(elemente[1]).toMatchObject({ ziel: TAFEL2 });
-    expect(chat.zustand().satz).toBe("Der Zylinder.");
-    expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+  it("advances Drehbuch step-by-step on Weiter without skipping substeps or auto-advancing after reading time (#1928)", async () => {
+    vi.useFakeTimers();
+    try {
+      abspiel.beginne("B", abschnitte);
+      await act(async () => planWeiter("B"));
+      await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+      // First manual Weiter while line 0 is playing advances cleanly to substep line 1 (never skips to tile 2!).
+      await act(async () => planWeiter("B"));
+      expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+      expect(befehleAn().at(-1)).toEqual({ zeige: { art: "pfeil", teil: "q", nach: "zeile2" } });
+      expect(elemente).toHaveLength(1);
+      // Even after reading time elapses, manual stepping stays on line 1 until the next click.
+      const befehleVorWarten = befehleAn().length;
+      await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Das setzen wir ein.", tempo.wert()) + 60_000));
+      expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+      expect(befehleAn()).toHaveLength(befehleVorWarten);
+      expect(elemente).toHaveLength(1);
+      // Second manual Weiter advances cleanly to substep line 2 (slider command) and stays there too.
+      await act(async () => planWeiter("B"));
+      expect(chat.zustand().satz).toBe("Doppelt so viel.");
+      expect(befehleAn().at(-1)).toEqual({ regler: { name: "lambda", wert: 2 } });
+      const befehleLinie2 = befehleAn().length;
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(chat.zustand().satz).toBe("Doppelt so viel.");
+      expect(befehleAn()).toHaveLength(befehleLinie2);
+      expect(elemente).toHaveLength(1);
+      // Third Weiter after the final substep leaves tile 1 and lays tile 2.
+      await act(async () => planWeiter("B"));
+      expect(befehleAn()).toContainEqual({ maus: false });
+      expect(elemente[1]).toMatchObject({ ziel: TAFEL2 });
+      expect(chat.zustand().satz).toBe("Der Zylinder.");
+      expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("KW3: a lesson taken up again plays its sections without the model, from the tile he chose", async () => {

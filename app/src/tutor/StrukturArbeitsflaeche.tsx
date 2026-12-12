@@ -871,8 +871,9 @@ function istSichtbaresBrettBlockElement(el: BrettLiegend, alle: readonly BrettLi
   if (ohneAusschnitt && el.art === "ausschnitt") return false;
   if (el.art === "strich" || el.art === "pfeil" || el.art === "notiz" || el.art === "lektion") return false;
   if (el.art === "text" && el.wer === "ich") return false;
-  if (el.art === "pfad" && !zeichnungVon(el, alle)) return false;
-  if (zeichnungVon(el, alle)) return false;
+  if (el.art === "pfad") return false;
+  // Only boxes render attached children in EchteBrettKachel; labels on images/paths stay top-level.
+  if (zeichnungVon(el, alle)?.art === "kasten") return false;
   return true;
 }
 

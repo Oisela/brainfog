@@ -61,7 +61,7 @@ function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen =
     errorColor: "var(--muted)",
     strict: "ignore",
     trust: (ctx) => ctx.command === "\\htmlClass" && TRAUT[vertrauen](ctx.class),
-    macros: { ...MAKROS },
+    macros: { ...MAKROS, ...(TRAUT[vertrauen]("neu") ? {} : { "\\neu": "{#1}" }) },
     output: "htmlAndMathml",
   };
 }
@@ -87,8 +87,8 @@ export const vergleiche = (quelle: string): string =>
   quelle.replace(/<=>/g, "\\Leftrightarrow ").replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
 
 /**
- * Unwraps untrusted `\htmlClass{cls}{body}` to `body` while keeping classes allowed by `vertrauen`
- * so KaTeX never prints raw `\htmlClass` macros in lesson or exercise formulas (#1927).
+ * Unwraps untrusted `\htmlClass{cls}{body}` to `{body}` while keeping classes allowed by `vertrauen`
+ * so KaTeX never prints raw `\htmlClass` macros and TeX grouping (e.g. `x^\htmlClass{…}{12}`) stays intact (#1927).
  */
 export function bereinigeHtmlClass(quelle: string, vertrauen: Vertrauen): string {
   const MARKE_PREFIX = "\\htmlClass{";
@@ -131,7 +131,7 @@ export function bereinigeHtmlClass(quelle: string, vertrauen: Vertrauen): string
     }
     const cls = quelle.slice(clsStart + 1, clsEnd);
     const body = bereinigeHtmlClass(quelle.slice(bodyStart + 1, bodyEnd), vertrauen);
-    aus += TRAUT[vertrauen](cls) ? `\\htmlClass{${cls}}{${body}}` : body;
+    aus += TRAUT[vertrauen](cls) ? `\\htmlClass{${cls}}{${body}}` : `{${body}}`;
     i = bodyEnd + 1;
   }
   return aus;
