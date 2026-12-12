@@ -472,6 +472,16 @@ pub(crate) fn key_setzen_in(konto: &str, key: &str, retry: bool) -> Result<(), S
     session.save(service, konto, &key, retry, || eintrag_fuer(service, konto))
 }
 
+/// Like `key_setzen_in`, but allows spaces inside secrets such as WebDAV passwords.
+pub(crate) fn geheimnis_setzen_in(konto: &str, wert: &str, retry: bool) -> Result<(), String> {
+    if wert.is_empty() {
+        return Err("Das Geheimnis darf nicht leer sein.".into());
+    }
+    let mut session = KEYRING.lock().unwrap_or_else(|e| e.into_inner());
+    let service = dienst();
+    session.save(service, konto, wert, retry, || eintrag_fuer(service, konto))
+}
+
 pub(crate) fn key_entfernen_aus(konto: &str) -> Result<(), String> {
     let mut session = KEYRING.lock().unwrap_or_else(|e| e.into_inner());
     let service = dienst();

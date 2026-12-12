@@ -3,6 +3,7 @@
 
 pub mod selbsttest;
 pub mod sicherung;
+mod sync_v2;
 pub mod update;
 
 use std::collections::BTreeMap;
@@ -2172,6 +2173,12 @@ pub fn run() {
             sicherung::auto_sync_stand,
             sicherung::auto_sync_an,
             sicherung::auto_sync_setzen,
+            sync_v2::sync_v2_konfig_lesen,
+            sync_v2::sync_v2_konfig_speichern,
+            sync_v2::sync_v2_verbindung_testen,
+            sync_v2::sync_v2_abgleichen,
+            sync_v2::sync_v2_schluessel_erstellen,
+            sync_v2::sync_v2_konflikt_loesen,
             selbsttest_modus,
             selbsttest_melden,
             selbsttest_kanarie,

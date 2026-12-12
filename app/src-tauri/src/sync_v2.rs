@@ -1,0 +1,694 @@
+//! Tauri commands and keychain-backed configuration for Sync v2 (S3/R2 and WebDAV).
+//!
+//! Non-secret settings live in `<app-data>/sync-v2.json` (written atomically).
+//! Credentials (S3 secret access key, WebDAV password/token) and the E2E recovery key live
+//! exclusively in the OS keychain via the shared keyring helpers in [`crate::tutor`].
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+
+use chrono::Utc;
+use lern_core::atomic::write_atomic;
+use lern_core::sync_v2::abgleich::{abgleichen, AbgleichBericht, AbgleichOptionen, Dateikonflikt};
+use lern_core::sync_v2::krypto::SyncSchluessel;
+use lern_core::sync_v2::manifest::{lokalen_pfad_pruefen, SelektiverSync};
+use lern_core::sync_v2::merge::{
+    konflikt_loesen, BlockWahl, KonfliktBlock, KonfliktLoesung, LoesungsErgebnis,
+};
+use lern_core::sync_v2::speicher::SyncSpeicher;
+use lern_ki_http::sync_transport::{
+    Geheimnis, S3Konfig, S3Speicher, WebDavAuth, WebDavKonfig, WebDavSpeicher, STANDARD_S3_REGION,
+};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::sicherung::daten_ordner;
+use crate::tutor::{blockierend, geheimnis_setzen_in, key_entfernen_aus, key_lesen_aus};
+use crate::{aktueller_vault, AppState};
+
+const KONFIG_DATEI: &str = "sync-v2.json";
+const KONTO_GEHEIMNIS: &str = "sync-v2-geheimnis";
+const KONTO_E2E: &str = "sync-v2-e2e-schluessel";
+const STANDARD_TAKT_S: u64 = 30;
+const MIN_TAKT_S: u64 = 5;
+
+/// Serializes concurrent Sync v2 runs on the blocking worker pool.
+static SYNC_V2_LAUF: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncV2Ziel {
+    #[default]
+    Aus,
+    S3,
+    Webdav,
+}
+
+/// Non-secret Sync v2 configuration stored in `<app-data>/sync-v2.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncV2Konfig {
+    #[serde(default)]
+    pub ziel: SyncV2Ziel,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default = "standard_region")]
+    pub region: String,
+    #[serde(default)]
+    pub prefix: String,
+    /// S3 `access_key_id` or WebDAV username (empty for WebDAV Bearer tokens).
+    #[serde(default)]
+    pub zugang: String,
+    #[serde(default)]
+    pub webdav_bearer: bool,
+    #[serde(default)]
+    pub selektiv: SelektiverSync,
+    #[serde(default = "standard_wahr")]
+    pub e2e_aktiv: bool,
+    #[serde(default = "standard_takt")]
+    pub takt_s: u64,
+}
+
+fn standard_region() -> String {
+    STANDARD_S3_REGION.to_string()
+}
+
+fn standard_wahr() -> bool {
+    true
+}
+
+fn standard_takt() -> u64 {
+    STANDARD_TAKT_S
+}
+
+impl Default for SyncV2Konfig {
+    fn default() -> Self {
+        Self {
+            ziel: SyncV2Ziel::Aus,
+            endpoint: String::new(),
+            bucket: String::new(),
+            region: standard_region(),
+            prefix: String::new(),
+            zugang: String::new(),
+            webdav_bearer: false,
+            selektiv: SelektiverSync::default(),
+            e2e_aktiv: true,
+            takt_s: STANDARD_TAKT_S,
+        }
+    }
+}
+
+/// Config returned to the UI: never contains plaintext secrets or keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncV2KonfigAntwort {
+    pub konfig: SyncV2Konfig,
+    pub hat_geheimnis: bool,
+    pub hat_e2e_schluessel: bool,
+}
+
+/// Input for `sync_v2_konfig_speichern`. Secrets are masked in `Debug`.
+#[derive(Clone, Deserialize)]
+pub struct SyncV2KonfigEingabe {
+    pub konfig: SyncV2Konfig,
+    #[serde(default)]
+    pub geheimnis: Option<String>,
+    #[serde(default)]
+    pub geheimnis_loeschen: bool,
+    #[serde(default)]
+    pub e2e_schluessel: Option<String>,
+    #[serde(default)]
+    pub e2e_schluessel_loeschen: bool,
+}
+
+impl fmt::Debug for SyncV2KonfigEingabe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncV2KonfigEingabe")
+            .field("konfig", &self.konfig)
+            .field("geheimnis", &self.geheimnis.as_ref().map(|_| "<verborgen>"))
+            .field("geheimnis_loeschen", &self.geheimnis_loeschen)
+            .field(
+                "e2e_schluessel",
+                &self.e2e_schluessel.as_ref().map(|_| "<verborgen>"),
+            )
+            .field("e2e_schluessel_loeschen", &self.e2e_schluessel_loeschen)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KonfliktBlockDto {
+    pub index: usize,
+    pub basis: String,
+    pub lokal: String,
+    pub remote: String,
+}
+
+impl From<KonfliktBlock> for KonfliktBlockDto {
+    fn from(b: KonfliktBlock) -> Self {
+        Self {
+            index: b.index,
+            basis: b.basis,
+            lokal: b.lokal,
+            remote: b.remote,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DateikonfliktDto {
+    pub pfad: String,
+    pub lokal: String,
+    pub remote: String,
+    pub markiert: String,
+    pub bloecke: Vec<KonfliktBlockDto>,
+    pub ist_binaer: bool,
+}
+
+impl From<Dateikonflikt> for DateikonfliktDto {
+    fn from(k: Dateikonflikt) -> Self {
+        Self {
+            pfad: k.pfad,
+            lokal: k.lokal,
+            remote: k.remote,
+            markiert: k.markiert,
+            bloecke: k.bloecke.into_iter().map(Into::into).collect(),
+            ist_binaer: k.ist_binaer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncV2BerichtDto {
+    pub hochgeladen: Vec<String>,
+    pub heruntergeladen: Vec<String>,
+    pub zusammengefuehrt: Vec<String>,
+    pub lokal_geloescht: Vec<String>,
+    pub remote_geloescht: Vec<String>,
+    pub uebersprungen: Vec<String>,
+    pub konflikte: Vec<DateikonfliktDto>,
+    pub papierkorb_snapshots: Vec<String>,
+}
+
+impl From<AbgleichBericht> for SyncV2BerichtDto {
+    fn from(b: AbgleichBericht) -> Self {
+        Self {
+            hochgeladen: b.hochgeladen,
+            heruntergeladen: b.heruntergeladen,
+            zusammengefuehrt: b.zusammengefuehrt,
+            lokal_geloescht: b.lokal_geloescht,
+            remote_geloescht: b.remote_geloescht,
+            uebersprungen: b.uebersprungen,
+            konflikte: b.konflikte.into_iter().map(Into::into).collect(),
+            papierkorb_snapshots: b.papierkorb_snapshots,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockWahlDto {
+    Lokal,
+    Remote,
+    Beide,
+}
+
+impl From<BlockWahlDto> for BlockWahl {
+    fn from(w: BlockWahlDto) -> Self {
+        match w {
+            BlockWahlDto::Lokal => BlockWahl::Lokal,
+            BlockWahlDto::Remote => BlockWahl::Remote,
+            BlockWahlDto::Beide => BlockWahl::Beide,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "strategie", rename_all = "snake_case")]
+pub enum KonfliktLoesungDto {
+    LokalBehalten,
+    RemoteUebernehmen,
+    BeideBehalten,
+    AbsatzweiseZusammenfuehren { wahlen: Vec<BlockWahlDto> },
+}
+
+impl From<KonfliktLoesungDto> for KonfliktLoesung {
+    fn from(l: KonfliktLoesungDto) -> Self {
+        match l {
+            KonfliktLoesungDto::LokalBehalten => KonfliktLoesung::LokalBehalten,
+            KonfliktLoesungDto::RemoteUebernehmen => KonfliktLoesung::RemoteUebernehmen,
+            KonfliktLoesungDto::BeideBehalten => KonfliktLoesung::BeideBehalten,
+            KonfliktLoesungDto::AbsatzweiseZusammenfuehren { wahlen } => {
+                KonfliktLoesung::AbsatzweiseZusammenfuehren(
+                    wahlen.into_iter().map(Into::into).collect(),
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncV2KonfliktEingabe {
+    pub pfad: String,
+    pub lokal: String,
+    pub remote: String,
+    pub markiert: String,
+    pub loesung: KonfliktLoesungDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncV2KonfliktAntwort {
+    pub haupt_pfad: String,
+    pub kopie_pfad: Option<String>,
+}
+
+fn konfig_pfad(ordner: &Path) -> PathBuf {
+    ordner.join(KONFIG_DATEI)
+}
+
+pub(crate) fn konfig_laden_aus(ordner: &Path) -> Result<SyncV2Konfig, String> {
+    let pfad = konfig_pfad(ordner);
+    let bytes = match std::fs::read(&pfad) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SyncV2Konfig::default()),
+        Err(e) => return Err(format!("Sync-Konfiguration ließ sich nicht lesen: {e}")),
+    };
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "Die Sync-Konfiguration ist beschädigt und ließ sich nicht lesen.".into())
+}
+
+pub(crate) fn pruefe_konfig(konfig: &SyncV2Konfig) -> Result<(), String> {
+    if konfig.takt_s < MIN_TAKT_S {
+        return Err(format!(
+            "Der Sync-Takt muss mindestens {MIN_TAKT_S} Sekunden betragen."
+        ));
+    }
+    match konfig.ziel {
+        SyncV2Ziel::Aus => Ok(()),
+        SyncV2Ziel::S3 => {
+            if konfig.endpoint.trim().is_empty() {
+                return Err("Bitte gib einen S3/R2-Endpoint an.".into());
+            }
+            if konfig.bucket.trim().is_empty() {
+                return Err("Bitte gib einen S3/R2-Bucket an.".into());
+            }
+            if konfig.zugang.trim().is_empty() {
+                return Err("Bitte gib eine Access-Key-ID an.".into());
+            }
+            Ok(())
+        }
+        SyncV2Ziel::Webdav => {
+            if konfig.endpoint.trim().is_empty() {
+                return Err("Bitte gib eine WebDAV-Adresse an.".into());
+            }
+            if !konfig.webdav_bearer && konfig.zugang.trim().is_empty() {
+                return Err("Bitte gib einen WebDAV-Benutzernamen an.".into());
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn konfig_speichern_in(ordner: &Path, konfig: &SyncV2Konfig) -> Result<(), String> {
+    pruefe_konfig(konfig)?;
+    let mut bytes = serde_json::to_vec_pretty(konfig)
+        .map_err(|e| format!("Sync-Konfiguration ließ sich nicht kodieren: {e}"))?;
+    bytes.push(b'\n');
+    write_atomic(&konfig_pfad(ordner), &bytes)
+        .map_err(|e| format!("Sync-Konfiguration ließ sich nicht speichern: {e}"))
+}
+
+enum TransportBackend {
+    S3(S3Speicher),
+    Webdav(WebDavSpeicher),
+}
+
+impl TransportBackend {
+    fn bauen(konfig: &SyncV2Konfig, geheimnis: Geheimnis) -> Result<Self, String> {
+        match konfig.ziel {
+            SyncV2Ziel::Aus => Err("Sync v2 ist derzeit ausgeschaltet.".into()),
+            SyncV2Ziel::S3 => {
+                let s3 = S3Speicher::neu(S3Konfig {
+                    endpoint: konfig.endpoint.clone(),
+                    bucket: konfig.bucket.clone(),
+                    region: konfig.region.clone(),
+                    prefix: konfig.prefix.clone(),
+                    access_key_id: konfig.zugang.clone(),
+                    secret_access_key: geheimnis,
+                })
+                .map_err(|e| e.to_string())?;
+                Ok(Self::S3(s3))
+            }
+            SyncV2Ziel::Webdav => {
+                let auth = if konfig.webdav_bearer {
+                    WebDavAuth::Bearer(geheimnis)
+                } else {
+                    WebDavAuth::Basic {
+                        benutzer: konfig.zugang.clone(),
+                        passwort: geheimnis,
+                    }
+                };
+                let dav = WebDavSpeicher::neu(WebDavKonfig {
+                    basis_url: konfig.endpoint.clone(),
+                    auth,
+                })
+                .map_err(|e| e.to_string())?;
+                Ok(Self::Webdav(dav))
+            }
+        }
+    }
+
+    fn verbindung_testen(&self) -> Result<(), String> {
+        match self {
+            Self::S3(s3) => s3.verbindung_testen().map_err(|e| e.to_string()),
+            Self::Webdav(dav) => dav.verbindung_testen().map_err(|e| e.to_string()),
+        }
+    }
+
+    fn als_speicher(&self) -> &dyn SyncSpeicher {
+        match self {
+            Self::S3(s3) => s3,
+            Self::Webdav(dav) => dav,
+        }
+    }
+}
+
+fn kopie_relativpfad(pfad: &str, zeitstempel: &str) -> String {
+    match pfad.rsplit_once('.') {
+        Some((stamm, ext)) if !stamm.ends_with('/') && !ext.contains('/') => {
+            format!("{stamm}.konflikt-{zeitstempel}.{ext}")
+        }
+        _ => format!("{pfad}.konflikt-{zeitstempel}"),
+    }
+}
+
+pub(crate) fn konflikt_loesen_in(
+    vault_wurzel: &Path,
+    eingabe: &SyncV2KonfliktEingabe,
+) -> Result<SyncV2KonfliktAntwort, String> {
+    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &eingabe.pfad).map_err(|e| e.to_string())?;
+    let loesung: KonfliktLoesung = eingabe.loesung.clone().into();
+    let ergebnis = konflikt_loesen(&eingabe.lokal, &eingabe.remote, &eingabe.markiert, &loesung)
+        .map_err(|e| e.to_string())?;
+
+    match ergebnis {
+        LoesungsErgebnis::EineDatei(inhalt) => {
+            write_atomic(&vollpfad, inhalt.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(SyncV2KonfliktAntwort {
+                haupt_pfad: eingabe.pfad.clone(),
+                kopie_pfad: None,
+            })
+        }
+        LoesungsErgebnis::ZweiDateien { haupt, kopie } => {
+            let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+            let kopie_rel = kopie_relativpfad(&eingabe.pfad, &ts);
+            let kopie_voll =
+                lokalen_pfad_pruefen(vault_wurzel, &kopie_rel).map_err(|e| e.to_string())?;
+            write_atomic(&vollpfad, haupt.as_bytes()).map_err(|e| e.to_string())?;
+            write_atomic(&kopie_voll, kopie.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(SyncV2KonfliktAntwort {
+                haupt_pfad: eingabe.pfad.clone(),
+                kopie_pfad: Some(kopie_rel),
+            })
+        }
+    }
+}
+
+/// Reads Sync v2 config and whether credentials / E2E key exist in the OS keychain (never plaintext).
+#[tauri::command]
+pub async fn sync_v2_konfig_lesen(app: tauri::AppHandle) -> Result<SyncV2KonfigAntwort, String> {
+    let ordner = daten_ordner(&app)?;
+    blockierend(move || {
+        let konfig = konfig_laden_aus(&ordner)?;
+        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
+            .ok()
+            .flatten()
+            .is_some();
+        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        Ok(SyncV2KonfigAntwort {
+            konfig,
+            hat_geheimnis,
+            hat_e2e_schluessel,
+        })
+    })
+    .await
+}
+
+/// Saves non-secret Sync v2 config atomically and updates optional secrets in the OS keychain.
+#[tauri::command]
+pub async fn sync_v2_konfig_speichern(
+    app: tauri::AppHandle,
+    eingabe: SyncV2KonfigEingabe,
+) -> Result<SyncV2KonfigAntwort, String> {
+    let ordner = daten_ordner(&app)?;
+    blockierend(move || {
+        pruefe_konfig(&eingabe.konfig)?;
+
+        if let Some(ref e2e_text) = eingabe.e2e_schluessel {
+            let schluessel = SyncSchluessel::aus_wiederherstellungs_schluessel(e2e_text)
+                .map_err(|_| "Ungültiger Wiederherstellungs-Schlüssel.".to_string())?;
+            let normiert = schluessel.als_wiederherstellungs_schluessel();
+            geheimnis_setzen_in(KONTO_E2E, &normiert, true)?;
+        } else if eingabe.e2e_schluessel_loeschen {
+            key_entfernen_aus(KONTO_E2E)?;
+        }
+
+        if let Some(ref geheimnis) = eingabe.geheimnis {
+            geheimnis_setzen_in(KONTO_GEHEIMNIS, geheimnis, true)?;
+        } else if eingabe.geheimnis_loeschen {
+            key_entfernen_aus(KONTO_GEHEIMNIS)?;
+        }
+
+        konfig_speichern_in(&ordner, &eingabe.konfig)?;
+
+        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
+            .ok()
+            .flatten()
+            .is_some();
+        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        Ok(SyncV2KonfigAntwort {
+            konfig: eingabe.konfig,
+            hat_geheimnis,
+            hat_e2e_schluessel,
+        })
+    })
+    .await
+}
+
+/// Tests reachability and credentials for the configured Sync v2 backend (S3/R2 or WebDAV).
+#[tauri::command]
+pub async fn sync_v2_verbindung_testen(app: tauri::AppHandle) -> Result<(), String> {
+    let ordner = daten_ordner(&app)?;
+    blockierend(move || {
+        let konfig = konfig_laden_aus(&ordner)?;
+        pruefe_konfig(&konfig)?;
+        let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
+            .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
+        let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+        backend.verbindung_testen()
+    })
+    .await
+}
+
+/// Runs a full Sync v2 synchronization between the currently open vault and the configured remote.
+#[tauri::command]
+pub async fn sync_v2_abgleichen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncV2BerichtDto, String> {
+    let ordner = daten_ordner(&app)?;
+    let vault = aktueller_vault(&state)?;
+    let vault_wurzel = vault.root().to_path_buf();
+    let geraet = vault
+        .device()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| "geraet".to_string());
+
+    blockierend(move || {
+        let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
+        let konfig = konfig_laden_aus(&ordner)?;
+        pruefe_konfig(&konfig)?;
+        let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
+            .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
+        let schluessel = if konfig.e2e_aktiv {
+            let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
+                "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
+                    .to_string()
+            })?;
+            Some(
+                SyncSchluessel::aus_wiederherstellungs_schluessel(&text)
+                    .map_err(|_| "Gespeicherter E2E-Schlüssel ist ungültig.".to_string())?,
+            )
+        } else {
+            None
+        };
+
+        let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+        let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
+        optionen.selektiv = konfig.selektiv;
+        optionen.schluessel = schluessel;
+
+        let basis_pfad = vault_wurzel.join(".sync-v2").join("basis-manifest.json");
+        let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
+            .map_err(|e| e.to_string())?;
+        Ok(bericht.into())
+    })
+    .await
+}
+
+/// Generates a new random 256-bit E2E key, stores it in the OS keychain, and returns its recovery key once.
+#[tauri::command]
+pub async fn sync_v2_schluessel_erstellen() -> Result<String, String> {
+    blockierend(|| {
+        let schluessel = SyncSchluessel::neu_zufaellig();
+        let wiederherstellung = schluessel.als_wiederherstellungs_schluessel();
+        geheimnis_setzen_in(KONTO_E2E, &wiederherstellung, true)?;
+        Ok(wiederherstellung)
+    })
+    .await
+}
+
+/// Resolves a text conflict using one of the 4 strategies from `lern_core::sync_v2::merge::konflikt_loesen`.
+#[tauri::command]
+pub async fn sync_v2_konflikt_loesen(
+    state: State<'_, AppState>,
+    eingabe: SyncV2KonfliktEingabe,
+) -> Result<SyncV2KonfliktAntwort, String> {
+    let vault = aktueller_vault(&state)?;
+    let vault_wurzel = vault.root().to_path_buf();
+    blockierend(move || konflikt_loesen_in(&vault_wurzel, &eingabe)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn konfig_roundtrip_und_defaults() {
+        let tmp = TempDir::new().unwrap();
+        // Missing file yields defaults cleanly.
+        let standard = konfig_laden_aus(tmp.path()).unwrap();
+        assert_eq!(standard.ziel, SyncV2Ziel::Aus);
+        assert!(standard.e2e_aktiv);
+        assert_eq!(standard.takt_s, 30);
+
+        let konfig = SyncV2Konfig {
+            ziel: SyncV2Ziel::S3,
+            endpoint: "https://account.r2.cloudflarestorage.com".into(),
+            bucket: "mein-vault".into(),
+            region: "auto".into(),
+            prefix: "prod".into(),
+            zugang: "AKIA_PUBLIC_ID".into(),
+            webdav_bearer: false,
+            selektiv: SelektiverSync {
+                pdfs: false,
+                on_demand_ab_bytes: Some(5 * 1024 * 1024),
+                ..SelektiverSync::default()
+            },
+            e2e_aktiv: true,
+            takt_s: 15,
+        };
+        konfig_speichern_in(tmp.path(), &konfig).unwrap();
+        let geladen = konfig_laden_aus(tmp.path()).unwrap();
+        assert_eq!(geladen, konfig);
+
+        // Verify the JSON file contains no secret keys or password fields.
+        let roh = std::fs::read_to_string(konfig_pfad(tmp.path())).unwrap();
+        assert!(!roh.contains("secret"));
+        assert!(!roh.contains("passwort"));
+        assert!(!roh.contains("e2e_schluessel"));
+    }
+
+    #[test]
+    fn konfig_validierung_lehnt_unvollstaendige_werte_ab() {
+        let mut s3_ohne_bucket = SyncV2Konfig {
+            ziel: SyncV2Ziel::S3,
+            endpoint: "https://example.com".into(),
+            zugang: "AKIA".into(),
+            ..SyncV2Konfig::default()
+        };
+        assert!(pruefe_konfig(&s3_ohne_bucket).is_err());
+
+        s3_ohne_bucket.bucket = "b".into();
+        s3_ohne_bucket.takt_s = 2;
+        assert!(pruefe_konfig(&s3_ohne_bucket).is_err());
+
+        let dav_bearer = SyncV2Konfig {
+            ziel: SyncV2Ziel::Webdav,
+            endpoint: "https://dav.example.com/files".into(),
+            webdav_bearer: true,
+            ..SyncV2Konfig::default()
+        };
+        assert!(pruefe_konfig(&dav_bearer).is_ok());
+    }
+
+    #[test]
+    fn eingabe_debug_maskiert_geheimnisse() {
+        let eingabe = SyncV2KonfigEingabe {
+            konfig: SyncV2Konfig::default(),
+            geheimnis: Some("SUPER_SECRET_PASSWORD_123".into()),
+            geheimnis_loeschen: false,
+            e2e_schluessel: Some("AAAA-BBBB-CCCC-DDDD".into()),
+            e2e_schluessel_loeschen: false,
+        };
+        let dbg = format!("{eingabe:?}");
+        assert!(!dbg.contains("SUPER_SECRET_PASSWORD_123"));
+        assert!(!dbg.contains("AAAA-BBBB-CCCC-DDDD"));
+        assert!(dbg.contains("<verborgen>"));
+    }
+
+    #[test]
+    fn konflikt_loesen_alle_strategien_und_pfadschutz() {
+        let tmp = TempDir::new().unwrap();
+        let markiert = concat!(
+            "Kopf\n",
+            "<<<<<<< ours\n",
+            "Lokal A\n",
+            "||||||| base\n",
+            "Basis A\n",
+            "=======\n",
+            "Remote A\n",
+            ">>>>>>> theirs\n",
+            "Fuss\n"
+        );
+
+        // 1. Absatzweise zusammenfuehren
+        let eingabe = SyncV2KonfliktEingabe {
+            pfad: "notizen/quanten.md".into(),
+            lokal: "Kopf\nLokal A\nFuss\n".into(),
+            remote: "Kopf\nRemote A\nFuss\n".into(),
+            markiert: markiert.into(),
+            loesung: KonfliktLoesungDto::AbsatzweiseZusammenfuehren {
+                wahlen: vec![BlockWahlDto::Beide],
+            },
+        };
+        let antwort = konflikt_loesen_in(tmp.path(), &eingabe).unwrap();
+        assert_eq!(antwort.haupt_pfad, "notizen/quanten.md");
+        assert!(antwort.kopie_pfad.is_none());
+        let geschrieben = std::fs::read_to_string(tmp.path().join("notizen/quanten.md")).unwrap();
+        assert_eq!(geschrieben, "Kopf\nLokal A\nRemote A\nFuss\n");
+
+        // 2. Beide behalten legt Kopie an
+        let beide = SyncV2KonfliktEingabe {
+            loesung: KonfliktLoesungDto::BeideBehalten,
+            ..eingabe.clone()
+        };
+        let antwort2 = konflikt_loesen_in(tmp.path(), &beide).unwrap();
+        let kopie = antwort2.kopie_pfad.expect("kopie pfad");
+        assert!(kopie.starts_with("notizen/quanten.konflikt-"));
+        assert!(kopie.ends_with(".md"));
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(&kopie)).unwrap(),
+            "Kopf\nRemote A\nFuss\n"
+        );
+
+        // 3. Path traversal muss abgelehnt werden
+        let traversal = SyncV2KonfliktEingabe {
+            pfad: "../ausserhalb.md".into(),
+            ..eingabe
+        };
+        assert!(konflikt_loesen_in(tmp.path(), &traversal).is_err());
+    }
+}

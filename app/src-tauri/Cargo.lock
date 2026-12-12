@@ -3179,6 +3179,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures-util",
+ "hmac",
  "idna_adapter",
  "lern-core",
  "rand 0.9.5",
@@ -3190,6 +3191,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
+ "zeroize",
 ]
 
 [[package]]

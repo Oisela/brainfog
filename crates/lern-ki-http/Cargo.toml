@@ -11,6 +11,7 @@ base64 = "0.23"
 chrono.workspace = true
 # Reads and writes the WebSocket stream below (`StreamExt`, `SinkExt`); already in the tree.
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+hmac = "0.12"
 idna_adapter.workspace = true
 lern-core.workspace = true
 rand = "0.9"
@@ -20,8 +21,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
-# `watch` and `select!` for the builds of a board (KW6); already in the tree through reqwest.
-tokio = { workspace = true, features = ["macros", "sync"] }
+# `watch` and `select!` for the builds of a board (KW6); `rt` runs SyncSpeicher's sync calls.
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+zeroize = { version = "1", features = ["derive"] }
 # WebSocket for ElevenLabs (Scribe realtime, voice) and Gemini Live (0.6.5). Same TLS as reqwest:
 # rustls with the `ring` provider this crate installs, roots from the system store.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
