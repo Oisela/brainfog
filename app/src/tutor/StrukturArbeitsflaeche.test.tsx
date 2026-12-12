@@ -629,4 +629,69 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0].value).toBe("1.6");
     expect(karten()[1].querySelectorAll<HTMLButtonElement>(".hans-kachel-mc-opt")[1].className).toContain("aktiv richtig");
   });
+
+  it("zeigt bei echter Vault-Übung ohne Loesungsblatt die echten Plan-Aufgaben statt Brewster-Winkel-Demo und leert tutorBrett beim Schließen (UE1806)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-THEO",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [
+            { titel: "Aufgabe 1: Lagrange-Dichte", stand: "aktuell", teile: [{ titel: "a) Euler-Lagrange", stand: "aktuell", teile: [] }] },
+            { titel: "Aufgabe 2: Noether-Strom", stand: "kommend", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-THEO",
+          titel: "Theoretische Physik Blatt 2",
+          cortex: "Theorie II",
+          elemente: [],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-THEO", titel: "Theoretische Physik Blatt 2" });
+    strukturBus.oeffne("uebung", { brettId: "B-THEO", titel: "Theoretische Physik Blatt 2", cortex: "Theorie II", aufgabeIdx: 1 });
+
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Theorie II");
+    expect(host.textContent).toContain("Theoretische Physik Blatt 2");
+    expect(host.textContent).toContain("Aufgabe 1: Lagrange-Dichte");
+    expect(host.textContent).toContain("a) Euler-Lagrange");
+    expect(host.textContent).toContain("Aufgabe 2: Noether-Strom");
+    expect(host.textContent).not.toContain("Brewster-Winkel");
+    expect(host.textContent).not.toContain("Luft → Glas");
+
+    // Spalte 1 (Theorie) zeigt ebenfalls keinen Brewster-Winkel-Fallback
+    await act(async () => {
+      strukturBus.setzeAufgabe(0);
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    expect(host.textContent).not.toContain("Snellius");
+    expect(host.textContent).not.toContain("Brewster-Geometrie");
+
+    // Schließen leert strukturBus und tutorBrett
+    const zuBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übung schließen/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => zuBtn.click());
+    expect(strukturBus.stand().modus).toBeNull();
+    expect(tutorBrett.zustand()).toBeNull();
+  });
 });

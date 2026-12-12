@@ -14,6 +14,7 @@ import { RechnungKachel } from "./kacheln/Rechnung";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
+import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
 import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, THEORIE_SCHRITTE, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
@@ -70,6 +71,7 @@ beforeEach(() => {
     return a ? a((args ?? {}) as Record<string, unknown>) : undefined;
   });
   plan.leere();
+  strukturBus.schliesse();
   tutorBrett.setze(null);
   lektionFenster.schliesse();
   ziel = document.createElement("div");
@@ -169,9 +171,25 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Go");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
+    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3", aufgabeIdx: 0 });
     // "Weiter" of the exercise is the lesson's command; the core starts the first part.
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({ brett: "NEU", nochmal: false });
     expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("opens StrukturArbeitsflaeche directly on Spalte 2 (Lösungsblatt) when starting an exercise without theory first (UE1806)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () => ({
+      plan: { titel: "Blatt 9", schritte: [{ titel: "Aufgabe 1" }] },
+      gelesen: ["Blatt 9.pdf gelesen"],
+      antwort: ergebnis("Titel: Blatt 9"),
+      chat: "C2",
+    });
+    befehle.tutor_uebung_go = () => ({ kopf: { id: "B-DIREKT", titel: "Blatt 9" }, plan: "P-DIREKT" });
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D9", uebung: true }} />));
+    await klick("Los");
+    await klick("Go");
+    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-DIREKT", titel: "Blatt 9", cortex: "Optik", aufgabeIdx: 1 });
   });
 
   it("closed while he prepares, the window is only put away and works on; the store says where it stands (4. 12.)", async () => {
