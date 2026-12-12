@@ -1215,13 +1215,14 @@ fn plan_mit(text: &str, ersatz: impl Fn(&LektionPlan) -> String) -> Result<Lekti
         f.schritt < n && super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_ok()
     });
     plan.fragen.truncate(3);
-    // The tutor writes the right answer first; it moves by its content, not by its number, so
-    // there is no pattern to learn and yet the same plan always looks the same.
+    // The tutor writes the right answer first; Fisher-Yates from the question content shuffles all
+    // options uniformly while keeping the same plan deterministic.
     for f in plan.fragen.iter_mut() {
-        let r = f.optionen.remove(0);
-        let summe: usize = f.text.bytes().chain(r.bytes()).map(usize::from).sum();
-        f.richtig = summe % (f.optionen.len() + 1);
-        f.optionen.insert(f.richtig, r);
+        let seed = format!("{}\0{}", f.text, f.optionen.join("\0"));
+        let ordnung = crate::frage::reihenfolge(&seed, f.optionen.len());
+        let alt = std::mem::take(&mut f.optionen);
+        f.optionen = ordnung.iter().map(|&i| alt[i].clone()).collect();
+        f.richtig = ordnung.iter().position(|&i| i == f.richtig).unwrap_or(0);
     }
     Ok(plan)
 }

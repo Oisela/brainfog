@@ -10,7 +10,7 @@ import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
 import type { FeynmanStand } from "../../../../typen/FeynmanStand";
 import "./messen.css";
 
-type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string }>;
+type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string; geraten?: boolean }>;
 type MessenModus = "mc" | "feynman";
 type PunktAnzeige = "ok" | "frage" | "fehlt" | "offen";
 
@@ -38,6 +38,13 @@ function Frage({
   setze: (a: Antworten[string]) => void;
 }) {
   const mehrere = f.richtig.length > 1;
+  const gewaehlt = a?.gewaehlt ?? [];
+  const hatLoesung = f.richtig.length > 0;
+  const komplettRichtig =
+    hatLoesung &&
+    gewaehlt.length === f.richtig.length &&
+    gewaehlt.every((i) => f.richtig.includes(i));
+  const geraten = komplettRichtig && !!a?.geraten;
   return (
     <fieldset className="messen-frage">
       <legend className="messen-frage-kopf">
@@ -58,11 +65,10 @@ function Frage({
       ) : (
         <div className="messen-optionen">
           {f.optionen.map((o, idx) => {
-            const an = a?.gewaehlt?.includes(o.index) ?? false;
+            const an = gewaehlt.includes(o.index);
             const zeichen = BUCHSTABEN[idx] ?? String(idx + 1);
-            const hatLoesung = f.richtig.length > 0;
             const istRichtig = hatLoesung && f.richtig.includes(o.index);
-            const zustand = !an || !hatLoesung ? "" : istRichtig ? " richtig" : " falsch";
+            const zustand = !an || !hatLoesung ? "" : geraten ? " unsicher" : istRichtig ? " richtig" : " falsch";
             return (
               <label key={o.index} className={`messen-option${an ? " aktiv" : ""}${zustand}`}>
                 <input
@@ -71,18 +77,17 @@ function Frage({
                   name={f.id}
                   checked={an}
                   onChange={() => {
-                    const alt = a?.gewaehlt ?? [];
                     setze({
                       gewaehlt: mehrere
                         ? an
-                          ? alt.filter((i) => i !== o.index)
-                          : [...alt, o.index]
+                          ? gewaehlt.filter((i) => i !== o.index)
+                          : [...gewaehlt, o.index]
                         : [o.index],
                     });
                   }}
                 />
                 <span className="messen-option-nr" aria-hidden="true">
-                  {an && hatLoesung ? (istRichtig ? "✓" : "✗") : zeichen}
+                  {an && hatLoesung ? (geraten ? "?" : istRichtig ? "✓" : "✗") : zeichen}
                 </span>
                 <span className="messen-option-text">
                   <Text text={o.text} />
@@ -90,17 +95,40 @@ function Frage({
               </label>
             );
           })}
-          {f.richtig.length > 0 && (a?.gewaehlt?.length ?? 0) > 0 && f.antwort && (
+          {hatLoesung && gewaehlt.length > 0 && (komplettRichtig || f.antwort) && (
             <div
               className={`messen-mc-hinweis${
-                a!.gewaehlt!.every((i) => f.richtig.includes(i)) ? " richtig" : " falsch"
+                geraten ? " unsicher" : komplettRichtig ? " richtig" : " falsch"
               }`}
               role="status"
             >
-              <strong>
-                {a!.gewaehlt!.every((i) => f.richtig.includes(i)) ? "✓ Richtig:" : "✗ Hinweis:"}
-              </strong>{" "}
-              <Text text={f.antwort} />
+              <div className="messen-mc-hinweis-zeile">
+                <span className="messen-mc-hinweis-text">
+                  <strong>
+                    {geraten
+                      ? `? Unsicher${f.antwort ? ":" : " – wird mit erklärt."}`
+                      : komplettRichtig
+                        ? `✓ Richtig${f.antwort ? ":" : "."}`
+                        : "✗ Hinweis:"}
+                  </strong>
+                  {f.antwort && (
+                    <>
+                      {" "}
+                      <Text text={f.antwort} />
+                    </>
+                  )}
+                </span>
+                {komplettRichtig && (
+                  <button
+                    type="button"
+                    className={`messen-unsicher-knopf${geraten ? " aktiv" : ""}`}
+                    aria-pressed={geraten}
+                    onClick={() => setze({ gewaehlt, geraten: !geraten })}
+                  >
+                    War geraten / Unsicher
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -165,7 +193,15 @@ function Fenster({ o }: { o: OffeneMessung }) {
     setSendet(true);
     setFehler(null);
     setG5Verbunden(true);
-    const liste: EinstufungsAntwort[] = o.messung.fragen.map((f) => ({ frage: f.id, ...antworten[f.id] }));
+    const liste: EinstufungsAntwort[] = o.messung.fragen.map((f) => {
+      const ant = antworten[f.id];
+      return {
+        frage: f.id,
+        ...(ant?.gewaehlt ? { gewaehlt: ant.gewaehlt } : {}),
+        ...(ant?.eingabe !== undefined ? { eingabe: ant.eingabe } : {}),
+        ...(ant?.geraten ? { geraten: true } : {}),
+      };
+    });
     try {
       await messen.abgeben(o.key, liste);
     } catch (e) {

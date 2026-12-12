@@ -204,7 +204,9 @@ mod tests {
         let m = messen_fragen_erzeugen(&gut, &v, &kontext()).await.unwrap();
         assert_eq!(m.fragen.len(), 1);
         assert!(m.fragen[0].id.starts_with(FACH_PRAEFIX));
-        assert_eq!(m.fragen[0].richtig, vec![0]);
+        assert_eq!(m.fragen[0].richtig.len(), 1);
+        let r = m.fragen[0].richtig[0];
+        assert_eq!(m.fragen[0].optionen[r].text, "90 Grad");
 
         let meta = FakeAnbieter {
             werkzeug: FRAGEN_WERKZEUG,

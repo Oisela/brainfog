@@ -5,4 +5,8 @@ import type { EinstufungsUrteil } from "./EinstufungsUrteil";
  * An answer: `gewaehlt` for multiple choice and `eingabe` for a number or formula (both checked
  * here), else the learner's own judgement.
  */
-export type EinstufungsAntwort = { frage: string, einschaetzung?: EinstufungsUrteil, gewaehlt?: Array<number>, eingabe?: string, };
+export type EinstufungsAntwort = { frage: string, einschaetzung?: EinstufungsUrteil, gewaehlt?: Array<number>, eingabe?: string, 
+/**
+ * Learner flagged a right choice as guessed/uncertain: downgrades `gekonnt` to `unsicher`.
+ */
+geraten?: boolean, };
