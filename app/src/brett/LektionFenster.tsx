@@ -13,7 +13,7 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { befundAnzeige, fortschritt, verlaufZeilen } from "./fortschritt";
+import { abschnittFertig, abschnittHinweis, abschnitteBereit, fortschritt, verlaufZeilen } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -64,11 +64,11 @@ const GENAU: [Genauigkeit, string][] = [
 ];
 
 /** One line of what he does while preparing: it runs, then it has its tick and stays (4. 12.). */
-export function Schritt({ fertig = false, children }: { fertig?: boolean; children: ReactNode }) {
+export function Schritt({ fertig = false, laeuft = !fertig, children }: { fertig?: boolean; laeuft?: boolean; children: ReactNode }) {
   return (
-    <li className={fertig ? "lektion-schritt" : "lektion-schritt laeuft"} data-fertig={fertig || undefined}>
+    <li className={laeuft ? "lektion-schritt laeuft" : "lektion-schritt"} data-fertig={fertig || undefined}>
       <span className="lektion-schritt-zeichen" aria-hidden="true">
-        {fertig ? <Haken zieht /> : <span className="dreht" />}
+        {fertig ? <Haken zieht /> : laeuft ? <span className="dreht" /> : "•"}
       </span>
       <span>{children}</span>
     </li>
@@ -521,8 +521,10 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
 }
 
-/**
- * The single-sheet window "Lektion erstellen" (NO2b, template 8. 12.): sources, chapters of chosen
+/** AT1895: bounded wait for an in-flight probe after plan completion (above PROBE_FRIST_MS = 10 s). */
+const POST_PROBE_FRIST_MS = 15_000;
+
+/** The single-sheet window "Lektion erstellen" (NO2b, template 8. 12.): sources, chapters of chosen
  * PDFs, style and model on one sheet, one main button at the bottom right (Los, then Minimieren,
  * then Go). Errors and timeouts blink in the header mark instead of popping the window open.
  */
@@ -581,6 +583,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   // 0.8.9, H5: the sections of the preparation, from the log; the ID from the first probe request.
   const [vorbereitung, setVorbereitung] = useState<ErklaerVorbereitung | null>(null);
   const [abschnittPlan, setAbschnittPlan] = useState<string | null>(null);
+  const [probeAntworten, setProbeAntworten] = useState(0);
+  const [probeAbgelaufen, setProbeAbgelaufen] = useState(false);
   const boxen = useRef(new Map<string, HTMLInputElement>());
   const klappeRef = useRef<HTMLElement | null>(null);
   const naechsterFokus = useRef<
@@ -660,18 +664,28 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       aus = true;
       weg?.();
     };
-  }, [idDerAbschnitte, zahlGeplant]);
-  // Sections built under this preparation: the bar counts the ready ones, Go waits for all.
-  // Also with none built yet: „0 von 7“, not a full bar.
+  }, [idDerAbschnitte, zahlGeplant, lauf?.art, probeAntworten]);
+  // Sections built under this preparation: playable sections (including bounded layout findings,
+  // AT1895) count as ready so the dialog finishes cleanly on 100 % / Bereit / Go instead of hanging.
   // Only the count of this plan: a run that brings another plan must not show the old one's count.
   const abschnitte = vorbereitung?.plan === idDerAbschnitte && vorbereitung?.geplant === zahlGeplant ? vorbereitung : null;
-  const unfertig = !!v && !!abschnitte && abschnitte.bereit < abschnitte.geplant;
-  // T6f: the header says „fertig“ only once every section is ready, else „3 von 4 bereit“. With a
-  // section plan whose count has not come yet (or could not be read) none counts as ready.
+  const fertigeAbschnitte = abschnitte ? abschnitteBereit(abschnitte) : 0;
+  const hatOffeneProbe = !!abschnitte && abschnitte.abschnitte.some((a) => !abschnittFertig(a) && a.probe === "gebeten");
+  useEffect(() => {
+    setProbeAbgelaufen(false);
+    if (!v || !hatOffeneProbe) return;
+    const t = setTimeout(() => setProbeAbgelaufen(true), POST_PROBE_FRIST_MS);
+    return () => clearTimeout(t);
+  }, [v, hatOffeneProbe, idDerAbschnitte]);
+  const probeWartet = !!v && hatOffeneProbe && !probeAbgelaufen;
+  const abschnitteLaeuft = lauf?.art === "liest" || probeWartet;
+  const unfertig = !!v && !!abschnitte && fertigeAbschnitte < abschnitte.geplant;
+  // T6f / AT1895: the header counts playable sections; with a section plan whose count has not come
+  // yet (or could not be read) none counts as ready.
   useEffect(() => {
     const kopf = idDerAbschnitte && zahlGeplant ? {
       geplant: zahlGeplant,
-      bereitePunkte: abschnitte?.abschnitte.filter((abschnitt) => abschnitt.bereit).map((abschnitt) => abschnitt.punkt) ?? [],
+      bereitePunkte: abschnitte?.abschnitte.filter(abschnittFertig).map((abschnitt) => abschnitt.punkt) ?? [],
     } : null;
     lektionFenster.meldeAbschnitte(kopf, schluessel);
   }, [abschnitte, idDerAbschnitte, zahlGeplant, schluessel]);
@@ -691,7 +705,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     geplant: zahlGeplant,
     schreibt: lauf?.art === "liest" ? lauf.schreibt : 0,
     planFertig: !!v,
-    abschnitte,
+    abschnitte: abschnitte ? { bereit: fertigeAbschnitte, geplant: abschnitte.geplant } : null,
     seitMs: lauf?.art === "liest" ? jetzt - lauf.seit : 0,
   });
   // A step's script can grow the plan and so lower a share: the bar never goes back within a run.
@@ -725,7 +739,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const haupt =
     lauf?.art === "bereit"
       ? {
-          text: unfertig ? `Mit ${abschnitte!.bereit} von ${abschnitte!.geplant} starten` : "Go",
+          text: unfertig ? `Mit ${fertigeAbschnitte} von ${abschnitte!.geplant} starten` : "Go",
           aus: false,
           tu: () =>
             void go(
@@ -854,8 +868,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
 
   return (
     <>
-      {/* Outside the window, so putting it away never stops a probe (0.8.9, H5). */}
-      {lauf?.art === "liest" && <ProbeLaeufer beiPlan={setAbschnittPlan} />}
+      {/* Outside the window, so putting it away never stops a probe (0.8.9, H5; AT1895 bounded post-probe). */}
+      {abschnitteLaeuft && <ProbeLaeufer beiPlan={setAbschnittPlan} beiAntwort={() => setProbeAntworten((n) => n + 1)} />}
       <Dialog
       className="lektion-fenster"
       label="Lektion erstellen"
@@ -986,7 +1000,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     />
                     <span className="lektion-prozent">{prozent} %</span>
                   </div>
-                  {!f.fertig && lauf.art !== "go" && (
+                  {!f.fertig && lauf.art !== "go" && abschnitteLaeuft && (
                     <div className="lektion-balken-zeile">
                       <span className="gedaempft">{f.schritt.text}</span>
                       <span
@@ -1026,17 +1040,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       </Schritt>
                     )}
                     {abschnitte && (
-                      // Honest (0.8.9, H5): the tick only once every section passed its probe.
-                      <Schritt fertig={abschnitte.bereit >= abschnitte.geplant}>
-                        {abschnitte.bereit} von {abschnitte.geplant} Abschnitten bereit
+                      // Honest (0.8.9, H5; AT1895): tick once all planned sections are ready to play; stop spinning once preparation ends.
+                      <Schritt fertig={fertigeAbschnitte >= abschnitte.geplant} laeuft={abschnitteLaeuft && fertigeAbschnitte < abschnitte.geplant}>
+                        {fertigeAbschnitte} von {abschnitte.geplant} Abschnitten bereit
                         <span
-                          className={abschnitte.bereit >= abschnitte.geplant ? "lektion-balken voll" : "lektion-balken anteil"}
+                          className={fertigeAbschnitte >= abschnitte.geplant ? "lektion-balken voll" : "lektion-balken anteil"}
                           role="progressbar"
                           aria-label="Abschnitte"
                           aria-valuemin={0}
                           aria-valuemax={abschnitte.geplant}
-                          aria-valuenow={abschnitte.bereit}
-                          style={{ "--anteil": `${(100 * abschnitte.bereit) / abschnitte.geplant}%` } as CSSProperties}
+                          aria-valuenow={fertigeAbschnitte}
+                          style={{ "--anteil": `${(100 * fertigeAbschnitte) / abschnitte.geplant}%` } as CSSProperties}
                         />
                       </Schritt>
                     )}
@@ -1098,27 +1112,13 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       )}
                     </>
                   )}
-                  {unfertig &&
-                    abschnitte!.abschnitte
-                      .filter((a) => !a.bereit)
+                  {abschnitte &&
+                    (lauf.art === "liest" || unfertig) &&
+                    abschnitte.abschnitte
+                      .filter((a) => !abschnittFertig(a))
                       .map((a) => (
                         <p key={a.punkt} className="gedaempft">
-                          Schritt {a.punkt + 1}:{" "}
-                          {a.probe === "befunde" ? (
-                            <>
-                              Probe mit Befund:{" "}
-                              <Text text={befundAnzeige(a.befunde[0]?.text ?? "")} />
-                            </>
-                          ) : a.drehbuch.length ? (
-                            <>
-                              Drehbuch passt nicht:{" "}
-                              <Text text={befundAnzeige(a.drehbuch[0])} />
-                            </>
-                          ) : a.fragen === 0 ? (
-                            "keine Frage geschrieben"
-                          ) : (
-                            "Probe läuft noch"
-                          )}
+                          {abschnittHinweis(a, abschnitteLaeuft)}
                         </p>
                       ))}
                   {v && fragen.length > 0 && !weg && (
