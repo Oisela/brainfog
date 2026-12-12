@@ -157,8 +157,9 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
   if (struktur.modus !== null || istStrukturPlan) {
     return (
-      <section className="tutor-whiteboard" aria-label={t("Strukturierter Tutor", "Structured tutor")}>
+      <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}`} aria-label={t("Strukturierter Tutor", "Structured tutor")}>
         {struktur.modus !== null && <StrukturArbeitsflaeche stand={struktur} />}
+        <PdfLeiste brett={brett?.brett ?? struktur.brettId ?? null} />
       </section>
     );
   }

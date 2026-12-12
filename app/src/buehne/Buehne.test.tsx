@@ -1416,5 +1416,35 @@ describe("Bühne", () => {
       expect(ziel.querySelector("[data-testid=pdf]")).toBeNull();
       expect(ziel.querySelector(".tutor-fenster")).toBeNull();
     });
+
+    it("routes tutor zeige_pdf into the PdfLeiste sidebar instead of the legacy center window during StrukturArbeitsflaeche exercise and lesson (#1953)", async () => {
+      pdfLeiste.melde(true);
+      try {
+        tutorBrett.setze({ art: "brett", brett: "B-UEB-1953", titel: "Quantenmechanik" });
+        strukturBus.oeffne("uebung", { brettId: "B-UEB-1953", titel: "Quantenmechanik" });
+        await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 14, markiere: { text: "Schrödinger" } });
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(pdfLeiste.zustand()).toMatchObject({
+          offen: true,
+          pdf: { datei: "qm-skript.pdf", seite: 14, markiere: { text: "Schrödinger" } },
+        });
+
+        // Also opens in sidebar during a structured lesson even when sidebar was closed
+        pdfLeiste.schliesse();
+        tutorBrett.setze({ art: "brett", brett: "B-LEK-1953", titel: "Potentialtopf" });
+        strukturBus.oeffne("lektion", { brettId: "B-LEK-1953", titel: "Potentialtopf" });
+        await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 21 });
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(pdfLeiste.zustand()).toMatchObject({
+          offen: true,
+          pdf: { datei: "qm-skript.pdf", seite: 21 },
+        });
+      } finally {
+        pdfLeiste.schliesse();
+        pdfLeiste.melde(false);
+        strukturBus.schliesse();
+        tutorBrett.setze(null);
+      }
+    });
   });
 });

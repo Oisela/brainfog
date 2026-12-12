@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Loesungsblatt } from "./Loesungsblatt";
+
+const { toCanvasMock } = vi.hoisted(() => ({
+  toCanvasMock: vi.fn(),
+}));
+
+vi.mock("html-to-image", () => ({
+  toCanvas: toCanvasMock,
+}));
+
+vi.mock("./loesungsblatt-schriften", () => ({
+  SCHRIFTEN: "@font-face{font-family:'Mock';src:url(data:font/woff2;base64,AA);}",
+}));
+
+import { A4_BREITE, A4_HOEHE, seitenAlsJpeg } from "./loesungsblatt-pdf";
+
+function erstelleMehrseitenBlatt(): Loesungsblatt {
+  return {
+    id: "LB-1960",
+    titel: "Gauß: Vollkugel und Linienladung",
+    sprache: "de",
+    fassung: 1,
+    abschnitte: Array.from({ length: 6 }, (_, i) => ({
+      id: `s-${i + 1}`,
+      art: "schritt" as const,
+      aufgabe: "1",
+      teil: String.fromCharCode(97 + i),
+      titel: `Abschnitt ${i + 1}`,
+      zeilen: [
+        {
+          id: `z-${i + 1}-1`,
+          art: "satz" as const,
+          text: `Erläuterung zu Teil ${i + 1}.`,
+          herkunft: "vorbereitet" as const,
+        },
+        {
+          id: `z-${i + 1}-2`,
+          art: "formel" as const,
+          formel: `$E_${i + 1}(r) = \\frac{Q}{4\\pi\\varepsilon_0 r^2}$`,
+          herkunft: "vorbereitet" as const,
+        },
+      ],
+    })),
+  };
+}
+
+describe("loesungsblatt-pdf (#1960)", () => {
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+  const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+
+  beforeEach(() => {
+    toCanvasMock.mockReset();
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () =>
+        ({
+          fillStyle: "",
+          fillRect: vi.fn(),
+          drawImage: vi.fn(),
+        }) as unknown as CanvasRenderingContext2D,
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toDataURL = vi.fn(() => "data:image/jpeg;base64,SEITE_OK");
+  });
+
+  afterEach(() => {
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    HTMLCanvasElement.prototype.toDataURL = origToDataURL;
+    if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+    else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect;
+  });
+
+  it("renders multi-page sheets page-by-page (A4 height) instead of one oversized toCanvas call (#1960)", async () => {
+    // Simulate a 3-page layout (2800 px tall, each block 180 px tall) so seitenUmbrueche splits into 3 pages.
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.classList?.contains("lb-druck") ? 2800 : 180;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList?.contains("lb-druck")) {
+        return { top: 0, bottom: 2800, left: 0, right: A4_BREITE, width: A4_BREITE, height: 2800, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      const root = this.closest(".lb-druck");
+      const bloecke = root ? [...root.querySelectorAll(".lb-titel, .lb-ueberschrift, .lb-zeile")] : [];
+      const idx = bloecke.indexOf(this);
+      const top = idx >= 0 ? idx * 140 : 0;
+      return { top, bottom: top + 130, left: 0, right: A4_BREITE, width: A4_BREITE, height: 130, x: 0, y: top, toJSON: () => ({}) };
+    };
+
+    toCanvasMock.mockImplementation(async (_node: HTMLElement, opts?: { width?: number; height?: number; pixelRatio?: number }) => {
+      const c = document.createElement("canvas");
+      const ratio = opts?.pixelRatio ?? 2;
+      c.width = (opts?.width ?? A4_BREITE) * ratio;
+      c.height = (opts?.height ?? A4_HOEHE) * ratio;
+      return c;
+    });
+
+    const seiten = await seitenAlsJpeg(erstelleMehrseitenBlatt());
+    expect(seiten.length).toBeGreaterThanOrEqual(2);
+    expect(toCanvasMock).toHaveBeenCalledTimes(seiten.length);
+    for (const [, opts] of toCanvasMock.mock.calls) {
+      expect(opts?.width).toBe(A4_BREITE);
+      expect(opts?.height).toBeLessThanOrEqual(A4_HOEHE);
+    }
+  });
+
+  it("retries at pixelRatio 1 when html-to-image rejects with a DOM Event and throws a readable Error if all attempts fail (#1960)", async () => {
+    // First attempt rejects with a raw DOM Event (as html-to-image's img.onerror does), fallback at pixelRatio 1 succeeds.
+    toCanvasMock
+      .mockRejectedValueOnce(new Event("error"))
+      .mockImplementationOnce(async (_node: HTMLElement, opts?: { width?: number; height?: number; pixelRatio?: number }) => {
+        expect(opts?.pixelRatio).toBe(1);
+        const c = document.createElement("canvas");
+        c.width = opts?.width ?? A4_BREITE;
+        c.height = opts?.height ?? A4_HOEHE;
+        return c;
+      });
+
+    const seiten = await seitenAlsJpeg(erstelleMehrseitenBlatt());
+    expect(seiten).toEqual(["SEITE_OK"]);
+
+    // When both attempts reject with a DOM Event, throw a readable Error (never raw Event / "[object Event]").
+    toCanvasMock.mockRejectedValue(new Event("error"));
+    await expect(seitenAlsJpeg(erstelleMehrseitenBlatt())).rejects.toThrow(/PDF-Seite|gerendert/i);
+  });
+});
