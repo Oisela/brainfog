@@ -300,6 +300,10 @@
 .messen-check-item.z-frage {
   border-color: color-mix(in srgb, var(--x3) 65%, var(--rule));
 }
+.messen-check-item.z-fehlt {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--rule));
+  background: color-mix(in srgb, var(--bad) 8%, var(--paper));
+}
 .messen-check-zeile {
   display: flex;
   align-items: flex-start;
@@ -328,6 +332,17 @@
   border-color: var(--x3);
   background: color-mix(in srgb, var(--x3) 20%, var(--sheet));
   color: var(--x3);
+}
+.messen-haken.z-fehlt {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-accent);
+}
+.messen-check-hinweis {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  line-height: 1.38;
 }
 .messen-check-text {
   flex: 1;

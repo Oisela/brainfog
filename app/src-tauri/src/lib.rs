@@ -2231,6 +2231,8 @@ pub fn run() {
             tutor_lektion::tutor_vorbereitung_stand,
             tutor_lektion::tutor_messen_fragen,
             tutor_lektion::tutor_messen_abgeben,
+            tutor_lektion::tutor_messen_feynman_pruefen,
+            tutor_lektion::tutor_messen_feynman_abgeben,
             tutor_lektion::tutor_vorbereitungen,
             tutor_lektion::tutor_vorbereitung_weg,
             tutor_lektion::tutor_halt_beginne,

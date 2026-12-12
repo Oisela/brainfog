@@ -12,10 +12,12 @@ use lern_core::bretter::plan::{
 use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::{Tutor, ART_ABO, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
 use lern_core::Vault;
 use lern_ki_http::{
-    gliederung_erkennen, Client, Konfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS, OHNE_KEY,
+    gliederung_erkennen, messen_feynman_pruefen, messen_fragen_erzeugen, Client, Gemini,
+    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS,
+    MESSEN_MAX_TOKENS, OHNE_KEY,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -353,19 +355,165 @@ pub fn tutor_vorbereitung_stand(
     vorbereitung::stand(&vault, &id, prozess()).map_err(|e| e.to_string())
 }
 
-/// NO7: the check questions of a run of `was` with his wish, or none when nothing is measured.
+/// Bounded in-memory cache of AI-generated domain MC questions so `tutor_messen_abgeben` and
+/// `tutor_messen_feynman_abgeben` grade them authoritatively in the core.
+static FACH_FRAGEN: LazyLock<Mutex<Vec<lern_core::einstufung::EinstufungsFrage>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+const MAX_FACH_SPEICHER: usize = 64;
+
+fn merke_fach_fragen(fragen: &[lern_core::einstufung::EinstufungsFrage]) {
+    let mut s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+    for f in fragen {
+        s.retain(|alt| alt.id != f.id);
+        s.push(f.clone());
+    }
+    if s.len() > MAX_FACH_SPEICHER {
+        let weg = s.len() - MAX_FACH_SPEICHER;
+        s.drain(0..weg);
+    }
+}
+
+fn hole_fach_fragen(ids: &[&str]) -> Vec<lern_core::einstufung::EinstufungsFrage> {
+    let s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+    s.iter()
+        .filter(|f| ids.contains(&f.id.as_str()))
+        .cloned()
+        .collect()
+}
+
+macro_rules! mit_schnell_anbieter {
+    ($app:expr, $tutor:expr, $max_tokens:expr, |$a:ident| $body:expr) => {{
+        let v = verbindungen::fuer($app, Tutor::Frei)
+            .or_else(|_| verbindungen::fuer($app, Tutor::Gefuehrt))?;
+        let modell = if v.modelle.schnell.trim().is_empty() {
+            v.modelle.normal.clone()
+        } else {
+            v.modelle.schnell.clone()
+        };
+        #[cfg(feature = "abo-motor")]
+        if v.art == ART_ABO {
+            let daten = crate::sicherung::daten_ordner($app)?;
+            let $a = crate::abo_motor::AboTransport::neu(
+                &modell,
+                "low",
+                &daten,
+                Arc::clone(&$tutor.abo),
+            );
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        if v.art == ART_ABO {
+            return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+        }
+        if v.art == ART_OPENAI_ABO {
+            let token = verbindungen::chatgpt_token(false).await?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                abo: true,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let $a = OpenAi::neu(&token, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+        if v.art == ART_OPENAI_API {
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let $a = OpenAi::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        if v.art == ART_GOOGLE_API {
+            let konfig = GeminiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                aufwand: Some("low".into()),
+                ..GeminiKonfig::default()
+            };
+            let $a = Gemini::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        let konfig = Konfig {
+            modell,
+            max_tokens: $max_tokens,
+            aufwand: "low".into(),
+            ..Konfig::default()
+        };
+        let $a = Client::neu(&key, konfig)
+            .map_err(|e| e.to_string())?
+            .mit_verbindung(Some(v.id.clone()));
+        drop(key);
+        ($body).await.map_err(|e| e.to_string())
+    }};
+}
+
+async fn messen_fragen_mit_ki(
+    app: &tauri::AppHandle,
+    #[allow(unused_variables)] tutor: &TutorState,
+    vault: &Vault,
+    kontext: &vorbereitung::messen::MessKontext,
+) -> Result<vorbereitung::messen::Messung, String> {
+    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+        messen_fragen_erzeugen(&a, vault, kontext)
+    })
+}
+
+async fn messen_feynman_mit_ki(
+    app: &tauri::AppHandle,
+    #[allow(unused_variables)] tutor: &TutorState,
+    vault: &Vault,
+    thema: &str,
+    punkte: &[vorbereitung::messen::FeynmanPunkt],
+    erklaerung: &str,
+) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
+    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+        messen_feynman_pruefen(&a, vault, thema, punkte, erklaerung)
+    })
+}
+
+/// NO7 / MS1803: the domain check questions of a run of `was` with his wish.
+/// Uses existing checkable vault cards first; when none exist yet, asks the fast model to derive
+/// concrete prerequisite MC questions from the lesson/exercise content (never meta-questions).
 #[tauri::command]
-pub fn tutor_messen_fragen(
+pub async fn tutor_messen_fragen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
     was: vorbereitung::Was,
     wunsch: serde_json::Value,
 ) -> Result<Option<vorbereitung::messen::Messung>, String> {
     let vault = aktueller_vault(&state)?;
-    vorbereitung::messen::fuer(&vault, was, &wunsch, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    let jetzt = Local::now().fixed_offset();
+    if let Some(m) =
+        vorbereitung::messen::fuer(&vault, was, &wunsch, jetzt).map_err(|e| e.to_string())?
+    {
+        return Ok(Some(m));
+    }
+    let Some(kontext) =
+        vorbereitung::messen::kontext_fuer(&vault, was, &wunsch).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    match messen_fragen_mit_ki(&app, &tutor, &vault, &kontext).await {
+        Ok(m) => {
+            merke_fach_fragen(&m.fragen);
+            Ok(Some(m))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
-/// NO7, „Abgeben“: the core checks the answers and appends them to run `id`.
+/// NO7, „Abgeben“: the core checks the MC/input answers and appends them to run `id`.
 #[tauri::command]
 pub fn tutor_messen_abgeben(
     state: State<'_, AppState>,
@@ -374,8 +522,109 @@ pub fn tutor_messen_abgeben(
     antworten: Vec<lern_core::einstufung::EinstufungsAntwort>,
 ) -> Result<vorbereitung::messen::MessErgebnis, String> {
     let vault = aktueller_vault(&state)?;
-    vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    let jetzt = Local::now().fixed_offset();
+    if !antworten.is_empty()
+        && antworten
+            .iter()
+            .all(|a| a.frage.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        let ids: Vec<&str> = antworten.iter().map(|a| a.frage.as_str()).collect();
+        let vorlagen = hole_fach_fragen(&ids);
+        return vorbereitung::messen::abgeben_fragen(
+            &vault, &id, &thema, &vorlagen, &antworten, jetzt,
+        )
+        .map_err(|e| e.to_string());
+    }
+    vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, jetzt).map_err(|e| e.to_string())
+}
+
+/// MS1803: evaluates a Feynman explanation on factual content against the concrete checkpoints
+/// via the fast model, falling back to local domain-concept checking when offline/unconfigured.
+#[tauri::command]
+pub async fn tutor_messen_feynman_pruefen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    thema: String,
+    thema_titel: String,
+    punkte: Vec<vorbereitung::messen::FeynmanPunkt>,
+    erklaerung: String,
+) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = Local::now().fixed_offset();
+    let ids: Vec<&str> = punkte.iter().map(|p| p.id.as_str()).collect();
+    let autoritativ = if !ids.is_empty()
+        && ids
+            .iter()
+            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        hole_fach_fragen(&ids)
+    } else {
+        lern_core::einstufung::fragen(&vault, &thema, jetzt)
+            .map(|e| {
+                e.fragen
+                    .into_iter()
+                    .filter(|f| ids.contains(&f.id.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let gepruefte_punkte = if !autoritativ.is_empty() {
+        vorbereitung::messen::feynman_punkte(&autoritativ)
+    } else {
+        punkte
+    };
+    match messen_feynman_mit_ki(
+        &app,
+        &tutor,
+        &vault,
+        &thema_titel,
+        &gepruefte_punkte,
+        &erklaerung,
+    )
+    .await
+    {
+        Ok(r) => Ok(r),
+        Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
+            &gepruefte_punkte,
+            &erklaerung,
+        )),
+    }
+}
+
+/// MS1803: logs a content-evaluated Feynman check as `vb_messung` lines for run `id`.
+#[tauri::command]
+pub fn tutor_messen_feynman_abgeben(
+    state: State<'_, AppState>,
+    id: String,
+    thema: String,
+    erklaerung: String,
+    pruefung: vorbereitung::messen::FeynmanPruefung,
+) -> Result<vorbereitung::messen::MessErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = Local::now().fixed_offset();
+    let ids: Vec<&str> = pruefung.punkte.iter().map(|p| p.frage.as_str()).collect();
+    let vorlagen = if !ids.is_empty()
+        && ids
+            .iter()
+            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        hole_fach_fragen(&ids)
+    } else {
+        lern_core::einstufung::fragen(&vault, &thema, jetzt)
+            .map_err(|e| e.to_string())?
+            .fragen
+    };
+    vorbereitung::messen::abgeben_feynman(
+        &vault,
+        &id,
+        &thema,
+        &vorlagen,
+        &erklaerung,
+        &pruefung,
+        jetzt,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The runs the header brings back after a start or a reload, newest first (VH1).

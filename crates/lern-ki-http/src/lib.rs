@@ -28,6 +28,7 @@ mod gemini_live;
 mod gliederung;
 mod handschrift;
 mod korrektur;
+mod messen;
 mod openai;
 mod panel;
 pub mod podcast_tts;
@@ -80,6 +81,7 @@ pub use korrektur::{
     korrektur_anfrage, korrektur_hoechstkosten, korrektur_vorschlagen, KorrekturErgebnis,
     KORREKTUR_MAX_TOKENS,
 };
+pub use messen::{messen_feynman_pruefen, messen_fragen_erzeugen, MESSEN_MAX_TOKENS};
 pub use openai::{
     bitte_aus, OpenAi, OpenAiKonfig, OpenAiSammler, OPENAI_MODELL, OPENAI_MODELLE, OPENAI_URL,
 };
