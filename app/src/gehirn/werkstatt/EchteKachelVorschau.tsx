@@ -90,6 +90,14 @@ export function LiveKachelFrame({
   const bereitRef = useRef(false);
   const [hoehe, setHoehe] = useState<number | null>(null);
   const frameSrc = useMemo(() => kachelFrameUrl(), []);
+  // New HTML needs a fresh document: tile scripts share the global scope, so a second tile's
+  // top-level `const` of the same name throws and old timers/listeners keep running (#1918).
+  const [frame, setFrame] = useState({ html, nr: 0 });
+  if (frame.html !== html) setFrame({ html, nr: frame.nr + 1 });
+
+  useEffect(() => {
+    bereitRef.current = false;
+  }, [frame.nr]);
 
   const sendeHtml = useCallback(() => {
     const ziel = iframeRef.current?.contentWindow;
@@ -130,6 +138,7 @@ export function LiveKachelFrame({
 
   return (
     <iframe
+      key={frame.nr}
       ref={iframeRef}
       className={className}
       title={titel}

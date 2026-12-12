@@ -103,6 +103,58 @@ describe("LiveKachelFrame & /applet/kachel.html (#1918, #1920)", () => {
     expect(win.document.getElementById("v")?.textContent).toBe("ok");
   });
 
+  it("gives each new tile HTML a fresh iframe document so same-named top-level const in the next tile still runs", async () => {
+    const haertung = readFileSync(resolve(__dirname, "../../../public/applet/haertung.js"), "utf8");
+    const kachelJs = readFileSync(resolve(__dirname, "../../../public/applet/kachel.js"), "utf8");
+    const fenster = new Map<HTMLIFrameElement, HappyWindow>();
+
+    // Emulates loading /applet/kachel.html into each mounted iframe element.
+    const ladeFrame = () => {
+      const iframe = box.querySelector<HTMLIFrameElement>("iframe")!;
+      if (fenster.has(iframe)) return fenster.get(iframe)!;
+      const win = new HappyWindow({ settings: { enableJavaScriptEvaluation: true } });
+      Object.defineProperty(win, "parent", {
+        value: {
+          postMessage: (data: unknown) =>
+            window.dispatchEvent(new MessageEvent("message", { source: win as unknown as Window, origin: "null", data })),
+        },
+        configurable: true,
+      });
+      Object.defineProperty(win, "postMessage", {
+        value: (data: unknown) => win.dispatchEvent(new win.MessageEvent("message", { source: win.parent as unknown as HappyWindow, data })),
+        configurable: true,
+      });
+      Object.defineProperty(iframe, "contentWindow", { value: win, configurable: true });
+      fenster.set(iframe, win);
+      win.document.body.innerHTML = '<div id="kachel-wurzel"></div>';
+      win.eval(haertung);
+      win.eval(kachelJs);
+      return win;
+    };
+
+    // happy-dom wraps each script in its own function scope, so a duplicate top-level const would not
+    // throw here as it does in WebKitGTK. `var alt` stands in for that shared global lexical scope:
+    // if tile 2 still sees tile 1's global, it ran in the same document.
+    const kachel = (text: string) =>
+      `<div id="aus">leer</div><script>const svg = "${text}"; document.getElementById("aus").textContent = svg + (typeof window.alt === "undefined" ? "" : " (alt sichtbar)"); window.alt = svg;</script>`;
+
+    await act(async () => {
+      root.render(<LiveKachelFrame html={kachel("eins")} titel="K" />);
+    });
+    await act(async () => {
+      ladeFrame();
+    });
+    expect(ladeFrame().document.getElementById("aus")?.textContent).toBe("eins");
+
+    await act(async () => {
+      root.render(<LiveKachelFrame html={kachel("zwei")} titel="K" />);
+    });
+    await act(async () => {
+      ladeFrame();
+    });
+    expect(ladeFrame().document.getElementById("aus")?.textContent).toBe("zwei");
+  });
+
   it("renders via /applet/kachel.html (no srcdoc), sends HTML via postMessage, and auto-resizes iframe height (#1918, #1920)", async () => {
     await act(async () => {
       root.render(<LiveKachelFrame html="<div>Test-Kachel</div><script>1+1</script>" titel="Interaktive Kachel" />);
