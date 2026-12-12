@@ -128,6 +128,15 @@ impl Werkzeuge {
         match self.erklaer_probe(&tafel.id, warten)? {
             Some(p) => {
                 let gut = p.befunde.is_empty();
+                if !gut {
+                    for b in &p.befunde {
+                        lern_core::applog::schreibe(
+                            &self.vault,
+                            "Erklärkachel-Probe",
+                            &format!("Tafel {} (Runde {runde}): {}", tafel.id, b.text),
+                        );
+                    }
+                }
                 aus["probe"] = json!(if gut {
                     ProbeStand::Bestanden
                 } else {
@@ -524,6 +533,13 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
             assert!(a["hinweis"].as_str().unwrap().contains(wort), "{a}");
             letzte = a["tafel"].as_str().unwrap().to_string();
         }
+        let applog = lern_core::applog::letzte(w.vault(), 10);
+        assert!(
+            applog
+                .iter()
+                .any(|z| z.contains("Erklärkachel-Probe") && z.contains("überdeckt")),
+            "{applog:?}"
+        );
         let f = w
             .erklaer_bauen(&bau("Zylinder"), &wunsch(), KURZ)
             .unwrap_err();

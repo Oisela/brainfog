@@ -139,13 +139,25 @@ const laufendeProben = new Set<string>();
  * size, lets it walk its steps and writes `wb_probe`. `beiPlan` hears the preparation's ID from
  * the first request, for the bar.
  */
-export function ProbeLaeufer({ beiPlan, api = tauriBrettApi, tafelApi = tauriTafelApi }: { beiPlan?: (plan: string) => void; api?: BrettApi; tafelApi?: TafelApi }) {
+export function ProbeLaeufer({
+  beiPlan,
+  beiAntwort,
+  api = tauriBrettApi,
+  tafelApi = tauriTafelApi,
+}: {
+  beiPlan?: (plan: string) => void;
+  beiAntwort?: () => void;
+  api?: BrettApi;
+  tafelApi?: TafelApi;
+}) {
   const [offen, setOffen] = useState<ProbeBitte[]>([]);
   // Each request once, by tafel and time: the log answers it only after the write.
   const gesehen = useRef(new Set<string>());
   const eigene = useRef(new Set<string>());
   const beiPlanRef = useRef(beiPlan);
   beiPlanRef.current = beiPlan;
+  const beiAntwortRef = useRef(beiAntwort);
+  beiAntwortRef.current = beiAntwort;
   useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
@@ -193,6 +205,7 @@ export function ProbeLaeufer({ beiPlan, api = tauriBrettApi, tafelApi = tauriTaf
               laufendeProben.delete(key);
               eigene.current.delete(key);
               setOffen((o) => o.filter((x) => x !== b));
+              beiAntwortRef.current?.();
             }}
           />
         );

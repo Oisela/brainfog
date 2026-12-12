@@ -259,6 +259,9 @@ async fn lektion_vorbereiten(
         // In the app log: a release build has no console to show it.
         lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);
     }
+    if let Some(plan_id) = v.plan.as_deref() {
+        protokolliere_probe_befunde(&vault, plan_id, plan.schritte.len());
+    }
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -266,6 +269,30 @@ async fn lektion_vorbereiten(
         chat: vorbereitungs_chat(&tutor),
         abschnitte: v.plan,
     })
+}
+
+/// AT1895: internal probe findings and script mismatches belong in the developer log, not raw
+/// in the user progress UI.
+fn protokolliere_probe_befunde(vault: &Vault, plan: &str, geplant: usize) {
+    let Ok(st) = lern_core::erklaer::stand(vault, plan, geplant) else {
+        return;
+    };
+    for a in st.abschnitte {
+        for b in a.befunde {
+            lern_core::applog::schreibe(
+                vault,
+                "Lektion Probe-Befund",
+                &format!("Abschnitt {} ({}): {}", a.punkt + 1, a.tafel, b.text),
+            );
+        }
+        for d in a.drehbuch {
+            lern_core::applog::schreibe(
+                vault,
+                "Lektion Drehbuch-Befund",
+                &format!("Abschnitt {} ({}): {d}", a.punkt + 1, a.tafel),
+            );
+        }
+    }
 }
 
 /// VH2: every preparation runs in a tutor state of its own: its chat, its turn slot, its
@@ -1665,5 +1692,62 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.contains("end_turn"), "{err}");
+    }
+
+    /// AT1895: internal probe findings (e.g. overlap diagnostics) are written to the developer app
+    /// log on preparation completion, while the built section remains playable so the lesson ends
+    /// cleanly on Ready instead of hanging.
+    #[test]
+    fn probe_findings_are_logged_to_app_log_while_section_stays_playable() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let plan_id = lern_core::Id::new().to_string();
+        let neu = lern_core::tafeln::neu(
+            &v,
+            "Störungstheorie",
+            lern_core::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="h0">H0</div>"#),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(&v, &neu).unwrap().id;
+        let schreibe = |e: serde_json::Value| {
+            lern_core::bretter::protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        };
+        let befund = "Schritt 3: „: Eigenzustände, Energien von“ überdeckt „H_0 + λV“.";
+        schreibe(serde_json::json!({
+            "art": "wb_probe",
+            "plan": plan_id,
+            "tafel": tafel,
+            "schritte": 3,
+            "teile": [{"name": "h0", "ab": 1}],
+            "regler": [],
+            "befunde": [{"schritt": 3, "text": befund}]
+        }));
+        schreibe(serde_json::json!({
+            "art": "wb_abschnitt",
+            "plan": plan_id,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Start.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{"text": "Was ist H0?", "optionen": [{"text": "Ungestört"}, {"text": "Störung"}], "richtig": [0]}],
+            "formeln": []
+        }));
+
+        let st = lern_core::erklaer::stand(&v, &plan_id, 1).unwrap();
+        assert_eq!(st.abschnitte.len(), 1);
+        assert!(st.abschnitte[0].spielbar);
+
+        protokolliere_probe_befunde(&v, &plan_id, 1);
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Lektion Probe-Befund") && z.contains(befund)),
+            "{log:?}"
+        );
     }
 }
