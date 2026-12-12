@@ -173,6 +173,7 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("fach_pausieren", "pausiert ein Fach sofort ohne Klick; in der App pausiert der Nutzer unter Cortex"),
     ("neuerungen", "Neuerungen stehen in der App unter Einstellungen › Über und Bau › Neuerungen; über die Brücke liest Claude sie nach einem Update"),
     ("dateien_sortierplan_vorschlagen", "legt einen geprüften Sortierplan für die App ab (verschiebt nichts selbst); Einbindung in den App-Tutor folgt mit der UI-Karte (0.9, D2)"),
+    ("muendlich_protokolle", "liest bisherige mündliche Prüfungen und Hänger aus den Sitzungs-Logs über die Brücke; Einbindung in den App-Tutor folgt mit der UI-Karte (0.9, P3)"),
 ];
 
 /// What waits for the click.

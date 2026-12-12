@@ -90,6 +90,7 @@ pub mod podcast;
 pub mod probepruefung;
 pub mod profil;
 pub mod pruefen;
+pub mod pruefung_muendlich;
 pub mod quellenrang;
 pub mod quelltext;
 pub mod redemenge;

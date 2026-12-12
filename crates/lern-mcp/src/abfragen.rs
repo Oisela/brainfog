@@ -895,6 +895,24 @@ impl Werkzeuge {
         }))
     }
 
+    /// Reads oral-exam protocols and stuck topics from `sitzungen/`, optionally filtered by `fach`.
+    pub fn muendlich_protokolle(&self, fach: Option<&str>) -> ToolResult {
+        let filter = fach
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|f| match self.fach(f) {
+                Ok(gefunden) => gefunden.id,
+                Err(_) => f.to_string(),
+            });
+        let protokolle =
+            lern_core::pruefung_muendlich::protokolle_lesen(&self.vault, filter.as_deref())
+                .map_err(fehler("Mündliche Prüfungen"))?;
+        pretty(&json!({
+            "anzahl": protokolle.len(),
+            "protokolle": protokolle,
+        }))
+    }
+
     /// What the script and past exams ask that no learning path covers, and the reverse.
     pub fn abdeckung(&self, fach: &str) -> ToolResult {
         let f = self.fach(fach)?;
@@ -1993,5 +2011,102 @@ mod tests {
             std::os::unix::fs::symlink(aussen.path(), d.path().join("applets/weg")).unwrap();
             assert!(w.applet_lesen("weg").is_err());
         }
+    }
+
+    #[test]
+    fn muendlich_protokolle_matches_core_empty_and_filtered() {
+        use lern_core::pruefung_muendlich::{
+            ergebnis_eintragen, frage_eintragen, protokolle_lesen, sitzung_starten,
+            MuendlichEingabe, MuendlichFrage, MuendlichKonfig, MuendlichStand, PrueferStil,
+            ThemaBewertung,
+        };
+
+        let (_d, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+
+        // Empty state
+        let leer = json(&w.muendlich_protokolle(None).unwrap());
+        assert_eq!(leer["anzahl"], 0);
+        assert_eq!(leer["protokolle"], json!([]));
+
+        let id1 = sitzung_starten(
+            w.vault(),
+            &MuendlichKonfig {
+                fach: FACH.into(),
+                themen: vec!["Wellenpaket".into(), "Tunneleffekt".into()],
+                dauer_min: Some(30),
+                stil: PrueferStil::Realistisch,
+                eingabe: MuendlichEingabe::Stimme,
+                mit_whiteboard: true,
+                blindes_los: false,
+            },
+        )
+        .unwrap();
+        frage_eintragen(
+            w.vault(),
+            id1,
+            &MuendlichFrage {
+                nr: 1,
+                thema: "Tunneleffekt".into(),
+                frage: "Erklär den Tunneleffekt am Potentialwall.".into(),
+                nachfragen: vec!["Wie skaliert die Breite?".into()],
+                abgebrochen: true,
+            },
+        )
+        .unwrap();
+        ergebnis_eintragen(
+            w.vault(),
+            id1,
+            FACH,
+            600,
+            &[ThemaBewertung {
+                thema: "Tunneleffekt".into(),
+                stand: MuendlichStand::Nicht,
+                grund: "Bei der exponentiellen Dämpfung abgebrochen.".into(),
+                muster_antwort: Some("T ~ exp(-2 kappa a)".into()),
+            }],
+            Some("Tunneleffekt wiederholen."),
+        )
+        .unwrap();
+
+        let _id2 = sitzung_starten(
+            w.vault(),
+            &MuendlichKonfig {
+                fach: "t2".into(),
+                themen: vec!["Maxwell".into()],
+                dauer_min: None,
+                stil: PrueferStil::Streng,
+                eingabe: MuendlichEingabe::Tippen,
+                mit_whiteboard: false,
+                blindes_los: true,
+            },
+        )
+        .unwrap();
+
+        // All protocols must match lern-core exactly
+        let kern_alle = protokolle_lesen(w.vault(), None).unwrap();
+        let mcp_alle = json(&w.muendlich_protokolle(None).unwrap());
+        assert_eq!(mcp_alle["anzahl"], 2);
+        assert_eq!(
+            mcp_alle["protokolle"],
+            serde_json::to_value(&kern_alle).unwrap()
+        );
+
+        // Filter by subject ID and by subject kurz ("e4" -> FACH)
+        let kern_fach = protokolle_lesen(w.vault(), Some(FACH)).unwrap();
+        let mcp_id = json(&w.muendlich_protokolle(Some(FACH)).unwrap());
+        assert_eq!(mcp_id["anzahl"], 1);
+        assert_eq!(
+            mcp_id["protokolle"],
+            serde_json::to_value(&kern_fach).unwrap()
+        );
+
+        let mcp_t2 = json(&w.muendlich_protokolle(Some("t2")).unwrap());
+        assert_eq!(mcp_t2["anzahl"], 1);
+        assert_eq!(mcp_t2["protokolle"][0]["fach"], "t2");
+
+        let mcp_none = json(&w.muendlich_protokolle(Some("unbekannt")).unwrap());
+        assert_eq!(mcp_none["anzahl"], 0);
+        assert_eq!(mcp_none["protokolle"], json!([]));
     }
 }
