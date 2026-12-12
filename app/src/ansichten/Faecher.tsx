@@ -1246,11 +1246,21 @@ export function Faecher() {
         </h1>
         <div className="faecher-neu">
           {daten.faecher.length > 0 && cortexWahl()}
-          <button data-testid="neue-pruefung" onClick={() => setAnlegen("pruefung")}>
-            Ich habe jetzt eine Prüfung
+          <button
+            type="button"
+            data-testid="neue-pruefung"
+            aria-label="Neue Prüfung anlegen"
+            onClick={() => setAnlegen("pruefung")}
+          >
+            + Prüfung
           </button>
-          <button data-testid="neues-gebiet" onClick={() => setAnlegen("gebiet")}>
-            Neuer Bereich
+          <button
+            type="button"
+            data-testid="neues-gebiet"
+            aria-label="Neuen Bereich anlegen"
+            onClick={() => setAnlegen("gebiet")}
+          >
+            + Bereich
           </button>
         </div>
       </header>

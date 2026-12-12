@@ -337,6 +337,17 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
           timerStore.startePause();
         },
       },
+      {
+        id: "fix-10-cortex-kopf-schlank",
+        titel: "#10 Fix: Cortex-Kopfzeile entschlackt (28 px, leise, kurze Texte)",
+        beschreibung: "Die drei klobigen Kästen oben rechts auf Cortex sind jetzt eine schlanke 28-px-Leiste mit leisen Rahmen und kurzen Beschriftungen („Cortex wählen“, „+ Prüfung“, „+ Bereich“), vertikal mittig zum Titel.",
+        fixMarker: "Cortex-Kopf schlank",
+        zielSelektor: ".faecher-neu",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          geheZuOrt("Fächer");
+        },
+      },
     ],
   },
   {

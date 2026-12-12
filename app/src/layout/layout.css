@@ -240,7 +240,7 @@ span.kopf-lauf > .kopf-knopf:hover {
 .ansicht-kopf {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--s2) var(--s4);
 }
