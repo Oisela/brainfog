@@ -6,6 +6,7 @@ import { Dialog } from "../design/Dialog";
 import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
 import { useNavigation, type Navigation } from "../layout/navigation";
+import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
 import { besondereTage, datum, iso, KURZ, plus, wochenName } from "./Plan";
@@ -40,16 +41,34 @@ export function inTagen(tage: number): string {
 }
 
 /** Opens what a point leads to; `false` when there is nothing to open (a to-do, free text). */
-export function oeffneZiel(nav: Pick<Navigation, "oeffneFach" | "lernpfad">, p: VorschlagPunkt): boolean {
+export function oeffneZiel(
+  nav: Pick<Navigation, "oeffneFach" | "lernpfad" | "geheZu">,
+  p: VorschlagPunkt,
+  faecher: readonly FachZeile[] = [],
+): boolean {
   const z = p.ziel;
   const fach = p.fach;
+  const cortex = fachVon(faecher, fach ?? null)?.name ?? null;
   if (z.art === "todo") return false;
   if (z.pruefung && fach) {
-    nav.oeffneFach({ fach, reiter: "aufgaben", blatt: z.pruefung, ...(z.nr ? { nr: z.nr } : {}) });
+    void oeffneUebungEinstieg({
+      titel: p.titel,
+      fachId: fach,
+      cortex,
+      pruefung: z.pruefung,
+      nr: z.nr ?? undefined,
+      geheZu: nav.geheZu,
+    });
     return true;
   }
   if (z.art === "posten" && (z.thema || z.lektion)) {
-    nav.lernpfad({ thema: z.thema ?? "", titel: p.titel, ...(z.lektion ? { lektion: z.lektion } : {}) });
+    void oeffneLektionEinstieg({
+      titel: p.titel,
+      cortex,
+      thema: z.thema ?? undefined,
+      lektion: z.lektion ?? undefined,
+      geheZu: nav.geheZu,
+    });
     return true;
   }
   // shortcut: a posten on a PDF page opens its subject, not the page; upgrade when Home can show PDFs.
@@ -575,7 +594,7 @@ export function HomeHeute({
         setTodo(ziel);
         return;
       }
-      if (ziel && oeffneZiel(nav, ziel)) return;
+      if (ziel && oeffneZiel(nav, ziel, faecher)) return;
       // Fallback to the loaded plan's subject if the core returned no direct target (#1807).
       const fach =
         seite?.plan?.wochen.flatMap((w) => w.faecher).find((f) => f.posten?.some((p) => p.id === id))?.fach ??
@@ -628,7 +647,7 @@ export function HomeHeute({
   const weiterKnopf = weiter && weiter.ziel.art !== "todo" && (
     <span className="home-weiter">
       <span className="klein gedaempft">{weiter.titel}</span>
-      <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter)}>
+      <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter, faecher)}>
         Weiter
       </button>
     </span>

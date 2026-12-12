@@ -14,6 +14,7 @@ import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
 import { HansKachelBuehne } from "./frei/HansKachelBuehne";
 import { hansKachelBus } from "./frei/hansKachelBus";
+import { abschlussBus } from "../gehirn/abschlussBus";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
 import { oeffneStrukturFuerPlan, strukturBus, strukturKontextText } from "./strukturBus";
 
@@ -1024,5 +1025,66 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(
       vi.mocked(invoke).mock.calls.some(([cmd, a]) => cmd === "tafel_quelle" && (a as { id?: string })?.id === "TAFEL-PROBE-1"),
     ).toBe(true);
+  });
+
+  it("verwendet nutzerfreundliche Gehirn-Begriffe statt G5-Codenamen und übergibt echte Lektion beim Abschließen ans Gehirn (#1896)", async () => {
+    abschlussBus.leere();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-QM",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [{ titel: "Potentialtopf", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-QM",
+          titel: "Potentialtopf",
+          cortex: "Quantenmechanik",
+          elemente: [],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-QM", titel: "Potentialtopf" });
+    strukturBus.oeffne("lektion", { brettId: "B-QM", titel: "Potentialtopf", cortex: "Quantenmechanik", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).not.toContain("G5-Verknüpfung");
+    expect(host.textContent).not.toContain("G5-Gehirn");
+    expect(host.textContent).not.toContain("Mit G5 verknüpfen");
+    expect(host.textContent).toContain("Im Gehirn verknüpfen");
+
+    strukturBus.oeffne("mindmap", { brettId: "B-QM", titel: "Potentialtopf", cortex: "Quantenmechanik", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    const abschlussBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Abschließen → Gehirn/.test(b.textContent ?? ""),
+    )!;
+    expect(abschlussBtn).toBeTruthy();
+    await act(async () => abschlussBtn.click());
+
+    expect(abschlussBus.liste()).toHaveLength(1);
+    expect(abschlussBus.liste()[0]).toMatchObject({
+      brettId: "B-QM",
+      titel: "Quantenmechanik · Potentialtopf",
+      art: "lektion",
+      status: "offen",
+    });
+    abschlussBus.leere();
   });
 });

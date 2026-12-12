@@ -19,6 +19,7 @@ import {
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
+import { abschlussBus } from "../abschlussBus";
 import { platziere3dOverlays, projiziere3dPunkt, type LabelKandidat3D, type Rechteck2D } from "./GehirnVisualTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,6 +28,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  abschlussBus.leere();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -37,6 +39,7 @@ afterEach(async () => {
     root.unmount();
   });
   host.remove();
+  abschlussBus.leere();
 });
 
 const klickText = async (muster: RegExp) => {
@@ -745,6 +748,30 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         }
       }
     }
+  });
+
+  it("zeigt echte abgeschlossene Lektionen aus abschlussBus im Gehirn statt nur Hardcoded-Demos (#1896)", async () => {
+    abschlussBus.melde({
+      brettId: "B-QM-99",
+      titel: "Quantenmechanik · Potentialtopf",
+      cortex: "Quantenmechanik",
+      art: "lektion",
+      zusammenfassung: "3 Kapitel · im Gehirn übernehmen",
+    });
+
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="gehirn" />);
+    });
+
+    const abschlussKarte = host.querySelector('[aria-label="Offene Lektions-Abschlüsse"]')!;
+    expect(abschlussKarte).toBeTruthy();
+    expect(abschlussKarte.textContent).toContain("Quantenmechanik · Potentialtopf");
+    expect(abschlussKarte.textContent).not.toContain("Analysis III · Residuensatz");
+
+    await klickText(/^Abschließen$/);
+    expect(abschlussKarte.textContent).toContain("Fertig ✓");
+    expect(abschlussBus.liste()[0].status).toBe("bestaetigt");
+    expect(host.textContent).toContain("Quantenmechanik · Potentialtopf");
   });
 });
 

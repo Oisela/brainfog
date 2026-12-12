@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { lektionFenster } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { werkzeug } from "../brett/werkzeug";
 import { appZustand, meldeBuehne } from "../buehne/zustand";
@@ -47,6 +48,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     ziel.remove();
     strukturBus.schliesse();
     tutorBrett.setze(null);
+    lektionFenster.leere();
     freiSteuerung.gestoppt = null;
   });
 
@@ -57,7 +59,8 @@ describe("Seite Tutor (0.6, A1)", () => {
     expect(seite.querySelectorAll(".brett-el")).toHaveLength(0);
     const leiste = seite.querySelector('[role="toolbar"][aria-label="Werkzeuge"]')!;
     expect(leiste.querySelector('[aria-pressed="true"]')?.getAttribute("aria-label")).toBe("Auswählen und schieben");
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("brett_wache", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("brett_lesen", expect.anything());
     expect(appZustand().buehne).toBeNull();
   });
 
@@ -428,6 +431,77 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
       expect(ziel.querySelector('[data-testid="struktur-flaeche"]')).toBeNull();
       expect(ziel.querySelector(".brett-raum")).not.toBeNull();
+    } finally {
+      vi.mocked(invoke).mockImplementation(vorher);
+    }
+  });
+
+  it("never shows hardcoded Optik demos on the Tutor start card and opens real dialogs or Vault boards (#1877)", async () => {
+    const startKarte = ziel.querySelector('[data-testid="tutor-start-karte"]')!;
+    expect(startKarte).not.toBeNull();
+    expect(startKarte.textContent).not.toContain("Optik · Brewster-Winkel");
+
+    // Clicking "Übung + Theorie" opens the real exercise dialog instead of the Optik Blatt 9 demo.
+    const uebungBtn = [...startKarte.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übung \+ Theorie/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => uebungBtn.click());
+    expect(strukturBus.stand().modus).toBeNull();
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true });
+    lektionFenster.leere();
+
+    // Without an open Vault lesson, clicking the primary CTA opens the real Lektion dialog.
+    const startenBtn = [...startKarte.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Diesen Punkt starten/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => startenBtn.click());
+    expect(strukturBus.stand().modus).toBeNull();
+    expect(lektionFenster.zustand()).toEqual({});
+    lektionFenster.leere();
+
+    // With a real open Vault lesson, the start card proposes it and opens it in StrukturArbeitsflaeche.
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+      if (befehl === "whiteboards_liste") {
+        return [{ id: "B-QM-OPEN", titel: "Potentialtopf", zuletzt: "2026-12-12T10:00:00Z", cortex: "Quantenmechanik" }];
+      }
+      if (befehl === "whiteboard_oeffnen") {
+        return { id: "B-QM-OPEN", titel: "Potentialtopf", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (befehl === "tutor_lektion_stand") {
+        return {
+          plan: "P-QM-OPEN",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [{ titel: "Randbedingungen", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (befehl === "brett_lesen") {
+        return { id: "B-QM-OPEN", titel: "Potentialtopf", cortex: "Quantenmechanik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      return vorher(befehl, args);
+    });
+    try {
+      act(() => root.unmount());
+      root = createRoot(ziel);
+      await act(async () => root.render(<TutorSeite />));
+      await act(() =>
+        vi.waitFor(() =>
+          expect(ziel.querySelector('[data-testid="tutor-start-karte"]')?.textContent).toContain("Quantenmechanik · Potentialtopf"),
+        ),
+      );
+      const vorschlagBtn = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="tutor-start-karte"] button')].find((b) =>
+        /Diesen Punkt starten/.test(b.textContent ?? ""),
+      )!;
+      await act(async () => vorschlagBtn.click());
+      await act(() =>
+        vi.waitFor(() =>
+          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')).not.toBeNull(),
+        ),
+      );
+      expect(ziel.textContent).toContain("Potentialtopf");
+      expect(ziel.textContent).not.toContain("Brewster-Winkel");
     } finally {
       vi.mocked(invoke).mockImplementation(vorher);
     }

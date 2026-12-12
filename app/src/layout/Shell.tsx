@@ -30,6 +30,7 @@ import { notizBestand } from "../notizen/bestand";
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
+import { oeffneLektionEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
@@ -93,8 +94,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     () => ({
       lernZiel,
       lernpfad: (ziel) => {
-        setLernZiel(ziel);
-        setZ((s) => ({ ...s, ansicht: "lernen" }));
+        void oeffneLektionEinstieg({
+          titel: ziel.titel,
+          thema: ziel.thema,
+          lektion: ziel.lektion,
+          geheZu: (ansicht) => setZ((s) => ({ ...s, ansicht })),
+        });
       },
       alleLektionen: () => setLernZiel(null),
       fachZiel,
