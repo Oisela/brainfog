@@ -183,6 +183,15 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     } else {
         (None, String::new(), String::new())
     };
+    // KT1830: „Erst Theorie“ exercises skip forced upfront MC and start with Task 1 + open question.
+    let vorwissen_block = if w.theorie_zuerst {
+        String::new()
+    } else {
+        "Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
+         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
+         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n"
+            .to_string()
+    };
     let auftrag = format!(
         "Bereite eine Übung vor. Zeichne noch nichts und schreib nichts aufs Whiteboard.\n\
          Blatt: {name}. {aufgaben}\n\
@@ -193,9 +202,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          {thema_form}Titel: <Name des Whiteboards, kurz>\n\
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
          - <b) Teilaufgabe>\n2. <Aufgabe <Nummer auf dem Blatt>: …>\n\
-         Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
-         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
-         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
+         {vorwissen_block}\
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX (LaTeX in $…$ \
          nur in den F-Fragen und Antworten). Darunter je \
@@ -2121,8 +2128,13 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
         // a failed round of the part's own „drück Weiter“ also gets the question, the log can't
         // tell the two apart).
         if liegt && lesen_offen(&l, t, &seit) {
+            let spruch = if l.theorie_zuerst && !l.sitzen.contains(&s) {
+                LIES_THEORIE
+            } else {
+                LIES
+            };
             return Ok(format!(
-                "Die Aufgabe liegt. Sag genau: „{LIES}“ Dann halte an."
+                "Die Aufgabe liegt. Sag genau: „{spruch}“ Dann halte an."
             ));
         }
         if (liegt || t.unwrap_or(0) > 0) && ansatz_offen(&l, &seit) {
@@ -3359,6 +3371,8 @@ fn ausschnitt_auftrag(vault: &Vault, pfad: &str, nr: u32) -> String {
 
 /// What he is asked to do when a new task lies on the board (UE6); the app shows it too.
 const LIES: &str = "Lies die Aufgabe durch und drück Weiter, wenn du fertig bist.";
+/// KT1830: for „Erst Theorie“ exercises, show Task 1 first and ask concisely what sits and what is unclear.
+const LIES_THEORIE: &str = "Lies sie kurz durch — was weißt du schon, was ist unklar?";
 
 /// A new task lies on the board and he has not said yet that he read it (UE6): the first part of
 /// a task, nothing done there yet. Then his „Weiter“ means „gelesen“, not „I have the line“.
@@ -3405,12 +3419,23 @@ fn punkt_auftrag(
                  Hinweis vom Blatt nur dann nennen, wenn auf dem Blatt wirklich einer steht. "
             ));
         }
-        // UE6: he reads the task first; theory and the first question come with his „Weiter“.
-        a.push_str(&format!(
-            "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
-             keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
-            modus(l)
-        ));
+        // UE6 + KT1830: for „Erst Theorie“, show Task 1 first and ask openly what sits and what is
+        // unclear so theory tiles are tailored to real gaps; otherwise read then Weiter.
+        if l.theorie_zuerst && !l.sitzen.contains(&s) {
+            a.push_str(&format!(
+                "Zeige zuerst die echte Aufgabe auf dem Lösungsblatt (kein MC-Test vorab), kündige \
+                 sie in einem kurzen Satz an und frage knapp: „{LIES_THEORIE}“ Er antwortet frei \
+                 (sprechen oder tippen); baue anhand seiner Antwort passgenau die Theorie-Kacheln, \
+                 die wirklich fehlen. Keine Erklärung und nichts von der Lösung vorab. Dann halte an. {}",
+                modus(l)
+            ));
+        } else {
+            a.push_str(&format!(
+                "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
+                 keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
+                modus(l)
+            ));
+        }
     } else if l.selbst {
         // F1, finding 3: Hans asks at once, not only after a „Weiter“ that says nothing.
         a.push_str(&format!(

@@ -150,7 +150,7 @@ impl Werkzeuge {
             None => {
                 aus["probe"] = json!(ProbeStand::Gebeten);
                 aus["hinweis"] = json!(format!(
-                    "Die App hat in {} s keine Probe geliefert. Schreib den Abschnitt trotzdem mit `drehbuch_schreiben`; der Kern prüft das Drehbuch gegen die Probe, sobald sie da ist, und bis dahin ist der Abschnitt nicht bereit.",
+                    "Die App hat in {} s keine Probe geliefert (interner Hinweis, nicht an den Nutzer ausgeben). Schreib den Abschnitt trotzdem mit `drehbuch_schreiben`; der Kern prüft das Drehbuch gegen die Probe, sobald sie da ist, und bis dahin ist der Abschnitt nicht bereit.",
                     warten.as_secs()
                 ));
             }

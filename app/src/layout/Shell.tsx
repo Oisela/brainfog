@@ -5,6 +5,7 @@ import { ansichtStand } from "./ansichtStand";
 import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
+import { ProbeLaeufer } from "../brett/kacheln/Erklaer";
 import { Buehne } from "../buehne/Buehne";
 import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
@@ -270,6 +271,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       />
       {/* Outside the views, so a break covers focus mode too and ends without changing it. */}
       <PausenUhr gesperrt={z.feedback} />
+      {/* Global probe service so `wb_probe_bitte` is always answered even when StrukturArbeitsflaeche is active. */}
+      <ProbeLaeufer />
     </div>
   );
 }

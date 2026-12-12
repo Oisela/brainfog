@@ -612,6 +612,46 @@
   align-items: center;
   gap: var(--s2);
 }
+.redemenge-schalter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+}
+.redemenge-schalter-label {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.redemenge-schalter-gruppe {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-fein);
+  padding: var(--s-fein);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.redemenge-schalter-knopf {
+  min-height: 24px;
+  min-width: 0;
+  padding: var(--s-fein) var(--s1);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.redemenge-schalter-knopf:hover {
+  color: var(--ink);
+}
+.redemenge-schalter-knopf.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
 .hans-zahnrad-fuss {
   display: flex;
   align-items: center;
@@ -1126,9 +1166,9 @@
 }
 
 .hans-kachel-buehne {
-  flex: 0 0 var(--hans-kachel-h, 62%);
+  flex: 0 0 var(--hans-kachel-h, 34%);
   width: 100%;
-  min-height: 210px;
+  min-height: 170px;
   max-height: 82%;
   box-sizing: border-box;
   display: flex;

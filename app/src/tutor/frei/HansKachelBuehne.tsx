@@ -7,8 +7,9 @@ import { hansKachelBus, type HansKachelEintrag, type HansKachelStand, type Kache
 import "./hans-leiste.css";
 
 const HOEHE_KEY = "lern.hansKachelHoehe";
-const STANDARD_HOEHE = 62;
-const MIN_HOEHE = 28;
+/** Default Tafel height: ~1/3 of the Tutor column so ~2/3 remain for the chat (KT1830). */
+const STANDARD_HOEHE = 34;
+const MIN_HOEHE = 22;
 const MAX_HOEHE = 82;
 
 function ladeHoehe(): number {
