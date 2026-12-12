@@ -7,7 +7,6 @@ const invokeMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
-  convertFileSrc: (pfad: string) => `asset://localhost/${encodeURIComponent(pfad)}`,
   Channel: class {
     onmessage: ((v: unknown) => void) | null = null;
   },
@@ -146,9 +145,6 @@ const mockStandardVault = (abHandler?: (anfrage: Record<string, unknown>) => unk
         modell: "claude-opus-4-6",
         kosten_usd: 0.012,
       };
-    }
-    if (cmd === "ab_kachel_skript_speichern") {
-      return "/daten/tafeln/live-kachel-test/tafel.js";
     }
     throw new Error(`Unbekannter Befehl: ${cmd}`);
   });
@@ -454,9 +450,8 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
     expect(buehne.querySelector(".cw-svg")).toBeNull();
   });
 
-  it("rendert 3d-feld Canvas-Kachel im Live-Minitest CSP-sicher über tafel.html und verhindert 0x0-Canvas", async () => {
+  it("rendert 3d-feld Canvas-Kachel im Live-Minitest CSP-sicher über /applet/kachel.html", async () => {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    const gespeicherteSkripte: string[] = [];
     const kachel3dHtml = `<style>.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}canvas{width:100%;height:100%}</style>
 <div class="grid">
   <canvas id="bloch"></canvas>
@@ -473,7 +468,7 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
     ctx.stroke();
   }
   window.addEventListener("resize", zeichne);
-  zeichne();
+  zeichne()
 </script>`;
 
     mockStandardVault(() => ({
@@ -492,15 +487,6 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
       modell: "claude-sonnet-4-6",
       kosten_usd: 0.01,
     }));
-
-    const origImpl = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "ab_kachel_skript_speichern") {
-        gespeicherteSkripte.push(String(args?.skript ?? ""));
-        return "/daten/tafeln/live-kachel-3dfeld/tafel.js";
-      }
-      return origImpl(cmd, args);
-    });
 
     let aktuellerAuftrag: AssemblerAuftrag = {
       themaId: FAECHER_THEMEN[0].id,
@@ -539,48 +525,22 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
     });
     await flushe();
 
-    expect(gespeicherteSkripte).toHaveLength(1);
     const iframes = host.querySelectorAll<HTMLIFrameElement>('iframe[sandbox="allow-scripts"]');
     expect(iframes).toHaveLength(2);
-
-    // Script-bearing 3d-feld canvas tile runs in hardened tafel.html with external asset: tafel.js (CSP-safe)
-    const src = iframes[0].getAttribute("src") ?? "";
-    expect(src).toContain("/applet/tafel.html#");
+    expect(iframes[0].getAttribute("src")).toMatch(/\/applet\/kachel\.html$/);
     expect(iframes[0].getAttribute("srcdoc")).toBeNull();
-    const payload = JSON.parse(decodeURIComponent(src.split("#")[1])) as {
-      html: string;
-      skripte: string[];
-    };
-    expect(payload.html).toContain('id="bloch"');
-    expect(payload.html).toContain("θ Polarwinkel");
-    expect(payload.html).not.toMatch(/<script/i);
-    expect(payload.skripte.some((s) => s.includes("live-kachel-3dfeld") && s.includes("tafel.js"))).toBe(true);
 
-    // Execute the generated tafel.js bootstrap + tile script on a 0x0-initial canvas to prove it draws
-    const buehne = document.createElement("div");
-    buehne.innerHTML = payload.html;
-    document.body.appendChild(buehne);
-    const canvas = buehne.querySelector<HTMLCanvasElement>("#bloch")!;
-    canvas.width = 0;
-    canvas.height = 0;
-    canvas.getBoundingClientRect = () =>
-      ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    const strokeSpy = vi.fn();
-    const lineToSpy = vi.fn();
-    (canvas as unknown as { getContext: (t: string) => unknown }).getContext = () => ({
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: lineToSpy,
-      stroke: strokeSpy,
+    const gesendetA: unknown[] = [];
+    const winA = { postMessage: (m: unknown) => gesendetA.push(m) } as unknown as Window;
+    Object.defineProperty(iframes[0], "contentWindow", { value: winA, configurable: true });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: winA, origin: "null", data: { typ: "kachel-bereit" } }));
     });
-    try {
-      new Function(gespeicherteSkripte[0])();
-      expect(canvas.width).toBeGreaterThanOrEqual(200);
-      expect(canvas.height).toBeGreaterThanOrEqual(180);
-      expect(strokeSpy).toHaveBeenCalled();
-      expect(lineToSpy).toHaveBeenCalledWith(canvas.width - 10, canvas.height / 2);
-    } finally {
-      buehne.remove();
-    }
+    const nachricht = gesendetA.find((m) => (m as { typ?: string })?.typ === "kachel-html") as
+      | { html?: string }
+      | undefined;
+    expect(nachricht?.html).toContain('id="bloch"');
+    expect(nachricht?.html).toContain("θ Polarwinkel");
+    expect(nachricht?.html).toContain("<script>");
   });
 });

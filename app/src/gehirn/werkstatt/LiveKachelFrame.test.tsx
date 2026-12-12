@@ -212,4 +212,40 @@ describe("LiveKachelFrame & /applet/kachel.html (#1918, #1920)", () => {
     });
     expect(iframe.style.height).toBe("465px");
   });
+
+  it("sizes 0x0 canvases before running tile scripts and leaves scripts without trailing semicolon intact (#1911)", async () => {
+    const win = new HappyWindow({ settings: { enableJavaScriptEvaluation: true } });
+    const gepostet: unknown[] = [];
+    Object.defineProperty(win, "parent", {
+      value: { postMessage: (msg: unknown) => gepostet.push(msg) },
+      configurable: true,
+    });
+    win.document.body.innerHTML = '<div id="kachel-wurzel"></div>';
+
+    const haertung = readFileSync(resolve(__dirname, "../../../public/applet/haertung.js"), "utf8");
+    const kachelJs = readFileSync(resolve(__dirname, "../../../public/applet/kachel.js"), "utf8");
+    win.eval(haertung);
+    win.eval(kachelJs);
+
+    // Note: script intentionally ends with `draw()` without a trailing semicolon.
+    const payload = {
+      typ: "kachel-html",
+      html: `<canvas id="bloch"></canvas><script>
+        const c = document.getElementById("bloch");
+        function draw() {
+          window.__gemessen = { w: c.width, h: c.height };
+        }
+        draw()
+      </script>`,
+      tokens: "--ink: #111; --sheet: #fff;",
+      autoHoehe: true,
+    };
+    win.dispatchEvent(new win.MessageEvent("message", { source: win.parent as unknown as HappyWindow, data: payload }));
+    await new Promise((r) => setTimeout(r, 15));
+
+    const gemessen = (win as unknown as { __gemessen?: { w: number; h: number } }).__gemessen;
+    expect(gemessen).toBeDefined();
+    expect(gemessen!.w).toBeGreaterThanOrEqual(200);
+    expect(gemessen!.h).toBeGreaterThanOrEqual(180);
+  });
 });
