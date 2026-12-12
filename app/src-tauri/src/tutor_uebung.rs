@@ -20,7 +20,8 @@ use crate::tutor_frei::{
     frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
 };
 use crate::tutor_lektion::{
-    lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf, LektionVorbereitet,
+    bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf,
+    LektionVorbereitet, VORBEREITEN_FRIST,
 };
 use crate::{aktueller_vault, AppState};
 
@@ -49,6 +50,16 @@ pub async fn tutor_uebung_vorbereiten(
     r
 }
 
+/// L13 (#1136) / #1807: turn the empty-response placeholder into `""` so `uebung::plan_fuer`
+/// reports a missing plan instead of trying to parse the placeholder text.
+fn plan_text(antwort: &str) -> &str {
+    if antwort == lern_ki_http::FREI_OHNE_ANTWORT {
+        ""
+    } else {
+        antwort
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn uebung_vorbereiten(
     app: tauri::AppHandle,
@@ -60,9 +71,17 @@ async fn uebung_vorbereiten(
     kanal: Channel<TutorStueck>,
     lauf: &Lauf,
 ) -> Result<LektionVorbereitet, String> {
+    let _ = kanal.send(TutorStueck {
+        aktion: Some("Blatt lesen".into()),
+        ..TutorStueck::default()
+    });
     let v = uebung::vorbereiten(vault, &wunsch).map_err(|e| e.to_string())?;
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
+        let _ = kanal.send(TutorStueck {
+            gelesen: Some(g.clone()),
+            ..TutorStueck::default()
+        });
     }
     lauf.planen(vault, v.plan.as_deref());
     // Preparing draws nothing: no board in sight for this turn.
@@ -81,7 +100,7 @@ async fn uebung_vorbereiten(
     } else {
         None
     };
-    let antwort = frage_runde(
+    let runde = frage_runde(
         app,
         state,
         &tutor,
@@ -90,9 +109,10 @@ async fn uebung_vorbereiten(
         kanal,
         false,
         Zweck::Vorbereiten,
-    )
-    .await?;
-    let plan = uebung::plan_fuer(vault, &wunsch, &antwort.text).map_err(|e| e.to_string())?;
+    );
+    let antwort = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    let plan =
+        uebung::plan_fuer(vault, &wunsch, plan_text(&antwort.text)).map_err(|e| e.to_string())?;
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -472,5 +492,14 @@ mod tests {
             "{auftrag}"
         );
         assert_eq!(crate::tutor_frei::getippt(&auftrag, false), "");
+    }
+
+    #[test]
+    fn empty_tutor_placeholder_turns_into_empty_plan_text() {
+        assert_eq!(plan_text(lern_ki_http::FREI_OHNE_ANTWORT), "");
+        assert_eq!(
+            plan_text("Titel: Blatt 5\n1. Aufgabe 1"),
+            "Titel: Blatt 5\n1. Aufgabe 1"
+        );
     }
 }

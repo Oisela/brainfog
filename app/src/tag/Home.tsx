@@ -47,8 +47,8 @@ export function oeffneZiel(nav: Pick<Navigation, "oeffneFach" | "lernpfad">, p: 
     nav.oeffneFach({ fach, reiter: "aufgaben", blatt: z.pruefung, ...(z.nr ? { nr: z.nr } : {}) });
     return true;
   }
-  if (z.art === "posten" && z.thema) {
-    nav.lernpfad({ thema: z.thema, titel: p.titel, ...(z.lektion ? { lektion: z.lektion } : {}) });
+  if (z.art === "posten" && (z.thema || z.lektion)) {
+    nav.lernpfad({ thema: z.thema ?? "", titel: p.titel, ...(z.lektion ? { lektion: z.lektion } : {}) });
     return true;
   }
   // shortcut: a posten on a PDF page opens its subject, not the page; upgrade when Home can show PDFs.
@@ -568,7 +568,16 @@ export function HomeHeute({
     setFehler(null);
     try {
       const ziel = await api.ziel(id);
-      if (ziel) oeffneZiel(nav, ziel);
+      if (ziel && oeffneZiel(nav, ziel)) return;
+      // Fallback to the loaded plan's subject if the core returned no direct target (#1807).
+      const fach =
+        seite?.plan?.wochen.flatMap((w) => w.faecher).find((f) => f.posten?.some((p) => p.id === id))?.fach ??
+        heute.dein_tag.find((p) => p.id === id)?.fach;
+      if (fach) {
+        nav.oeffneFach({ fach });
+        return;
+      }
+      setFehler("Diese Aufgabe hat kein Ziel zum Öffnen.");
     } catch (e) {
       setFehler(String(e));
     }

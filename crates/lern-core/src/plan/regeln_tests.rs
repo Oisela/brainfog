@@ -572,3 +572,42 @@ fn posten_titel_von_names_every_posten_of_every_plan_once() {
     // An unknown object falls back to its ID instead of failing the page.
     assert!(titel[&fremd.id].contains(&fremd.pruefung.unwrap().to_string()));
 }
+
+#[test]
+fn punkt_ziel_opens_completed_posten_and_sheet_but_not_completed_todo() {
+    let (_d, v) = vault();
+    let t3 = fach(&v, "T3");
+    let blatt = blatt_anlegen(&v, t3, "Blatt 9", None, &[("9.1", "")]);
+    let teil = posten_teil(blatt, "9.1");
+    let teil_id = teil.id;
+    let plan = plan_mit(vec![woche(
+        "2026-12-14",
+        &[("2026-12-14", Tagesart::Ganz)],
+        vec![fw(t3, 1.0, vec![teil])],
+    )]);
+    plan::schreiben(&v, &plan, None).unwrap();
+
+    // Ticking off a plan posten must still allow opening its task from the weekly plan (#1807).
+    crate::heute::punkt_abhaken(&v, teil_id).unwrap();
+    let ziel = plan::punkt_ziel(&v, Some(&plan), tag("2026-12-12"), teil_id)
+        .unwrap()
+        .expect("completed plan posten must still resolve");
+    assert_eq!(ziel.punkt_id, teil_id);
+    assert_eq!(ziel.fach, Some(t3));
+    assert!(matches!(
+        ziel.ziel,
+        VorschlagZiel::Posten {
+            pruefung: Some(p),
+            nr: Some(ref n),
+            ..
+        } if p == blatt && n == "9.1"
+    ));
+
+    // A checked-off to-do still returns None.
+    let todo = crate::todo::anlegen(&v, "Vortrag", None, false).unwrap();
+    crate::heute::punkt_abhaken(&v, todo.id).unwrap();
+    assert_eq!(
+        plan::punkt_ziel(&v, Some(&plan), tag("2026-12-12"), todo.id).unwrap(),
+        None
+    );
+}

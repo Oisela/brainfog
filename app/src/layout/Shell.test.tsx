@@ -378,7 +378,7 @@ describe("address #einstellungen/<seite>", () => {
     expect(probeCss).toMatch(/\.pdf-flaeche\s*\{[^}]*z-index:\s*var\(--z-grund\);/);
   });
 
-  it("blocks Ctrl+1..5 and Ctrl+Shift+M while modal Schnellwechsler is open, but ignores minimized hidden dialogs (#1765)", async () => {
+  it("blocks Ctrl+1..5 while modal Schnellwechsler is open, still allows Ctrl+Shift+M for Feedback (#1807), and ignores hidden dialogs (#1765)", async () => {
     await zeige();
     expect(ansicht()).toBe("heute");
 
@@ -398,16 +398,18 @@ describe("address #einstellungen/<seite>", () => {
       expect(ansicht()).toBe("heute");
     }
 
-    // Ctrl+Shift+M must not trigger feedback state while modal dialog is open.
+    // Ctrl+Shift+M must still open Feedback above any modal dialog (#1807).
     const feedbackTaste = new KeyboardEvent("keydown", { key: "m", ctrlKey: true, shiftKey: true, cancelable: true });
     await act(async () => {
       window.dispatchEvent(feedbackTaste);
     });
-    expect(feedbackTaste.defaultPrevented).toBe(false);
-
-    // Close Schnellwechsler; afterwards Ctrl+2 switches normally, even with a minimized hidden dialog mounted.
+    expect(feedbackTaste.defaultPrevented).toBe(true);
+    // Close Schnellwechsler, then close mocked feedback state before checking view switching below.
     await act(async () => notizWechsler.schliesse());
     await warte();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    });
     const verstecktBox = document.createElement("div");
     document.body.appendChild(verstecktBox);
     const verstecktRoot = createRoot(verstecktBox);

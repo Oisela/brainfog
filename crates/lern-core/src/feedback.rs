@@ -279,12 +279,21 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
             .collect::<Vec<_>>()
             .join("\n");
     }
-    if text.is_empty() {
+    let hat_bild = fb.screenshot.is_some() || !fb.anhaenge.is_empty();
+    if text.is_empty() && !hat_bild {
         return Err(Error::EmptyFeedback);
     }
     let sprache = fb.sprache.as_ref().map(sprache_abschnitte).transpose()?;
 
-    let titel = titel_aus(&text);
+    let titel = if text.is_empty() || (hat_bild && text.starts_with("## ")) {
+        if !fb.anhaenge.is_empty() {
+            "Bild-Feedback".to_string()
+        } else {
+            "Screenshot-Feedback".to_string()
+        }
+    } else {
+        titel_aus(&text)
+    };
     let mut doc = Document::new(id, "feedback", &titel);
     doc.set(
         "erstellt",
@@ -398,7 +407,9 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
         doc.set("markierungen", markierungen_yaml(&markierungen));
     }
     doc.body = match &sprache {
+        Some(abschnitte) if text.is_empty() => abschnitte.clone(),
         Some(abschnitte) => format!("{text}\n\n{abschnitte}"),
+        None if text.is_empty() => String::new(),
         None => format!("{text}\n"),
     };
 
@@ -2000,5 +2011,37 @@ mod tests {
             .max()
             .unwrap();
         assert_eq!(laengste, "- [00:00] ".len() + SPUR_ZEILE_MAX + 1);
+    }
+
+    #[test]
+    fn image_only_feedback_saves_without_text_and_keeps_clean_title() {
+        let (_d, v) = vault();
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(&[0, 0, 0, 13, b'I', b'H', b'D', b'R']);
+        png.extend_from_slice(&100u32.to_be_bytes());
+        png.extend_from_slice(&50u32.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0]);
+
+        // Empty text without any image is still rejected.
+        assert!(matches!(
+            speichere(&v, &fb("   ")),
+            Err(Error::EmptyFeedback)
+        ));
+
+        // Attachment without text saves with a clean title.
+        let mut mit_anhang = fb("");
+        mit_anhang.anhaenge = vec![png.clone()];
+        let pfad = speichere(&v, &mit_anhang).unwrap();
+        let doc = frontmatter::read(&pfad).unwrap();
+        assert_eq!(doc.get_str("titel"), Some("Bild-Feedback"));
+        assert!(doc.meta.get("anhaenge").is_some());
+
+        // Screenshot with only an auto-attached Debug section gets a clean title instead of "## Debug".
+        let mut mit_shot = fb("## Debug\n\n- Fenster: 1280x800\n");
+        mit_shot.screenshot = Some(png);
+        let pfad_shot = speichere(&v, &mit_shot).unwrap();
+        let doc_shot = frontmatter::read(&pfad_shot).unwrap();
+        assert_eq!(doc_shot.get_str("titel"), Some("Screenshot-Feedback"));
+        assert!(doc_shot.get_str("screenshot").is_some());
     }
 }

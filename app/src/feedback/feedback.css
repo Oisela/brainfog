@@ -304,7 +304,7 @@
   position: fixed;
   right: var(--ecke-rechts);
   bottom: var(--feedback-symbol-unten);
-  z-index: var(--z-schwebend);
+  z-index: var(--z-feedback);
   width: var(--knopf-h);
   height: var(--knopf-h);
   padding: 0;
@@ -319,9 +319,9 @@
     color 0.15s ease-out,
     border-color 0.15s ease-out;
 }
-/* The header has its own feedback button (UI-FB-1); the round one is for focus mode and the mock
-   exam, which covers the header. */
-:root:has(.kopfzeile):not(:has(.probe)) .feedback-symbol {
+/* The header has its own feedback button (UI-FB-1); the round one reappears whenever a modal,
+   pause surface, focus mode or mock exam covers the header (#1807). */
+:root:has(.kopfzeile):not(:has(.probe, .dialog-schleier:not([hidden]), .pause-flaeche)) .feedback-symbol {
   display: none;
 }
 /* What a view keeps free at its bottom for the round button: nothing extra while it is hidden, or the

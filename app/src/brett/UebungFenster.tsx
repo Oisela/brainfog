@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } from "./lektion";
 import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { Text } from "./karten";
+import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
-import { machtGerade, modellKurz } from "./warten";
+import { haengtAb, machtGerade, modellKurz } from "./warten";
 import { Dialog } from "../design/Dialog";
 import { hashFuer } from "../einstellungen/seiten";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
@@ -81,19 +82,19 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [kettenAusAnderen, setKettenAusAnderen] = useState(false);
   const [kettenThema, setKettenThema] = useState<string | null>(null);
   const [startetKette, setStartetKette] = useState(false);
-  const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
+  const wiederWunsch = wo.wieder?.wunsch as Partial<UebungWunsch> | undefined;
+  const [cortex, setCortex] = useState<string | null>(wo.cortex ?? wiederWunsch?.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
-  const [blatt, setBlatt] = useState<string | null>(null);
+  const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
   const [suche, setSuche] = useState("");
-  const [diese, setDiese] = useState("");
-  const [theorie, setTheorie] = useState(wo.theorie ?? false);
-  const [selbst, setSelbst] = useState(true);
+  const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : "");
+  const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
+  const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
   const [weg, setWeg] = useState(false);
-  const [stilleSek, setStilleSek] = useState(0);
-  const letzterEingang = useRef(Date.now());
+  const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
+  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
     { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m) },
     "Übung",
     wo.wieder,
@@ -108,7 +109,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       setCortex(a.cortex);
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
-      setBlatt(wo.datei ?? null);
+      setBlatt((alt) => alt ?? wo.datei ?? null);
     })().catch((e) => aus || setFehler(String(e)));
     return () => {
       aus = true;
@@ -159,8 +160,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const fehlt = !wunsch || (!!diese.trim() && !aufgaben.length);
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
-  // A run brought back keeps his wish of then (VH1).
-  const wunschLos = gemerkt ?? wunsch;
+  const stilleSek = lauf?.art === "liest" ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000)) : 0;
+  const haengt = lauf?.art === "liest" && stilleSek >= haengtAb(lauf.pause ?? 0);
+  const aktivesModell = (lauf?.art === "liest" ? lauf.modell : null) ?? modell?.modell ?? "";
+  // While running, keep the active run's wish; once back in the form (e.g. after an error), edited options win (#1807).
+  const wunschLos = lauf ? (gemerkt ?? wunsch) : (wunsch ?? gemerkt);
   const haupt =
     lauf?.art === "bereit"
       ? {
@@ -185,10 +189,14 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
-  // NO2b: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
+  // NO2b / #1807: report stalled preparations to the header error mark too, and wire Retry/Model switch.
   useEffect(() => {
-    lektionFenster.setzeWiederholen(schluessel, fehler && wunschLos ? () => { abbrechen(); void los(wunschLos); } : null);
-    lektionFenster.setzeModellWechsel(schluessel, fehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
+    setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
+  }, [haengt, aktivesModell, stilleSek]);
+  useEffect(() => {
+    const hatFehler = !!fehler || haengt;
+    lektionFenster.setzeWiederholen(schluessel, hatFehler && wunschLos ? () => { abbrechen(); void los(wunschLos); } : null);
+    lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
   });
 
   const zusammen = [
@@ -212,13 +220,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const loesungZeilen = useMemo(() => (loesungLaeuft ? (textStand.match(/"formel"|"text"/g) ?? []).length : 0), [loesungLaeuft, textStand]);
 
   useEffect(() => {
-    letzterEingang.current = Date.now();
-    setStilleSek(0);
-  }, [lauf?.art, textStand.length, lauf?.art === "liest" ? lauf.aktion : null]);
-
-  useEffect(() => {
     if (lauf?.art !== "liest") return;
-    const uhr = window.setInterval(() => setStilleSek(Math.floor((Date.now() - letzterEingang.current) / 1000)), 1000);
+    setJetzt(Date.now());
+    const uhr = window.setInterval(() => setJetzt(Date.now()), 1000);
     return () => window.clearInterval(uhr);
   }, [lauf?.art]);
 
@@ -242,7 +246,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     });
 
   return (
-    <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} versteckt={klein} portal>
+    <>
+      {/* Outside the window so minimizing never stops live probing of theory tiles (UE3 / #1807). */}
+      {lauf?.art === "liest" && <ProbeLaeufer />}
+      <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} versteckt={klein} portal>
       <header className="lektion-kopf">
         <h2>Übung starten</h2>
         <div className="auswahl uebung-modus" role="group" aria-label="Art der Übung">
@@ -432,7 +439,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     was: lauf.aktion ?? (loesungLaeuft ? "Lösungsblatt rechnen" : gefunden ? "Aufgaben planen" : "Blatt lesen"),
                     zeichen: textStand.length,
                     stilleS: stilleSek,
-                    modell: modellKurz(modell?.modell ?? ""),
+                    modell: modellKurz(aktivesModell),
                   })}
                 </p>
               )}
@@ -497,9 +504,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         </div>
       </div>
       <footer className="lektion-fuss">
-        {/* The cross only puts the window away while he prepares; this stops it. */}
-        {lauf && (
-          <button type="button" className="lektion-abbrechen" disabled={lauf.art === "go"} onClick={lauf.art === "liest" ? abbrechen : zu}>
+        {/* The cross only puts the window away while he prepares; this stops or dismisses it. */}
+        {(lauf || fehler) && (
+          <button type="button" className="lektion-abbrechen" disabled={lauf?.art === "go"} onClick={lauf?.art === "liest" ? abbrechen : zu}>
             Abbrechen
           </button>
         )}
@@ -510,5 +517,6 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         </>
       )}
     </Dialog>
+    </>
   );
 }

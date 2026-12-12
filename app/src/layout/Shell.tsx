@@ -176,10 +176,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       // A view that consumed the key (e.g. Esc in a text field) has the last word.
-      // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765).
-      if (e.defaultPrevented || e.repeat || obersterDialog()) return;
+      // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765),
+      // except Feedback which must stay reachable everywhere (#1807).
+      if (e.defaultPrevented || e.repeat) return;
       const aktion = aktionFuer(e);
       if (!aktion) return;
+      if (obersterDialog() && aktion.art !== "feedback") return;
       const neu = wendeAn(aktion, zRef.current);
       if (!neu) return;
       e.preventDefault();

@@ -8,7 +8,7 @@ import type { Abgleich } from "../../../typen/Abgleich";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
-import { Explorer } from "./Explorer";
+import { Explorer, endung } from "./Explorer";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
@@ -1240,6 +1240,69 @@ describe("Explorer", () => {
       });
       expect(zweiter.defaultPrevented).toBe(false);
       expect(fensterEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
+  });
+
+  it("handles extensionless files and dots in folder names properly (#1807)", async () => {
+    expect(endung("1. Semester/README")).toBe("");
+    expect(endung("md")).toBe("");
+    expect(endung("pdf")).toBe("");
+    expect(endung("T3/Blatt 5.PDF")).toBe("pdf");
+    expect(endung(".hidden")).toBe("");
+
+    const a = api();
+    await render(a);
+    await klick(knopf("Neue Notiz"));
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="baum-name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "md");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+    expect(a.notizAnlegen).toHaveBeenCalledWith("a", "md.md");
+  });
+
+  it("falls back when remembered folder/vault is gone and clears deleted open files (#1807)", async () => {
+    sessionStorage.setItem(
+      "lern.explorer",
+      JSON.stringify({
+        auf: [],
+        offen: { vault: "a", datei: datei("T3/geloescht.md") },
+        hier: { vault: "a", pfad: "Weg/Ordner" },
+      }),
+    );
+    const a = api();
+    await render(a);
+
+    // Deleted file is cleared instead of staying open in a broken state.
+    expect(wurzel.querySelector(".explorer-leer")?.textContent).toContain("Wähle links eine Datei.");
+
+    // Top-bar "Neue Notiz" falls back to the vault root instead of opening an invisible input.
+    await klick(knopf("Neue Notiz"));
+    expect(wurzel.querySelector('[data-testid="baum-name"]')).not.toBeNull();
+  });
+
+  it("stops Escape propagation when closing the right-click context menu (#1807)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    await act(async () => {
+      knopf("alt.md").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    expect(wurzel.querySelector(".explorer-kontext")).not.toBeNull();
+
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        document.dispatchEvent(esc);
+      });
+      expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(fensterEsc).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("keydown", fensterEsc);
     }

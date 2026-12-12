@@ -211,6 +211,67 @@ pub fn weiter(
     .next())
 }
 
+/// Target for an explicitly clicked point on Home (#1807): prefers open points via
+/// [`offener_tagespunkt`], and still resolves completed or paused plan posten / sheets so
+/// clicking „Zur Aufgabe“ in the weekly plan always opens its task instead of doing nothing.
+pub fn punkt_ziel(
+    vault: &Vault,
+    plan: Option<&Plan>,
+    tag: NaiveDate,
+    id: Id,
+) -> Result<Option<VorschlagPunkt>> {
+    let belege = Belege::laden(vault)?;
+    let blaetter = blatt::alle_blaetter(vault, tag)?;
+    let (todos, erledigte_todos) = todo::lesen(&belege.journal);
+
+    if let Some(p) = offener_tagespunkt(&belege, plan, &blaetter, &todos, &erledigte_todos, tag, id)
+    {
+        return Ok(Some(p));
+    }
+
+    if let Some(plan) = plan {
+        for w in &plan.wochen {
+            for fw in &w.faecher {
+                if let Some(pos) = fw.posten.iter().find(|p| p.id == id) {
+                    return Ok(Some(VorschlagPunkt {
+                        punkt_id: pos.id,
+                        grund: VorschlagGrund::WochePosten,
+                        titel: posten_titel(&belege, pos),
+                        erklaerung: "Steht in deinem Plan.".into(),
+                        fach: Some(fw.fach),
+                        ziel: posten_ziel(plan.id, pos),
+                    }));
+                }
+            }
+        }
+    }
+
+    let id_str = id.to_string();
+    if let Some((_, b)) = blaetter.iter().find(|(_, b)| b.id == id_str) {
+        let fach: Option<Id> = b.fach.parse().ok();
+        let nr = erste_offene_nr(&belege, id, b, tag);
+        let bis = b.frist.as_ref().map(|f| tag + Duration::days(f.tage));
+        let titel = match &nr {
+            Some(n) => format!("{} · {n}", b.titel),
+            None => b.titel.clone(),
+        };
+        return Ok(Some(VorschlagPunkt {
+            punkt_id: id,
+            grund: VorschlagGrund::DeinTag,
+            titel,
+            erklaerung: "Steht in deinem Plan.".into(),
+            fach,
+            ziel: VorschlagZiel::Blatt {
+                pruefung: id,
+                nr,
+                bis,
+            },
+        }));
+    }
+
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sammle_vorschlaege(
     belege: &Belege,

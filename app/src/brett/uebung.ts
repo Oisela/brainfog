@@ -19,13 +19,13 @@ type Stueck = (text: string) => void;
 
 /** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
 export const uebungApi = {
-  // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
+  // `gelesen`, `aktion` and `aktivesModell` forward the stream of `tutor_uebung_vorbereiten` (#1807).
   // T6n: `modell` is his pick for this one exercise, as the lesson's (MW1); none takes the preparation default.
   vorbereiten: (
     wunsch: UebungWunsch,
     kontext: FreiKontext,
     stueck: Stueck,
-    _g?: unknown,
+    gelesen?: (zeile: string) => void,
     aktion?: (text: string) => void,
     vorbereitung?: string,
     modell?: LektionModell | null,
@@ -34,7 +34,7 @@ export const uebungApi = {
     invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, undefined, aktion, aktivesModell),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell),
       vorbereitung: vorbereitung ?? null,
       modell: modell ?? null,
     }),

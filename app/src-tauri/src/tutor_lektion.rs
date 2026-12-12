@@ -479,11 +479,11 @@ pub(crate) fn vorbereitung_laeuft() -> bool {
 
 /// L6 (#1101): no connection limits a whole preparation; the subscription only ends after ten
 /// minutes without a line, the API key after its rounds. The spinner must not turn for ever.
-const VORBEREITEN_FRIST: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+pub(crate) const VORBEREITEN_FRIST: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// `runde`, or after `frist` the round is ended (`abbrechen` stops a `claude` still running) and
 /// he reads why, the window adds „Drück noch einmal Los.“
-async fn bis_frist<T>(
+pub(crate) async fn bis_frist<T>(
     frist: std::time::Duration,
     runde: impl std::future::Future<Output = Result<T, String>>,
     abbrechen: impl FnOnce(),

@@ -1007,18 +1007,17 @@ pub fn tag_ziel_am(
         .transpose()?;
     with_vault(state, |v| {
         let tag = heute::lerntag(jetzt);
-        let plan = lern_core::plan::gilt_am(v, tag)?;
-        let ids = match id {
-            Some(id) => vec![id],
-            None => heute::dein_tag(v, jetzt)?
-                .iter()
-                .filter(|p| p.art != heute::PunktArt::Todo)
-                .map(|p| p.id)
-                .collect(),
-        };
-        let punkt = lern_core::plan::weiter(v, plan.as_ref(), tag, &ids)?;
-        // `weiter` falls back to the rules; a clicked point must open itself or nothing.
-        Ok(punkt.filter(|p| id.is_none_or(|id| p.punkt_id == id)))
+        // Use the same plan that Home renders (including an upcoming plan before its Monday; #1807).
+        let plan = plan_seite::plan_am(v, tag)?;
+        if let Some(id) = id {
+            return lern_core::plan::punkt_ziel(v, plan.as_ref(), tag, id);
+        }
+        let ids: Vec<Id> = heute::dein_tag(v, jetzt)?
+            .iter()
+            .filter(|p| p.art != heute::PunktArt::Todo)
+            .map(|p| p.id)
+            .collect();
+        lern_core::plan::weiter(v, plan.as_ref(), tag, &ids)
     })
 }
 
@@ -3093,6 +3092,71 @@ mod tests {
         let weiter = tag_ziel_am(&state, jetzt, None).unwrap().unwrap();
         assert_eq!(weiter.punkt_id, posten.id);
         assert!(matches!(weiter.ziel, VorschlagZiel::Posten { .. }));
+    }
+
+    #[test]
+    fn tag_ziel_opens_posten_in_upcoming_plan_and_after_tick_off() {
+        use lern_core::plan::{FachWoche, Plan, Posten, Tagesart, VorschlagZiel, Woche};
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let fach = Id::new();
+        std::fs::create_dir_all(dir.path().join("faecher/t3")).unwrap();
+        std::fs::write(
+            dir.path().join("faecher/t3/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+        )
+        .unwrap();
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+        // Saturday 2026-12-12 while the plan starts Monday 2026-12-14 (matches plan_seite::plan_am; #1807).
+        let samstag = chrono::DateTime::parse_from_rfc3339("2026-12-12T10:00:00+01:00").unwrap();
+        let montag: NaiveDate = "2026-12-14".parse().unwrap();
+        let posten = Posten {
+            id: Id::new(),
+            thema: None,
+            lektion: None,
+            pruefung: None,
+            nr: None,
+            datei: None,
+            seite: None,
+            text: Some("Blatt 3 · 3.1".into()),
+            tag: None,
+            farbe: None,
+            zeichen: None,
+            weitere: Default::default(),
+        };
+        let plan = Plan {
+            id: Id::new(),
+            titel: "Semesterplan".into(),
+            wochen: vec![Woche {
+                ab: montag,
+                titel: None,
+                tage: [(montag, Tagesart::Ganz)].into_iter().collect(),
+                faecher: vec![FachWoche {
+                    fach,
+                    lerntage: 1.0,
+                    posten: vec![posten.clone()],
+                    weitere: Default::default(),
+                }],
+                weitere: Default::default(),
+            }],
+            meilensteine: Vec::new(),
+            streichen: Vec::new(),
+            hintergrund: Default::default(),
+            text: String::new(),
+        };
+        let vault = aktueller_vault(&state).unwrap();
+        lern_core::plan::schreiben(&vault, &plan, None).unwrap();
+
+        let id = posten.id.to_string();
+        let ziel = tag_ziel_am(&state, samstag, Some(&id)).unwrap().unwrap();
+        assert_eq!(ziel.punkt_id, posten.id);
+        assert!(matches!(ziel.ziel, VorschlagZiel::Posten { .. }));
+
+        // Even after ticking off the posten, clicking it in the weekly plan still opens its target.
+        punkt_abhaken_schreiben(&state, &id).unwrap();
+        let danach = tag_ziel_am(&state, samstag, Some(&id)).unwrap().unwrap();
+        assert_eq!(danach.punkt_id, posten.id);
     }
 
     #[test]

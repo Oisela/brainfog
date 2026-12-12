@@ -175,8 +175,10 @@ export function Wahl<T extends string>({
 }
 
 function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
-  if (was === "Lektion" && /context_length_exceeded|prompt is too long/i.test(text)) {
-    return "Der gewählte Text ist für das Modell zu lang. Wähle weniger Seiten oder ein anderes Modell.";
+  if (/context_length_exceeded|prompt is too long/i.test(text)) {
+    return was === "Übung"
+      ? "Das gewählte Blatt ist für das Modell zu lang. Wähle weniger Aufgaben oder ein anderes Modell."
+      : "Der gewählte Text ist für das Modell zu lang. Wähle weniger Seiten oder ein anderes Modell.";
   }
   const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
     ? "Der Tutor konnte keinen Lernweg vorbereiten."

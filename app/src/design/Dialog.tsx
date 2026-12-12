@@ -188,6 +188,8 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       const container = dialogRef.current;
       if (!container || e.defaultPrevented || obersterDialog() !== container) return;
       if (container.closest("[hidden]")) return;
+      // Feedback shortcut (Ctrl/Cmd+Shift+M) must stay reachable above every modal dialog (#1807).
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") return;
 
       if (fangTasten) {
         const insideInteractive =

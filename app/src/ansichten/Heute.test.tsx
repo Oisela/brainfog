@@ -777,4 +777,26 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
     await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
     expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "P-JAENNER", nr: "1" }]);
   });
+
+  it("opens a lesson-only posten and falls back to the plan subject when tag_ziel returns null (#1807)", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.ziele["P-2"] = {
+      punkt_id: "P-2",
+      grund: "dein_tag",
+      titel: "Maxwell-Lektion",
+      erklaerung: "",
+      fach: "F-T3",
+      ziel: { art: "posten", plan: "P", posten: "P-2", lektion: "LEK-1" },
+    };
+    await zeige();
+    await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+    expect(lernpfade).toEqual([{ thema: "", titel: "Maxwell-Lektion", lektion: "LEK-1" }]);
+
+    // If the backend returns null for a plan posten, Home falls back to opening its subject instead of doing nothing.
+    delete zustand.ziele["P-2"];
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+    expect(geoeffnet).toEqual([{ fach: "F-T3" }]);
+  });
 });
