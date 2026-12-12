@@ -444,6 +444,12 @@ export const FAECHER_THEMEN: readonly CortexThemaStand[] = [
   },
 ];
 
+export const BEISPIEL_WUENSCHE: Record<string, string> = {
+  "optik-brewster": "Erkläre den Brewster-Winkel an der Grenzfläche mit Polarisation und Herleitung von tan(θ_B)",
+  "ana3-residuensatz": "Zeige mir den Residuensatz am Pol 2. Ordnung mit Konturintegral in der komplexen Ebene",
+  "qm-potentialtopf": "Vergleiche unendlichen und endlichen Potentialtopf mit Wellenfunktion ψ(x) und Tunneleffekt",
+};
+
 export const INITIAL_BAUSTEINE: DeltaBaustein[] = [
   {
     id: "g-cot-5",
@@ -656,7 +662,23 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Funktionen & Änderung",
     skizze: "funktion",
     wann: "Abhängigkeiten, Skalierung, Parameter-Einfluss auf Kurven f(x)",
-    stichwoerter: ["funktion", "graph", "parameter", "skalierung", "kurve", "amplitude", "frequenz", "grenzfall"],
+    stichwoerter: [
+      "funktion",
+      "graph",
+      "parameter",
+      "skalierung",
+      "kurve",
+      "amplitude",
+      "frequenz",
+      "grenzfall",
+      "thermodynamik",
+      "isotherm",
+      "adiabat",
+      "zustandsgleichung",
+      "wirkungsgrad",
+      "entropie",
+      "enthalpie",
+    ],
     kopplung: "Kurve f(x) ↔ Formel mit hervorgehobenem Parameter ↔ 1–2 Regler",
     reglerMax: 2,
     prinzipien: ["Spatial Contiguity", "DeFT: Complementarity", "PhET: 1–2 Regler"],
@@ -671,7 +693,26 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Funktionen & Änderung",
     skizze: "integral",
     wann: "Tangente/Steigung oder orientierte Fläche unter einer Kurve visuell koppeln",
-    stichwoerter: ["integral", "ableitung", "flaeche", "tangente", "steigung", "stammfunktion", "hauptsatz", "grenzen"],
+    stichwoerter: [
+      "integral",
+      "ableitung",
+      "flaeche",
+      "tangente",
+      "steigung",
+      "stammfunktion",
+      "hauptsatz",
+      "grenzen",
+      "kurvenintegral",
+      "wegintegral",
+      "linienintegral",
+      "analysis",
+      "gradient",
+      "carnot",
+      "kreisprozess",
+      "isotherm",
+      "adiabat",
+      "thermodynamik",
+    ],
     kopplung: "Obere Kurve f(x) + Fläche/Tangente ↔ untere Integralfunktion F(x) oder f'(x)",
     reglerMax: 2,
     prinzipien: ["DeFT: Construction", "Temporal Contiguity"],
@@ -686,7 +727,21 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Funktionen & Änderung",
     skizze: "verteilung",
     wann: "Wahrscheinlichkeitsdichten, Statistik, Konvergenz von Reihen oder N → ∞",
-    stichwoerter: ["verteilung", "gauss", "dichte", "wahrscheinlichkeit", "reihe", "konvergenz", "grenzwert", "statistik", "boltzmann"],
+    stichwoerter: [
+      "verteilung",
+      "gauss",
+      "dichte",
+      "wahrscheinlichkeit",
+      "reihe",
+      "konvergenz",
+      "grenzwert",
+      "statistik",
+      "boltzmann",
+      "entropie",
+      "thermodynamik",
+      "zustandssumme",
+      "waerme",
+    ],
     kopplung: "Diskrete Balken / Partialsumme ↔ glatte Grenzkurve + N-Regler",
     reglerMax: 2,
     prinzipien: ["Congruence", "Productive Constraints"],
@@ -701,7 +756,23 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Raum, Felder & Vektoren",
     skizze: "vektoren",
     wann: "Kräftezerlegung, Vektoraddition, Projektion, Skalar- und Kreuzprodukt",
-    stichwoerter: ["vektor", "kraft", "komponenten", "projektion", "parallelogramm", "winkel", "addition", "ebene"],
+    stichwoerter: [
+      "vektor",
+      "kraft",
+      "komponenten",
+      "projektion",
+      "parallelogramm",
+      "winkel",
+      "addition",
+      "ebene",
+      "skalarprodukt",
+      "orthogonal",
+      "orthonormal",
+      "norm",
+      "hilbertraum",
+      "vektorraum",
+      "basis",
+    ],
     kopplung: "Vektorpfeile + Projektionslinien ↔ Komponentengleichung",
     reglerMax: 2,
     prinzipien: ["Spatial Contiguity", "Signaling"],
@@ -716,7 +787,25 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Raum, Felder & Vektoren",
     skizze: "feldlinien",
     wann: "Elektrische/magnetische Felder, Dipol, Quellen/Senken, Divergenz/Rotation",
-    stichwoerter: ["feld", "feldlinien", "ladung", "dipol", "potential", "divergenz", "rotation", "coulomb", "gauss"],
+    stichwoerter: [
+      "feld",
+      "feldlinien",
+      "vektorfeld",
+      "ladung",
+      "dipol",
+      "potential",
+      "divergenz",
+      "rotation",
+      "gradient",
+      "stokes",
+      "coulomb",
+      "gauss",
+      "kurvenintegral",
+      "wegintegral",
+      "linienintegral",
+      "vektoranalysis",
+      "maxwell",
+    ],
     kopplung: "Feldlinien + Ladungs-Regler ↔ Feldformel & Kraft auf Probeladung",
     reglerMax: 2,
     prinzipien: ["PhET: Unsichtbare Modelle sichtbar", "Productive Constraints"],
@@ -791,7 +880,20 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Wellen, Phase & Komplexes",
     skizze: "komplex",
     wann: "Polstellen, Residuensatz, Integrationswege, konforme Abbildungen",
-    stichwoerter: ["komplex", "polstelle", "residuum", "residuensatz", "kontur", "kurvenintegral", "cauchy", "laurent", "analysis"],
+    stichwoerter: [
+      "komplex",
+      "polstelle",
+      "residuum",
+      "residuensatz",
+      "kontur",
+      "konturintegral",
+      "kurvenintegral",
+      "wegintegral",
+      "linienintegral",
+      "cauchy",
+      "laurent",
+      "analysis",
+    ],
     kopplung: "ℂ-Ebene mit Kontur, Umlaufsinn & Polstellen-× ↔ Residuen-Summe 2πi Σ Res",
     reglerMax: 1,
     prinzipien: ["Signaling (Innen vs. Außen)", "Spatial Contiguity"],
@@ -866,7 +968,26 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Herleitung & Struktur",
     skizze: "prozess",
     wann: "Methoden-Entscheidungsbaum, Regelkreis, Experimentaufbau, Ursache → Wirkung",
-    stichwoerter: ["prozess", "ablauf", "entscheidung", "methode", "aufbau", "experiment", "system", "kette", "ursache"],
+    stichwoerter: [
+      "prozess",
+      "ablauf",
+      "entscheidung",
+      "methode",
+      "aufbau",
+      "experiment",
+      "system",
+      "kette",
+      "ursache",
+      "carnot",
+      "kreisprozess",
+      "thermodynamik",
+      "entropie",
+      "enthalpie",
+      "isotherm",
+      "adiabat",
+      "waermepumpe",
+      "wirkungsgrad",
+    ],
     kopplung: "3–5 nummerierte Blöcke mit Kausalketten ↔ Merksatz / Entscheidungspunkt",
     reglerMax: 0,
     prinzipien: ["Segmenting", "Congruence"],
@@ -881,7 +1002,28 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Energie & Zustände",
     skizze: "potential",
     wann: "Quantenmechanik V(x), Eigenzustände ψ_n(x), Tunneleffekt, Bandstruktur",
-    stichwoerter: ["potential", "quanten", "qm", "schroedinger", "wellenfunktion", "tunnel", "energie", "niveau", "topf", "zustand"],
+    stichwoerter: [
+      "potential",
+      "quanten",
+      "qm",
+      "schroedinger",
+      "wellenfunktion",
+      "tunnel",
+      "energie",
+      "niveau",
+      "topf",
+      "zustand",
+      "eigenzustand",
+      "eigenwert",
+      "fock",
+      "leiteroperator",
+      "aufsteiger",
+      "absteiger",
+      "kommutator",
+      "hamilton",
+      "oszillator",
+      "dirac",
+    ],
     kopplung: "Potentialverlauf V(x) + Niveau E_n + ψ_n(x) überlagert ↔ Regler für Breite/Tiefe",
     reglerMax: 2,
     prinzipien: ["PhET: Expertenmodell sichtbar", "Spatial Contiguity"],
@@ -897,7 +1039,30 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     untertypen: ["2×2-Scherung & Streckung", "Drehmatrix & Orthogonalität", "SVD-Zerlegung"],
     skizze: "matrix",
     wann: "Lineare Abbildungen, Eigenwerte, Basistransformation, Determinante als Fläche",
-    stichwoerter: ["matrix", "eigenwert", "eigenvektor", "linear", "transformation", "basis", "determinante", "operator"],
+    stichwoerter: [
+      "matrix",
+      "matrizen",
+      "eigenwert",
+      "eigenvektor",
+      "eigenzustand",
+      "eigenbasis",
+      "linear",
+      "transformation",
+      "basis",
+      "determinante",
+      "operator",
+      "leiteroperator",
+      "kommutator",
+      "hamilton",
+      "fock",
+      "hilbertraum",
+      "skalarprodukt",
+      "orthogonal",
+      "orthonormal",
+      "hermitesch",
+      "unitaer",
+      "vektorraum",
+    ],
     kopplung: "Verformtes 2D-Gitter + invariante Eigenrichtungen ↔ 2×2-Matrix & λ₁, λ₂",
     reglerMax: 2,
     prinzipien: ["DeFT: Complementarity", "Congruence"],
@@ -1350,35 +1515,104 @@ export const AB_INDIVIDUELL_FAELLE: readonly AbIndividuellFall[] = [
   },
 ];
 
+const FACHNEUTRALE_FALLBACKS = new Set([
+  "funktion-regler",
+  "ableitung-integral",
+  "vergleich-zwei-faelle",
+  "prozess-system",
+  "herleitung-fluss",
+]);
+
+const STOPPWOERTER = new Set([
+  "oder",
+  "eine",
+  "einer",
+  "eines",
+  "einem",
+  "einen",
+  "wird",
+  "sind",
+  "sein",
+  "auch",
+  "nach",
+  "ueber",
+  "unter",
+  "durch",
+  "ohne",
+  "fuer",
+  "gegen",
+  "beim",
+  "sich",
+  "noch",
+  "mehr",
+  "aber",
+  "wenn",
+  "dann",
+  "dass",
+  "weil",
+]);
+
+const normalisiereToken = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss");
+
+const tokenisiere = (text: string): string[] =>
+  normalisiereToken(text)
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+
+const wortStamm = (wort: string): string => {
+  let s = normalisiereToken(wort);
+  if (s.length >= 7 && s.endsWith("ern")) s = s.slice(0, -3);
+  else if (s.length >= 7 && s.endsWith("er")) s = s.slice(0, -2);
+  else if (s.length >= 6 && /(en|es|em)$/.test(s)) s = s.slice(0, -2);
+  else if (s.length >= 5 && (s.endsWith("e") || s.endsWith("n"))) s = s.slice(0, -1);
+  else if (s.length >= 5 && s.endsWith("s") && !s.endsWith("ss")) s = s.slice(0, -1);
+  return s.replace(/aeu/g, "au").replace(/ae/g, "a").replace(/oe/g, "o").replace(/ue/g, "u");
+};
+
+/** Whole-token / German stem matching so short keywords never trigger false substrings (e.g. "raum" in "Hilbertraum"). */
+const wortPasst = (anfrageWort: string, stichwort: string): boolean => {
+  const w = normalisiereToken(anfrageWort);
+  const s = normalisiereToken(stichwort);
+  if (w === s) return true;
+  if (w.length < 4 || s.length < 4) return false;
+  const ws = wortStamm(w);
+  const ss = wortStamm(s);
+  if (ws === ss) return true;
+  return (s.length >= 6 && w.startsWith(s)) || (ss.length >= 6 && ws.startsWith(ss));
+};
+
 /** Deterministic Top-3 template router (Code vor KI). */
 export function routeTop3Vorlagen(
   anfrage: string,
   katalog: readonly VorlageGrundtyp[],
 ): { vorlage: VorlageGrundtyp; score: number; treffer: string[] }[] {
-  const woerter = anfrage
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss")
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 2);
+  const woerter = tokenisiere(anfrage);
 
   return katalog
     .map((v) => {
       const treffer: string[] = [];
+      const titelWannTokens = tokenisiere(`${v.titel} ${v.wann}`).filter(
+        (t) => t.length >= 4 && !STOPPWOERTER.has(t),
+      );
       let score = 0;
       for (const w of woerter) {
-        if (v.stichwoerter.some((s) => s.includes(w) || w.includes(s))) {
+        if (v.stichwoerter.some((s) => wortPasst(w, s))) {
           score += 30;
           if (!treffer.includes(w)) treffer.push(w);
-        } else if (v.titel.toLowerCase().includes(w) || v.wann.toLowerCase().includes(w)) {
+        } else if (w.length >= 4 && !STOPPWOERTER.has(w) && titelWannTokens.some((t) => wortPasst(w, t))) {
           score += 14;
           if (!treffer.includes(w)) treffer.push(w);
         }
       }
-      // Slight tie-breaker from quality/calibration so proven templates win ties.
-      score += Math.round((v.probeQuote + v.feedbackGut) / 25) + (v.adminKalibriert ? 3 : 0);
+      // Quality tie-breaker: unmatched domain templates (e.g. strahlengang) never outrank neutral fallbacks.
+      const qualitaet = Math.round((v.probeQuote + v.feedbackGut) / 25) + (v.adminKalibriert ? 3 : 0);
+      score += treffer.length > 0 || FACHNEUTRALE_FALLBACKS.has(v.key) ? qualitaet : Math.floor(qualitaet / 2);
       return { vorlage: v, score, treffer };
     })
     .sort((a, b) => b.score - a.score)
@@ -1497,8 +1731,16 @@ export function assembleCortexBriefing(
   const persoenlich = aktiv.filter((b) => b.ebene === "persoenlich" && passtModus(b));
   const modell = aktiv.filter((b) => b.ebene === "modell" && passtModell(b) && passtModus(b));
 
-  const suchtext = `${auftrag.wunsch} ${thema.titel} ${thema.fachName}`;
-  const top3 = routeTop3Vorlagen(suchtext, katalog);
+  // User wish / free topic always outranks a preselected default topic.
+  const wunschSauber = auftrag.wunsch.trim();
+  const istStalerDemoWunsch = Boolean(freiesThema) && wunschSauber === (BEISPIEL_WUENSCHE[basisThema.id] ?? "");
+  const primaerAnfrage = [freiesThema ?? "", istStalerDemoWunsch ? "" : wunschSauber].filter(Boolean).join(" ");
+  let top3 = primaerAnfrage
+    ? routeTop3Vorlagen(primaerAnfrage, katalog)
+    : routeTop3Vorlagen(`${thema.titel} ${thema.fachName}`, katalog);
+  if (primaerAnfrage && !freiesThema && top3.every((r) => r.treffer.length === 0)) {
+    top3 = routeTop3Vorlagen(`${thema.titel} ${thema.fachName}`, katalog);
+  }
 
   const tiefe = auftrag.tiefe ?? "auto";
   const skriptum = auftrag.skriptum ?? "auto";

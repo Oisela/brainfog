@@ -185,7 +185,7 @@ export const hansKachelBus = {
   },
   umschalten(kontext?: string) {
     const { key, s } = hole(kontext);
-    setze(key, { ...s, offen: !s.offen, zeigerSchritt: null });
+    setze(key, { ...s, offen: !s.offen, fokus: false, zeigerSchritt: null });
   },
   waehle(index: number, kontext?: string) {
     const { key, s } = hole(kontext);
@@ -223,7 +223,7 @@ export const hansKachelBus = {
     const liste = kacheln.length > 0 ? kacheln : STANDARD_HANS_KACHELN;
     setze(key, {
       offen: true,
-      fokus: s.fokus,
+      fokus: false,
       zeigerSchritt: null,
       g5Trigger: s.g5Trigger,
       index: begrenze(index, liste.length),

@@ -13,14 +13,15 @@ import { useBildAnfragen } from "./bild";
 import { useGeteilt } from "./geteilt";
 import { TafelFlaeche } from "./TafelBuehne";
 import { tafelReiter, type TafelBefehl } from "./tafelReiter";
-import { uebungSkriptumSpalte } from "../brett/api";
+import { tauriBrettApi, uebungSkriptumSpalte } from "../brett/api";
 import { plan } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
 import { sitzungswahl } from "../tutor/sitzungswahl";
+import { strukturBus } from "../tutor/strukturBus";
 import { useTutorFensterZeigen } from "../tutor/frei/belegt";
 import { verlaufZeilen } from "./verlauf";
-import { nimmLokal } from "./lokal";
+import { beiBuehnePdfSeite, nimmLokal } from "./lokal";
 import { istBeschaeftigt, liestNur, merkeTun, verliertText } from "./vorrang";
 import { appZustand, meldeBuehne, meldeGeteilt, meldeWartet } from "./zustand";
 import "../lernen/lernen.css";
@@ -314,8 +315,15 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     erzwingen.current = nr.current;
     // On the tab "Tafel" he waits for exactly this: no Vorrang (0.8.11, B3).
     const tafelHier = g.art === "tafel" && ansichtRef.current === "tafel";
+    const strukturAktiv = ansichtRef.current === "tutor" && strukturBus.stand().modus !== null;
     if (g.art === "tafel") {
       tafelReiter.nimm(alsTafel(g));
+      // Active StrukturArbeitsflaeche displays tutor tafeln in the right-top inline Tafel (HansLeiste),
+      // never as a full-screen stage overlay that hides the lesson/exercise or duplicates an open PDF (#1894).
+      if (strukturAktiv) {
+        setBefehle((n) => n + 1);
+        return;
+      }
       // Shown on the tab itself, no window; beside an open PDF it comes into the window next to it (0.8.12, L7).
       if (tafelHier && !pdfOffen()) {
         setLinksStelle(null);
@@ -380,6 +388,28 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       aus?.();
     };
   }, [api]);
+
+  // Chapter switches in StrukturArbeitsflaeche sync the page of an already-open Nebeneinander PDF (#1898).
+  useEffect(() => {
+    return beiBuehnePdfSeite((quelle) => {
+      if (typeof quelle.seite !== "number" || !Number.isInteger(quelle.seite) || quelle.seite <= 0) return;
+      const seite = quelle.seite;
+      const markiere = quelle.abschnitt ? { text: quelle.abschnitt } : undefined;
+      const aktualisiere = (pos: number | undefined): boolean => {
+        if (pos === undefined) return false;
+        const eintrag = verlaufRef.current[pos];
+        if (!eintrag || eintrag.art !== "pdf") return false;
+        if (quelle.pdf && eintrag.datei !== quelle.pdf && !eintrag.datei.endsWith(`/${quelle.pdf}`)) return false;
+        if (eintrag.seite === seite && !markiere) return true;
+        const neu = { ...eintrag, seite, nr: ++nr.current, ...(markiere ? { markiere } : {}) };
+        const v = verlaufRef.current.map((x, i) => (i === pos ? neu : x));
+        verlaufRef.current = v;
+        setVerlauf(v);
+        return true;
+      };
+      if (!aktualisiere(stelleRef.current?.pos)) aktualisiere(linksStelleRef.current?.pos);
+    });
+  }, []);
 
   // A click or a key anywhere in the app: he is at work, the next command waits.
   useEffect(() => {
@@ -498,8 +528,25 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     const g = verlaufRef.current[pos];
     if (!g) return;
     if (g.art === "brett") {
+      // #1894: during an active structured Vault lesson/exercise, a tutor scratch board must never
+      // close StrukturArbeitsflaeche or switch into the old dotted whiteboard. Route any tafel tile to inline Tafel.
+      const aktStruktur = strukturBus.stand();
+      if (aktStruktur.modus !== null && aktStruktur.brettId && g.brett !== aktStruktur.brettId) {
+        void tauriBrettApi
+          .lesen(g.brett)
+          .then((stand) => {
+            const tafel = [...stand.elemente].reverse().find((e) => e.art === "tafel");
+            if (tafel && tafel.art === "tafel") {
+              tafelReiter.nimm({ art: "tafel", tafel: tafel.ziel, titel: g.titel || stand.titel || "Skizze" });
+            }
+          })
+          .catch(() => {});
+        return;
+      }
       // The whiteboard is the page "Tutor" itself (0.6), not a window over a view.
-      tutorBrett.setze({ art: "brett", brett: g.brett, titel: g.titel });
+      if (tutorBrett.zustand()?.brett !== g.brett) {
+        tutorBrett.setze({ art: "brett", brett: g.brett, titel: g.titel });
+      }
       sitzungswahl.setze(null);
       navRef.current.geheZu("tutor");
       // Already on "Tutor" the view does not change, so the window would stay over the board.
@@ -616,6 +663,19 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       if (wartetRef.current && (blankesEsc || istZeigenTaste(e))) return;
       // Beside the window the view is on screen: its keys are its own. The handle between the
       // sides takes its arrow keys itself.
+      // Exception (#1898): blank Escape outside text fields still closes a side-by-side PDF panel.
+      if (
+        blankesEsc &&
+        ansichtDaRef.current &&
+        gezeigt?.art === "pdf" &&
+        !istTextfeld(e.target) &&
+        !document.fullscreenElement
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        schliessen("rechts");
+        return;
+      }
       if ((ansichtDaRef.current && !inFenster(e.target)) || e.target === griffRef.current) return;
       const seite = seiteDesFokus(e.target);
 
