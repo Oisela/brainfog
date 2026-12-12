@@ -66,7 +66,10 @@ import { useThemenZiehen, type Abwurf } from "./themen-ziehen";
 import { StufenBalken, StufenMarke } from "./Stufen";
 import { CortexThemen } from "../cortex/CortexThemen";
 import { blattKapitel } from "../cortex/aufgaben";
-import { CortexUebersicht } from "../cortex/CortexUebersicht";
+import { CortexUebersicht, type OrdnerCortex } from "../cortex/CortexUebersicht";
+import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
+import { lektionFenster } from "../brett/lektion";
+import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import { FachKopf, FachThemen } from "../cortex/FachThemen";
 import { LektionenArchiv } from "../cortex/LektionenArchiv";
 import { fachPauseSetzen, themenBloecke, type ThemenBlock } from "../cortex/fachApi";
@@ -1105,9 +1108,126 @@ export function FachAnsicht({
   );
 }
 
+async function ladeOrdnerCortexe(): Promise<OrdnerCortex[]> {
+  const vaults = await explorerApi.vaults().catch(() => []);
+  const aktive = vaults.filter((v) => v.pfad);
+  const gruppen = await Promise.all(
+    aktive.map(async (v) => {
+      const baum = await explorerApi.baum(v.id).catch(() => null);
+      if (!baum) return [];
+      return [...new Set(baum.cortex)].map((ordner) => ({
+        id: `ordner-cortex:${v.id}:${ordner}`,
+        vaultId: v.id,
+        ordner,
+        dateien: baum.dateien.filter((d) => d.da && (d.cortex === ordner || d.pfad.startsWith(`${ordner}/`))),
+      }));
+    }),
+  );
+  return gruppen.flat().sort((a, b) => a.ordner.localeCompare(b.ordner, "de"));
+}
+
+function OrdnerCortexAnsicht({
+  cortex,
+  onZurueck,
+  cortexWahl,
+}: {
+  cortex: OrdnerCortex;
+  onZurueck: () => void;
+  cortexWahl: () => ReactNode;
+}) {
+  const { geheZu } = useNavigation();
+  const [durchsicht, setDurchsicht] = useState<CortexDurchsicht | null>(null);
+
+  useEffect(() => {
+    let aktuell = true;
+    explorerApi
+      .cortexDurchsehen(cortex.vaultId, cortex.ordner)
+      .then((d) => aktuell && setDurchsicht(d))
+      .catch(() => {});
+    return () => {
+      aktuell = false;
+    };
+  }, [cortex.vaultId, cortex.ordner]);
+
+  const angaben = durchsicht?.angaben;
+  const skriptId = angaben?.hauptskriptum ?? null;
+  const hauptskriptum = skriptId
+    ? (cortex.dateien.find((d) => d.kennung === skriptId)?.pfad ??
+        durchsicht?.dateien.find((d) => d.kennung === skriptId)?.pfad ??
+        null)
+    : null;
+  const kurzPfad = (pfad: string) => (pfad.startsWith(`${cortex.ordner}/`) ? pfad.slice(cortex.ordner.length + 1) : pfad);
+  const meta = [
+    angaben?.pruefer,
+    angaben?.form,
+    angaben?.hilfsmittel?.length ? angaben.hilfsmittel.join(", ") : null,
+  ].filter(Boolean);
+
+  return (
+    <section className="ansicht faecher">
+      <header className="ansicht-kopf">
+        <div>
+          <button type="button" className="verweis klein" onClick={onZurueck}>
+            ← Alle Cortexe
+          </button>
+          <h1>{cortex.ordner}</h1>
+          {meta.length > 0 && <p className="klein gedaempft">{meta.join(" · ")}</p>}
+        </div>
+        <div className="faecher-neu">
+          {cortexWahl()}
+          <button
+            type="button"
+            onClick={() => {
+              lektionFenster.oeffne({ cortex: cortex.ordner });
+              geheZu("tutor");
+            }}
+          >
+            Lektion starten
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              lektionFenster.oeffne({ uebung: true, cortex: cortex.ordner });
+              geheZu("tutor");
+            }}
+          >
+            Übung starten
+          </button>
+          <button type="button" onClick={() => geheZu("dateien")}>
+            In Dateien öffnen
+          </button>
+        </div>
+      </header>
+      {hauptskriptum && (
+        <p className="klein">
+          <strong>Hauptskriptum:</strong> {kurzPfad(hauptskriptum)}
+        </p>
+      )}
+      {angaben?.vorwissen && (
+        <p className="klein gedaempft">
+          <strong>Vorwissen:</strong> {angaben.vorwissen}
+        </p>
+      )}
+      {cortex.dateien.length === 0 ? (
+        <p className="gedaempft">Noch keine Dateien in diesem Cortex-Ordner.</p>
+      ) : (
+        <ul className="cortex-zeilen">
+          {cortex.dateien.map((d) => (
+            <li key={d.kennung} className="klein">
+              <span>{kurzPfad(d.pfad)}</span>
+              {d.art && <span className="gedaempft"> · {d.art}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function Faecher() {
   const { vault } = useVault();
   const [daten, setDaten] = useState<Uebersicht | null>(null);
+  const [ordnerCortexe, setOrdnerCortexe] = useState<OrdnerCortex[]>([]);
   const [bewegt, setBewegt] = useState<Wirkung[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [probeZiel, setProbeZiel] = useState<ProbeZiel | null>(null);
@@ -1139,13 +1259,20 @@ export function Faecher() {
   }, [leistenKlick]);
 
   useEffect(() => {
+    const neu = () => setStand((n) => n + 1);
+    window.addEventListener(DATEIEN_GEAENDERT, neu);
+    return () => window.removeEventListener(DATEIEN_GEAENDERT, neu);
+  }, []);
+
+  useEffect(() => {
     let aktuell = true;
     setFehler(null);
-    Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE)])
-      .then(([u, w]) => {
+    Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE), ladeOrdnerCortexe()])
+      .then(([u, w, o]) => {
         if (!aktuell) return;
         setDaten(u);
         setBewegt(w);
+        setOrdnerCortexe(o);
       })
       .catch((e) => aktuell && setFehler(String(e)));
     return () => {
@@ -1194,22 +1321,45 @@ export function Faecher() {
     );
   }
 
+  const bekannteNamen = new Set<string>();
+  for (const f of daten.faecher) {
+    bekannteNamen.add(f.titel.trim().toLowerCase());
+    if (f.kurz) bekannteNamen.add(f.kurz.trim().toLowerCase());
+    bekannteNamen.add(f.id.trim().toLowerCase());
+  }
+  const extraCortexe = ordnerCortexe.filter((c) => !bekannteNamen.has(c.ordner.trim().toLowerCase()));
+
   const index = offen ? daten.faecher.findIndex((f) => f.id === offen.fach) : -1;
+  const offenOrdner = offen && index < 0 ? (extraCortexe.find((c) => c.id === offen.fach) ?? null) : null;
+  const gewaehltId = index >= 0 ? daten.faecher[index].id : offenOrdner ? offenOrdner.id : "";
   const cortexWahl = (reiter?: FachReiter) => (
     <select
       ref={cortexRef}
       aria-label="Cortex wählen"
-      value={index >= 0 ? daten.faecher[index].id : ""}
+      value={gewaehltId}
       onChange={(e) => {
         const fokussiert = document.activeElement === e.currentTarget;
         setOffen({ fach: e.target.value, reiter });
         if (fokussiert) requestAnimationFrame(() => cortexRef.current?.focus());
       }}
     >
-      {index < 0 && <option value="" disabled>Cortex wählen</option>}
+      {!gewaehltId && <option value="" disabled>Cortex wählen</option>}
       {daten.faecher.map((f) => <option key={f.id} value={f.id}>{f.titel}</option>)}
+      {extraCortexe.map((c) => <option key={c.id} value={c.id}>{c.ordner}</option>)}
     </select>
   );
+  if (offenOrdner) {
+    return (
+      <OrdnerCortexAnsicht
+        cortex={offenOrdner}
+        onZurueck={() => {
+          setOffen(null);
+          requestAnimationFrame(() => titelRef.current?.focus());
+        }}
+        cortexWahl={() => cortexWahl()}
+      />
+    );
+  }
   if (offen && index >= 0) {
     return (
       <>
@@ -1246,8 +1396,9 @@ export function Faecher() {
   const fachTitel = (id: string) => daten.faecher.find((f) => f.id === id)?.titel;
   const uni = daten.faecher.filter((f) => !f.gebiet);
   const gebiete = daten.faecher.filter((f) => f.gebiet);
-  const zeilen = (faecher: FachZeile[]) => (
-    <CortexUebersicht faecher={faecher} alle={daten.faecher} onOeffne={setOffen} onGeaendert={() => setStand((n) => n + 1)} />
+  const gesamtAnzahl = daten.faecher.length + extraCortexe.length;
+  const zeilen = (faecher: FachZeile[], extra: readonly OrdnerCortex[] = []) => (
+    <CortexUebersicht faecher={faecher} alle={daten.faecher} ordnerCortexe={extra} onOeffne={setOffen} onGeaendert={() => setStand((n) => n + 1)} />
   );
 
   return (
@@ -1257,7 +1408,7 @@ export function Faecher() {
           Cortex
         </h1>
         <div className="faecher-neu">
-          {daten.faecher.length > 0 && cortexWahl()}
+          {gesamtAnzahl > 0 && cortexWahl()}
           <button
             type="button"
             data-testid="neue-pruefung"
@@ -1277,13 +1428,13 @@ export function Faecher() {
         </div>
       </header>
 
-      {daten.faecher.length === 0 ? (
+      {gesamtAnzahl === 0 ? (
         <p className="gedaempft">
           Noch keine Fächer im Vault. Ein Fach ist ein Ordner unter <span className="mono">faecher/</span> mit einer
           Datei <span className="mono">fach.md</span>.
         </p>
       ) : (
-        uni.length > 0 && zeilen(uni)
+        (uni.length > 0 || extraCortexe.length > 0) && zeilen(uni, extraCortexe)
       )}
 
       {gebiete.length > 0 && (

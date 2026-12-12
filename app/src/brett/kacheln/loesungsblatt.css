@@ -96,6 +96,9 @@
   font-size: var(--lesetext);
   color: var(--x1);
   margin: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .lb-formel {
   position: relative;

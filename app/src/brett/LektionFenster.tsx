@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { neueId } from "./api";
 import {
+  halteBrett,
   ladeAbspiel,
   laufSpeicher,
   lektionApi,
@@ -482,6 +483,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         cortex: w.cortex ?? undefined,
         ...(w.blatt ? { datei: w.blatt, uebung: true } : { dateien: w.dateien, was: w.was || b.kopf.titel, uebung: istUebungWunsch }),
       });
+      const vorher = tutorBrett.zustand()?.brett;
+      if (vorher && vorher !== b.kopf.id) halteBrett(vorher);
       tutorBrett.setze(
         { art: "brett", brett: b.kopf.id, titel: b.kopf.titel },
         {
