@@ -1050,4 +1050,65 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       Element.prototype.scrollIntoView = origScroll;
     }
   });
+
+  it("zeigt eingerichtete Datei-Cortex-Ordner wie 10-Quantenmechanik in der Cortex-Übersicht und im Dropdown (#1908)", async () => {
+    const { explorerApi } = await import("../explorer/api");
+    const vaultsSpy = vi.spyOn(explorerApi, "vaults").mockResolvedValue([
+      { id: "V-UNI", name: "Uni", pfad: "/uni" },
+    ]);
+    const baumSpy = vi.spyOn(explorerApi, "baum").mockResolvedValue({
+      dateien: [
+        { kennung: "D-SKRIPT", pfad: "10-Quantenmechanik/QM-Skript.pdf", art: "skript", cortex: "10-Quantenmechanik", herkunft: null, da: true },
+        { kennung: "D-BLATT1", pfad: "10-Quantenmechanik/Blatt 1.pdf", art: "uebungsblatt", cortex: "10-Quantenmechanik", herkunft: null, da: true },
+      ],
+      ordner: ["10-Quantenmechanik"],
+      cortex: ["10-Quantenmechanik", "Festkörperphysik"],
+      verschieben: [],
+    });
+    const durchSpy = vi.spyOn(explorerApi, "cortexDurchsehen").mockResolvedValue({
+      dateien: [
+        { kennung: "D-SKRIPT", pfad: "10-Quantenmechanik/QM-Skript.pdf", art: "skript" },
+        { kennung: "D-BLATT1", pfad: "10-Quantenmechanik/Blatt 1.pdf", art: "uebungsblatt" },
+      ],
+      angaben: {
+        art: "fach",
+        hauptskriptum: "D-SKRIPT",
+        pruefer: "Prof. Weber",
+        form: "schriftlich",
+        hilfsmittel: ["formelsammlung"],
+        relevant: ["D-SKRIPT", "D-BLATT1"],
+        altpruefungen: [],
+      },
+      gespeichert: true,
+      hinweise: [],
+      andere_cortexe: [],
+    });
+    try {
+      const { wurzel, ende } = await zeige(<Faecher />);
+      await act(async () => {});
+      // 10-Quantenmechanik steht in der Übersicht UND im Dropdown „Cortex wählen“; Festkörperphysik wird nicht doppelt gelistet.
+      const wahl = wurzel.querySelector<HTMLSelectElement>('select[aria-label="Cortex wählen"]')!;
+      const optionen = [...wahl.options].map((o) => o.textContent);
+      expect(optionen).toContain("10-Quantenmechanik");
+      expect(optionen.filter((t) => t === "Festkörperphysik")).toHaveLength(1);
+      expect(wurzel.textContent).toContain("10-Quantenmechanik");
+
+      // Auswahl im Dropdown öffnet den Datei-Cortex mit Hauptskriptum und Dateien ohne Fehler.
+      const qmOption = [...wahl.options].find((o) => o.textContent === "10-Quantenmechanik")!;
+      await act(async () => {
+        wahl.value = qmOption.value;
+        wahl.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => {});
+      expect(wurzel.querySelector("h1")?.textContent).toContain("10-Quantenmechanik");
+      expect(wurzel.textContent).toContain("QM-Skript.pdf");
+      expect(wurzel.textContent).toContain("Prof. Weber");
+      expect(wurzel.querySelector(".fehler")).toBeNull();
+      await ende();
+    } finally {
+      vaultsSpy.mockRestore();
+      baumSpy.mockRestore();
+      durchSpy.mockRestore();
+    }
+  });
 });

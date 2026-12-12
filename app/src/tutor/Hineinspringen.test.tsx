@@ -19,19 +19,22 @@ const m = vi.hoisted(() => ({
   go: vi.fn(),
   blattDatei: vi.fn(),
   blattWhiteboard: vi.fn(),
+  halteBrett: vi.fn(),
   setze: vi.fn(),
+  zustand: vi.fn(),
   frisch: vi.fn(),
 }));
 vi.mock("../api", () => ({ alleBlaetter: m.alleBlaetter }));
 vi.mock("../brett/api", () => ({ whiteboardsListe: m.whiteboardsListe, whiteboardOeffnen: m.whiteboardOeffnen }));
 vi.mock("../brett/lektion", () => ({
+  halteBrett: m.halteBrett,
   lektionApi: { stand: m.stand },
   lektionFenster: { oeffne: m.oeffne },
   plan: { lies: m.lies },
   planWeiter: m.planWeiter,
 }));
 vi.mock("../brett/uebung", () => ({ uebungApi: { go: m.go } }));
-vi.mock("../brett/seite", () => ({ tutorBrett: { setze: m.setze } }));
+vi.mock("../brett/seite", () => ({ tutorBrett: { setze: m.setze, zustand: m.zustand } }));
 vi.mock("../cortex/aufgaben", () => ({ blattDatei: m.blattDatei, blattWhiteboard: m.blattWhiteboard }));
 vi.mock("./frei/steuerung", () => ({ freiSteuerung: { frisch: m.frisch } }));
 
@@ -114,6 +117,8 @@ describe("Gleich hineinspringen", () => {
   beforeEach(() => {
     strukturBus.schliesse();
     Object.values(m).forEach((f) => f.mockReset().mockResolvedValue(undefined));
+    m.zustand.mockReturnValue(null);
+    m.halteBrett.mockReturnValue(undefined);
     nav.geheZu.mockReset();
     onZu.mockReset();
     m.alleBlaetter.mockResolvedValue([["Optik", B8]]);
