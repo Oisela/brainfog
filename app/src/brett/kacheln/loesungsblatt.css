@@ -295,13 +295,15 @@
   border-bottom: 1px solid var(--rule);
 }
 .lb-angabe-bild {
-  overflow: hidden;
+  padding: var(--s1) 0;
+  overflow: visible;
 }
 .lb-angabe-bild canvas:not([hidden]) {
   display: block;
-  width: 100%;
+  width: auto;
   max-width: 100%;
   height: auto;
+  object-fit: contain;
 }
 .lb-angabe-text p {
   margin: var(--s1) 0 0;

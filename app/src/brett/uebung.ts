@@ -221,8 +221,13 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const istAnsatz = (e: BrettEreignis) => e.art === "wb_ansatz" && e.plan === s.plan;
   const ansatz = seit.find(istAnsatz);
   const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
-  const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
   const theorie = theorieStand(seit, s.plan);
+  const lesenBeendet = (e: BrettEreignis) =>
+    e.art === "wb_blatt_aufgedeckt" ||
+    e.art === "wb_blatt_geaendert" ||
+    e.art === "wb_teilaufgabe" ||
+    ["gelesen", "hilfe", "zeitdruck", "angesagt", "theorie", "theorie_lektion", "theorie_vorbereitet"].includes(String(tat(e) ?? ""));
+  const lesen = neueAufgabe && bis < 0 && !ansatz && theorie === null && !seit.some(lesenBeendet);
   return {
     offen: s.selbst && bis < 0 && !ansatz && theorie === null,
     lesen,

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { tauriBrettApi, useVerlauf } from "./api";
+import { chat } from "./chat";
 import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, chatFrage, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
@@ -12,6 +13,7 @@ import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { strukturBus } from "../tutor/strukturBus";
 import "./uebung.css";
 
 /** The chain of the exercise, mounted in the head slot; its window stands in the shell (`StartFenster`). */
@@ -236,7 +238,14 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const { brett } = useUebung(ansicht);
   const a = useAnsatz(brett);
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !a?.lesen || erklaeren) return null;
+  const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+  const weiter = useSyncExternalStore(chat.abonniere, () => chat.zustand().weiter, () => chat.zustand().weiter);
+  const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
+  const hatChatRunden = frei.frage !== null || (frei.stand?.verlauf ?? []).some((e) => chatFrage(e.frage) !== null);
+  const inStrukturVerboten =
+    struktur.modus !== null &&
+    (struktur.modus !== "uebung" || struktur.aufgabeIdx === 0 || !weiter || Boolean(struktur.alleAufgedeckt));
+  if (!brett || !a?.lesen || erklaeren || hatChatRunden || inStrukturVerboten) return null;
   return (
     <span className="uebung-lesen" data-testid="uebung-lesen">
       Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.

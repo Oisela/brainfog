@@ -464,9 +464,9 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
           const viewport = page.getViewport({ scale: cssSkala * dichte });
           const { x, y, b, h } = bereich ?? { x: 0, y: 0, b: 1, h: 1 };
           // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
-          canvas.width = Math.floor(viewport.width * b);
-          canvas.height = Math.floor(viewport.height * h);
-          canvas.style.width = `${Math.floor((viewport.width * b) / dichte)}px`;
+          canvas.width = Math.ceil(viewport.width * b);
+          canvas.height = Math.ceil(viewport.height * h);
+          canvas.style.width = `${Math.ceil((viewport.width * b) / dichte)}px`;
           const task = page.render({
             canvas,
             viewport,
