@@ -1,6 +1,6 @@
 # Brainfog — Verbindliches Design-System (`DESIGN.md`)
 
-**Die eine Design-Quelle für das gesamte Repository** (vereint die bisherigen `app/src/design/REGELN.md` und `docs/DESIGN-REGELN.md`; Stand: 12. 12. 2026, von Alessio im Live-Vergleich entschieden).  
+**Die eine Design-Quelle für das gesamte Repository** (vereint die bisherigen `app/src/design/REGELN.md` und `docs/DESIGN-REGELN.md`; Stand: 12. 12. 2026, im Live-Vergleich festgelegt).  
 Tokens stehen in `app/src/design/tokens.css`, Basis-Bausteine in `app/src/design/base.css` und `app/src/design/notizbuch.css`, Komponenten in `app/src/design/*.tsx`.
 
 ---

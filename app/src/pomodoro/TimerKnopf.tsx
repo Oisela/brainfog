@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Hilfe } from "../design/Hilfe";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
@@ -109,13 +110,19 @@ export function TimerKnopf() {
       {offen &&
         createPortal(
           <div ref={feldRef} className="timer-feld" role="dialog" aria-label="Timer" style={{ top: ort.top, right: ort.right }}>
-          <div className="timer-modi" role="tablist" aria-label="Timer-Modus">
-            <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
-              Fokus
-            </button>
-            <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
-              Pomodoro
-            </button>
+          <div className="timer-kopfzeile">
+            <div className="timer-modi" role="tablist" aria-label="Timer-Modus">
+              <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
+                Fokus
+              </button>
+              <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
+                Pomodoro
+              </button>
+            </div>
+            <Hilfe
+              name="Timer-Modus"
+              text="Fokus zählt deine Lernzeit leise mit. Beim Stoppen startet automatisch eine Pause von 1/5 deiner Lernzeit (mind. 2 min — z. B. 25 min Fokus → 5 min Pause). Abbruch beendet ohne Pause."
+            />
           </div>
 
           <div className="timer-mitte">
@@ -142,15 +149,14 @@ export function TimerKnopf() {
                         type="button"
                         className="timer-rund-klein"
                         aria-label="Zurücksetzen"
-                        title="Zurücksetzen ohne Pause"
+                        title="Abbrechen ohne Pause"
                         onClick={() => timerStore.zuruecksetzen()}
                       >
                         <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M4.5 10a5.5 5.5 0 1 0 1.4-3.7L4.5 7.5" />
-                          <path d="M4.5 4.2v3.3h3.3" />
+                          <path d="M5 5l10 10M15 5 5 15" />
                         </svg>
                       </button>
-                      <span className="timer-aktion-label">Reset</span>
+                      <span className="timer-aktion-label">Abbruch</span>
                     </div>
                   )}
 

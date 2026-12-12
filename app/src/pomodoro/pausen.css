@@ -211,7 +211,13 @@
   box-shadow: var(--schatten-menue);
   font-family: var(--sans);
 }
+.timer-kopfzeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
 .timer-modi {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--s-fein);

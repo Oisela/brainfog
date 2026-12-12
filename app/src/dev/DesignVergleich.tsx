@@ -73,7 +73,7 @@ export function DesignVergleich() {
     () => (document.documentElement.getAttribute("data-dichte") === "kompakt" ? "kompakt" : "normal"),
   );
 
-  // Interaktive Mini-Zustände, damit Alessio Klick & Hover echt spürt
+  // Interaktive Mini-Zustände, damit Klick & Hover echt spürbar sind
   const [pilleTab, setPilleTab] = useState(0);
   const [tabA, setTabA] = useState(0);
   const [tabB, setTabB] = useState(0);
