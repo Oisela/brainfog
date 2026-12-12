@@ -554,17 +554,6 @@ pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionP
         ))
     })?;
     let mut plan = plan_aus(&loesung::ohne(text))?;
-    plan.loesung = vorlage.map(|mut v| {
-        if !w.aufgaben.is_empty() {
-            v.abschnitte.retain(|a| {
-                a.aufgabe
-                    .as_deref()
-                    .and_then(aufgabe_zahl)
-                    .is_none_or(|n| w.aufgaben.contains(&n))
-            });
-        }
-        v
-    });
     if !w.aufgaben.is_empty() {
         plan.schritte
             .retain(|s| aufgabe_zahl(&s.titel).is_none_or(|n| w.aufgaben.contains(&n)));
@@ -574,6 +563,32 @@ pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionP
             ));
         }
     }
+    let schritt_nummern: Vec<String> = plan
+        .schritte
+        .iter()
+        .filter_map(|s| loesung::schritt_aufgabe(&s.titel))
+        .collect();
+    plan.loesung = vorlage.map(|mut v| {
+        if !w.aufgaben.is_empty() {
+            v.abschnitte.retain(|a| {
+                let Some(aufg) = a.aufgabe.as_deref() else {
+                    return true;
+                };
+                if aufgabe_zahl(aufg).is_none_or(|n| w.aufgaben.contains(&n)) {
+                    return true;
+                }
+                match a.teil.as_deref() {
+                    Some(t) => schritt_nummern
+                        .iter()
+                        .any(|nr| nr == &format!("{aufg}.{t}")),
+                    None => schritt_nummern
+                        .iter()
+                        .any(|nr| nr.starts_with(&format!("{aufg}."))),
+                }
+            });
+        }
+        v
+    });
     if let Some(t) = plan.thema.take() {
         let themen = match cortex_von(vault, w)? {
             Some(c) => protokoll::themen_des_cortex(vault, &c)?,
@@ -2685,14 +2700,16 @@ fn seite_im_text(text: &str) -> Option<u32> {
     None
 }
 
-/// Task number from a sheet line like `Aufgabe 1: ...`, if it opens a task.
+/// Task number from a sheet line like `Aufgabe 1: ...` or `Aufgabe 5.1: ...`, if it opens a task.
 fn aufgabe_nr_zeile(zeile: &str) -> Option<u32> {
     let z = zeile.trim();
     let klein = z.to_lowercase();
     let rest = klein.strip_prefix("aufgabe")?;
     let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '.');
-    let ziffern: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    ziffern.parse::<u32>().ok().filter(|&n| n > 0)
+    if !rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    aufgabe_zahl(rest).filter(|&n| n > 0)
 }
 
 /// Strips a leading `Aufgabe <N>[:.)-]` label so task-title matching is not diluted by boilerplate.
@@ -2799,10 +2816,7 @@ fn blatt_seite(vault: &Vault, l: &Lauf, s: usize, t: Option<usize>) -> Result<Op
     let Some(text) = text else {
         return Ok(None);
     };
-    let nr = zahlen(&l.schritte[s].titel)
-        .first()
-        .copied()
-        .unwrap_or((s + 1) as u32);
+    let nr = aufgabe_nr(l, s);
     let mut zeilen = Vec::new();
     let mut drin = false;
     for z in text.lines() {
@@ -3530,6 +3544,11 @@ pub fn zeile_angesagt_mit_ziel(
     let (l, _) = laufende(vault, brett)?;
     begonnen(&l)?;
     let satz = ansatz_text(satz)?;
+    if !ziel.bestaetigt && (ziel.zeile.is_some() || ziel.schicht.is_some()) {
+        return Err(abgelehnt(
+            "`zeile` und `schicht` decken nur zusammen mit `bestaetigt: true` auf.",
+        ));
+    }
     let mut e = json!({"art": "wb_uebung", "brett": brett, "plan": l.plan, "tat": "angesagt",
         "satz": satz});
     if let Some((s, t)) = l.bei {
@@ -3547,17 +3566,19 @@ pub fn zeile_angesagt_mit_ziel(
         return Ok(Angesagt::OhneFormel);
     };
     let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
-    let ids = if let Some(zid) = ziel.zeile {
-        loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
-            abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
-        })?
-    } else {
-        let mut direkt = formel
-            .map(|f| loesung::treffer(&zeilen, f))
-            .unwrap_or_default();
-        if direkt.is_empty() && ziel.bestaetigt {
-            direkt = if let Some(schicht) = ziel.schicht {
-                loesung::treffer_schicht(&zeilen, schicht)
+    let ids = if ziel.bestaetigt {
+        if let Some(zid) = ziel.zeile {
+            loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
+                abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
+            })?
+        } else if let Some(schicht) = ziel.schicht {
+            loesung::treffer_schicht(&zeilen, schicht)
+        } else {
+            let direkt = formel
+                .map(|f| loesung::treffer(&zeilen, f))
+                .unwrap_or_default();
+            if !direkt.is_empty() {
+                direkt
             } else {
                 let locker = formel
                     .or(Some(satz))
@@ -3568,11 +3589,13 @@ pub fn zeile_angesagt_mit_ziel(
                 } else {
                     locker
                 }
-            };
-        } else if direkt.is_empty() && formel.is_none() {
-            return Ok(Angesagt::OhneFormel);
+            }
         }
-        direkt
+    } else {
+        let Some(f) = formel else {
+            return Ok(Angesagt::OhneFormel);
+        };
+        loesung::treffer(&zeilen, f)
     };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
