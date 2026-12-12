@@ -93,20 +93,67 @@ describe("DevRekorder UI in der orangen Dev-Leiste", () => {
     expect(el.querySelector('[data-aktion="start"]')).not.toBeNull();
   });
 
-  it("blockiert Meta-Mikrofon wenn Tutor-Mikro aktiv ist, erlaubt aber Text-Kommentare", async () => {
-    const mikro: MikrofonLage = { tutorLiveAn: true, tutorStimme: "hoert", aufnahmePhase: "ruhe", aufnahmeBesitzer: null };
+  it("pausiert aktiven Tutor automatisch für Meta-Kommentar und setzt ihn beim Stoppen fort", async () => {
+    let mikro: MikrofonLage = { tutorLiveAn: true, tutorStimme: "hoert", aufnahmePhase: "ruhe", aufnahmeBesitzer: null };
     const { rekorder } = erstelleTestRekorder(mikro);
-    const metaMikroSpy = vi.fn(async () => {});
+    const tutorPausieren = vi.fn(async () => {
+      mikro = { ...mikro, tutorLiveAn: false, tutorStimme: null };
+      return { warLiveAn: true, warAngehalten: false };
+    });
+    const tutorFortsetzen = vi.fn(async () => {
+      mikro = { ...mikro, tutorLiveAn: true, tutorStimme: "hoert" };
+    });
+    const metaMikroSpy = vi.fn(async (onText: (t: string) => void) => {
+      if (mikro.aufnahmePhase === "ruhe") {
+        mikro = { ...mikro, aufnahmePhase: "hoert", aufnahmeBesitzer: "dev-meta" };
+      } else {
+        mikro = { ...mikro, aufnahmePhase: "ruhe", aufnahmeBesitzer: null };
+        onText("Kachel abgeschnitten");
+      }
+    });
     await act(async () => {
       await rekorder.starte();
     });
 
-    const el = zeige(<DevRekorder rekorder={rekorder} mikroLage={() => mikro} metaMikroUmschalten={metaMikroSpy} />);
+    const el = zeige(
+      <DevRekorder
+        rekorder={rekorder}
+        mikroLage={() => mikro}
+        metaMikroUmschalten={metaMikroSpy}
+        tutorPausieren={tutorPausieren}
+        tutorFortsetzen={tutorFortsetzen}
+      />,
+    );
     const metaKnopf = el.querySelector<HTMLButtonElement>('[data-aktion="meta-mikro"]');
-    expect(metaKnopf?.disabled).toBe(true);
-    expect(el.textContent).toContain("an Tutor");
+    expect(metaKnopf?.disabled).toBe(false);
 
-    // Text comment still works while Tutor mic is active
+    // Clicking Meta-Kommentar pauses Tutor automatically and starts recording
+    await act(async () => {
+      metaKnopf!.click();
+    });
+    expect(tutorPausieren).toHaveBeenCalledTimes(1);
+    expect(metaMikroSpy).toHaveBeenCalledTimes(1);
+
+    // Re-render with active meta recording state and stop it -> resumes Tutor
+    act(() =>
+      root!.render(
+        <DevRekorder
+          rekorder={rekorder}
+          mikroLage={() => mikro}
+          metaMikroUmschalten={metaMikroSpy}
+          tutorPausieren={tutorPausieren}
+          tutorFortsetzen={tutorFortsetzen}
+        />,
+      ),
+    );
+    const stoppMeta = el.querySelector<HTMLButtonElement>('[data-aktion="meta-mikro"]');
+    await act(async () => {
+      stoppMeta!.click();
+    });
+    expect(tutorFortsetzen).toHaveBeenCalledWith({ warLiveAn: true, warAngehalten: false });
+    expect(rekorder.zustand().kommentare.some((k) => k.text === "Kachel abgeschnitten" && k.quelle === "meta")).toBe(true);
+
+    // Text comment also still works
     const eingabe = el.querySelector<HTMLInputElement>('[data-feld="kommentar"]');
     const formular = el.querySelector<HTMLFormElement>("form");
     expect(eingabe).not.toBeNull();
@@ -118,10 +165,7 @@ describe("DevRekorder UI in der orangen Dev-Leiste", () => {
     await act(async () => {
       formular!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(rekorder.zustand().kommentare).toHaveLength(1);
-    expect(rekorder.zustand().kommentare[0].text).toBe("Abstand oben zu eng");
-    expect(rekorder.zustand().kommentare[0].quelle).toBe("meta");
-    expect(metaMikroSpy).not.toHaveBeenCalled();
+    expect(rekorder.zustand().kommentare.some((k) => k.text === "Abstand oben zu eng")).toBe(true);
   });
 
   it("zeigt Fixes und Fragen im Rückkanal, öffnet bei Klick auf eine Frage den Snapshot und löscht bei Erledigt/Löschen", async () => {
