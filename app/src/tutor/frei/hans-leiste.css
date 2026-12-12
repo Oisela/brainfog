@@ -625,8 +625,8 @@
 .redemenge-schalter-gruppe {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
+  gap: var(--s-fein);
+  padding: var(--s-fein);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--paper);
@@ -634,7 +634,7 @@
 .redemenge-schalter-knopf {
   min-height: 24px;
   min-width: 0;
-  padding: 2px var(--s1);
+  padding: var(--s-fein) var(--s1);
   border: 1px solid transparent;
   border-radius: var(--r-xs);
   background: transparent;
