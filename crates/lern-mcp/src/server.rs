@@ -356,6 +356,15 @@ pub struct AusblickParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct MuendlichProtokolleParams {
+    #[schemars(
+        description = "Optional: nur Protokolle dieses Fachs (ID oder Kürzel, z. B. `e4`)."
+    )]
+    pub fach: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct AnleitungParams {
     #[schemars(
         description = "Inhaltsart: fach, thema, lernpfad, aufgabe, pruefung, karte, notiz, knoten, bild oder applet; notiz_vorschlag für Vorschläge und Kommentare zu einer Notiz. Ohne: Übersicht über alles."
@@ -2011,6 +2020,25 @@ impl LernServer {
         Parameters(p): Parameters<AusblickParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.ausblick(&p.fach)).await
+    }
+
+    #[tool(
+        name = "muendlich_protokolle",
+        description = "Liest bisherige mündliche Prüfungen, Fragen, Hänger und Bewertungen aus den Sitzungs-Logs (`sitzungen/`). Optional nach `fach` (ID oder Kürzel) filterbar. Rein lesend.",
+        annotations(
+            title = "Mündliche Prüfungsprotokolle",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn muendlich_protokolle(
+        &self,
+        Parameters(p): Parameters<MuendlichProtokolleParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.muendlich_protokolle(p.fach.as_deref()))
+            .await
     }
 
     #[tool(
