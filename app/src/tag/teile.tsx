@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/Faecher";
 import { Balken } from "../design/Tinte";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import type { TagesPunkt, WocheStand } from "./api";
 import "./tag.css";
 
@@ -16,16 +17,18 @@ export function fachVon(faecher: readonly FachZeile[], id: string | null) {
 }
 
 /** "1,5 von 2,5 Tagen": learning days with at most one decimal, German style. */
-export function tageText(ist: number, soll: number): string {
-  const zahl = (n: number) => n.toLocaleString("de-AT", { maximumFractionDigits: 1 });
+export function tageText(ist: number, soll: number, sprache: AppSprache = "de"): string {
+  const zahl = (n: number) => n.toLocaleString(sprache === "en" ? "en-US" : "de-AT", { maximumFractionDigits: 1 });
+  if (sprache === "en") return `${zahl(ist)} of ${zahl(soll)} ${soll === 1 ? "day" : "days"}`;
   return `${zahl(ist)} von ${zahl(soll)} ${soll === 1 ? "Tag" : "Tagen"}`;
 }
 
 /** Calm backlog on half days: "im Plan", "½ Tag offen", "1½ Tage offen". */
 export function restText(offen: number): string {
   const halbe = Math.round(offen * 2);
-  if (halbe <= 0) return "im Plan";
+  if (halbe <= 0) return leseAppSprache() === "en" ? "on track" : "im Plan";
   const zahl = `${Math.floor(halbe / 2) || ""}${halbe % 2 ? "½" : ""}`;
+  if (leseAppSprache() === "en") return `${zahl} ${halbe <= 2 ? "day" : "days"} left`;
   return `${zahl} ${halbe <= 2 ? "Tag" : "Tage"} offen`;
 }
 
@@ -39,7 +42,13 @@ export function wochenText(ab: string): string {
 }
 
 /** Calm hint about today's chosen load so the morning plan stays realistic without guilt. */
-export function umfangText(anzahl: number): string {
+export function umfangText(anzahl: number, sprache: AppSprache = "de"): string {
+  if (sprache === "en") {
+    if (anzahl === 0) return "Nothing selected yet";
+    if (anzahl <= 4) return `${anzahl} ${anzahl === 1 ? "item" : "items"} · good scope`;
+    if (anzahl <= 6) return `${anzahl} items · ambitious`;
+    return `${anzahl} items · maybe park 1–2?`;
+  }
   if (anzahl === 0) return "Noch nichts gewählt";
   if (anzahl <= 4) return `${anzahl} ${anzahl === 1 ? "Punkt" : "Punkte"} · guter Umfang`;
   if (anzahl <= 6) return `${anzahl} Punkte · sportlich`;
@@ -236,21 +245,22 @@ export function umschalten(liste: readonly string[], id: string): string[] {
 /** This week per subject: done of planned learning days, the bar grows in when it appears.
  * `rest` adds the calm backlog per subject (Home). */
 export function WocheBalken({ woche, faecher, rest }: { woche: WocheStand; faecher: readonly FachZeile[]; rest?: boolean }) {
+  const [sprache] = useAppSprache();
   return (
     <ul className="tag-woche">
       {woche.faecher.map((f) => {
         const fach = fachVon(faecher, f.fach);
-        const name = fach?.name ?? "Fach";
+        const name = fach?.name ?? uebersetze(sprache, "Fach", "Subject");
         return (
           <li key={f.fach}>
             <span>
               <b className="tag-fach" style={fach ? ({ color: fach.farbe } as CSSProperties) : undefined}>
                 {name}
               </b>
-              <span className="klein gedaempft">{tageText(f.ist_lerntage, f.soll_lerntage)}</span>
+              <span className="klein gedaempft">{tageText(f.ist_lerntage, f.soll_lerntage, sprache)}</span>
               {rest && <span className="tag-rest klein gedaempft">{restText(f.offen_lerntage)}</span>}
             </span>
-            <Balken anteil={f.anteil} farbe={fach?.farbe} name={`${name} diese Woche`} />
+            <Balken anteil={f.anteil} farbe={fach?.farbe} name={uebersetze(sprache, `${name} diese Woche`, `${name} this week`)} />
           </li>
         );
       })}

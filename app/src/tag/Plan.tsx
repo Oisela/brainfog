@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Bereit, FachZeile } from "../api";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { tauriFreiApi, type FreiApi } from "../tutor/frei/api";
 import type { Frist } from "./api";
 import { PlanTutor, tage, zahl } from "./PlanTutor";
@@ -14,7 +15,9 @@ import "./plan.css";
 // The tutor's proposals with before and after stay here. The core computes every number.
 
 export const KURZ = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+export const KURZ_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const MONATE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const TAG_MS = 86_400_000;
 
 /** Local date of an ISO day `JJJJ-MM-TT`. */
@@ -30,10 +33,16 @@ export function iso(d: Date): string {
 export const plus = (d: Date, tage: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + tage);
 
 /** "Diese Woche", "Nächste Woche", "In 3 Wochen", "Vor 2 Wochen" for the week from `ab`. */
-export function wochenName(ab: string, heute: string): string {
+export function wochenName(ab: string, heute: string, sprache: AppSprache = "de"): string {
   const h = datum(heute);
   const montag = plus(h, -((h.getDay() + 6) % 7));
   const n = Math.round((datum(ab).getTime() - montag.getTime()) / (7 * TAG_MS));
+  if (sprache === "en") {
+    if (n === 0) return "This week";
+    if (n === 1) return "Next week";
+    if (n === -1) return "Last week";
+    return n > 1 ? `In ${n} weeks` : `${-n} weeks ago`;
+  }
   if (n === 0) return "Diese Woche";
   if (n === 1) return "Nächste Woche";
   if (n === -1) return "Letzte Woche";
@@ -41,18 +50,27 @@ export function wochenName(ab: string, heute: string): string {
 }
 
 /** Half, travel and free days of a week in one line; days the week does not list are free. */
-export function besondereTage(w: Woche): string {
+export function besondereTage(w: Woche, sprache: AppSprache = "de"): string {
+  const kurz = sprache === "en" ? KURZ_EN : KURZ;
   const gruppen: Record<string, string[]> = { halb: [], reise: [], frei: [] };
   for (let i = 0; i < 7; i++) {
     const d = plus(datum(w.ab), i);
     const art = w.tage[iso(d)] ?? "frei";
-    if (art !== "ganz") gruppen[art].push(`${KURZ[d.getDay()]} ${d.getDate()}.`);
+    if (art !== "ganz") gruppen[art].push(`${kurz[d.getDay()]} ${d.getDate()}.`);
   }
-  return [
-    ["halb", "halb"],
-    ["reise", "Reisetag"],
-    ["frei", "frei"],
-  ]
+  const labels =
+    sprache === "en"
+      ? [
+          ["halb", "half"],
+          ["reise", "travel day"],
+          ["frei", "off"],
+        ]
+      : [
+          ["halb", "halb"],
+          ["reise", "Reisetag"],
+          ["frei", "frei"],
+        ];
+  return labels
     .filter(([k]) => gruppen[k].length > 0)
     .map(([k, wort]) => `${wort}: ${gruppen[k].join(", ")}`)
     .join(" · ");
@@ -82,6 +100,8 @@ export function PlanSeite({
   api?: PlanApi;
   frei?: FreiApi;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [tutor, setTutor] = useState(false);
@@ -100,8 +120,8 @@ export function PlanSeite({
     void laden();
   }, [laden]);
 
-  if (fehler) return <p className="fehler">Der Plan konnte nicht gelesen werden: {fehler}</p>;
-  if (!seite) return <p className="gedaempft">Der Plan wird gelesen …</p>;
+  if (fehler) return <p className="fehler">{t(`Der Plan konnte nicht gelesen werden: ${fehler}`, `Could not load the plan: ${fehler}`)}</p>;
+  if (!seite) return <p className="gedaempft">{t("Der Plan wird gelesen …", "Loading plan …")}</p>;
 
   if (tutor) {
     return (
@@ -134,7 +154,7 @@ export function PlanSeite({
   const offen = seite.rest;
   const zumTutor = (
     <button type="button" onClick={() => setTutor(true)}>
-      {plan ? "Mit dem Tutor ändern" : "Mit dem Tutor planen"}
+      {plan ? t("Mit dem Tutor ändern", "Edit with Tutor") : t("Mit dem Tutor planen", "Plan with Tutor")}
     </button>
   );
 
@@ -147,16 +167,16 @@ export function PlanSeite({
       )}
       {vorschlag && (
         <p className="plan-wartet rahmen rahmen-akzent">
-          <span>Ein Vorschlag wartet auf dich.</span>
+          <span>{t("Ein Vorschlag wartet auf dich.", "A proposal is waiting for you.")}</span>
           <button type="button" className="primaer" onClick={() => setTutor(true)}>
-            Ansehen
+            {t("Ansehen", "View")}
           </button>
         </p>
       )}
       {offen && (
         <div className="plan-rest">
           <p>
-            Offen am Ende der Woche:{" "}
+            {t("Offen am Ende der Woche:", "Open at the end of the week:")}{" "}
             {offen.faecher.map((f, i) => (
               <span key={f.fach}>
                 {i > 0 && ", "}
@@ -167,28 +187,28 @@ export function PlanSeite({
           <p className="plan-rest-knoepfe">
             {offen.verschieben != null && (
               <button type="button" className={!vorschlag && offen.empfehlung === "verschieben" ? "primaer" : undefined} onClick={() => void rest("verschieben")}>
-                In die nächste Woche verschieben
+                {t("In die nächste Woche verschieben", "Move to next week")}
               </button>
             )}
             {offen.streichen?.nachher != null && (
               <button type="button" className={!vorschlag && offen.empfehlung === "streichen" ? "primaer" : undefined} onClick={() => void rest("streichen")}>
-                Nach deiner Streichreihenfolge weglassen
+                {t("Nach deiner Streichreihenfolge weglassen", "Drop according to your priority order")}
               </button>
             )}
-            <span className="klein gedaempft">Ohne deinen Klick fällt nichts weg.</span>
+            <span className="klein gedaempft">{t("Ohne deinen Klick fällt nichts weg.", "Nothing is dropped without your click.")}</span>
           </p>
         </div>
       )}
       {!plan ? (
         <>
-          <p className="gedaempft">Noch kein Plan. Schreib ihn mit dem Tutor oder mit Claude über die Brücke.</p>
+          <p className="gedaempft">{t("Noch kein Plan. Schreib ihn mit dem Tutor oder mit Claude über die Brücke.", "No plan yet. Create one with the Tutor or with Claude via the bridge.")}</p>
           <p>{zumTutor}</p>
         </>
       ) : (
         <div className="plan-zwei">
           <Warum seite={seite} faecher={faecher} bereit={bereit} zumTutor={zumTutor} />
-          <aside className="plan-seite-rechts" aria-label="Deine Lerntage">
-            <h2>Deine Lerntage</h2>
+          <aside className="plan-seite-rechts" aria-label={t("Deine Lerntage", "Your study days")}>
+            <h2>{t("Deine Lerntage", "Your study days")}</h2>
             <Kalender seite={seite} fristen={fristen} />
           </aside>
         </div>
@@ -199,8 +219,12 @@ export function PlanSeite({
 
 /** One small month grid per month the plan touches: free and half days, deadlines and exams. */
 function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly Frist[] }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const wochen = seite.plan!.wochen;
   if (wochen.length === 0) return null;
+  const monateNamen = sprache === "en" ? MONATE_EN : MONATE;
+  const wochentage = sprache === "en" ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
   const erster = datum(wochen[0].ab);
   const letzter = plus(datum(wochen[wochen.length - 1].ab), 6);
   const monate: Date[] = [];
@@ -216,11 +240,11 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
         const leer = (m.getDay() + 6) % 7;
         return (
           <div key={iso(m)} className="plan-monat">
-            <b>{MONATE[m.getMonth()]}</b>
+            <b>{monateNamen[m.getMonth()]}</b>
             <div className="plan-tage-gitter">
-              {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((t) => (
-                <span key={t} className="plan-wt">
-                  {t}
+              {wochentage.map((wt) => (
+                <span key={wt} className="plan-wt">
+                  {wt}
                 </span>
               ))}
               {Array.from({ length: leer }, (_, i) => (
@@ -262,7 +286,7 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
         );
       })}
       <p className="klein gedaempft plan-legende">
-        <i className="frei" /> frei <i className="halb" /> halber Tag <i className="frist" /> Frist <i className="pruefung" /> Prüfung
+        <i className="frei" /> {t("frei", "off")} <i className="halb" /> {t("halber Tag", "half day")} <i className="frist" /> {t("Frist", "deadline")} <i className="pruefung" /> {t("Prüfung", "exam")}
       </p>
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Frist } from "../../../typen/Frist";
-import { alleinText, blaetterVon, naechsteFrist, sitzenText, skriptText } from "./bloecke";
+import { alleinText, blaetterVon, kaestchenWort, naechsteFrist, sitzenText, skriptText } from "./bloecke";
 import type { BlockAufgabe } from "./fachApi";
 
 function aufgabe(teil: Partial<BlockAufgabe>): BlockAufgabe {
@@ -41,6 +41,8 @@ describe("Themen als Blöcke", () => {
   it("counts the topics that sit", () => {
     expect(sitzenText([{ kaestchen: "sitzt" }, { kaestchen: "mit_hilfe" }, { kaestchen: "offen" }])).toBe("1 von 3 Themen sitzen");
     expect(sitzenText([{ kaestchen: "offen" }])).toBe("0 von 1 Thema sitzt");
+    expect(sitzenText([{ kaestchen: "sitzt" }, { kaestchen: "offen" }], "en")).toBe("1 of 2 topics solid");
+    expect(sitzenText([{ kaestchen: "offen" }], "en")).toBe("0 of 1 topic solid");
   });
 
   it("counts only the tasks to master as alone", () => {
@@ -50,11 +52,16 @@ describe("Themen als Blöcke", () => {
       aufgabe({ zweck: "verstehen", stand: "allein" }),
     ];
     expect(alleinText(a)).toBe("1 von 2 allein");
+    expect(alleinText(a, "en")).toBe("1 of 2 solo");
     expect(alleinText([aufgabe({ zweck: "verstehen" })])).toBeNull();
+    expect(kaestchenWort("sitzt", "de")).toBe("sitzt (allein)");
+    expect(kaestchenWort("sitzt", "en")).toBe("solid (solo)");
+    expect(kaestchenWort("diese_woche", "en")).toBe("planned this week");
   });
 
   it("names script pages and each sheet once", () => {
     expect(skriptText({ quelle: null, seiten: "12–18", titel: "Born" })).toBe("Skript S. 12–18");
+    expect(skriptText({ quelle: null, seiten: "12–18", titel: "Born" }, "en")).toBe("Notes p. 12–18");
     expect(skriptText({ quelle: "Sakurai", seiten: null, titel: "Born" })).toBe("Born");
     const b = blaetterVon([
       aufgabe({ titel: "Blatt 2, 2.1", pruefung: "B2" }),

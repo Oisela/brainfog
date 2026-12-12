@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Formeltext } from "../markdown/Formeltext";
 import { uebungenWiederholen, type AlteAufgabe, type SteuerZiel } from "../steuerung/api";
 import { useZielOeffnen } from "../steuerung/ziel";
@@ -19,6 +20,8 @@ export function zielVon(a: AlteAufgabe): SteuerZiel {
  * count of what is overdue, and nothing at all when nothing is due.
  */
 export function UebungenWiederholen({ laden = uebungenWiederholen }: { laden?: () => Promise<AlteAufgabe[]> }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
   const [liste, setListe] = useState<AlteAufgabe[]>([]);
   const { oeffne, fehler } = useZielOeffnen();
@@ -37,15 +40,15 @@ export function UebungenWiederholen({ laden = uebungenWiederholen }: { laden?: (
 
   if (liste.length === 0) return null;
   return (
-    <section className="home-uebungen" data-testid="uebungen-wiederholen" aria-label="Übungen wiederholen">
-      <h2 className="klein gedaempft">Übungen wiederholen</h2>
+    <section className="home-uebungen" data-testid="uebungen-wiederholen" aria-label={t("Übungen wiederholen", "Review exercises")}>
+      <h2 className="klein gedaempft">{t("Übungen wiederholen", "Review exercises")}</h2>
       <ul>
         {liste.map((a) => (
           <li key={a.aufgabe}>
             <button type="button" className="verweis" onClick={() => void oeffne(zielVon(a))}>
               <Formeltext text={a.titel} />
             </button>
-            <span className="klein gedaempft"> {a.ganz ? "ganz rechnen" : "nur der Anfang"}</span>
+            <span className="klein gedaempft"> {a.ganz ? t("ganz rechnen", "solve fully") : t("nur der Anfang", "just the start")}</span>
           </li>
         ))}
       </ul>

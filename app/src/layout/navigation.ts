@@ -21,20 +21,20 @@ export type FachReiter = "themen" | "probe" | "karten" | "stufen" | "aufgaben" |
  * its key stays with it, so the same digit always leads to the same place. "Mehr" opens its first
  * part.
  */
-export const FACH_REITER: readonly { id: FachReiter; titel: string; symbol: SymbolName; taste: string }[] = [
-  { id: "themen", titel: "Themen", symbol: "themen", taste: "1" },
-  { id: "probe", titel: "Prüfung", symbol: "uhr", taste: "2" },
-  { id: "karten", titel: "Karten", symbol: "wiederholen", taste: "3" },
-  { id: "stufen", titel: "Mehr", symbol: "inhalt", taste: "4" },
+export const FACH_REITER: readonly { id: FachReiter; titel: string; titelEn: string; symbol: SymbolName; taste: string }[] = [
+  { id: "themen", titel: "Themen", titelEn: "Topics", symbol: "themen", taste: "1" },
+  { id: "probe", titel: "Prüfung", titelEn: "Exam", symbol: "uhr", taste: "2" },
+  { id: "karten", titel: "Karten", titelEn: "Cards", symbol: "wiederholen", taste: "3" },
+  { id: "stufen", titel: "Mehr", titelEn: "More", symbol: "inhalt", taste: "4" },
 ];
 
 /** Behind "Mehr": what left the front of a subject (0.8.20: reading, applets, exam details, stages). */
-export const MEHR_REITER: readonly { id: FachReiter; titel: string }[] = [
-  { id: "stufen", titel: "Stufen und Angaben" },
-  { id: "aufgaben", titel: "Aufgaben" },
-  { id: "applets", titel: "Applets" },
-  { id: "lesen", titel: "Lesen" },
-  { id: "vorlesungen", titel: "Vorlesungen" },
+export const MEHR_REITER: readonly { id: FachReiter; titel: string; titelEn: string }[] = [
+  { id: "stufen", titel: "Stufen und Angaben", titelEn: "Levels & details" },
+  { id: "aufgaben", titel: "Aufgaben", titelEn: "Exercises" },
+  { id: "applets", titel: "Applets", titelEn: "Applets" },
+  { id: "lesen", titel: "Lesen", titelEn: "Reading" },
+  { id: "vorlesungen", titel: "Vorlesungen", titelEn: "Lectures" },
 ];
 
 /** A subject to show in "Cortex", optionally at a chapter and a topic (a grid cell). */

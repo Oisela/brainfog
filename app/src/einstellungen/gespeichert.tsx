@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { uebersetze, useAppSprache } from "./appSprache";
 
 // Every change in the settings is stored at once; there is no save button. So each one says so,
 // at the row that changed and in the head of the page, with the time, and the word stays.
@@ -32,16 +33,20 @@ export const useGespeichert = () => useContext(Kontext);
 
 /** The word at the row; nothing until the row was stored. */
 export function GespeichertMarke({ zeile }: { zeile: string }) {
+  const [sprache] = useAppSprache();
   const t = useGespeichert().zeit(zeile);
-  return t ? <span key={t} className="gespeichert-marke bestaetigt">{`Gespeichert ${t}`}</span> : null;
+  return t ? <span key={t} className="gespeichert-marke bestaetigt">{uebersetze(sprache, `Gespeichert ${t}`, `Saved ${t}`)}</span> : null;
 }
 
 /** The head of the page: what happens to changes, then when the last one was stored. */
 export function GespeichertKopf() {
+  const [sprache] = useAppSprache();
   const { zuletzt } = useGespeichert();
   return (
     <p className={zuletzt ? "gespeichert-kopf gespeichert-marke" : "gespeichert-kopf"} role="status" aria-live="polite" data-testid="gespeichert-kopf">
-      {zuletzt ? `Gespeichert ${zuletzt}` : "Änderungen werden sofort gespeichert"}
+      {zuletzt
+        ? uebersetze(sprache, `Gespeichert ${zuletzt}`, `Saved ${zuletzt}`)
+        : uebersetze(sprache, "Änderungen werden sofort gespeichert", "Changes are saved immediately")}
     </p>
   );
 }
