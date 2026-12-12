@@ -32,6 +32,8 @@ const PERSOENLICH_DATEI: &str = "cortex/g3-ab-praeferenzen.json";
 const G2_KALIBRIERUNG_DATEI: &str = "cortex/g2-kalibrierung.json";
 const G2_VORLAGEN_ORDNER: &str = "cortex/g2-vorlagen";
 const MAX_VORLAGE_KEY_LEN: usize = 128;
+const LIVE_KACHEL_PREFIX: &str = "live-kachel-";
+const MAX_LIVE_KACHEL_SKRIPTE: usize = 48;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AbAnfrage {
@@ -82,6 +84,10 @@ fn system_prompt() -> &'static str {
        kleine scharfe Radien 4-6 px, Direktbeschriftungen direkt am Objekt statt Legenden).\n\
      - Echte Interaktivität (Schieberegler, anklickbare Schritte, Live-SVG/Canvas oder \
        Rot/Grün-Rückmeldung) ohne Scroll-Chaos.\n\
+     - Zeichne Grafiken und 3D-Darstellungen (z. B. `3d-feld`, Bloch-Kugel, Vektoren, Achsen) \
+       IMMER mit 2D-Canvas (`getContext(\"2d\")`, explizite Anfangsgröße z. B. `width=\"240\" height=\"220\"`, \
+       Neuzeichnen bei `ResizeObserver`/`resize`) oder direktem SVG — niemals WebGL oder externe Bibliotheken. \
+       Binde Regler/Klicks per `addEventListener` im `<script>` (keine inline `oninput`/`onclick`-Attribute).\n\
      - Kopple die Darstellung IMMER mit der echten Mathematik dahinter (sichtbare Gleichung, \
        live eingesetzte Zahlenwerte oder Umformungsschritte direkt neben/unter der Grafik — \
        nie nur eine nackte Zeichnung ohne Formel).\n\
@@ -187,21 +193,195 @@ fn baue_bitte(anfrage: &AbAnfrage) -> Bitte {
     }
 }
 
+/// Extracts `<parameter name="key">value</parameter>` entries from XML-like tool leaks
+/// (e.g. when a model serializes nested tool arguments as XML parameter tags instead of JSON).
+fn parameter_xml_zu_objekt(text: &str) -> Option<serde_json::Map<String, Value>> {
+    let lower = text.to_ascii_lowercase();
+    let mut map = serde_json::Map::new();
+    let mut pos = 0;
+
+    while let Some(rel) = lower[pos..].find("<parameter") {
+        let tag_start = pos + rel;
+        let nach_tag = tag_start + "<parameter".len();
+        let next_byte = lower.as_bytes().get(nach_tag).copied();
+        if !matches!(next_byte, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+            pos = nach_tag;
+            continue;
+        }
+        let Some(tag_ende_rel) = lower[nach_tag..].find('>') else {
+            break;
+        };
+        let tag_ende = nach_tag + tag_ende_rel;
+        let attr = &text[nach_tag..tag_ende];
+        let Some(name) = extrahiere_name_attr(attr) else {
+            pos = tag_ende + 1;
+            continue;
+        };
+        let inhalt_start = tag_ende + 1;
+
+        // Track nesting depth so outer `<parameter name="variante_a">` can wrap inner parameters.
+        let mut tiefe = 1usize;
+        let mut scan = inhalt_start;
+        let mut inhalt_ende = None;
+        while scan < lower.len() {
+            let next_open = lower[scan..].find("<parameter").map(|i| scan + i);
+            let next_close = lower[scan..].find("</parameter>").map(|i| scan + i);
+            match (next_open, next_close) {
+                (Some(o), Some(c)) if o < c => {
+                    let b = lower.as_bytes().get(o + "<parameter".len()).copied();
+                    if matches!(b, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+                        tiefe += 1;
+                    }
+                    scan = o + "<parameter".len();
+                }
+                (_, Some(c)) => {
+                    tiefe -= 1;
+                    if tiefe == 0 {
+                        inhalt_ende = Some(c);
+                        pos = c + "</parameter>".len();
+                        break;
+                    }
+                    scan = c + "</parameter>".len();
+                }
+                _ => break,
+            }
+        }
+
+        let roh = match inhalt_ende {
+            Some(ende) => &text[inhalt_start..ende],
+            None => {
+                // Truncated final parameter tag without closing tag: consume to end.
+                pos = text.len();
+                &text[inhalt_start..]
+            }
+        };
+        let wert = roh.trim().to_string();
+        if let Some(alt) = map.get_mut(&name) {
+            match alt {
+                Value::Array(arr) => arr.push(Value::String(wert)),
+                other => {
+                    let vorher = std::mem::replace(other, Value::Null);
+                    *other = Value::Array(vec![vorher, Value::String(wert)]);
+                }
+            }
+        } else {
+            map.insert(name, Value::String(wert));
+        }
+    }
+
+    if map.is_empty() {
+        None
+    } else {
+        Some(map)
+    }
+}
+
+fn extrahiere_name_attr(attr: &str) -> Option<String> {
+    let lower = attr.to_ascii_lowercase();
+    let idx = lower.find("name")?;
+    let rest = attr[idx + 4..].trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let quote = rest.as_bytes().first().copied()?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let innen = &rest[1..];
+    let ende = innen.find(quote as char)?;
+    let name = innen[..ende].trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+fn normalisiere_variante_map(
+    mut map: serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    if let Some(wert) = map.get("merkmale").cloned() {
+        match wert {
+            Value::String(s) => {
+                let getrimmt = s.trim();
+                let liste: Vec<String> = serde_json::from_str::<Vec<String>>(getrimmt)
+                    .unwrap_or_else(|_| {
+                        getrimmt
+                            .lines()
+                            .map(|z| z.trim().trim_start_matches(['-', '*', '•']).trim())
+                            .filter(|z| !z.is_empty())
+                            .map(String::from)
+                            .collect()
+                    });
+                map.insert(
+                    "merkmale".into(),
+                    Value::Array(liste.into_iter().map(Value::String).collect()),
+                );
+            }
+            Value::Null => {
+                map.remove("merkmale");
+            }
+            _ => {}
+        }
+    }
+    if matches!(map.get("kommentar"), Some(Value::Null)) {
+        map.remove("kommentar");
+    }
+    map
+}
+
+fn parse_variante(wert: &Value, feld: &str) -> Result<AbVariante, String> {
+    let fehler = |grund: String| {
+        format!(
+            "`{feld}` ungültig ({grund}). Bitte Minitest erneut starten oder ein anderes Modell wählen."
+        )
+    };
+    let aus_map = |map: serde_json::Map<String, Value>| {
+        let norm = normalisiere_variante_map(map);
+        serde_json::from_value::<AbVariante>(Value::Object(norm)).map_err(|e| fehler(e.to_string()))
+    };
+    match wert {
+        Value::Object(map) => aus_map(map.clone()),
+        Value::String(text) => {
+            if let Some(Value::Object(map)) = json_aus_text(text) {
+                return aus_map(map);
+            }
+            if let Some(map) = parameter_xml_zu_objekt(text) {
+                return aus_map(map);
+            }
+            Err(fehler(
+                "unerwarteter Text statt JSON-Objekt für Variante".into(),
+            ))
+        }
+        other => {
+            serde_json::from_value::<AbVariante>(other.clone()).map_err(|e| fehler(e.to_string()))
+        }
+    }
+}
+
 fn extrahiere_varianten(eingabe: &Value) -> Result<(AbVariante, AbVariante), String> {
-    let a: AbVariante = serde_json::from_value(
-        eingabe
+    let aufgeloest;
+    let quelle = match eingabe {
+        Value::String(text) => {
+            aufgeloest = json_aus_text(text)
+                .or_else(|| parameter_xml_zu_objekt(text).map(Value::Object))
+                .ok_or(
+                    "Antwort enthält kein gültiges Varianten-Objekt. Bitte Minitest erneut starten oder ein anderes Modell wählen.",
+                )?;
+            &aufgeloest
+        }
+        other => other,
+    };
+    let a = parse_variante(
+        quelle
             .get("variante_a")
-            .cloned()
-            .ok_or("Antwort enthält keine `variante_a`.")?,
-    )
-    .map_err(|e| format!("`variante_a` ungültig: {e}"))?;
-    let b: AbVariante = serde_json::from_value(
-        eingabe
+            .ok_or("Antwort enthält keine `variante_a`. Bitte Minitest erneut starten.")?,
+        "variante_a",
+    )?;
+    let b = parse_variante(
+        quelle
             .get("variante_b")
-            .cloned()
-            .ok_or("Antwort enthält keine `variante_b`.")?,
-    )
-    .map_err(|e| format!("`variante_b` ungültig: {e}"))?;
+            .ok_or("Antwort enthält keine `variante_b`. Bitte Minitest erneut starten.")?,
+        "variante_b",
+    )?;
     if a.html.trim().is_empty() || b.html.trim().is_empty() {
         return Err("Mindestens eine Variante hat leeres HTML geliefert.".into());
     }
@@ -257,7 +437,9 @@ async fn fuehre_aus<A: Anbieter>(
             kosten_usd,
         });
     }
-    if let Some(v) = json_aus_text(&zug.text) {
+    if let Some(v) =
+        json_aus_text(&zug.text).or_else(|| parameter_xml_zu_objekt(&zug.text).map(Value::Object))
+    {
         let (variante_a, variante_b) = extrahiere_varianten(&v)?;
         return Ok(AbVariantenAntwort {
             variante_a,
@@ -489,6 +671,68 @@ pub async fn g2_vorlage_laden(
     g2_vorlage_laden_aus(vault.root(), &key)
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn ab_kachel_skript_speichern_in(daten_root: &Path, skript: &str) -> Result<String, String> {
+    if skript.trim().is_empty() {
+        return Err("Kachel-Skript darf nicht leer sein.".into());
+    }
+    let hash = fnv1a_64(skript.as_bytes());
+    let ordner_name = format!("{LIVE_KACHEL_PREFIX}{hash:016x}");
+    let tafeln_ordner = daten_root.join("tafeln");
+    let ziel_ordner = tafeln_ordner.join(&ordner_name);
+    std::fs::create_dir_all(&ziel_ordner).map_err(|e| e.to_string())?;
+    let pfad = ziel_ordner.join("tafel.js");
+    lern_core::atomic::write_atomic(&pfad, skript.as_bytes()).map_err(|e| e.to_string())?;
+
+    // Keep disk usage bounded: prune oldest cached live-tile scripts beyond limit.
+    if let Ok(entries) = std::fs::read_dir(&tafeln_ordner) {
+        let mut alt: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                let s = name.to_str()?;
+                if !s.starts_with(LIVE_KACHEL_PREFIX) || s == ordner_name {
+                    return None;
+                }
+                let zeit = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((zeit, e.path()))
+            })
+            .collect();
+        if alt.len() >= MAX_LIVE_KACHEL_SKRIPTE {
+            alt.sort_by_key(|(zeit, _)| *zeit);
+            let zu_entfernen = alt.len() - (MAX_LIVE_KACHEL_SKRIPTE - 1);
+            for (_, p) in alt.into_iter().take(zu_entfernen) {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        }
+    }
+
+    Ok(pfad.to_string_lossy().into_owned())
+}
+
+/// Writes an extracted live A/B or Minitest tile script under `<daten_ordner>/tafeln/live-kachel-<hash>/tafel.js`
+/// so the hardened `tafel.html` sandbox iframe can execute it via Tauri's existing `asset:` scope
+/// without relaxing `script-src` CSP.
+#[tauri::command]
+pub async fn ab_kachel_skript_speichern(
+    app: tauri::AppHandle,
+    skript: String,
+) -> Result<String, String> {
+    let daten = daten_ordner(&app)?;
+    ab_kachel_skript_speichern_in(&daten, &skript)
+}
+
 /// Atomically persists an Admin G2 winning HTML template under `<vault>/cortex/g2-vorlagen/<key>.html`.
 #[tauri::command]
 pub async fn g2_vorlage_speichern(
@@ -528,6 +772,96 @@ mod tests {
         let geparst = json_aus_text(&mit_text).unwrap();
         let (a2, _) = extrahiere_varianten(&geparst).unwrap();
         assert_eq!(a2.titel, "Kompakt A");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_json_string_und_markdown_string() {
+        let eingabe = json!({
+            "variante_a": "{\"titel\":\"String A\",\"html\":\"<div>A</div>\",\"merkmale\":[\"M1\"],\"kommentar\":\"K1\"}",
+            "variante_b": "```json\n{\"titel\":\"Markdown B\",\"html\":\"<div>B</div>\",\"merkmale\":[\"M2\"],\"kommentar\":\"K2\"}\n```"
+        });
+        let (a, b) = extrahiere_varianten(&eingabe).unwrap();
+        assert_eq!(a.titel, "String A");
+        assert_eq!(a.html, "<div>A</div>");
+        assert_eq!(a.merkmale, vec!["M1"]);
+        assert_eq!(b.titel, "Markdown B");
+        assert_eq!(b.html, "<div>B</div>");
+        assert_eq!(b.kommentar, "K2");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_xml_parameter_string() {
+        let xml_a = "\n<parameter name=\"titel\">Oszillator-Leiter: V(x), E_n, ψ_n</parameter>\n\
+            <parameter name=\"html\"><style>.w{color:var(--ink)}</style><div class=\"w\">V(x) = ½mω²x²</div><script>const x = 1;</script></parameter>\n\
+            <parameter name=\"merkmale\">[\"Leiteroperatoren\", \"Direktbeschriftung\"]</parameter>\n\
+            <parameter name=\"kommentar\">Potential direkt mit Niveaus gekoppelt.</parameter>";
+        let xml_b = "<parameter name='titel'>Grenzfall-Check</parameter>\
+            <parameter name='html'><svg viewBox=\"0 0 200 120\"><line x1=\"0\" y1=\"60\" x2=\"200\" y2=\"60\"/></svg></parameter>\
+            <parameter name='merkmale'>- Aktiv-Check\n- Grenzfall n=0</parameter>";
+        let eingabe = json!({
+            "variante_a": xml_a,
+            "variante_b": xml_b
+        });
+        let (a, b) = extrahiere_varianten(&eingabe).unwrap();
+        assert_eq!(a.titel, "Oszillator-Leiter: V(x), E_n, ψ_n");
+        assert!(a.html.contains("V(x) = ½mω²x²"));
+        assert!(a.html.contains("<script>const x = 1;</script>"));
+        assert_eq!(a.merkmale, vec!["Leiteroperatoren", "Direktbeschriftung"]);
+        assert_eq!(a.kommentar, "Potential direkt mit Niveaus gekoppelt.");
+        assert_eq!(b.titel, "Grenzfall-Check");
+        assert!(b.html.contains("<svg"));
+        assert_eq!(b.merkmale, vec!["Aktiv-Check", "Grenzfall n=0"]);
+        assert_eq!(b.kommentar, "");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_verschachteltem_xml_und_meldet_retry_hinweis_bei_muell() {
+        let top_xml = Value::String(
+            "<parameter name=\"variante_a\">\n\
+                <parameter name=\"titel\">Top A</parameter>\n\
+                <parameter name=\"html\"><div>A</div></parameter>\n\
+            </parameter>\n\
+            <parameter name=\"variante_b\">\n\
+                <parameter name=\"titel\">Top B</parameter>\n\
+                <parameter name=\"html\"><div>B</div></parameter>\n\
+            </parameter>"
+                .into(),
+        );
+        let (a, b) = extrahiere_varianten(&top_xml).unwrap();
+        assert_eq!(a.titel, "Top A");
+        assert_eq!(b.titel, "Top B");
+
+        let kaputt = json!({
+            "variante_a": "\n<parameter name=\"titel\">Ohne HTML-Inhalt",
+            "variante_b": { "titel": "B", "html": "<div>ok</div>" }
+        });
+        let err = extrahiere_varianten(&kaputt).unwrap_err();
+        assert!(err.contains("variante_a"), "erwartete Feldnamen in: {err}");
+        assert!(
+            err.contains("erneut") || err.contains("Modell"),
+            "erwartete Retry-Hinweis in: {err}"
+        );
+    }
+
+    #[test]
+    fn ab_kachel_skript_speichert_im_tafeln_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let skript = "const c = document.querySelector('canvas');";
+        let pfad = ab_kachel_skript_speichern_in(dir.path(), skript).unwrap();
+        assert!(
+            pfad.ends_with("/tafel.js") || pfad.ends_with("\\tafel.js"),
+            "unerwarteter Pfad: {pfad}"
+        );
+        assert!(
+            pfad.contains("tafeln"),
+            "muss im tafeln-Scope liegen: {pfad}"
+        );
+        assert_eq!(std::fs::read_to_string(&pfad).unwrap(), skript);
+        // Same script reuses same deterministic path
+        let pfad2 = ab_kachel_skript_speichern_in(dir.path(), skript).unwrap();
+        assert_eq!(pfad, pfad2);
+        // Empty script rejected
+        assert!(ab_kachel_skript_speichern_in(dir.path(), "   ").is_err());
     }
 
     #[test]
