@@ -1,4 +1,5 @@
-import { tutorBrett } from "../brett/seite";
+import type { PlanStand } from "../../../typen/PlanStand";
+import { tutorBrett, type BrettStrukturMeta } from "../brett/seite";
 import type { HansKachelArt } from "./frei/hansKachelBus";
 
 export type StrukturModus = "chat" | "lektion" | "mindmap" | "uebung" | "uebung_mindmap" | null;
@@ -40,6 +41,7 @@ export interface StrukturStand {
   /** Active Vault board ID and dynamic labels synced from the running lesson/exercise. */
   brettId?: string | null;
   titel?: string | null;
+  cortex?: string | null;
   kapitelAnzahl?: number | null;
   aufgabeKurz?: string | null;
 }
@@ -85,6 +87,7 @@ const LEER: StrukturStand = {
   uebernommen: {},
   brettId: null,
   titel: null,
+  cortex: null,
   kapitelAnzahl: null,
   aufgabeKurz: null,
 };
@@ -106,6 +109,7 @@ function liesGespeichert(): StrukturStand {
       uebernommen: p.uebernommen && typeof p.uebernommen === "object" ? p.uebernommen : {},
       brettId: typeof p.brettId === "string" ? p.brettId : null,
       titel: typeof p.titel === "string" ? p.titel : null,
+      cortex: typeof p.cortex === "string" ? p.cortex : null,
       kapitelAnzahl: typeof p.kapitelAnzahl === "number" ? p.kapitelAnzahl : null,
       aufgabeKurz: typeof p.aufgabeKurz === "string" ? p.aufgabeKurz : null,
     };
@@ -159,18 +163,50 @@ function melde() {
 }
 
 export function strukturKontextText(s: StrukturStand): string | null {
-  const fachTitel = s.titel?.trim() || "Optik";
-  const blattTitel = s.titel?.trim() || "Blatt 9";
-  const spalten = s.kapitelAnzahl && s.kapitelAnzahl > 0 ? s.kapitelAnzahl : 5;
+  const hatBrett = Boolean(s.brettId);
+  const fachTitel = s.titel?.trim() || (hatBrett ? "Lektion" : "Optik");
+  const blattTitel = s.titel?.trim() || (hatBrett ? "Übung" : "Blatt 9");
+  const spalten = s.kapitelAnzahl && s.kapitelAnzahl > 0 ? s.kapitelAnzahl : hatBrett ? 1 : 5;
   if (s.modus === "lektion") return `Lektion · ${fachTitel} · Spalte ${s.kapitelIdx + 1}/${spalten}`;
   if (s.modus === "mindmap") return `Lektion · ${fachTitel} · Übersichts-Whiteboard`;
   if (s.modus === "uebung") {
     if (s.aufgabeIdx === 0) return `Übung · ${blattTitel} · Spalte 1 (Theorie)`;
-    const nr = s.aufgabeKurz?.trim() || (s.aufgabeIdx === 1 ? "1a" : s.aufgabeIdx === 2 ? "1b" : "2");
+    const nr = s.aufgabeKurz?.trim() || (hatBrett ? String(s.aufgabeIdx) : s.aufgabeIdx === 1 ? "1a" : s.aufgabeIdx === 2 ? "1b" : "2");
     return `Übung · ${blattTitel} · Lösungsblatt (Aufg. ${nr})`;
   }
   if (s.modus === "uebung_mindmap") return `Übung · ${blattTitel} · Abschluss-Whiteboard`;
   return null;
+}
+
+/** Maps a real Vault lesson or exercise plan to StrukturArbeitsflaeche state and opens it. */
+export function oeffneStrukturFuerPlan(
+  brettId: string,
+  titel: string,
+  p: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null,
+  cortex?: string | null,
+  meta?: BrettStrukturMeta | null,
+): boolean {
+  if (!p || (p.ablauf !== "lektion" && p.ablauf !== "uebung")) return false;
+  const schritte = Array.isArray(p.schritte) ? p.schritte : [];
+  const aktIdx = schritte.findIndex((s) => s.stand === "aktuell");
+  if (p.ablauf === "lektion") {
+    strukturBus.oeffne("lektion", {
+      brettId,
+      titel,
+      cortex: cortex ?? meta?.cortex ?? null,
+      kapitelIdx: meta?.kapitelIdx ?? Math.max(0, aktIdx),
+    });
+    return true;
+  }
+  const startTheorie = meta?.theorieZuerst ?? (aktIdx < 0 && (p.theorie?.length ?? 0) > 0);
+  const aufgabeIdx = meta?.aufgabeIdx ?? (startTheorie ? 0 : aktIdx >= 0 ? aktIdx + 1 : 1);
+  strukturBus.oeffne("uebung", {
+    brettId,
+    titel,
+    cortex: cortex ?? meta?.cortex ?? null,
+    aufgabeIdx,
+  });
+  return true;
 }
 
 /**
@@ -210,6 +246,7 @@ export const strukturBus = {
   setzeKontext(daten: {
     brettId?: string | null;
     titel?: string | null;
+    cortex?: string | null;
     kapitelAnzahl?: number | null;
     aufgabeKurz?: string | null;
   }) {
@@ -217,12 +254,14 @@ export const strukturBus = {
       ...stand,
       brettId: daten.brettId !== undefined ? daten.brettId : stand.brettId,
       titel: daten.titel !== undefined ? daten.titel : stand.titel,
+      cortex: daten.cortex !== undefined ? daten.cortex : stand.cortex,
       kapitelAnzahl: daten.kapitelAnzahl !== undefined ? daten.kapitelAnzahl : stand.kapitelAnzahl,
       aufgabeKurz: daten.aufgabeKurz !== undefined ? daten.aufgabeKurz : stand.aufgabeKurz,
     };
     if (
       naechster.brettId === stand.brettId &&
       naechster.titel === stand.titel &&
+      naechster.cortex === stand.cortex &&
       naechster.kapitelAnzahl === stand.kapitelAnzahl &&
       naechster.aufgabeKurz === stand.aufgabeKurz
     ) {
@@ -231,13 +270,29 @@ export const strukturBus = {
     stand = naechster;
     melde();
   },
-  oeffne(modus: Exclude<StrukturModus, null>, opts?: { kapitelIdx?: number; aufgabeIdx?: number; pdfOffen?: boolean }) {
+  oeffne(
+    modus: Exclude<StrukturModus, null>,
+    opts?: {
+      kapitelIdx?: number;
+      aufgabeIdx?: number;
+      pdfOffen?: boolean;
+      brettId?: string | null;
+      titel?: string | null;
+      cortex?: string | null;
+    },
+  ) {
+    const wechselBrett = opts?.brettId !== undefined && opts.brettId !== stand.brettId;
     stand = {
       ...stand,
       modus,
-      kapitelIdx: opts?.kapitelIdx ?? (modus === stand.modus ? stand.kapitelIdx : 0),
-      aufgabeIdx: opts?.aufgabeIdx ?? (modus === stand.modus ? stand.aufgabeIdx : 0),
+      kapitelIdx: opts?.kapitelIdx ?? (modus === stand.modus && !wechselBrett ? stand.kapitelIdx : 0),
+      aufgabeIdx: opts?.aufgabeIdx ?? (modus === stand.modus && !wechselBrett ? stand.aufgabeIdx : 0),
       pdfOffen: opts?.pdfOffen ?? false,
+      brettId: opts?.brettId !== undefined ? opts.brettId : stand.brettId,
+      titel: opts?.titel !== undefined ? opts.titel : wechselBrett ? null : stand.titel,
+      cortex: opts?.cortex !== undefined ? opts.cortex : wechselBrett ? null : stand.cortex,
+      kapitelAnzahl: wechselBrett ? null : stand.kapitelAnzahl,
+      aufgabeKurz: wechselBrett ? null : stand.aufgabeKurz,
     };
     melde();
   },
@@ -338,11 +393,33 @@ export const strukturBus = {
   schliesse() {
     wbZeichnungen = {};
     speichereWbZeichnungen(wbZeichnungen);
-    if (stand.modus === null && !stand.pausiert) {
+    const warLeer =
+      stand.modus === null &&
+      !stand.pausiert &&
+      !stand.brettId &&
+      !stand.titel &&
+      !stand.cortex &&
+      stand.kapitelAnzahl === null &&
+      stand.aufgabeKurz === null;
+    stand = { ...LEER };
+    if (warLeer) {
       speichereStand(LEER);
       return;
     }
-    stand = { ...LEER };
     melde();
   },
 };
+
+// Keep StrukturArbeitsflaeche in sync when an entry point opens a lesson, exercise, or free whiteboard via tutorBrett.
+if (typeof tutorBrett?.abonniere === "function") {
+  tutorBrett.abonniere(() => {
+    const b = tutorBrett.zustand();
+    const meta = typeof tutorBrett.meta === "function" ? tutorBrett.meta() : null;
+    if (!b || !meta) return;
+    if (meta.ablauf === "frei") {
+      strukturBus.schliesse();
+      return;
+    }
+    oeffneStrukturFuerPlan(b.brett, b.titel, { ablauf: meta.ablauf, schritte: [] }, null, meta);
+  });
+}

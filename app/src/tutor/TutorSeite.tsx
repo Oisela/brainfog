@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
 import { chat } from "../brett/chat";
-import { lektionFenster, usePlanStand } from "../brett/lektion";
+import { lektionApi, lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
@@ -20,7 +20,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
-import { strukturBus } from "./strukturBus";
+import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
 /** Before the tutor sent a board: an empty plane, nothing is saved yet. */
@@ -104,11 +104,41 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   // A lesson or exercise has its overview at the very top; free mode has its dots in the tutor window (0.7, A5).
   const plan = usePlanStand(brett?.brett ?? null);
+  const istStrukturPlan = Boolean(brett && plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung"));
+  useLayoutEffect(() => {
+    if (!brett) return;
+    if (plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung")) {
+      if (struktur.modus === null || struktur.brettId !== brett.brett) {
+        oeffneStrukturFuerPlan(brett.brett, brett.titel, plan, cortex, tutorBrett.meta());
+      }
+    } else if (plan?.ablauf === "frei" && struktur.modus !== null && struktur.brettId === brett.brett) {
+      strukturBus.schliesse();
+    }
+  }, [brett?.brett, brett?.titel, plan, cortex, struktur.modus, struktur.brettId]);
+  // Switching from a structured board to a free whiteboard opened without explicit meta exits StrukturArbeitsflaeche.
+  useEffect(() => {
+    if (!brett || struktur.modus === null || !struktur.brettId || struktur.brettId === brett.brett || plan || tutorBrett.meta()) return;
+    let aktiv = true;
+    lektionApi
+      .stand(brett.brett)
+      .then((p) => {
+        if (!aktiv || tutorBrett.zustand()?.brett !== brett.brett) return;
+        if (!p || p.ablauf === "frei") strukturBus.schliesse();
+      })
+      .catch(() => {
+        if (aktiv && tutorBrett.zustand()?.brett === brett.brett) strukturBus.schliesse();
+      });
+    return () => {
+      aktiv = false;
+    };
+  }, [brett?.brett, struktur.modus, struktur.brettId, plan]);
+
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
-  if (struktur.modus !== null) {
+  // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
+  if (struktur.modus !== null || istStrukturPlan) {
     return (
       <section className="tutor-whiteboard" aria-label="Strukturierter Tutor">
-        <StrukturArbeitsflaeche stand={struktur} />
+        {struktur.modus !== null && <StrukturArbeitsflaeche stand={struktur} />}
       </section>
     );
   }
