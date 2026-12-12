@@ -4310,3 +4310,44 @@ fn vorbereiten_with_theory_first_requires_final_text_plan() {
     let p = plan_fuer(&v, &w, PLAN).unwrap();
     assert!(!p.schritte.is_empty());
 }
+
+#[test]
+fn plan_fuer_accepts_theory_first_solution_and_logs_concrete_error_on_invalid_input() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let antwort_theorie = "Titel: Blatt 3 Ideales Gas\n\
+        1. Aufgabe 1: Zustandsgleichung\n   - a) Druck berechnen\n\n\
+        Aufgabe 1: T = 300 K; Theorie: Skriptum S. 12\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"Aufgabe 1\", \"art\": \"gegeben\", \"titel\": \"Gegeben\", \"zeilen\": [\
+          {\"art\": \"satz\", \"text\": \"Ideales Gas nach Skriptum\", \"schicht\": \"ansatz\", \
+           \"skript\": {\"quelle\": \"StatPhys/Skript.pdf\", \"seite\": 12}},\
+          {\"art\": \"formel\", \"formel\": \"$pV = Nk_B T$ (ideales Gas)\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"Aufgabe 1\", \"teil\": \"a) Druck berechnen\", \"art\": \"schritt\", \"titel\": \"Auflösen\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$$p = \\\\frac{Nk_B T}{V}$$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let p = plan_fuer(&v, &w, antwort_theorie).unwrap();
+    assert_eq!(p.loesung.as_ref().unwrap().abschnitte.len(), 2);
+
+    let antwort_kaputt = "Titel: Blatt 3 Ideales Gas\n\
+        1. Aufgabe 1: Zustandsgleichung\n\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"schritt\", \"titel\": \"Auflösen\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"p = NkT/V\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let err = plan_fuer(&v, &w, antwort_kaputt).unwrap_err().to_string();
+    assert!(
+        err.contains("Aufgabe 1") && err.contains("genau eine Formel"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+    let log = crate::applog::letzte(&v, 5);
+    assert!(
+        log.iter().any(|z| z.contains("Übung vorbereiten")
+            && z.contains("Aufgabe 1")
+            && z.contains("genau eine Formel")),
+        "{log:?}"
+    );
+}
