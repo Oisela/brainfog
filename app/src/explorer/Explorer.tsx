@@ -676,10 +676,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <SymbolBild name="oeffnen" /> Öffnen
         </button>
         <hr />
-        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); })}>
           <SymbolBild name="buch" /> Lektion erstellen
         </button>
-        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> Übung erstellen
         </button>
         {d.art && d.art in ARTEN && (
@@ -720,7 +720,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const art = endung(datei.pfad);
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
     const kurz = art === "pdf";
-    // At the open file of a Cortex (0.7, A5): the window of the lesson on the tutor page, this file ticked.
+    // At the open file of a Cortex (VR1821): stay in Dateien while preparing; Go/Los switches to Tutor.
     const lektion = datei.cortex && (
       <button
         type="button"
@@ -729,14 +729,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         title="Lektion daraus"
         onClick={() => {
           lektionFenster.oeffne({ datei: datei.kennung });
-          geheZu("tutor");
         }}
       >
         <SymbolBild name="buch" />
         {!kurz && "Lektion"}
       </button>
     );
-    // Beside it the exercise (0.7, A7): the window of the exercise, this file the sheet.
+    // Beside it the exercise (0.7, A7): stay in Dateien while preparing; Go/Los switches to Tutor.
     const uebung = datei.cortex && (
       <button
         type="button"
@@ -745,7 +744,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         title="Übung daraus"
         onClick={() => {
           lektionFenster.oeffne({ datei: datei.kennung, uebung: true });
-          geheZu("tutor");
         }}
       >
         {/* The bar of a PDF has the pen as a tool already. */}

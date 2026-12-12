@@ -4181,3 +4181,20 @@ fn theory_first_exercise_starts_with_task_1_and_concise_question_without_mc_meas
         "expected concise task-1 entry question for theory_first exercise: {start}"
     );
 }
+
+/// VR1821: „Erst Theorie“ reminds the tutor to still emit the numbered plan as text after building
+/// the `erklaer_bauen` / `drehbuch_schreiben` tiles, and `plan_fuer` parses that plan cleanly.
+#[test]
+fn vorbereiten_with_theory_first_requires_final_text_plan() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let vor = vorbereiten(&v, &w).unwrap();
+    assert!(vor.plan.is_some());
+    assert!(
+        vor.auftrag.contains("nummerierten Plan") && vor.auftrag.contains("als Text aus"),
+        "{}",
+        vor.auftrag
+    );
+    let p = plan_fuer(&v, &w, PLAN).unwrap();
+    assert!(!p.schritte.is_empty());
+}

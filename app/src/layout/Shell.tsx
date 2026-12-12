@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
+import { useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
 import { meldeAnsicht } from "./messung";
@@ -121,16 +121,6 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => void vorbereitungZurueck(), []);
   // BG1: a frame on a board that still waits for „Start“ comes back too.
   useEffect(() => void halten.zurueck(), []);
-  // LP1: the lesson window brought back (from the header or by an error) shows on the Tutor page.
-  useEffect(
-    () =>
-      lektionFenster.abonniere(() => {
-        const wo = lektionFenster.gezeigt();
-        if (wo && !wo.uebung)
-          setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" }));
-      }),
-    [],
-  );
 
   // The tree of notes shows every subject as a folder. The order comes from the core; read again
   // when the view changes, because a priority may have moved it.

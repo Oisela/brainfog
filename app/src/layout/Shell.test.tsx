@@ -359,6 +359,25 @@ describe("address #einstellungen/<seite>", () => {
     vi.mocked(listen).mockImplementation(async () => () => {});
   });
 
+  it("stays in Dateien when opening a lesson or exercise window until Go is clicked (VR1821)", async () => {
+    lektionFenster.leere();
+    try {
+      await zeige();
+      await klick("Dateien");
+      expect(ansicht()).toBe("dateien");
+
+      await act(async () => void lektionFenster.oeffne({ datei: "D1", cortex: "T3" }));
+      expect(ansicht()).toBe("dateien");
+      await act(async () => lektionFenster.schliesse());
+
+      await act(async () => void lektionFenster.oeffne({ datei: "D1", cortex: "T3", uebung: true }));
+      expect(ansicht()).toBe("dateien");
+      await act(async () => lektionFenster.schliesse());
+    } finally {
+      lektionFenster.leere();
+    }
+  });
+
   it("places button.fokus-ende after <Buehne> in DOM order and above PDF/toolbar layers (#1740)", async () => {
     await zeige();
     for (const zielOrt of ["Tutor", "Dateien"] as const) {

@@ -154,6 +154,48 @@ pub async fn tutor_lektion_vorbereiten(
     r
 }
 
+/// VR1821: like `tutor_uebung::vorbereitungsrunde`, retries once if a preparation turn still came
+/// back empty (e.g. on the subscription CLI), keeps LE1 section-fallback intact, and reports the
+/// concrete stop reason on a remaining failure.
+async fn lektion_vorbereitungsrunde<
+    F: std::future::Future<Output = Result<FreiErgebnis, String>>,
+>(
+    vault: &Vault,
+    wunsch: &LektionWunsch,
+    abschnitte: Option<&str>,
+    auftrag: String,
+    frage: impl Fn(String) -> F,
+) -> Result<(FreiErgebnis, LektionPlan, Option<String>), String> {
+    let leer = |r: &FreiErgebnis| matches!(r.text.trim(), "" | FREI_OHNE_ANTWORT);
+    let mut antwort = frage(auftrag).await?;
+    let mut grund = antwort.stop_grund.clone();
+    if leer(&antwort) {
+        antwort = frage(
+            "Gib jetzt den Lektionsplan zu den gelesenen Quellen im angeforderten Format als reinen Text aus."
+                .into(),
+        )
+        .await?;
+        grund = antwort.stop_grund.clone().or(grund);
+    }
+    // L13 (#1136): a run whose `result` line came empty gets the stand-in sentence; for the plan
+    // that is an empty answer, not one in another shape.
+    let text = if antwort.text == FREI_OHNE_ANTWORT {
+        ""
+    } else {
+        antwort.text.as_str()
+    };
+    let (plan, hinweis) =
+        plan::plan_der_vorbereitung(vault, text, wunsch, abschnitte).map_err(|e| {
+            if let Some(g) = grund.as_deref() {
+                lern_core::applog::schreibe(vault, "Lektion vorbereiten", g);
+                format!("{e} ({g})")
+            } else {
+                e.to_string()
+            }
+        })?;
+    Ok((antwort, plan, hinweis))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -198,26 +240,21 @@ async fn lektion_vorbereiten(
         })
         .ok()
     });
-    let runde = frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Vorbereiten,
-    );
-    let antwort = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
-    // L13 (#1136): a run whose `result` line came empty gets the stand-in sentence; for the plan
-    // that is an empty answer, not one in another shape.
-    let text = if antwort.text == FREI_OHNE_ANTWORT {
-        ""
-    } else {
-        antwort.text.as_str()
-    };
-    let (plan, hinweis) = plan::plan_der_vorbereitung(&vault, text, &wunsch, v.plan.as_deref())
-        .map_err(|e| e.to_string())?;
+    let runde =
+        lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, |auftrag| {
+            frage_runde(
+                app.clone(),
+                state.clone(),
+                &tutor,
+                auftrag,
+                kontext.clone(),
+                kanal.clone(),
+                false,
+                Zweck::Vorbereiten,
+            )
+        });
+    let (antwort, plan, hinweis) =
+        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
     if let Some(h) = hinweis {
         // In the app log: a release build has no console to show it.
         lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);
@@ -1429,6 +1466,7 @@ mod tests {
             abgelehnt: false,
             kosten_usd: 0.0,
             meldung: lern_core::modellmeldung::melde("test", "normal", None),
+            stop_grund: None,
         };
         lauf_frage.ende(&v, &Ok(ergebnis.clone()));
         let offene = offene_vorbereitungen(&v, prozess(), jetzt).unwrap();
@@ -1576,5 +1614,56 @@ mod tests {
             .all(|o| o.id != drop_id));
         lauf_beenden(&bg_id);
         lauf_beenden(&lektion_id);
+    }
+
+    #[tokio::test]
+    async fn lektion_vorbereitungsrunde_retries_empty_and_reports_stop_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "cortex": null,
+            "quellen": [],
+            "was": "Elektrostatik",
+            "stil": { "sprache": "normal", "naehe": "genau", "genauigkeit": "normal" }
+        }))
+        .unwrap();
+
+        // Empty first answer retries once and parses the returned lesson plan.
+        let texte = std::cell::RefCell::new(
+            ["", "Titel: Elektrostatik\n1. Gaußsches Gesetz\n   - Fluss"].into_iter(),
+        );
+        let (_, plan, _) = lektion_vorbereitungsrunde(&vault, &wunsch, None, "Plan".into(), |_| {
+            std::future::ready(Ok(FreiErgebnis {
+                text: texte.borrow_mut().next().unwrap().into(),
+                abgelehnt: false,
+                kosten_usd: 0.0,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(plan.titel, "Elektrostatik");
+        assert_eq!(plan.schritte.len(), 1);
+
+        // Both attempts empty: error carries the concrete stop reason instead of a blind empty message.
+        let err = lektion_vorbereitungsrunde(&vault, &wunsch, None, "Plan".into(), |_| {
+            std::future::ready(Ok(FreiErgebnis {
+                text: String::new(),
+                abgelehnt: false,
+                kosten_usd: 0.0,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: Some("stop_reason: end_turn; 3 Runden".into()),
+            }))
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("end_turn"), "{err}");
     }
 }

@@ -23,6 +23,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.34 (12. Dezember 2026)
+
+Struktur-Arbeitsfläche für echte Übungen & Lektionen, fachliches Messen, Tutor-Engines, Design-System und 0.9-Kernfundament (Linux und Windows, `#373`–`#385`).
+
+### Neu
+- **Struktur-Arbeitsfläche (`#383`):** Echte Übungen & Lektionen öffnen über alle Einstiegswege direkt in der `StrukturArbeitsflaeche`, inkl. „Weiter“/Enter in Lektionen und intakter Ansatz-Sperre.
+- **Messen mit Prüffragen (`#381`):** MC und Feynman-Check stellen echte fachliche Prüffragen statt Selbsteinschätzung und Wortzähl-Dummy.
+- **Tutor-Engines (`#373`):** Ein Zeiger, Einsetzen, Zeigen, Regler und „Weniger Bewegung“ (`E1`–`E8`).
+- **Design-System & Fokus-Pause (`#380`):** Einheitliches Design-System (`DESIGN.md`), Fokus-Pause im Pomodoro und kompakte Cortex-Kopfzeile.
+- **Im Hintergrund:** Kernfundament für `0.9` — Dateien-Sortieren (`D1`, `#374`), Podcasts (`A1`, `#375`), Sync-v2 mit Transport-Backends (`Y1`, `Y2`, `#376`, `#377`), Mündliche Prüfung (`P3`, `#378`) und Altprüfungs-Import (`#379`).
+
+### Behoben
+- **App-Feedback (`#384`):** Feedback-Fenster über Dialogen und Bild-only mit 2× Enter, Wochenplan-Link zu To-dos, stabilerer Übungs-Generator, Drive-Abgleich im AppImage ohne OpenSSL-Konflikt.
+- **Release (`#385`):** Veraltete Brücke nach `lernplattform-releases` entfernt.
+
 ## v0.8.33 (11. Dezember 2026)
 
 Cortex-Werkstatt, 21 Kachel-Vorlagen, Farbthema „Optik“ und große Auto-Test-Bugfix-Runde (Linux und Windows, `#322`–`#371`).

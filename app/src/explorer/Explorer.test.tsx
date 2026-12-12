@@ -207,7 +207,7 @@ describe("Explorer", () => {
     expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
-  it("starts a lesson at a file of a Cortex: the window on the tutor page, this file ticked (0.7, A5, test point 1)", async () => {
+  it("starts a lesson or exercise from an open file in Dateien without jumping to Tutor (VR1821)", async () => {
     const a = api();
     const b = await a.baum("a");
     b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, cortex: "T3" } : d));
@@ -232,10 +232,11 @@ describe("Explorer", () => {
     expect(knopf("Übung daraus")).toBeTruthy();
     await klick(knopf("Lektion daraus"));
     expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf" });
-    expect(geheZu).toHaveBeenCalledWith("tutor");
+    expect(geheZu).not.toHaveBeenCalled();
     // Beside it the exercise, this file the sheet (0.7, A7, test point 31).
     await klick(knopf("Übung daraus"));
     expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", uebung: true });
+    expect(geheZu).not.toHaveBeenCalled();
     lektionFenster.schliesse();
   });
 
@@ -1306,5 +1307,44 @@ describe("Explorer", () => {
     } finally {
       window.removeEventListener("keydown", fensterEsc);
     }
+  });
+
+  it("stays in Dateien when starting a lesson or exercise via right-click context menu (VR1821)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, cortex: "T3" } : d));
+    const geheZu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <Explorer api={a} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick(knopf("T3"));
+
+    const menueKnopf = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+        b.textContent?.includes(text),
+      )!;
+
+    await act(async () => {
+      knopf("Blatt 5.pdf").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    await klick(menueKnopf("Übung erstellen"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", cortex: "T3", uebung: true });
+    expect(geheZu).not.toHaveBeenCalled();
+    lektionFenster.schliesse();
+
+    await act(async () => {
+      knopf("Blatt 5.pdf").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    await klick(menueKnopf("Lektion erstellen"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", cortex: "T3" });
+    expect(geheZu).not.toHaveBeenCalled();
+    lektionFenster.schliesse();
   });
 });
