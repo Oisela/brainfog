@@ -82,7 +82,7 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
-  it("supports the fast Feynman-Modus tab inside MessenFenster", async () => {
+  it("Feynman-Modus checks factual content via backend instead of counting words or faking MC answers", async () => {
     let a = "";
     act(() => {
       a = lektionFenster.oeffne({});
@@ -95,15 +95,104 @@ describe("Messen (NO7)", () => {
       b.textContent?.includes("Feynman-Modus"),
     )!;
     act(() => feynmanTab.click());
-    expect(fenster()!.querySelector('[data-testid="messen-feynman"]')).not.toBeNull();
-    const stimmeBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.textContent?.includes("Per Stimme erklären"),
+    const box = fenster()!.querySelector('[data-testid="messen-feynman"]')!;
+    expect(box).not.toBeNull();
+
+    // Only concrete domain checkpoints from the measurement are shown (no generic filler items).
+    const items = [...box.querySelectorAll(".messen-check-item")];
+    expect(items).toHaveLength(1);
+    expect(items[0].textContent).toContain("Wo entsteht das Bild?");
+    expect(box.textContent).not.toContain("Grundidee & physikalische Bedeutung");
+    expect(box.textContent).not.toContain("Wichtigste Formel, Größen & Einheiten");
+
+    // Real dictation button is present; no hardcoded Brewster-angle demo text is injected.
+    expect(box.querySelector('[data-testid="diktat-knopf"]')).not.toBeNull();
+
+    // Typing > 20 filler words MUST NOT mark checkpoints green on word count alone!
+    const feld = box.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!;
+    const setzeText = (wert: string) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+      desc.set!.call(feld, wert);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() =>
+      setzeText(
+        "Ich bin mir absolut sicher dass ich alles verstanden habe und wirklich überhaupt keine Lücken mehr bei diesen ganzen Grundlagen vorhanden sind heute.",
+      ),
+    );
+    expect(box.querySelectorAll(".messen-check-item.z-ok")).toHaveLength(0);
+
+    // Content check via backend returns `fehlt` for filler text and shows concrete follow-up.
+    const pruefungFehlt = {
+      punkte: [
+        {
+          frage: "aufgabe:L#s-1",
+          stand: "fehlt" as const,
+          rueckmeldung: "Der Bildort hinter der Sammellinse wurde noch nicht erklärt.",
+          nachfrage: "Auf welcher Seite der Sammellinse entsteht das reelle Bild?",
+        },
+      ],
+      zusammenfassung: "0 von 1 Prüfpunkten sitzen, 1 noch ergänzen.",
+      mit_ki: true,
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_feynman_pruefen" ? Promise.resolve(pruefungFehlt) : new Promise(() => {}),
+    );
+    const pruefenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Inhaltlich prüfen"),
     )!;
-    act(() => stimmeBtn.click());
+    await act(async () => pruefenBtn.click());
+    expect(invoke).toHaveBeenCalledWith(
+      "tutor_messen_feynman_pruefen",
+      expect.objectContaining({
+        thema: "01THEMA",
+        themaTitel: "Linsen",
+        punkte: [
+          expect.objectContaining({
+            id: "aufgabe:L#s-1",
+            frage: "Wo entsteht das Bild?",
+          }),
+        ],
+      }),
+    );
+    expect(box.querySelectorAll(".messen-check-item.z-fehlt")).toHaveLength(1);
+    expect(box.textContent).toContain("Auf welcher Seite der Sammellinse entsteht das reelle Bild?");
+
+    // Now the learner answers concisely with the actual domain fact (< 16 words!) and submits.
+    act(() => setzeText("Das reelle Bild entsteht hinter der Linse."));
+    const pruefungOk = {
+      punkte: [
+        {
+          frage: "aufgabe:L#s-1",
+          stand: "gekonnt" as const,
+          rueckmeldung: "Korrekt: das reelle Bild liegt hinter der Linse.",
+        },
+      ],
+      zusammenfassung: "Alle 1 fachlichen Prüfpunkte sitzen inhaltlich.",
+      mit_ki: true,
+    };
+    const ergebnis = {
+      fragen: [{ frage: "aufgabe:L#s-1", richtig: true, loesung: "Hinter der Linse." }],
+      fehlt: [],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) => {
+      if (befehl === "tutor_messen_feynman_pruefen") return Promise.resolve(pruefungOk);
+      if (befehl === "tutor_messen_feynman_abgeben") return Promise.resolve(ergebnis);
+      return new Promise(() => {});
+    });
     const abgebenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
       b.textContent?.includes("Auswerten"),
     )!;
-    expect(abgebenBtn.disabled).toBe(false);
+    await act(async () => abgebenBtn.click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_feynman_abgeben", {
+      id: "01FEYN",
+      thema: "01THEMA",
+      erklaerung: "Das reelle Bild entsteht hinter der Linse.",
+      pruefung: pruefungOk,
+    });
+    expect(invoke).not.toHaveBeenCalledWith("tutor_messen_abgeben", expect.anything());
+    expect(fenster()).toBeNull();
     act(() => messen.weg(a));
   });
 });

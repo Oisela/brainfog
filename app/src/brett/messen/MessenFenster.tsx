@@ -1,67 +1,29 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../design/Dialog";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
+import { DiktatKnopf } from "../../sprache/DiktatKnopf";
 import { Text } from "../karten";
-import { messen, type OffeneMessung } from "./messen";
+import { feynmanPunkteAus, messen, messenApi, type OffeneMessung } from "./messen";
 import type { EinstufungsAntwort } from "../../../../typen/EinstufungsAntwort";
 import type { EinstufungsFrage } from "../../../../typen/EinstufungsFrage";
+import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
+import type { FeynmanStand } from "../../../../typen/FeynmanStand";
 import "./messen.css";
 
 type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string }>;
 type MessenModus = "mc" | "feynman";
+type PunktAnzeige = "ok" | "frage" | "fehlt" | "offen";
 
 const BUCHSTABEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 const beantwortet = (f: EinstufungsFrage, a: Antworten[string] | undefined) =>
   f.eingabe ? !!a?.eingabe?.trim() : (a?.gewaehlt?.length ?? 0) > 0;
 
-interface FeynmanPunkt {
-  titel: string;
-  unterfrage: string;
-}
-
-function extrahiereFeynmanPunkte(o: OffeneMessung): FeynmanPunkt[] {
-  const thema = o.messung.thema.titel || "diesem Thema";
-  const ausFragen = o.messung.fragen
-    .map((f) => ({
-      titel: f.frage.replace(/\?$/, "").trim(),
-      unterfrage: `Welche konkrete Bedingung oder Formel gilt bei „${f.frage.replace(/\?$/, "").trim().slice(0, 46)}“?`,
-    }))
-    .filter((x) => x.titel.length > 0);
-
-  const ergaenzung: FeynmanPunkt[] = [
-    {
-      titel: `Grundidee & physikalische Bedeutung von „${thema}“`,
-      unterfrage: `Was passiert anschaulich im Versuch, wenn du den Hauptparameter veränderst?`,
-    },
-    {
-      titel: `Wichtigste Formel, Größen & Einheiten`,
-      unterfrage: `Wie hängen die beteiligten Größen in der Zielformel zusammen?`,
-    },
-    {
-      titel: `Typischer Anwendungsfall / Grenzfall`,
-      unterfrage: `Woran erkennst du in einer Aufgabe sofort, dass dieser Ansatz greift?`,
-    },
-  ];
-  return [...ausFragen, ...ergaenzung].slice(0, 3);
-}
-
-function fasseZusammen(text: string, thema: string, woerter: number): string[] {
-  const sauber = text.trim();
-  if (!sauber) return [];
-  const saetze = sauber
-    .split(/[.!?]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 4);
-  const punkte: string[] = [];
-  if (saetze[0]) punkte.push(`Kern verstanden: ${saetze[0].slice(0, 110)}${saetze[0].length > 110 ? " …" : ""}`);
-  if (woerter >= 12) punkte.push(`Grundidee zu „${thema}“ sitzt (kann in den Kacheln kurz bleiben).`);
-  if (/unsicher|herleitung|formel|nicht sicher|vergessen/i.test(sauber) || woerter < 16) {
-    punkte.push("Offener Punkt erkannt: Formale Herleitung / Detail-Bedingung wird gezielt vertieft.");
-  } else {
-    punkte.push("Alle 3 Vorwissen-Punkte abgedeckt — direkt bereit für Anwendung.");
-  }
-  return punkte;
+function anzeigeFuer(stand: FeynmanStand | undefined): PunktAnzeige {
+  if (stand === "gekonnt") return "ok";
+  if (stand === "teilweise") return "frage";
+  if (stand === "fehlt") return "fehlt";
+  return "offen";
 }
 
 function Frage({
@@ -151,31 +113,52 @@ function Fenster({ o }: { o: OffeneMessung }) {
   const [modus, setModus] = useState<MessenModus>("mc");
   const [antworten, setAntworten] = useState<Antworten>({});
   const [feynmanText, setFeynmanText] = useState("");
-  const [feynmanHoert, setFeynmanHoert] = useState(false);
-  const [unterantworten, setUnterantworten] = useState<Record<number, string>>({});
+  const [unterantworten, setUnterantworten] = useState<Record<string, string>>({});
+  const [pruefung, setPruefung] = useState<FeynmanPruefung | null>(null);
+  const [gepruefterText, setGepruefterText] = useState<string>("");
+  const [prueft, setPrueft] = useState(false);
   const [g5Verbunden, setG5Verbunden] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [sendet, setSendet] = useState(false);
+  const feldRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const feynmanPunkte = useMemo(() => extrahiereFeynmanPunkte(o), [o]);
-  const mcFertig = o.messung.fragen.every((f) => beantwortet(f, antworten[f.id]));
-  const woerter = feynmanText.trim() ? feynmanText.trim().split(/\s+/).length : 0;
-  const g5Aktiv = g5Verbunden || (modus === "mc" && mcFertig) || (modus === "feynman" && woerter >= 12);
-  const zusammenfassung = useMemo(
-    () => fasseZusammen(feynmanText, o.messung.thema.titel, woerter),
-    [feynmanText, o.messung.thema.titel, woerter],
-  );
+  const feynmanPunkte = useMemo(() => feynmanPunkteAus(o.messung.fragen), [o.messung.fragen]);
+  const mcFertig = o.messung.fragen.length > 0 && o.messung.fragen.every((f) => beantwortet(f, antworten[f.id]));
+  const gesamtText = useMemo(() => {
+    const zusatz = Object.values(unterantworten)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" ");
+    return [feynmanText.trim(), zusatz].filter(Boolean).join(" ").trim();
+  }, [feynmanText, unterantworten]);
 
-  // Per-point status on the left: covered (✓), needs follow-up (?) or open (○)
-  const punktStand = (idx: number): "ok" | "frage" | "offen" => {
-    if (woerter === 0) return "offen";
-    if (idx === 0) return woerter >= 5 ? "ok" : "frage";
-    if (idx === 1) return woerter >= 12 ? "ok" : "frage";
-    // Point 3 shows a follow-up sub-question if uncertainty was voiced and not answered yet
-    const unsicher = /unsicher|herleitung|nicht sicher|vergessen/i.test(feynmanText);
-    if (unterantworten[idx]?.trim()) return "ok";
-    if (unsicher || woerter < 22) return "frage";
-    return "ok";
+  const g5Aktiv =
+    g5Verbunden ||
+    (modus === "mc" && mcFertig) ||
+    (modus === "feynman" && !!pruefung && pruefung.punkte.some((p) => p.stand === "gekonnt"));
+
+  const urteilFuer = (frageId: string) => pruefung?.punkte.find((u) => u.frage === frageId);
+
+  const pruefeInhaltlich = async (): Promise<FeynmanPruefung | null> => {
+    if (!gesamtText) return null;
+    setPrueft(true);
+    setFehler(null);
+    try {
+      const r = await messenApi.feynmanPruefen(
+        o.messung.thema.id,
+        o.messung.thema.titel,
+        feynmanPunkte,
+        gesamtText,
+      );
+      setPruefung(r);
+      setGepruefterText(gesamtText);
+      return r;
+    } catch (e) {
+      setFehler(String(e));
+      return null;
+    } finally {
+      setPrueft(false);
+    }
   };
 
   const abgebenMc = async () => {
@@ -192,23 +175,17 @@ function Fenster({ o }: { o: OffeneMessung }) {
   };
 
   const abgebenFeynman = async () => {
-    const gesamtText = `${feynmanText.trim()} ${Object.values(unterantworten).join(" ")}`.trim();
     if (!gesamtText) return;
     setSendet(true);
     setFehler(null);
-    setG5Verbunden(true);
-    const sicher = gesamtText.split(/\s+/).length >= 16;
-    const liste: EinstufungsAntwort[] = o.messung.fragen.map((f) => {
-      if (f.eingabe) return { frage: f.id, eingabe: gesamtText };
-      const ziel = sicher
-        ? f.richtig.length > 0
-          ? f.richtig
-          : [f.optionen[f.optionen.length - 1]?.index ?? 0]
-        : [f.optionen[Math.min(1, Math.max(0, f.optionen.length - 1))]?.index ?? 0];
-      return { frage: f.id, gewaehlt: ziel };
-    });
     try {
-      await messen.abgeben(o.key, liste);
+      const aktuell = pruefung && gepruefterText === gesamtText ? pruefung : await pruefeInhaltlich();
+      if (!aktuell) {
+        setSendet(false);
+        return;
+      }
+      setG5Verbunden(true);
+      await messen.abgebenFeynman(o.key, gesamtText, aktuell);
     } catch (e) {
       setFehler(String(e));
       setSendet(false);
@@ -226,7 +203,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
         <div className="messen-kopf-links">
           <h2>Messen</h2>
           <p className="messen-untertitel">
-            {o.messung.thema.titel}: kurz prüfen, was schon sitzt — aktualisiert dein Gehirn (G5) &amp; passt die Kacheln an.
+            {o.messung.thema.titel}: kurz fachlich prüfen, was schon sitzt — aktualisiert dein Gehirn (G5) &amp; passt die Kacheln an.
           </p>
         </div>
         <div className="messen-kopf-rechts">
@@ -294,31 +271,35 @@ function Fenster({ o }: { o: OffeneMessung }) {
         </>
       ) : (
         <div className="messen-feynman-split" data-testid="messen-feynman">
-          {/* Left: Prerequisite checklist with live checkmarks + nested sub-questions when uncertain */}
+          {/* Left: Concrete domain checkpoints from this exercise/lesson + factual feedback & follow-up */}
           <div className="messen-feynman-links">
-            <strong className="messen-spalten-titel">Vorwissen-Punkte (Haken &amp; Unterfragen)</strong>
+            <strong className="messen-spalten-titel">Fachliche Prüfpunkte</strong>
             <ol className="messen-feynman-checkliste">
-              {feynmanPunkte.map((p, idx) => {
-                const st = punktStand(idx);
+              {o.messung.fragen.map((f, idx) => {
+                const u = urteilFuer(f.id);
+                const st = anzeigeFuer(u?.stand);
                 return (
-                  <li key={idx} className={`messen-check-item z-${st}`}>
+                  <li key={f.id} className={`messen-check-item z-${st}`}>
                     <div className="messen-check-zeile">
                       <span className={`messen-haken z-${st}`} aria-hidden="true">
-                        {st === "ok" ? "✓" : st === "frage" ? "?" : idx + 1}
+                        {st === "ok" ? "✓" : st === "frage" ? "?" : st === "fehlt" ? "✗" : idx + 1}
                       </span>
-                      <span className="messen-check-text">{p.titel}</span>
+                      <span className="messen-check-text">
+                        <Text text={f.frage} />
+                      </span>
                     </div>
-                    {st === "frage" && (
+                    {u && <p className="messen-check-hinweis">{u.rueckmeldung}</p>}
+                    {u && u.stand !== "gekonnt" && u.nachfrage && (
                       <div className="messen-unterfrage">
-                        <span className="messen-unterfrage-label">↳ Unterfrage (optional): {p.unterfrage}</span>
+                        <span className="messen-unterfrage-label">↳ Nachfrage: {u.nachfrage}</span>
                         <input
                           type="text"
                           className="messen-unterfrage-feld"
-                          aria-label={`Unterfrage zu Punkt ${idx + 1}`}
-                          placeholder="Kurz ergänzen (oder offen lassen) …"
-                          value={unterantworten[idx] ?? ""}
+                          aria-label={`Nachfrage zu Punkt ${idx + 1}`}
+                          placeholder="Konkret ergänzen …"
+                          value={unterantworten[f.id] ?? ""}
                           onChange={(e) =>
-                            setUnterantworten((alt) => ({ ...alt, [idx]: e.target.value }))
+                            setUnterantworten((alt) => ({ ...alt, [f.id]: e.target.value }))
                           }
                         />
                       </div>
@@ -329,55 +310,52 @@ function Fenster({ o }: { o: OffeneMessung }) {
             </ol>
           </div>
 
-          {/* Right: Speak/type freely + distilled live summary */}
+          {/* Right: Speak/type freely + factual evaluation */}
           <div className="messen-feynman-rechts">
             <div className="messen-feynman-werkzeuge">
-              <strong className="messen-spalten-titel">Erklären (Stimme oder Text)</strong>
-              <button
-                type="button"
-                className={`messen-stimme-knopf${feynmanHoert ? " aktiv" : ""}`}
-                aria-pressed={feynmanHoert}
-                onClick={() => {
-                  setFeynmanHoert((an) => {
-                    const neu = !an;
-                    if (neu && !feynmanText.trim()) {
-                      setFeynmanText(
-                        `Bei ${o.messung.thema.titel} weiß ich, dass reflektierter und gebrochener Strahl bei 90 Grad stehen und p-Polarisation verschwindet. Bei der genauen Herleitung mit Snellius bin ich noch etwas unsicher.`,
-                      );
-                    }
-                    return neu;
-                  });
-                }}
-              >
-                {feynmanHoert ? "■ Aufnahme stoppen" : "🎙 Per Stimme erklären"}
-              </button>
+              <strong className="messen-spalten-titel">In eigenen Worten erklären</strong>
+              <DiktatKnopf
+                onText={(t) => setFeynmanText((alt) => (alt.trim() ? `${alt.trim()} ${t}` : t))}
+                ziel={() => feldRef.current}
+                deaktiviert={sendet || prueft}
+              />
             </div>
 
             <textarea
+              ref={feldRef}
               className="messen-feynman-feld"
               rows={4}
               aria-label="Deine Feynman-Erklärung"
-              placeholder="Sprich frei drauf los oder tippe kurz in eigenen Worten — links setzen sich die Haken automatisch …"
+              placeholder="Erkläre kurz die konkreten Konzepte links in eigenen Worten (Formeln, Bedingungen, Zusammenhänge) …"
               value={feynmanText}
               onChange={(e) => setFeynmanText(e.target.value)}
             />
 
             <div className="messen-zusammenfassung" aria-live="polite">
               <div className="messen-zusammenfassung-kopf">
-                <strong>Zusammenfassung (erkannt)</strong>
+                <strong>Inhaltliche Auswertung</strong>
                 <span className="messen-woerter">
-                  {woerter > 0 ? `${woerter} Wörter` : "Wartet auf Erklärung"}
+                  {prueft
+                    ? "Prüfe inhaltlich …"
+                    : pruefung
+                      ? pruefung.mit_ki
+                        ? "KI-Prüfung"
+                        : "Nicht bewertet (ohne KI)"
+                      : "Noch nicht geprüft"}
                 </span>
               </div>
-              {zusammenfassung.length > 0 ? (
-                <ul>
-                  {zusammenfassung.map((z, i) => (
-                    <li key={i}>{z}</li>
-                  ))}
-                </ul>
+              {pruefung ? (
+                <>
+                  <p>{pruefung.zusammenfassung}</p>
+                  <ul>
+                    {pruefung.punkte.map((p) => (
+                      <li key={p.frage}>{p.rueckmeldung}</li>
+                    ))}
+                  </ul>
+                </>
               ) : (
                 <p className="gedaempft">
-                  Sobald du sprichst oder schreibst, fasst der Tutor hier kurz zusammen, was schon sitzt — kein rohes Transkript-Chaos.
+                  Klicke auf „Inhaltlich prüfen“ oder direkt auf „Auswerten &amp; mit G5 verbinden“, um deine Erklärung fachlich gegen die Prüfpunkte abzugleichen.
                 </p>
               )}
             </div>
@@ -386,8 +364,15 @@ function Fenster({ o }: { o: OffeneMessung }) {
             <div className="messen-fuss">
               <button
                 type="button"
+                disabled={!gesamtText || prueft || sendet}
+                onClick={() => void pruefeInhaltlich()}
+              >
+                Inhaltlich prüfen
+              </button>
+              <button
+                type="button"
                 className="primaer"
-                disabled={!feynmanText.trim() || sendet}
+                disabled={!gesamtText || prueft || sendet}
                 onClick={() => void abgebenFeynman()}
               >
                 Auswerten &amp; mit G5 verbinden
