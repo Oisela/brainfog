@@ -89,8 +89,11 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
 
   const [auftrag, setAuftrag] = useState<AssemblerAuftrag>({
     themaId: FAECHER_THEMEN[0].id,
+    freiesThema: "",
     modus: "lektion",
     modell: "claude-sonnet",
+    redemenge: "normal",
+    skriptumDatei: "",
     wunsch: "Erkläre den Brewster-Winkel an der Grenzfläche mit Polarisation und Herleitung von tan(θ_B)",
     tiefe: "auto",
     skriptum: "auto",

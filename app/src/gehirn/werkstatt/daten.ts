@@ -14,6 +14,7 @@ export type ModellId =
   | "gpt";
 export type TiefeWahl = "auto" | "knapp" | "standard" | "ausfuehrlich";
 export type SkriptumWahl = "auto" | "unter" | "genau" | "ueber";
+export type RedemengeWahl = "knapp" | "normal" | "ausfuehrlich";
 export type FuehrungsGrad = "worked_example" | "fading" | "kompakt";
 
 export interface GedaechtnisInfo {
@@ -1413,8 +1414,13 @@ export function berechneFuehrungsGrad(thema: CortexThemaStand): {
 
 export interface AssemblerAuftrag {
   themaId: string;
+  freiesThema?: string;
   modus: Exclude<Modus, "alle">;
   modell: Exclude<ModellId, "alle">;
+  modellKey?: string;
+  modellName?: string;
+  redemenge?: RedemengeWahl;
+  skriptumDatei?: string;
   wunsch: string;
   tiefe?: TiefeWahl;
   skriptum?: SkriptumWahl;
@@ -1447,6 +1453,16 @@ export interface AssembledBriefing {
 
 const schaetzeTokens = (texte: string[]) => Math.max(40, Math.round(texte.join(" ").length / 4));
 
+const normalisiereFach = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
 /** Deterministic Cortex Assembler: builds the compact, task-specific Tutor briefing from all layers. */
 export function assembleCortexBriefing(
   auftrag: AssemblerAuftrag,
@@ -1454,16 +1470,30 @@ export function assembleCortexBriefing(
   katalog: readonly VorlageGrundtyp[],
   themen: readonly CortexThemaStand[],
 ): AssembledBriefing {
-  const thema = themen.find((t) => t.id === auftrag.themaId) ?? themen[0];
+  const basisThema = themen.find((t) => t.id === auftrag.themaId) ?? themen[0];
+  const freiesThema = auftrag.freiesThema?.trim();
+  const gewaehltesSkript = auftrag.skriptumDatei?.trim();
+  const thema: CortexThemaStand = {
+    ...basisThema,
+    titel: freiesThema || basisThema.titel,
+    hauptskript: gewaehltesSkript || basisThema.hauptskript,
+  };
   const aktiv = bausteine.filter((b) => b.aktiv);
 
+  const fachNorm = normalisiereFach(thema.fachName);
+  const fachIdNorm = normalisiereFach(thema.fachId);
   const passtModus = (b: DeltaBaustein) => b.modus === "alle" || b.modus === auftrag.modus;
   const passtModell = (b: DeltaBaustein) =>
     b.modell === "alle" || b.modell === auftrag.modell || auftrag.modell.startsWith(`${b.modell}-`);
+  const passtFach = (b: DeltaBaustein) => {
+    if (!b.fach) return false;
+    const bNorm = normalisiereFach(b.fach);
+    return b.fach === thema.fachId || bNorm === fachIdNorm || fachNorm.includes(bNorm);
+  };
 
   const gold = aktiv.filter((b) => b.ebene === "gold" && passtModus(b));
   const modus = aktiv.filter((b) => b.ebene === "modus" && passtModus(b));
-  const fach = aktiv.filter((b) => b.ebene === "fach" && b.fach === thema.fachId && passtModus(b));
+  const fach = aktiv.filter((b) => b.ebene === "fach" && passtFach(b) && passtModus(b));
   const persoenlich = aktiv.filter((b) => b.ebene === "persoenlich" && passtModus(b));
   const modell = aktiv.filter((b) => b.ebene === "modell" && passtModell(b) && passtModus(b));
 
