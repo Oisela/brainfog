@@ -1518,4 +1518,12 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
     abschlussBus.leere();
   });
+
+  it("erlaubt horizontales Scrollen breiter KaTeX-Matrizen im Given/Lösungsblatt ohne Abschneiden (#1909)", () => {
+    const sfCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    const lbCss = readFileSync(resolve(__dirname, "../brett/kacheln/loesungsblatt.css"), "utf8");
+    expect(sfCss).toMatch(/\.sf-lb-kachel\s+\.lb-zeile\s*\{[^}]*minmax\(0,\s*max-content\)/s);
+    expect(sfCss).toMatch(/\.sf-lb-kachel\s+\.lb-scroll[\s\S]*?\.sf-lb-kachel\s+\.lb-satz[\s\S]*?\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+    expect(lbCss).toMatch(/\.lb-satz\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+  });
 });

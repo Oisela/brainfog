@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { alleBlaetter, type Blatt } from "../api";
 import { fristWort } from "../ansichten/blatt-darstellung";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
-import { lektionApi, lektionFenster, plan, planWeiter } from "../brett/lektion";
+import { halteBrett, lektionApi, lektionFenster, plan, planWeiter } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { uebungApi } from "../brett/uebung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
@@ -54,6 +54,8 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
 
 /** Opens a board on the page Tutor as it was left: lesson/exercise boards open in StrukturArbeitsflaeche, free boards in BrettFenster. */
 export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null) {
+  const vorher = tutorBrett.zustand?.()?.brett;
+  if (vorher && vorher !== id) halteBrett?.(vorher);
   const s = await whiteboardOeffnen(id);
   tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
   await freiSteuerung.frisch();
@@ -84,6 +86,8 @@ async function springeInUebung(b: Blatt, signal: AbortSignal) {
   const p = planAusBlatt(b);
   if (!p) throw new Error("Die Aufgaben des Blatts haben keine Nummern wie 1a oder 2.");
   const begonnen = await uebungApi.go({ cortex: null, blatt: quelle.datei.kennung, aufgaben: p.aufgaben, theorie_zuerst: false, selbst: true, pruefung: b.id }, p.plan, null);
+  const vorher = tutorBrett.zustand?.()?.brett;
+  if (vorher && vorher !== begonnen.kopf.id) halteBrett?.(vorher);
   tutorBrett.setze({ art: "brett", brett: begonnen.kopf.id, titel: begonnen.kopf.titel });
   strukturBus.oeffne("uebung", { brettId: begonnen.kopf.id, titel: begonnen.kopf.titel, cortex: b.fach ?? null, aufgabeIdx: 1 });
   await freiSteuerung.frisch();

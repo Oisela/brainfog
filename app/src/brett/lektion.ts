@@ -869,19 +869,26 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   // A step without a section goes dot by dot with the model: `abschnitt` would skip its open parts.
   if (a.punkt !== null && !ab) {
     const st = await lektionApi.stand(brett);
-    if (st?.schritte[a.punkt]?.teile.some((t) => t.stand === "kommend")) return "modell";
+    if (st?.schritte[a.punkt]?.teile.some((t) => t.stand === "kommend")) {
+      chat.setze({ satz: null });
+      return "modell";
+    }
   }
   const s = await lektionApi.abschnitt(brett);
   // Hans leaves the tile: the whiteboard has one mouse (Für H5, item 1).
   sende(a.tafel, [{ maus: false }]);
   if (s === null) {
     abspiele.delete(brett);
+    chat.setze({ satz: null });
     return "ende";
   }
   Object.assign(a, { punkt: s, zeile: 0, tafel: null });
   const neu = abschnittVon(a);
   await plan.lies(brett);
-  if (!neu) return "nochmal";
+  if (!neu) {
+    chat.setze({ satz: null });
+    return "nochmal";
+  }
   a.tafel = neu.tafel;
   await lege(brett, neu.tafel, api, s);
   spieleKachel(a);
@@ -910,6 +917,7 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
     }
     sende(a.tafel, [{ maus: false }]);
     Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    chat.setze({ satz: null });
     return "modell";
   }
   const s = await invoke<number | null>("tutor_uebung_theorie_abschnitt", { brett });
@@ -919,6 +927,7 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
   await plan.lies(brett);
   if (!neu) {
     Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    chat.setze({ satz: null });
     return "modell";
   }
   a.tafel = neu.tafel;
