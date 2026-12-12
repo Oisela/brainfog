@@ -114,6 +114,8 @@ export class FreiSteuerung {
     // Only pause the whiteboard when a block is actually playing; without one there is nothing to pause (#1700).
     const dazwischen = spielt !== null;
     if (dazwischen) chat.setze({ angehalten: true });
+    // #1928: clear any stale Drehbuch sentence when starting a fresh turn so new messages stay at the bottom.
+    else if (chat.zustand().satz) chat.setze({ satz: null });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;
     let fehler: string | null = null;
@@ -195,9 +197,13 @@ export class FreiSteuerung {
       const a = await this.api.vorbereiten(id, frage, kontext);
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
+      // #1925: avoid duplicate "Fertig:" bubble if lade() already pulled the finished turn from the backend.
+      const fertigFrage = frage.startsWith("Fertig: ") ? frage : `Fertig: ${frage}`;
+      const letzte = this.z.stand?.verlauf.at(-1);
+      const schonDa = letzte?.frage === fertigFrage && letzte?.antwort === a.text;
       this.setze({
         hintergrund: this.naechsterHintergrund(),
-        stand: dazu(`Fertig: ${frage}`, a.text),
+        stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text),
         karten: a.karten,
         vorhaben: [...this.z.vorhaben, ...a.vorhaben],
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),

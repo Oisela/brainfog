@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { tutorBrett } from "../../brett/seite";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { EchteKachelVorschau } from "../../gehirn/werkstatt/EchteKachelVorschau";
 import { strukturBus } from "../strukturBus";
@@ -329,10 +330,11 @@ function EchteTutorMaus({
  */
 export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; kontext?: string }) {
   const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+  const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
   const aktiveLektion = strukturStand.modus === "lektion" || strukturStand.modus === "mindmap";
   const aktiveUebung = strukturStand.modus === "uebung" || strukturStand.modus === "uebung_mindmap";
   const strukturAktiv = aktiveLektion || aktiveUebung;
-  const istEchtesBrett = kontext === "tutor" && Boolean(strukturStand.brettId);
+  const istEchtesBrett = kontext === "tutor" && Boolean(strukturStand.brettId || aktBrett?.brett);
   const kontextLabel =
     stand.kontextLabel ?? (kontext === "tutor" && strukturAktiv ? (aktiveLektion ? "Lektion" : "Übung") : undefined);
 

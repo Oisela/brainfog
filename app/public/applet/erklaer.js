@@ -384,9 +384,14 @@
     // "zeiger" is the mouse alone: its tip just below the place, so it covers nothing it points at.
     m.spitze = { x: r.x + Math.min(r.b * 0.4, 60), y: r.y + r.h + 6 };
     if (m.art === "kreis") {
-      // A rounded frame around the outline with air all round, so no line cuts an exponent or a
-      // root. It starts and ends at the middle of its lower side: there the mouse stops, below the place.
-      var x0 = r.x - 6, y0 = r.y - 6, x1 = r.x + r.b + 6, y1 = r.y + r.h + 6;
+      // A rounded frame around the outline with air all round, clamped inside the tile inset (#1928)
+      // so the 2.6 px stroke is never clipped at the iframe edges.
+      var pad = 3;
+      var breite = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
+      var hoehe = Math.max(document.documentElement.clientHeight, document.documentElement.scrollHeight);
+      var x0 = Math.max(pad, r.x - 6), y0 = Math.max(pad, r.y - 6);
+      var x1 = breite > x0 + pad + 4 ? Math.min(breite - pad, r.x + r.b + 6) : r.x + r.b + 6;
+      var y1 = hoehe > y0 + pad + 4 ? Math.min(hoehe - pad, r.y + r.h + 6) : r.y + r.h + 6;
       var q = Math.min(10, (x1 - x0) / 2, (y1 - y0) / 2), cx = (x0 + x1) / 2;
       var bogen = " A" + q + "," + q + " 0 0 1 ";
       var d = "M" + cx + "," + y1 + " H" + (x0 + q) + bogen + x0 + "," + (y1 - q) + " V" + (y0 + q) + bogen + (x0 + q) + "," + y0;
@@ -707,7 +712,13 @@
     zeile.append(titel, input, ausgabe);
     leiste.appendChild(zeile);
     if (typeof window.renderMathInElement === "function") {
-      window.renderMathInElement(titel, { delimiters: [{ left: "$", right: "$", display: false }], throwOnError: false });
+      window.renderMathInElement(titel, {
+        delimiters: [{ left: "$", right: "$", display: false }],
+        trust: function (ctx) {
+          return ctx.command === "\\htmlClass" && /^(neu|t-[a-z0-9-]+)$/.test(ctx.class || "");
+        },
+        throwOnError: false,
+      });
     }
     regler[name] = { von: von, bis: bis, schritt: schritt, einheit: o.einheit ? String(o.einheit) : "", fn: fn, input: input, ausgabe: ausgabe, zeile: zeile, k: imSchritt };
     input.addEventListener("input", function () {

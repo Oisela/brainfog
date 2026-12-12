@@ -186,4 +186,13 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(tutorCss).not.toContain("minmax(min(100%, 10rem), 1fr)");
     expect(tutorCss.match(/grid-template-columns:\s*minmax\(min\(100%, 6rem\), 1fr\) auto;/g)).toHaveLength(3);
   });
+
+  it("caps Tutor column and sidebar width below 1000 px so StrukturArbeitsflaeche is never crushed at 800 × 900 px (#1919)", () => {
+    const reiterCss = lies("../layout/reiter-links.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+    // At <= 1000 px, even if a stored --hans-spalte (e.g. 440px) is set, the grid caps Tutor width so >= 360px remain for the workspace.
+    expect(reiterCss).toMatch(/@media\s*\(max-width:\s*1000px\)/);
+    expect(reiterCss).toMatch(/min\(var\(--hans-spalte/);
+    expect(hansCss).toMatch(/@media\s*\(max-width:\s*1000px\)/);
+  });
 });

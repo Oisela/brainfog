@@ -86,9 +86,60 @@ export function formelFehler(quelle: string, anzeige: boolean): string | null {
 export const vergleiche = (quelle: string): string =>
   quelle.replace(/<=>/g, "\\Leftrightarrow ").replace(/<=/g, "\\le ").replace(/>=/g, "\\ge ");
 
+/**
+ * Unwraps untrusted `\htmlClass{cls}{body}` to `body` while keeping classes allowed by `vertrauen`
+ * so KaTeX never prints raw `\htmlClass` macros in lesson or exercise formulas (#1927).
+ */
+export function bereinigeHtmlClass(quelle: string, vertrauen: Vertrauen): string {
+  const MARKE_PREFIX = "\\htmlClass{";
+  if (!quelle.includes(MARKE_PREFIX)) return quelle;
+  const gruppe = (s: string, start: number): number => {
+    if (s[start] !== "{") return -1;
+    let tiefe = 0;
+    for (let i = start; i < s.length; i++) {
+      if (s[i] === "\\") {
+        i++;
+      } else if (s[i] === "{") {
+        tiefe++;
+      } else if (s[i] === "}" && --tiefe === 0) {
+        return i;
+      }
+    }
+    return -1;
+  };
+  let aus = "";
+  let i = 0;
+  while (i < quelle.length) {
+    const pos = quelle.indexOf(MARKE_PREFIX, i);
+    if (pos < 0) {
+      aus += quelle.slice(i);
+      break;
+    }
+    aus += quelle.slice(i, pos);
+    const clsStart = pos + MARKE_PREFIX.length - 1;
+    const clsEnd = gruppe(quelle, clsStart);
+    if (clsEnd < 0) {
+      aus += quelle.slice(pos);
+      break;
+    }
+    let bodyStart = clsEnd + 1;
+    while (bodyStart < quelle.length && /\s/.test(quelle[bodyStart])) bodyStart++;
+    const bodyEnd = gruppe(quelle, bodyStart);
+    if (bodyEnd < 0) {
+      aus += quelle.slice(pos);
+      break;
+    }
+    const cls = quelle.slice(clsStart + 1, clsEnd);
+    const body = bereinigeHtmlClass(quelle.slice(bodyStart + 1, bodyEnd), vertrauen);
+    aus += TRAUT[vertrauen](cls) ? `\\htmlClass{${cls}}{${body}}` : body;
+    i = bodyEnd + 1;
+  }
+  return aus;
+}
+
 function renderFormelNeu(quelle: string, anzeige: boolean, vertrauen: Vertrauen): string {
   try {
-    return katex.renderToString(vergleiche(quelle), katexOptionen(anzeige, false, vertrauen));
+    return katex.renderToString(bereinigeHtmlClass(vergleiche(quelle), vertrauen), katexOptionen(anzeige, false, vertrauen));
   } catch {
     // throwOnError:false covers parse errors; this catches the rest (e.g. too many
     // macro expansions) so a bad formula never takes the view down.

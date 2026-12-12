@@ -2043,4 +2043,322 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
     abschlussBus.leere();
   });
+
+  it("rendert alle brett_block-Elemente (rechnung, formel, kasten, graph inkl. Regler) in 1 · Theorie und im Übersichts-Whiteboard (#1921)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-1921",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          theorie: [{ titel: "Oszillator-Grundlagen", stand: "kommend", teile: [] }],
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1921",
+          titel: "Mechanik Blatt 7",
+          cortex: "Mechanik",
+          elemente: [
+            {
+              id: "el-r1",
+              art: "rechnung",
+              wer: "tutor",
+              x: 0,
+              y: 0,
+              b: 40,
+              titel: "Bewegungsgleichung",
+              zeilen: [
+                { links: "$m \\ddot{x}$", zeichen: "=", rechts: "$-k x$", warum: "Hooke" },
+                { links: "$\\omega_0$", zeichen: "=", rechts: "$\\sqrt{k/m}$" },
+              ],
+            },
+            {
+              id: "el-f1",
+              art: "formel",
+              wer: "tutor",
+              x: 0,
+              y: 12,
+              formel: "$E = \\frac{1}{2} k A^2$",
+            },
+            {
+              id: "el-k1",
+              art: "kasten",
+              wer: "tutor",
+              x: 0,
+              y: 20,
+              b: 30,
+              h: 10,
+              titel: "Energieerhaltung",
+            },
+            {
+              id: "el-k1-txt",
+              art: "text",
+              wer: "tutor",
+              x: 2,
+              y: 23,
+              text: "Summe aus kinetischer und potentieller Energie bleibt konstant.",
+            },
+            {
+              id: "el-g1",
+              art: "graph",
+              wer: "tutor",
+              x: 0,
+              y: 34,
+              b: 40,
+              h: 24,
+              titel: "Auslenkung x(t)",
+              variable: "t",
+              x_achse: { von: 0, bis: 10, name: "t", einheit: "s" },
+              y_achse: { von: -2, bis: 2, name: "x", einheit: "m" },
+              funktionen: [{ ausdruck: "A * cos(t)", name: "x(t)" }],
+              regler: [{ name: "A", von: 0.5, bis: 2, wert: 1, schritt: 0.1 }],
+            },
+          ],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "wb_verlauf") return [];
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-1921", titel: "Mechanik Blatt 7" });
+    strukturBus.oeffne("uebung", { brettId: "B-1921", titel: "Mechanik Blatt 7", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Bewegungsgleichung");
+    expect(host.textContent).toContain("Hooke");
+    expect(host.textContent).toContain("Energieerhaltung");
+    expect(host.textContent).toContain("Summe aus kinetischer und potentieller Energie");
+    expect(host.textContent).toContain("Auslenkung x(t)");
+    expect(host.querySelector('[data-id="el-f1"]')).not.toBeNull();
+    expect(host.querySelector('[data-id="el-g1"] input[type="range"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Auf Abruf");
+
+    // Auch im Übersichts-Whiteboard (Spalte Links) sichtbar
+    await act(async () => {
+      strukturBus.oeffne("uebung_mindmap", { brettId: "B-1921", aufgabeIdx: 0 });
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    const links = host.querySelector('[data-testid="wb-spalte-links"]')!;
+    expect(links.textContent).toContain("Bewegungsgleichung");
+    expect(links.textContent).toContain("Energieerhaltung");
+    expect(links.textContent).toContain("Auslenkung x(t)");
+    expect(links.querySelector('[data-id="el-g1"] input[type="range"]')).not.toBeNull();
+  });
+
+  it("lädt neue erklaer_bauen-Kachel bei wb_nebenkachel/brett_lege-Race live nach ohne auf [Auf Abruf] hängen zu bleiben (#1922)", async () => {
+    vi.useFakeTimers();
+    try {
+      let brettLesenAufrufe = 0;
+      let verlauf: Record<string, unknown>[] = [];
+      let elemente: Record<string, unknown>[] = [];
+
+      vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+        const args = rawArgs as Record<string, unknown> | undefined;
+        if (cmd === "tutor_lektion_stand") {
+          return {
+            plan: "P-1922",
+            ablauf: "uebung",
+            fertig: false,
+            selbst: true,
+            theorie: [{ titel: "Hamilton-Funktion", stand: "kommend", teile: [] }],
+            schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+          };
+        }
+        if (cmd === "wb_verlauf") return verlauf;
+        if (cmd === "brett_lesen") {
+          brettLesenAufrufe++;
+          return {
+            id: "B-1922",
+            titel: "Mechanik Blatt 8",
+            elemente,
+            fremde: [],
+            verbindungen: [],
+            schritte: [],
+            gemeldet: [],
+          };
+        }
+        if (cmd === "tafel_quelle" && args?.id === "TAFEL-LIVE-1922") {
+          return {
+            tafel: { id: "TAFEL-LIVE-1922", titel: "Hamilton-Formalismus", geruest: 1 },
+            html: "<div data-schritt='1'>H = T + V</div>",
+            dateien: {},
+          };
+        }
+        if (cmd === "erklaer_proben_offen") return [];
+        return null;
+      });
+
+      tutorBrett.setze({ art: "brett", brett: "B-1922", titel: "Mechanik Blatt 8" });
+      strukturBus.oeffne("uebung", { brettId: "B-1922", titel: "Mechanik Blatt 8", aufgabeIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(host.textContent).toContain("Auf Abruf");
+
+      // Race: wb_nebenkachel landet zuerst im Verlauf, während brett_lesen beim ersten Lesen noch alt (leer) ist!
+      verlauf = [
+        { art: "wb_nebenkachel", plan: "P-1922", schritt: 0, kachel: "el-live-1", sorte: "vertiefung", nummer: "a1" },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Kurz darauf ist brett_lege im Board-Stand angekommen — Nachladen muss die Kachel automatisch live anzeigen!
+      elemente = [{ id: "el-live-1", art: "tafel", wer: "tutor", ziel: "TAFEL-LIVE-1922", x: 0, y: 0, b: 96, h: 54 }];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(brettLesenAufrufe).toBeGreaterThanOrEqual(3);
+      expect(host.querySelector('.brett-erklaer[data-id="el-live-1"]')).not.toBeNull();
+      expect(host.textContent).not.toContain("Auf Abruf");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stimmt Live-Iframe-Höhe in StrukturArbeitsflaeche auf die 540-px-Probe-Nutzfläche ab (#1923)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-1923",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1923",
+          titel: "Optik",
+          elemente: [{ id: "el-p1", art: "tafel", wer: "tutor", ziel: "TAFEL-P1", x: 0, y: 0, b: 96, h: 54 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "wb_verlauf") return [];
+      if (cmd === "tafel_quelle" && args?.id === "TAFEL-P1") {
+        return {
+          tafel: { id: "TAFEL-P1", titel: "Wellenpaket", geruest: 1 },
+          html: "<div data-schritt='1'>Welle</div>",
+          dateien: {},
+        };
+      }
+      if (cmd === "erklaer_proben_offen") return [];
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-1923", titel: "Optik" });
+    strukturBus.oeffne("uebung", { brettId: "B-1923", titel: "Optik", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const kachelEl = host.querySelector<HTMLElement>('.brett-erklaer[data-id="el-p1"]')!;
+    expect(kachelEl).not.toBeNull();
+    // 540 px innere Nutzfläche + 2 px Rahmen = mind. 542 px statt 460 px (458 px Nutzhöhe)
+    expect(Number.parseInt(kachelEl.style.height, 10)).toBeGreaterThanOrEqual(542);
+
+    const sfCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    expect(sfCss).toMatch(/\.sf-kachel-box\s+\.brett-el\.brett-karte\s*\{[^}]*height:\s*54[2-9]px;/s);
+  });
+
+  it("verhindert Demo-Folien in manueller Tafel bei echter Übung, bereinigt a1/[a1]/a1-Köpfe und dedupliziert Fertig:-Blasen (#1925)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-1925",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          theorie: [{ titel: "a1", stand: "kommend", teile: [] }],
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1925",
+          titel: "Thermodynamik Blatt 2",
+          elemente: [{ id: "el-a1", art: "tafel", wer: "tutor", ziel: "TAFEL-A1", x: 0, y: 0, b: 96, h: 54 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "wb_verlauf") {
+        return [{ art: "wb_nebenkachel", plan: "P-1925", schritt: 0, kachel: "el-a1", sorte: "vertiefung", nummer: "a1", text: "a1" }];
+      }
+      if (cmd === "tafel_quelle" && args?.id === "TAFEL-A1") {
+        return {
+          tafel: { id: "TAFEL-A1", titel: "Carnot-Kreisprozess", geruest: 1 },
+          html: "<div data-schritt='1'>Wirkungsgrad</div>",
+          dateien: {},
+        };
+      }
+      if (cmd === "erklaer_proben_offen") return [];
+      return null;
+    });
+
+    // 1. Manuelle Tafel zeigt bei offenem echtem tutorBrett (auch ohne strukturBus.brettId) NIE Brewster-Demos
+    tutorBrett.setze({ art: "brett", brett: "B-1925", titel: "Thermodynamik Blatt 2" });
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+    await act(async () => {
+      root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+    });
+    expect(host.textContent).not.toContain("Brewster");
+    expect(host.textContent).not.toContain("Brechung & Verlauf");
+    expect(host.querySelector('[data-testid="hans-kachel-leer"]')).not.toBeNull();
+
+    // 2. Erklärkachel-Kopf zeigt echten Titel ("Carnot-Kreisprozess") statt redundantem a1 / [a1] / a1
+    strukturBus.oeffne("uebung", { brettId: "B-1925", titel: "Thermodynamik Blatt 2", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const kopf = host.querySelector("#sf-ueb-el-a1 .sf-karte-kopf")!;
+    expect(kopf.textContent).toContain("Carnot-Kreisprozess");
+    expect(kopf.textContent).not.toMatch(/\ba1\b.*\ba1\b/i);
+  });
+
+  it("setzt den ↩ Zurück-Rücksprung-Anker beim Wechsel auf eine andere Lektion/Übung aus VERLAUF sauber zurück (#1927)", async () => {
+    strukturBus.oeffne("uebung", { brettId: "B-UEB-ALT", titel: "Mechanik Blatt 1", aufgabeIdx: 1 });
+    strukturBus.wechsleMitRuecksprung("lektion", { kapitelIdx: 0 });
+    expect(strukturBus.stand().pausiert).not.toBeNull();
+    expect(strukturBus.stand().pausiert?.brettId).toBe("B-UEB-ALT");
+
+    // Wechsel aus VERLAUF auf ein anderes Brett setzt pausiert zurück
+    strukturBus.oeffne("lektion", { brettId: "B-LEK-NEU", titel: "Elektrodynamik", kapitelIdx: 0 });
+    expect(strukturBus.stand().pausiert).toBeNull();
+  });
 });
