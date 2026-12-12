@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
-import { EchteKachelVorschau } from "../../gehirn/werkstatt/EchteKachelVorschau";
+import { EchteKachelVorschau, LiveKachelFrame } from "../../gehirn/werkstatt/EchteKachelVorschau";
 import { strukturBus } from "../strukturBus";
 import { hansKachelBus, type HansKachelEintrag, type HansKachelStand, type KachelZeigerPunkt } from "./hansKachelBus";
 import "./hans-leiste.css";
@@ -216,11 +216,11 @@ export function TafelKachelInhalt({
 }) {
   if (kachel.art === "html" && kachel.html) {
     return (
-      <iframe
+      <LiveKachelFrame
+        html={kachel.html}
+        titel={kachel.titel}
         className="hans-kachel-iframe"
-        title={kachel.titel}
-        srcDoc={kachel.html}
-        sandbox="allow-scripts"
+        autoHoehe={false}
       />
     );
   }

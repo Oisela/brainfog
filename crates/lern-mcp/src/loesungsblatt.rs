@@ -7,7 +7,7 @@
 use lern_core::bretter::uebung::{self, blatt};
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::loesungsblatt::kern::Wohin;
-use lern_core::loesungsblatt::{Anker, Fassung, Sprache};
+use lern_core::loesungsblatt::{Anker, Fassung, Schicht, Sprache};
 use lern_core::Id;
 use serde_json::{json, Value};
 
@@ -135,8 +135,13 @@ impl Werkzeuge {
         let brett = self.uebung_brett(e)?;
         let satz = e["satz"].as_str().ok_or("Fehler: `satz` fehlt.")?;
         let formel = e["formel"].as_str();
+        let ziel = uebung::AngesagtZiel {
+            zeile: id(e, "zeile")?,
+            schicht: feld::<Schicht>(e, "schicht")?,
+            bestaetigt: e["bestaetigt"].as_bool() == Some(true),
+        };
         let Some(was) = self.uebung_schreiben("zeile_angesagt", "sitzungen", &brett, w, || {
-            uebung::zeile_angesagt(&self.vault, &brett, satz, formel, jetzt())
+            uebung::zeile_angesagt_mit_ziel(&self.vault, &brett, satz, formel, ziel, jetzt())
         })?
         else {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
@@ -147,13 +152,25 @@ impl Werkzeuge {
                 .to_string(),
             uebung::Angesagt::OhneFormel => "Die Lösung steht verdeckt auf dem Blatt. Ruf \
                                              `zeile_angesagt` noch einmal mit `formel` (seine \
-                                             Zeile als `$…$`), dann vergleicht das Programm."
+                                             Zeile als `$…$`) oder mit `bestaetigt: true` (wenn \
+                                             fachlich bestätigt), dann deckt das Programm auf."
                 .to_string(),
-            uebung::Angesagt::KeinTreffer => "Seine Zeile passt zu keiner verdeckten Zeile \
-                                              dieser Teilaufgabe. Prüf, ob sie trotzdem stimmt \
-                                              (anders geschrieben oder ein anderer Weg), und sag \
-                                              es ihm ehrlich; schreib nichts aufs Blatt."
-                .to_string(),
+            uebung::Angesagt::KeinTreffer => {
+                let verdeckt = uebung::verdeckte_zeilen(&self.vault, &brett).unwrap_or_default();
+                let liste = if verdeckt.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nVerdeckte Zeilen dieser Teilaufgabe:\n{verdeckt}")
+                };
+                format!(
+                    "Seine Zeile passt nicht wörtlich zu einer verdeckten Zeile dieser \
+                     Teilaufgabe.{liste}Prüf fachlich, ob seine Antwort trotzdem mathematisch \
+                     äquivalent und richtig ist (z. B. andere Schreibweise, normierter Faktor \
+                     oder anderer Weg). Wenn ja, ruf `zeile_angesagt` mit `bestaetigt: true` \
+                     (und optional der passenden `zeile`-ID oder `schicht`) auf, um aufzudecken; \
+                     sonst sag es ihm ehrlich — schreib nichts aufs Blatt."
+                )
+            }
             uebung::Angesagt::Treffer(offen) => format!(
                 "Treffer: Diese Zeilen sind jetzt offen:\n{offen}Bestätige ihn in einem Satz; \
                  schreib nichts aufs Blatt."

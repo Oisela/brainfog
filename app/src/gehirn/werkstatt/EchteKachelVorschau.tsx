@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Text } from "../../brett/karten";
 import { mitIndex } from "./kacheln/tief";
 import { de, deTex } from "./kacheln/zahl";
@@ -32,18 +32,34 @@ const IFRAME_CSS_TOKENS = [
   "--mono",
 ];
 
-/** Wraps a live HTML tile fragment with Brainfog's active CSS tokens for sandboxed iframe rendering. */
-export function baueIframeDoc(htmlFragment: string): string {
-  let tokenCss = "";
-  if (typeof window !== "undefined" && typeof document !== "undefined") {
-    const cs = window.getComputedStyle(document.documentElement);
-    tokenCss = IFRAME_CSS_TOKENS.map((t) => {
-      const val = cs.getPropertyValue(t).trim();
-      return val ? `${t}: ${val};` : "";
-    })
-      .filter(Boolean)
-      .join(" ");
+const MIN_KACHEL_HOEHE = 200;
+const MAX_KACHEL_HOEHE = 1600;
+
+/** Reads Brainfog's active CSS tokens as inline declarations for sandboxed tile iframes. */
+export function liesIframeTokens(): string {
+  if (typeof window === "undefined" || typeof document === "undefined") return "";
+  const cs = window.getComputedStyle(document.documentElement);
+  return IFRAME_CSS_TOKENS.map((t) => {
+    const val = cs.getPropertyValue(t).trim();
+    return val ? `${t}: ${val};` : "";
+  })
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Resolves the static `/applet/kachel.html` host page URL so tiles never inherit the strict main-window CSP via `srcdoc` (#1918). */
+export function kachelFrameUrl(basis: string = typeof document !== "undefined" ? document.baseURI : ""): string {
+  try {
+    const app = new URL(import.meta.env.BASE_URL || "/", basis);
+    return new URL("applet/kachel.html", app).href;
+  } catch {
+    return "/applet/kachel.html";
   }
+}
+
+/** Wraps a live HTML tile fragment with Brainfog's active CSS tokens for standalone HTML previews. */
+export function baueIframeDoc(htmlFragment: string): string {
+  const tokenCss = liesIframeTokens();
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><style>
 :root { ${tokenCss} --line: var(--rule); --font-sans: var(--sans, system-ui, sans-serif); --font-mono: var(--mono, monospace); }
 * { box-sizing: border-box; }
@@ -53,15 +69,78 @@ button, input, select { font: inherit; color: inherit; }
 </style></head><body>${htmlFragment}</body></html>`;
 }
 
-/** Shared sandboxed live HTML tile renderer used by Admin-A/B and Live-Assembler Minitests. */
-export function LiveKachelFrame({ html, titel }: { html: string; titel: string }) {
-  const srcDoc = useMemo(() => baueIframeDoc(html), [html]);
+/**
+ * Shared sandboxed live HTML tile renderer used by Admin-A/B, Live-Assembler Minitests, and
+ * `HansKachelBuehne`. Loads `/applet/kachel.html` (instead of `srcDoc`) so inline tile scripts
+ * run under Tauri/WebKitGTK without loosening the main window's CSP (#1918), and dynamically
+ * resizes to the tile's reported height via `postMessage` when `autoHoehe` is enabled (#1920).
+ */
+export function LiveKachelFrame({
+  html,
+  titel,
+  className = "cw-ab-iframe",
+  autoHoehe = true,
+}: {
+  html: string;
+  titel: string;
+  className?: string;
+  autoHoehe?: boolean;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const bereitRef = useRef(false);
+  const [hoehe, setHoehe] = useState<number | null>(null);
+  const frameSrc = useMemo(() => kachelFrameUrl(), []);
+
+  const sendeHtml = useCallback(() => {
+    const ziel = iframeRef.current?.contentWindow;
+    if (!ziel) return;
+    ziel.postMessage(
+      {
+        typ: "kachel-html",
+        html,
+        tokens: liesIframeTokens(),
+        autoHoehe,
+      },
+      "*",
+    );
+  }, [html, autoHoehe]);
+
+  useEffect(() => {
+    setHoehe(null);
+    if (bereitRef.current) sendeHtml();
+  }, [sendeHtml]);
+
+  useEffect(() => {
+    const beiNachricht = (e: MessageEvent) => {
+      const iframe = iframeRef.current;
+      if (!iframe?.contentWindow || e.source !== iframe.contentWindow || e.origin !== "null") return;
+      const d = e.data as { typ?: unknown; hoehe?: unknown } | null;
+      if (!d || typeof d !== "object") return;
+      if (d.typ === "kachel-bereit") {
+        bereitRef.current = true;
+        sendeHtml();
+      } else if (d.typ === "kachel-hoehe" && autoHoehe && typeof d.hoehe === "number" && Number.isFinite(d.hoehe) && d.hoehe > 0) {
+        const begrenzt = Math.max(MIN_KACHEL_HOEHE, Math.min(MAX_KACHEL_HOEHE, Math.ceil(d.hoehe)));
+        setHoehe(begrenzt);
+      }
+    };
+    window.addEventListener("message", beiNachricht);
+    return () => window.removeEventListener("message", beiNachricht);
+  }, [sendeHtml, autoHoehe]);
+
   return (
     <iframe
-      className="cw-ab-iframe"
+      ref={iframeRef}
+      className={className}
       title={titel}
       sandbox="allow-scripts"
-      srcDoc={srcDoc}
+      referrerPolicy="no-referrer"
+      src={frameSrc}
+      style={autoHoehe && hoehe !== null ? { height: `${hoehe}px` } : undefined}
+      onLoad={() => {
+        bereitRef.current = true;
+        sendeHtml();
+      }}
     />
   );
 }

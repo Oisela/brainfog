@@ -215,7 +215,17 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     await render();
     expect(box.querySelector('[data-testid="hans-kachel-leer"]')).toBeNull();
     expect(box.textContent).toContain("Potentialtopf Skizze");
-    expect(box.querySelector("iframe.hans-kachel-iframe")).not.toBeNull();
+    const iframe = box.querySelector<HTMLIFrameElement>("iframe.hans-kachel-iframe")!;
+    expect(iframe).not.toBeNull();
+    expect(iframe.getAttribute("srcdoc")).toBeNull();
+    expect(iframe.getAttribute("src")).toMatch(/\/applet\/kachel\.html$/);
+    const gesendet: unknown[] = [];
+    const fakeWin = { postMessage: (m: unknown) => gesendet.push(m) } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWin, configurable: true });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: fakeWin, origin: "null", data: { typ: "kachel-bereit" } }));
+    });
+    expect(JSON.stringify(gesendet)).toContain("Psi(x)");
     localStorage.removeItem("lern.hansKachelHoehe");
     localStorage.removeItem("lern.hansKachelHoehe.v2");
   });

@@ -1627,6 +1627,20 @@ fn schrift_fuer_rahmen(pfad: &str, kopf: &mut tauri::http::HeaderMap) {
     }
 }
 
+/// Isolated CSP applied ONLY to `/applet/kachel.html` (sandboxed live HTML tile host page, #1918):
+/// allows inline scripts and styles inside that opaque-origin iframe without loosening the main
+/// window's strict `script-src`, while still blocking network, child frames, workers, and eval.
+const KACHEL_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost; style-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost; img-src data:; font-src 'self' data: tauri://localhost http://tauri.localhost; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'";
+
+fn kachel_csp_fuer_rahmen(pfad: &str, kopf: &mut tauri::http::HeaderMap) {
+    if pfad == "/applet/kachel.html" {
+        kopf.insert(
+            tauri::http::header::CONTENT_SECURITY_POLICY,
+            tauri::http::HeaderValue::from_static(KACHEL_CSP),
+        );
+    }
+}
+
 /// DT1: keeps the launcher entry of the AppImage in line with the window class, so a pinned old
 /// "Lernplattform" icon and the running Brainfog window are one icon in the taskbar. The window
 /// class is what GTK takes from the program name, the name of the running binary. Best effort:
@@ -1970,7 +1984,9 @@ pub fn run() {
             }
             let _window = fenster
                 .on_web_resource_request(|anfrage, antwort| {
-                    schrift_fuer_rahmen(anfrage.uri().path(), antwort.headers_mut())
+                    let pfad = anfrage.uri().path();
+                    schrift_fuer_rahmen(pfad, antwort.headers_mut());
+                    kachel_csp_fuer_rahmen(pfad, antwort.headers_mut());
                 })
                 .build()?;
             #[cfg(target_os = "linux")]
@@ -2651,6 +2667,47 @@ mod tests {
         assert_eq!(acao("/assets/index-pRTOSNaR.js"), None);
         assert_eq!(acao("/applet/tafel.html"), None);
         assert_eq!(acao("/assets/schriften-CWmKn5QR.css"), None);
+    }
+
+    #[test]
+    fn kachel_host_page_gets_isolated_inline_csp_only() {
+        let csp = |pfad: &str| {
+            let mut kopf = tauri::http::HeaderMap::new();
+            kopf.insert(
+                tauri::http::header::CONTENT_SECURITY_POLICY,
+                tauri::http::HeaderValue::from_static("default-src 'self'; script-src 'self'"),
+            );
+            kachel_csp_fuer_rahmen(pfad, &mut kopf);
+            kopf.get("content-security-policy")
+                .map(|v| v.to_str().unwrap().to_string())
+                .unwrap()
+        };
+        let kachel = csp("/applet/kachel.html");
+        assert!(kachel.contains("default-src 'none'"), "{kachel}");
+        assert!(kachel.contains("connect-src 'none'"), "{kachel}");
+        assert!(kachel.contains("frame-src 'none'"), "{kachel}");
+        assert!(kachel.contains("worker-src 'none'"), "{kachel}");
+        assert!(
+            kachel.contains(
+                "script-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost"
+            ),
+            "{kachel}"
+        );
+        assert!(!kachel.contains("unsafe-eval"), "{kachel}");
+
+        // Main app and other frame pages must keep their untouched strict CSP.
+        for andere in [
+            "/",
+            "/index.html",
+            "/applet/frame.html",
+            "/applet/tafel.html",
+        ] {
+            assert_eq!(
+                csp(andere),
+                "default-src 'self'; script-src 'self'",
+                "{andere}"
+            );
+        }
     }
 
     #[test]

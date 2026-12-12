@@ -3621,7 +3621,7 @@ impl LernServer {
 
     #[tool(
         name = "zeile_angesagt",
-        description = "Übung (0.8.21): Der Nutzer sagt eine Zeile der Lösung (auch Gegeben und Gesucht), `satz` wörtlich. Danach darf genau diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` `angesagt`, aufs Blatt. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Übung (0.8.21): Der Nutzer sagt eine Zeile der Lösung (auch Gegeben und Gesucht), `satz` wörtlich. Steht die Lösung verdeckt, vergleicht `formel` und deckt auf — bei mathematisch äquivalenter, anders geschriebener Antwort mit `bestaetigt: true` (optional `zeile` oder `schicht`). Sonst darf genau diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` `angesagt`, aufs Blatt. Ohne `brett` die offene Übung aus `wo_bin_ich`. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("zeile_angesagt"),
         annotations(
             title = "Zeile angesagt",
