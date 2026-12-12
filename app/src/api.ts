@@ -364,7 +364,7 @@ export interface FeedbackKontextEingabe {
   fenster?: string | null;
   /** `dunkel`. */
   darstellung?: string | null;
-  /** A comment on a feature of features.json (Bau › Features), and on one of its points. */
+  /** A comment on a feature of the former Bau › Features page; kept so older feedback still reads. */
   feature?: string | null;
   unterpunkt?: string | null;
   /** Feedback on a novelty (Bau › Neuerungen): its id in neu/neuigkeiten.ts. */

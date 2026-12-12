@@ -160,8 +160,6 @@ pub const NUR_BRUECKE: &[(&str, &str)] = &[
     ("feedback_beantworten", "Rückweg vom Nutzer zur Entwicklung, nicht zum Tutor"),
     ("ideen_liste", "Ideen für die Plattform, nicht fürs Lernen"),
     ("idee_vorschlagen", "Ideen für die Plattform, nicht fürs Lernen"),
-    ("features_liste", "Features der Plattform, nicht fürs Lernen"),
-    ("features_schreiben", "Features der Plattform, nicht fürs Lernen"),
     ("blatt_aus_pdf", "legt ein Blatt für ihn an, wenn er mit Claude.ai außerhalb der App arbeitet; in der App legt er es selbst mit „Aus PDF“ am Fach an"),
     ("handschrift", "Bildschirmfotos vom Boox für einen Tutor außerhalb der App, der auf „schau“ mitliest; in der App gibt es dafür noch keinen Weg"),
     ("buehne_bild", "Bühne für einen Tutor außerhalb der App; der Tutor der App bekommt sie mit BUEHNE-3"),

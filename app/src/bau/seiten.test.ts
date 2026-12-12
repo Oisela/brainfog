@@ -9,8 +9,8 @@ describe("Bau-Seiten", () => {
     history.replaceState(null, "", "/");
   });
 
-  it("has Stand, Neuerungen, Ideen, Feedback, Einblick and Features in order", () => {
-    expect(BAU_SEITEN.map((s) => s.titel)).toEqual(["Stand", "Neuerungen", "Ideen", "Feedback", "Einblick", "Features"]);
+  it("has Stand, Neuerungen, Ideen, Feedback and Einblick in order", () => {
+    expect(BAU_SEITEN.map((s) => s.titel)).toEqual(["Stand", "Neuerungen", "Ideen", "Feedback", "Einblick"]);
   });
 
   it("reads its own address and the old settings addresses", () => {
@@ -32,9 +32,9 @@ describe("Bau-Seiten", () => {
     expect(gemerkteBauSeite()).toBe("ideen");
   });
 
-  it("walks the six pages with the arrows", () => {
+  it("walks the five pages with the arrows", () => {
     expect(seiteFuerTaste("stand", "ArrowDown", BAU_SEITEN)).toBe("neuerungen");
-    expect(seiteFuerTaste("stand", "ArrowUp", BAU_SEITEN)).toBe("features");
-    expect(seiteFuerTaste("feedback", "End", BAU_SEITEN)).toBe("features");
+    expect(seiteFuerTaste("stand", "ArrowUp", BAU_SEITEN)).toBe("einblick");
+    expect(seiteFuerTaste("feedback", "End", BAU_SEITEN)).toBe("einblick");
   });
 });

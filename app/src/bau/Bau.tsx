@@ -4,7 +4,6 @@ import { seiteFuerTaste } from "../einstellungen/seiten";
 import { setzeKontext } from "../feedback/kontext";
 import { SeiteBau } from "./SeiteBau";
 import { SeiteEinblick } from "./SeiteEinblick";
-import { SeiteFeatures } from "./SeiteFeatures";
 import { SeiteFeedback } from "./SeiteFeedback";
 import { SeiteIdeen } from "./SeiteIdeen";
 import { SeiteNeuerungen } from "./SeiteNeuerungen";
@@ -17,7 +16,6 @@ function Inhalt({ seite }: { seite: BauSeiteId }) {
   if (seite === "ideen") return <SeiteIdeen />;
   if (seite === "feedback") return <SeiteFeedback />;
   if (seite === "einblick") return <SeiteEinblick />;
-  if (seite === "features") return <SeiteFeatures />;
   return <SeiteBau />;
 }
 
