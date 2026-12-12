@@ -1315,6 +1315,13 @@
   overflow-y: auto;
   padding: var(--s2) var(--s3);
 }
+.hans-kachel-leer {
+  margin: 0;
+  padding: var(--s3) var(--s2);
+  color: var(--muted);
+  font-size: var(--t-s);
+  line-height: 1.45;
+}
 /* Brainfog's real Tutor mouse (`brett/Zeichen.tsx` polygon) gliding smoothly across PDF ↔ Kachel */
 .hans-tutor-maus-schicht {
   position: fixed;

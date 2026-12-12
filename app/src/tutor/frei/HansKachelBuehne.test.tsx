@@ -181,4 +181,42 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
     expect(css).toMatch(/flex:\s*0\s+0\s+var\(--hans-kachel-h,\s*3[0-8]%\)/);
   });
+
+  it("shows a clean empty Tafel at ~1/3 height (never Optik demo at 65%) in a real Vault lesson/exercise until a real sketch arrives (#1894)", async () => {
+    localStorage.setItem("lern.hansKachelHoehe", "65");
+    localStorage.removeItem("lern.hansKachelHoehe.v2");
+    strukturBus.oeffne("lektion", { brettId: "B-ECHT-QM", titel: "Quantenmechanik", kapitelIdx: 0 });
+    hansKachelBus.umschalten("tutor");
+
+    const render = () =>
+      act(async () => {
+        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+      });
+    await render();
+
+    const buehne = box.querySelector<HTMLElement>('[data-testid="hans-kachel-buehne"]')!;
+    expect(buehne).not.toBeNull();
+    const prozent = Number.parseFloat(buehne.style.getPropertyValue("--hans-kachel-h"));
+    expect(prozent).toBeGreaterThanOrEqual(30);
+    expect(prozent).toBeLessThanOrEqual(38);
+    expect(box.textContent).toContain("Noch keine Tafel-Skizze");
+    expect(box.textContent).not.toContain("Brechung & Verlauf interaktiv");
+    expect(box.textContent).not.toContain("1.4");
+    expect(box.querySelector('[data-testid="hans-kachel-leer"]')).not.toBeNull();
+
+    // Once the tutor sends a real HTML sketch, it renders that sketch instead of the empty state
+    await act(async () => {
+      hansKachelBus.setzeKacheln(
+        [{ id: "T-QM-1", kurz: "Potentialtopf", titel: "Potentialtopf Skizze", art: "html", html: "<div>Psi(x)</div>" }],
+        0,
+        "tutor",
+      );
+    });
+    await render();
+    expect(box.querySelector('[data-testid="hans-kachel-leer"]')).toBeNull();
+    expect(box.textContent).toContain("Potentialtopf Skizze");
+    expect(box.querySelector("iframe.hans-kachel-iframe")).not.toBeNull();
+    localStorage.removeItem("lern.hansKachelHoehe");
+    localStorage.removeItem("lern.hansKachelHoehe.v2");
+  });
 });

@@ -12,6 +12,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { strukturBus } from "../tutor/strukturBus";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
@@ -395,6 +396,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
  */
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
+  const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   const [gemerkt, setGemerkt] = useState<{ brett: string; titel: string } | null>(null);
   const aktuellerStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
   const gemerkterStand = useSyncExternalStore(plan.abonniere, () => plan.stand(gemerkt?.brett ?? null));
@@ -414,8 +416,15 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   if (!s || !ziel || s.ablauf === "frei" || s.fertig) return null;
 
   const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
-  const i = s.schritte.findIndex((p) => p.stand === "aktuell");
-  const nichtBegonnen = i < 0;
+  const planIdx = s.schritte.findIndex((p) => p.stand === "aktuell");
+  // #1898: keep top progress chip ("Lektion X von Y") in sync with active column in StrukturArbeitsflaeche.
+  const strukturFuerLektion =
+    s.ablauf === "lektion" &&
+    (struktur.modus === "lektion" || struktur.modus === "mindmap") &&
+    struktur.brettId === ziel.brett &&
+    s.schritte.length > 0;
+  const i = strukturFuerLektion ? Math.max(0, Math.min(s.schritte.length - 1, struktur.kapitelIdx)) : planIdx;
+  const nichtBegonnen = !strukturFuerLektion && planIdx < 0;
   // SL2: away from the board the tutor waits; a turn that ended meanwhile says so, a click leads back.
   const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : nichtBegonnen ? "noch nicht begonnen" : `${i + 1} von ${s.schritte.length}`;
   const art = w.fertig && !w.wartet ? "bereit" : w.wartet || nichtBegonnen ? "wartet" : undefined;
