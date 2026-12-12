@@ -94,6 +94,13 @@ pub fn git_command() -> Command {
 /// Windows: `CREATE_NO_WINDOW`. The release app has no console, so Windows would open a
 /// console window for every console program it starts (git, claude, rclone …).
 pub fn ohne_konsole(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(pfade)) = (
+        std::env::var_os("APPDIR"),
+        std::env::var_os("LD_LIBRARY_PATH"),
+    ) {
+        host_bibliotheken(cmd, Path::new(&appdir), &pfade);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -101,6 +108,25 @@ pub fn ohne_konsole(cmd: &mut Command) -> &mut Command {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
+}
+
+// Host programs need their own ABI even when started from the mounted AppImage.
+#[cfg(target_os = "linux")]
+fn host_bibliotheken(cmd: &mut Command, appdir: &Path, pfade: &std::ffi::OsStr) {
+    if !appdir.is_absolute() {
+        return;
+    }
+    let host: Vec<_> = std::env::split_paths(pfade)
+        .filter(|p| !p.starts_with(appdir))
+        .collect();
+    if host.is_empty() {
+        cmd.env_remove("LD_LIBRARY_PATH");
+    } else {
+        cmd.env(
+            "LD_LIBRARY_PATH",
+            std::env::join_paths(host).expect("split Linux library paths"),
+        );
+    }
 }
 
 /// Runs `cmd` to completion. A missing program becomes [`GIT_FEHLT`] instead of a bare

@@ -285,7 +285,11 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     }
     let sprache = fb.sprache.as_ref().map(sprache_abschnitte).transpose()?;
 
-    let titel = if text.is_empty() || (hat_bild && text.starts_with("## ")) {
+    // Only the app's own diagnostics may lead an image-only report; a user heading stays the title.
+    let nur_diagnose = ["## Debug", "## Konsolenfehler"]
+        .iter()
+        .any(|k| text.starts_with(k));
+    let titel = if text.is_empty() || (hat_bild && nur_diagnose) {
         if !fb.anhaenge.is_empty() {
             "Bild-Feedback".to_string()
         } else {
@@ -2043,5 +2047,11 @@ mod tests {
         let doc_shot = frontmatter::read(&pfad_shot).unwrap();
         assert_eq!(doc_shot.get_str("titel"), Some("Screenshot-Feedback"));
         assert!(doc_shot.get_str("screenshot").is_some());
+
+        // A user's own heading stays the title even with a screenshot.
+        let mut eigene = fb("## Formel fehlt\n\nIn Aufgabe 2.");
+        eigene.screenshot = mit_shot.screenshot.clone();
+        let doc_eigen = frontmatter::read(&speichere(&v, &eigene).unwrap()).unwrap();
+        assert_eq!(doc_eigen.get_str("titel"), Some("## Formel fehlt"));
     }
 }

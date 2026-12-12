@@ -259,7 +259,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.erklaer_proben_offen = () => [];
     let fehlschlag: (e: unknown) => void = () => {};
     befehle.tutor_uebung_vorbereiten = () => new Promise((_ja, nein) => (fehlschlag = nein));
-    lektionFenster.oeffne({ datei: "D5", uebung: true });
+    const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
     await act(async () => root.render(<StartFenster />));
 
     await klick("Los");
@@ -268,6 +268,12 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
 
     await act(async () => fehlschlag("context_length_exceeded"));
     expect(document.body.textContent).toContain("zu lang");
+
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "abc");
+    expect(knopf("Los").disabled).toBe(true);
+    await klick("Los");
+    await act(async () => void lektionFenster.nochmal(key));
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(1);
 
     // Changing the sheet and task numbers after a failure must send the updated wish, not the stale failed one.
     await act(async () => document.querySelector<HTMLInputElement>('input[name="Blatt"]')!.click());

@@ -576,7 +576,7 @@ describe("dialog and round button", () => {
       expect(document.querySelector(".feedback")).toBeNull();
     });
 
-    it("allows image-only submit and confirms with 2x Enter (#1807)", async () => {
+    it.each(["Textfeld", "Senden", "Strg+Enter"])("requires two distinct Enter presses for image-only feedback via %s", async (weg) => {
       expect(kannFeedbackSenden("", [], false, false)).toBe(false);
       expect(kannFeedbackSenden("", [], false, true)).toBe(true);
 
@@ -585,20 +585,31 @@ describe("dialog and round button", () => {
       await warte(() => vorschauen().length === 1);
       expect(knopf("Senden").disabled).toBe(false);
 
-      const feld = () => document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
-      // First Enter in empty field shows the hint without sending.
-      await act(async () => {
-        feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const ziel = weg === "Senden" ? knopf("Senden") : document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+      ziel.focus();
+      const enter = (repeat = false) => act(async () => {
+        const taste = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: weg === "Strg+Enter", repeat, bubbles: true, cancelable: true });
+        ziel.dispatchEvent(taste);
+        expect(taste.defaultPrevented).toBe(true);
       });
+      await enter();
+      await enter(true);
       expect(status()).toBe("Nochmal Enter zum Absenden ohne Text");
       expect(feedbackSenden).not.toHaveBeenCalled();
-
-      // Second Enter submits the image-only feedback.
-      await act(async () => {
-        feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      });
+      await enter();
       await warte(() => vi.mocked(feedbackSenden).mock.calls.length === 1);
       expect(vi.mocked(feedbackSenden).mock.calls[0][3]).toMatchObject({ screenshot: "QUJD", anhaenge: ["QUJD"] });
+    });
+
+    it("restores screenshot-only feedback when capture fails, then saves a successful retry", async () => {
+      await oeffne();
+      aufnahme.mockRejectedValueOnce(new Error("Aufnahme fehlgeschlagen"));
+      await act(async () => knopf("Senden").click());
+      await warte(() => document.querySelector(".feedback") !== null && !!status()?.includes("Aufnahme fehlgeschlagen"));
+      expect(feedbackSenden).not.toHaveBeenCalled();
+      await act(async () => knopf("Senden").click());
+      await warte(() => vi.mocked(feedbackSenden).mock.calls.length === 1);
+      expect(vi.mocked(feedbackSenden).mock.calls[0][3]).toMatchObject({ screenshot: "QUJD" });
     });
 
     it("disables send without text when screenshot is unticked and no image is attached (#1807)", async () => {

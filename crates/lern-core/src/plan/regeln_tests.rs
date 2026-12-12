@@ -611,3 +611,20 @@ fn punkt_ziel_opens_completed_posten_and_sheet_but_not_completed_todo() {
         None
     );
 }
+
+#[test]
+fn paused_sheet_keeps_its_click_target_but_is_not_suggested() {
+    let (_d, v) = vault();
+    let fach = fach(&v, "T3");
+    let id = blatt_anlegen(&v, fach, "Blatt 9", Some("2026-12-13"), &[("9.1", "")]);
+    let heute = tag("2026-12-12");
+    let vorher = plan::weiter(&v, None, heute, &[id]).unwrap().unwrap();
+    pause::pausieren(&v, fach, heute, None).unwrap();
+    let klick = plan::punkt_ziel(&v, None, heute, id).unwrap().unwrap();
+    assert_eq!(klick.ziel, vorher.ziel);
+    assert_eq!(klick.titel, vorher.titel);
+    assert!(
+        matches!(klick.ziel, VorschlagZiel::Blatt { nr: Some(n), bis: Some(b), .. } if n == "9.1" && b == tag("2026-12-13"))
+    );
+    assert!(plan::weiter(&v, None, heute, &[id]).unwrap().is_none());
+}

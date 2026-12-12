@@ -155,16 +155,16 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
   // Template (8. 12.): one field only, empty means all.
   const aufgaben = diese.trim() ? nummern(diese) : [];
-  const wunsch: UebungWunsch | null = blatt ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
+  const gueltig = blatt && (!diese.trim() || aufgaben.length > 0);
+  const wunsch: UebungWunsch | null = gueltig ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
   const blattName = liste?.find((q) => q.datei === blatt);
-  const fehlt = !wunsch || (!!diese.trim() && !aufgaben.length);
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const stilleSek = lauf?.art === "liest" ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000)) : 0;
   const haengt = lauf?.art === "liest" && stilleSek >= haengtAb(lauf.pause ?? 0);
   const aktivesModell = (lauf?.art === "liest" ? lauf.modell : null) ?? modell?.modell ?? "";
   // While running, keep the active run's wish; once back in the form (e.g. after an error), edited options win (#1807).
-  const wunschLos = lauf ? (gemerkt ?? wunsch) : (wunsch ?? gemerkt);
+  const wunschLos = lauf ? (gemerkt ?? wunsch) : wunsch;
   const haupt =
     lauf?.art === "bereit"
       ? {
@@ -184,7 +184,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: "Los", aus: liest || (fehlt && !gemerkt), tu: () => { setWeg(false); void los(wunschLos!); } };
+        : { text: "Los", aus: liest || !wunschLos, tu: () => { setWeg(false); void los(wunschLos!); } };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;

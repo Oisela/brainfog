@@ -327,6 +327,26 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(zustand.abgehakt).toEqual(["P-3"]);
   });
 
+  it("opens and completes the selected open to-do from the week", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.ziele["P-3"] = {
+      punkt_id: "P-3", grund: "dein_tag", titel: "WSP-Vortrag üben", fach: "F-T3",
+      erklaerung: "", ziel: { art: "todo", todo: "P-3", bis: "2026-12-14" },
+    };
+    await zeige();
+    await act(async () => licht("WSP-Vortrag üben").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const karte = wurzel.querySelector<HTMLElement>(".lk-karte")!;
+    expect(karte.textContent).toContain("Erledigen und abhaken.");
+    await act(async () => knopfIn(karte, "Zur Aufgabe").click());
+    const detail = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Aufgabe"]')!;
+    expect(detail.querySelector("h2")?.textContent).toBe("WSP-Vortrag üben");
+    expect(detail.textContent).toContain("14. 12.");
+    await act(async () => knopfIn(detail, "Abhaken").click());
+    expect(zustand.abgehakt).toEqual(["P-3"]);
+    expect(detail.isConnected).toBe(false);
+  });
+
   it("opens a point of the day at its task from its card (Testpunkt 5)", async () => {
     basisZustand();
     mitPlan();

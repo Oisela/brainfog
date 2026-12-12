@@ -130,6 +130,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [zieht, setZieht] = useState(false);
   const [bildBestaetigt, setBildBestaetigt] = useState(false);
   const feld = useRef<HTMLTextAreaElement>(null);
+  const sendeKnopf = useRef<HTMLButtonElement>(null);
   const dateiwahl = useRef<HTMLInputElement>(null);
   // Pictures are prepared one batch after the other, so the free places are always counted right.
   const bildKette = useRef<Promise<void>>(Promise.resolve());
@@ -335,6 +336,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         const jetzt = await bildP;
         const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
+        const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
+        if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
+          throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
+        }
         await feedbackSenden(
           feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info),
           entwurf.sperrt,
@@ -370,10 +375,11 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   function onKeyDown(e: React.KeyboardEvent) {
     const strg = e.ctrlKey || e.metaKey;
-    const nurEnterImFeld = e.key === "Enter" && !strg && !e.altKey && !e.shiftKey && e.target === feld.current;
+    const einfachesEnter = e.key === "Enter" && !strg && !e.altKey && !e.shiftKey && (e.target === feld.current || e.target === sendeKnopf.current);
     const aktion = feedbackTaste(e);
-    if (bildOhneText && (aktion === "senden" || nurEnterImFeld)) {
+    if (bildOhneText && (aktion === "senden" || einfachesEnter)) {
       e.preventDefault();
+      if (e.repeat) return;
       if (!bildBestaetigt) {
         setBildBestaetigt(true);
         return;
@@ -571,7 +577,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           <button type="button" className="feedback-schliessen" onClick={onSchliesse}>
             Schließen
           </button>
-          <button type="button" className="primaer" disabled={!senden} onClick={() => void sende()}>
+          <button type="button" ref={sendeKnopf} className="primaer" disabled={!senden} onClick={() => void sende()}>
             Senden <kbd>Strg+↵</kbd>
           </button>
         </span>

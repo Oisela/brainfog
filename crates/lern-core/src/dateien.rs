@@ -1877,6 +1877,39 @@ mod tests {
             .collect()
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn drive_command_uses_host_libraries_from_an_appimage() {
+        // Isolate the simulated AppImage environment from the other parallel tests.
+        const PROBE: &str = "LERN_TEST_DRIVE_LIBRARY_PATH";
+        if std::env::var_os(PROBE).is_some() {
+            drive_abgleichen(&[
+                "sh".into(),
+                "-c".into(),
+                r#"test "${LD_LIBRARY_PATH-unset}" = "$LERN_TEST_DRIVE_LIBRARY_PATH""#.into(),
+            ])
+            .unwrap();
+            return;
+        }
+        let name = std::thread::current();
+        for (paths, expected) in [
+            (
+                "/tmp/.mount_app/usr/lib:/opt/lib:/tmp/.mount_app2/lib:/tmp/.mount_app",
+                "/opt/lib:/tmp/.mount_app2/lib",
+            ),
+            ("/tmp/.mount_app/usr/lib", "unset"),
+        ] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name.name().unwrap(), "--nocapture"])
+                .env("APPDIR", "/tmp/.mount_app")
+                .env("LD_LIBRARY_PATH", paths)
+                .env(PROBE, expected)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
     #[test]
     fn a_second_device_recognises_the_folder_and_shows_what_has_not_arrived() {
         let (_g, pc) = geraet("pc");
