@@ -122,8 +122,11 @@ describe("DevRekorder UI in der orangen Dev-Leiste", () => {
         metaMikroUmschalten={metaMikroSpy}
         tutorPausieren={tutorPausieren}
         tutorFortsetzen={tutorFortsetzen}
+        pegelLesen={async () => 0.42}
       />,
     );
+    expect(el.querySelector('[data-testid="rekorder-symbol"]')?.textContent).toContain("REC");
+    expect(el.querySelector('[data-testid="rekorder-mikro-pegel"]')).not.toBeNull();
     const metaKnopf = el.querySelector<HTMLButtonElement>('[data-aktion="meta-mikro"]');
     expect(metaKnopf?.disabled).toBe(false);
 
@@ -143,6 +146,7 @@ describe("DevRekorder UI in der orangen Dev-Leiste", () => {
           metaMikroUmschalten={metaMikroSpy}
           tutorPausieren={tutorPausieren}
           tutorFortsetzen={tutorFortsetzen}
+          pegelLesen={async () => 0.42}
         />,
       ),
     );

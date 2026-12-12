@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { chat } from "../brett/chat";
+import { SymbolBild } from "../design/SymbolBild";
 import { sprachAufnahme } from "../sprache/aufnahme";
 import { liveModus } from "../sprache/live";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import {
   DEV_META_BESITZER,
   devRekorder,
@@ -22,6 +24,8 @@ export interface DevRekorderProps {
   tutorPausieren?: () => Promise<{ warLiveAn: boolean; warAngehalten: boolean }>;
   /** Resumes the Tutor after finishing a meta comment. */
   tutorFortsetzen?: (vorher: { warLiveAn: boolean; warAngehalten: boolean }) => Promise<void>;
+  /** Optional level reader override for tests (defaults to the shell's real `mikrofonPegel`). */
+  pegelLesen?: () => Promise<number>;
 }
 
 async function standardTutorPausieren(): Promise<{ warLiveAn: boolean; warAngehalten: boolean }> {
@@ -50,6 +54,7 @@ export function DevRekorder({
   metaMikroUmschalten = (onText) => sprachAufnahme.umschalte(DEV_META_BESITZER, onText),
   tutorPausieren = standardTutorPausieren,
   tutorFortsetzen = standardTutorFortsetzen,
+  pegelLesen,
 }: DevRekorderProps) {
   if (!import.meta.env.DEV) return null;
 
@@ -122,10 +127,31 @@ export function DevRekorder({
     rekorder.erledigeUndLoesche();
   }
 
+  const mikroAktiv = metaNimmtAuf || tutorAktiv;
+  const letzteKommentare = z.kommentare.slice(-3);
+
   return (
     <div className="dev-rekorder" role="region" aria-label="Sitzungsrekorder">
+      <div className="dev-rekorder-kopf">
+        <span
+          className={`dev-rekorder-symbol${laeuft ? " aktiv" : ""}`}
+          aria-label={laeuft ? "Aufnahme läuft" : "Rekorder bereit"}
+          data-testid="rekorder-symbol"
+        >
+          <span className="dev-rekorder-punkt" aria-hidden="true" />
+          <SymbolBild name="mikrofon" groesse={13} />
+          <span>{laeuft ? "REC" : "Rekorder"}</span>
+        </span>
+        <span className="dev-rekorder-zaehler">
+          {laeuft
+            ? `${z.snapshots.length} Bilder · ${z.kommentare.length} Komm.`
+            : z.letztesPaket
+              ? `Paket #${z.letztesPaket.paketNr} (${z.letztesPaket.snapshots.length} Bilder)`
+              : "Bereit"}
+        </span>
+      </div>
+
       <div className="dev-gruppe">
-        <h4>Sitzungsrekorder</h4>
         {!laeuft ? (
           <button
             type="button"
@@ -160,28 +186,28 @@ export function DevRekorder({
         )}
       </div>
 
-      <p className="dev-rekorder-status">
-        {laeuft
-          ? `● Läuft · ${z.snapshots.length} Snapshots · ${z.kommentare.length} Komm. · ${z.gesendet}× gesendet`
-          : z.letztesPaket
-            ? `Bereit · Paket #${z.letztesPaket.paketNr} lokal (${z.letztesPaket.snapshots.length} Snapshots)`
-            : "Bereit (nur lokal, DEV)"}
-      </p>
-
-      <div className="dev-rekorder-kommentar">
-        <span className="dev-rekorder-mikro">
-          {metaNimmtAuf
-            ? "Tutor pausiert — Meta-Kommentar läuft (Tutor hört nicht mit)"
-            : metaSchreibt
-              ? "Meta-Kommentar wird gespeichert…"
-              : tutorAktiv
-                ? "Tutor-Mikro aktiv · Klick pausiert Tutor automatisch"
-                : "Mikro: frei für Meta-Kommentar"}
-        </span>
+      <div className={`dev-rekorder-kommentar${metaNimmtAuf ? " meta-aktiv" : ""}`}>
+        <div className="dev-rekorder-mikro-zeile">
+          <SymbolBild name="mikrofon" groesse={13} />
+          <span className="dev-rekorder-mikro">
+            {metaNimmtAuf
+              ? "Meta aktiv · Tutor pausiert"
+              : metaSchreibt
+                ? "Kommentar wird gespeichert…"
+                : tutorAktiv
+                  ? "Tutor-Mikro aktiv · Klick pausiert Tutor"
+                  : "Mikro bereit"}
+          </span>
+        </div>
+        {mikroAktiv && (
+          <div className="dev-rekorder-pegel" data-testid="rekorder-mikro-pegel">
+            <MikrofonPegel aktiv={mikroAktiv} lies={pegelLesen} />
+          </div>
+        )}
         <div className="dev-gruppe">
           <button
             type="button"
-            className="varianten-knopf"
+            className={`varianten-knopf${metaNimmtAuf ? " dev-meta-stopp" : ""}`}
             data-aktion="meta-mikro"
             aria-pressed={metaNimmtAuf}
             disabled={metaSchreibt}
@@ -209,6 +235,15 @@ export function DevRekorder({
             +
           </button>
         </form>
+        {letzteKommentare.length > 0 && (
+          <ul className="dev-kommentar-liste" aria-label="Gespeicherte Meta-Kommentare">
+            {letzteKommentare.map((k) => (
+              <li key={k.id} className="dev-kommentar-zeile">
+                <span className="dev-kommentar-zeit">{k.zeit}</span> {k.text}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {z.meldung && (

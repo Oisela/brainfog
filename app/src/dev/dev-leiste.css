@@ -104,6 +104,92 @@ body:has(.testvault-streifen) :is(
   padding-top: var(--s2);
   border-top: 1px solid currentColor;
 }
+.dev-rekorder-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.dev-rekorder-symbol {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s2);
+  height: var(--knopf-h-klein);
+  border-radius: var(--r-xs);
+  border: 1px solid currentColor;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.dev-rekorder-punkt {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-rund);
+  border: 1.5px solid currentColor;
+  background: transparent;
+  flex: none;
+}
+.dev-rekorder-symbol.aktiv {
+  border-color: var(--pdf-rahmen);
+  background: var(--pdf-rahmen);
+  color: var(--on-accent);
+}
+.dev-rekorder-symbol.aktiv .dev-rekorder-punkt {
+  border-color: var(--on-accent);
+  background: var(--on-accent);
+}
+.dev-rekorder-zaehler {
+  font-size: var(--t-xs);
+  font-weight: 500;
+  opacity: 0.9;
+}
+.dev-rekorder-mikro-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.dev-rekorder-pegel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+}
+.dev-rekorder-kommentar.meta-aktiv {
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--pdf-rahmen);
+  background: color-mix(in srgb, var(--paper) 22%, transparent);
+}
+.varianten-knopf.dev-meta-stopp {
+  border-color: var(--pdf-rahmen);
+  background: var(--pdf-rahmen);
+  color: var(--on-accent);
+}
+.dev-kommentar-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-kommentar-zeile {
+  font-size: var(--t-xs);
+  font-weight: 400;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--paper) 35%, transparent);
+  word-break: break-word;
+}
+.dev-kommentar-zeit {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
 .dev-rekorder-status,
 .dev-rekorder-mikro,
 .dev-rekorder-meldung,
