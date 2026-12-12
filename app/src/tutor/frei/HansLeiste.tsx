@@ -376,19 +376,19 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     else if (aktion === "schliessen") hansKachelBus.schliesse(ansicht);
   }, [laeuft, verlauf.length, letzte, spalte, ansicht]);
   // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) while StrukturArbeitsflaeche or Dateien is active.
-  const letzteReiterTafel = useRef<string | null>(tafelReiter.stand().tafeln.at(-1)?.tafel ?? null);
+  const letzteReiterTafel = useRef(tafelReiter.stand().tafeln.at(-1) ?? null);
   useEffect(() => {
     const erlaubt = (ansicht === "tutor" && strukturStand.modus !== null) || ansicht === "dateien";
     if (!spalte || !erlaubt) return;
     let aktiv = true;
-    return tafelReiter.abonniere(() => {
-      const neu = tafelReiter.stand().tafeln.at(-1);
+    const verarbeite = () => {
+      const neu = tafelReiter.stand().tafeln.at(-1) ?? null;
       if (!neu) {
         letzteReiterTafel.current = null;
         return;
       }
-      if (neu.tafel === letzteReiterTafel.current) return;
-      letzteReiterTafel.current = neu.tafel;
+      if (neu === letzteReiterTafel.current) return;
+      letzteReiterTafel.current = neu;
       void tauriTafelApi
         .tafel(neu.tafel)
         .then((d) => {
@@ -401,7 +401,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         .catch(() => {
           if (aktiv) hansKachelBus.oeffne(undefined, { kontext: ansicht });
         });
-    });
+    };
+    verarbeite();
+    return tafelReiter.abonniere(verarbeite);
   }, [spalte, ansicht, strukturStand.modus]);
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);

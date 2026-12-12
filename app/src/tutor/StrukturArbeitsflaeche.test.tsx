@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { chat } from "../brett/chat";
-import { abspiel, plan as brettPlan } from "../brett/lektion";
+import { abspiel, lektionFenster, plan as brettPlan } from "../brett/lektion";
 import { Bruecke } from "../applet/bruecke";
 import { tutorBrett } from "../brett/seite";
+import { pdfLeiste } from "../brett/pdf-leiste";
+import { beiBuehnePdfSeite } from "../buehne/lokal";
+import { Statusleiste } from "../layout/Statusleiste";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
 import { HansKachelBuehne } from "./frei/HansKachelBuehne";
@@ -1024,5 +1027,433 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(
       vi.mocked(invoke).mock.calls.some(([cmd, a]) => cmd === "tafel_quelle" && (a as { id?: string })?.id === "TAFEL-PROBE-1"),
     ).toBe(true);
+  });
+
+  it("filtert geteilte Lösungsblatt-JSON sauber je Aufgabe in Spalte 2 und im Übersichts-Whiteboard (#1849)", async () => {
+    const geteiltesBlatt: Loesungsblatt = {
+      id: "LB-MULTI",
+      titel: "Blatt 5",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "a1-g",
+          art: "gegeben",
+          aufgabe: "1",
+          zeilen: [{ id: "z1", art: "satz", text: "Inhalt exklusiv Aufgabe Eins", herkunft: "blatt" }],
+        },
+        {
+          id: "a2-g",
+          art: "gegeben",
+          aufgabe: "2",
+          zeilen: [{ id: "z2", art: "satz", text: "Inhalt exklusiv Aufgabe Zwei", herkunft: "blatt" }],
+        },
+        {
+          id: "a3-g",
+          art: "gegeben",
+          aufgabe: "3",
+          zeilen: [{ id: "z3", art: "satz", text: "Inhalt exklusiv Aufgabe Drei", herkunft: "blatt" }],
+        },
+        {
+          id: "a4-g",
+          art: "gegeben",
+          aufgabe: "4",
+          zeilen: [{ id: "z4", art: "satz", text: "Inhalt exklusiv Aufgabe Vier", herkunft: "blatt" }],
+        },
+      ],
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-MULTI",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: ["1", "2", "3", "4"].map((nr, i) => ({
+            titel: `Aufgabe ${nr}`,
+            stand: i === 0 ? "aktuell" : "kommend",
+            teile: [],
+          })),
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-MULTI",
+          titel: "Blatt 5",
+          elemente: ["1", "2", "3", "4"].map((nr, i) => ({
+            art: "loesungsblatt",
+            id: `K-${nr}`,
+            ziel: "LB-MULTI",
+            aufgabe: nr,
+            titel: `Aufgabe ${nr}`,
+            wer: "tutor",
+            x: i * 50,
+            y: 0,
+            b: 40,
+            h: 40,
+          })),
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return geteiltesBlatt;
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-MULTI", titel: "Blatt 5" });
+    strukturBus.oeffne("uebung", { brettId: "B-MULTI", titel: "Blatt 5", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const k1 = host.querySelector('[data-testid="uebung-loesungsblatt-1"]')!;
+    const k2 = host.querySelector('[data-testid="uebung-loesungsblatt-2"]')!;
+    expect(k1.textContent).toContain("Inhalt exklusiv Aufgabe Eins");
+    expect(k1.textContent).not.toContain("Inhalt exklusiv Aufgabe Zwei");
+    expect(k1.textContent).not.toContain("Inhalt exklusiv Aufgabe Drei");
+    expect(k2.textContent).toContain("Inhalt exklusiv Aufgabe Zwei");
+    expect(k2.textContent).not.toContain("Inhalt exklusiv Aufgabe Eins");
+    expect(k2.textContent).not.toContain("Inhalt exklusiv Aufgabe Vier");
+
+    // Auch im Übersichts-Whiteboard taucht jede Aufgabe nur genau einmal auf
+    await act(async () => {
+      strukturBus.oeffne("uebung_mindmap", { brettId: "B-MULTI", aufgabeIdx: 1 });
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    const mitteText = host.querySelector('[data-testid="wb-spalte-mitte"]')?.textContent ?? "";
+    expect(mitteText.match(/Inhalt exklusiv Aufgabe Eins/g)).toHaveLength(1);
+    expect(mitteText.match(/Inhalt exklusiv Aufgabe Zwei/g)).toHaveLength(1);
+    expect(mitteText.match(/Inhalt exklusiv Aufgabe Drei/g)).toHaveLength(1);
+    expect(mitteText.match(/Inhalt exklusiv Aufgabe Vier/g)).toHaveLength(1);
+  });
+
+  it("respektiert bei echten Vault-Blättern strikt den Vault-verdeckt-Stand bei Aufdecken und Zeitdruck (#1850)", async () => {
+    let blattStand: Loesungsblatt = {
+      id: "LB-SUB",
+      titel: "Aufgabe 1",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s-a",
+          art: "schritt",
+          aufgabe: "1",
+          teil: "a",
+          titel: "Teil a",
+          zeilen: [
+            { id: "za-1", art: "satz", text: "Ansatz Teil a", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true },
+          ],
+        },
+        {
+          id: "s-b",
+          art: "schritt",
+          aufgabe: "1",
+          teil: "b",
+          titel: "Teil b",
+          zeilen: [
+            { id: "zb-1", art: "satz", text: "Ansatz Teil b", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true },
+          ],
+        },
+        {
+          id: "s-c",
+          art: "schritt",
+          aufgabe: "1",
+          teil: "c",
+          titel: "Teil c",
+          zeilen: [
+            { id: "zc-1", art: "satz", text: "Ergebnis Teil c", herkunft: "vorbereitet", schicht: "ergebnis", verdeckt: true },
+          ],
+        },
+      ],
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-SUB",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [{ titel: "a", stand: "aktuell", teile: [] }, { titel: "b", stand: "kommend", teile: [] }] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-SUB",
+          titel: "Blatt 6",
+          elemente: [{ art: "loesungsblatt", id: "K-1", ziel: "LB-SUB", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return blattStand;
+      if (cmd === "loesungsblatt_aufdecken") {
+        // Backend deckt nur Teilaufgabe a auf; Teil b und c bleiben verdeckt!
+        blattStand = {
+          ...blattStand,
+          abschnitte: blattStand.abschnitte.map((a) =>
+            a.id === "s-a" ? { ...a, zeilen: a.zeilen.map((z) => ({ ...z, verdeckt: false })) } : a,
+          ),
+        };
+        return blattStand;
+      }
+      if (cmd === "tutor_uebung_zeitdruck") {
+        // Backend deckt alle verbleibenden Zeilen im Vault auf
+        blattStand = {
+          ...blattStand,
+          abschnitte: blattStand.abschnitte.map((a) => ({
+            ...a,
+            zeilen: a.zeilen.map((z) => ({ ...z, verdeckt: false })),
+          })),
+        };
+        return { text: "Alles aufgedeckt.", karten: [], vorhaben: [], warnungen: [], abgelehnt: false, meldung: null };
+      }
+      return null;
+    });
+
+    await freiSteuerung.lade();
+    tutorBrett.setze({ art: "brett", brett: "B-SUB", titel: "Blatt 6" });
+    strukturBus.oeffne("uebung", { brettId: "B-SUB", titel: "Blatt 6", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const karte = () => host.querySelector('[data-testid="uebung-loesungsblatt-1"]')!;
+    expect(karte().querySelectorAll(".lb-verdeckt")).toHaveLength(3);
+
+    // Klick auf „Nächste Stufe aufdecken“ deckt NUR Teil a auf, NICHT Teil b (trotz gleicher Schicht ansatz)
+    const aufdeckenBtn = [...karte().querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Nächste Stufe aufdecken/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => {
+      aufdeckenBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(karte().querySelectorAll(".lb-verdeckt")).toHaveLength(2);
+
+    // Klick auf „Zeitdruck“ synchronisiert mit Backend (tutor_uebung_zeitdruck + loesungsblatt_lesen)
+    const zeitdruckBtn = [...karte().querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /^Zeitdruck$/.test(b.textContent?.trim() ?? ""),
+    )!;
+    await act(async () => {
+      zeitdruckBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_uebung_zeitdruck")).toBe(true);
+    expect(karte().querySelectorAll(".lb-verdeckt")).toHaveLength(0);
+  });
+
+  it("hängt bei „Lektion einschieben“ während echter Übung nicht im laden-Platzhalter fest (#1876)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-UEB-EINSCHUB",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+          theorie: [{ titel: "Coulomb-Gesetz", stand: "kommend", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-UEB-EINSCHUB",
+          titel: "Blatt 1",
+          cortex: "Elektrodynamik",
+          elemente: [{ art: "loesungsblatt", id: "K-LB", ziel: "LB-1", aufgabe: "1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") {
+        return { id: "LB-1", titel: "Aufgabe 1", sprache: "de", fassung: 1, abschnitte: [] };
+      }
+      return null;
+    });
+
+    lektionFenster.leere();
+    tutorBrett.setze({ art: "brett", brett: "B-UEB-EINSCHUB", titel: "Blatt 1" });
+    strukturBus.oeffne("uebung", { brettId: "B-UEB-EINSCHUB", titel: "Blatt 1", cortex: "Elektrodynamik", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const einschieben = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Lektion einschieben/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => {
+      einschieben.click();
+    });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    expect(host.textContent).not.toContain("Lektions-Schritte werden aus dem Vault geladen");
+    expect(host.textContent).toContain("Coulomb-Gesetz");
+    expect(host.textContent).toContain("Zurück:");
+
+    // Lektion erstellen öffnet den echten Lektions-Start-Flow
+    const erstellenBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Lektion.*erstellen/.test(b.textContent ?? ""),
+    )!;
+    expect(erstellenBtn).toBeTruthy();
+    await act(async () => {
+      erstellenBtn.click();
+    });
+    expect(lektionFenster.gezeigt()).not.toBeNull();
+    lektionFenster.leere();
+  });
+
+  it("rendert LaTeX mit KaTeX, entfernt interne Plan-Tags ([kern]/[einstieg]) und vermeidet doppelte Titel (#1878)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-LATEX",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [
+            {
+              titel: "[einstieg] Feldabfall $1/r^2$ im Raum",
+              stand: "aktuell",
+              teile: [{ titel: "[kern] Gauß-Gesetz $\\nabla \\cdot \\vec{E} = \\rho/\\varepsilon_0$", stand: "aktuell", teile: [] }],
+            },
+            { titel: "[vertiefung] Multipolentwicklung", stand: "kommend", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return { id: "B-LATEX", titel: "Elektrostatik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-LATEX", titel: "Elektrostatik" });
+    strukturBus.oeffne("lektion", { brettId: "B-LATEX", titel: "Elektrostatik", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const text = host.textContent ?? "";
+    expect(text).not.toContain("[einstieg]");
+    expect(text).not.toContain("[kern]");
+    expect(text).not.toContain("[vertiefung]");
+    expect(text).not.toContain("$1/r^2$");
+    expect(host.querySelectorAll(".katex").length).toBeGreaterThan(0);
+
+    // Titel wird nicht direkt darunter als sf-text wiederholt
+    const ersteKarte = host.querySelector<HTMLElement>(".sf-karte")!;
+    expect(ersteKarte.querySelector(".sf-text")).toBeNull();
+  });
+
+  it("synchronisiert bei Spaltenwechsel per Fuß-Button die PDF-Seite sowie Statusleiste (Lektion X von Y) und schützt Fuß-Buttons gegen Kollision (#1898)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-SYNC",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [
+            {
+              titel: "Kapitel 1 · Sehr langer Kapitelname für schmale Nebeneinander-Ansicht",
+              stand: "aktuell",
+              teile: [],
+              weg: { nummer: "1", zustand: "aktuell", nebenkacheln: [], platz: [0, 0, 96, 54], quelle: { pdf: "skript.pdf", seite: 12, abschnitt: "Einstieg" } },
+            },
+            {
+              titel: "Kapitel 2 · Zweiter sehr langer Kapitelname für Umbruchtest",
+              stand: "kommend",
+              teile: [],
+              weg: { nummer: "2", zustand: "kommend", nebenkacheln: [], platz: [100, 0, 96, 54], quelle: { pdf: "skript.pdf", seite: 18, abschnitt: "Feldlinien" } },
+            },
+            {
+              titel: "Kapitel 3 · Schluss",
+              stand: "kommend",
+              teile: [],
+              weg: { nummer: "3", zustand: "kommend", nebenkacheln: [], platz: [200, 0, 96, 54], quelle: { pdf: "skript.pdf", seite: 25 } },
+            },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return { id: "B-SYNC", titel: "Elektrodynamik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      return null;
+    });
+
+    const pdfSyncSpy = vi.fn();
+    const wegSync = beiBuehnePdfSeite(pdfSyncSpy);
+    pdfLeiste.leere();
+    pdfLeiste.melde(true);
+    pdfLeiste.zeige("skript.pdf", 12, null);
+
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B-SYNC", titel: "Elektrodynamik" });
+      strukturBus.oeffne("lektion", { brettId: "B-SYNC", titel: "Elektrodynamik", kapitelIdx: 0 });
+      const renderBeides = () =>
+        act(async () => {
+          root.render(
+            <>
+              <Statusleiste onWaehle={() => {}} />
+              <StrukturArbeitsflaeche stand={strukturBus.stand()} />
+            </>,
+          );
+        });
+      await renderBeides();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(host.querySelector(".kopf-offen")?.textContent).toBe("Lektion 1 von 3");
+
+      const weiterFuss = [...host.querySelectorAll<HTMLButtonElement>(".sf-kapitel-fuss button")].find((b) =>
+        /Weiter nach rechts/.test(b.textContent ?? ""),
+      )!;
+      await act(async () => {
+        weiterFuss.click();
+      });
+      await renderBeides();
+
+      expect(strukturBus.stand().kapitelIdx).toBe(1);
+      expect(host.querySelector(".kopf-offen")?.textContent).toBe("Lektion 2 von 3");
+      expect(pdfSyncSpy).toHaveBeenCalledWith(expect.objectContaining({ seite: 18 }));
+      expect(pdfLeiste.zustand().pdf?.seite).toBe(18);
+
+      const css = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+      expect(css).toMatch(/\.sf-kapitel-fuss\s*\{[^}]*flex-wrap:\s*wrap;/s);
+      expect(css).toMatch(/\.sf-kapitel-fuss\s*>\s*\.sf-btn\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+    } finally {
+      wegSync();
+      pdfLeiste.leere();
+    }
   });
 });

@@ -627,7 +627,9 @@ export function UebersichtsWhiteboard({
                   title="Ziehen zum Verschieben auf dem Whiteboard"
                 >
                   <div className="sf-wb-echt-kachel-titel">
-                    <strong>{it.titel}</strong>
+                    <strong>
+                      <Text text={it.titel} />
+                    </strong>
                     {it.untertitel && <span className="sf-meta">{it.untertitel}</span>}
                   </div>
                   {it.onOeffnen && (
