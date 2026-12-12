@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Isolated host page for live HTML tiles (A/B training, Assembler minitest, Tutor tile stage).
+      Using a static app page instead of iframe `srcdoc` avoids inheriting the main window's
+      strict `script-src` (which must never allow `'unsafe-inline'`). In Tauri, `on_web_resource_request`
+      applies this exact tile-only CSP header to `/applet/kachel.html`, while keeping the main
+      window and all other frame pages strict. No inline <style> or <script> in this file itself.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost; style-src 'self' 'unsafe-inline' tauri://localhost http://tauri.localhost; img-src data:; font-src 'self' data: tauri://localhost http://tauri.localhost; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kachel</title>
+  </head>
+  <body>
+    <div id="kachel-wurzel"></div>
+    <!-- Order matters: hardening runs before kachel.js renders any tile markup or scripts. -->
+    <script src="haertung.js"></script>
+    <script src="kachel.js"></script>
+  </body>
+</html>

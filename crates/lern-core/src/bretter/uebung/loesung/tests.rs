@@ -227,3 +227,48 @@ fn his_formula_matches_a_covered_line_written_a_little_differently() {
     assert_eq!(bis, a[..4].iter().map(|z| z.id).collect::<Vec<_>>());
     assert!(treffer(&a, "$q = r$").is_empty());
 }
+
+#[test]
+fn unicode_braket_and_latex_variants_match_without_false_positives() {
+    let zeile = |formel: &str| Zeile {
+        id: Id::new(),
+        fassung: Fassung {
+            inhalt: Inhalt::Ergebnis {
+                formel: formel.into(),
+                stufe: crate::loesungsblatt::Stufe::Schluss,
+            },
+            herkunft: Herkunft::Vorbereitet,
+            skript: None,
+        },
+        vorher: Vec::new(),
+        schicht: Some(Schicht::Ergebnis),
+        verdeckt: true,
+    };
+
+    // #1924: Bra-Ket, Greek Unicode, \hat, \varepsilon vs \epsilon, \cdot and brace variants.
+    let feld = zeile("$\\langle n | \\hat{E}^2 | n \\rangle = \\varepsilon_\\omega^2 (2n+1)$");
+    assert!(passt("$<n|E^2|n> = ε_ω^2 (2n+1)$", &feld));
+    assert!(passt(
+        "$\\langle n | E^{2} | n \\rangle = \\epsilon_{\\omega}^{2} \\cdot (2n + 1)$",
+        &feld
+    ));
+    // Wrong exponent or different physics still does not match.
+    assert!(!passt("$<n|E^2|n> = ε_ω^2 (n+1)$", &feld));
+    assert!(!passt("$<n|E|n> = ε_ω^2 (2n+1)$", &feld));
+
+    // Decimal comma vs dot and \mathrm unit wrappers.
+    let wert = zeile("$\\Delta S = 5{,}76\\,\\mathrm{J/K}$");
+    assert!(passt("$ΔS = 5.76 J/K$", &wert));
+    assert!(passt("$\\Delta S = 5,76 \\text{J/K}$", &wert));
+    assert!(!passt("$\\Delta S = 5.75 J/K$", &wert));
+
+    // Relaxed match when tutor confirms mathematical equivalence (e.g. |f|^2 = 1 omitted).
+    let mit_f =
+        zeile("$\\langle n | \\hat{E}^2 | n \\rangle = \\varepsilon_\\omega^2 |f|^2 (2n+1)$");
+    assert!(!passt("$<n|E^2|n> = ε_ω^2 (2n+1)$", &mit_f));
+    assert_eq!(
+        treffer_locker(&[&mit_f], "$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        vec![mit_f.id]
+    );
+    assert!(treffer_locker(&[&mit_f], "$y = z$").is_empty());
+}

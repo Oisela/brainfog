@@ -4814,3 +4814,86 @@ fn without_stage_search_does_not_open_pdf_and_stage_tools_are_refused() {
     assert!(!e.fehler, "{}", e.text);
     assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 2);
 }
+
+#[test]
+fn zeile_angesagt_mcp_uncovers_mathematically_equivalent_answer_when_confirmed() {
+    use lern_core::bretter::uebung::{self, blatt};
+    let (_dir, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::write(drive.path().join("qm-blatt.pdf"), "%PDF").unwrap();
+    let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+    let blatt_id = lern_core::dateien::dateien(w.vault(), vid).unwrap()[0]
+        .kennung
+        .to_string();
+    let wunsch: uebung::UebungWunsch = serde_json::from_value(json!({
+        "blatt": blatt_id,
+        "theorie_zuerst": false,
+        "selbst": true
+    }))
+    .unwrap();
+    let antwort = "Titel: QM Blatt 3\n\
+        1. Aufgabe 1: Feldquantisierung\n   - a) Erwartungswert E^2\n\n\
+        Aufgabe 1: Fock-Zustand.\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Erwartungswert\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\hat{E} = \\\\varepsilon_\\\\omega (a f + a^\\\\dagger f^*)$\", \"schicht\": \"ansatz\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\langle n | \\\\hat{E}^2 | n \\\\rangle = \\\\varepsilon_\\\\omega^2 |f|^2 (2n+1)$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```\n";
+    let p = uebung::plan_fuer(w.vault(), &wunsch, antwort).unwrap();
+    let jetzt = chrono::Local::now().fixed_offset();
+    let b = uebung::beginne(w.vault(), &wunsch, &p, jetzt).unwrap();
+    let brett = b.kopf.id.as_str();
+    uebung::weiter(w.vault(), brett, jetzt).unwrap();
+    uebung::weiter(w.vault(), brett, jetzt).unwrap();
+
+    let bruecke = crate::schreiben::Wunsch {
+        client: Some("test".into()),
+        ..Default::default()
+    };
+
+    // Unconfirmed non-verbatim match gives actionable hint including covered line IDs.
+    let ohne = w
+        .zeile_angesagt(
+            &json!({
+                "brett": brett,
+                "satz": "<n|E^2|n> = ε_ω^2 (2n+1)",
+                "formel": "$<n|E^2|n> = ε_ω^2 (2n+1)$"
+            }),
+            &bruecke,
+        )
+        .unwrap();
+    let ohne_json = parse(&ohne);
+    let hinweis = ohne_json["hinweis"].as_str().unwrap();
+    assert!(
+        hinweis.contains("bestaetigt") && hinweis.contains("Ergebnis"),
+        "{hinweis}"
+    );
+
+    // Confirmed call uncovers the matching lines cleanly.
+    let mit = w
+        .zeile_angesagt(
+            &json!({
+                "brett": brett,
+                "satz": "<n|E^2|n> = ε_ω^2 (2n+1)",
+                "formel": "$<n|E^2|n> = ε_ω^2 (2n+1)$",
+                "bestaetigt": true
+            }),
+            &bruecke,
+        )
+        .unwrap();
+    let mit_json = parse(&mit);
+    let treffer_hinweis = mit_json["hinweis"].as_str().unwrap();
+    assert!(treffer_hinweis.contains("Treffer"), "{treffer_hinweis}");
+
+    let sheet = blatt::zum_brett(w.vault(), brett).unwrap().unwrap();
+    assert!(sheet
+        .abschnitte
+        .iter()
+        .flat_map(|a| &a.zeilen)
+        .all(|z| !z.verdeckt));
+}
