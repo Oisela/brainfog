@@ -6,7 +6,10 @@ name: Release
 # Run workflow) it does the same, e.g. after a run that stopped for a missing secret.
 #
 # The signing key: it lives only in the environment `release`, which only main may use. No
-# pull_request trigger here, so no PR run ever reaches a secret.
+# pull_request trigger here, so no PR run ever reaches a secret. The build jobs never see it:
+# they run the build scripts of every dependency (npm, cargo), so they hold no secret at all.
+# `veroeffentlichen` signs the finished installers; it is the only job in the environment, so a
+# required reviewer there means one approval per release, after the build.
 on:
   push:
     branches: [main]
@@ -45,7 +48,8 @@ jobs:
           fi
 
   # Both installations (Linux and Windows) get each release. Built on GitHub's runners, free for a
-  # public repo. The key reaches only the build step; the files go to `veroeffentlichen` as artifacts.
+  # public repo. No environment and no secret here; the unsigned files go to `veroeffentlichen`
+  # as artifacts and are signed there.
   bauen:
     needs: pruefen
     if: needs.pruefen.outputs.neu == 'true'
@@ -67,28 +71,12 @@ jobs:
             schluessel: windows-x86_64,windows-x86_64-nsis
             mcp: lern-mcp.exe
     runs-on: ${{ matrix.os }}
-    environment: release
     defaults:
       run:
         shell: bash
     env:
       VERSION: ${{ needs.pruefen.outputs.version }}
     steps:
-      # Before the long build: without the key the run stops here with a message, and nothing
-      # is uploaded unsigned (docs/RELEASES.md, "Einmal einrichten").
-      - name: Signierschlüssel da?
-        env:
-          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts gebaut, nichts hochgeladen."; exit 1; }
-      # Until both installations have the bridge version, a release without the bridge would
-      # leave them behind silently. Variable BRUECKE_FERTIG=true (repo or environment) ends that.
-      - name: Brücke möglich?
-        env:
-          TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          FERTIG: ${{ vars.BRUECKE_FERTIG }}
-        run: |
-          [ -n "$TOKEN" ] || [ "$FERTIG" = true ] || { echo "::error::Secret RELEASES_TOKEN fehlt in der Umgebung release, die Brücke ins alte Repo ginge verloren (docs/RELEASES.md). Ist die Brücke fertig: Variable BRUECKE_FERTIG=true setzen."; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
@@ -118,15 +106,14 @@ jobs:
       # fails without it (tauri.wortliste.json).
       - name: Wortliste für den Installer
         run: scripts/wortliste/laden.sh --nach app/src-tauri/binaries/wortliste
-      # The key reaches only this step. abo-motor: the Claude-Abo is part of the release since 0.6.0.
-      - name: Installer bauen und signieren
+      # Without tauri.release.json (createUpdaterArtifacts): that makes the build sign, and the
+      # key is not here. The installer is the same file; `veroeffentlichen` writes its `.sig`.
+      # abo-motor: the Claude-Abo is part of the release since 0.6.0.
+      - name: Installer bauen (ohne Schlüssel)
         working-directory: app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           npm run tauri build -- --bundles ${{ matrix.bundle }} --features abo-motor \
-            --config src-tauri/tauri.auslieferung.json --config src-tauri/tauri.release.json \
+            --config src-tauri/tauri.auslieferung.json \
             --config src-tauri/tauri.wortliste.json -- --locked
       - name: Bau vollständig
         run: |
@@ -134,9 +121,8 @@ jobs:
           test -f "$r/${{ matrix.mcp }}" || { echo "::error::lern-mcp fehlt neben der App (externalBin)"; exit 1; }
           muster='${{ matrix.datei }}'
           installer=$(ls $r/bundle/${muster/VERSION/$VERSION})
-          [ -s "$installer.sig" ] || { echo "::error::Signatur fehlt: $installer.sig"; exit 1; }
           mkdir -p aus
-          cp "$installer" "$installer.sig" aus/
+          cp "$installer" aus/
           echo '${{ matrix.schluessel }}' >aus/schluessel.txt
           : >aus/hinweise.txt
       # Release gate "Applet-Sandbox" (app/README.md): passed, or only the known findings of
@@ -177,6 +163,22 @@ jobs:
       TAG: v${{ needs.pruefen.outputs.version }}
       ALT: Oisela/lernplattform-releases
     steps:
+      # First of all: without the key or the bridge the run stops here with a message, and nothing
+      # is signed or uploaded (docs/RELEASES.md, "Einmal einrichten"). Not before the build any
+      # more: a check there would put the build jobs into the environment.
+      - name: Signierschlüssel da?
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts signiert, nichts hochgeladen."; exit 1; }
+      # Until both installations have the bridge version, a release without the bridge would
+      # leave them behind silently. Variable BRUECKE_FERTIG=true (repo or environment) ends that.
+      - name: Brücke möglich?
+        env:
+          TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          FERTIG: ${{ vars.BRUECKE_FERTIG }}
+        run: |
+          [ -n "$TOKEN" ] || [ "$FERTIG" = true ] || { echo "::error::Secret RELEASES_TOKEN fehlt in der Umgebung release, die Brücke ins alte Repo ginge verloren (docs/RELEASES.md). Ist die Brücke fertig: Variable BRUECKE_FERTIG=true setzen."; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -192,6 +194,28 @@ jobs:
           for h in bau/bau-*/hinweise.txt; do [ -s "$h" ] && notizen="$notizen"$'\n\n'$(cat "$h"); done
           printf '%s\n' "$notizen" >notizen.md
           cat notizen.md
+      # The only place that holds the key. Nothing of the app is built here: the signing tool comes
+      # from the lockfile, without install scripts, and signs the bytes of the finished installers.
+      # --app-version: what `tauri build` writes into the signature too. No npm cache in this job:
+      # nothing a build job wrote may reach the step with the key.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Signierwerkzeug (aus dem Lockfile, ohne Installationsskripte)
+        working-directory: app
+        run: npm ci --ignore-scripts
+      - name: Installer signieren
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          for d in ../bau/bau-*; do
+            installer=$(ls "$d" | grep -v '\.txt$')
+            npx tauri signer sign --app-version "$VERSION" "$d/$installer" >/dev/null
+            [ -s "$d/$installer.sig" ] || { echo "::error::Signatur fehlt: $installer.sig"; exit 1; }
+            echo "signiert: $installer"
+          done
       # One latest.json per repo: the URLs must point into the repo the app read it from.
       # $1 = repo, $2 = output file.
       - name: latest.json bauen
