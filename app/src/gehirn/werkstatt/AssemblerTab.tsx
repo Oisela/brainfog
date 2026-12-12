@@ -14,6 +14,7 @@ import {
 import {
   assembleCortexBriefing,
   baue5FragenCheck,
+  BEISPIEL_WUENSCHE,
   type AssemblerAuftrag,
   type CortexThemaStand,
   type DeltaBaustein,
@@ -45,12 +46,6 @@ const REDEMENGEN: readonly { id: RedemengeWahl; name: string }[] = [
   { id: "normal", name: REDEMENGE_TEXT.normal },
   { id: "ausfuehrlich", name: REDEMENGE_TEXT.ausfuehrlich },
 ];
-
-const BEISPIEL_WUENSCHE: Record<string, string> = {
-  "optik-brewster": "Erkläre den Brewster-Winkel an der Grenzfläche mit Polarisation und Herleitung von tan(θ_B)",
-  "ana3-residuensatz": "Zeige mir den Residuensatz am Pol 2. Ordnung mit Konturintegral in der komplexen Ebene",
-  "qm-potentialtopf": "Vergleiche unendlichen und endlichen Potentialtopf mit Wellenfunktion ψ(x) und Tunneleffekt",
-};
 
 type MinitestErgebnis =
   | {
@@ -295,7 +290,15 @@ export function AssemblerTab({
               type="text"
               aria-label="Freies Wunsch-Thema"
               value={auftrag.freiesThema ?? ""}
-              onChange={(e) => onAuftrag({ ...effektiverAuftrag, freiesThema: e.target.value })}
+              onChange={(e) => {
+                const wert = e.target.value;
+                const istDemoWunsch = effektiverAuftrag.wunsch === BEISPIEL_WUENSCHE[effektiverAuftrag.themaId];
+                onAuftrag({
+                  ...effektiverAuftrag,
+                  freiesThema: wert,
+                  ...(wert.trim() && istDemoWunsch ? { wunsch: "" } : {}),
+                });
+              }}
               placeholder={`z. B. Hilbertraum, Kurvenintegrale, Fock-Zustände (Standard: ${gewaehlterCortex.titel})`}
             />
           </label>
