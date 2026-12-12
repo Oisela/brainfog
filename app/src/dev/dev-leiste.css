@@ -60,6 +60,105 @@ body:has(.testvault-streifen) :is(
   flex-direction: column;
   gap: var(--s3);
 }
+.dev-fix-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid currentColor;
+  background: color-mix(in srgb, var(--paper) 22%, transparent);
+}
+.dev-fix-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.dev-fix-zaehler {
+  font-weight: 600;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.dev-fix-koerper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.dev-fix-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-fix-untertitel {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  opacity: 0.9;
+}
+.dev-fix-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-fix-punkt {
+  font-size: var(--t-xs);
+  line-height: 1.3;
+  font-weight: 400;
+  padding: var(--s1);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--paper) 35%, transparent);
+}
+.dev-fix-punkt.abgehakt {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.dev-fix-punkt.laeuft {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s1);
+  opacity: 0.82;
+  background: color-mix(in srgb, var(--paper) 16%, transparent);
+}
+.dev-fix-label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s1);
+  cursor: pointer;
+}
+.dev-fix-label input {
+  margin-top: 0.125rem;
+  flex: none;
+}
+.dev-fix-tag {
+  flex: none;
+  padding: 0 var(--s1);
+  border-radius: var(--r-xs);
+  border: 1px solid currentColor;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.dev-fix-text {
+  min-width: 0;
+}
+.dev-fix-hinweis {
+  font-style: normal;
+  opacity: 0.8;
+}
 .dev-gruppe {
   display: flex;
   flex-wrap: wrap;
