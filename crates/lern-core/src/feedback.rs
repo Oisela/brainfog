@@ -138,7 +138,8 @@ pub struct Kontext {
     pub darstellung: Option<String>,
     /// Set by the shell, not the page, e.g. `windows x86_64`.
     pub betriebssystem: Option<String>,
-    /// A comment on a feature of `features.json`: its id, and the id of one of its points.
+    /// A comment on a feature of the former `features.json` (removed 12. 12. 2026): its id, and
+    /// the id of one of its points. Kept so older feedback still reads.
     pub feature: Option<String>,
     pub unterpunkt: Option<String>,
     /// Feedback on a novelty from Bau › Neuerungen: its `id` in `app/src/neu/neuigkeiten.ts`.
@@ -589,7 +590,7 @@ pub struct FeedbackEintrag {
     pub antwort: Option<String>,
     /// When the lead answered (ISO date or date and time), as written.
     pub antwort_am: Option<String>,
-    /// Id in `features.json` when this is a comment on a feature, and the point's id.
+    /// Id in the former `features.json` when this is a comment on a feature, and the point's id.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub feature: Option<String>,

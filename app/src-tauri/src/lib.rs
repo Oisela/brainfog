@@ -739,7 +739,7 @@ pub struct AnsichtKontext {
     pub fenster: Option<String>,
     /// Theme and color world, e.g. `dunkel graphit`.
     pub darstellung: Option<String>,
-    /// A comment on a feature of `features.json` (Bau › Features).
+    /// A comment on a feature of the former Bau › Features page; kept so older feedback still reads.
     pub feature: Option<String>,
     pub unterpunkt: Option<String>,
     /// Feedback on a novelty from Bau › Neuerungen.
@@ -2374,7 +2374,6 @@ pub fn run() {
             live::stimme_vorladen,
             live::stimmen_liste,
             meine_feedbacks::feedback_liste,
-            meine_feedbacks::features_liste,
             dateien::dateien_vaults,
             dateien::dateien_einrichten,
             dateien::dateien_entfernen,

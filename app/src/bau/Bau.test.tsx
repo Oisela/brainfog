@@ -10,7 +10,6 @@ vi.mock("./SeiteNeuerungen", () => ({ SeiteNeuerungen: () => <p>Inhalt Neuerunge
 vi.mock("./SeiteIdeen", () => ({ SeiteIdeen: () => <p>Inhalt Ideen</p> }));
 vi.mock("./SeiteFeedback", () => ({ SeiteFeedback: () => <p>Inhalt Feedback</p> }));
 vi.mock("./SeiteEinblick", () => ({ SeiteEinblick: () => <p>Inhalt Einblick</p> }));
-vi.mock("./SeiteFeatures", () => ({ SeiteFeatures: () => <p>Inhalt Features</p> }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,7 +31,7 @@ describe("Bau", () => {
   it("opens on the page Stand and walks the pages with the arrows", async () => {
     await act(async () => root.render(<Bau />));
     const tabs = [...ziel.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent)).toEqual(["Stand", "Neuerungen", "Ideen", "Feedback", "Einblick", "Features"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Stand", "Neuerungen", "Ideen", "Feedback", "Einblick"]);
     expect(ziel.querySelector('[role="tabpanel"]')!.textContent).toContain("Inhalt Bau");
     const liste = ziel.querySelector('[role="tablist"]')!;
     await act(async () => liste.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
