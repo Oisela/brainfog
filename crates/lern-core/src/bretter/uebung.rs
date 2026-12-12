@@ -3519,10 +3519,10 @@ pub fn zeile_angesagt(
     zeile_angesagt_mit_ziel(vault, brett, satz, formel, AngesagtZiel::default(), jetzt)
 }
 
-/// Like [`zeile_angesagt`], additionally honoring an explicit tutor confirmation (`bestaetigt`),
-/// target line ID (`zeile`), or target layer (`schicht`) so mathematically equivalent answers
-/// (e.g. normalized factors or alternative notation) uncover cleanly instead of failing verbatim
-/// string matching (#1924).
+/// Like [`zeile_angesagt`], additionally honoring an explicit tutor confirmation (`bestaetigt`,
+/// optionally narrowed by target line ID `zeile` or target layer `schicht`) so mathematically
+/// equivalent answers (e.g. normalized factors or alternative notation) uncover cleanly instead of
+/// failing verbatim string matching (#1924).
 pub fn zeile_angesagt_mit_ziel(
     vault: &Vault,
     brett: &str,
@@ -3534,6 +3534,11 @@ pub fn zeile_angesagt_mit_ziel(
     let (l, _) = laufende(vault, brett)?;
     begonnen(&l)?;
     let satz = ansatz_text(satz)?;
+    if !ziel.bestaetigt && (ziel.zeile.is_some() || ziel.schicht.is_some()) {
+        return Err(abgelehnt(
+            "`zeile` und `schicht` decken nur zusammen mit `bestaetigt: true` auf.",
+        ));
+    }
     let mut e = json!({"art": "wb_uebung", "brett": brett, "plan": l.plan, "tat": "angesagt",
         "satz": satz});
     if let Some((s, t)) = l.bei {
@@ -3551,17 +3556,19 @@ pub fn zeile_angesagt_mit_ziel(
         return Ok(Angesagt::OhneFormel);
     };
     let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
-    let ids = if let Some(zid) = ziel.zeile {
-        loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
-            abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
-        })?
-    } else {
-        let mut direkt = formel
-            .map(|f| loesung::treffer(&zeilen, f))
-            .unwrap_or_default();
-        if direkt.is_empty() && ziel.bestaetigt {
-            direkt = if let Some(schicht) = ziel.schicht {
-                loesung::treffer_schicht(&zeilen, schicht)
+    let ids = if ziel.bestaetigt {
+        if let Some(zid) = ziel.zeile {
+            loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
+                abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
+            })?
+        } else if let Some(schicht) = ziel.schicht {
+            loesung::treffer_schicht(&zeilen, schicht)
+        } else {
+            let direkt = formel
+                .map(|f| loesung::treffer(&zeilen, f))
+                .unwrap_or_default();
+            if !direkt.is_empty() {
+                direkt
             } else {
                 let locker = formel
                     .or(Some(satz))
@@ -3572,11 +3579,13 @@ pub fn zeile_angesagt_mit_ziel(
                 } else {
                     locker
                 }
-            };
-        } else if direkt.is_empty() && formel.is_none() {
-            return Ok(Angesagt::OhneFormel);
+            }
         }
-        direkt
+    } else {
+        let Some(f) = formel else {
+            return Ok(Angesagt::OhneFormel);
+        };
+        loesung::treffer(&zeilen, f)
     };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {

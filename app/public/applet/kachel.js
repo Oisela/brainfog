@@ -59,7 +59,7 @@
   basisStil.id = "kachel-basis";
   document.head.appendChild(basisStil);
 
-  var letzterSchluessel = null;
+  var letztesHtml = null;
   var letzteHoehe = 0;
   var autoHoeheAktiv = false;
   var beobachter = null;
@@ -135,21 +135,21 @@
   }
 
   function rendere(html, tokens, autoHoehe) {
-    var schluessel = String(tokens || "") + "\0" + String(html || "");
+    var roh = String(html || "");
     autoHoeheAktiv = autoHoehe !== false;
-    if (schluessel === letzterSchluessel) {
-      if (autoHoeheAktiv) meldeHoehe();
+    setzeBasisStil(tokens);
+    if (roh === letztesHtml) {
+      letzteHoehe = 0;
+      beobachteHoehe();
       return;
     }
-    letzterSchluessel = schluessel;
+    letztesHtml = roh;
     letzteHoehe = 0;
 
-    setzeBasisStil(tokens);
     var alteStile = document.head.querySelectorAll(".kachel-benutzer-stil");
     for (var k = 0; k < alteStile.length; k++) alteStile[k].remove();
     wurzel.innerHTML = "";
 
-    var roh = String(html || "");
     if (/<(?:!doctype|html|head|body)\b/i.test(roh) && typeof DOMParser === "function") {
       var doc = new DOMParser().parseFromString(roh, "text/html");
       var kopfStile = doc.head ? doc.head.querySelectorAll("style") : [];

@@ -4345,6 +4345,46 @@ fn zeile_angesagt_uncovers_equivalent_solution_with_notation_or_tutor_confirmati
         Angesagt::KeinTreffer
     );
 
+    // Explicit `zeile` or `schicht` without `bestaetigt: true` must be rejected and uncover nothing.
+    let ziel_id = blatt::zum_brett(&v, brett).unwrap().unwrap().abschnitte[0].zeilen[1].id;
+    let ohne_bestaetigt_zeile = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "<n|E^2|n> = ε_ω^2 (2n+1)",
+        Some("$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        AngesagtZiel {
+            zeile: Some(ziel_id),
+            schicht: None,
+            bestaetigt: false,
+        },
+        um(),
+    );
+    assert!(ohne_bestaetigt_zeile.is_err());
+
+    let ohne_bestaetigt_schicht = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "<n|E^2|n> = ε_ω^2 (2n+1)",
+        Some("$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        AngesagtZiel {
+            zeile: None,
+            schicht: Some(crate::loesungsblatt::Schicht::Ergebnis),
+            bestaetigt: false,
+        },
+        um(),
+    );
+    assert!(ohne_bestaetigt_schicht.is_err());
+
+    let noch_verdeckt = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(
+        noch_verdeckt
+            .abschnitte
+            .iter()
+            .flat_map(|a| &a.zeilen)
+            .all(|z| z.verdeckt),
+        "rejected unconfirmed zeile/schicht must leave all lines covered"
+    );
+
     // Invalid explicit line ID is rejected clearly.
     let falsch = zeile_angesagt_mit_ziel(
         &v,

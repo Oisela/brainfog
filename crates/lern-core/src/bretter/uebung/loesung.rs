@@ -253,23 +253,11 @@ pub(super) fn teil_zeilen<'a>(
     eigene
 }
 
-/// Unwraps purely stylistic single-argument LaTeX macros (`\hat{E}` -> `E`, `\mathrm{J/K}` ->
-/// `J/K`, `\hat E` -> `E`) without touching structural macros like `\frac`.
+/// Unwraps purely typographic single-argument LaTeX wrappers (`\mathrm`, `\text`, `\operatorname`,
+/// `\hat`) without touching structural (`\frac`) or semantically meaningful macros (`\overline`,
+/// `\bar`, `\tilde`, …).
 fn entpacke_makros(eingabe: &str) -> String {
-    const MAKROS: &[&str] = &[
-        "\\operatorname",
-        "\\boldsymbol",
-        "\\overline",
-        "\\mathcal",
-        "\\mathrm",
-        "\\mathbf",
-        "\\mathit",
-        "\\tilde",
-        "\\text",
-        "\\hat",
-        "\\vec",
-        "\\bar",
-    ];
+    const MAKROS: &[&str] = &["\\operatorname", "\\mathrm", "\\text", "\\hat"];
     let mut aus = String::with_capacity(eingabe.len());
     let mut rest = eingabe;
     while !rest.is_empty() {

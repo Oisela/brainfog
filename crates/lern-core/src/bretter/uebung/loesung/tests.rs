@@ -271,4 +271,18 @@ fn unicode_braket_and_latex_variants_match_without_false_positives() {
         vec![mit_f.id]
     );
     assert!(treffer_locker(&[&mit_f], "$y = z$").is_empty());
+
+    // Semantic accents (\overline, \bar, \tilde) must NOT be stripped away.
+    let konjugiert = zeile("$\\overline{z_1 z_2} = \\bar z_1 \\bar z_2$");
+    assert!(!passt("$z_1 z_2 = z_1 z_2$", &konjugiert));
+    let ohne_strich = zeile("$z_1 z_2 = z_1 z_2$");
+    assert!(!passt(
+        "$\\overline{z_1 z_2} = \\bar z_1 \\bar z_2$",
+        &ohne_strich
+    ));
+    let fourier = zeile("$\\tilde{f}(k) = g(k)$");
+    assert!(!passt("$f(k) = g(k)$", &fourier));
+    // Purely typographic wrappers (\operatorname, \mathrm, \text, \hat) still unwrap cleanly.
+    let realteil = zeile("$\\operatorname{Re}(z) = x$");
+    assert!(passt("$Re(z) = x$", &realteil));
 }
