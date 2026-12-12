@@ -4406,6 +4406,46 @@ fn zeile_angesagt_uncovers_equivalent_solution_with_notation_or_tutor_confirmati
         Angesagt::KeinTreffer
     );
 
+    // Explicit `zeile` or `schicht` without `bestaetigt: true` must be rejected and uncover nothing.
+    let ziel_id = blatt::zum_brett(&v, brett).unwrap().unwrap().abschnitte[0].zeilen[1].id;
+    let ohne_bestaetigt_zeile = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "<n|E^2|n> = ε_ω^2 (2n+1)",
+        Some("$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        AngesagtZiel {
+            zeile: Some(ziel_id),
+            schicht: None,
+            bestaetigt: false,
+        },
+        um(),
+    );
+    assert!(ohne_bestaetigt_zeile.is_err());
+
+    let ohne_bestaetigt_schicht = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "<n|E^2|n> = ε_ω^2 (2n+1)",
+        Some("$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        AngesagtZiel {
+            zeile: None,
+            schicht: Some(crate::loesungsblatt::Schicht::Ergebnis),
+            bestaetigt: false,
+        },
+        um(),
+    );
+    assert!(ohne_bestaetigt_schicht.is_err());
+
+    let noch_verdeckt = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(
+        noch_verdeckt
+            .abschnitte
+            .iter()
+            .flat_map(|a| &a.zeilen)
+            .all(|z| z.verdeckt),
+        "rejected unconfirmed zeile/schicht must leave all lines covered"
+    );
+
     // Invalid explicit line ID is rejected clearly.
     let falsch = zeile_angesagt_mit_ziel(
         &v,
@@ -4489,4 +4529,51 @@ fn exercise_never_uses_upfront_mc_or_whiteboard_opening() {
         start.contains("Lösungsblatt") && start.contains("Theorie-Spalte"),
         "exercise Go prompt must name Lösungsblatt / Theorie-Spalte / Kachel / Tafel: {start}"
     );
+}
+
+/// #1965: dotted sheet labels (`Aufgabe 5.1` / `Aufgabe 5.2`) stay consistent across
+/// `plan_fuer` (even when the solution block splits `aufgabe: "5", teil: "1"`),
+/// `aufgabe_nr_zeile`, and `blatt_seite`.
+#[test]
+fn dotted_task_selection_and_sheet_page_stay_consistent() {
+    assert_eq!(aufgabe_nr_zeile("Aufgabe 5.1: Kurve"), Some(1));
+    assert_eq!(aufgabe_nr_zeile("Aufgabe 5.2: Fläche"), Some(2));
+    assert_eq!(aufgabe_nr_zeile("Aufgabe: 2 Dinge"), None);
+
+    let (_d, _drive, v, blatt) = vault();
+    pdftext::ablegen(
+        &v,
+        "T3/Blatt 5.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 5.1: Kurve\nHinweis: Skript S. 12\n\nAufgabe 5.2: Fläche\nHinweis: Skript S. 24\n"
+                .into(),
+        }],
+    )
+    .unwrap();
+
+    let antwort = "Titel: Blatt 5\n1. Aufgabe 5.1: Kurve\n2. Aufgabe 5.2: Fläche\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"5\", \"teil\": \"1\", \"art\": \"schritt\", \"titel\": \"Kurve\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$L = 2\\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"5\", \"teil\": \"2\", \"art\": \"schritt\", \"titel\": \"Fläche\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$A = \\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+
+    let mut w = wunsch(&blatt, false, true);
+    w.aufgaben = vec![1];
+    let p = plan_fuer(&v, &w, antwort).unwrap();
+    assert_eq!(p.schritte.len(), 1);
+    let abschnitte = &p.loesung.as_ref().unwrap().abschnitte;
+    assert_eq!(abschnitte.len(), 1);
+    assert_eq!(abschnitte[0].aufgabe.as_deref(), Some("5"));
+    assert_eq!(abschnitte[0].teil.as_deref(), Some("1"));
+
+    // For both steps, `blatt_seite` picks the page of 5.1 (12) and 5.2 (24) separately.
+    let w_alle = wunsch(&blatt, false, true);
+    let p_alle = plan_fuer(&v, &w_alle, antwort).unwrap();
+    let b = beginne(&v, &w_alle, &p_alle, um()).unwrap();
+    let (l, _) = laufende(&v, &b.kopf.id).unwrap();
+    assert_eq!(blatt_seite(&v, &l, 0, None).unwrap(), Some(12));
+    assert_eq!(blatt_seite(&v, &l, 1, None).unwrap(), Some(24));
 }

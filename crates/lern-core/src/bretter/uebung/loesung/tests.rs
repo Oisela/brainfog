@@ -446,4 +446,48 @@ fn unicode_braket_and_latex_variants_match_without_false_positives() {
         vec![mit_f.id]
     );
     assert!(treffer_locker(&[&mit_f], "$y = z$").is_empty());
+
+    // #1965: Semantic accents (\overline, \bar, \tilde) must NOT be stripped away.
+    let konjugiert = zeile("$\\overline{z_1 z_2} = \\bar z_1 \\bar z_2$");
+    assert!(!passt("$z_1 z_2 = z_1 z_2$", &konjugiert));
+    let ohne_strich = zeile("$z_1 z_2 = z_1 z_2$");
+    assert!(!passt(
+        "$\\overline{z_1 z_2} = \\bar z_1 \\bar z_2$",
+        &ohne_strich
+    ));
+    let fourier = zeile("$\\tilde{f}(k) = g(k)$");
+    assert!(!passt("$f(k) = g(k)$", &fourier));
+    // Purely typographic wrappers (\operatorname, \mathrm, \text, \hat) still unwrap cleanly.
+    let realteil = zeile("$\\operatorname{Re}(z) = x$");
+    assert!(passt("$Re(z) = x$", &realteil));
+}
+
+/// #1965: plan says „Aufgabe 5.1“ / „Aufgabe 5.2“, solution block splits them as
+/// `aufgabe: "5", teil: "1"` / `"2"` — must select only the matching task instead of falling back
+/// to the entire sheet.
+#[test]
+fn split_dotted_task_number_selects_only_its_own_lines() {
+    let antwort = "Titel: Blatt 5\n1. Aufgabe 5.1: Kurve\n2. Aufgabe 5.2: Fläche\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"5\", \"teil\": \"1\", \"art\": \"schritt\", \"titel\": \"Kurve\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$L = 2\\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"5\", \"teil\": \"2\", \"art\": \"schritt\", \"titel\": \"Fläche\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$A = \\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let v = aus(antwort).unwrap().unwrap();
+    let mut b = Loesungsblatt::neu("Lösung", Id::new(), v.sprache);
+    b.abschnitte = v.abschnitte;
+    let plan = crate::bretter::uebung::plan_aus(&ohne(antwort)).unwrap();
+    for (s, formel) in [(0, "$L = 2\\pi$"), (1, "$A = \\pi$")] {
+        let zeilen = zeilen_im_teil(&b, &plan.schritte, s, None, false);
+        assert_eq!(zeilen.len(), 1, "Schritt {s}");
+        assert_eq!(
+            zeilen[0].fassung.inhalt,
+            Inhalt::Ergebnis {
+                formel: formel.into(),
+                stufe: crate::loesungsblatt::Stufe::Schluss,
+            },
+            "Schritt {s}"
+        );
+    }
 }

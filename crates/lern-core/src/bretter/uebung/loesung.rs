@@ -27,7 +27,7 @@ const ZAUN: &str = "```loesung";
 pub(super) const AUFTRAG: &str = "Rechne danach jede gewählte Teilaufgabe ganz durch und gib die \
      Lösung als Daten, in einem eigenen Block ```loesung … ``` ganz am Ende, nur JSON:\n\
      {\"sprache\": \"de\" oder \"en\" (die Sprache des Blatts), \"abschnitte\": [{\"aufgabe\": \
-     \"<Nummer auf dem Blatt>\", \"teil\": \"<Buchstabe, ohne Teilaufgaben weglassen>\", \"art\": \
+     \"<Nummer wie im Plan, z. B. 5.1>\", \"teil\": \"<Buchstabe, ohne Teilaufgaben weglassen>\", \"art\": \
      \"gegeben\" | \"gesucht\" | \"schritt\", \"titel\": \"<nur bei schritt, eine Zeile>\", \
      \"zeilen\": [{\"art\": \"formel\", \"formel\": \"$…$\", \"schicht\": \"ansatz\", \"skript\": \
      {\"quelle\": \"<PDF-Pfad>\", \"seite\": 12}}, …]}]}\n\
@@ -533,6 +533,17 @@ pub fn vorbereitet(b: &Loesungsblatt) -> bool {
         .any(|z| z.schicht.is_some())
 }
 
+/// Normalized task label of a plan step (`Aufgabe 5.1: Kurve` -> `5.1`), falling back to its
+/// first number when the title does not start with a task number.
+pub(super) fn schritt_aufgabe(titel: &str) -> Option<String> {
+    let n = normalisiere_aufgabe(titel);
+    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        Some(n)
+    } else {
+        zahlen(titel).first().map(u32::to_string)
+    }
+}
+
 /// Number on the sheet and letter of the part at `(s, t)`, as the prepared sections carry them.
 fn teil_von(
     schritte: &[WbPlanSchritt],
@@ -542,14 +553,7 @@ fn teil_von(
     let Some(schritt) = schritte.get(s) else {
         return (None, None);
     };
-    // Same reading as the sections' `aufgabe` (`Aufgabe 5.1` is `5.1`, not `5`), so 5.1 and 5.2
-    // of one sheet stay apart; a title without a leading number falls back to its first number.
-    let n = normalisiere_aufgabe(&schritt.titel);
-    let nr = if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        Some(n)
-    } else {
-        zahlen(&schritt.titel).first().map(u32::to_string)
-    };
+    let nr = schritt_aufgabe(&schritt.titel);
     let teil = t
         .and_then(|t| schritt.teile.get(t))
         .and_then(|x| teil_buchstabe(x))
@@ -589,28 +593,38 @@ fn zeilen_im_teil<'a>(
         .flat_map(|a| &a.zeilen)
         .collect();
     if eigene.is_empty() {
+        // Plan says `Aufgabe 5.1`, solution block split it as `aufgabe: "5", teil: "1"`:
+        // match only that split task (plus any shared header for `5`) instead of uncovering the whole sheet.
+        if let Some((kopf, sub)) = nr.as_deref().and_then(|n| n.split_once('.')) {
+            let hat_sub = b
+                .abschnitte
+                .iter()
+                .any(|a| a.aufgabe.as_deref() == Some(kopf) && a.teil.as_deref() == Some(sub));
+            if hat_sub {
+                let geteilt: Vec<&Zeile> = b
+                    .abschnitte
+                    .iter()
+                    .filter(|a| {
+                        a.aufgabe.as_deref() == Some(kopf)
+                            && (a.teil.as_deref() == Some(sub) || a.teil.is_none())
+                    })
+                    .flat_map(|a| &a.zeilen)
+                    .collect();
+                if !geteilt.is_empty() {
+                    return geteilt;
+                }
+            }
+        }
         return b.abschnitte.iter().flat_map(|a| &a.zeilen).collect();
     }
     eigene
 }
 
-/// Unwraps purely stylistic single-argument LaTeX macros (`\hat{E}` -> `E`, `\mathrm{J/K}` ->
-/// `J/K`, `\hat E` -> `E`) without touching structural macros like `\frac`.
+/// Unwraps purely typographic single-argument LaTeX wrappers (`\mathrm`, `\text`, `\operatorname`,
+/// `\hat`) without touching structural (`\frac`) or semantically meaningful macros (`\overline`,
+/// `\bar`, `\tilde`, …).
 fn entpacke_makros(eingabe: &str) -> String {
-    const MAKROS: &[&str] = &[
-        "\\operatorname",
-        "\\boldsymbol",
-        "\\overline",
-        "\\mathcal",
-        "\\mathrm",
-        "\\mathbf",
-        "\\mathit",
-        "\\tilde",
-        "\\text",
-        "\\hat",
-        "\\vec",
-        "\\bar",
-    ];
+    const MAKROS: &[&str] = &["\\operatorname", "\\mathrm", "\\text", "\\hat"];
     let mut aus = String::with_capacity(eingabe.len());
     let mut rest = eingabe;
     while !rest.is_empty() {
