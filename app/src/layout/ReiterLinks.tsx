@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
-import { halteBrett } from "../brett/lektion";
+import { oeffneGespeichertesBrett } from "../tutor/einstieg";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
@@ -191,9 +191,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                       setMenue({ w, x: e.clientX, y: e.clientY });
                     }}
                     onClick={() => {
-                      halteBrett(w.id);
-                      tutorBrett.setze({ art: "brett", brett: w.id, titel: w.titel });
-                      onWaehle("tutor");
+                      void oeffneGespeichertesBrett(
+                        { id: w.id, titel: w.titel, cortex: w.cortex || null },
+                        () => onWaehle("tutor"),
+                      );
                     }}
                   >
                     {w.titel}
@@ -226,10 +227,12 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             type="button"
             role="menuitem"
             onClick={() => {
-              halteBrett(menue.w.id);
-              tutorBrett.setze({ art: "brett", brett: menue.w.id, titel: menue.w.titel });
-              onWaehle("tutor");
+              const eintrag = menue.w;
               setMenue(null);
+              void oeffneGespeichertesBrett(
+                { id: eintrag.id, titel: eintrag.titel, cortex: eintrag.cortex || null },
+                () => onWaehle("tutor"),
+              );
             }}
           >
             <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}

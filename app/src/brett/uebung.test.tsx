@@ -172,7 +172,8 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Go");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3", aufgabeIdx: 0 });
+    // KT1830: „Erst Theorie“ shows real Task 1 first before building tailored theory tiles.
+    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3", aufgabeIdx: 1 });
     // "Weiter" of the exercise is the lesson's command; the core starts the first part.
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({ brett: "NEU", nochmal: false });
     expect(lektionFenster.zustand()).toBeNull();

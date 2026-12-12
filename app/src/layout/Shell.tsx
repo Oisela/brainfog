@@ -5,6 +5,7 @@ import { ansichtStand } from "./ansichtStand";
 import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
+import { ProbeLaeufer } from "../brett/kacheln/Erklaer";
 import { Buehne } from "../buehne/Buehne";
 import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
@@ -29,6 +30,7 @@ import { notizBestand } from "../notizen/bestand";
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
+import { oeffneLektionEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
@@ -92,8 +94,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     () => ({
       lernZiel,
       lernpfad: (ziel) => {
-        setLernZiel(ziel);
-        setZ((s) => ({ ...s, ansicht: "lernen" }));
+        void oeffneLektionEinstieg({
+          titel: ziel.titel,
+          thema: ziel.thema,
+          lektion: ziel.lektion,
+          geheZu: (ansicht) => setZ((s) => ({ ...s, ansicht })),
+        });
       },
       alleLektionen: () => setLernZiel(null),
       fachZiel,
@@ -270,6 +276,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       />
       {/* Outside the views, so a break covers focus mode too and ends without changing it. */}
       <PausenUhr gesperrt={z.feedback} />
+      {/* Global probe service so `wb_probe_bitte` is always answered even when StrukturArbeitsflaeche is active. */}
+      <ProbeLaeufer />
     </div>
   );
 }

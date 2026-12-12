@@ -341,7 +341,7 @@ fn theory_first_and_only_showing_change_the_orders() {
     let b = begonnen(&v, &wunsch(&blatt, false, true));
     let brett = b.kopf.id.as_str();
     let a = weiter(&v, brett, um()).unwrap();
-    assert!(a.contains(LIES) && !a.contains("Theorie"), "{a}");
+    assert!(a.contains(LIES_THEORIE), "{a}");
     assert!(a.contains("nenne das Ergebnis gleich"), "{a}");
     // UE5: once he has read the task, the lesson on the theory, one step per Weiter.
     let a = weiter(&v, brett, um()).unwrap();
@@ -376,14 +376,14 @@ fn a_failed_round_gets_the_same_order_again() {
     let a = weiter(&v, brett, um()).unwrap();
     let n = uebungs_log(&v, brett).len();
     assert_eq!(plan::nochmal(&v, brett).unwrap(), a);
-    assert!(a.starts_with("Go:") && a.contains("`ausschnitt`") && a.contains(LIES));
+    assert!(a.starts_with("Go:") && a.contains("`ausschnitt`") && a.contains(LIES_THEORIE));
 
     // A1: the task lies and the round failed; only the sentence to read it again.
     let liegt = rechnung(&v, brett);
     block(&v, brett, &liegt, "start");
     let lies = plan::nochmal(&v, brett).unwrap();
     assert!(
-        lies.contains(LIES) && !lies.contains("`ausschnitt`"),
+        lies.contains(LIES_THEORIE) && !lies.contains("`ausschnitt`"),
         "{lies}"
     );
     // UE5: he read it; each step of the lesson on the theory, and its end, again.
@@ -620,7 +620,7 @@ fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
     let brett = b.kopf.id.as_str();
     let lesen = weiter(&v, brett, um()).unwrap();
     assert!(
-        lesen.contains("Leg zuerst die ganze Aufgabe hin") && lesen.contains(LIES),
+        lesen.contains("Leg zuerst die ganze Aufgabe hin") && lesen.contains(LIES_THEORIE),
         "{lesen}"
     );
     assert!(
@@ -694,7 +694,7 @@ fn theory_first_is_a_short_lesson_between_reading_and_part_a() {
     block(&v, brett, &kachel, "ergebnis");
     let zwei = weiter(&v, brett, um()).unwrap();
     assert!(
-        zwei.contains("Aufgabe 2: Carnot.") && zwei.contains(LIES),
+        zwei.contains("Aufgabe 2: Carnot.") && zwei.contains(LIES_THEORIE),
         "{zwei}"
     );
     // His start in the middle of the lesson ends it; the next Weiter is his first line.
@@ -4156,6 +4156,30 @@ fn vorbereiten_and_beginne_resolve_vault_quellen_pdf() {
     );
     std::fs::write(pruef_dir.join("klausur.md"), pruefung).unwrap();
     assert!(plan::datei_von(&v, "qm-blatt-1.pdf").unwrap().is_none());
+}
+
+/// KT1830: „Erst Theorie“ exercises do not force upfront MC measurement; they start directly with
+/// Task 1 and ask concisely what the learner already knows and what is unclear.
+#[test]
+fn theory_first_exercise_starts_with_task_1_and_concise_question_without_mc_measurement() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let vor = vorbereiten(&v, &w).unwrap();
+    assert!(
+        !vor.auftrag
+            .contains("Vorwissen-Fragen am Anfang (Multiple Choice"),
+        "theory_first preparation must not force upfront MC questions: {}",
+        vor.auftrag
+    );
+
+    let p = plan_fuer(&v, &w, PLAN).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let start = weiter(&v, brett, um()).unwrap();
+    assert!(
+        start.contains("Lies sie kurz durch — was weißt du schon, was ist unklar?"),
+        "expected concise task-1 entry question for theory_first exercise: {start}"
+    );
 }
 
 /// VR1821: „Erst Theorie“ reminds the tutor to still emit the numbered plan as text after building

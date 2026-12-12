@@ -17,6 +17,7 @@ import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { findeOffenenTutorVorschlag, oeffneGespeichertesBrett } from "./einstieg";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
@@ -75,6 +76,22 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     return () => clearTimeout(t);
   }, [leerHinweis]);
   const [cortex, setCortex] = useState<string | null>(null);
+  const [vorschlag, setVorschlag] = useState<{
+    id: string;
+    titel: string;
+    cortex: string | null;
+    ablauf: "lektion" | "uebung";
+  } | null>(null);
+  useEffect(() => {
+    if (brett) return;
+    let aktiv = true;
+    void findeOffenenTutorVorschlag().then((v) => {
+      if (aktiv) setVorschlag(v);
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [brett]);
   useEffect(() => {
     setCortex(null);
     if (!brett) return;
@@ -152,17 +169,28 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           <div className="tutor-start-karte">
             <span className="tutor-start-eyebrow">Vorschlag für jetzt</span>
             <div className="tutor-start-titelzeile">
-              <h2>Optik · Brewster-Winkel &amp; Polarisation</h2>
+              <h2>
+                {vorschlag
+                  ? vorschlag.cortex
+                    ? `${vorschlag.cortex} · ${vorschlag.titel}`
+                    : vorschlag.titel
+                  : "Neue Lektion oder Übung starten"}
+              </h2>
               <button
                 type="button"
                 className="tutor-start-btn primaer"
-                onClick={() => strukturBus.oeffne("lektion", { kapitelIdx: 0 })}
+                onClick={() => {
+                  if (vorschlag) void oeffneGespeichertesBrett(vorschlag);
+                  else lektionFenster.oeffne({});
+                }}
               >
                 Diesen Punkt starten →
               </button>
             </div>
             <p className="tutor-start-text">
-              Starte direkt in die strukturierte Lektion, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.
+              {vorschlag
+                ? `Setze deine offene ${vorschlag.ablauf === "uebung" ? "Übung" : "Lektion"} direkt im Tutor fort oder starte etwas Neues.`
+                : "Erstelle eine strukturierte Lektion oder Übung aus deinen Dateien, frag deinen Tutor rechts oder öffne das Whiteboard-Menü."}
             </p>
             <div className="tutor-start-aktionen">
               <button
@@ -187,7 +215,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
               <button
                 type="button"
                 className="tutor-start-btn"
-                onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
+                onClick={() => lektionFenster.oeffne({ uebung: true })}
               >
                 Übung + Theorie
               </button>

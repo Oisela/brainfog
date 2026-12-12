@@ -720,30 +720,32 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const art = endung(datei.pfad);
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
     const kurz = art === "pdf";
-    // At the open file of a Cortex (VR1821): stay in Dateien while preparing; Go/Los switches to Tutor.
-    const lektion = datei.cortex && (
+    const cortex = datei.cortex && baeume[vault]?.cortex.includes(datei.cortex) ? datei.cortex : null;
+    const erlaubt = Boolean(datei.cortex) || kurz;
+    // At the open file (VR1821, #1879): PDFs also allow Lektion/Übung without a Cortex (`cortex: null`), matching the context menu.
+    const lektion = erlaubt && (
       <button
         type="button"
         className="mit-symbol"
         aria-label="Lektion daraus"
         title="Lektion daraus"
         onClick={() => {
-          lektionFenster.oeffne({ datei: datei.kennung });
+          lektionFenster.oeffne({ datei: datei.kennung, ...(cortex ? {} : { cortex: null }) });
         }}
       >
         <SymbolBild name="buch" />
         {!kurz && "Lektion"}
       </button>
     );
-    // Beside it the exercise (0.7, A7): stay in Dateien while preparing; Go/Los switches to Tutor.
-    const uebung = datei.cortex && (
+    // Beside it the exercise (0.7, A7, #1879): stay in Dateien while preparing; Go/Los switches to Tutor.
+    const uebung = erlaubt && (
       <button
         type="button"
         className="mit-symbol"
         aria-label="Übung daraus"
         title="Übung daraus"
         onClick={() => {
-          lektionFenster.oeffne({ datei: datei.kennung, uebung: true });
+          lektionFenster.oeffne({ datei: datei.kennung, ...(cortex ? {} : { cortex: null }), uebung: true });
         }}
       >
         {/* The bar of a PDF has the pen as a tool already. */}
@@ -751,23 +753,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && "Übung"}
       </button>
     );
-    // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing (0.7, Z3-A, point 1).
+    // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing on non-PDF files.
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
     const warum = neuOffen ? `erst unter „Neu (${vorschlaege.length})“ zustimmen` : "erst in einen Cortex legen";
-    const kopf = datei.cortex ? (
+    const kopf = erlaubt ? (
       <>
         {lektion}
         {uebung}
-      </>
-    ) : kurz ? (
-      // Greyed out, the reason is the name the bar shows under the pointer.
-      <>
-        <button type="button" disabled aria-label={`Lektion daraus: ${warum}`} title={`Lektion daraus: ${warum}`}>
-          <SymbolBild name="buch" />
-        </button>
-        <button type="button" disabled aria-label={`Übung daraus: ${warum}`} title={`Übung daraus: ${warum}`}>
-          <SymbolBild name="aufgaben" />
-        </button>
       </>
     ) : (
       <span className="gedaempft klein">Für Lektion oder Übung {warum}.</span>

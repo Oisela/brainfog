@@ -10,11 +10,12 @@ import { Shell } from "../layout/Shell";
 import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
 import type { BuehnenBefehl, BuehnenGesendet } from "./api";
-import { zeigeImTutor } from "./lokal";
+import { wechsleBuehnePdfSeite, zeigeImTutor } from "./lokal";
 import { istBeschaeftigt, merkeTun } from "./vorrang";
 import { appZustand } from "./zustand";
 import { tafelReiter } from "./tafelReiter";
 import { useTutorFensterOffen } from "../tutor/frei/belegt";
+import { strukturBus } from "../tutor/strukturBus";
 import { tutorBrett } from "../brett/seite";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { plan } from "../brett/lektion";
@@ -992,6 +993,24 @@ describe("Bühne", () => {
     expect(appZustand().split).toBe(false);
   });
 
+  it("closes an open Nebeneinander PDF panel when switching views away from Tutor (#1896)", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 4 });
+    const schalter = [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find(
+      (b) => b.textContent === "Nebeneinander",
+    )!;
+    await act(async () => schalter.click());
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("optik.pdf, S. 4");
+    expect(appZustand().split).toBe(true);
+
+    // Switch to Gehirn (Ctrl+3): the Nebeneinander PDF must close instead of sticking over Gehirn.
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "3", ctrlKey: true, bubbles: true }));
+    });
+    expect(ansicht()).toBe("gehirn");
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(appZustand().split).toBe(false);
+  });
+
   describe("two sides (BUEHNE-10)", () => {
     // happy-dom lays nothing out, so the rule itself is held: without it the Tutor page's whiteboard
     // (position: absolute; inset: 0) spans the whole main area and covers the window on the right
@@ -1340,6 +1359,62 @@ describe("Bühne", () => {
       await befehl({ art: "pdf", datei: "blatt.pdf", seite: 2, spalte: "links" });
       expect(seite(true)).toBeNull();
       expect(titel(false)).toBe("blatt.pdf, S. 2");
+    });
+
+    it("keeps StrukturArbeitsflaeche intact on tutor tafel/scratch-brett commands and avoids duplicate PDF overlays (#1894)", async () => {
+      strukturBus.oeffne("lektion", { brettId: "B-LEK-AKTIV", titel: "Elektrodynamik", kapitelIdx: 0 });
+      tutorBrett.setze({ art: "brett", brett: "B-LEK-AKTIV", titel: "Elektrodynamik" });
+      try {
+        // Open side-by-side PDF first
+        await befehl({ art: "pdf", datei: "skript.pdf", seite: 10 });
+        await act(async () => schalter().click());
+        expect(ansicht()).toBe("tutor");
+        expect(ziel.querySelectorAll("[data-testid=pdf]")).toHaveLength(1);
+
+        // Tutor calls zeige_tafel -> routes to tafelReiter for inline Tafel, NEVER covers StrukturArbeitsflaeche or duplicates PDF
+        await befehl({ art: "tafel", tafel: "T-DIPOL", titel: "Dipol-Skizze" });
+        expect(tafelReiter.stand().tafeln.at(-1)).toMatchObject({ tafel: "T-DIPOL", titel: "Dipol-Skizze" });
+        expect(ansicht()).toBe("tutor");
+        expect(ziel.querySelectorAll("[data-testid=pdf]")).toHaveLength(1);
+        expect(ziel.querySelector(".buehne-links")).toBeNull();
+        expect(strukturBus.stand().modus).toBe("lektion");
+
+        // Tutor emits a scratch whiteboard command -> MUST NOT hijack tutorBrett or close StrukturArbeitsflaeche
+        await befehl({ art: "brett", brett: "B-SKIZZE-FREI", titel: "Skizze" });
+        expect(strukturBus.stand().modus).toBe("lektion");
+        expect(strukturBus.stand().brettId).toBe("B-LEK-AKTIV");
+        expect(tutorBrett.zustand()?.brett).toBe("B-LEK-AKTIV");
+      } finally {
+        strukturBus.schliesse();
+        tutorBrett.setze(null);
+      }
+    });
+
+    it("closes a Nebeneinander PDF on Escape outside text fields and syncs its page via wechsleBuehnePdfSeite (#1898)", async () => {
+      await befehl({ art: "pdf", datei: "skript.pdf", seite: 12 });
+      await act(async () => schalter().click());
+      expect(ansicht()).toBe("tutor");
+      expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("skript.pdf S. 12");
+
+      // Chapter switch syncs the open Nebeneinander PDF page
+      await act(async () => {
+        wechsleBuehnePdfSeite({ pdf: "skript.pdf", seite: 18, abschnitt: "Feldlinien" });
+      });
+      expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("skript.pdf S. 18");
+
+      // Escape inside a textarea does not close the side-by-side PDF
+      const feld = ziel.querySelector("textarea")!;
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(ziel.querySelector("[data-testid=pdf]")).not.toBeNull();
+
+      // Escape on document.body (outside text inputs) closes the Nebeneinander PDF panel
+      await act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(ziel.querySelector("[data-testid=pdf]")).toBeNull();
+      expect(ziel.querySelector(".tutor-fenster")).toBeNull();
     });
   });
 });

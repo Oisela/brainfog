@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { altpruefungen, blaetter, faecherUebersicht, kapitelTitelSetzen, prioSetzen, themenTauschen, type AnschauenThema, type AppletZeile, type FachZeile, type Stufe } from "../api";
 import type { FachZiel, LernZiel } from "../layout/navigation";
+import { lektionFenster } from "../brett/lektion";
 import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { aktiverPapierHex, hexZuRgb, kontrastVerhaeltnis } from "../einstellungen/darstellung";
@@ -611,8 +612,12 @@ describe("Fach: Themen (0.8.20, S4)", () => {
     expect(gitter().querySelector('[aria-label="mit Hilfe geschafft, allein geschafft"]')).not.toBeNull();
     await act(async () => knopf(gitter() as HTMLElement, "Lektion Gitter").click());
     expect(lern).toEqual([{ thema: "T-GITTER", titel: "Lektion Gitter", lektion: "L1" }]);
+    // Clicking an exercise task in Cortex Themen starts the real exercise flow instead of the old inline sheet (#1877).
+    lektionFenster.leere();
     await act(async () => knopf(wurzel, "Blatt 2, 2.1").click());
-    expect([offenerReiter(wurzel), offenesMehr(wurzel)]).toEqual(["Mehr", "Aufgaben"]);
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true, cortex: fach.titel, aufgabe: "2.1" });
+    expect(offenerReiter(wurzel)).toBe("Themen");
+    lektionFenster.leere();
     blockDaten.liste = [];
     await ende();
   });
@@ -946,17 +951,13 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       expect(scrollIntoView).toHaveBeenCalledTimes(2);
       expect(document.activeElement).toBe(wurzel.querySelector("#block-T-GITTER .fach-block-kopf"));
 
-      // Clicking the past exam task jumps to Aufgaben, marks 1a inside P1, and scrolls to it (#1736a).
-      scrollIntoView.mockClear();
+      // Clicking the past exam task in Themen opens the real exercise flow instead of the old inline sheet (#1877).
+      lektionFenster.leere();
       await act(async () => knopf(wurzel, "Prüfung März 2025, 1a").click());
       await act(async () => {});
-      expect([offenerReiter(wurzel), offenesMehr(wurzel)]).toEqual(["Mehr", "Aufgaben"]);
-      const zielTeil = wurzel.querySelector<HTMLElement>('[data-pruefung="P1"] [data-nr="1a"]')!;
-      expect(zielTeil).not.toBeNull();
-      expect(zielTeil.dataset.markiert).toBe("1");
-      expect(zielTeil.classList.contains("teil-markiert")).toBe(true);
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
-      expect(scrollIntoView.mock.instances[0]).toBe(zielTeil);
+      expect(offenerReiter(wurzel)).toBe("Themen");
+      expect(lektionFenster.zustand()).toMatchObject({ uebung: true, cortex: fach.titel, aufgabe: "1a" });
+      lektionFenster.leere();
       await ende();
     } finally {
       Element.prototype.scrollIntoView = origScroll;
