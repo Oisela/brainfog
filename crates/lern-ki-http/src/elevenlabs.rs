@@ -352,7 +352,11 @@ impl ElevenLabs {
         Ok(woerter_aus(&wert))
     }
 
-    async fn verbinde(&self, pfad: &str) -> Result<(WsSenke, WsQuelle), HttpFehler> {
+    pub(crate) fn hat_key(&self) -> bool {
+        !self.api_key.trim().is_empty()
+    }
+
+    pub(crate) async fn verbinde(&self, pfad: &str) -> Result<(WsSenke, WsQuelle), HttpFehler> {
         ws_verbinde(&self.url(pfad), "xi-api-key", &self.api_key).await
     }
 
@@ -636,7 +640,7 @@ fn tarif_fehler(e: HttpFehler) -> HttpFehler {
 }
 
 /// An error the service sent inside the connection, in the words the panel shows.
-fn dienst_fehler(typ: &str, meldung: &str) -> HttpFehler {
+pub(crate) fn dienst_fehler(typ: &str, meldung: &str) -> HttpFehler {
     match typ {
         "auth_error" | "authentication_required" | "invalid_api_key" => HttpFehler::Unberechtigt,
         "quota_exceeded" | "rate_limited" | "commit_throttled" => {

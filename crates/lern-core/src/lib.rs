@@ -86,6 +86,7 @@ pub mod pdf_anmerkungen;
 pub mod pdf_notizen;
 pub mod pdftext;
 pub mod plan;
+pub mod podcast;
 pub mod probepruefung;
 pub mod profil;
 pub mod pruefen;

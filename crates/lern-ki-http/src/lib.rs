@@ -30,6 +30,7 @@ mod handschrift;
 mod korrektur;
 mod openai;
 mod panel;
+pub mod podcast_tts;
 mod probe;
 mod schreiben;
 mod sse;
