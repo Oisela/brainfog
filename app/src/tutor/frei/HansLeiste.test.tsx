@@ -1785,4 +1785,31 @@ describe("Hans' bar", () => {
       tafelReiter.leere();
     }
   });
+
+  it("keeps 400 px default Tutor column width at 1024 px and only narrows to 280 px at <= 1000 px (#1919)", async () => {
+    const vorher = window.innerWidth;
+    const setzeBreite = (w: number) =>
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+    try {
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [] } };
+
+      setzeBreite(1024);
+      await zeige(null, "dateien");
+      const griff1024 = box.querySelector<HTMLElement>(".hans-spalte-griff")!;
+      expect(Number(griff1024.getAttribute("aria-valuenow"))).toBe(400);
+      expect(Number(griff1024.getAttribute("aria-valuemin"))).toBe(300);
+      expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe("400px");
+
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      setzeBreite(800);
+      await zeige(null, "dateien");
+      const griff800 = box.querySelector<HTMLElement>(".hans-spalte-griff")!;
+      expect(Number(griff800.getAttribute("aria-valuenow"))).toBe(280);
+      expect(Number(griff800.getAttribute("aria-valuemin"))).toBe(260);
+      expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe("280px");
+    } finally {
+      setzeBreite(vorher);
+    }
+  });
 });

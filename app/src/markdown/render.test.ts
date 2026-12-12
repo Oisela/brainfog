@@ -267,6 +267,45 @@ describe("Sicherheit", () => {
     expect(renderFormel("\\htmlClass{neu}{x}", false, "keins")).not.toMatch(/class="[^"]*\bneu\b/);
   });
 
+  it("never prints raw \\htmlClass macros when untrusted classes appear in lesson formulas (#1927)", () => {
+    for (const [tex, vertrauen] of [
+      ["\\htmlClass{t-a}{x^2} + 1", "keins"],
+      ["\\htmlClass{t-a}{\\frac{1}{2}}", "neu"],
+      ["\\htmlClass{neu}{E = mc^2}", "keins"],
+      ["\\htmlClass{boese}{\\alpha + \\beta}", "neu"],
+    ] as const) {
+      const html = renderFormel(tex, false, vertrauen);
+      expect(html, `${tex} (${vertrauen})`).not.toContain("\\htmlClass");
+      expect(html, `${tex} (${vertrauen})`).not.toContain("katex-error");
+      expect(html, `${tex} (${vertrauen})`).toContain('class="katex"');
+    }
+  });
+
+  it("renders \\neu without raw \\htmlClass when class neu is untrusted while keeping its argument (#1927)", () => {
+    for (const vertrauen of ["keins", "marken"] as const) {
+      const html = renderFormel("r\\neu{L}", false, vertrauen);
+      expect(html, vertrauen).not.toContain("\\htmlClass");
+      expect(html, vertrauen).not.toContain("katex-error");
+      expect(html, vertrauen).not.toMatch(/class="[^"]*\bneu\b/);
+      expect(html, vertrauen).toContain("<mi>L</mi>");
+    }
+    const normal = renderFormel("r\\neu{L}", false, "neu");
+    expect(normal).not.toContain("\\htmlClass");
+    expect(normal).not.toContain("katex-error");
+    expect(normal).toMatch(/class="[^"]*\bneu\b/);
+    expect(normal).toContain("<mi>L</mi>");
+  });
+
+  it("keeps TeX grouping when unwrapping untrusted \\htmlClass or \\neu in exponents (#1927)", () => {
+    const mathml = (html: string) =>
+      (html.match(/<math.*?<\/math>/s)?.[0] ?? "").replace(/<annotation.*?<\/annotation>/s, "");
+    const erwartet = mathml(renderFormel("x^{12}", false, "keins"));
+    expect(erwartet).toContain("<msup><mi>x</mi><mn>12</mn></msup>");
+    expect(mathml(renderFormel("x^\\htmlClass{fremd}{12}", false, "keins"))).toBe(erwartet);
+    expect(mathml(renderFormel("x^\\htmlClass{fremd}{12}", false, "neu"))).toBe(erwartet);
+    expect(mathml(renderFormel("x^\\neu{12}", false, "keins"))).toBe(erwartet);
+  });
+
   it("does not run \\href, \\url, \\htmlStyle, \\htmlId or \\htmlData", () => {
     for (const tex of [
       "\\href{https://example.org}{x}",

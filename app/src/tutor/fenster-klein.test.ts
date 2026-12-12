@@ -186,4 +186,27 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(tutorCss).not.toContain("minmax(min(100%, 10rem), 1fr)");
     expect(tutorCss.match(/grid-template-columns:\s*minmax\(min\(100%, 6rem\), 1fr\) auto;/g)).toHaveLength(3);
   });
+
+  it("caps Tutor column and sidebar width below 1000 px so StrukturArbeitsflaeche is never crushed at 800 × 900 px while preserving 1024 px (#1919)", () => {
+    const reiterCss = lies("../layout/reiter-links.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+    // At <= 1000 px, even if a stored --hans-spalte (e.g. 440px) is set, the grid caps Tutor width so >= 360px remain for the workspace.
+    expect(reiterCss).toMatch(/@media\s*\(max-width:\s*1000px\)/);
+    expect(reiterCss).toMatch(/min\(var\(--hans-spalte/);
+    expect(hansCss).toMatch(/@media\s*\(max-width:\s*1000px\)/);
+
+    const gridSpalten = (breite: number) => {
+      const win = new Window({ innerWidth: breite, innerHeight: 900 });
+      const doc = win.document;
+      const s = doc.createElement("style");
+      s.textContent = `${hansCss}\n${reiterCss}`;
+      doc.head.appendChild(s);
+      doc.body.innerHTML =
+        `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>`;
+      return win.getComputedStyle(doc.querySelector(".shell")!).gridTemplateColumns;
+    };
+    expect(gridSpalten(800)).toBe("min(152px, 20vw) minmax(0, 1fr) min(280px, 35vw)");
+    expect(gridSpalten(1024)).toContain("clamp(400px, 32vw, 440px)");
+    expect(gridSpalten(1024)).not.toContain("280px");
+  });
 });

@@ -21,6 +21,10 @@ export async function oeffneGespeichertesBrett(
 ): Promise<void> {
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== brett.id) halteBrett(vorher);
+  // #1927: switching to a different lesson/exercise via VERLAUF resets any stale ↩ Zurück anchor.
+  if (strukturBus.stand().pausiert && strukturBus.stand().pausiert?.brettId !== brett.id) {
+    strukturBus.loescheRuecksprung();
+  }
   starteBrett(brett.id);
   freiSteuerung.gestoppt = null;
   chat.setze({ angehalten: false, halt: false, satz: null, frage: null });

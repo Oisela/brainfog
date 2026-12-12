@@ -696,7 +696,7 @@ export const istBrettGestoppt = (brett: string) => gestoppteBretter.has(brett);
  * T6k (decided 5. 12.): one „Weiter“ is one whole tile. From line `a.zeile` the section plays
  * through by itself, each sentence once the one before is said; then it waits for „Weiter“.
  */
-function spieleKachel(a: Abspiel) {
+function spieleKachel(a: Abspiel, weiterlaufen = true) {
   halte(a);
   const el = a.tafel ? kachelEl.get(a.tafel) : undefined;
   if (el) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: el }));
@@ -705,7 +705,7 @@ function spieleKachel(a: Abspiel) {
     for (;;) {
       await spiele(a, lauf.signal);
       const ab = abschnittVon(a);
-      if (lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
+      if (!weiterlaufen || lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
       a.zeile++;
     }
     if (a.lauf === lauf) a.lauf = undefined;
@@ -855,17 +855,14 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   const a = abspiele.get(brett)!;
   const ab = abschnittVon(a);
   if (ab && a.zeile + 1 < ab.drehbuch.length) {
-    // Taken up mid-tile (restart, „nochmal“): the rest of it plays.
-    if (!a.lauf) {
-      a.zeile++;
-      spieleKachel(a);
-      return "gespielt";
-    }
-    // „Weiter“ while the tile plays: it stands whole at once, and the next one comes.
+    // #1928: step through the Drehbuch line-by-line on manual Weiter without auto-advancing afterwards.
+    const neustart = a.zeile < 0;
     halte(a);
-    a.zeile = ab.drehbuch.length - 1;
-    sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
+    a.zeile++;
+    spieleKachel(a, neustart);
+    return "gespielt";
   }
+  if (ab) halte(a);
   // A step without a section goes dot by dot with the model: `abschnitt` would skip its open parts.
   if (a.punkt !== null && !ab) {
     const st = await lektionApi.stand(brett);
@@ -905,16 +902,14 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
   const a = abspiele.get(brett)!;
   const ab = abschnittVon(a);
   if (ab) {
-    if (a.zeile + 1 < ab.drehbuch.length && !a.lauf) {
+    if (a.zeile + 1 < ab.drehbuch.length) {
+      const neustart = a.zeile < 0;
+      halte(a);
       a.zeile++;
-      spieleKachel(a);
+      spieleKachel(a, neustart);
       return "gespielt";
     }
     halte(a);
-    if (a.zeile < ab.drehbuch.length - 1) {
-      a.zeile = ab.drehbuch.length - 1;
-      sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
-    }
     sende(a.tafel, [{ maus: false }]);
     Object.assign(a, { punkt: null, zeile: 0, tafel: null });
     chat.setze({ satz: null });
@@ -962,6 +957,8 @@ export async function planWeiter(brett: string, api: BrettApi = tauriBrettApi): 
       if (r === "gespielt") return;
       nochmal = r === "nochmal";
     }
+    // #1928: clear the last Drehbuch sentence before starting a model turn so chat stays chronological.
+    chat.setze({ satz: null });
     const ok = await freiSteuerung.frage(LEKTION_WEITER, kontext(brett), (_f, k, stueck) => {
       gerufen = true;
       return lektionApi.weiter(brett, nochmal, k, stueck);

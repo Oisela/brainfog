@@ -11,6 +11,7 @@ import type { BrettApi } from "./api";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BrettKontext } from "./karten";
 import { RechnungKachel } from "./kacheln/Rechnung";
+import { Bruecke } from "../applet/bruecke";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
@@ -1327,6 +1328,68 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
     expect(abspiel.tafel("B1")).toBeNull();
     abspiel.leere();
+  });
+
+  it("UE3/#1928: manual Weiter inside exercise prepared theory stays on the selected Drehbuch line after reading time", async () => {
+    vi.useFakeTimers();
+    const gesendet: unknown[] = [];
+    try {
+      abspiel.leere();
+      chat.setze({ satz: null });
+      let runde = 0;
+      befehle.tutor_lektion_stand = () => ({ ...uebungStand(true), abschnitte: "ABS1" });
+      befehle.tutor_uebung_theorie_abschnitt = () => (runde++ === 0 ? 0 : null);
+      befehle.tutor_lektion_weiter = () => ergebnis("Wie fängst du an?");
+      await act(async () => plan.lies("B1"));
+      abspiel.beginne("B1", [
+        {
+          punkt: 0,
+          tafel: "T0",
+          fragen: [],
+          formeln: [],
+          drehbuch: [
+            { satz: "Erster Schritt.", befehle: [{ schritt: 1 }] },
+            { satz: "Zweiter Schritt.", befehle: [{ zeige: { art: "kreis", teil: "feld" } }] },
+            { satz: "Dritter Schritt.", befehle: [{ zeige: { art: "zeiger", teil: "pfeil" } }] },
+          ],
+        },
+      ]);
+      const ziel = { postMessage: (m: { typ?: string; befehl?: unknown }) => m.typ === "befehl" && gesendet.push(m.befehl) };
+      abspiel.kachel("T0", new Bruecke(ziel as never));
+      gesendet.length = 0;
+
+      // Start theory tile -> line 0.
+      await act(async () => planWeiter("B1"));
+      expect(chat.zustand().satz).toBe("Erster Schritt.");
+
+      // Manual Weiter -> line 1; must stay on line 1 even after reading time elapses.
+      await act(async () => planWeiter("B1"));
+      expect(chat.zustand().satz).toBe("Zweiter Schritt.");
+      expect(gesendet.at(-1)).toEqual({ zeige: { art: "kreis", teil: "feld" } });
+      const vorWarten = gesendet.length;
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(chat.zustand().satz).toBe("Zweiter Schritt.");
+      expect(gesendet).toHaveLength(vorWarten);
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(0);
+
+      // Next manual Weiter -> line 2; also stays on line 2 after waiting.
+      await act(async () => planWeiter("B1"));
+      expect(chat.zustand().satz).toBe("Dritter Schritt.");
+      expect(gesendet.at(-1)).toEqual({ zeige: { art: "zeiger", teil: "pfeil" } });
+      const vorWarten2 = gesendet.length;
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(chat.zustand().satz).toBe("Dritter Schritt.");
+      expect(gesendet).toHaveLength(vorWarten2);
+
+      // Final Weiter hands over to exercise model.
+      await act(async () => planWeiter("B1"));
+      expect(gesendet).toContainEqual({ maus: false });
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
+      expect(abspiel.tafel("B1")).toBeNull();
+    } finally {
+      abspiel.leere();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps focus on the uncovered Loesungsblatt instead of jumping back to an older example tile (#1715)", async () => {

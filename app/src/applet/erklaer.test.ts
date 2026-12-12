@@ -441,4 +441,29 @@ describe("getippte Zeilen", () => {
     befehl({ schritt: 1 });
     expect(gedeckt()).toBe(false);
   });
+
+  it("keeps the red pointer frame (kreis) inside the tile viewport inset so edges never clip it (#1928)", () => {
+    const { win, doc, befehl } = kachel(
+      '<div data-schritt="1"><span data-teil="rand" id="rand">E = mc²</span></div>',
+    );
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(doc.documentElement, "scrollWidth", { value: 400, configurable: true });
+    Object.defineProperty(doc.documentElement, "scrollHeight", { value: 300, configurable: true });
+    // Element right at the top-left corner (x=0, y=0) spanning to the right edge (x=398)
+    doc.getElementById("rand")!.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 398, bottom: 298, width: 398, height: 298, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    befehl({ schritt: 1 });
+    befehl({ zeige: { art: "kreis", teil: "rand" } });
+    const pfad = doc.querySelector<SVGPathElement>(".erklaer-zeige g[data-art=kreis] path");
+    expect(pfad).not.toBeNull();
+    const d = pfad!.getAttribute("d") ?? "";
+    // Verify M/H/V/A endpoint coordinates stay inside the viewport inset (x in [3, 397], y in [3, 297]); exclude arc flags.
+    const ohneBogenFlags = d.replace(/A\d+(?:\.\d+)?,\d+(?:\.\d+)?\s+0\s+0\s+1\s+/g, " ");
+    const coords = [...ohneBogenFlags.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(Number);
+    expect(coords.length).toBeGreaterThan(4);
+    expect(Math.min(...coords)).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...coords)).toBeLessThanOrEqual(397);
+    expect(win).toBeTruthy();
+  });
 });

@@ -293,6 +293,8 @@ export const strukturBus = {
       kapitelIdx: opts?.kapitelIdx ?? (modus === stand.modus && !wechselBrett ? stand.kapitelIdx : 0),
       aufgabeIdx: opts?.aufgabeIdx ?? (modus === stand.modus && !wechselBrett ? stand.aufgabeIdx : 0),
       pdfOffen: opts?.pdfOffen ?? false,
+      // #1927: switching to another board (e.g. from VERLAUF) drops any stale return anchor.
+      pausiert: wechselBrett ? null : stand.pausiert,
       brettId: opts?.brettId !== undefined ? opts.brettId : stand.brettId,
       titel: opts?.titel !== undefined ? opts.titel : wechselBrett ? null : stand.titel,
       cortex: opts?.cortex !== undefined ? opts.cortex : wechselBrett ? null : stand.cortex,
@@ -300,6 +302,11 @@ export const strukturBus = {
       aufgabeKurz: wechselBrett ? null : stand.aufgabeKurz,
       alleAufgedeckt: wechselBrett ? false : stand.alleAufgedeckt,
     };
+    melde();
+  },
+  loescheRuecksprung() {
+    if (!stand.pausiert) return;
+    stand = { ...stand, pausiert: null };
     melde();
   },
   wechsleMitRuecksprung(ziel: "lektion" | "uebung", opts?: { kapitelIdx?: number; aufgabeIdx?: number }) {

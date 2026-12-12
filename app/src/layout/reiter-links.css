@@ -534,3 +534,22 @@
   border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
+
+/* #1919: keep StrukturArbeitsflaeche usable at 800 × 900 px even with stored column widths. */
+@media (max-width: 1000px) {
+  .shell:has(> .reiter-links):not(.fokus) {
+    grid-template-columns: min(var(--reiter-breite, 152px), 20vw) minmax(0, 1fr);
+  }
+  .shell.shell:has(> .reiter-links):has(> .hans-unten.hans-seite):not(.fokus) {
+    grid-template-columns: min(var(--reiter-breite, 152px), 20vw) minmax(0, 1fr) min(var(--hans-spalte, 280px), 35vw);
+  }
+  .shell.shell:has(> .reiter-links):has(> .hans-unten.hans-seite.hans-links):not(.fokus) {
+    grid-template-columns: min(var(--reiter-breite, 152px), 20vw) min(var(--hans-spalte, 280px), 35vw) minmax(0, 1fr);
+  }
+  .shell.shell.shell:has(> .reiter-links.reiter-zu):has(> .hans-unten.hans-seite):not(.fokus) {
+    grid-template-columns: 0 minmax(0, 1fr) min(var(--hans-spalte, 280px), 38vw);
+  }
+  .shell.shell.shell:has(> .reiter-links.reiter-zu):has(> .hans-unten.hans-seite.hans-links):not(.fokus) {
+    grid-template-columns: 0 min(var(--hans-spalte, 280px), 38vw) minmax(0, 1fr);
+  }
+}
