@@ -6,6 +6,7 @@ import { explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { strukturBus } from "../tutor/strukturBus";
+import { timerStore } from "../pomodoro/timerStore";
 import { designVergleich } from "./design-vergleich-stand";
 import "./dev-pfade.css";
 
@@ -322,6 +323,18 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         ausfuehren: () => {
           designVergleich.schliesse();
           geheZuOrt("Tutor");
+        },
+      },
+      {
+        id: "fix-9-fokus-timer-pause-pflanze",
+        titel: "#9 Fix: Fokus-Timer (Stopp → 2 min Pause), Theme-Pause & wachsende Pflanze mittig",
+        beschreibung: "1) Fokus-Stopp startet immer sofort die Pause (mind. 2 min), mit kleinen Beschriftungen (Reset / Halt / Pause). 2) Pause-Hintergrund passt sich Hell/Dunkel an. 3) Pause & alle Overlays enden exakt an der Kante des orangen Dashboards (komplett getrennt, mittig in der App). 4) Neue organisch wachsende Pflanze im Topf mit Blättern & Blüte.",
+        fixMarker: "Pause mittig + neue Pflanze",
+        zielSelektor: '[data-testid="pause-flaeche"]',
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          timerStore.setzeModus("fokus");
+          timerStore.startePause();
         },
       },
     ],

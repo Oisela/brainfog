@@ -22,8 +22,19 @@
   overflow: auto;
   text-align: left;
 }
-/* Keep the right-side orange Dev Dashboard ALWAYS bright, uncovered & clickable above dialogs, fullscreen & Start. */
-body:has(.testvault-streifen) :is(.dialog-schleier, .startbild, .cw-c3d-fs-portal, .cw-hflow-fs-portal) {
+/* Keep the right-side orange Dev Dashboard COMPLETELY separate from the app: every full-viewport
+   overlay or portal (.pause-flaeche, dialogs, Start, fullscreen portals, update popups) stops cleanly
+   at 280 px from the right edge so the app is truly bounded and centered on the left. */
+body:has(.testvault-streifen) :is(
+  .pause-flaeche,
+  .dialog-schleier,
+  .startbild,
+  .upv-backdrop,
+  .cw-wb-vollbild,
+  .cw-c3d-fs-portal,
+  .cw-c3d-modal-backdrop,
+  .cw-hflow-fs-portal
+) {
   top: 0;
   bottom: 0;
   left: 0;

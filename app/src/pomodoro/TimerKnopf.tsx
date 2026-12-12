@@ -83,10 +83,6 @@ export function TimerKnopf() {
   }
 
   function stoppeUndPause() {
-    if (istFokus && s.vergangenMs < 60_000) {
-      timerStore.zuruecksetzen();
-      return;
-    }
     setOffen(false);
     timerStore.startePause();
   }
@@ -141,59 +137,71 @@ export function TimerKnopf() {
                 </div>
                 <div className="timer-symbole">
                   {aktiv && (
-                    <button
-                      type="button"
-                      className="timer-rund-klein"
-                      aria-label="Zurücksetzen"
-                      title="Zurücksetzen"
-                      onClick={() => timerStore.zuruecksetzen()}
-                    >
-                      <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M4.5 10a5.5 5.5 0 1 0 1.4-3.7L4.5 7.5" />
-                        <path d="M4.5 4.2v3.3h3.3" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund-klein"
+                        aria-label="Zurücksetzen"
+                        title="Zurücksetzen ohne Pause"
+                        onClick={() => timerStore.zuruecksetzen()}
+                      >
+                        <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M4.5 10a5.5 5.5 0 1 0 1.4-3.7L4.5 7.5" />
+                          <path d="M4.5 4.2v3.3h3.3" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">Reset</span>
+                    </div>
                   )}
 
                   {s.status === "laeuft" ? (
-                    <button
-                      type="button"
-                      className="timer-rund primaer"
-                      aria-label="Anhalten"
-                      title="Anhalten"
-                      onClick={() => timerStore.pausiere()}
-                    >
-                      <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                        <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
-                        <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund primaer"
+                        aria-label="Anhalten"
+                        title="Timer kurz anhalten"
+                        onClick={() => timerStore.pausiere()}
+                      >
+                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
+                          <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
+                          <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">Halt</span>
+                    </div>
                   ) : (
-                    <button
-                      type="button"
-                      className="timer-rund primaer"
-                      aria-label={s.status === "pausiert" ? "Weiter" : "Starten"}
-                      title={s.status === "pausiert" ? "Weiter" : "Starten"}
-                      onClick={() => timerStore.starte()}
-                    >
-                      <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                        <path d="M6.8 4.4 16 10l-9.2 5.6V4.4Z" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund primaer"
+                        aria-label={s.status === "pausiert" ? "Weiter" : "Starten"}
+                        title={s.status === "pausiert" ? "Weiter" : "Starten"}
+                        onClick={() => timerStore.starte()}
+                      >
+                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
+                          <path d="M6.8 4.4 16 10l-9.2 5.6V4.4Z" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">{s.status === "pausiert" ? "Weiter" : "Start"}</span>
+                    </div>
                   )}
 
                   {aktiv && (
-                    <button
-                      type="button"
-                      className={`timer-rund-klein${istFokus && s.vergangenMs >= 60_000 ? " timer-stopp-bereit" : ""}`}
-                      aria-label={istFokus && s.vergangenMs >= 60_000 ? `Stoppen und ${pauseMinFokus} min Pause starten` : "Stoppen"}
-                      title={istFokus && s.vergangenMs >= 60_000 ? `Stopp → ${pauseMinFokus} min Pause` : "Stoppen"}
-                      onClick={stoppeUndPause}
-                    >
-                      <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
-                        <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund-klein timer-stopp-bereit"
+                        aria-label={istFokus ? `Stoppen und ${pauseMinFokus} min Pause starten` : `Stoppen und ${s.pauseMin} min Pause starten`}
+                        title={istFokus ? `Stopp → ${pauseMinFokus} min Pause` : `Stopp → ${s.pauseMin} min Pause`}
+                        onClick={stoppeUndPause}
+                      >
+                        <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
+                          <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">Pause</span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -201,9 +209,9 @@ export function TimerKnopf() {
 
             {istFokus && (
               <p className="klein gedaempft timer-hinweis">
-                {s.vergangenMs >= 60_000
-                  ? `Stopp startet ${pauseMinFokus} min Pause`
-                  : "Zählt leise mit – Stopp startet deine Pause."}
+                {aktiv
+                  ? `Stopp → ${pauseMinFokus} min Pause (1/5 der Fokuszeit)`
+                  : "Zählt leise mit · Stopp startet mind. 2 min Pause."}
               </p>
             )}
           </div>

@@ -3,8 +3,8 @@
 # Sinkt ein Wert, meldet das Skript die Senkung -> Grenze hier nachführen.
 
 # UI aus dem Entwicklermodus 3./4. 12., Umstellung auf Tokens: Issue #1315 (Rest: einzelne 1-, 3- und 5-px-Abstände, Sternbild und Gehirn mit festen dunklen Farben, rgba(220,50,50) in den Einstellungen)
-farben_hex=32
-farben_rgb=10
+farben_hex=28
+farben_rgb=9
 abstaende_px=28
 schriftgroessen_px=2
 z_index=0
