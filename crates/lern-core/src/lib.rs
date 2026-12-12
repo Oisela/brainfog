@@ -107,6 +107,7 @@ pub mod steuerung;
 pub mod stufen;
 pub mod stunde;
 pub mod sync;
+pub mod sync_v2;
 pub mod tafeln;
 pub mod testvault;
 pub mod themenbloecke;

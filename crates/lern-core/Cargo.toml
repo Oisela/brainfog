@@ -47,3 +47,9 @@ nom = "7.1.3"
 # decoded in pure Rust (Android later); only the sound track is read. MPL-2.0, unchanged, as
 # allowed for Tauri; no simd features, they are not needed for speech.
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "wav", "pcm", "flac"] }
+# Sync v2 (0.9 Y1): E2E encryption (XChaCha20-Poly1305 + Argon2id), key zeroization, and pure-Rust 3-way merge.
+# All four crates are dual-licensed MIT OR Apache-2.0.
+chacha20poly1305 = { version = "0.10", features = ["rand_core"] }
+argon2 = "0.5"
+diffy = "0.4"
+zeroize = { version = "1", features = ["derive"] }
