@@ -617,6 +617,25 @@
   grid-column: 1 / -1;
 }
 
+.cw-minitest-leiste {
+  gap: var(--s2);
+}
+
+.cw-minitest-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  min-width: 0;
+}
+
+.cw-minitest-fehler {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
 .cw-feld input,
 .cw-feld select,
 .cw-feld textarea,
