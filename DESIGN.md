@@ -92,3 +92,49 @@ Ein Verstoß im PR nennt die Nummer (z. B. „D4 verletzt“). Automatisch gepr�
 3. **Notizbuch** (`design/notizbuch.css`, D6): gepunktetes Papier am Whiteboard, Hauch Schatten unter `.rahmen`, Licht am Logo, Start-Animation in Nachtfarben.
 4. **Menüs / Popovers** (D6): genau `var(--schatten-menue)`.
 5. **Entwicklungsmarke** `.live-marke`.
+
+---
+
+## 5. Abläufe, Notizbuch, Zustände, Hierarchie (aus `REGELN.md` übernommen)
+
+### Die drei Abläufe (daran richten sich die Ansichten aus)
+Höchstens 2–3 Klicks, klare Beschriftungen, keine Sackgassen. Jede Ansicht zeigt, wo man ist (Titel oder Brotkrumen „Fächer / E4“, „Lektionen / Titel“) und wie man zurückkommt.
+
+- **A „Hinsetzen: Was ist heute dran?“** Heute → Hauptknopf „Weiterlernen“ (läuft eine Lektion) → Spieler, **1 Klick**; oder „Lernpfad öffnen“ (nächstes Thema des Fachs mit der nächsten Prüfung) → Wahl der Stufe → Spieler, **2 Klicks**.
+- **B „Ein Thema durchlernen“** Cortex → Zeile des Fachs → Reiter „Themen“ → Kästchen oder Block des Themas → „Lernpfad“ oder eine Aufgabe → Wahl der Stufe (C „mit Erklärung“, H „mit Hilfe“, A „aus dem Kopf“, je ein Satz, die gewohnte Stufe als Hauptknopf) → Spieler → Kernaussage → Bilanz mit „Weiter mit &lt;nächstes Thema&gt;“ oder „Andere Lektion“. Die Wahl zeigt die Stufe als Buchstaben ohne Stufenfarbe.
+- **C „Vor der Prüfung wiederholen“** Cortex: je Fach ein Kästchen pro Thema (gefüllt in der Fachfarbe = sitzt, halb = mit Hilfe, Ring = diese Woche dran) → das Fach öffnet bei „Themen“ → Klick aufs Kästchen springt zum Block des Themas. Die Stufen-Tabelle steht unter „Mehr“. Home zeigt je Prüfung einen Balken „allein gekonnt“.
+
+### Stufen und Status
+- Stufen: offen gestrichelt (`st0`), C Ocker-Ring (`st1`), H Moos mit Füllung (`st2`), A volle Tinte (`st3`). Immer Farbe **und** Form **und** Buchstabe.
+- `due` Rost = Prüfung nah, `ok`/`bad` richtig/falsch, immer mit Wort oder Zeichen.
+- Status (`.status` in `base.css`): `status-offen` grau, `status-laeuft` Blau, `status-geloest` Grün, `status-hilfe` Ocker, `status-fehler` gedämpftes Rot. Nur als kleine Marke, Randlinie oder Wort, nie als Fläche; das Wort sagt es immer mit. Gilt in Lektionsliste, Spieler (Ergebnis, Hinweise, Lösung) und Bilanz.
+- Fortschritt auf Heute in der Fachfarbe (`x1`–`x5`), nie in Stufenfarben und nie mit „noch offen“-Zahlen; `x1`–`x5` nie als Stufenfarbe. Die Ringe (UI-NEU-2) zeigen je Fach den Anteil bearbeiteter Lernpfade, keine Stufen. Das Infofeld ist grau: „hinter dem Plan“ ist ein Wort in `muted`, nie eine Farbe und nie eine Zahl, und Netzfehler zeigen nichts.
+- `pause` ist die eine farbige Vollfläche der App (Pausen), je Schema eigens gesetzt.
+
+### Notizbuch
+Woraus die Seiten gebaut werden (`design/notizbuch.css`). Alles ist selbst gezeichnet oder gerechnet; die Striche sind Masken aus `tokens.css` (`--tinte-*`), nehmen also jede Farbe und beide Schemata. Ein Strich ist immer Beiwerk: Das Wort daneben trägt die Bedeutung.
+
+| Baustein | Wo | So |
+|---|---|---|
+| Papier | `body` (`--papier-bild`) | gepunktet nur am Whiteboard (Abschnitt 1); eine Ansicht mit eigener Fläche deckt es zu |
+| Wort im Titel | `.titelwort`, `.titelpunkt` | `<h1>Dein <em class="titelwort">Tag</em><span class="titelpunkt">.</span></h1>`, ein Wort je Titel |
+| Randnotiz | `.randnotiz` | Handschrift, klein und grün, nie für etwas, das man zum Handeln lesen muss |
+| Linie | `.tinte-linie`, `.tinte-unter` | `<hr class="tinte-linie">` zwischen Abschnitten; `.tinte-unter` zeichnet sie unter ein Element (Überschrift, Kopfzeile), das dafür unten Platz lässt |
+| Strich am Rand | `.tinte-rand` | links an einer Fach-Zeile oder einem Block; Farbe über `--strich-farbe` (Fachfarbe) |
+| Rahmen | `.rahmen`, `.rahmen-akzent`, `.rahmen-frist` | um das Wichtige einer Seite (Dein Tag, diese Woche, Fristen, Vorschläge), innen eine Spur weißer; nicht um alles, und kein Rahmen im Rahmen |
+| Haken, Kreis | `design/Tinte.tsx`: `<Haken zieht />`, `<Kreis art="leer\|laeuft\|voll" />` | so groß wie die Schrift (`1em`), Farbe der Schrift; `zieht` zeichnet den Haken beim Erscheinen |
+| Skizzen | `<Skizze name="heft\|fahne\|gipfel\|woche\|sonne\|mond" />` | 128 × 96 px neben einem Abschnitt, zeichnet sich selbst; auf schmalen Fenstern weglassen |
+| Balken | `<Balken anteil={0.6} farbe="var(--x1)" name="T3 diese Woche" />` | Fortschritt wie von Hand ausgemalt, in der Fachfarbe; `name` ist Pflicht (Screenreader) |
+| Übergang | `.wird-scharf` | Unscharfes wird scharf; nur für Kleines (ein Schritt, ein Titel), nie für eine ganze Seite |
+| Logo | `design/Logo.tsx` | „Brainfog“ mit dem Licht als i-Punkt, immer so; steht in der Kopfzeile und als Titel der Vault-Wahl |
+| Start | `design/Start.tsx` | läuft in `App.tsx` über der ladenden App, Klick oder Taste überspringt; entfällt mit „Weniger Bewegung“ |
+
+### Zustände und Bewegung
+- Jede Bedienung reagiert: Hover (`faint`, dunklerer Rand), Fokus (2 px `accent`-Ring, nur Tastatur), gedrückt (1 px nach unten), deaktiviert (45 %).
+- Bewegung antwortet auf eine Handlung und läuft nur über `opacity` und `transform`, damit sie nie ein Layout auslöst; die Breite der Seitenleiste springt deshalb, nur ihre Wörter blenden ein.
+- Übergänge 150 ms (Farben), 200 ms (Balken). Bestätigung höchstens 0,8 s, **nie in Schleife** (Ausnahme: das Licht am i von „Brainfog“, am Start und im Logo, das ganz sanft atmet). Bewegung schaltet allein der Schalter „Weniger Bewegung“ ab (Einstellungen › Darstellung, Standard aus, `data-anim="aus"`). `prefers-reduced-motion` wird **nicht** gefragt: Ein Desktop, dessen eigene Animationen aus sind, meldet es jeder Seite, und die App stünde still. Was sich selbst zeichnet oder einblendet, ist darum ohne Animation vollständig: Verstecken nur innerhalb der eigenen Keyframes (`from`), nie im Grundzustand.
+- Laden: ein ruhiger Satz an der Stelle des Inhalts. Leer: sagen, was fehlt und was man tun kann.
+
+### Hierarchie
+- Pro Ansicht **ein** Hauptziel und **ein** Hauptknopf (`button.primaer`). Alles andere ist Rahmenknopf oder Verweis.
+- Titelzeile: Titel links, höchstens eine stille Aktion rechts.

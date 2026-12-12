@@ -83,8 +83,8 @@ it("das dunkle Schema setzt jede Farbe des hellen neu (nichts Helles scheint dur
   const css = fs.readFileSync(path.resolve(__dirname, "tokens.css"), "utf8");
   const hell = parseTokenBlock(css, /:root\s*\{([^}]+)\}/);
   const dunkel = parseTokenBlock(css, /:root\[data-theme="dunkel"\]\s*\{([^}]+)\}/);
-  // The break and the marks on a PDF page are the same in both schemes on purpose.
-  const gleich = ["--pause", "--on-pause", "--pdf-marke", "--pdf-rahmen", "--pdf-text"];
+  // The marks on a PDF page are the same in both schemes on purpose (the page stays white).
+  const gleich = ["--pdf-marke", "--pdf-rahmen", "--pdf-text"];
   const farben = Object.entries(hell).filter(([k, v]) => v.startsWith("#") && !gleich.includes(k)).map(([k]) => k);
   expect(farben.filter((k) => !(k in dunkel))).toEqual([]);
 });

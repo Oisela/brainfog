@@ -61,14 +61,14 @@
 .pflanze-wiegt {
   transform-box: fill-box;
   transform-origin: 50% 100%;
-  animation: pflanze-atmet 6s ease-in-out infinite;
+  animation: pflanze-atmet 6s ease-in-out;
 }
+/* One sway when the plant appears, starting and ending at rest (DESIGN.md: never in a loop). */
 @keyframes pflanze-atmet {
-  0%,
-  100% {
+  25% {
     transform: rotate(-1.2deg);
   }
-  50% {
+  75% {
     transform: rotate(1.2deg);
   }
 }
