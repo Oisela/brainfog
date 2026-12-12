@@ -31,7 +31,7 @@ Zuerst `bauanleitung` ohne Angaben: alle Inhaltsarten, Grenzen und Regeln; mit `
 Beispiel und die typischen Fehler einer Art. `status` sagt, ob Schreiben freigegeben ist. \
 Lesen: `faecher`, `objekte`, `lektionen`, `lektion_lesen`, `pruefungen`, `pruefung_lesen`, `ausblick`, \
 `applets_liste`, `applet_lesen`, `fortschritt`, `lernstand`, `heute`, `wiederholen`, `lage`, `sitzungen`, `eingang_liste`, `feedback_liste`, \
-`ideen_liste`, `features_liste`, `notiz_vorschlaege`, `schreibspur`, `suche`, `lies`, `status`. \
+`ideen_liste`, `notiz_vorschlaege`, `schreibspur`, `suche`, `lies`, `status`. \
 Schreiben: `fach_schreiben`, `thema_schreiben`, `lektion_schreiben`, `aufgabe_schreiben`, \
 `pruefung_schreiben`, `karte_schreiben`, `notiz_schreiben`, `bild_schreiben`, `applet_schreiben`, `leseplan_schreiben` \
 legen Inhalte an ihren Platz im Vault, sofort aktiv; `knoten_vorschlagen` und die `…_entwurf`-Werkzeuge \
@@ -47,7 +47,6 @@ einem Import stammt, sind nicht schreibbar. Prüfen ohne Speichern geht auch mit
 `altpruefung_erfassen` führen durch die Reihenfolge. Rückweg zum Nutzer: `feedback_liste` zeigt sein \
 Feedback, `feedback_beantworten` setzt nur `status`, `antwort` und `antwort_am`. Ideen für die Plattform \
 stehen in `ideen.md` (`ideen_liste`); `idee_vorschlagen` hängt dort eine neue an. \
-Die großen Features mit Unterpunkten stehen in `features.json` (`features_liste`, `features_schreiben`). \
 Als Tutor: zuerst `wo_bin_ich` (wo der Nutzer gerade in der App ist; `app` meldet die App selbst) und `tutor_anleitung` (Methode, Prompts der App, Lernprofil), nach jeder Frage und jedem Lösungsschritt `beleg_melden`, zum Üben `aufgabe_stellen` und Hilfe dazu nur über `hinweis_geben`, `schritt_vorrechnen` und `loesung_zeigen` (Lösung erst nach seinem Versuch), nach jeder Teilaufgabe eines Blatts `blatt_stand`, in der Übung der App (`wo_bin_ich` `uebung`) das Lösungsblatt nur mit `loesungsblatt_schreiben` nach seinem Wort (`zeile_angesagt`, `uebung_hilfe`, `uebung_zeitdruck`), die Theorie zuerst mit `uebung_theorie`, am Ende einmal \
 `tutor_sitzung_eintragen`; zeigen statt beschreiben mit `zeige_pdf`, `zeige_lektion`, `zeige_applet` und `zeige_link` (Bühne: die App öffnet es), hinschauen mit `buehne_bild`, und was fehlt, baust du in Sekunden als Tafel mit `zeige_tafel` (`tafeln` listet sie), Schritt für Schritt erklären mit `brett_lege` aufs Brett (vorher `brett_lesen`); die Prompts `tutor_begleitung` und `status_besprechen` führen durch. \
 Vor dem Lernen eines Themas stuft `einstufung_fragen` mit `einstufung_auswerten` ein, was schon sitzt. \
@@ -2611,7 +2610,7 @@ impl LernServer {
     }
     #[tool(
         name = "feedback_liste",
-        description = "Feedback aus der App (`eingang/feedback/`), das neueste zuerst: je Eintrag id, titel, art, status (neu|geplant|in-arbeit|erledigt|verworfen), erstellt, ansicht, antwort, antwort_am, bei Kommentaren zu Bau › Features auch feature, unterpunkt und text (Ids aus `features.json`), bei Feedback zu einer Neuerung aus Bau › Neuerungen auch neuerung (deren id). Filter: offen, status. Den ganzen Text liefert `lies` mit der id.",
+        description = "Feedback aus der App (`eingang/feedback/`), das neueste zuerst: je Eintrag id, titel, art, status (neu|geplant|in-arbeit|erledigt|verworfen), erstellt, ansicht, antwort, antwort_am, bei Kommentaren zu Bau › Features auch feature, unterpunkt und text (Ids der früheren Seite Bau › Features), bei Feedback zu einer Neuerung aus Bau › Neuerungen auch neuerung (deren id). Filter: offen, status. Den ganzen Text liefert `lies` mit der id.",
         annotations(
             title = "Feedback",
             read_only_hint = true,
@@ -2729,42 +2728,6 @@ impl LernServer {
     ) -> Result<CallToolResult, McpError> {
         let wunsch = nur_trocken(&peer, p.trocken);
         self.run(move |w| w.idee_vorschlagen(&p.titel, &p.text, p.prio.as_deref(), &wunsch))
-            .await
-    }
-
-    #[tool(
-        name = "features_liste",
-        description = "Die großen Features der Plattform aus `features.json` im Vault, wie Bau › Features in der App sie zeigt: `durchgesehen_am`, je Feature id, name, zweck, status (geplant|in-arbeit|zum-testen|fertig) und unterpunkte (id, name, da); dazu `stand` der Datei für `features_schreiben`. Die Kommentare des Nutzers dazu liefert `feedback_liste` (Felder feature, unterpunkt).",
-        annotations(
-            title = "Features",
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn features_liste(&self) -> Result<CallToolResult, McpError> {
-        self.run(move |w| w.features_liste()).await
-    }
-
-    #[tool(
-        name = "features_schreiben",
-        description = "Schreibt `features.json` im Vault als Ganzes: `text` ist die ganze Datei als JSON (Form wie in `features_liste`, ohne `datei`, `stand`, `vorhanden`). IDs von Feature und Unterpunkt: a-z, 0-9, -, eindeutig, und nie ändern, Kommentare zeigen darauf. Prüft vor dem Speichern mit denselben Regeln wie beim Lesen, bei einem Fehler wird nichts geschrieben. `trocken: true` prüft nur, `aendern: true` mit `stand` aus `features_liste` ersetzt die bestehende Datei, die alte Fassung kommt nach papierkorb/mcp/.",
-        annotations(
-            title = "Features schreiben",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn features_schreiben(
-        &self,
-        peer: Peer<RoleServer>,
-        Parameters(p): Parameters<SchreibParams>,
-    ) -> Result<CallToolResult, McpError> {
-        let wunsch = wunsch(&peer, &p);
-        self.run(move |w| w.features_schreiben(&p.text, &wunsch))
             .await
     }
 

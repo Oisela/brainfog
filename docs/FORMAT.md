@@ -70,7 +70,6 @@ lernzeit.json                      Tagesobergrenze der Lernzeit (optional)
 neuigkeiten.json                   Abgehakte Einträge von „Was ist neu“ (optional), siehe docs/format/neuigkeiten.md
 nachrichten.json                   Nachrichten auf „Heute“: an oder aus, Quellen, Themen (optional), siehe docs/format/nachrichten.md
 ideen.md                           Ideen für die Plattform, eine Datei (optional, siehe „Ideen“)
-features.json                      die großen Features der Plattform mit Unterpunkten, von der Hauptsitzung gepflegt (optional), siehe docs/format/features.md
 .lern/                             nur lokal: Index-Cache, Gerätename, Freigabe der MCP-Brücke, Schalter des automatischen Syncs (`sync.json`, siehe docs/format/sync.md), Ordner der PDFs und ihre Texte (siehe docs/format/pdf-quellen.md), Wetter, Kalender und Zwischenstand der Nachrichten für „Heute“, Befehle und Zustand der Bühne (siehe docs/format/buehne.md), Ordner, Eingang und Ausschnitte der Handschrift (siehe docs/format/handschrift.md) (nicht in Git)
 ```
 

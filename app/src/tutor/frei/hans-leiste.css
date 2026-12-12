@@ -1641,13 +1641,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.375rem;
+  gap: var(--s2);
   flex-wrap: wrap;
-  padding: 0.3125rem 0.625rem;
+  padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--rule);
   background: var(--faint);
   font-size: var(--t-xs);
   color: var(--muted);
+  box-sizing: border-box;
+}
+
+.shell:has(> .hans-unten.hans-seite) .hans-kontext-leiste {
+  min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));
+  padding-left: calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
+}
+
+.shell:has(> .hans-unten.hans-seite) .hans-kontext-leiste ~ .hans-karte .hans-karte-kopf {
+  padding-left: var(--s4);
+}
+
+.hans-kontext-ort {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+  line-height: 1.35;
 }
 
 .hans-kontext-ort strong {

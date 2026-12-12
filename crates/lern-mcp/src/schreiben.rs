@@ -481,7 +481,7 @@ impl Werkzeuge {
         if !bruecke::pfad_erlaubt(rel) {
             return Err(format!("Fehler: Nach {rel} schreibt die Brücke nicht."));
         }
-        // A file at the vault root (`features.json`) has no folder.
+        // A file at the vault root has no folder.
         let (ordner, name) = rel.rsplit_once('/').unwrap_or(("", rel));
         let teile: Vec<&str> = ordner.split('/').filter(|t| !t.is_empty()).collect();
         let ordner = echter_ordner(&self.vault, &teile)?;
