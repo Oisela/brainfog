@@ -91,12 +91,13 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
         sprache: Sprache,
         abschnitte: Vec<RohAbschnitt>,
     }
-    let roh: Roh = serde_json::from_str(json.trim()).map_err(|e| {
+    let wert: serde_json::Value = serde_json::from_str(json.trim()).map_err(|e| {
         format!(
             "Das Lösungsformat ist ungültig (kein gültiges JSON: {}).",
             ohne_backticks(&e.to_string())
         )
     })?;
+    let roh = Roh::deserialize(&wert).map_err(|e| feldfehler(&wert, e))?;
     if roh.abschnitte.is_empty() {
         return Err("Die Lösung hat keinen Abschnitt.".into());
     }
@@ -224,6 +225,45 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
     }))
 }
 
+/// Valid JSON whose fields do not fit: the error of the innermost piece with the way to it
+/// (task, section, line), so the correction round knows what to fix.
+fn feldfehler(wert: &serde_json::Value, e: serde_json::Error) -> String {
+    fn liste<'a>(v: &'a serde_json::Value, k: &str) -> &'a [serde_json::Value] {
+        v.get(k)
+            .and_then(|x| x.as_array())
+            .map_or(&[], Vec::as_slice)
+    }
+    for (i, a) in liste(wert, "abschnitte").iter().enumerate() {
+        let Err(mut fehler) = RohAbschnitt::deserialize(a) else {
+            continue;
+        };
+        let text = |k: &str| a.get(k).and_then(|x| x.as_str());
+        let mut ort = format!(
+            "Aufgabe {}{}, Abschnitt {}",
+            text("aufgabe").map_or("?".into(), normalisiere_aufgabe),
+            text("teil")
+                .and_then(normalisiere_teil)
+                .map_or(String::new(), |t| format!(" {t})")),
+            i + 1
+        );
+        for (j, z) in liste(a, "zeilen").iter().enumerate() {
+            if let Err(f) = RohZeile::deserialize(z) {
+                ort.push_str(&format!(", Zeile {}", j + 1));
+                fehler = f;
+                break;
+            }
+        }
+        return format!(
+            "Das Lösungsformat ist ungültig ({ort}: {}).",
+            ohne_backticks(&fehler.to_string())
+        );
+    }
+    format!(
+        "Das Lösungsformat ist ungültig ({}).",
+        ohne_backticks(&e.to_string())
+    )
+}
+
 /// The answer without any block of the solution: the plan reader never sees it.
 pub fn ohne(text: &str) -> String {
     let mut out = String::new();
@@ -272,15 +312,7 @@ fn ohne_term_marken(s: &str) -> String {
             continue;
         }
         let inhalt = &nach[j + 2..];
-        let mut tiefe = 1usize;
-        let ende = inhalt.char_indices().find_map(|(k, c)| {
-            match c {
-                '{' => tiefe += 1,
-                '}' => tiefe -= 1,
-                _ => {}
-            }
-            (tiefe == 0).then_some(k)
-        });
+        let ende = crate::bretter::abschluss::gruppen_ende(inhalt);
         let Some(ende) = ende else {
             out.push_str(&rest[i..]);
             return out;
@@ -510,7 +542,14 @@ fn teil_von(
     let Some(schritt) = schritte.get(s) else {
         return (None, None);
     };
-    let nr = zahlen(&schritt.titel).first().map(u32::to_string);
+    // Same reading as the sections' `aufgabe` (`Aufgabe 5.1` is `5.1`, not `5`), so 5.1 and 5.2
+    // of one sheet stay apart; a title without a leading number falls back to its first number.
+    let n = normalisiere_aufgabe(&schritt.titel);
+    let nr = if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        Some(n)
+    } else {
+        zahlen(&schritt.titel).first().map(u32::to_string)
+    };
     let teil = t
         .and_then(|t| schritt.teile.get(t))
         .and_then(|x| teil_buchstabe(x))
@@ -527,7 +566,17 @@ pub(super) fn teil_zeilen<'a>(
     t: Option<usize>,
     ganze_aufgabe: bool,
 ) -> Vec<&'a Zeile> {
-    let (nr, teil) = teil_von(&l.schritte, s, t);
+    zeilen_im_teil(b, &l.schritte, s, t, ganze_aufgabe)
+}
+
+fn zeilen_im_teil<'a>(
+    b: &'a Loesungsblatt,
+    schritte: &[WbPlanSchritt],
+    s: usize,
+    t: Option<usize>,
+    ganze_aufgabe: bool,
+) -> Vec<&'a Zeile> {
+    let (nr, teil) = teil_von(schritte, s, t);
     let passt = |a: &Abschnitt| {
         nr.is_some()
             && a.aufgabe == nr

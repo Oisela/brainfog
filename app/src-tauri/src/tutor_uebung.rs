@@ -116,6 +116,16 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
                     korrektur.warnungen = warnungen;
                 }
                 grund = korrektur.stop_grund.clone().or(grund);
+                // A round that only repeats the plan or stays empty carries no block: starting
+                // then would drop the prepared solution sheet without a word.
+                if matches!(uebung::loesung::aus(&korrektur.text), Ok(None)) {
+                    let fehler = lern_core::Error::Rejected(
+                        "Der Tutor hat in der Korrekturrunde keinen gültigen Lösungsblock \
+                         geliefert. Bitte noch einmal vorbereiten."
+                            .into(),
+                    );
+                    return Err(fehler_mit_grund(vault, fehler, grund.as_deref()));
+                }
                 let plan = match uebung::plan_fuer(vault, wunsch, &korrektur.text) {
                     Ok(plan) => plan,
                     Err(_) if uebung::loesung::aus(&korrektur.text).is_ok() => {
@@ -699,5 +709,39 @@ mod tests {
                 .any(|z| z.contains("Übung vorbereiten") && z.contains("genau eine Formel")),
             "{log:?}"
         );
+    }
+
+    /// Review #401, finding 1: a correction round that only repeats the plan or stays empty
+    /// carries no solution block; it must fail instead of starting without the prepared sheet.
+    #[tokio::test]
+    async fn correction_round_without_a_solution_block_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": true, "selbst": true
+        }))
+        .unwrap();
+        let kaputte_erste = "Titel: Blatt 3\n1. Aufgabe 1: Ideales Gas\n\
+            ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
+            \"art\": \"schritt\", \"titel\": \"Druck\", \"zeilen\": [{\"art\": \"ergebnis\", \
+            \"formel\": \"p = NkT/V\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+        for zweite in ["Titel: Blatt 3\n1. Aufgabe 1: Ideales Gas", ""] {
+            let texte = std::cell::RefCell::new([kaputte_erste, zweite].into_iter());
+            let err = vorbereitungsrunde(&vault, &wunsch, "Blatt lesen".into(), |_| {
+                std::future::ready(Ok(FreiErgebnis {
+                    text: texte.borrow_mut().next().unwrap().into(),
+                    abgelehnt: false,
+                    kosten_usd: 0.,
+                    warnungen: vec![],
+                    karten: vec![],
+                    vorhaben: vec![],
+                    meldung: lern_core::modellmeldung::melde("", "", None),
+                    stop_grund: None,
+                }))
+            })
+            .await
+            .unwrap_err();
+            assert!(err.contains("Lösungsblock"), "{zweite:?}: {err}");
+        }
     }
 }

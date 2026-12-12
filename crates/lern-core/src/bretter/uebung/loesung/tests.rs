@@ -337,3 +337,68 @@ fn multiple_solution_blocks_use_the_last_and_ohne_strips_all() {
         "{bereinigt}"
     );
 }
+
+/// Review #401, finding 2: the plan's „Aufgabe 5.1“ reads as `5.1` like the section, so 5.1
+/// uncovers only its own lines and never those of 5.2.
+#[test]
+fn a_dotted_task_number_selects_only_its_own_lines() {
+    let antwort = "Titel: Blatt 5\n1. Aufgabe 5.1: Kurve\n2. Aufgabe 5.2: Fläche\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"Aufgabe 5.1\", \"art\": \"schritt\", \"titel\": \"Kurve\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$L = 2\\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"5.2\", \"art\": \"schritt\", \"titel\": \"Fläche\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$A = \\\\pi$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let v = aus(antwort).unwrap().unwrap();
+    let mut b = Loesungsblatt::neu("Lösung", Id::new(), v.sprache);
+    b.abschnitte = v.abschnitte;
+    let plan = crate::bretter::uebung::plan_aus(&ohne(antwort)).unwrap();
+    for (s, formel) in [(0, "$L = 2\\pi$"), (1, "$A = \\pi$")] {
+        let zeilen = zeilen_im_teil(&b, &plan.schritte, s, None, false);
+        assert_eq!(zeilen.len(), 1, "Schritt {s}");
+        assert_eq!(
+            zeilen[0].fassung.inhalt,
+            Inhalt::Ergebnis {
+                formel: formel.into(),
+                stufe: crate::loesungsblatt::Stufe::Schluss,
+            },
+            "Schritt {s}"
+        );
+    }
+}
+
+/// Review #401, finding 3: a visible LaTeX brace `\{` inside a term mark is no group; the mark
+/// is stripped and the formula kept.
+#[test]
+fn a_term_mark_around_a_masked_brace_is_stripped() {
+    assert_eq!(
+        ohne_term_marken("\\htmlClass{t-f}{f(x)=\\left\\{ x\\right.}"),
+        "f(x)=\\left\\{ x\\right."
+    );
+    let antwort = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
+        \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [{\"art\": \"ergebnis\", \
+        \"formel\": \"$\\\\htmlClass{t-f}{f(x)=\\\\left\\\\{ x\\\\right.}$\", \"stufe\": \"schluss\", \
+        \"schicht\": \"ergebnis\"}]}]}\n```";
+    let v = aus(antwort).unwrap().unwrap();
+    assert!(matches!(
+        &v.abschnitte[0].zeilen[0].fassung.inhalt,
+        Inhalt::Ergebnis { formel, .. } if !formel.contains("htmlClass")
+    ));
+}
+
+/// Review #401, should 4: valid JSON with an unknown `schicht` is a field error, not a JSON
+/// error, and names task, section and line for the correction round.
+#[test]
+fn a_field_error_names_task_section_and_line() {
+    let antwort = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"Aufgabe 3\", \
+        \"teil\": \"b)\", \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [\
+        {\"art\": \"formel\", \"formel\": \"$a = b$\", \"schicht\": \"ansatz\"},\
+        {\"art\": \"ergebnis\", \"formel\": \"$E = 0$\", \"stufe\": \"schluss\", \"schicht\": \"oben\"}]}]}\n```";
+    let err = aus(antwort).unwrap_err();
+    assert!(!err.contains("kein gültiges JSON"), "{err}");
+    assert!(
+        err.contains("Aufgabe 3 b)") && err.contains("Abschnitt 1") && err.contains("Zeile 2"),
+        "{err}"
+    );
+    assert!(err.contains("oben") && !err.contains('`'), "{err}");
+}
