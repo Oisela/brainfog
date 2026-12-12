@@ -7,14 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import * as ausschnittKarte from "../brett/AusschnittKarte";
 import { chat } from "../brett/chat";
-import { plan as brettPlan } from "../brett/lektion";
+import { abspiel, plan as brettPlan } from "../brett/lektion";
+import { Bruecke } from "../applet/bruecke";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
 import { HansKachelBuehne } from "./frei/HansKachelBuehne";
 import { hansKachelBus } from "./frei/hansKachelBus";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
-import { strukturBus, strukturKontextText } from "./strukturBus";
+import { oeffneStrukturFuerPlan, strukturBus, strukturKontextText } from "./strukturBus";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -849,5 +850,179 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       aufdeckenKnoepfe[1].click();
     });
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_lektion_weiter")).toBe(false);
+  });
+
+  it("rendert bei echter Vault-Lektion echte Erklär-Kacheln statt Optik-Demos (Sammellinse/Brewster) und leitet wb_befehl weiter (KT1830)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-QM",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          abschnitte: "ABS-QM",
+          schritte: [
+            { titel: "Wellenfunktion", stand: "aktuell", teile: [], kacheln: ["el-qm-1"] },
+            { titel: "Operatoren", stand: "kommend", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-QM",
+          titel: "Quantenmechanik I",
+          cortex: "QM",
+          elemente: [
+            { id: "el-qm-1", art: "tafel", ziel: "TAFEL-QM-1", x: 0, y: 0, b: 96, h: 54 },
+          ],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "tafel_quelle" && args?.id === "TAFEL-QM-1") {
+        return {
+          tafel: { id: "TAFEL-QM-1", titel: "Wellenfunktion ψ(x)", geruest: 1 },
+          html: "<div data-schritt='1' data-teil='psi'>Wellenfunktion</div>",
+          dateien: {},
+        };
+      }
+      if (cmd === "wb_verlauf") {
+        return [
+          {
+            art: "wb_befehl",
+            plan: "ABS-QM",
+            tafel: "TAFEL-QM-1",
+            punkt: 0,
+            zeile: 0,
+            befehle: [{ schritt: 1 }, { zeige: { art: "zeiger", teil: "psi" } }],
+            t: "2026-12-12T14:00:00+01:00",
+          },
+        ];
+      }
+      if (cmd === "erklaer_proben_offen") return [];
+      return null;
+    });
+
+    const ziel = { postMessage: vi.fn() };
+    abspiel.leere();
+    abspiel.kachel("TAFEL-QM-1", new Bruecke(ziel as never), "el-qm-1");
+    ziel.postMessage.mockClear();
+
+    tutorBrett.setze({ art: "brett", brett: "B-QM", titel: "Quantenmechanik I" });
+    strukturBus.oeffne("lektion", { brettId: "B-QM", titel: "Quantenmechanik I", cortex: "QM", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Keine Optik-Demo-Widgets (Sammellinse / Brewster / Snellius)
+    expect(host.textContent).not.toContain("Sammellinse");
+    expect(host.textContent).not.toContain("Brewster");
+    expect(host.textContent).not.toContain("Snellius");
+    // Echte Erklaer-Kachel wird gerendert
+    expect(host.querySelector('.brett-erklaer[data-id="el-qm-1"]')).not.toBeNull();
+    // Drehbuch-Zeiger / Befehle aus wb_befehl werden an die Kachel gesendet
+    expect(ziel.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ typ: "befehl", befehl: { zeige: { art: "zeiger", teil: "psi" } } }),
+      "*",
+    );
+
+    // Auch Spalte 2 ohne fertige Kachel zeigt keine Optik-Demo
+    await act(async () => {
+      strukturBus.setzeKapitel(1);
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    expect(host.textContent).not.toContain("Sammellinse");
+    expect(host.textContent).not.toContain("Brewster");
+    expect(host.textContent).not.toContain("Snellius");
+    abspiel.leere();
+  });
+
+  it("rendert bei echter Vault-Übung echte Theorie-Kacheln statt Optik-Demos, startet bei Erst-Theorie mit Aufgabe 1 und bedient wb_probe_bitte (KT1830)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-TH-ECHT",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          theorie: [{ titel: "Lagrange-Formalismus", stand: "kommend", teile: [] }],
+          schritte: [
+            { titel: "Aufgabe 1: Freies Teilchen", stand: "aktuell", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-TH-ECHT",
+          titel: "Mechanik Blatt 4",
+          cortex: "Mechanik",
+          elemente: [
+            { id: "el-th-1", art: "tafel", ziel: "TAFEL-TH-1", x: 0, y: 0, b: 96, h: 54 },
+          ],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "wb_verlauf") {
+        return [
+          { art: "wb_nebenkachel", plan: "P-TH-ECHT", schritt: 0, kachel: "el-th-1", sorte: "vertiefung", nummer: "A1" },
+        ];
+      }
+      if (cmd === "tafel_quelle" && (args?.id === "TAFEL-TH-1" || args?.id === "TAFEL-PROBE-1")) {
+        return {
+          tafel: { id: String(args.id), titel: "Lagrange-Gleichung", geruest: 1 },
+          html: "<div data-schritt='1'>Lagrange</div>",
+          dateien: {},
+        };
+      }
+      if (cmd === "erklaer_proben_offen") {
+        return [{ plan: "P-TH-ECHT", tafel: "TAFEL-PROBE-1", breite: 960, hoehe: 540, t: "2026-12-12T14:01:00+01:00" }];
+      }
+      return null;
+    });
+
+    // Erst-Theorie öffnet zuerst die echte Aufgabe 1 (Spalte 2, aufgabeIdx = 1) statt einer leeren Demo-Theorie
+    oeffneStrukturFuerPlan(
+      "B-TH-ECHT",
+      "Mechanik Blatt 4",
+      {
+        ablauf: "uebung",
+        schritte: [{ titel: "Aufgabe 1: Freies Teilchen", stand: "aktuell", teile: [] }],
+        theorie: [{ titel: "Lagrange-Formalismus", stand: "kommend", teile: [] }],
+      },
+      "Mechanik",
+      { ablauf: "uebung", theorieZuerst: true },
+    );
+    expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+    tutorBrett.setze({ art: "brett", brett: "B-TH-ECHT", titel: "Mechanik Blatt 4" });
+    strukturBus.setzeAufgabe(0);
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    // Keine Optik-Demo in der Theorie-Spalte
+    expect(host.textContent).not.toContain("Sammellinse");
+    expect(host.textContent).not.toContain("Brewster");
+    expect(host.textContent).not.toContain("Snellius");
+    // Echte Erklaer-Kachel aus brettStand.elemente / wb_nebenkachel wird gerendert
+    expect(host.querySelector('.brett-erklaer[data-id="el-th-1"]')).not.toBeNull();
+    // wb_probe_bitte wird auch bei aktiver StrukturArbeitsflaeche aktiv bedient
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "erklaer_proben_offen")).toBe(true);
+    expect(
+      vi.mocked(invoke).mock.calls.some(([cmd, a]) => cmd === "tafel_quelle" && (a as { id?: string })?.id === "TAFEL-PROBE-1"),
+    ).toBe(true);
   });
 });

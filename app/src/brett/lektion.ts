@@ -11,7 +11,9 @@ import type { ErklaerDrehbuchSchritt } from "../../../typen/ErklaerDrehbuchSchri
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
 import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
+import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { strukturBus, strukturKontextText } from "../tutor/strukturBus";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import { stueckOderVorschau, type Vorschau } from "./vorschau";
@@ -572,7 +574,17 @@ export function abonniereDran(l: () => void): () => void {
 /** What the tutor sees beside the order: the board by its ID even before the page reported it (right after Go). */
 export function kontext(brett: string): FreiKontext {
   const sicht = gezeigtesBrett();
-  return { ansicht: "tutor", fach: null, blatt: null, brett: sicht?.id === brett ? sicht : { id: brett, schritt: null, schritte: 0 }, datei: offeneDatei(), stift: null };
+  const struktur = strukturKontextText(strukturBus.stand());
+  return {
+    ansicht: "tutor",
+    fach: null,
+    blatt: null,
+    brett: sicht?.id === brett ? sicht : { id: brett, schritt: null, schritte: 0 },
+    datei: offeneDatei(),
+    stift: null,
+    tafel_offen: hansKachelBus.standFuer("tutor").offen,
+    ...(struktur ? { struktur } : {}),
+  };
 }
 
 // ---- Playing a prepared lesson (0.8.9, H5) ----
@@ -741,6 +753,10 @@ export const abspiel = {
     // A frame starts at step 0, where every `data-schritt` is hidden: without a sentence about it
     // (after a restart, a section not yet or no longer played) only title and sliders would show (LK1).
     if (!gespielt) bruecke.befehl({ ende: true });
+  },
+  /** Sends live commands (e.g. `wb_befehl` pointer, step, slider) directly to a mounted tile. */
+  sende(tafel: string, befehle: Befehl[]) {
+    sende(tafel, befehle);
   },
   /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
   tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,

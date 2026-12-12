@@ -102,12 +102,36 @@ fn gewaehlt(frage: &str, i: usize) -> EinstufungsAntwort {
 }
 
 #[test]
-fn lessons_and_exercises_always_measure_prior_knowledge() {
+fn lessons_measure_while_theory_first_exercises_skip_upfront_mc() {
     assert!(noetig(Was::Lektion, false, false));
     assert!(noetig(Was::Uebung, false, false));
-    assert!(noetig(Was::Uebung, true, false));
+    // KT1830: exercises with „Erst Theorie“ start directly with Task 1 + open question instead of upfront MC.
+    assert!(!noetig(Was::Uebung, true, false));
     assert!(noetig(Was::Uebung, false, true));
     assert!(!noetig(Was::Frage, true, true));
+
+    let w = welt();
+    let drive = tempfile::tempdir().unwrap();
+    let blatt = drive.path().join("Optik/Blatt03.md");
+    datei(&blatt, "# Blatt 3\nAufgabe 1: Berechne den Bildort.\n");
+    let dv_id = crate::dateien::einrichten(&w.v, drive.path()).unwrap().id;
+    crate::dateien::einlesen(&w.v, dv_id).unwrap();
+    let blatt_id = crate::dateien::dateien(&w.v, dv_id)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad.ends_with("Blatt03.md"))
+        .unwrap()
+        .kennung
+        .to_string();
+    let uebung_theorie = json!({"cortex": "19-Optik", "blatt": blatt_id, "aufgaben": [1], "theorie_zuerst": true, "selbst": true});
+    assert_eq!(
+        fuer(&w.v, Was::Uebung, &uebung_theorie, jetzt()).unwrap(),
+        None
+    );
+    assert_eq!(
+        kontext_fuer(&w.v, Was::Uebung, &uebung_theorie).unwrap(),
+        None
+    );
 }
 
 #[test]

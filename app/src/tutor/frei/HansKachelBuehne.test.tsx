@@ -165,4 +165,20 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(uebernommen[0].tafel?.regler?.[0]).toBe(2.2);
     expect(uebernommen[1].tafel?.art).toBe("mc");
   });
+
+  it("defaults Tafel height to roughly one third (~34%) of the Tutor column leaving ~2/3 for chat (KT1830)", async () => {
+    localStorage.removeItem("lern.hansKachelHoehe");
+    hansKachelBus.oeffne(0, { kontext: "tutor" });
+    await act(async () => {
+      root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+    });
+    const buehne = box.querySelector<HTMLElement>('[data-testid="hans-kachel-buehne"]')!;
+    const hoeheStr = buehne.style.getPropertyValue("--hans-kachel-h");
+    const prozent = Number.parseFloat(hoeheStr);
+    expect(prozent).toBeGreaterThanOrEqual(30);
+    expect(prozent).toBeLessThanOrEqual(38);
+
+    const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
+    expect(css).toMatch(/flex:\s*0\s+0\s+var\(--hans-kachel-h,\s*3[0-8]%\)/);
+  });
 });

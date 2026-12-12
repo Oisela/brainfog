@@ -349,10 +349,14 @@ pub struct FeynmanPruefung {
     pub mit_ki: bool,
 }
 
-/// The rule of NO7: lessons and exercises always measure prior knowledge first so the tutor can
-/// build directly on what already sits.
-pub fn noetig(was: Was, _theorie_zuerst: bool, _luecken: bool) -> bool {
-    matches!(was, Was::Lektion | Was::Uebung)
+/// The rule of NO7 + KT1830: lessons always measure prior knowledge via MC/Feynman; exercises
+/// with „Erst Theorie“ skip upfront MC and instead start directly with Task 1 + an open question.
+pub fn noetig(was: Was, theorie_zuerst: bool, _luecken: bool) -> bool {
+    match was {
+        Was::Lektion => true,
+        Was::Uebung => !theorie_zuerst,
+        Was::Frage => false,
+    }
 }
 
 fn normalisiere_text(s: &str) -> String {
@@ -569,14 +573,14 @@ fn thema_knoten(vault: &Vault, thema_id: &str) -> Vec<MessKnoten> {
 /// Extracts concrete lesson or exercise material for generating real domain check questions.
 /// Returns `Ok(None)` for free questions or wishes with no concrete topic/source information.
 pub fn kontext_fuer(vault: &Vault, was: Was, wunsch: &Value) -> Result<Option<MessKontext>> {
-    if !noetig(was, false, false) {
-        return Ok(None);
-    }
     let treffer = thema_des_wunsches(vault, was, wunsch);
-    let (mut titel, cortex, _) = match wunsch_meta(was, wunsch) {
+    let (mut titel, cortex, theorie_zuerst) = match wunsch_meta(was, wunsch) {
         Some(m) => m,
         None => return Ok(None),
     };
+    if !noetig(was, theorie_zuerst, false) {
+        return Ok(None);
+    }
     let mut quellen_text = String::new();
     let mut aufgaben_hinweis = None;
 

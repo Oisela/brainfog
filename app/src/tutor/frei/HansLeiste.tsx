@@ -14,6 +14,8 @@ import { TempoRegler } from "../../brett/TempoRegler";
 import { chatFrage, istAnsatzRunde, uebungFrage, useAnsatz } from "../../brett/uebung";
 import { istVerdeckteRunde } from "./verdeckt";
 import { gezeigtesBrett } from "../../buehne/zustand";
+import { tauriTafelApi } from "../../buehne/TafelBuehne";
+import { tafelReiter } from "../../buehne/tafelReiter";
 import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
 import { SymbolBild } from "../../design/SymbolBild";
@@ -43,6 +45,7 @@ import { useTutorBelegt, useTutorFensterOffen, useTutorStartOffen } from "./bele
 import { Angebote } from "./FreiPanel";
 import { HansKachelBuehne } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
+import { RedemengeSchalter } from "../RedemengeEinstellung";
 import { strukturBus, strukturKontextText } from "../strukturBus";
 import { Startkarte } from "./Startkarte";
 import { offeneDatei, type StiftBild } from "./api";
@@ -173,6 +176,22 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean): stri
 }
 
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
+
+/** Detects whether a finished tutor reply asks to open or close the temporary Tafel above the chat (KT1830). */
+export function tafelAktionAusAntwort(text: string): "oeffnen" | "schliessen" | null {
+  if (!text) return null;
+  if (
+    /\[tafel:schliessen\]|schließe\s+(?:ich\s+)?(?:die\s+)?tafel|tafel\s+(?:ist\s+)?wieder\s+zu|tafel\s+schließen|brauchen\s+(?:wir\s+)?die\s+tafel\s+nicht\s+mehr|tafel\s+brauchen\s+wir\s+nicht\s+mehr/i.test(
+      text,
+    )
+  ) {
+    return "schliessen";
+  }
+  if (/\[tafel:oeffnen\]|(?:auf|an)\s+(?:der|die)\s+tafel\b|tafel\s+oben/i.test(text)) {
+    return "oeffnen";
+  }
+  return null;
+}
 /** Persisted folded state of the tutor side column in "Dateien" (0.8.13, FB2). */
 const TUTOR_SEITE_KEY = "lern.tutorSeite";
 type Stellung = "unten" | "rechts" | "links";
@@ -331,6 +350,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       brett: gezeigtesBrett(),
       datei: offeneDatei(),
       stift,
+      tafel_offen: hansKachelBus.standFuer(ansicht).offen,
       ...(struktur ? { struktur } : {}),
     };
   };
@@ -344,6 +364,45 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     .map((e, i) => ({ ...e, meldung: stand?.meldungen?.[i] ?? null }))
     .filter((e) => !istVerdeckteRunde(e.frage));
   const letzte = verlauf.at(-1) ?? null;
+  // Auto-open/close the temporary Tafel when the tutor refers to it or signals closing it (KT1830).
+  const letzteTafelAntwort = useRef<string | null>(null);
+  useEffect(() => {
+    if (laeuft || !letzte) return;
+    const key = `${verlauf.length}:${letzte.antwort}`;
+    if (letzteTafelAntwort.current === key) return;
+    letzteTafelAntwort.current = key;
+    const aktion = tafelAktionAusAntwort(trenneWerkzeuge(letzte.antwort).text);
+    if (aktion === "oeffnen" && spalte) hansKachelBus.oeffne(undefined, { kontext: ansicht });
+    else if (aktion === "schliessen") hansKachelBus.schliesse(ansicht);
+  }, [laeuft, verlauf.length, letzte, spalte, ansicht]);
+  // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) while StrukturArbeitsflaeche or Dateien is active.
+  const letzteReiterTafel = useRef<string | null>(tafelReiter.stand().tafeln.at(-1)?.tafel ?? null);
+  useEffect(() => {
+    const erlaubt = (ansicht === "tutor" && strukturStand.modus !== null) || ansicht === "dateien";
+    if (!spalte || !erlaubt) return;
+    let aktiv = true;
+    return tafelReiter.abonniere(() => {
+      const neu = tafelReiter.stand().tafeln.at(-1);
+      if (!neu) {
+        letzteReiterTafel.current = null;
+        return;
+      }
+      if (neu.tafel === letzteReiterTafel.current) return;
+      letzteReiterTafel.current = neu.tafel;
+      void tauriTafelApi
+        .tafel(neu.tafel)
+        .then((d) => {
+          if (!aktiv) return;
+          const akt = hansKachelBus.standFuer(ansicht);
+          const eintrag = { id: neu.tafel, kurz: neu.titel, titel: neu.titel, art: "html" as const, html: d.html };
+          const bisher = akt.kacheln.filter((k) => k.art === "html" && k.id !== neu.tafel);
+          hansKachelBus.setzeKacheln([...bisher, eintrag], bisher.length, ansicht);
+        })
+        .catch(() => {
+          if (aktiv) hansKachelBus.oeffne(undefined, { kontext: ansicht });
+        });
+    });
+  }, [spalte, ansicht, strukturStand.modus]);
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
@@ -857,9 +916,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               role="group"
               aria-label="Einstellungen des Tutors"
             >
-              {/* Model, thinking level, then tempo, as in the design. */}
+              {/* Model, thinking level, tempo, then quick Redemenge switcher, as in the design. */}
               <Steckplatz platz="zahnrad" ansicht={ansicht} />
               {ansicht === "tutor" && <TempoRegler />}
+              <RedemengeSchalter />
               <label className="hans-zahnrad-zeile">
                 <input
                   type="checkbox"

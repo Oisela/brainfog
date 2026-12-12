@@ -94,10 +94,10 @@ impl Redemenge {
         };
         let erklaeren = match self.erklaerung {
             Erklaerung::Knapp => {
-                "Beim Erklären knapp: das Wichtigste in wenigen Sätzen, dann eine Frage an ihn."
+                "Beim Erklären sehr knapp: höchstens ein, zwei kurze Sätze auf den Punkt, dann eine knappe Frage."
             }
             Erklaerung::Normal => {
-                "Beim Erklären in normaler Länge: Schritt für Schritt, mit Rückfragen."
+                "Beim Erklären in normaler Länge: knapp und prägnant (2–3 kurze Sätze statt langer Absätze), Schritt für Schritt, mit kurzer Rückfrage."
             }
             Erklaerung::Ausfuehrlich => {
                 "Beim Erklären darfst du ausholen: Zusammenhänge, Beispiele, Herleitung, solange \
@@ -392,5 +392,23 @@ mod tests {
             .contains("kleinen Witz"));
         let witze = (0..8000u64).filter(|&w| witz_erlaubt(w)).count();
         assert!((700..1300).contains(&witze), "{witze}");
+    }
+
+    #[test]
+    fn normal_and_knapp_prompts_enforce_concise_replies() {
+        let normal = Redemenge::default().abschnitt(false);
+        assert!(
+            normal.contains("knapp") && normal.contains("Sätze"),
+            "{normal}"
+        );
+        let knapp = Redemenge {
+            aktion: Aktion::Kurz,
+            erklaerung: Erklaerung::Knapp,
+        }
+        .abschnitt(false);
+        assert!(
+            knapp.contains("knapp") && knapp.contains("Sätze"),
+            "{knapp}"
+        );
     }
 }

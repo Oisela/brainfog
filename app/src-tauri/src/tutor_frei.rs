@@ -94,6 +94,8 @@ pub struct FreiKontext {
     pub bezug: Option<String>,
     /// Active structured Tutor workspace location (Lektion column, Übung Lösungsblatt, or Whiteboard).
     pub struktur: Option<String>,
+    /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
+    pub tafel_offen: Option<bool>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<OffeneKarte>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
@@ -249,6 +251,12 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
         if !s.is_empty() {
             t.push_str(&format!("Struktur-Ansicht: {s}\n"));
         }
+    }
+    if let Some(offen) = k.tafel_offen {
+        t.push_str(&format!(
+            "Tafel (oben in der Tutor-Spalte rechts): {}\n",
+            if offen { "offen" } else { "geschlossen" }
+        ));
     }
     if ansicht == "wiederholen" {
         if let Some(karte) = &k.karte {
@@ -2053,6 +2061,7 @@ mod tests {
             stift: None,
             bezug: None,
             struktur: None,
+            tafel_offen: None,
             karte: None,
             modell: None,
         };
@@ -3241,6 +3250,36 @@ mod tests {
         let text = kontext_text(&vault, &k);
         assert!(text.contains("Struktur-Ansicht: Lektion · Optik · Spalte 2/5\n"));
         assert!(!text.contains('\x07'));
+    }
+
+    #[test]
+    fn kontext_text_reports_tafel_open_and_closed_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let offen = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                tafel_offen: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(
+            offen.contains("Tafel (oben in der Tutor-Spalte rechts): offen\n"),
+            "{offen}"
+        );
+        let zu = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                tafel_offen: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(
+            zu.contains("Tafel (oben in der Tutor-Spalte rechts): geschlossen\n"),
+            "{zu}"
+        );
     }
 
     #[test]

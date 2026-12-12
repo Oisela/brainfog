@@ -198,8 +198,8 @@ export function oeffneStrukturFuerPlan(
     });
     return true;
   }
-  const startTheorie = meta?.theorieZuerst ?? (aktIdx < 0 && (p.theorie?.length ?? 0) > 0);
-  const aufgabeIdx = meta?.aufgabeIdx ?? (startTheorie ? 0 : aktIdx >= 0 ? aktIdx + 1 : 1);
+  // KT1830: exercises (including „Erst Theorie“) start by showing Task 1 first so the tutor can tailor theory tiles to real gaps.
+  const aufgabeIdx = meta?.aufgabeIdx ?? (aktIdx >= 0 ? aktIdx + 1 : 1);
   strukturBus.oeffne("uebung", {
     brettId,
     titel,
