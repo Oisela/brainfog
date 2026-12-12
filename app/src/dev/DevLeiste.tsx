@@ -4,6 +4,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
+import { DevFixStatus } from "./DevFixStatus";
 import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
 import "./dev-leiste.css";
@@ -76,6 +77,7 @@ export function DevLeiste() {
   if (!import.meta.env.DEV || import.meta.env.MODE === "test") return null;
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
+      <DevFixStatus />
       <div className="dev-gruppe">
         <h4>Schnellstart</h4>
         <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>

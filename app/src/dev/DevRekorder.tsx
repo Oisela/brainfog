@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { chat } from "../brett/chat";
+import { SymbolBild } from "../design/SymbolBild";
 import { sprachAufnahme } from "../sprache/aufnahme";
 import { liveModus } from "../sprache/live";
+import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import {
-  darfMetaMikroStarten,
   DEV_META_BESITZER,
   devRekorder,
   findeSnapshotFuerFrage,
@@ -19,6 +20,29 @@ export interface DevRekorderProps {
   rekorder?: DevRekorderSteuerung;
   mikroLage?: () => MikrofonLage;
   metaMikroUmschalten?: (onText: (text: string) => void) => Promise<void>;
+  /** Pauses the Tutor (stops live mic + pauses playback) before recording a meta comment. */
+  tutorPausieren?: () => Promise<{ warLiveAn: boolean; warAngehalten: boolean }>;
+  /** Resumes the Tutor after finishing a meta comment. */
+  tutorFortsetzen?: (vorher: { warLiveAn: boolean; warAngehalten: boolean }) => Promise<void>;
+  /** Optional level reader override for tests (defaults to the shell's real `mikrofonPegel`). */
+  pegelLesen?: () => Promise<number>;
+}
+
+async function standardTutorPausieren(): Promise<{ warLiveAn: boolean; warAngehalten: boolean }> {
+  const warLiveAn = liveModus.zustand().an;
+  const warAngehalten = chat.zustand().angehalten;
+  if (!warAngehalten) chat.setze({ angehalten: true });
+  if (warLiveAn) await liveModus.aus();
+  const aufn = sprachAufnahme.zustand();
+  if (aufn.phase === "hoert" && aufn.besitzer && aufn.besitzer !== DEV_META_BESITZER) {
+    sprachAufnahme.breche(aufn.besitzer);
+  }
+  return { warLiveAn, warAngehalten };
+}
+
+async function standardTutorFortsetzen(vorher: { warLiveAn: boolean; warAngehalten: boolean }): Promise<void> {
+  if (!vorher.warAngehalten) chat.setze({ angehalten: false });
+  if (vorher.warLiveAn) await liveModus.ein();
 }
 
 /**
@@ -28,6 +52,9 @@ export function DevRekorder({
   rekorder = devRekorder,
   mikroLage = leseMikrofonLage,
   metaMikroUmschalten = (onText) => sprachAufnahme.umschalte(DEV_META_BESITZER, onText),
+  tutorPausieren = standardTutorPausieren,
+  tutorFortsetzen = standardTutorFortsetzen,
+  pegelLesen,
 }: DevRekorderProps) {
   if (!import.meta.env.DEV) return null;
 
@@ -35,6 +62,8 @@ export function DevRekorder({
   const [kommentarText, setKommentarText] = useState("");
   const [offeneFrage, setOffeneFrage] = useState<DevFrage | null>(null);
   const [, setMikroTick] = useState(0);
+  const [tutorPausiertFuerMeta, setTutorPausiertFuerMeta] = useState(false);
+  const vorherStandRef = useRef<{ warLiveAn: boolean; warAngehalten: boolean } | null>(null);
 
   // Re-render when the tutor voice or shared microphone changes, so the mic guard stays live.
   useEffect(() => {
@@ -54,8 +83,8 @@ export function DevRekorder({
 
   const lage = mikroLage();
   const tutorAktiv = istTutorMikroAktiv(lage);
-  const metaMikro = darfMetaMikroStarten(lage);
   const metaNimmtAuf = lage.aufnahmePhase === "hoert" && lage.aufnahmeBesitzer === DEV_META_BESITZER;
+  const metaSchreibt = lage.aufnahmePhase === "schreibt" && lage.aufnahmeBesitzer === DEV_META_BESITZER;
   const laeuft = z.phase === "laeuft";
 
   const hatRueckkanal = z.rueckkanal.fixes.length > 0 || z.rueckkanal.fragen.length > 0 || z.letztesPaket !== null;
@@ -69,11 +98,28 @@ export function DevRekorder({
     void rekorder.kommentarHinzufuegen(sauber, "text", "meta");
   }
 
-  function starteOderStoppeMetaMikro() {
-    if (!metaMikro.erlaubt) return;
-    void metaMikroUmschalten((text) => {
-      void rekorder.kommentarHinzufuegen(text, "sprache", "meta");
-    });
+  async function starteOderStoppeMetaMikro() {
+    if (metaSchreibt) return;
+    if (!metaNimmtAuf) {
+      if (!laeuft) await rekorder.starte();
+      const vorher = await tutorPausieren();
+      vorherStandRef.current = vorher;
+      setTutorPausiertFuerMeta(vorher.warLiveAn || !vorher.warAngehalten);
+      await metaMikroUmschalten((text) => {
+        void rekorder.kommentarHinzufuegen(text, "sprache", "meta");
+      });
+      return;
+    }
+    try {
+      await metaMikroUmschalten((text) => {
+        void rekorder.kommentarHinzufuegen(text, "sprache", "meta");
+      });
+    } finally {
+      const vorher = vorherStandRef.current;
+      vorherStandRef.current = null;
+      setTutorPausiertFuerMeta(false);
+      if (vorher) await tutorFortsetzen(vorher);
+    }
   }
 
   function allesLoeschen() {
@@ -81,10 +127,31 @@ export function DevRekorder({
     rekorder.erledigeUndLoesche();
   }
 
+  const mikroAktiv = metaNimmtAuf || tutorAktiv;
+  const letzteKommentare = z.kommentare.slice(-3);
+
   return (
     <div className="dev-rekorder" role="region" aria-label="Sitzungsrekorder">
+      <div className="dev-rekorder-kopf">
+        <span
+          className={`dev-rekorder-symbol${laeuft ? " aktiv" : ""}`}
+          aria-label={laeuft ? "Aufnahme läuft" : "Rekorder bereit"}
+          data-testid="rekorder-symbol"
+        >
+          <span className="dev-rekorder-punkt" aria-hidden="true" />
+          <SymbolBild name="mikrofon" groesse={13} />
+          <span>{laeuft ? "REC" : "Rekorder"}</span>
+        </span>
+        <span className="dev-rekorder-zaehler">
+          {laeuft
+            ? `${z.snapshots.length} Bilder · ${z.kommentare.length} Komm.`
+            : z.letztesPaket
+              ? `Paket #${z.letztesPaket.paketNr} (${z.letztesPaket.snapshots.length} Bilder)`
+              : "Bereit"}
+        </span>
+      </div>
+
       <div className="dev-gruppe">
-        <h4>Sitzungsrekorder</h4>
         {!laeuft ? (
           <button
             type="button"
@@ -119,29 +186,39 @@ export function DevRekorder({
         )}
       </div>
 
-      <p className="dev-rekorder-status">
-        {laeuft
-          ? `● Läuft · ${z.snapshots.length} Snapshots · ${z.kommentare.length} Komm. · ${z.gesendet}× gesendet`
-          : z.letztesPaket
-            ? `Bereit · Paket #${z.letztesPaket.paketNr} lokal (${z.letztesPaket.snapshots.length} Snapshots)`
-            : "Bereit (nur lokal, DEV)"}
-      </p>
-
-      <div className="dev-rekorder-kommentar">
-        <span className="dev-rekorder-mikro">
-          {tutorAktiv ? "Mikro: an Tutor (Meta per Text)" : metaNimmtAuf ? "Mikro: Meta-Kommentar aktiv" : "Mikro: frei für Meta"}
-        </span>
+      <div className={`dev-rekorder-kommentar${metaNimmtAuf ? " meta-aktiv" : ""}`}>
+        <div className="dev-rekorder-mikro-zeile">
+          <SymbolBild name="mikrofon" groesse={13} />
+          <span className="dev-rekorder-mikro">
+            {metaNimmtAuf
+              ? "Meta aktiv · Tutor pausiert"
+              : metaSchreibt
+                ? "Kommentar wird gespeichert…"
+                : tutorAktiv
+                  ? "Tutor-Mikro aktiv · Klick pausiert Tutor"
+                  : "Mikro bereit"}
+          </span>
+        </div>
+        {mikroAktiv && (
+          <div className="dev-rekorder-pegel" data-testid="rekorder-mikro-pegel">
+            <MikrofonPegel aktiv={mikroAktiv} lies={pegelLesen} />
+          </div>
+        )}
         <div className="dev-gruppe">
           <button
             type="button"
-            className="varianten-knopf"
+            className={`varianten-knopf${metaNimmtAuf ? " dev-meta-stopp" : ""}`}
             data-aktion="meta-mikro"
             aria-pressed={metaNimmtAuf}
-            disabled={!metaMikro.erlaubt}
-            title={metaMikro.grund ?? "Sprachkommentar als Meta-Feedback aufnehmen (blockiert nie das Tutor-Mikro)"}
-            onClick={starteOderStoppeMetaMikro}
+            disabled={metaSchreibt}
+            title="Pausiert den Tutor automatisch, nimmt deinen Kommentar + Screenshot auf und schaltet den Tutor danach wieder ein"
+            onClick={() => void starteOderStoppeMetaMikro()}
           >
-            {metaNimmtAuf ? "■ Meta stoppen" : "🎤 Meta-Kommentar"}
+            {metaNimmtAuf
+              ? tutorPausiertFuerMeta
+                ? "■ Fertig · Weiter mit Tutor"
+                : "■ Meta stoppen"
+              : "🎤 Meta-Kommentar"}
           </button>
         </div>
         <form className="dev-kommentar-form" onSubmit={sendeTextKommentar}>
@@ -158,6 +235,15 @@ export function DevRekorder({
             +
           </button>
         </form>
+        {letzteKommentare.length > 0 && (
+          <ul className="dev-kommentar-liste" aria-label="Gespeicherte Meta-Kommentare">
+            {letzteKommentare.map((k) => (
+              <li key={k.id} className="dev-kommentar-zeile">
+                <span className="dev-kommentar-zeit">{k.zeit}</span> {k.text}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {z.meldung && (
