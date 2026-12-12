@@ -24,7 +24,13 @@ use crate::sync_v2::merge::{
 use crate::sync_v2::speicher::SyncSpeicher;
 
 /// Internal directories never synced as user vault files.
-const IGNORIERTE_ORDNER: &[&str] = &[".git", ".brainfog", ".sync-v2", ".obsidian"];
+const IGNORIERTE_ORDNER: &[&str] = &[
+    ".git",
+    crate::vault::LOCAL_DIR,
+    ".brainfog",
+    ".sync-v2",
+    ".obsidian",
+];
 
 /// Configuration for a single `abgleichen` run.
 #[derive(Debug, Clone)]
@@ -106,20 +112,19 @@ pub fn abgleichen(
                 // Save previous remote revision to trash before overwriting it.
                 if let Some(alt_remote) = remote.eintraege.get(&pfad) {
                     if !alt_remote.geloescht {
-                        if let Ok(alt_daten) = eintrag_herunterladen(
+                        let alt_daten = eintrag_herunterladen(
                             speicher,
                             alt_remote,
                             optionen.schluessel.as_ref(),
-                        ) {
-                            let snap = papierkorb_mit_krypto(
-                                speicher,
-                                &pfad,
-                                jetzt,
-                                &alt_daten,
-                                optionen.schluessel.as_ref(),
-                            )?;
-                            bericht.papierkorb_snapshots.push(snap);
-                        }
+                        )?;
+                        let snap = papierkorb_mit_krypto(
+                            speicher,
+                            &pfad,
+                            jetzt,
+                            &alt_daten,
+                            optionen.schluessel.as_ref(),
+                        )?;
+                        bericht.papierkorb_snapshots.push(snap);
                     }
                 }
                 let eintrag = datei_hochladen(
@@ -183,20 +188,19 @@ pub fn abgleichen(
             Aktion::RemoteLoeschen { pfad } => {
                 if let Some(alt_remote) = remote.eintraege.get(&pfad) {
                     if !alt_remote.geloescht {
-                        if let Ok(alt_daten) = eintrag_herunterladen(
+                        let alt_daten = eintrag_herunterladen(
                             speicher,
                             alt_remote,
                             optionen.schluessel.as_ref(),
-                        ) {
-                            let snap = papierkorb_mit_krypto(
-                                speicher,
-                                &pfad,
-                                jetzt,
-                                &alt_daten,
-                                optionen.schluessel.as_ref(),
-                            )?;
-                            bericht.papierkorb_snapshots.push(snap);
-                        }
+                        )?;
+                        let snap = papierkorb_mit_krypto(
+                            speicher,
+                            &pfad,
+                            jetzt,
+                            &alt_daten,
+                            optionen.schluessel.as_ref(),
+                        )?;
+                        bericht.papierkorb_snapshots.push(snap);
                     }
                 }
                 let id = basis
@@ -240,6 +244,23 @@ pub fn abgleichen(
                     jetzt,
                 )?;
             }
+        }
+    }
+
+    // Keep base manifest in sync for paths where local and remote already agree (`zl == zr`),
+    // e.g. initial sync of two devices with identical files or after resolving a conflict via
+    // `RemoteUebernehmen`. Without this, later deletes or one-sided edits would misclassify.
+    for (pfad, rem) in &remote.eintraege {
+        let stimmt_ueberein = match lokal.eintraege.get(pfad) {
+            Some(lok) => {
+                lok.geloescht == rem.geloescht && (rem.geloescht || lok.sha256 == rem.sha256)
+            }
+            None => false,
+        };
+        if stimmt_ueberein {
+            let mut basis_eintrag = rem.clone();
+            basis_eintrag.basis_hash = (!rem.geloescht).then(|| rem.sha256.clone());
+            neue_basis.eintraege.insert(pfad.clone(), basis_eintrag);
         }
     }
 
@@ -777,5 +798,95 @@ mod tests {
         }
         let remote = speicher.manifest_aktuell().unwrap();
         assert!(!remote.eintraege["skript/buch.pdf"].geloescht);
+    }
+
+    #[test]
+    fn internal_lern_directory_is_never_synced() {
+        let speicher = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".lern/sync-v2-basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+
+        write_atomic(&pc_dir.path().join(".lern/geraet"), b"pc\n").unwrap();
+        write_atomic(&pc_dir.path().join(".lern/index.sqlite"), b"sqlite").unwrap();
+        write_atomic(&pc_dir.path().join(".lern/sync.json"), b"{}").unwrap();
+        write_atomic(&pc_dir.path().join("notizen/sichtbar.md"), b"ok").unwrap();
+
+        let b = abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        assert_eq!(b.hochgeladen, vec!["notizen/sichtbar.md"]);
+        let remote = speicher.manifest_aktuell().unwrap();
+        assert!(remote.eintraege.keys().all(|k| !k.starts_with(".lern/")));
+    }
+
+    #[test]
+    fn initial_sync_with_identical_files_updates_basis_for_future_deletes_and_edits() {
+        let speicher = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".lern/basis.json");
+        let laptop_basis = laptop_dir.path().join(".lern/basis.json");
+
+        let pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+        let laptop_opt = AbgleichOptionen::neu("laptop", "Laptop");
+
+        // Both devices start with identical vaults (e.g. migrated from Git sync) and empty bases.
+        for dir in [pc_dir.path(), laptop_dir.path()] {
+            write_atomic(&dir.join("notizen/a.md"), b"gleich A").unwrap();
+            write_atomic(&dir.join("notizen/b.md"), b"gleich B").unwrap();
+        }
+
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        let b_laptop_init =
+            abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+        assert!(b_laptop_init.hochgeladen.is_empty());
+        assert!(b_laptop_init.heruntergeladen.is_empty());
+        assert!(b_laptop_init.konflikte.is_empty());
+
+        // Laptop deletes `a.md` -> next sync must propagate tombstone (not re-download).
+        std::fs::remove_file(laptop_dir.path().join("notizen/a.md")).unwrap();
+        // PC edits `b.md` -> Laptop must cleanly download it (not report a false conflict).
+        write_atomic(&pc_dir.path().join("notizen/b.md"), b"neu von PC").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+
+        let b_laptop_next =
+            abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+        assert_eq!(b_laptop_next.remote_geloescht, vec!["notizen/a.md"]);
+        assert_eq!(b_laptop_next.heruntergeladen, vec!["notizen/b.md"]);
+        assert!(b_laptop_next.konflikte.is_empty());
+        assert!(!laptop_dir.path().join("notizen/a.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(laptop_dir.path().join("notizen/b.md")).unwrap(),
+            "neu von PC"
+        );
+    }
+
+    #[test]
+    fn failed_trash_snapshot_aborts_before_overwriting_or_deleting_remote() {
+        let speicher = SpeicherAttrappe::neu();
+        let key_ok = SyncSchluessel::neu_zufaellig();
+        let key_falsch = SyncSchluessel::neu_zufaellig();
+
+        let pc_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".lern/basis.json");
+        let mut pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+        pc_opt.schluessel = Some(key_ok.clone());
+
+        write_atomic(&pc_dir.path().join("notizen/geheim.md"), b"original").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        let remote_vorher = speicher.manifest_aktuell().unwrap();
+
+        // Switch to wrong key and edit locally: snapshot decryption fails -> must error without
+        // overwriting the remote manifest.
+        let mut falsch_opt = AbgleichOptionen::neu("pc", "Desktop");
+        falsch_opt.schluessel = Some(key_falsch.clone());
+        write_atomic(&pc_dir.path().join("notizen/geheim.md"), b"geaendert").unwrap();
+        assert!(abgleichen(pc_dir.path(), &pc_basis, &speicher, &falsch_opt).is_err());
+        assert_eq!(speicher.manifest_aktuell().unwrap(), remote_vorher);
+
+        // Delete locally with wrong key: snapshot decryption fails -> must error without
+        // tombstoning the remote manifest.
+        std::fs::remove_file(pc_dir.path().join("notizen/geheim.md")).unwrap();
+        assert!(abgleichen(pc_dir.path(), &pc_basis, &speicher, &falsch_opt).is_err());
+        assert_eq!(speicher.manifest_aktuell().unwrap(), remote_vorher);
     }
 }

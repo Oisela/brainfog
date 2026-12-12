@@ -75,6 +75,11 @@ impl SyncSchluessel {
                 "invalid recovery key length (expected 64 hex characters)".into(),
             ));
         }
+        if !bereinigt.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Rejected(
+                "invalid hex character in recovery key".into(),
+            ));
+        }
         let mut bytes = [0u8; SCHLUESSEL_LAENGE];
         for (i, paar) in bereinigt.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let s = std::str::from_utf8(paar)
@@ -234,6 +239,8 @@ mod tests {
             key
         );
         assert!(SyncSchluessel::aus_wiederherstellungs_schluessel("ZZZ").is_err());
+        let mit_plus = format!("+A{}", "00".repeat(31));
+        assert!(SyncSchluessel::aus_wiederherstellungs_schluessel(&mit_plus).is_err());
     }
 
     #[test]
