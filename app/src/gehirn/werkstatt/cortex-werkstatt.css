@@ -40,26 +40,25 @@
 
 .cw-tabs {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--s3);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--rule);
-  padding-bottom: 0.375rem;
 }
 
 .cw-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.3125rem;
-  min-height: 0;
+  gap: var(--s1);
+  min-height: var(--knopf-h);
   min-width: 0;
-  height: 28px;
-  padding: 0 0.625rem;
-  border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
-  background: var(--sheet);
-  color: var(--ink);
-  font-size: 0.8rem;
+  padding: var(--s1) var(--s1);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -68,14 +67,15 @@
 }
 
 .cw-tab:hover {
-  border-color: var(--rule-stark);
-  background: var(--faint);
+  background: transparent;
+  color: var(--ink);
 }
 
 .cw-tab.aktiv {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: transparent;
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
 .cw-tab-badge {
@@ -578,18 +578,26 @@
 .cw-tabelle {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.83rem;
+  font-size: var(--t-s);
 }
 
 .cw-tabelle th,
 .cw-tabelle td {
-  border: 1px solid var(--rule);
-  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  padding: var(--s2) var(--s3) var(--s2) 0;
   text-align: left;
   vertical-align: top;
 }
 
 .cw-tabelle th {
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.cw-tabelle tbody tr:hover {
   background: var(--faint);
 }
 
@@ -633,7 +641,7 @@
 .cw-token-leiste {
   display: flex;
   height: 12px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   border: 1px solid var(--rule);
   background: var(--faint);
@@ -1002,7 +1010,7 @@
 
 .cw-budget-spur {
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--faint);
   overflow: hidden;
 }
@@ -1010,7 +1018,7 @@
 .cw-budget-fuellung {
   height: 100%;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 
 .cw-regler-probe {
@@ -1265,7 +1273,7 @@
 .cw-wb-status {
   font-size: 0.7rem;
   padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   white-space: nowrap;
 }
@@ -1912,7 +1920,7 @@
   align-items: center;
   height: 24px;
   padding: 0 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -1981,7 +1989,7 @@
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
 }
 
@@ -2428,7 +2436,7 @@
 
 .cw-spur-schild {
   padding: 0.1875rem 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -2563,7 +2571,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
@@ -2666,7 +2674,7 @@
   display: inline-flex;
   align-items: center;
   padding: 0.0625rem 0.4375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);

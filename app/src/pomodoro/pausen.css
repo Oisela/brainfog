@@ -189,8 +189,8 @@
   padding: var(--s3) var(--s4) var(--s4);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--ink) 16%, transparent);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
   font-family: var(--sans);
 }
 .timer-modi {
@@ -198,23 +198,24 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--s-fein);
   padding: var(--s-fein);
+  border: 1px solid var(--rule);
   background: var(--faint);
   border-radius: var(--r-sm);
 }
 .timer-modi button {
-  min-height: 28px;
+  min-height: 26px;
   padding: 0 var(--s2);
   border: 0;
-  border-radius: calc(var(--r-sm) - 2px);
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
   font-size: var(--t-xs);
-  font-weight: 600;
+  font-weight: 500;
 }
 .timer-modi button[aria-selected="true"] {
-  background: var(--sheet);
-  color: var(--ink);
-  box-shadow: 0 1px 2px color-mix(in srgb, black 8%, transparent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 .timer-mitte {
   display: flex;

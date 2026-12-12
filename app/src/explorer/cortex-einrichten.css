@@ -26,7 +26,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
   color: var(--muted);
 }
 .cortex-start-chips {
@@ -35,7 +35,7 @@
   gap: var(--s2);
 }
 .cortex-start-chips > button {
-  border-radius: var(--r-rund);
+  border-radius: var(--r-sm);
   padding: 0 var(--s3);
 }
 .cortex-start-chips > button[aria-checked="true"] {

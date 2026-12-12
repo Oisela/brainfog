@@ -3,7 +3,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--sheet);
   white-space: normal;
   font-size: var(--brett-schrift-klein);

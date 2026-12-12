@@ -80,7 +80,7 @@
   height: auto;
   padding: 5px 12px;
   border: 1px solid var(--sb-linie);
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: #0c111ca6;
   color: var(--sb-text);
   font-size: var(--t-xs);

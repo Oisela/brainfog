@@ -9,6 +9,7 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
   cursor: default;
 }
 .flaechen-menue-zeile {
@@ -16,8 +17,8 @@
   align-items: center;
   gap: var(--s2);
   width: 100%;
-  min-height: 32px;
-  padding: var(--s1) var(--s3);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
   border: 0;
   border-radius: var(--r-xs);
   background: transparent;
@@ -29,11 +30,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.flaechen-menue-zeile:hover,
+.flaechen-menue-zeile:hover {
+  background: var(--faint);
+}
 .flaechen-menue-zeile:focus-visible {
   background: var(--faint);
-  color: var(--accent);
   outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .flaechen-menue-trenner {
   height: 1px;

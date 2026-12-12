@@ -44,7 +44,7 @@
   padding: var(--s1) var(--s3);
   border: 1px solid var(--rule);
   border-left: 4px solid var(--c);
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--t-s);
@@ -155,7 +155,7 @@
   border-left: 3px solid var(--c);
   border-radius: var(--r-sm);
   background: var(--sheet);
-  box-shadow: var(--schatten-klein);
+  box-shadow: var(--schatten-menue);
   overflow: hidden;
 }
 .zettel-tutor-kopf {

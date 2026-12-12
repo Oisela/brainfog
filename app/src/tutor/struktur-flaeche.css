@@ -35,7 +35,7 @@
 
 .sf-pille {
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -553,7 +553,7 @@
 
 .sf-badge {
   padding: 0.125rem 0.4375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   font-weight: 600;
 }
@@ -1044,7 +1044,7 @@
   align-items: center;
   gap: 0.1875rem;
   padding: 0.1875rem 0.375rem;
-  border-radius: var(--r-rund);
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule-stark);
   background: var(--sheet);
 }
@@ -1055,7 +1055,7 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: var(--r-rund);
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);

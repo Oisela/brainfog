@@ -319,7 +319,7 @@
   height: 28px;
   padding: 0 var(--s2);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   color: var(--muted);
   cursor: pointer;
@@ -900,9 +900,10 @@
   color: var(--ink);
 }
 .ideen-filter-leiste button.aktiv {
-  background: var(--ink);
-  color: var(--bg);
-  border-color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
 }
 
 .neue-idee-kasten {
@@ -1013,8 +1014,8 @@ select.idee-status-wahl {
 .kaputt-hinweis {
   margin: var(--s3) 0;
   padding: var(--s3);
-  background: rgba(220, 50, 50, 0.08);
-  border: 1px solid rgba(220, 50, 50, 0.3);
+  background: color-mix(in srgb, var(--bad) 10%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--rule));
   border-radius: var(--r-sm);
   color: var(--ink);
 }
@@ -1098,10 +1099,17 @@ select.idee-status-wahl {
 .einordnen-liste th {
   text-align: left;
   color: var(--muted);
-  font-weight: normal;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  padding: var(--s1) var(--s2) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
 }
 .einordnen-liste td {
   padding: var(--s1) var(--s2) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.einordnen-liste tbody tr:hover {
+  background: var(--faint);
 }
 
 /* Guthaben (Bau › Stand): one block per provider, a quiet small heading, no frame. */

@@ -13,7 +13,7 @@
   min-height: 0;
   padding: calc(var(--brett-luft) / 2) calc(2.5 * var(--brett-luft));
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--paper);
   color: var(--muted);
   font-size: var(--brett-schrift-mini, var(--t-xs));
@@ -81,7 +81,7 @@
   padding: calc(3 * var(--brett-luft)) var(--brett-abstand);
   pointer-events: none;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--sheet);
   color: var(--muted);
   font-size: var(--brett-schrift-notiz, var(--t-s));
@@ -139,11 +139,13 @@
   z-index: var(--z-schwebend);
   display: flex;
   flex-direction: column;
+  gap: var(--s-fein);
   min-width: 12em;
   padding: var(--s1);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
-  background: var(--paper);
+  background: var(--sheet);
+  box-shadow: var(--schatten-menue);
 }
 .uebung-hilfe-menue button {
   justify-content: flex-start;

@@ -1,4 +1,4 @@
 /* "This does not work yet" (dev/offen.ts): a light red tint. */
 [data-dev-offen] {
-  background: color-mix(in srgb, #e5484d 22%, transparent) !important;
+  background: color-mix(in srgb, var(--bad) 22%, transparent) !important;
 }

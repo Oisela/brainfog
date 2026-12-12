@@ -48,7 +48,7 @@
   min-height: calc(var(--knopf-h) + 2 * var(--s1) + 2px);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 .wb-kopf-teil {
   min-width: 0;
@@ -83,7 +83,7 @@
 }
 .wb-kopf-ansicht button {
   border-color: transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 .wb-kopf-ansicht .brett-zoom {
   min-width: 3.5em;
@@ -97,7 +97,7 @@
   min-width: var(--knopf-h);
   padding: 0;
   border-color: transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--muted);
 }
 .wb-kopf-trenner {
@@ -204,13 +204,13 @@
   padding: var(--s3) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 .wb-werkzeuge button {
   min-width: var(--knopf-h);
   padding: 0;
   border-color: transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--muted);
 }
 .wb-werkzeuge button[aria-pressed="true"] {
@@ -245,13 +245,13 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-leiste {
   width: min(74%, 900px);
   border-bottom: 1px solid var(--rule);
-  border-radius: 20px;
+  border-radius: var(--r-md);
 }
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte {
   bottom: calc(100% + var(--s2));
   width: min(74%, 900px);
   border-bottom: 1px solid var(--rule);
-  border-radius: 20px;
+  border-radius: var(--r-md);
 }
 /* Unfolded, talk and bar are one thing (finding F5): the talk sits right on the bar. */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
@@ -591,7 +591,7 @@
   padding: 0 var(--s4);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--muted);
 }
 /* The head and a notice top right leave the button its place. */
@@ -1031,7 +1031,7 @@
 }
 .wb-kopf-menue button,
 .wb-kopf-menue .wb-kopf-menue-breit {
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border-color: var(--rule);
 }
 .wb-kopf-menue button:not(.wb-kopf-menue-breit) {
@@ -1061,7 +1061,7 @@
   width: min(100%, 22rem);
   min-height: var(--knopf-h-klein);
   padding: var(--s-fein) var(--s3);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-s);
 }
 .wb-zuletzt h3 {

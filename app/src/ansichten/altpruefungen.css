@@ -40,6 +40,9 @@
   padding: var(--s1) var(--s3) var(--s1) 0;
   border-bottom: 1px solid var(--rule);
 }
+.ausblick-tabelle tbody tr:hover {
+  background: var(--faint);
+}
 .ausblick-tabelle .zahl {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

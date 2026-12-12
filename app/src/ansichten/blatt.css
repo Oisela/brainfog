@@ -21,6 +21,9 @@
   border-bottom: 1px solid var(--rule);
   vertical-align: baseline;
 }
+.blatt-tabelle tbody tr:hover {
+  background: var(--faint);
+}
 .blatt-frist {
   font-variant-numeric: tabular-nums;
 }

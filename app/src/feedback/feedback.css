@@ -59,15 +59,16 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--s-fein);
   padding: var(--s-fein);
+  border: 1px solid var(--rule);
   background: var(--faint);
   border-radius: var(--r-sm);
 }
 .feedback-art button {
-  min-height: 28px;
-  height: 28px;
+  min-height: 26px;
+  height: 26px;
   padding: 0 var(--s1);
   border: 0;
-  border-radius: calc(var(--r-sm) - 2px);
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
   font-size: var(--t-xs);
@@ -76,12 +77,12 @@
 }
 .feedback-art button:hover:not(:disabled) {
   color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .feedback-art button[aria-pressed="true"] {
-  background: var(--sheet);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px color-mix(in srgb, black 8%, transparent);
 }
 
 /* Text field with microphone tucked cleanly inside bottom-right. */
@@ -309,7 +310,7 @@
   padding: 0;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--r-xs);
   background: var(--sheet);
   color: var(--muted);
   opacity: 0.55;

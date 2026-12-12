@@ -6,7 +6,7 @@
   box-sizing: border-box;
   padding: calc(2.5 * var(--brett-luft)) calc(3.5 * var(--brett-luft));
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--sheet);
   font-size: var(--brett-schrift-klein);
   /* The columns of all lines, as wide as the widest left side, the sign, the widest right side and

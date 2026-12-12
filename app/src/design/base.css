@@ -1,5 +1,5 @@
 /* Base elements and the shared building blocks (card, stage mark, cell, tabs, segmented
-   choice). The rules behind them are in design/REGELN.md. */
+   choice, menu, table, chip, list). The rules behind them are in DESIGN.md. */
 * {
   box-sizing: border-box;
 }
@@ -82,13 +82,13 @@ input,
 select,
 textarea {
   font-family: var(--sans);
-  font-size: var(--t-m);
-  line-height: var(--lh-m);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
   color: var(--ink);
 }
 
-/* Every button has the same height (--knopf-h) and corners, so a row of them lines up; a long
-   label may still wrap to a second line instead of overflowing. */
+/* Every button has the same height (--knopf-h = 32 px) and corners (--r-sm = 6 px): primary and
+   secondary actions differ by color only. A long label may wrap instead of overflowing. */
 button {
   background: transparent;
   border: 1px solid var(--rule-stark);
@@ -130,6 +130,31 @@ button.primaer:disabled {
   background: transparent;
   color: var(--ink);
   border-color: var(--rule);
+}
+/* Destructive action: same size as every button, distinguished by --bad color only. */
+button.gefahr {
+  color: var(--bad);
+  border-color: var(--bad);
+  background: transparent;
+}
+button.gefahr:hover {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  border-color: var(--bad);
+}
+/* Compact icon-only button for toolbars and list rows (30 x 30 px, --r-xs, borderless). */
+button.symbol-knopf {
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border-color: transparent;
+  border-radius: var(--r-xs);
+  display: inline-grid;
+  place-items: center;
+}
+button.symbol-knopf:hover {
+  background: var(--faint);
+  border-color: transparent;
 }
 /* A symbol beside a word; the symbol stays decoration, the word names the action. */
 button.mit-symbol {
@@ -393,28 +418,31 @@ kbd {
   background: var(--st1);
 }
 
-/* ---- Tabs (chapters): wrap, never scroll sideways. ---- */
+/* ---- Tabs (horizontal): underline with 2 px green accent on a hairline, wrap cleanly. ---- */
 .reiter {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s1) var(--s2);
+  gap: var(--s1) var(--s3);
   border-bottom: 1px solid var(--rule);
-  padding-bottom: var(--s2);
 }
 .reiter > button {
   display: inline-flex;
   align-items: baseline;
   gap: var(--s2);
-  border-color: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: var(--s1) var(--s1);
   color: var(--muted);
 }
 .reiter > button:hover {
+  background: transparent;
   color: var(--ink);
 }
 .reiter > button[aria-selected="true"] {
   color: var(--ink);
-  background: var(--faint);
-  border-color: var(--rule);
+  background: transparent;
+  border-bottom-color: var(--accent);
   font-weight: 600;
 }
 .reiter .nr {
@@ -427,7 +455,7 @@ kbd {
   font-weight: 400;
 }
 
-/* ---- Segmented choice (settings, tabs of a page): a quiet trough, the chosen part a green field. ---- */
+/* ---- Segmented choice (slim 26 px trough, active part solid accent green). ---- */
 .auswahl {
   display: inline-flex;
   gap: var(--s-fein);
@@ -438,25 +466,126 @@ kbd {
 }
 .auswahl > button {
   border: 0;
-  border-radius: calc(var(--r-sm) - 2px);
-  /* Trough and frame carry 6 px, so the group stands as tall as a button beside it. */
-  min-height: calc(var(--knopf-h) - 6px);
-  padding: var(--s-fein) var(--s3);
-  font-size: var(--t-s);
+  border-radius: var(--r-xs);
+  min-height: 26px;
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
   font-weight: 500;
   color: var(--muted);
 }
 .auswahl > button:hover {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
 }
-.auswahl > button[aria-pressed="true"] {
+.auswahl > button[aria-pressed="true"],
+.auswahl > button[aria-selected="true"] {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
 }
 .auswahl > button:active {
   transform: none;
+}
+
+/* ---- Floating menu / popover (compact --r-sm, subtle shadow, calm --faint hover). ---- */
+.menue {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  padding: var(--s1);
+  box-shadow: var(--schatten-menue);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.menue > button {
+  border: 0;
+  border-radius: var(--r-xs);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-s);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.menue > button:hover {
+  background: var(--faint);
+}
+.menue > button.gefahr {
+  color: var(--bad);
+}
+.menue > button.gefahr:hover {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
+/* ---- Shared data table (open, hairline bottom, quiet bold header, subtle row hover). ---- */
+.tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.tabelle th {
+  text-align: left;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.tabelle td {
+  padding: var(--s2) var(--s3) var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.tabelle tbody tr:hover {
+  background: var(--faint);
+}
+
+/* ---- Shared angular badge / chip (--r-xs, no pills). ---- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 22px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+
+/* ---- Shared list styles: main lists (square hairline) & sidebar/tree lists (soft --r-sm). ---- */
+.liste-zeile {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: var(--s2);
+  text-align: left;
+}
+.liste-zeile:hover {
+  background: var(--faint);
+}
+.liste-weich {
+  width: 100%;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  text-align: left;
+}
+.liste-weich:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.liste-weich[aria-current="true"],
+.liste-weich[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 input[type="range"] {

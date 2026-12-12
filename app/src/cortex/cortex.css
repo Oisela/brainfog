@@ -62,15 +62,21 @@ button.cortex-stufe {
 .cortex-tabelle {
   width: 100%;
   border-collapse: collapse;
+  font-size: var(--t-s);
 }
 .cortex-tabelle th {
   text-align: left;
-  font-weight: normal;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
 }
 .cortex-tabelle th,
 .cortex-tabelle td {
   padding: var(--s2) var(--s3) var(--s2) 0;
   border-bottom: 1px solid var(--rule);
+}
+.cortex-tabelle tbody tr:hover {
+  background: var(--faint);
 }
 .cortex-tabelle .zahl {
   font-variant-numeric: tabular-nums;

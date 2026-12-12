@@ -3,10 +3,10 @@
 # Sinkt ein Wert, meldet das Skript die Senkung -> Grenze hier nachführen.
 
 # UI aus dem Entwicklermodus 3./4. 12., Umstellung auf Tokens: Issue #1315 (Rest: einzelne 1-, 3- und 5-px-Abstände, Sternbild und Gehirn mit festen dunklen Farben, rgba(220,50,50) in den Einstellungen)
-farben_hex=33
-farben_rgb=12
+farben_hex=32
+farben_rgb=10
 abstaende_px=71
-schriftgroessen_px=18
+schriftgroessen_px=17
 z_index=0
 outline_none=14
 transition_all=0
@@ -17,4 +17,5 @@ transition_all=0
 # 13: Startbildschirm-Overlay (design/notizbuch.css .startbild, CW-1) liegt vollflächig über der App, damit native Scrollbars nicht durchscheinen
 # 14: Update-Pop-up-Vorschau-Dialog (einstellungen/update-popup.css .upv-backdrop, CW-1) legt sich vollflächig über das Fenster
 # 15–18: Werkstatt-Vollbild-Overlays & Modal-Backdrop (gehirn/werkstatt/cortex-werkstatt.css: .cw-wb-vollbild, .cw-c3d-fs-portal, .cw-c3d-modal-backdrop, .cw-hflow-fs-portal, CW-4)
-position_fixed=18
+# 19–22: DEV-only DevPfade-Highlight & Antwort-Dialog (dev/dev-pfade.css, nur im Entwicklermodus, nicht im Release)
+position_fixed=22

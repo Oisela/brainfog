@@ -55,7 +55,7 @@
   align-self: flex-start;
   padding: 0 var(--s2);
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   line-height: var(--lh-s);
   white-space: nowrap;
@@ -1074,7 +1074,7 @@
 .hans-hilfen button {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
@@ -1105,7 +1105,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--muted);
@@ -1184,7 +1184,7 @@
 .hans-kachel-kontext {
   flex: none;
   padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -1242,7 +1242,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--muted);
@@ -1362,7 +1362,7 @@
   min-width: 0;
   min-height: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1.5px solid var(--muted);
   background: transparent;
   cursor: pointer;
@@ -1397,7 +1397,7 @@
   content: "";
   width: 34px;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--rule);
 }
 .hans-kachel-trenner:hover::after,
@@ -1433,7 +1433,7 @@
 }
 .hans-kachel-badge {
   padding: 0.125rem var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--t-xs);

@@ -183,10 +183,12 @@
   /* The fine gap of dense controls; the density setting leaves it alone. */
   --s-fein: 2px;
 
-  /* One height for every button, input and segmented choice, so a row of controls lines up.
-     Small chips (error types, tags) use the small height. */
-  --knopf-h: 44px;
-  --knopf-h-klein: 32px;
+  /* One height for every button, input and segmented choice (12. 12.: 32 px everywhere, primary
+     and secondary buttons differ by color only). Compact toolbar controls use --knopf-h-klein. */
+  --knopf-h: 32px;
+  --knopf-h-klein: 28px;
+  /* Shared subtle elevation for floating menus and popovers only (cards stay flat). */
+  --schatten-menue: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
 
   /* Corners as on the whiteboard's tools (4. 12.): 6 px for
      controls and cells, 8 px for cards and dialogs, 4 px for small marks and squares. Round only
@@ -373,7 +375,7 @@
   --s8: 24px;
   --s12: 32px;
   --s16: 44px;
-  --knopf-h: 30px;
+  --knopf-h: 28px;
   --knopf-h-klein: 24px;
 }
 

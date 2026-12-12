@@ -1,4 +1,22 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { useDesignVergleich } from "./design-vergleich-stand";
+
+const DesignVergleich = /* @__PURE__ */ lazy(() =>
+  import("./DesignVergleich").then((m) => ({ default: m.DesignVergleich })),
+);
+
+function DevDesignSchicht({ children }: { children: ReactNode }) {
+  const { offen } = useDesignVergleich();
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !offen) return <>{children}</>;
+  return (
+    <>
+      <Suspense fallback={null}>
+        <DesignVergleich />
+      </Suspense>
+      <div hidden>{children}</div>
+    </>
+  );
+}
 
 /** Catches render crashes in dev/test-vault mode so the window never silently goes blank/black. */
 export class DevFehlerfang extends Component<{ children: ReactNode }, { fehler: string | null; ort: string | null }> {
@@ -14,7 +32,7 @@ export class DevFehlerfang extends Component<{ children: ReactNode }, { fehler: 
   }
 
   render() {
-    if (!this.state.fehler) return this.props.children;
+    if (!this.state.fehler) return <DevDesignSchicht>{this.props.children}</DevDesignSchicht>;
     return (
       <div className="dev-fehler" role="alert">
         <strong>Oberflächen-Fehler (Test-Vault)</strong>

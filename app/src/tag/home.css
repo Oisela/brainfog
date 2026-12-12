@@ -546,7 +546,7 @@ button.home-kal-tag:hover {
 .home-schilder > span {
   padding: var(--s-fein) var(--s3);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   font-size: var(--t-xs);
   color: var(--muted);
 }

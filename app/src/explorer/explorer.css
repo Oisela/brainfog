@@ -647,7 +647,7 @@
 /* 8. 12.: a row under the pointer gets one soft, round shimmer as in the rail, not a box in a box
    (the row and the button inside both lit up). */
 .explorer .baum-zeile {
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 .explorer .baum-zeile:not([data-gewaehlt]):hover,
 .explorer .baum-zeile:not([data-gewaehlt]):focus-within {
@@ -657,7 +657,7 @@
   background: none;
 }
 .explorer .baum-zeile > .baum-knopf {
-  border-radius: 50%;
+  border-radius: var(--r-xs);
 }
 .explorer .baum-zeile > .baum-knopf:hover {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
