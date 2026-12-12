@@ -7,8 +7,10 @@ import { tafelReiter } from "../buehne/tafelReiter";
 import { ReiterLinks } from "./ReiterLinks";
 
 const liste = vi.fn();
+const oeffnen = vi.fn();
 vi.mock("../brett/api", () => ({
   whiteboardsListe: () => liste(),
+  whiteboardOeffnen: (id: string) => oeffnen(id),
   whiteboardLoeschen: async () => {},
   whiteboardUmbenennen: async () => {},
 }));
@@ -28,6 +30,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     tafelReiter.leere();
     localStorage.clear();
     onWaehle.mockClear();
+    oeffnen.mockReset().mockImplementation(async (id: string) => ({ id, titel: id, elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] }));
     liste.mockResolvedValue([tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")]);
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
@@ -55,6 +58,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(eintraege()).toEqual(["Gitter"]);
     await act(async () => ziel.querySelector<HTMLButtonElement>(".reiter-verlauf-eintrag")!.click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
+    expect(oeffnen).toHaveBeenCalledWith("a");
   });
 
   it("puts pinned ones first", async () => {

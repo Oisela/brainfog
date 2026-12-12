@@ -240,15 +240,18 @@ describe("Explorer", () => {
     lektionFenster.schliesse();
   });
 
-  it("explains why Lektion daraus is missing in a fresh vault before Neu is accepted, and updates once accepted (0.7, Z3-A / Z4-A, point 1)", async () => {
+  it("allows Lektion daraus and Übung daraus in the PDF header for non-Cortex PDFs just like the right-click menu (#1879)", async () => {
     const a = api();
     let angenommen = false;
     a.vorschlaege = vi.fn(async () =>
       angenommen ? [] : [{ vault: "a", kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: "blatt", cortex: "T3" }],
     );
     a.baum = vi.fn(async () => ({
-      dateien: [{ kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: angenommen ? "blatt" : null, cortex: angenommen ? "T3" : null, herkunft: null, da: true }],
-      ordner: ["T3"],
+      dateien: [
+        { kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: angenommen ? "blatt" : null, cortex: angenommen ? "T3" : null, herkunft: null, da: true },
+        { kennung: "id-00_Inbox/frei.pdf", pfad: "00_Inbox/frei.pdf", art: null, cortex: null, herkunft: null, da: true },
+      ],
+      ordner: ["T3", "00_Inbox"],
       cortex: ["T3"],
       verschieben: [],
     }));
@@ -257,17 +260,24 @@ describe("Explorer", () => {
       return 1;
     });
     await render(a);
-    // Even before clicking a file, the empty right pane mentions Neu (1).
-    expect(wurzel.querySelector(".explorer-inhalt")?.textContent).toContain("Neu (1)");
+    // Even before accepting Neu or outside any Cortex, PDF header buttons work with cortex: null.
+    await klick(knopf("00_Inbox"));
+    await klick(knopf("frei.pdf"));
+    expect(knopf("Lektion daraus").disabled).toBe(false);
+    expect(knopf("Übung daraus").disabled).toBe(false);
+    await klick(knopf("Lektion daraus"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-00_Inbox/frei.pdf", cortex: null });
+    await klick(knopf("Übung daraus"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-00_Inbox/frei.pdf", cortex: null, uebung: true });
+    lektionFenster.schliesse();
+
     await klick(knopf("T3"));
     await klick(knopf("Blatt 5.pdf"));
-    expect(knopf("Lektion daraus")).toBeUndefined();
-    // In the PDF's bar the reason is the name of the greyed-out symbol.
-    expect(knopf("Lektion daraus: erst unter „Neu (1)“ zustimmen").disabled).toBe(true);
-    // Accepting Neu refreshes the already open file so "Lektion daraus" appears right away.
+    expect(knopf("Lektion daraus").disabled).toBe(false);
+    expect(knopf("Übung daraus").disabled).toBe(false);
     await klick(knopf("Neu (1)"));
     await klick(knopf("Alle zustimmen"));
-    expect(knopf("Lektion daraus")).toBeTruthy();
+    expect(knopf("Lektion daraus").disabled).toBe(false);
   });
 
   it("shows each vault on this device as a tree with Cortex, folds folders and opens a PDF", async () => {
