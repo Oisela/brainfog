@@ -1,8 +1,6 @@
 //! "Meine Feedbacks" in the settings: the learner's feedback files with status and answer
-//! of the lead (`docs/format/feedback.md`), and Bau › Features, whose comments are feedback too
-//! (`docs/format/features.md`). Read only; the rules live in `lern_core`.
+//! of the lead (`docs/format/feedback.md`). Read only; the rules live in `lern_core`.
 
-use lern_core::features::{self, Features};
 use lern_core::feedback::{self, FeedbackEintrag};
 use tauri::State;
 
@@ -20,17 +18,6 @@ pub async fn feedback_liste(state: State<'_, AppState>) -> Result<Vec<FeedbackEi
     feedback_liste_von(&state)
 }
 
-pub fn features_liste_von(state: &AppState) -> Result<Features, String> {
-    let vault = aktueller_vault(state)?;
-    features::lies(&vault).map_err(|e| format!("Die Features konnten nicht gelesen werden: {e}"))
-}
-
-// async: reads `features.json` at the vault root.
-#[tauri::command]
-pub async fn features_liste(state: State<'_, AppState>) -> Result<Features, String> {
-    features_liste_von(&state)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,18 +31,6 @@ mod tests {
         assert!(feedback_liste_von(&state)
             .unwrap_err()
             .contains("kein Vault"));
-    }
-
-    #[test]
-    fn features_of_the_open_vault_and_without_a_vault() {
-        assert!(features_liste_von(&AppState::default())
-            .unwrap_err()
-            .contains("kein Vault"));
-        let tmp = tempfile::tempdir().unwrap();
-        Vault::init(tmp.path()).unwrap();
-        let state = AppState::default();
-        open_vault(&state, tmp.path()).unwrap();
-        assert!(!features_liste_von(&state).unwrap().vorhanden);
     }
 
     #[test]

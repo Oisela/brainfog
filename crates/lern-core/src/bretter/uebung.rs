@@ -204,7 +204,10 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
              halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
-             vollständigen nummerierten Plan samt Vorwissen-Fragen und Lösungs-Block als Text aus.\n"
+             vollständigen nummerierten Plan und den ```loesung … ```-Block als Text aus (im \
+             ```loesung```-JSON: `titel` nur bei `art: \"schritt\"`, `skript` nur an Formelzeilen, \
+             jede Formel als genau ein `$…$`, jede Teilaufgabe genau ein `ergebnis` mit \
+             `stufe: \"schluss\"`).\n"
         );
         (
             Some(plan_id),
@@ -554,6 +557,11 @@ fn cortex_von(vault: &Vault, w: &UebungWunsch) -> Result<Option<String>> {
 pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionPlan> {
     // LZ1: the whole solution, checked before anything is kept; the plan reader never sees it.
     let vorlage = loesung::aus(text).map_err(|g| {
+        crate::applog::schreibe(
+            vault,
+            "Übung vorbereiten",
+            &format!("Lösungsblatt abgelehnt: {g}"),
+        );
         abgelehnt(format!(
             "Die vorbereitete Lösung lässt sich nicht übernehmen: {g} Bitte noch einmal vorbereiten."
         ))
@@ -3494,6 +3502,18 @@ fn punkt_auftrag(
     Ok(a)
 }
 
+/// Optional target when the tutor explicitly confirms a mathematically equivalent student answer
+/// whose notation differs from the prepared sheet (e.g. `|f|^2 = 1`, alternative form; #1924).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AngesagtZiel {
+    /// Explicit covered line ID on the current part's sheet to uncover up to.
+    pub zeile: Option<crate::Id>,
+    /// Explicit target layer (`ansatz`, `zwischen`, `ergebnis`) of the current part.
+    pub schicht: Option<crate::loesungsblatt::Schicht>,
+    /// Tutor explicitly confirms mathematical equivalence for the current part.
+    pub bestaetigt: bool,
+}
+
 /// He says a line of the solution (0.8.21 K2): logged with his words, so the tutor may write
 /// exactly one line `angesagt` for it on the solution sheet ([`pruefe_zeile`]). Also before his
 /// start: Given and Wanted are lines he says too (test point 4).
@@ -3502,6 +3522,21 @@ pub fn zeile_angesagt(
     brett: &str,
     satz: &str,
     formel: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Angesagt> {
+    zeile_angesagt_mit_ziel(vault, brett, satz, formel, AngesagtZiel::default(), jetzt)
+}
+
+/// Like [`zeile_angesagt`], additionally honoring an explicit tutor confirmation (`bestaetigt`),
+/// target line ID (`zeile`), or target layer (`schicht`) so mathematically equivalent answers
+/// (e.g. normalized factors or alternative notation) uncover cleanly instead of failing verbatim
+/// string matching (#1924).
+pub fn zeile_angesagt_mit_ziel(
+    vault: &Vault,
+    brett: &str,
+    satz: &str,
+    formel: Option<&str>,
+    ziel: AngesagtZiel,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Angesagt> {
     let (l, _) = laufende(vault, brett)?;
@@ -3520,16 +3555,58 @@ pub fn zeile_angesagt(
     let Some(b) = vorab(vault, brett)? else {
         return Ok(Angesagt::Frei);
     };
-    let (Some(f), Some((s, t))) = (formel, l.bei) else {
+    let Some((s, t)) = l.bei else {
         return Ok(Angesagt::OhneFormel);
     };
-    let ids = loesung::treffer(&loesung::teil_zeilen(&b, &l, s, t, false), f);
+    let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+    let ids = if let Some(zid) = ziel.zeile {
+        loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
+            abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
+        })?
+    } else {
+        let mut direkt = formel
+            .map(|f| loesung::treffer(&zeilen, f))
+            .unwrap_or_default();
+        if direkt.is_empty() && ziel.bestaetigt {
+            direkt = if let Some(schicht) = ziel.schicht {
+                loesung::treffer_schicht(&zeilen, schicht)
+            } else {
+                let locker = formel
+                    .or(Some(satz))
+                    .map(|f| loesung::treffer_locker(&zeilen, f))
+                    .unwrap_or_default();
+                if locker.is_empty() {
+                    crate::loesungsblatt::kern::naechste_stufe(&zeilen)
+                } else {
+                    locker
+                }
+            };
+        } else if direkt.is_empty() && formel.is_none() {
+            return Ok(Angesagt::OhneFormel);
+        }
+        direkt
+    };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
         return Ok(Angesagt::KeinTreffer);
     }
     let b = vorab(vault, brett)?.unwrap_or(b);
     Ok(Angesagt::Treffer(loesung::beschreibe(&b, &offen)))
+}
+
+/// Lists the still-covered lines of the current part on a prepared sheet, for the tutor's
+/// confirmation hint after `Angesagt::KeinTreffer` (#1924).
+pub fn verdeckte_zeilen(vault: &Vault, brett: &str) -> Result<String> {
+    let (l, _) = laufende(vault, brett)?;
+    let (Some(b), Some((s, t))) = (vorab(vault, brett)?, l.bei) else {
+        return Ok(String::new());
+    };
+    let ids: Vec<crate::Id> = loesung::teil_zeilen(&b, &l, s, t, false)
+        .into_iter()
+        .filter(|z| z.verdeckt)
+        .map(|z| z.id)
+        .collect();
+    Ok(loesung::beschreibe(&b, &ids))
 }
 
 /// What became of a line he said (LZ1).

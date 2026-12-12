@@ -894,15 +894,7 @@ fn ohne_marken(s: &str) -> String {
             return out;
         };
         let inhalt = &nach[j + 2..];
-        let mut tiefe = 1;
-        let ende = inhalt.char_indices().find_map(|(k, c)| {
-            match c {
-                '{' => tiefe += 1,
-                '}' => tiefe -= 1,
-                _ => {}
-            }
-            (tiefe == 0).then_some(k)
-        });
+        let ende = gruppen_ende(inhalt);
         let Some(ende) = ende else {
             out.push_str(&rest[i..]);
             return out;
@@ -912,6 +904,31 @@ fn ohne_marken(s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Index of the `}` that closes a group opened just before `s`. A masked `\{` or `\}` is a
+/// visible LaTeX brace, not a group (`\left\{ x\right.` opens none), so it is skipped.
+pub(super) fn gruppen_ende(s: &str) -> Option<usize> {
+    let mut tiefe = 1usize;
+    let mut maskiert = false;
+    for (k, c) in s.char_indices() {
+        if maskiert {
+            maskiert = false;
+            continue;
+        }
+        match c {
+            '\\' => maskiert = true,
+            '{' => tiefe += 1,
+            '}' => {
+                tiefe -= 1;
+                if tiefe == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The inside of a text that is exactly one formula `$…$`.
@@ -1768,6 +1785,11 @@ mod tests {
         );
         assert_eq!(ohne_marken("\\htmlClass{t-a}{\\htmlClass{t-b}{c}}"), "c");
         assert_eq!(ohne_marken("\\htmlClass{kaputt"), "\\htmlClass{kaputt");
+        // Review #401, finding 3: `\{` is a visible brace, not a group.
+        assert_eq!(
+            ohne_marken("\\htmlClass{t-f}{f=\\left\\{ x\\right.}"),
+            "f=\\left\\{ x\\right."
+        );
         assert_eq!(
             zeile(&json!({"links": "$a$", "rechts": "$b$", "zeichen": "<"})),
             "$a < b$"

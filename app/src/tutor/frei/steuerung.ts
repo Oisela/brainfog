@@ -114,8 +114,8 @@ export class FreiSteuerung {
     // Only pause the whiteboard when a block is actually playing; without one there is nothing to pause (#1700).
     const dazwischen = spielt !== null;
     if (dazwischen) chat.setze({ angehalten: true });
-    // #1928: clear any stale Drehbuch sentence when starting a fresh turn so new messages stay at the bottom.
-    else if (chat.zustand().satz) chat.setze({ satz: null });
+    // Clear any stale spoken/Drehbuch sentence when starting a fresh turn so it never sticks below the new answer (#1907, #1928).
+    else if (chat.zustand().satz !== null) chat.setze({ satz: null });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
     const lauf = ++this.lauf;
     let fehler: string | null = null;
@@ -274,16 +274,20 @@ export class FreiSteuerung {
     }
   }
 
-  /** Cards, proposals, and stale chat history belong to the talk they came from. */
+  /** Cards, proposals, and stale chat/playback buffers belong to the talk they came from (#1907). */
   async frisch(): Promise<void> {
+    this.lauf++;
     this.setze({
       stand: this.z.stand ? { ...this.z.stand, verlauf: [] } : null,
+      frage: null,
+      live: null,
       karten: [],
       vorhaben: [],
       blatt: null,
       zeile: null,
       meldung: null,
     });
+    chat.setze({ satz: null, frage: null, spielt: null, angehalten: false, halt: false });
     await this.lade();
   }
 

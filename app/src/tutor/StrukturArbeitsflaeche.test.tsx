@@ -63,7 +63,7 @@ let root: Root;
     hansKachelBus.zuruecksetzen();
     tutorBrett.setze(null);
     brettPlan.leere();
-    chat.setze({ weiter: null });
+    chat.setze({ weiter: null, satz: null });
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue(null);
     vi.mocked(seitenAlsJpeg).mockClear();
@@ -80,7 +80,7 @@ let root: Root;
     hansKachelBus.zuruecksetzen();
     tutorBrett.setze(null);
     brettPlan.leere();
-    chat.setze({ weiter: null });
+    chat.setze({ weiter: null, satz: null });
   });
 
 describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsblatt)", () => {
@@ -2416,5 +2416,83 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(host.querySelectorAll('[data-id="el-kasten1"]')).toHaveLength(1);
     expect(host.querySelectorAll('[data-id="el-kasten-txt"]')).toHaveLength(1);
     expect(host.querySelector('[data-id="el-kasten1"] [data-id="el-kasten-txt"]')).not.toBeNull();
+  });
+
+  it("erlaubt horizontales Scrollen breiter KaTeX-Matrizen im Given/Lösungsblatt ohne Abschneiden (#1909)", () => {
+    const sfCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    const lbCss = readFileSync(resolve(__dirname, "../brett/kacheln/loesungsblatt.css"), "utf8");
+    expect(sfCss).toMatch(/\.sf-lb-kachel\s+\.lb-zeile\s*\{[^}]*minmax\(0,\s*max-content\)/s);
+    expect(sfCss).toMatch(/\.sf-lb-kachel\s+\.lb-scroll[\s\S]*?\.sf-lb-kachel\s+\.lb-satz[\s\S]*?\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+    expect(lbCss).toMatch(/\.lb-satz\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+  });
+
+  it("behält chat.weiter beim direkten Brett-Wechsel bei gleichem Plan-Zustand und leert chat.satz (#1907)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      if (cmd === "tutor_lektion_stand") {
+        const brett = String(args?.brett ?? "");
+        return {
+          plan: `P-${brett}`,
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [{ titel: `Schritt ${brett}`, stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "tutor_lektion_weiter") {
+        return { text: "Weiter.", karten: [], vorhaben: [], warnungen: [], abgelehnt: false, meldung: null };
+      }
+      if (cmd === "brett_lesen") {
+        const id = String(args?.id ?? "");
+        return { id, titel: `Lektion ${id}`, elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (cmd === "wb_verlauf") return [];
+      return null;
+    });
+
+    await freiSteuerung.lade();
+    await brettPlan.lies("B-WECHSEL-A");
+    await brettPlan.lies("B-WECHSEL-B");
+
+    tutorBrett.setze({ art: "brett", brett: "B-WECHSEL-A", titel: "Lektion A" });
+    strukturBus.oeffne("lektion", { brettId: "B-WECHSEL-A", titel: "Lektion A", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(chat.zustand().weiter).not.toBeNull();
+    chat.setze({ satz: "Alter Text aus Lektion A" });
+    expect(chat.zustand().satz).toBe("Alter Text aus Lektion A");
+
+    // Direkter Wechsel auf Brett B mit identischem Plan-Zustand (planDa=true, laeuft=false)
+    await act(async () => {
+      tutorBrett.setze({ art: "brett", brett: "B-WECHSEL-B", titel: "Lektion B" });
+      strukturBus.oeffne("lektion", { brettId: "B-WECHSEL-B", titel: "Lektion B", kapitelIdx: 0 });
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    expect(chat.zustand().satz).toBeNull();
+    expect(chat.zustand().weiter).not.toBeNull();
+    expect(chat.zustand().weiter!.frei).toBe(true);
+
+    await act(async () => {
+      chat.zustand().weiter!.los();
+      await Promise.resolve();
+    });
+    expect(
+      vi.mocked(invoke).mock.calls.some(
+        ([cmd, args]) => cmd === "tutor_lektion_weiter" && (args as { brett?: string })?.brett === "B-WECHSEL-B",
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+    expect(chat.zustand().weiter).toBeNull();
+    root = createRoot(host);
   });
 });

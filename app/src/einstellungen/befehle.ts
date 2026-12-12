@@ -7,8 +7,6 @@ import type { BackupNeu } from "../../../typen/BackupNeu";
 import type { BackupStatus } from "../../../typen/BackupStatus";
 import type { BrueckeStatus } from "../../../typen/BrueckeStatus";
 import type { Einblick } from "../../../typen/Einblick";
-import type { Feature } from "../../../typen/Feature";
-import type { Features } from "../../../typen/Features";
 import type { FeedbackEintrag } from "../../../typen/FeedbackEintrag";
 import type { FeedbackStatus } from "../../../typen/FeedbackStatus";
 import type { Idee } from "../../../typen/Idee";
@@ -31,8 +29,6 @@ export type {
   BackupStatus,
   BrueckeStatus,
   Einblick,
-  Feature,
-  Features,
   FeedbackEintrag,
   FeedbackStatus,
   Idee,
@@ -156,11 +152,6 @@ export function autoSyncSetzen(an: boolean): Promise<boolean> {
 /** The learner's feedback files with status and answer of the lead, newest first. */
 export function feedbackListe(): Promise<FeedbackEintrag[]> {
   return invoke<FeedbackEintrag[]>("feedback_liste");
-}
-
-/** The big features from features.json at the vault root; an empty list without the file. */
-export function featuresListe(): Promise<Features> {
-  return invoke<Features>("features_liste");
 }
 
 /** False in a test build (debug build, own data folder, self-test): no update channel there. */

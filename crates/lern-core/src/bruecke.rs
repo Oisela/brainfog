@@ -18,7 +18,7 @@ use crate::error::{io, Error, Result};
 use crate::frontmatter::Document;
 use crate::lektion::anhang;
 use crate::vault::LOCAL_DIR;
-use crate::{features, karten, lernzentrale, lesen, leseplan, log, ordner, Vault};
+use crate::{karten, lernzentrale, lesen, leseplan, log, ordner, Vault};
 
 /// The release switch, below `.lern/`: never synced and out of reach of every tool.
 const FREIGABE_DATEI: &str = "mcp.json";
@@ -189,7 +189,6 @@ pub fn pfad_erlaubt(rel: &str) -> bool {
         return false;
     }
     match teile.as_slice() {
-        [features::DATEI] => true,
         ["faecher", _, "fach.md" | leseplan::DATEI] => true,
         ["faecher", _, "themen" | "lektionen" | "pruefungen" | "karten", datei] => md(datei),
         // A folder's description says what the learner decided, only the learner writes it.
@@ -791,7 +790,6 @@ mod tests {
             "anhang/skizze.svg",
             "anhang/e4/bild.png",
             "papierkorb/mcp/2026-a.md",
-            "features.json",
         ] {
             assert!(pfad_erlaubt(gut), "{gut}");
         }
@@ -803,6 +801,7 @@ mod tests {
             "neuigkeiten.json",
             "nachrichten.json",
             "ideen.md",
+            "features.json",
             "faecher/features.json",
             ".lern/mcp.json",
             ".lern/geraet",

@@ -137,7 +137,6 @@ fn alle_schreibaktionen(w: &Werkzeuge, d: &Path, wunsch: &Wunsch) -> Vec<ToolRes
         },
         wunsch,
     ));
-    r.push(w.features_schreiben(r#"{"features": []}"#, wunsch));
     // Last: `without_a_trail_every_write_is_taken_back` replaces it.
     r.push(w.idee_vorschlagen("Idee", "x", None, wunsch));
     r
@@ -1406,7 +1405,7 @@ fn without_a_trail_every_write_is_taken_back() {
     ));
     faelle.push(w.feedback_beantworten(feedback, "erledigt", Some("Ja."), &NEU()));
     faelle.push(w.idee_vorschlagen("Idee", "x", None, &NEU()));
-    assert_eq!(faelle.len(), 21);
+    assert_eq!(faelle.len(), 20);
     for r in faelle {
         let fehler = r.unwrap_err();
         assert!(fehler.contains("Spur"), "{fehler}");

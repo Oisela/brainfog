@@ -74,59 +74,95 @@ struct RohZeile {
 
 /// The solution out of the tutor's answer: `None` when it has no block ```loesung (an old
 /// preparation, or he left it out), else every line checked by the rules of the sheet, all
-/// covered. A block that does not hold is refused with the reason.
+/// covered. A block that does not hold is refused with the concrete reason.
 pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
-    let Some(start) = text.find(ZAUN) else {
+    let Some(start) = text.rfind(ZAUN) else {
         return Ok(None);
     };
     let rest = &text[start + ZAUN.len()..];
-    let json = rest.split("```").next().unwrap_or_default();
+    let nach_kopf = match rest.find('\n') {
+        Some(i) if !rest[..i].contains('{') => &rest[i + 1..],
+        _ => rest,
+    };
+    let json = nach_kopf.split("```").next().unwrap_or_default();
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Roh {
         sprache: Sprache,
         abschnitte: Vec<RohAbschnitt>,
     }
-    let roh: Roh = serde_json::from_str(json.trim())
-        .map_err(|_| "Das Lösungsformat ist ungültig (kein gültiges JSON).".to_string())?;
+    let wert: serde_json::Value = serde_json::from_str(json.trim()).map_err(|e| {
+        format!(
+            "Das Lösungsformat ist ungültig (kein gültiges JSON: {}).",
+            ohne_backticks(&e.to_string())
+        )
+    })?;
+    let roh = Roh::deserialize(&wert).map_err(|e| feldfehler(&wert, e))?;
     if roh.abschnitte.is_empty() {
         return Err("Die Lösung hat keinen Abschnitt.".into());
     }
+    let standard_titel = match roh.sprache {
+        Sprache::De => "Rechenschritt",
+        Sprache::En => "Step",
+    };
     let abschnitte: Vec<Abschnitt> = roh
         .abschnitte
         .into_iter()
-        .map(|a| Abschnitt {
-            id: Id::new(),
-            art: a.art,
-            aufgabe: Some(a.aufgabe.trim().to_string()),
-            teil: a
-                .teil
-                .map(|t| t.trim().trim_end_matches([')', '.']).to_lowercase())
-                .filter(|t| !t.is_empty()),
-            titel: a.titel,
-            zeilen: a
-                .zeilen
-                .into_iter()
-                .map(|z| Zeile {
-                    id: Id::new(),
-                    fassung: Fassung {
-                        inhalt: z.inhalt,
-                        herkunft: Herkunft::Vorbereitet,
-                        skript: z.skript,
-                    },
-                    vorher: Vec::new(),
-                    schicht: Some(z.schicht),
-                    verdeckt: true,
-                })
-                .collect(),
+        .map(|a| {
+            let titel = match a.art {
+                AbschnittArt::Gegeben | AbschnittArt::Gesucht => None,
+                AbschnittArt::Schritt => Some(
+                    a.titel
+                        .map(|t| einzeilig(&ohne_term_marken(&t)))
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| standard_titel.into()),
+                ),
+            };
+            Abschnitt {
+                id: Id::new(),
+                art: a.art,
+                aufgabe: Some(normalisiere_aufgabe(&a.aufgabe)),
+                teil: a.teil.as_deref().and_then(normalisiere_teil),
+                titel,
+                zeilen: a
+                    .zeilen
+                    .into_iter()
+                    .map(|z| {
+                        let inhalt = normalisiere_inhalt(z.inhalt);
+                        let skript = if matches!(inhalt, Inhalt::Satz { .. }) {
+                            None
+                        } else {
+                            z.skript.map(|s| Skript {
+                                quelle: einzeilig(&s.quelle),
+                                seite: s.seite,
+                            })
+                        };
+                        Zeile {
+                            id: Id::new(),
+                            fassung: Fassung {
+                                inhalt,
+                                herkunft: Herkunft::Vorbereitet,
+                                skript,
+                            },
+                            vorher: Vec::new(),
+                            schicht: Some(z.schicht),
+                            verdeckt: true,
+                        }
+                    })
+                    .collect(),
+            }
         })
         .collect();
     // Every rule of the sheet, on a sheet of its own, before anything is kept.
     let mut probe = Loesungsblatt::neu("Lösung", Id::new(), roh.sprache);
     probe.abschnitte = abschnitte.clone();
-    probe
-        .pruefe()
-        .map_err(|_| "Die Lösung enthält ungültige Abschnitte oder Formeln.".to_string())?;
+    probe.pruefe().map_err(|e| {
+        let detail = prueffehler_text(&abschnitte, &e);
+        format!(
+            "Die Lösung enthält ungültige Abschnitte oder Formeln ({}).",
+            detail.trim_end_matches('.')
+        )
+    })?;
     // Each part ends in exactly one final value, so „solved“ is a fact of the sheet.
     // A shared header section `(Some(aufg), None)` of a multi-part task carries no final value
     // of its own; each sub-task carries its own.
@@ -189,16 +225,304 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
     }))
 }
 
-/// The answer without the block of the solution: the plan reader never sees it.
-pub fn ohne(text: &str) -> String {
-    match text.find(ZAUN) {
-        Some(i) => {
-            let nach = &text[i + ZAUN.len()..];
-            let ende = nach.find("```").map_or("", |e| &nach[e + 3..]);
-            format!("{}{}", &text[..i], ende)
-        }
-        None => text.to_string(),
+/// Valid JSON whose fields do not fit: the error of the innermost piece with the way to it
+/// (task, section, line), so the correction round knows what to fix.
+fn feldfehler(wert: &serde_json::Value, e: serde_json::Error) -> String {
+    fn liste<'a>(v: &'a serde_json::Value, k: &str) -> &'a [serde_json::Value] {
+        v.get(k)
+            .and_then(|x| x.as_array())
+            .map_or(&[], Vec::as_slice)
     }
+    for (i, a) in liste(wert, "abschnitte").iter().enumerate() {
+        let Err(mut fehler) = RohAbschnitt::deserialize(a) else {
+            continue;
+        };
+        let text = |k: &str| a.get(k).and_then(|x| x.as_str());
+        let mut ort = format!(
+            "Aufgabe {}{}, Abschnitt {}",
+            text("aufgabe").map_or("?".into(), normalisiere_aufgabe),
+            text("teil")
+                .and_then(normalisiere_teil)
+                .map_or(String::new(), |t| format!(" {t})")),
+            i + 1
+        );
+        for (j, z) in liste(a, "zeilen").iter().enumerate() {
+            if let Err(f) = RohZeile::deserialize(z) {
+                ort.push_str(&format!(", Zeile {}", j + 1));
+                fehler = f;
+                break;
+            }
+        }
+        return format!(
+            "Das Lösungsformat ist ungültig ({ort}: {}).",
+            ohne_backticks(&fehler.to_string())
+        );
+    }
+    format!(
+        "Das Lösungsformat ist ungültig ({}).",
+        ohne_backticks(&e.to_string())
+    )
+}
+
+/// The answer without any block of the solution: the plan reader never sees it.
+pub fn ohne(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(ZAUN) {
+        out.push_str(&rest[..i]);
+        let nach = &rest[i + ZAUN.len()..];
+        match nach.find("```") {
+            Some(e) => rest = &nach[e + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn ohne_backticks(s: &str) -> String {
+    s.replace('`', "")
+}
+
+fn einzeilig(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Strips harmless whiteboard term marks `\htmlClass{t-<name>}{X}` -> `X`; any other
+/// `\htmlClass` or forbidden command stays untouched so sheet validation rejects it.
+fn ohne_term_marken(s: &str) -> String {
+    const MARKE: &str = "\\htmlClass{t-";
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(MARKE) {
+        out.push_str(&rest[..i]);
+        let nach = &rest[i + MARKE.len()..];
+        let Some(j) = nach.find("}{") else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        let name = &nach[..j];
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            out.push_str(&rest[i..i + MARKE.len()]);
+            rest = nach;
+            continue;
+        }
+        let inhalt = &nach[j + 2..];
+        let ende = crate::bretter::abschluss::gruppen_ende(inhalt);
+        let Some(ende) = ende else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        out.push_str(&ohne_term_marken(&inhalt[..ende]));
+        rest = &inhalt[ende + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn ohne_praefix<'a>(s: &'a str, praefixe: &[&str]) -> &'a str {
+    for p in praefixe {
+        if s.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)) {
+            return s[p.len()..].trim();
+        }
+    }
+    s
+}
+
+fn normalisiere_aufgabe(s: &str) -> String {
+    let t = einzeilig(s);
+    let t = ohne_praefix(&t, &["aufgabe ", "task ", "exercise ", "nr. ", "nr "]);
+    let bytes = t.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_digit) {
+        let mut ende = 0;
+        while ende < bytes.len() && (bytes[ende].is_ascii_digit() || bytes[ende] == b'.') {
+            ende += 1;
+        }
+        let nummer = t[..ende].trim_end_matches('.');
+        let rest = &t[ende..];
+        if !nummer.is_empty()
+            && (rest.is_empty()
+                || rest.starts_with([':', '(', '-', ' ', '\t'])
+                || rest.starts_with('–'))
+        {
+            return nummer.to_string();
+        }
+    }
+    t.to_string()
+}
+
+fn normalisiere_teil(s: &str) -> Option<String> {
+    let t = einzeilig(s);
+    let t = ohne_praefix(&t, &["teilaufgabe ", "teil ", "part "]);
+    if let Some((c, _)) = teil_buchstabe(t) {
+        return Some(c.to_string());
+    }
+    let kurz = t
+        .trim_matches(|c| matches!(c, '(' | ')' | '.'))
+        .trim()
+        .to_lowercase();
+    (!kurz.is_empty()).then_some(kurz)
+}
+
+fn ist_sicherer_klartext(s: &str) -> bool {
+    !s.chars()
+        .any(|c| matches!(c, '\\' | '{' | '}' | '#' | '%' | '&' | '~' | '^' | '_'))
+}
+
+fn teile_an_dollar(s: &str) -> Vec<&str> {
+    let bytes = s.as_bytes();
+    let mut teile = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let mut bs = 0;
+            while bs < i && bytes[i - 1 - bs] == b'\\' {
+                bs += 1;
+            }
+            if bs.is_multiple_of(2) {
+                teile.push(&s[start..i]);
+                i += if i + 1 < bytes.len() && bytes[i + 1] == b'$' {
+                    2
+                } else {
+                    1
+                };
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    teile.push(&s[start..]);
+    teile
+}
+
+/// Normalizes common tutor formula variants (`$$…$$`, `\[…\]`, `\(…\)`, whitespace, side-by-side
+/// formulas or math with plain prose like `$f(t)$ für $t > 0$`) into one `$…$` formula; leaves
+/// bare text without math delimiters, unbalanced `$`, or unsafe commands untouched for validation.
+fn normalisiere_formel(s: &str) -> String {
+    let bereinigt = ohne_term_marken(s.trim());
+    let t = bereinigt.trim();
+    if let Some(innen) = t
+        .strip_prefix("\\[")
+        .and_then(|r| r.strip_suffix("\\]"))
+        .or_else(|| t.strip_prefix("\\(").and_then(|r| r.strip_suffix("\\)")))
+    {
+        let innen = innen.trim();
+        if !innen.is_empty() && !innen.contains('$') {
+            return format!("${innen}$");
+        }
+    }
+    let teile = teile_an_dollar(t);
+    if teile.len() < 3 || teile.len().is_multiple_of(2) {
+        return bereinigt;
+    }
+    let formeln: Vec<&str> = teile.iter().skip(1).step_by(2).map(|f| f.trim()).collect();
+    if formeln.iter().any(|f| f.is_empty()) {
+        return bereinigt;
+    }
+    let zwischen: Vec<&str> = teile.iter().step_by(2).copied().collect();
+    if teile.len() == 3 && zwischen[0].trim().is_empty() && zwischen[1].trim().is_empty() {
+        return format!("${}$", formeln[0]);
+    }
+    let nur_trenner = zwischen[0].trim().is_empty()
+        && zwischen[zwischen.len() - 1].trim().is_empty()
+        && zwischen[1..zwischen.len() - 1]
+            .iter()
+            .all(|z| matches!(z.trim(), "" | "," | ";" | "\\quad" | "\\qquad"));
+    if nur_trenner {
+        let mut aus = formeln[0].to_string();
+        for (z, f) in zwischen[1..zwischen.len() - 1].iter().zip(&formeln[1..]) {
+            let z = z.trim();
+            if z.starts_with('\\') {
+                aus.push_str(&format!("{z} {f}"));
+            } else {
+                aus.push_str(&format!("{z}\\quad {f}"));
+            }
+        }
+        return format!("${aus}$");
+    }
+    if !zwischen
+        .iter()
+        .all(|z| z.is_empty() || ist_sicherer_klartext(z))
+    {
+        return bereinigt;
+    }
+    let mut aus = String::new();
+    for (i, z) in zwischen.iter().enumerate() {
+        if !z.is_empty() {
+            let text = z.replace(['\r', '\n'], " ");
+            aus.push_str(&format!("\\text{{{text}}}"));
+        }
+        if let Some(f) = formeln.get(i) {
+            aus.push_str(f);
+        }
+    }
+    format!("${aus}$")
+}
+
+fn normalisiere_inhalt(inhalt: Inhalt) -> Inhalt {
+    match inhalt {
+        Inhalt::Satz { text } => Inhalt::Satz {
+            text: ohne_term_marken(text.trim()),
+        },
+        Inhalt::Formel { formel, nr } => Inhalt::Formel {
+            formel: normalisiere_formel(&formel),
+            nr: nr.map(|s| einzeilig(&s)).filter(|s| !s.is_empty()),
+        },
+        Inhalt::Kette { formeln } => {
+            let mut norm: Vec<String> = formeln.iter().map(|f| normalisiere_formel(f)).collect();
+            if norm.len() == 1 {
+                Inhalt::Formel {
+                    formel: norm.pop().unwrap(),
+                    nr: None,
+                }
+            } else {
+                Inhalt::Kette { formeln: norm }
+            }
+        }
+        Inhalt::Ergebnis { formel, stufe } => Inhalt::Ergebnis {
+            formel: normalisiere_formel(&formel),
+            stufe,
+        },
+    }
+}
+
+fn abschnitt_ort(a: &Abschnitt, idx: usize) -> String {
+    let aufg = match (&a.aufgabe, &a.teil) {
+        (Some(n), Some(t)) if !n.is_empty() => format!("Aufgabe {n} {t})"),
+        (Some(n), None) if !n.is_empty() => format!("Aufgabe {n}"),
+        _ => "Aufgabe ?".into(),
+    };
+    format!("{aufg}, Abschnitt {}", idx + 1)
+}
+
+fn prueffehler_text(abschnitte: &[Abschnitt], fehler: &str) -> String {
+    let mut text = fehler.to_string();
+    for (ai, a) in abschnitte.iter().enumerate() {
+        let ort = abschnitt_ort(a, ai);
+        let a_id = a.id.to_string();
+        if text.contains(&a_id) {
+            text = text
+                .replace(&format!("Abschnitt {a_id}"), &ort)
+                .replace(&format!("Der Schritt {a_id}"), &ort)
+                .replace(&a_id, &ort);
+        }
+        for (zi, z) in a.zeilen.iter().enumerate() {
+            let z_id = z.id.to_string();
+            if text.contains(&z_id) {
+                let z_ort = format!("{ort}, Zeile {}", zi + 1);
+                text = text
+                    .replace(&format!("Zeile {z_id}"), &z_ort)
+                    .replace(&z_id, &z_ort);
+            }
+        }
+    }
+    ohne_backticks(&text)
 }
 
 /// The sheet holds a prepared solution: then lines are only uncovered or replaced, never added.
@@ -218,7 +542,14 @@ fn teil_von(
     let Some(schritt) = schritte.get(s) else {
         return (None, None);
     };
-    let nr = zahlen(&schritt.titel).first().map(u32::to_string);
+    // Same reading as the sections' `aufgabe` (`Aufgabe 5.1` is `5.1`, not `5`), so 5.1 and 5.2
+    // of one sheet stay apart; a title without a leading number falls back to its first number.
+    let n = normalisiere_aufgabe(&schritt.titel);
+    let nr = if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        Some(n)
+    } else {
+        zahlen(&schritt.titel).first().map(u32::to_string)
+    };
     let teil = t
         .and_then(|t| schritt.teile.get(t))
         .and_then(|x| teil_buchstabe(x))
@@ -235,7 +566,17 @@ pub(super) fn teil_zeilen<'a>(
     t: Option<usize>,
     ganze_aufgabe: bool,
 ) -> Vec<&'a Zeile> {
-    let (nr, teil) = teil_von(&l.schritte, s, t);
+    zeilen_im_teil(b, &l.schritte, s, t, ganze_aufgabe)
+}
+
+fn zeilen_im_teil<'a>(
+    b: &'a Loesungsblatt,
+    schritte: &[WbPlanSchritt],
+    s: usize,
+    t: Option<usize>,
+    ganze_aufgabe: bool,
+) -> Vec<&'a Zeile> {
+    let (nr, teil) = teil_von(schritte, s, t);
     let passt = |a: &Abschnitt| {
         nr.is_some()
             && a.aufgabe == nr
@@ -253,17 +594,171 @@ pub(super) fn teil_zeilen<'a>(
     eigene
 }
 
-/// LaTeX as compared: without `$`, spaces, `\left`/`\right` and spacing commands, and without a
-/// closing full stop or comma. Braces stay: they carry the structure (`\frac{1}{2m}` is not
-/// `\frac{12}{m}`).
+/// Unwraps purely stylistic single-argument LaTeX macros (`\hat{E}` -> `E`, `\mathrm{J/K}` ->
+/// `J/K`, `\hat E` -> `E`) without touching structural macros like `\frac`.
+fn entpacke_makros(eingabe: &str) -> String {
+    const MAKROS: &[&str] = &[
+        "\\operatorname",
+        "\\boldsymbol",
+        "\\overline",
+        "\\mathcal",
+        "\\mathrm",
+        "\\mathbf",
+        "\\mathit",
+        "\\tilde",
+        "\\text",
+        "\\hat",
+        "\\vec",
+        "\\bar",
+    ];
+    let mut aus = String::with_capacity(eingabe.len());
+    let mut rest = eingabe;
+    while !rest.is_empty() {
+        let getroffen = MAKROS.iter().find(|m| {
+            rest.starts_with(*m)
+                && !rest[m.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+        });
+        let Some(makro) = getroffen else {
+            let ch = rest.chars().next().unwrap();
+            aus.push(ch);
+            rest = &rest[ch.len_utf8()..];
+            continue;
+        };
+        let nach = rest[makro.len()..].trim_start();
+        if let Some(mut innen) = nach.strip_prefix('{') {
+            let mut tiefe = 1usize;
+            let mut ende = None;
+            for (idx, c) in innen.char_indices() {
+                match c {
+                    '{' => tiefe += 1,
+                    '}' => {
+                        tiefe -= 1;
+                        if tiefe == 0 {
+                            ende = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(idx) = ende {
+                aus.push_str(&entpacke_makros(&innen[..idx]));
+                innen = &innen[idx + 1..];
+                rest = innen;
+                continue;
+            }
+        } else if let Some(ch) = nach.chars().next() {
+            aus.push(ch);
+            rest = &nach[ch.len_utf8()..];
+            continue;
+        }
+        aus.push_str(makro);
+        rest = &rest[makro.len()..];
+    }
+    aus
+}
+
+/// Drops redundant braces around a single token directly after `_` or `^` (`^{2}` -> `^2`,
+/// `_{\omega}` -> `_\omega`) while keeping structural braces (`\frac{1}{2m}`, `_{n+1}`).
+fn vereinfache_indizes(eingabe: &str) -> String {
+    let mut aus = String::with_capacity(eingabe.len());
+    let mut rest = eingabe;
+    while let Some(ch) = rest.chars().next() {
+        aus.push(ch);
+        rest = &rest[ch.len_utf8()..];
+        if (ch == '_' || ch == '^') && rest.starts_with('{') {
+            if let Some(zu) = rest[1..].find('}') {
+                let innen = &rest[1..1 + zu];
+                let ein_zeichen = innen.chars().count() == 1 && !innen.contains(['{', '}']);
+                let ein_befehl = innen
+                    .strip_prefix('\\')
+                    .is_some_and(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_alphabetic()));
+                if ein_zeichen || ein_befehl {
+                    aus.push_str(innen);
+                    rest = &rest[2 + zu..];
+                }
+            }
+        }
+    }
+    aus
+}
+
+/// LaTeX/Unicode as compared: strips `$`, whitespace, spacing/sizing macros, stylistic wrappers
+/// (`\hat`, `\mathrm`, …), and maps common Unicode math & LaTeX aliases (`<`/`\langle`, `ε`/
+/// `\varepsilon`/`\epsilon`, `5{,}76`/`5.76`) to one canonical form. Structural braces stay
+/// (`\frac{1}{2m}` is not `\frac{12}{m}`).
 fn normal(f: &str) -> String {
-    let mut s = f.trim().trim_matches('$').to_string();
+    let mut s = entpacke_makros(f.trim().trim_matches('$'));
+    for (von, zu) in [
+        ("⟨", "<"),
+        ("⟩", ">"),
+        ("\\langle", "<"),
+        ("\\rangle", ">"),
+        ("\\Vert", "||"),
+        ("\\vert", "|"),
+        ("\\mid", "|"),
+        ("−", "-"),
+        ("–", "-"),
+        ("²", "^2"),
+        ("³", "^3"),
+        ("†", "^\\dagger"),
+        ("·", ""),
+        ("⋅", ""),
+        ("×", "\\times"),
+        ("\\varepsilon", "\\epsilon"),
+        ("ε", "\\epsilon"),
+        ("ϵ", "\\epsilon"),
+        ("\\varphi", "\\phi"),
+        ("φ", "\\phi"),
+        ("ϕ", "\\phi"),
+        ("\\vartheta", "\\theta"),
+        ("θ", "\\theta"),
+        ("ϑ", "\\theta"),
+        ("ω", "\\omega"),
+        ("Ω", "\\Omega"),
+        ("Δ", "\\Delta"),
+        ("π", "\\pi"),
+        ("α", "\\alpha"),
+        ("β", "\\beta"),
+        ("γ", "\\gamma"),
+        ("δ", "\\delta"),
+        ("λ", "\\lambda"),
+        ("μ", "\\mu"),
+        ("ν", "\\nu"),
+        ("ρ", "\\rho"),
+        ("σ", "\\sigma"),
+        ("τ", "\\tau"),
+        ("ψ", "\\psi"),
+        ("ħ", "\\hbar"),
+        ("\\tfrac", "\\frac"),
+        ("\\dfrac", "\\frac"),
+        ("{,}", "."),
+    ] {
+        s = s.replace(von, zu);
+    }
     for weg in [
         "\\left",
         "\\right",
+        "\\Biggl",
+        "\\Biggr",
+        "\\biggl",
+        "\\biggr",
+        "\\Bigr",
+        "\\Bigl",
+        "\\bigr",
+        "\\bigl",
+        "\\Bigg",
+        "\\bigg",
+        "\\Big",
+        "\\big",
+        "\\middle",
         "\\displaystyle",
         "\\qquad",
         "\\quad",
+        "\\cdot",
         "\\,",
         "\\;",
         "\\!",
@@ -272,7 +767,22 @@ fn normal(f: &str) -> String {
         s = s.replace(weg, "");
     }
     s.retain(|c| !c.is_whitespace());
-    s.trim_end_matches(['.', ',']).to_string()
+    // Decimal comma between digits (`5,76` -> `5.76`).
+    let zeichen: Vec<char> = s.chars().collect();
+    let mut mit_punkt = String::with_capacity(s.len());
+    for (idx, &c) in zeichen.iter().enumerate() {
+        if c == ','
+            && idx > 0
+            && idx + 1 < zeichen.len()
+            && zeichen[idx - 1].is_ascii_digit()
+            && zeichen[idx + 1].is_ascii_digit()
+        {
+            mit_punkt.push('.');
+        } else {
+            mit_punkt.push(c);
+        }
+    }
+    vereinfache_indizes(mit_punkt.trim_end_matches(['.', ',']))
 }
 
 /// His formula matches the line: the same as the line, or as one link of its chain.
@@ -286,12 +796,8 @@ pub fn passt(seine: &str, z: &Zeile) -> bool {
             .any(|f| normal(f) == seine)
 }
 
-/// Up to which line of `zeilen` his formula reaches: the last covered line it matches, with
-/// every covered line before it in the part (he got there himself) and the rest of its stage.
-pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
-    let Some(i) = zeilen.iter().rposition(|z| z.verdeckt && passt(seine, z)) else {
-        return Vec::new();
-    };
+/// Every covered line of `zeilen` up to index `i` plus the rest of its layer.
+fn bis_index(zeilen: &[&Zeile], i: usize) -> Vec<Id> {
     let schicht = zeilen[i].schicht;
     let ende = i + zeilen[i + 1..]
         .iter()
@@ -302,6 +808,64 @@ pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
         .filter(|z| z.verdeckt)
         .map(|z| z.id)
         .collect()
+}
+
+/// Up to which line of `zeilen` his formula reaches: the last covered line it matches, with
+/// every covered line before it in the part (he got there himself) and the rest of its stage.
+pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
+    let Some(i) = zeilen.iter().rposition(|z| z.verdeckt && passt(seine, z)) else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
+}
+
+/// Relaxed match used ONLY when the tutor explicitly confirms that the student's formula is
+/// mathematically equivalent to a covered line (e.g. `|f|^2 = 1` omitted, different algebraic form):
+/// matches the last covered line sharing the same normalized LHS (or non-trivial RHS).
+pub(super) fn treffer_locker(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
+    let direkt = treffer(zeilen, seine);
+    if !direkt.is_empty() {
+        return direkt;
+    }
+    let norm = normal(seine);
+    if norm.is_empty() {
+        return Vec::new();
+    }
+    let seiten = norm.split_once('=');
+    let passt_locker = |z: &&Zeile| {
+        z.verdeckt
+            && z.fassung.inhalt.formeln().iter().any(|f| {
+                let fn_ = normal(f);
+                match (seiten, fn_.split_once('=')) {
+                    (Some((sl, sr)), Some((zl, zr))) => {
+                        (!sl.is_empty() && sl == zl) || (sr.len() >= 3 && sr == zr)
+                    }
+                    (None, Some((_, zr))) => norm.len() >= 3 && norm == zr,
+                    _ => false,
+                }
+            })
+    };
+    let Some(i) = zeilen.iter().rposition(passt_locker) else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
+}
+
+/// Uncovers up to an explicitly named covered line ID in `zeilen`; `None` if unknown/already open.
+pub(super) fn treffer_zeile(zeilen: &[&Zeile], id: Id) -> Option<Vec<Id>> {
+    let i = zeilen.iter().position(|z| z.id == id && z.verdeckt)?;
+    Some(bis_index(zeilen, i))
+}
+
+/// Uncovers up to the last covered line of `schicht` in `zeilen`.
+pub(super) fn treffer_schicht(zeilen: &[&Zeile], schicht: Schicht) -> Vec<Id> {
+    let Some(i) = zeilen
+        .iter()
+        .rposition(|z| z.verdeckt && z.schicht == Some(schicht))
+    else {
+        return Vec::new();
+    };
+    bis_index(zeilen, i)
 }
 
 /// Lays the prepared sheet on the new board of the exercise at Go, every line covered, with its

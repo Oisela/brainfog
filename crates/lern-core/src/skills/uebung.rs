@@ -243,6 +243,9 @@ fn schema_zeile_angesagt() -> Value {
             "brett": brett_der_uebung(),
             "satz": {"type": "string", "description": "seine Zeile, wörtlich"},
             "formel": {"type": "string", "description": "seine Zeile als genau eine Formel `$…$`, so wie er sie gesagt hat; das Programm vergleicht sie mit der verdeckten Lösung"},
+            "bestaetigt": {"type": "boolean", "description": "true, wenn du fachlich bestätigt hast, dass seine Antwort mathematisch äquivalent und richtig ist (z. B. andere Schreibweise, normierter Faktor wie |f|^2 = 1 oder anderer Weg): deckt die passende verdeckte Zeile/Stufe auf"},
+            "zeile": {"type": "string", "description": "optional: ID einer verdeckten Zeile dieser Teilaufgabe, bis zu der aufgedeckt wird"},
+            "schicht": {"type": "string", "enum": ["ansatz", "zwischen", "ergebnis"], "description": "optional zusammen mit `bestaetigt: true`: Zielschicht dieser Teilaufgabe, bis zu der aufgedeckt wird"},
             "trocken": trocken(),
         },
         "required": ["satz"],
@@ -444,9 +447,11 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Stunde,
         beschreibung: "Er sagt eine Zeile der Lösung (auch Gegeben und Gesucht): `satz` \
                        wörtlich, mit `formel` als `$…$`. Steht die Lösung verdeckt auf dem \
-                       Blatt, vergleicht das Programm und deckt bei einem Treffer auf; sonst \
-                       danach genau diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` \
-                       `angesagt`. Die Antwort sagt, was gilt.",
+                       Blatt, vergleicht das Programm und deckt bei einem Treffer auf — bei \
+                       mathematisch äquivalenter, aber anders geschriebener Antwort mit \
+                       `bestaetigt: true` (optional `zeile` oder `schicht`); sonst danach genau \
+                       diese eine Zeile mit `loesungsblatt_schreiben`, `herkunft` `angesagt`. \
+                       Die Antwort sagt, was gilt.",
         schema: schema_zeile_angesagt,
     },
     Werkzeug {
