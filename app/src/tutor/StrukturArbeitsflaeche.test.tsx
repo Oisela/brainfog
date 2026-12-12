@@ -694,4 +694,42 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(strukturBus.stand().modus).toBeNull();
     expect(tutorBrett.zustand()).toBeNull();
   });
+
+  it("deckt im Ersatz-Lösungsblatt nur lokal auf und schiebt den Plan nicht weiter (UE1806, Nachbesserung)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-THEO",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [
+            { titel: "Aufgabe 1: Lagrange-Dichte", stand: "aktuell", teile: [{ titel: "a) Euler-Lagrange", stand: "aktuell", teile: [] }] },
+            { titel: "Aufgabe 2: Noether-Strom", stand: "kommend", teile: [] },
+          ],
+        };
+      }
+      return null;
+    });
+    tutorBrett.setze({ art: "brett", brett: "B-THEO", titel: "Theoretische Physik Blatt 2" });
+    strukturBus.oeffne("uebung", { brettId: "B-THEO", titel: "Theoretische Physik Blatt 2", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const aufdecken = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => /Nächste Stufe aufdecken/.test(b.textContent ?? ""));
+    const vorher = aufdecken().length;
+    expect(vorher).toBeGreaterThan(0);
+    const label = aufdecken()[0].textContent;
+    await act(async () => aufdecken()[0].click());
+
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_lektion_weiter")).toBe(false);
+    // Die Stufe ist lokal aufgedeckt: der erste Knopf zeigt eine spätere Stufe oder ist verschwunden.
+    expect(aufdecken().length < vorher || aufdecken()[0].textContent !== label).toBe(true);
+  });
 });

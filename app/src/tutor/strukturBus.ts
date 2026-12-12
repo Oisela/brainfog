@@ -420,20 +420,6 @@ if (typeof tutorBrett?.abonniere === "function") {
       strukturBus.schliesse();
       return;
     }
-    if (meta.ablauf === "lektion") {
-      strukturBus.oeffne("lektion", {
-        brettId: b.brett,
-        titel: b.titel,
-        cortex: meta.cortex ?? null,
-        kapitelIdx: meta.kapitelIdx ?? 0,
-      });
-    } else if (meta.ablauf === "uebung") {
-      strukturBus.oeffne("uebung", {
-        brettId: b.brett,
-        titel: b.titel,
-        cortex: meta.cortex ?? null,
-        aufgabeIdx: meta.aufgabeIdx ?? (meta.theorieZuerst ? 0 : 1),
-      });
-    }
+    oeffneStrukturFuerPlan(b.brett, b.titel, { ablauf: meta.ablauf, schritte: [] }, null, meta);
   });
 }

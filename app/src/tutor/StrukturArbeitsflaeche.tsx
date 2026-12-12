@@ -2452,9 +2452,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                   void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
                                     .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
                                     .catch(() => {});
-                                } else if (brettId) {
-                                  void planWeiter(brettId).catch(() => {});
                                 }
+                                // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
                                 const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
                                 setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
                               }}

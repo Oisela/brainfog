@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
@@ -20,7 +20,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
-import { oeffneStrukturFuerPlan, strukturBus, type StrukturStand } from "./strukturBus";
+import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
 /** Before the tutor sent a board: an empty plane, nothing is saved yet. */
@@ -105,7 +105,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   // A lesson or exercise has its overview at the very top; free mode has its dots in the tutor window (0.7, A5).
   const plan = usePlanStand(brett?.brett ?? null);
   const istStrukturPlan = Boolean(brett && plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung"));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!brett) return;
     if (plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung")) {
       if (struktur.modus === null || struktur.brettId !== brett.brett) {
@@ -134,29 +134,11 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   }, [brett?.brett, struktur.modus, struktur.brettId, plan]);
 
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
-  const strukturStand: StrukturStand | null =
-    struktur.modus !== null
-      ? struktur
-      : istStrukturPlan && brett && plan
-        ? {
-            ...struktur,
-            modus: plan.ablauf as "lektion" | "uebung",
-            brettId: brett.brett,
-            titel: brett.titel,
-            cortex: cortex ?? tutorBrett.meta()?.cortex ?? null,
-            kapitelIdx: plan.ablauf === "lektion" ? Math.max(0, plan.schritte.findIndex((s) => s.stand === "aktuell")) : 0,
-            aufgabeIdx:
-              plan.ablauf === "uebung"
-                ? tutorBrett.meta()?.theorieZuerst
-                  ? 0
-                  : Math.max(1, plan.schritte.findIndex((s) => s.stand === "aktuell") + 1)
-                : 0,
-          }
-        : null;
-  if (strukturStand !== null) {
+  // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
+  if (struktur.modus !== null || istStrukturPlan) {
     return (
       <section className="tutor-whiteboard" aria-label="Strukturierter Tutor">
-        <StrukturArbeitsflaeche stand={strukturStand} />
+        {struktur.modus !== null && <StrukturArbeitsflaeche stand={struktur} />}
       </section>
     );
   }
