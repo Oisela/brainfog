@@ -7,11 +7,20 @@ import type { FachZiel } from "../layout/navigation";
 import { inTagen } from "../tag/Home";
 import { tauriTagApi, type WocheStand } from "../tag/api";
 import { tageText } from "../tag/teile";
+import type { Datei } from "../../../typen/Datei";
 import type { Frist } from "../../../typen/Frist";
 import { naechsteFrist, sitzenText } from "./bloecke";
 import { fachFarbeSetzen, fachPauseSetzen, fristenLaden, themenBloecke, type ThemenBlock } from "./fachApi";
 import { KaestchenReihe } from "./FachThemen";
 import "./fach.css";
+
+/** File-vault Cortex folder loaded from `dateien_vaults` + `dateien_baum` (#1908). */
+export interface OrdnerCortex {
+  id: string;
+  vaultId: string;
+  ordner: string;
+  dateien: Datei[];
+}
 
 // Cortex overview (0.8.20, S4; docs/entwurf/v0.8.20/semesterplan/index.html, "Cortex"): one row per
 // subject across the page with exam, next deadline, a box per topic and this week. Paused subjects
@@ -138,12 +147,15 @@ function Zeile({
 export function CortexUebersicht({
   faecher,
   alle,
+  ordnerCortexe = [],
   onOeffne,
   onGeaendert,
 }: {
   faecher: readonly FachZeile[];
   /** Every subject of the overview: the colour by position counts there. */
   alle: readonly FachZeile[];
+  /** File-vault Cortex folders not already represented in `faecher` (#1908). */
+  ordnerCortexe?: readonly OrdnerCortex[];
   onOeffne: (ziel: FachZiel) => void;
   onGeaendert: () => void;
 }) {
@@ -198,6 +210,31 @@ export function CortexUebersicht({
             onGeaendert={onGeaendert}
           />
         ))}
+        {ordnerCortexe.map((c, idx) => {
+          const farbe = fachFarbe(alle.length + idx);
+          return (
+            <li
+              key={c.id}
+              className="cortex-zeile tinte-rand"
+              data-testid="cortex-zeile"
+              style={{ "--strich-farbe": farbe, "--fach": farbe } as CSSProperties}
+            >
+              <span className="cortex-farbe" aria-hidden="true" />
+              <div className="cortex-fach">
+                <button className="verweis" data-testid="fach-oeffnen" onClick={() => onOeffne({ fach: c.id })}>
+                  <b>{c.ordner}</b>
+                </button>
+                <span className="klein gedaempft">
+                  Cortex · {c.dateien.length} {c.dateien.length === 1 ? "Datei" : "Dateien"}
+                </span>
+              </div>
+              <div><span className="gedaempft">–</span></div>
+              <div><span className="gedaempft">–</span></div>
+              <div><span className="gedaempft">–</span></div>
+              <div><span className="gedaempft">–</span></div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

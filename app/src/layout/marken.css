@@ -102,6 +102,11 @@
 .kopf-plan-fehler {
   color: var(--bad);
 }
+.kopf-plan-messen {
+  margin: var(--s1) 0 0;
+  font-size: var(--t-xs);
+  color: var(--accent);
+}
 .kopf-plan-aktionen {
   display: flex;
   flex-wrap: wrap;

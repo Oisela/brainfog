@@ -140,6 +140,37 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             notation.push_str(&t);
         }
     }
+    // UG1828: name the Prio-1 main script explicitly (from `fach.md` via `quellenrang`, else the
+    // Cortex setup's `hauptskriptum`), bind its notation 1:1, and require source + page on script
+    // formulas placed into `Given` / the solution sheet.
+    let hauptskriptum = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(vault, &f.to_string())?,
+        None => None,
+    }
+    .or_else(|| {
+        let c = cortex.as_deref()?;
+        let eintrag = crate::cortex::alle(vault)
+            .ok()?
+            .into_iter()
+            .find(|x| x.ordner == c)?;
+        let h_id = eintrag.angaben.hauptskriptum?;
+        dateien::dateien(vault, eintrag.datei_vault)
+            .ok()?
+            .into_iter()
+            .find(|d| d.kennung == h_id)
+            .map(|d| d.pfad)
+    });
+    if let Some(pfad) = hauptskriptum {
+        notation.push_str(&format!(
+            "Prio-1-Hauptskriptum: `{pfad}`.\n\
+             Dessen Notation gilt 1:1 verbindlich (z. B. `+ h.c.` oder spezielle Konventionen/Indizes \
+             exakt wie im Hauptskriptum übernehmen statt still anders umzuschreiben — oder direkt \
+             daneben als kurzen Hinweis erklären).\n\
+             Wenn du im `gegeben`-/Lösungsblatt eine Formel aus dem Skriptum nutzt, die nicht auf \
+             dem Übungsblatt steht, liefere `\"skript\": {{\"quelle\": \"{pfad}\", \"seite\": <Seitenzahl>}}` \
+             direkt an der Formelzeile mit.\n"
+        ));
+    }
     let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())
@@ -173,7 +204,10 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
              halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
-             vollständigen nummerierten Plan samt Vorwissen-Fragen und Lösungs-Block als Text aus.\n"
+             vollständigen nummerierten Plan und den ```loesung … ```-Block als Text aus (im \
+             ```loesung```-JSON: `titel` nur bei `art: \"schritt\"`, `skript` nur an Formelzeilen, \
+             jede Formel als genau ein `$…$`, jede Teilaufgabe genau ein `ergebnis` mit \
+             `stufe: \"schluss\"`).\n"
         );
         (
             Some(plan_id),
@@ -523,6 +557,11 @@ fn cortex_von(vault: &Vault, w: &UebungWunsch) -> Result<Option<String>> {
 pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionPlan> {
     // LZ1: the whole solution, checked before anything is kept; the plan reader never sees it.
     let vorlage = loesung::aus(text).map_err(|g| {
+        crate::applog::schreibe(
+            vault,
+            "Übung vorbereiten",
+            &format!("Lösungsblatt abgelehnt: {g}"),
+        );
         abgelehnt(format!(
             "Die vorbereitete Lösung lässt sich nicht übernehmen: {g} Bitte noch einmal vorbereiten."
         ))
@@ -1169,9 +1208,9 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
-            // UE5 + UE3: with theory first, read means the short lesson begins — unless the learner
-            // already answered this task's prior-knowledge questions correctly (`sitzen`).
-            let theorie = match l.theorie_zuerst && !l.sitzen.contains(&s) {
+            // UE5 + UG1828: when the learner explicitly chose „Erst Theorie“, never skip theory
+            // silently even if a prior-knowledge question was right (`sitzen` only keeps it compact).
+            let theorie = match l.theorie_zuerst {
                 true => Some(theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?),
                 false => None,
             };
@@ -1499,18 +1538,16 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     if in_theorie(&seit) {
         return true;
     }
-    l.theorie_zuerst
-        && l.bei
-            .is_some_and(|(s, t)| !l.sitzen.contains(&s) && lesen_offen(&l, t, &seit))
+    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
 }
 
-/// UE3: starts the prepared theory section (`wb_abschnitt`) for the current task when the learner
-/// chose „Erst Theorie“, just finished reading the task, and did not already pass its prior-
-/// knowledge questions (`sitzen`). Lays the prepared `tafel` in its own column directly to the
-/// LEFT of that task's solution sheet (shifting the sheet and columns to its right), logs
-/// `wb_nebenkachel`, `gelesen`, and `theorie_vorbereitet`, and returns the task index `s` so the
-/// app plays its `drehbuch` with voice and pointer without a model turn. Returns `Ok(None)` when
-/// no prepared theory applies now (normal exercise flow continues).
+/// UE3 / UG1828: starts the prepared theory section (`wb_abschnitt`) for the current task when the
+/// learner chose „Erst Theorie“ and just finished reading the task (never silently skipped by
+/// `sitzen`). Lays the prepared `tafel` in its own column directly to the LEFT of that task's
+/// solution sheet (shifting the sheet and columns to its right), logs `wb_nebenkachel`, `gelesen`,
+/// and `theorie_vorbereitet`, and returns the task index `s` so the app plays its `drehbuch` with
+/// voice and pointer without a model turn. Returns `Ok(None)` when no prepared theory applies now
+/// (normal exercise flow continues).
 pub fn vorbereitete_theorie(
     vault: &Vault,
     brett: &str,
@@ -1522,7 +1559,7 @@ pub fn vorbereitete_theorie(
     let Some((s, t)) = l.bei else {
         return Ok(None);
     };
-    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) || l.sitzen.contains(&s) {
+    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) {
         return Ok(None);
     }
     let log = protokoll::lesen(vault, Some(brett))?;
@@ -2000,10 +2037,16 @@ fn theorie_lektion_auftrag(
     } else {
         ""
     };
+    let auffrischung = if l.sitzen.contains(&s) {
+        " Das Vorwissen aus der Eingangsfrage sitzt bereits: halte die Theorie entsprechend knapp \
+         als kurze Auffrischung, ohne sie zu überspringen."
+    } else {
+        ""
+    };
     Ok(format!(
         "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
          Lektion, nur kürzer. {THEORIE_WIE_LEKTION} \
-         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
+         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe.{auffrischung} \
          {was}{weiter}"
     ))
 }
@@ -2145,9 +2188,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
-        Some("gelesen") if l.theorie_zuerst && !l.sitzen.contains(&s) => {
-            theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?
-        }
+        Some("gelesen") if l.theorie_zuerst => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
         Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,
@@ -3461,6 +3502,18 @@ fn punkt_auftrag(
     Ok(a)
 }
 
+/// Optional target when the tutor explicitly confirms a mathematically equivalent student answer
+/// whose notation differs from the prepared sheet (e.g. `|f|^2 = 1`, alternative form; #1924).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AngesagtZiel {
+    /// Explicit covered line ID on the current part's sheet to uncover up to.
+    pub zeile: Option<crate::Id>,
+    /// Explicit target layer (`ansatz`, `zwischen`, `ergebnis`) of the current part.
+    pub schicht: Option<crate::loesungsblatt::Schicht>,
+    /// Tutor explicitly confirms mathematical equivalence for the current part.
+    pub bestaetigt: bool,
+}
+
 /// He says a line of the solution (0.8.21 K2): logged with his words, so the tutor may write
 /// exactly one line `angesagt` for it on the solution sheet ([`pruefe_zeile`]). Also before his
 /// start: Given and Wanted are lines he says too (test point 4).
@@ -3469,6 +3522,21 @@ pub fn zeile_angesagt(
     brett: &str,
     satz: &str,
     formel: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Angesagt> {
+    zeile_angesagt_mit_ziel(vault, brett, satz, formel, AngesagtZiel::default(), jetzt)
+}
+
+/// Like [`zeile_angesagt`], additionally honoring an explicit tutor confirmation (`bestaetigt`),
+/// target line ID (`zeile`), or target layer (`schicht`) so mathematically equivalent answers
+/// (e.g. normalized factors or alternative notation) uncover cleanly instead of failing verbatim
+/// string matching (#1924).
+pub fn zeile_angesagt_mit_ziel(
+    vault: &Vault,
+    brett: &str,
+    satz: &str,
+    formel: Option<&str>,
+    ziel: AngesagtZiel,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Angesagt> {
     let (l, _) = laufende(vault, brett)?;
@@ -3487,16 +3555,58 @@ pub fn zeile_angesagt(
     let Some(b) = vorab(vault, brett)? else {
         return Ok(Angesagt::Frei);
     };
-    let (Some(f), Some((s, t))) = (formel, l.bei) else {
+    let Some((s, t)) = l.bei else {
         return Ok(Angesagt::OhneFormel);
     };
-    let ids = loesung::treffer(&loesung::teil_zeilen(&b, &l, s, t, false), f);
+    let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+    let ids = if let Some(zid) = ziel.zeile {
+        loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
+            abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
+        })?
+    } else {
+        let mut direkt = formel
+            .map(|f| loesung::treffer(&zeilen, f))
+            .unwrap_or_default();
+        if direkt.is_empty() && ziel.bestaetigt {
+            direkt = if let Some(schicht) = ziel.schicht {
+                loesung::treffer_schicht(&zeilen, schicht)
+            } else {
+                let locker = formel
+                    .or(Some(satz))
+                    .map(|f| loesung::treffer_locker(&zeilen, f))
+                    .unwrap_or_default();
+                if locker.is_empty() {
+                    crate::loesungsblatt::kern::naechste_stufe(&zeilen)
+                } else {
+                    locker
+                }
+            };
+        } else if direkt.is_empty() && formel.is_none() {
+            return Ok(Angesagt::OhneFormel);
+        }
+        direkt
+    };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
         return Ok(Angesagt::KeinTreffer);
     }
     let b = vorab(vault, brett)?.unwrap_or(b);
     Ok(Angesagt::Treffer(loesung::beschreibe(&b, &offen)))
+}
+
+/// Lists the still-covered lines of the current part on a prepared sheet, for the tutor's
+/// confirmation hint after `Angesagt::KeinTreffer` (#1924).
+pub fn verdeckte_zeilen(vault: &Vault, brett: &str) -> Result<String> {
+    let (l, _) = laufende(vault, brett)?;
+    let (Some(b), Some((s, t))) = (vorab(vault, brett)?, l.bei) else {
+        return Ok(String::new());
+    };
+    let ids: Vec<crate::Id> = loesung::teil_zeilen(&b, &l, s, t, false)
+        .into_iter()
+        .filter(|z| z.verdeckt)
+        .map(|z| z.id)
+        .collect();
+    Ok(loesung::beschreibe(&b, &ids))
 }
 
 /// What became of a line he said (LZ1).

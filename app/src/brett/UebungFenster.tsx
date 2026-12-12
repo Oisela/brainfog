@@ -392,6 +392,13 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                         <Schritt key={z.schritt} fertig>
                           {z.text}
                         </Schritt>
+                      ) : z.stand === "fehler" ? (
+                        <li key={z.schritt} className="lektion-schritt lektion-schritt-warnung" role="alert">
+                          <span className="lektion-schritt-zeichen warnung" aria-hidden="true">
+                            ⚠
+                          </span>
+                          <span>{z.text}</span>
+                        </li>
                       ) : (
                         <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
                       ),
@@ -429,11 +436,19 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     {teile ? `, ${teile} Teilaufgaben` : ""}
                   </Schritt>
                 )}
-                {v && (
-                  <Schritt fertig>
-                    <b className="lektion-bereit">Bereit.</b>
-                  </Schritt>
-                )}
+                {v &&
+                  (zeilen.some((z) => z.stand === "fehler") ? (
+                    <li className="lektion-schritt lektion-schritt-warnung" role="alert">
+                      <span className="lektion-schritt-zeichen warnung" aria-hidden="true">
+                        ⚠
+                      </span>
+                      <b className="lektion-bereit">Bereit (ohne vorbereitete Theorie-Kacheln).</b>
+                    </li>
+                  ) : (
+                    <Schritt fertig>
+                      <b className="lektion-bereit">Bereit.</b>
+                    </Schritt>
+                  ))}
                 {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
               </ol>
               {lauf.art === "liest" && (

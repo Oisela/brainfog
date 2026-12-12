@@ -96,6 +96,9 @@
   font-size: var(--lesetext);
   color: var(--x1);
   margin: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .lb-formel {
   position: relative;
@@ -203,6 +206,23 @@
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
 }
+/* Script source + page directly visible beside formulas taken from the script (UG1828). */
+.lb-skript-quelle {
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.lb-skript-quelle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .lb-notiz,
 .lb-hinweis {
   font-size: var(--t-xs);
@@ -295,13 +315,15 @@
   border-bottom: 1px solid var(--rule);
 }
 .lb-angabe-bild {
-  overflow: hidden;
+  padding: var(--s1) 0;
+  overflow: visible;
 }
 .lb-angabe-bild canvas:not([hidden]) {
   display: block;
-  width: 100%;
+  width: auto;
   max-width: 100%;
   height: auto;
+  object-fit: contain;
 }
 .lb-angabe-text p {
   margin: var(--s1) 0 0;

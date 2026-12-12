@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lektionFenster } from "../lektion";
 import { Kopfzeile } from "../../layout/Kopfzeile";
-import { messen } from "./messen";
+import { messen, messenZusammenfassung } from "./messen";
 import type { Messung } from "../../../../typen/Messung";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -245,5 +245,61 @@ describe("Messen (NO7)", () => {
     });
     expect(fenster()).toBeNull();
     act(() => messen.weg(a));
+  });
+
+  it("UG1828: formats and surfaces what Messen took over for the lesson right after submitting", async () => {
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [],
+        fehlt: [
+          { id: "k1", titel: "Feldoperator" },
+          { id: "k2", titel: "Kommutator" },
+        ],
+        sitzt: [],
+      }),
+    ).toBe("Übernommen: Feldoperator & Kommutator zuerst erklären.");
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [],
+        fehlt: [{ id: "k1", titel: "Feldoperator" }],
+        sitzt: [{ id: "k2", titel: "Impulsoperator" }],
+      }),
+    ).toBe("Übernommen: Feldoperator zuerst erklären; Impulsoperator kürzer.");
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Übernommen: Wo entsteht das Bild zuerst erklären.");
+
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01SHOW", MESSUNG);
+      messen.zeige(a, true);
+      lektionFenster.melde({ was: "Lektion", art: "laeuft" }, a);
+    });
+    act(() => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]")[0].click());
+    const ergebnis = {
+      fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }],
+      fehlt: [
+        { id: "k1", titel: "Feldoperator" },
+        { id: "k2", titel: "Kommutator" },
+      ],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {}),
+    );
+    await act(async () => knopf("Abgeben").click());
+    expect(messen.zusammenfassung(a)).toBe("Übernommen: Feldoperator & Kommutator zuerst erklären.");
+    act(() => marke().click());
+    expect(document.body.querySelector(".kopf-plan-messen")?.textContent).toBe(
+      "Übernommen: Feldoperator & Kommutator zuerst erklären.",
+    );
+    act(() => messen.weg(a));
+    expect(messen.zusammenfassung(a)).toBeNull();
   });
 });

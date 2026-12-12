@@ -896,6 +896,27 @@
   overflow: visible;
 }
 
+/* #1909: wide KaTeX formulas/matrices inside Given and solution sheet scroll horizontally instead of clipping, especially beside an open PDF. */
+.sf-lb-kachel .lb-zeile {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
+}
+@container (max-width: 380px) {
+  .sf-lb-kachel .lb-zeile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sf-lb-kachel .lb-haupt {
+  max-width: 100%;
+}
+.sf-lb-kachel .lb-scroll,
+.sf-lb-kachel .lb-satz,
+.sf-lb-kachel .lb-angabe-text,
+.sf-lb-kachel .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .brett-el.brett-loesungsblatt.sf-lb-kachel.aktuell {
   border-color: var(--accent);
 }
@@ -921,16 +942,19 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   background: var(--paper);
-  padding: var(--s2) var(--s3);
+  padding: var(--s3);
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
+  gap: var(--s2);
+  overflow: visible;
 }
 
 .sf-lb-ausschnitt canvas:not([hidden]) {
-  width: 100%;
-  height: auto;
   display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
   border-radius: var(--r-xs);
 }
 

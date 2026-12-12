@@ -4,7 +4,7 @@ import { lies, schreib } from "../einstellungen/speicher";
 // The workshop place "Bau" has six pages, picked like the settings pages. The page is remembered
 // per device and shows in the address (`#bau/<seite>`).
 
-export type BauSeiteId = "stand" | "neuerungen" | "ideen" | "feedback" | "einblick" | "features";
+export type BauSeiteId = "stand" | "neuerungen" | "ideen" | "feedback" | "einblick";
 
 export const BAU_SEITEN: readonly Seite<BauSeiteId>[] = [
   { id: "stand", titel: "Stand", symbol: "aufgaben", kurz: "Agenten, offene PRs, Guthaben und nächste Version auf dem Bau-PC. Nur zum Ansehen." },
@@ -12,7 +12,6 @@ export const BAU_SEITEN: readonly Seite<BauSeiteId>[] = [
   { id: "ideen", titel: "Ideen", symbol: "idee", kurz: "Ideen für Brainfog aus ideen.md." },
   { id: "feedback", titel: "Feedback", symbol: "feedback", kurz: "Was du eingereicht hast und was die Leitung dazu sagt." },
   { id: "einblick", titel: "Einblick", symbol: "uhr", kurz: "Was gelaufen ist: Sync, Backups, Brücke, KI-Aufrufe und Fehler. Nur zum Ansehen." },
-  { id: "features", titel: "Features", symbol: "haken", kurz: "Die großen Features, was sie können müssen und deine Kommentare dazu." },
 ];
 
 export const BAU_SEITE_KEY = "lern.bauSeite";

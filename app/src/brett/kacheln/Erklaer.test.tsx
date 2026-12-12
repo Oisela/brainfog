@@ -170,7 +170,11 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
     await act(async () => fertig(v));
     await warte();
     expect(knopf(/starten|Go/).textContent).toBe("Mit 1 von 2 starten");
-    expect(document.body.textContent).toContain("Schritt 2: Probe mit Befund: „λ“ überdeckt „E“.");
+    // AT1895: no raw probe finding text in user UI, and no endless spinner once preparation ended.
+    expect(document.body.textContent).not.toContain("Probe mit Befund");
+    expect(document.body.textContent).not.toContain("überdeckt");
+    expect(document.body.textContent).toContain("Abschnitt 2 wird beim Start live erklärt.");
+    expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
     expect(document.body.textContent).not.toContain("Bereit.");
 
     // „Mit 1 von 2 starten“ plays only the ready section; step 2, not ready, is the model's.
@@ -212,6 +216,7 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
     await warte();
     expect(document.querySelector('[role="progressbar"]')!.className).not.toMatch(/voll/);
     expect(document.body.textContent).toContain("0 von 2 Abschnitten bereit");
+    expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
     expect(document.body.textContent).not.toContain("Bereit.");
     expect(knopf(/starten|Go/).textContent).toBe("Mit 0 von 2 starten");
 
@@ -226,8 +231,8 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
   });
 });
 
-describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g)", () => {
-  it("„Mit 0 von 1 starten“ plays the built section with a finding; no model call for it", async () => {
+describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g, AT1895)", () => {
+  it("reaches 100 % / Bereit / Go for a built playable section with a finding, without raw probe text or spinner", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
     befehle.tutor_lektion_vorbereiten = () => v;
@@ -237,8 +242,14 @@ describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g)", (
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    // The bar stays honest: not ready, so not „Go“.
-    expect(knopf(/starten|Go/).textContent).toBe("Mit 0 von 1 starten");
+    // AT1895: playable section with bounded layout finding finishes cleanly on 100 % / Bereit / Go.
+    expect(document.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("100");
+    expect(document.querySelector('[role="progressbar"]')!.className).toMatch(/voll/);
+    expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.body.textContent).not.toContain("Probe mit Befund");
+    expect(document.body.textContent).not.toContain("überdeckt");
+    expect(knopf(/starten|Go/).textContent).toBe("Go");
 
     befehle.erklaer_abschnitte = () => [{ punkt: 0, tafel: TAFEL, fragen: [], formeln: [], drehbuch: [{ satz: "Der Fluss.", befehle: [{ schritt: 1 }] }] }];
     befehle.tutor_lektion_go = () => ({ kopf: { id: "B", titel: "Gauß" } });
@@ -247,7 +258,7 @@ describe("Start mit einem Abschnitt, dessen Probe nur einen Befund hat (T6g)", (
     befehle.brett_anhaengen = () => ({ elemente: [] });
     befehle.tutor_lektion_abschnitt = () => 0;
     befehle.tutor_lektion_weiter = () => ({ text: "Das Modell.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
-    await act(async () => knopf(/starten/).click());
+    await act(async () => knopf(/^Go$/).click());
     await warte();
     expect(chat.zustand().satz).toBe("Der Fluss.");
     expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
@@ -303,77 +314,17 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
   });
 
-  it("renders LaTeX in „Probe mit Befund“ via KaTeX and replaces unrenderable LaTeX with words", async () => {
-    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
-    const v = {
-      plan: { titel: "Folgen $z_n$", schritte: [{ titel: "Realteil", teile: [] }, { titel: "Bruch", teile: [] }] },
-      gelesen: [],
-      antwort: { text: "" },
-      chat: null,
-      abschnitte: PLAN,
-    };
-    befehle.tutor_lektion_vorbereiten = () => v;
-    befehle.erklaer_stand = (a) => ({
-      plan: a.plan,
-      geplant: a.geplant,
-      bereit: 0,
-      abschnitte: [
-        {
-          punkt: 0,
-          tafel: TAFEL,
-          fragen: 1,
-          probe: "befunde",
-          befunde: [{ schritt: 2, text: "Schritt 2: „\\operatorname{Re} z_n …“ überdeckt „\\frac{1}{…“." }],
-          drehbuch: [],
-          bereit: false,
-          spielbar: true,
-        },
-        {
-          punkt: 1,
-          tafel: TAFEL2,
-          fragen: 1,
-          probe: "befunde",
-          befunde: [{ schritt: 3, text: "Schritt 3: KaTeX-Fehler in „\\fraq{1}{2}“: Undefined control sequence: \\fraq." }],
-          drehbuch: [],
-          bereit: false,
-          spielbar: true,
-        },
-      ],
-    });
-    await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Folgen" }} />));
-    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
-    await act(async () => knopf(/^Los$/).click());
-    await warte();
-
-    const hinweise = [...document.querySelectorAll(".lektion-fortschritt p.gedaempft")].filter((p) =>
-      p.textContent?.includes("Probe mit Befund"),
-    );
-    expect(hinweise).toHaveLength(2);
-    // First finding: valid bare LaTeX rendered via KaTeX, truncated invalid LaTeX shown in words.
-    expect(hinweise[0].querySelector(".katex")).not.toBeNull();
-    const sichtbar = (el: Element) => {
-      const klon = el.cloneNode(true) as Element;
-      klon.querySelectorAll(".katex-mathml").forEach((n) => n.remove());
-      return klon.textContent ?? "";
-    };
-    expect(sichtbar(hinweise[0])).not.toContain("\\operatorname");
-    expect(sichtbar(hinweise[0])).not.toContain("\\frac");
-    expect(sichtbar(hinweise[0])).toContain("„Formel“");
-    // Second finding: KaTeX parse error shown in German words without raw TeX.
-    expect(sichtbar(hinweise[1])).toContain("Formel lässt sich nicht setzen.");
-    expect(sichtbar(hinweise[1])).not.toContain("\\fraq");
-    // Plan title with formula also renders with KaTeX in the progress list.
-    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
-  });
-
-  it("reports ready chapter points alongside LaTeX titles and probe findings", async () => {
+  it("AT1895: never hangs at 93 % or leaks raw probe findings when 1 of 3 sections has an overlap finding", async () => {
+    let fertig: (v: unknown) => void = () => {};
+    let kanal: { onmessage?: (m: unknown) => void } = {};
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     const v = {
       plan: {
-        titel: "Folgen $z_n$",
+        titel: "Störungstheorie $H_0 + \\lambda V$",
         schritte: [
-          { titel: "Realteil", teile: [] },
-          { titel: "Bruch", teile: [] },
+          { titel: "Grundidee", teile: [] },
+          { titel: "Erste Ordnung", teile: [] },
+          { titel: "Zweite Ordnung", teile: [] },
         ],
       },
       gelesen: [],
@@ -381,35 +332,165 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
       chat: null,
       abschnitte: PLAN,
     };
-    befehle.tutor_lektion_vorbereiten = () => v;
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ja) => (fertig = ja));
+    };
+    befehle.erklaer_proben_offen = () => [{ plan: PLAN, tafel: TAFEL, t: "t1" }];
     befehle.erklaer_stand = (a) => ({
       plan: a.plan,
       geplant: a.geplant,
+      bereit: 2,
+      abschnitte: [
+        {
+          punkt: 0,
+          tafel: TAFEL,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 3, text: "Schritt 3: „: Eigenzustände, Energien von“ überdeckt „H_0 + λV“." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+        { punkt: 1, tafel: TAFEL2, fragen: 1, probe: "bestanden", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+        { punkt: 2, tafel: TAFEL2, fragen: 1, probe: "bestanden", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+      ],
+    });
+    const wo = { seite: "start" as const, was: "Störungstheorie" };
+    const key = lektionFenster.oeffne(wo);
+    await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+    await act(async () => knopf(/^Los$/).click());
+    await act(async () => kanal.onmessage?.({ text: "Titel: Störungstheorie\n1. Grundidee\n2. Erste Ordnung\n3. Zweite Ordnung\n" }));
+    await warte();
+    await act(async () => fertig(v));
+    await warte();
+
+    const gesamt = document.querySelector<HTMLElement>('[role="progressbar"]')!;
+    expect(gesamt.getAttribute("aria-valuenow")).toBe("100");
+    expect(gesamt.className).toMatch(/voll/);
+    expect(document.body.textContent).toContain("3 von 3 Abschnitten bereit");
+    expect(document.body.textContent).toContain("Bereit.");
+    expect(document.body.textContent).not.toContain("Abschnitte prüfen");
+    expect(document.body.textContent).not.toContain("Probe mit Befund");
+    expect(document.body.textContent).not.toContain("überdeckt");
+    expect(document.body.textContent).not.toContain("Mit 2 von 3 starten");
+    expect(knopf(/starten|Go/).textContent).toBe("Go");
+    expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 3, bereitePunkte: [0, 1, 2] });
+    // Plan title with formula still renders with KaTeX in the progress list.
+    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
+  });
+
+  it("AT1895: shows friendly refinement status while preparing and never leaks raw probe text", async () => {
+    let fertig: (v: unknown) => void = () => {};
+    let kanal: { onmessage?: (m: unknown) => void } = {};
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ja) => (fertig = ja));
+    };
+    befehle.erklaer_proben_offen = () => [{ plan: PLAN, tafel: TAFEL, t: "t1" }];
+    let standAntwort = {
+      plan: PLAN,
+      geplant: 2,
       bereit: 1,
       abschnitte: [
-        { punkt: 0, tafel: TAFEL, fragen: 1, probe: "ok", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+        { punkt: 0, tafel: TAFEL, fragen: 1, probe: "bestanden", befunde: [], drehbuch: [], bereit: true, spielbar: true },
         {
           punkt: 1,
           tafel: TAFEL2,
           fragen: 1,
           probe: "befunde",
-          befunde: [{ schritt: 2, text: "Schritt 2: „\\frac{1}{n}“." }],
+          befunde: [{ schritt: 2, text: "Schritt 2: „\\frac{1}{n}“ überdeckt „E“." }],
           drehbuch: [],
           bereit: false,
-          spielbar: true,
+          spielbar: false,
         },
       ],
-    });
+    };
+    befehle.erklaer_stand = () => standAntwort;
     const wo = { seite: "start" as const, was: "Folgen" };
     const key = lektionFenster.oeffne(wo);
     await act(async () => root.render(<LektionFenster wo={wo} schluessel={key} />));
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
+    await act(async () => kanal.onmessage?.({ text: "Titel: Folgen $z_n$\n1. Realteil\n2. Bruch\n" }));
     await warte();
 
+    expect(document.body.textContent).toContain("Abschnitt 2 wird nachgebessert …");
+    expect(document.body.textContent).not.toContain("Probe mit Befund");
+    expect(document.body.textContent).not.toContain("überdeckt");
     expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [0] });
-    expect(document.querySelector(".lektion-schritte .katex")).not.toBeNull();
-    expect(document.querySelector(".lektion-fortschritt p.gedaempft .katex")).not.toBeNull();
+
+    // Even when plan ID and step count stay unchanged on completion, erklaer_stand is refreshed.
+    standAntwort = {
+      plan: PLAN,
+      geplant: 2,
+      bereit: 1,
+      abschnitte: [
+        { punkt: 0, tafel: TAFEL, fragen: 1, probe: "bestanden", befunde: [], drehbuch: [], bereit: true, spielbar: true },
+        {
+          punkt: 1,
+          tafel: TAFEL2,
+          fragen: 1,
+          probe: "befunde",
+          befunde: [{ schritt: 2, text: "Schritt 2: „\\frac{1}{n}“ überdeckt „E“." }],
+          drehbuch: [],
+          bereit: false,
+          spielbar: true,
+        },
+      ],
+    };
+    await act(async () =>
+      fertig({
+        plan: { titel: "Folgen $z_n$", schritte: [{ titel: "Realteil", teile: [] }, { titel: "Bruch", teile: [] }] },
+        gelesen: [],
+        antwort: { text: "" },
+        chat: null,
+        abschnitte: PLAN,
+      }),
+    );
+    await warte();
+    expect(document.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("100");
+    expect(knopf(/starten|Go/).textContent).toBe("Go");
+    expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [0, 1] });
+  });
+
+  it("AT1895: stops spinning after bounded timeout when an open probe never arrives after plan completion", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+      const v = {
+        plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }] },
+        gelesen: [],
+        antwort: { text: "" },
+        chat: null,
+        abschnitte: PLAN,
+      };
+      befehle.tutor_lektion_vorbereiten = () => v;
+      befehle.erklaer_proben_offen = () => [];
+      befehle.erklaer_stand = (a) => ({
+        plan: a.plan,
+        geplant: a.geplant,
+        bereit: 0,
+        abschnitte: [{ punkt: 0, tafel: TAFEL, fragen: 1, probe: "gebeten", befunde: [], drehbuch: [], bereit: false, spielbar: false }],
+      });
+      await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
+      const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
+      await act(async () => knopf(/^Los$/).click());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(document.body.textContent).toContain("Abschnitt 1 wird geprüft …");
+      expect(document.querySelector(".lektion-schritt .dreht")).not.toBeNull();
+
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
+      expect(document.body.textContent).toContain("Abschnitt 1 wird beim Start live erklärt.");
+      expect(document.body.textContent).not.toContain("Abschnitte prüfen");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

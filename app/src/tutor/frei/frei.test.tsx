@@ -652,4 +652,69 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(gemischtHtml).not.toContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
     expect(gemischtHtml).not.toContain("schlecht markiert");
   });
+
+  it("leert bei frisch() und neuer Antwort alle alten Satz-/Streaming-/Modell-Puffer restlos (#1907)", async () => {
+    const halter: {
+      liefere: ((r: Awaited<ReturnType<FreiApi["frage"]>>) => void) | null;
+      stueck: ((t: string) => void) | null;
+    } = { liefere: null, stueck: null };
+    const s = new FreiSteuerung(
+      api({
+        frage: async (_f, _k, onStueck) => {
+          halter.stueck = onStueck;
+          return new Promise((res) => {
+            halter.liefere = res;
+          });
+        },
+      }),
+    );
+    await s.lade();
+
+    // Alter Lektions-Satz klebt im gemeinsamen Chat-Stand und ein laufender Stream ist aktiv.
+    chat.setze({ satz: "Letzter Satz der alten Lektion.", spielt: null });
+    const laufend = s.frage("Alte Frage", KONTEXT);
+    await tick();
+    halter.stueck?.("Alter Stream-Rest");
+    expect(s.zustand().live).toBe("Alter Stream-Rest");
+
+    // Wechsel / Start einer neuen Übung ruft frisch() auf: Satz, Stream, Frage und Modell müssen weg sein.
+    chat.setze({ satz: "Letzter Satz der alten Lektion." });
+    await s.frisch();
+    expect(chat.zustand().satz).toBeNull();
+    expect(s.zustand().frage).toBeNull();
+    expect(s.zustand().live).toBeNull();
+    expect(s.zustand().meldung).toBeNull();
+
+    // Verspätetes Streaming / Ergebnis der alten Runde darf den frischen Zustand nicht mehr überschreiben.
+    halter.stueck?.("Verspäteter Rest");
+    halter.liefere?.({ text: "Alte Antwort", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await laufend;
+    expect(s.zustand().live).toBeNull();
+    expect(s.zustand().stand?.verlauf).toEqual([]);
+
+    // Neue Frage bei noch vorhandenem altem chat.satz (ohne laufenden Block) muss den alten Satz löschen.
+    const verlauf: { frage: string; antwort: string }[] = [];
+    const s2 = new FreiSteuerung(
+      api({
+        stand: async () => ({ ...STAND, verlauf: [...verlauf] }),
+        frage: async (f) => {
+          verlauf.push({ frage: f, antwort: "Neue Opus-Antwort" });
+          return {
+            text: "Neue Opus-Antwort",
+            abgelehnt: false,
+            kosten_usd: 0,
+            warnungen: [],
+            karten: [],
+            vorhaben: [],
+            meldung: { gemeldet: "claude-opus-5-5", gewaehlt: "claude-opus-5-5", aufwand: "hoch", weicht_ab: false },
+          };
+        },
+      }),
+    );
+    await s2.lade();
+    chat.setze({ satz: "Alter Lektions-Rest ganz unten", spielt: null });
+    await s2.frage("Hilfe zur neuen Übung", KONTEXT);
+    expect(chat.zustand().satz).toBeNull();
+    expect(s2.zustand().stand?.verlauf.at(-1)?.antwort).toBe("Neue Opus-Antwort");
+  });
 });

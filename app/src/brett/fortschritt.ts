@@ -1,5 +1,3 @@
-import { setzFehler } from "./formel/umformung";
-
 /**
  * The honest progress of "Lektion erstellen" (LP1, 0.8.18): counted only from what the run already
  * reports (sources read, steps planned, step being written, sections passed their probe). The view
@@ -158,25 +156,36 @@ export function verlaufZeilen(l: {
   return zeilen;
 }
 
-// Bare LaTeX from erklaer.js (`annotation.textContent`) inside German quotes: commands, braced
-// scripts, or standalone variable/number scripts (`z_n`, `x^2`), avoiding snake_case labels.
-const ROHES_LATEX =
-  /\\[a-zA-Z]+|[_^]\{|(?:^|[\s(=+\-,])(?:[A-Za-z]|\d+)[_^][A-Za-z0-9](?=$|[\s)=+\-,.…;:])/;
+/**
+ * Whether a built section is ready to play (AT1895): includes sections with bounded layout probe
+ * findings (`spielbar`) so lesson preparation finishes cleanly on 100 % / Go instead of hanging.
+ */
+export function abschnittFertig(a: { bereit: boolean; spielbar?: boolean }): boolean {
+  return a.bereit || Boolean(a.spielbar);
+}
+
+/** Count of sections ready to play in a preparation snapshot. */
+export function abschnitteBereit(v: {
+  bereit: number;
+  abschnitte: { bereit: boolean; spielbar?: boolean }[];
+}): number {
+  return Math.max(v.bereit, v.abschnitte.filter(abschnittFertig).length);
+}
 
 /**
- * Turns a raw probe finding into `<Text>`-ready text (T6f): bare LaTeX inside `„…“` (as `erklaer.js`
- * reads from KaTeX `<annotation>`) is wrapped in `$…$` when KaTeX can set it, and replaced by
- * German words when truncated or broken so raw LaTeX never appears in the progress view.
+ * AT1895: concise user-facing status for an unready section — never raw internal probe diagnostics
+ * ("Probe mit Befund", "überdeckt", KaTeX/script internals), which belong in the developer log.
  */
-export function befundAnzeige(text: string): string {
-  const katexFehler = /^((?:Schritt \d+: )?)KaTeX-Fehler\b/.exec(text);
-  if (katexFehler) return `${katexFehler[1]}Formel lässt sich nicht setzen.`;
-  return text.replace(/„([^“]+)“/g, (voll, inhalt: string) => {
-    if (/\$|\\\(|\\\[/.test(inhalt) || !ROHES_LATEX.test(inhalt)) return voll;
-    const gekuerzt = /\s*…$/.test(inhalt);
-    const kern = inhalt.replace(/\s*…$/, "").trim();
-    if (!kern || setzFehler(kern) !== null) return "„Formel“";
-    return gekuerzt ? `„$${kern}$ …“` : `„$${kern}$“`;
-  });
+export function abschnittHinweis(
+  a: { punkt: number; probe: string; drehbuch: string[] },
+  laeuft: boolean,
+): string {
+  const nr = a.punkt + 1;
+  if (laeuft) {
+    if (a.probe === "befunde" || a.drehbuch.length > 0) return `Abschnitt ${nr} wird nachgebessert …`;
+    if (a.probe === "gebeten") return `Abschnitt ${nr} wird geprüft …`;
+    return `Abschnitt ${nr} wird vorbereitet …`;
+  }
+  return `Abschnitt ${nr} wird beim Start live erklärt.`;
 }
 

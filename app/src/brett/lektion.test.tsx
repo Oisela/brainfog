@@ -30,6 +30,7 @@ import { fuelle } from "../design/steckplatz";
 import { ChatFrage } from "../tutor/frei/ChatFrage";
 import type { PlanStand } from "../../../typen/PlanStand";
 import { chat } from "./chat";
+import { messen } from "./messen/messen";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
@@ -1018,6 +1019,49 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
     expect(aufrufe("tutor_frei_leeren")).toEqual([]);
     expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
+  });
+
+  it("UG1828: shows what Messen took over right inside LektionFenster once answers are submitted", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+    befehle.tutor_messen_abgeben = () => ({
+      fragen: [{ frage: "f1", richtig: false, loesung: "Kommutator" }],
+      fehlt: [
+        { id: "k1", titel: "Feldoperator" },
+        { id: "k2", titel: "Kommutator" },
+      ],
+      sitzt: [],
+    });
+    const key = "fenster-messen-1828";
+    await act(async () => root.render(<LektionFenster wo={{}} schluessel={key} />));
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Zweite Quantisierung");
+    await klick("Los");
+    act(() =>
+      messen.frage(key, "01MESS", {
+        thema: { id: "01TH", titel: "Zweite Quantisierung" },
+        luecken: true,
+        fragen: [
+          {
+            id: "f1",
+            knoten: [],
+            frage: "Was ist [a, a^+]?",
+            optionen: [
+              { index: 0, text: "0" },
+              { index: 1, text: "1" },
+            ],
+            richtig: [1],
+            eingabe: false,
+            antwort: "1",
+          },
+        ],
+      }),
+    );
+    await act(async () => void (await messen.abgeben(key, [{ frage: "f1", gewaehlt: [0] }])));
+    expect(document.querySelector(".lektion-messen-hinweis")?.textContent).toBe(
+      "Übernommen: Feldoperator & Kommutator zuerst erklären.",
+    );
+    act(() => messen.weg(key));
   });
 
   it("closed while Go runs, the board before is not opened against the new one", async () => {

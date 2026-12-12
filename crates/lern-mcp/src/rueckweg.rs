@@ -4,19 +4,17 @@
 //!
 //! Writes, on purpose and nothing else: `feedback_beantworten` changes `status`, `antwort`
 //! and `antwort_am` of one real file directly in `eingang/feedback/`; `idee_vorschlagen`
-//! appends a new idea with `status: vorschlag` to `ideen.md` and never changes or removes one;
-//! `features_schreiben` replaces `features.json` as a whole, only with the `stand` it read.
+//! appends a new idea with `status: vorschlag` to `ideen.md` and never changes or removes one.
 
 use std::path::Path;
 
-use lern_core::bruecke::{self, SpurNeu};
-use lern_core::features;
+use lern_core::bruecke::SpurNeu;
 use lern_core::feedback::{self, FeedbackEintrag, FeedbackStatus};
 use lern_core::ideen::{self, Idee};
 use serde_json::{json, Value};
 
 use crate::bauen::vault_ordner;
-use crate::schreiben::{stand_pruefen, Bisher, Wunsch};
+use crate::schreiben::Wunsch;
 use crate::werkzeuge::{fehler, pretty, ToolResult, Werkzeuge};
 
 /// Marks ideas proposed over MCP (`quelle: mcp`).
@@ -216,76 +214,6 @@ impl Werkzeuge {
         );
         pretty(&out)
     }
-
-    /// `features.json` as the app shows it, with the `stand` a change needs.
-    pub fn features_liste(&self) -> ToolResult {
-        let roh = features::roh(&self.vault).map_err(fehler("Features"))?;
-        let f = features::lies(&self.vault).map_err(fehler("Features"))?;
-        let mut out = serde_json::to_value(&f).map_err(|e| format!("Fehler: {e}"))?;
-        out["datei"] = json!(features::DATEI);
-        out["vorhanden"] = json!(f.vorhanden);
-        out["stand"] = json!(roh.as_deref().map(bruecke::stand));
-        out["status_werte"] = json!(features::STATUS);
-        out["hinweis"] = json!("Kommentare des Nutzers dazu liefert `feedback_liste` (Felder `feature`, `unterpunkt`).");
-        pretty(&out)
-    }
-
-    /// Writes the whole `features.json`, checked like reading it. A change needs `aendern` and
-    /// the `stand` from `features_liste`; the old version goes to `papierkorb/mcp/`.
-    pub fn features_schreiben(&self, text: &str, w: &Wunsch) -> ToolResult {
-        self.schreiben_frei(w)?;
-        let f = features::aus_text(text).map_err(fehler("Features"))?;
-        let neu = features::als_text(&f).map_err(fehler("Features"))?;
-        let _sperre = self.sperre(w)?;
-        let alt = features::roh(&self.vault).map_err(fehler("Features"))?;
-        let stand_alt = alt.as_deref().map(bruecke::stand);
-        match (&stand_alt, w.aendern) {
-            (Some(s), false) => {
-                return Err(format!(
-                    "Fehler: {} gibt es schon (stand {s}). Nichts wird still überschrieben: mit `aendern: true` und `stand: {s}` schicken.",
-                    features::DATEI
-                ))
-            }
-            (Some(s), true) => stand_pruefen(features::DATEI, s, w)?,
-            (None, true) => {
-                return Err(format!(
-                    "Fehler: `aendern` braucht etwas Bestehendes, aber {} gibt es nicht.",
-                    features::DATEI
-                ))
-            }
-            (None, false) => {}
-        }
-        let stand = bruecke::stand(neu.as_bytes());
-        let mut out = json!({
-            "datei": features::DATEI,
-            "anzahl": f.features.len(),
-            "stand": stand,
-        });
-        if w.trocken {
-            out["gespeichert"] = json!(false);
-            out["trocken"] = json!(true);
-            return pretty(&out);
-        }
-        let bisher = alt
-            .as_deref()
-            .zip(stand_alt.as_deref())
-            .map(|(bytes, stand)| Bisher {
-                bytes,
-                stand,
-                sichern: true,
-            });
-        let vorher = self.ablegen(
-            "features_schreiben",
-            features::DATEI,
-            None,
-            neu.as_bytes(),
-            bisher,
-            w,
-        )?;
-        out["gespeichert"] = json!(true);
-        out["vorher"] = json!(vorher);
-        pretty(&out)
-    }
 }
 
 /// `pfad` relative to the vault with `/`, for answers that look the same on every system.
@@ -392,71 +320,6 @@ mod tests {
             (Some("brett"), Some("abspielen"))
         );
         assert_eq!(f["text"], "Knopf zu hoch");
-    }
-
-    #[test]
-    fn features_are_listed_written_and_changed_only_with_their_stand() {
-        let (d, w) = beispiel();
-        let leer = json(&w.features_liste().unwrap());
-        assert_eq!(
-            (leer["vorhanden"].as_bool(), leer["stand"].is_null()),
-            (Some(false), true)
-        );
-
-        let text = include_str!("../../../docs/beispiel/features.json");
-        let trocken = Wunsch {
-            trocken: true,
-            ..Wunsch::default()
-        };
-        assert_eq!(
-            json(&w.features_schreiben(text, &trocken).unwrap())["gespeichert"],
-            false
-        );
-        assert!(!d.path().join("features.json").exists());
-        let out = json(&w.features_schreiben(text, &jetzt()).unwrap());
-        assert_eq!(out["anzahl"], 11);
-        assert_eq!(
-            std::fs::read_to_string(d.path().join("features.json")).unwrap(),
-            text
-        );
-
-        let liste = json(&w.features_liste().unwrap());
-        assert_eq!(liste["features"][0]["id"], "brett");
-        assert_eq!(liste["stand"], out["stand"]);
-        let stand = liste["stand"].as_str().unwrap().to_string();
-
-        let neu = text.replace(
-            "\"durchgesehen_am\": \"2026-11-12\"",
-            "\"durchgesehen_am\": \"2026-11-13\"",
-        );
-        assert!(w
-            .features_schreiben(&neu, &jetzt())
-            .unwrap_err()
-            .contains("aendern"));
-        let falsch = Wunsch {
-            aendern: true,
-            stand: Some("0".into()),
-            ..Wunsch::default()
-        };
-        assert!(w.features_schreiben(&neu, &falsch).is_err());
-        let doppelt = r#"{"features": [{"id": "a", "name": "A"}, {"id": "a", "name": "B"}]}"#;
-        let recht = Wunsch {
-            aendern: true,
-            stand: Some(stand),
-            ..Wunsch::default()
-        };
-        assert!(w
-            .features_schreiben(doppelt, &recht)
-            .unwrap_err()
-            .contains("twice"));
-        let out = json(&w.features_schreiben(&neu, &recht).unwrap());
-        assert!(out["vorher"]
-            .as_str()
-            .unwrap()
-            .starts_with("papierkorb/mcp/"));
-        assert!(std::fs::read_to_string(d.path().join("features.json"))
-            .unwrap()
-            .contains("2026-11-13"));
     }
 
     #[test]

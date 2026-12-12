@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { befundAnzeige, fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
+import { abschnittHinweis, abschnitteBereit, fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -127,37 +127,50 @@ describe("was passiert ist, bleibt stehen (LP1, Nachtrag)", () => {
   });
 });
 
-describe("Probe-Befunde ohne rohes LaTeX (T6f)", () => {
-  it("wraps bare LaTeX from erklaer.js in $…$ so KaTeX renders it, including truncated labels", () => {
-    expect(befundAnzeige("Schritt 2: „\\operatorname{Re} z_n …“ überdeckt „E“.")).toBe(
-      "Schritt 2: „$\\operatorname{Re} z_n$ …“ überdeckt „E“.",
-    );
-    expect(befundAnzeige("Schritt 2: „\\operatorname{Re} z_n“ überdeckt „\\operatorname{Im} z_n“.")).toBe(
-      "Schritt 2: „$\\operatorname{Re} z_n$“ überdeckt „$\\operatorname{Im} z_n$“.",
-    );
-    expect(befundAnzeige("Schritt 1: „z_n“ überdeckt „x^2“.")).toBe(
-      "Schritt 1: „$z_n$“ überdeckt „$x^2$“.",
-    );
+describe("AT1895: Probe-Befunde im UI filtern und spielbare Abschnitte zählen", () => {
+  it("counts playable sections with layout findings as ready so progress reaches 100 %", () => {
+    const bereit = abschnitteBereit({
+      bereit: 2,
+      abschnitte: [
+        { bereit: false, spielbar: true },
+        { bereit: true, spielbar: true },
+        { bereit: true, spielbar: true },
+      ],
+    });
+    expect(bereit).toBe(3);
+    const f = fortschritt({
+      ...START,
+      gelesen: 2,
+      geplant: 3,
+      schreibt: 3,
+      planFertig: true,
+      abschnitte: { bereit, geplant: 3 },
+    });
+    expect(f).toMatchObject({ gesamt: 1, fertig: true, schritt: { text: "Fertig" } });
   });
 
-  it("replaces broken or mid-command truncated LaTeX and KaTeX errors with plain German words", () => {
-    expect(befundAnzeige("Schritt 2: Text „\\operatorname{Re} z_n = \\frac{1}{2…“ ragt über den Rand der Kachel.")).toBe(
-      "Schritt 2: Text „Formel“ ragt über den Rand der Kachel.",
-    );
-    expect(befundAnzeige("Schritt 3: KaTeX-Fehler in „\\fraq{1}{2}“: KaTeX parse error: Undefined control sequence: \\fraq.")).toBe(
-      "Schritt 3: Formel lässt sich nicht setzen.",
-    );
-    expect(befundAnzeige("KaTeX-Fehler in „\\fraq{1}{2}“: nicht setzbar.")).toBe(
-      "Formel lässt sich nicht setzen.",
-    );
-  });
+  it("replaces internal probe diagnostics with concise user-facing status lines", () => {
+    const mitBefund = {
+      punkt: 1,
+      probe: "befunde",
+      befunde: [{ schritt: 3, text: "Schritt 3: „: Eigenzustände, Energien von“ überdeckt „H_0 + λV“." }],
+      drehbuch: [],
+    };
+    const laufend = abschnittHinweis(mitBefund, true);
+    expect(laufend).toBe("Abschnitt 2 wird nachgebessert …");
+    expect(laufend).not.toContain("Probe mit Befund");
+    expect(laufend).not.toContain("überdeckt");
 
-  it("leaves plain labels, non-math identifiers, and already delimited math untouched", () => {
-    expect(befundAnzeige("„λ“ überdeckt „E“.")).toBe("„λ“ überdeckt „E“.");
-    expect(befundAnzeige("Schritt 1: „mein_label“ überdeckt „Feld E“.")).toBe(
-      "Schritt 1: „mein_label“ überdeckt „Feld E“.",
+    expect(abschnittHinweis({ punkt: 0, probe: "gebeten", drehbuch: [] }, true)).toBe(
+      "Abschnitt 1 wird geprüft …",
     );
-    expect(befundAnzeige("„$\\lambda$“ überdeckt „$E$“.")).toBe("„$\\lambda$“ überdeckt „$E$“.");
+    expect(abschnittHinweis({ punkt: 2, probe: "keine", drehbuch: [] }, true)).toBe(
+      "Abschnitt 3 wird vorbereitet …",
+    );
+    const fertig = abschnittHinweis(mitBefund, false);
+    expect(fertig).toBe("Abschnitt 2 wird beim Start live erklärt.");
+    expect(fertig).not.toContain("Probe mit Befund");
+    expect(fertig).not.toContain("überdeckt");
   });
 });
 
