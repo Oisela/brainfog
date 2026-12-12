@@ -15,7 +15,7 @@ Ein Fach ist ein Gebiet, wenn alles davon gilt:
 
 Trägt man einen Termin ein, ist das Gebiet ab sofort ein Fach. Ein Fach, dessen Prüfung vorbei ist, bleibt ein Fach. ECTS allein ändern nichts.
 
-**`uni: true` hebt nur an:** Es macht ein Fach ohne weitere Angaben zur Uni, etwa eine Prüfung, von der noch nichts feststeht. Ein Termin macht immer zum Fach, auch neben `uni: false`, und kein Wert macht aus einem Fach ein Gebiet. Ohne das Feld gilt die Ableitung wie bisher. „Ich habe jetzt eine Prüfung“ setzt es, damit eine Prüfung ohne Angaben nicht hinter die Uni rutscht. `crates/lern-core/tests/uni_matrix.rs` prüft alle Kombinationen gegen Rang, Kartenrunde und Gesamtsicht.
+**`uni: true` hebt nur an:** Es macht ein Fach ohne weitere Angaben zur Uni, etwa eine Prüfung, von der noch nichts feststeht. Ein Termin macht immer zum Fach, auch neben `uni: false`, und kein Wert macht aus einem Fach ein Gebiet. Ohne das Feld gilt die Ableitung wie bisher. „+ Prüfung“ setzt es, damit eine Prüfung ohne Angaben nicht hinter die Uni rutscht. `crates/lern-core/tests/uni_matrix.rs` prüft alle Kombinationen gegen Rang, Kartenrunde und Gesamtsicht.
 
 ## Priorität
 `prio: hoch|mittel|niedrig` in `fach.md`, optional. Der Standard kommt aus dem Termin: bis 14 Tage hoch, bis 42 Tage mittel, sonst niedrig, ohne Termin niedrig hinter den Terminen. Ohne `prio` bleibt die Reihenfolge deshalb die der Daten.
@@ -39,7 +39,7 @@ Die Fächer-Seite zeigt „von Hand“ auf der Fachkarte, setzen und löschen ge
 Die Lernzeit zählt Gebiete mit: Sie ist die Zeit, die du gelernt hast, gleich woran.
 
 ## Neu anlegen
-„Ich habe jetzt eine Prüfung“ und „Neuer Bereich“ stehen über den Fächern. Die App fragt eins nach dem anderen und schreibt jede Antwort sofort. Code: `anlegen`.
+„+ Prüfung“ und „+ Bereich“ stehen über den Fächern (für Screenreader steht der volle Sinn im `aria-label`: „Neue Prüfung anlegen“, „Neuen Bereich anlegen“). Die App fragt eins nach dem anderen und schreibt jede Antwort sofort. Code: `anlegen`.
 
 | Für | Fragen |
 |---|---|

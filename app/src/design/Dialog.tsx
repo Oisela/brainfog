@@ -71,7 +71,7 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Standard modal dialog component (REGELN.md, D14, D16):
+ * Standard modal dialog component (DESIGN.md, D14, D16):
  * - Traps Tab navigation inside the topmost open dialog
  * - Intercepts Esc in the capture phase to close without triggering background shortcuts
  * - Returns focus to the opener (or fallback) on close/unmount
@@ -188,6 +188,8 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       const container = dialogRef.current;
       if (!container || e.defaultPrevented || obersterDialog() !== container) return;
       if (container.closest("[hidden]")) return;
+      // Feedback shortcut (Ctrl/Cmd+Shift+M) must stay reachable above every modal dialog (#1807).
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") return;
 
       if (fangTasten) {
         const insideInteractive =

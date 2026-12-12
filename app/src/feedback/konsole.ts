@@ -69,7 +69,8 @@ export function formatiere(teile: readonly unknown[]): string {
 export function mitKonsolenfehlern(text: string, fehler: readonly string[]): string {
   if (fehler.length === 0) return text;
   const liste = fehler.map((f) => `- ${codeSpanne(f)}`).join("\n");
-  return `${text.trimEnd()}\n\n## Konsolenfehler\n\n${liste}\n`;
+  const kopf = text.trimEnd();
+  return kopf ? `${kopf}\n\n## Konsolenfehler\n\n${liste}\n` : `## Konsolenfehler\n\n${liste}\n`;
 }
 
 /** Markdown code span that survives backticks inside (CommonMark: a longer fence). */

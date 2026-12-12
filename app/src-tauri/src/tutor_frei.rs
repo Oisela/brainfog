@@ -20,10 +20,10 @@ use lern_core::steuerung::KlickKarte;
 use lern_core::wobinich;
 use lern_core::{Id, Vault};
 use lern_ki_http::{
-    blatt_lesen, frei_zug, Anbieter, Austausch, BlattQuelle, Client, Gemini, GeminiKonfig, Konfig,
-    OpenAi, OpenAiKonfig, PanelStand, BLATT_MAX_TOKENS, FREI_MAX_TOKENS, FREI_MAX_VERLAUF,
-    LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET, OHNE_KEY,
-    VORBEREITEN_MAX_TOKENS,
+    blatt_lesen, frei_zug, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client, Gemini,
+    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, BLATT_MAX_TOKENS, FREI_MAX_TOKENS,
+    FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET,
+    OHNE_KEY, VORBEREITEN_MAX_TOKENS,
 };
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,8 @@ pub struct FreiKontext {
     pub bezug: Option<String>,
     /// Active structured Tutor workspace location (Lektion column, Übung Lösungsblatt, or Whiteboard).
     pub struktur: Option<String>,
+    /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
+    pub tafel_offen: Option<bool>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<OffeneKarte>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
@@ -249,6 +251,12 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
         if !s.is_empty() {
             t.push_str(&format!("Struktur-Ansicht: {s}\n"));
         }
+    }
+    if let Some(offen) = k.tafel_offen {
+        t.push_str(&format!(
+            "Tafel (oben in der Tutor-Spalte rechts): {}\n",
+            if offen { "offen" } else { "geschlossen" }
+        ));
     }
     if ansicht == "wiederholen" {
         if let Some(karte) = &k.karte {
@@ -791,6 +799,9 @@ pub struct FreiErgebnis {
     pub vorhaben: Vec<Vorhaben>,
     /// The model that answered, as the connection reported it (MA1).
     pub meldung: Modellmeldung,
+    /// Concrete stop reason or abort cause for backend preparation diagnostics (VR1821).
+    #[serde(skip)]
+    pub(crate) stop_grund: Option<String>,
 }
 
 /// Which model a free-tutor round runs on (0.8, S2): strong for preparing, fast for talking.
@@ -1661,18 +1672,40 @@ async fn api_frage<A: Anbieter + Sync>(
     let text = runden_kontext(vault, kontext, auftrag, jetzt);
     // The rounds count from here; the line counts from `beginn` (TW1).
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
-    let zug = frei_zug(
-        anbieter,
-        vault,
-        &mut kasten,
-        &wahl,
-        &text,
-        verlauf,
-        frage,
-        bild,
-        &mut senden,
-    );
-    let mut a = bis_abbruch(abbruch, async { zug.await.map_err(|e| e.to_string()) }).await?;
+    // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
+    // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
+    let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
+    let mut a = bis_abbruch(abbruch, async {
+        let r = if plan_pflicht {
+            vorbereiten_zug(
+                anbieter,
+                vault,
+                &mut kasten,
+                &wahl,
+                &text,
+                verlauf,
+                frage,
+                bild,
+                &mut senden,
+            )
+            .await
+        } else {
+            frei_zug(
+                anbieter,
+                vault,
+                &mut kasten,
+                &wahl,
+                &text,
+                verlauf,
+                frage,
+                bild,
+                &mut senden,
+            )
+            .await
+        };
+        r.map_err(|e| e.to_string())
+    })
+    .await?;
     if !bauen && tutor.frei_stand.load(Ordering::SeqCst) == stand {
         tutor
             .frei
@@ -1716,6 +1749,7 @@ async fn api_frage<A: Anbieter + Sync>(
         karten: kasten.innen.karten().to_vec(),
         vorhaben,
         meldung: melde(modell, aufwand, a.modell.as_deref()),
+        stop_grund: a.stop_grund,
     })
 }
 
@@ -2053,6 +2087,7 @@ mod tests {
             stift: None,
             bezug: None,
             struktur: None,
+            tafel_offen: None,
             karte: None,
             modell: None,
         };
@@ -3241,6 +3276,36 @@ mod tests {
         let text = kontext_text(&vault, &k);
         assert!(text.contains("Struktur-Ansicht: Lektion · Optik · Spalte 2/5\n"));
         assert!(!text.contains('\x07'));
+    }
+
+    #[test]
+    fn kontext_text_reports_tafel_open_and_closed_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let offen = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                tafel_offen: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(
+            offen.contains("Tafel (oben in der Tutor-Spalte rechts): offen\n"),
+            "{offen}"
+        );
+        let zu = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                tafel_offen: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(
+            zu.contains("Tafel (oben in der Tutor-Spalte rechts): geschlossen\n"),
+            "{zu}"
+        );
     }
 
     #[test]

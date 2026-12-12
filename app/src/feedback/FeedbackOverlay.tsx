@@ -61,9 +61,14 @@ export function feedbackText(
   return debug ? mitDebug(mitFehlern, debug) : mitFehlern;
 }
 
-/** A sentence, or at least one mark with a comment. */
-export function kannFeedbackSenden(text: string, markierungen: readonly Markierung[], sendet: boolean): boolean {
-  return kannSenden(text, sendet) || (!sendet && markierungen.some((m) => m.text.trim() !== ""));
+/** A sentence, at least one mark with a comment, or a picture (attached or screenshot; #1807). */
+export function kannFeedbackSenden(
+  text: string,
+  markierungen: readonly Markierung[],
+  sendet: boolean,
+  hatBild = false,
+): boolean {
+  return kannSenden(text, sendet) || (!sendet && (hatBild || markierungen.some((m) => m.text.trim() !== "")));
 }
 
 /** Kind, screenshot and marks for the Tauri command (field names as in `FeedbackAnhang`). */
@@ -123,7 +128,9 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [anhaenge, setAnhaenge] = useState<Anhang[]>([]);
   const [bildFehler, setBildFehler] = useState<string | null>(null);
   const [zieht, setZieht] = useState(false);
+  const [bildBestaetigt, setBildBestaetigt] = useState(false);
   const feld = useRef<HTMLTextAreaElement>(null);
+  const sendeKnopf = useRef<HTMLButtonElement>(null);
   const dateiwahl = useRef<HTMLInputElement>(null);
   // Pictures are prepared one batch after the other, so the free places are always counted right.
   const bildKette = useRef<Promise<void>>(Promise.resolve());
@@ -186,6 +193,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   useEffect(() => {
     setzeFeedbackOffen(offen);
+    setBildBestaetigt(false);
     if (!offen) return;
     if (leer() || !kontext.current) neuerEntwurf();
     else kontext.current = entwurfKontext(kontext.current, zustand.current.text, leseKontext());
@@ -247,6 +255,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   );
 
   useEffect(() => {
+    setBildBestaetigt(false);
+  }, [text, mitBild, anhaenge, markierungen, markieren]);
+
+  useEffect(() => {
     if (offen && !markieren) feld.current?.focus();
   }, [markieren]);
 
@@ -274,7 +286,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   }
 
   const fehlerZahl = leseFehler().length;
-  const senden = kannFeedbackSenden(text, markierungen, false);
+  const hatText = kannFeedbackSenden(text, markierungen, false, false);
+  const hatBild = anhaenge.length > 0 || mitBild;
+  const bildOhneText = !hatText && hatBild;
+  const senden = kannFeedbackSenden(text, markierungen, false, hatBild);
 
   /**
    * The dialog closes at once; picture and saving run in the background (0.8.12 L5). Everything
@@ -284,7 +299,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
    * fails, the draft comes back with the reason and the dialog opens again; nothing is lost.
    */
   async function sende() {
-    if (!kannFeedbackSenden(text, markierungen, false)) return;
+    if (!kannFeedbackSenden(text, markierungen, false, hatBild)) return;
+    setBildBestaetigt(false);
     // Only if a picture is still being prepared: it belongs to this feedback, not to the next.
     if (bilderLaufen.current > 0) {
       if (wartet.current) return;
@@ -320,6 +336,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         const jetzt = await bildP;
         const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
+        const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
+        if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
+          throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
+        }
         await feedbackSenden(
           feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info),
           entwurf.sperrt,
@@ -354,7 +374,20 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
+    const strg = e.ctrlKey || e.metaKey;
+    const einfachesEnter = e.key === "Enter" && !strg && !e.altKey && !e.shiftKey && (e.target === feld.current || e.target === sendeKnopf.current);
     const aktion = feedbackTaste(e);
+    if (bildOhneText && (aktion === "senden" || einfachesEnter)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!bildBestaetigt) {
+        setBildBestaetigt(true);
+        return;
+      }
+      setBildBestaetigt(false);
+      void sende();
+      return;
+    }
     if (!aktion || aktion === "schliessen") return;
     e.preventDefault();
     if (aktion === "senden") void sende();
@@ -529,20 +562,22 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       <div className="feedback-fuss">
         <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
           {fehler
-              ? `Nicht gespeichert: ${fehler}`
-              : zieht
-                ? "Loslassen hängt das Bild an."
-                : bildFehler
-                  ? bildFehler
+            ? `Nicht gespeichert: ${fehler}`
+            : zieht
+              ? "Loslassen hängt das Bild an."
+              : bildFehler
+                ? bildFehler
+                : bildBestaetigt
+                  ? "Nochmal Enter zum Absenden ohne Text"
                   : fehlerZahl > 0
-                ? `${fehlerZahl === 1 ? "1 Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
-                : "Esc schließt, Entwurf bleibt."}
+                    ? `${fehlerZahl === 1 ? "1 Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
+                    : "Esc schließt, Entwurf bleibt."}
         </p>
         <span className="feedback-knoepfe">
           <button type="button" className="feedback-schliessen" onClick={onSchliesse}>
             Schließen
           </button>
-          <button type="button" className="primaer" disabled={!senden} onClick={() => void sende()}>
+          <button type="button" ref={sendeKnopf} className="primaer" disabled={!senden} onClick={() => void sende()}>
             Senden <kbd>Strg+↵</kbd>
           </button>
         </span>

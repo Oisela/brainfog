@@ -244,7 +244,7 @@
   position: absolute;
   width: 2px;
   background: var(--accent);
-  border-radius: 1px;
+  border-radius: var(--r-xs);
 }
 /* The spot he is writing anew, as in the design (aussehen.html, `.wahl-m`). */
 .schreib-dran {
@@ -277,7 +277,7 @@
 
 /* Compact word-replacement tooltip above a misspelling (slim & calm, not oversized). */
 .cm-tooltip.schreib-tipp:not(.frage) {
-  padding: 2px 7px;
+  padding: var(--s-fein) var(--s2);
   font: 600 var(--t-s) / var(--lh-s) var(--sans);
 }
 

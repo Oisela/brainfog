@@ -159,6 +159,30 @@ fn shared_header_section_still_enforces_final_values_on_subtasks_and_rejects_hea
 }
 
 #[test]
+fn prepared_solution_preserves_script_source_and_page_on_given_formulas() {
+    let mit_skript = "```loesung\n\
+        {\"sprache\": \"en\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$H = \\\\hbar\\\\omega a^\\\\dagger a + \\\\text{h.c.}$\", \
+           \"schicht\": \"ansatz\", \"skript\": {\"quelle\": \"QM/Skriptum.pdf\", \"seite\": 42}}]},\
+        {\"aufgabe\": \"1\", \"art\": \"schritt\", \"titel\": \"Result\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$E_0 = 0$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let v = aus(mit_skript).unwrap().unwrap();
+    let skript = v.abschnitte[0].zeilen[0]
+        .fassung
+        .skript
+        .as_ref()
+        .expect("skript source and page must be preserved on prepared formulas");
+    assert_eq!(skript.quelle, "QM/Skriptum.pdf");
+    assert_eq!(skript.seite, 42);
+
+    // Invalid page 0 is rejected by sheet validation.
+    let kaputt_seite = mit_skript.replace("\"seite\": 42", "\"seite\": 0");
+    assert!(aus(&kaputt_seite).is_err());
+}
+
+#[test]
 fn the_next_stage_is_the_run_of_covered_lines_of_one_layer() {
     let v = aus(ANTWORT).unwrap().unwrap();
     let mut zeilen: Vec<Zeile> = v.abschnitte[..2]

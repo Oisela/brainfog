@@ -68,7 +68,7 @@ body {
   background: var(--sheet);
 }
 .kit-reiter button {
-  padding: 3px var(--s3);
+  padding: var(--s1) var(--s3);
   border: 0;
   border-right: 1px solid var(--rule);
   background: transparent;

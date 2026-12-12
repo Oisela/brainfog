@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Hilfe } from "../design/Hilfe";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
@@ -86,10 +87,6 @@ export function TimerKnopf() {
   }
 
   function stoppeUndPause() {
-    if (istFokus && s.vergangenMs < 60_000) {
-      timerStore.zuruecksetzen();
-      return;
-    }
     setOffen(false);
     timerStore.startePause();
   }
@@ -122,13 +119,22 @@ export function TimerKnopf() {
       {offen &&
         createPortal(
           <div ref={feldRef} className="timer-feld" role="dialog" aria-label="Timer" style={{ top: ort.top, right: ort.right }}>
-          <div className="timer-modi" role="tablist" aria-label={t("Timer-Modus", "Timer mode")}>
-            <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
-              {t("Fokus", "Focus")}
-            </button>
-            <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
-              Pomodoro
-            </button>
+          <div className="timer-kopfzeile">
+            <div className="timer-modi" role="tablist" aria-label={t("Timer-Modus", "Timer mode")}>
+              <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
+                {t("Fokus", "Focus")}
+              </button>
+              <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
+                Pomodoro
+              </button>
+            </div>
+            <Hilfe
+              name={t("Timer-Modus", "Timer mode")}
+              text={t(
+                "Fokus zählt deine Lernzeit leise mit. Beim Stoppen startet automatisch eine Pause von 1/5 deiner Lernzeit (mind. 2 min — z. B. 25 min Fokus → 5 min Pause). Abbruch beendet ohne Pause.",
+                "Focus quietly tracks your study time. Stopping automatically starts a break of 1/5 of your study time (at least 2 min — e.g. 25 min focus → 5 min break). Cancel stops without a break.",
+              )}
+            />
           </div>
 
           <div className="timer-mitte">
@@ -150,67 +156,78 @@ export function TimerKnopf() {
                 </div>
                 <div className="timer-symbole">
                   {aktiv && (
-                    <button
-                      type="button"
-                      className="timer-rund-klein"
-                      aria-label={t("Zurücksetzen", "Reset")}
-                      title={t("Zurücksetzen", "Reset")}
-                      onClick={() => timerStore.zuruecksetzen()}
-                    >
-                      <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M4.5 10a5.5 5.5 0 1 0 1.4-3.7L4.5 7.5" />
-                        <path d="M4.5 4.2v3.3h3.3" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund-klein"
+                        aria-label={t("Zurücksetzen", "Reset")}
+                        title={t("Abbrechen ohne Pause", "Cancel without break")}
+                        onClick={() => timerStore.zuruecksetzen()}
+                      >
+                        <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M5 5l10 10M15 5 5 15" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">{t("Abbruch", "Cancel")}</span>
+                    </div>
                   )}
 
                   {s.status === "laeuft" ? (
-                    <button
-                      type="button"
-                      className="timer-rund primaer"
-                      aria-label={t("Anhalten", "Pause")}
-                      title={t("Anhalten", "Pause")}
-                      onClick={() => timerStore.pausiere()}
-                    >
-                      <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                        <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
-                        <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund primaer"
+                        aria-label={t("Anhalten", "Pause")}
+                        title={t("Timer kurz anhalten", "Pause timer")}
+                        onClick={() => timerStore.pausiere()}
+                      >
+                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
+                          <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
+                          <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">{t("Halt", "Pause")}</span>
+                    </div>
                   ) : (
-                    <button
-                      type="button"
-                      className="timer-rund primaer"
-                      aria-label={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
-                      title={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
-                      onClick={() => timerStore.starte()}
-                    >
-                      <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                        <path d="M6.8 4.4 16 10l-9.2 5.6V4.4Z" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund primaer"
+                        aria-label={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
+                        title={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
+                        onClick={() => timerStore.starte()}
+                      >
+                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
+                          <path d="M6.8 4.4 16 10l-9.2 5.6V4.4Z" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">{s.status === "pausiert" ? t("Weiter", "Resume") : t("Start", "Start")}</span>
+                    </div>
                   )}
 
                   {aktiv && (
-                    <button
-                      type="button"
-                      className={`timer-rund-klein${istFokus && s.vergangenMs >= 60_000 ? " timer-stopp-bereit" : ""}`}
-                      aria-label={
-                        istFokus && s.vergangenMs >= 60_000
-                          ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
-                          : t("Stoppen", "Stop")
-                      }
-                      title={
-                        istFokus && s.vergangenMs >= 60_000
-                          ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
-                          : t("Stoppen", "Stop")
-                      }
-                      onClick={stoppeUndPause}
-                    >
-                      <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
-                        <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
-                      </svg>
-                    </button>
+                    <div className="timer-aktion">
+                      <button
+                        type="button"
+                        className="timer-rund-klein timer-stopp-bereit"
+                        aria-label={
+                          istFokus
+                            ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
+                            : t(`Stoppen und ${s.pauseMin} min Pause starten`, `Stop and start ${s.pauseMin} min break`)
+                        }
+                        title={
+                          istFokus
+                            ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
+                            : t(`Stopp → ${s.pauseMin} min Pause`, `Stop → ${s.pauseMin} min break`)
+                        }
+                        onClick={stoppeUndPause}
+                      >
+                        <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
+                          <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
+                        </svg>
+                      </button>
+                      <span className="timer-aktion-label">{t("Pause", "Break")}</span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -218,9 +235,15 @@ export function TimerKnopf() {
 
             {istFokus && (
               <p className="klein gedaempft timer-hinweis">
-                {s.vergangenMs >= 60_000
-                  ? t(`Stopp startet ${pauseMinFokus} min Pause`, `Stop starts a ${pauseMinFokus} min break`)
-                  : t("Zählt leise mit – Stopp startet deine Pause.", "Counts quietly — stop starts your break.")}
+                {aktiv
+                  ? t(
+                      `Stopp → ${pauseMinFokus} min Pause (1/5 der Fokuszeit)`,
+                      `Stop → ${pauseMinFokus} min break (1/5 of focus time)`,
+                    )
+                  : t(
+                      "Zählt leise mit · Stopp startet mind. 2 min Pause.",
+                      "Counts quietly · Stop starts at least a 2 min break.",
+                    )}
               </p>
             )}
           </div>

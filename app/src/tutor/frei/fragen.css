@@ -163,7 +163,7 @@
 }
 /* On the whiteboard the window is rounded; a question at its top follows the corners. */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen):first-child {
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
 }
 .chat-frage-text {
   font-weight: 600;

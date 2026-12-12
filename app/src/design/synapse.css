@@ -6,7 +6,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--muted);
@@ -116,7 +116,7 @@
   height: 20px;
   min-height: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--muted);

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { feedbackSenden } from "../api";
+import { Dialog, obersterDialog } from "../design/Dialog";
 import { tauriAufnahmeApi } from "../sprache/api";
 import { fordereFeedbackAn, setzeAnfragenZurueck } from "./anfrage";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
@@ -573,5 +575,93 @@ describe("dialog and round button", () => {
       expect(abwurf.weg).toHaveBeenCalledTimes(1);
       expect(document.querySelector(".feedback")).toBeNull();
     });
+
+    it.each(["Textfeld", "Senden", "Strg+Enter"])("requires two distinct Enter presses for image-only feedback via %s", async (weg) => {
+      expect(kannFeedbackSenden("", [], false, false)).toBe(false);
+      expect(kannFeedbackSenden("", [], false, true)).toBe(true);
+
+      await oeffne();
+      await act(async () => waehle([png("nur-bild.png")]));
+      await warte(() => vorschauen().length === 1);
+      expect(knopf("Senden").disabled).toBe(false);
+
+      const ziel = weg === "Senden" ? knopf("Senden") : document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+      ziel.focus();
+      const enter = (repeat = false) => act(async () => {
+        const taste = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: weg === "Strg+Enter", repeat, bubbles: true, cancelable: true });
+        ziel.dispatchEvent(taste);
+        expect(taste.defaultPrevented).toBe(true);
+      });
+      await enter();
+      await enter(true);
+      expect(status()).toBe("Nochmal Enter zum Absenden ohne Text");
+      expect(feedbackSenden).not.toHaveBeenCalled();
+      await enter();
+      await warte(() => vi.mocked(feedbackSenden).mock.calls.length === 1);
+      expect(vi.mocked(feedbackSenden).mock.calls[0][3]).toMatchObject({ screenshot: "QUJD", anhaenge: ["QUJD"] });
+    });
+
+    it("restores screenshot-only feedback when capture fails, then saves a successful retry", async () => {
+      await oeffne();
+      aufnahme.mockRejectedValueOnce(new Error("Aufnahme fehlgeschlagen"));
+      await act(async () => knopf("Senden").click());
+      await warte(() => document.querySelector(".feedback") !== null && !!status()?.includes("Aufnahme fehlgeschlagen"));
+      expect(feedbackSenden).not.toHaveBeenCalled();
+      await act(async () => knopf("Senden").click());
+      await warte(() => vi.mocked(feedbackSenden).mock.calls.length === 1);
+      expect(vi.mocked(feedbackSenden).mock.calls[0][3]).toMatchObject({ screenshot: "QUJD" });
+    });
+
+    it("disables send without text when screenshot is unticked and no image is attached (#1807)", async () => {
+      await oeffne();
+      // With screenshot ticked by default, image-only is allowed.
+      expect(knopf("Senden").disabled).toBe(false);
+      const box = document.querySelector<HTMLInputElement>(".feedback-bild input")!;
+      await act(async () => box.click());
+      expect(knopf("Senden").disabled).toBe(true);
+    });
+  });
+
+  it("opens above an active modal dialog (even with fangTasten), takes focus, and keeps the corner button above overlays (#1807)", async () => {
+    const css = readFileSync("src/feedback/feedback.css", "utf8");
+    expect(css).toMatch(/\.feedback-symbol\s*\{[^}]*z-index:\s*var\(--z-feedback\);/);
+    expect(css).toMatch(/:root:has\(\.kopfzeile\):not\(:has\(\.probe,\s*\.dialog-schleier:not\(\[hidden\]\),\s*\.pause-flaeche\)\)\s*\.feedback-symbol/);
+
+    const hintergrundZu = vi.fn();
+    function MitModal() {
+      const [fbOffen, setFbOffen] = useState(false);
+      return (
+        <>
+          <Dialog portal fangTasten label="Offenes Pop-up" onSchliessen={hintergrundZu}>
+            <button type="button">Aktion</button>
+          </Dialog>
+          <FeedbackOverlay offen={fbOffen} onOeffne={() => setFbOffen(true)} onSchliesse={() => setFbOffen(false)} aufnahme={aufnahme} />
+          <FeedbackSymbol />
+        </>
+      );
+    }
+    await act(async () => root.render(<MitModal />));
+    const modal = document.querySelector<HTMLDivElement>('[aria-label="Offenes Pop-up"]')!;
+    expect(obersterDialog()).toBe(modal);
+
+    // Ctrl+Shift+M must not be swallowed by fangTasten on the open modal.
+    const taste = new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(taste);
+    expect(taste.defaultPrevented).toBe(false);
+
+    // Opening feedback puts it on top of the modal stack and focuses the textarea.
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const fbDialog = document.querySelector<HTMLDivElement>(".feedback")!;
+    expect(fbDialog).not.toBeNull();
+    expect(obersterDialog()).toBe(fbDialog);
+    expect(document.activeElement).toBe(fbDialog.querySelector("textarea"));
+
+    // Escape closes only Feedback, leaving the underlying modal intact.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector(".feedback")).toBeNull();
+    expect(hintergrundZu).not.toHaveBeenCalled();
+    expect(obersterDialog()).toBe(modal);
   });
 });

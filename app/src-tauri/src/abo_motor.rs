@@ -908,6 +908,24 @@ pub async fn frage(
     if let Err(e) = gesichert {
         warnungen.push(format!("Der Chat ließ sich nicht sichern: {e}"));
     }
+    let stop_grund = if a.zu_lang {
+        Some(format!(
+            "stop_reason: max_tokens; {} Werkzeug-Runden, geschrieben={}",
+            a.werkzeug_runden, a.geschrieben
+        ))
+    } else if a.text.trim().is_empty() || a.text == FREI_OHNE_ANTWORT {
+        Some(format!(
+            "abo ohne Text; {} Werkzeug-Runden, geschrieben={}",
+            a.werkzeug_runden, a.geschrieben
+        ))
+    } else {
+        None
+    };
+    if zweck == crate::tutor_frei::Zweck::Vorbereiten {
+        if let Some(g) = &stop_grund {
+            lern_core::applog::schreibe(&vault, "Vorbereiten", g);
+        }
+    }
     Ok(FreiErgebnis {
         text: a.text,
         abgelehnt: false,
@@ -916,6 +934,7 @@ pub async fn frage(
         karten: Vec::new(),
         vorhaben: Vec::new(),
         meldung: melde(modell, aufwand, a.modell.as_deref()),
+        stop_grund,
     })
 }
 

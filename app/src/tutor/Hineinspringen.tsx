@@ -10,8 +10,10 @@ import { Dialog } from "../design/Dialog";
 import { useNavigation } from "../layout/navigation";
 import { Formeltext } from "../markdown/Formeltext";
 import type { LektionPlan } from "../../../typen/LektionPlan";
+import type { PlanStand } from "../../../typen/PlanStand";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { freiSteuerung } from "./frei/steuerung";
+import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "../brett/lektion.css";
 import "../brett/uebung-kette.css";
 import "./hineinspringen.css";
@@ -50,12 +52,21 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
   return [...liste].sort((a, b) => rang(a) - rang(b));
 }
 
-/** Opens a board on the page Tutor as it was left: its overview shows the part he is at. */
-export async function oeffneBrett(id: string) {
+/** Opens a board on the page Tutor as it was left: lesson/exercise boards open in StrukturArbeitsflaeche, free boards in BrettFenster. */
+export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null) {
   const s = await whiteboardOeffnen(id);
   tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
   await freiSteuerung.frisch();
   await plan.lies(s.id);
+  const p =
+    bekannterPlan !== undefined
+      ? bekannterPlan
+      : typeof plan.stand === "function"
+        ? plan.stand(s.id)
+        : await lektionApi.stand(s.id).catch(() => null);
+  if (!oeffneStrukturFuerPlan(s.id, s.titel, p, s.cortex ?? null)) {
+    strukturBus.schliesse();
+  }
 }
 
 /**
@@ -68,21 +79,23 @@ async function springeInUebung(b: Blatt, signal: AbortSignal) {
   if (!quelle) throw new Error("Die Datei des Blatts liegt nicht auf diesem Gerät.");
   const brett = await blattWhiteboard(quelle.datei.kennung, signal);
   if (signal.aborted) return;
-  if (brett && !(await lektionApi.stand(brett.id))?.fertig) return oeffneBrett(brett.id);
+  const laufend = brett ? await lektionApi.stand(brett.id) : null;
+  if (brett && !laufend?.fertig) return oeffneBrett(brett.id, laufend);
   const p = planAusBlatt(b);
   if (!p) throw new Error("Die Aufgaben des Blatts haben keine Nummern wie 1a oder 2.");
   const begonnen = await uebungApi.go({ cortex: null, blatt: quelle.datei.kennung, aufgaben: p.aufgaben, theorie_zuerst: false, selbst: true, pruefung: b.id }, p.plan, null);
   tutorBrett.setze({ art: "brett", brett: begonnen.kopf.id, titel: begonnen.kopf.titel });
+  strukturBus.oeffne("uebung", { brettId: begonnen.kopf.id, titel: begonnen.kopf.titel, cortex: b.fach ?? null, aufgabeIdx: 1 });
   await freiSteuerung.frisch();
   await plan.lies(begonnen.kopf.id);
   await planWeiter(begonnen.kopf.id);
 }
 
 /** Lesson boards, the last used first, unfinished ones before finished ones. */
-async function lektionsBretter(): Promise<{ w: Whiteboard; fertig: boolean }[]> {
+async function lektionsBretter(): Promise<{ w: Whiteboard; fertig: boolean; stand: PlanStand }[]> {
   const alle = await whiteboardsListe();
   const staende = await Promise.all(alle.map((w) => lektionApi.stand(w.id).catch(() => null)));
-  const liste = alle.flatMap((w, i) => (staende[i]?.ablauf === "lektion" ? [{ w, fertig: staende[i]!.fertig }] : []));
+  const liste = alle.flatMap((w, i) => (staende[i]?.ablauf === "lektion" ? [{ w, fertig: staende[i]!.fertig, stand: staende[i]! }] : []));
   return [...liste.filter((l) => !l.fertig), ...liste.filter((l) => l.fertig)];
 }
 
@@ -95,7 +108,7 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
   const { geheZu } = useNavigation();
   const [art, setArt] = useState<Sprung>(start);
   const [blaetter, setBlaetter] = useState<[string, Blatt][] | null>(null);
-  const [lektionen, setLektionen] = useState<{ w: Whiteboard; fertig: boolean }[] | null>(null);
+  const [lektionen, setLektionen] = useState<{ w: Whiteboard; fertig: boolean; stand: PlanStand }[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [wartet, setWartet] = useState<string | null>(null);
   const anfrage = useRef<AbortController | null>(null);
@@ -173,9 +186,9 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
               </li>
             ))}
           {art === "lektion" &&
-            lektionen?.map(({ w, fertig }) => (
+            lektionen?.map(({ w, fertig, stand }) => (
               <li key={w.id}>
-                <button type="button" className="lektion-quelle sprung-ziel" disabled={!!wartet} onClick={() => void springe(w.id, () => oeffneBrett(w.id))}>
+                <button type="button" className="lektion-quelle sprung-ziel" disabled={!!wartet} onClick={() => void springe(w.id, () => oeffneBrett(w.id, stand))}>
                   <span>{w.titel}</span>
                   <small>
                     {fertig ? "fertig" : "weitermachen"}

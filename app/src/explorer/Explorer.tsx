@@ -62,9 +62,14 @@ function gemerkt(): Gemerkt {
 
 const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
-const endung = (pfad: string) => pfad.slice(pfad.lastIndexOf(".") + 1).toLowerCase();
-const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
+/** File extension of the basename without leading dot; `""` for extensionless or dotfiles (#1807). */
+export function endung(pfad: string): string {
+  const n = nameVon(pfad);
+  const i = n.lastIndexOf(".");
+  return i > 0 ? n.slice(i + 1).toLowerCase() : "";
+}
+const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 
 /** The folder a row of the tree stands for, from its `data-ablage-*` (a file: the folder it lies in). */
 function ablageVon(el: Element | null): Ort | null {
@@ -150,12 +155,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       setBaeume(neuBaeume);
       setVorschlaege(p.flat());
       setVaults(v);
-      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A).
+      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A)
+      // and clear deleted files instead of keeping a stale editor open (#1807).
       setOffen((o) => {
         if (!o) return o;
         const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-        // A file known only by its ID (`ohnePfad`) that is no longer there is not shown.
-        return frisch ? { vault: o.vault, datei: frisch } : o.datei.pfad ? o : null;
+        return frisch ? { vault: o.vault, datei: frisch } : null;
       });
     } catch (e) {
       setFehler(String(e));
@@ -209,7 +214,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   useEffect(() => {
     if (!kontext) return;
     const zu = (e: Event) => {
-      if (e.type === "keydown" && (e as globalThis.KeyboardEvent).key !== "Escape") return;
+      if (e.type === "keydown") {
+        if ((e as globalThis.KeyboardEvent).key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+      }
       if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".explorer-kontext")) return;
       setKontext(null);
     };
@@ -382,7 +391,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }
 
   function oben(art: Neu["art"]) {
-    const ziel = hier ?? (vaults?.[0] ? { vault: vaults[0].id, pfad: "" } : null);
+    const hatVault = hier && vaults?.some((v) => v.id === hier.vault);
+    const b = hatVault ? baeume[hier.vault] : undefined;
+    const ordnerDa =
+      hatVault &&
+      (!hier.pfad ||
+        b?.ordner.includes(hier.pfad) ||
+        b?.dateien.some((d) => ordnerVon(d.pfad) === hier.pfad || d.pfad.startsWith(`${hier.pfad}/`)));
+    const ziel = ordnerDa
+      ? hier
+      : hatVault
+        ? { vault: hier.vault, pfad: "" }
+        : vaults?.[0]
+          ? { vault: vaults[0].id, pfad: "" }
+          : null;
     if (ziel) beginne({ ...ziel, art });
   }
 
@@ -657,10 +679,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}
         </button>
         <hr />
-        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); })}>
           <SymbolBild name="buch" /> {t("Lektion erstellen", "Create lesson")}
         </button>
-        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); geheZu("tutor"); })}>
+        <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
         {d.art && d.art in ARTEN && (
@@ -704,32 +726,32 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const art = endung(datei.pfad);
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
     const kurz = art === "pdf";
-    // At the open file of a Cortex (0.7, A5): the window of the lesson on the tutor page, this file ticked.
-    const lektion = datei.cortex && (
+    const cortex = datei.cortex && baeume[vault]?.cortex.includes(datei.cortex) ? datei.cortex : null;
+    const erlaubt = Boolean(datei.cortex) || kurz;
+    // At the open file (VR1821, #1879): PDFs also allow Lektion/Übung without a Cortex (`cortex: null`), matching the context menu.
+    const lektion = erlaubt && (
       <button
         type="button"
         className="mit-symbol"
         aria-label={t("Lektion daraus", "Lesson from this")}
         title={t("Lektion daraus", "Lesson from this")}
         onClick={() => {
-          lektionFenster.oeffne({ datei: datei.kennung });
-          geheZu("tutor");
+          lektionFenster.oeffne({ datei: datei.kennung, ...(cortex ? {} : { cortex: null }) });
         }}
       >
         <SymbolBild name="buch" />
         {!kurz && t("Lektion", "Lesson")}
       </button>
     );
-    // Beside it the exercise (0.7, A7): the window of the exercise, this file the sheet.
-    const uebung = datei.cortex && (
+    // Beside it the exercise (0.7, A7, #1879): stay in Dateien while preparing; Go/Los switches to Tutor.
+    const uebung = erlaubt && (
       <button
         type="button"
         className="mit-symbol"
         aria-label={t("Übung daraus", "Exercise from this")}
         title={t("Übung daraus", "Exercise from this")}
         onClick={() => {
-          lektionFenster.oeffne({ datei: datei.kennung, uebung: true });
-          geheZu("tutor");
+          lektionFenster.oeffne({ datei: datei.kennung, ...(cortex ? {} : { cortex: null }), uebung: true });
         }}
       >
         {/* The bar of a PDF has the pen as a tool already. */}
@@ -737,25 +759,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && t("Übung", "Exercise")}
       </button>
     );
-    // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing (0.7, Z3-A, point 1).
+    // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing on non-PDF files.
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
     const warum = neuOffen
       ? t(`erst unter „Neu (${vorschlaege.length})“ zustimmen`, `approve under "New (${vorschlaege.length})" first`)
       : t("erst in einen Cortex legen", "place in a Cortex first");
-    const kopf = datei.cortex ? (
+    const kopf = erlaubt ? (
       <>
         {lektion}
         {uebung}
-      </>
-    ) : kurz ? (
-      // Greyed out, the reason is the name the bar shows under the pointer.
-      <>
-        <button type="button" disabled aria-label={t(`Lektion daraus: ${warum}`, `Lesson from this: ${warum}`)} title={t(`Lektion daraus: ${warum}`, `Lesson from this: ${warum}`)}>
-          <SymbolBild name="buch" />
-        </button>
-        <button type="button" disabled aria-label={t(`Übung daraus: ${warum}`, `Exercise from this: ${warum}`)} title={t(`Übung daraus: ${warum}`, `Exercise from this: ${warum}`)}>
-          <SymbolBild name="aufgaben" />
-        </button>
       </>
     ) : (
       <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>
@@ -837,6 +849,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   } else {
     baum = vaults.map((v) => {
       const b = baeume[v.id];
+      if (!b) return null;
       return (
         <section
           key={v.id}
@@ -848,7 +861,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         >
           <h2 className="explorer-vault-name">{v.name}</h2>
           {suche.trim()
-            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), []), "", b.cortex)
+            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), [], b.cortex), "", b.cortex)
             : zeilen(v.id, baueBaum(b.dateien, b.ordner, b.cortex), "", b.cortex)}
         </section>
       );

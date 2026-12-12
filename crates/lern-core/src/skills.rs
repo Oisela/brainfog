@@ -1546,7 +1546,8 @@ mod tests {
     /// CX2 added `cortex_frage` (about 115 tokens).
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
     /// 0.8.34 E1–E6 added `einsetzen`, the signs `zeigen` and `regler` (about 60 tokens).
-    const GRENZE_BRETT: usize = 17_620;
+    /// 0.8.35 KT1830 added Kachel-vs-Tafel separation, Struktur-Ansicht wording, no internal tech leaks, and concise default tone (~170 tokens).
+    const GRENZE_BRETT: usize = 17_820;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1769,5 +1770,37 @@ mod tests {
         .unwrap();
 
         assert_eq!(gemerkt(&v), vec!["Kurz und klar antworten."]);
+    }
+
+    #[test]
+    fn prompt_rules_separate_kachel_from_tafel_forbid_whiteboard_in_struktur_and_keep_tone_concise()
+    {
+        let prompt = system_text(
+            &waehle(&["frei"]),
+            "Struktur-Ansicht: Übung · Blatt 1 · Lösungsblatt",
+        );
+        // Kachel vs. Tafel clearly separated
+        assert!(
+            prompt.contains("Kachel") && prompt.contains("Tafel"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("Hauptfläche"), "{prompt}");
+        assert!(prompt.contains("Tutor-Spalte rechts"), "{prompt}");
+        // Never say "auf dem Whiteboard" in Struktur-Ansicht
+        assert!(prompt.contains("auf dem Whiteboard"), "{prompt}");
+        assert!(
+            prompt.contains("Lösungsblatt") && prompt.contains("Theorie-Spalte"),
+            "{prompt}"
+        );
+        // Never leak internal technical status sentences
+        assert!(
+            prompt.contains("keine internen Technik-Sätze") || prompt.contains("Technik-Sätze"),
+            "{prompt}"
+        );
+        // Concise default tone
+        assert!(
+            prompt.contains("knapp") && prompt.contains("Absätze"),
+            "{prompt}"
+        );
     }
 }

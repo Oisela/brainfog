@@ -19,6 +19,8 @@ import { meldeBrett, meldeBuehne } from "../../buehne/zustand";
 import { leereStiftGesendet, meldeBrettStand } from "../../brett/stift-bild";
 import { fuelle } from "../../design/steckplatz";
 import { HansLeiste, ersterSatz, frageAmEnde, kurzeZeile, mehrDa, schildVon, statusZeile } from "./HansLeiste";
+import { hansKachelBus } from "./hansKachelBus";
+import { tafelReiter } from "../../buehne/tafelReiter";
 import { meldeOffeneDatei } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
 import { strukturBus, strukturKontextText } from "../strukturBus";
@@ -262,12 +264,12 @@ describe("Hans' bar", () => {
     await zeige();
     await tippe("Was ist ein Gitter?");
     await sende();
-    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null });
+    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
     expect(tutorHoertZu()).toBe(true);
     await act(async () => {
       sendeAnTutor({ aktion: "erklaeren", text: "Integral" });
     });
-    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null });
+    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
   });
 
   it("sends the open Explorer Markdown file with every question", async () => {
@@ -283,6 +285,7 @@ describe("Hans' bar", () => {
       brett: null,
       datei: "01ABC",
       stift: null,
+      tafel_offen: false,
     });
     meldeOffeneDatei(null);
     await tippe("Und ohne Datei?");
@@ -294,6 +297,7 @@ describe("Hans' bar", () => {
       brett: null,
       datei: null,
       stift: null,
+      tafel_offen: false,
     });
   });
 
@@ -325,7 +329,7 @@ describe("Hans' bar", () => {
       sendeAnTutor({ aktion: "weiter", text: "Weiter: Leg den nächsten Schritt auf das Brett." });
     });
     const brett = { id: "B1", schritt: 2, schritte: 2 };
-    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null });
+    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null, tafel_offen: false });
     // "Frage dazu": the ID goes with the question, never into the field (finding 6).
     await act(async () => legeVor("Zu „Brewster“, Zeile 2: ", "E1, zeile 1"));
     expect(feld().value).toBe("Zu „Brewster“, Zeile 2: ");
@@ -631,7 +635,7 @@ describe("Hans' bar", () => {
     const modell = fuelle("zahnrad", () => <b data-probe="modell" />);
     await act(async () => zahnrad.click());
     await act(async () => zahnrad.click());
-    expect([...box.querySelectorAll(".hans-zahnrad > *")].map((n) => n.getAttribute("data-probe") ?? n.classList[0])).toEqual(["modell", "tempo-regler", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-fuss"]);
+    expect([...box.querySelectorAll(".hans-zahnrad > *")].map((n) => n.getAttribute("data-probe") ?? n.classList[0])).toEqual(["modell", "tempo-regler", "redemenge-schalter", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-zeile", "hans-zahnrad-fuss"]);
     modell();
     await taste("Escape", box.querySelector(".tempo-regler input")!);
     expect(box.querySelector(".tempo-regler")).toBeNull();
@@ -1075,6 +1079,7 @@ describe("Hans' bar", () => {
       brett: null,
       datei: null,
       stift: null,
+      tafel_offen: false,
     });
 
     // Answer right via key "1" and arrow keys.
@@ -1181,6 +1186,7 @@ describe("Hans' bar", () => {
       brett: null,
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
+      tafel_offen: false,
     });
     expect(knopf().disabled).toBe(false);
 
@@ -1195,6 +1201,7 @@ describe("Hans' bar", () => {
       brett: null,
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
+      tafel_offen: false,
     });
     expect(knopf().disabled).toBe(true);
   });
@@ -1705,5 +1712,77 @@ describe("Hans' bar", () => {
     const tagSeite = pruefe(1280, { reiterZu: true, tutorLinks: true, tag: true });
     expect(tagSeite.shell.gridTemplateColumns).toBe("0 minmax(0, 1fr) 0");
     expect(tagSeite.haupt.gridColumn).toBe("2");
+  });
+
+  it("sends tafel_offen in Tutor context, auto-opens/closes Tafel on tutor activity, and provides quick Redemenge switcher in settings pop-up (KT1830)", async () => {
+    hansKachelBus.zuruecksetzen();
+    tafelReiter.leere();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_redemenge") return { aktion: "kurz", erklaerung: "normal" };
+      if (cmd === "tutor_redemenge_setzen") return undefined;
+      return null;
+    });
+    const kontexte: Array<Record<string, unknown>> = [];
+    vi.spyOn(freiSteuerung, "frage").mockImplementation(async (_t, k) => {
+      kontexte.push(k as unknown as Record<string, unknown>);
+      return true;
+    });
+    try {
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [] } };
+      await zeige(null, "tutor");
+
+      // 1. Tafel closed -> kontext carries tafel_offen: false
+      await tippe("Erklär kurz");
+      await sende();
+      expect(kontexte.at(-1)?.tafel_offen).toBe(false);
+
+      // 2. Tutor refers to Tafel -> auto-opens Tafel
+      zustand = {
+        ...LEER,
+        stand: {
+          ...STAND,
+          verlauf: [{ frage: "Erklär kurz", antwort: "Ich zeige dir die Skizze kurz auf der Tafel." }],
+        },
+      };
+      await zeige(null, "tutor");
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(true);
+
+      // 3. With Tafel open -> kontext carries tafel_offen: true
+      await tippe("Okay");
+      await sende();
+      expect(kontexte.at(-1)?.tafel_offen).toBe(true);
+
+      // 4. Tutor signals closing Tafel -> auto-closes Tafel
+      zustand = {
+        ...LEER,
+        stand: {
+          ...STAND,
+          verlauf: [
+            { frage: "Erklär kurz", antwort: "Ich zeige dir die Skizze kurz auf der Tafel." },
+            { frage: "Okay", antwort: "Alles klar, ich schließe die Tafel wieder." },
+          ],
+        },
+      };
+      await zeige(null, "tutor");
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+
+      // 5. Quick Redemenge switcher inside Tutor settings pop-up (Sliders)
+      const zahnrad = box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!;
+      await act(async () => zahnrad.click());
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const gruppe = box.querySelector<HTMLElement>('.hans-zahnrad [role="group"][aria-label="Redemenge"]');
+      expect(gruppe).not.toBeNull();
+      const knoepfe = [...gruppe!.querySelectorAll<HTMLButtonElement>("button")];
+      expect(knoepfe.map((b) => b.textContent?.trim())).toEqual(["Knapp", "Normal", "Ausführlich"]);
+      await act(async () => knoepfe[0].click());
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("tutor_redemenge_setzen", {
+        redemenge: { aktion: "kurz", erklaerung: "knapp" },
+      });
+    } finally {
+      hansKachelBus.zuruecksetzen();
+      tafelReiter.leere();
+    }
   });
 });

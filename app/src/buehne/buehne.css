@@ -161,7 +161,7 @@
   gap: var(--s-fein);
   padding: var(--s-fein);
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--sheet);
   font-size: var(--t-s);
 }
@@ -172,7 +172,7 @@
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
 }

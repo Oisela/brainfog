@@ -442,7 +442,7 @@
   color: var(--accent);
 }
 .tag-fokus-titel {
-  font-size: var(--t-h2, 20px);
+  font-size: var(--t-xl);
   font-weight: 600;
   line-height: 1.35;
 }
@@ -538,7 +538,7 @@
   font-size: var(--t-xs);
   min-height: 30px;
   padding: 0 var(--s3);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--muted);
 }
 .tag-impuls:hover {

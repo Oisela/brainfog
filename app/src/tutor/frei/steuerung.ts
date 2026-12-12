@@ -268,9 +268,16 @@ export class FreiSteuerung {
     }
   }
 
-  /** Cards and proposals belong to the talk they came from. */
+  /** Cards, proposals, and stale chat history belong to the talk they came from. */
   async frisch(): Promise<void> {
-    this.setze({ karten: [], vorhaben: [], blatt: null, zeile: null });
+    this.setze({
+      stand: this.z.stand ? { ...this.z.stand, verlauf: [] } : null,
+      karten: [],
+      vorhaben: [],
+      blatt: null,
+      zeile: null,
+      meldung: null,
+    });
     await this.lade();
   }
 

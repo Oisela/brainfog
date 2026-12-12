@@ -140,6 +140,37 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             notation.push_str(&t);
         }
     }
+    // UG1828: name the Prio-1 main script explicitly (from `fach.md` via `quellenrang`, else the
+    // Cortex setup's `hauptskriptum`), bind its notation 1:1, and require source + page on script
+    // formulas placed into `Given` / the solution sheet.
+    let hauptskriptum = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(vault, &f.to_string())?,
+        None => None,
+    }
+    .or_else(|| {
+        let c = cortex.as_deref()?;
+        let eintrag = crate::cortex::alle(vault)
+            .ok()?
+            .into_iter()
+            .find(|x| x.ordner == c)?;
+        let h_id = eintrag.angaben.hauptskriptum?;
+        dateien::dateien(vault, eintrag.datei_vault)
+            .ok()?
+            .into_iter()
+            .find(|d| d.kennung == h_id)
+            .map(|d| d.pfad)
+    });
+    if let Some(pfad) = hauptskriptum {
+        notation.push_str(&format!(
+            "Prio-1-Hauptskriptum: `{pfad}`.\n\
+             Dessen Notation gilt 1:1 verbindlich (z. B. `+ h.c.` oder spezielle Konventionen/Indizes \
+             exakt wie im Hauptskriptum übernehmen statt still anders umzuschreiben — oder direkt \
+             daneben als kurzen Hinweis erklären).\n\
+             Wenn du im `gegeben`-/Lösungsblatt eine Formel aus dem Skriptum nutzt, die nicht auf \
+             dem Übungsblatt steht, liefere `\"skript\": {{\"quelle\": \"{pfad}\", \"seite\": <Seitenzahl>}}` \
+             direkt an der Formelzeile mit.\n"
+        ));
+    }
     let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())
@@ -172,7 +203,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Befehle an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei \
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
-             halt jede Kachel klein und schlank.\n"
+             halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
+             vollständigen nummerierten Plan samt Vorwissen-Fragen und Lösungs-Block als Text aus.\n"
         );
         (
             Some(plan_id),
@@ -181,6 +213,15 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         )
     } else {
         (None, String::new(), String::new())
+    };
+    // KT1830: „Erst Theorie“ exercises skip forced upfront MC and start with Task 1 + open question.
+    let vorwissen_block = if w.theorie_zuerst {
+        String::new()
+    } else {
+        "Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
+         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
+         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n"
+            .to_string()
     };
     let auftrag = format!(
         "Bereite eine Übung vor. Zeichne noch nichts und schreib nichts aufs Whiteboard.\n\
@@ -192,9 +233,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          {thema_form}Titel: <Name des Whiteboards, kurz>\n\
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
          - <b) Teilaufgabe>\n2. <Aufgabe <Nummer auf dem Blatt>: …>\n\
-         Dazu zwei, drei kurze Vorwissen-Fragen am Anfang (Multiple Choice, je eine Zeile zu einer \
-         Aufgabe, damit die Übung und Theorie auf seinem Stand aufbauen):\n\
-         F<Nummer>: <Frage> | <richtige Antwort> | <falsche> | <falsche>\n\
+         {vorwissen_block}\
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX (LaTeX in $…$ \
          nur in den F-Fragen und Antworten). Darunter je \
@@ -1161,9 +1200,9 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
-            // UE5 + UE3: with theory first, read means the short lesson begins — unless the learner
-            // already answered this task's prior-knowledge questions correctly (`sitzen`).
-            let theorie = match l.theorie_zuerst && !l.sitzen.contains(&s) {
+            // UE5 + UG1828: when the learner explicitly chose „Erst Theorie“, never skip theory
+            // silently even if a prior-knowledge question was right (`sitzen` only keeps it compact).
+            let theorie = match l.theorie_zuerst {
                 true => Some(theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?),
                 false => None,
             };
@@ -1491,18 +1530,16 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     if in_theorie(&seit) {
         return true;
     }
-    l.theorie_zuerst
-        && l.bei
-            .is_some_and(|(s, t)| !l.sitzen.contains(&s) && lesen_offen(&l, t, &seit))
+    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
 }
 
-/// UE3: starts the prepared theory section (`wb_abschnitt`) for the current task when the learner
-/// chose „Erst Theorie“, just finished reading the task, and did not already pass its prior-
-/// knowledge questions (`sitzen`). Lays the prepared `tafel` in its own column directly to the
-/// LEFT of that task's solution sheet (shifting the sheet and columns to its right), logs
-/// `wb_nebenkachel`, `gelesen`, and `theorie_vorbereitet`, and returns the task index `s` so the
-/// app plays its `drehbuch` with voice and pointer without a model turn. Returns `Ok(None)` when
-/// no prepared theory applies now (normal exercise flow continues).
+/// UE3 / UG1828: starts the prepared theory section (`wb_abschnitt`) for the current task when the
+/// learner chose „Erst Theorie“ and just finished reading the task (never silently skipped by
+/// `sitzen`). Lays the prepared `tafel` in its own column directly to the LEFT of that task's
+/// solution sheet (shifting the sheet and columns to its right), logs `wb_nebenkachel`, `gelesen`,
+/// and `theorie_vorbereitet`, and returns the task index `s` so the app plays its `drehbuch` with
+/// voice and pointer without a model turn. Returns `Ok(None)` when no prepared theory applies now
+/// (normal exercise flow continues).
 pub fn vorbereitete_theorie(
     vault: &Vault,
     brett: &str,
@@ -1514,7 +1551,7 @@ pub fn vorbereitete_theorie(
     let Some((s, t)) = l.bei else {
         return Ok(None);
     };
-    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) || l.sitzen.contains(&s) {
+    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) {
         return Ok(None);
     }
     let log = protokoll::lesen(vault, Some(brett))?;
@@ -1992,10 +2029,16 @@ fn theorie_lektion_auftrag(
     } else {
         ""
     };
+    let auffrischung = if l.sitzen.contains(&s) {
+        " Das Vorwissen aus der Eingangsfrage sitzt bereits: halte die Theorie entsprechend knapp \
+         als kurze Auffrischung, ohne sie zu überspringen."
+    } else {
+        ""
+    };
     Ok(format!(
         "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
          Lektion, nur kürzer. {THEORIE_WIE_LEKTION} \
-         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
+         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe.{auffrischung} \
          {was}{weiter}"
     ))
 }
@@ -2120,8 +2163,13 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
         // a failed round of the part's own „drück Weiter“ also gets the question, the log can't
         // tell the two apart).
         if liegt && lesen_offen(&l, t, &seit) {
+            let spruch = if l.theorie_zuerst && !l.sitzen.contains(&s) {
+                LIES_THEORIE
+            } else {
+                LIES
+            };
             return Ok(format!(
-                "Die Aufgabe liegt. Sag genau: „{LIES}“ Dann halte an."
+                "Die Aufgabe liegt. Sag genau: „{spruch}“ Dann halte an."
             ));
         }
         if (liegt || t.unwrap_or(0) > 0) && ansatz_offen(&l, &seit) {
@@ -2132,9 +2180,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
-        Some("gelesen") if l.theorie_zuerst && !l.sitzen.contains(&s) => {
-            theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?
-        }
+        Some("gelesen") if l.theorie_zuerst => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
         Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,
@@ -3358,6 +3404,8 @@ fn ausschnitt_auftrag(vault: &Vault, pfad: &str, nr: u32) -> String {
 
 /// What he is asked to do when a new task lies on the board (UE6); the app shows it too.
 const LIES: &str = "Lies die Aufgabe durch und drück Weiter, wenn du fertig bist.";
+/// KT1830: for „Erst Theorie“ exercises, show Task 1 first and ask concisely what sits and what is unclear.
+const LIES_THEORIE: &str = "Lies sie kurz durch — was weißt du schon, was ist unklar?";
 
 /// A new task lies on the board and he has not said yet that he read it (UE6): the first part of
 /// a task, nothing done there yet. Then his „Weiter“ means „gelesen“, not „I have the line“.
@@ -3404,12 +3452,23 @@ fn punkt_auftrag(
                  Hinweis vom Blatt nur dann nennen, wenn auf dem Blatt wirklich einer steht. "
             ));
         }
-        // UE6: he reads the task first; theory and the first question come with his „Weiter“.
-        a.push_str(&format!(
-            "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
-             keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
-            modus(l)
-        ));
+        // UE6 + KT1830: for „Erst Theorie“, show Task 1 first and ask openly what sits and what is
+        // unclear so theory tiles are tailored to real gaps; otherwise read then Weiter.
+        if l.theorie_zuerst && !l.sitzen.contains(&s) {
+            a.push_str(&format!(
+                "Zeige zuerst die echte Aufgabe auf dem Lösungsblatt (kein MC-Test vorab), kündige \
+                 sie in einem kurzen Satz an und frage knapp: „{LIES_THEORIE}“ Er antwortet frei \
+                 (sprechen oder tippen); baue anhand seiner Antwort passgenau die Theorie-Kacheln, \
+                 die wirklich fehlen. Keine Erklärung und nichts von der Lösung vorab. Dann halte an. {}",
+                modus(l)
+            ));
+        } else {
+            a.push_str(&format!(
+                "Kündige die Aufgabe genau einmal in einem Satz an, dann sag genau: „{LIES}“ Keine Frage, \
+                 keine Erklärung, kein Beispiel, nichts von der Lösung. Dann halte an. {}",
+                modus(l)
+            ));
+        }
     } else if l.selbst {
         // F1, finding 3: Hans asks at once, not only after a „Weiter“ that says nothing.
         a.push_str(&format!(

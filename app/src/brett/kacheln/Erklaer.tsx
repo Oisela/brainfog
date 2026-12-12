@@ -131,29 +131,52 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
   );
 }
 
+/** Active probes shared across mounted `ProbeLaeufer` instances so global + local mounts never double-probe. */
+const laufendeProben = new Set<string>();
+
 /**
  * Answers every `wb_probe_bitte` (0.8.9, H5, test point 2): loads the tile unseen in its planned
  * size, lets it walk its steps and writes `wb_probe`. `beiPlan` hears the preparation's ID from
  * the first request, for the bar.
  */
-export function ProbeLaeufer({ beiPlan, api = tauriBrettApi, tafelApi = tauriTafelApi }: { beiPlan?: (plan: string) => void; api?: BrettApi; tafelApi?: TafelApi }) {
+export function ProbeLaeufer({
+  beiPlan,
+  beiAntwort,
+  api = tauriBrettApi,
+  tafelApi = tauriTafelApi,
+}: {
+  beiPlan?: (plan: string) => void;
+  beiAntwort?: () => void;
+  api?: BrettApi;
+  tafelApi?: TafelApi;
+}) {
   const [offen, setOffen] = useState<ProbeBitte[]>([]);
   // Each request once, by tafel and time: the log answers it only after the write.
   const gesehen = useRef(new Set<string>());
+  const eigene = useRef(new Set<string>());
   const beiPlanRef = useRef(beiPlan);
   beiPlanRef.current = beiPlan;
+  const beiAntwortRef = useRef(beiAntwort);
+  beiAntwortRef.current = beiAntwort;
   useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
     const pruefe = () =>
       lektionApi.probenOffen().then((l) => {
-        if (aus) return;
+        if (aus || !Array.isArray(l)) return;
         const neu = l.filter((b) => !gesehen.current.has(b.tafel + b.t));
+        const zuLaufen: ProbeBitte[] = [];
         neu.forEach((b) => {
-          gesehen.current.add(b.tafel + b.t);
+          const key = b.tafel + b.t;
+          gesehen.current.add(key);
           beiPlanRef.current?.(b.plan);
+          if (!laufendeProben.has(key)) {
+            laufendeProben.add(key);
+            eigene.current.add(key);
+            zuLaufen.push(b);
+          }
         });
-        if (neu.length) setOffen((o) => [...o, ...neu]);
+        if (zuLaufen.length) setOffen((o) => [...o, ...zuLaufen]);
       })
         // Outside the app (no vault, no shell) there is nothing to probe.
         .catch(() => {});
@@ -165,13 +188,28 @@ export function ProbeLaeufer({ beiPlan, api = tauriBrettApi, tafelApi = tauriTaf
     return () => {
       aus = true;
       weg?.();
+      for (const k of eigene.current) laufendeProben.delete(k);
+      eigene.current.clear();
     };
   }, [api]);
   return (
     <>
-      {offen.map((b) => (
-        <ProbeRahmen key={b.tafel + b.t} bitte={b} tafelApi={tafelApi} fertig={() => setOffen((o) => o.filter((x) => x !== b))} />
-      ))}
+      {offen.map((b) => {
+        const key = b.tafel + b.t;
+        return (
+          <ProbeRahmen
+            key={key}
+            bitte={b}
+            tafelApi={tafelApi}
+            fertig={() => {
+              laufendeProben.delete(key);
+              eigene.current.delete(key);
+              setOffen((o) => o.filter((x) => x !== b));
+              beiAntwortRef.current?.();
+            }}
+          />
+        );
+      })}
     </>
   );
 }

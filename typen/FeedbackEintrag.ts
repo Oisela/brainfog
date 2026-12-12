@@ -20,7 +20,7 @@ antwort: string | null,
  */
 antwort_am: string | null, 
 /**
- * Id in `features.json` when this is a comment on a feature, and the point's id.
+ * Id in the former `features.json` when this is a comment on a feature, and the point's id.
  */
 feature?: string, unterpunkt?: string, 
 /**

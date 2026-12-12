@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Text } from "../../brett/karten";
 import { mitIndex } from "./kacheln/tief";
 import { de, deTex } from "./kacheln/zahl";
@@ -7,6 +7,63 @@ import "./cortex-werkstatt.css";
 interface Props {
   typ: "brewster" | "funktion";
   kompakt?: boolean;
+}
+
+const IFRAME_CSS_TOKENS = [
+  "--paper",
+  "--sheet",
+  "--faint",
+  "--ink",
+  "--muted",
+  "--rule",
+  "--rule-stark",
+  "--accent",
+  "--accent-soft",
+  "--on-accent",
+  "--ok",
+  "--due",
+  "--bad",
+  "--x1",
+  "--x2",
+  "--x3",
+  "--x4",
+  "--x5",
+  "--sans",
+  "--mono",
+];
+
+/** Wraps a live HTML tile fragment with Brainfog's active CSS tokens for sandboxed iframe rendering. */
+export function baueIframeDoc(htmlFragment: string): string {
+  let tokenCss = "";
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    const cs = window.getComputedStyle(document.documentElement);
+    tokenCss = IFRAME_CSS_TOKENS.map((t) => {
+      const val = cs.getPropertyValue(t).trim();
+      return val ? `${t}: ${val};` : "";
+    })
+      .filter(Boolean)
+      .join(" ");
+  }
+  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><style>
+:root { ${tokenCss} --line: var(--rule); --font-sans: var(--sans, system-ui, sans-serif); --font-mono: var(--mono, monospace); }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 8px; background: var(--sheet); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 1.4; overflow-x: hidden; }
+svg { max-width: 100%; height: auto; display: block; }
+button, input, select { font: inherit; color: inherit; }
+</style></head><body>${htmlFragment}</body></html>`;
+}
+
+/** Shared sandboxed live HTML tile renderer used by Admin-A/B and Live-Assembler Minitests. */
+export function LiveKachelFrame({ html, titel }: { html: string; titel: string }) {
+  const srcDoc = useMemo(() => baueIframeDoc(html), [html]);
+  return (
+    <iframe
+      className="cw-ab-iframe"
+      title={titel}
+      sandbox="allow-scripts"
+      srcDoc={srcDoc}
+    />
+  );
 }
 
 /**

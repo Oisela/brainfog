@@ -26,7 +26,10 @@ pub struct PlanSeite {
 }
 
 /// The plan in force on `tag`, else the next one still to come (as `plan_lesen` of the bridge).
-fn plan_am(v: &lern_core::Vault, tag: NaiveDate) -> lern_core::Result<Option<plan::Plan>> {
+pub(crate) fn plan_am(
+    v: &lern_core::Vault,
+    tag: NaiveDate,
+) -> lern_core::Result<Option<plan::Plan>> {
     if let Some(p) = plan::gilt_am(v, tag)? {
         return Ok(Some(p));
     }

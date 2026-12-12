@@ -11,7 +11,7 @@
   backdrop-filter: blur(4px);
   background: color-mix(in srgb, var(--sk-blau) 12%, transparent);
   border: 1px dashed var(--sk-blau);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   color: var(--muted);
   font-size: var(--brett-schrift-klein);
   pointer-events: auto;
@@ -33,7 +33,7 @@
   max-width: 24rem;
   padding: var(--brett-abstand);
   background: var(--paper);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-size: var(--brett-schrift-klein);
   pointer-events: auto;
 }

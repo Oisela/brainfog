@@ -3,6 +3,8 @@ import { PdfFenster, type PdfAusschnitt } from "../ansichten/PdfFenster";
 import { whiteboardsListe } from "../brett/api";
 import { PDF_ABWURF, pdfLeiste, type PdfAbwurf } from "../brett/pdf-leiste";
 import { SymbolBild } from "../design/SymbolBild";
+import { obersterDialog } from "../design/Dialog";
+import { istTextfeld } from "../layout/tastatur";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { PdfNotiz, PdfSuche, type PdfSucheApi, type SuchDatei } from "./PdfSuche";
 
@@ -62,6 +64,30 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   }, [z.pdf?.datei, z.pdf?.nr, z.notiz?.nr]);
   useEffect(() => {
     if (!z.offen) setWaehlen(false);
+  }, [z.offen]);
+  // #1898: Escape outside text fields closes an open PDF sidebar reliably.
+  useEffect(() => {
+    if (!z.offen) return;
+    const esc = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        document.fullscreenElement ||
+        obersterDialog() ||
+        istTextfeld(e.target)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pdfLeiste.schliesse();
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
   }, [z.offen]);
 
   // Closed it is nothing: the folder beside the plus in the head opens it (Uebersicht.tsx).

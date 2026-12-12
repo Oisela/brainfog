@@ -161,7 +161,7 @@
   margin-left: auto;
   margin-bottom: var(--s2);
   white-space: nowrap;
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
   color: var(--muted);
 }
 .home-kw-wahl {
@@ -169,7 +169,7 @@
   min-height: 0;
   padding: 0 var(--s3);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--faint);
   color: var(--ink);
   font: inherit;

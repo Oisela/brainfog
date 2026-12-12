@@ -7,7 +7,7 @@
 }
 .wb-kopf-aufraeumen button {
   border-color: transparent;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 .wb-kopf-aufraeumen button[aria-pressed="true"] {
   color: var(--accent);
@@ -37,7 +37,7 @@
   justify-content: center;
   padding: var(--s1) var(--s3);
   border: 2px solid var(--accent);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--faint);
   font-weight: 700;
   text-align: center;
@@ -62,7 +62,7 @@
 .loesung-speichern {
   padding: 0 var(--s2);
   border: 1px solid var(--rule);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--paper);
   color: var(--muted);
   font-size: var(--t-xs);
@@ -78,7 +78,7 @@
 }
 .loesung-gespeichert {
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--paper);
   font-size: var(--t-xs);
   line-height: 1.6;
@@ -178,7 +178,7 @@
   min-height: 34px;
   padding: 0;
   line-height: 0;
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 .ende-zu > * {
   display: block;
@@ -196,7 +196,7 @@
   align-items: center;
   gap: var(--s2);
   margin: 0;
-  font-size: var(--t-base, 1rem);
+  font-size: var(--t-m);
 }
 .ende-teil > h3 > small {
   margin-left: auto;
@@ -212,7 +212,7 @@
   margin-left: auto;
   min-height: 0;
   padding: 0 var(--s3);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
   font-weight: 400;
 }
 .ende-reihe,
@@ -235,7 +235,7 @@
   align-content: start;
   padding: var(--s3);
   border: 1px solid color-mix(in srgb, var(--due) 60%, transparent);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--due) 8%, transparent);
   overflow-wrap: anywhere;
 }
@@ -244,7 +244,7 @@
   background: color-mix(in srgb, var(--ok) 10%, transparent);
 }
 .ende-kachel > strong {
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 .ende-kachel > i {
   font-style: normal;
@@ -260,7 +260,7 @@
 }
 .ende-pille {
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--ok) 22%, transparent);
   color: var(--ok);
 }
@@ -271,7 +271,7 @@
   gap: var(--s1) var(--s3);
   padding: var(--s3);
   border: 1px solid var(--rule-stark);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   overflow-wrap: anywhere;
 }
 .ende-karten > li[data-nimm] {
@@ -320,7 +320,7 @@
   gap: var(--s2);
   padding: var(--s2) var(--s3);
   border-left: 2px solid var(--accent);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
   color: var(--muted);
 }
 .ende-rueck p,
@@ -332,7 +332,7 @@
 }
 .ende-formel > p {
   grid-column: 1 / -1;
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
   color: var(--muted);
 }
 .ende-fuss {

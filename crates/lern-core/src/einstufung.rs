@@ -121,6 +121,10 @@ pub struct EinstufungsAntwort {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub eingabe: Option<String>,
+    /// Learner flagged a right choice as guessed/uncertain: downgrades `gekonnt` to `unsicher`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub geraten: bool,
 }
 
 /// One typed answer as the checker saw it: `ergebnis` is `None` when it could not be read.
@@ -274,13 +278,17 @@ fn kandidaten(
         };
         let (optionen, richtig) = match &frage.antwort {
             Antwort::Auswahl(o) => (
-                o.iter()
-                    .enumerate()
-                    .map(|(index, x)| KartenOption {
-                        index,
-                        text: x.text.clone(),
-                    })
-                    .collect(),
+                // Daily shuffle like `karten.rs`, preserving file `index` for grading.
+                crate::frage::reihenfolge(
+                    &format!("aufgabe:{}#{}:{}", l.id, schritt.id, jetzt.date_naive()),
+                    o.len(),
+                )
+                .into_iter()
+                .map(|index| KartenOption {
+                    index,
+                    text: o[index].text.clone(),
+                })
+                .collect(),
                 (0..o.len()).filter(|&i| o[i].richtig).collect(),
             ),
             _ => (Vec::new(), Vec::new()),
@@ -549,7 +557,11 @@ pub(crate) fn urteil(
             .collect();
         let richtig: BTreeSet<usize> = f.richtig.iter().copied().collect();
         let e = if gewaehlt == richtig {
-            Einschaetzung::Gekonnt
+            if a.geraten {
+                Einschaetzung::Unsicher
+            } else {
+                Einschaetzung::Gekonnt
+            }
         } else {
             Einschaetzung::Fehlt
         };

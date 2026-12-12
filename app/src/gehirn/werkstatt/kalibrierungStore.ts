@@ -48,7 +48,7 @@ export interface LiveAbAnfrage {
   titel: string;
   aufgabe: string;
   kriterium: string;
-  modus: "admin" | "individuell";
+  modus: "admin" | "individuell" | "minitest";
   runde: number;
   gewinner_bisher?: string | null;
   bisherige_html?: string | null;

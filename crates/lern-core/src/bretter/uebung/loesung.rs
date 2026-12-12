@@ -15,7 +15,8 @@ use crate::bretter::plan::Lauf;
 use crate::bretter::protokoll::WbPlanSchritt;
 use crate::loesungsblatt::kern::{self, Wie};
 use crate::loesungsblatt::{
-    Abschnitt, AbschnittArt, Fassung, Herkunft, Inhalt, Loesungsblatt, Schicht, Sprache, Zeile,
+    Abschnitt, AbschnittArt, Fassung, Herkunft, Inhalt, Loesungsblatt, Schicht, Skript, Sprache,
+    Zeile,
 };
 use crate::{Id, Result, Vault};
 
@@ -28,12 +29,17 @@ pub(super) const AUFTRAG: &str = "Rechne danach jede gewählte Teilaufgabe ganz 
      {\"sprache\": \"de\" oder \"en\" (die Sprache des Blatts), \"abschnitte\": [{\"aufgabe\": \
      \"<Nummer auf dem Blatt>\", \"teil\": \"<Buchstabe, ohne Teilaufgaben weglassen>\", \"art\": \
      \"gegeben\" | \"gesucht\" | \"schritt\", \"titel\": \"<nur bei schritt, eine Zeile>\", \
-     \"zeilen\": [{\"art\": \"formel\", \"formel\": \"$…$\", \"schicht\": \"ansatz\"}, …]}]}\n\
+     \"zeilen\": [{\"art\": \"formel\", \"formel\": \"$…$\", \"schicht\": \"ansatz\", \"skript\": \
+     {\"quelle\": \"<PDF-Pfad>\", \"seite\": 12}}, …]}]}\n\
      Zeilen: `satz` mit `text`, `formel` mit genau einer `$…$`, `kette` mit `formeln` (2 bis 20), \
      `ergebnis` mit `formel` und `stufe` (`schluss` für den Schlusswert, sonst `zwischen`). Jede \
      Zeile hat `schicht`: `ansatz` (Gegeben, Gesucht, der Anfang), `zwischen` (Rechenschritte) \
-     oder `ergebnis` (Ergebnis). Jede Teilaufgabe endet mit genau einem `ergebnis` mit `stufe` \
-     `schluss`. Kurze Zeilen wie auf einem schönen Lösungsblatt, in der Notation, die unten steht, sonst in der des Skriptums. \
+     oder `ergebnis` (Ergebnis). Optionales `skript` (`{\"quelle\": \"<PDF-Pfad>\", \"seite\": <Zahl>}`) \
+     gehört an jede Formelzeile (`formel`, `kette`, `ergebnis`), die aus dem Skriptum statt vom \
+     Übungsblatt stammt (besonders im `gegeben`-Abschnitt), damit die App Quelle und Seite direkt \
+     anzeigt. Jede Teilaufgabe endet mit genau einem `ergebnis` mit `stufe` `schluss`. Kurze \
+     Zeilen wie auf einem schönen Lösungsblatt, in der Notation, die unten steht — die Notation \
+     des Prio-1-Hauptskriptums gilt 1:1 (z. B. `+ h.c.` nicht still anders umschreiben). \
      Er sieht die Lösung nicht: sie liegt verdeckt auf dem Blatt und wird Stufe für Stufe \
      aufgedeckt.";
 
@@ -62,6 +68,8 @@ struct RohZeile {
     #[serde(flatten)]
     inhalt: Inhalt,
     schicht: Schicht,
+    #[serde(default)]
+    skript: Option<Skript>,
 }
 
 /// The solution out of the tutor's answer: `None` when it has no block ```loesung (an old
@@ -104,7 +112,7 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
                     fassung: Fassung {
                         inhalt: z.inhalt,
                         herkunft: Herkunft::Vorbereitet,
-                        skript: None,
+                        skript: z.skript,
                     },
                     vorher: Vec::new(),
                     schicht: Some(z.schicht),

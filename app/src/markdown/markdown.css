@@ -3,7 +3,7 @@
   font-family: var(--lesefont);
   font-size: var(--lesetext);
   line-height: 1.6;
-  color: var(--text);
+  color: var(--ink);
   max-width: var(--zeile-max);
 }
 :root[data-lesemodus="an"] .lesetext {
@@ -59,21 +59,21 @@
 
 .lesetext blockquote {
   padding-left: var(--s4);
-  border-left: 1px solid var(--rand);
-  color: var(--gedaempft);
+  border-left: 1px solid var(--rule);
+  color: var(--muted);
 }
 
 .lesetext code {
   font-family: var(--mono);
   font-size: 0.875em;
-  background: var(--flaeche);
-  border-radius: var(--r1);
+  background: var(--sheet);
+  border-radius: var(--r-sm);
   padding: 0 var(--s1);
 }
 .lesetext pre {
-  background: var(--flaeche);
-  border: 1px solid var(--rand);
-  border-radius: var(--r2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
   padding: var(--s3) var(--s4);
   overflow-x: auto;
 }
@@ -84,7 +84,7 @@
 
 .lesetext hr {
   border: none;
-  border-top: 1px solid var(--rand);
+  border-top: 1px solid var(--rule);
   margin: var(--s6) 0;
 }
 
@@ -93,7 +93,7 @@
 }
 .lesetext th,
 .lesetext td {
-  border: 1px solid var(--rand);
+  border: 1px solid var(--rule);
   padding: var(--s1) var(--s3);
   text-align: left;
 }
@@ -102,12 +102,12 @@
 .lesetext a {
   color: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--gedaempft);
+  text-decoration-color: var(--muted);
   text-underline-offset: 3px;
   cursor: pointer;
 }
 .lesetext a:hover {
-  text-decoration-color: var(--text);
+  text-decoration-color: var(--ink);
 }
 .lesetext a.verweis {
   text-decoration-style: dotted;
@@ -116,7 +116,7 @@
 /* New term for the lesson player: `==Begriff==` and `\neu{…}` in formulas. */
 .neu {
   background: var(--neu);
-  border-radius: var(--r1);
+  border-radius: var(--r-sm);
 }
 .lesetext mark.neu {
   color: inherit;
@@ -135,5 +135,5 @@
 .lesetext .katex-error {
   font-family: var(--mono);
   font-size: 0.875em;
-  color: var(--gedaempft);
+  color: var(--muted);
 }

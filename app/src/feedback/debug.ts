@@ -64,5 +64,6 @@ export function sammleDebug(u: Umgebung = umgebung(), jetzt: Date = new Date()):
 export function mitDebug(text: string, info: Pick<DebugInfo, "zeilen">): string {
   if (info.zeilen.length === 0) return text;
   const liste = info.zeilen.map((z) => `- ${z.replace(/\r?\n/g, " ")}`).join("\n");
-  return `${text.trimEnd()}\n\n## Debug\n\n${liste}\n`;
+  const kopf = text.trimEnd();
+  return kopf ? `${kopf}\n\n## Debug\n\n${liste}\n` : `## Debug\n\n${liste}\n`;
 }

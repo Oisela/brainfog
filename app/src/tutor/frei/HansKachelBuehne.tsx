@@ -6,9 +6,10 @@ import { strukturBus } from "../strukturBus";
 import { hansKachelBus, type HansKachelEintrag, type HansKachelStand, type KachelZeigerPunkt } from "./hansKachelBus";
 import "./hans-leiste.css";
 
-const HOEHE_KEY = "lern.hansKachelHoehe";
-const STANDARD_HOEHE = 62;
-const MIN_HOEHE = 28;
+const HOEHE_KEY = "lern.hansKachelHoehe.v2";
+/** Default Tafel height: ~1/3 of the Tutor column so ~2/3 remain for the chat (KT1830). */
+const STANDARD_HOEHE = 34;
+const MIN_HOEHE = 22;
 const MAX_HOEHE = 82;
 
 function ladeHoehe(): number {
@@ -331,6 +332,7 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
   const aktiveLektion = strukturStand.modus === "lektion" || strukturStand.modus === "mindmap";
   const aktiveUebung = strukturStand.modus === "uebung" || strukturStand.modus === "uebung_mindmap";
   const strukturAktiv = aktiveLektion || aktiveUebung;
+  const istEchtesBrett = kontext === "tutor" && Boolean(strukturStand.brettId);
   const kontextLabel =
     stand.kontextLabel ?? (kontext === "tutor" && strukturAktiv ? (aktiveLektion ? "Lektion" : "Übung") : undefined);
 
@@ -341,8 +343,11 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
   const flaecheRef = useRef<HTMLDivElement>(null);
   const zieht = useRef(false);
 
-  const akt = stand.kacheln[stand.index] ?? stand.kacheln[0];
-  const gesamt = stand.kacheln.length;
+  // #1894: in a real Vault lesson/exercise, never fall back to hardcoded Optik demo tiles.
+  const sichtbareKacheln = istEchtesBrett ? stand.kacheln.filter((k) => k.art === "html") : stand.kacheln;
+  const gesamt = sichtbareKacheln.length;
+  const sicherIndex = gesamt > 0 ? Math.max(0, Math.min(gesamt - 1, stand.index)) : 0;
+  const akt = gesamt > 0 ? (sichtbareKacheln[sicherIndex] ?? sichtbareKacheln[0]) : null;
   const zeigerListe = akt?.zeiger ?? [];
   const aktZeiger =
     stand.zeigerSchritt !== null && zeigerListe[stand.zeigerSchritt] ? zeigerListe[stand.zeigerSchritt] : null;
@@ -396,7 +401,7 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
     };
   }, []);
 
-  if (!akt) return null;
+  if (!akt && !istEchtesBrett) return null;
 
   return (
     <section
@@ -410,12 +415,14 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
         <div className="hans-kachel-kopf-oben">
           <div className="hans-kachel-titelgruppe">
             {kontextLabel && <span className="hans-kachel-kontext">{kontextLabel}</span>}
-            <span className="hans-kachel-zaehler">
-              {stand.index + 1} / {gesamt}
-            </span>
+            {akt && (
+              <span className="hans-kachel-zaehler">
+                {sicherIndex + 1} / {gesamt}
+              </span>
+            )}
           </div>
           <div className="hans-kachel-aktionen">
-            {aktZeiger && (
+            {akt && aktZeiger && (
               <button
                 type="button"
                 className="hans-kachel-pill aktiv"
@@ -425,7 +432,7 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
                 ■ Stop
               </button>
             )}
-            {kontext === "tutor" && aktiveLektion && (
+            {akt && kontext === "tutor" && aktiveLektion && (
               <button
                 type="button"
                 className={`hans-kachel-pill${uebernommenHinweis ? " aktiv" : ""}`}
@@ -453,26 +460,30 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
                 {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}
               </button>
             )}
-            <button
-              type="button"
-              className="hans-kachel-mini"
-              aria-label="Vorherige Kachel"
-              title="Zurück"
-              disabled={stand.index <= 0}
-              onClick={() => hansKachelBus.waehle(stand.index - 1, kontext)}
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className="hans-kachel-mini"
-              aria-label="Nächste Kachel"
-              title="Weiter"
-              disabled={stand.index >= gesamt - 1}
-              onClick={() => hansKachelBus.waehle(stand.index + 1, kontext)}
-            >
-              ›
-            </button>
+            {akt && (
+              <>
+                <button
+                  type="button"
+                  className="hans-kachel-mini"
+                  aria-label="Vorherige Kachel"
+                  title="Zurück"
+                  disabled={sicherIndex <= 0}
+                  onClick={() => hansKachelBus.waehle(sicherIndex - 1, kontext)}
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  className="hans-kachel-mini"
+                  aria-label="Nächste Kachel"
+                  title="Weiter"
+                  disabled={sicherIndex >= gesamt - 1}
+                  onClick={() => hansKachelBus.waehle(sicherIndex + 1, kontext)}
+                >
+                  ›
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="hans-kachel-mini"
@@ -484,38 +495,46 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
             </button>
           </div>
         </div>
-        <strong className="hans-kachel-titel" title={akt.titel}>
-          {akt.titel}
+        <strong className="hans-kachel-titel" title={akt?.titel ?? "Tafel"}>
+          {akt?.titel ?? "Tafel"}
         </strong>
       </header>
 
       <div className="hans-kachel-mitte">
         <div className="hans-kachel-flaeche" ref={flaecheRef}>
-          <TafelKachelInhalt
-            kachel={akt}
-            g5Trigger={stand.g5Trigger}
-            initialWahl={mcWahlen[akt.id] ?? null}
-            onWahl={(id) => setMcWahlen((p) => ({ ...p, [akt.id]: id }))}
-          />
+          {akt ? (
+            <TafelKachelInhalt
+              kachel={akt}
+              g5Trigger={stand.g5Trigger}
+              initialWahl={mcWahlen[akt.id] ?? null}
+              onWahl={(id) => setMcWahlen((p) => ({ ...p, [akt.id]: id }))}
+            />
+          ) : (
+            <p className="hans-kachel-leer" data-testid="hans-kachel-leer">
+              Noch keine Tafel-Skizze — frag den Tutor!
+            </p>
+          )}
         </div>
 
-        <nav className="hans-kachel-punkte" aria-label="Kacheln wechseln">
-          {stand.kacheln.map((k, idx) => {
-            const aktiv = idx === stand.index;
-            const istLoesung = k.art === "loesung";
-            return (
-              <button
-                key={k.id}
-                type="button"
-                className={`hans-kachel-punkt${aktiv ? " aktiv" : ""}${istLoesung ? " loesung" : ""}`}
-                aria-label={`Kachel ${idx + 1}: ${k.kurz}`}
-                aria-current={aktiv ? "step" : undefined}
-                title={`${idx + 1}. ${k.kurz}`}
-                onClick={() => hansKachelBus.waehle(idx, kontext)}
-              />
-            );
-          })}
-        </nav>
+        {gesamt > 0 && (
+          <nav className="hans-kachel-punkte" aria-label="Kacheln wechseln">
+            {sichtbareKacheln.map((k, idx) => {
+              const aktiv = idx === sicherIndex;
+              const istLoesung = k.art === "loesung";
+              return (
+                <button
+                  key={k.id}
+                  type="button"
+                  className={`hans-kachel-punkt${aktiv ? " aktiv" : ""}${istLoesung ? " loesung" : ""}`}
+                  aria-label={`Kachel ${idx + 1}: ${k.kurz}`}
+                  aria-current={aktiv ? "step" : undefined}
+                  title={`${idx + 1}. ${k.kurz}`}
+                  onClick={() => hansKachelBus.waehle(idx, kontext)}
+                />
+              );
+            })}
+          </nav>
+        )}
       </div>
 
       {aktZeiger && (

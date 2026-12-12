@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import type { Befehl } from "../applet/protokoll";
 import { usePdfAusschnitt } from "../brett/AusschnittKarte";
 import {
   loesungsblattAufdecken,
@@ -8,21 +9,30 @@ import {
   loesungsblattNotizAendern,
   tauriBrettApi,
 } from "../brett/api";
-import { BlattInhalt, type BlattZeile, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
+import { chat } from "../brett/chat";
+import { KACHEL_FAHREN } from "../brett/geometrie";
+import { ProbeLaeufer, TafelKarte } from "../brett/kacheln/Erklaer";
+import { abschnitteFuerAufgabe, BlattInhalt, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
 import { Text } from "../brett/karten";
-import { lektionFenster, usePlanStand } from "../brett/lektion";
-import { pdfLeiste } from "../brett/pdf-leiste";
+import { abspiel, abonniereDran, lektionApi, lektionFenster, plan as brettPlan, planDran, planWeiter, usePlanStand } from "../brett/lektion";
+import { pdfLeiste, zeigeBlockQuelle } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
-import { uebungFrage } from "../brett/uebung";
+import { ansatzStand, HILFE_STUFEN, uebungFrage } from "../brett/uebung";
+import { wechsleBuehnePdfSeite } from "../buehne/lokal";
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
+import type { ErklaerAbschnitt } from "../../../typen/ErklaerAbschnitt";
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
+import type { Quelle } from "../../../typen/Quelle";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
+import { abschlussBus } from "../gehirn/abschlussBus";
 import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
 import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
+import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus, type StrukturStand, type UebernommeneKachel } from "./strukturBus";
 import { UebersichtsWhiteboard, type WbKachelItem, type WbKante } from "./UebersichtsWhiteboard";
 import "../gehirn/werkstatt/cortex-werkstatt.css";
@@ -36,6 +46,8 @@ interface LektionKachelDef {
   varianteId?: string;
   parameter?: number;
   tafelIndex: number;
+  brettEl?: BrettLiegend;
+  tafelZiel?: string;
 }
 
 interface LektionKapitelSpalte {
@@ -169,8 +181,8 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
   },
   {
     nr: 5,
-    kurz: "5 · Prüfen & G5",
-    titel: "Spalte 5: Aktiver Check & Wissens-Knoten (G5)",
+    kurz: "5 · Prüfen & Merken",
+    titel: "Spalte 5: Aktiver Check & Wissens-Knoten",
     kacheln: [
       {
         id: "k5-1",
@@ -188,8 +200,8 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
       },
       {
         id: "k5-3",
-        titel: "5.3 Merken · Brewster-Winkel (G5-Verknüpfung)",
-        erklaerung: "Erst am Abschluss der Lektion wird der Kern im G5-Gehirn verknüpft.",
+        titel: "5.3 Merken · Brewster-Winkel (Im Gehirn verknüpfen)",
+        erklaerung: "Erst am Abschluss der Lektion wird der Kern im Gehirn verknüpft.",
         vorlageKey: "merken",
         tafelIndex: 3,
       },
@@ -207,6 +219,8 @@ interface UebungTheorieKachel {
   varianteId?: string;
   parameter?: number;
   tafelIndex: number;
+  brettEl?: BrettLiegend;
+  tafelZiel?: string;
 }
 
 const UEBUNG_THEORIE_KACHELN: readonly UebungTheorieKachel[] = [
@@ -249,7 +263,7 @@ interface UebungAufgabeBlatt {
   kurz: string;
   titel: string;
   angabe: string;
-  ausschnitt: { quelle: string; seite: number; bereich: Bereich };
+  ausschnitt?: { quelle: string; seite: number; bereich: Bereich };
   hilfen: readonly [string, string, string];
   tafelIndex: number;
   blatt: Loesungsblatt;
@@ -554,16 +568,35 @@ const SCHICHT_LABEL: Record<"ansatz" | "zwischen" | "ergebnis", string> = {
   ergebnis: "Ergebnis",
 };
 
+function alleZeilenAufgedeckt(
+  basis: Loesungsblatt,
+  extraNotizen: readonly { id: string; anker: { zeile: string }; text: string }[] = [],
+): Loesungsblatt {
+  return {
+    ...basis,
+    abschnitte: basis.abschnitte.map((a) => ({
+      ...a,
+      zeilen: a.zeilen.map((z) => (z.verdeckt ? { ...z, verdeckt: false } : z)),
+    })),
+    notizen: [...(basis.notizen ?? []), ...extraNotizen],
+  };
+}
+
 function blattMitStufe(
   basis: Loesungsblatt,
   offeneStufe: number,
   extraNotizen: readonly { id: string; anker: { zeile: string }; text: string }[] = [],
+  nurVaultStand = false,
 ): { blatt: Loesungsblatt; naechste: BlattZeile | null } {
   let naechste: BlattZeile | null = null;
   const abschnitte = basis.abschnitte.map((a) => ({
     ...a,
     zeilen: a.zeilen.map((z) => {
       if (!z.verdeckt) return z;
+      if (nurVaultStand) {
+        if (!naechste) naechste = z;
+        return z;
+      }
       const bedarf = z.schicht ? SCHICHT_STUFE[z.schicht] : 1;
       const bleibtVerdeckt = offeneStufe < bedarf;
       if (bleibtVerdeckt && !naechste) naechste = z;
@@ -690,99 +723,605 @@ const LIVE_VORLAGEN = [
   "abfrage-sortieren",
 ] as const;
 
-type VaultLoesungsblattEintrag = { kachelId: string; aufgabe?: string; blatt: Loesungsblatt };
+type VaultLoesungsblattEintrag = {
+  kachelId: string;
+  aufgabe?: string;
+  titel?: string;
+  angabe?: string;
+  ausschnitte?: ReadonlyArray<{ quelle: string; seite: number; bereich: Bereich }>;
+  blatt: Loesungsblatt;
+};
 
-function kapitelAusPlan(plan: PlanStand | null, brettStand: BrettStand | null): readonly LektionKapitelSpalte[] {
-  if (!plan || plan.ablauf !== "lektion" || plan.schritte.length === 0) return LEKTION_KAPITEL;
-  const textNachId = new Map(
-    (brettStand?.elemente ?? [])
-      .filter((e): e is Extract<BrettStand["elemente"][number], { art: "text" }> => e.art === "text")
-      .map((e) => [e.id, e.text]),
-  );
+/** Renders a real Tutor-built board element (`tafel` / `erklaer` / `formel` / `rechnung` / `text` / `ausschnitt`) inside StrukturArbeitsflaeche (KT1830). */
+function EchteBrettKachel({ el, tafelZiel }: { el?: BrettLiegend; tafelZiel?: string }) {
+  const ziel = el?.art === "tafel" ? el.ziel : tafelZiel;
+  if (ziel) {
+    return <TafelKarte el={{ id: el?.id ?? ziel, ziel }} style={{ position: "relative", width: "100%", height: "460px" }} />;
+  }
+  if (!el) return null;
+  if (el.art === "ausschnitt") {
+    return <UebungPdfAusschnitt ausschnitt={{ quelle: el.quelle, seite: el.seite, bereich: el.bereich }} ersatz={el.text} />;
+  }
+  if (el.art === "formel") {
+    const zeilen = el.zeilen?.length ? el.zeilen.map((z) => z.formel) : el.formel ? [el.formel] : [];
+    return (
+      <div className="sf-echte-kachel-text" data-id={el.id}>
+        {zeilen.map((f, i) => (
+          <div key={i}>
+            <Text text={f} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (el.art === "rechnung") {
+    return (
+      <div className="sf-echte-kachel-text" data-id={el.id}>
+        {el.titel && <strong><Text text={el.titel} /></strong>}
+        {el.zeilen.map((z, i) => (
+          <div key={i}>
+            <Text text={`${z.links} ${z.zeichen ?? "="} ${z.rechts}`.trim()} />
+            {z.warum && <span className="sf-meta"> · {z.warum}</span>}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const text = elementKurztext(el);
+  if (text) {
+    return (
+      <div className="sf-echte-kachel-text" data-id={el.id}>
+        <Text text={text} />
+      </div>
+    );
+  }
+  return null;
+}
+
+function elementKurztext(el: BrettStand["elemente"][number]): string | null {
+  if (el.art === "text") return el.text;
+  if (el.art === "formel") return el.formel ?? el.zeilen?.map((z) => z.formel).join(" ; ") ?? null;
+  if (el.art === "rechnung")
+    return el.titel ?? (el.zeilen.map((z) => `${z.links} ${z.zeichen ?? "="} ${z.rechts}`.trim()).join(" → ") || null);
+  if (el.art === "ausschnitt") return el.text;
+  return null;
+}
+
+const IST_LOESUNGSBLATT = (el: BrettLiegend) => (el.art as string) === "loesungsblatt";
+
+const PLAN_TAG_RE = /\[(?:einstieg|kern|vertiefung|bild|beispiel|selbst|probe|kapitel)\]\s*/gi;
+
+function bereinigePlanText(text: string): string {
+  return text.replace(PLAN_TAG_RE, "").replace(/\s{2,}/g, " ").trim();
+}
+
+function ohneNummerPrefix(text: string): string {
+  return bereinigePlanText(text).replace(/^\d+(?:\.\d+)?\.?\s+/, "").trim().toLowerCase();
+}
+
+function zeigeKachelErklaerung(titel: string, erklaerung: string): boolean {
+  const sauber = bereinigePlanText(erklaerung);
+  if (!sauber) return false;
+  return ohneNummerPrefix(sauber) !== ohneNummerPrefix(titel);
+}
+
+function quelleAusWert(roh: unknown): Quelle | null {
+  if (!roh || typeof roh !== "object") return null;
+  const q = roh as Quelle;
+  if (typeof q.seite !== "number" || !Number.isInteger(q.seite) || q.seite <= 0) return null;
+  return {
+    ...(typeof q.datei === "string" && q.datei ? { datei: q.datei } : {}),
+    ...(typeof q.pdf === "string" && q.pdf ? { pdf: q.pdf } : {}),
+    seite: q.seite,
+    ...(typeof q.abschnitt === "string" && q.abschnitt ? { abschnitt: q.abschnitt } : {}),
+  };
+}
+
+function quelleFuerKapitel(
+  zielIdx: number,
+  plan: PlanStand | null,
+  brettVerlauf: readonly Record<string, unknown>[],
+  brettStand: BrettStand | null,
+): Quelle | null {
+  const schritt = plan?.schritte[zielIdx];
+  const wegQuelle = quelleAusWert(schritt?.weg?.quelle);
+  if (wegQuelle) return wegQuelle;
+  for (const ev of brettVerlauf) {
+    if (ev.art === "wb_schritt" && ev.schritt === zielIdx) {
+      const q = quelleAusWert(ev.quelle);
+      if (q) return q;
+    }
+  }
+  const kachelIds = new Set(schritt?.kacheln ?? []);
+  if (kachelIds.size > 0) {
+    for (const el of brettStand?.elemente ?? []) {
+      if (el.art === "ausschnitt" && kachelIds.has(el.id) && el.seite > 0) {
+        return { pdf: el.quelle, seite: el.seite };
+      }
+    }
+  }
+  for (let i = brettVerlauf.length - 1; i >= 0; i--) {
+    const ev = brettVerlauf[i];
+    if (ev.art === "wb_plan" && Array.isArray(ev.quellen)) {
+      const q = quelleAusWert(ev.quellen[zielIdx]);
+      if (q) return q;
+    }
+  }
+  return null;
+}
+
+function kapitelAusPlan(
+  plan: PlanStand | null,
+  brettStand: BrettStand | null,
+  brettVerlauf: readonly Record<string, unknown>[],
+  abschnitte: readonly ErklaerAbschnitt[],
+  hatEchtesBrett: boolean,
+  fallbackTitel: string,
+  ausUebungEingeschoben = false,
+): readonly LektionKapitelSpalte[] {
+  const sauberFallback = bereinigePlanText(fallbackTitel) || fallbackTitel;
+  if (!plan || plan.ablauf !== "lektion" || plan.schritte.length === 0) {
+    if (!hatEchtesBrett) return LEKTION_KAPITEL;
+    const istUebungEinschub = plan?.ablauf === "uebung" || ausUebungEingeschoben;
+    const tafeln = (brettStand?.elemente ?? []).filter(
+      (e) => !IST_LOESUNGSBLATT(e) && (!istUebungEinschub || e.art !== "ausschnitt"),
+    );
+    const kacheln: LektionKachelDef[] = tafeln.map((el, i) => {
+      const kurz = bereinigePlanText(elementKurztext(el) ?? "") || sauberFallback;
+      return {
+        id: el.id,
+        titel: `1.${i + 1} ${kurz}`,
+        erklaerung: "",
+        vorlageKey: "echt",
+        tafelIndex: i % 5,
+        brettEl: el,
+        tafelZiel: el.art === "tafel" ? el.ziel : undefined,
+      };
+    });
+    const geseheneTafeln = new Set(kacheln.map((k) => k.tafelZiel).filter((t): t is string => Boolean(t)));
+    for (const ab of abschnitte) {
+      if (geseheneTafeln.has(ab.tafel)) continue;
+      geseheneTafeln.add(ab.tafel);
+      const titel = bereinigePlanText(plan?.schritte?.[ab.punkt]?.titel ?? "") || sauberFallback;
+      kacheln.push({
+        id: `ab-ein-${ab.punkt}-${ab.tafel}`,
+        titel: `1.${kacheln.length + 1} ${titel}`,
+        erklaerung: "",
+        vorlageKey: "echt",
+        tafelIndex: kacheln.length % 5,
+        tafelZiel: ab.tafel,
+      });
+    }
+    if (kacheln.length > 0) {
+      return [
+        {
+          nr: 1,
+          kurz: `1 · ${sauberFallback}`,
+          titel: `Spalte 1: ${sauberFallback}`,
+          kacheln,
+        },
+      ];
+    }
+    if (istUebungEinschub) {
+      const theorieThemen = (plan?.theorie ?? []).map((p) => bereinigePlanText(p.titel)).filter(Boolean);
+      const startKacheln: LektionKachelDef[] =
+        theorieThemen.length > 0
+          ? theorieThemen.map((thema, i) => ({
+              id: `einschub-th-${i + 1}`,
+              titel: `1.${i + 1} ${thema}`,
+              erklaerung: "Wähle eine Lektion aus deinen Quellen oder fordere die Theorie direkt beim Tutor an.",
+              vorlageKey: "lektion-starten",
+              tafelIndex: i % 5,
+            }))
+          : [
+              {
+                id: "einschub-start",
+                titel: `1.1 Lektion zu ${sauberFallback}`,
+                erklaerung: "Starte eine echte Lektion aus deinen Quellen oder fordere direkt eine Theorie-Kachel beim Tutor an.",
+                vorlageKey: "lektion-starten",
+                tafelIndex: 0,
+              },
+            ];
+      return [
+        {
+          nr: 1,
+          kurz: `1 · ${sauberFallback}`,
+          titel: `Eingeschobene Lektion: ${sauberFallback}`,
+          kacheln: startKacheln,
+        },
+      ];
+    }
+    return [
+      {
+        nr: 1,
+        kurz: `1 · ${sauberFallback}`,
+        titel: `Spalte 1: ${sauberFallback}`,
+        kacheln: [
+          {
+            id: "plan-laden",
+            titel: `1.1 ${sauberFallback}`,
+            erklaerung: "Lektions-Schritte werden aus dem Vault geladen …",
+            vorlageKey: "laden",
+            tafelIndex: 0,
+          },
+        ],
+      },
+    ];
+  }
+  const elNachId = new Map<string, BrettLiegend>();
+  const elNachTafel = new Map<string, BrettLiegend>();
+  for (const e of brettStand?.elemente ?? []) {
+    elNachId.set(e.id, e);
+    if (e.art === "tafel") elNachTafel.set(e.ziel, e);
+  }
+  const nebenNachSchritt = new Map<number, string[]>();
+  for (const ev of brettVerlauf) {
+    if (ev.art !== "wb_nebenkachel" || typeof ev.kachel !== "string") continue;
+    const s = typeof ev.schritt === "number" ? ev.schritt : 0;
+    const liste = nebenNachSchritt.get(s) ?? [];
+    if (!liste.includes(ev.kachel)) liste.push(ev.kachel);
+    nebenNachSchritt.set(s, liste);
+  }
+  const verwendet = new Set<string>();
+  const zugeordnet = plan.schritte.map((schritt, idx) => {
+    const schrittTitel = bereinigePlanText(schritt.titel) || schritt.titel;
+    const kacheln: LektionKachelDef[] = [];
+    const fuegeElHinzu = (el: BrettLiegend, titelFallback: string) => {
+      if (IST_LOESUNGSBLATT(el) || verwendet.has(el.id)) return;
+      verwendet.add(el.id);
+      const sauber = bereinigePlanText(titelFallback) || sauberFallback;
+      kacheln.push({
+        id: el.id,
+        titel: `${idx + 1}.${kacheln.length + 1} ${sauber}`,
+        erklaerung: "",
+        vorlageKey: "echt",
+        tafelIndex: (idx + kacheln.length) % 5,
+        brettEl: el,
+        tafelZiel: el.art === "tafel" ? el.ziel : undefined,
+      });
+    };
+    for (const id of schritt.kacheln ?? []) {
+      const el = elNachId.get(id);
+      if (el) fuegeElHinzu(el, schrittTitel);
+    }
+    for (const id of nebenNachSchritt.get(idx) ?? []) {
+      const el = elNachId.get(id);
+      if (el) fuegeElHinzu(el, schrittTitel);
+    }
+    const ab = abschnitte.find((a) => a.punkt === idx);
+    if (ab) {
+      const el = elNachTafel.get(ab.tafel);
+      if (el) {
+        fuegeElHinzu(el, schrittTitel);
+      } else if (!kacheln.some((k) => k.tafelZiel === ab.tafel)) {
+        kacheln.push({
+          id: `ab-${idx + 1}-${ab.tafel}`,
+          titel: `${idx + 1}.${kacheln.length + 1} ${schrittTitel}`,
+          erklaerung: "",
+          vorlageKey: "echt",
+          tafelIndex: idx % 5,
+          tafelZiel: ab.tafel,
+        });
+      }
+    }
+    return kacheln;
+  });
+  // Attach any live tutor `tafel` tiles laid on the board without a plan step link to the active chapter.
+  const aktIdx = Math.max(0, plan.schritte.findIndex((s) => s.stand === "aktuell"));
+  for (const el of brettStand?.elemente ?? []) {
+    if (el.art !== "tafel" || verwendet.has(el.id)) continue;
+    verwendet.add(el.id);
+    const zielListe = zugeordnet[aktIdx];
+    const aktTitel = bereinigePlanText(plan.schritte[aktIdx]?.titel ?? "") || sauberFallback;
+    zielListe.push({
+      id: el.id,
+      titel: `${aktIdx + 1}.${zielListe.length + 1} ${aktTitel}`,
+      erklaerung: "",
+      vorlageKey: "echt",
+      tafelIndex: aktIdx % 5,
+      brettEl: el,
+      tafelZiel: el.ziel,
+    });
+  }
   return plan.schritte.map((schritt, idx) => {
+    const schrittTitel = bereinigePlanText(schritt.titel) || schritt.titel;
     const basis: LektionKachelDef[] =
-      schritt.teile.length > 0
-        ? schritt.teile.map((teil, tIdx) => ({
-            id: `plan-${idx + 1}-${tIdx + 1}`,
-            titel: `${idx + 1}.${tIdx + 1} ${teil.titel}`,
-            erklaerung: teil.titel,
-            vorlageKey: LIVE_VORLAGEN[(idx * 3 + tIdx) % LIVE_VORLAGEN.length],
-            tafelIndex: (idx + tIdx) % 5,
-          }))
-        : [
-            {
-              id: `plan-${idx + 1}-1`,
-              titel: `${idx + 1}.1 ${schritt.titel}`,
-              erklaerung:
-                schritt.kacheln?.map((id) => textNachId.get(id)).find((t): t is string => Boolean(t)) ?? schritt.titel,
-              vorlageKey: LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
-              tafelIndex: idx % 5,
-            },
-          ];
+      zugeordnet[idx].length > 0
+        ? zugeordnet[idx]
+        : schritt.teile.length > 0
+          ? schritt.teile.map((teil, tIdx) => {
+              const teilTitel = bereinigePlanText(teil.titel) || teil.titel;
+              return {
+                id: `plan-${idx + 1}-${tIdx + 1}`,
+                titel: `${idx + 1}.${tIdx + 1} ${teilTitel}`,
+                erklaerung: "",
+                vorlageKey: hatEchtesBrett ? "offen" : LIVE_VORLAGEN[(idx * 3 + tIdx) % LIVE_VORLAGEN.length],
+                tafelIndex: (idx + tIdx) % 5,
+              };
+            })
+          : [
+              {
+                id: `plan-${idx + 1}-1`,
+                titel: `${idx + 1}.1 ${schrittTitel}`,
+                erklaerung: "",
+                vorlageKey: hatEchtesBrett ? "offen" : LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
+                tafelIndex: idx % 5,
+              },
+            ];
     if (idx === plan.schritte.length - 1) {
       basis.push({
         id: `plan-${idx + 1}-merken`,
-        titel: `${idx + 1}.${basis.length + 1} Merken · ${brettStand?.titel ?? schritt.titel} (G5-Verknüpfung)`,
-        erklaerung: "Kern der Lektion im G5-Gehirn verknüpfen.",
+        titel: `${idx + 1}.${basis.length + 1} Merken · ${bereinigePlanText(brettStand?.titel ?? schrittTitel)} (Im Gehirn verknüpfen)`,
+        erklaerung: "Kern der Lektion im Gehirn verknüpfen.",
         vorlageKey: "merken",
         tafelIndex: 3,
       });
     }
     return {
       nr: idx + 1,
-      kurz: `${idx + 1} · ${schritt.titel}`,
-      titel: `Spalte ${idx + 1}: ${schritt.titel}`,
+      kurz: `${idx + 1} · ${schrittTitel}`,
+      titel: `Spalte ${idx + 1}: ${schrittTitel}`,
       kacheln: basis,
     };
   });
 }
 
-function theorieAusPlan(plan: PlanStand | null): readonly UebungTheorieKachel[] {
-  if (!plan?.theorie || plan.theorie.length === 0) return UEBUNG_THEORIE_KACHELN;
-  return plan.theorie.map((p, idx) => ({
-    id: `plan-th-${idx + 1}`,
-    titel: `${idx + 1}. ${p.titel}`,
-    badge: p.stand === "besucht" ? "Sitzt · kurz" : "Lücke · vertieft",
-    badgeArt: p.stand === "besucht" ? "ok" : "warn",
-    erklaerung: p.titel,
-    vorlageKey: LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
-    tafelIndex: idx % 5,
-  }));
+function theorieAusPlan(
+  plan: PlanStand | null,
+  brettStand: BrettStand | null,
+  brettVerlauf: readonly Record<string, unknown>[],
+  abschnitte: readonly ErklaerAbschnitt[],
+  hatEchtesBrett: boolean,
+  fallbackTitel: string,
+): readonly UebungTheorieKachel[] {
+  const sauberFallback = bereinigePlanText(fallbackTitel) || fallbackTitel;
+  if (!hatEchtesBrett) {
+    if (!plan?.theorie || plan.theorie.length === 0) return UEBUNG_THEORIE_KACHELN;
+    return plan.theorie.map((p, idx) => {
+      const titel = bereinigePlanText(p.titel) || p.titel;
+      return {
+        id: `plan-th-${idx + 1}`,
+        titel: `${idx + 1}. ${titel}`,
+        badge: p.stand === "besucht" ? "Sitzt · kurz" : "Lücke · vertieft",
+        badgeArt: p.stand === "besucht" ? "ok" : "warn",
+        erklaerung: "",
+        vorlageKey: LIVE_VORLAGEN[idx % LIVE_VORLAGEN.length],
+        tafelIndex: idx % 5,
+      };
+    });
+  }
+  // Real Vault exercise: NEVER fall back to LIVE_VORLAGEN (Optik demos). Render real board/theory tiles only.
+  const elNachId = new Map<string, BrettLiegend>();
+  const elNachTafel = new Map<string, BrettLiegend>();
+  for (const e of brettStand?.elemente ?? []) {
+    elNachId.set(e.id, e);
+    if (e.art === "tafel") elNachTafel.set(e.ziel, e);
+  }
+  const ergebnis: UebungTheorieKachel[] = [];
+  const gesehenIds = new Set<string>();
+  const gesehenTafeln = new Set<string>();
+  const fuegeElHinzu = (el: BrettLiegend, titel: string, badge: string, badgeArt: "ok" | "warn") => {
+    if (IST_LOESUNGSBLATT(el) || gesehenIds.has(el.id)) return;
+    if (el.art === "tafel" && gesehenTafeln.has(el.ziel)) return;
+    gesehenIds.add(el.id);
+    if (el.art === "tafel") gesehenTafeln.add(el.ziel);
+    ergebnis.push({
+      id: el.id,
+      titel: bereinigePlanText(titel) || titel,
+      badge,
+      badgeArt,
+      erklaerung: "",
+      vorlageKey: "echt",
+      tafelIndex: ergebnis.length % 5,
+      brettEl: el,
+      tafelZiel: el.art === "tafel" ? el.ziel : undefined,
+    });
+  };
+  for (const ev of brettVerlauf) {
+    if (ev.art !== "wb_nebenkachel" || typeof ev.kachel !== "string") continue;
+    const el = elNachId.get(ev.kachel);
+    if (!el) continue;
+    const sIdx = typeof ev.schritt === "number" ? ev.schritt : 0;
+    const titel =
+      (typeof ev.text === "string" && bereinigePlanText(ev.text)) ||
+      bereinigePlanText(plan?.theorie?.[ergebnis.length]?.titel ?? "") ||
+      bereinigePlanText(plan?.schritte?.[sIdx]?.titel ?? "") ||
+      `Theorie ${ergebnis.length + 1}`;
+    const nummer = typeof ev.nummer === "string" ? ev.nummer : `Theorie ${ergebnis.length + 1}`;
+    fuegeElHinzu(el, titel, nummer, "ok");
+  }
+  for (const el of brettStand?.elemente ?? []) {
+    if (el.art !== "tafel") continue;
+    const titel = bereinigePlanText(plan?.theorie?.[ergebnis.length]?.titel ?? "") || `Theorie-Kachel ${ergebnis.length + 1}`;
+    fuegeElHinzu(el, titel, "Theorie", "ok");
+  }
+  for (const ab of abschnitte) {
+    if (gesehenTafeln.has(ab.tafel)) continue;
+    const el = elNachTafel.get(ab.tafel);
+    const titel = bereinigePlanText(plan?.schritte?.[ab.punkt]?.titel ?? "") || `Theorie ${ab.punkt + 1}`;
+    if (el) {
+      fuegeElHinzu(el, titel, "Vorbereitet", "ok");
+    } else {
+      gesehenTafeln.add(ab.tafel);
+      ergebnis.push({
+        id: `ab-th-${ab.punkt}-${ab.tafel}`,
+        titel,
+        badge: "Vorbereitet",
+        badgeArt: "ok",
+        erklaerung: "",
+        vorlageKey: "echt",
+        tafelIndex: ergebnis.length % 5,
+        tafelZiel: ab.tafel,
+      });
+    }
+  }
+  for (const [idx, p] of (plan?.theorie ?? []).entries()) {
+    const pTitel = bereinigePlanText(p.titel) || p.titel;
+    const gefunden = (p.kacheln ?? []).map((id) => elNachId.get(id)).filter((e): e is BrettLiegend => Boolean(e));
+    if (gefunden.length > 0) {
+      for (const el of gefunden) {
+        fuegeElHinzu(el, `${idx + 1}. ${pTitel}`, p.stand === "besucht" ? "Sitzt · kurz" : "Lücke · vertieft", p.stand === "besucht" ? "ok" : "warn");
+      }
+    } else if (ergebnis.length === 0) {
+      ergebnis.push({
+        id: `plan-th-${idx + 1}`,
+        titel: `${idx + 1}. ${pTitel}`,
+        badge: p.stand === "besucht" ? "Sitzt · kurz" : "Auf Abruf",
+        badgeArt: p.stand === "besucht" ? "ok" : "warn",
+        erklaerung: "Sag dem Tutor rechts, was noch unklar ist — er baut dir hier die passende Theorie-Kachel.",
+        vorlageKey: "theorie-anfordern",
+        tafelIndex: idx % 5,
+      });
+    }
+  }
+  if (ergebnis.length > 0) return ergebnis;
+  return [
+    {
+      id: "plan-th-anfordern",
+      titel: `Theorie zu ${sauberFallback}`,
+      badge: "Auf Abruf",
+      badgeArt: "ok",
+      erklaerung: "Noch keine Theorie-Kachel gebaut — sag dem Tutor rechts, was unklar ist, oder fordere sie hier an.",
+      vorlageKey: "theorie-anfordern",
+      tafelIndex: 0,
+    },
+  ];
 }
 
 function aufgabenAusVault(
   blaetter: readonly VaultLoesungsblattEintrag[],
   brettStand: BrettStand | null,
+  plan: PlanStand | null,
+  hatEchtesBrett: boolean,
+  fallbackTitel: string,
 ): readonly UebungAufgabeBlatt[] {
-  if (blaetter.length === 0) return UEBUNG_LOESUNGSBLAETTER;
   const ausschnitte = (brettStand?.elemente ?? []).filter(
     (e): e is Extract<BrettStand["elemente"][number], { art: "ausschnitt" }> => e.art === "ausschnitt",
   );
-  return blaetter.map((eintrag, idx) => {
-    const ersteZeile = eintrag.blatt.abschnitte
-      .flatMap((a) => a.zeilen)
-      .find((z): z is Extract<BlattZeile, { art: "satz" }> => z.art === "satz");
-    const a = ausschnitte[idx] ?? ausschnitte[0];
-    return {
-      id: eintrag.aufgabe || eintrag.blatt.id,
-      kurz: eintrag.aufgabe ? `Aufgabe ${eintrag.aufgabe}` : eintrag.blatt.titel,
-      titel: eintrag.blatt.titel,
-      angabe: ersteZeile?.text ?? eintrag.blatt.titel,
-      ausschnitt: a
-        ? { quelle: a.quelle, seite: a.seite, bereich: a.bereich }
-        : { quelle: `${eintrag.blatt.titel}.pdf`, seite: 1, bereich: { x: 0.05, y: 0.14, b: 0.9, h: 0.24 } },
+  if (blaetter.length > 0) {
+    return blaetter.map((eintrag, idx) => {
+      // #1849: multiple task tiles share one Loesungsblatt JSON; filter sections to this tile's `aufgabe` (as in Loesungsblatt.tsx).
+      const hatAufgabeTags = Boolean(eintrag.aufgabe && eintrag.blatt.abschnitte.some((a) => a.aufgabe !== undefined));
+      const abschnitte = hatAufgabeTags
+        ? abschnitteFuerAufgabe(eintrag.blatt.abschnitte, eintrag.aufgabe!)
+        : eintrag.blatt.abschnitte;
+      const zeilenIds = hatAufgabeTags ? new Set(abschnitte.flatMap((a) => a.zeilen.map((z) => z.id))) : null;
+      const titel = bereinigePlanText(eintrag.titel || (eintrag.aufgabe && hatAufgabeTags ? `Aufgabe ${eintrag.aufgabe}` : eintrag.blatt.titel));
+      const blatt: Loesungsblatt = hatAufgabeTags
+        ? {
+            ...eintrag.blatt,
+            titel,
+            abschnitte,
+            ...(eintrag.blatt.notizen ? { notizen: eintrag.blatt.notizen.filter((n) => zeilenIds!.has(n.anker.zeile)) } : {}),
+          }
+        : eintrag.blatt;
+      const ersteZeile = blatt.abschnitte
+        .flatMap((a) => a.zeilen)
+        .find((z): z is Extract<BlattZeile, { art: "satz" }> => z.art === "satz");
+      const a = eintrag.ausschnitte?.[0] ?? ausschnitte[idx] ?? ausschnitte[0];
+      return {
+        id: eintrag.aufgabe || eintrag.blatt.id,
+        kurz: eintrag.aufgabe ? `Aufgabe ${eintrag.aufgabe}` : titel,
+        titel,
+        angabe: eintrag.angabe || ersteZeile?.text || titel,
+        ausschnitt: a ? { quelle: a.quelle, seite: a.seite, bereich: a.bereich } : undefined,
+        hilfen: [
+          `Stufe 1 (${HILFE_STUFEN[0]}): Sieh dir die relevante Stelle im Skriptum an.`,
+          `Stufe 2 (${HILFE_STUFEN[1]}): Welche Formeln verbinden gegebene und gesuchte Größen?`,
+          `Stufe 3 (${HILFE_STUFEN[2]}): Formuliere den ersten Rechenschritt oder frag den Tutor rechts.`,
+        ] as const,
+        tafelIndex: idx % 5,
+        blatt,
+        vaultBlattId: eintrag.blatt.id,
+        brettKachelId: eintrag.kachelId,
+        aufgabeName: eintrag.aufgabe,
+      };
+    });
+  }
+  if (!hatEchtesBrett) return UEBUNG_LOESUNGSBLAETTER;
+  const schritte = plan?.ablauf === "uebung" ? plan.schritte : [];
+  if (schritte.length > 0) {
+    const kachelnText = new Map<string, string>();
+    for (const e of brettStand?.elemente ?? []) {
+      const t = elementKurztext(e);
+      if (t) kachelnText.set(e.id, t);
+    }
+    const eintraege: UebungAufgabeBlatt[] = [];
+    schritte.forEach((schritt, sIdx) => {
+      const a = ausschnitte[sIdx] ?? ausschnitte[0];
+      const schrittText = schritt.kacheln?.map((id) => kachelnText.get(id)).find((t): t is string => Boolean(t));
+      const teile = schritt.teile.length > 0 ? schritt.teile : [{ titel: "", stand: schritt.stand, teile: [] }];
+      teile.forEach((teil, tIdx) => {
+        const id = teil.titel ? `${sIdx + 1}-${tIdx + 1}` : `${sIdx + 1}`;
+        const titel = teil.titel ? `${schritt.titel} · ${teil.titel}` : schritt.titel;
+        const kurz = teil.titel ? `${schritt.titel} ${teil.titel}` : schritt.titel;
+        const angabe = schrittText || titel;
+        eintraege.push({
+          id,
+          kurz,
+          titel,
+          angabe,
+          ausschnitt: a ? { quelle: a.quelle, seite: a.seite, bereich: a.bereich } : undefined,
+          hilfen: [
+            `Stufe 1 (${HILFE_STUFEN[0]}): Welche Stelle im Skriptum gehört zu ${kurz}?`,
+            `Stufe 2 (${HILFE_STUFEN[1]}): Nutze die Theorie aus Spalte 1 für deinen Ansatz.`,
+            `Stufe 3 (${HILFE_STUFEN[2]}): Sag dem Tutor rechts deinen Ansatz oder fordere den ersten Schritt an.`,
+          ] as const,
+          tafelIndex: eintraege.length % 5,
+          blatt: {
+            id: `plan-lb-${id}`,
+            titel,
+            sprache: "de",
+            fassung: 1,
+            abschnitte: [
+              {
+                id: `${id}-geg`,
+                art: "gegeben",
+                zeilen: [{ id: `${id}-z1`, art: "satz", text: angabe, herkunft: "blatt" }],
+              },
+              {
+                id: `${id}-s1`,
+                art: "schritt",
+                titel: "1. Ansatz",
+                zeilen: [
+                  {
+                    id: `${id}-z2`,
+                    art: "satz",
+                    text: "Nenne deinen Ansatz im Tutor-Feld rechts oder klicke „Nächste Stufe aufdecken“.",
+                    herkunft: "angesagt",
+                    schicht: "ansatz",
+                    verdeckt: true,
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      });
+    });
+    return eintraege;
+  }
+  return [
+    {
+      id: "laden",
+      kurz: fallbackTitel,
+      titel: fallbackTitel,
+      angabe: "Aufgaben und Lösungsblatt werden aus dem Vault geladen …",
       hilfen: [
-        "Impuls: Welche Größe ist gesucht und welche Gesetze verbinden sie mit den gegebenen Werten?",
-        "Ansatz: Nutze die passenden Formeln aus Spalte 1 (Theorie) und stelle nach der gesuchten Größe um.",
-        "Erster Schritt: Setze die gegebenen Werte ein und prüfe die Einheiten.",
+        `Stufe 1 (${HILFE_STUFEN[0]}): Frag den Tutor rechts nach der passenden Skriptstelle.`,
+        `Stufe 2 (${HILFE_STUFEN[1]}): Öffne Spalte 1 für die Theorie zur Aufgabe.`,
+        `Stufe 3 (${HILFE_STUFEN[2]}): Nenne deinen ersten Ansatz im Tutor-Feld rechts.`,
       ] as const,
-      tafelIndex: idx % 5,
-      blatt: eintrag.blatt,
-      vaultBlattId: eintrag.blatt.id,
-      brettKachelId: eintrag.kachelId,
-      aufgabeName: eintrag.aufgabe,
-    };
-  });
+      tafelIndex: 0,
+      blatt: {
+        id: "plan-lb-laden",
+        titel: fallbackTitel,
+        sprache: "de",
+        fassung: 1,
+        abschnitte: [],
+      },
+    },
+  ];
 }
 
 /**
@@ -795,10 +1334,56 @@ function aufgabenAusVault(
  */
 export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
-  const brettId = aktBrett?.brett ?? null;
+  const brettId = aktBrett?.brett ?? stand.brettId ?? null;
+  const hatEchtesBrett = Boolean(brettId);
   const plan = usePlanStand(brettId);
   const [brettStand, setBrettStand] = useState<BrettStand | null>(null);
   const [vaultBlaetter, setVaultBlaetter] = useState<VaultLoesungsblattEintrag[]>([]);
+  const [brettVerlauf, setBrettVerlauf] = useState<Record<string, unknown>[]>([]);
+  const [erklaerAbschnitte, setErklaerAbschnitte] = useState<ErklaerAbschnitt[]>([]);
+  const geseheneBefehle = useRef(new Set<string>());
+  const ansatz = useMemo(() => (plan ? ansatzStand(brettVerlauf, plan) : null), [brettVerlauf, plan]);
+
+  // Wire the Tutor bar's "Weiter" / Enter path for structured Vault lessons & exercises (mirrors BrettAbspielen).
+  const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  const freiVerlaufLen = useSyncExternalStore(
+    freiSteuerung.abonniere,
+    () => freiSteuerung.zustand().stand?.verlauf.length ?? 0,
+  );
+  const ladeRef = useRef<(() => void) | null>(null);
+  const planDa = useSyncExternalStore(abonniereDran, () => (brettId ? planDran(brettId) !== null : false));
+  const planFertig =
+    useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !!brettPlan.stand(brettId)?.fertig : false)) && !planDa;
+  const ansatzOffen = !!ansatz?.offen && !ansatz.lesen;
+  const fragtAnsatz =
+    useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !brettPlan.nochmal(brettId) : false)) && ansatzOffen;
+  const weiterAktiv = Boolean(brettId && (stand.modus === "lektion" || stand.modus === "uebung"));
+  const weiterJetzt = useRef<() => void>(() => {});
+  weiterJetzt.current = () => {
+    if (!weiterAktiv || !brettId || freiSteuerung.laeuft() || fragtAnsatz || planFertig || !planDran(brettId)) return;
+    void planWeiter(brettId).catch(() => {});
+  };
+  const weiterLos = useRef(() => weiterJetzt.current()).current;
+  useEffect(() => {
+    chat.setze({
+      weiter:
+        !weiterAktiv || fragtAnsatz || planFertig || !planDa
+          ? null
+          : { frei: !laeuft, titel: "Der Tutor erklärt den nächsten Punkt", los: weiterLos },
+    });
+  }, [weiterAktiv, fragtAnsatz, planFertig, planDa, laeuft, weiterLos]);
+  useEffect(() => () => chat.setze({ weiter: null }), []);
+
+  // Follow the plan when "Weiter" advances a real lesson to a new active step, without overriding manual browsing.
+  const aktPlanIdx = plan?.ablauf === "lektion" ? plan.schritte.findIndex((s) => s.stand === "aktuell") : -1;
+  const vorherPlanIdx = useRef<{ brettId: string | null; idx: number } | null>(null);
+  useEffect(() => {
+    if (stand.modus !== "lektion" || !brettId || aktPlanIdx < 0) return;
+    if (vorherPlanIdx.current?.brettId === brettId && vorherPlanIdx.current.idx !== aktPlanIdx) {
+      strukturBus.setzeKapitel(aktPlanIdx);
+    }
+    vorherPlanIdx.current = { brettId, idx: aktPlanIdx };
+  }, [stand.modus, brettId, aktPlanIdx]);
 
   const [zeigenAktiv, setZeigenAktiv] = useState(false);
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
@@ -812,71 +1397,240 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   >({});
   const [skriptHinweis, setSkriptHinweis] = useState<string | null>(null);
   const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
+  const [pdfFehler, setPdfFehler] = useState<Record<string, string | null>>({});
   const [g5Gemerk, setG5Gemerk] = useState(0);
 
   useEffect(() => {
     if (!brettId) {
+      ladeRef.current = null;
       setBrettStand(null);
       setVaultBlaetter([]);
+      setBrettVerlauf([]);
       return;
     }
     let aktiv = true;
-    tauriBrettApi
-      .lesen(brettId)
-      .then(async (s) => {
-        if (!aktiv) return;
-        setBrettStand(s);
-        const kacheln = s.elemente.filter(
-          (e): e is (typeof s.elemente)[number] & { ziel: string; aufgabe?: string } =>
-            (e.art as string) === "loesungsblatt" && typeof (e as { ziel?: unknown }).ziel === "string",
-        );
-        if (kacheln.length === 0) {
-          setVaultBlaetter([]);
-          return;
-        }
-        const geladen = await Promise.allSettled(
-          kacheln.map(async (el): Promise<VaultLoesungsblattEintrag> => ({
-            kachelId: el.id,
-            aufgabe: el.aufgabe,
-            blatt: await loesungsblattLesen(el.ziel),
-          })),
-        );
-        if (!aktiv) return;
-        setVaultBlaetter(
-          geladen
+    let nr = 0;
+    let abmeldenVerlauf: (() => void) | undefined;
+    let abmeldenBrett: (() => void) | undefined;
+    const lade = () => {
+      const meins = ++nr;
+      void tauriBrettApi
+        .verlauf(brettId)
+        .then((v) => {
+          if (!aktiv || meins !== nr || !Array.isArray(v)) return;
+          setBrettVerlauf(v);
+          for (const ev of v) {
+            if (ev.art !== "wb_befehl" || typeof ev.tafel !== "string" || !Array.isArray(ev.befehle)) continue;
+            const key = `${ev.tafel}:${String(ev.t ?? "")}:${JSON.stringify(ev.befehle)}`;
+            if (geseheneBefehle.current.has(key)) continue;
+            geseheneBefehle.current.add(key);
+            abspiel.sende(ev.tafel, ev.befehle as Befehl[]);
+          }
+        })
+        .catch(() => {});
+      return tauriBrettApi
+        .lesen(brettId)
+        .then(async (s) => {
+          if (!aktiv || meins !== nr) return;
+          setBrettStand(s);
+          const kacheln = s.elemente.filter(
+            (e): e is (typeof s.elemente)[number] & Pick<LoesungsblattEl, "ziel" | "aufgabe" | "titel" | "angabe" | "ausschnitte"> =>
+              (e.art as string) === "loesungsblatt" && typeof (e as { ziel?: unknown }).ziel === "string",
+          );
+          if (kacheln.length === 0) {
+            setVaultBlaetter([]);
+            return;
+          }
+          const geladen = await Promise.allSettled(
+            kacheln.map(async (el): Promise<VaultLoesungsblattEintrag> => ({
+              kachelId: el.id,
+              aufgabe: el.aufgabe,
+              titel: el.titel,
+              angabe: el.angabe,
+              ausschnitte: el.ausschnitte,
+              blatt: await loesungsblattLesen(el.ziel),
+            })),
+          );
+          if (!aktiv || meins !== nr) return;
+          const ok = geladen
             .filter((r): r is PromiseFulfilledResult<VaultLoesungsblattEintrag> => r.status === "fulfilled")
-            .map((r) => r.value),
-        );
+            .map((r) => r.value);
+          setVaultBlaetter((alt) => (ok.length > 0 || alt.length === 0 ? ok : alt));
+        })
+        .catch(() => {
+          if (!aktiv || meins !== nr) return;
+          setBrettStand((alt) => alt);
+          setVaultBlaetter((alt) => alt);
+        });
+    };
+    ladeRef.current = () => {
+      void lade();
+    };
+    // #1903: start the shell's board & session watcher so backend tutor uncovers emit VERLAUF_EREIGNIS live.
+    void tauriBrettApi.wache(brettId).catch(() => {});
+    void lade();
+    tauriBrettApi
+      .beiVerlauf(() => void lade())
+      .then(
+        (weg) => (aktiv ? (abmeldenVerlauf = weg) : weg()),
+        () => {},
+      );
+    tauriBrettApi
+      .bei((s) => {
+        if (s.id === brettId) void lade();
+      })
+      .then(
+        (weg) => (aktiv ? (abmeldenBrett = weg) : weg()),
+        () => {},
+      );
+    return () => {
+      aktiv = false;
+      nr++;
+      ladeRef.current = null;
+      abmeldenVerlauf?.();
+      abmeldenBrett?.();
+      void tauriBrettApi.wache(null).catch(() => {});
+    };
+  }, [brettId]);
+
+  // #1903: also refresh solution sheets right when a tutor chat turn finishes or appends a reply.
+  const vorherChat = useRef<{ brettId: string | null; laeuft: boolean; len: number }>({
+    brettId,
+    laeuft,
+    len: freiVerlaufLen,
+  });
+  useEffect(() => {
+    const prev = vorherChat.current;
+    vorherChat.current = { brettId, laeuft, len: freiVerlaufLen };
+    if (!brettId || prev.brettId !== brettId) return;
+    if ((prev.laeuft && !laeuft) || freiVerlaufLen > prev.len) {
+      ladeRef.current?.();
+    }
+  }, [brettId, laeuft, freiVerlaufLen]);
+
+  useEffect(() => {
+    const abschnitteId = plan?.abschnitte;
+    if (!abschnitteId) {
+      setErklaerAbschnitte([]);
+      return;
+    }
+    let aktiv = true;
+    void lektionApi
+      .abschnitte(abschnitteId)
+      .then((a) => {
+        if (aktiv && Array.isArray(a)) setErklaerAbschnitte(a);
       })
       .catch(() => {
-        if (!aktiv) return;
-        setBrettStand(null);
-        setVaultBlaetter([]);
+        if (aktiv) setErklaerAbschnitte([]);
       });
     return () => {
       aktiv = false;
     };
-  }, [brettId]);
+  }, [plan?.abschnitte, brettVerlauf.length]);
 
-  const lektionKapitel = useMemo(() => kapitelAusPlan(plan, brettStand), [plan, brettStand]);
-  const uebungTheorie = useMemo(() => theorieAusPlan(plan), [plan]);
-  const uebungAufgaben = useMemo(() => aufgabenAusVault(vaultBlaetter, brettStand), [vaultBlaetter, brettStand]);
-  const lektionTitel = brettStand?.titel || aktBrett?.titel || "Optik";
-  const uebungTitel = brettStand?.titel || aktBrett?.titel || "Optik Blatt 9";
+  const lektionTitel = brettStand?.titel || aktBrett?.titel || stand.titel || (hatEchtesBrett ? "Lektion" : "Optik");
+  const uebungTitel = brettStand?.titel || aktBrett?.titel || stand.titel || (hatEchtesBrett ? "Übung" : "Optik Blatt 9");
+  const fachLabel = brettStand?.cortex || brettStand?.fach || stand.cortex || null;
+  const lektionKopfTitel = fachLabel && !lektionTitel.includes(fachLabel) ? `${fachLabel} · ${lektionTitel}` : lektionTitel;
+  const uebungKopfTitel = fachLabel && !uebungTitel.includes(fachLabel) ? `${fachLabel} · ${uebungTitel}` : uebungTitel;
+  const lektionKapitel = useMemo(
+    () =>
+      kapitelAusPlan(
+        plan,
+        brettStand,
+        brettVerlauf,
+        erklaerAbschnitte,
+        hatEchtesBrett,
+        lektionTitel,
+        stand.pausiert?.modus === "uebung",
+      ),
+    [plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, lektionTitel, stand.pausiert?.modus],
+  );
+  const uebungTheorie = useMemo(
+    () => theorieAusPlan(plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel),
+    [plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel],
+  );
+  const uebungAufgaben = useMemo(
+    () => aufgabenAusVault(vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel),
+    [vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel],
+  );
+
+  // Follow `KACHEL_FAHREN` from `abspiel` so playing a Drehbuch tile switches to its column and scrolls it into view.
+  useEffect(() => {
+    const fahre = (ev: Event) => {
+      const elId = (ev as CustomEvent<string | null>).detail;
+      if (!elId) return;
+      if (stand.modus === "lektion") {
+        const kapIdx = lektionKapitel.findIndex((kap) => kap.kacheln.some((k) => k.id === elId));
+        if (kapIdx >= 0) {
+          if (kapIdx !== stand.kapitelIdx) strukturBus.setzeKapitel(kapIdx);
+          document.getElementById(`sf-kachel-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        }
+      } else if (stand.modus === "uebung") {
+        const thIdx = uebungTheorie.findIndex((k) => k.id === elId);
+        if (thIdx >= 0) {
+          if (stand.aufgabeIdx !== 0) strukturBus.setzeAufgabe(0);
+          document.getElementById(`sf-ueb-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        }
+      }
+    };
+    document.addEventListener(KACHEL_FAHREN, fahre);
+    return () => document.removeEventListener(KACHEL_FAHREN, fahre);
+  }, [stand.modus, stand.kapitelIdx, stand.aufgabeIdx, lektionKapitel, uebungTheorie]);
+
+  function wechsleKapitel(zielIdx: number) {
+    const begrenzt = Math.max(0, Math.min(lektionKapitel.length - 1, zielIdx));
+    strukturBus.setzeKapitel(begrenzt);
+    const quelle = quelleFuerKapitel(begrenzt, plan, brettVerlauf, brettStand);
+    if (!quelle?.seite) return;
+    wechsleBuehnePdfSeite(quelle);
+    const pdfZustand = pdfLeiste.zustand();
+    if (pdfZustand.offen) {
+      if (quelle.pdf) {
+        pdfLeiste.zeige(quelle.pdf, quelle.seite, null, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
+      } else if (quelle.datei) {
+        void zeigeBlockQuelle(quelle);
+      } else if (pdfZustand.pdf) {
+        pdfLeiste.zeige(pdfZustand.pdf.datei, quelle.seite, null, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
+      }
+    }
+  }
+
+  function schliesseStruktur() {
+    hansKachelBus.schliesse("tutor");
+    pdfLeiste.schliesse();
+    strukturBus.schliesse();
+    if (brettId) tutorBrett.setze(null);
+  }
 
   useEffect(() => {
-    if (!brettId) return;
-    const aktAufg =
+    if (!brettId || (stand.brettId && stand.brettId !== brettId)) return;
+    const aktAufgObj =
       stand.modus === "uebung" && stand.aufgabeIdx >= 1
-        ? uebungAufgaben[Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1)]?.kurz.replace(/^Aufgabe\s+/i, "") ?? null
+        ? uebungAufgaben[Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1)] ?? null
         : null;
+    const aktAufg = aktAufgObj ? aktAufgObj.kurz.replace(/^Aufgabe\s+/i, "") : null;
+    const alleAufgedeckt =
+      stand.modus === "uebung" &&
+      uebungAufgaben.length > 0 &&
+      (aktAufgObj
+        ? aktAufgObj.vaultBlattId
+          ? !aktAufgObj.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+          : (offeneStufen[aktAufgObj.id] ?? 0) >= 3
+        : uebungAufgaben.every((a) =>
+            a.vaultBlattId
+              ? !a.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+              : (offeneStufen[a.id] ?? 0) >= 3,
+          ));
     strukturBus.setzeKontext({
       brettId,
       titel: stand.modus === "uebung" || stand.modus === "uebung_mindmap" ? uebungTitel : lektionTitel,
+      cortex: fachLabel,
       kapitelAnzahl: lektionKapitel.length,
       aufgabeKurz: aktAufg,
+      alleAufgedeckt,
     });
-  }, [brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, lektionKapitel.length, uebungAufgaben]);
+  }, [brettId, stand.brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, fachLabel, lektionKapitel.length, uebungAufgaben, offeneStufen]);
 
   function aktualisiereVaultBlatt(vaultBlattId: string, neu: Loesungsblatt) {
     setVaultBlaetter((prev) => prev.map((e) => (e.blatt.id === vaultBlattId ? { ...e, blatt: neu } : e)));
@@ -917,24 +1671,43 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }));
   }
 
-  async function exportierePdf(key: string, aufg?: UebungAufgabeBlatt) {
+  async function exportierePdf(key: string, aufg?: UebungAufgabeBlatt, komplettAufgedeckt = false) {
     const ziel = aufg ?? uebungAufgaben[0];
-    if (ziel?.vaultBlattId) {
-      try {
-        const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
-        const seiten = await seitenAlsJpeg(ziel.blatt);
-        await invoke<string>("loesungsblatt_pdf_speichern", {
-          id: ziel.vaultBlattId,
-          seiten,
-          blatt: pdfLeiste.zustand().pdf?.kennung ?? null,
-        });
-        setPdfExportiert((p) => ({ ...p, [key]: true }));
-      } catch {
-        // Export fehlgeschlagen: nicht als exportiert markieren.
-      }
+    setPdfFehler((p) => ({ ...p, [key]: null }));
+    if (!ziel?.vaultBlattId) {
+      // #1900: never show a fake "✓ PDF" when no Vault solution sheet exists to save.
+      setPdfExportiert((p) => ({ ...p, [key]: false }));
+      setPdfFehler((p) => ({
+        ...p,
+        [key]: "PDF-Export nicht möglich: Kein gespeichertes Vault-Lösungsblatt vorhanden.",
+      }));
       return;
     }
-    setPdfExportiert((p) => ({ ...p, [key]: true }));
+    try {
+      const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
+      const basisBlatt = komplettAufgedeckt
+        ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
+        : ziel.blatt;
+      const extraNotizen = komplettAufgedeckt
+        ? Object.values(blattNotizen).flat()
+        : (blattNotizen[ziel.id] ?? []);
+      const druckBlatt: Loesungsblatt = komplettAufgedeckt
+        ? alleZeilenAufgedeckt(basisBlatt, extraNotizen)
+        : { ...basisBlatt, notizen: [...(basisBlatt.notizen ?? []), ...extraNotizen] };
+      const seiten = await seitenAlsJpeg(druckBlatt);
+      await invoke<string>("loesungsblatt_pdf_speichern", {
+        id: ziel.vaultBlattId,
+        seiten,
+        blatt: pdfLeiste.zustand().pdf?.kennung ?? null,
+      });
+      setPdfExportiert((p) => ({ ...p, [key]: true }));
+    } catch (e) {
+      setPdfExportiert((p) => ({ ...p, [key]: false }));
+      setPdfFehler((p) => ({
+        ...p,
+        [key]: e instanceof Error ? e.message : String(e),
+      }));
+    }
   }
 
   function punktRelativ(e: ReactPointerEvent<HTMLElement>) {
@@ -1144,10 +1917,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
     return (
       <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="lektion" aria-label="Strukturierte Lektion">
+        {hatEchtesBrett && <ProbeLaeufer />}
         {/* Oben NUR die Spalten (1 · 2 · 3 · 4 · 5) + Werkzeuge */}
         <header className="sf-kopf">
           <div className="sf-kopf-links">
-            <span className="sf-pille">Lektion · {lektionTitel}</span>
+            <span className="sf-pille">Lektion · {lektionKopfTitel}</span>
 
             <nav className="sf-spalten-leiste" aria-label="Lektions-Spalten">
               <button
@@ -1156,7 +1930,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 aria-label="Vorherige Spalte"
                 title="Spalte nach links"
                 disabled={kapIdx <= 0}
-                onClick={() => strukturBus.setzeKapitel(kapIdx - 1)}
+                onClick={() => wechsleKapitel(kapIdx - 1)}
               >
                 ‹
               </button>
@@ -1167,7 +1941,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   className={`sf-tab${idx === kapIdx ? " aktiv" : ""}${idx < kapIdx ? " fertig" : ""}`}
                   aria-current={idx === kapIdx ? "step" : undefined}
                   title={k.titel}
-                  onClick={() => strukturBus.setzeKapitel(idx)}
+                  onClick={() => wechsleKapitel(idx)}
                 >
                   {k.nr}
                 </button>
@@ -1178,11 +1952,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 aria-label="Nächste Spalte"
                 title="Spalte nach rechts"
                 disabled={istLetztes}
-                onClick={() => strukturBus.setzeKapitel(kapIdx + 1)}
+                onClick={() => wechsleKapitel(kapIdx + 1)}
               >
                 ›
               </button>
-              <strong className="sf-kapitel-name">{kap.kurz}</strong>
+              <strong className="sf-kapitel-name">
+                <Text text={kap.kurz} />
+              </strong>
             </nav>
           </div>
 
@@ -1223,10 +1999,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               type="button"
               className="sf-btn"
               title="Lektion schließen und zurück zum Tutor-Start"
-              onClick={() => {
-                hansKachelBus.schliesse("tutor");
-                strukturBus.schliesse();
-              }}
+              onClick={schliesseStruktur}
             >
               × Lektion schließen
             </button>
@@ -1280,7 +2053,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <div className="sf-koerper">
             <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
               <div className="sf-kapitel-kopf">
-                <strong>{kap.titel}</strong>
+                <strong>
+                  <Text text={kap.titel} />
+                </strong>
                 <span className="sf-meta">
                   Spalte {kapIdx + 1} / {lektionKapitel.length} · Kachel {sicherKachelIdx + 1} / {alleKacheln.length}
                 </span>
@@ -1290,6 +2065,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 {kap.kacheln.map((k, kIdx) => {
                   const markiert = eingekreist?.kachelId === k.id;
                   const istAktuell = kIdx === sicherKachelIdx;
+                  const mitErklaerung = zeigeKachelErklaerung(k.titel, k.erklaerung);
                   return (
                     <article
                       key={k.id}
@@ -1304,23 +2080,35 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       onPointerCancel={beendeEinkreisen}
                     >
                       <div className="sf-karte-kopf">
-                        <strong>{k.titel}</strong>
+                        <strong>
+                          <Text text={k.titel} />
+                        </strong>
                         {k.vorlageKey === "merken" ? (
                           <SynapseVerknuepfung
                             inline
-                            rechtsLabel="G5"
+                            rechtsLabel="Gehirn"
                             verknuepft={g5Gemerk > 0}
                             ausloeser={g5Gemerk}
-                            statusText="Im G5-Gehirn verknüpft"
+                            statusText="Im Gehirn verknüpft"
                           />
                         ) : null}
                       </div>
-                      <p className="sf-text">{k.erklaerung}</p>
+                      {mitErklaerung && (
+                        <p className="sf-text">
+                          <Text text={k.erklaerung} />
+                        </p>
+                      )}
                       {k.vorlageKey === "merken" ? (
                         <div className="sf-stapel">
                           <p className="sf-antwort">
-                            <strong>Kern:</strong> <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas:
-                            θ_B ≈ 56,3°, R_p = 0 %).
+                            <strong>Kern:</strong>{" "}
+                            {hatEchtesBrett ? (
+                              <Text text={plan?.ziel || lektionTitel} />
+                            ) : (
+                              <>
+                                <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas: θ_B ≈ 56,3°, R_p = 0 %).
+                              </>
+                            )}
                           </p>
                           <div className="sf-aktionen">
                             <button
@@ -1331,7 +2119,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 setG5Gemerk((n) => n + 1);
                               }}
                             >
-                              Mit G5 verknüpfen
+                              Im Gehirn verknüpfen
                             </button>
                             <button
                               type="button"
@@ -1346,7 +2134,44 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             </button>
                           </div>
                         </div>
-                      ) : (
+                      ) : k.vorlageKey === "lektion-starten" ? (
+                        <div className="sf-aktionen">
+                          <button
+                            type="button"
+                            className="sf-btn primaer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              lektionFenster.oeffne({ cortex: fachLabel });
+                            }}
+                          >
+                            Lektion aus Quellen erstellen …
+                          </button>
+                          {brettId && (
+                            <button
+                              type="button"
+                              className="sf-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void uebungFrage(brettId, "theorie").catch(() => {});
+                              }}
+                            >
+                              Theorie beim Tutor anfordern
+                            </button>
+                          )}
+                        </div>
+                      ) : k.vorlageKey === "laden" ? (
+                        <div className="sf-stapel">
+                          <p className="sf-muted">{k.erklaerung}</p>
+                        </div>
+                      ) : k.vorlageKey === "offen" ? (
+                        <div className="sf-stapel">
+                          <p className="sf-muted">Wird vom Tutor erklärt — drücke Weiter oder frag rechts.</p>
+                        </div>
+                      ) : k.vorlageKey === "echt" ? (
+                        <div className="sf-kachel-box">
+                          <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} />
+                        </div>
+                      ) : hatEchtesBrett ? null : (
                         <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
                       )}
                       {markiert && eingekreist && (
@@ -1374,7 +2199,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       onClick={() => setAktKachelIdx(gesamtIdx)}
                     >
                       <div className="sf-karte-kopf">
-                        <strong>{ex.titel}</strong>
+                        <strong>
+                          <Text text={ex.titel} />
+                        </strong>
                         <span className="sf-badge ok">{ex.quelleHinweis}</span>
                       </div>
                       <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
@@ -1389,17 +2216,23 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   type="button"
                   className="sf-btn"
                   disabled={kapIdx <= 0}
-                  onClick={() => strukturBus.setzeKapitel(kapIdx - 1)}
+                  title={kapIdx > 0 ? `← ${lektionKapitel[kapIdx - 1].kurz}` : "← Spalte 1"}
+                  onClick={() => wechsleKapitel(kapIdx - 1)}
                 >
-                  ← {kapIdx > 0 ? lektionKapitel[kapIdx - 1].kurz : "Spalte 1"}
+                  <span className="sf-kapitel-fuss-text">
+                    ← <Text text={kapIdx > 0 ? lektionKapitel[kapIdx - 1].kurz : "Spalte 1"} />
+                  </span>
                 </button>
                 {!istLetztes ? (
                   <button
                     type="button"
                     className="sf-btn primaer"
-                    onClick={() => strukturBus.setzeKapitel(kapIdx + 1)}
+                    title={`Weiter nach rechts: ${lektionKapitel[kapIdx + 1].kurz} →`}
+                    onClick={() => wechsleKapitel(kapIdx + 1)}
                   >
-                    Weiter nach rechts: {lektionKapitel[kapIdx + 1].kurz} →
+                    <span className="sf-kapitel-fuss-text">
+                      Weiter nach rechts: <Text text={lektionKapitel[kapIdx + 1].kurz} /> →
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -1407,7 +2240,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     className="sf-btn primaer"
                     onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
                   >
-                    Übersichts-Whiteboard erstellen →
+                    <span className="sf-kapitel-fuss-text">Übersichts-Whiteboard erstellen →</span>
                   </button>
                 )}
               </div>
@@ -1481,22 +2314,38 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <div className="sf-wb-chips-zeile">
               {kap.kacheln.map((c) => (
                 <span key={c.id} className="sf-pille">
-                  {c.titel}
+                  <Text text={c.titel} />
                 </span>
               ))}
               {extras.map((ex) => (
                 <span key={ex.id} className="sf-pille sf-pille-uebernommen" title={ex.quelleHinweis}>
-                  {ex.titel}
+                  <Text text={ex.titel} />
                 </span>
               ))}
             </div>
-            {hauptKachel && hauptKachel.vorlageKey !== "merken" && (
-              <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey, hauptKachel)}</div>
+            {hauptKachel && hauptKachel.vorlageKey === "echt" ? (
+              <div className="sf-kachel-box">
+                <EchteBrettKachel el={hauptKachel.brettEl} tafelZiel={hauptKachel.tafelZiel} />
+              </div>
+            ) : (
+              !hatEchtesBrett &&
+              hauptKachel &&
+              hauptKachel.vorlageKey !== "merken" &&
+              hauptKachel.vorlageKey !== "laden" &&
+              hauptKachel.vorlageKey !== "offen" && (
+                <div className="sf-kachel-box">{kachelFuer(hauptKachel.vorlageKey, hauptKachel)}</div>
+              )
             )}
             {idx === lektionKapitel.length - 1 && (
               <div className="sf-wb-notiz-box">
-                <strong>Merksatz (G5):</strong>{" "}
-                <Text text={"$\\theta_B + \\theta_t = 90^\\circ \\iff \\tan(\\theta_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."} />
+                <strong>Merksatz:</strong>{" "}
+                <Text
+                  text={
+                    hatEchtesBrett
+                      ? plan?.ziel || lektionTitel
+                      : "$\\theta_B + \\theta_t = 90^\\circ \\iff \\tan(\\theta_B) = \\frac{n_2}{n_1}$ · Reflex rein $s$-polarisiert."
+                  }
+                />
               </div>
             )}
           </div>
@@ -1510,7 +2359,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             { id: "lk-1-2", von: "lek-sp-1", nach: "lek-sp-2", label: "Geometrie → Polarisation" },
             { id: "lk-2-3", von: "lek-sp-2", nach: "lek-sp-3", label: "Dipol → Herleitung" },
             { id: "lk-3-4", von: "lek-sp-3", nach: "lek-sp-4", label: "Formel → Wellenbild" },
-            { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → G5" },
+            { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → Gehirn" },
           ]
         : lektionKapitel.slice(0, -1).map((kap, idx) => ({
             id: `lk-${kap.nr}-${lektionKapitel[idx + 1].nr}`,
@@ -1530,10 +2379,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <>
             <SynapseVerknuepfung
               inline
-              rechtsLabel="G5"
+              rechtsLabel="Gehirn"
               verknuepft={g5Gemerk > 0}
               ausloeser={g5Gemerk}
-              statusText="Lektion im G5-Gehirn verknüpft"
+              statusText="Lektion im Gehirn verknüpft"
             />
             <button
               type="button"
@@ -1545,10 +2394,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => {
-                hansKachelBus.schliesse("tutor");
-                strukturBus.schliesse();
-              }}
+              onClick={schliesseStruktur}
             >
               × Schließen
             </button>
@@ -1557,8 +2403,17 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               className="sf-btn primaer"
               onClick={() => {
                 setG5Gemerk((n) => n + 1);
-                hansKachelBus.schliesse("tutor");
-                strukturBus.schliesse();
+                abschlussBus.melde({
+                  brettId,
+                  titel:
+                    stand.cortex && !lektionTitel.includes(stand.cortex)
+                      ? `${stand.cortex} · ${lektionTitel}`
+                      : lektionTitel,
+                  cortex: stand.cortex ?? null,
+                  art: "lektion",
+                  zusammenfassung: `${lektionKapitel.length} Kapitel · ins Gehirn übernehmen`,
+                });
+                schliesseStruktur();
                 springeInsGehirn();
               }}
             >
@@ -1576,24 +2431,28 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     const alleNotizen = uebungAufgaben.flatMap((a) =>
       [...(a.blatt.notizen ?? []), ...(blattNotizen[a.id] ?? [])].map((n) => ({ aufgabe: a.kurz, text: n.text })),
     );
-    const uebergaenge: Record<string, string> = {
-      "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt θ_t ≈ 33,7° als neuen Einfallswinkel θ'_B.",
-      "1b": "Übergang 1b → 2 · Planparallele Glasplatte: Vorderseite (1a) und Rückseite (1b) erfüllen beide R_p = 0.",
-    };
-    const tafelGraphen = [
-      {
-        id: "wb-graph-rp",
-        titel: "Tafel-Graph · Reflexion R_p(θ) & R_s(θ) live",
-        meta: "Aus Tafel · Erklärung zu 1a & 2",
-        vorlageKey: "funktion-regler",
-      },
-      {
-        id: "wb-graph-pol",
-        titel: "Tafel-Vergleich · s- vs. p-Polarisation (Dipol)",
-        meta: "Aus Tafel · Warum R_p = 0",
-        vorlageKey: "vergleich-zwei-faelle",
-      },
-    ] as const;
+    const uebergaenge: Record<string, string> = hatEchtesBrett
+      ? {}
+      : {
+          "1a": "Übergang 1a → 1b · Umkehrbarkeit: Glas → Luft nutzt direkt θ_t ≈ 33,7° als neuen Einfallswinkel θ'_B.",
+          "1b": "Übergang 1b → 2 · Planparallele Glasplatte: Vorderseite (1a) und Rückseite (1b) erfüllen beide R_p = 0.",
+        };
+    const tafelGraphen = hatEchtesBrett
+      ? ([] as const)
+      : ([
+          {
+            id: "wb-graph-rp",
+            titel: "Tafel-Graph · Reflexion R_p(θ) & R_s(θ) live",
+            meta: "Aus Tafel · Erklärung zu 1a & 2",
+            vorlageKey: "funktion-regler",
+          },
+          {
+            id: "wb-graph-pol",
+            titel: "Tafel-Vergleich · s- vs. p-Polarisation (Dipol)",
+            meta: "Aus Tafel · Warum R_p = 0",
+            vorlageKey: "vergleich-zwei-faelle",
+          },
+        ] as const);
 
     const uebungItems: WbKachelItem[] = [
       {
@@ -1609,26 +2468,46 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-links">
             <ol className="sf-wb-plan-schritte">
-              <li>
-                <strong>1. Geometrie prüfen:</strong>{" "}
-                <Text text={"Strahlengang & 90°-Bedingung ($\\theta_B + \\theta_t = 90^\\circ$)"} />
-              </li>
-              <li>
-                <strong>2. Formel anwenden:</strong>{" "}
-                <Text text={"Snellius $\\Rightarrow \\tan(\\theta_B) = n_2 / n_1$ für Aufgabe 1a"} />
-              </li>
-              <li>
-                <strong>3. Übergang nutzen:</strong>{" "}
-                <Text text={"Umkehrbarkeit $\\theta'_B = \\theta_t$ koppelt 1a → 1b → 2"} />
-              </li>
+              {hatEchtesBrett ? (
+                uebungAufgaben.map((a, idx) => (
+                  <li key={a.id}>
+                    <strong>{idx + 1}. {a.kurz}:</strong> <Text text={a.titel} />
+                  </li>
+                ))
+              ) : (
+                <>
+                  <li>
+                    <strong>1. Geometrie prüfen:</strong>{" "}
+                    <Text text={"Strahlengang & 90°-Bedingung ($\\theta_B + \\theta_t = 90^\\circ$)"} />
+                  </li>
+                  <li>
+                    <strong>2. Formel anwenden:</strong>{" "}
+                    <Text text={"Snellius $\\Rightarrow \\tan(\\theta_B) = n_2 / n_1$ für Aufgabe 1a"} />
+                  </li>
+                  <li>
+                    <strong>3. Übergang nutzen:</strong>{" "}
+                    <Text text={"Umkehrbarkeit $\\theta'_B = \\theta_t$ koppelt 1a → 1b → 2"} />
+                  </li>
+                </>
+              )}
             </ol>
             {uebungTheorie.map((k) => (
               <article key={k.id} className="sf-karte sf-wb-kachel">
                 <header className="sf-karte-kopf">
-                  <strong>{k.titel}</strong>
+                  <strong>
+                    <Text text={k.titel} />
+                  </strong>
                   <span className={k.badgeArt === "ok" ? "sf-pille sf-pille-ok" : "sf-pille"}>{k.badge}</span>
                 </header>
-                <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                {k.vorlageKey === "theorie-anfordern" ? (
+                  <p className="sf-muted">{k.erklaerung}</p>
+                ) : k.vorlageKey === "echt" ? (
+                  <div className="sf-kachel-box">
+                    <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} />
+                  </div>
+                ) : hatEchtesBrett ? null : (
+                  <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                )}
               </article>
             ))}
           </div>
@@ -1637,7 +2516,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       {
         id: "wb-spalte-mitte",
         titel: "Mitte · Übung (Fertiges Lösungsblatt)",
-        untertitel: "Aufgaben 1a → 1b → 2 komplett mit Übergängen & Rand-Notizen",
+        untertitel: hatEchtesBrett
+          ? `${uebungAufgaben.map((a) => a.kurz).join(" · ")} komplett mit Rand-Notizen`
+          : "Aufgaben 1a → 1b → 2 komplett mit Übergängen & Rand-Notizen",
         gruppe: "mitte",
         x: 690,
         y: 40,
@@ -1648,7 +2529,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-mitte">
             {uebungAufgaben.map((aufg, idx) => {
-              const { blatt } = blattMitStufe(aufg.blatt, 3, blattNotizen[aufg.id] ?? []);
+              const blatt = alleZeilenAufgedeckt(aufg.blatt, blattNotizen[aufg.id] ?? []);
               const uebergang = uebergaenge[aufg.id];
               return (
                 <div key={aufg.id} className="sf-wb-aufgabe-block">
@@ -1687,12 +2568,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       {
         id: "wb-spalte-rechts",
         titel: "Rechts · Tafel-Graphen & Merken",
-        untertitel: "Erklär-Graphen von der Tafel & G5-Notizen (volle Größe)",
+        untertitel: "Erklär-Graphen von der Tafel & Merk-Notizen (volle Größe)",
         gruppe: "rechts",
         x: 1450,
         y: 40,
         breite: 490,
-        oeffnenLabel: g5Gemerk > 0 ? "✓ Gemerkt (G5)" : "In G5 merken",
+        oeffnenLabel: g5Gemerk > 0 ? "✓ Im Gehirn gemerkt" : "Im Gehirn merken",
         onOeffnen: () => setG5Gemerk((n) => n + 1),
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-rechts">
@@ -1707,8 +2588,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             ))}
             <article className="sf-karte sf-wb-kachel">
               <header className="sf-karte-kopf">
-                <strong>Merksätze &amp; deine Rand-Notizen (G5)</strong>
-                <span className="sf-pille">{alleNotizen.length || 2} Einträge</span>
+                <strong>Merksätze &amp; deine Rand-Notizen</strong>
+                <span className="sf-pille">{alleNotizen.length || (hatEchtesBrett ? 0 : 2)} Einträge</span>
               </header>
               <ul className="sf-wb-notizen-liste">
                 {alleNotizen.length > 0 ? (
@@ -1717,6 +2598,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       <strong>{n.aufgabe}:</strong> {n.text}
                     </li>
                   ))
+                ) : hatEchtesBrett ? (
+                  <li>
+                    <strong>Hinweis:</strong> Klicke im Lösungsblatt auf eine Zeile, um eigene Merksätze festzuhalten.
+                  </li>
                 ) : (
                   <>
                     <li>
@@ -1753,10 +2638,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <>
             <SynapseVerknuepfung
               inline
-              rechtsLabel="G5"
+              rechtsLabel="Gehirn"
               verknuepft={g5Gemerk > 0}
               ausloeser={g5Gemerk}
-              statusText="Übung im G5-Gehirn verknüpft"
+              statusText="Übung im Gehirn verknüpft"
             />
             <button
               type="button"
@@ -1768,17 +2653,31 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => exportierePdf("gesamt", uebungAufgaben[0])}
+              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0], true)}
             >
               {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
             </button>
+            {pdfFehler.gesamt && (
+              <span className="fehler" role="alert">
+                {pdfFehler.gesamt}
+              </span>
+            )}
             <button
               type="button"
               className="sf-btn primaer"
               onClick={() => {
                 setG5Gemerk((n) => n + 1);
-                hansKachelBus.schliesse("tutor");
-                strukturBus.schliesse();
+                abschlussBus.melde({
+                  brettId,
+                  titel:
+                    stand.cortex && !uebungTitel.includes(stand.cortex)
+                      ? `${stand.cortex} · ${uebungTitel}`
+                      : uebungTitel,
+                  cortex: stand.cortex ?? null,
+                  art: "uebung",
+                  zusammenfassung: `${uebungAufgaben.length} Aufgaben · ins Gehirn übernehmen`,
+                });
+                schliesseStruktur();
                 springeInsGehirn();
               }}
             >
@@ -1797,7 +2696,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     : uebungAufgaben.map((a) => ({
         id: a.id,
         titel: a.kurz,
-        fertig: (offeneStufen[a.id] ?? 0) >= 3,
+        fertig: a.vaultBlattId
+          ? !a.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+          : (offeneStufen[a.id] ?? 0) >= 3,
       }));
   const sicherUebIdx = Math.max(0, Math.min(uebKacheln.length - 1, aktKachelIdx));
 
@@ -1810,12 +2711,19 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }
   }
 
+  const aufgabeKurzListe = uebungAufgaben.map((a) => a.kurz.replace(/^Aufgabe\s+/i, "")).join(" · ");
+  const aufgabeSpanne =
+    uebungAufgaben.length > 1
+      ? `${uebungAufgaben[0].kurz.replace(/^Aufgabe\s+/i, "")}–${uebungAufgaben[uebungAufgaben.length - 1].kurz.replace(/^Aufgabe\s+/i, "")}`
+      : uebungAufgaben[0]?.kurz.replace(/^Aufgabe\s+/i, "") ?? "";
+
   return (
     <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="uebung" aria-label="Strukturierte Übung">
+      {hatEchtesBrett && <ProbeLaeufer />}
       {/* Oben genau die 2 Spalten (1 · Theorie · 2 · Lösungsblatt) + Werkzeuge wie in der Lektion */}
       <header className="sf-kopf">
         <div className="sf-kopf-links">
-          <span className="sf-pille">Übung · {uebungTitel}</span>
+          <span className="sf-pille">Übung · {uebungKopfTitel}</span>
 
           <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
             <button
@@ -1841,7 +2749,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               type="button"
               className={`sf-tab${!istTheorieSpalte ? " aktiv" : ""}`}
               aria-current={!istTheorieSpalte ? "step" : undefined}
-              title="Spalte 2: Lösungsblatt (Aufgabe 1a, 1b, 2 — Stufe für Stufe)"
+              title={`Spalte 2: Lösungsblatt (${aufgabeKurzListe} — Stufe für Stufe)`}
               onClick={() => strukturBus.setzeAufgabe(1)}
             >
               2 · Lösungsblatt
@@ -1857,7 +2765,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               ›
             </button>
             <strong className="sf-kapitel-name">
-              {istTheorieSpalte ? "1 · Theorie (3 Kacheln)" : "2 · Lösungsblatt (1a · 1b · 2)"}
+              {istTheorieSpalte
+                ? `1 · Theorie (${uebungTheorie.length} ${uebungTheorie.length === 1 ? "Kachel" : "Kacheln"})`
+                : `2 · Lösungsblatt (${aufgabeKurzListe})`}
             </strong>
           </nav>
         </div>
@@ -1897,10 +2807,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <button
             type="button"
             className="sf-btn"
-            onClick={() => {
-              hansKachelBus.schliesse("tutor");
-              strukturBus.schliesse();
-            }}
+            onClick={schliesseStruktur}
           >
             × Übung schließen
           </button>
@@ -2004,12 +2911,39 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       >
                         <div className="sf-karte-kopf">
                           <div className="sf-aktionen">
-                            <strong>{k.titel}</strong>
+                            <strong>
+                              <Text text={k.titel} />
+                            </strong>
                             <span className={`sf-badge ${k.badgeArt}`}>{k.badge}</span>
                           </div>
                         </div>
-                        <p className="sf-text">{k.erklaerung}</p>
-                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                        {zeigeKachelErklaerung(k.titel, k.erklaerung) && (
+                          <p className="sf-text">
+                            <Text text={k.erklaerung} />
+                          </p>
+                        )}
+                        {k.vorlageKey === "theorie-anfordern" ? (
+                          <div className="sf-aktionen">
+                            {brettId && (
+                              <button
+                                type="button"
+                                className="sf-btn primaer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void uebungFrage(brettId, "theorie").catch(() => {});
+                                }}
+                              >
+                                Theorie beim Tutor anfordern
+                              </button>
+                            )}
+                          </div>
+                        ) : k.vorlageKey === "echt" ? (
+                          <div className="sf-kachel-box">
+                            <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} />
+                          </div>
+                        ) : hatEchtesBrett ? null : (
+                          <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                        )}
                         {markiert && eingekreist && (
                           <svg
                             className="sf-zeigen-svg"
@@ -2032,16 +2966,18 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     className="sf-btn primaer"
                     onClick={() => strukturBus.setzeAufgabe(1)}
                   >
-                    Weiter nach rechts: 2 · Lösungsblatt (1a–2) →
+                    Weiter nach rechts: 2 · Lösungsblatt{aufgabeSpanne ? ` (${aufgabeSpanne})` : ""} →
                   </button>
                 </div>
               </>
             ) : (
               <>
                 <div className="sf-kapitel-kopf">
-                  <strong>Spalte 2 · Lösungsblatt (Aufgabe 1a–2 · öffnet sich Stufe für Stufe)</strong>
+                  <strong>
+                    Spalte 2 · Lösungsblatt ({aufgabeSpanne ? `Aufgabe ${aufgabeSpanne} · ` : ""}öffnet sich Stufe für Stufe)
+                  </strong>
                   <span className="sf-meta">
-                    Spalte 2 / 2 · {uebungAufgaben[sicherUebIdx]?.kurz ?? "Aufgabe 1a"} ({sicherUebIdx + 1} /{" "}
+                    Spalte 2 / 2 · {uebungAufgaben[sicherUebIdx]?.kurz ?? uebungTitel} ({sicherUebIdx + 1} /{" "}
                     {uebungAufgaben.length})
                   </span>
                 </div>
@@ -2051,7 +2987,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     const stufe = offeneStufen[aufg.id] ?? 0;
                     const aktHilfe = hilfeIndex[aufg.id] ?? 0;
                     const extraNotizen = blattNotizen[aufg.id] ?? [];
-                    const { blatt: anzeigeBlatt, naechste } = blattMitStufe(aufg.blatt, stufe, extraNotizen);
+                    const { blatt: anzeigeBlatt, naechste } = blattMitStufe(
+                      aufg.blatt,
+                      stufe,
+                      extraNotizen,
+                      Boolean(aufg.vaultBlattId),
+                    );
                     const markiert = eingekreist?.kachelId === aufg.id;
                     const istAktuell = aIdx === sicherUebIdx;
                     const komplettOffen = naechste === null;
@@ -2079,18 +3020,31 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             title="Als PDF (A4) neben das Übungsblatt speichern"
                             onClick={(e) => {
                               e.stopPropagation();
-                              exportierePdf(aufg.id, aufg);
+                              void exportierePdf(aufg.id, aufg);
                             }}
                           >
                             {pdfExportiert[aufg.id] ? "✓ PDF" : "↓ PDF"}
                           </button>
                         </div>
+                        {pdfFehler[aufg.id] && (
+                          <p className="fehler" role="alert">
+                            {pdfFehler[aufg.id]}
+                          </p>
+                        )}
 
                         <div className="lb-angabe">
                           <h2 className="lb-titel">
                             <Text text={aufg.titel} />
                           </h2>
-                          <UebungPdfAusschnitt ausschnitt={aufg.ausschnitt} ersatz={aufg.angabe} />
+                          {aufg.ausschnitt ? (
+                            <UebungPdfAusschnitt ausschnitt={aufg.ausschnitt} ersatz={aufg.angabe} />
+                          ) : (
+                            <div className="lb-angabe-text">
+                              <p>
+                                <Text text={aufg.angabe} />
+                              </p>
+                            </div>
+                          )}
                         </div>
 
                         {/* Echter Brainfog Loesungsblatt-Inhalt (Gegeben, Gesucht, verdeckte Balken → Stufe für Stufe) */}
@@ -2136,6 +3090,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               className="sf-btn primaer"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (brettId && ansatz?.lesen) {
+                                  void planWeiter(brettId).catch(() => {});
+                                }
                                 document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus();
                               }}
                             >
@@ -2177,6 +3134,19 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 title="Deckt die gesamte Lösung dieser Aufgabe sofort auf"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (aufg.vaultBlattId) {
+                                    // #1850: for real Vault sheets, never override `verdeckt` locally; sync from backend.
+                                    if (brettId) {
+                                      void uebungFrage(brettId, "zeitdruck")
+                                        .catch(() => false)
+                                        .finally(() => {
+                                          void loesungsblattLesen(aufg.vaultBlattId!)
+                                            .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
+                                            .catch(() => {});
+                                        });
+                                    }
+                                    return;
+                                  }
                                   if (brettId) {
                                     void uebungFrage(brettId, "zeitdruck").catch(() => {});
                                   }
@@ -2196,10 +3166,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 if (aufg.vaultBlattId) {
+                                  // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
                                   void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
                                     .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
                                     .catch(() => {});
+                                  return;
                                 }
+                                // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
                                 const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
                                 setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
                               }}

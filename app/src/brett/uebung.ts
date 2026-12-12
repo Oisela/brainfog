@@ -19,13 +19,13 @@ type Stueck = (text: string) => void;
 
 /** The commands of `app/src-tauri/src/tutor_uebung.rs` (0.7, K6); "Weiter" is the lesson's, the core tells them apart. */
 export const uebungApi = {
-  // The middle three are the lesson's (`Vorbereiter`): an exercise streams no source lines nor asks back.
+  // `gelesen`, `aktion` and `aktivesModell` forward the stream of `tutor_uebung_vorbereiten` (#1807).
   // T6n: `modell` is his pick for this one exercise, as the lesson's (MW1); none takes the preparation default.
   vorbereiten: (
     wunsch: UebungWunsch,
     kontext: FreiKontext,
     stueck: Stueck,
-    _g?: unknown,
+    gelesen?: (zeile: string) => void,
     aktion?: (text: string) => void,
     vorbereitung?: string,
     modell?: LektionModell | null,
@@ -34,7 +34,7 @@ export const uebungApi = {
     invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, undefined, aktion, aktivesModell),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell),
       vorbereitung: vorbereitung ?? null,
       modell: modell ?? null,
     }),
@@ -231,6 +231,28 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,
     allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,
   };
+}
+
+/** Index of the current part's `wb_schritt` of `plan` in `verlauf`, -1 before one. */
+export function aufgabeAb(verlauf: BrettEreignis[], plan: string): number {
+  let ab = verlauf.length;
+  while (ab-- > 0 && !(verlauf[ab].art === "wb_schritt" && verlauf[ab].plan === plan));
+  return ab;
+}
+
+/**
+ * #1904: the board moved on since the part began (help, theory, a line out), so „Lies die Aufgabe
+ * durch“ goes away. Display only: `lesen` stays the core's `lesen_offen`, else „Weiter“ hangs.
+ */
+export function lesenHinweisWeg(verlauf: BrettEreignis[], plan: string): boolean {
+  const ab = aufgabeAb(verlauf, plan);
+  return verlauf.slice(ab + 1).some(
+    (e) =>
+      e.art === "wb_blatt_aufgedeckt" ||
+      e.art === "wb_blatt_geaendert" ||
+      e.art === "wb_teilaufgabe" ||
+      (e.art === "wb_uebung" && e.plan === plan && ["hilfe", "zeitdruck", "angesagt", "theorie", "theorie_lektion", "theorie_vorbereitet"].includes(String(e.tat))),
+  );
 }
 
 /** The part's „Wie fängst du an?“ on board `brett` (0.8, A2). */

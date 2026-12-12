@@ -8,7 +8,7 @@ import type { Abgleich } from "../../../typen/Abgleich";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
-import { Explorer } from "./Explorer";
+import { Explorer, endung } from "./Explorer";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
@@ -207,7 +207,7 @@ describe("Explorer", () => {
     expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
-  it("starts a lesson at a file of a Cortex: the window on the tutor page, this file ticked (0.7, A5, test point 1)", async () => {
+  it("starts a lesson or exercise from an open file in Dateien without jumping to Tutor (VR1821)", async () => {
     const a = api();
     const b = await a.baum("a");
     b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, cortex: "T3" } : d));
@@ -232,22 +232,26 @@ describe("Explorer", () => {
     expect(knopf("Übung daraus")).toBeTruthy();
     await klick(knopf("Lektion daraus"));
     expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf" });
-    expect(geheZu).toHaveBeenCalledWith("tutor");
+    expect(geheZu).not.toHaveBeenCalled();
     // Beside it the exercise, this file the sheet (0.7, A7, test point 31).
     await klick(knopf("Übung daraus"));
     expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", uebung: true });
+    expect(geheZu).not.toHaveBeenCalled();
     lektionFenster.schliesse();
   });
 
-  it("explains why Lektion daraus is missing in a fresh vault before Neu is accepted, and updates once accepted (0.7, Z3-A / Z4-A, point 1)", async () => {
+  it("allows Lektion daraus and Übung daraus in the PDF header for non-Cortex PDFs just like the right-click menu (#1879)", async () => {
     const a = api();
     let angenommen = false;
     a.vorschlaege = vi.fn(async () =>
       angenommen ? [] : [{ vault: "a", kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: "blatt", cortex: "T3" }],
     );
     a.baum = vi.fn(async () => ({
-      dateien: [{ kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: angenommen ? "blatt" : null, cortex: angenommen ? "T3" : null, herkunft: null, da: true }],
-      ordner: ["T3"],
+      dateien: [
+        { kennung: "id-T3/Blatt 5.pdf", pfad: "T3/Blatt 5.pdf", art: angenommen ? "blatt" : null, cortex: angenommen ? "T3" : null, herkunft: null, da: true },
+        { kennung: "id-00_Inbox/frei.pdf", pfad: "00_Inbox/frei.pdf", art: null, cortex: null, herkunft: null, da: true },
+      ],
+      ordner: ["T3", "00_Inbox"],
       cortex: ["T3"],
       verschieben: [],
     }));
@@ -256,17 +260,24 @@ describe("Explorer", () => {
       return 1;
     });
     await render(a);
-    // Even before clicking a file, the empty right pane mentions Neu (1).
-    expect(wurzel.querySelector(".explorer-inhalt")?.textContent).toContain("Neu (1)");
+    // Even before accepting Neu or outside any Cortex, PDF header buttons work with cortex: null.
+    await klick(knopf("00_Inbox"));
+    await klick(knopf("frei.pdf"));
+    expect(knopf("Lektion daraus").disabled).toBe(false);
+    expect(knopf("Übung daraus").disabled).toBe(false);
+    await klick(knopf("Lektion daraus"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-00_Inbox/frei.pdf", cortex: null });
+    await klick(knopf("Übung daraus"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-00_Inbox/frei.pdf", cortex: null, uebung: true });
+    lektionFenster.schliesse();
+
     await klick(knopf("T3"));
     await klick(knopf("Blatt 5.pdf"));
-    expect(knopf("Lektion daraus")).toBeUndefined();
-    // In the PDF's bar the reason is the name of the greyed-out symbol.
-    expect(knopf("Lektion daraus: erst unter „Neu (1)“ zustimmen").disabled).toBe(true);
-    // Accepting Neu refreshes the already open file so "Lektion daraus" appears right away.
+    expect(knopf("Lektion daraus").disabled).toBe(false);
+    expect(knopf("Übung daraus").disabled).toBe(false);
     await klick(knopf("Neu (1)"));
     await klick(knopf("Alle zustimmen"));
-    expect(knopf("Lektion daraus")).toBeTruthy();
+    expect(knopf("Lektion daraus").disabled).toBe(false);
   });
 
   it("shows each vault on this device as a tree with Cortex, folds folders and opens a PDF", async () => {
@@ -1243,5 +1254,107 @@ describe("Explorer", () => {
     } finally {
       window.removeEventListener("keydown", fensterEsc);
     }
+  });
+
+  it("handles extensionless files and dots in folder names properly (#1807)", async () => {
+    expect(endung("1. Semester/README")).toBe("");
+    expect(endung("md")).toBe("");
+    expect(endung("pdf")).toBe("");
+    expect(endung("T3/Blatt 5.PDF")).toBe("pdf");
+    expect(endung(".hidden")).toBe("");
+
+    const a = api();
+    await render(a);
+    await klick(knopf("Neue Notiz"));
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="baum-name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "md");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+    expect(a.notizAnlegen).toHaveBeenCalledWith("a", "md.md");
+  });
+
+  it("falls back when remembered folder/vault is gone and clears deleted open files (#1807)", async () => {
+    sessionStorage.setItem(
+      "lern.explorer",
+      JSON.stringify({
+        auf: [],
+        offen: { vault: "a", datei: datei("T3/geloescht.md") },
+        hier: { vault: "a", pfad: "Weg/Ordner" },
+      }),
+    );
+    const a = api();
+    await render(a);
+
+    // Deleted file is cleared instead of staying open in a broken state.
+    expect(wurzel.querySelector(".explorer-leer")?.textContent).toContain("Wähle links eine Datei.");
+
+    // Top-bar "Neue Notiz" falls back to the vault root instead of opening an invisible input.
+    await klick(knopf("Neue Notiz"));
+    expect(wurzel.querySelector('[data-testid="baum-name"]')).not.toBeNull();
+  });
+
+  it("stops Escape propagation when closing the right-click context menu (#1807)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    await act(async () => {
+      knopf("alt.md").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    expect(wurzel.querySelector(".explorer-kontext")).not.toBeNull();
+
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        document.dispatchEvent(esc);
+      });
+      expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(fensterEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
+  });
+
+  it("stays in Dateien when starting a lesson or exercise via right-click context menu (VR1821)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, cortex: "T3" } : d));
+    const geheZu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <Explorer api={a} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick(knopf("T3"));
+
+    const menueKnopf = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+        b.textContent?.includes(text),
+      )!;
+
+    await act(async () => {
+      knopf("Blatt 5.pdf").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    await klick(menueKnopf("Übung erstellen"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", cortex: "T3", uebung: true });
+    expect(geheZu).not.toHaveBeenCalled();
+    lektionFenster.schliesse();
+
+    await act(async () => {
+      knopf("Blatt 5.pdf").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    await klick(menueKnopf("Lektion erstellen"));
+    expect(lektionFenster.zustand()).toEqual({ datei: "id-T3/Blatt 5.pdf", cortex: "T3" });
+    expect(geheZu).not.toHaveBeenCalled();
+    lektionFenster.schliesse();
   });
 });

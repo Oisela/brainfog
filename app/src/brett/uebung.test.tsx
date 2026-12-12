@@ -14,14 +14,16 @@ import { RechnungKachel } from "./kacheln/Rechnung";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
+import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, THEORIE_SCHRITTE, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
 import { Steckplatz } from "../design/steckplatz";
 import { nummern, UebungFenster } from "./UebungFenster";
 import { StartFenster } from "./StartFenster";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { WhiteboardKopf } from "./Uebersicht";
 import { werkzeug } from "./werkzeug";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -70,6 +72,7 @@ beforeEach(() => {
     return a ? a((args ?? {}) as Record<string, unknown>) : undefined;
   });
   plan.leere();
+  strukturBus.schliesse();
   tutorBrett.setze(null);
   lektionFenster.schliesse();
   ziel = document.createElement("div");
@@ -169,9 +172,54 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Go");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
+    // KT1830: „Erst Theorie“ shows real Task 1 first before building tailored theory tiles.
+    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3", aufgabeIdx: 1 });
     // "Weiter" of the exercise is the lesson's command; the core starts the first part.
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({ brett: "NEU", nochmal: false });
     expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("opens StrukturArbeitsflaeche directly on Spalte 2 (Lösungsblatt) when starting an exercise without theory first (UE1806)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () => ({
+      plan: { titel: "Blatt 9", schritte: [{ titel: "Aufgabe 1" }] },
+      gelesen: ["Blatt 9.pdf gelesen"],
+      antwort: ergebnis("Titel: Blatt 9"),
+      chat: "C2",
+    });
+    befehle.tutor_uebung_go = () => ({ kopf: { id: "B-DIREKT", titel: "Blatt 9" }, plan: "P-DIREKT" });
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D9", uebung: true }} />));
+    await klick("Los");
+    await klick("Go");
+    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-DIREKT", titel: "Blatt 9", cortex: "Optik", aufgabeIdx: 1 });
+  });
+
+  it("switches to Tutor only when clicking Go after preparation is ready, not on Los (VR1821)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_uebung_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    befehle.tutor_uebung_go = () => ({ kopf: { id: "B-GO", titel: "Blatt 9" }, plan: "P-GO" });
+    const geheZu = vi.fn();
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <UebungFenster wo={{ datei: "D9", uebung: true }} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick("Los");
+    expect(geheZu).not.toHaveBeenCalled();
+    await act(async () =>
+      bereit({
+        plan: { titel: "Blatt 9", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 9.pdf gelesen"],
+        antwort: ergebnis("Titel: Blatt 9"),
+        chat: "C2",
+      }),
+    );
+    expect(geheZu).not.toHaveBeenCalled();
+    await klick("Go");
+    expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
   it("closed while he prepares, the window is only put away and works on; the store says where it stands (4. 12.)", async () => {
@@ -246,6 +294,68 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(versuche).toBe(2);
     expect(schleier().hidden).toBe(true);
     expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
+  });
+
+  it("mounts ProbeLaeufer while preparing, applies edited options on retry after error, and allows cancelling a failed run (#1807)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true },
+        { datei: "D6", pfad: "T3/Übungsblatt 6.pdf", gewaehlt: false },
+      ],
+    });
+    befehle.erklaer_proben_offen = () => [];
+    let fehlschlag: (e: unknown) => void = () => {};
+    befehle.tutor_uebung_vorbereiten = () => new Promise((_ja, nein) => (fehlschlag = nein));
+    const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+
+    await klick("Los");
+    // ProbeLaeufer must poll erklaer_proben_offen while preparing so theory tiles never deadlock.
+    expect(aufrufe("erklaer_proben_offen").length).toBeGreaterThanOrEqual(1);
+
+    await act(async () => fehlschlag("context_length_exceeded"));
+    expect(document.body.textContent).toContain("zu lang");
+
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "abc");
+    expect(knopf("Los").disabled).toBe(true);
+    await klick("Los");
+    await act(async () => void lektionFenster.nochmal(key));
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(1);
+
+    // Changing the sheet and task numbers after a failure must send the updated wish, not the stale failed one.
+    await act(async () => document.querySelector<HTMLInputElement>('input[name="Blatt"]')!.click());
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "2");
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[1].wunsch).toMatchObject({ blatt: "D6", aufgaben: [2] });
+
+    // Failing again still exposes Abbrechen to cleanly close the window.
+    await act(async () => fehlschlag("Netzwerkfehler"));
+    await klick("Abbrechen");
+    expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("marks a stalled exercise preparation as error in the header and wires Retry (#1807)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+      befehle.erklaer_proben_offen = () => [];
+      befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+      const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      await act(async () => root.render(<StartFenster />));
+      await klick("Los");
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
+
+      await act(async () => {
+        vi.advanceTimersByTime(61_000);
+      });
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "fehler" });
+      expect(lektionFenster.laeufe()[0].fehler).toContain("antwortet seit");
+      expect(lektionFenster.nochmal(key)).toBe(true);
+      expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the menu of the plus opens the exercise's window with the board's Cortex, not the lesson's", async () => {
@@ -608,6 +718,55 @@ describe("Angaben und Hinweis der Übung bleiben sichtbar (0.7, Z3-A, test point
       }
     }
   });
+
+  it("UG1828 / #1852: shows a warning instead of silent „✓ Theorie geschrieben“ when theory tiles failed", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Blatt 5.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () => ({
+      plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 1" }] },
+      gelesen: ["Blatt 5.pdf gelesen"],
+      antwort: { ...ergebnis("Titel: Blatt 5"), warnungen: ["Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt."] },
+      chat: "C1",
+      abschnitte: "PLAN1",
+    });
+    befehle.tutor_vorbereitung_stand = () => ({
+      id: "V1",
+      was: "uebung",
+      art: "bereit",
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Aufgaben geplant", stand: "fertig" },
+        { schritt: "schreiben", text: "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)", stand: "fehler" },
+      ],
+      wunsch: { cortex: "T3", blatt: "D5", aufgaben: [], theorie_zuerst: true, selbst: true },
+      ergebnis: null,
+      fehler: null,
+    });
+    const wieder = {
+      id: "V1",
+      was: "uebung" as const,
+      art: "bereit" as const,
+      zeilen: [
+        { schritt: "lesen" as const, text: "Gelesen: Blatt 5.pdf", stand: "fertig" as const },
+        { schritt: "planen" as const, text: "Aufgaben geplant", stand: "fertig" as const },
+        { schritt: "schreiben" as const, text: "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)", stand: "fehler" as const },
+      ],
+      wunsch: { cortex: "T3", blatt: "D5", aufgaben: [], theorie_zuerst: true, selbst: true },
+      ergebnis: {
+        plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 5.pdf gelesen"],
+        antwort: { ...ergebnis("Titel: Blatt 5"), warnungen: ["Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt."] },
+        chat: "C1",
+        abschnitte: "PLAN1",
+      },
+      fehler: null,
+    };
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", cortex: "T3", uebung: true, wieder }} />));
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain("Theorie geschrieben");
+    const warnungen = [...document.querySelectorAll(".lektion-schritt-warnung")].map((n) => n.textContent);
+    expect(warnungen.some((t) => t?.includes("Theorie-Kacheln fehlgeschlagen"))).toBe(true);
+    expect(warnungen.some((t) => t?.includes("ohne vorbereitete Theorie-Kacheln"))).toBe(true);
+  });
 });
 
 describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test points 1, 4–7)", () => {
@@ -680,6 +839,22 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     // Part b belongs to the task he read: no reading again.
     expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, lesen: false, stufe: 0, urteil: null, allein: 1, theorie: null });
     expect(ansatzStand([schritt()], { ...s, selbst: false })?.lesen).toBe(true);
+  });
+
+  // #1904 review: `lesen` mirrors the core's `lesen_offen`; help or a line out only hide the hint, so „Ansatz sagen“/„Weiter“ still send `gelesen`.
+  it("keeps `lesen` as the core does after help or an uncovered line; only the hint goes (#1904)", () => {
+    const s = uebungStand(true);
+    const P = { plan: "P1", ablauf: "uebung" as const };
+    for (const nach of [tat("hilfe"), tat("zeitdruck"), { art: "wb_blatt_aufgedeckt", plan: "P1" }]) {
+      expect(ansatzStand([schritt(), nach], s)?.lesen).toBe(true);
+      expect(lesenHinweisWeg([schritt(), nach], "P1")).toBe(true);
+    }
+    expect(lesenHinweisWeg([schritt()], "P1")).toBe(false);
+    // Help at task 1 does not hide the hint at task 2.
+    expect(lesenHinweisWeg([schritt(), tat("hilfe"), tat("weiter"), { ...schritt(), schritt: 1 }], "P1")).toBe(false);
+    // „Erst die Theorie“ is still seen after help.
+    const v = [{ art: "wb_plan", ...P, theorie_zuerst: true }, schritt(), tat("hilfe")];
+    expect(theorieKommt(v, s, ansatzStand(v, s))).toBe(true);
   });
 
   // UE5: with „Erst die Theorie“ he reads the task (UE6), then a short lesson of four steps, then the question.

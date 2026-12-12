@@ -166,6 +166,7 @@ fn antwort(
         einschaetzung: e,
         gewaehlt,
         eingabe: None,
+        geraten: false,
     }
 }
 
@@ -523,4 +524,42 @@ fn a_checked_placement_is_at_most_wackelig_practice_makes_it_sit() {
     let stand = crate::gehirn::lernstand(&w.v, jetzt()).unwrap();
     let p = stand.knoten(w.p).unwrap();
     assert_eq!(p.koennen, Koennen::Sitzt, "{}", p.staerke);
+}
+
+#[test]
+fn guessed_right_mc_answer_downgrades_gekonnt_to_unsicher_and_wrong_stays_fehlt() {
+    let w = welt();
+    let thema = w.thema.to_string();
+    let e = fragen(&w.v, &thema, jetzt()).unwrap();
+    let aufgabe = e
+        .fragen
+        .iter()
+        .find(|f| f.id.starts_with("aufgabe:"))
+        .unwrap();
+    let geraten_richtig = EinstufungsAntwort {
+        frage: aufgabe.id.clone(),
+        gewaehlt: Some(aufgabe.richtig.clone()),
+        geraten: true,
+        ..Default::default()
+    };
+    let r = pruefen(&w.v, &thema, &[geraten_richtig], jetzt()).unwrap();
+    let c = r.knoten.iter().find(|k| k.id == w.c).unwrap();
+    assert_eq!((c.ergebnis, c.geprueft), (Einschaetzung::Unsicher, true));
+    assert!(
+        r.empfehlung.ueberspringen.is_empty(),
+        "uncertain node must not be skipped"
+    );
+
+    let geraten_falsch = EinstufungsAntwort {
+        frage: aufgabe.id.clone(),
+        gewaehlt: Some(vec![0]),
+        geraten: true,
+        ..Default::default()
+    };
+    let r_falsch = pruefen(&w.v, &thema, &[geraten_falsch], jetzt()).unwrap();
+    let c_falsch = r_falsch.knoten.iter().find(|k| k.id == w.c).unwrap();
+    assert_eq!(
+        (c_falsch.ergebnis, c_falsch.geprueft),
+        (Einschaetzung::Fehlt, true)
+    );
 }

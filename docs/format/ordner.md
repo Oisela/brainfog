@@ -62,7 +62,7 @@ Der Baum steht in der Seitenleiste unter „Notizen“ (3. 11.): ein Klick auf �
 **Ordner, Bereiche und Fächer in einem Baum.** Jedes Fach und jeder Bereich ist ein Ordner, ganz oben, Uni-Fächer zuerst:
 - Sein Ordner ist der, dessen `ordner.md` ihn nennt (die Regel von `notiz_schreiben`). Gibt es keinen, zeigt der Baum ihn trotzdem. Angelegt wird er erst, wenn etwas hineinkommt (Verschieben, neue Notiz), mit dem Namen des Fachs und `fach` in `ordner.md`; vorher schreibt die App nichts.
 - Eine Notiz direkt unter `notizen/` mit `fach` steht im Baum unter dem Ordner ihres Fachs. Eine Notiz in einem Ordner bleibt, wo sie liegt.
-- Ein Symbol am Fach-Ordner öffnet die Fachseite. „Als Bereich führen“ legt einen Bereich an wie „Neuer Bereich“ in „Fächer“ und trägt ihn in `ordner.md` ein, mit Rückgängig.
+- Ein Symbol am Fach-Ordner öffnet die Fachseite. „Als Bereich führen“ legt einen Bereich an wie „+ Bereich“ in „Fächer“ (`aria-label`: „Neuen Bereich anlegen“) und trägt ihn in `ordner.md` ein, mit Rückgängig.
 - Ein Vault ohne `ordner.md` sieht aus wie vorher, nur mit den Ordnern der Fächer.
 
 **Seiten und Tabs.** Ein Klick öffnet die Notiz als ganze Seite im Tab, der gerade vorne ist; Mittelklick oder `Strg`+Klick öffnen einen neuen Tab. Tabs schließt das Kreuz oder der Mittelklick, die offenen Tabs merkt sich die App. `Strg+O` sucht über die Titel, Tippfehler eingeschlossen. Die Gruppierung nach Fach und Thema bleibt die zweite Sicht der Übersicht, umschaltbar über „Ordner“ und „Fächer“.

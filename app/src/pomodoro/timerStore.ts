@@ -18,9 +18,9 @@ export interface TimerStand {
   startZeit: number;
 }
 
-/** 1/5 of worked time, at least 1 minute (e.g. 50 min -> 10 min, 40 min -> 8 min, 25 min -> 5 min). */
+/** 1/5 of worked time, at least 2 minutes (e.g. <10 min -> 2 min, 25 min -> 5 min, 50 min -> 10 min). */
 export function fokusPauseMs(gearbeitetMs: number): number {
-  return Math.max(60_000, Math.round(gearbeitetMs / 5));
+  return Math.max(2 * 60_000, Math.round(gearbeitetMs / 5));
 }
 
 /** Formats milliseconds as "25:00" or "1:04:12". */

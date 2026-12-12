@@ -9,10 +9,12 @@ import { tutorRedemenge, tutorRedemengeSetzen } from "./api";
 const AKTION: Record<RedeAktion, string> = { kurz: "Kurz, ein Satz", normal: "Normal" };
 const ERKLAERUNG: Record<RedeErklaerung, string> = { knapp: "Knapp", normal: "Normal", ausfuehrlich: "Ausführlich" };
 
+const STANDARD_API = { lies: tutorRedemenge, setze: tutorRedemengeSetzen };
+
 /** How much the tutor talks (RM1), for all devices (`ki.json`). „Rede weniger“ in the chat or
  * in the live mode lowers it too; this page shows it the next time it opens. */
 export function RedemengeEinstellung({
-  api = { lies: tutorRedemenge, setze: tutorRedemengeSetzen },
+  api = STANDARD_API,
 }: {
   api?: { lies: () => Promise<Redemenge>; setze: (r: Redemenge) => Promise<void> };
 }) {
@@ -75,5 +77,50 @@ export function RedemengeEinstellung({
         </span>
       </Zeile>
     </>
+  );
+}
+
+/** Compact quick switcher (`Knapp / Normal / Ausführlich`) for the Tutor settings pop-up (KT1830). */
+export function RedemengeSchalter({
+  api = STANDARD_API,
+}: {
+  api?: { lies: () => Promise<Redemenge>; setze: (r: Redemenge) => Promise<void> };
+}) {
+  const [stand, setStand] = useState<Redemenge>({ aktion: "kurz", erklaerung: "normal" });
+
+  useEffect(() => {
+    let aktiv = true;
+    api.lies().then(
+      (r) => aktiv && r && setStand(r),
+      () => {},
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [api]);
+
+  function waehle(erklaerung: RedeErklaerung) {
+    const neu: Redemenge = { ...stand, erklaerung };
+    setStand(neu);
+    void api.setze(neu).catch(() => {});
+  }
+
+  return (
+    <div className="redemenge-schalter">
+      <span className="redemenge-schalter-label">Redemenge</span>
+      <div className="redemenge-schalter-gruppe" role="group" aria-label="Redemenge">
+        {(Object.keys(ERKLAERUNG) as RedeErklaerung[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className={`redemenge-schalter-knopf${stand.erklaerung === key ? " aktiv" : ""}`}
+            aria-pressed={stand.erklaerung === key}
+            onClick={() => waehle(key)}
+          >
+            {ERKLAERUNG[key]}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

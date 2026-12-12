@@ -40,8 +40,8 @@ pub use fortschritt::{
     WochenendeVorschlag,
 };
 pub use regeln::{
-    naechster_schritt, posten_titel_von, tagesvorschlag, weiter, TagesVorschlag, VorschlagGrund,
-    VorschlagPunkt, VorschlagZiel, FRIST_NAH_TAGE,
+    naechster_schritt, posten_titel_von, punkt_ziel, tagesvorschlag, weiter, TagesVorschlag,
+    VorschlagGrund, VorschlagPunkt, VorschlagZiel, FRIST_NAH_TAGE,
 };
 pub use vorschlag::{
     offene_vorschlaege, vorschlaege, vorschlag_lassen, vorschlag_lesen, vorschlag_uebernehmen,

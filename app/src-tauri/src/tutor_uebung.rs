@@ -11,6 +11,7 @@ use lern_core::bretter::uebung::{self, UebungWunsch};
 use lern_core::bretter::vorbereitung::Was;
 use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
+use std::future::Future;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
@@ -20,7 +21,8 @@ use crate::tutor_frei::{
     frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
 };
 use crate::tutor_lektion::{
-    lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf, LektionVorbereitet,
+    bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf,
+    LektionVorbereitet, VORBEREITEN_FRIST,
 };
 use crate::{aktueller_vault, AppState};
 
@@ -49,6 +51,45 @@ pub async fn tutor_uebung_vorbereiten(
     r
 }
 
+/// A tools-only turn can finish after reading the sheet. Ask for the plan once in
+/// the same chat, with the original sources and task selection still in context.
+async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
+    vault: &Vault,
+    wunsch: &UebungWunsch,
+    auftrag: String,
+    frage: impl Fn(String) -> F,
+) -> Result<(FreiErgebnis, LektionPlan), String> {
+    let leer = |r: &FreiErgebnis| matches!(r.text.trim(), "" | lern_ki_http::FREI_OHNE_ANTWORT);
+    let mut antwort = frage(auftrag).await?;
+    let mut grund = antwort.stop_grund.clone();
+    if leer(&antwort) {
+        antwort = frage(
+            "Gib jetzt den Übungsplan zum gelesenen Blatt im angeforderten Format als reinen Text aus."
+                .into(),
+        )
+        .await?;
+        grund = antwort.stop_grund.clone().or(grund);
+        if leer(&antwort) {
+            if let Some(g) = grund.as_deref() {
+                lern_core::applog::schreibe(vault, "Übung vorbereiten", g);
+                return Err(format!(
+                    "Der Tutor hat auch beim zweiten Versuch keinen Übungsplan geliefert ({g}). Bitte erneut vorbereiten."
+                ));
+            }
+            return Err("Der Tutor hat auch beim zweiten Versuch keinen Übungsplan geliefert. Bitte erneut vorbereiten.".into());
+        }
+    }
+    let plan = uebung::plan_fuer(vault, wunsch, &antwort.text).map_err(|e| {
+        if let Some(g) = grund.as_deref() {
+            lern_core::applog::schreibe(vault, "Übung vorbereiten", g);
+            format!("{e} ({g})")
+        } else {
+            e.to_string()
+        }
+    })?;
+    Ok((antwort, plan))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn uebung_vorbereiten(
     app: tauri::AppHandle,
@@ -60,9 +101,17 @@ async fn uebung_vorbereiten(
     kanal: Channel<TutorStueck>,
     lauf: &Lauf,
 ) -> Result<LektionVorbereitet, String> {
+    let _ = kanal.send(TutorStueck {
+        aktion: Some("Blatt lesen".into()),
+        ..TutorStueck::default()
+    });
     let v = uebung::vorbereiten(vault, &wunsch).map_err(|e| e.to_string())?;
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
+        let _ = kanal.send(TutorStueck {
+            gelesen: Some(g.clone()),
+            ..TutorStueck::default()
+        });
     }
     lauf.planen(vault, v.plan.as_deref());
     // Preparing draws nothing: no board in sight for this turn.
@@ -81,18 +130,32 @@ async fn uebung_vorbereiten(
     } else {
         None
     };
-    let antwort = frage_runde(
-        app,
-        state,
-        &tutor,
-        v.auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Vorbereiten,
-    )
-    .await?;
-    let plan = uebung::plan_fuer(vault, &wunsch, &antwort.text).map_err(|e| e.to_string())?;
+    let runde = vorbereitungsrunde(vault, &wunsch, v.auftrag, |auftrag| {
+        frage_runde(
+            app.clone(),
+            state.clone(),
+            &tutor,
+            auftrag,
+            kontext.clone(),
+            kanal.clone(),
+            false,
+            Zweck::Vorbereiten,
+        )
+    });
+    let (mut antwort, plan) =
+        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    // #1852: when „Erst Theorie“ was requested and zero theory sections were built, warn clearly
+    // instead of silently pretending theory tiles succeeded.
+    if let Some(plan_id) = v.plan.as_deref() {
+        let gebaut = lern_core::erklaer::abschnitte(vault, plan_id)
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        if !gebaut {
+            antwort.warnungen.push(
+                "Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt.".into(),
+            );
+        }
+    }
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -472,5 +535,45 @@ mod tests {
             "{auftrag}"
         );
         assert_eq!(crate::tutor_frei::getippt(&auftrag, false), "");
+    }
+
+    #[tokio::test]
+    async fn empty_tutor_result_retries_once_and_reads_the_selected_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "aufgaben": [2], "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        for zweite in [
+            "Titel: Blatt 5\n1. Aufgabe 1: Skizzieren\n2. Aufgabe 2: Rechnen",
+            "  ",
+        ] {
+            let texte =
+                std::cell::RefCell::new([lern_ki_http::FREI_OHNE_ANTWORT, zweite].into_iter());
+            let ergebnis = vorbereitungsrunde(&vault, &wunsch, "Blatt lesen".into(), |_| {
+                std::future::ready(Ok(FreiErgebnis {
+                    text: texte.borrow_mut().next().unwrap().into(),
+                    abgelehnt: false,
+                    kosten_usd: 0.,
+                    warnungen: vec![],
+                    karten: vec![],
+                    vorhaben: vec![],
+                    meldung: lern_core::modellmeldung::melde("", "", None),
+                    stop_grund: Some("stop_reason: max_tokens; 2 Runden".into()),
+                }))
+            })
+            .await;
+            assert!(texte.borrow_mut().next().is_none());
+            if zweite.trim().is_empty() {
+                let err = ergebnis.unwrap_err();
+                assert!(err.contains("zweiten Versuch"), "{err}");
+                assert!(err.contains("max_tokens"), "{err}");
+            } else {
+                let (_, plan) = ergebnis.unwrap();
+                assert_eq!(plan.schritte.len(), 1);
+                assert!(plan.schritte[0].titel.contains("Aufgabe 2"));
+            }
+        }
     }
 }

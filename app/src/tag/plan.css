@@ -279,5 +279,5 @@
 }
 /* The underline close below the word, as in the head of the app (3. 12.). */
 .home-reiter > button {
-  padding: 0 0 3px;
+  padding: 0 0 var(--s1);
 }

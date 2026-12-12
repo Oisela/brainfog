@@ -12,10 +12,12 @@ use lern_core::bretter::plan::{
 use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::{Tutor, ART_ABO, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
 use lern_core::Vault;
 use lern_ki_http::{
-    gliederung_erkennen, Client, Konfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS, OHNE_KEY,
+    gliederung_erkennen, messen_feynman_pruefen, messen_fragen_erzeugen, Client, Gemini,
+    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS,
+    MESSEN_MAX_TOKENS, OHNE_KEY,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -152,6 +154,48 @@ pub async fn tutor_lektion_vorbereiten(
     r
 }
 
+/// VR1821: like `tutor_uebung::vorbereitungsrunde`, retries once if a preparation turn still came
+/// back empty (e.g. on the subscription CLI), keeps LE1 section-fallback intact, and reports the
+/// concrete stop reason on a remaining failure.
+async fn lektion_vorbereitungsrunde<
+    F: std::future::Future<Output = Result<FreiErgebnis, String>>,
+>(
+    vault: &Vault,
+    wunsch: &LektionWunsch,
+    abschnitte: Option<&str>,
+    auftrag: String,
+    frage: impl Fn(String) -> F,
+) -> Result<(FreiErgebnis, LektionPlan, Option<String>), String> {
+    let leer = |r: &FreiErgebnis| matches!(r.text.trim(), "" | FREI_OHNE_ANTWORT);
+    let mut antwort = frage(auftrag).await?;
+    let mut grund = antwort.stop_grund.clone();
+    if leer(&antwort) {
+        antwort = frage(
+            "Gib jetzt den Lektionsplan zu den gelesenen Quellen im angeforderten Format als reinen Text aus."
+                .into(),
+        )
+        .await?;
+        grund = antwort.stop_grund.clone().or(grund);
+    }
+    // L13 (#1136): a run whose `result` line came empty gets the stand-in sentence; for the plan
+    // that is an empty answer, not one in another shape.
+    let text = if antwort.text == FREI_OHNE_ANTWORT {
+        ""
+    } else {
+        antwort.text.as_str()
+    };
+    let (plan, hinweis) =
+        plan::plan_der_vorbereitung(vault, text, wunsch, abschnitte).map_err(|e| {
+            if let Some(g) = grund.as_deref() {
+                lern_core::applog::schreibe(vault, "Lektion vorbereiten", g);
+                format!("{e} ({g})")
+            } else {
+                e.to_string()
+            }
+        })?;
+    Ok((antwort, plan, hinweis))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -196,29 +240,27 @@ async fn lektion_vorbereiten(
         })
         .ok()
     });
-    let runde = frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Vorbereiten,
-    );
-    let antwort = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
-    // L13 (#1136): a run whose `result` line came empty gets the stand-in sentence; for the plan
-    // that is an empty answer, not one in another shape.
-    let text = if antwort.text == FREI_OHNE_ANTWORT {
-        ""
-    } else {
-        antwort.text.as_str()
-    };
-    let (plan, hinweis) = plan::plan_der_vorbereitung(&vault, text, &wunsch, v.plan.as_deref())
-        .map_err(|e| e.to_string())?;
+    let runde =
+        lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, |auftrag| {
+            frage_runde(
+                app.clone(),
+                state.clone(),
+                &tutor,
+                auftrag,
+                kontext.clone(),
+                kanal.clone(),
+                false,
+                Zweck::Vorbereiten,
+            )
+        });
+    let (antwort, plan, hinweis) =
+        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
     if let Some(h) = hinweis {
         // In the app log: a release build has no console to show it.
         lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);
+    }
+    if let Some(plan_id) = v.plan.as_deref() {
+        protokolliere_probe_befunde(&vault, plan_id, plan.schritte.len());
     }
     Ok(LektionVorbereitet {
         plan,
@@ -227,6 +269,30 @@ async fn lektion_vorbereiten(
         chat: vorbereitungs_chat(&tutor),
         abschnitte: v.plan,
     })
+}
+
+/// AT1895: internal probe findings and script mismatches belong in the developer log, not raw
+/// in the user progress UI.
+fn protokolliere_probe_befunde(vault: &Vault, plan: &str, geplant: usize) {
+    let Ok(st) = lern_core::erklaer::stand(vault, plan, geplant) else {
+        return;
+    };
+    for a in st.abschnitte {
+        for b in a.befunde {
+            lern_core::applog::schreibe(
+                vault,
+                "Lektion Probe-Befund",
+                &format!("Abschnitt {} ({}): {}", a.punkt + 1, a.tafel, b.text),
+            );
+        }
+        for d in a.drehbuch {
+            lern_core::applog::schreibe(
+                vault,
+                "Lektion Drehbuch-Befund",
+                &format!("Abschnitt {} ({}): {d}", a.punkt + 1, a.tafel),
+            );
+        }
+    }
 }
 
 /// VH2: every preparation runs in a tutor state of its own: its chat, its turn slot, its
@@ -353,19 +419,165 @@ pub fn tutor_vorbereitung_stand(
     vorbereitung::stand(&vault, &id, prozess()).map_err(|e| e.to_string())
 }
 
-/// NO7: the check questions of a run of `was` with his wish, or none when nothing is measured.
+/// Bounded in-memory cache of AI-generated domain MC questions so `tutor_messen_abgeben` and
+/// `tutor_messen_feynman_abgeben` grade them authoritatively in the core.
+static FACH_FRAGEN: LazyLock<Mutex<Vec<lern_core::einstufung::EinstufungsFrage>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+const MAX_FACH_SPEICHER: usize = 64;
+
+fn merke_fach_fragen(fragen: &[lern_core::einstufung::EinstufungsFrage]) {
+    let mut s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+    for f in fragen {
+        s.retain(|alt| alt.id != f.id);
+        s.push(f.clone());
+    }
+    if s.len() > MAX_FACH_SPEICHER {
+        let weg = s.len() - MAX_FACH_SPEICHER;
+        s.drain(0..weg);
+    }
+}
+
+fn hole_fach_fragen(ids: &[&str]) -> Vec<lern_core::einstufung::EinstufungsFrage> {
+    let s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+    s.iter()
+        .filter(|f| ids.contains(&f.id.as_str()))
+        .cloned()
+        .collect()
+}
+
+macro_rules! mit_schnell_anbieter {
+    ($app:expr, $tutor:expr, $max_tokens:expr, |$a:ident| $body:expr) => {{
+        let v = verbindungen::fuer($app, Tutor::Frei)
+            .or_else(|_| verbindungen::fuer($app, Tutor::Gefuehrt))?;
+        let modell = if v.modelle.schnell.trim().is_empty() {
+            v.modelle.normal.clone()
+        } else {
+            v.modelle.schnell.clone()
+        };
+        #[cfg(feature = "abo-motor")]
+        if v.art == ART_ABO {
+            let daten = crate::sicherung::daten_ordner($app)?;
+            let $a = crate::abo_motor::AboTransport::neu(
+                &modell,
+                "low",
+                &daten,
+                Arc::clone(&$tutor.abo),
+            );
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        if v.art == ART_ABO {
+            return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
+        }
+        if v.art == ART_OPENAI_ABO {
+            let token = verbindungen::chatgpt_token(false).await?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                abo: true,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let $a = OpenAi::neu(&token, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+        if v.art == ART_OPENAI_API {
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let $a = OpenAi::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        if v.art == ART_GOOGLE_API {
+            let konfig = GeminiKonfig {
+                modell,
+                max_tokens: $max_tokens,
+                aufwand: Some("low".into()),
+                ..GeminiKonfig::default()
+            };
+            let $a = Gemini::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            return ($body).await.map_err(|e| e.to_string());
+        }
+        let konfig = Konfig {
+            modell,
+            max_tokens: $max_tokens,
+            aufwand: "low".into(),
+            ..Konfig::default()
+        };
+        let $a = Client::neu(&key, konfig)
+            .map_err(|e| e.to_string())?
+            .mit_verbindung(Some(v.id.clone()));
+        drop(key);
+        ($body).await.map_err(|e| e.to_string())
+    }};
+}
+
+async fn messen_fragen_mit_ki(
+    app: &tauri::AppHandle,
+    #[allow(unused_variables)] tutor: &TutorState,
+    vault: &Vault,
+    kontext: &vorbereitung::messen::MessKontext,
+) -> Result<vorbereitung::messen::Messung, String> {
+    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+        messen_fragen_erzeugen(&a, vault, kontext)
+    })
+}
+
+async fn messen_feynman_mit_ki(
+    app: &tauri::AppHandle,
+    #[allow(unused_variables)] tutor: &TutorState,
+    vault: &Vault,
+    thema: &str,
+    punkte: &[vorbereitung::messen::FeynmanPunkt],
+    erklaerung: &str,
+) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
+    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+        messen_feynman_pruefen(&a, vault, thema, punkte, erklaerung)
+    })
+}
+
+/// NO7 / MS1803: the domain check questions of a run of `was` with his wish.
+/// Uses existing checkable vault cards first; when none exist yet, asks the fast model to derive
+/// concrete prerequisite MC questions from the lesson/exercise content (never meta-questions).
 #[tauri::command]
-pub fn tutor_messen_fragen(
+pub async fn tutor_messen_fragen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
     was: vorbereitung::Was,
     wunsch: serde_json::Value,
 ) -> Result<Option<vorbereitung::messen::Messung>, String> {
     let vault = aktueller_vault(&state)?;
-    vorbereitung::messen::fuer(&vault, was, &wunsch, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    let jetzt = Local::now().fixed_offset();
+    if let Some(m) =
+        vorbereitung::messen::fuer(&vault, was, &wunsch, jetzt).map_err(|e| e.to_string())?
+    {
+        return Ok(Some(m));
+    }
+    let Some(kontext) =
+        vorbereitung::messen::kontext_fuer(&vault, was, &wunsch).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    match messen_fragen_mit_ki(&app, &tutor, &vault, &kontext).await {
+        Ok(m) => {
+            merke_fach_fragen(&m.fragen);
+            Ok(Some(m))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
-/// NO7, „Abgeben“: the core checks the answers and appends them to run `id`.
+/// NO7, „Abgeben“: the core checks the MC/input answers and appends them to run `id`.
 #[tauri::command]
 pub fn tutor_messen_abgeben(
     state: State<'_, AppState>,
@@ -374,8 +586,109 @@ pub fn tutor_messen_abgeben(
     antworten: Vec<lern_core::einstufung::EinstufungsAntwort>,
 ) -> Result<vorbereitung::messen::MessErgebnis, String> {
     let vault = aktueller_vault(&state)?;
-    vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    let jetzt = Local::now().fixed_offset();
+    if !antworten.is_empty()
+        && antworten
+            .iter()
+            .all(|a| a.frage.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        let ids: Vec<&str> = antworten.iter().map(|a| a.frage.as_str()).collect();
+        let vorlagen = hole_fach_fragen(&ids);
+        return vorbereitung::messen::abgeben_fragen(
+            &vault, &id, &thema, &vorlagen, &antworten, jetzt,
+        )
+        .map_err(|e| e.to_string());
+    }
+    vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, jetzt).map_err(|e| e.to_string())
+}
+
+/// MS1803: evaluates a Feynman explanation on factual content against the concrete checkpoints
+/// via the fast model, falling back to local domain-concept checking when offline/unconfigured.
+#[tauri::command]
+pub async fn tutor_messen_feynman_pruefen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    thema: String,
+    thema_titel: String,
+    punkte: Vec<vorbereitung::messen::FeynmanPunkt>,
+    erklaerung: String,
+) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = Local::now().fixed_offset();
+    let ids: Vec<&str> = punkte.iter().map(|p| p.id.as_str()).collect();
+    let autoritativ = if !ids.is_empty()
+        && ids
+            .iter()
+            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        hole_fach_fragen(&ids)
+    } else {
+        lern_core::einstufung::fragen(&vault, &thema, jetzt)
+            .map(|e| {
+                e.fragen
+                    .into_iter()
+                    .filter(|f| ids.contains(&f.id.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let gepruefte_punkte = if !autoritativ.is_empty() {
+        vorbereitung::messen::feynman_punkte(&autoritativ)
+    } else {
+        punkte
+    };
+    match messen_feynman_mit_ki(
+        &app,
+        &tutor,
+        &vault,
+        &thema_titel,
+        &gepruefte_punkte,
+        &erklaerung,
+    )
+    .await
+    {
+        Ok(r) => Ok(r),
+        Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
+            &gepruefte_punkte,
+            &erklaerung,
+        )),
+    }
+}
+
+/// MS1803: logs a content-evaluated Feynman check as `vb_messung` lines for run `id`.
+#[tauri::command]
+pub fn tutor_messen_feynman_abgeben(
+    state: State<'_, AppState>,
+    id: String,
+    thema: String,
+    erklaerung: String,
+    pruefung: vorbereitung::messen::FeynmanPruefung,
+) -> Result<vorbereitung::messen::MessErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let jetzt = Local::now().fixed_offset();
+    let ids: Vec<&str> = pruefung.punkte.iter().map(|p| p.frage.as_str()).collect();
+    let vorlagen = if !ids.is_empty()
+        && ids
+            .iter()
+            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        hole_fach_fragen(&ids)
+    } else {
+        lern_core::einstufung::fragen(&vault, &thema, jetzt)
+            .map_err(|e| e.to_string())?
+            .fragen
+    };
+    vorbereitung::messen::abgeben_feynman(
+        &vault,
+        &id,
+        &thema,
+        &vorlagen,
+        &erklaerung,
+        &pruefung,
+        jetzt,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The runs the header brings back after a start or a reload, newest first (VH1).
@@ -479,11 +792,11 @@ pub(crate) fn vorbereitung_laeuft() -> bool {
 
 /// L6 (#1101): no connection limits a whole preparation; the subscription only ends after ten
 /// minutes without a line, the API key after its rounds. The spinner must not turn for ever.
-const VORBEREITEN_FRIST: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+pub(crate) const VORBEREITEN_FRIST: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// `runde`, or after `frist` the round is ended (`abbrechen` stops a `claude` still running) and
 /// he reads why, the window adds „Drück noch einmal Los.“
-async fn bis_frist<T>(
+pub(crate) async fn bis_frist<T>(
     frist: std::time::Duration,
     runde: impl std::future::Future<Output = Result<T, String>>,
     abbrechen: impl FnOnce(),
@@ -1180,6 +1493,7 @@ mod tests {
             abgelehnt: false,
             kosten_usd: 0.0,
             meldung: lern_core::modellmeldung::melde("test", "normal", None),
+            stop_grund: None,
         };
         lauf_frage.ende(&v, &Ok(ergebnis.clone()));
         let offene = offene_vorbereitungen(&v, prozess(), jetzt).unwrap();
@@ -1327,5 +1641,113 @@ mod tests {
             .all(|o| o.id != drop_id));
         lauf_beenden(&bg_id);
         lauf_beenden(&lektion_id);
+    }
+
+    #[tokio::test]
+    async fn lektion_vorbereitungsrunde_retries_empty_and_reports_stop_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "cortex": null,
+            "quellen": [],
+            "was": "Elektrostatik",
+            "stil": { "sprache": "normal", "naehe": "genau", "genauigkeit": "normal" }
+        }))
+        .unwrap();
+
+        // Empty first answer retries once and parses the returned lesson plan.
+        let texte = std::cell::RefCell::new(
+            ["", "Titel: Elektrostatik\n1. Gaußsches Gesetz\n   - Fluss"].into_iter(),
+        );
+        let (_, plan, _) = lektion_vorbereitungsrunde(&vault, &wunsch, None, "Plan".into(), |_| {
+            std::future::ready(Ok(FreiErgebnis {
+                text: texte.borrow_mut().next().unwrap().into(),
+                abgelehnt: false,
+                kosten_usd: 0.0,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(plan.titel, "Elektrostatik");
+        assert_eq!(plan.schritte.len(), 1);
+
+        // Both attempts empty: error carries the concrete stop reason instead of a blind empty message.
+        let err = lektion_vorbereitungsrunde(&vault, &wunsch, None, "Plan".into(), |_| {
+            std::future::ready(Ok(FreiErgebnis {
+                text: String::new(),
+                abgelehnt: false,
+                kosten_usd: 0.0,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: Some("stop_reason: end_turn; 3 Runden".into()),
+            }))
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("end_turn"), "{err}");
+    }
+
+    /// AT1895: internal probe findings (e.g. overlap diagnostics) are written to the developer app
+    /// log on preparation completion, while the built section remains playable so the lesson ends
+    /// cleanly on Ready instead of hanging.
+    #[test]
+    fn probe_findings_are_logged_to_app_log_while_section_stays_playable() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let plan_id = lern_core::Id::new().to_string();
+        let neu = lern_core::tafeln::neu(
+            &v,
+            "Störungstheorie",
+            lern_core::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="h0">H0</div>"#),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(&v, &neu).unwrap().id;
+        let schreibe = |e: serde_json::Value| {
+            lern_core::bretter::protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        };
+        let befund = "Schritt 3: „: Eigenzustände, Energien von“ überdeckt „H_0 + λV“.";
+        schreibe(serde_json::json!({
+            "art": "wb_probe",
+            "plan": plan_id,
+            "tafel": tafel,
+            "schritte": 3,
+            "teile": [{"name": "h0", "ab": 1}],
+            "regler": [],
+            "befunde": [{"schritt": 3, "text": befund}]
+        }));
+        schreibe(serde_json::json!({
+            "art": "wb_abschnitt",
+            "plan": plan_id,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Start.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{"text": "Was ist H0?", "optionen": [{"text": "Ungestört"}, {"text": "Störung"}], "richtig": [0]}],
+            "formeln": []
+        }));
+
+        let st = lern_core::erklaer::stand(&v, &plan_id, 1).unwrap();
+        assert_eq!(st.abschnitte.len(), 1);
+        assert!(st.abschnitte[0].spielbar);
+
+        protokolliere_probe_befunde(&v, &plan_id, 1);
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Lektion Probe-Befund") && z.contains(befund)),
+            "{log:?}"
+        );
     }
 }

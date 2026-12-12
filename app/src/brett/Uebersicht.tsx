@@ -134,7 +134,7 @@ function UebersichtDialog({
   api: BrettApi;
   offenesId: string | null;
   onSchliessen: () => void;
-  onAktiv: (id: string, titel: string, cortex: string | null) => void;
+  onAktiv: (id: string, titel: string, cortex: string | null, ablauf?: "frei") => void;
 }) {
   const [liste, setListe] = useState<Whiteboard[] | null>(null);
   const [cortexe, setCortexe] = useState<string[]>([]);
@@ -198,7 +198,7 @@ function UebersichtDialog({
     setFehler(null);
     try {
       const kopf = await whiteboardAnlegen(cortex);
-      onAktiv(kopf.id, kopf.titel, kopf.cortex || null);
+      onAktiv(kopf.id, kopf.titel, kopf.cortex || null, "frei");
       await freiSteuerung.frisch();
       onSchliessen();
     } catch (e) {
@@ -477,9 +477,9 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
 
   const aktuellerCortex = brett && cortex?.id === brett.brett ? cortex.wert : null;
 
-  function aktiviere(id: string, neuerTitel: string, neuerCortex: string | null) {
+  function aktiviere(id: string, neuerTitel: string, neuerCortex: string | null, ablauf?: "frei") {
     setCortex({ id, wert: neuerCortex });
-    tutorBrett.setze({ art: "brett", brett: id, titel: neuerTitel });
+    tutorBrett.setze({ art: "brett", brett: id, titel: neuerTitel }, ablauf ? { ablauf, cortex: neuerCortex } : undefined);
   }
 
   /**
@@ -514,7 +514,7 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
     setFehler(null);
     try {
       const kopf: BrettKopf = await whiteboardAnlegen(fach);
-      aktiviere(kopf.id, kopf.titel, kopf.cortex ?? (fach || null));
+      aktiviere(kopf.id, kopf.titel, kopf.cortex ?? (fach || null), "frei");
       await freiSteuerung.frisch();
     } catch (e) {
       setFehler(String(e));

@@ -1,13 +1,45 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { EinstufungsAntwort } from "../../../../typen/EinstufungsAntwort";
+import type { EinstufungsFrage } from "../../../../typen/EinstufungsFrage";
+import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
 import type { MessErgebnis } from "../../../../typen/MessErgebnis";
 import type { Messung } from "../../../../typen/Messung";
 import type { VorbereitungWas } from "../../../../typen/VorbereitungWas";
 
+export interface FeynmanPunktEingabe {
+  id: string;
+  frage: string;
+  erwartet: string;
+}
+
+export function feynmanPunkteAus(fragen: EinstufungsFrage[]): FeynmanPunktEingabe[] {
+  return fragen.map((f) => {
+    const teile: string[] = [];
+    for (const idx of f.richtig) {
+      const opt = f.optionen.find((o) => o.index === idx);
+      if (opt?.text.trim()) teile.push(opt.text.trim());
+    }
+    const antwort = f.antwort.trim();
+    if (antwort && !teile.some((t) => t.toLowerCase() === antwort.toLowerCase())) {
+      teile.push(antwort);
+    }
+    return {
+      id: f.id,
+      frage: f.frage,
+      erwartet: teile.join(" — "),
+    };
+  });
+}
+
 export const messenApi = {
-  /** The core decides whether a run measures (NO7): a lesson always, an exercise with theory or a gap. */
+  /** The core decides whether a run measures (NO7): vault cards first, otherwise fast AI domain MC. */
   fragen: (was: VorbereitungWas, wunsch: unknown) => invoke<Messung | null>("tutor_messen_fragen", { was, wunsch }),
-  abgeben: (id: string, thema: string, antworten: EinstufungsAntwort[]) => invoke<MessErgebnis>("tutor_messen_abgeben", { id, thema, antworten }),
+  abgeben: (id: string, thema: string, antworten: EinstufungsAntwort[]) =>
+    invoke<MessErgebnis>("tutor_messen_abgeben", { id, thema, antworten }),
+  feynmanPruefen: (thema: string, themaTitel: string, punkte: FeynmanPunktEingabe[], erklaerung: string) =>
+    invoke<FeynmanPruefung>("tutor_messen_feynman_pruefen", { thema, themaTitel, punkte, erklaerung }),
+  feynmanAbgeben: (id: string, thema: string, erklaerung: string, pruefung: FeynmanPruefung) =>
+    invoke<MessErgebnis>("tutor_messen_feynman_abgeben", { id, thema, erklaerung, pruefung }),
 };
 
 /** Questions of one run waiting for him: `key` of its window, `id` of the run in the core's log. */
@@ -18,9 +50,59 @@ export interface OffeneMessung {
   sichtbar: boolean;
 }
 
+const MAX_PUNKT_ZEICHEN = 56;
+
+function kurzLabel(text: string): string {
+  const sauber = text.trim().replace(/[?:!.,;]+$/, "");
+  if (sauber.length <= MAX_PUNKT_ZEICHEN) return sauber;
+  return `${sauber.slice(0, MAX_PUNKT_ZEICHEN - 1).trimEnd()}…`;
+}
+
+function verbinde(namen: string[]): string {
+  const eindeutig = [...new Set(namen.map((n) => n.trim()).filter(Boolean))];
+  const sichtbar = eindeutig.slice(0, 3);
+  const rest = eindeutig.length - sichtbar.length;
+  const basis =
+    sichtbar.length <= 1
+      ? (sichtbar[0] ?? "")
+      : `${sichtbar.slice(0, -1).join(", ")} & ${sichtbar.at(-1)}`;
+  return rest > 0 ? `${basis} (+${rest} weitere)` : basis;
+}
+
+/**
+ * UG1828: short, concrete summary of what Messen took over from the learner's answers so they see
+ * immediately how their answers shape the lesson (e.g. „Übernommen: Feldoperator & Kommutator zuerst erklären.“).
+ */
+export function messenZusammenfassung(messung: Messung, ergebnis: MessErgebnis): string {
+  const frageTitel = (id: string) => {
+    const q = messung.fragen.find((f) => f.id === id);
+    return q ? kurzLabel(q.frage) : "";
+  };
+  const fehlt = ergebnis.fehlt.length
+    ? ergebnis.fehlt.map((k) => k.titel)
+    : ergebnis.fragen.filter((f) => !f.richtig).map((f) => frageTitel(f.frage));
+  const sitzt = ergebnis.sitzt.length
+    ? ergebnis.sitzt.map((k) => k.titel)
+    : ergebnis.fragen.filter((f) => f.richtig).map((f) => frageTitel(f.frage));
+  const fehltText = verbinde(fehlt);
+  const sitztText = verbinde(sitzt);
+  if (fehltText && sitztText) {
+    return `Übernommen: ${fehltText} zuerst erklären; ${sitztText} kürzer.`;
+  }
+  if (fehltText) {
+    return `Übernommen: ${fehltText} zuerst erklären.`;
+  }
+  if (sitztText) {
+    return `Übernommen: ${sitztText} sitzt – wird kürzer gehalten.`;
+  }
+  return "Übernommen: Antworten fließen in die Lektion ein.";
+}
+
 let offene: OffeneMessung[] = [];
 // Runs whose answers went in: the mark then says the tiles are being fitted.
 let abgegeben = new Set<string>();
+// UG1828: short visible takeaway per window key after Messen finishes.
+let zusammenfassungen = new Map<string, string>();
 const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
@@ -39,9 +121,13 @@ export const messen = {
   offene: () => offene,
   wartet: (key: string) => offene.some((o) => o.key === key),
   abgegeben: (key: string) => abgegeben.has(key),
+  zusammenfassung: (key: string): string | null => zusammenfassungen.get(key) ?? null,
   frage(key: string, id: string, messung: Messung) {
     offene = [...offene.filter((o) => o.key !== key), { key, id, messung, sichtbar: false }];
     abgegeben = new Set([...abgegeben].filter((k) => k !== key));
+    const neu = new Map(zusammenfassungen);
+    neu.delete(key);
+    zusammenfassungen = neu;
     melde();
   },
   zeige(key: string, sichtbar = true) {
@@ -52,21 +138,45 @@ export const messen = {
     const o = offene.find((x) => x.key === key);
     if (!o) return null;
     if (import.meta.env.DEV && o.id.startsWith("dev-demo-")) {
+      const r: MessErgebnis = { fragen: [], fehlt: [], sitzt: [] };
       offene = offene.filter((x) => x.key !== key);
       abgegeben = new Set([...abgegeben, key]);
+      zusammenfassungen = new Map([...zusammenfassungen, [key, messenZusammenfassung(o.messung, r)]]);
       melde();
-      return { fragen: [], fehlt: [], sitzt: [] };
+      return r;
     }
     const r = await messenApi.abgeben(o.id, o.messung.thema.id, antworten);
     offene = offene.filter((x) => x.key !== key);
     abgegeben = new Set([...abgegeben, key]);
+    zusammenfassungen = new Map([...zusammenfassungen, [key, messenZusammenfassung(o.messung, r)]]);
+    melde();
+    return r;
+  },
+  async abgebenFeynman(key: string, erklaerung: string, pruefung: FeynmanPruefung) {
+    const o = offene.find((x) => x.key === key);
+    if (!o) return null;
+    if (import.meta.env.DEV && o.id.startsWith("dev-demo-")) {
+      const r: MessErgebnis = { fragen: [], fehlt: [], sitzt: [] };
+      offene = offene.filter((x) => x.key !== key);
+      abgegeben = new Set([...abgegeben, key]);
+      zusammenfassungen = new Map([...zusammenfassungen, [key, messenZusammenfassung(o.messung, r)]]);
+      melde();
+      return r;
+    }
+    const r = await messenApi.feynmanAbgeben(o.id, o.messung.thema.id, erklaerung, pruefung);
+    offene = offene.filter((x) => x.key !== key);
+    abgegeben = new Set([...abgegeben, key]);
+    zusammenfassungen = new Map([...zusammenfassungen, [key, messenZusammenfassung(o.messung, r)]]);
     melde();
     return r;
   },
   weg(key: string) {
-    if (!offene.some((o) => o.key === key) && !abgegeben.has(key)) return;
+    if (!offene.some((o) => o.key === key) && !abgegeben.has(key) && !zusammenfassungen.has(key)) return;
     offene = offene.filter((o) => o.key !== key);
     abgegeben = new Set([...abgegeben].filter((k) => k !== key));
+    const neu = new Map(zusammenfassungen);
+    neu.delete(key);
+    zusammenfassungen = neu;
     melde();
   },
 };

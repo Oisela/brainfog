@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
 import { chat } from "../brett/chat";
-import { lektionFenster, usePlanStand } from "../brett/lektion";
+import { lektionApi, lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
@@ -18,10 +18,11 @@ import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { findeOffenenTutorVorschlag, oeffneGespeichertesBrett } from "./einstieg";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
-import { strukturBus } from "./strukturBus";
+import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
 /** Before the tutor sent a board: an empty plane, nothing is saved yet. */
@@ -78,6 +79,22 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     return () => clearTimeout(t);
   }, [leerHinweis]);
   const [cortex, setCortex] = useState<string | null>(null);
+  const [vorschlag, setVorschlag] = useState<{
+    id: string;
+    titel: string;
+    cortex: string | null;
+    ablauf: "lektion" | "uebung";
+  } | null>(null);
+  useEffect(() => {
+    if (brett) return;
+    let aktiv = true;
+    void findeOffenenTutorVorschlag().then((v) => {
+      if (aktiv) setVorschlag(v);
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [brett]);
   useEffect(() => {
     setCortex(null);
     if (!brett) return;
@@ -107,11 +124,41 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   // A lesson or exercise has its overview at the very top; free mode has its dots in the tutor window (0.7, A5).
   const plan = usePlanStand(brett?.brett ?? null);
+  const istStrukturPlan = Boolean(brett && plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung"));
+  useLayoutEffect(() => {
+    if (!brett) return;
+    if (plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung")) {
+      if (struktur.modus === null || struktur.brettId !== brett.brett) {
+        oeffneStrukturFuerPlan(brett.brett, brett.titel, plan, cortex, tutorBrett.meta());
+      }
+    } else if (plan?.ablauf === "frei" && struktur.modus !== null && struktur.brettId === brett.brett) {
+      strukturBus.schliesse();
+    }
+  }, [brett?.brett, brett?.titel, plan, cortex, struktur.modus, struktur.brettId]);
+  // Switching from a structured board to a free whiteboard opened without explicit meta exits StrukturArbeitsflaeche.
+  useEffect(() => {
+    if (!brett || struktur.modus === null || !struktur.brettId || struktur.brettId === brett.brett || plan || tutorBrett.meta()) return;
+    let aktiv = true;
+    lektionApi
+      .stand(brett.brett)
+      .then((p) => {
+        if (!aktiv || tutorBrett.zustand()?.brett !== brett.brett) return;
+        if (!p || p.ablauf === "frei") strukturBus.schliesse();
+      })
+      .catch(() => {
+        if (aktiv && tutorBrett.zustand()?.brett === brett.brett) strukturBus.schliesse();
+      });
+    return () => {
+      aktiv = false;
+    };
+  }, [brett?.brett, struktur.modus, struktur.brettId, plan]);
+
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
-  if (struktur.modus !== null) {
+  // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
+  if (struktur.modus !== null || istStrukturPlan) {
     return (
       <section className="tutor-whiteboard" aria-label={t("Strukturierter Tutor", "Structured tutor")}>
-        <StrukturArbeitsflaeche stand={struktur} />
+        {struktur.modus !== null && <StrukturArbeitsflaeche stand={struktur} />}
       </section>
     );
   }
@@ -125,20 +172,34 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           <div className="tutor-start-karte">
             <span className="tutor-start-eyebrow">{t("Vorschlag für jetzt", "Suggested for now")}</span>
             <div className="tutor-start-titelzeile">
-              <h2>{t("Optik · Brewster-Winkel & Polarisation", "Optics · Brewster angle & polarization")}</h2>
+              <h2>
+                {vorschlag
+                  ? vorschlag.cortex
+                    ? `${vorschlag.cortex} · ${vorschlag.titel}`
+                    : vorschlag.titel
+                  : t("Neue Lektion oder Übung starten", "Start a new lesson or exercise")}
+              </h2>
               <button
                 type="button"
                 className="tutor-start-btn primaer"
-                onClick={() => strukturBus.oeffne("lektion", { kapitelIdx: 0 })}
+                onClick={() => {
+                  if (vorschlag) void oeffneGespeichertesBrett(vorschlag);
+                  else lektionFenster.oeffne({});
+                }}
               >
                 {t("Diesen Punkt starten →", "Start this item →")}
               </button>
             </div>
             <p className="tutor-start-text">
-              {t(
-                "Starte direkt in die strukturierte Lektion, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.",
-                "Jump straight into the structured lesson, ask your tutor on the right, or open the whiteboard menu.",
-              )}
+              {vorschlag
+                ? t(
+                    `Setze deine offene ${vorschlag.ablauf === "uebung" ? "Übung" : "Lektion"} direkt im Tutor fort oder starte etwas Neues.`,
+                    `Continue your open ${vorschlag.ablauf === "uebung" ? "exercise" : "lesson"} right in the tutor or start something new.`,
+                  )
+                : t(
+                    "Erstelle eine strukturierte Lektion oder Übung aus deinen Dateien, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.",
+                    "Create a structured lesson or exercise from your files, ask your tutor on the right, or open the whiteboard menu.",
+                  )}
             </p>
             <div className="tutor-start-aktionen">
               <button
@@ -163,7 +224,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
               <button
                 type="button"
                 className="tutor-start-btn"
-                onClick={() => strukturBus.oeffne("uebung", { aufgabeIdx: 0 })}
+                onClick={() => lektionFenster.oeffne({ uebung: true })}
               >
                 {t("Übung + Theorie", "Exercise + theory")}
               </button>

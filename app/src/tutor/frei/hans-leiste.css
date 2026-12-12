@@ -55,7 +55,7 @@
   align-self: flex-start;
   padding: 0 var(--s2);
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   line-height: var(--lh-s);
   white-space: nowrap;
@@ -520,7 +520,7 @@
 .hans-schritte-platz .brett-schritte button {
   min-height: 0;
   padding: var(--s-fein) var(--s2);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 /* Back and on are the arrows of the JSX (BrettAbspielen.tsx, `ImTutor`). */
 .hans-schritte-platz .brett-schritte > .schritt-pfeil {
@@ -581,7 +581,7 @@
 .hans-zahnrad {
   gap: var(--s2);
   padding: var(--s2) var(--s3);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: var(--t-s);
   min-width: 22rem;
 }
@@ -600,7 +600,7 @@
   min-height: 0;
   height: 26px;
   padding: 0 var(--s1);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--t-s);
 }
 .modellwahl-fehler {
@@ -611,6 +611,46 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
+}
+.redemenge-schalter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+}
+.redemenge-schalter-label {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.redemenge-schalter-gruppe {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-fein);
+  padding: var(--s-fein);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.redemenge-schalter-knopf {
+  min-height: 24px;
+  min-width: 0;
+  padding: var(--s-fein) var(--s1);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.redemenge-schalter-knopf:hover {
+  color: var(--ink);
+}
+.redemenge-schalter-knopf.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
 }
 .hans-zahnrad-fuss {
   display: flex;
@@ -644,7 +684,7 @@
   width: 26px;
   height: 26px;
   list-style: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--muted);
   cursor: pointer;
 }
@@ -666,7 +706,7 @@
   white-space: nowrap;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .hans-guthaben-liste a {
   grid-column: 1 / -1;
@@ -713,7 +753,7 @@
   padding: var(--s1) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   white-space: nowrap;
 }
 /* The tail of the bubble points at his beak. */
@@ -1074,7 +1114,7 @@
 .hans-hilfen button {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
@@ -1105,7 +1145,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--muted);
@@ -1126,9 +1166,9 @@
 }
 
 .hans-kachel-buehne {
-  flex: 0 0 var(--hans-kachel-h, 62%);
+  flex: 0 0 var(--hans-kachel-h, 34%);
   width: 100%;
-  min-height: 210px;
+  min-height: 170px;
   max-height: 82%;
   box-sizing: border-box;
   display: flex;
@@ -1184,7 +1224,7 @@
 .hans-kachel-kontext {
   flex: none;
   padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -1242,7 +1282,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--muted);
@@ -1274,6 +1314,13 @@
   min-width: 0;
   overflow-y: auto;
   padding: var(--s2) var(--s3);
+}
+.hans-kachel-leer {
+  margin: 0;
+  padding: var(--s3) var(--s2);
+  color: var(--muted);
+  font-size: var(--t-s);
+  line-height: 1.45;
 }
 /* Brainfog's real Tutor mouse (`brett/Zeichen.tsx` polygon) gliding smoothly across PDF ↔ Kachel */
 .hans-tutor-maus-schicht {
@@ -1362,7 +1409,7 @@
   min-width: 0;
   min-height: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1.5px solid var(--muted);
   background: transparent;
   cursor: pointer;
@@ -1373,7 +1420,7 @@
   transform: scale(1.2);
 }
 .hans-kachel-punkt.loesung {
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 .hans-kachel-punkt.aktiv {
   height: 18px;
@@ -1397,7 +1444,7 @@
   content: "";
   width: 34px;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--rule);
 }
 .hans-kachel-trenner:hover::after,
@@ -1433,7 +1480,7 @@
 }
 .hans-kachel-badge {
   padding: 0.125rem var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--t-xs);
@@ -1594,13 +1641,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.375rem;
+  gap: var(--s2);
   flex-wrap: wrap;
-  padding: 0.3125rem 0.625rem;
+  padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--rule);
   background: var(--faint);
   font-size: var(--t-xs);
   color: var(--muted);
+  box-sizing: border-box;
+}
+
+.shell:has(> .hans-unten.hans-seite) .hans-kontext-leiste {
+  min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));
+  padding-left: calc(var(--s2) + var(--knopf-h-klein) + var(--s2));
+}
+
+.shell:has(> .hans-unten.hans-seite) .hans-kontext-leiste ~ .hans-karte .hans-karte-kopf {
+  padding-left: var(--s4);
+}
+
+.hans-kontext-ort {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+  line-height: 1.35;
 }
 
 .hans-kontext-ort strong {

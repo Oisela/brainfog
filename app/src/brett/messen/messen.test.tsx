@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lektionFenster } from "../lektion";
 import { Kopfzeile } from "../../layout/Kopfzeile";
-import { messen } from "./messen";
+import { messen, messenZusammenfassung } from "./messen";
 import type { Messung } from "../../../../typen/Messung";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -82,7 +82,7 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
-  it("supports the fast Feynman-Modus tab inside MessenFenster", async () => {
+  it("Feynman-Modus checks factual content via backend instead of counting words or faking MC answers", async () => {
     let a = "";
     act(() => {
       a = lektionFenster.oeffne({});
@@ -95,15 +95,211 @@ describe("Messen (NO7)", () => {
       b.textContent?.includes("Feynman-Modus"),
     )!;
     act(() => feynmanTab.click());
-    expect(fenster()!.querySelector('[data-testid="messen-feynman"]')).not.toBeNull();
-    const stimmeBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.textContent?.includes("Per Stimme erklären"),
+    const box = fenster()!.querySelector('[data-testid="messen-feynman"]')!;
+    expect(box).not.toBeNull();
+
+    // Only concrete domain checkpoints from the measurement are shown (no generic filler items).
+    const items = [...box.querySelectorAll(".messen-check-item")];
+    expect(items).toHaveLength(1);
+    expect(items[0].textContent).toContain("Wo entsteht das Bild?");
+    expect(box.textContent).not.toContain("Grundidee & physikalische Bedeutung");
+    expect(box.textContent).not.toContain("Wichtigste Formel, Größen & Einheiten");
+
+    // Real dictation button is present; no hardcoded Brewster-angle demo text is injected.
+    expect(box.querySelector('[data-testid="diktat-knopf"]')).not.toBeNull();
+
+    // Typing > 20 filler words MUST NOT mark checkpoints green on word count alone!
+    const feld = box.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!;
+    const setzeText = (wert: string) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+      desc.set!.call(feld, wert);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() =>
+      setzeText(
+        "Ich bin mir absolut sicher dass ich alles verstanden habe und wirklich überhaupt keine Lücken mehr bei diesen ganzen Grundlagen vorhanden sind heute.",
+      ),
+    );
+    expect(box.querySelectorAll(".messen-check-item.z-ok")).toHaveLength(0);
+
+    // Content check via backend returns `fehlt` for filler text and shows concrete follow-up.
+    const pruefungFehlt = {
+      punkte: [
+        {
+          frage: "aufgabe:L#s-1",
+          stand: "fehlt" as const,
+          rueckmeldung: "Der Bildort hinter der Sammellinse wurde noch nicht erklärt.",
+          nachfrage: "Auf welcher Seite der Sammellinse entsteht das reelle Bild?",
+        },
+      ],
+      zusammenfassung: "0 von 1 Prüfpunkten sitzen, 1 noch ergänzen.",
+      mit_ki: true,
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_feynman_pruefen" ? Promise.resolve(pruefungFehlt) : new Promise(() => {}),
+    );
+    const pruefenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Inhaltlich prüfen"),
     )!;
-    act(() => stimmeBtn.click());
+    await act(async () => pruefenBtn.click());
+    expect(invoke).toHaveBeenCalledWith(
+      "tutor_messen_feynman_pruefen",
+      expect.objectContaining({
+        thema: "01THEMA",
+        themaTitel: "Linsen",
+        punkte: [
+          expect.objectContaining({
+            id: "aufgabe:L#s-1",
+            frage: "Wo entsteht das Bild?",
+          }),
+        ],
+      }),
+    );
+    expect(box.querySelectorAll(".messen-check-item.z-fehlt")).toHaveLength(1);
+    expect(box.textContent).toContain("Auf welcher Seite der Sammellinse entsteht das reelle Bild?");
+
+    // Now the learner answers concisely with the actual domain fact (< 16 words!) and submits.
+    act(() => setzeText("Das reelle Bild entsteht hinter der Linse."));
+    const pruefungOk = {
+      punkte: [
+        {
+          frage: "aufgabe:L#s-1",
+          stand: "gekonnt" as const,
+          rueckmeldung: "Korrekt: das reelle Bild liegt hinter der Linse.",
+        },
+      ],
+      zusammenfassung: "Alle 1 fachlichen Prüfpunkte sitzen inhaltlich.",
+      mit_ki: true,
+    };
+    const ergebnis = {
+      fragen: [{ frage: "aufgabe:L#s-1", richtig: true, loesung: "Hinter der Linse." }],
+      fehlt: [],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) => {
+      if (befehl === "tutor_messen_feynman_pruefen") return Promise.resolve(pruefungOk);
+      if (befehl === "tutor_messen_feynman_abgeben") return Promise.resolve(ergebnis);
+      return new Promise(() => {});
+    });
     const abgebenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
       b.textContent?.includes("Auswerten"),
     )!;
-    expect(abgebenBtn.disabled).toBe(false);
+    await act(async () => abgebenBtn.click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_feynman_abgeben", {
+      id: "01FEYN",
+      thema: "01THEMA",
+      erklaerung: "Das reelle Bild entsteht hinter der Linse.",
+      pruefung: pruefungOk,
+    });
+    expect(invoke).not.toHaveBeenCalledWith("tutor_messen_abgeben", expect.anything());
+    expect(fenster()).toBeNull();
     act(() => messen.weg(a));
+  });
+
+  it("shows „War geraten / Unsicher“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01RATE", MESSUNG);
+      messen.zeige(a, true);
+    });
+    expect(fenster()).not.toBeNull();
+    const radios = () => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]");
+    const unsicherKnopf = () =>
+      [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("War geraten / Unsicher"),
+      ) ?? null;
+
+    // Wrong option: no "War geraten / Unsicher" button.
+    act(() => radios()[0].click());
+    expect(unsicherKnopf()).toBeNull();
+    expect(fenster()!.querySelector(".messen-mc-hinweis.falsch")).not.toBeNull();
+
+    // Right option: button appears right beside feedback; initially not pressed.
+    act(() => radios()[1].click());
+    expect(fenster()!.querySelector(".messen-mc-hinweis.richtig")).not.toBeNull();
+    expect(unsicherKnopf()).not.toBeNull();
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("false");
+
+    // Clicking downgrades UI state from richtig to unsicher.
+    act(() => unsicherKnopf()!.click());
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("true");
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")).not.toBeNull();
+    expect(fenster()!.querySelector(".messen-option.unsicher")).not.toBeNull();
+
+    // Clicking again toggles back to richtig.
+    act(() => unsicherKnopf()!.click());
+    expect(unsicherKnopf()!.getAttribute("aria-pressed")).toBe("false");
+    expect(fenster()!.querySelector(".messen-mc-hinweis.richtig")).not.toBeNull();
+
+    // Mark as guessed again and submit -> backend receives `geraten: true`.
+    act(() => unsicherKnopf()!.click());
+    const ergebnis = { fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }], fehlt: [], sitzt: [] };
+    invoke.mockImplementation((befehl: string) => (befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {})));
+    await act(async () => knopf("Abgeben").click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_abgeben", {
+      id: "01RATE",
+      thema: "01THEMA",
+      antworten: [{ frage: "aufgabe:L#s-1", gewaehlt: [1], geraten: true }],
+    });
+    expect(fenster()).toBeNull();
+    act(() => messen.weg(a));
+  });
+
+  it("UG1828: formats and surfaces what Messen took over for the lesson right after submitting", async () => {
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [],
+        fehlt: [
+          { id: "k1", titel: "Feldoperator" },
+          { id: "k2", titel: "Kommutator" },
+        ],
+        sitzt: [],
+      }),
+    ).toBe("Übernommen: Feldoperator & Kommutator zuerst erklären.");
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [],
+        fehlt: [{ id: "k1", titel: "Feldoperator" }],
+        sitzt: [{ id: "k2", titel: "Impulsoperator" }],
+      }),
+    ).toBe("Übernommen: Feldoperator zuerst erklären; Impulsoperator kürzer.");
+    expect(
+      messenZusammenfassung(MESSUNG, {
+        fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Übernommen: Wo entsteht das Bild zuerst erklären.");
+
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01SHOW", MESSUNG);
+      messen.zeige(a, true);
+      lektionFenster.melde({ was: "Lektion", art: "laeuft" }, a);
+    });
+    act(() => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]")[0].click());
+    const ergebnis = {
+      fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }],
+      fehlt: [
+        { id: "k1", titel: "Feldoperator" },
+        { id: "k2", titel: "Kommutator" },
+      ],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {}),
+    );
+    await act(async () => knopf("Abgeben").click());
+    expect(messen.zusammenfassung(a)).toBe("Übernommen: Feldoperator & Kommutator zuerst erklären.");
+    act(() => marke().click());
+    expect(document.body.querySelector(".kopf-plan-messen")?.textContent).toBe(
+      "Übernommen: Feldoperator & Kommutator zuerst erklären.",
+    );
+    act(() => messen.weg(a));
+    expect(messen.zusammenfassung(a)).toBeNull();
   });
 });

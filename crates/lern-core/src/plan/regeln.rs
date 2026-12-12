@@ -188,9 +188,15 @@ pub fn weiter(
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
     for &id in dein_tag {
-        if let Some(p) =
-            offener_tagespunkt(&belege, plan, &blaetter, &todos, &erledigte_todos, tag, id)
-        {
+        if let Some(p) = tagespunkt(
+            &belege,
+            plan,
+            &blaetter,
+            (&todos, &erledigte_todos),
+            tag,
+            id,
+            true,
+        ) {
             return Ok(Some(p));
         }
     }
@@ -209,6 +215,28 @@ pub fn weiter(
     )
     .into_iter()
     .next())
+}
+
+/// Explicit clicks may reopen paused or completed plan posten and sheets.
+pub fn punkt_ziel(
+    vault: &Vault,
+    plan: Option<&Plan>,
+    tag: NaiveDate,
+    id: Id,
+) -> Result<Option<VorschlagPunkt>> {
+    let belege = Belege::laden(vault)?;
+    let blaetter = blatt::alle_blaetter(vault, tag)?;
+    let (todos, erledigte_todos) = todo::lesen(&belege.journal);
+
+    Ok(tagespunkt(
+        &belege,
+        plan,
+        &blaetter,
+        (&todos, &erledigte_todos),
+        tag,
+        id,
+        false,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -721,29 +749,38 @@ fn ist_abgedeckt_oder_wartet(
     false
 }
 
-fn offener_tagespunkt(
+fn tagespunkt(
     belege: &Belege,
     plan: Option<&Plan>,
     blaetter: &[(String, Blatt)],
-    todos: &[Todo],
-    erledigte_todos: &HashSet<Id>,
+    (todos, erledigte_todos): (&[Todo], &HashSet<Id>),
     tag: NaiveDate,
     id: Id,
+    nur_offene: bool,
 ) -> Option<VorschlagPunkt> {
     if let Some(plan) = plan {
         for w in &plan.wochen {
             for fw in &w.faecher {
                 if let Some(pos) = fw.posten.iter().find(|p| p.id == id) {
-                    if belege.ist_pausiert(fw.fach, tag)
-                        || belege.posten_stand(pos) == PostenStand::Allein
-                    {
+                    let geschlossen = belege.ist_pausiert(fw.fach, tag)
+                        || belege.posten_stand(pos) == PostenStand::Allein;
+                    if nur_offene && geschlossen {
                         return None;
                     }
                     return Some(VorschlagPunkt {
                         punkt_id: pos.id,
-                        grund: VorschlagGrund::DeinTag,
+                        grund: if geschlossen {
+                            VorschlagGrund::WochePosten
+                        } else {
+                            VorschlagGrund::DeinTag
+                        },
                         titel: posten_titel(belege, pos),
-                        erklaerung: "Steht in deinem Tag.".into(),
+                        erklaerung: if geschlossen {
+                            "Steht in deinem Plan."
+                        } else {
+                            "Steht in deinem Tag."
+                        }
+                        .into(),
                         fach: Some(fw.fach),
                         ziel: posten_ziel(plan.id, pos),
                     });
@@ -772,9 +809,9 @@ fn offener_tagespunkt(
     let id_str = id.to_string();
     if let Some((_, b)) = blaetter.iter().find(|(_, b)| b.id == id_str) {
         let fach: Option<Id> = b.fach.parse().ok();
-        if fach.is_some_and(|fid| belege.ist_pausiert(fid, tag))
-            || belege.pruefung_stand(id) == PostenStand::Allein
-        {
+        let geschlossen = fach.is_some_and(|fid| belege.ist_pausiert(fid, tag))
+            || belege.pruefung_stand(id) == PostenStand::Allein;
+        if nur_offene && geschlossen {
             return None;
         }
         let nr = erste_offene_nr(belege, id, b, tag);
@@ -787,7 +824,12 @@ fn offener_tagespunkt(
             punkt_id: id,
             grund: VorschlagGrund::DeinTag,
             titel,
-            erklaerung: "Steht in deinem Tag.".into(),
+            erklaerung: if geschlossen {
+                "Steht in deinem Plan."
+            } else {
+                "Steht in deinem Tag."
+            }
+            .into(),
             fach,
             ziel: VorschlagZiel::Blatt {
                 pruefung: id,

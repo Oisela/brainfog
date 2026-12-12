@@ -179,14 +179,14 @@
 }
 
 .schritt {
-  border-top: 1px solid var(--rand);
+  border-top: 1px solid var(--rule);
   padding-top: var(--s4);
 }
 .schritt > * + * {
   margin-top: var(--s3);
 }
 .schritt:not(.aktuell) {
-  color: var(--gedaempft);
+  color: var(--muted);
 }
 /* New terms are highlighted only in the step that introduces them right now. */
 .schritt:not(.aktuell) .neu {
@@ -220,7 +220,7 @@
   border-left: 2px solid var(--accent);
 }
 .schritt-checks li.pflicht .schritt-check-name {
-  color: var(--text);
+  color: var(--ink);
 }
 .schritt-check-pflicht {
   display: block;
@@ -261,8 +261,8 @@
   display: flex;
 }
 .denkfeld-vorschau {
-  border: 1px dashed var(--rand);
-  border-radius: var(--r2);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
   padding: var(--s2) var(--s3);
 }
 .denkfeld-sicherheit {
@@ -344,7 +344,7 @@
 }
 .feld-haenger button:hover,
 .feld-haenger button:focus-visible {
-  border-color: var(--rand);
+  border-color: var(--rule);
 }
 .feld-haenger button:disabled {
   border-color: transparent;
@@ -379,7 +379,7 @@
 
 /* H glows quietly after 90 s without input: a soft ring that breathes slowly, no text. */
 .taste-h.leuchtet {
-  border-color: var(--text);
+  border-color: var(--ink);
   animation: h-atmen 3s ease-in-out infinite;
 }
 @keyframes h-atmen {

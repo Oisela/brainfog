@@ -129,7 +129,7 @@ button.tutor-symbol.live-knopf[aria-pressed="true"] {
   height: 7px;
   border-radius: 50%;
   background: var(--on-accent);
-  /* Three beats when live goes on, then only the colour stays (REGELN.md: never in a loop). */
+  /* Three beats when live goes on, then only the colour stays (DESIGN.md: never in a loop). */
   animation: live-puls 1.2s ease-in-out 3;
 }
 @keyframes live-puls {

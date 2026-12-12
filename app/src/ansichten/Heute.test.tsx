@@ -9,6 +9,7 @@ import type { AnsichtId } from "../layout/ansichten";
 import { NavigationKontext, type FachZiel, type LernZiel, type Navigation } from "../layout/navigation";
 import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
 import type { PlanSeiteDaten } from "../tag/planApi";
+import { lektionFenster } from "../brett/lektion";
 import { inTagen } from "../tag/Home";
 import { VaultContext } from "../vault";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -261,6 +262,7 @@ afterEach(async () => {
   geoeffnet = [];
   lernpfade = [];
   ansichten = [];
+  lektionFenster.leere();
 });
 
 async function zeige() {
@@ -327,22 +329,45 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(zustand.abgehakt).toEqual(["P-3"]);
   });
 
-  it("opens a point of the day at its task from its card (Testpunkt 5)", async () => {
+  it("opens and completes the selected open to-do from the week", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.ziele["P-3"] = {
+      punkt_id: "P-3", grund: "dein_tag", titel: "WSP-Vortrag üben", fach: "F-T3",
+      erklaerung: "", ziel: { art: "todo", todo: "P-3", bis: "2026-12-14" },
+    };
+    await zeige();
+    await act(async () => licht("WSP-Vortrag üben").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const karte = wurzel.querySelector<HTMLElement>(".lk-karte")!;
+    expect(karte.textContent).toContain("Erledigen und abhaken.");
+    await act(async () => knopfIn(karte, "Zur Aufgabe").click());
+    const detail = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Aufgabe"]')!;
+    expect(detail.querySelector("h2")?.textContent).toBe("WSP-Vortrag üben");
+    expect(detail.textContent).toContain("14. 12.");
+    await act(async () => knopfIn(detail, "Abhaken").click());
+    expect(zustand.abgehakt).toEqual(["P-3"]);
+    expect(detail.isConnected).toBe(false);
+  });
+
+  it("opens a point of the day via the real exercise preparation flow instead of the old inline sheet (#1877)", async () => {
     basisZustand();
     mitPlan();
     await zeige();
     await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
-    expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "B-3", nr: "3.1" }]);
+    expect(geoeffnet).toEqual([]);
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true, cortex: "T3", aufgabe: "3.1" });
   });
 
-  it("has a small 'Weiter' that opens what the rules pick next, here a topic", async () => {
+  it("has a small 'Weiter' that opens the real lesson flow instead of the old static player (#1877)", async () => {
     basisZustand();
     await zeige();
     const tag = abschnitt("home-tag");
     expect(tag.textContent).toContain("Energiefluktuationen");
     await act(async () => knopfIn(tag, "Weiter").click());
-    expect(lernpfade).toEqual([{ thema: "TH-E", titel: "Energiefluktuationen" }]);
+    expect(lernpfade).toEqual([]);
+    expect(lektionFenster.zustand()).toMatchObject({ cortex: "T4", was: "Energiefluktuationen" });
+    expect(lektionFenster.zustand()?.uebung).toBeFalsy();
   });
 
   it("reveals deadlines on clicking calendar dates, opens a sheet, and ticks a to-do (Testpunkt 9)", async () => {
@@ -761,7 +786,7 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
     expect(wurzel.querySelectorAll(".lk-licht[data-hier]")).toHaveLength(0);
   });
 
-  it("opens a past exam task from Lichterkette 'Zur Aufgabe →' with pruefung and nr", async () => {
+  it("opens a past exam task from Lichterkette 'Zur Aufgabe →' via the real exercise flow (#1877)", async () => {
     basisZustand();
     mitPlan();
     zustand.ziele["P-2"] = {
@@ -775,6 +800,31 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
     await zeige();
     await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
-    expect(geoeffnet).toEqual([{ fach: "F-T3", reiter: "aufgaben", blatt: "P-JAENNER", nr: "1" }]);
+    expect(geoeffnet).toEqual([]);
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true, cortex: "T3", aufgabe: "1" });
+  });
+
+  it("opens a lesson-only posten via the real lesson flow and falls back to the plan subject when tag_ziel returns null (#1807, #1877)", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.ziele["P-2"] = {
+      punkt_id: "P-2",
+      grund: "dein_tag",
+      titel: "Maxwell-Lektion",
+      erklaerung: "",
+      fach: "F-T3",
+      ziel: { art: "posten", plan: "P", posten: "P-2", lektion: "LEK-1" },
+    };
+    await zeige();
+    await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+    expect(lernpfade).toEqual([]);
+    expect(lektionFenster.zustand()).toMatchObject({ cortex: "T3", was: "Maxwell-Lektion" });
+    lektionFenster.leere();
+
+    // If the backend returns null for a plan posten, Home falls back to opening its subject instead of doing nothing.
+    delete zustand.ziele["P-2"];
+    await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+    expect(geoeffnet).toEqual([{ fach: "F-T3" }]);
   });
 });

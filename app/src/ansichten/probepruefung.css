@@ -8,8 +8,8 @@
   z-index: var(--z-vollbild);
   overflow: auto;
   scrollbar-gutter: stable;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--paper);
+  color: var(--ink);
 }
 .probe-kopf {
   position: sticky;
@@ -43,7 +43,7 @@
   font-family: var(--serif);
   font-size: var(--t-titel);
   line-height: var(--lh-titel);
-  color: var(--text);
+  color: var(--ink);
   white-space: nowrap;
 }
 /* The time left as a hairline along the head. A transform, so the second tick lays out nothing. */
@@ -435,7 +435,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding-top: 3px;
+  padding-top: var(--s1);
   font-family: var(--sans);
 }
 .probe-kopftext > .probe-teil-titel:first-child {
@@ -451,7 +451,7 @@
 }
 .probe-punkte {
   flex: none;
-  padding-top: 5px;
+  padding-top: var(--s1);
   font-family: var(--sans);
   font-size: var(--t-s);
   line-height: var(--lh-s);
@@ -593,7 +593,7 @@
   font-family: var(--sans);
   font-size: var(--t-s);
   line-height: var(--lh-s);
-  color: var(--gedaempft);
+  color: var(--muted);
   margin: var(--s2) 0 0;
 }
 .korrektur-liste {
@@ -668,7 +668,7 @@
 }
 .fehlertypen button > kbd {
   margin-left: 0;
-  padding: 0 3px;
+  padding: 0 var(--s1);
   border-color: transparent;
   background: var(--faint);
 }
@@ -829,7 +829,7 @@ button.pdf-notiz-marke:focus-visible {
   min-width: 18px !important;
   height: 18px !important;
   min-height: 18px !important;
-  margin: 0 5px !important;
+  margin: 0 var(--s1) !important;
   padding: 0 !important;
   border: 1px solid var(--rule-stark) !important;
   border-radius: 50% !important;

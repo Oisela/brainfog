@@ -1,0 +1,632 @@
+/* DEV-only Design-Vergleich: streng nach Design-Tokens (CSS-Wächter bleibt grün). */
+
+.dv-seite {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  padding: var(--s6);
+}
+
+.dv-innen {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+}
+
+.dv-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--rule);
+  position: sticky;
+  top: calc(-1 * var(--s6));
+  z-index: var(--z-leiste);
+  background: var(--paper);
+  padding-top: var(--s2);
+}
+
+.dv-kopf-titel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.dv-kopf-titel h1 {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+}
+
+.dv-kopf-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dv-kopf-aktionen button {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+}
+
+.dv-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  scroll-margin-top: var(--s16);
+}
+
+.dv-block.dv-fokus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.dv-block-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.dv-block-kopf h2 {
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dv-nr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--s2);
+  min-height: 24px;
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+
+.dv-hinweis {
+  color: var(--muted);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+.dv-raster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s3);
+}
+
+.dv-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.dv-option.dv-gewaehlt {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--paper));
+}
+
+.dv-option-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.dv-option-titel {
+  font-weight: 600;
+  font-size: var(--t-s);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dv-empf {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s2);
+}
+
+.dv-wo {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  line-height: var(--lh-xs);
+}
+
+.dv-probe {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--sheet);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
+}
+
+.dv-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dv-wahl-knopf {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-s);
+  width: 100%;
+}
+
+/* ---- Live-Proben der echten Varianten aus der App ---- */
+
+/* #1 Pillen vs. eckig */
+.dv-chip-eckig {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+}
+.dv-chip-eckig.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dv-chip-pille {
+  min-height: 28px;
+  padding: 0 var(--s3);
+  border-radius: var(--r-rund);
+  font-size: var(--t-xs);
+}
+.dv-chip-pille.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* #2 Symbol-Knöpfe */
+.dv-sym-eckig {
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border-color: transparent;
+  border-radius: var(--r-xs);
+  display: inline-grid;
+  place-items: center;
+}
+.dv-sym-rund {
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+}
+.dv-sym-voll {
+  width: var(--knopf-h);
+  height: var(--knopf-h);
+  min-height: var(--knopf-h);
+  padding: 0;
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  display: inline-grid;
+  place-items: center;
+}
+
+/* #3 Knopf-Höhen (v2: Haupt- & Nebenknopf immer gleich hoch, nur Farbe trennt) */
+.dv-btn-44 {
+  min-height: var(--knopf-h);
+  padding: 0 var(--s4);
+}
+.dv-btn-36 {
+  min-height: 36px;
+  padding: 0 var(--s3);
+  font-size: var(--t-s);
+}
+.dv-btn-32 {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  font-size: var(--t-s);
+}
+
+/* #4 Menüs & Popovers */
+.dv-menue-a {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  padding: var(--s1);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.dv-menue-a button {
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--r-xs);
+  padding: 0 var(--s2);
+  font-size: var(--t-s);
+  text-align: left;
+  justify-content: flex-start;
+}
+.dv-menue-a button:hover {
+  background: var(--faint);
+}
+.dv-menue-b {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  padding: var(--s1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.dv-menue-b button {
+  min-height: var(--knopf-h-klein);
+  border: 0;
+  border-radius: var(--r-xs);
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-s);
+  text-align: left;
+  justify-content: flex-start;
+}
+.dv-menue-b button:hover {
+  background: var(--faint);
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dv-menue-c {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s2);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dv-menue-c button {
+  min-height: var(--knopf-h-klein);
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-s);
+  text-align: left;
+  justify-content: flex-start;
+}
+.dv-menue-c button:hover {
+  background: var(--faint);
+}
+.dv-menue-gefahr {
+  color: var(--bad);
+}
+
+/* #5 Listen */
+.dv-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dv-liste-haar button {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: var(--s2);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--t-s);
+}
+.dv-liste-haar button:hover {
+  background: var(--faint);
+}
+.dv-liste-weich {
+  gap: var(--s-fein);
+}
+.dv-liste-weich button {
+  width: 100%;
+  min-height: 34px;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--t-s);
+}
+.dv-liste-weich button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.dv-liste-weich button.aktiv {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dv-liste-text button {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: var(--s2);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--t-s);
+}
+.dv-liste-text button:hover {
+  background: transparent;
+  color: var(--accent);
+}
+
+/* #6 Karten & Kacheln */
+.dv-karte-a {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dv-karte-b {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: var(--s3);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+/* #7 Tabellen */
+.dv-tab-a {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-s);
+}
+.dv-tab-a th {
+  text-align: left;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--s1) var(--s2) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.dv-tab-a td {
+  padding: var(--s2) var(--s2) var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.dv-tab-a tbody tr:hover {
+  background: var(--faint);
+}
+.dv-tab-b {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-s);
+}
+.dv-tab-b th,
+.dv-tab-b td {
+  text-align: left;
+  border: 1px solid var(--rule);
+  padding: var(--s1) var(--s2);
+}
+.dv-tab-b th {
+  background: var(--faint);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+/* #8 Horizontale Reiter */
+.dv-tabs-unter {
+  display: flex;
+  gap: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+.dv-tabs-unter button {
+  min-height: 36px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: var(--s1) var(--s1);
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.dv-tabs-unter button:hover {
+  background: transparent;
+  color: var(--ink);
+}
+.dv-tabs-unter button.aktiv {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.dv-tabs-mini {
+  display: flex;
+  gap: var(--s1);
+}
+.dv-tabs-mini button {
+  min-height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.dv-tabs-mini button.aktiv {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* #9 Segmentwahl (v2: schmal/dünn wie B, aber farbig) */
+.dv-seg-schmal {
+  display: inline-flex;
+  gap: var(--s-fein);
+  padding: var(--s-fein);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+.dv-seg-schmal button {
+  border: 0;
+  min-height: 26px;
+  padding: 0 var(--s2);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.dv-seg-schmal button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.dv-seg-schmal.voll button.aktiv {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.dv-seg-schmal.sanft button.aktiv {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+.dv-seg-schmal.weiss button.aktiv {
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* #10 Chips & Suche */
+.dv-badge-eckig {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s2);
+  min-height: 22px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.dv-badge-eckig.ok {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+}
+.dv-badge-pille {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s2);
+  min-height: 22px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-rund);
+  background: var(--paper);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.dv-badge-pille.ok {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+}
+.dv-suche-eckig {
+  min-height: var(--knopf-h-klein);
+  border-radius: var(--r-sm);
+  padding: 0 var(--s2);
+  font-size: var(--t-s);
+  width: 100%;
+}
+.dv-suche-pille {
+  min-height: var(--knopf-h-klein);
+  border-radius: var(--r-rund);
+  padding: 0 var(--s3);
+  font-size: var(--t-s);
+  width: 100%;
+}
+
+.dv-auto-box {
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.dv-auto-box ul {
+  margin: 0;
+  padding-left: var(--s5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+.dv-auto-box strong {
+  color: var(--ink);
+}
+
+/* Kompakter Auswahl-Zähler in der orangen DevLeiste */
+.dev-design-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+}
+.dev-design-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  width: 100%;
+  text-align: left;
+  font-size: var(--t-xs);
+}
+.dev-design-stand {
+  font-weight: 700;
+  opacity: 0.9;
+}

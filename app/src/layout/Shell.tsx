@@ -1,10 +1,11 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { lektionFenster, useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
+import { useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
 import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
+import { ProbeLaeufer } from "../brett/kacheln/Erklaer";
 import { Buehne } from "../buehne/Buehne";
 import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
@@ -29,6 +30,7 @@ import { notizBestand } from "../notizen/bestand";
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
+import { oeffneLektionEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
@@ -92,8 +94,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     () => ({
       lernZiel,
       lernpfad: (ziel) => {
-        setLernZiel(ziel);
-        setZ((s) => ({ ...s, ansicht: "lernen" }));
+        void oeffneLektionEinstieg({
+          titel: ziel.titel,
+          thema: ziel.thema,
+          lektion: ziel.lektion,
+          geheZu: (ansicht) => setZ((s) => ({ ...s, ansicht })),
+        });
       },
       alleLektionen: () => setLernZiel(null),
       fachZiel,
@@ -120,16 +126,6 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => void vorbereitungZurueck(), []);
   // BG1: a frame on a board that still waits for „Start“ comes back too.
   useEffect(() => void halten.zurueck(), []);
-  // LP1: the lesson window brought back (from the header or by an error) shows on the Tutor page.
-  useEffect(
-    () =>
-      lektionFenster.abonniere(() => {
-        const wo = lektionFenster.gezeigt();
-        if (wo && !wo.uebung)
-          setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" }));
-      }),
-    [],
-  );
 
   // The tree of notes shows every subject as a folder. The order comes from the core; read again
   // when the view changes, because a priority may have moved it.
@@ -176,10 +172,12 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       // A view that consumed the key (e.g. Esc in a text field) has the last word.
-      // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765).
-      if (e.defaultPrevented || e.repeat || obersterDialog()) return;
+      // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765),
+      // except Feedback which must stay reachable everywhere (#1807).
+      if (e.defaultPrevented || e.repeat) return;
       const aktion = aktionFuer(e);
       if (!aktion) return;
+      if (obersterDialog() && aktion.art !== "feedback") return;
       const neu = wendeAn(aktion, zRef.current);
       if (!neu) return;
       e.preventDefault();
@@ -278,6 +276,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       />
       {/* Outside the views, so a break covers focus mode too and ends without changing it. */}
       <PausenUhr gesperrt={z.feedback} />
+      {/* Global probe service so `wb_probe_bitte` is always answered even when StrukturArbeitsflaeche is active. */}
+      <ProbeLaeufer />
     </div>
   );
 }

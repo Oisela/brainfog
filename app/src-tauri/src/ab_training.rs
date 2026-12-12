@@ -122,7 +122,14 @@ fn werkzeug() -> WerkzeugDef {
 }
 
 fn baue_bitte(anfrage: &AbAnfrage) -> Bitte {
-    let richtung = if anfrage.komplett_neu {
+    let richtung = if anfrage.modus == "minitest" {
+        "Erzeuge für diesen Live-Assembler-Minitest 2 fachlich präzise, sofort interaktive \
+         Erklär- bzw. Übungskacheln genau zum angegebenen Fach, Wunsch-Thema, Modus, zur \
+         Redemenge und ggf. zum gewählten Skriptum. Variante A zeigt die fokussierte \
+         Kern-Kachel (Bild/Diagramm + Formel direkt gekoppelt); Variante B bietet eine \
+         ergänzende didaktische Perspektive (z. B. interaktive Abfrage, Grenzfall-Vergleich \
+         oder schrittweise Herleitung)."
+    } else if anfrage.komplett_neu {
         "Der Nutzer hat beide bisherigen Varianten verworfen („Keine passt“). \
          Entwirf 2 komplett neue, deutlich andere Ideen für diese Kachel."
     } else {
@@ -591,6 +598,33 @@ mod tests {
         );
 
         assert!(g2_vorlage_speichern_in(dir.path(), "geometrie-schnitt", "   ").is_err());
+    }
+
+    #[test]
+    fn minitest_bitte_nutzt_eigene_richtung_ohne_verworfen_text() {
+        let anfrage = AbAnfrage {
+            verbindung: "claude-abo".into(),
+            modell: "claude-opus-4-6".into(),
+            aufwand: "mittel".into(),
+            vorlage_key: "komplexe-ebene".into(),
+            titel: "Analysis IV · Kurvenintegrale".into(),
+            aufgabe: "Fach: Analysis IV\nThema: Kurvenintegrale\nModus: Übung\nRedemenge: Ausführlich\nSkriptum: Kurvenintegrale-Skript.pdf".into(),
+            kriterium: "Direktbeschriftung und Formel-Kopplung".into(),
+            modus: "minitest".into(),
+            runde: 1,
+            gewinner_bisher: None,
+            bisherige_html: None,
+            feedback: "Aktive G4-Regel: Umlaufsinn markieren".into(),
+            komplett_neu: true,
+        };
+        let bitte = baue_bitte(&anfrage);
+        let text = match &bitte.nachrichten[0].teile[0] {
+            Teil::Text(t) => t.as_str(),
+            _ => panic!("Textteil erwartet"),
+        };
+        assert!(text.contains("Live-Assembler-Minitest"));
+        assert!(!text.contains("verworfen"));
+        assert!(text.contains("Kurvenintegrale-Skript.pdf"));
     }
 
     #[test]

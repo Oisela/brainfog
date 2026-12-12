@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
-import { ladePdf } from "./pdf-laden";
+import { ladePdf, pdfRenderDichte } from "./pdf-laden";
 
 // pdf.js itself stays out: only what drawing a page with its layers asks of it.
 const { page, textQuellen, strom, beimAufbau } = vi.hoisted(() => {
@@ -69,4 +69,34 @@ it("builds a page's text layer from the stream, piece by piece and off the page,
   expect(beimAufbau).toEqual([null]);
   expect(blatt.querySelector(".textLayer")).not.toBeNull();
   d.schliesse();
+});
+
+it("renders PDF cut-outs at raised HiDPI pixel density while keeping logical CSS width (UG1828)", async () => {
+  expect(pdfRenderDichte(1, false)).toBe(1);
+  expect(pdfRenderDichte(2, false)).toBe(2);
+  expect(pdfRenderDichte(3, false)).toBe(2);
+  expect(pdfRenderDichte(1, true)).toBe(2);
+  expect(pdfRenderDichte(1.5, true)).toBe(2.25);
+  expect(pdfRenderDichte(2, true)).toBe(3);
+  expect(pdfRenderDichte(3, true)).toBe(3);
+
+  const altDpr = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+  try {
+    const canvas = document.createElement("canvas");
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 600, { x: 0.1, y: 0.1, b: 0.5, h: 0.25 });
+    // Logical CSS width: 600 * 0.5 = 300px; HiDPI 2x cut-out supersamples at 3x -> 900px backing store.
+    expect(canvas.style.width).toBe("300px");
+    expect(canvas.width).toBe(900);
+    expect(canvas.height).toBe(Math.round(140 * 6 * 3 * 0.25));
+
+    // Extreme cut-outs stay capped at 4096px GPU texture edge while preserving logical CSS width.
+    await d.zeichne(1, canvas, 2400, { x: 0, y: 0, b: 1, h: 1 });
+    expect(canvas.style.width).toBe("2400px");
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4096);
+    d.schliesse();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
 });

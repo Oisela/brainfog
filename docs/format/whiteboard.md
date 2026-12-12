@@ -368,11 +368,13 @@ Die festen Schritte sind **Lesen, Planen, Schreiben** (eine Übung hat kein Schr
 
 ### Messen vor dem Bauen (NO7)
 
-Beim Vorbereiten einer Lektion (immer) und einer Übung (nur mit „Erst die Theorie“ oder wenn ein Knoten des Themas noch nicht sitzt) stellt die App zwei, drei Prüffragen zum Thema (`vorbereitung::messen::fuer`). Das Thema kommt aus dem Cortex und dem Wunsch („Was daraus?“, bei einer Übung der Name des Blatts im Cortex des Blatts). Die Fragen sind die der Einstufung (`docs/format/einstufung.md`), aber nur solche, die der Kern prüft (Auswahl oder Eingabe), nie eine Selbsteinschätzung; zuerst, was noch nicht sitzt, je Knoten eine, höchstens drei.
+Beim Vorbereiten einer Lektion (immer) und einer Übung (nur mit „Erst die Theorie“ oder wenn ein Knoten des Themas noch nicht sitzt) stellt die App zwei, drei Prüffragen zum Thema (`vorbereitung::messen::fuer`). Das Thema kommt aus dem Cortex und dem Wunsch („Was daraus?“, bei einer Übung der Name des Blatts im Cortex des Blatts). Die Fragen sind die der Einstufung (`docs/format/einstufung.md`), aber nur solche, die der Kern prüft (Auswahl oder Eingabe), nie eine Selbsteinschätzung oder Meta-Frage; zuerst, was noch nicht sitzt, je Knoten eine, höchstens drei. Gibt der Vault keine solche Karte her, erzeugt das schnelle Modell zwei, drei fachliche Auswahlfragen aus dem Kontext der Lektion oder Übung; sie heißen `fach:<ULID>`, stehen nur im Arbeitsspeicher der App (nicht in der Einstufung) und werden dort vom Kern ausgewertet. Ohne KI-Verbindung und ohne Karten gibt es keine Messung.
+
+Statt der Fragen kann er das Thema frei erklären (Feynman). Jede Prüffrage wird zum Prüfpunkt; die KI urteilt je Punkt `gekonnt`, `teilweise` oder `fehlt`. Ohne KI-Verbindung gleicht der Kern nur Kernbegriffe ab und vergibt höchstens `teilweise` („nicht bewertet“): Stichwörter erkennen keine Verneinung, also wird offline nie etwas als „sitzt“ geschrieben.
 
 | `art` | Felder | Bedeutung |
 |---|---|---|
-| `vb_messung` | `vorbereitung`, `thema`, `frage` (ID wie in der Einstufung), `text`, `antwort` (gewählte Optionen oder Eingabe), `richtig`, `ergebnis` (`gekonnt`/`unsicher`/`fehlt`), `knoten` | Eine beantwortete Prüffrage, vom Kern ausgewertet |
+| `vb_messung` | `vorbereitung`, `thema`, `frage` (ID wie in der Einstufung oder `fach:<ULID>`), `text`, `antwort` (gewählte Optionen oder Eingabe; bei Feynman die Erklärung, gekürzt auf 500 Zeichen), `richtig`, `ergebnis` (`gekonnt`/`unsicher`/`fehlt`; Feynman `teilweise` wird `unsicher`), `knoten` | Eine beantwortete Prüffrage oder ein Feynman-Prüfpunkt, vom Kern ausgewertet |
 
 Alle Antworten werden geprüft, bevor die erste Zeile geschrieben wird. `messen::lesen` gibt die Zeilen zurück (für den Cortex), `messen::nachgeprueft` rechnet aus dem letzten Lauf eines Themas, welche Knoten fehlen und welche sitzen (ein Knoten sitzt, wenn jede Frage zu ihm richtig war). Der Zettel (`cortex_zettel`) trägt das als Zeile „Nachgeprüft: fehlt …; sitzt …“; der Auftrag der Vorbereitung sagt dem Tutor, ihn vor den Abschnitten neu zu holen: Was fehlt, wird Nebenkachel, was sitzt, wird kürzer.
 

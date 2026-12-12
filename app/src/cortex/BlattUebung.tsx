@@ -17,13 +17,16 @@ export function BlattUebung({ datei, titel, nr, aufgabe, buchstabe, pruefung, on
   onZu: () => void;
 }) {
   const { geheZu } = useNavigation();
-  const { lauf, fehler, los, go } = useVorbereiten<UebungWunsch>({
-    ...uebungApi,
-    async vorbereiten(wunsch, kontext, stueck) {
-      const v = await uebungApi.vorbereiten(wunsch, kontext, stueck);
-      return { ...v, plan: planAbAufgabe(v.plan, aufgabe, buchstabe) };
+  const { lauf, fehler, los, go } = useVorbereiten<UebungWunsch>(
+    {
+      ...uebungApi,
+      async vorbereiten(wunsch, kontext, stueck) {
+        const v = await uebungApi.vorbereiten(wunsch, kontext, stueck);
+        return { ...v, plan: planAbAufgabe(v.plan, aufgabe, buchstabe) };
+      },
     },
-  });
+    "Übung",
+  );
   const wunsch = { cortex: null, blatt: datei, aufgaben: [aufgabe], theorie_zuerst: false, selbst: true, pruefung };
   const liest = lauf?.art === "liest";
   const startet = lauf?.art === "go";

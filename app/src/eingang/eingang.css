@@ -20,10 +20,10 @@
   white-space: normal;
 }
 .eingang-zeile:hover {
-  background: none;
+  background: var(--faint);
 }
 .eingang-zeile:hover .eingang-titel {
-  color: var(--accent);
+  color: var(--ink);
 }
 .eingang-titel {
   font-weight: 600;

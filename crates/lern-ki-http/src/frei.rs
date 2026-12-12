@@ -55,6 +55,10 @@ const LETZTE_RUNDE: &str = "Die Werkzeuge sind jetzt aus. Antworte jetzt in weni
                             dem, was die bisherigen Ergebnisse zeigen. Hast du nichts gefunden, \
                             sag das klar. Erwähne weder die Werkzeuge noch, was du nicht mehr \
                             tun konntest.";
+/// Sent in a final no-tools round when a preparation turn ended without plan text (VR1821).
+const VORBEREITEN_PLAN_NACHFRAGE: &str =
+    "Die Werkzeuge sind jetzt aus. Gib jetzt den vollständigen nummerierten Plan im \
+     angeforderten Format als reinen Text aus. Keine weiteren Werkzeugaufrufe.";
 /// Stands in for an answer the model left empty, on every connection.
 pub const FREI_OHNE_ANTWORT: &str =
     "Ich bin zu keiner Antwort gekommen und habe abgebrochen. Frag bitte \
@@ -107,6 +111,8 @@ pub struct FreiAntwort {
     pub modell: Option<String>,
     /// Each call of the model, in ms from the start of [`frei_zug`] (TW1).
     pub runden: Vec<Rundenzeit>,
+    /// Concrete stop reason or abort cause when a turn ended abnormally or without text (VR1821).
+    pub stop_grund: Option<String>,
 }
 
 /// Every call needs an answer. A round may bring several calls (`Wahl::Parallel`, Gemini always);
@@ -177,6 +183,53 @@ const VERLAUF_HINWEIS: &str =
      oder erledigt hast und was im Stand des Bretts steht, ist wirklich gelaufen; widerrufe es \
      nicht.";
 
+fn stop_name(stop: &Stop) -> String {
+    match stop {
+        Stop::Ende => "end_turn".into(),
+        Stop::Werkzeug => "tool_use".into(),
+        Stop::Laenge => "max_tokens".into(),
+        Stop::Ablehnung => "refusal".into(),
+        Stop::Anders(s) => s.clone(),
+    }
+}
+
+fn diagnose_grund(
+    letzter_stop: Option<&Stop>,
+    abbruch: Option<&str>,
+    runden: usize,
+    werkzeug_runden: u32,
+    geschrieben: bool,
+) -> String {
+    let mut teile = Vec::new();
+    if let Some(a) = abbruch {
+        teile.push(a.to_string());
+    } else if let Some(s) = letzter_stop {
+        teile.push(format!("stop_reason: {}", stop_name(s)));
+    }
+    teile.push(format!(
+        "{runden} Runden, {werkzeug_runden} Werkzeug-Runden, geschrieben={geschrieben}"
+    ));
+    teile.join("; ")
+}
+
+/// Appends [`VORBEREITEN_PLAN_NACHFRAGE`] while preserving strict user/model role alternation.
+fn plan_nachfrage_anhaengen(nachrichten: &mut Vec<Nachricht>) {
+    if let Some(letzte) = nachrichten.last_mut().filter(|n| n.rolle == Rolle::Nutzer) {
+        let schon = letzte
+            .teile
+            .iter()
+            .any(|t| matches!(t, Teil::Text(s) if s == VORBEREITEN_PLAN_NACHFRAGE));
+        if !schon {
+            letzte
+                .teile
+                .push(Teil::Text(VORBEREITEN_PLAN_NACHFRAGE.into()));
+            return;
+        }
+        nachrichten.push(Nachricht::modell(OHNE_ANTWORT_IM_VERLAUF));
+    }
+    nachrichten.push(Nachricht::nutzer(VORBEREITEN_PLAN_NACHFRAGE));
+}
+
 /// One question. Streams what the model says; cards and proposals stay in `kasten`.
 ///
 /// A failed later round does not cost what the first ones brought: the turn ends with that and a
@@ -192,6 +245,47 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     frage: &str,
     bild: Option<&Foto>,
     text: &mut (dyn FnMut(&str) + Send),
+) -> Result<FreiAntwort, TutorFehler> {
+    frei_zug_innen(
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bild, text, false,
+    )
+    .await
+}
+
+/// One preparation turn (`Zweck::Vorbereiten`, VR1821): like [`frei_zug`], but if the tool rounds
+/// finish with empty text (e.g. after writing `erklaer_bauen` tiles, hitting `max_tokens`, or a
+/// thinking-only turn), pushes one final text-only round (`Wahl::Keine`) asking for the numbered
+/// plan as plain text.
+#[allow(clippy::too_many_arguments)]
+pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
+    anbieter: &A,
+    vault: &Vault,
+    kasten: &mut K,
+    wahl: &[Skill],
+    kontext: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bild: Option<&Foto>,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<FreiAntwort, TutorFehler> {
+    frei_zug_innen(
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bild, text, true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
+    anbieter: &A,
+    vault: &Vault,
+    kasten: &mut K,
+    wahl: &[Skill],
+    kontext: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bild: Option<&Foto>,
+    text: &mut (dyn FnMut(&str) + Send),
+    vorbereiten: bool,
 ) -> Result<FreiAntwort, TutorFehler> {
     if frage.trim().is_empty() {
         return Err(TutorFehler::LeereFrage);
@@ -223,12 +317,17 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut abgelehnt = false;
     let mut geschrieben = false;
     let mut zu_lang = None;
+    let mut letzter_stop = None;
+    let mut runden_fehler = None;
+    let mut abbruch = None;
     let mut runde = 0;
     let mut werkzeug_runden = 0;
     let mut nachbessern = FREI_MAX_NACHBESSERN;
     let mut abschnitte = FREI_MAX_ABSCHNITT_RUNDEN;
     let mut kuerzer_versucht = false;
-    let mut ansage = redemenge::ansage_zuschnitt(redemenge::lies(vault), frage);
+    let mut ansage = (!vorbereiten)
+        .then(|| redemenge::ansage_zuschnitt(redemenge::lies(vault), frage))
+        .flatten();
     let beginn = Instant::now();
     let mut runden = Vec::new();
     while runde < FREI_MAX_RUNDEN {
@@ -270,6 +369,9 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             Ok(a) => a,
             Err(e) if runde == 0 => return Err(budget_stopp(e)),
             Err(e) => {
+                let grund = format!("Fehler in Runde {}: {e}", runde + 1);
+                runden_fehler = Some(grund.clone());
+                abbruch = Some(grund);
                 warnungen.push(format!("Die nächste Runde ging nicht: {e}"));
                 break;
             }
@@ -287,8 +389,10 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         });
         // A round that names no model does not wipe out what an earlier one reported.
         modell = crate::gemeldet(&zug.modell).or(modell);
+        letzter_stop = Some(zug.stop.clone());
         if zug.stop == Stop::Ablehnung {
             abgelehnt = true;
+            abbruch = Some("stop_reason: refusal".into());
             break;
         }
         if zug.stop == Stop::Laenge {
@@ -312,9 +416,15 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             } else {
                 FREI_BLOCK_ZU_LANG
             });
+            abbruch = Some("stop_reason: max_tokens".into());
             break;
         }
         if zug.stop != Stop::Werkzeug || zug.aufrufe.is_empty() {
+            if zug.stop == Stop::Werkzeug {
+                abbruch = Some("stop_reason: tool_use ohne Werkzeugaufruf".into());
+            } else if let Stop::Anders(ref s) = zug.stop {
+                abbruch = Some(format!("stop_reason: {s}"));
+            }
             break;
         }
         let (mut teile, dauern) = ergebnisse_gemessen(kasten, &zug.aufrufe);
@@ -342,7 +452,11 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             runde += 1;
         }
         if runde + 1 == FREI_MAX_RUNDEN {
-            teile.push(Teil::Text(LETZTE_RUNDE.into()));
+            teile.push(Teil::Text(if vorbereiten {
+                VORBEREITEN_PLAN_NACHFRAGE.into()
+            } else {
+                LETZTE_RUNDE.into()
+            }));
         }
         bitte.nachrichten.push(gesagt(zug));
         bitte.nachrichten.push(Nachricht {
@@ -351,25 +465,123 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
             roh: None,
         });
     }
+    if runde >= FREI_MAX_RUNDEN && abbruch.is_none() {
+        abbruch = Some(format!("Rundenlimit erreicht ({FREI_MAX_RUNDEN} Runden)"));
+    }
+    // VR1821: a preparation turn that ended without text (e.g. after `erklaer_bauen`, `max_tokens`
+    // or a thinking-only turn) gets one mandatory text-only round with `Wahl::Keine` while all
+    // tool results are still in context.
+    if vorbereiten && gesamt.trim().is_empty() && !abgelehnt && runden_fehler.is_none() {
+        let vor_grund = diagnose_grund(
+            letzter_stop.as_ref(),
+            abbruch.as_deref(),
+            runden.len(),
+            werkzeug_runden,
+            geschrieben,
+        );
+        lern_core::applog::schreibe(
+            vault,
+            "Vorbereiten",
+            &format!(
+                "Kein Text nach Werkzeugrunden ({vor_grund}); fordere Plan ohne Werkzeuge nach."
+            ),
+        );
+        bitte.werkzeuge = kasten.werkzeuge();
+        bitte.wahl = Wahl::Keine;
+        plan_nachfrage_anhaengen(&mut bitte.nachrichten);
+        let mut stueck = |d: &str| {
+            gesamt.push_str(d);
+            text(d);
+        };
+        let start = Instant::now();
+        match bezahlt(
+            anbieter,
+            vault,
+            "frei",
+            version,
+            None,
+            &bitte,
+            &mut stueck,
+            &mut warnungen,
+        )
+        .await
+        {
+            Ok((zug, k)) => {
+                kosten_usd += k;
+                let v = zug.verbrauch;
+                runden.push(Rundenzeit {
+                    start_ms: ms(beginn, start),
+                    ende_ms: ms(beginn, Instant::now()),
+                    kontext_tokens: v.tokens_ein
+                        + v.tokens_cache_lesen.unwrap_or(0)
+                        + v.tokens_cache_schreiben.unwrap_or(0),
+                    aus_tokens: v.tokens_aus,
+                    werkzeuge: Vec::new(),
+                });
+                modell = crate::gemeldet(&zug.modell).or(modell);
+                letzter_stop = Some(zug.stop.clone());
+                if !gesamt.trim().is_empty() {
+                    zu_lang = (zug.stop == Stop::Laenge).then_some(FREI_ZU_LANG);
+                    abbruch = (zug.stop == Stop::Laenge).then(|| "stop_reason: max_tokens".into());
+                } else {
+                    zu_lang = (zug.stop == Stop::Laenge).then_some(FREI_ZU_LANG);
+                    if zug.stop == Stop::Ablehnung {
+                        abgelehnt = true;
+                    }
+                    abbruch = Some(format!(
+                        "Finale Text-Runde ohne Text (stop_reason: {})",
+                        stop_name(&zug.stop)
+                    ));
+                }
+            }
+            Err(e) => {
+                warnungen.push(format!("Die finale Plan-Runde ging nicht: {e}"));
+                abbruch = Some(format!("Fehler in finaler Text-Runde: {e}"));
+            }
+        }
+    }
     if let Some(z) = ansage {
         let (_, rest) = z.ende();
         gesamt.push_str(&rest);
         text(&rest);
     }
     if let Some(s) = zu_lang {
-        let trenner = if gesamt.is_empty() { "" } else { "\n\n" };
-        gesamt.push_str(trenner);
-        gesamt.push_str(s);
-        text(trenner);
-        text(s);
+        if !vorbereiten || !gesamt.trim().is_empty() {
+            let trenner = if gesamt.is_empty() { "" } else { "\n\n" };
+            gesamt.push_str(trenner);
+            gesamt.push_str(s);
+            text(trenner);
+            text(s);
+        }
     }
     // The model may end a turn without a word, even the last round without tools; a blank answer
     // would look finished with nothing on the screen. A turn that wrote something (a block on the
     // whiteboard needs no sentence) is no break; a turn that only looked is.
-    if gesamt.trim().is_empty() && !abgelehnt && !geschrieben {
+    if !vorbereiten && gesamt.trim().is_empty() && !abgelehnt && !geschrieben {
         gesamt = FREI_OHNE_ANTWORT.to_string();
         text(FREI_OHNE_ANTWORT);
     }
+    let stop_grund = if (vorbereiten && gesamt.trim().is_empty()) || abbruch.is_some() {
+        let grund = diagnose_grund(
+            letzter_stop.as_ref(),
+            abbruch.as_deref(),
+            runden.len(),
+            werkzeug_runden,
+            geschrieben,
+        );
+        lern_core::applog::schreibe(
+            vault,
+            if vorbereiten {
+                "Vorbereiten"
+            } else {
+                "Tutor-Zug"
+            },
+            &grund,
+        );
+        Some(grund)
+    } else {
+        None
+    };
     Ok(FreiAntwort {
         text: gesamt,
         abgelehnt,
@@ -378,5 +590,6 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         werkzeug_runden,
         modell,
         runden,
+        stop_grund,
     })
 }
