@@ -82,6 +82,10 @@ fn system_prompt() -> &'static str {
        kleine scharfe Radien 4-6 px, Direktbeschriftungen direkt am Objekt statt Legenden).\n\
      - Echte Interaktivität (Schieberegler, anklickbare Schritte, Live-SVG/Canvas oder \
        Rot/Grün-Rückmeldung) ohne Scroll-Chaos.\n\
+     - Zeichne Grafiken und 3D-Darstellungen (z. B. `3d-feld`, Bloch-Kugel, Vektoren, Achsen) \
+       IMMER mit 2D-Canvas (`getContext(\"2d\")`, explizite Anfangsgröße z. B. `width=\"240\" height=\"220\"`, \
+       Neuzeichnen bei `ResizeObserver`/`resize`) oder direktem SVG — niemals WebGL oder externe Bibliotheken. \
+       Binde Regler/Klicks per `addEventListener` im `<script>` (keine inline `oninput`/`onclick`-Attribute).\n\
      - Kopple die Darstellung IMMER mit der echten Mathematik dahinter (sichtbare Gleichung, \
        live eingesetzte Zahlenwerte oder Umformungsschritte direkt neben/unter der Grafik — \
        nie nur eine nackte Zeichnung ohne Formel).\n\
@@ -187,25 +191,290 @@ fn baue_bitte(anfrage: &AbAnfrage) -> Bitte {
     }
 }
 
+/// Extracts `<parameter name="key">value</parameter>` entries from XML-like tool leaks
+/// (e.g. when a model serializes nested tool arguments as XML parameter tags instead of JSON).
+fn parameter_xml_zu_objekt(text: &str) -> Option<serde_json::Map<String, Value>> {
+    let lower = text.to_ascii_lowercase();
+    let mut map = serde_json::Map::new();
+    let mut pos = 0;
+
+    while let Some(rel) = lower[pos..].find("<parameter") {
+        let tag_start = pos + rel;
+        let nach_tag = tag_start + "<parameter".len();
+        let next_byte = lower.as_bytes().get(nach_tag).copied();
+        if !matches!(next_byte, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+            pos = nach_tag;
+            continue;
+        }
+        let Some(tag_ende_rel) = lower[nach_tag..].find('>') else {
+            break;
+        };
+        let tag_ende = nach_tag + tag_ende_rel;
+        let attr = &text[nach_tag..tag_ende];
+        let Some(name) = extrahiere_name_attr(attr) else {
+            pos = tag_ende + 1;
+            continue;
+        };
+        let inhalt_start = tag_ende + 1;
+
+        // Track nesting depth so outer `<parameter name="variante_a">` can wrap inner parameters.
+        let mut tiefe = 1usize;
+        let mut scan = inhalt_start;
+        let mut inhalt_ende = None;
+        while scan < lower.len() {
+            let next_open = lower[scan..].find("<parameter").map(|i| scan + i);
+            let next_close = lower[scan..].find("</parameter>").map(|i| scan + i);
+            match (next_open, next_close) {
+                (Some(o), Some(c)) if o < c => {
+                    let b = lower.as_bytes().get(o + "<parameter".len()).copied();
+                    if matches!(b, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+                        tiefe += 1;
+                    }
+                    scan = o + "<parameter".len();
+                }
+                (_, Some(c)) => {
+                    tiefe -= 1;
+                    if tiefe == 0 {
+                        inhalt_ende = Some(c);
+                        pos = c + "</parameter>".len();
+                        break;
+                    }
+                    scan = c + "</parameter>".len();
+                }
+                _ => break,
+            }
+        }
+
+        let roh = match inhalt_ende {
+            Some(ende) => &text[inhalt_start..ende],
+            None => {
+                // Truncated final parameter tag without closing tag: consume to end.
+                pos = text.len();
+                &text[inhalt_start..]
+            }
+        };
+        let wert = roh.trim().to_string();
+        if let Some(alt) = map.get_mut(&name) {
+            match alt {
+                Value::Array(arr) => arr.push(Value::String(wert)),
+                other => {
+                    let vorher = std::mem::replace(other, Value::Null);
+                    *other = Value::Array(vec![vorher, Value::String(wert)]);
+                }
+            }
+        } else {
+            map.insert(name, Value::String(wert));
+        }
+    }
+
+    if map.is_empty() {
+        None
+    } else {
+        Some(map)
+    }
+}
+
+fn extrahiere_name_attr(attr: &str) -> Option<String> {
+    let lower = attr.to_ascii_lowercase();
+    let idx = lower.find("name")?;
+    let rest = attr[idx + 4..].trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let quote = rest.as_bytes().first().copied()?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let innen = &rest[1..];
+    let ende = innen.find(quote as char)?;
+    let name = innen[..ende].trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+fn normalisiere_variante_map(
+    mut map: serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    if let Some(wert) = map.get("merkmale").cloned() {
+        match wert {
+            Value::String(s) => {
+                let getrimmt = s.trim();
+                let liste: Vec<String> = serde_json::from_str::<Vec<String>>(getrimmt)
+                    .unwrap_or_else(|_| {
+                        getrimmt
+                            .lines()
+                            .map(|z| z.trim().trim_start_matches(['-', '*', '•']).trim())
+                            .filter(|z| !z.is_empty())
+                            .map(String::from)
+                            .collect()
+                    });
+                map.insert(
+                    "merkmale".into(),
+                    Value::Array(liste.into_iter().map(Value::String).collect()),
+                );
+            }
+            Value::Null => {
+                map.remove("merkmale");
+            }
+            _ => {}
+        }
+    }
+    if matches!(map.get("kommentar"), Some(Value::Null)) {
+        map.remove("kommentar");
+    }
+    map
+}
+
+const TOP_XML_TAGS: &[&str] = &["variante_a", "variante_b"];
+const VARIANTE_XML_TAGS: &[&str] = &["titel", "html", "merkmale", "kommentar"];
+
+/// Extracts simple `<tag>value</tag>` entries (e.g. `<variante_a>`, `<titel>`, `<html>`)
+/// from XML-like model responses.
+fn xml_tags_zu_objekt(
+    text: &str,
+    tags: &[&str],
+    pflicht: &[&str],
+) -> Option<serde_json::Map<String, Value>> {
+    let lower = text.to_ascii_lowercase();
+    let mut map = serde_json::Map::new();
+    for &tag in tags {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let Some(start) = lower.find(&open) else {
+            continue;
+        };
+        let inhalt_start = start + open.len();
+        let inhalt_ende = lower[inhalt_start..]
+            .find(&close)
+            .map(|rel| inhalt_start + rel)
+            .unwrap_or(text.len());
+        map.insert(
+            tag.to_string(),
+            Value::String(text[inhalt_start..inhalt_ende].trim().to_string()),
+        );
+    }
+    if pflicht.iter().any(|k| map.contains_key(*k)) {
+        Some(map)
+    } else {
+        None
+    }
+}
+
+/// Finds the earliest outer XML wrapper (`<parameter ...>` or one of the expected tags) so
+/// JSON literals inside tile `<script>` blocks are never mistaken for the outer structure.
+fn finde_xml_start(text: &str, tags: &[&str]) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    let mut frueheste: Option<usize> = None;
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("<parameter") {
+        let idx = pos + rel;
+        let nach = idx + "<parameter".len();
+        if matches!(
+            lower.as_bytes().get(nach).copied(),
+            Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')
+        ) {
+            frueheste = Some(idx);
+            break;
+        }
+        pos = nach;
+    }
+    for &tag in tags {
+        let open = format!("<{tag}>");
+        if let Some(idx) = lower.find(&open) {
+            frueheste = Some(frueheste.map_or(idx, |alt| alt.min(idx)));
+        }
+    }
+    frueheste
+}
+
+fn objekt_aus_text(
+    text: &str,
+    tags: &[&str],
+    pflicht: &[&str],
+) -> Option<serde_json::Map<String, Value>> {
+    let getrimmt = text.trim();
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(getrimmt) {
+        return Some(map);
+    }
+    let xml_versuch = || {
+        parameter_xml_zu_objekt(getrimmt).or_else(|| xml_tags_zu_objekt(getrimmt, tags, pflicht))
+    };
+    let json_versuch = || match json_aus_text(getrimmt) {
+        Some(Value::Object(map)) => Some(map),
+        _ => None,
+    };
+    let xml_pos = finde_xml_start(getrimmt, tags);
+    let json_pos = getrimmt.find('{');
+    if xml_pos.is_some_and(|x| json_pos.is_none_or(|j| x < j)) {
+        xml_versuch().or_else(json_versuch)
+    } else {
+        json_versuch().or_else(xml_versuch)
+    }
+}
+
+fn parse_variante(wert: &Value, feld: &str) -> Result<AbVariante, String> {
+    let fehler = |grund: String| {
+        format!(
+            "`{feld}` ungültig ({grund}). Bitte Minitest erneut starten oder ein anderes Modell wählen."
+        )
+    };
+    let aus_map = |map: serde_json::Map<String, Value>| {
+        let norm = normalisiere_variante_map(map);
+        serde_json::from_value::<AbVariante>(Value::Object(norm)).map_err(|e| fehler(e.to_string()))
+    };
+    match wert {
+        Value::Object(map) => aus_map(map.clone()),
+        Value::String(text) => {
+            if let Some(map) = objekt_aus_text(text, VARIANTE_XML_TAGS, &["titel"]) {
+                return aus_map(map);
+            }
+            Err(fehler(
+                "unerwarteter Text statt JSON-Objekt für Variante".into(),
+            ))
+        }
+        other => {
+            serde_json::from_value::<AbVariante>(other.clone()).map_err(|e| fehler(e.to_string()))
+        }
+    }
+}
+
 fn extrahiere_varianten(eingabe: &Value) -> Result<(AbVariante, AbVariante), String> {
-    let a: AbVariante = serde_json::from_value(
-        eingabe
+    let aufgeloest;
+    let quelle = match eingabe {
+        Value::String(text) => {
+            aufgeloest = objekt_aus_text(text, TOP_XML_TAGS, TOP_XML_TAGS)
+                .map(Value::Object)
+                .ok_or(
+                    "Antwort enthält kein gültiges Varianten-Objekt. Bitte Minitest erneut starten oder ein anderes Modell wählen.",
+                )?;
+            &aufgeloest
+        }
+        other => other,
+    };
+    let a = parse_variante(
+        quelle
             .get("variante_a")
-            .cloned()
-            .ok_or("Antwort enthält keine `variante_a`.")?,
-    )
-    .map_err(|e| format!("`variante_a` ungültig: {e}"))?;
-    let b: AbVariante = serde_json::from_value(
-        eingabe
+            .ok_or("Antwort enthält keine `variante_a`. Bitte Minitest erneut starten.")?,
+        "variante_a",
+    )?;
+    let b = parse_variante(
+        quelle
             .get("variante_b")
-            .cloned()
-            .ok_or("Antwort enthält keine `variante_b`.")?,
-    )
-    .map_err(|e| format!("`variante_b` ungültig: {e}"))?;
+            .ok_or("Antwort enthält keine `variante_b`. Bitte Minitest erneut starten.")?,
+        "variante_b",
+    )?;
     if a.html.trim().is_empty() || b.html.trim().is_empty() {
         return Err("Mindestens eine Variante hat leeres HTML geliefert.".into());
     }
     Ok((a, b))
+}
+
+fn extrahiere_varianten_aus_text(text: &str) -> Result<Option<(AbVariante, AbVariante)>, String> {
+    let Some(map) = objekt_aus_text(text, TOP_XML_TAGS, TOP_XML_TAGS) else {
+        return Ok(None);
+    };
+    extrahiere_varianten(&Value::Object(map)).map(Some)
 }
 
 fn json_aus_text(text: &str) -> Option<Value> {
@@ -257,8 +526,7 @@ async fn fuehre_aus<A: Anbieter>(
             kosten_usd,
         });
     }
-    if let Some(v) = json_aus_text(&zug.text) {
-        let (variante_a, variante_b) = extrahiere_varianten(&v)?;
+    if let Some((variante_a, variante_b)) = extrahiere_varianten_aus_text(&zug.text)? {
         return Ok(AbVariantenAntwort {
             variante_a,
             variante_b,
@@ -528,6 +796,132 @@ mod tests {
         let geparst = json_aus_text(&mit_text).unwrap();
         let (a2, _) = extrahiere_varianten(&geparst).unwrap();
         assert_eq!(a2.titel, "Kompakt A");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_json_string_und_markdown_string() {
+        let eingabe = json!({
+            "variante_a": "{\"titel\":\"String A\",\"html\":\"<div>A</div>\",\"merkmale\":[\"M1\"],\"kommentar\":\"K1\"}",
+            "variante_b": "```json\n{\"titel\":\"Markdown B\",\"html\":\"<div>B</div>\",\"merkmale\":[\"M2\"],\"kommentar\":\"K2\"}\n```"
+        });
+        let (a, b) = extrahiere_varianten(&eingabe).unwrap();
+        assert_eq!(a.titel, "String A");
+        assert_eq!(a.html, "<div>A</div>");
+        assert_eq!(a.merkmale, vec!["M1"]);
+        assert_eq!(b.titel, "Markdown B");
+        assert_eq!(b.html, "<div>B</div>");
+        assert_eq!(b.kommentar, "K2");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_xml_parameter_string() {
+        let xml_a = "\n<parameter name=\"titel\">Oszillator-Leiter: V(x), E_n, ψ_n</parameter>\n\
+            <parameter name=\"html\"><style>.w{color:var(--ink)}</style><div class=\"w\">V(x) = ½mω²x²</div><script>const x = 1;</script></parameter>\n\
+            <parameter name=\"merkmale\">[\"Leiteroperatoren\", \"Direktbeschriftung\"]</parameter>\n\
+            <parameter name=\"kommentar\">Potential direkt mit Niveaus gekoppelt.</parameter>";
+        let xml_b = "<parameter name='titel'>Grenzfall-Check</parameter>\
+            <parameter name='html'><svg viewBox=\"0 0 200 120\"><line x1=\"0\" y1=\"60\" x2=\"200\" y2=\"60\"/></svg></parameter>\
+            <parameter name='merkmale'>- Aktiv-Check\n- Grenzfall n=0</parameter>";
+        let eingabe = json!({
+            "variante_a": xml_a,
+            "variante_b": xml_b
+        });
+        let (a, b) = extrahiere_varianten(&eingabe).unwrap();
+        assert_eq!(a.titel, "Oszillator-Leiter: V(x), E_n, ψ_n");
+        assert!(a.html.contains("V(x) = ½mω²x²"));
+        assert!(a.html.contains("<script>const x = 1;</script>"));
+        assert_eq!(a.merkmale, vec!["Leiteroperatoren", "Direktbeschriftung"]);
+        assert_eq!(a.kommentar, "Potential direkt mit Niveaus gekoppelt.");
+        assert_eq!(b.titel, "Grenzfall-Check");
+        assert!(b.html.contains("<svg"));
+        assert_eq!(b.merkmale, vec!["Aktiv-Check", "Grenzfall n=0"]);
+        assert_eq!(b.kommentar, "");
+    }
+
+    #[test]
+    fn extrahiert_varianten_aus_verschachteltem_xml_und_meldet_retry_hinweis_bei_muell() {
+        let top_xml = Value::String(
+            "<parameter name=\"variante_a\">\n\
+                <parameter name=\"titel\">Top A</parameter>\n\
+                <parameter name=\"html\"><div>A</div></parameter>\n\
+            </parameter>\n\
+            <parameter name=\"variante_b\">\n\
+                <parameter name=\"titel\">Top B</parameter>\n\
+                <parameter name=\"html\"><div>B</div></parameter>\n\
+            </parameter>"
+                .into(),
+        );
+        let (a, b) = extrahiere_varianten(&top_xml).unwrap();
+        assert_eq!(a.titel, "Top A");
+        assert_eq!(b.titel, "Top B");
+
+        let kaputt = json!({
+            "variante_a": "\n<parameter name=\"titel\">Ohne HTML-Inhalt",
+            "variante_b": { "titel": "B", "html": "<div>ok</div>" }
+        });
+        let err = extrahiere_varianten(&kaputt).unwrap_err();
+        assert!(err.contains("variante_a"), "erwartete Feldnamen in: {err}");
+        assert!(
+            err.contains("erneut") || err.contains("Modell"),
+            "erwartete Retry-Hinweis in: {err}"
+        );
+    }
+
+    #[test]
+    fn xml_einzelvariante_mit_json_im_skript_behaelt_inhalt() {
+        let param_xml = "<parameter name=\"titel\">Vektor-Demo</parameter>\n\
+            <parameter name=\"html\"><canvas id=\"c\"></canvas><script>const punkt={\"x\":1,\"y\":2};</script></parameter>\n\
+            <parameter name=\"merkmale\">[\"Direktbeschriftung\"]</parameter>\n\
+            <parameter name=\"kommentar\">Mit JSON-Objekt im Skript.</parameter>";
+        let tag_xml = "<titel>Tag-Variante</titel>\n\
+            <html><div>Check</div><script>const cfg={\"scale\":3};</script></html>\n\
+            <merkmale>- Punkt 1\n- Punkt 2</merkmale>\n\
+            <kommentar>Einfache XML-Tags.</kommentar>";
+        let eingabe = json!({
+            "variante_a": param_xml,
+            "variante_b": tag_xml
+        });
+        let (a, b) = extrahiere_varianten(&eingabe).unwrap();
+        assert_eq!(a.titel, "Vektor-Demo");
+        assert!(a.html.contains(r#"const punkt={"x":1,"y":2};"#));
+        assert_eq!(a.merkmale, vec!["Direktbeschriftung"]);
+        assert_eq!(b.titel, "Tag-Variante");
+        assert!(b.html.contains(r#"const cfg={"scale":3};"#));
+        assert_eq!(b.merkmale, vec!["Punkt 1", "Punkt 2"]);
+    }
+
+    #[test]
+    fn xml_gesamtantwort_mit_json_im_skript_behaelt_inhalt() {
+        let param_antwort = "Hier die beiden Varianten:\n\
+            <parameter name=\"variante_a\">\n\
+              <parameter name=\"titel\">Gesamt A</parameter>\n\
+              <parameter name=\"html\"><script>const punkt={\"x\":1}</script><div>A</div></parameter>\n\
+            </parameter>\n\
+            <parameter name=\"variante_b\">\n\
+              <parameter name=\"titel\">Gesamt B</parameter>\n\
+              <parameter name=\"html\"><div>B</div></parameter>\n\
+            </parameter>";
+        let (a, b) = extrahiere_varianten_aus_text(param_antwort)
+            .unwrap()
+            .expect("XML-Gesamtantwort muss erkannt werden");
+        assert_eq!(a.titel, "Gesamt A");
+        assert!(a.html.contains(r#"const punkt={"x":1}"#));
+        assert_eq!(b.titel, "Gesamt B");
+
+        let tag_antwort = "<variante_a>\n\
+              <titel>Tag Gesamt A</titel>\n\
+              <html><script>const punkt={\"x\":1}</script><div>A</div></html>\n\
+            </variante_a>\n\
+            <variante_b>\n\
+              <titel>Tag Gesamt B</titel>\n\
+              <html><div>B</div></html>\n\
+            </variante_b>";
+        let (a2, b2) = extrahiere_varianten_aus_text(tag_antwort)
+            .unwrap()
+            .expect("XML-Tag-Gesamtantwort muss erkannt werden");
+        assert_eq!(a2.titel, "Tag Gesamt A");
+        assert!(a2.html.contains(r#"const punkt={"x":1}"#));
+        assert_eq!(b2.titel, "Tag Gesamt B");
     }
 
     #[test]

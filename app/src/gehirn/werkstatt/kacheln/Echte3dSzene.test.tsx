@@ -8,6 +8,7 @@ const glSpies = vi.hoisted(() => ({
   forceContextLoss: vi.fn(),
   dispose: vi.fn(),
   render: vi.fn(),
+  failWebgl: false,
 }));
 
 vi.mock("three", async (orig) => {
@@ -15,6 +16,7 @@ vi.mock("three", async (orig) => {
   class MockWebGLRenderer {
     domElement = document.createElement("canvas");
     constructor(opts: Record<string, unknown> = {}) {
+      if (glSpies.failWebgl) throw new Error("WebGL unavailable");
       glSpies.opts.push(opts);
     }
     setPixelRatio() {}
@@ -54,6 +56,7 @@ describe("Echte3dSzene", () => {
     glSpies.forceContextLoss.mockReset();
     glSpies.dispose.mockReset();
     glSpies.render.mockReset();
+    glSpies.failWebgl = false;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -152,5 +155,28 @@ describe("Echte3dSzene", () => {
         pruefeSzene(w, h);
       }
     }
+  });
+
+  it("renders real 2D SVG axes and vectors when WebGL is unavailable (software rendering / Xvfb)", async () => {
+    glSpies.failWebgl = true;
+    await act(async () => {
+      root.render(<EchteGauss3dBuehne radius={1.2} laenge={1.6} />);
+    });
+    const gaussSvg = host.querySelector<SVGSVGElement>("svg.cw-3d-canvas");
+    expect(gaussSvg).toBeTruthy();
+    expect(gaussSvg!.getAttribute("viewBox")).toBe("0 0 260 225");
+    expect(gaussSvg!.querySelectorAll("line, ellipse, path").length).toBeGreaterThanOrEqual(8);
+    expect(gaussSvg!.textContent).toContain("+λ");
+    expect(gaussSvg!.textContent).toContain("E⃗");
+
+    await act(async () => {
+      root.render(<EchteBloch3dBuehne thetaDeg={60} phiDeg={45} modus="bloch" />);
+    });
+    const blochSvg = host.querySelector<SVGSVGElement>("svg.cw-3d-canvas");
+    expect(blochSvg).toBeTruthy();
+    expect(blochSvg!.getAttribute("viewBox")).toBe("0 0 260 225");
+    expect(blochSvg!.querySelectorAll("line, circle, ellipse, path").length).toBeGreaterThanOrEqual(6);
+    expect(blochSvg!.textContent).toContain("|0⟩");
+    expect(blochSvg!.textContent).toContain("|ψ⟩");
   });
 });

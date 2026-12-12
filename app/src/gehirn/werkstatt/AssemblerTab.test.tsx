@@ -449,4 +449,98 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
     expect(buehne.querySelectorAll(".cw-echte-kachel").length).toBeGreaterThanOrEqual(1);
     expect(buehne.querySelector(".cw-svg")).toBeNull();
   });
+
+  it("rendert 3d-feld Canvas-Kachel im Live-Minitest CSP-sicher über /applet/kachel.html", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const kachel3dHtml = `<style>.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}canvas{width:100%;height:100%}</style>
+<div class="grid">
+  <canvas id="bloch"></canvas>
+  <div><label>θ Polarwinkel <input id="th" type="range" value="60"></label><label>φ Azimut <input id="ph" type="range" value="45"></label></div>
+</div>
+<script>
+  const c = document.getElementById("bloch");
+  const ctx = c.getContext("2d");
+  function zeichne() {
+    if (!ctx || c.width === 0 || c.height === 0) return;
+    ctx.beginPath();
+    ctx.moveTo(10, c.height / 2);
+    ctx.lineTo(c.width - 10, c.height / 2);
+    ctx.stroke();
+  }
+  window.addEventListener("resize", zeichne);
+  zeichne()
+</script>`;
+
+    mockStandardVault(() => ({
+      variante_a: {
+        titel: "Hilbertraum: 3D-Bloch-Vektor",
+        html: kachel3dHtml,
+        merkmale: ["2D-Canvas 3D-Projektion", "θ/φ Regler"],
+        kommentar: "Direkte Achsen + Zustandsvektor.",
+      },
+      variante_b: {
+        titel: "Hilbertraum: Projektion",
+        html: "<div>Statische Vergleichskachel</div>",
+        merkmale: ["Kompakt"],
+        kommentar: "Vergleich",
+      },
+      modell: "claude-sonnet-4-6",
+      kosten_usd: 0.01,
+    }));
+
+    let aktuellerAuftrag: AssemblerAuftrag = {
+      themaId: FAECHER_THEMEN[0].id,
+      freiesThema: "Hilbertraum",
+      modus: "lektion",
+      modell: "claude-sonnet",
+      wunsch: "3D-Raum Bloch Vektor mit θ Polarwinkel und φ Azimut",
+      redemenge: "normal",
+    };
+
+    const renderTab = async () => {
+      await act(async () => {
+        root.render(
+          <AssemblerTab
+            auftrag={aktuellerAuftrag}
+            onAuftrag={(neu) => {
+              aktuellerAuftrag = neu;
+              void renderTab();
+            }}
+            bausteine={INITIAL_BAUSTEINE}
+            katalog={VORLAGEN_KATALOG}
+            themen={FAECHER_THEMEN}
+          />,
+        );
+      });
+    };
+
+    await renderTab();
+    await flushe();
+
+    const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Minitest starten/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => {
+      startBtn.click();
+    });
+    await flushe();
+
+    const iframes = host.querySelectorAll<HTMLIFrameElement>('iframe[sandbox="allow-scripts"]');
+    expect(iframes).toHaveLength(2);
+    expect(iframes[0].getAttribute("src")).toMatch(/\/applet\/kachel\.html$/);
+    expect(iframes[0].getAttribute("srcdoc")).toBeNull();
+
+    const gesendetA: unknown[] = [];
+    const winA = { postMessage: (m: unknown) => gesendetA.push(m) } as unknown as Window;
+    Object.defineProperty(iframes[0], "contentWindow", { value: winA, configurable: true });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: winA, origin: "null", data: { typ: "kachel-bereit" } }));
+    });
+    const nachricht = gesendetA.find((m) => (m as { typ?: string })?.typ === "kachel-html") as
+      | { html?: string }
+      | undefined;
+    expect(nachricht?.html).toContain('id="bloch"');
+    expect(nachricht?.html).toContain("θ Polarwinkel");
+    expect(nachricht?.html).toContain("<script>");
+  });
 });
