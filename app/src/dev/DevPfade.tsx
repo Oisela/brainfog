@@ -260,18 +260,7 @@ export interface DevAntwort {
   oeffnen?: () => void;
 }
 
-export const AKTUELLE_ANTWORTEN: readonly DevAntwort[] = [
-  {
-    id: "ant-design-update-fertig",
-    frage: "Alle 10 Design-Entscheidungen sind live in der App + eine einzige DESIGN.md geschrieben",
-    antwort:
-      "Umgesetzt in 33 CSS-Dateien + tokens.css + base.css + DESIGN.md: Knöpfe überall 32 px gleich hoch (nur Farbe trennt), Symbol-Knöpfe 30 px eckig, Menüs 6 px + zarter Schatten ohne grünen Hover-Rand, Listen 2 Typen, Karten/Kacheln streng 8 px, Tabellen offen mit Haarlinie + Hover, Reiter unterstrichen 2 px grün, Segmentwahl schmal 26 px voll grün, Chips 4 px & Suche 6 px (keine Pillen mehr). Dazu 24 kaputte Tokens repariert und Bug-Karten #1803, #1806 & #1807 für Main angelegt.",
-    oeffnen: () => {
-      designVergleich.schliesse();
-      oeffneHash("#einstellungen/darstellung");
-    },
-  },
-];
+export const AKTUELLE_ANTWORTEN: readonly DevAntwort[] = [];
 
 export const STANDARD_PFADE: readonly DevPfad[] = [
   {

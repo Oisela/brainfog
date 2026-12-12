@@ -4,7 +4,6 @@ import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
-import { DESIGN_FRAGEN, designVergleich, useDesignVergleich } from "./design-vergleich-stand";
 import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
 import "./dev-leiste.css";
@@ -51,7 +50,6 @@ const KACHEL_RAHMEN_KEY = "dev.kachelRahmen";
  * inside the right-side Test-Vault sidebar.
  */
 export function DevLeiste() {
-  const { offen, wahl } = useDesignVergleich();
   const [kachelRahmen, setKachelRahmen] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(KACHEL_RAHMEN_KEY) !== "aus";
@@ -76,35 +74,8 @@ export function DevLeiste() {
   }, [kachelRahmen]);
 
   if (!import.meta.env.DEV || import.meta.env.MODE === "test") return null;
-  const gewaehlt = Object.keys(wahl).length;
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
-      <div className="dev-gruppe">
-        <h4>Design-Vergleich ({gewaehlt}/{DESIGN_FRAGEN.length})</h4>
-        <button
-          type="button"
-          className="varianten-knopf dev-frage-knopf"
-          onClick={() => (offen ? designVergleich.schliesse() : designVergleich.oeffne(1))}
-        >
-          {offen ? "✕ Design-Vergleich schließen" : "🎨 Design-Vergleich öffnen"}
-        </button>
-        <div className="dev-design-liste">
-          {DESIGN_FRAGEN.map((f) => {
-            const opt = wahl[f.nr];
-            return (
-              <button
-                key={f.nr}
-                type="button"
-                className="varianten-knopf dev-design-zeile"
-                onClick={() => designVergleich.oeffne(f.nr)}
-              >
-                <span>#{f.nr} {f.kurz}</span>
-                <span className="dev-design-stand">{opt ? `${opt} ✓` : "offen"}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
       <div className="dev-gruppe">
         <h4>Schnellstart</h4>
         <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
