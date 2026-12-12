@@ -1,13 +1,17 @@
 /* Dev-only right-side orange bar: keeps test tools beside the app instead of eating header height. */
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) {
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler, .dv-seite)) {
   flex-direction: row-reverse;
 }
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) > :is(.shell, .mit-baendern, .dev-fehler) {
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler, .dv-seite)) > :is(.shell, .mit-baendern, .dev-fehler, .dv-seite) {
   min-width: 0;
   /* Keeps fixed edge tabs inside the app column instead of overlapping the orange dev bar. */
   transform: translate(0);
 }
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) > .testvault-streifen {
+.testvault-streifen {
+  position: relative;
+  z-index: var(--z-entwicklung);
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler, .dv-seite)) > .testvault-streifen {
   flex: 0 0 280px;
   box-sizing: border-box;
   display: flex;
@@ -18,12 +22,30 @@
   overflow: auto;
   text-align: left;
 }
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-streifen > [role="note"] {
+/* Keep the right-side orange Dev Dashboard COMPLETELY separate from the app: every full-viewport
+   overlay or portal (.pause-flaeche, dialogs, Start, fullscreen portals, update popups) stops cleanly
+   at 280 px from the right edge so the app is truly bounded and centered on the left. */
+body:has(.testvault-streifen) :is(
+  .pause-flaeche,
+  .dialog-schleier,
+  .startbild,
+  .upv-backdrop,
+  .cw-wb-vollbild,
+  .cw-c3d-fs-portal,
+  .cw-c3d-modal-backdrop,
+  .cw-hflow-fs-portal
+) {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 280px;
+}
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler, .dv-seite)) .testvault-streifen > [role="note"] {
   order: 9;
   font-weight: 400;
   opacity: 0.85;
 }
-.testvault-rahmen:has(:is(.reiter-links, .dev-fehler)) .testvault-version {
+.testvault-rahmen:has(:is(.reiter-links, .dev-fehler, .dv-seite)) .testvault-version {
   margin-left: 0;
   font-size: var(--t-xs);
   opacity: 0.9;
@@ -73,7 +95,7 @@
   background: var(--sheet);
   color: var(--bad);
   font-family: var(--mono);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 .dev-rekorder {
   display: flex;
@@ -165,6 +187,18 @@
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+
+/* DEV-only vivid red boundary around every actual Kachel so Kachel vs. outer App chrome is 100% unmistakable. */
+.varianten-knopf.kachel-rahmen-aktiv {
+  border-color: var(--pdf-rahmen);
+  box-shadow: inset 0 0 0 1px var(--pdf-rahmen);
+}
+
+:root[data-dev-kachel-rahmen="an"] [data-kachel-grenze] {
+  box-sizing: border-box;
+  border: 2px solid var(--pdf-rahmen);
   border-radius: var(--r-sm);
 }

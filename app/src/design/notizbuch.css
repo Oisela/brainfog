@@ -1,7 +1,7 @@
 /* The notebook (0.8.20, A1): what the pages are built from besides the base elements. Words, lines,
    frames, bars and small drawings as if made by hand with ink, the word mark with its light, and the
    start. The drawings are masks from tokens.css, so each takes any color and both schemes.
-   How to use them: design/REGELN.md, "Notizbuch". Everything here is whole without its animation,
+   How to use them: DESIGN.md, "Notizbuch". Everything here is whole without its animation,
    because "Weniger Bewegung" removes every animation at once. */
 
 /* ---- Words ---- */

@@ -131,7 +131,7 @@
   display: flex;
   align-items: baseline;
   gap: var(--s3);
-  padding-right: 32px;
+  padding-right: var(--s8);
 }
 .tutor-grund,
 .tutor-zeile {

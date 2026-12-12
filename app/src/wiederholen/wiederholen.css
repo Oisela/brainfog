@@ -23,7 +23,7 @@
   min-height: 28px;
   height: 28px;
   padding: 0 var(--s3);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   color: var(--muted);
 }

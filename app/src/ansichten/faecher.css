@@ -1,7 +1,32 @@
 /* "Fächer": subject cards (overview) and the subject view with chapter tabs. */
+.faecher-neu {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.faecher-neu select,
+.faecher-neu button,
+.fach-ansicht .brotkrumen select {
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  line-height: 1;
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--muted);
+}
+.faecher-neu select:hover,
+.faecher-neu button:hover,
+.fach-ansicht .brotkrumen select:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+  color: var(--ink);
+}
 .faecher-neu select,
 .fach-ansicht .brotkrumen select {
-  max-width: min(100%, 24em);
+  max-width: min(100%, 16em);
 }
 
 .blatt-kapitel {

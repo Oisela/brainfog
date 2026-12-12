@@ -1,7 +1,7 @@
 /* The notes area: a list on the paper, and a whole page that fills the window. */
 
 /* ---- Area ---- */
-/* As in entwuerfe/gesamt: one sheet on the paper (no dot grid and the card radius of design/REGELN.md,
+/* As in entwuerfe/gesamt: one sheet on the paper (no dot grid and the card radius of DESIGN.md,
    until the rules change), the folders from the left and the outline
    from the right only on request. Below stays room for Hans' bar (UI-G-2, not built yet). */
 .notizen-flaeche {
@@ -327,7 +327,7 @@
   min-height: 0;
   padding: 0 var(--s2);
   border-radius: var(--r-xs);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 .baum-vault {
   margin-top: auto;
@@ -417,11 +417,10 @@
   text-align: left;
 }
 .notiz-zeile:hover {
-  background: none;
-  border-color: var(--muted);
+  background: var(--faint);
 }
 .notiz-zeile:hover .notiz-zeile-titel {
-  color: var(--accent);
+  color: var(--ink);
 }
 .notiz-zeile-titel {
   overflow: hidden;
@@ -512,9 +511,10 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--s-fein);
 }
 .notiz-mehr-menue[hidden] {
   display: none;
@@ -524,8 +524,8 @@
   align-items: center;
   gap: var(--s2);
   width: 100%;
-  min-height: 32px;
-  padding: var(--s1) var(--s3);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
   border: 0;
   border-radius: var(--r-xs);
   background: transparent;
@@ -535,11 +535,13 @@
   text-align: left;
   cursor: pointer;
 }
-.notiz-menue-punkt:hover,
+.notiz-menue-punkt:hover {
+  background: var(--faint);
+}
 .notiz-menue-punkt:focus-visible {
   background: var(--faint);
-  color: var(--accent);
   outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .notiz-menue-punkt.aktiv {
   background: var(--accent-soft);

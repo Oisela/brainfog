@@ -17,7 +17,7 @@
 }
 .neu-liste input[type="checkbox"] {
   flex: none;
-  margin: 3px 0 0;
+  margin: var(--s1) 0 0;
 }
 .neu-text {
   flex: 1 1 20ch;

@@ -11,19 +11,19 @@
 .nachrichten {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s2);
   min-width: 0;
 }
 .nachrichten-kopf {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--s3);
 }
 .nachrichten-kopf h2 {
   margin: 0;
   font-family: var(--schrift-titel, inherit);
-  font-size: 16px;
+  font-size: var(--t-m);
   font-weight: 600;
 }
 button.nachrichten-einstellen {
@@ -47,16 +47,16 @@ button.nachrichten-einstellen:hover {
   --n-linie: var(--linie, color-mix(in srgb, currentColor 22%, transparent));
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--s2);
 }
 button.nachrichten-chip {
   min-height: 0;
-  padding: 5px 12px;
+  padding: var(--s1) var(--s3);
   border: 1px solid var(--n-linie);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--n-leise);
-  font-size: 12.5px;
+  font-size: var(--t-xs);
   font-weight: 500;
 }
 button.nachrichten-chip:hover {
@@ -80,7 +80,7 @@ button.nachrichten-chip[aria-pressed="true"] {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 5px 0;
+  padding: var(--s1) 0;
   border: 0;
   border-radius: 0;
   background: none;
@@ -107,7 +107,7 @@ button.nachrichten-chip[aria-pressed="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--n-leise);
-  font-size: 12.5px;
+  font-size: var(--t-xs);
 }
 .nachrichten-leer {
   margin: 0;
@@ -118,7 +118,7 @@ button.nachrichten-chip[aria-pressed="true"] {
 .nachrichten-angebot {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s2);
   color: var(--n-leise);
   font-size: var(--t-xs);
 }
@@ -127,7 +127,7 @@ button.nachrichten-chip[aria-pressed="true"] {
 }
 .nachrichten-angebot-knoepfe {
   display: flex;
-  gap: 12px;
+  gap: var(--s3);
 }
 .nachrichten-angebot-knoepfe button {
   min-height: 0;

@@ -40,26 +40,25 @@
 
 .cw-tabs {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--s3);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--rule);
-  padding-bottom: 0.375rem;
 }
 
 .cw-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.3125rem;
-  min-height: 0;
+  gap: var(--s1);
+  min-height: var(--knopf-h);
   min-width: 0;
-  height: 28px;
-  padding: 0 0.625rem;
-  border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
-  background: var(--sheet);
-  color: var(--ink);
-  font-size: 0.8rem;
+  padding: var(--s1) var(--s1);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -68,14 +67,15 @@
 }
 
 .cw-tab:hover {
-  border-color: var(--rule-stark);
-  background: var(--faint);
+  background: transparent;
+  color: var(--ink);
 }
 
 .cw-tab.aktiv {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: transparent;
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
 .cw-tab-badge {
@@ -256,7 +256,7 @@
 .cw-code-chip {
   display: inline-block;
   padding: 0.125rem 0.4375rem;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--faint);
   border: 1px solid var(--rule);
   font-size: 0.8rem;
@@ -271,7 +271,7 @@
   min-width: 0;
   height: 28px;
   padding: 0 0.625rem;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
@@ -304,7 +304,7 @@
   min-width: 0;
   height: 22px;
   padding: 0 0.4375rem;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--ink);
@@ -355,7 +355,7 @@
   flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.75rem 0.875rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   min-width: 0;
@@ -401,7 +401,7 @@
   align-items: center;
   gap: 0.625rem;
   padding: 0.625rem 0.875rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -423,7 +423,7 @@
   overflow-wrap: anywhere;
   text-align: left;
   padding: 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--ink);
@@ -464,7 +464,7 @@
 
 .cw-inspektor {
   padding: 0.875rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   display: flex;
@@ -516,7 +516,7 @@
   overflow-wrap: anywhere;
   text-align: left;
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--ink);
@@ -547,7 +547,7 @@
 
 .cw-fuehrung-box {
   padding: 0.625rem 0.875rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   display: flex;
@@ -578,18 +578,26 @@
 .cw-tabelle {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.83rem;
+  font-size: var(--t-s);
 }
 
 .cw-tabelle th,
 .cw-tabelle td {
-  border: 1px solid var(--rule);
-  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  padding: var(--s2) var(--s3) var(--s2) 0;
   text-align: left;
   vertical-align: top;
 }
 
 .cw-tabelle th {
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.cw-tabelle tbody tr:hover {
   background: var(--faint);
 }
 
@@ -616,7 +624,7 @@
 .cw-edit-block textarea,
 .cw-feedback-zeile input {
   padding: 0.4375rem 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   color: var(--ink);
@@ -633,7 +641,7 @@
 .cw-token-leiste {
   display: flex;
   height: 12px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   border: 1px solid var(--rule);
   background: var(--faint);
@@ -673,7 +681,7 @@
 .cw-pre {
   margin: 0;
   padding: 0.75rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--sheet);
   border: 1px solid var(--rule);
   font-size: 0.78rem;
@@ -686,7 +694,7 @@
 .cw-baustein,
 .cw-diff-karte {
   padding: 0.75rem 0.875rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   display: flex;
@@ -722,7 +730,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--paper);
   border: 1px solid var(--rule);
 }
@@ -796,7 +804,7 @@
 .cw-diff-alt,
 .cw-diff-neu {
   padding: 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
 }
@@ -817,7 +825,7 @@
 
 .cw-log-zeile {
   padding: 0.625rem 0.75rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   display: flex;
@@ -877,7 +885,7 @@
 
 .cw-ab-kontrolle {
   padding: 0.875rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   display: flex;
@@ -911,7 +919,7 @@
 
 .cw-leer-box {
   padding: 1rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px dashed var(--rule-stark);
   text-align: center;
   color: var(--muted);
@@ -947,7 +955,7 @@
   overflow-wrap: anywhere;
   text-align: left;
   padding: 0.5625rem 0.6875rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--ink);
@@ -972,7 +980,7 @@
 
 .cw-cot-schritt {
   padding: 0.625rem 0.75rem;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   display: flex;
@@ -992,7 +1000,7 @@
 
 .cw-budget-karte {
   padding: 0.5rem 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   display: flex;
@@ -1002,7 +1010,7 @@
 
 .cw-budget-spur {
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--faint);
   overflow: hidden;
 }
@@ -1010,12 +1018,12 @@
 .cw-budget-fuellung {
   height: 100%;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 
 .cw-regler-probe {
   padding: 0.5rem 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
 }
@@ -1030,7 +1038,7 @@
   flex-wrap: wrap;
   padding: 0.625rem 0.875rem;
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--sheet);
 }
 
@@ -1064,7 +1072,7 @@
   height: 640px;
   overflow: hidden;
   border: 1px solid var(--rule-stark);
-  border-radius: 14px;
+  border-radius: var(--r-md);
   background-color: var(--paper);
   background-image: radial-gradient(var(--rule-stark) 1px, transparent 1px);
   background-size: 22px 22px;
@@ -1096,7 +1104,7 @@
 .cw-wb-zone {
   position: absolute;
   top: 16px;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   border: 1px dashed var(--rule-stark);
   background: color-mix(in srgb, var(--sheet) 45%, transparent);
   padding: 0.625rem 0.875rem;
@@ -1117,7 +1125,7 @@
   gap: 0.5rem;
   padding: 0.75rem 0.875rem;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--sheet);
 }
 
@@ -1213,12 +1221,11 @@
 .cw-wb-kachel {
   position: absolute;
   padding: 0.6875rem 0.8125rem;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   border: 1.5px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
   cursor: move;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 7%, transparent);
   display: flex;
   flex-direction: column;
   gap: 0.3125rem;
@@ -1265,7 +1272,7 @@
 .cw-wb-status {
   font-size: 0.7rem;
   padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   white-space: nowrap;
 }
@@ -1322,7 +1329,7 @@
   display: inline-block;
   width: 14px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 
 .cw-wb-punkt-daten {
@@ -1368,7 +1375,7 @@
 .cw-wb-weg-knopf {
   text-align: left;
   padding: 0.4375rem 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--ink);
@@ -1387,9 +1394,9 @@
   z-index: var(--z-vollbild);
   background: var(--paper);
   border: 1px solid var(--rule-stark);
-  border-radius: 14px;
+  border-radius: var(--r-md);
   padding: 0.875rem;
-  box-shadow: 0 12px 36px color-mix(in srgb, var(--ink) 22%, transparent);
+  box-shadow: var(--schatten-menue);
   overflow: auto;
 }
 
@@ -1402,7 +1409,7 @@
   position: absolute;
   border: 1.5px dashed var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   pointer-events: none;
   z-index: var(--z-leiste);
 }
@@ -1414,7 +1421,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   min-width: 0;
@@ -1443,7 +1450,7 @@
   width: 100%;
   height: auto;
   display: block;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
 }
@@ -1459,7 +1466,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
 }
@@ -1470,7 +1477,7 @@
   width: 100%;
   overflow-x: auto;
   border: 1px solid var(--rule-stark);
-  border-radius: 14px;
+  border-radius: var(--r-md);
   background: var(--paper);
   padding: 0.75rem;
 }
@@ -1595,7 +1602,7 @@
   max-width: 100%;
   min-height: 32px;
   padding: 0.25rem 0.5rem;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--paper);
   box-sizing: border-box;
@@ -1705,7 +1712,7 @@
   height: 22px;
   padding: 0 0.5rem;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--muted);
   font-size: 0.73rem;
@@ -1777,7 +1784,7 @@
   gap: 0.375rem;
   max-width: calc(100vw - 320px);
   padding: 0.5rem 0.625rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
   backdrop-filter: blur(8px);
@@ -1806,7 +1813,7 @@
   align-items: center;
   gap: 0.75rem;
   padding: 0.25rem 0.625rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: color-mix(in srgb, var(--sheet) 88%, transparent);
   color: var(--muted);
@@ -1858,7 +1865,7 @@
   min-width: 0;
   height: 26px;
   padding: 0 0.5rem;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--ink);
@@ -1912,7 +1919,7 @@
   align-items: center;
   height: 24px;
   padding: 0 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -1981,7 +1988,7 @@
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
 }
 
@@ -2005,7 +2012,7 @@
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   overflow: hidden;
@@ -2098,7 +2105,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.625rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
 }
@@ -2128,7 +2135,7 @@
 .cw-c3d-links-list {
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   overflow: hidden;
@@ -2207,7 +2214,7 @@
   width: 100%;
   min-width: 0;
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--ink);
@@ -2234,7 +2241,7 @@
   min-width: 0;
   max-width: 100%;
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
   display: flex;
@@ -2259,7 +2266,7 @@
 
 .cw-c3d-gold-row {
   padding: 0.625rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--due);
   background: var(--faint);
   color: var(--due);
@@ -2341,7 +2348,7 @@
 
 .cw-spur-karte {
   border: 1.5px solid var(--rule-stark);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--sheet);
   overflow: hidden;
   transition: opacity 0.14s ease, border-color 0.14s ease;
@@ -2401,7 +2408,7 @@
 
 .cw-befehl-zeile {
   padding: 0.5625rem 0.6875rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   display: flex;
@@ -2428,7 +2435,7 @@
 
 .cw-spur-schild {
   padding: 0.1875rem 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -2469,7 +2476,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   box-sizing: border-box;
@@ -2496,7 +2503,7 @@
   flex-wrap: wrap;
   gap: 0.5rem 0.75rem;
   padding: 0.5rem 0.75rem;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   font-size: 0.84rem;
@@ -2508,7 +2515,7 @@
   height: clamp(520px, 64vh, 720px);
   overflow: hidden;
   border: 1.5px solid var(--rule-stark);
-  border-radius: 14px;
+  border-radius: var(--r-md);
   background-color: var(--paper);
   background-image: radial-gradient(var(--rule) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -2563,7 +2570,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
@@ -2596,7 +2603,7 @@
   position: absolute;
   z-index: var(--z-inhalt);
   box-sizing: border-box;
-  border-radius: 11px;
+  border-radius: var(--r-md);
   border: 2px solid var(--rule-stark);
   background: var(--sheet);
   color: var(--ink);
@@ -2666,7 +2673,7 @@
   display: inline-flex;
   align-items: center;
   padding: 0.0625rem 0.4375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -2689,7 +2696,7 @@
   align-self: flex-start;
   max-width: 100%;
   padding: 0.125rem 0.5rem;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -2737,7 +2744,7 @@
 .cw-hflow-box-hinweis {
   margin-top: auto;
   padding: 0.125rem 0.4375rem;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--ink);
@@ -2779,7 +2786,7 @@
   height: 100%;
   box-sizing: border-box;
   padding: 0.375rem 0.5rem;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1.5px solid var(--rule-stark);
   background: var(--paper);
   color: var(--ink);
@@ -2844,7 +2851,7 @@
 }
 
 .cw-hflow-inspector {
-  border-radius: 14px;
+  border-radius: var(--r-md);
   border: 2px solid var(--accent);
   background: var(--sheet);
   color: var(--ink);
@@ -2861,9 +2868,7 @@
   overflow: hidden;
   cursor: default;
   user-select: text;
-  box-shadow:
-    0 18px 42px color-mix(in srgb, var(--ink) 22%, transparent),
-    0 0 0 3px var(--accent-soft);
+  box-shadow: var(--schatten-menue);
   animation: cw-hflow-pop-in 0.16s ease-out;
 }
 
@@ -2887,7 +2892,7 @@
 .cw-hflow-pop-close {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule-stark);
   background: var(--paper);
   color: var(--ink);
@@ -2942,7 +2947,7 @@
   gap: 0.625rem;
   flex-wrap: wrap;
   padding: 0.5rem 0.75rem;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--sheet);
   min-height: 38px;
@@ -2974,7 +2979,7 @@
   flex-direction: column;
   gap: 0.3125rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   border: 1px solid var(--rule);
   background: var(--paper);
 }

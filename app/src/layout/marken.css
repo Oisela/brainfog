@@ -63,8 +63,8 @@
   border-radius: var(--r-md);
   background: var(--sheet);
   font-family: var(--sans);
-  font-size: var(--t-sm);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
+  font-size: var(--t-s);
+  box-shadow: var(--schatten-menue);
 }
 .kopf-plan p {
   margin: 0;

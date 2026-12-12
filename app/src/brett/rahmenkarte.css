@@ -2,7 +2,7 @@
 
 .brett-karte {
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--r-md);
 }
 /* A live card is its frame at the tutor's size plus a strip below for the hint (test Z1: the hint
    covered the applet's last line), on the tiles' sheet like every tile. */

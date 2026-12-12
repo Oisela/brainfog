@@ -55,7 +55,7 @@
   align-self: flex-start;
   padding: 0 var(--s2);
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
   line-height: var(--lh-s);
   white-space: nowrap;
@@ -520,7 +520,7 @@
 .hans-schritte-platz .brett-schritte button {
   min-height: 0;
   padding: var(--s-fein) var(--s2);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 /* Back and on are the arrows of the JSX (BrettAbspielen.tsx, `ImTutor`). */
 .hans-schritte-platz .brett-schritte > .schritt-pfeil {
@@ -581,7 +581,7 @@
 .hans-zahnrad {
   gap: var(--s2);
   padding: var(--s2) var(--s3);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: var(--t-s);
   min-width: 22rem;
 }
@@ -600,7 +600,7 @@
   min-height: 0;
   height: 26px;
   padding: 0 var(--s1);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--t-s);
 }
 .modellwahl-fehler {
@@ -644,7 +644,7 @@
   width: 26px;
   height: 26px;
   list-style: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--muted);
   cursor: pointer;
 }
@@ -666,7 +666,7 @@
   white-space: nowrap;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .hans-guthaben-liste a {
   grid-column: 1 / -1;
@@ -713,7 +713,7 @@
   padding: var(--s1) var(--s2);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   white-space: nowrap;
 }
 /* The tail of the bubble points at his beak. */
@@ -1074,7 +1074,7 @@
 .hans-hilfen button {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  font-size: var(--t-sm);
+  font-size: var(--t-s);
 }
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
@@ -1105,7 +1105,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--paper);
   color: var(--muted);
@@ -1184,7 +1184,7 @@
 .hans-kachel-kontext {
   flex: none;
   padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--faint);
   color: var(--muted);
@@ -1242,7 +1242,7 @@
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--sheet);
   color: var(--muted);
@@ -1362,7 +1362,7 @@
   min-width: 0;
   min-height: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1.5px solid var(--muted);
   background: transparent;
   cursor: pointer;
@@ -1373,7 +1373,7 @@
   transform: scale(1.2);
 }
 .hans-kachel-punkt.loesung {
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 .hans-kachel-punkt.aktiv {
   height: 18px;
@@ -1397,7 +1397,7 @@
   content: "";
   width: 34px;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--rule);
 }
 .hans-kachel-trenner:hover::after,
@@ -1433,7 +1433,7 @@
 }
 .hans-kachel-badge {
   padding: 0.125rem var(--s2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--accent-soft);
   color: var(--accent);
   font-size: var(--t-xs);

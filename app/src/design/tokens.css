@@ -65,9 +65,9 @@
   --status-geloest: #3b6b49;
   --status-hilfe: #7d5a12;
   --status-fehler: #a3402f;
-  /* The break: the one full surface in color, the same in light and dark. */
-  --pause: #2b3a30;
-  --on-pause: #eef3f2;
+  /* The break surface adapts to the active theme (12. 12.): calm light sage-paper in light mode. */
+  --pause: #eaefeb;
+  --on-pause: #1a1d23;
   /* What the tutor points at on a PDF page (BUEHNE-9): the page is white in both schemes. */
   --pdf-marke: #ffd400;
   --pdf-rahmen: #d0341f;
@@ -117,6 +117,8 @@
   --status-geloest: #9cc7a3;
   --status-hilfe: #d9b266;
   --status-fehler: #e8897c;
+  --pause: #191f1c;
+  --on-pause: #e6e8ea;
 }
 
 /* Always-dark surfaces inside light mode (e.g. fullscreen 3D cortex portal): reuse dark palette. */
@@ -183,10 +185,13 @@
   /* The fine gap of dense controls; the density setting leaves it alone. */
   --s-fein: 2px;
 
-  /* One height for every button, input and segmented choice, so a row of controls lines up.
-     Small chips (error types, tags) use the small height. */
-  --knopf-h: 44px;
-  --knopf-h-klein: 32px;
+  /* One height for every button, input and segmented choice (12. 12.: 32 px everywhere, primary
+     and secondary buttons differ by color only). Compact toolbar controls use --knopf-h-klein. */
+  --knopf-h: 32px;
+  --knopf-h-klein: 28px;
+  /* Shared subtle elevation for floating menus and popovers only (cards stay flat).
+     Uses black instead of --ink so dark mode never gets a white glow. */
+  --schatten-menue: 0 6px 20px color-mix(in srgb, black 16%, transparent);
 
   /* Corners as on the whiteboard's tools (4. 12.): 6 px for
      controls and cells, 8 px for cards and dialogs, 4 px for small marks and squares. Round only
@@ -296,6 +301,7 @@
   --papier-bild: radial-gradient(rgb(230 232 234 / 0.07) 0.7px, transparent 1px);
   --papier-mass: 22px 22px;
   --tinte-schatten: rgb(0 0 0 / 0.3);
+  --schatten-menue: 0 8px 24px color-mix(in srgb, black 45%, transparent);
   --logo-grund: #0f1113;
 }
 
@@ -373,7 +379,7 @@
   --s8: 24px;
   --s12: 32px;
   --s16: 44px;
-  --knopf-h: 30px;
+  --knopf-h: 28px;
   --knopf-h-klein: 24px;
 }
 

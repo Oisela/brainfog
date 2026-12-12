@@ -40,7 +40,7 @@
   width: 250px;
   padding: var(--s2);
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--paper);
   color: var(--ink);
   font-family: var(--sans);

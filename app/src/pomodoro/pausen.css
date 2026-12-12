@@ -1,6 +1,5 @@
-/* A break: the screen first goes dark, then takes on its color. Two layers, because movement only
-   runs over opacity (design/REGELN.md); with animations off it simply stands there. Above
-   everything in the app, feedback included (--z-schwebend and --z-dialog), below the marker of dev builds. */
+/* A break: adapts to the active light/dark color theme with a calm accent-tinted surface.
+   Above everything in the app, below dev-mode markers. */
 .pause-flaeche {
   position: fixed;
   inset: 0;
@@ -11,20 +10,20 @@
   justify-content: center;
   gap: var(--s4);
   padding: var(--s6);
-  background: black;
-  color: var(--on-pause);
+  background: var(--paper);
+  color: var(--ink);
   font-family: var(--sans);
   cursor: pointer;
   outline: none;
   overflow: auto;
-  animation: pause-ein 0.5s ease-out both;
+  animation: pause-ein 0.45s ease-out both;
 }
 .pause-flaeche::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--pause);
-  animation: pause-ein 1.2s ease-in 0.4s both;
+  background: color-mix(in srgb, var(--accent-soft) 50%, var(--paper));
+  animation: pause-ein 0.8s ease-out both;
 }
 .pause-flaeche > * {
   position: relative;
@@ -36,70 +35,89 @@
   gap: var(--s1);
   text-align: center;
 }
-/* Hand-drawn growing tree during breaks (4. 12.). */
+/* Organic growing botanical plant during breaks (12. 12.), purely token-colored for light & dark. */
 .pause-baum {
-  width: min(240px, 60vw);
+  width: min(260px, 64vw);
   height: auto;
   overflow: visible;
 }
-.baum-erde,
-.baum-gras,
-.baum-ast {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
+.pflanze-schatten {
+  fill: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.pflanze-topf {
+  fill: color-mix(in srgb, var(--due) 28%, var(--sheet));
+  stroke: color-mix(in srgb, var(--due) 65%, var(--rule-stark));
+  stroke-width: 1.6;
   stroke-linejoin: round;
 }
-.baum-erde {
-  stroke-width: 1.8;
-  opacity: 0.42;
+.pflanze-topf-rand {
+  fill: color-mix(in srgb, var(--due) 38%, var(--sheet));
+  stroke: color-mix(in srgb, var(--due) 65%, var(--rule-stark));
+  stroke-width: 1.6;
 }
-.baum-gras {
-  stroke-width: 1.4;
-  opacity: 0.35;
+.pflanze-erde {
+  fill: color-mix(in srgb, var(--ink) 28%, var(--sheet));
 }
-.baum-ast {
-  opacity: 0.9;
+.pflanze-wiegt {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: pflanze-atmet 6s ease-in-out;
+}
+/* One sway when the plant appears, starting and ending at rest (DESIGN.md: never in a loop). */
+@keyframes pflanze-atmet {
+  25% {
+    transform: rotate(-1.2deg);
+  }
+  75% {
+    transform: rotate(1.2deg);
+  }
+}
+.pflanze-stiel {
+  fill: none;
+  stroke: var(--ok);
+  stroke-linecap: round;
+  stroke-linejoin: round;
   transition: stroke-dashoffset 0.9s linear, opacity 0.4s ease;
 }
-.baum-blatt {
+.pflanze-blatt {
   transition: transform 0.9s ease-out, opacity 0.4s ease;
 }
-.baum-blatt path {
-  fill: color-mix(in srgb, #7ea882 32%, transparent);
-  stroke: color-mix(in srgb, var(--on-pause) 82%, #9dc7a0);
+.pflanze-blatt-hell path {
+  fill: color-mix(in srgb, var(--ok) 42%, var(--sheet));
+  stroke: var(--ok);
   stroke-width: 1.4;
-  stroke-linecap: round;
   stroke-linejoin: round;
 }
-.baum-blatt .baum-ader {
-  fill: none;
-  stroke-width: 0.9;
-  opacity: 0.55;
-}
-.baum-frucht {
-  transition: transform 0.85s ease-in;
-}
-.baum-frucht-stiel {
-  fill: none;
-  stroke: currentColor;
+.pflanze-blatt-tief path {
+  fill: color-mix(in srgb, var(--accent) 52%, var(--sheet));
+  stroke: var(--accent);
   stroke-width: 1.4;
-  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.baum-frucht-koerper {
-  fill: #df7d5f;
-  stroke: color-mix(in srgb, var(--on-pause) 85%, #df7d5f);
-  stroke-width: 1.25;
-}
-.baum-frucht-glanz {
+.pflanze-blatt .pflanze-ader {
   fill: none;
-  stroke: rgba(255, 250, 240, 0.72);
-  stroke-width: 1.3;
+  stroke: color-mix(in srgb, var(--sheet) 60%, var(--ok));
+  stroke-width: 1;
   stroke-linecap: round;
 }
-.baum-schatten {
-  fill: currentColor;
-  opacity: 0.22;
+.pflanze-bluete {
+  transition: transform 0.9s ease-out;
+}
+.pflanze-bluetenblatt {
+  fill: color-mix(in srgb, var(--due) 55%, var(--sheet));
+  stroke: var(--due);
+  stroke-width: 1.25;
+  transition: transform 0.9s ease-out;
+}
+.pflanze-mitte {
+  fill: var(--st1);
+  stroke: var(--sheet);
+  stroke-width: 1.2;
+}
+.pflanze-fallblatt path {
+  fill: color-mix(in srgb, var(--due) 62%, var(--sheet));
+  stroke: var(--due);
+  stroke-width: 1.1;
 }
 .pause-allein {
   margin: 0;
@@ -158,7 +176,7 @@
 .timer-knopf {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s1);
   padding-inline: var(--s2);
 }
 .timer-knopf.aktiv {
@@ -189,32 +207,39 @@
   padding: var(--s3) var(--s4) var(--s4);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--ink) 16%, transparent);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
   font-family: var(--sans);
 }
+.timer-kopfzeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
 .timer-modi {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--s-fein);
   padding: var(--s-fein);
+  border: 1px solid var(--rule);
   background: var(--faint);
   border-radius: var(--r-sm);
 }
 .timer-modi button {
-  min-height: 28px;
+  min-height: 26px;
   padding: 0 var(--s2);
   border: 0;
-  border-radius: calc(var(--r-sm) - 2px);
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
   font-size: var(--t-xs);
-  font-weight: 600;
+  font-weight: 500;
 }
 .timer-modi button[aria-selected="true"] {
-  background: var(--sheet);
-  color: var(--ink);
-  box-shadow: 0 1px 2px color-mix(in srgb, black 8%, transparent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 .timer-mitte {
   display: flex;
@@ -258,7 +283,7 @@
   padding-top: var(--s1);
 }
 .timer-zeit {
-  font-size: 30px;
+  font-size: var(--t-titel);
   line-height: 1.05;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -266,9 +291,20 @@
 }
 .timer-symbole {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   gap: var(--s2);
+}
+.timer-aktion {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-fein);
+}
+.timer-aktion-label {
+  font-size: var(--t-xs);
+  line-height: 1;
+  color: var(--muted);
 }
 .timer-rund,
 .timer-rund-klein {
@@ -276,15 +312,16 @@
   place-items: center;
   min-height: 0;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--r-sm);
 }
 .timer-rund {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
 }
 .timer-rund-klein {
   width: 30px;
   height: 30px;
+  border-radius: var(--r-xs);
   color: var(--muted);
   border-color: var(--rule);
 }
@@ -310,7 +347,7 @@
 .timer-laengen label {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--s1);
 }
 .timer-min {
   display: flex;

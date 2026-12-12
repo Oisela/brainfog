@@ -1,0 +1,504 @@
+/* Clean, embedded workflow paths inside the orange/yellow right-side Dev bar. */
+
+.dev-pfade-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.dev-pfade-titelzeile {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dev-pfade-titelzeile > h4 {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.9;
+}
+
+.dev-pfade-stopp {
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.dev-pfade-akkordeon {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.dev-pfade-gruppe-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.88;
+  margin-top: var(--s-fein);
+}
+
+.dev-pfad-gruppe {
+  border-radius: var(--r-md);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.dev-pfad-gruppe.aktiv {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.dev-pfad-kopf {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-pfad-kopf:hover {
+  background: var(--sheet);
+}
+
+.dev-pfad-kopf-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  min-width: 0;
+}
+
+.dev-pfad-kopf-text strong {
+  font-size: 0.82rem;
+}
+
+.dev-pfad-kopf-text small {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-pfad-pfeil {
+  color: var(--muted);
+  font-size: 0.82rem;
+  flex-shrink: 0;
+}
+
+.dev-pfad-stufen {
+  list-style: none;
+  margin: 0;
+  padding: var(--s1) var(--s2) var(--s2);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  background: var(--sheet);
+}
+
+.dev-pfad-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.dev-pfad-stufe {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-pfad-abhaken {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
+  background: var(--paper);
+  color: var(--ok);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dev-pfad-abhaken:hover {
+  background: var(--ok);
+  color: var(--on-accent);
+  border-color: var(--ok);
+}
+
+.dev-pfad-leer {
+  padding: var(--s2);
+  font-size: 0.76rem;
+  color: var(--ok);
+  text-align: center;
+}
+
+.dev-pfad-wieder {
+  align-self: flex-start;
+  padding: var(--s-fein) var(--s1);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 0.68rem;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.dev-pfad-wieder:hover {
+  opacity: 1;
+}
+
+.dev-antwort-karte {
+  border-radius: var(--r-md);
+  padding: var(--s2) var(--s2);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.dev-antwort-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.dev-antwort-kopf strong {
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+.dev-antwort-titel-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-antwort-titel-btn:hover {
+  color: var(--accent);
+}
+
+.dev-antwort-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-shrink: 0;
+}
+
+.dev-antwort-karte p {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.dev-antwort-vorschau {
+  cursor: pointer;
+}
+
+.dev-antwort-gross-schleier {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 280px;
+  z-index: var(--z-entwicklung);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s6);
+  background: color-mix(in srgb, var(--paper) 75%, transparent);
+}
+
+.dev-antwort-gross-karte {
+  width: min(560px, 100%);
+  padding: var(--s4) var(--s5);
+  border-radius: var(--r-md);
+  border: 1.5px solid var(--accent);
+  background: var(--sheet);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  box-shadow: var(--schatten-menue);
+}
+
+.dev-antwort-gross-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+
+.dev-antwort-gross-kopf h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.35;
+}
+
+.dev-antwort-gross-karte p {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.dev-pfad-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+
+.dev-pfad-phase {
+  margin-top: var(--s2);
+  padding: var(--s-fein) var(--s2);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  border-bottom: 1px solid var(--rule);
+}
+
+.dev-pfad-stufe:hover {
+  background: var(--paper);
+  border-color: var(--rule);
+}
+
+.dev-pfad-stufe.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.dev-pfad-stufe.erledigt .dev-pfad-nr {
+  background: var(--ok);
+  color: var(--on-accent);
+  border-color: var(--ok);
+}
+
+.dev-pfad-nr {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dev-pfad-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-pfad-karte {
+  border-radius: var(--r-md);
+  padding: var(--s3);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1.5px solid var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  font-size: 0.78rem;
+}
+
+.dev-pfad-karte p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.dev-pfad-karte-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.dev-pfad-badge {
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  font-weight: 600;
+}
+
+.dev-pfad-frage {
+  padding: var(--s2) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.dev-pfad-aktionen {
+  display: flex;
+  gap: var(--s1);
+  margin-top: var(--s-fein);
+}
+
+.dev-pfad-tempo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-top: var(--s1);
+  margin-top: var(--s-fein);
+  border-top: 1px dashed var(--rule);
+}
+
+.dev-pfad-tempo-gruppe {
+  display: inline-flex;
+  gap: var(--s1);
+}
+
+.dev-pfad-btn {
+  flex: 1;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.dev-pfad-btn.primaer {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.dev-pfad-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Non-blocking target highlight box on the app UI */
+.dev-pfade-highlight {
+  position: fixed;
+  z-index: var(--z-entwicklung);
+  pointer-events: none;
+  border: 2.5px solid var(--accent);
+  border-radius: var(--r-md);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.dev-pfade-highlight-tag {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dev-pfade-highlight.innen .dev-pfade-highlight-tag {
+  top: 6px;
+  left: 6px;
+}
+
+/* Animated click-ripple indicator showing exactly where a workflow step clicked */
+.dev-klick-ring {
+  position: fixed;
+  z-index: var(--z-entwicklung);
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  
+  border-radius: var(--r-sm);
+  border: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  pointer-events: none;
+  animation: dev-klick-puls 1.2s ease-out forwards;
+}
+
+.dev-klick-schild {
+  position: fixed;
+  z-index: var(--z-entwicklung);
+  transform: translate(-50%, -135%);
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+
+@keyframes dev-klick-puls {
+  0% {
+    transform: scale(0.45);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
