@@ -16,7 +16,7 @@ import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, nebenDemBlatt, THEORIE_SCHRITTE, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -839,6 +839,22 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     // Part b belongs to the task he read: no reading again.
     expect(ansatzStand([...a, schritt(1)], s)).toEqual({ offen: true, lesen: false, stufe: 0, urteil: null, allein: 1, theorie: null });
     expect(ansatzStand([schritt()], { ...s, selbst: false })?.lesen).toBe(true);
+  });
+
+  // #1904 review: `lesen` mirrors the core's `lesen_offen`; help or a line out only hide the hint, so „Ansatz sagen“/„Weiter“ still send `gelesen`.
+  it("keeps `lesen` as the core does after help or an uncovered line; only the hint goes (#1904)", () => {
+    const s = uebungStand(true);
+    const P = { plan: "P1", ablauf: "uebung" as const };
+    for (const nach of [tat("hilfe"), tat("zeitdruck"), { art: "wb_blatt_aufgedeckt", plan: "P1" }]) {
+      expect(ansatzStand([schritt(), nach], s)?.lesen).toBe(true);
+      expect(lesenHinweisWeg([schritt(), nach], "P1")).toBe(true);
+    }
+    expect(lesenHinweisWeg([schritt()], "P1")).toBe(false);
+    // Help at task 1 does not hide the hint at task 2.
+    expect(lesenHinweisWeg([schritt(), tat("hilfe"), tat("weiter"), { ...schritt(), schritt: 1 }], "P1")).toBe(false);
+    // „Erst die Theorie“ is still seen after help.
+    const v = [{ art: "wb_plan", ...P, theorie_zuerst: true }, schritt(), tat("hilfe")];
+    expect(theorieKommt(v, s, ansatzStand(v, s))).toBe(true);
   });
 
   // UE5: with „Erst die Theorie“ he reads the task (UE6), then a short lesson of four steps, then the question.

@@ -484,9 +484,10 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
           }
           const viewport = page.getViewport({ scale: cssSkala * dichte });
           // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
+          // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
           canvas.width = Math.max(1, Math.round(viewport.width * b));
           canvas.height = Math.max(1, Math.round(viewport.height * h));
-          canvas.style.width = `${Math.floor(cssBreite)}px`;
+          canvas.style.width = `${Math.ceil(cssBreite)}px`;
           const task = page.render({
             canvas,
             viewport,

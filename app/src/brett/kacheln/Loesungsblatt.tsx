@@ -437,9 +437,26 @@ export function BlattInhalt({
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
   const [schreibt, setSchreibt] = useState<{ zeile: string; alt?: Notiz } | null>(null);
-  const abschnitt = (a: Abschnitt) => (
+  const sichtbare = druck ? blatt.abschnitte.filter((a) => a.zeilen.some((z) => !z.verdeckt)) : blatt.abschnitte;
+  let letzterTeil: string | undefined;
+  const abschnitt = (a: Abschnitt) => {
+    const ueberschriftText = a.art === "schritt" ? a.titel ?? "" : w[a.art];
+    const teilRoh = a.teil?.trim();
+    const teilSchluessel = teilRoh ? `${a.aufgabe ?? ""}\0${teilRoh}` : undefined;
+    let teilMarker: string | null = null;
+    if (teilRoh && teilSchluessel !== letzterTeil) {
+      letzterTeil = teilSchluessel;
+      const kandidat = teilRoh.endsWith(")") ? teilRoh : `${teilRoh})`;
+      if (!ueberschriftText.trim().toLowerCase().startsWith(kandidat.toLowerCase())) {
+        teilMarker = kandidat;
+      }
+    }
+    return (
       <section key={a.id} className="lb-abschnitt" data-art={a.art}>
-        <h3 className="lb-ueberschrift">{a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}</h3>
+        <h3 className="lb-ueberschrift">
+          {teilMarker && <span className="lb-teil">{teilMarker} </span>}
+          {a.art === "schritt" ? <Text text={a.titel ?? ""} /> : w[a.art]}
+        </h3>
         {a.zeilen.map((z) =>
           z.verdeckt ? (
             // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
@@ -495,7 +512,8 @@ export function BlattInhalt({
           ),
         )}
       </section>
-  );
+    );
+  };
   return (
     <>
       {!ohneTitel && (
@@ -503,7 +521,7 @@ export function BlattInhalt({
           <Text text={blatt.titel} />
         </h2>
       )}
-      {blatt.abschnitte.map(abschnitt)}
+      {sichtbare.map(abschnitt)}
     </>
   );
 }
@@ -544,6 +562,14 @@ function NotizFeld({ start, speichern, ende }: { start: string; speichern: (text
   );
 }
 
+const LEIT_RELATION = /^(?:[=≈≠≤≥<>⇒⇔→]|\\(?:Rightarrow|Leftarrow|Leftrightarrow|implies|iff|Longrightarrow|Longleftarrow|Longleftrightarrow|to|rightarrow|approx|simeq|equiv|leq|le|geq|ge|neq|ne|propto)\b)/;
+
+/** True when a chain link already starts with `=`, `⇒` or another relation, avoiding duplicate `⇒ =` (#1904). */
+function beginntMitBeziehung(quelle: string): boolean {
+  const roh = (innen(quelle.trim()) ?? quelle.trim()).replace(/^(?:\\[,;:!]|\\quad|\\qquad|\s)+/, "");
+  return LEIT_RELATION.test(roh);
+}
+
 function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: string; oeffne: (s: Skript) => void }) {
   if (z.art === "satz") {
     return (
@@ -567,7 +593,7 @@ function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: 
       <div className="lb-formel lb-kette">
         {z.formeln.map((f, i) => (
           <div key={i} className="lb-glied">
-            {i > 0 && <span className="lb-pfeil">⇒</span>}
+            {i > 0 && !beginntMitBeziehung(f) && <span className="lb-pfeil">⇒</span>}
             <span className="lb-scroll">
               <Formel quelle={f} />
             </span>

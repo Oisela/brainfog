@@ -233,6 +233,28 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   };
 }
 
+/** Index of the current part's `wb_schritt` of `plan` in `verlauf`, -1 before one. */
+export function aufgabeAb(verlauf: BrettEreignis[], plan: string): number {
+  let ab = verlauf.length;
+  while (ab-- > 0 && !(verlauf[ab].art === "wb_schritt" && verlauf[ab].plan === plan));
+  return ab;
+}
+
+/**
+ * #1904: the board moved on since the part began (help, theory, a line out), so „Lies die Aufgabe
+ * durch“ goes away. Display only: `lesen` stays the core's `lesen_offen`, else „Weiter“ hangs.
+ */
+export function lesenHinweisWeg(verlauf: BrettEreignis[], plan: string): boolean {
+  const ab = aufgabeAb(verlauf, plan);
+  return verlauf.slice(ab + 1).some(
+    (e) =>
+      e.art === "wb_blatt_aufgedeckt" ||
+      e.art === "wb_blatt_geaendert" ||
+      e.art === "wb_teilaufgabe" ||
+      (e.art === "wb_uebung" && e.plan === plan && ["hilfe", "zeitdruck", "angesagt", "theorie", "theorie_lektion", "theorie_vorbereitet"].includes(String(e.tat))),
+  );
+}
+
 /** The part's „Wie fängst du an?“ on board `brett` (0.8, A2). */
 export function useAnsatz(brett: string | null): AnsatzStand | null {
   return useAnsatzMitTheorie(brett).ansatz;

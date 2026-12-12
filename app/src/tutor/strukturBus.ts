@@ -44,6 +44,7 @@ export interface StrukturStand {
   cortex?: string | null;
   kapitelAnzahl?: number | null;
   aufgabeKurz?: string | null;
+  alleAufgedeckt?: boolean;
 }
 
 export interface WbSpur {
@@ -90,6 +91,7 @@ const LEER: StrukturStand = {
   cortex: null,
   kapitelAnzahl: null,
   aufgabeKurz: null,
+  alleAufgedeckt: false,
 };
 
 function liesGespeichert(): StrukturStand {
@@ -249,6 +251,7 @@ export const strukturBus = {
     cortex?: string | null;
     kapitelAnzahl?: number | null;
     aufgabeKurz?: string | null;
+    alleAufgedeckt?: boolean;
   }) {
     const naechster: StrukturStand = {
       ...stand,
@@ -257,13 +260,15 @@ export const strukturBus = {
       cortex: daten.cortex !== undefined ? daten.cortex : stand.cortex,
       kapitelAnzahl: daten.kapitelAnzahl !== undefined ? daten.kapitelAnzahl : stand.kapitelAnzahl,
       aufgabeKurz: daten.aufgabeKurz !== undefined ? daten.aufgabeKurz : stand.aufgabeKurz,
+      alleAufgedeckt: daten.alleAufgedeckt !== undefined ? daten.alleAufgedeckt : stand.alleAufgedeckt,
     };
     if (
       naechster.brettId === stand.brettId &&
       naechster.titel === stand.titel &&
       naechster.cortex === stand.cortex &&
       naechster.kapitelAnzahl === stand.kapitelAnzahl &&
-      naechster.aufgabeKurz === stand.aufgabeKurz
+      naechster.aufgabeKurz === stand.aufgabeKurz &&
+      naechster.alleAufgedeckt === stand.alleAufgedeckt
     ) {
       return;
     }
@@ -293,6 +298,7 @@ export const strukturBus = {
       cortex: opts?.cortex !== undefined ? opts.cortex : wechselBrett ? null : stand.cortex,
       kapitelAnzahl: wechselBrett ? null : stand.kapitelAnzahl,
       aufgabeKurz: wechselBrett ? null : stand.aufgabeKurz,
+      alleAufgedeckt: wechselBrett ? false : stand.alleAufgedeckt,
     };
     melde();
   },

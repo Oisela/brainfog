@@ -568,6 +568,20 @@ const SCHICHT_LABEL: Record<"ansatz" | "zwischen" | "ergebnis", string> = {
   ergebnis: "Ergebnis",
 };
 
+function alleZeilenAufgedeckt(
+  basis: Loesungsblatt,
+  extraNotizen: readonly { id: string; anker: { zeile: string }; text: string }[] = [],
+): Loesungsblatt {
+  return {
+    ...basis,
+    abschnitte: basis.abschnitte.map((a) => ({
+      ...a,
+      zeilen: a.zeilen.map((z) => (z.verdeckt ? { ...z, verdeckt: false } : z)),
+    })),
+    notizen: [...(basis.notizen ?? []), ...extraNotizen],
+  };
+}
+
 function blattMitStufe(
   basis: Loesungsblatt,
   offeneStufe: number,
@@ -1332,6 +1346,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   // Wire the Tutor bar's "Weiter" / Enter path for structured Vault lessons & exercises (mirrors BrettAbspielen).
   const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  const freiVerlaufLen = useSyncExternalStore(
+    freiSteuerung.abonniere,
+    () => freiSteuerung.zustand().stand?.verlauf.length ?? 0,
+  );
+  const ladeRef = useRef<(() => void) | null>(null);
   const planDa = useSyncExternalStore(abonniereDran, () => (brettId ? planDran(brettId) !== null : false));
   const planFertig =
     useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !!brettPlan.stand(brettId)?.fertig : false)) && !planDa;
@@ -1378,22 +1397,27 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   >({});
   const [skriptHinweis, setSkriptHinweis] = useState<string | null>(null);
   const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
+  const [pdfFehler, setPdfFehler] = useState<Record<string, string | null>>({});
   const [g5Gemerk, setG5Gemerk] = useState(0);
 
   useEffect(() => {
     if (!brettId) {
+      ladeRef.current = null;
       setBrettStand(null);
       setVaultBlaetter([]);
       setBrettVerlauf([]);
       return;
     }
     let aktiv = true;
-    let abmelden: (() => void) | undefined;
+    let nr = 0;
+    let abmeldenVerlauf: (() => void) | undefined;
+    let abmeldenBrett: (() => void) | undefined;
     const lade = () => {
+      const meins = ++nr;
       void tauriBrettApi
         .verlauf(brettId)
         .then((v) => {
-          if (!aktiv || !Array.isArray(v)) return;
+          if (!aktiv || meins !== nr || !Array.isArray(v)) return;
           setBrettVerlauf(v);
           for (const ev of v) {
             if (ev.art !== "wb_befehl" || typeof ev.tafel !== "string" || !Array.isArray(ev.befehle)) continue;
@@ -1407,7 +1431,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       return tauriBrettApi
         .lesen(brettId)
         .then(async (s) => {
-          if (!aktiv) return;
+          if (!aktiv || meins !== nr) return;
           setBrettStand(s);
           const kacheln = s.elemente.filter(
             (e): e is (typeof s.elemente)[number] & Pick<LoesungsblattEl, "ziel" | "aufgabe" | "titel" | "angabe" | "ausschnitte"> =>
@@ -1427,31 +1451,62 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               blatt: await loesungsblattLesen(el.ziel),
             })),
           );
-          if (!aktiv) return;
-          setVaultBlaetter(
-            geladen
-              .filter((r): r is PromiseFulfilledResult<VaultLoesungsblattEintrag> => r.status === "fulfilled")
-              .map((r) => r.value),
-          );
+          if (!aktiv || meins !== nr) return;
+          const ok = geladen
+            .filter((r): r is PromiseFulfilledResult<VaultLoesungsblattEintrag> => r.status === "fulfilled")
+            .map((r) => r.value);
+          setVaultBlaetter((alt) => (ok.length > 0 || alt.length === 0 ? ok : alt));
         })
         .catch(() => {
-          if (!aktiv) return;
-          setBrettStand(null);
-          setVaultBlaetter([]);
+          if (!aktiv || meins !== nr) return;
+          setBrettStand((alt) => alt);
+          setVaultBlaetter((alt) => alt);
         });
     };
+    ladeRef.current = () => {
+      void lade();
+    };
+    // #1903: start the shell's board & session watcher so backend tutor uncovers emit VERLAUF_EREIGNIS live.
+    void tauriBrettApi.wache(brettId).catch(() => {});
     void lade();
     tauriBrettApi
       .beiVerlauf(() => void lade())
       .then(
-        (weg) => (aktiv ? (abmelden = weg) : weg()),
+        (weg) => (aktiv ? (abmeldenVerlauf = weg) : weg()),
+        () => {},
+      );
+    tauriBrettApi
+      .bei((s) => {
+        if (s.id === brettId) void lade();
+      })
+      .then(
+        (weg) => (aktiv ? (abmeldenBrett = weg) : weg()),
         () => {},
       );
     return () => {
       aktiv = false;
-      abmelden?.();
+      nr++;
+      ladeRef.current = null;
+      abmeldenVerlauf?.();
+      abmeldenBrett?.();
+      void tauriBrettApi.wache(null).catch(() => {});
     };
   }, [brettId]);
+
+  // #1903: also refresh solution sheets right when a tutor chat turn finishes or appends a reply.
+  const vorherChat = useRef<{ brettId: string | null; laeuft: boolean; len: number }>({
+    brettId,
+    laeuft,
+    len: freiVerlaufLen,
+  });
+  useEffect(() => {
+    const prev = vorherChat.current;
+    vorherChat.current = { brettId, laeuft, len: freiVerlaufLen };
+    if (!brettId || prev.brettId !== brettId) return;
+    if ((prev.laeuft && !laeuft) || freiVerlaufLen > prev.len) {
+      ladeRef.current?.();
+    }
+  }, [brettId, laeuft, freiVerlaufLen]);
 
   useEffect(() => {
     const abschnitteId = plan?.abschnitte;
@@ -1550,18 +1605,32 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   useEffect(() => {
     if (!brettId || (stand.brettId && stand.brettId !== brettId)) return;
-    const aktAufg =
+    const aktAufgObj =
       stand.modus === "uebung" && stand.aufgabeIdx >= 1
-        ? uebungAufgaben[Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1)]?.kurz.replace(/^Aufgabe\s+/i, "") ?? null
+        ? uebungAufgaben[Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1)] ?? null
         : null;
+    const aktAufg = aktAufgObj ? aktAufgObj.kurz.replace(/^Aufgabe\s+/i, "") : null;
+    const alleAufgedeckt =
+      stand.modus === "uebung" &&
+      uebungAufgaben.length > 0 &&
+      (aktAufgObj
+        ? aktAufgObj.vaultBlattId
+          ? !aktAufgObj.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+          : (offeneStufen[aktAufgObj.id] ?? 0) >= 3
+        : uebungAufgaben.every((a) =>
+            a.vaultBlattId
+              ? !a.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+              : (offeneStufen[a.id] ?? 0) >= 3,
+          ));
     strukturBus.setzeKontext({
       brettId,
       titel: stand.modus === "uebung" || stand.modus === "uebung_mindmap" ? uebungTitel : lektionTitel,
       cortex: fachLabel,
       kapitelAnzahl: lektionKapitel.length,
       aufgabeKurz: aktAufg,
+      alleAufgedeckt,
     });
-  }, [brettId, stand.brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, fachLabel, lektionKapitel.length, uebungAufgaben]);
+  }, [brettId, stand.brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, fachLabel, lektionKapitel.length, uebungAufgaben, offeneStufen]);
 
   function aktualisiereVaultBlatt(vaultBlattId: string, neu: Loesungsblatt) {
     setVaultBlaetter((prev) => prev.map((e) => (e.blatt.id === vaultBlattId ? { ...e, blatt: neu } : e)));
@@ -1602,24 +1671,43 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }));
   }
 
-  async function exportierePdf(key: string, aufg?: UebungAufgabeBlatt) {
+  async function exportierePdf(key: string, aufg?: UebungAufgabeBlatt, komplettAufgedeckt = false) {
     const ziel = aufg ?? uebungAufgaben[0];
-    if (ziel?.vaultBlattId) {
-      try {
-        const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
-        const seiten = await seitenAlsJpeg(ziel.blatt);
-        await invoke<string>("loesungsblatt_pdf_speichern", {
-          id: ziel.vaultBlattId,
-          seiten,
-          blatt: pdfLeiste.zustand().pdf?.kennung ?? null,
-        });
-        setPdfExportiert((p) => ({ ...p, [key]: true }));
-      } catch {
-        // Export fehlgeschlagen: nicht als exportiert markieren.
-      }
+    setPdfFehler((p) => ({ ...p, [key]: null }));
+    if (!ziel?.vaultBlattId) {
+      // #1900: never show a fake "✓ PDF" when no Vault solution sheet exists to save.
+      setPdfExportiert((p) => ({ ...p, [key]: false }));
+      setPdfFehler((p) => ({
+        ...p,
+        [key]: "PDF-Export nicht möglich: Kein gespeichertes Vault-Lösungsblatt vorhanden.",
+      }));
       return;
     }
-    setPdfExportiert((p) => ({ ...p, [key]: true }));
+    try {
+      const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
+      const basisBlatt = komplettAufgedeckt
+        ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
+        : ziel.blatt;
+      const extraNotizen = komplettAufgedeckt
+        ? Object.values(blattNotizen).flat()
+        : (blattNotizen[ziel.id] ?? []);
+      const druckBlatt: Loesungsblatt = komplettAufgedeckt
+        ? alleZeilenAufgedeckt(basisBlatt, extraNotizen)
+        : { ...basisBlatt, notizen: [...(basisBlatt.notizen ?? []), ...extraNotizen] };
+      const seiten = await seitenAlsJpeg(druckBlatt);
+      await invoke<string>("loesungsblatt_pdf_speichern", {
+        id: ziel.vaultBlattId,
+        seiten,
+        blatt: pdfLeiste.zustand().pdf?.kennung ?? null,
+      });
+      setPdfExportiert((p) => ({ ...p, [key]: true }));
+    } catch (e) {
+      setPdfExportiert((p) => ({ ...p, [key]: false }));
+      setPdfFehler((p) => ({
+        ...p,
+        [key]: e instanceof Error ? e.message : String(e),
+      }));
+    }
   }
 
   function punktRelativ(e: ReactPointerEvent<HTMLElement>) {
@@ -2441,7 +2529,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-mitte">
             {uebungAufgaben.map((aufg, idx) => {
-              const { blatt } = blattMitStufe(aufg.blatt, 3, blattNotizen[aufg.id] ?? [], Boolean(aufg.vaultBlattId));
+              const blatt = alleZeilenAufgedeckt(aufg.blatt, blattNotizen[aufg.id] ?? []);
               const uebergang = uebergaenge[aufg.id];
               return (
                 <div key={aufg.id} className="sf-wb-aufgabe-block">
@@ -2565,10 +2653,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => exportierePdf("gesamt", uebungAufgaben[0])}
+              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0], true)}
             >
               {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
             </button>
+            {pdfFehler.gesamt && (
+              <span className="fehler" role="alert">
+                {pdfFehler.gesamt}
+              </span>
+            )}
             <button
               type="button"
               className="sf-btn primaer"
@@ -2927,12 +3020,17 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                             title="Als PDF (A4) neben das Übungsblatt speichern"
                             onClick={(e) => {
                               e.stopPropagation();
-                              exportierePdf(aufg.id, aufg);
+                              void exportierePdf(aufg.id, aufg);
                             }}
                           >
                             {pdfExportiert[aufg.id] ? "✓ PDF" : "↓ PDF"}
                           </button>
                         </div>
+                        {pdfFehler[aufg.id] && (
+                          <p className="fehler" role="alert">
+                            {pdfFehler[aufg.id]}
+                          </p>
+                        )}
 
                         <div className="lb-angabe">
                           <h2 className="lb-titel">
