@@ -9,6 +9,7 @@ import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-ket
 import { haengtAb, machtGerade, modellKurz } from "./warten";
 import { Dialog } from "../design/Dialog";
 import { hashFuer } from "../einstellungen/seiten";
+import { useNavigation } from "../layout/navigation";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
@@ -77,6 +78,7 @@ const WEISS_NICHT = "weiss_nicht";
  * "Bereit"; Go makes the new whiteboard, its dots big a task, small a part, and starts the first.
  */
 export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo; brett?: string | null; schluessel?: string }) {
+  const { geheZu } = useNavigation();
   const [modus, setModus] = useState<"blatt" | "kette">("blatt");
   const [kettenThemen, setKettenThemen] = useState<KettenThema[] | null>(null);
   const [kettenAusAnderen, setKettenAusAnderen] = useState(false);
@@ -143,6 +145,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     setFehler(null);
     try {
       await ketteStore.starte(kettenThema, brett);
+      geheZu("tutor");
       zu();
     } catch (e) {
       setFehler(String(e));

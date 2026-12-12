@@ -172,7 +172,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Befehle an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei \
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
-             halt jede Kachel klein und schlank.\n"
+             halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
+             vollständigen nummerierten Plan samt Vorwissen-Fragen und Lösungs-Block als Text aus.\n"
         );
         (
             Some(plan_id),
