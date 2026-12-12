@@ -1,4 +1,26 @@
 {
+  "0.8.35": [
+    {
+      "id": "struktur-live-kacheln-0835",
+      "titel": "Struktur-Arbeitsfläche & Live-Kacheln",
+      "satz": "Theorie-Blöcke erscheinen mit Live-Reload und 540-px-Kachelhöhe; CSP-isolierte Live-HTML- und 3D-Kacheln passen ihre Größe automatisch an, das Drehbuch schaltet schrittweise weiter und das 800-px-Layout sitzt sauber."
+    },
+    {
+      "id": "uebungen-loesungsblatt-0835",
+      "titel": "Übungen, Lektionen & Lösungsblatt",
+      "satz": "Erst-Theorie-Lösungsblätter werden robuster normalisiert und seitenweise als A4-PDF exportiert (auch im Übersichts-Whiteboard); der Tutor öffnet PDFs in der Seitenleiste, Übungen starten ohne Vorwissen-MC, „War geraten / Unsicher“ gilt auch beim Lektions-Messen und „IN EIGENEN WORTEN“ hat eine eigene Box."
+    },
+    {
+      "id": "live-assembler-cortex-0835",
+      "titel": "Live-Assembler & Cortex",
+      "satz": "Der Live-Assembler arbeitet mit echten Cortexen, freien Themen und Skripten; Kacheln entstehen robust gegen XML-/JSON-Fehler und Datei-Cortex-Ordner sind wieder sichtbar."
+    },
+    {
+      "id": "sprache-englisch-oberflaeche-0835",
+      "titel": "App-Sprache Englisch & Oberfläche",
+      "satz": "Die englische App-Sprache greift in allen Hauptansichten; dazu kommen eine schlanke Punkte-Leiste, ein einzeiliger Startkarte-Knopf, ein unbeschnittener Rücksprung-Knopf sowie der Sitzungsrekorder mit REC-Anzeige, Live-Pegel und Auto-Pause."
+    }
+  ],
   "0.8.34": [
     {
       "id": "struktur-arbeitsflaeche-0834",

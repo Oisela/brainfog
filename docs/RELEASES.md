@@ -23,6 +23,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.35 (12. Dezember 2026)
+
+Struktur-Arbeitsfläche & Live-Kacheln, Live-Assembler mit echten Cortexen, Lösungsblatt-PDF, englische App-Sprache und überarbeitete Oberfläche (Linux und Windows, `#382`, `#387`–`#406`).
+
+### Neu
+- **Live-Assembler & Cortex (`#390`, `#391`):** Live-Assembler mit echten Cortexen, freiem Thema und Skripten, inkl. Wunsch-Priorität, Wortstämmen und neutralem Fallback.
+- **Messen & MC (`#389`, `#403`):** MC-Optionen im Code gemischt, „War geraten / Unsicher“ jetzt auch beim Lektions-Messen, getrennte `IN EIGENEN WORTEN`-Box und Übungen ohne Vorwissen-MC.
+- **Oberfläche & Sitzungsrekorder (`#406`):** Überarbeitete Oberfläche mit schlanker Punkte-Leiste, einzeiligem Startkarte-Knopf sowie Sitzungsrekorder mit REC-Anzeige, Live-Pegel und Auto-Pause.
+- **App-Sprache Englisch (`#382`):** Englische App-Sprache in allen Hauptansichten durchgezogen.
+
+### Behoben
+- **Struktur-Arbeitsfläche & Live-Kacheln (`#387`, `#392`, `#398`, `#400`, `#402`):** Theorie-Blöcke (`brett_block`) mit Live-Reload, 540-px-Kachelhöhe, 800-px-Layout, schrittweises Drehbuch-Weiter mit `zeile_angesagt`-Matching, echte Kacheln & Tafel 1/3, CSP-isolierte Live-HTML-/3D-/Canvas-Kacheln mit Auto-Resize sowie defensive `AbVariante`-Deserialisierung.
+- **Lösungsblatt, PDF-Export & Tutor (`#394`, `#395`, `#396`, `#397`, `#401`, `#404`, `#405`):** Erst-Theorie-Lösungsblatt robust normalisiert und gezielt korrigiert, seitenweiser A4-PDF-Export auch im Übersichts-Whiteboard, Tutor-`zeige_pdf` in der Seitenleiste, 93-%-Hang und Probe-Rohtext behoben, Tutor-Chat-Resttext, Datei-Cortex-Ordner, KaTeX-Matrix-Scroll, semantische LaTeX-Akzente, `bestaetigt`-Pflicht und Aufgabenkennung korrigiert.
+- **Einstiege, Vorbereitung & Aufräumen (`#388`, `#393`, `#399`, `#403`):** Vorbereitungs-Runden ohne Leer-Antwort, Dateien-Ansicht bleibt stabil, Einstiege, Non-Cortex-PDFs, Verlauf-Wechsel und Abschluss ins Gehirn korrigiert, Rücksprung-Knopf ohne Abschneiden sowie veraltete `features.json`-Reste entfernt.
+
 ## v0.8.34 (12. Dezember 2026)
 
 Struktur-Arbeitsfläche für echte Übungen & Lektionen, fachliches Messen, Tutor-Engines, Design-System und 0.9-Kernfundament (Linux und Windows, `#373`–`#385`).
