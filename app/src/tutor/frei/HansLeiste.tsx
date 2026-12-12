@@ -314,11 +314,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [kachelStand.offen, platzKey, zuKey]);
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
     key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
-    standard: Math.round(Math.min(440, Math.max(400, window.innerWidth * 0.32))),
-    min: 300,
+    standard: Math.round(Math.min(440, Math.max(280, window.innerWidth * 0.32))),
+    min: 260,
     max: 1200,
     schritt: stellung === "links" ? -20 : 20,
-    grenze: () => window.innerWidth * 0.6,
+    grenze: () => Math.min(window.innerWidth * 0.6, Math.max(260, window.innerWidth - 360)),
     // On the left the handle is on the right edge: drag and arrow keys invert direction.
     proPx: () => (linksRef.current ? -1 : 1),
   });
@@ -362,7 +362,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
   const verlauf = (stand?.verlauf ?? [])
     .map((e, i) => ({ ...e, meldung: stand?.meldungen?.[i] ?? null }))
-    .filter((e) => !istVerdeckteRunde(e.frage));
+    .filter((e) => !istVerdeckteRunde(e.frage))
+    .filter(
+      (e, i, arr) =>
+        i === 0 ||
+        !e.frage.startsWith("Fertig:") ||
+        arr[i - 1].frage !== e.frage ||
+        arr[i - 1].antwort !== e.antwort,
+    );
   const letzte = verlauf.at(-1) ?? null;
   // Auto-open/close the temporary Tafel when the tutor refers to it or signals closing it (KT1830).
   const letzteTafelAntwort = useRef<string | null>(null);
@@ -816,7 +823,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                     {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
                   </li>
                 )}
-                {imVerlauf && c.satz && (
+                {!laeuft && imVerlauf && c.satz && (
                   <li className="hans-verlauf-satz">
                     <p>
                       <Zeile text={c.satz} />

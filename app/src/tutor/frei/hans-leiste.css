@@ -1054,6 +1054,14 @@
     grid-column: 1;
   }
 }
+@media (max-width: 1000px) and (min-width: 760px) {
+  .shell:has(> .hans-unten.hans-seite):not(.fokus) {
+    grid-template-columns: minmax(0, 1fr) min(var(--hans-spalte, 280px), 38vw);
+  }
+  .shell:not(.fokus):has(> .hans-unten.hans-links) {
+    grid-template-columns: min(var(--hans-spalte, 280px), 38vw) minmax(0, 1fr);
+  }
+}
 /* Border, drag handle and collapse sign mirroring apply at all widths (reiter-links.css keeps the column active below 760 px too). */
 .shell:has(> .hans-unten.hans-links) > .hans-unten {
   border-left: 0;

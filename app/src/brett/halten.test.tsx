@@ -100,6 +100,33 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     expect(aufrufe).toEqual(["Erklär mir die Theorie dazu"]);
   });
 
+  it("never appends a duplicate Fertig: bubble when the saved chat already loaded the finished turn (#1925)", async () => {
+    const gespeichert: { frage: string; antwort: string }[] = [];
+    const api = {
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [...gespeichert], laeuft: false }),
+      hintergrundAnsage: async () => "Da brauche ich länger.",
+      vorbereiten: async (_id: string, f: string) => {
+        gespeichert.push({ frage: f, antwort: "Da brauche ich länger." });
+        gespeichert.push({ frage: `Fertig: ${f}`, antwort: "Antwort fertig." });
+        // Simulate a concurrent lade() having already populated Fertig: before vorbereiten resolves.
+        await s.lade();
+        return { text: "Antwort fertig.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] };
+      },
+      abbrechen: async () => {},
+    } as unknown as FreiApi;
+    const s = new FreiSteuerung(api);
+    await s.lade();
+    const geseheneVerlaeufe: number[] = [];
+    const aus = s.abonniere(() => {
+      const fertige = (s.zustand().stand?.verlauf ?? []).filter((e) => e.frage.startsWith("Fertig:"));
+      geseheneVerlaeufe.push(fertige.length);
+    });
+    await act(async () => void (await s.frage("Erklär mir die Theorie", { ansicht: "tutor", fach: null, blatt: null })));
+    aus();
+    expect(Math.max(0, ...geseheneVerlaeufe)).toBe(1);
+    expect(s.zustand().stand?.verlauf.filter((e) => e.frage.startsWith("Fertig:"))).toHaveLength(1);
+  });
+
   it("a failed background question says why and the hint goes (BG2)", async () => {
     const api = {
       stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),

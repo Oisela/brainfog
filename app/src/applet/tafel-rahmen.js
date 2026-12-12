@@ -320,6 +320,9 @@
         { left: "\\(", right: "\\)", display: false },
         { left: "$", right: "$", display: false },
       ],
+      trust: function (ctx) {
+        return ctx.command === "\\htmlClass" && /^(neu|t-[a-z0-9-]+)$/.test(ctx.class || "");
+      },
       throwOnError: false,
     });
   }

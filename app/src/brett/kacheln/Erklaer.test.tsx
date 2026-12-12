@@ -562,15 +562,24 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
   });
 
-  it("T6k: „Weiter“ while a tile plays shows it whole at once and lays the next one", async () => {
+  it("advances Drehbuch step-by-step on Weiter without skipping substeps and clears stale satz on new model turn (#1928)", async () => {
     abspiel.beginne("B", abschnitte);
     await act(async () => planWeiter("B"));
     await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
     await warte();
     expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+    // First Weiter while line 0 is playing advances cleanly to substep line 1 (never skips to tile 2!).
     await act(async () => planWeiter("B"));
-    // Tile 1 stands at its last line (step and slider), then Hans leaves it for tile 2.
-    expect(befehleAn().slice(1)).toEqual([{ schritt: 1 }, { regler: { name: "lambda", wert: 2 } }, { maus: false }]);
+    expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+    expect(elemente).toHaveLength(1);
+    // Second Weiter advances cleanly to substep line 2 (slider command).
+    await act(async () => planWeiter("B"));
+    expect(chat.zustand().satz).toBe("Doppelt so viel.");
+    expect(befehleAn().at(-1)).toEqual({ regler: { name: "lambda", wert: 2 } });
+    expect(elemente).toHaveLength(1);
+    // Third Weiter after the final substep leaves tile 1 and lays tile 2.
+    await act(async () => planWeiter("B"));
+    expect(befehleAn()).toContainEqual({ maus: false });
     expect(elemente[1]).toMatchObject({ ziel: TAFEL2 });
     expect(chat.zustand().satz).toBe("Der Zylinder.");
     expect(aufrufe("tutor_lektion_weiter")).toEqual([]);
@@ -620,7 +629,9 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   it("a step without a section is the model's, asked for that dot without moving on", async () => {
     naechster = [0, 1];
     abspiel.beginne("B", [abschnitte[0]]);
-    // One „Weiter“ plays the whole section (T6k); the next one is the step without a section.
+    // Step through all 3 Drehbuch lines of section 0 (#1928), then the next Weiter is the step without a section.
+    await act(async () => planWeiter("B"));
+    await act(async () => planWeiter("B"));
     await act(async () => planWeiter("B"));
     befehle.tutor_lektion_weiter = () => ({ text: "Schritt zwei.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
     await act(async () => planWeiter("B"));

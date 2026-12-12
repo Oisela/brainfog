@@ -267,6 +267,20 @@ describe("Sicherheit", () => {
     expect(renderFormel("\\htmlClass{neu}{x}", false, "keins")).not.toMatch(/class="[^"]*\bneu\b/);
   });
 
+  it("never prints raw \\htmlClass macros when untrusted classes appear in lesson formulas (#1927)", () => {
+    for (const [tex, vertrauen] of [
+      ["\\htmlClass{t-a}{x^2} + 1", "keins"],
+      ["\\htmlClass{t-a}{\\frac{1}{2}}", "neu"],
+      ["\\htmlClass{neu}{E = mc^2}", "keins"],
+      ["\\htmlClass{boese}{\\alpha + \\beta}", "neu"],
+    ] as const) {
+      const html = renderFormel(tex, false, vertrauen);
+      expect(html, `${tex} (${vertrauen})`).not.toContain("\\htmlClass");
+      expect(html, `${tex} (${vertrauen})`).not.toContain("katex-error");
+      expect(html, `${tex} (${vertrauen})`).toContain('class="katex"');
+    }
+  });
+
   it("does not run \\href, \\url, \\htmlStyle, \\htmlId or \\htmlData", () => {
     for (const tex of [
       "\\href{https://example.org}{x}",
