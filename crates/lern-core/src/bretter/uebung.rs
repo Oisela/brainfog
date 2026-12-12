@@ -140,6 +140,37 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             notation.push_str(&t);
         }
     }
+    // UG1828: name the Prio-1 main script explicitly (from `fach.md` via `quellenrang`, else the
+    // Cortex setup's `hauptskriptum`), bind its notation 1:1, and require source + page on script
+    // formulas placed into `Given` / the solution sheet.
+    let hauptskriptum = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(vault, &f.to_string())?,
+        None => None,
+    }
+    .or_else(|| {
+        let c = cortex.as_deref()?;
+        let eintrag = crate::cortex::alle(vault)
+            .ok()?
+            .into_iter()
+            .find(|x| x.ordner == c)?;
+        let h_id = eintrag.angaben.hauptskriptum?;
+        dateien::dateien(vault, eintrag.datei_vault)
+            .ok()?
+            .into_iter()
+            .find(|d| d.kennung == h_id)
+            .map(|d| d.pfad)
+    });
+    if let Some(pfad) = hauptskriptum {
+        notation.push_str(&format!(
+            "Prio-1-Hauptskriptum: `{pfad}`.\n\
+             Dessen Notation gilt 1:1 verbindlich (z. B. `+ h.c.` oder spezielle Konventionen/Indizes \
+             exakt wie im Hauptskriptum übernehmen statt still anders umzuschreiben — oder direkt \
+             daneben als kurzen Hinweis erklären).\n\
+             Wenn du im `gegeben`-/Lösungsblatt eine Formel aus dem Skriptum nutzt, die nicht auf \
+             dem Übungsblatt steht, liefere `\"skript\": {{\"quelle\": \"{pfad}\", \"seite\": <Seitenzahl>}}` \
+             direkt an der Formelzeile mit.\n"
+        ));
+    }
     let suche_fach = fach.map_or_else(String::new, |id| format!(" mit `fach`: `{id}`"));
     let (thema_form, thema_liste) = if themen.is_empty() {
         (String::new(), String::new())
@@ -1162,9 +1193,9 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
-            // UE5 + UE3: with theory first, read means the short lesson begins — unless the learner
-            // already answered this task's prior-knowledge questions correctly (`sitzen`).
-            let theorie = match l.theorie_zuerst && !l.sitzen.contains(&s) {
+            // UE5 + UG1828: when the learner explicitly chose „Erst Theorie“, never skip theory
+            // silently even if a prior-knowledge question was right (`sitzen` only keeps it compact).
+            let theorie = match l.theorie_zuerst {
                 true => Some(theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?),
                 false => None,
             };
@@ -1492,18 +1523,16 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     if in_theorie(&seit) {
         return true;
     }
-    l.theorie_zuerst
-        && l.bei
-            .is_some_and(|(s, t)| !l.sitzen.contains(&s) && lesen_offen(&l, t, &seit))
+    l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
 }
 
-/// UE3: starts the prepared theory section (`wb_abschnitt`) for the current task when the learner
-/// chose „Erst Theorie“, just finished reading the task, and did not already pass its prior-
-/// knowledge questions (`sitzen`). Lays the prepared `tafel` in its own column directly to the
-/// LEFT of that task's solution sheet (shifting the sheet and columns to its right), logs
-/// `wb_nebenkachel`, `gelesen`, and `theorie_vorbereitet`, and returns the task index `s` so the
-/// app plays its `drehbuch` with voice and pointer without a model turn. Returns `Ok(None)` when
-/// no prepared theory applies now (normal exercise flow continues).
+/// UE3 / UG1828: starts the prepared theory section (`wb_abschnitt`) for the current task when the
+/// learner chose „Erst Theorie“ and just finished reading the task (never silently skipped by
+/// `sitzen`). Lays the prepared `tafel` in its own column directly to the LEFT of that task's
+/// solution sheet (shifting the sheet and columns to its right), logs `wb_nebenkachel`, `gelesen`,
+/// and `theorie_vorbereitet`, and returns the task index `s` so the app plays its `drehbuch` with
+/// voice and pointer without a model turn. Returns `Ok(None)` when no prepared theory applies now
+/// (normal exercise flow continues).
 pub fn vorbereitete_theorie(
     vault: &Vault,
     brett: &str,
@@ -1515,7 +1544,7 @@ pub fn vorbereitete_theorie(
     let Some((s, t)) = l.bei else {
         return Ok(None);
     };
-    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) || l.sitzen.contains(&s) {
+    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) {
         return Ok(None);
     }
     let log = protokoll::lesen(vault, Some(brett))?;
@@ -1993,10 +2022,16 @@ fn theorie_lektion_auftrag(
     } else {
         ""
     };
+    let auffrischung = if l.sitzen.contains(&s) {
+        " Das Vorwissen aus der Eingangsfrage sitzt bereits: halte die Theorie entsprechend knapp \
+         als kurze Auffrischung, ohne sie zu überspringen."
+    } else {
+        ""
+    };
     Ok(format!(
         "Theorie zuerst zu „{aufgabe}“, Schritt {n} von {THEORIE_SCHRITTE}: wie ein Schritt einer \
          Lektion, nur kürzer. {THEORIE_WIE_LEKTION} \
-         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe. \
+         Sie löst nichts: kein Anfang, keine Zeile, kein Wert dieser Aufgabe.{auffrischung} \
          {was}{weiter}"
     ))
 }
@@ -2133,9 +2168,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
     // Only „Weiß nicht“ and the theory climb the ladder; a tapped line keeps its own order.
     let offen = ansatz_offen(&l, &seit);
     Ok(match tat(letzte) {
-        Some("gelesen") if l.theorie_zuerst && !l.sitzen.contains(&s) => {
-            theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?
-        }
+        Some("gelesen") if l.theorie_zuerst => theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?,
         Some("gelesen") => frage_auftrag(vault, brett, &l, s, t)?,
         Some("hilfe") if offen => leiter_auftrag(vault, brett, &l, s, t, leiter(&seit))?,
         Some("theorie") if offen => leiter_auftrag(vault, brett, &l, s, t, 2)?,

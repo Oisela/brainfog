@@ -3802,10 +3802,66 @@ fn vorbereiten_with_theory_first_requests_prepared_sections_and_returns_plan_id(
     assert!(mit.auftrag.contains("`drehbuch_schreiben`"));
 }
 
-/// UE3 (#1624): tasks whose prior-knowledge check questions were all answered right are recorded
-/// in `wb_plan.sitzen` (keeping all calculation sub-tasks) and skip the theory step.
+/// UG1828: `uebung::vorbereiten` names the Prio-1-Hauptskriptum explicitly, mandates 1:1 notation
+/// (e.g. `+ h.c.`), and instructs the tutor to attach `skript` (source + page) to Given/solution
+/// formulas taken from the script.
 #[test]
-fn beginne_records_sitzen_from_prior_knowledge_and_skips_mastered_task_theory() {
+fn vorbereiten_names_prio1_hauptskriptum_with_1to1_notation_and_given_source_rule() {
+    let (_d, drive, v, _) = vault();
+    // Create a subject folder with `fach.md` setting `hauptskriptum` and link a Cortex folder to it.
+    let fach =
+        crate::objekte::create(&v, crate::objekte::Typ::Fach, "Quantenmechanik", None).unwrap();
+    let fach_text = std::fs::read_to_string(&fach.path).unwrap();
+    let mit_haupt = fach_text.replacen(
+        "\n---\n",
+        "\nhauptskriptum: Quantenmechanik/QM-Skript.pdf\n---\n",
+        1,
+    );
+    std::fs::write(&fach.path, mit_haupt).unwrap();
+
+    // Put exercise sheet inside folder `Quantenmechanik/` in the Datei-Vault.
+    std::fs::create_dir_all(drive.path().join("Quantenmechanik")).unwrap();
+    std::fs::write(
+        drive.path().join("Quantenmechanik/Blatt 1.pdf"),
+        "%PDF-1.4\n",
+    )
+    .unwrap();
+    let vid = crate::dateien::vaults(&v).unwrap()[0].id;
+    crate::dateien::einlesen(&v, vid).unwrap();
+    let blatt = crate::dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "Quantenmechanik/Blatt 1.pdf")
+        .unwrap()
+        .kennung
+        .to_string();
+
+    let mut w = wunsch(&blatt, true, false);
+    w.cortex = Some("Quantenmechanik".into());
+    let vorb = vorbereiten(&v, &w).unwrap();
+    assert!(
+        vorb.auftrag.contains("Prio-1-Hauptskriptum")
+            && vorb.auftrag.contains("Quantenmechanik/QM-Skript.pdf"),
+        "expected Prio-1-Hauptskriptum path in prompt: {}",
+        vorb.auftrag
+    );
+    assert!(
+        vorb.auftrag.contains("1:1") && vorb.auftrag.contains("+ h.c."),
+        "expected explicit 1:1 notation rule in prompt: {}",
+        vorb.auftrag
+    );
+    assert!(
+        vorb.auftrag.contains("\"skript\"") && vorb.auftrag.contains("\"seite\""),
+        "expected script source + page rule for Given/solution formulas: {}",
+        vorb.auftrag
+    );
+}
+
+/// UE3 / UG1828: tasks whose prior-knowledge check questions were all answered right are recorded
+/// in `wb_plan.sitzen` (keeping all calculation sub-tasks), and when the learner explicitly chose
+/// „Erst Theorie“, theory is NOT silently skipped — it stays offered as a compact refresher.
+#[test]
+fn beginne_records_sitzen_from_prior_knowledge_without_skipping_erst_theorie() {
     let (_d, _drive, v, blatt) = vault();
     let w = wunsch(&blatt, true, true);
     let plan_text = format!(
@@ -3828,14 +3884,70 @@ fn beginne_records_sitzen_from_prior_knowledge_and_skips_mastered_task_theory() 
         "calculation sub-tasks stay intact"
     );
 
-    // First Weiter opens task 1 (reading), second Weiter skips theory because task 1 sits.
+    // First Weiter opens task 1 (reading); second Weiter still offers theory (compact refresher)
+    // instead of silently skipping „Erst Theorie“.
     weiter(&v, brett, um()).unwrap();
-    assert!(!ist_in_theorie(&v, brett));
-    assert_eq!(vorbereitete_theorie(&v, brett, um()).unwrap(), None);
+    assert!(ist_in_theorie(&v, brett));
     let nach_lesen = weiter(&v, brett, um()).unwrap();
     assert!(
-        nach_lesen.contains("Wie fängst du an?"),
-        "mastered task goes straight to approach question: {nach_lesen}"
+        nach_lesen.contains("Theorie zuerst") && nach_lesen.contains("Auffrischung"),
+        "explicit Erst-Theorie stays offered as compact refresher: {nach_lesen}"
+    );
+}
+
+/// UG1828: even when task 0's prior-knowledge question was answered right (`sitzen`), a prepared
+/// theory tile (`wb_abschnitt`) is still laid and played before the solution sheet.
+#[test]
+fn vorbereitete_theorie_still_plays_when_sitzen_contains_task() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let plan_mit_frage = format!(
+        "{PLAN}\nF1: Was ist konstant bei isotherm? | Temperatur | Druck | Volumen\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let mut p = plan_fuer(&v, &w, &plan_mit_frage).unwrap();
+    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    assert_eq!(plan::lauf(&v, brett).unwrap().unwrap().sitzen, vec![0]);
+
+    let abschnitte_id = Id::new().to_string();
+    let neu_tafel = crate::tafeln::neu(
+        &v,
+        "Isotherme Expansion",
+        crate::tafeln::Quelle::Geruest("<div data-schritt=\"1\">T = const</div>"),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &neu_tafel).unwrap().id;
+    for ev in [
+        json!({
+            "art": "wb_probe", "plan": abschnitte_id, "tafel": tafel,
+            "schritte": 1, "teile": [], "regler": [], "befunde": []
+        }),
+        json!({
+            "art": "wb_abschnitt", "plan": abschnitte_id, "punkt": 0, "tafel": tafel,
+            "drehbuch": [{"satz": "T bleibt konstant.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{"text": "Was bleibt konstant?", "optionen": [{"text": "T"}, {"text": "p"}], "richtig": [0]}],
+            "formeln": []
+        }),
+        json!({
+            "art": "wb_abspiel", "brett": brett, "plan": b.plan, "abschnitte": abschnitte_id
+        }),
+    ] {
+        protokoll::schreibe(&v, ev.as_object().unwrap().clone(), um()).unwrap();
+    }
+
+    weiter(&v, brett, um()).unwrap();
+    let punkt = vorbereitete_theorie(&v, brett, um()).unwrap();
+    assert_eq!(
+        punkt,
+        Some(0),
+        "prepared theory tile must play even when task 0 is in sitzen"
     );
 }
 

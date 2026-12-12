@@ -160,13 +160,20 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       )}
                     </p>
                   ) : (
-                    <p className="gedaempft">{wo}</p>
+                    <>
+                      <p className="gedaempft">{wo}</p>
+                      {messen.zusammenfassung(lauf.key) && (
+                        <p className="kopf-plan-messen" role="status">
+                          {messen.zusammenfassung(lauf.key)}
+                        </p>
+                      )}
+                    </>
                   )}
                   {lauf.schritte.length > 0 && (
                     <ul>
                       {lauf.schritte.map((s, k) => (
                         <li key={k} data-stand={s.stand}>
-                          {s.stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : s.stand === "fertig" ? <Haken /> : <span className="kopf-plan-offen" aria-hidden="true" />}
+                          {s.stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : s.stand === "fertig" ? <Haken /> : s.stand === "fehler" ? <span className="kopf-fehler" aria-hidden="true" /> : <span className="kopf-plan-offen" aria-hidden="true" />}
                           {s.text}
                         </li>
                       ))}

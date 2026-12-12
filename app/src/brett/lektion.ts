@@ -244,7 +244,7 @@ interface Eintrag {
 }
 
 /** One step of a preparation as the header lists it (NO2): its text and where it stands. */
-export type KopfSchritt = { text: string; stand: "offen" | "laeuft" | "fertig" };
+export type KopfSchritt = { text: string; stand: "offen" | "laeuft" | "fertig" | "fehler" };
 
 type Abschnitte = { geplant: number; bereitePunkte: number[] };
 
