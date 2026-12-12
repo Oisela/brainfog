@@ -51,8 +51,21 @@ pub async fn tutor_uebung_vorbereiten(
     r
 }
 
+fn fehler_mit_grund(vault: &Vault, e: lern_core::Error, grund: Option<&str>) -> String {
+    let text = e.to_string();
+    if let Some(g) = grund {
+        lern_core::applog::schreibe(vault, "Übung vorbereiten", &format!("{text} ({g})"));
+        format!("{text} ({g})")
+    } else {
+        lern_core::applog::schreibe(vault, "Übung vorbereiten", &text);
+        text
+    }
+}
+
 /// A tools-only turn can finish after reading the sheet. Ask for the plan once in
 /// the same chat, with the original sources and task selection still in context.
+/// If only the prepared `loesung` block fails validation, ask once for a targeted fix
+/// before discarding the preparation (including any built theory tiles).
 async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
     vault: &Vault,
     wunsch: &UebungWunsch,
@@ -79,14 +92,54 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
             return Err("Der Tutor hat auch beim zweiten Versuch keinen Übungsplan geliefert. Bitte erneut vorbereiten.".into());
         }
     }
-    let plan = uebung::plan_fuer(vault, wunsch, &antwort.text).map_err(|e| {
-        if let Some(g) = grund.as_deref() {
-            lern_core::applog::schreibe(vault, "Übung vorbereiten", g);
-            format!("{e} ({g})")
-        } else {
-            e.to_string()
-        }
-    })?;
+    let plan = match uebung::plan_fuer(vault, wunsch, &antwort.text) {
+        Ok(plan) => plan,
+        Err(erstfehler) => match uebung::loesung::aus(&antwort.text) {
+            Err(loesung_fehler) => {
+                lern_core::applog::schreibe(
+                    vault,
+                    "Übung vorbereiten",
+                    &format!("Korrekturrunde wegen Lösungsfehler: {loesung_fehler}"),
+                );
+                let nachfrage = format!(
+                    "Dein vorbereiteter ```loesung … ```-Block konnte nicht übernommen werden: \
+                     {loesung_fehler}\n\
+                     Korrigiere nur den ```loesung … ```-Block (und gib den vollständigen \
+                     nummerierten Plan samt korrigiertem ```loesung … ```-Block als Text aus). \
+                     Rufe keine weiteren Werkzeuge auf und bau keine Kacheln neu."
+                );
+                let mut korrektur = frage(nachfrage).await?;
+                korrektur.kosten_usd += antwort.kosten_usd;
+                if !antwort.warnungen.is_empty() {
+                    let mut warnungen = std::mem::take(&mut antwort.warnungen);
+                    warnungen.extend(korrektur.warnungen);
+                    korrektur.warnungen = warnungen;
+                }
+                grund = korrektur.stop_grund.clone().or(grund);
+                let plan = match uebung::plan_fuer(vault, wunsch, &korrektur.text) {
+                    Ok(plan) => plan,
+                    Err(_) if uebung::loesung::aus(&korrektur.text).is_ok() => {
+                        let kombiniert = format!(
+                            "{}\n{}",
+                            uebung::loesung::ohne(&antwort.text).trim_end(),
+                            korrektur.text.trim_start()
+                        );
+                        match uebung::plan_fuer(vault, wunsch, &kombiniert) {
+                            Ok(plan) => {
+                                korrektur.text = kombiniert;
+                                plan
+                            }
+                            Err(e) => return Err(fehler_mit_grund(vault, e, grund.as_deref())),
+                        }
+                    }
+                    Err(e) => return Err(fehler_mit_grund(vault, e, grund.as_deref())),
+                };
+                antwort = korrektur;
+                plan
+            }
+            Ok(_) => return Err(fehler_mit_grund(vault, erstfehler, grund.as_deref())),
+        },
+    };
     Ok((antwort, plan))
 }
 
@@ -575,5 +628,76 @@ mod tests {
                 assert!(plan.schritte[0].titel.contains("Aufgabe 2"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn invalid_solution_triggers_one_targeted_correction_round_and_logs_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": true, "selbst": true
+        }))
+        .unwrap();
+        let kaputte_erste = "Titel: Blatt 3\n1. Aufgabe 1: Ideales Gas\n\
+            ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
+            \"art\": \"schritt\", \"titel\": \"Druck\", \"zeilen\": [{\"art\": \"ergebnis\", \
+            \"formel\": \"p = NkT/V\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+        let nur_korrigierte_loesung = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
+            \"art\": \"schritt\", \"titel\": \"Druck\", \"zeilen\": [{\"art\": \"ergebnis\", \
+            \"formel\": \"$p = Nk_B T / V$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+        let texte = std::cell::RefCell::new([kaputte_erste, nur_korrigierte_loesung].into_iter());
+        let (_, plan) = vorbereitungsrunde(&vault, &wunsch, "Blatt lesen".into(), |auftrag| {
+            auftraege.borrow_mut().push(auftrag);
+            std::future::ready(Ok(FreiErgebnis {
+                text: texte.borrow_mut().next().unwrap().into(),
+                abgelehnt: false,
+                kosten_usd: 0.,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: None,
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(auftraege.borrow().len(), 2);
+        assert!(
+            auftraege.borrow()[1].contains("genau eine Formel")
+                && auftraege.borrow()[1].contains("Aufgabe 1"),
+            "{}",
+            auftraege.borrow()[1]
+        );
+        assert_eq!(plan.schritte.len(), 1);
+        assert_eq!(plan.loesung.as_ref().unwrap().abschnitte.len(), 1);
+
+        // If the correction round also fails, the exact validation reason is logged and returned.
+        let texte_kaputt = std::cell::RefCell::new([kaputte_erste, kaputte_erste].into_iter());
+        let err = vorbereitungsrunde(&vault, &wunsch, "Blatt lesen".into(), |_| {
+            std::future::ready(Ok(FreiErgebnis {
+                text: texte_kaputt.borrow_mut().next().unwrap().into(),
+                abgelehnt: false,
+                kosten_usd: 0.,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: None,
+            }))
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("Aufgabe 1") && err.contains("genau eine Formel"),
+            "{err}"
+        );
+        let log = lern_core::applog::letzte(&vault, 10);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Übung vorbereiten") && z.contains("genau eine Formel")),
+            "{log:?}"
+        );
     }
 }

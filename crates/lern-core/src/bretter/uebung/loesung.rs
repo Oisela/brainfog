@@ -74,59 +74,94 @@ struct RohZeile {
 
 /// The solution out of the tutor's answer: `None` when it has no block ```loesung (an old
 /// preparation, or he left it out), else every line checked by the rules of the sheet, all
-/// covered. A block that does not hold is refused with the reason.
+/// covered. A block that does not hold is refused with the concrete reason.
 pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
-    let Some(start) = text.find(ZAUN) else {
+    let Some(start) = text.rfind(ZAUN) else {
         return Ok(None);
     };
     let rest = &text[start + ZAUN.len()..];
-    let json = rest.split("```").next().unwrap_or_default();
+    let nach_kopf = match rest.find('\n') {
+        Some(i) if !rest[..i].contains('{') => &rest[i + 1..],
+        _ => rest,
+    };
+    let json = nach_kopf.split("```").next().unwrap_or_default();
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Roh {
         sprache: Sprache,
         abschnitte: Vec<RohAbschnitt>,
     }
-    let roh: Roh = serde_json::from_str(json.trim())
-        .map_err(|_| "Das Lösungsformat ist ungültig (kein gültiges JSON).".to_string())?;
+    let roh: Roh = serde_json::from_str(json.trim()).map_err(|e| {
+        format!(
+            "Das Lösungsformat ist ungültig (kein gültiges JSON: {}).",
+            ohne_backticks(&e.to_string())
+        )
+    })?;
     if roh.abschnitte.is_empty() {
         return Err("Die Lösung hat keinen Abschnitt.".into());
     }
+    let standard_titel = match roh.sprache {
+        Sprache::De => "Rechenschritt",
+        Sprache::En => "Step",
+    };
     let abschnitte: Vec<Abschnitt> = roh
         .abschnitte
         .into_iter()
-        .map(|a| Abschnitt {
-            id: Id::new(),
-            art: a.art,
-            aufgabe: Some(a.aufgabe.trim().to_string()),
-            teil: a
-                .teil
-                .map(|t| t.trim().trim_end_matches([')', '.']).to_lowercase())
-                .filter(|t| !t.is_empty()),
-            titel: a.titel,
-            zeilen: a
-                .zeilen
-                .into_iter()
-                .map(|z| Zeile {
-                    id: Id::new(),
-                    fassung: Fassung {
-                        inhalt: z.inhalt,
-                        herkunft: Herkunft::Vorbereitet,
-                        skript: z.skript,
-                    },
-                    vorher: Vec::new(),
-                    schicht: Some(z.schicht),
-                    verdeckt: true,
-                })
-                .collect(),
+        .map(|a| {
+            let titel = match a.art {
+                AbschnittArt::Gegeben | AbschnittArt::Gesucht => None,
+                AbschnittArt::Schritt => Some(
+                    a.titel
+                        .map(|t| einzeilig(&ohne_term_marken(&t)))
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| standard_titel.into()),
+                ),
+            };
+            Abschnitt {
+                id: Id::new(),
+                art: a.art,
+                aufgabe: Some(normalisiere_aufgabe(&a.aufgabe)),
+                teil: a.teil.as_deref().and_then(normalisiere_teil),
+                titel,
+                zeilen: a
+                    .zeilen
+                    .into_iter()
+                    .map(|z| {
+                        let inhalt = normalisiere_inhalt(z.inhalt);
+                        let skript = if matches!(inhalt, Inhalt::Satz { .. }) {
+                            None
+                        } else {
+                            z.skript.map(|s| Skript {
+                                quelle: einzeilig(&s.quelle),
+                                seite: s.seite,
+                            })
+                        };
+                        Zeile {
+                            id: Id::new(),
+                            fassung: Fassung {
+                                inhalt,
+                                herkunft: Herkunft::Vorbereitet,
+                                skript,
+                            },
+                            vorher: Vec::new(),
+                            schicht: Some(z.schicht),
+                            verdeckt: true,
+                        }
+                    })
+                    .collect(),
+            }
         })
         .collect();
     // Every rule of the sheet, on a sheet of its own, before anything is kept.
     let mut probe = Loesungsblatt::neu("Lösung", Id::new(), roh.sprache);
     probe.abschnitte = abschnitte.clone();
-    probe
-        .pruefe()
-        .map_err(|_| "Die Lösung enthält ungültige Abschnitte oder Formeln.".to_string())?;
+    probe.pruefe().map_err(|e| {
+        let detail = prueffehler_text(&abschnitte, &e);
+        format!(
+            "Die Lösung enthält ungültige Abschnitte oder Formeln ({}).",
+            detail.trim_end_matches('.')
+        )
+    })?;
     // Each part ends in exactly one final value, so „solved“ is a fact of the sheet.
     // A shared header section `(Some(aufg), None)` of a multi-part task carries no final value
     // of its own; each sub-task carries its own.
@@ -189,16 +224,273 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
     }))
 }
 
-/// The answer without the block of the solution: the plan reader never sees it.
+/// The answer without any block of the solution: the plan reader never sees it.
 pub fn ohne(text: &str) -> String {
-    match text.find(ZAUN) {
-        Some(i) => {
-            let nach = &text[i + ZAUN.len()..];
-            let ende = nach.find("```").map_or("", |e| &nach[e + 3..]);
-            format!("{}{}", &text[..i], ende)
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(ZAUN) {
+        out.push_str(&rest[..i]);
+        let nach = &rest[i + ZAUN.len()..];
+        match nach.find("```") {
+            Some(e) => rest = &nach[e + 3..],
+            None => return out,
         }
-        None => text.to_string(),
     }
+    out.push_str(rest);
+    out
+}
+
+fn ohne_backticks(s: &str) -> String {
+    s.replace('`', "")
+}
+
+fn einzeilig(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Strips harmless whiteboard term marks `\htmlClass{t-<name>}{X}` -> `X`; any other
+/// `\htmlClass` or forbidden command stays untouched so sheet validation rejects it.
+fn ohne_term_marken(s: &str) -> String {
+    const MARKE: &str = "\\htmlClass{t-";
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(MARKE) {
+        out.push_str(&rest[..i]);
+        let nach = &rest[i + MARKE.len()..];
+        let Some(j) = nach.find("}{") else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        let name = &nach[..j];
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            out.push_str(&rest[i..i + MARKE.len()]);
+            rest = nach;
+            continue;
+        }
+        let inhalt = &nach[j + 2..];
+        let mut tiefe = 1usize;
+        let ende = inhalt.char_indices().find_map(|(k, c)| {
+            match c {
+                '{' => tiefe += 1,
+                '}' => tiefe -= 1,
+                _ => {}
+            }
+            (tiefe == 0).then_some(k)
+        });
+        let Some(ende) = ende else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        out.push_str(&ohne_term_marken(&inhalt[..ende]));
+        rest = &inhalt[ende + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn ohne_praefix<'a>(s: &'a str, praefixe: &[&str]) -> &'a str {
+    for p in praefixe {
+        if s.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)) {
+            return s[p.len()..].trim();
+        }
+    }
+    s
+}
+
+fn normalisiere_aufgabe(s: &str) -> String {
+    let t = einzeilig(s);
+    let t = ohne_praefix(&t, &["aufgabe ", "task ", "exercise ", "nr. ", "nr "]);
+    let bytes = t.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_digit) {
+        let mut ende = 0;
+        while ende < bytes.len() && (bytes[ende].is_ascii_digit() || bytes[ende] == b'.') {
+            ende += 1;
+        }
+        let nummer = t[..ende].trim_end_matches('.');
+        let rest = &t[ende..];
+        if !nummer.is_empty()
+            && (rest.is_empty()
+                || rest.starts_with([':', '(', '-', ' ', '\t'])
+                || rest.starts_with('–'))
+        {
+            return nummer.to_string();
+        }
+    }
+    t.to_string()
+}
+
+fn normalisiere_teil(s: &str) -> Option<String> {
+    let t = einzeilig(s);
+    let t = ohne_praefix(&t, &["teilaufgabe ", "teil ", "part "]);
+    if let Some((c, _)) = teil_buchstabe(t) {
+        return Some(c.to_string());
+    }
+    let kurz = t
+        .trim_matches(|c| matches!(c, '(' | ')' | '.'))
+        .trim()
+        .to_lowercase();
+    (!kurz.is_empty()).then_some(kurz)
+}
+
+fn ist_sicherer_klartext(s: &str) -> bool {
+    !s.chars()
+        .any(|c| matches!(c, '\\' | '{' | '}' | '#' | '%' | '&' | '~' | '^' | '_'))
+}
+
+fn teile_an_dollar(s: &str) -> Vec<&str> {
+    let bytes = s.as_bytes();
+    let mut teile = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let mut bs = 0;
+            while bs < i && bytes[i - 1 - bs] == b'\\' {
+                bs += 1;
+            }
+            if bs.is_multiple_of(2) {
+                teile.push(&s[start..i]);
+                i += if i + 1 < bytes.len() && bytes[i + 1] == b'$' {
+                    2
+                } else {
+                    1
+                };
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    teile.push(&s[start..]);
+    teile
+}
+
+/// Normalizes common tutor formula variants (`$$…$$`, `\[…\]`, `\(…\)`, whitespace, side-by-side
+/// formulas or math with plain prose like `$f(t)$ für $t > 0$`) into one `$…$` formula; leaves
+/// bare text without math delimiters, unbalanced `$`, or unsafe commands untouched for validation.
+fn normalisiere_formel(s: &str) -> String {
+    let bereinigt = ohne_term_marken(s.trim());
+    let t = bereinigt.trim();
+    if let Some(innen) = t
+        .strip_prefix("\\[")
+        .and_then(|r| r.strip_suffix("\\]"))
+        .or_else(|| t.strip_prefix("\\(").and_then(|r| r.strip_suffix("\\)")))
+    {
+        let innen = innen.trim();
+        if !innen.is_empty() && !innen.contains('$') {
+            return format!("${innen}$");
+        }
+    }
+    let teile = teile_an_dollar(t);
+    if teile.len() < 3 || teile.len().is_multiple_of(2) {
+        return bereinigt;
+    }
+    let formeln: Vec<&str> = teile.iter().skip(1).step_by(2).map(|f| f.trim()).collect();
+    if formeln.iter().any(|f| f.is_empty()) {
+        return bereinigt;
+    }
+    let zwischen: Vec<&str> = teile.iter().step_by(2).copied().collect();
+    if teile.len() == 3 && zwischen[0].trim().is_empty() && zwischen[1].trim().is_empty() {
+        return format!("${}$", formeln[0]);
+    }
+    let nur_trenner = zwischen[0].trim().is_empty()
+        && zwischen[zwischen.len() - 1].trim().is_empty()
+        && zwischen[1..zwischen.len() - 1]
+            .iter()
+            .all(|z| matches!(z.trim(), "" | "," | ";" | "\\quad" | "\\qquad"));
+    if nur_trenner {
+        let mut aus = formeln[0].to_string();
+        for (z, f) in zwischen[1..zwischen.len() - 1].iter().zip(&formeln[1..]) {
+            let z = z.trim();
+            if z.starts_with('\\') {
+                aus.push_str(&format!("{z} {f}"));
+            } else {
+                aus.push_str(&format!("{z}\\quad {f}"));
+            }
+        }
+        return format!("${aus}$");
+    }
+    if !zwischen
+        .iter()
+        .all(|z| z.is_empty() || ist_sicherer_klartext(z))
+    {
+        return bereinigt;
+    }
+    let mut aus = String::new();
+    for (i, z) in zwischen.iter().enumerate() {
+        if !z.is_empty() {
+            let text = z.replace(['\r', '\n'], " ");
+            aus.push_str(&format!("\\text{{{text}}}"));
+        }
+        if let Some(f) = formeln.get(i) {
+            aus.push_str(f);
+        }
+    }
+    format!("${aus}$")
+}
+
+fn normalisiere_inhalt(inhalt: Inhalt) -> Inhalt {
+    match inhalt {
+        Inhalt::Satz { text } => Inhalt::Satz {
+            text: ohne_term_marken(text.trim()),
+        },
+        Inhalt::Formel { formel, nr } => Inhalt::Formel {
+            formel: normalisiere_formel(&formel),
+            nr: nr.map(|s| einzeilig(&s)).filter(|s| !s.is_empty()),
+        },
+        Inhalt::Kette { formeln } => {
+            let mut norm: Vec<String> = formeln.iter().map(|f| normalisiere_formel(f)).collect();
+            if norm.len() == 1 {
+                Inhalt::Formel {
+                    formel: norm.pop().unwrap(),
+                    nr: None,
+                }
+            } else {
+                Inhalt::Kette { formeln: norm }
+            }
+        }
+        Inhalt::Ergebnis { formel, stufe } => Inhalt::Ergebnis {
+            formel: normalisiere_formel(&formel),
+            stufe,
+        },
+    }
+}
+
+fn abschnitt_ort(a: &Abschnitt, idx: usize) -> String {
+    let aufg = match (&a.aufgabe, &a.teil) {
+        (Some(n), Some(t)) if !n.is_empty() => format!("Aufgabe {n} {t})"),
+        (Some(n), None) if !n.is_empty() => format!("Aufgabe {n}"),
+        _ => "Aufgabe ?".into(),
+    };
+    format!("{aufg}, Abschnitt {}", idx + 1)
+}
+
+fn prueffehler_text(abschnitte: &[Abschnitt], fehler: &str) -> String {
+    let mut text = fehler.to_string();
+    for (ai, a) in abschnitte.iter().enumerate() {
+        let ort = abschnitt_ort(a, ai);
+        let a_id = a.id.to_string();
+        if text.contains(&a_id) {
+            text = text
+                .replace(&format!("Abschnitt {a_id}"), &ort)
+                .replace(&format!("Der Schritt {a_id}"), &ort)
+                .replace(&a_id, &ort);
+        }
+        for (zi, z) in a.zeilen.iter().enumerate() {
+            let z_id = z.id.to_string();
+            if text.contains(&z_id) {
+                let z_ort = format!("{ort}, Zeile {}", zi + 1);
+                text = text
+                    .replace(&format!("Zeile {z_id}"), &z_ort)
+                    .replace(&z_id, &z_ort);
+            }
+        }
+    }
+    ohne_backticks(&text)
 }
 
 /// The sheet holds a prepared solution: then lines are only uncovered or replaced, never added.

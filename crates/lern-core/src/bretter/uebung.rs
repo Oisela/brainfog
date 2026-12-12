@@ -204,7 +204,10 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
              halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
-             vollständigen nummerierten Plan samt Vorwissen-Fragen und Lösungs-Block als Text aus.\n"
+             vollständigen nummerierten Plan und den ```loesung … ```-Block als Text aus (im \
+             ```loesung```-JSON: `titel` nur bei `art: \"schritt\"`, `skript` nur an Formelzeilen, \
+             jede Formel als genau ein `$…$`, jede Teilaufgabe genau ein `ergebnis` mit \
+             `stufe: \"schluss\"`).\n"
         );
         (
             Some(plan_id),
@@ -554,6 +557,11 @@ fn cortex_von(vault: &Vault, w: &UebungWunsch) -> Result<Option<String>> {
 pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionPlan> {
     // LZ1: the whole solution, checked before anything is kept; the plan reader never sees it.
     let vorlage = loesung::aus(text).map_err(|g| {
+        crate::applog::schreibe(
+            vault,
+            "Übung vorbereiten",
+            &format!("Lösungsblatt abgelehnt: {g}"),
+        );
         abgelehnt(format!(
             "Die vorbereitete Lösung lässt sich nicht übernehmen: {g} Bitte noch einmal vorbereiten."
         ))

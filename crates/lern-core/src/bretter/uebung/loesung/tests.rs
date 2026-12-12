@@ -227,3 +227,113 @@ fn his_formula_matches_a_covered_line_written_a_little_differently() {
     assert_eq!(bis, a[..4].iter().map(|z| z.id).collect::<Vec<_>>());
     assert!(treffer(&a, "$q = r$").is_empty());
 }
+
+#[test]
+fn theory_first_solution_variants_are_normalized_and_accepted() {
+    let erst_theorie = "Titel: Kurvenintegrale & Ideales Gas\n\
+        1. Aufgabe 5.1: Kurvenintegral\n   - a) Parametrisierung\n   - b) Auswertung\n\
+        2. Aufgabe 2: Ideales Gas\n\n\
+        ```loesung json\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"Aufgabe 5.1\", \"art\": \"gegeben\", \"titel\": \"Gegeben\", \"zeilen\": [\
+          {\"art\": \"satz\", \"text\": \"Kurvenintegral aus dem Skriptum\", \"schicht\": \"ansatz\", \
+           \"skript\": {\"quelle\": \"Mathe/Skriptum.pdf\", \"seite\": 18}},\
+          {\"art\": \"formel\", \"formel\": \" $\\\\gamma(t) = (\\\\cos t, \\\\sin t)$ für $t \\\\in [0, 2\\\\pi]$ \", \
+           \"nr\": \"\", \"schicht\": \"ansatz\", \"skript\": {\"quelle\": \" Mathe/Skriptum.pdf \", \"seite\": 19}}]},\
+        {\"aufgabe\": \"Aufgabe 5.1: Kurvenintegral\", \"teil\": \"(a)\", \"art\": \"gesucht\", \"titel\": \"\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$$\\\\dot{\\\\gamma}(t)$$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"5.1\", \"teil\": \"a) Parametrisierung\", \"art\": \"schritt\", \"titel\": \"Ableitung\\nParameter\", \"zeilen\": [\
+          {\"art\": \"kette\", \"formeln\": [\"\\\\(\\\\dot{\\\\gamma}(t) = (-\\\\sin t, \\\\cos t)\\\\)\"], \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\dot{\\\\gamma}(t) = (-\\\\sin t, \\\\cos t)$ (Einheitskreis)\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"5.1\", \"teil\": \"Teilaufgabe b)\", \"art\": \"schritt\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\htmlClass{t-i}{I} = \\\\int_0^{2\\\\pi} 1\\\\,dt$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"\\\\[I = 2\\\\pi\\\\]\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"Aufgabe 2\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$T = 300\\\\,\\\\mathrm{K}$, $V_2 = 2V_1$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"2\", \"art\": \"schritt\", \"titel\": \"Zustandsgleichung\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$pV = Nk_B T$.\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let v = aus(erst_theorie).unwrap().unwrap();
+    assert_eq!(v.abschnitte.len(), 6);
+    assert_eq!(v.abschnitte[0].aufgabe.as_deref(), Some("5.1"));
+    assert_eq!(v.abschnitte[0].titel, None);
+    assert_eq!(v.abschnitte[0].zeilen[0].fassung.skript, None);
+    assert_eq!(
+        v.abschnitte[0].zeilen[1]
+            .fassung
+            .skript
+            .as_ref()
+            .map(|s| s.quelle.as_str()),
+        Some("Mathe/Skriptum.pdf")
+    );
+    assert_eq!(v.abschnitte[1].teil.as_deref(), Some("a"));
+    assert_eq!(v.abschnitte[1].titel, None);
+    assert_eq!(
+        v.abschnitte[2].titel.as_deref(),
+        Some("Ableitung Parameter")
+    );
+    assert!(matches!(
+        v.abschnitte[2].zeilen[0].fassung.inhalt,
+        Inhalt::Formel { .. }
+    ));
+    assert_eq!(v.abschnitte[3].teil.as_deref(), Some("b"));
+    assert_eq!(v.abschnitte[3].titel.as_deref(), Some("Rechenschritt"));
+    assert_eq!(v.abschnitte[4].aufgabe.as_deref(), Some("2"));
+    assert_eq!(
+        v.abschnitte[4].zeilen[0].fassung.inhalt,
+        Inhalt::Formel {
+            formel: "$T = 300\\,\\mathrm{K},\\quad V_2 = 2V_1$".into(),
+            nr: None,
+        }
+    );
+}
+
+#[test]
+fn invalid_solution_reports_concrete_validation_reason_without_backticks() {
+    let ohne_dollar = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \
+        \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [{\"art\": \"ergebnis\", \
+        \"formel\": \"E = 0\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+    let err = aus(ohne_dollar).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 1 b)") && err.contains("Abschnitt 1") && err.contains("Zeile 1"),
+        "{err}"
+    );
+    assert!(err.contains("genau eine Formel"), "{err}");
+    assert!(!err.contains('`'), "{err}");
+
+    let verboten = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"2\", \
+        \"art\": \"schritt\", \"titel\": \"x\", \"zeilen\": [{\"art\": \"ergebnis\", \
+        \"formel\": \"$\\\\href{https://x}{y}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+    let err = aus(verboten).unwrap_err();
+    assert!(
+        err.contains("Aufgabe 2") && err.contains("nicht erlaubt"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+
+    let kaputt_json = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [}\n```";
+    let err = aus(kaputt_json).unwrap_err();
+    assert!(
+        err.contains("kein gültiges JSON") && err.contains("line 1"),
+        "{err}"
+    );
+    assert!(!err.contains('`'), "{err}");
+}
+
+#[test]
+fn multiple_solution_blocks_use_the_last_and_ohne_strips_all() {
+    let doppelt = "Titel: Blatt 3\n1. Aufgabe 1: Ideales Gas\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [}\n```\n\
+        Korrigiert:\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [{\"aufgabe\": \"1\", \"art\": \"schritt\", \
+        \"titel\": \"Gas\", \"zeilen\": [{\"art\": \"ergebnis\", \"formel\": \"$pV = Nk_BT$\", \
+        \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+    let v = aus(doppelt).unwrap().unwrap();
+    assert_eq!(v.abschnitte.len(), 1);
+    let bereinigt = ohne(doppelt);
+    assert!(!bereinigt.contains("loesung"), "{bereinigt}");
+    assert!(
+        bereinigt.contains("1. Aufgabe 1: Ideales Gas"),
+        "{bereinigt}"
+    );
+}
