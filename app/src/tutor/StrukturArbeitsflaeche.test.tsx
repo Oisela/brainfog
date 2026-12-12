@@ -1838,6 +1838,104 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(host.querySelector('[data-testid="uebung-lesen"]')).toBeNull();
   });
 
+  it("zählt nur Chat-Fragen der aktuellen Aufgabe und meldet nach Hilfe mit „Ansatz sagen“ weiter gelesen (#1904, Prüfung)", async () => {
+    const planStand = {
+      plan: "P-1904B",
+      ablauf: "uebung" as const,
+      fertig: false,
+      selbst: true,
+      schritte: [
+        { titel: "Aufgabe 1", stand: "aktuell" as const, teile: [] },
+        { titel: "Aufgabe 2", stand: "offen" as const, teile: [] },
+      ],
+    };
+    let verlauf: Array<Record<string, unknown>> = [{ art: "wb_schritt", plan: "P-1904B", schritt: 0, teil: 0 }];
+    let chatVerlauf: Array<{ frage: string; antwort: string }> = [];
+    const blattStand: Loesungsblatt = {
+      id: "LB-1904B",
+      titel: "Aufgabe 1",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "formel", formel: "$F = m a$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "tutor_lektion_stand") return planStand;
+      if (cmd === "wb_verlauf") return verlauf;
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: chatVerlauf };
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1904B",
+          titel: "Blatt 5",
+          elemente: [{ art: "loesungsblatt", id: "K-1904B", ziel: "LB-1904B", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(blattStand);
+      return null;
+    });
+    await freiSteuerung.lade();
+    tutorBrett.setze({ art: "brett", brett: "B-1904B", titel: "Blatt 5" });
+    await brettPlan.lies("B-1904B");
+    strukturBus.oeffne("uebung", { brettId: "B-1904B", titel: "Blatt 5", aufgabeIdx: 1 });
+    chat.setze({ weiter: { frei: true, titel: "Weiter", los: () => {} } });
+    const render = async () => {
+      await act(async () => {
+        root.render(
+          <>
+            <StrukturArbeitsflaeche stand={strukturBus.stand()} />
+            <UebungLesen ansicht="tutor" />
+          </>,
+        );
+      });
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+    const hinweis = () => host.querySelector('[data-testid="uebung-lesen"]');
+
+    await render();
+    expect(hinweis()).not.toBeNull();
+
+    // Chat-Frage in Aufgabe 1 -> Hinweis weg.
+    chatVerlauf = [{ frage: "Wie fange ich an?", antwort: "Schau auf die Kräfte." }];
+    await freiSteuerung.lade();
+    await render();
+    expect(hinweis()).toBeNull();
+
+    // Aufgabe 2 beginnt, der Sitzungs-Chat bleibt -> Hinweis wieder da.
+    verlauf = [...verlauf, { art: "wb_uebung", plan: "P-1904B", schritt: 0, teil: 0, tat: "weiter" }, { art: "wb_schritt", plan: "P-1904B", schritt: 1, teil: 0 }];
+    await render();
+    expect(hinweis()).not.toBeNull();
+
+    // Hilfe in Aufgabe 2: Hinweis weg, aber „Ansatz sagen“ meldet weiter gelesen (Core liest noch).
+    verlauf = [...verlauf, { art: "wb_uebung", plan: "P-1904B", schritt: 1, teil: 0, tat: "hilfe" }];
+    await render();
+    expect(hinweis()).toBeNull();
+    const vorher = vi.mocked(invoke).mock.calls.length;
+    const ansatzSagen = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Ansatz sagen")!;
+    expect(ansatzSagen).toBeTruthy();
+    await act(async () => {
+      ansatzSagen.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(vi.mocked(invoke).mock.calls.length).toBeGreaterThan(vorher);
+  });
+
   it("verhindert Doppelpfeil „⇒ =“ in Ketten, schützt Kontext-Leiste vor Einklapp-Pfeil und schneidet PDF-Ausschnitte nicht ab (#1904)", async () => {
     const ketteBlatt: Loesungsblatt = {
       id: "LB-KETTE-1904",

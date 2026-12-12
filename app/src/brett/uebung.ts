@@ -221,13 +221,8 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
   const istAnsatz = (e: BrettEreignis) => e.art === "wb_ansatz" && e.plan === s.plan;
   const ansatz = seit.find(istAnsatz);
   const neueAufgabe = ((verlauf[ab].teil as number | undefined) ?? 0) === 0;
+  const lesen = neueAufgabe && bis < 0 && !ansatz && !seit.some((e) => tat(e) === "gelesen");
   const theorie = theorieStand(seit, s.plan);
-  const lesenBeendet = (e: BrettEreignis) =>
-    e.art === "wb_blatt_aufgedeckt" ||
-    e.art === "wb_blatt_geaendert" ||
-    e.art === "wb_teilaufgabe" ||
-    ["gelesen", "hilfe", "zeitdruck", "angesagt", "theorie", "theorie_lektion", "theorie_vorbereitet"].includes(String(tat(e) ?? ""));
-  const lesen = neueAufgabe && bis < 0 && !ansatz && theorie === null && !seit.some(lesenBeendet);
   return {
     offen: s.selbst && bis < 0 && !ansatz && theorie === null,
     lesen,
@@ -236,6 +231,28 @@ export function ansatzStand(verlauf: BrettEreignis[], s: PlanStand): AnsatzStand
     urteil: (ansatz?.urteil as WbAnsatzUrteil | undefined) ?? null,
     allein: verlauf.filter((e) => istAnsatz(e) && e.urteil === "allein").length,
   };
+}
+
+/** Index of the current part's `wb_schritt` of `plan` in `verlauf`, -1 before one. */
+export function aufgabeAb(verlauf: BrettEreignis[], plan: string): number {
+  let ab = verlauf.length;
+  while (ab-- > 0 && !(verlauf[ab].art === "wb_schritt" && verlauf[ab].plan === plan));
+  return ab;
+}
+
+/**
+ * #1904: the board moved on since the part began (help, theory, a line out), so „Lies die Aufgabe
+ * durch“ goes away. Display only: `lesen` stays the core's `lesen_offen`, else „Weiter“ hangs.
+ */
+export function lesenHinweisWeg(verlauf: BrettEreignis[], plan: string): boolean {
+  const ab = aufgabeAb(verlauf, plan);
+  return verlauf.slice(ab + 1).some(
+    (e) =>
+      e.art === "wb_blatt_aufgedeckt" ||
+      e.art === "wb_blatt_geaendert" ||
+      e.art === "wb_teilaufgabe" ||
+      (e.art === "wb_uebung" && e.plan === plan && ["hilfe", "zeitdruck", "angesagt", "theorie", "theorie_lektion", "theorie_vorbereitet"].includes(String(e.tat))),
+  );
 }
 
 /** The part's „Wie fängst du an?“ on board `brett` (0.8, A2). */

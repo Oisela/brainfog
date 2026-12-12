@@ -126,6 +126,17 @@ export async function linksAus(dok: MitZiel & { numPages: number }, page: MitLin
 
 /** Sharper on HiDPI screens, but no huge canvases for a page that fills the window. */
 const MAX_DICHTE = 2;
+/** Cut-outs only allocate pixels for `bereich`, so supersample for HiDPI screens & board zoom. */
+const AUSSCHNITT_MIN_DICHTE = 2;
+const AUSSCHNITT_MAX_DICHTE = 3;
+const MAX_AUSSCHNITT_KANTE = 4096;
+
+/** Pixel density for `zeichne`: cut-outs render sharper on HiDPI displays and zoomed boards. */
+export function pdfRenderDichte(dpr: number, ausschnitt: boolean): number {
+  const basis = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  if (!ausschnitt) return Math.min(basis, MAX_DICHTE);
+  return Math.min(Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
+}
 
 type PdfJs = Awaited<ReturnType<typeof ladePdfJs>>;
 
@@ -460,13 +471,23 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
           if (abgebrochen) return;
           const basis = page.getViewport({ scale: 1 });
           const cssSkala = breite / basis.width;
-          const dichte = Math.min(window.devicePixelRatio || 1, MAX_DICHTE);
-          const viewport = page.getViewport({ scale: cssSkala * dichte });
           const { x, y, b, h } = bereich ?? { x: 0, y: 0, b: 1, h: 1 };
+          let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich);
+          const cssBreite = basis.width * cssSkala * b;
+          const cssHoehe = basis.height * cssSkala * h;
+          if (bereich) {
+            // Keep cut-out backing canvases within GPU texture limits on WebKitGTK/Chromium.
+            const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
+            if (maxKante > MAX_AUSSCHNITT_KANTE) {
+              dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
+            }
+          }
+          const viewport = page.getViewport({ scale: cssSkala * dichte });
           // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
-          canvas.width = Math.ceil(viewport.width * b);
-          canvas.height = Math.ceil(viewport.height * h);
-          canvas.style.width = `${Math.ceil((viewport.width * b) / dichte)}px`;
+          // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
+          canvas.width = Math.max(1, Math.round(viewport.width * b));
+          canvas.height = Math.max(1, Math.round(viewport.height * h));
+          canvas.style.width = `${Math.ceil(cssBreite)}px`;
           const task = page.render({
             canvas,
             viewport,

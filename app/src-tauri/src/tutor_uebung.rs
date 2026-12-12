@@ -142,7 +142,20 @@ async fn uebung_vorbereiten(
             Zweck::Vorbereiten,
         )
     });
-    let (antwort, plan) = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    let (mut antwort, plan) =
+        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    // #1852: when „Erst Theorie“ was requested and zero theory sections were built, warn clearly
+    // instead of silently pretending theory tiles succeeded.
+    if let Some(plan_id) = v.plan.as_deref() {
+        let gebaut = lern_core::erklaer::abschnitte(vault, plan_id)
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        if !gebaut {
+            antwort.warnungen.push(
+                "Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt.".into(),
+            );
+        }
+    }
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,

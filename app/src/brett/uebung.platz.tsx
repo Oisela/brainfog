@@ -5,7 +5,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, chatFrage, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
@@ -230,6 +230,10 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   );
 }
 
+/** Chat rounds of the session when a task (`brett:plan:wb_schritt index`) was first seen. */
+// shortcut: counted from the first render with the chat loaded, not the task's real start; fine while „Lies“ is mounted with the board.
+const chatBeiAufgabe = new Map<string, number>();
+
 /**
  * UE6 (test 5 Dec): a new task lies on the board and he reads it before any question; „Weiter“ in
  * the tutor bar says he has read it (the core logs `gelesen`, then asks „Wie fängst du an?“).
@@ -238,14 +242,22 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const { brett } = useUebung(ansicht);
   const a = useAnsatz(brett);
   const erklaeren = useErklaerAngebot(brett);
+  const verlauf = useVerlauf(brett);
+  const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   const weiter = useSyncExternalStore(chat.abonniere, () => chat.zustand().weiter, () => chat.zustand().weiter);
   const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
-  const hatChatRunden = frei.frage !== null || (frei.stand?.verlauf ?? []).some((e) => chatFrage(e.frage) !== null);
+  const aufgabe = s && brett ? `${brett}:${s.plan}:${aufgabeAb(verlauf, s.plan)}` : null;
+  const chatRunden = (frei.stand?.verlauf ?? []).filter((e) => chatFrage(e.frage) !== null).length;
+  // Only questions of this task count (#1904): the session's chat stays when the next task comes.
+  if (aufgabe && frei.stand && !chatBeiAufgabe.has(aufgabe)) chatBeiAufgabe.set(aufgabe, chatRunden);
+  const seitAufgabe = aufgabe ? chatBeiAufgabe.get(aufgabe) : undefined;
+  const hatChatRunden =
+    (frei.frage !== null && chatFrage(frei.frage) !== null) || (seitAufgabe !== undefined && chatRunden > seitAufgabe);
   const inStrukturVerboten =
     struktur.modus !== null &&
     (struktur.modus !== "uebung" || struktur.aufgabeIdx === 0 || !weiter || Boolean(struktur.alleAufgedeckt));
-  if (!brett || !a?.lesen || erklaeren || hatChatRunden || inStrukturVerboten) return null;
+  if (!brett || !s || !a?.lesen || erklaeren || hatChatRunden || inStrukturVerboten || lesenHinweisWeg(verlauf, s.plan)) return null;
   return (
     <span className="uebung-lesen" data-testid="uebung-lesen">
       Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.

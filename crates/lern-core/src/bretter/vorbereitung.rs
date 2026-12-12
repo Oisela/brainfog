@@ -128,6 +128,7 @@ pub enum SchrittStand {
     Offen,
     Laeuft,
     Fertig,
+    Fehler,
 }
 
 /// One line of the window's list: the step, its words, and where it stands.
@@ -381,6 +382,9 @@ fn text(
         (Schritt::Planen, Was::Uebung) => "Aufgaben planen".into(),
         (Schritt::Schreiben, Was::Frage) if fertig => "Antwort fertig".into(),
         (Schritt::Schreiben, Was::Frage) => "Antwort vorbereiten".into(),
+        (Schritt::Schreiben, Was::Uebung) if stand == SchrittStand::Fehler => {
+            "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)".into()
+        }
         (Schritt::Schreiben, Was::Uebung) if fertig => "Theorie geschrieben".into(),
         (Schritt::Schreiben, Was::Uebung) if gebaut > 0 => {
             format!("Theorie vorbereiten: {gebaut} fertig")
@@ -412,7 +416,14 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
     let zeilen = schritte
         .iter()
         .map(|&sch| {
-            let stand = if art == Art::Bereit || sch < erreicht {
+            // #1852: never report „✓ Theorie geschrieben“ when Erst-Theorie built zero sections.
+            let theorie_fehlt = l.was == Was::Uebung
+                && sch == Schritt::Schreiben
+                && art == Art::Bereit
+                && l.gebaut.is_empty();
+            let stand = if theorie_fehlt {
+                SchrittStand::Fehler
+            } else if art == Art::Bereit || sch < erreicht {
                 SchrittStand::Fertig
             } else if sch == erreicht && art == Art::Laeuft {
                 SchrittStand::Laeuft
@@ -621,6 +632,28 @@ mod tests {
         let st = stand(&v, &id, "p1").unwrap().unwrap();
         assert_eq!(st.zeilen[2].stand, SchrittStand::Laeuft);
         assert_eq!(st.zeilen[2].text, "Theorie vorbereiten: 1 fertig");
+        ende(&v, &id, Ok(json!({"plan": {"titel": "Blatt 1"}})), um(2)).unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Fertig);
+        assert_eq!(st.zeilen[2].text, "Theorie geschrieben");
+    }
+
+    #[test]
+    fn an_exercise_with_theory_first_warns_when_no_theory_tiles_were_built() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Uebung, json!({"theorie_zuerst": true}), "p1");
+        planen(&v, &id, Some("PLAN_LEER"), um(1)).unwrap();
+        // No `wb_abschnitt` was written (all theory tile / drehbuch calls failed).
+        ende(&v, &id, Ok(json!({"plan": {"titel": "Blatt 1"}})), um(2)).unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen[2].schritt, Schritt::Schreiben);
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Fehler);
+        assert_ne!(st.zeilen[2].text, "Theorie geschrieben");
+        assert!(
+            st.zeilen[2].text.contains("fehlgeschlagen") || st.zeilen[2].text.contains("keine"),
+            "expected clear failure text, got: {}",
+            st.zeilen[2].text
+        );
     }
 
     #[test]
