@@ -6,13 +6,16 @@ import { oeffneInDateien } from "../explorer/oeffnen";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
+import { devSpielBus } from "./spiel/spielBus";
 import "./dev-leiste.css";
 
-const gehe = (ort: string) =>
+const gehe = (ort: string) => {
+  devSpielBus.schliesse();
   (
     document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${ort}"]`) ??
     document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[aria-label="${ort}"]`)
   )?.click();
+};
 
 /**
  * Opens a real PDF from the active Datei-Vault inside Brainfog's real `Explorer` (`PdfFenster`)
@@ -78,7 +81,21 @@ export function DevLeiste() {
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
       <div className="dev-gruppe">
         <h4>Schnellstart</h4>
-        <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
+        <button
+          type="button"
+          className="varianten-knopf primaer"
+          onClick={() => devSpielBus.oeffne({ id: "pruefung", bereich: "import" })}
+        >
+          ★ v0.9 Prüfung &amp; Mündlich
+        </button>
+        <button
+          type="button"
+          className="varianten-knopf primaer"
+          onClick={() => devSpielBus.oeffne({ id: "latex", reiter: "arbeitsflaeche", zustand: "normal" })}
+        >
+          ★ v0.9 Overleaf-Klon
+        </button>
+        <button type="button" className="varianten-knopf" onClick={oeffneAdminAb}>
           ★ Admin-A/B-Test
         </button>
         <button

@@ -1,13 +1,49 @@
 import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
 import { useDesignVergleich } from "./design-vergleich-stand";
+import { devSpielBus, useDevSpiel } from "./spiel/spielBus";
 
 const DesignVergleich = /* @__PURE__ */ lazy(() =>
   import("./DesignVergleich").then((m) => ({ default: m.DesignVergleich })),
 );
 
+const V09PruefungSpiel = /* @__PURE__ */ lazy(() =>
+  import("./spiel/v09-pruefung").then((m) => ({ default: m.V09PruefungSpiel })),
+);
+
+const V09LatexSpiel = /* @__PURE__ */ lazy(() =>
+  import("./spiel/v09-latex").then((m) => ({ default: m.V09LatexSpiel })),
+);
+
 function DevDesignSchicht({ children }: { children: ReactNode }) {
   const { offen } = useDesignVergleich();
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !offen) return <>{children}</>;
+  const spiel = useDevSpiel();
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test") return <>{children}</>;
+  if (spiel) {
+    return (
+      <>
+        <div className="dev-spiel-schicht">
+          <Suspense fallback={null}>
+            {spiel.id === "pruefung" && (
+              <V09PruefungSpiel
+                onSchliessen={() => devSpielBus.schliesse()}
+                startBereich={spiel.bereich}
+                startMuendlichSchritt={spiel.muendlichSchritt}
+              />
+            )}
+            {spiel.id === "latex" && (
+              <V09LatexSpiel
+                onSchliessen={() => devSpielBus.schliesse()}
+                startReiter={spiel.reiter}
+                startZustand={spiel.zustand}
+              />
+            )}
+          </Suspense>
+        </div>
+        <div hidden>{children}</div>
+      </>
+    );
+  }
+  if (!offen) return <>{children}</>;
   return (
     <>
       <Suspense fallback={null}>

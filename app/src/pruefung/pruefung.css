@@ -1,0 +1,655 @@
+/* Styles for exam import, written mock exam writing view, and oral exam mode (v0.9).
+   Uses only design tokens from tokens.css and shared building blocks from base.css. */
+
+/* ---- Shared exam layout helpers ---- */
+
+.prf-seite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.prf-zustand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  max-width: var(--zeile-max);
+}
+
+.prf-zustand-zeile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+.prf-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+
+.prf-kopf-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.prf-untertitel {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+}
+
+.prf-hinweis-streifen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+.prf-hinweis-streifen.prf-hinweis-erfolg {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+}
+
+.prf-hinweis-streifen.prf-hinweis-warnung {
+  border-color: var(--due);
+  background: color-mix(in srgb, var(--due) 10%, var(--sheet));
+}
+
+.prf-hinweis-streifen.prf-hinweis-fehler {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, var(--sheet));
+}
+
+.prf-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+
+/* ---- A) Altprüfungen-Import ---- */
+
+.prf-import-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.prf-meta-gitter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--s3);
+}
+
+.prf-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.prf-feld-breit {
+  grid-column: 1 / -1;
+}
+
+.prf-feld label {
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.prf-feld input,
+.prf-feld select,
+.prf-feld textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.prf-tabelle-huelle {
+  overflow-x: auto;
+  scrollbar-gutter: stable;
+}
+
+.prf-tabelle-eingabe {
+  width: 100%;
+  min-width: 0;
+}
+
+.prf-zahl-eingabe {
+  width: 100%;
+  min-width: 0;
+  max-width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+
+.prf-nr-eingabe {
+  width: 100%;
+  min-width: 0;
+  max-width: 56px;
+}
+
+.prf-rahmen-knopf {
+  white-space: nowrap;
+}
+
+.prf-rahmen-knopf[aria-pressed="true"] {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+}
+
+.prf-abschnitt-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+/* ---- B) Schriftliche Probeprüfung (Schreib-Ansicht) ---- */
+
+.prf-probe-rahmen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.prf-probe-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.prf-probe-titel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.prf-probe-titel h2 {
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+}
+
+.prf-uhr-block {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.prf-uhr-wert {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  min-height: var(--knopf-h);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.prf-uhr-wert.prf-uhr-knapp {
+  border-color: var(--due);
+  color: var(--due);
+  background: color-mix(in srgb, var(--due) 10%, var(--sheet));
+}
+
+.prf-uhr-wert.prf-uhr-pausiert {
+  color: var(--muted);
+}
+
+.prf-aufgaben-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.prf-aufgabe-knopf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h);
+  padding: var(--s1) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+  color: var(--ink);
+}
+
+.prf-aufgabe-knopf[aria-current="step"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.prf-aufgabe-flagge {
+  color: var(--due);
+  display: inline-flex;
+}
+
+.prf-aufgabe-fertig {
+  color: var(--ok);
+  display: inline-flex;
+}
+
+.prf-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--s4);
+  align-items: start;
+  min-width: 0;
+}
+
+.prf-spalte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.prf-blatt-seite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.prf-blatt-ausschnitt {
+  border-left: 2px solid var(--accent);
+  padding-left: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.prf-aufgabe-text {
+  font-family: var(--lesefont);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  max-width: var(--zeile-max);
+  white-space: pre-line;
+}
+
+.prf-formel-zeile {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  font-family: var(--mono);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+.prf-editor-feld {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  padding: var(--s3);
+  font-family: var(--mono);
+  font-size: var(--t-s);
+  line-height: var(--lh-m);
+}
+
+.prf-vorschau-feld {
+  min-height: 220px;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-family: var(--lesefont);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prf-foto-liste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.prf-foto-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--ink);
+}
+
+.prf-entwurf-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+
+/* ---- C) Mündliche Prüfung ---- */
+
+.prf-muendlich-konfig {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  max-width: var(--zeile-max);
+}
+
+.prf-konfig-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.prf-themen-liste {
+  border-top: 1px solid var(--rule);
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.prf-thema-eintrag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s1);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+.prf-thema-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.prf-sitzung-raster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+}
+
+.prf-sitzung-raster.prf-mit-tafel {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+
+.prf-frage-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  border-left: 2px solid var(--accent);
+  padding-left: var(--s4);
+}
+
+.prf-frage-text {
+  font-family: var(--lesefont);
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  color: var(--ink);
+  max-width: var(--zeile-max);
+}
+
+.prf-verlauf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-height: 280px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: var(--s2);
+}
+
+.prf-nachricht {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  max-width: var(--zeile-max);
+}
+
+.prf-nachricht-lernender {
+  background: var(--faint);
+}
+
+.prf-nachricht-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+
+.prf-nachricht-text {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.prf-mikro-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.prf-mikro-knopf[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.prf-eingabe-feld {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  padding: var(--s2) var(--s3);
+}
+
+.prf-tafel-vorschau {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 260px;
+}
+
+.prf-tafel-flaeche {
+  flex: 1 1 auto;
+  min-height: 180px;
+  padding: var(--s4);
+  border: 1px dashed var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+/* ---- Protokoll ---- */
+
+.prf-protokoll-liste {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+
+.prf-protokoll-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.prf-protokoll-zeile-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+}
+
+.prf-protokoll-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--s2) var(--s4);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+.prf-muster-box {
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--rule-stark);
+  background: var(--faint);
+  border-radius: var(--r-xs);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+
+.prf-transkript-klapp {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s3);
+}
+
+.prf-transkript-klapp summary {
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+  padding: var(--s1) 0;
+}
+
+/* ---- Dev prototype wrapper (used by v09-pruefung.tsx) ---- */
+
+.prf-spiel-huelle {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.prf-spiel-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4) 0;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+  flex: none;
+}
+
+.prf-spiel-kopf-rechts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+}
+
+.prf-spiel-reiter {
+  border-bottom: 0;
+}
+
+.prf-spiel-unterleiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  background: var(--faint);
+  border-bottom: 1px solid var(--rule);
+  flex: none;
+}
+
+.prf-spiel-inhalt {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s4);
+}

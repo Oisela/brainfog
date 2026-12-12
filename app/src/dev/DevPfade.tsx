@@ -8,6 +8,7 @@ import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { strukturBus } from "../tutor/strukturBus";
 import { timerStore } from "../pomodoro/timerStore";
 import { designVergleich } from "./design-vergleich-stand";
+import { devSpielBus } from "./spiel/spielBus";
 import "./dev-pfade.css";
 
 export interface PfadUnterstufe {
@@ -345,7 +346,124 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         zielSelektor: ".faecher-neu",
         ausfuehren: () => {
           designVergleich.schliesse();
+          devSpielBus.schliesse();
           geheZuOrt("Fächer");
+        },
+      },
+      {
+        id: "neu-11-v09-pruefung",
+        titel: "#11 Neu (v0.9): Probeprüfung, Altprüfungen & Mündliche Prüfung",
+        beschreibung: "Klickbarer Prototyp mit allen 3 Bereichen (PDF-Import, schriftliche Probeprüfung mit Timer/Foto/Abgabe, mündliche Prüfung Start → Live-Sitzung → korrigierbares Protokoll) + D12-Zustandsumschalter.",
+        fixMarker: "v0.9 Prüfung",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "import" });
+        },
+      },
+      {
+        id: "neu-12-v09-overleaf",
+        titel: "#12 Neu (v0.9): Overleaf-Klon + Schreib-Coach",
+        beschreibung: "Klickbarer Prototyp mit Dateibaum, Gliederung, LaTeX-Editor + Schreib-Coach, Live-PDF-Vorschau (SyncTeX-Sprung), Kompilier-Konsole & 4 Projekt-Vorlagen.",
+        fixMarker: "v0.9 Overleaf",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "latex", reiter: "arbeitsflaeche", zustand: "normal" });
+        },
+      },
+    ],
+  },
+  {
+    id: "v09-pruefung-wf",
+    bereich: "workflow",
+    titel: "v0.9 Probeprüfung, Altprüfungen & Mündlich",
+    kurz: "PDF-Import → Schriftliche Prüfung mit Timer → Mündliche Prüfung (Start, Sitzung, Protokoll)",
+    stufen: [
+      {
+        id: "v09-pr-1-import",
+        phase: "Bereich A · Altprüfungen",
+        titel: "1. Altprüfungen-PDF importieren",
+        beschreibung: "PDF laden, Seitennummern automatisch erkennen, optional Rahmen je Aufgabe markieren, Themen zuordnen und als aufgespart markieren.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "import" });
+        },
+      },
+      {
+        id: "v09-pr-2-schriftlich",
+        phase: "Bereich B · Schriftliche Probeprüfung",
+        titel: "2. Probeprüfung schreiben (Split + Timer + Foto)",
+        beschreibung: "Links Aufgabenblatt, rechts Antwortfeld mit Vorschau & Foto-Anhang, oben ruhiger Timer (umschaltbar auf Zeit/Punkt), Flaggen und Abgabe-Dialog.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "schriftlich" });
+        },
+      },
+      {
+        id: "v09-pr-3-muendlich-start",
+        phase: "Bereich C · Mündliche Prüfung",
+        titel: "3. Mündliche Prüfung einrichten",
+        beschreibung: "Fach, Themenbereich (mit Gehirn-Stand), Prüfer-Stil (Locker / Prüfer / Streng), Dauer und Stimme/Tippen wählen.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "muendlich", muendlichSchritt: "start" });
+        },
+      },
+      {
+        id: "v09-pr-4-muendlich-sitzung",
+        phase: "Bereich C · Mündliche Prüfung",
+        titel: "4. Live-Prüfungsgespräch mit Prüfer",
+        beschreibung: "Prüfer stellt Fragen und Nachfragen, Live-Transkript oder Tippen, „Umformulieren“, „Weiter ohne Antwort“ und optionales Whiteboard.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "muendlich", muendlichSchritt: "sitzung" });
+        },
+      },
+      {
+        id: "v09-pr-5-muendlich-protokoll",
+        phase: "Bereich C · Mündliche Prüfung",
+        titel: "5. Abschluss-Protokoll & Bewertung anpassen",
+        beschreibung: "Jedes „Sitzt / Wacklig / Sitzt nicht“ vor dem Übernehmen ins Gehirn noch selbst umstellen + Lücken nacharbeiten.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "pruefung", bereich: "muendlich", muendlichSchritt: "protokoll" });
+        },
+      },
+    ],
+  },
+  {
+    id: "v09-latex-wf",
+    bereich: "workflow",
+    titel: "v0.9 Overleaf-Klon + Schreib-Coach",
+    kurz: "Dateibaum, LaTeX-Editor mit Schreib-Coach, Live-PDF (SyncTeX), Vorlagen & Fehler-Konsole",
+    stufen: [
+      {
+        id: "v09-lx-1-editor",
+        phase: "Schreiben & Kompilieren",
+        titel: "1. Overleaf-Arbeitsfläche (Editor + Coach + PDF)",
+        beschreibung: "Dreispaltige Arbeitsfläche mit Dateibaum, Gliederung, Schreib-Coach nur auf Fließtext (LaTeX-Befehle werden ignoriert) und Live-PDF inkl. SyncTeX-Sprung.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "latex", reiter: "arbeitsflaeche", zustand: "normal" });
+        },
+      },
+      {
+        id: "v09-lx-2-vorlagen",
+        phase: "Projekt starten",
+        titel: "2. Neues LaTeX-Projekt & Vorlagen",
+        beschreibung: "4 Standard-Vorlagen (Leer, Laborprotokoll, Übungsabgabe, Wissenschaftliche Arbeit) + Option, ein eigenes Projekt als Vorlage zu speichern.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "latex", reiter: "neu", zustand: "normal" });
+        },
+      },
+      {
+        id: "v09-lx-3-fehler",
+        phase: "Fehler-Konsole",
+        titel: "3. Kompilier-Fehler, Zeilensprung & an Tutor senden",
+        beschreibung: "Syntaxfehler klicken → springt direkt zur Editorzeile, oder per 1 Klick an den Tutor senden; auch der Ausweg bei fehlendem Compiler ist prüfbar.",
+        ausfuehren: () => {
+          designVergleich.schliesse();
+          devSpielBus.oeffne({ id: "latex", reiter: "arbeitsflaeche", zustand: "fehler" });
         },
       },
     ],
