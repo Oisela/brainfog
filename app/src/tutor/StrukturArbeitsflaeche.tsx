@@ -8,9 +8,10 @@ import {
   loesungsblattNotizAendern,
   tauriBrettApi,
 } from "../brett/api";
+import { chat } from "../brett/chat";
 import { BlattInhalt, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
 import { Text } from "../brett/karten";
-import { lektionFenster, planWeiter, usePlanStand } from "../brett/lektion";
+import { abonniereDran, lektionFenster, plan as brettPlan, planDran, planWeiter, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
 import { ansatzStand, HILFE_STUFEN, uebungFrage } from "../brett/uebung";
@@ -23,6 +24,7 @@ import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKache
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
 import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
+import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus, type StrukturStand, type UebernommeneKachel } from "./strukturBus";
 import { UebersichtsWhiteboard, type WbKachelItem, type WbKante } from "./UebersichtsWhiteboard";
 import "../gehirn/werkstatt/cortex-werkstatt.css";
@@ -945,6 +947,42 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [vaultBlaetter, setVaultBlaetter] = useState<VaultLoesungsblattEintrag[]>([]);
   const [brettVerlauf, setBrettVerlauf] = useState<Record<string, unknown>[]>([]);
   const ansatz = useMemo(() => (plan ? ansatzStand(brettVerlauf, plan) : null), [brettVerlauf, plan]);
+
+  // Wire the Tutor bar's "Weiter" / Enter path for structured Vault lessons & exercises (mirrors BrettAbspielen).
+  const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
+  const planDa = useSyncExternalStore(abonniereDran, () => (brettId ? planDran(brettId) !== null : false));
+  const planFertig =
+    useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !!brettPlan.stand(brettId)?.fertig : false)) && !planDa;
+  const ansatzOffen = !!ansatz?.offen && !ansatz.lesen;
+  const fragtAnsatz =
+    useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !brettPlan.nochmal(brettId) : false)) && ansatzOffen;
+  const weiterAktiv = Boolean(brettId && (stand.modus === "lektion" || stand.modus === "uebung"));
+  const weiterJetzt = useRef<() => void>(() => {});
+  weiterJetzt.current = () => {
+    if (!weiterAktiv || !brettId || freiSteuerung.laeuft() || fragtAnsatz || planFertig || !planDran(brettId)) return;
+    void planWeiter(brettId).catch(() => {});
+  };
+  const weiterLos = useRef(() => weiterJetzt.current()).current;
+  useEffect(() => {
+    chat.setze({
+      weiter:
+        !weiterAktiv || fragtAnsatz || planFertig || !planDa
+          ? null
+          : { frei: !laeuft, titel: "Der Tutor erklärt den nächsten Punkt", los: weiterLos },
+    });
+  }, [weiterAktiv, fragtAnsatz, planFertig, planDa, laeuft, weiterLos]);
+  useEffect(() => () => chat.setze({ weiter: null }), []);
+
+  // Follow the plan when "Weiter" advances a real lesson to a new active step, without overriding manual browsing.
+  const aktPlanIdx = plan?.ablauf === "lektion" ? plan.schritte.findIndex((s) => s.stand === "aktuell") : -1;
+  const vorherPlanIdx = useRef<{ brettId: string | null; idx: number } | null>(null);
+  useEffect(() => {
+    if (stand.modus !== "lektion" || !brettId || aktPlanIdx < 0) return;
+    if (vorherPlanIdx.current?.brettId === brettId && vorherPlanIdx.current.idx !== aktPlanIdx) {
+      strukturBus.setzeKapitel(aktPlanIdx);
+    }
+    vorherPlanIdx.current = { brettId, idx: aktPlanIdx };
+  }, [stand.modus, brettId, aktPlanIdx]);
 
   const [zeigenAktiv, setZeigenAktiv] = useState(false);
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);

@@ -6,6 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import * as ausschnittKarte from "../brett/AusschnittKarte";
+import { chat } from "../brett/chat";
+import { plan as brettPlan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import type { Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { freiSteuerung } from "./frei/steuerung";
@@ -37,6 +39,8 @@ let root: Root;
     strukturBus.schliesse();
     hansKachelBus.zuruecksetzen();
     tutorBrett.setze(null);
+    brettPlan.leere();
+    chat.setze({ weiter: null });
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue(null);
   });
@@ -49,6 +53,8 @@ let root: Root;
     strukturBus.schliesse();
     hansKachelBus.zuruecksetzen();
     tutorBrett.setze(null);
+    brettPlan.leere();
+    chat.setze({ weiter: null });
   });
 
 describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsblatt)", () => {
@@ -731,5 +737,117 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_lektion_weiter")).toBe(false);
     // Die Stufe ist lokal aufgedeckt: der erste Knopf zeigt eine spätere Stufe oder ist verschwunden.
     expect(aufdecken().length < vorher || aufdecken()[0].textContent !== label).toBe(true);
+  });
+
+  it("bindet chat.weiter für echte Lektionen an planWeiter an, folgt dem Plan-Schritt und räumt beim Unmount auf (UE1806)", async () => {
+    let schritt = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-LEK-W",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          schritte: [
+            { titel: "Punkt 1", stand: schritt === 0 ? "aktuell" : "besucht", teile: [] },
+            { titel: "Punkt 2", stand: schritt === 1 ? "aktuell" : "kommend", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "tutor_lektion_weiter") {
+        schritt = 1;
+        return { text: "Weiter zu Punkt 2.", karten: [], vorhaben: [], warnungen: [], abgelehnt: false, meldung: null };
+      }
+      if (cmd === "brett_lesen") {
+        return { id: "B-LEK-W", titel: "Elektrodynamik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (cmd === "wb_verlauf") return [];
+      return null;
+    });
+
+    await freiSteuerung.lade();
+    tutorBrett.setze({ art: "brett", brett: "B-LEK-W", titel: "Elektrodynamik" });
+    strukturBus.oeffne("lektion", { brettId: "B-LEK-W", titel: "Elektrodynamik", kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const weiter = chat.zustand().weiter;
+    expect(weiter).not.toBeNull();
+    expect(weiter!.frei).toBe(true);
+
+    await act(async () => {
+      weiter!.los();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(vi.mocked(invoke).mock.calls.some(([cmd, args]) => cmd === "tutor_lektion_weiter" && (args as { brett?: string })?.brett === "B-LEK-W")).toBe(true);
+    expect(strukturBus.stand().kapitelIdx).toBe(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+    expect(chat.zustand().weiter).toBeNull();
+    root = createRoot(host);
+  });
+
+  it("sperrt chat.weiter und tutor_lektion_weiter bei offenem Ansatz (Wie fängst du an?) (UE1806)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-ANSATZ",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [
+            { titel: "Aufgabe 1a", stand: "aktuell", teile: [] },
+            { titel: "Aufgabe 2", stand: "kommend", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return { id: "B-ANSATZ", titel: "Übung Blatt 5", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (cmd === "wb_verlauf") {
+        return [
+          { art: "wb_schritt", plan: "P-ANSATZ", schritt: 0, teil: 0 },
+          { art: "wb_uebung", plan: "P-ANSATZ", tat: "gelesen" },
+        ];
+      }
+      return null;
+    });
+
+    await freiSteuerung.lade();
+    tutorBrett.setze({ art: "brett", brett: "B-ANSATZ", titel: "Übung Blatt 5" });
+    strukturBus.oeffne("uebung", { brettId: "B-ANSATZ", titel: "Übung Blatt 5", aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Offener Ansatz sperrt chat.weiter
+    expect(chat.zustand().weiter).toBeNull();
+
+    // Klick auf „Nächste Stufe aufdecken“ (auch auf Karte 2) ruft tutor_lektion_weiter nicht auf
+    const aufdeckenKnoepfe = [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) =>
+      /Nächste Stufe aufdecken/.test(b.textContent ?? ""),
+    );
+    expect(aufdeckenKnoepfe.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      aufdeckenKnoepfe[0].click();
+      aufdeckenKnoepfe[1].click();
+    });
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "tutor_lektion_weiter")).toBe(false);
   });
 });
