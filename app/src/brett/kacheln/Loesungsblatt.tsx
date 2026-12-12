@@ -449,8 +449,19 @@ export function BlattInhalt({
             <div className="lb-haupt">
               <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
             </div>
-            {/* The margin on the right, as on paper (3. 12.): the mark and the comments. */}
+            {/* The margin on the right, as on paper (3. 12.): the mark, script source and comments. */}
             <div className="lb-rand">
+              {z.skript && (
+                <button
+                  type="button"
+                  className="lb-skript-quelle"
+                  title={`${z.skript.quelle}, S. ${z.skript.seite}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => oeffne(z.skript!)}
+                >
+                  {z.skript.quelle.split("/").pop()}, S. {z.skript.seite}
+                </button>
+              )}
               {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
               {anZeile(blatt.notizen, z.id).map((n) =>
                 notiz && schreibt?.alt?.id === n.id ? (

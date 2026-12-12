@@ -341,7 +341,7 @@ describe("Kachel loesungsblatt", () => {
     expect(q(".lb-geaendert").textContent).toBe("geändert");
   });
 
-  it("opens the script at its page from the dot of a formula", async () => {
+  it("opens the script at its page from the dot of a formula and shows source + page in the margin", async () => {
     await zeige();
     const punkte = alle(".lb-punkt");
     expect(punkte).toHaveLength(1);
@@ -349,6 +349,13 @@ describe("Kachel loesungsblatt", () => {
     await act(async () => punkte[0].click());
     expect(aufrufe.at(-1)).toEqual({ befehl: "brett_ausschnitt_pdf", args: { quelle: "Optik/Skript.pdf" } });
     expect(gezeigt).toEqual([["Optik/Skript.pdf", 87, "ich"]]);
+
+    const quellen = alle(".lb-skript-quelle");
+    expect(quellen).toHaveLength(1);
+    expect(quellen[0].textContent).toBe("Skript.pdf, S. 87");
+    await act(async () => quellen[0].click());
+    expect(gezeigt).toHaveLength(2);
+    expect(gezeigt[1]).toEqual(["Optik/Skript.pdf", 87, "ich"]);
   });
 
   it("explains a symbol on hover with its meaning and unit", async () => {

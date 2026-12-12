@@ -718,6 +718,55 @@ describe("Angaben und Hinweis der Übung bleiben sichtbar (0.7, Z3-A, test point
       }
     }
   });
+
+  it("UG1828 / #1852: shows a warning instead of silent „✓ Theorie geschrieben“ when theory tiles failed", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Blatt 5.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () => ({
+      plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 1" }] },
+      gelesen: ["Blatt 5.pdf gelesen"],
+      antwort: { ...ergebnis("Titel: Blatt 5"), warnungen: ["Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt."] },
+      chat: "C1",
+      abschnitte: "PLAN1",
+    });
+    befehle.tutor_vorbereitung_stand = () => ({
+      id: "V1",
+      was: "uebung",
+      art: "bereit",
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Aufgaben geplant", stand: "fertig" },
+        { schritt: "schreiben", text: "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)", stand: "fehler" },
+      ],
+      wunsch: { cortex: "T3", blatt: "D5", aufgaben: [], theorie_zuerst: true, selbst: true },
+      ergebnis: null,
+      fehler: null,
+    });
+    const wieder = {
+      id: "V1",
+      was: "uebung" as const,
+      art: "bereit" as const,
+      zeilen: [
+        { schritt: "lesen" as const, text: "Gelesen: Blatt 5.pdf", stand: "fertig" as const },
+        { schritt: "planen" as const, text: "Aufgaben geplant", stand: "fertig" as const },
+        { schritt: "schreiben" as const, text: "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)", stand: "fehler" as const },
+      ],
+      wunsch: { cortex: "T3", blatt: "D5", aufgaben: [], theorie_zuerst: true, selbst: true },
+      ergebnis: {
+        plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 5.pdf gelesen"],
+        antwort: { ...ergebnis("Titel: Blatt 5"), warnungen: ["Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt."] },
+        chat: "C1",
+        abschnitte: "PLAN1",
+      },
+      fehler: null,
+    };
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", cortex: "T3", uebung: true, wieder }} />));
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain("Theorie geschrieben");
+    const warnungen = [...document.querySelectorAll(".lektion-schritt-warnung")].map((n) => n.textContent);
+    expect(warnungen.some((t) => t?.includes("Theorie-Kacheln fehlgeschlagen"))).toBe(true);
+    expect(warnungen.some((t) => t?.includes("ohne vorbereitete Theorie-Kacheln"))).toBe(true);
+  });
 });
 
 describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test points 1, 4–7)", () => {

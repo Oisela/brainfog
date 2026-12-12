@@ -757,6 +757,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
 
   const fragen = v?.plan.fragen ?? [];
   const offeneFragen = !weg && fragen.some((f) => f.gewaehlt === undefined && !f.weiss_nicht);
+  // UG1828: short visible takeaway of what Messen took over for this lesson.
+  const messenHinweis = useSyncExternalStore(messen.abonniere, () =>
+    schluessel ? messen.zusammenfassung(schluessel) : null,
+  );
   // NO2 / LK8: ready, the header's „Los“ starts directly only once prior-knowledge questions are answered (or skipped).
   const losImKopf = lauf?.art === "bereit" && !offeneFragen ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
@@ -1007,6 +1011,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {v?.plan.skizze?.ziel && (
                     <p className="lektion-ziel">
                       Am Ende kannst du: <b>{v.plan.skizze.ziel}</b>
+                    </p>
+                  )}
+                  {messenHinweis && (
+                    <p className="lektion-messen-hinweis" role="status">
+                      {messenHinweis}
                     </p>
                   )}
                   <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">

@@ -106,19 +106,19 @@ impl Werkzeuge {
         }
         let tafel = {
             let _sperre = self.sperre(w)?;
-            // The trail first, as in `kachel_bauen`: a write nobody can trace must not happen.
+            // #1852: write the tafel before the bridge trail so a failed write leaves no ghost trail.
+            let tafel = tafeln::schreiben(&self.vault, &neu).map_err(fehler)?;
             let spur = SpurNeu {
                 werkzeug: "erklaer_bauen".into(),
                 aktion: "neu".into(),
-                pfad: format!("{}/", neu.tafel.ordner),
-                id: Some(neu.tafel.id.clone()),
+                pfad: format!("{}/", tafel.ordner),
+                id: Some(tafel.id.clone()),
                 stand: Some(bruecke::stand(&neu.bytes())),
                 client: w.client.clone(),
                 ..SpurNeu::default()
             };
             bruecke::spur_anhaengen(&self.vault, &spur)
-                .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts gebaut."))?;
-            let tafel = tafeln::schreiben(&self.vault, &neu).map_err(fehler)?;
+                .map_err(|e| format!("Fehler (Spur): {e} Die Tafel {} ist gebaut.", tafel.id))?;
             protokoll::schreibe(&self.vault, bitte, chrono::Local::now().fixed_offset())
                 .map_err(|f| format!("Fehler: {f} Die Tafel {} ist gebaut.", tafel.id))?;
             tafel
@@ -471,6 +471,33 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
         let a = parse(&w.erklaer_bauen(&bau("Probe"), &trocken, KURZ).unwrap());
         assert_eq!(a["gespeichert"], false);
         assert!(tafeln::liste(w.vault(), None).unwrap().is_empty());
+        assert!(log(w.vault(), "wb_probe_bitte").is_empty());
+    }
+
+    /// #1852: if `tafeln::schreiben` fails, no ghost `aktion: neu` trail may remain in `bruecke`.
+    #[test]
+    fn failed_tafeln_schreiben_leaves_no_ghost_trail_in_bruecke() {
+        let (_d, w) = beispiel();
+        // Block `tafeln/` with a regular file so `tafeln::schreiben` fails when creating the dir.
+        let tafeln_pfad = w.vault().path("tafeln");
+        if tafeln_pfad.is_dir() {
+            std::fs::remove_dir_all(&tafeln_pfad).unwrap();
+        }
+        std::fs::write(&tafeln_pfad, "block").unwrap();
+
+        let err = w.erklaer_bauen(&bau("Geisterkachel"), &wunsch(), KURZ);
+        assert!(err.is_err(), "expected tafeln::schreiben to fail");
+
+        let spur = lern_core::log::read_all(&w.vault().path(bruecke::SPUR_ORDNER)).unwrap();
+        let geister: Vec<_> = spur
+            .events
+            .iter()
+            .filter(|e| e.get("werkzeug").and_then(Value::as_str) == Some("erklaer_bauen"))
+            .collect();
+        assert!(
+            geister.is_empty(),
+            "failed tafeln::schreiben must not leave a ghost bruecke trail: {geister:?}"
+        );
         assert!(log(w.vault(), "wb_probe_bitte").is_empty());
     }
 
