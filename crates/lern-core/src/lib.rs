@@ -5,6 +5,7 @@ pub mod abdeckung;
 pub mod ablage;
 pub mod ablauf;
 pub mod altpruefung;
+pub mod altpruefung_import;
 pub mod angaben;
 pub mod anlegen;
 pub mod anschauen;
