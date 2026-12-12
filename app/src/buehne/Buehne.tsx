@@ -269,7 +269,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
    * with a left side (`daneben`), which is still open here, so without it the tafel would fill the view.
    */
   function schliesseVerdeckendes() {
-    if (!danebenRef.current || (stelleRef.current && verlaufRef.current[stelleRef.current.pos]?.art === "tafel")) setStelle(null);
+    const rechts = stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
+    if (!danebenRef.current || rechts?.art === "tafel" || rechts?.art === "pdf") setStelle(null);
   }
 
   /** A PDF he sees on either side of the window, the one beside which a tafel stands (0.8.12, L7). */
@@ -452,6 +453,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   useEffect(() => {
     setLinksStelle(null);
     schliesseVerdeckendes();
+    if (ansicht !== "tutor" && pdfLeiste.zustand().offen) pdfLeiste.schliesse();
     // On the tab the newest tafel is on screen already: a waiting one would only show it twice.
     const w = wartetRef.current;
     if (ansicht === "tafel" && w) {

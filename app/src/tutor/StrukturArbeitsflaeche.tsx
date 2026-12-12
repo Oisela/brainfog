@@ -26,6 +26,7 @@ import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { Quelle } from "../../../typen/Quelle";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
+import { abschlussBus } from "../gehirn/abschlussBus";
 import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
@@ -180,8 +181,8 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
   },
   {
     nr: 5,
-    kurz: "5 · Prüfen & G5",
-    titel: "Spalte 5: Aktiver Check & Wissens-Knoten (G5)",
+    kurz: "5 · Prüfen & Merken",
+    titel: "Spalte 5: Aktiver Check & Wissens-Knoten",
     kacheln: [
       {
         id: "k5-1",
@@ -199,8 +200,8 @@ const LEKTION_KAPITEL: readonly LektionKapitelSpalte[] = [
       },
       {
         id: "k5-3",
-        titel: "5.3 Merken · Brewster-Winkel (G5-Verknüpfung)",
-        erklaerung: "Erst am Abschluss der Lektion wird der Kern im G5-Gehirn verknüpft.",
+        titel: "5.3 Merken · Brewster-Winkel (Im Gehirn verknüpfen)",
+        erklaerung: "Erst am Abschluss der Lektion wird der Kern im Gehirn verknüpft.",
         vorlageKey: "merken",
         tafelIndex: 3,
       },
@@ -1050,8 +1051,8 @@ function kapitelAusPlan(
     if (idx === plan.schritte.length - 1) {
       basis.push({
         id: `plan-${idx + 1}-merken`,
-        titel: `${idx + 1}.${basis.length + 1} Merken · ${bereinigePlanText(brettStand?.titel ?? schrittTitel)} (G5-Verknüpfung)`,
-        erklaerung: "Kern der Lektion im G5-Gehirn verknüpfen.",
+        titel: `${idx + 1}.${basis.length + 1} Merken · ${bereinigePlanText(brettStand?.titel ?? schrittTitel)} (Im Gehirn verknüpfen)`,
+        erklaerung: "Kern der Lektion im Gehirn verknüpfen.",
         vorlageKey: "merken",
         tafelIndex: 3,
       });
@@ -1597,6 +1598,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   function schliesseStruktur() {
     hansKachelBus.schliesse("tutor");
+    pdfLeiste.schliesse();
     strukturBus.schliesse();
     if (brettId) tutorBrett.setze(null);
   }
@@ -2084,10 +2086,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                         {k.vorlageKey === "merken" ? (
                           <SynapseVerknuepfung
                             inline
-                            rechtsLabel="G5"
+                            rechtsLabel="Gehirn"
                             verknuepft={g5Gemerk > 0}
                             ausloeser={g5Gemerk}
-                            statusText="Im G5-Gehirn verknüpft"
+                            statusText="Im Gehirn verknüpft"
                           />
                         ) : null}
                       </div>
@@ -2117,7 +2119,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 setG5Gemerk((n) => n + 1);
                               }}
                             >
-                              Mit G5 verknüpfen
+                              Im Gehirn verknüpfen
                             </button>
                             <button
                               type="button"
@@ -2336,7 +2338,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             )}
             {idx === lektionKapitel.length - 1 && (
               <div className="sf-wb-notiz-box">
-                <strong>Merksatz (G5):</strong>{" "}
+                <strong>Merksatz:</strong>{" "}
                 <Text
                   text={
                     hatEchtesBrett
@@ -2357,7 +2359,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             { id: "lk-1-2", von: "lek-sp-1", nach: "lek-sp-2", label: "Geometrie → Polarisation" },
             { id: "lk-2-3", von: "lek-sp-2", nach: "lek-sp-3", label: "Dipol → Herleitung" },
             { id: "lk-3-4", von: "lek-sp-3", nach: "lek-sp-4", label: "Formel → Wellenbild" },
-            { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → G5" },
+            { id: "lk-4-5", von: "lek-sp-4", nach: "lek-sp-5", label: "Check → Gehirn" },
           ]
         : lektionKapitel.slice(0, -1).map((kap, idx) => ({
             id: `lk-${kap.nr}-${lektionKapitel[idx + 1].nr}`,
@@ -2377,10 +2379,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <>
             <SynapseVerknuepfung
               inline
-              rechtsLabel="G5"
+              rechtsLabel="Gehirn"
               verknuepft={g5Gemerk > 0}
               ausloeser={g5Gemerk}
-              statusText="Lektion im G5-Gehirn verknüpft"
+              statusText="Lektion im Gehirn verknüpft"
             />
             <button
               type="button"
@@ -2401,6 +2403,16 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               className="sf-btn primaer"
               onClick={() => {
                 setG5Gemerk((n) => n + 1);
+                abschlussBus.melde({
+                  brettId,
+                  titel:
+                    stand.cortex && !lektionTitel.includes(stand.cortex)
+                      ? `${stand.cortex} · ${lektionTitel}`
+                      : lektionTitel,
+                  cortex: stand.cortex ?? null,
+                  art: "lektion",
+                  zusammenfassung: `${lektionKapitel.length} Kapitel · ins Gehirn übernehmen`,
+                });
                 schliesseStruktur();
                 springeInsGehirn();
               }}
@@ -2556,12 +2568,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       {
         id: "wb-spalte-rechts",
         titel: "Rechts · Tafel-Graphen & Merken",
-        untertitel: "Erklär-Graphen von der Tafel & G5-Notizen (volle Größe)",
+        untertitel: "Erklär-Graphen von der Tafel & Merk-Notizen (volle Größe)",
         gruppe: "rechts",
         x: 1450,
         y: 40,
         breite: 490,
-        oeffnenLabel: g5Gemerk > 0 ? "✓ Gemerkt (G5)" : "In G5 merken",
+        oeffnenLabel: g5Gemerk > 0 ? "✓ Im Gehirn gemerkt" : "Im Gehirn merken",
         onOeffnen: () => setG5Gemerk((n) => n + 1),
         inhalt: (
           <div className="sf-stapel" data-testid="wb-spalte-rechts">
@@ -2576,7 +2588,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             ))}
             <article className="sf-karte sf-wb-kachel">
               <header className="sf-karte-kopf">
-                <strong>Merksätze &amp; deine Rand-Notizen (G5)</strong>
+                <strong>Merksätze &amp; deine Rand-Notizen</strong>
                 <span className="sf-pille">{alleNotizen.length || (hatEchtesBrett ? 0 : 2)} Einträge</span>
               </header>
               <ul className="sf-wb-notizen-liste">
@@ -2626,10 +2638,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
           <>
             <SynapseVerknuepfung
               inline
-              rechtsLabel="G5"
+              rechtsLabel="Gehirn"
               verknuepft={g5Gemerk > 0}
               ausloeser={g5Gemerk}
-              statusText="Übung im G5-Gehirn verknüpft"
+              statusText="Übung im Gehirn verknüpft"
             />
             <button
               type="button"
@@ -2655,6 +2667,16 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               className="sf-btn primaer"
               onClick={() => {
                 setG5Gemerk((n) => n + 1);
+                abschlussBus.melde({
+                  brettId,
+                  titel:
+                    stand.cortex && !uebungTitel.includes(stand.cortex)
+                      ? `${stand.cortex} · ${uebungTitel}`
+                      : uebungTitel,
+                  cortex: stand.cortex ?? null,
+                  art: "uebung",
+                  zusammenfassung: `${uebungAufgaben.length} Aufgaben · ins Gehirn übernehmen`,
+                });
                 schliesseStruktur();
                 springeInsGehirn();
               }}

@@ -206,6 +206,8 @@ export interface LektionWo {
   /** Started in the chat (0.7, A9): the sources the core found ticked, "Was daraus?" filled, on that page. */
   dateien?: string[];
   was?: string;
+  /** Optional task number pre-filled in "Übung starten" (e.g. "3.1", "1a"). */
+  aufgabe?: string;
   seite?: "start" | "quellen";
   /** VH1: a run brought back after a reload or a restart, with his wish and, once ready, its plan. */
   wieder?: Vorbereitung;

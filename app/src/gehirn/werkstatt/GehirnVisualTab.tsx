@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { abschlussBus, type EchterAbschluss } from "../abschlussBus";
 
 type RegionId = "G1" | "G2" | "G3" | "G4" | "G5" | "G6";
 type Timeframe = "last" | "7d" | "all";
@@ -1287,6 +1288,32 @@ interface OffenerAbschluss {
   titel: string;
   zusammenfassung: string;
   simuliertGehirn?: boolean;
+  echt?: boolean;
+  status?: EchterAbschluss["status"];
+}
+
+function knotenAusAbschluss(a: EchterAbschluss, idx: number): CortexNode {
+  const winkel = idx * 1.3;
+  return {
+    id: `g5_echt_${a.id}`,
+    region: "G5",
+    x: -36 + Math.cos(winkel) * 18,
+    y: 52 + Math.sin(winkel) * 14,
+    z: -24 + (idx % 3) * 10,
+    r: 8,
+    main: false,
+    isNew: true,
+    color: "#34D399",
+    label: a.titel,
+    sub: a.status === "bestaetigt" ? "Übernommen" : "Offener Abschluss",
+    badge: a.art === "uebung" ? "ÜBUNG · ABGESCHLOSSEN" : "LEKTION · ABGESCHLOSSEN",
+    score: a.status === "bestaetigt" ? "Im Gehirn verknüpft" : "Bereit zum Übernehmen",
+    title: a.titel,
+    body: a.zusammenfassung,
+    links: a.cortex ? `Cortex · ${a.cortex}` : "Abgeschlossene Sitzung",
+    impact: a.status === "bestaetigt" ? "Ins Gehirn übernommen" : "Wartet auf Bestätigung",
+    timeframeTag: "last",
+  };
 }
 
 const OFFENE_ABSCHLUESSE: readonly OffenerAbschluss[] = [
@@ -1304,7 +1331,14 @@ const OFFENE_ABSCHLUESSE: readonly OffenerAbschluss[] = [
 ];
 
 export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTabProps = {}) {
-  const [selectedId, setSelectedId] = useState<string>("g4_optik");
+  const echteAbschluesse = useSyncExternalStore(abschlussBus.abonniere, abschlussBus.liste, abschlussBus.liste);
+  const echteKnoten = useMemo(
+    () => echteAbschluesse.filter((a) => a.status !== "weg").map((a, idx) => knotenAusAbschluss(a, idx)),
+    [echteAbschluesse],
+  );
+  const alleNodes = useMemo(() => [...NODES, ...echteKnoten], [echteKnoten]);
+  const alleNodeById = useMemo(() => Object.fromEntries(alleNodes.map((n) => [n.id, n])) as Record<string, CortexNode>, [alleNodes]);
+  const [selectedId, setSelectedId] = useState<string>(() => (echteKnoten[0] ? echteKnoten[0].id : "g4_optik"));
   const [activeRegion, setActiveRegion] = useState<RegionId | "all">("all");
   const [timeframe, setTimeframe] = useState<Timeframe>("last");
   const [simuliert, setSimuliert] = useState<boolean>(false);
@@ -1320,6 +1354,11 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   const [abNote, setAbNote] = useState<string | null>(null);
   const [curatorEntscheid, setCuratorEntscheid] = useState<Record<string, "ok" | "nein">>({});
   const [animAus, setAnimAus] = useState<boolean>(() => isAnimDisabled());
+
+  useEffect(() => {
+    const neu = echteKnoten[0];
+    if (neu) setSelectedId(neu.id);
+  }, [echteKnoten[0]?.id]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const angleRef = useRef<HTMLSpanElement | null>(null);
@@ -1353,6 +1392,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     simuliert,
     undoneIds,
     animAus,
+    alleNodes,
   });
   stateRef.current = {
     selectedId,
@@ -1361,6 +1401,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     simuliert,
     undoneIds,
     animAus,
+    alleNodes,
   };
 
   const renderFrameRef = useRef<(now: number) => void>(() => {});
@@ -1614,8 +1655,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
       drawVolumetricGlassShell(ctx, projectedLobes, "back");
 
-      // 3. Project all 21 neurons inside the 3D volume
-      const projectedNodes: ProjectedNode[] = NODES.map((n) => ({
+      // 3. Project all neurons (including real completed lessons) inside the 3D volume
+      const projectedNodes: ProjectedNode[] = st.alleNodes.map((n) => ({
         ...n,
         ...project3D(n.x, n.y, n.z),
       }));
@@ -2099,17 +2140,17 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   // Redraw immediately on any reactive state change (0% CPU when idle!)
   useEffect(() => {
     scheduleRenderRef.current();
-  }, [activeRegion, animAus, isFullscreen, selectedId, simuliert, timeframe, undoneIds]);
+  }, [activeRegion, alleNodes, animAus, isFullscreen, selectedId, simuliert, timeframe, undoneIds]);
 
-  const selectedNode = NODE_BY_ID[selectedId] ?? NODES[7];
+  const selectedNode = alleNodeById[selectedId] ?? alleNodes[7];
   const selectedRegion = REGION_BY_ID[selectedNode.region];
   const isSelectedUndone = undoneIds.has(selectedNode.id);
 
   const linkedNodes = useMemo(() => {
     return EDGES.filter((e) => e[0] === selectedNode.id || e[1] === selectedNode.id)
-      .map((e) => NODE_BY_ID[e[0] === selectedNode.id ? e[1] : e[0]])
+      .map((e) => alleNodeById[e[0] === selectedNode.id ? e[1] : e[0]])
       .filter((n): n is CortexNode => Boolean(n));
-  }, [selectedNode.id]);
+  }, [alleNodeById, selectedNode.id]);
 
   // Number of active simulated areas (G3, G4, G5 — decreases if undone)
   const activeUpdatedRegionsCount = useMemo(() => {
@@ -2400,15 +2441,41 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         )
       : null;
 
-  const sichtbareAbschluesse = OFFENE_ABSCHLUESSE.filter((a) => abschlussStand[a.id] !== "weg");
+  const echteSichtbar: OffenerAbschluss[] = echteAbschluesse
+    .filter((a) => a.status !== "weg")
+    .map((a) => ({
+      id: a.id,
+      titel: a.titel,
+      zusammenfassung: a.zusammenfassung,
+      echt: true,
+      status: a.status,
+    }));
+  const sichtbareAbschluesse =
+    echteSichtbar.length > 0
+      ? echteSichtbar
+      : OFFENE_ABSCHLUESSE.filter((a) => abschlussStand[a.id] !== "weg");
 
   function bestaetigeAbschluss(a: OffenerAbschluss) {
+    if (a.echt) {
+      abschlussBus.setzeStatus(a.id, "bestaetigt");
+      setSelectedId(`g5_echt_${a.id}`);
+      replayGrowth();
+      return;
+    }
     setAbschlussStand((prev) => ({ ...prev, [a.id]: "bestaetigt" }));
     if (a.simuliertGehirn && !simuliert) {
       toggleSimulation();
     } else {
       replayGrowth();
     }
+  }
+
+  function entferneAbschluss(a: OffenerAbschluss) {
+    if (a.echt) {
+      abschlussBus.setzeStatus(a.id, "weg");
+      return;
+    }
+    setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }));
   }
 
   return (
@@ -2428,7 +2495,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           </div>
           <div className="cw-c3d-abschluss-liste">
             {sichtbareAbschluesse.map((a) => {
-              const istBestaetigt = abschlussStand[a.id] === "bestaetigt";
+              const istBestaetigt = a.echt ? a.status === "bestaetigt" : abschlussStand[a.id] === "bestaetigt";
               return (
                 <div
                   key={a.id}
@@ -2455,7 +2522,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                         <button
                           type="button"
                           className="cw-mini-knopf"
-                          onClick={() => setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }))}
+                          onClick={() => entferneAbschluss(a)}
                         >
                           Später
                         </button>
@@ -2464,7 +2531,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                       <button
                         type="button"
                         className="cw-mini-knopf aktiv"
-                        onClick={() => setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }))}
+                        onClick={() => entferneAbschluss(a)}
                       >
                         Fertig ✓
                       </button>

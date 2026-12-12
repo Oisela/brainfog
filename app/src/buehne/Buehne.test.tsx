@@ -993,6 +993,24 @@ describe("Bühne", () => {
     expect(appZustand().split).toBe(false);
   });
 
+  it("closes an open Nebeneinander PDF panel when switching views away from Tutor (#1896)", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 4 });
+    const schalter = [...ziel.querySelectorAll<HTMLButtonElement>(".tutor-fenster header button")].find(
+      (b) => b.textContent === "Nebeneinander",
+    )!;
+    await act(async () => schalter.click());
+    expect(ziel.querySelector(".tutor-fenster h2")?.textContent).toBe("optik.pdf, S. 4");
+    expect(appZustand().split).toBe(true);
+
+    // Switch to Gehirn (Ctrl+3): the Nebeneinander PDF must close instead of sticking over Gehirn.
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "3", ctrlKey: true, bubbles: true }));
+    });
+    expect(ansicht()).toBe("gehirn");
+    expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+    expect(appZustand().split).toBe(false);
+  });
+
   describe("two sides (BUEHNE-10)", () => {
     // happy-dom lays nothing out, so the rule itself is held: without it the Tutor page's whiteboard
     // (position: absolute; inset: 0) spans the whole main area and covers the window on the right

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { lektionFenster, plan, planWeiter, starteBrett, type LaufAnzeige } from "../brett/lektion";
+import { oeffneGespeichertesBrett } from "../tutor/einstieg";
 import { halten } from "../brett/halten";
 import { protokolliere, whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
@@ -437,12 +438,13 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         title={nichtBegonnen ? `${ziel.titel || was} starten` : `${ziel.titel || was} öffnen`}
         onClick={(e) => {
           if (tutorBrett.zustand()?.brett !== ziel.brett) {
-            tutorBrett.setze({ art: "brett", brett: ziel.brett, titel: ziel.titel });
-          }
-          onWaehle("tutor");
-          if (nichtBegonnen) {
-            starteBrett(ziel.brett);
-            void planWeiter(ziel.brett).catch(() => {});
+            void oeffneGespeichertesBrett({ id: ziel.brett, titel: ziel.titel }, () => onWaehle("tutor"));
+          } else {
+            onWaehle("tutor");
+            if (nichtBegonnen) {
+              starteBrett(ziel.brett);
+              void planWeiter(ziel.brett).catch(() => {});
+            }
           }
           loseFokus(e);
         }}

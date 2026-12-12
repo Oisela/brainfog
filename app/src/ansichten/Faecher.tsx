@@ -38,6 +38,7 @@ import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
 import { FACH_REITER, MEHR_REITER, useNavigation, type FachReiter, type FachZiel, type LernZiel } from "../layout/navigation";
+import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { steuerungLage, type SteuerLage } from "../steuerung/api";
 import { useVault } from "../vault";
 import type { ProbeZiel } from "./Altpruefungen";
@@ -174,7 +175,7 @@ export function FachAnsicht({
   ruht = false,
   cortexWahl,
 }: AnsichtProps) {
-  const { meldeFachOffen } = useNavigation();
+  const { meldeFachOffen, geheZu } = useNavigation();
   const [bearbeiten, setBearbeiten] = useState(false);
   const [buehne, setBuehne] = useState<{ key: string; titel: string } | null>(null);
   const [fachReiter, setFachReiter] = useState<FachReiter>(start.reiter ?? "themen");
@@ -721,11 +722,14 @@ export function FachAnsicht({
               start={start.thema}
               onLernpfad={onLernpfad}
               onAufgabe={(pruefung, nr) => {
-                pruefeBlattReiter.current = false;
-                setBlattOffen(pruefung);
-                setTeilZiel(nr);
-                setZielTick((n) => n + 1);
-                setFachReiter("aufgaben");
+                void oeffneUebungEinstieg({
+                  titel: nr ? `${fach.titel} · Aufgabe ${nr}` : fach.titel,
+                  fachId: fach.id,
+                  cortex: fach.titel,
+                  pruefung,
+                  nr,
+                  geheZu,
+                });
               }}
               onBlatt={(pruefung) => {
                 pruefeBlattReiter.current = false;
@@ -1109,7 +1113,7 @@ export function Faecher() {
   const [probeZiel, setProbeZiel] = useState<ProbeZiel | null>(null);
   const [probeVersion, setProbeVersion] = useState(0);
   const [anlegen, setAnlegen] = useState<AnlegeArt | null>(null);
-  const { lernpfad, fachZiel, leistenKlick } = useNavigation();
+  const { fachZiel, leistenKlick, geheZu } = useNavigation();
   const [offen, setOffen] = useState<FachZiel | null>(fachZiel);
   const titelRef = useRef<HTMLHeadingElement>(null);
   const cortexRef = useRef<HTMLSelectElement>(null);
@@ -1218,7 +1222,15 @@ export function Faecher() {
             setOffen(null);
             requestAnimationFrame(() => titelRef.current?.focus());
           }}
-          onLernpfad={lernpfad}
+          onLernpfad={(ziel) =>
+            void oeffneLektionEinstieg({
+              titel: ziel.titel,
+              cortex: daten.faecher[index].titel,
+              thema: ziel.thema,
+              lektion: ziel.lektion,
+              geheZu,
+            })
+          }
           onProbe={setProbeZiel}
           version={probeVersion}
           onGeaendert={() => setStand((n) => n + 1)}
