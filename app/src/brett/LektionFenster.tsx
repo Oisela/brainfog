@@ -25,6 +25,7 @@ import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
+import { useNavigation } from "../layout/navigation";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -227,6 +228,7 @@ function laufVon(w: Vorbereitung | undefined): Lauf | null {
  * chat of its own, Go makes the new board and asks for its first dot; closing without Go goes back.
  */
 export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion", wieder?: Vorbereitung, schluessel?: string) {
+  const { geheZu } = useNavigation();
   const [lauf, setLauf] = useState<Lauf | null>(() => laufVon(wieder));
   // VH1: the run's ID in the core's log, and its fixed steps as the core counts them.
   const id = useRef<string | null>(wieder?.id ?? null);
@@ -489,6 +491,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         },
       );
       await freiSteuerung.frisch();
+      // VR1821: preparations started from Dateien stay there until the user clicks Go / Los.
+      geheZu("tutor");
       lektionFenster.schliesse(schluessel);
       // 0.8.9, H5: a preparation that built sections plays them; „Weiter“ then needs no model.
       // Only ready sections play; a step whose section is not ready falls to the model (`nochmal`).

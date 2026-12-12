@@ -59,9 +59,9 @@ pub use elevenlabs::{
     STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
 };
 pub use frei::{
-    frei_zug, gesagt, gespraech, FreiAntwort, FREI_BLOCK_ZU_LANG, FREI_MAX_ABSCHNITT_RUNDEN,
-    FREI_MAX_NACHBESSERN, FREI_MAX_RUNDEN, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, FREI_OHNE_ANTWORT,
-    FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
+    frei_zug, gesagt, gespraech, vorbereiten_zug, FreiAntwort, FREI_BLOCK_ZU_LANG,
+    FREI_MAX_ABSCHNITT_RUNDEN, FREI_MAX_NACHBESSERN, FREI_MAX_RUNDEN, FREI_MAX_TOKENS,
+    FREI_MAX_VERLAUF, FREI_OHNE_ANTWORT, FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
 };
 pub use gefuehrt::{
     budget_stopp, gefuehrter_zug, wahl_gueltig, GefuehrtAntwort, Modellwahl, AUFWAENDE,

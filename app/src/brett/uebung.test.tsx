@@ -23,6 +23,7 @@ import "./uebung.platz";
 import { Steckplatz } from "../design/steckplatz";
 import { nummern, UebungFenster } from "./UebungFenster";
 import { StartFenster } from "./StartFenster";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { WhiteboardKopf } from "./Uebersicht";
 import { werkzeug } from "./werkzeug";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -190,6 +191,34 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Los");
     await klick("Go");
     expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-DIREKT", titel: "Blatt 9", cortex: "Optik", aufgabeIdx: 1 });
+  });
+
+  it("switches to Tutor only when clicking Go after preparation is ready, not on Los (VR1821)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
+    let bereit: (v: unknown) => void = () => {};
+    befehle.tutor_uebung_vorbereiten = () => new Promise((ja) => (bereit = ja));
+    befehle.tutor_uebung_go = () => ({ kopf: { id: "B-GO", titel: "Blatt 9" }, plan: "P-GO" });
+    const geheZu = vi.fn();
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={{ geheZu } as unknown as Navigation}>
+          <UebungFenster wo={{ datei: "D9", uebung: true }} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    await klick("Los");
+    expect(geheZu).not.toHaveBeenCalled();
+    await act(async () =>
+      bereit({
+        plan: { titel: "Blatt 9", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 9.pdf gelesen"],
+        antwort: ergebnis("Titel: Blatt 9"),
+        chat: "C2",
+      }),
+    );
+    expect(geheZu).not.toHaveBeenCalled();
+    await klick("Go");
+    expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
   it("closed while he prepares, the window is only put away and works on; the store says where it stands (4. 12.)", async () => {

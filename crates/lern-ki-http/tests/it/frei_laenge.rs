@@ -8,8 +8,8 @@ use lern_core::ki;
 use lern_core::skills::{self, FREI};
 use lern_core::Vault;
 use lern_ki_http::{
-    frei_zug, Anfrage, Antwort, HttpFehler, Sammler, Transport, FREI_BLOCK_ZU_LANG,
-    FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
+    frei_zug, vorbereiten_zug, Anfrage, Antwort, HttpFehler, Sammler, Transport,
+    FREI_BLOCK_ZU_LANG, FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
 };
 use serde_json::{json, Value};
 
@@ -264,4 +264,152 @@ async fn an_action_asked_for_is_cut_after_one_sentence_over_all_rounds() {
     assert!(anfragen[0].system.contains("# Redemenge"));
     let (text, _, _) = frage_von("Erklär mir das Skriptum", runden()).await;
     assert!(text.ends_with("Willst du anfangen?"), "{text}");
+}
+
+/// Tool box with a writing preparation tool (`erklaer_bauen`, `Klasse != Lesen`).
+#[derive(Default)]
+struct ErklaerKasten(usize);
+
+impl Werkzeugkasten for ErklaerKasten {
+    fn werkzeuge(&self) -> Vec<WerkzeugDef> {
+        vec![WerkzeugDef {
+            name: "erklaer_bauen".into(),
+            beschreibung: "Baut eine Erklärkachel.".into(),
+            schema: json!({"type": "object"}),
+        }]
+    }
+
+    fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> Ergebnis {
+        self.0 += 1;
+        Ergebnis::gut("tafel T1 bereit")
+    }
+}
+
+fn antwort_mit_werkzeug(text: &str, werkzeug: Option<(&str, &str)>, stop: &str) -> Vec<Value> {
+    let mut e = vec![
+        json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1000}}}),
+    ];
+    if !text.is_empty() {
+        e.push(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}));
+        e.push(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}));
+    }
+    if let Some((name, json_str)) = werkzeug {
+        e.push(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": name, "input": {}}}));
+        e.push(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json_str}}));
+    }
+    e.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 400}}));
+    e.push(json!({"type": "message_stop"}));
+    e
+}
+
+/// VR1821: when a preparation turn finishes tool calls (e.g. `erklaer_bauen` for „Erst Theorie“)
+/// and ends with empty text (`end_turn` / thinking-only), `vorbereiten_zug` pushes a final
+/// no-tools text round (`tool_choice: none`) so the numbered plan arrives instead of an empty answer.
+#[tokio::test]
+async fn vorbereiten_zug_forces_final_text_round_after_empty_tool_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("test").unwrap();
+    let a = Attrappe::neu(vec![
+        antwort_mit_werkzeug("", Some(("erklaer_bauen", "{}")), "tool_use"),
+        antwort_mit_werkzeug("", None, "end_turn"),
+        antwort_mit_werkzeug(
+            "Titel: Blatt 5\n1. Aufgabe 1: Gaußsches Gesetz\n   - a) Feld berechnen",
+            None,
+            "end_turn",
+        ),
+    ]);
+    let mut k = ErklaerKasten::default();
+    let mut live = String::new();
+    let r = vorbereiten_zug(
+        &a,
+        &v,
+        &mut k,
+        &skills::waehle(FREI),
+        "",
+        &[],
+        "Bereite eine Übung vor.",
+        None,
+        &mut |t| live.push_str(t),
+    )
+    .await
+    .unwrap();
+    let anfragen = a.anfragen.into_inner().unwrap();
+    assert_eq!(k.0, 1);
+    assert_eq!(
+        anfragen.len(),
+        3,
+        "tool call + empty end_turn + forced plan round"
+    );
+    assert_eq!(anfragen[2].tool_choice, Some(json!({"type": "none"})));
+    let letzte = serde_json::to_string(&anfragen[2].messages).unwrap();
+    assert!(letzte.contains("nummerierten Plan"), "{letzte}");
+    assert!(
+        r.text.contains("1. Aufgabe 1: Gaußsches Gesetz"),
+        "{}",
+        r.text
+    );
+    assert_eq!(r.stop_grund, None);
+    assert_eq!(live, r.text);
+}
+
+/// VR1821: a `max_tokens` hit without text recovers via the final no-tools round without appending
+/// `FREI_ZU_LANG`, and if the final round still produces no text, `stop_grund` + applog carry the
+/// concrete `stop_reason` instead of a blind empty-answer error.
+#[tokio::test]
+async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason() {
+    // Recovery after max_tokens with empty text.
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("test").unwrap();
+    let a = Attrappe::neu(vec![
+        antwort_mit_werkzeug("", None, "max_tokens"),
+        antwort_mit_werkzeug("Titel: Blatt 5\n1. Aufgabe 1: Energie", None, "end_turn"),
+    ]);
+    let mut k = ErklaerKasten::default();
+    let r = vorbereiten_zug(
+        &a,
+        &v,
+        &mut k,
+        &skills::waehle(FREI),
+        "",
+        &[],
+        "Bereite eine Übung vor.",
+        None,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, "Titel: Blatt 5\n1. Aufgabe 1: Energie");
+    assert!(!r.text.contains(FREI_ZU_LANG), "{}", r.text);
+    assert_eq!(r.stop_grund, None);
+
+    // Genuine remaining failure: final text-only round also ends empty at max_tokens.
+    let dir2 = tempfile::tempdir().unwrap();
+    let v2 = Vault::init(dir2.path()).unwrap();
+    v2.set_device("test").unwrap();
+    let a2 = Attrappe::neu(vec![
+        antwort_mit_werkzeug("", Some(("erklaer_bauen", "{}")), "tool_use"),
+        antwort_mit_werkzeug("", None, "end_turn"),
+        antwort_mit_werkzeug("", None, "max_tokens"),
+    ]);
+    let mut k2 = ErklaerKasten::default();
+    let r2 = vorbereiten_zug(
+        &a2,
+        &v2,
+        &mut k2,
+        &skills::waehle(FREI),
+        "",
+        &[],
+        "Bereite eine Übung vor.",
+        None,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(r2.text.trim().is_empty(), "{}", r2.text);
+    let grund = r2.stop_grund.as_deref().expect("concrete stop reason");
+    assert!(grund.contains("max_tokens"), "{grund}");
+    let log = lern_core::applog::letzte(&v2, 10).join("\n");
+    assert!(log.contains("max_tokens"), "{log}");
 }

@@ -61,16 +61,32 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
 ) -> Result<(FreiErgebnis, LektionPlan), String> {
     let leer = |r: &FreiErgebnis| matches!(r.text.trim(), "" | lern_ki_http::FREI_OHNE_ANTWORT);
     let mut antwort = frage(auftrag).await?;
+    let mut grund = antwort.stop_grund.clone();
     if leer(&antwort) {
         antwort = frage(
-            "Gib jetzt den Übungsplan zum gelesenen Blatt im angeforderten Format aus.".into(),
+            "Gib jetzt den Übungsplan zum gelesenen Blatt im angeforderten Format als reinen Text aus."
+                .into(),
         )
         .await?;
+        grund = antwort.stop_grund.clone().or(grund);
         if leer(&antwort) {
+            if let Some(g) = grund.as_deref() {
+                lern_core::applog::schreibe(vault, "Übung vorbereiten", g);
+                return Err(format!(
+                    "Der Tutor hat auch beim zweiten Versuch keinen Übungsplan geliefert ({g}). Bitte erneut vorbereiten."
+                ));
+            }
             return Err("Der Tutor hat auch beim zweiten Versuch keinen Übungsplan geliefert. Bitte erneut vorbereiten.".into());
         }
     }
-    let plan = uebung::plan_fuer(vault, wunsch, &antwort.text).map_err(|e| e.to_string())?;
+    let plan = uebung::plan_fuer(vault, wunsch, &antwort.text).map_err(|e| {
+        if let Some(g) = grund.as_deref() {
+            lern_core::applog::schreibe(vault, "Übung vorbereiten", g);
+            format!("{e} ({g})")
+        } else {
+            e.to_string()
+        }
+    })?;
     Ok((antwort, plan))
 }
 
@@ -531,12 +547,15 @@ mod tests {
                     karten: vec![],
                     vorhaben: vec![],
                     meldung: lern_core::modellmeldung::melde("", "", None),
+                    stop_grund: Some("stop_reason: max_tokens; 2 Runden".into()),
                 }))
             })
             .await;
             assert!(texte.borrow_mut().next().is_none());
             if zweite.trim().is_empty() {
-                assert!(ergebnis.unwrap_err().contains("zweiten Versuch"));
+                let err = ergebnis.unwrap_err();
+                assert!(err.contains("zweiten Versuch"), "{err}");
+                assert!(err.contains("max_tokens"), "{err}");
             } else {
                 let (_, plan) = ergebnis.unwrap();
                 assert_eq!(plan.schritte.len(), 1);
