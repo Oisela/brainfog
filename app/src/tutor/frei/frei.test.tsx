@@ -266,6 +266,71 @@ describe("Frei fragen", () => {
     chat.setze({ spielt: null });
   });
 
+  it("gibt angehalten nach zwei aufeinanderfolgenden Zwischenfragen frei und lässt überholten Lauf nicht die neue leseUhr löschen", async () => {
+    chat.setze({ spielt: { brett: "B1", block: "BL1", kachel: "R1" }, angehalten: false });
+    let beendeErste!: () => void;
+    const s = new FreiSteuerung(
+      api({
+        frage: (f) => {
+          if (f === "Frage 1") {
+            return new Promise((ja) => {
+              beendeErste = () => ja({ text: "Antwort 1.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+            });
+          }
+          return Promise.resolve({ text: "Antwort 2.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+        },
+      }),
+    );
+    await s.lade();
+    try {
+      const erste = s.frage("Frage 1", KONTEXT);
+      await tick();
+      expect(chat.zustand().angehalten).toBe(true);
+
+      // Second question starts while first is still running and finishes first, arming leseUhr.
+      vi.useFakeTimers();
+      const zweite = s.frage("Frage 2", KONTEXT);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await zweite).toBe(true);
+      expect(chat.zustand().angehalten).toBe(true);
+
+      // Superseded first question settles AFTER second question armed leseUhr: must not clear second's timer.
+      beendeErste();
+      expect(await erste).toBe(true);
+      expect(chat.zustand().angehalten).toBe(true);
+
+      // Second question's reading timer still fires and resumes playback.
+      vi.advanceTimersByTime(lesezeit("Antwort 2.", 1));
+      expect(chat.zustand().angehalten).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      chat.setze({ spielt: null, angehalten: false });
+    }
+  });
+
+  it("hebt eine manuelle Pause (gestoppt) nach Ablauf der lesezeit nicht auf", async () => {
+    chat.setze({ spielt: { brett: "B1", block: "BL1", kachel: "R1" }, angehalten: false });
+    const s = new FreiSteuerung(
+      api({
+        frage: async () => ({ text: "Kurze Antwort.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+      }),
+    );
+    await s.lade();
+    try {
+      vi.useFakeTimers();
+      const p = s.frage("Zwischenfrage", KONTEXT);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await p).toBe(true);
+      // User manually stops during reading pause.
+      s.gestoppt = s.runde();
+      vi.advanceTimersByTime(lesezeit("Kurze Antwort.", 1) + 10);
+      expect(chat.zustand().angehalten).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      chat.setze({ spielt: null, angehalten: false });
+    }
+  });
+
   it("schreibt erst beim Klick, und nur per ID", async () => {
     const ausfuehren = vi.fn(async () => {});
     const s = new FreiSteuerung(
