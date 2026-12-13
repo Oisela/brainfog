@@ -593,7 +593,18 @@ impl Werkzeuge {
                 self.thema_im_fach(doc, text, datei, regeln::FRONTMATTER, &mut m);
                 return m;
             }
-            Art::Pruefung => return self.pruefung_meldungen(text, datei, modus),
+            Art::Pruefung | Art::KiProbe => {
+                let mut m = self.pruefung_meldungen(text, datei, modus);
+                if art == Art::KiProbe && doc.get_str("art") != Some("ki_probe") {
+                    m.push(Meldung::fehler(
+                        datei,
+                        kopf_zeile(text, "art").or(Some(1)),
+                        "Eine KI-Probeprüfung braucht `art: ki_probe`",
+                        regeln::PRUEFUNG_KI,
+                    ));
+                }
+                return m;
+            }
             _ => Vec::new(),
         };
         kopf_meldungen(art, doc, text, datei, &mut m);

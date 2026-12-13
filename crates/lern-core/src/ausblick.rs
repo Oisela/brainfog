@@ -497,7 +497,13 @@ pub fn lage_mit(
 ) -> Result<Lage> {
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
-    let (pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    let (mut pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    if pruefungen.iter().any(|p| p.unberuehrt) {
+        let zurueck = crate::steuerung::zurueckgehaltene_pruefungen(vault)?;
+        for p in &mut pruefungen {
+            p.unberuehrt = zurueck.contains(&p.id);
+        }
+    }
     let doc = frontmatter::read(&dir.join("fach.md"))?;
     let massstab = Massstab::aus_fach(&doc, heute);
     let themen = uebersicht::faecher(vault, heute)?
@@ -821,5 +827,59 @@ mod tests {
         p.dauer_min = Some(120);
         let ki = pruefung("ki_probe", None, &[("A", 500.0)], false);
         assert_eq!(vorgabe(&[p, ki]), (120, 40));
+    }
+
+    #[test]
+    fn handed_in_mock_exam_unlocks_ausblick_and_abdeckung() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap();
+        let thema = objekte::create(&v, Typ::Thema, "Linsen", Some(fach_id))
+            .unwrap()
+            .id()
+            .unwrap();
+        let pruef_dir = fach.path.parent().unwrap().join("pruefungen");
+        std::fs::create_dir_all(&pruef_dir).unwrap();
+        let p_id = Id::new();
+        std::fs::write(
+            pruef_dir.join(format!("{p_id}-klausur.md")),
+            format!(
+                "---\nid: {p_id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\ndatum: 2025-06-01\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  themen: [{thema}]\n---\n"
+            ),
+        )
+        .unwrap();
+        let heute = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        assert!(lage(&v, &fach_id.to_string(), heute, None)
+            .unwrap()
+            .ausblick
+            .is_none());
+        assert_eq!(
+            crate::abdeckung::abdeckung(&v, &fach_id.to_string(), heute)
+                .unwrap()
+                .pruefungen,
+            0
+        );
+
+        let probe = Id::new().to_string();
+        for ev in [
+            serde_json::json!({"art": "probe_start", "probe": probe, "pruefung": p_id.to_string(), "limit_min": 60, "t": "2026-01-01T10:00:00+01:00"}),
+            serde_json::json!({"art": "probe_abgabe", "probe": probe, "t": "2026-01-01T11:00:00+01:00"}),
+        ] {
+            crate::log::append(&v.path("sitzungen"), "pc", ev.as_object().cloned().unwrap())
+                .unwrap();
+        }
+        let danach = lage(&v, &fach_id.to_string(), heute, None)
+            .unwrap()
+            .ausblick
+            .unwrap();
+        assert_eq!(danach.pruefungen, 1);
+        assert_eq!(
+            crate::abdeckung::abdeckung(&v, &fach_id.to_string(), heute)
+                .unwrap()
+                .pruefungen,
+            1
+        );
     }
 }

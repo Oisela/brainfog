@@ -282,3 +282,28 @@ fn parts_alike_are_that_else_begun() {
     assert_eq!(gemeinsam(&[Sitzt, Sitzt]), Sitzt);
     assert_eq!(gemeinsam(&[Offen, Sitzt]), Laeuft);
 }
+
+#[test]
+fn a_covered_lesson_hides_status_role_and_duration() {
+    let f = fix();
+    let l = f.lektion(
+        "Geheimaufgabe",
+        &format!("thema: {}\nrolle: altaufgabe\ndauer_min: 15\n", f.thema),
+    );
+    let p = Id::new();
+    fs::create_dir_all(f.ordner.join("pruefungen")).unwrap();
+    fs::write(
+        f.ordner.join("pruefungen").join(format!("{p}-p.md")),
+        format!(
+            "---\nid: {p}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\nunberuehrt: true\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {l}\n---\n"
+        ),
+    )
+    .unwrap();
+    let d = &f.regal(Some(&f.thema)).lernpfade[0];
+    assert!(d.verdeckt);
+    assert_eq!(d.titel, "");
+    assert_eq!(d.stand, None);
+    assert_eq!(d.rolle, None);
+    assert_eq!(d.dauer_min, None);
+}

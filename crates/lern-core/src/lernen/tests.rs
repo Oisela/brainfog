@@ -1111,3 +1111,27 @@ fn a_task_of_an_exam_kept_back_is_listed_without_its_title() {
     assert_eq!(l.titel, VERDECKT_TITEL);
     assert_eq!(l.id, LEKTION);
 }
+
+#[test]
+fn starting_a_task_of_an_exam_kept_back_is_refused() {
+    let (_d, vault) = vault();
+    let ordner = vault.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    let p = Id::new();
+    std::fs::write(
+        ordner.join(format!("{p}-p.md")),
+        format!(
+            "---\nid: {p}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\nunberuehrt: true\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {LEKTION}\n---\n"
+        ),
+    )
+    .unwrap();
+    let id: Id = LEKTION.parse().unwrap();
+    let err = Lernsitzung::starte(&vault, id, None, s(0)).err().unwrap();
+    assert!(
+        err.to_string().contains("zurückgehaltenen Prüfung"),
+        "{err}"
+    );
+    assert!(Lernsitzung::starte_sprung(&vault, id, "s-ansatz", s(0)).is_err());
+    assert!(sitzungs_log(&vault).is_empty());
+}

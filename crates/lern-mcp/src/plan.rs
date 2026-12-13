@@ -115,27 +115,26 @@ impl Werkzeuge {
             nachher,
         };
         self.schreiben_frei(w)?;
+        let _sperre = self.sperre(w)?;
+        let fehler_: Vec<String> = plan::pruefe_plan(Some(&self.vault), &eingabe.nachher)
+            .into_iter()
+            .filter(|b| b.schwere == Schwere::Fehler)
+            .map(|b| b.text)
+            .collect();
+        if !fehler_.is_empty() {
+            return Err(fehler(fehler_.join(" ")));
+        }
+        let vorher = plan::lesen(&self.vault, eingabe.nachher.id).map_err(fehler)?;
+        if vorher.as_ref() == Some(&eingabe.nachher) {
+            return Err("Fehler: Der Vorschlag ändert nichts am Plan.".into());
+        }
         if w.trocken {
-            // The checks of `plan::vorschlagen` without the log line.
-            let fehler_: Vec<String> = plan::pruefe_plan(Some(&self.vault), &eingabe.nachher)
-                .into_iter()
-                .filter(|b| b.schwere == Schwere::Fehler)
-                .map(|b| b.text)
-                .collect();
-            if !fehler_.is_empty() {
-                return Err(fehler(fehler_.join(" ")));
-            }
-            let vorher = plan::lesen(&self.vault, eingabe.nachher.id).map_err(fehler)?;
-            if vorher.as_ref() == Some(&eingabe.nachher) {
-                return Err("Fehler: Der Vorschlag ändert nichts am Plan.".into());
-            }
             return pretty(&json!({
                 "gespeichert": false,
                 "trocken": true,
                 "vergleich": plan::vergleichen(vorher.as_ref(), &eingabe.nachher),
             }));
         }
-        let _sperre = self.sperre(w)?;
         let spur = SpurNeu {
             werkzeug: "plan_vorschlagen".into(),
             aktion: "neu".into(),
@@ -177,6 +176,9 @@ impl Werkzeuge {
                 "Fehler: Ein To-do hat höchstens {} Zeichen.",
                 todo::MAX_TEXT_ZEICHEN
             ));
+        }
+        if let Some(fid) = fach {
+            self.fach(&fid.to_string())?;
         }
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
@@ -622,5 +624,29 @@ mod tests {
         assert_eq!(offen[0].vor.as_deref(), Some("2026-12-01"));
         // Nothing was reset.
         assert!(zuruecksetzen::liste(w.vault()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejected_plan_todo_and_noop_archive_leave_no_trail_entry() {
+        let (_d, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        lern_core::bruecke::schreiben_setzen(w.vault(), true).unwrap();
+
+        // Invalid plan (Tuesday instead of Monday)
+        let bad_plan = json!({"plan": {"titel": "P", "wochen": [{"ab": "2026-12-08", "tage": {}, "faecher": []}]}});
+        assert!(w.plan_vorschlagen(&bad_plan, &bruecke()).is_err());
+
+        // Unknown subject in todo_anlegen
+        let bad_todo = json!({"text": "Blatt", "fach": "01M61H2E0000000000000000ZZ"});
+        assert!(w.todo_anlegen(&bad_todo, &bruecke()).is_err());
+
+        // No-op archive (nothing to unarchive)
+        let noop = json!({"fach": FACH, "archiviert": false});
+        let out = parse(&w.lektionen_archivieren(&noop, &bruecke()).unwrap());
+        assert_eq!(out["gespeichert"], false);
+
+        assert!(lern_core::bruecke::spur_lesen(w.vault(), 50)
+            .unwrap()
+            .is_empty());
     }
 }

@@ -4958,6 +4958,56 @@ fn uebung_aufdecken_and_weiter_stop_at_section_boundary_for_same_layer() {
 }
 
 #[test]
+fn blatt_aus_text_and_im_chat_respect_unberuehrt_pdfs_and_tutor_read_lock() {
+    let (_d, drive, v, _blatt) = vault();
+    // 1. unberuehrt PDF lock: a held-back exam PDF must not be found or started.
+    let fach_id = Id::new();
+    let fach_dir = v.path("faecher").join(format!("{fach_id}-physik"));
+    let pruef_dir = fach_dir.join("pruefungen");
+    std::fs::create_dir_all(&pruef_dir).unwrap();
+    std::fs::write(
+        fach_dir.join("fach.md"),
+        format!("---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Physik\n---\n"),
+    )
+    .unwrap();
+    let dv = dateien::vaults(&v).unwrap()[0].id;
+    let pdf = drive.path().join("StatPhys/Blatt_9.pdf");
+    std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4\n").unwrap();
+    dateien::einlesen(&v, dv).unwrap();
+    assert_eq!(
+        blatt_aus_text(&v, Some("StatPhys"), "Blatt 9")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    std::fs::write(
+        pruef_dir.join("klausur.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: Blatt_9.pdf\nteilaufgaben: []\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    assert!(blatt_aus_text(&v, Some("StatPhys"), "Blatt 9")
+        .unwrap()
+        .is_empty());
+    assert!(im_chat(&v, Some("StatPhys"), "Blatt 9", false, um()).is_err());
+
+    // 2. Tutor read lock on folder blocks files even if the file on disk is missing/unresolvable.
+    let privat = drive.path().join("StatPhys/Privat/Blatt_8.pdf");
+    std::fs::create_dir_all(privat.parent().unwrap()).unwrap();
+    std::fs::write(&privat, b"%PDF-1.4\n").unwrap();
+    dateien::einlesen(&v, dv).unwrap();
+    dateien::schalter_setzen(&v, dv, "StatPhys/Privat", dateien::Schalter::Lesen, false).unwrap();
+    assert!(blatt_aus_text(&v, Some("StatPhys"), "Blatt 8")
+        .unwrap()
+        .is_empty());
+    assert!(im_chat(&v, Some("StatPhys"), "Blatt 8", false, um()).is_err());
+}
+
+#[test]
 fn missing_keys_in_log_events_do_not_panic() {
     let (_d, _dr, v, blatt) = vault();
     let b = begonnen(&v, &wunsch(&blatt, false, false));

@@ -180,7 +180,13 @@ pub fn abdeckung(vault: &Vault, fach_id: &str, heute: NaiveDate) -> Result<Abdec
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let plan = leseplan::lies(vault, fach_id)?;
-    let (pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    let (mut pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    if pruefungen.iter().any(|p| p.unberuehrt) {
+        let zurueck = crate::steuerung::zurueckgehaltene_pruefungen(vault)?;
+        for p in &mut pruefungen {
+            p.unberuehrt = zurueck.contains(&p.id);
+        }
+    }
     let themen: Vec<ThemaZeile> = uebersicht::faecher(vault, heute)?
         .faecher
         .into_iter()
