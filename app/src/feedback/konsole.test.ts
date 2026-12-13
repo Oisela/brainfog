@@ -106,6 +106,39 @@ describe("mitKonsolenfehlern", () => {
     expect(t).not.toContain("geheim");
     expect(t).not.toContain("ghp_");
   });
+
+  it("redacts profile folders with spaces and Windows paths in objects through the console buffer to feedback", () => {
+    merkeFehler(
+      formatiere([
+        "Lesefehler:",
+        "/Users/Max Mustermann/Dokumente/vault",
+        {
+          pfad: "C:\\Users\\Max Mustermann\\AppData\\Local\\vault",
+          home: "C:\\Users\\Anna Maria",
+        },
+      ]),
+      MITTAG,
+    );
+    const feedback = mitKonsolenfehlern("Problem beim Laden.", leseFehler());
+    expect(feedback).toContain("~/Dokumente/vault");
+    expect(feedback).toContain("AppData");
+    expect(feedback).not.toContain("Max");
+    expect(feedback).not.toContain("Mustermann");
+    expect(feedback).not.toContain("Anna");
+    expect(feedback).not.toContain("Maria");
+    expect(feedback).not.toContain("C:\\\\Users");
+  });
+
+  it("redacts full URLs containing apostrophes including trailing tokens", () => {
+    merkeFehler(
+      "Kalenderfehler: https://kalender.example/O'Neill/plan.ics?token=synth_secret_98765 fehlgeschlagen",
+      MITTAG,
+    );
+    const feedback = mitKonsolenfehlern("Kalender lädt nicht.", leseFehler());
+    expect(feedback).toContain("[Adresse]");
+    expect(feedback).not.toContain("O'Neill");
+    expect(feedback).not.toContain("synth_secret_98765");
+  });
 });
 
 describe("fangeKonsolenfehler", () => {

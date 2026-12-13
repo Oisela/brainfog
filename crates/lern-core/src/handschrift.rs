@@ -51,7 +51,7 @@ pub fn ordner(vault: &Vault) -> Result<PathBuf> {
             .find(|l| !l.is_empty())
             .map(PathBuf::from),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(io(&datei)(e)),
+        Err(e) => return Err(io(crate::pdf::pfad_anzeige(Some(vault), &datei))(e)),
     };
     Ok(zeile.unwrap_or_else(|| lokal.join(EINGANG)))
 }
@@ -69,13 +69,18 @@ pub fn bilder(ordner: &Path) -> Result<Vec<(PathBuf, SystemTime)>> {
     let eintraege = match std::fs::read_dir(ordner) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(io(ordner)(e)),
+        Err(e) => return Err(io(crate::pdf::pfad_anzeige(None, ordner))(e)),
     };
     let mut out = Vec::new();
     for e in eintraege.flatten() {
         let Ok(meta) = e.metadata() else { continue };
         if meta.is_file() && e.file_name().to_str().is_some_and(ist_bild) {
-            out.push((e.path(), meta.modified().map_err(io(e.path()))?));
+            let p = e.path();
+            out.push((
+                p.clone(),
+                meta.modified()
+                    .map_err(io(crate::pdf::pfad_anzeige(None, &p)))?,
+            ));
         }
     }
     out.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
@@ -114,7 +119,7 @@ pub fn schauen(
     let Some((neu_pfad, neu_t)) = bilder.last() else {
         return Err(Error::Rejected(format!(
             "Im Ordner {} liegt noch kein Bildschirmfoto (png, jpg).",
-            ordner_anzeige(vault, &ordner)
+            crate::pdf::pfad_anzeige(Some(vault), &ordner)
         )));
     };
     let basis = match neu_seit {
@@ -258,18 +263,6 @@ fn zuletzt_gesehen(vault: &Vault) -> Result<Option<String>> {
         .map(str::to_string))
 }
 
-fn ordner_anzeige(vault: &Vault, pfad: &Path) -> String {
-    if let Ok(rel) = pfad.strip_prefix(vault.root()) {
-        return rel.to_string_lossy().replace('\\', "/");
-    }
-    let name = dateiname(pfad);
-    if name.is_empty() {
-        "Handschrift-Ordner".into()
-    } else {
-        name
-    }
-}
-
 fn dateiname(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -291,14 +284,16 @@ fn uhrzeit(t: SystemTime, jetzt: DateTime<FixedOffset>) -> String {
 }
 
 fn lade(pfad: &Path) -> Result<GrayImage> {
-    let groesse = std::fs::metadata(pfad).map_err(io(pfad))?.len();
+    let groesse = std::fs::metadata(pfad)
+        .map_err(io(crate::pdf::pfad_anzeige(None, pfad)))?
+        .len();
     if groesse > MAX_BYTES as u64 {
         return Err(Error::Rejected(format!(
             "{} ist größer als 20 MB.",
             dateiname(pfad)
         )));
     }
-    let bytes = std::fs::read(pfad).map_err(io(pfad))?;
+    let bytes = std::fs::read(pfad).map_err(io(crate::pdf::pfad_anzeige(None, pfad)))?;
     dekodieren(&bytes).map_err(|e| Error::Rejected(format!("{}: {e}", dateiname(pfad))))
 }
 
@@ -739,5 +734,37 @@ mod tests {
         let kaputt = schauen(&vault, None, jetzt()).unwrap_err().to_string();
         assert!(kaputt.contains("kaputt.png"), "{kaputt}");
         assert!(!kaputt.contains(&extern_wurzel), "{kaputt}");
+
+        // Regular file configured as folder triggers an I/O error without leaking the full path.
+        let keine_dir = extern_root.path().join("keine-dir.txt");
+        std::fs::write(&keine_dir, b"x").unwrap();
+        std::fs::write(
+            dir.path().join(".lern/handschrift-ordner"),
+            keine_dir.display().to_string(),
+        )
+        .unwrap();
+        let lesefehler = schauen(&vault, None, jetzt()).unwrap_err().to_string();
+        assert!(lesefehler.contains("keine-dir.txt"), "{lesefehler}");
+        assert!(!lesefehler.contains(&extern_wurzel), "{lesefehler}");
+
+        // Image disappearing before read: I/O error names only the file, never the full path.
+        let weg = lade(&extern_dir.join("verschwunden.png"))
+            .unwrap_err()
+            .to_string();
+        assert!(weg.contains("verschwunden.png"), "{weg}");
+        assert!(!weg.contains(&extern_wurzel), "{weg}");
+
+        // Home directory as external folder: neutral `~`, never the account name.
+        std::fs::write(
+            dir.path().join(".lern/handschrift-ordner"),
+            "/home/geheimkonto-nicht-vorhanden",
+        )
+        .unwrap();
+        let leer_home = schauen(&vault, None, jetzt()).unwrap_err().to_string();
+        assert!(leer_home.contains("~"), "{leer_home}");
+        assert!(
+            !leer_home.contains("geheimkonto-nicht-vorhanden"),
+            "{leer_home}"
+        );
     }
 }

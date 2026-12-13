@@ -23,12 +23,15 @@ function uhrzeit(d: Date): string {
  */
 export function bereinige(text: string): string {
   return text
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[Adresse]")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"<>]+/gi, "[Adresse]")
     .replace(/\bBearer\s+[^\s"']+/gi, "Bearer [Schlüssel]")
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, "[Schlüssel]")
     .replace(/\b(?:sk-|xi-|AIza|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[Schlüssel]")
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[E-Mail]")
-    .replace(/(?:\/(?:home|Users)\/|\b[A-Za-z]:[/\\]Users[/\\])[^/\\\s"'<>]+/gi, "~");
+    .replace(
+      /(?:\/(?:home|Users)\/|\b[A-Za-z]:[/\\]Users[/\\])(?:[^/\\"'<>\r\n,;:=()[\]{}]*[^\s/\\"'<>\r\n,;:=()[\]{}](?=[/\\"'<>\r\n,;:=()[\]{}]|$)|[^/\\\s"'<>]+)/gi,
+      "~",
+    );
 }
 
 function kuerze(text: string): string {
@@ -72,7 +75,7 @@ export function formatiere(teile: readonly unknown[]): string {
       if (typeof t === "string") return t;
       if (t instanceof Error) return `${t.name}: ${t.message}`;
       try {
-        return JSON.stringify(t) ?? String(t);
+        return JSON.stringify(t, (_k, v) => (typeof v === "string" ? bereinige(v) : v)) ?? String(t);
       } catch {
         return String(t);
       }
