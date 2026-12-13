@@ -877,6 +877,21 @@ describe("Hans' bar", () => {
     expect(schild()).toBeNull();
   });
 
+  it("shows only one calm thinking indicator in the compact bar and side column, never duplicate 'denkt' (#2006)", async () => {
+    zustand = { ...LEER, stand: { ...STAND, abbrechbar: true }, frage: "Laufend", live: "" };
+    // Side column (unfolded): single badge in header, no duplicate status text below.
+    await zeige(null, "heute");
+    expect(box.querySelectorAll('[data-testid="hans-schild"]')).toHaveLength(1);
+    expect(box.querySelector(".hans-status-text")).toBeNull();
+    // Compact bottom bar (folded): single calm status text, no duplicate badge.
+    localStorage.setItem("lern.tutorSeite.heute", "unten");
+    await zeige(null, "heute");
+    const einklappen = box.querySelector<HTMLButtonElement>('button[title="Einklappen"]');
+    if (einklappen) await act(async () => einklappen.click());
+    expect(box.querySelector(".hans-status-text")?.textContent).toContain("Hans denkt nach");
+    expect(box.querySelector('[data-testid="hans-schild"]')).toBeNull();
+  });
+
   // L11 (feedback 2. 12.): in Dateien an answer read aloud had no board sentence, so pause stayed off.
   // VP1: it pauses the voice on its word instead of stopping it.
   it("pauses an answer read aloud in Dateien, and the board stays as it is", async () => {

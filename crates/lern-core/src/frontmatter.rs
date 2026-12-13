@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_yaml::{Mapping, Value};
@@ -98,6 +100,33 @@ pub fn read(path: &Path) -> Result<Document> {
     })
 }
 
+/// Reads only the YAML frontmatter of `path` and stops at the closing `---` without reading the
+/// body (#1997: avoids loading large HTML/SVG bodies when listing tafeln).
+pub fn read_meta(path: &Path) -> Result<Document> {
+    let file = File::open(path).map_err(io(path))?;
+    let mut reader = BufReader::new(file);
+    let mut first = String::new();
+    if reader.read_line(&mut first).map_err(io(path))? == 0 {
+        return Ok(Document::default());
+    }
+    if first.strip_prefix('\u{feff}').unwrap_or(&first).trim_end() != "---" {
+        return Ok(Document::default());
+    }
+    let mut kopf = first;
+    let mut line = String::new();
+    while reader.read_line(&mut line).map_err(io(path))? > 0 {
+        kopf.push_str(&line);
+        if line.trim_end() == "---" {
+            break;
+        }
+        line.clear();
+    }
+    parse(&kopf).map_err(|message| Error::Frontmatter {
+        path: path.to_path_buf(),
+        message,
+    })
+}
+
 pub fn write(path: &Path, doc: &Document) -> Result<()> {
     write_atomic(path, doc.render().as_bytes())
 }
@@ -182,5 +211,9 @@ mod tests {
         assert_eq!(back.id(), Some(id));
         assert_eq!(back.get_str("typ"), Some("notiz"));
         assert_eq!(back.meta.get("schema").and_then(Value::as_u64), Some(1));
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.id(), Some(id));
+        assert_eq!(meta.get_str("titel"), Some("Erste Notiz"));
+        assert!(meta.body.is_empty());
     }
 }

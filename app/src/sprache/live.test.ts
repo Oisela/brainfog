@@ -322,4 +322,65 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     vi.advanceTimersByTime(5000);
     expect(api.gesprochen).toEqual([]);
   });
+
+  it("waits more than 2.5s and plays at most one filler per running turn (#1997)", async () => {
+    expect(QUITTUNG_NACH_MS).toBeGreaterThan(2500);
+    vi.useFakeTimers();
+    const api = attrappe();
+    let denkt = false;
+    const gesendet: string[] = [];
+    const live = neuerLive(
+      api,
+      (t) => {
+        gesendet.push(t);
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      () => () => {},
+    );
+    await live.ein();
+    api.hoert({ art: "gehoert", text: "Erklär mir den Oszillator." });
+    vi.advanceTimersByTime(2500);
+    expect(api.gesprochen).toEqual([]);
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS - 2500);
+    expect(api.gesprochen).toHaveLength(1);
+    // A brief hesitation while thinking must neither abort nor trigger a second filler.
+    api.hoert({ art: "beginnt", text: "Äh.", pegel_db: -31 });
+    api.hoert({ art: "gehoert", text: "Äh." });
+    api.hoert({ art: "beginnt", text: "Nee.", pegel_db: -31 });
+    api.hoert({ art: "gehoert", text: "Nee." });
+    vi.advanceTimersByTime(5000);
+    expect(gesendet).toEqual(["Erklär mir den Oszillator."]);
+    expect(api.gesprochen).toHaveLength(1);
+  });
+
+  it("queues a substantive follow-up until the running turn finishes instead of aborting it (#1997)", async () => {
+    const api = attrappe();
+    let denkt = false;
+    const hoerer = new Set<() => void>();
+    const gesendet: string[] = [];
+    const live = neuerLive(
+      api,
+      (t) => {
+        gesendet.push(t);
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      (f) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+    );
+    await live.ein();
+    api.hoert({ art: "gehoert", text: "Was ist ein Eigenzustand?" });
+    expect(gesendet).toEqual(["Was ist ein Eigenzustand?"]);
+    api.hoert({ art: "gehoert", text: "Und zeig bitte ein Beispiel." });
+    expect(gesendet).toEqual(["Was ist ein Eigenzustand?"]);
+    // Previous turn finishes -> queued follow-up flushes automatically.
+    denkt = false;
+    for (const f of hoerer) f();
+    expect(gesendet).toEqual(["Was ist ein Eigenzustand?", "Und zeig bitte ein Beispiel."]);
+  });
 });

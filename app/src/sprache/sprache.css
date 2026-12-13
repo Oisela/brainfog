@@ -15,11 +15,14 @@
   padding: 0;
 }
 .diktat-knopf[data-phase="hoert"] {
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   border-color: var(--accent);
 }
 .diktat-knopf[data-phase="schreibt"] {
-  opacity: 0.6;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .diktat-vorschau {
   color: var(--ink);
@@ -115,11 +118,38 @@
   vertical-align: middle;
 }
 
-/* LI1: live mode on is filled with the accent and carries a pulsing dot (feedback 5. 12.). */
+/* LI1 & #1994: live mode states are unmistakable at a glance (color + form + text label). */
 button.tutor-symbol.live-knopf[aria-pressed="true"] {
   position: relative;
   background: var(--accent);
   color: var(--on-accent);
+  border-color: var(--accent);
+}
+button.tutor-symbol.live-knopf[data-live-zustand="nimmt_auf"] {
+  background: var(--bad);
+  color: var(--on-accent);
+  border-color: var(--bad);
+}
+button.tutor-symbol.live-knopf[data-live-zustand="pausiert"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px dashed var(--accent);
+}
+button.tutor-symbol.live-knopf[data-live-zustand="verarbeitet"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+.live-status-etikett {
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.live-status-etikett.z-nimmt_auf {
+  color: var(--bad);
+}
+.live-status-etikett.z-pausiert {
+  color: var(--muted);
 }
 .live-punkt {
   position: absolute;

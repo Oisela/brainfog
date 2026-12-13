@@ -611,7 +611,7 @@ pub fn liste(vault: &Vault, thema: Option<&str>) -> Result<Vec<Tafel>> {
     let thema = thema.map(str::trim).filter(|t| !t.is_empty());
     let mut alle: Vec<Tafel> = unterordner(&vault.path(ORDNER))?
         .into_iter()
-        .filter_map(|o| Some(eintrag(&o, &lies_doc(&o).ok()?, vault)))
+        .filter_map(|o| Some(eintrag(&o, &lies_meta(&o).ok()?, vault)))
         .filter(|t| thema.is_none() || t.thema.as_deref() == thema)
         .collect();
     // ULIDs sort by time.
@@ -749,6 +749,17 @@ fn lies_doc(ordner: &Path) -> Result<Document> {
         )));
     }
     frontmatter::read(&datei)
+}
+
+/// Reads only the YAML frontmatter of `tafel.md` so `tafeln::liste` skips large HTML bodies (#1997).
+fn lies_meta(ordner: &Path) -> Result<Document> {
+    let datei = ordner.join(DATEI);
+    if !echte_datei(&datei) {
+        return Err(abgelehnt(format!(
+            "{DATEI} fehlt oder ist keine normale Datei."
+        )));
+    }
+    frontmatter::read_meta(&datei)
 }
 
 fn eintrag(ordner: &Path, doc: &Document, vault: &Vault) -> Tafel {

@@ -232,6 +232,11 @@ pub enum Meldung {
     },
     /// Words understood so far while he is still speaking (e.g. ElevenLabs Scribe).
     Teil { text: String },
+    /// Direct voice output (e.g. Gemini Live) is speaking, optionally with its transcript so far.
+    Spricht {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// His turn is over.
     Gehoert { text: String },
     /// It was no speech after all (noise, a cough): nothing to send.

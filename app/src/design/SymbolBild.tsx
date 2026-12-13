@@ -207,17 +207,19 @@ const FORMEN = {
       <path d="M15.8 9.6 10 15.4a3.6 3.6 0 0 1-5.1-5.1l6.2-6.2a2.4 2.4 0 0 1 3.4 3.4l-6.1 6.1a1.2 1.2 0 0 1-1.7-1.7l5.3-5.3" />
     </>
   ),
+  // Dictation: a single microphone on its stand.
   mikrofon: (
     <>
-      <rect x="7.5" y="3" width="5" height="9" rx="2.5" />
-      <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
+      <rect x="7.5" y="3" width="5" height="8.5" rx="2.5" />
+      <path d="M5 9.5a5 5 0 0 0 10 0M10 14.5v3M7.5 17.5h5" />
     </>
   ),
-  // A sender with waves: the live mode, he is heard all the time (design v0.6.5 `leiste/`).
+  // Live conversation: a microphone with sound waves, clearly distinct from single dictation (#1994).
   live: (
     <>
-      <circle cx="10" cy="10" r="1.3" />
-      <path d="M7 13a4.2 4.2 0 0 1 0-6M13 7a4.2 4.2 0 0 1 0 6M4.7 15.3a7.5 7.5 0 0 1 0-10.6M15.3 4.7a7.5 7.5 0 0 1 0 10.6" />
+      <rect x="5" y="4.5" width="4.4" height="7.5" rx="2.2" />
+      <path d="M3 9.5a4.2 4.2 0 0 0 8.4 0M7.2 13.7v2.8M5.4 16.5h3.6" />
+      <path d="M13.5 7.6a3.4 3.4 0 0 1 0 4.8M15.8 5.5a6.2 6.2 0 0 1 0 9" />
     </>
   ),
   // A card with sound waves: a round of cards by voice (Wiederholen, Tutor).

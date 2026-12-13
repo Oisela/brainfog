@@ -14,18 +14,42 @@ export const leiste = neueLeiste({ api: tauriLiveApi, live: liveModus, aufnahme:
 
 const useLive = () => useSyncExternalStore(liveModus.abonniere, liveModus.zustand, liveModus.zustand);
 
+export type LiveStatusArt = "aus" | "hoert" | "nimmt_auf" | "spricht" | "pausiert" | "verarbeitet";
+
+const LIVE_STATUS_TEXT: Record<Exclude<LiveStatusArt, "aus">, string> = {
+  hoert: "Live · Hört zu",
+  nimmt_auf: "Live · Nimmt auf",
+  spricht: "Live · Spricht",
+  pausiert: "Live · Pausiert",
+  verarbeitet: "Live · Verarbeitet",
+};
+
 /** Left of the field, after dictation: the live mode (design v0.6.5 `leiste/`, only a symbol). */
 export function LiveKnopf({ bereit }: { bereit: boolean }) {
   const live = useLive();
   const diktat = useAufnahme(sprachAufnahme).phase !== "ruhe";
+  const stimme = useSyncExternalStore(chat.abonniere, () => chat.zustand().stimme, () => chat.zustand().stimme);
+  const leisteStand = useSyncExternalStore(leiste.abonniere, leiste.zustand, leiste.zustand);
   useEffect(() => leiste.zeige(), []);
   const weg = gemerkterGespraechsweg();
-  const name = live.an ? "Live-Modus beenden" : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
+  const zustand: LiveStatusArt = !live.an
+    ? "aus"
+    : leisteStand.pausiert
+      ? "pausiert"
+      : stimme === "nimmt_auf"
+        ? "nimmt_auf"
+        : stimme === "spricht"
+          ? "spricht"
+          : leisteStand.verarbeitet
+            ? "verarbeitet"
+            : "hoert";
+  const name = live.an ? `Live-Modus beenden (${LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]})` : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
   return (
     <>
       <button
         type="button"
         className="tutor-symbol live-knopf"
+        data-live-zustand={zustand}
         aria-label={name}
         title={name}
         aria-pressed={live.an}
@@ -38,7 +62,12 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         {live.an && <span className="live-punkt" aria-hidden="true" data-testid="live-punkt" />}
       </button>
       <Meldung>
-        {live.an && <MikrofonPegel />}
+        {live.an && (
+          <span className={`klein live-status-etikett z-${zustand}`} role="status" data-testid="live-status">
+            {LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]}
+          </span>
+        )}
+        {live.an && <MikrofonPegel stummErlaubt={stimme === "spricht" || leisteStand.pausiert} nurBisErstenTon />}
         {live.teil && (
           <span className="klein gedaempft diktat-vorschau" role="status" data-testid="live-vorschau">
             {live.teil}

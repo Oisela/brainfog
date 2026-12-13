@@ -6,8 +6,18 @@ import "./sprache.css";
  * A small level bar for a microphone that records (MP1): you see that sound arrives. When none
  * comes for about three seconds, a notice says so and leads to the choice of the device.
  */
-export function MikrofonPegel({ aktiv = true, lies }: { aktiv?: boolean; lies?: () => Promise<number> }) {
-  const { pegel, keinTon } = useMikrofonPegel(aktiv, lies);
+export function MikrofonPegel({
+  aktiv = true,
+  stummErlaubt = false,
+  nurBisErstenTon = false,
+  lies,
+}: {
+  aktiv?: boolean;
+  stummErlaubt?: boolean;
+  nurBisErstenTon?: boolean;
+  lies?: () => Promise<number>;
+}) {
+  const { pegel, keinTon } = useMikrofonPegel(aktiv, lies, Date.now, stummErlaubt, nurBisErstenTon);
   if (!aktiv) return null;
   const prozent = Math.round(Math.min(1, pegel) * 100);
   return (

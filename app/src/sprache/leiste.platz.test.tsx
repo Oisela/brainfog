@@ -11,7 +11,12 @@ import { liveModus, merkeGespraechsweg } from "./live";
 import { leiste, VorlesenPause } from "./LeisteKnoepfe";
 import "./leiste.platz";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}), Channel: class {} }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => {}),
+  Channel: class {
+    onmessage: ((m: unknown) => void) | null = null;
+  },
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,8 +98,72 @@ describe("the voice buttons in the tutor bar", () => {
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("true");
     // LI1: on, the button carries its pulsing dot; off, it is gone.
     expect(knopf(/^Live-Modus/).querySelector('[data-testid="live-punkt"]')).not.toBeNull();
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("hoert");
     expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
     expect(knopf(/^Vorlesen/).disabled).toBe(true);
+    // #1994: distinct visual states for listening, recording, speaking, paused.
+    act(() => chat.setze({ stimme: "nimmt_auf" }));
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("nimmt_auf");
+    act(() => chat.setze({ stimme: "spricht" }));
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("spricht");
+  });
+
+  it("shows Verarbeitet for a running lesson question via leiste.nimm", async () => {
+    let frage: string | null = null;
+    const hoerer = new Set<() => void>();
+    const lektion = {
+      zustand: () => ({ frage, live: null, stand: { verlauf: [] } }),
+      abonniere: (f: () => void) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+    };
+    const zurueck = leiste.nimm(lektion);
+    try {
+      zeige();
+      await act(async () => knopf(/^Live-Modus/).click());
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("hoert");
+
+      act(() => {
+        frage = "Was bedeutet der Eigenwert?";
+        for (const f of hoerer) f();
+      });
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("verarbeitet");
+      expect(box.querySelector('[data-testid="live-status"]')?.textContent).toBe("Live · Verarbeitet");
+    } finally {
+      act(() => zurueck());
+    }
+  });
+
+  it("shows Gemini Live turn states from input fragment through speaking to audio end", async () => {
+    merkeGespraechsweg("gemini_live");
+    try {
+      zeige();
+      await act(async () => knopf(/^Live-Modus/).click());
+      const startCall = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "gemini_live_start");
+      const kanal = (startCall?.[1] as { kanal: { onmessage: (m: unknown) => void } }).kanal;
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("hoert");
+
+      act(() => {
+        kanal.onmessage({ art: "beginnt", ausloeser: "gemini", text: "Was ist", pegel_db: 0 });
+        kanal.onmessage({ art: "teil", text: "Was ist Spin?" });
+      });
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("nimmt_auf");
+      expect(box.querySelector('[data-testid="live-status"]')?.textContent).toBe("Live · Nimmt auf");
+
+      act(() => {
+        kanal.onmessage({ art: "spricht" });
+        kanal.onmessage({ art: "spricht", text: "Der Spin ist der Eigendrehimpuls." });
+      });
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("spricht");
+      expect(box.querySelector('[data-testid="live-status"]')?.textContent).toBe("Live · Spricht");
+
+      act(() => kanal.onmessage({ art: "nichts" }));
+      expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("hoert");
+      expect(box.querySelector('[data-testid="live-status"]')?.textContent).toBe("Live · Hört zu");
+    } finally {
+      merkeGespraechsweg("kette");
+    }
   });
 });
 
