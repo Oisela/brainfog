@@ -1443,6 +1443,7 @@ function aufgabenAusVault(
  */
 export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
+  const aktBrettMeta = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.meta, tutorBrett.meta);
   const brettId = aktBrett?.brett ?? stand.brettId ?? null;
   const hatEchtesBrett = Boolean(brettId);
   const plan = usePlanStand(brettId);
@@ -1728,6 +1729,23 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     () => theorieAusPlan(plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel, tafelTitel),
     [plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel, tafelTitel],
   );
+  const theorieZuerst = useMemo(() => {
+    if (aktBrett?.brett === brettId && aktBrettMeta?.theorieZuerst === true) return true;
+    for (let i = brettVerlauf.length - 1; i >= 0; i--) {
+      const ev = brettVerlauf[i];
+      if (ev.art !== "wb_plan") continue;
+      if (plan?.plan && ev.plan && ev.plan !== plan.plan) continue;
+      return ev.theorie_zuerst === true;
+    }
+    return false;
+  }, [aktBrett?.brett, brettId, aktBrettMeta?.theorieZuerst, brettVerlauf, plan?.plan]);
+  const hatTheorie = !hatEchtesBrett || theorieZuerst || uebungTheorie.some((k) => k.id !== "plan-th-anfordern");
+  // #1985: once the board is loaded, never leave an exercise without theory stuck on hidden column 0.
+  useEffect(() => {
+    if (stand.modus !== "uebung" || hatTheorie || stand.aufgabeIdx !== 0) return;
+    if (hatEchtesBrett && brettStand?.id !== brettId) return;
+    strukturBus.setzeAufgabe(1);
+  }, [stand.modus, hatTheorie, stand.aufgabeIdx, hatEchtesBrett, brettStand?.id, brettId]);
   const uebungAufgaben = useMemo(
     () => aufgabenAusVault(vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel),
     [vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel],
@@ -2850,8 +2868,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     );
   }
 
-  // modus === "uebung": 2 Spalten — Spalte 1 = Theorie (wie Lektion), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
-  const istTheorieSpalte = stand.aufgabeIdx === 0;
+  // modus === "uebung": Spalte 1 = Theorie (nur wenn gewählt/vorhanden), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
+  const istTheorieSpalte = hatTheorie && stand.aufgabeIdx === 0;
   const uebKacheln = istTheorieSpalte
     ? uebungTheorie.map((k) => ({ id: k.id, titel: k.titel, fertig: false }))
     : uebungAufgaben.map((a) => ({
@@ -2881,54 +2899,60 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   return (
     <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="uebung" aria-label="Strukturierte Übung">
       {hatEchtesBrett && <ProbeLaeufer beiAntwort={() => ladeRef.current?.()} />}
-      {/* Oben genau die 2 Spalten (1 · Theorie · 2 · Lösungsblatt) + Werkzeuge wie in der Lektion */}
+      {/* Oben die Spalten (1 · Theorie nur wenn gewählt/vorhanden + Lösungsblatt) + Werkzeuge wie in der Lektion */}
       <header className="sf-kopf">
         <div className="sf-kopf-links">
           <span className="sf-pille">Übung · {uebungKopfTitel}</span>
 
           <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Vorherige Spalte"
-              title="Spalte nach links (Theorie)"
-              disabled={istTheorieSpalte}
-              onClick={() => strukturBus.setzeAufgabe(0)}
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
-              aria-current={istTheorieSpalte ? "step" : undefined}
-              title="Spalte 1: Theorie (wie in der Lektion)"
-              onClick={() => strukturBus.setzeAufgabe(0)}
-            >
-              1 · Theorie
-            </button>
+            {hatTheorie && (
+              <>
+                <button
+                  type="button"
+                  className="sf-mini"
+                  aria-label="Vorherige Spalte"
+                  title="Spalte nach links (Theorie)"
+                  disabled={istTheorieSpalte}
+                  onClick={() => strukturBus.setzeAufgabe(0)}
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
+                  aria-current={istTheorieSpalte ? "step" : undefined}
+                  title="Spalte 1: Theorie (wie in der Lektion)"
+                  onClick={() => strukturBus.setzeAufgabe(0)}
+                >
+                  1 · Theorie
+                </button>
+              </>
+            )}
             <button
               type="button"
               className={`sf-tab${!istTheorieSpalte ? " aktiv" : ""}`}
               aria-current={!istTheorieSpalte ? "step" : undefined}
-              title={`Spalte 2: Lösungsblatt (${aufgabeKurzListe} — Stufe für Stufe)`}
+              title={`Spalte ${hatTheorie ? "2" : "1"}: Lösungsblatt (${aufgabeKurzListe} — Stufe für Stufe)`}
               onClick={() => strukturBus.setzeAufgabe(1)}
             >
-              2 · Lösungsblatt
+              {hatTheorie ? "2 · Lösungsblatt" : "Lösungsblatt"}
             </button>
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Nächste Spalte"
-              title="Spalte nach rechts (Lösungsblatt)"
-              disabled={!istTheorieSpalte}
-              onClick={() => strukturBus.setzeAufgabe(1)}
-            >
-              ›
-            </button>
+            {hatTheorie && (
+              <button
+                type="button"
+                className="sf-mini"
+                aria-label="Nächste Spalte"
+                title="Spalte nach rechts (Lösungsblatt)"
+                disabled={!istTheorieSpalte}
+                onClick={() => strukturBus.setzeAufgabe(1)}
+              >
+                ›
+              </button>
+            )}
             <strong className="sf-kapitel-name">
               {istTheorieSpalte
                 ? `1 · Theorie (${uebungTheorie.length} ${uebungTheorie.length === 1 ? "Kachel" : "Kacheln"})`
-                : `2 · Lösungsblatt (${aufgabeKurzListe})`}
+                : `${hatTheorie ? "2 · " : ""}Lösungsblatt (${aufgabeKurzListe})`}
             </strong>
           </nav>
         </div>
@@ -3135,10 +3159,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               <>
                 <div className="sf-kapitel-kopf">
                   <strong>
-                    Spalte 2 · Lösungsblatt ({aufgabeSpanne ? `Aufgabe ${aufgabeSpanne} · ` : ""}öffnet sich Stufe für Stufe)
+                    {hatTheorie ? "Spalte 2 · Lösungsblatt" : "Lösungsblatt"} ({aufgabeSpanne ? `Aufgabe ${aufgabeSpanne} · ` : ""}öffnet sich Stufe für Stufe)
                   </strong>
                   <span className="sf-meta">
-                    Spalte 2 / 2 · {uebungAufgaben[sicherUebIdx]?.kurz ?? uebungTitel} ({sicherUebIdx + 1} /{" "}
+                    {hatTheorie ? "Spalte 2 / 2 · " : ""}{uebungAufgaben[sicherUebIdx]?.kurz ?? uebungTitel} ({sicherUebIdx + 1} /{" "}
                     {uebungAufgaben.length})
                   </span>
                 </div>
@@ -3283,7 +3307,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 if (brettId) {
                                   void uebungFrage(brettId, "theorie").catch(() => {});
                                 }
-                                strukturBus.setzeAufgabe(0);
+                                if (hatTheorie) strukturBus.setzeAufgabe(0);
                               }}
                             >
                               Theorie
@@ -3385,13 +3409,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 </div>
 
                 <div className="sf-kapitel-fuss">
-                  <button
-                    type="button"
-                    className="sf-btn"
-                    onClick={() => strukturBus.setzeAufgabe(0)}
-                  >
-                    ← 1 · Theorie
-                  </button>
+                  {hatTheorie && (
+                    <button
+                      type="button"
+                      className="sf-btn"
+                      onClick={() => strukturBus.setzeAufgabe(0)}
+                    >
+                      ← 1 · Theorie
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="sf-btn primaer"
