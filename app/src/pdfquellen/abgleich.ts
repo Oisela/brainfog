@@ -56,8 +56,10 @@ export const textAbgleich = {
     setze({ laeuft: true, fertig: 0, gesamt: 0, fehler: null });
     try {
       const offen = await api.offen();
+      if (meine !== runde) return;
       setze({ gesamt: offen.length });
       const gescheitert: string[] = [];
+      let fertig = 0;
       for (const quelle of offen) {
         if (meine !== runde) return;
         let seiten: { seite: number; text: string }[] = [];
@@ -66,14 +68,17 @@ export const textAbgleich = {
         } catch {
           // A broken PDF is kept without text, so it is not tried again until it changes.
         }
+        if (meine !== runde) return;
         await api.ablegen(quelle, seiten).catch((e) => gescheitert.push(String(e)));
-        setze({ fertig: stand.fertig + 1 });
+        if (meine !== runde) return;
+        setze({ fertig: ++fertig });
         await new Promise((r) => setTimeout(r, PAUSE_MS));
       }
+      if (meine !== runde) return;
       const n = gescheitert.length;
       if (n > 0) setze({ fehler: `${n} ${n === 1 ? "PDF konnte" : "PDFs konnten"} nicht abgelegt werden: ${gescheitert[0]}` });
     } catch (e) {
-      setze({ fehler: String(e) });
+      if (meine === runde) setze({ fehler: String(e) });
     } finally {
       if (meine === runde) {
         setze({ laeuft: false });
