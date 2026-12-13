@@ -161,6 +161,24 @@ describe("voice feedback", () => {
     expect(t.entwurf()).toBeNull();
   });
 
+  it("ignores stoppe() while breche() is still awaiting api.abbruch()", async () => {
+    let abbruchFertig!: () => void;
+    const t = aufbau();
+    vi.mocked(t.api.abbruch).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          abbruchFertig = resolve;
+        }),
+    );
+    await t.sf.starte();
+    const p = t.sf.breche();
+    await t.sf.stoppe();
+    expect(t.api.stopp).not.toHaveBeenCalled();
+    abbruchFertig();
+    await p;
+    expect(t.sf.zustand().phase).toBe("ruhe");
+  });
+
   it("keeps a rescued draft if sending fails transiently", async () => {
     let versuche = 0;
     const gesendet: FeedbackSprache[] = [];

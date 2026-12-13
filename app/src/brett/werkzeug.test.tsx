@@ -229,6 +229,34 @@ describe("Eigene Zeile im Verlauf", () => {
     expect(werkzeug.eigeneZeile()).toBe(true);
     expect(werkzeug.eigeneZeile()).toBe(false);
   });
+
+  it("consumes a burst of own lines in one eigeneZeile() check so a later tutor event is not swallowed", () => {
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "E1" }] });
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "E2" }] });
+    expect(werkzeug.eigeneZeile()).toBe(true);
+    expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+
+  it("does not loop infinitely on a cycle in ersetzt and restores von_seite in gegenteil", async () => {
+    const geschrieben: unknown[] = [];
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "A" }], ersetzt: [["A", "B"], ["B", "A"]] });
+    await werkzeug.zurueck("B", async (e) => {
+      geschrieben.push(e);
+    });
+    expect(geschrieben).toHaveLength(1);
+
+    const g = gegenteil(
+      { art: "brett_aendere", wer: "ich", id: "V2", felder: { von_seite: "links" } },
+      {
+        ...STAND,
+        verbindungen: [{ id: "V2", von: "EIGEN", nach: KASTEN.id, von_seite: "oben", wer: "ich" }],
+      },
+      () => "X",
+    );
+    expect(g).toEqual({
+      zurueck: [{ art: "brett_aendere", wer: "ich", id: "V2", felder: { von_seite: "oben" } }],
+    });
+  });
 });
 
 describe("Zeigen", () => {

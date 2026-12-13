@@ -121,6 +121,15 @@ export function neueId(jetzt = Date.now()): string {
   return zeit + Array.from(zufall, (b) => CROCKFORD[b % 32]).join("");
 }
 
+const wacheKette = new WeakMap<BrettApi, Promise<void>>();
+function reiheWache(api: BrettApi, ziel: string | null): Promise<void> {
+  const naechste = (wacheKette.get(api) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => api.wache(ziel));
+  wacheKette.set(api, naechste);
+  return naechste;
+}
+
 /**
  * The state of board `id`, kept up to date while it is shown: a line appended by the tutor, a sync
  * or the app itself comes in through the shell's watch. The watch ends when `id` changes or the
@@ -139,14 +148,15 @@ export function useBrett(api: BrettApi, id: string): { stand: BrettStand | null;
       if (aus) return weg();
       hoeren = weg;
       // Watch first, then read: a line appended in between is in the read or comes as an event.
-      await api.wache(id);
+      await reiheWache(api, id);
+      if (aus) return;
       const s = await api.lesen(id);
       if (!aus) setStand(s);
     })().catch((e) => !aus && setFehler(String(e)));
     return () => {
       aus = true;
       hoeren?.();
-      void api.wache(null).catch(() => {});
+      void reiheWache(api, null).catch(() => {});
     };
   }, [api, id]);
   return { stand, fehler };

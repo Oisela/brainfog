@@ -17,6 +17,7 @@ import { Shell } from "./layout/Shell";
 import { TestvaultRahmen } from "./layout/TestvaultRahmen";
 import { TABS_KEY } from "./notizen/tabs";
 import { ZULETZT_KEY } from "./brett/pdf-leiste";
+import { allesSpeichern } from "./ansichten/notiz-offen";
 import { VaultContext } from "./vault";
 import { fehlerText, starteVault } from "./vaultStart";
 
@@ -108,6 +109,8 @@ export default function App() {
 
   async function oeffne(path: string) {
     try {
+      // Flush unsaved notes/PDFs into the current vault before switching the backend vault and reloading.
+      if (vault) await allesSpeichern().catch(() => {});
       const neu = await vaultOpen(path);
       schreib(LAST_VAULT_KEY, path);
       if (vault && neu.root !== vault.root) {

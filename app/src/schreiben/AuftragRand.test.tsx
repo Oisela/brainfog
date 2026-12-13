@@ -134,6 +134,24 @@ describe("Auftrag und Üben am Rand", () => {
     expect(ziel.querySelectorAll('[data-testid="auftrag-punkt-zeile"]')).toHaveLength(3);
   });
 
+  it("converts non-numeric or negative word limits to null instead of NaN", async () => {
+    await zeige(<AuftragAnlegen text="T3" stand={null} titelVon={(i) => i} onFertig={() => {}} />);
+    await setze(ziel.querySelector<HTMLInputElement>('[aria-label="Wörter von"]')!, "abc");
+    await setze(ziel.querySelector<HTMLInputElement>('[aria-label="Wörter bis"]')!, "-10");
+    await klick(knopf("Speichern"));
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("schreiben_auftrag_speichern", {
+      text: "T3",
+      inhalt: {
+        aufgabe: "",
+        punkte: [],
+        woerter_min: null,
+        woerter_max: null,
+        faellig: null,
+      },
+      stand: null,
+    });
+  });
+
   it("takes the points from another text, only for a text without an assignment", async () => {
     const fertig = vi.fn();
     await zeige(<AuftragAnlegen text="T2" stand={null} titelVon={(i) => `Text ${i}`} onFertig={fertig} />);

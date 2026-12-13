@@ -174,16 +174,16 @@ export function UebersichtsWhiteboard({
   }, [items]);
 
   // Persist user strokes, arrows, notes & tile positions across mode switches (e.g. "← Zurück in Lektion", #1693).
-  const loadedKeyRef = useRef(speicherKey);
+  const [standKey, setStandKey] = useState(speicherKey);
   useEffect(() => {
-    if (loadedKeyRef.current !== speicherKey) {
-      loadedKeyRef.current = speicherKey;
+    if (standKey !== speicherKey) {
       const gespeichert = strukturBus.wbStand(speicherKey);
       setPos(mergePos(items, gespeichert?.pos));
       setSpuren(gespeichert?.spuren ?? []);
       setPfeile(gespeichert?.pfeile ?? []);
       setNotizen(gespeichert?.notizen ?? []);
       setVerlauf([]);
+      setStandKey(speicherKey);
       return;
     }
     const hatInhalt =
@@ -195,22 +195,26 @@ export function UebersichtsWhiteboard({
         return p && (p.x !== it.x || p.y !== it.y);
       });
     strukturBus.setzeWbStand(speicherKey, hatInhalt ? { pos, spuren, pfeile, notizen } : null);
-  }, [speicherKey, items, pos, spuren, pfeile, notizen]);
+  }, [speicherKey, standKey, items, pos, spuren, pfeile, notizen]);
+
+  const verlaufRef = useRef(verlauf);
+  verlaufRef.current = verlauf;
 
   const merkeSnapshot = useCallback(() => {
     setVerlauf((v) => [...v.slice(-24), { pos: { ...pos }, spuren: [...spuren], pfeile: [...pfeile], notizen: [...notizen] }]);
   }, [pos, spuren, pfeile, notizen]);
 
   const rueckgaengig = useCallback(() => {
-    setVerlauf((v) => {
-      if (v.length === 0) return v;
-      const letzter = v[v.length - 1];
-      setPos(letzter.pos);
-      setSpuren(letzter.spuren);
-      setPfeile(letzter.pfeile);
-      setNotizen(letzter.notizen);
-      return v.slice(0, -1);
-    });
+    const v = verlaufRef.current;
+    if (v.length === 0) return;
+    const letzter = v[v.length - 1];
+    const rest = v.slice(0, -1);
+    verlaufRef.current = rest;
+    setVerlauf(rest);
+    setPos(letzter.pos);
+    setSpuren(letzter.spuren);
+    setPfeile(letzter.pfeile);
+    setNotizen(letzter.notizen);
   }, []);
 
   // Measure real DOM tile heights (world px) so auto-fit & edge routing handle tall solution columns (#1695).

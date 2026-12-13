@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../design/Dialog";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { DiktatKnopf } from "../../sprache/DiktatKnopf";
@@ -156,18 +156,37 @@ function Frage({
   );
 }
 
+interface MessenEntwurf {
+  modus: MessenModus;
+  antworten: Antworten;
+  feynmanText: string;
+  unterantworten: Record<string, string>;
+  pruefung: FeynmanPruefung | null;
+  gepruefterText: string;
+  g5Verbunden: boolean;
+}
+
+const entwuerfe = new Map<string, MessenEntwurf>();
+const entwurfKey = (o: OffeneMessung) => `${o.key}:${o.id}`;
+
 function Fenster({ o }: { o: OffeneMessung }) {
-  const [modus, setModus] = useState<MessenModus>("mc");
-  const [antworten, setAntworten] = useState<Antworten>({});
-  const [feynmanText, setFeynmanText] = useState("");
-  const [unterantworten, setUnterantworten] = useState<Record<string, string>>({});
-  const [pruefung, setPruefung] = useState<FeynmanPruefung | null>(null);
-  const [gepruefterText, setGepruefterText] = useState<string>("");
+  const eKey = entwurfKey(o);
+  const gespeichert = entwuerfe.get(eKey);
+  const [modus, setModus] = useState<MessenModus>(gespeichert?.modus ?? "mc");
+  const [antworten, setAntworten] = useState<Antworten>(gespeichert?.antworten ?? {});
+  const [feynmanText, setFeynmanText] = useState(gespeichert?.feynmanText ?? "");
+  const [unterantworten, setUnterantworten] = useState<Record<string, string>>(gespeichert?.unterantworten ?? {});
+  const [pruefung, setPruefung] = useState<FeynmanPruefung | null>(gespeichert?.pruefung ?? null);
+  const [gepruefterText, setGepruefterText] = useState<string>(gespeichert?.gepruefterText ?? "");
   const [prueft, setPrueft] = useState(false);
-  const [g5Verbunden, setG5Verbunden] = useState(false);
+  const [g5Verbunden, setG5Verbunden] = useState(gespeichert?.g5Verbunden ?? false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [sendet, setSendet] = useState(false);
   const feldRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    entwuerfe.set(eKey, { modus, antworten, feynmanText, unterantworten, pruefung, gepruefterText, g5Verbunden });
+  }, [eKey, modus, antworten, feynmanText, unterantworten, pruefung, gepruefterText, g5Verbunden]);
 
   const feynmanPunkte = useMemo(() => feynmanPunkteAus(o.messung.fragen), [o.messung.fragen]);
   const mcFertig = o.messung.fragen.length > 0 && o.messung.fragen.every((f) => beantwortet(f, antworten[f.id]));
@@ -446,6 +465,12 @@ function Fenster({ o }: { o: OffeneMessung }) {
 /** The window „Messen“ (NO7), over every page; only one at a time, the others wait under their marks. */
 export function MessenFenster() {
   const offene = useSyncExternalStore(messen.abonniere, messen.offene);
+  useEffect(() => {
+    const aktiv = new Set(offene.map(entwurfKey));
+    for (const k of entwuerfe.keys()) {
+      if (!aktiv.has(k)) entwuerfe.delete(k);
+    }
+  }, [offene]);
   const o = offene.find((x) => x.sichtbar);
   return o ? <Fenster key={o.key} o={o} /> : null;
 }

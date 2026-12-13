@@ -343,8 +343,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     lektionFenster.setzeKlein(true, schluessel);
   };
 
+  const startetRef = useRef(false);
+
   function abbrechen() {
     abgebrochen.current = true;
+    startetRef.current = false;
     if (schluessel) messen.weg(schluessel);
     if (id.current) {
       void vorbereitungApi.weg(id.current).catch(() => {});
@@ -357,6 +360,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   }
 
   async function los(wunsch: W) {
+    if (startetRef.current) return;
+    startetRef.current = true;
     setFehler(null);
     setWarnung(null);
     // A previous failed run is done; this Los starts a new one.
@@ -482,6 +487,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       if (!offen.current || abgebrochen.current || !aktuell()) return;
       setLauf(null);
       setFehler(vorbereitungFehler(String(e), was));
+    } finally {
+      if (aktuell()) startetRef.current = false;
     }
     void freiSteuerung.lade();
   }

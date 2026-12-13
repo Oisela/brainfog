@@ -97,6 +97,9 @@ function syncTakt() {
   }
 }
 
+let an: boolean | null = null;
+let manuellGesetzt = false;
+
 export const timerStore = {
   abonniere(f: () => void) {
     hoerer.add(f);
@@ -104,9 +107,12 @@ export const timerStore = {
       geladen = true;
       pomodoroLesen()
         .then((l) => {
-          setze({ ...stand, arbeitMin: l.arbeit_min, pauseMin: l.pause_min });
+          an = l.an ?? true;
+          if (!manuellGesetzt) setze({ ...stand, arbeitMin: l.arbeit_min, pauseMin: l.pause_min });
         })
-        .catch(() => {});
+        .catch(() => {
+          geladen = false;
+        });
     }
     return () => {
       hoerer.delete(f);
@@ -120,8 +126,11 @@ export const timerStore = {
   setzeLaengen(arbeitMin: number, pauseMin: number) {
     const a = Math.min(240, Math.max(1, Math.round(arbeitMin)));
     const p = Math.min(60, Math.max(1, Math.round(pauseMin)));
+    manuellGesetzt = true;
     setze({ ...stand, arbeitMin: a, pauseMin: p });
-    pomodoroSetzen({ an: true, arbeit_min: a, pause_min: p }).catch(() => {});
+    const schreibe = (aktuellAn: boolean) => pomodoroSetzen({ an: aktuellAn, arbeit_min: a, pause_min: p }).catch(() => {});
+    if (an !== null) void schreibe(an);
+    else void pomodoroLesen().then((l) => schreibe((an = l.an ?? true)), () => schreibe(true));
   },
   starte() {
     if (stand.status === "laeuft") return;
