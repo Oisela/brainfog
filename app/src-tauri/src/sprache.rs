@@ -580,7 +580,15 @@ async fn feedback_text(
         }
         return Ok(String::new());
     }
-    let (variante, ordner) = aktives_modell(app)?;
+    let (variante, ordner) = match aktives_modell(app) {
+        Ok(m) => m,
+        Err(e) => {
+            if freigeben {
+                *sperre(&cache) = None;
+            }
+            return Err(e);
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = sperre(&cache);
         let neu_laden = !matches!(slot.as_ref(), Some((v, o, _)) if *v == variante && *o == ordner);
@@ -658,6 +666,7 @@ pub async fn sprachfeedback_stopp() -> Result<String, String> {
 #[tauri::command]
 pub async fn sprachfeedback_abbruch(state: State<'_, SpracheState>) -> Result<(), String> {
     sperre(&state.feedback).take();
+    *sperre(&state.feedback_erkenner) = None;
     Ok(())
 }
 

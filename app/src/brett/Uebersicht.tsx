@@ -176,19 +176,32 @@ function UebersichtDialog({
   const offenerCortex = auf === undefined ? (liste?.find((w) => w.id === offenesId)?.cortex ?? null) : auf;
   useEffect(() => {
     let aus = false;
+    const offen: string[] = [];
     for (const r of sichtbar) {
       if (!anfrage && r.cortex !== offenerCortex) continue;
       for (const w of r.whiteboards) {
         if (geladen.current.has(w.id)) continue;
         geladen.current.add(w.id);
+        offen.push(w.id);
         api.lesen(w.id).then(
-          (s) => !aus && setStaende((alt) => ({ ...alt, [w.id]: s })),
-          () => {},
+          (s) => {
+            if (aus) {
+              geladen.current.delete(w.id);
+              return;
+            }
+            const i = offen.indexOf(w.id);
+            if (i >= 0) offen.splice(i, 1);
+            setStaende((alt) => ({ ...alt, [w.id]: s }));
+          },
+          () => {
+            geladen.current.delete(w.id);
+          },
         );
       }
     }
     return () => {
       aus = true;
+      for (const id of offen) geladen.current.delete(id);
     };
   }, [api, sichtbar, anfrage, offenerCortex]);
 

@@ -518,5 +518,28 @@ describe("Seite", () => {
       await zeit(800);
       expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "Nach Titel", "s-titel");
     });
+
+    it("refreshes title after autosave for H2 headings and plain first lines, but skips reload when only body changes", async () => {
+      api.notizSeiteLesen.mockResolvedValue({ ...SEITE, titel: "Ohne Titel", text: "" });
+      await zeige();
+      const gelesenNachStart = api.notizSeiteLesen.mock.calls.length;
+
+      // First non-empty line without `#` names the page in lern-core.
+      api.notizSeiteLesen.mockResolvedValueOnce({ ...SEITE, titel: "Erster Gedanke", text: "Erster Gedanke", stand: "s2" });
+      tippe("Erster Gedanke");
+      await zeit(800);
+      expect(api.notizSeiteLesen.mock.calls.length).toBe(gelesenNachStart + 1);
+
+      // Adding body text while first line stays unchanged does not re-read.
+      tippe("Erster Gedanke\n\nMehr Text im Absatz");
+      await zeit(800);
+      expect(api.notizSeiteLesen.mock.calls.length).toBe(gelesenNachStart + 1);
+
+      // Adding an H2 heading changes the title source and refreshes the title.
+      api.notizSeiteLesen.mockResolvedValueOnce({ ...SEITE, titel: "Abschnitt Zwei", text: "Erster Gedanke\n\n## Abschnitt Zwei", stand: "s3" });
+      tippe("Erster Gedanke\n\n## Abschnitt Zwei");
+      await zeit(800);
+      expect(api.notizSeiteLesen.mock.calls.length).toBe(gelesenNachStart + 2);
+    });
   });
 });
