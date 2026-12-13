@@ -813,6 +813,7 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
 pub async fn frage(
     app: &tauri::AppHandle,
     tutor: &TutorState,
+    abo: &Arc<AboState>,
     vault: Vault,
     daten: &Path,
     modell: &str,
@@ -829,8 +830,6 @@ pub async fn frage(
 ) -> Result<FreiErgebnis, String> {
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
-    // KW6: a build has its own `claude`, so the tutor's next question does not end it.
-    let abo = if bauen { &tutor.bau_abo } else { &tutor.abo };
     // Before anything else, so a click during the preparation still counts.
     abo.abgebrochen.store(false, Ordering::SeqCst);
     let modell = MODELLE

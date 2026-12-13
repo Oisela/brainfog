@@ -514,3 +514,55 @@ async fn turns_run_one_after_another() {
         .await
         .is_ok());
 }
+
+struct HaengenderTransport;
+
+impl Transport for HaengenderTransport {
+    fn modell(&self) -> &str {
+        "claude-opus-5-5"
+    }
+    fn max_tokens(&self) -> u32 {
+        16_000
+    }
+    fn sende(
+        &self,
+        _anfrage: &Anfrage,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl std::future::Future<Output = Result<Antwort, HttpFehler>> + Send {
+        text(&"x".repeat(40));
+        std::future::pending()
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_transport_call_closes_its_reservation() {
+    let (_d, v) = vault();
+    let mut kern = OhneLektion::default();
+    let prompt = ki::standard_prompt();
+    let mut out = String::new();
+    let mut zeigen = |s: &str| out.push_str(s);
+    let lauf = tutor_zug(
+        &HaengenderTransport,
+        &v,
+        &mut kern,
+        &prompt,
+        &[],
+        "Hilfe",
+        &mut zeigen,
+    );
+    tokio::select! {
+        biased;
+        _ = lauf => unreachable!("hängt"),
+        () = tokio::task::yield_now() => {}
+    }
+    let ereignisse = lern_core::log::read_all(&v.path("ausgaben"))
+        .unwrap()
+        .events;
+    assert_eq!(
+        ereignisse.len(),
+        2,
+        "Reservierung wurde beim Drop geschlossen"
+    );
+    assert_eq!(ereignisse[1]["zustand"], "fertig");
+    assert_eq!(ereignisse[1]["tokens_aus"], 10);
+}

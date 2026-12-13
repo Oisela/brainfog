@@ -86,7 +86,9 @@ fn setze_fach(
     write_atomic(&plan.path, plan.neu.as_bytes())?;
     // Changed exam details go into the log (0.8.20, `docs/format/fach.md`); the file wins if
     // logging fails, so a full disk never undoes an edit that was written.
-    let alt = frontmatter::parse(&plan.alt).map_err(invalid)?;
+    let Ok(alt) = frontmatter::parse(&plan.alt) else {
+        return Ok(());
+    };
     let Some(fach) = doc.id() else {
         return Ok(());
     };
@@ -95,10 +97,19 @@ fn setze_fach(
         if vorher == nachher {
             continue;
         }
-        if fachformat::ANGABEN.contains(feld) {
-            fachformat::angabe_protokollieren(vault, fach, feld, vorher, nachher, None)?;
+        let log_res = if fachformat::ANGABEN.contains(feld) {
+            fachformat::angabe_protokollieren(vault, fach, feld, vorher, nachher, None)
         } else if fachformat::SCHALTER.contains(feld) {
-            fachformat::schalter_protokollieren(vault, fach, None, feld, vorher, nachher, None)?;
+            fachformat::schalter_protokollieren(vault, fach, None, feld, vorher, nachher, None)
+        } else {
+            Ok(())
+        };
+        if let Err(err) = log_res {
+            crate::applog::schreibe(
+                vault,
+                "Fach-Log",
+                &format!("Änderung an `{feld}` ({fach}) nicht protokolliert: {err}"),
+            );
         }
     }
     Ok(())
@@ -1112,5 +1123,24 @@ mod tests {
         let vorher = [lies(&t1), lies(&t2), lies(&t4)];
         assert!(setze_kapitel_titel(&f.vault, "F1", 2, "Neu").is_err());
         assert_eq!([lies(&t1), lies(&t2), lies(&t4)], vorher);
+    }
+
+    #[test]
+    fn subject_edits_with_real_ulid_succeed_even_without_a_device_name() {
+        let f = fixture();
+        // No device name set: writing fach.md must still succeed even if logging fails.
+        let id = crate::Id::new().to_string();
+        let p = schreibe(
+            &f,
+            &format!("faecher/{id}-optik/fach.md"),
+            &format!("---\nid: {id}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        );
+        setze_pruefungsdatum(&f.vault, &id, Some(day("2027-02-01"))).unwrap();
+        setze_pruefer(&f.vault, &id, "Prof. Beispiel").unwrap();
+        setze_prio(&f.vault, &id, Some(Prio::Hoch)).unwrap();
+        let text = lies(&p);
+        assert!(text.contains("datum: 2027-02-01"));
+        assert!(text.contains("prof: Prof. Beispiel"));
+        assert!(text.contains("prio: hoch"));
     }
 }

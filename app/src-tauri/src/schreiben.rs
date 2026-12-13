@@ -44,6 +44,25 @@ pub struct SchreibState {
     saetze: Mutex<Findings>,
 }
 
+impl SchreibState {
+    /// Clears all vault-dependent caches while keeping the loaded word list intact.
+    pub fn leeren(&self) {
+        *self.urteile.lock().unwrap_or_else(|e| e.into_inner()) = (None, Verdicts::new());
+        self.ki_urteile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.ki_gefragt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.saetze
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
 /// What else decides a word or a sentence besides the list: the own words, what the AI said.
 #[derive(Default)]
 pub struct Zusatz<'a> {
@@ -1099,5 +1118,28 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("dan", "dann")]
         );
+    }
+
+    #[test]
+    fn schreib_state_leeren_entfernt_alle_vault_abhaengigen_caches_aber_behaelt_wortliste() {
+        let st = SchreibState::default();
+        st.urteile
+            .lock()
+            .unwrap()
+            .1
+            .insert("Foo".into(), "Bar".into());
+        st.ki_urteile
+            .lock()
+            .unwrap()
+            .insert("Foo".into(), "Foo".into());
+        st.ki_gefragt.lock().unwrap().insert("Foo".into());
+        st.saetze.lock().unwrap().insert("Satz.".into(), Vec::new());
+
+        st.leeren();
+
+        assert!(st.urteile.lock().unwrap().1.is_empty());
+        assert!(st.ki_urteile.lock().unwrap().is_empty());
+        assert!(st.ki_gefragt.lock().unwrap().is_empty());
+        assert!(st.saetze.lock().unwrap().is_empty());
     }
 }

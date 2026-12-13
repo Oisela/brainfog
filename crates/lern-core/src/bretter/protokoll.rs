@@ -1517,6 +1517,28 @@ fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
     })
 }
 
+const SPERRE_DATEI: &str = "sitzungen.lock";
+
+/// Cross-process write lock for `sitzungen/` (app and `lern-mcp`).
+pub(crate) fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join(SPERRE_DATEI);
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)
+}
+
+/// Like [`schreibe`], for callers already holding [`sperre`].
+pub(crate) fn schreibe_gesperrt(
+    vault: &Vault,
+    e: Event,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<PathBuf> {
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let e = fertig(vault, e, jetzt)?;
+    log::append(&vault.path(ORDNER), &geraet, e)
+}
+
 /// Checks one event and appends it to this device's log in `sitzungen/`; `t` and `geraet` are
 /// set here, and so are `cortex` (the whiteboard's, or the one a PDF lies in) and the `datei` of
 /// a PDF named by `quelle`, where there are such. Refused, with nothing appended: an unknown
@@ -1525,9 +1547,8 @@ fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
 /// a place on a tile that does not lie, an answer to a question never asked. Whether an answer
 /// is right decides the core from the question in the log, not the caller.
 pub fn schreibe(vault: &Vault, e: Event, jetzt: DateTime<FixedOffset>) -> Result<PathBuf> {
-    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
-    let e = fertig(vault, e, jetzt)?;
-    log::append(&vault.path(ORDNER), &geraet, e)
+    let _sperre = sperre(vault)?;
+    schreibe_gesperrt(vault, e, jetzt)
 }
 
 /// [`schreibe`] without writing: every check, gives the line as it would be appended.

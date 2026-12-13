@@ -381,6 +381,7 @@ pub async fn backup_wiederherstellen(
     tutor: State<'_, TutorState>,
     pfad: String,
 ) -> Result<Wiederhergestellt, String> {
+    crate::hintergrund_stoppen(&app);
     let w = wiederherstellen_in(&state, &stand_datei(&app)?, &backup_basis(&app)?, &pfad)?;
     // The exchanges belong to a lesson of the state before.
     tutor.vergiss();
