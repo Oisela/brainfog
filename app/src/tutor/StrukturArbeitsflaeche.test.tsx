@@ -1759,7 +1759,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
 
     await freiSteuerung.lade();
-    tutorBrett.setze({ art: "brett", brett: "B-1904", titel: "Blatt 5" });
+    tutorBrett.setze({ art: "brett", brett: "B-1904", titel: "Blatt 5" }, { ablauf: "uebung", theorieZuerst: true });
     await brettPlan.lies("B-1904");
     chat.setze({ weiter: { frei: true, titel: "Weiter", los: () => {} } });
 
@@ -2555,5 +2555,104 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(alert?.textContent).toBeTruthy();
     expect(alert?.textContent).not.toContain("[object Event]");
     expect(alert?.textContent).toMatch(/PDF-Export fehlgeschlagen/i);
+  });
+
+  it("blendet Tab 1 · Theorie und Spalten-Pfeile ohne Theorie aus und zeigt sie bei nachträglicher Theorie-Kachel oder theorie_zuerst (#1985)", async () => {
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1985",
+      titel: "Blatt 4",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Energieerhaltung ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1985-LB", ziel: "LB-1985", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    let verlauf: Array<Record<string, unknown>> = [
+      { art: "wb_plan", plan: "P-1985", ablauf: "uebung", theorie_zuerst: false, selbst: true },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1985",
+          titel: "Mechanik Blatt 4",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") return verlauf;
+      return null;
+    });
+
+    // 1) Reine Übung ohne Theorie (theorie_zuerst: false, keine Theorie-Kacheln) — auch bei aufgabeIdx: 0 landet Ansicht sauber auf Lösungsblatt
+    tutorBrett.setze({ art: "brett", brett: "B-1985", titel: "Mechanik Blatt 4" }, { ablauf: "uebung", theorieZuerst: false });
+    strukturBus.oeffne("uebung", { brettId: "B-1985", titel: "Mechanik Blatt 4", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navOhne = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navOhne).toBeTruthy();
+    expect(navOhne.textContent).not.toContain("1 · Theorie");
+    expect(navOhne.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navOhne.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(navOhne.querySelector('button[aria-current="step"]')?.textContent).toContain("Lösungsblatt");
+    expect(host.querySelector('[data-testid^="uebung-loesungsblatt-"]')).not.toBeNull();
+    expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+    // 2) Tutor legt später während der Übung doch eine Theorie-Kachel an -> Tab 1 · Theorie + Pfeile erscheinen automatisch
+    elemente = [
+      ...elemente,
+      { art: "brett_block", id: "K-1985-TH", block: "formel", titel: "Energieerhaltung", text: "$E = T + V$", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navMitKachel = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navMitKachel.textContent).toContain("1 · Theorie");
+    expect(navMitKachel.textContent).toContain("2 · Lösungsblatt");
+    expect(navMitKachel.querySelector('button[aria-label="Vorherige Spalte"]')).not.toBeNull();
+    expect(navMitKachel.querySelector('button[aria-label="Nächste Spalte"]')).not.toBeNull();
+
+    // 3) Übung mit theorie_zuerst: true (noch ohne gelegte Kachel) -> Tab 1 · Theorie + Pfeile sofort sichtbar
+    elemente = [
+      { art: "loesungsblatt", id: "K-1985-LB", ziel: "LB-1985", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    verlauf = [
+      { art: "wb_plan", plan: "P-1985", ablauf: "uebung", theorie_zuerst: true, selbst: true },
+    ];
+    tutorBrett.setze({ art: "brett", brett: "B-1985", titel: "Mechanik Blatt 4" }, { ablauf: "uebung", theorieZuerst: true });
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navMitZuerst = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navMitZuerst.textContent).toContain("1 · Theorie");
+    expect(navMitZuerst.querySelector('button[aria-label="Vorherige Spalte"]')).not.toBeNull();
+    expect(navMitZuerst.querySelector('button[aria-label="Nächste Spalte"]')).not.toBeNull();
   });
 });
