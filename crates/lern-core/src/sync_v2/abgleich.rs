@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::Utc;
 
@@ -31,6 +32,12 @@ const IGNORIERTE_ORDNER: &[&str] = &[
     ".sync-v2",
     ".obsidian",
 ];
+
+fn sperr_pfad(vault_wurzel: &Path) -> PathBuf {
+    vault_wurzel
+        .join(crate::vault::LOCAL_DIR)
+        .join("sync-v2.lock")
+}
 
 /// Configuration for a single `abgleichen` run.
 #[derive(Debug, Clone)]
@@ -92,8 +99,13 @@ pub fn abgleichen(
             "chunk_groesse must be greater than 0".into(),
         ));
     }
+    let _sperre = crate::bruecke::sperre_an(&sperr_pfad(vault_wurzel), Duration::ZERO)?;
+
     let basis = SyncManifest::laden(basis_manifest_pfad)?;
-    let remote = speicher.manifest_laden()?.unwrap_or_else(SyncManifest::neu);
+    let (remote, erwartete_revision) = match speicher.manifest_laden()? {
+        Some(stand) => (stand.manifest, Some(stand.revision)),
+        None => (SyncManifest::neu(), None),
+    };
     remote.pruefen()?;
 
     let lokal = lokalen_stand_scannen(vault_wurzel, basis_manifest_pfad, &basis, &optionen.geraet)?;
@@ -101,185 +113,228 @@ pub fn abgleichen(
 
     let mut neues_remote = remote.clone();
     let mut neue_basis = basis.clone();
+    // Tracks only local-only mutations mirroring already-committed remote state so a partial
+    // abort or CAS conflict preserves basis progress without claiming uncommitted uploads.
+    let mut abgesicherte_basis = basis.clone();
+    let mut basis_geaendert = false;
     let mut bericht = AbgleichBericht::default();
     let jetzt = Utc::now();
 
-    for aktion in plan {
-        match aktion {
-            Aktion::Hochladen { pfad } => {
-                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                let daten = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
-                // Save previous remote revision to trash before overwriting it.
-                if let Some(alt_remote) = remote.eintraege.get(&pfad) {
-                    if !alt_remote.geloescht {
-                        let alt_daten = eintrag_herunterladen(
-                            speicher,
-                            alt_remote,
-                            optionen.schluessel.as_ref(),
-                        )?;
+    let lauf = (|| -> Result<()> {
+        for aktion in plan {
+            match aktion {
+                Aktion::Hochladen { pfad } => {
+                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
+                    let daten = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                    // Save previous remote revision to trash before overwriting it.
+                    if let Some(alt_remote) = remote.eintraege.get(&pfad) {
+                        if !alt_remote.geloescht {
+                            let alt_daten = eintrag_herunterladen(
+                                speicher,
+                                alt_remote,
+                                optionen.schluessel.as_ref(),
+                            )?;
+                            let snap = papierkorb_mit_krypto(
+                                speicher,
+                                &pfad,
+                                jetzt,
+                                &alt_daten,
+                                optionen.schluessel.as_ref(),
+                            )?;
+                            bericht.papierkorb_snapshots.push(snap);
+                        }
+                    }
+                    let eintrag = datei_hochladen(
+                        speicher,
+                        &pfad,
+                        &daten,
+                        lokal.eintraege.get(&pfad).map(|e| e.id.as_str()),
+                        optionen,
+                        jetzt,
+                    )?;
+                    neues_remote.eintraege.insert(pfad.clone(), eintrag.clone());
+                    neue_basis.eintraege.insert(pfad.clone(), eintrag);
+                    bericht.hochgeladen.push(pfad);
+                }
+                Aktion::Herunterladen { pfad } => {
+                    let Some(rem_eintrag) = remote.eintraege.get(&pfad) else {
+                        continue;
+                    };
+                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
+                    // Save existing local file to trash before overwriting.
+                    if vollpfad.is_file() {
+                        let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
                         let snap = papierkorb_mit_krypto(
                             speicher,
                             &pfad,
                             jetzt,
-                            &alt_daten,
+                            &alt_lokal,
                             optionen.schluessel.as_ref(),
                         )?;
                         bericht.papierkorb_snapshots.push(snap);
                     }
+                    let daten =
+                        eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
+                    write_atomic(&vollpfad, &daten)?;
+                    let mut basis_eintrag = rem_eintrag.clone();
+                    basis_eintrag.basis_hash = Some(rem_eintrag.sha256.clone());
+                    abgesicherte_basis
+                        .eintraege
+                        .insert(pfad.clone(), basis_eintrag.clone());
+                    basis_geaendert = true;
+                    neue_basis.eintraege.insert(pfad.clone(), basis_eintrag);
+                    bericht.heruntergeladen.push(pfad);
                 }
-                let eintrag = datei_hochladen(
-                    speicher,
-                    &pfad,
-                    &daten,
-                    lokal.eintraege.get(&pfad).map(|e| e.id.as_str()),
-                    optionen,
-                    jetzt,
-                )?;
-                neues_remote.eintraege.insert(pfad.clone(), eintrag.clone());
-                neue_basis.eintraege.insert(pfad.clone(), eintrag);
-                bericht.hochgeladen.push(pfad);
-            }
-            Aktion::Herunterladen { pfad } => {
-                let Some(rem_eintrag) = remote.eintraege.get(&pfad) else {
-                    continue;
-                };
-                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                // Save existing local file to trash before overwriting.
-                if vollpfad.is_file() {
-                    let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
-                    let snap = papierkorb_mit_krypto(
+                Aktion::LokalLoeschen { pfad } => {
+                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
+                    if vollpfad.is_file() {
+                        let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                        let snap = papierkorb_mit_krypto(
+                            speicher,
+                            &pfad,
+                            jetzt,
+                            &alt_lokal,
+                            optionen.schluessel.as_ref(),
+                        )?;
+                        bericht.papierkorb_snapshots.push(snap);
+                        std::fs::remove_file(&vollpfad).map_err(io(&vollpfad))?;
+                    }
+                    if let Some(rem_tomb) = remote.eintraege.get(&pfad) {
+                        abgesicherte_basis
+                            .eintraege
+                            .insert(pfad.clone(), rem_tomb.clone());
+                        neue_basis.eintraege.insert(pfad.clone(), rem_tomb.clone());
+                    } else {
+                        abgesicherte_basis.eintraege.remove(&pfad);
+                        neue_basis.eintraege.remove(&pfad);
+                    }
+                    basis_geaendert = true;
+                    bericht.lokal_geloescht.push(pfad);
+                }
+                Aktion::RemoteLoeschen { pfad } => {
+                    if let Some(alt_remote) = remote.eintraege.get(&pfad) {
+                        if !alt_remote.geloescht {
+                            let alt_daten = eintrag_herunterladen(
+                                speicher,
+                                alt_remote,
+                                optionen.schluessel.as_ref(),
+                            )?;
+                            let snap = papierkorb_mit_krypto(
+                                speicher,
+                                &pfad,
+                                jetzt,
+                                &alt_daten,
+                                optionen.schluessel.as_ref(),
+                            )?;
+                            bericht.papierkorb_snapshots.push(snap);
+                        }
+                    }
+                    let id = basis
+                        .eintraege
+                        .get(&pfad)
+                        .or_else(|| remote.eintraege.get(&pfad))
+                        .map(|e| e.id.clone())
+                        .unwrap_or_else(|| ulid::Ulid::new().to_string());
+                    let tombstone = ManifestEintrag {
+                        id,
+                        pfad: pfad.clone(),
+                        sha256: String::new(),
+                        groesse: 0,
+                        geaendert: jetzt,
+                        basis_hash: None,
+                        geloescht: true,
+                        geraet: optionen.geraet.clone(),
+                        chunks: Vec::new(),
+                    };
+                    neues_remote
+                        .eintraege
+                        .insert(pfad.clone(), tombstone.clone());
+                    neue_basis.eintraege.insert(pfad.clone(), tombstone);
+                    bericht.remote_geloescht.push(pfad);
+                }
+                Aktion::UebersprungenSelektiv { pfad } => {
+                    bericht.uebersprungen.push(pfad);
+                }
+                Aktion::Zusammenfuehren { pfad } => {
+                    zusammenfuehren_ausfuehren(
+                        vault_wurzel,
                         speicher,
+                        optionen,
                         &pfad,
+                        &lokal,
+                        &basis,
+                        &remote,
+                        &mut neues_remote,
+                        &mut neue_basis,
+                        &mut abgesicherte_basis,
+                        &mut basis_geaendert,
+                        &mut bericht,
                         jetzt,
-                        &alt_lokal,
-                        optionen.schluessel.as_ref(),
                     )?;
-                    bericht.papierkorb_snapshots.push(snap);
                 }
-                let daten =
-                    eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
-                write_atomic(&vollpfad, &daten)?;
-                let mut basis_eintrag = rem_eintrag.clone();
-                basis_eintrag.basis_hash = Some(rem_eintrag.sha256.clone());
+            }
+        }
+
+        // Keep base manifest in sync for paths where local and remote already agree (`zl == zr`),
+        // e.g. initial sync of two devices with identical files or after resolving a conflict via
+        // `RemoteUebernehmen`. Without this, later deletes or one-sided edits would misclassify.
+        for (pfad, rem) in &remote.eintraege {
+            let stimmt_ueberein = match lokal.eintraege.get(pfad) {
+                Some(lok) => {
+                    lok.geloescht == rem.geloescht && (rem.geloescht || lok.sha256 == rem.sha256)
+                }
+                None => false,
+            };
+            if stimmt_ueberein {
+                let mut basis_eintrag = rem.clone();
+                basis_eintrag.basis_hash = (!rem.geloescht).then(|| rem.sha256.clone());
                 neue_basis.eintraege.insert(pfad.clone(), basis_eintrag);
-                bericht.heruntergeladen.push(pfad);
-            }
-            Aktion::LokalLoeschen { pfad } => {
-                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                if vollpfad.is_file() {
-                    let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
-                    let snap = papierkorb_mit_krypto(
-                        speicher,
-                        &pfad,
-                        jetzt,
-                        &alt_lokal,
-                        optionen.schluessel.as_ref(),
-                    )?;
-                    bericht.papierkorb_snapshots.push(snap);
-                    std::fs::remove_file(&vollpfad).map_err(io(&vollpfad))?;
-                }
-                if let Some(rem_tomb) = remote.eintraege.get(&pfad) {
-                    neue_basis.eintraege.insert(pfad.clone(), rem_tomb.clone());
-                } else {
-                    neue_basis.eintraege.remove(&pfad);
-                }
-                bericht.lokal_geloescht.push(pfad);
-            }
-            Aktion::RemoteLoeschen { pfad } => {
-                if let Some(alt_remote) = remote.eintraege.get(&pfad) {
-                    if !alt_remote.geloescht {
-                        let alt_daten = eintrag_herunterladen(
-                            speicher,
-                            alt_remote,
-                            optionen.schluessel.as_ref(),
-                        )?;
-                        let snap = papierkorb_mit_krypto(
-                            speicher,
-                            &pfad,
-                            jetzt,
-                            &alt_daten,
-                            optionen.schluessel.as_ref(),
-                        )?;
-                        bericht.papierkorb_snapshots.push(snap);
-                    }
-                }
-                let id = basis
-                    .eintraege
-                    .get(&pfad)
-                    .or_else(|| remote.eintraege.get(&pfad))
-                    .map(|e| e.id.clone())
-                    .unwrap_or_else(|| ulid::Ulid::new().to_string());
-                let tombstone = ManifestEintrag {
-                    id,
-                    pfad: pfad.clone(),
-                    sha256: String::new(),
-                    groesse: 0,
-                    geaendert: jetzt,
-                    basis_hash: None,
-                    geloescht: true,
-                    geraet: optionen.geraet.clone(),
-                    chunks: Vec::new(),
-                };
-                neues_remote
-                    .eintraege
-                    .insert(pfad.clone(), tombstone.clone());
-                neue_basis.eintraege.insert(pfad.clone(), tombstone);
-                bericht.remote_geloescht.push(pfad);
-            }
-            Aktion::UebersprungenSelektiv { pfad } => {
-                bericht.uebersprungen.push(pfad);
-            }
-            Aktion::Zusammenfuehren { pfad } => {
-                zusammenfuehren_ausfuehren(
-                    vault_wurzel,
-                    speicher,
-                    optionen,
-                    &pfad,
-                    &lokal,
-                    &basis,
-                    &remote,
-                    &mut neues_remote,
-                    &mut neue_basis,
-                    &mut bericht,
-                    jetzt,
-                )?;
             }
         }
-    }
 
-    // Keep base manifest in sync for paths where local and remote already agree (`zl == zr`),
-    // e.g. initial sync of two devices with identical files or after resolving a conflict via
-    // `RemoteUebernehmen`. Without this, later deletes or one-sided edits would misclassify.
-    for (pfad, rem) in &remote.eintraege {
-        let stimmt_ueberein = match lokal.eintraege.get(pfad) {
-            Some(lok) => {
-                lok.geloescht == rem.geloescht && (rem.geloescht || lok.sha256 == rem.sha256)
-            }
-            None => false,
+        let geraet_info = GeraeteInfo {
+            geraet: optionen.geraet.clone(),
+            name: optionen.geraete_name.clone(),
+            typ: optionen.geraete_typ.clone(),
+            zuletzt_gesehen: jetzt,
         };
-        if stimmt_ueberein {
-            let mut basis_eintrag = rem.clone();
-            basis_eintrag.basis_hash = (!rem.geloescht).then(|| rem.sha256.clone());
-            neue_basis.eintraege.insert(pfad.clone(), basis_eintrag);
+        neues_remote
+            .geraete
+            .insert(optionen.geraet.clone(), geraet_info.clone());
+        neue_basis
+            .geraete
+            .insert(optionen.geraet.clone(), geraet_info);
+
+        speicher.manifest_speichern(&neues_remote, erwartete_revision.as_deref())?;
+        Ok(())
+    })();
+
+    if let Err(err) = lauf {
+        if basis_geaendert {
+            let _ = abgesicherte_basis.speichern(basis_manifest_pfad);
         }
+        return Err(err);
     }
 
-    let geraet_info = GeraeteInfo {
-        geraet: optionen.geraet.clone(),
-        name: optionen.geraete_name.clone(),
-        typ: optionen.geraete_typ.clone(),
-        zuletzt_gesehen: jetzt,
-    };
-    neues_remote
-        .geraete
-        .insert(optionen.geraet.clone(), geraet_info.clone());
-    neue_basis
-        .geraete
-        .insert(optionen.geraet.clone(), geraet_info);
-
-    speicher.manifest_speichern(&neues_remote)?;
     neue_basis.speichern(basis_manifest_pfad)?;
     Ok(bericht)
+}
+
+fn basis_text_laden(
+    speicher: &dyn SyncSpeicher,
+    basis: &SyncManifest,
+    pfad: &str,
+    schluessel: Option<&SyncSchluessel>,
+) -> Result<String> {
+    match basis.eintraege.get(pfad).filter(|e| !e.geloescht) {
+        None => Ok(String::new()),
+        Some(b) => {
+            let bytes = eintrag_herunterladen(speicher, b, schluessel)?;
+            String::from_utf8(bytes).map_err(|_| {
+                Error::Rejected(format!("base revision of {pfad:?} is not valid UTF-8"))
+            })
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,6 +348,8 @@ fn zusammenfuehren_ausfuehren(
     remote: &SyncManifest,
     neues_remote: &mut SyncManifest,
     neue_basis: &mut SyncManifest,
+    abgesicherte_basis: &mut SyncManifest,
+    basis_geaendert: &mut bool,
     bericht: &mut AbgleichBericht,
     jetzt: chrono::DateTime<Utc>,
 ) -> Result<()> {
@@ -328,6 +385,10 @@ fn zusammenfuehren_ausfuehren(
             write_atomic(&vollpfad, &daten)?;
             let mut basis_eintrag = rem_eintrag.clone();
             basis_eintrag.basis_hash = Some(rem_eintrag.sha256.clone());
+            abgesicherte_basis
+                .eintraege
+                .insert(pfad.to_string(), basis_eintrag.clone());
+            *basis_geaendert = true;
             neue_basis.eintraege.insert(pfad.to_string(), basis_eintrag);
             bericht.heruntergeladen.push(pfad.to_string());
             return Ok(());
@@ -341,19 +402,12 @@ fn zusammenfuehren_ausfuehren(
     let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
     let remote_bytes = eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
 
-    let basis_text = basis
-        .eintraege
-        .get(pfad)
-        .filter(|e| !e.geloescht)
-        .and_then(|b| eintrag_herunterladen(speicher, b, optionen.schluessel.as_ref()).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
-
     if ist_jsonl_log(pfad) {
         if let (Ok(lokal_text), Ok(remote_text)) = (
             String::from_utf8(lokal_bytes.clone()),
             String::from_utf8(remote_bytes.clone()),
         ) {
+            let basis_text = basis_text_laden(speicher, basis, pfad, optionen.schluessel.as_ref())?;
             let vereinigt = jsonl_vereinigen(&basis_text, &lokal_text, &remote_text);
             write_atomic(&vollpfad, vereinigt.as_bytes())?;
             let eintrag = datei_hochladen(
@@ -378,6 +432,7 @@ fn zusammenfuehren_ausfuehren(
             String::from_utf8(lokal_bytes),
             String::from_utf8(remote_bytes.clone()),
         ) {
+            let basis_text = basis_text_laden(speicher, basis, pfad, optionen.schluessel.as_ref())?;
             match drei_wege_merge(&basis_text, &lokal_text, &remote_text) {
                 MergeErgebnis::Sauber(merged) => {
                     let snap = papierkorb_mit_krypto(
@@ -888,5 +943,223 @@ mod tests {
         std::fs::remove_file(pc_dir.path().join("notizen/geheim.md")).unwrap();
         assert!(abgleichen(pc_dir.path(), &pc_basis, &speicher, &falsch_opt).is_err());
         assert_eq!(speicher.manifest_aktuell().unwrap(), remote_vorher);
+    }
+
+    #[test]
+    fn concurrent_remote_manifest_change_is_rejected_instead_of_overwriting() {
+        let speicher = SpeicherAttrappe::neu();
+        let mut m1 = SyncManifest::neu();
+        let rev1 = speicher.manifest_speichern(&m1, None).unwrap();
+
+        // Device B updates the manifest concurrently to rev2.
+        m1.geraete.insert(
+            "b".into(),
+            GeraeteInfo {
+                geraet: "b".into(),
+                name: "B".into(),
+                typ: "desktop".into(),
+                zuletzt_gesehen: Utc::now(),
+            },
+        );
+        let _rev2 = speicher.manifest_speichern(&m1, Some(&rev1)).unwrap();
+
+        // Device A tries to save with stale rev1 -> must fail without overwriting B's update.
+        assert!(speicher
+            .manifest_speichern(&SyncManifest::neu(), Some(&rev1))
+            .is_err());
+        assert!(speicher
+            .manifest_aktuell()
+            .unwrap()
+            .geraete
+            .contains_key("b"));
+    }
+
+    #[test]
+    fn abgleichen_rejects_stale_revision_when_remote_changes_mid_sync() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct ZwischenUpdateSpeicher {
+            innen: SpeicherAttrappe,
+            eingefuegt: AtomicBool,
+        }
+
+        impl SyncSpeicher for ZwischenUpdateSpeicher {
+            fn manifest_laden(&self) -> Result<Option<crate::sync_v2::speicher::ManifestStand>> {
+                let stand = self.innen.manifest_laden()?;
+                // Simulate another device committing a new manifest right after we loaded it.
+                if let Some(ref s) = stand {
+                    if !self.eingefuegt.swap(true, Ordering::SeqCst) {
+                        let mut fremd = s.manifest.clone();
+                        fremd.geraete.insert(
+                            "fremd".into(),
+                            GeraeteInfo {
+                                geraet: "fremd".into(),
+                                name: "Fremd".into(),
+                                typ: "desktop".into(),
+                                zuletzt_gesehen: Utc::now(),
+                            },
+                        );
+                        self.innen
+                            .manifest_speichern(&fremd, Some(&s.revision))
+                            .unwrap();
+                    }
+                }
+                Ok(stand)
+            }
+
+            fn manifest_speichern(
+                &self,
+                manifest: &SyncManifest,
+                erwartete_revision: Option<&str>,
+            ) -> Result<String> {
+                self.innen.manifest_speichern(manifest, erwartete_revision)
+            }
+
+            fn blob_vorhanden(&self, schluessel: &str) -> Result<bool> {
+                self.innen.blob_vorhanden(schluessel)
+            }
+
+            fn blob_laden(&self, schluessel: &str) -> Result<Vec<u8>> {
+                self.innen.blob_laden(schluessel)
+            }
+
+            fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> Result<()> {
+                self.innen.blob_speichern(schluessel, daten)
+            }
+
+            fn papierkorb_sichern(
+                &self,
+                pfad: &str,
+                zeitstempel: chrono::DateTime<Utc>,
+                daten: &[u8],
+            ) -> Result<String> {
+                self.innen.papierkorb_sichern(pfad, zeitstempel, daten)
+            }
+        }
+
+        let wrapper = ZwischenUpdateSpeicher {
+            innen: SpeicherAttrappe::neu(),
+            eingefuegt: AtomicBool::new(false),
+        };
+        let pc_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "PC");
+
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"v1").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &wrapper, &pc_opt).unwrap();
+
+        // Second sync triggers concurrent remote update during manifest_laden -> CAS must fail
+        // and leave the concurrent device's manifest intact.
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"v2").unwrap();
+        assert!(abgleichen(pc_dir.path(), &pc_basis, &wrapper, &pc_opt).is_err());
+        assert!(wrapper
+            .innen
+            .manifest_aktuell()
+            .unwrap()
+            .geraete
+            .contains_key("fremd"));
+    }
+
+    #[test]
+    fn missing_or_undecryptable_base_blob_fails_merge_instead_of_using_empty_base() {
+        let speicher = SpeicherAttrappe::neu();
+        let key_ok = SyncSchluessel::neu_zufaellig();
+        let key_falsch = SyncSchluessel::neu_zufaellig();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let laptop_basis = laptop_dir.path().join(".sync-v2/basis.json");
+        let mut pc_opt = AbgleichOptionen::neu("pc", "PC");
+        pc_opt.schluessel = Some(key_ok.clone());
+        let mut laptop_opt = AbgleichOptionen::neu("laptop", "Laptop");
+        laptop_opt.schluessel = Some(key_ok.clone());
+
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"A\nB\nC\n").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"A1\nB\nC\n").unwrap();
+        write_atomic(&laptop_dir.path().join("notizen/a.md"), b"A\nB\nC1\n").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+
+        // 1. Missing base chunk must fail explicitly instead of falling back to "".
+        let orig_basis = SyncManifest::laden(&laptop_basis).unwrap();
+        let mut fehlende_basis = orig_basis.clone();
+        fehlende_basis
+            .eintraege
+            .get_mut("notizen/a.md")
+            .unwrap()
+            .chunks = vec!["0".repeat(64)];
+        fehlende_basis.speichern(&laptop_basis).unwrap();
+        assert!(abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).is_err());
+
+        // 2. Undecryptable base chunk (encrypted with a different key) must also fail explicitly.
+        let fremd_daten = verschluesseln(&key_falsch, b"A\nB\nC\n").unwrap();
+        let fremd_hash = sha256_hex(b"A\nB\nC\n");
+        let fremd_key = blob_schluessel(&fremd_hash).unwrap();
+        speicher.blob_speichern(&fremd_key, &fremd_daten).unwrap();
+        let mut kaputte_basis = orig_basis;
+        kaputte_basis
+            .eintraege
+            .get_mut("notizen/a.md")
+            .unwrap()
+            .chunks = vec![fremd_hash];
+        kaputte_basis.speichern(&laptop_basis).unwrap();
+        assert!(abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).is_err());
+    }
+
+    #[test]
+    fn local_lock_rejects_concurrent_sync_on_same_vault() {
+        let speicher = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "PC");
+
+        let sperre = crate::bruecke::sperre_an(&sperr_pfad(pc_dir.path()), Duration::ZERO).unwrap();
+        assert!(abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).is_err());
+        drop(sperre);
+
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+    }
+
+    #[test]
+    fn partial_abort_persists_basis_for_completed_local_downloads() {
+        let speicher = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let laptop_basis = laptop_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "PC");
+        let laptop_opt = AbgleichOptionen::neu("laptop", "Laptop");
+
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"A v1").unwrap();
+        write_atomic(&pc_dir.path().join("notizen/z.md"), b"Z\n1\n2\n").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+
+        // PC updates a.md (will download on laptop first alphabetically) and z.md (will merge).
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"A v2").unwrap();
+        write_atomic(&pc_dir.path().join("notizen/z.md"), b"Z PC\n1\n2\n").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+
+        // Laptop edits z.md and has a broken base chunk for z.md so the sync aborts on z.md
+        // right after downloading a.md.
+        write_atomic(&laptop_dir.path().join("notizen/z.md"), b"Z\n1\n2 Laptop\n").unwrap();
+        let mut basis = SyncManifest::laden(&laptop_basis).unwrap();
+        basis.eintraege.get_mut("notizen/z.md").unwrap().chunks = vec!["0".repeat(64)];
+        basis.speichern(&laptop_basis).unwrap();
+
+        assert!(abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).is_err());
+
+        // a.md was downloaded and its new hash must already be recorded in laptop_basis.
+        assert_eq!(
+            std::fs::read_to_string(laptop_dir.path().join("notizen/a.md")).unwrap(),
+            "A v2"
+        );
+        let nachher = SyncManifest::laden(&laptop_basis).unwrap();
+        assert_eq!(
+            nachher.eintraege["notizen/a.md"].sha256,
+            sha256_hex(b"A v2")
+        );
     }
 }
