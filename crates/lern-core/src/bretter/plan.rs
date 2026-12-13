@@ -2060,11 +2060,11 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         .rev()
         .filter(von_ihm)
         .find(|e| art(e, "wb_schritt"))
-        .map(|e| {
-            (
-                e["schritt"].as_u64().unwrap_or(0) as usize,
+        .and_then(|e| {
+            Some((
+                e.get("schritt")?.as_u64()? as usize,
                 e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
-            )
+            ))
         });
     let lauf = Lauf {
         plan: plan.as_str().unwrap_or_default().to_string(),
@@ -3408,30 +3408,41 @@ fn einstieg_zeilen(vault: &Vault, brett: &str, plan: &str) -> Result<String> {
             continue;
         };
         let option = |i: Option<u64>| {
-            let o = &f["optionen"][i.unwrap_or(u64::MAX) as usize];
-            o["text"].as_str().unwrap_or_default().to_string()
+            let idx = usize::try_from(i?).ok()?;
+            f.get("optionen")?
+                .get(idx)?
+                .get("text")?
+                .as_str()
+                .map(str::to_string)
         };
-        let richtig = option(f["richtig"][0].as_u64());
+        let richtig = option(
+            f.get("richtig")
+                .and_then(|r| r.get(0))
+                .and_then(Value::as_u64),
+        )
+        .unwrap_or_default();
         let urteil = match (von("wb_frage_beantwortet"), von("wb_frage_uebergangen")) {
             (Some(a), _)
-                if a.get("richtig") == Some(&json!(true))
-                    && a.get("geraten") == Some(&json!(true)) =>
+                if a.get("richtig").and_then(Value::as_bool) == Some(true)
+                    && a.get("geraten").and_then(Value::as_bool) == Some(true) =>
             {
                 "richtig, aber geraten / unsicher (nicht als sicher behandeln)".to_string()
             }
-            (Some(a), _) if a.get("richtig") == Some(&json!(true)) => "richtig".to_string(),
+            (Some(a), _) if a.get("richtig").and_then(Value::as_bool) == Some(true) => {
+                "richtig".to_string()
+            }
             (Some(a), _) => format!(
                 "falsch, er wählte „{}“, richtig ist „{richtig}“",
-                option(a["gewaehlt"].as_u64())
+                option(a.get("gewaehlt").and_then(Value::as_u64)).unwrap_or_default()
             ),
-            (None, Some(u)) if u["weiss_nicht"] == json!(true) => {
+            (None, Some(u)) if u.get("weiss_nicht").and_then(Value::as_bool) == Some(true) => {
                 format!("weiß er nicht mehr, richtig ist „{richtig}“")
             }
             _ => "offen gelassen".to_string(),
         };
         z.push_str(&format!(
             "- „{}“: {urteil}\n",
-            f["text"].as_str().unwrap_or_default()
+            f.get("text").and_then(Value::as_str).unwrap_or_default()
         ));
     }
     z.push_str(NICHT);

@@ -178,7 +178,10 @@ pub fn ab_kachel(
             "Diese Kachel kam in keinem Punkt der Lektion vor; weiter geht es mit Weiter.",
         ));
     };
-    let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": id, "schritt": p["schritt"]});
+    let Some(schritt) = p.get("schritt") else {
+        return Err(abgelehnt("Der letzte Schritt-Eintrag ist unvollständig."));
+    };
+    let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": id, "schritt": schritt});
     if let Some(t) = p.get("teil") {
         e["teil"] = t.clone();
     }
@@ -273,5 +276,43 @@ mod tests {
         // Back at dot 1: the next „Weiter“ explains step 2 again.
         let a = plan::weiter(&v, &brett, jetzt).unwrap();
         assert!(a.contains("Schritt 2 von 3"), "{a}");
+    }
+
+    #[test]
+    fn ab_kachel_rejects_wb_schritt_missing_schritt_key() {
+        use super::super::arten::Genauigkeit;
+        use super::super::plan::{self, LektionWunsch, Naehe, Sprache, Stil};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-05T10:00:00+01:00").unwrap();
+        let w = LektionWunsch {
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Gauß".into(),
+            stil: Stil {
+                sprache: Sprache::Normal,
+                naehe: Naehe::Genau,
+                genauigkeit: Genauigkeit::Normal,
+            },
+            bereiche: Vec::new(),
+        };
+        let p = plan::plan_aus("Titel: Gauß\n1. Fluss\n2. Gesetz").unwrap();
+        let b = plan::beginne(&v, &w, &p, jetzt).unwrap();
+        let plan_id = plan::lauf(&v, &b.kopf.id).unwrap().unwrap().plan;
+        let roh = |e: Value| {
+            let mut e = ev(e);
+            e.insert("brett".into(), b.kopf.id.clone().into());
+            e.insert("t".into(), "2026-12-05T10:00:00+01:00".into());
+            crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+        };
+        roh(json!({"art": "wb_schritt", "plan": plan_id}));
+        roh(
+            json!({"art": "wb_block", "block": "B1", "kacheln": ["K1"], "schritte": [{"kachel": "K1"}]}),
+        );
+        let err = ab_kachel(&v, &b.kopf.id, "K1", jetzt)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unvollständig"), "{err}");
     }
 }
