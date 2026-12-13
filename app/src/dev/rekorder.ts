@@ -21,12 +21,11 @@ export const REKORDER_RUECKKANAL_KEY = "dev.rekorder.rueckkanal";
 export const RUECKKANAL_EVENT = "dev-rekorder:rueckkanal";
 export const DEV_META_BESITZER = "dev-meta";
 
-/** Minimum gap between click/zoom snapshots so rapid interaction does not flood storage. */
-export const SNAPSHOT_PAUSE_MS = 1500;
 /** Cap on kept snapshots in one local package to stay within browser storage limits. */
 export const MAX_SNAPSHOTS = 40;
 
-export type SnapshotAusloeser = "start" | "tutor_schritt" | "klick" | "zoom" | "kommentar" | "senden" | "stopp";
+type BildAusloeser = "kommentar" | "senden" | "stopp";
+export type SnapshotAusloeser = BildAusloeser | "start" | "tutor_schritt" | "klick" | "zoom";
 
 export interface DevSnapshot {
   id: string;
@@ -243,7 +242,6 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   let abmelden: (() => void) | null = null;
   let snapZaehler = 0;
   let kommentarZaehler = 0;
-  let letzterEventSnapMs = -Infinity;
   let laufZaehler = 0;
   let stoppt = false;
 
@@ -268,7 +266,12 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
 
   const sekunde = () => (z.seitMs === null ? 0 : Math.max(0, Math.floor((jetzt() - z.seitMs) / 1000)));
 
-  async function erfasseSnapshot(ausloeser: SnapshotAusloeser, beschreibung: string): Promise<DevSnapshot | null> {
+  function protokolliere(art: string, text: string) {
+    if (z.phase !== "laeuft") return;
+    setze({ ereignisse: [...z.ereignisse, { sek: sekunde(), art, text }] });
+  }
+
+  async function erfasseSnapshot(ausloeser: BildAusloeser, text: string): Promise<DevSnapshot | null> {
     const lauf = laufZaehler;
     const k = kontext();
     const sek = sekunde();
@@ -282,6 +285,7 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
       hinweis = e instanceof Error ? e.message : String(e);
     }
     if (lauf !== laufZaehler) return null;
+    const beschreibung = ausloeser === "senden" ? `${text} #${z.gesendet + 1}` : text;
     const snap: DevSnapshot = {
       id: `snap-${++snapZaehler}`,
       sek,
@@ -340,12 +344,11 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
     return false;
   }
 
-  async function starte(): Promise<void> {
+  function starte(): void {
     if (z.phase === "laeuft") return;
     laufZaehler++;
     snapZaehler = 0;
     kommentarZaehler = 0;
-    letzterEventSnapMs = -Infinity;
     const sitzungId = `dev-${jetzt()}`;
     setze({
       phase: "laeuft",
@@ -354,27 +357,13 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
       gesendet: 0,
       snapshots: [],
       kommentare: [],
-      ereignisse: [],
+      ereignisse: [{ sek: 0, art: "start", text: `Start, ${ortZeile(kontext())}` }],
       logs: [...fehler()],
       meldung: "Aufnahme läuft.",
     });
     abmelden = beobachte({
-      onEreignis: async (art, text) => {
-        if (z.phase !== "laeuft") return;
-        const t = jetzt();
-        if (art === "ort" || t - letzterEventSnapMs >= SNAPSHOT_PAUSE_MS) {
-          letzterEventSnapMs = t;
-          const ausloeser: SnapshotAusloeser = art === "zoom" ? "zoom" : "klick";
-          await erfasseSnapshot(ausloeser, text);
-        } else {
-          setze({ ereignisse: [...z.ereignisse, { sek: sekunde(), art, text }] });
-        }
-      },
-      onTutorSchritt: async (beschreibung) => {
-        if (z.phase !== "laeuft") return;
-        letzterEventSnapMs = jetzt();
-        await erfasseSnapshot("tutor_schritt", beschreibung);
-      },
+      onEreignis: protokolliere,
+      onTutorSchritt: (text) => protokolliere("tutor_schritt", text),
       onFehler: (zeile) => {
         if (z.phase !== "laeuft") return;
         setze({
@@ -383,13 +372,12 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
         });
       },
     });
-    await erfasseSnapshot("start", `Start, ${ortZeile(kontext())}`);
   }
 
   async function sende(): Promise<DevRekorderPaket | null> {
     if (z.phase !== "laeuft" || stoppt) return null;
     const lauf = laufZaehler;
-    await erfasseSnapshot("senden", `Senden #${z.gesendet + 1}`);
+    await erfasseSnapshot("senden", "Senden");
     if (lauf !== laufZaehler) return null;
     const paketNr = z.gesendet + 1;
     const paket = bauePaket(paketNr);
@@ -436,11 +424,12 @@ export function neuerDevRekorder(teile: DevRekorderTeile) {
   ): Promise<DevKommentar | null> {
     const text = rohText.trim();
     if (!text) return null;
-    const lauf = laufZaehler;
     const quelle = erzwungeneQuelle ?? bestimmeSprachZiel(mikroLage());
+    if (quelle === "meta" && !stoppt && z.phase === "ruhe") starte();
+    const lauf = laufZaehler;
     const snap =
-      z.phase === "laeuft" && !stoppt
-        ? await erfasseSnapshot("kommentar", `${quelle === "meta" ? "Meta" : "Tutor"}: ${text.slice(0, 60)}`)
+      quelle === "meta" && z.phase === "laeuft" && !stoppt
+        ? await erfasseSnapshot("kommentar", `Meta: ${text.slice(0, 60)}`)
         : null;
     if (snap === null && lauf !== laufZaehler) return null;
     const sek = sekunde();

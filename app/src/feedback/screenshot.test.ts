@@ -24,6 +24,25 @@ describe("what the screenshot leaves out", () => {
     expect(nimmMit(document.querySelector("p")!.firstChild!)).toBe(true);
     expect(nimmMit(document.querySelector(".feedback-symbol")!)).toBe(false);
   });
+
+  it("skips PDF and tile frames, broken images, external sources and blob URLs", () => {
+    const el = document.createElement("main");
+    el.innerHTML = `
+      <iframe src="blob:https://example.invalid/pdf"></iframe><iframe srcdoc="<p>Kachel</p>"></iframe>
+      <object type="application/pdf"></object><embed type="application/pdf">
+      <img id="kaputt" src="/fehlt.png"><img id="extern" src="https://example.invalid/bild.png">
+      <img id="blob" src="blob:https://example.invalid/bild"><img id="lokal" src="/bild.png">
+      <svg><image id="svg-extern" href="https://example.invalid/bild.png"/></svg>`;
+    for (const id of ["kaputt", "extern", "blob", "lokal"]) {
+      Object.defineProperties(el.querySelector(`#${id}`)!, {
+        complete: { value: true },
+        naturalWidth: { value: id === "kaputt" ? 0 : 20 },
+      });
+    }
+    const ausgelassen = el.querySelectorAll("iframe, object, embed, #kaputt, #extern, #blob, #svg-extern");
+    expect([...ausgelassen].map(nimmMit)).toEqual(Array(ausgelassen.length).fill(false));
+    expect(nimmMit(el.querySelector("#lokal")!)).toBe(true);
+  });
 });
 
 describe("size", () => {
@@ -129,33 +148,31 @@ describe("lageSchluessel", () => {
 });
 
 describe("nimmBildschirm", () => {
-  it("yields to let the UI paint first and uses skipFonts: true", async () => {
+  it("serializes captures, skips fonts, and retries with no images after SVG decoding fails", async () => {
     let yieldsTurn = false;
     setTimeout(() => {
       yieldsTurn = true;
     }, 0);
 
     const mockSvg = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E";
-    let capturedOptions: Parameters<typeof htmlToImage.toSvg>[1];
+    let klonFertig!: () => void;
+    const klonLaeuft = new Promise<void>((resolve) => { klonFertig = resolve; });
+    const toSvgSpy = vi.spyOn(htmlToImage, "toSvg").mockResolvedValue(mockSvg)
+      .mockImplementationOnce(async () => {
+        await klonLaeuft;
+        return mockSvg;
+      });
 
-    const toSvgSpy = vi.spyOn(htmlToImage, "toSvg").mockImplementation(async (_node, options) => {
-      capturedOptions = options;
-      return mockSvg;
-    });
-
-    // Provide decode on HTMLImageElement in happy-dom if not present
-    if (!Image.prototype.decode) {
-      Image.prototype.decode = async () => {};
-    }
+    const decode = vi.spyOn(Image.prototype, "decode").mockResolvedValue(undefined)
+      .mockRejectedValueOnce(new Error("Loading error."));
 
     const doc = document.implementation.createHTMLDocument();
-    doc.body.innerHTML = "<div>Inhalt</div>";
+    doc.head.innerHTML = `<base href="${document.baseURI}">`;
+    doc.body.innerHTML = '<div>Inhalt</div><iframe srcdoc="<p>Kachel</p>"></iframe><img src="/bild.png">';
+    const img = doc.querySelector("img")!;
+    Object.defineProperties(img, { complete: { value: true }, naturalWidth: { value: 20 } });
     Object.defineProperty(doc.documentElement, "clientWidth", { value: 800 });
     Object.defineProperty(doc.documentElement, "clientHeight", { value: 600 });
-
-    const promise = nimmBildschirm(doc);
-    // Before yielding, the screenshot promise hasn't executed heavy capture
-    expect(capturedOptions).toBeUndefined();
 
     // Canvas on global document (alsBild uses global document)
     const origGlobalCreate = document.createElement.bind(document);
@@ -171,14 +188,34 @@ describe("nimmBildschirm", () => {
     }) as typeof document.createElement;
 
     try {
-      const result = await promise;
-      expect(yieldsTurn).toBe(true);
-      expect(capturedOptions?.skipFonts).toBe(true);
-      expect(result.dataUrl).toBe("data:image/png;base64,QUJD");
+      const bilder = Promise.allSettled([nimmBildschirm(doc), nimmBildschirm(doc)]);
+      let aufrufe: number;
+      try {
+        expect(toSvgSpy).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(toSvgSpy).toHaveBeenCalled());
+        expect(yieldsTurn).toBe(true);
+        aufrufe = toSvgSpy.mock.calls.length;
+      } finally {
+        klonFertig();
+      }
+      const resultate = await bilder;
+      expect(aufrufe).toBe(1);
+      const [fallback, normal] = resultate.map((resultat) => {
+        if (resultat.status === "rejected") throw resultat.reason;
+        return resultat.value;
+      });
+      expect(toSvgSpy).toHaveBeenCalledTimes(3);
+      expect(toSvgSpy.mock.calls.every(([, options]) => options?.skipFonts)).toBe(true);
+      expect(toSvgSpy.mock.calls.map(([, options]) => options?.filter?.(img))).toEqual([true, false, true]);
+      expect(fallback.hinweis).toContain("Bilder der Seite fehlen");
+      for (const bild of [fallback, normal]) {
+        expect(bild.dataUrl).toMatch(/^data:image\/png;base64,/);
+        expect(base64Bytes(bild.dataUrl)).toBeGreaterThan(0);
+      }
     } finally {
       document.createElement = origGlobalCreate;
       toSvgSpy.mockRestore();
+      decode.mockRestore();
     }
   });
 });
-

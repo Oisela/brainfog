@@ -30,9 +30,34 @@ export interface Bildschirm {
   hinweis: string | null;
 }
 
+const RAHMEN = "iframe, object, embed";
+const BILDER = "img, svg image";
+
+function lokalesBild(src: string, doc: Document): boolean {
+  if (src.startsWith("data:")) return true;
+  if (!src) return false;
+  try {
+    const basis = new URL(doc.baseURI);
+    const bild = new URL(src, basis);
+    return bild.protocol !== "blob:" && bild.protocol === basis.protocol && bild.host === basis.host;
+  } catch {
+    return false;
+  }
+}
+
 /** html-to-image calls this for every node; a skipped element takes its subtree with it. */
 export function nimmMit(node: Node): boolean {
-  return !(node instanceof Element && node.hasAttribute(FEEDBACK_UI));
+  if (!(node instanceof Element)) return true;
+  if (node.hasAttribute(FEEDBACK_UI) || node.matches(RAHMEN)) return false;
+  if (node instanceof HTMLImageElement) {
+    return node.complete && node.naturalWidth > 0
+      && lokalesBild(node.src, node.ownerDocument)
+      && lokalesBild(node.currentSrc || node.src, node.ownerDocument);
+  }
+  if (node.matches("svg image")) {
+    return lokalesBild(node.getAttribute("href") ?? node.getAttribute("xlink:href") ?? "", node.ownerDocument);
+  }
+  return true;
 }
 
 /** Scale so the PNG is sharp on HiDPI screens but never wider than `BREITE_MAX`. */
@@ -122,21 +147,30 @@ export function alsBild(
     ctx.drawImage(bild, 0, 0, canvas.width, canvas.height);
     zeichne?.(ctx, s);
     const dataUrl = canvas.toDataURL(typ, JPG_WEBP_QUALITAET);
-    if (base64Bytes(dataUrl) <= bytes) return { dataUrl, skala: s };
+    const groesse = base64Bytes(dataUrl);
+    if (groesse > 0 && groesse <= bytes) return { dataUrl, skala: s };
   }
   return null;
 }
 
 /** Applet frames in view: the page cannot paint their contents (sandbox, no same origin). */
 function sichtbareRahmen(doc: Document): number {
-  return Array.from(doc.querySelectorAll("iframe")).filter((f) => {
+  return Array.from(doc.querySelectorAll(RAHMEN)).filter((f) => {
     const r = f.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight;
   }).length;
 }
 
-/** Takes the screenshot of the visible window, without any feedback UI. */
-export async function nimmBildschirm(doc: Document = document): Promise<Bildschirm> {
+let bildschirmWarteschlange = Promise.resolve();
+
+/** Feedback and recorder share the clone lock because both mark scroll offsets on the live DOM. */
+export function nimmBildschirm(doc: Document = document): Promise<Bildschirm> {
+  const aufnahme = bildschirmWarteschlange.then(() => erfasseBildschirm(doc));
+  bildschirmWarteschlange = aufnahme.then(() => {}, () => {});
+  return aufnahme;
+}
+
+async function erfasseBildschirm(doc: Document): Promise<Bildschirm> {
   // Let the browser paint the open dialog first; fallback after 100ms if WebKit throttles rAF when hidden.
   await Promise.race([
     new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))),
@@ -148,31 +182,41 @@ export async function nimmBildschirm(doc: Document = document): Promise<Bildschi
   const hoehe = doc.documentElement.clientHeight || innerHeight;
   if (breite <= 0 || hoehe <= 0) throw new Error("Fenster ohne Größe (verborgen)");
   const hintergrund = getComputedStyle(wurzel).backgroundColor;
-  const zurueck = merkeScroll(wurzel);
-  const klon = (filter: (node: Node) => boolean) =>
-    toSvg(wurzel, {
-      width: breite,
-      height: hoehe,
-      filter,
-      // Fetching fonts and images is blocked by the app's CSP (connect-src); skip, do not log errors.
-      skipFonts: true,
-      imagePlaceholder: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
-      backgroundColor: hintergrund,
-    });
-  let roh: string;
+  const klonBild = async (filter: (node: Node) => boolean) => {
+    const zurueck = merkeScroll(wurzel);
+    let roh: string;
+    try {
+      roh = await toSvg(wurzel, {
+        width: breite,
+        height: hoehe,
+        filter,
+        // The app's CSP blocks fetching web fonts.
+        skipFonts: true,
+        imagePlaceholder: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        backgroundColor: hintergrund,
+      });
+    } finally {
+      zurueck();
+    }
+    const bild = await ladeBild(svgUrl(wendeScrollAn(svgText(roh))));
+    const png = alsBild(bild, breite, hoehe, skalaFuer(breite, devicePixelRatio || 1));
+    if (!png) throw new Error("Screenshot zu groß");
+    return png;
+  };
+
   let ohneBilder = false;
+  let png: { dataUrl: string; skala: number };
   try {
-    roh = await klon(nimmMit);
+    png = await klonBild((node) => {
+      const mit = nimmMit(node);
+      if (!mit && node instanceof Element && node.matches(BILDER)) ohneBilder = true;
+      return mit;
+    });
   } catch {
-    // One image that cannot be read must not cost the whole picture.
+    // WebKit can also reject the finished SVG, after toSvg has already succeeded.
     ohneBilder = true;
-    roh = await klon((node) => nimmMit(node) && !(node instanceof HTMLImageElement));
-  } finally {
-    zurueck();
+    png = await klonBild((node) => !(node instanceof Element && node.matches(`${BILDER}, canvas, video`)) && nimmMit(node));
   }
-  const bild = await ladeBild(svgUrl(wendeScrollAn(svgText(roh))));
-  const png = alsBild(bild, breite, hoehe, skalaFuer(breite, devicePixelRatio || 1));
-  if (!png) throw new Error("Screenshot zu groß");
   const rahmen = sichtbareRahmen(doc);
   return {
     dataUrl: png.dataUrl,
@@ -181,7 +225,7 @@ export async function nimmBildschirm(doc: Document = document): Promise<Bildschi
     hoehe: Math.round(hoehe * png.skala),
     hinweis:
       [
-        rahmen > 0 ? "Applet-Flächen (iframe) bleiben im Screenshot leer." : "",
+        rahmen > 0 ? "Eingebettete PDF- und Applet-Flächen bleiben im Screenshot leer." : "",
         ohneBilder ? "Bilder der Seite fehlen im Screenshot." : "",
       ]
         .filter(Boolean)
