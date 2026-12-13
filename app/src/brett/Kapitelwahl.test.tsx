@@ -75,8 +75,9 @@ it("ticking chapters shows what the window holds and reports the ranges", async 
   act(() => boxen()[0].click());
   expect(wahl!.bereiche).toEqual([{ von: 1, bis: 3 }]);
   await zeige();
-  // The section inside is shown ticked and cannot be unticked alone.
-  expect(boxen()[1].checked && boxen()[1].disabled).toBe(true);
+  // The section inside is shown ticked and can be unticked individually (#2015).
+  expect(boxen()[1].checked).toBe(true);
+  expect(boxen()[1].disabled).toBe(false);
   act(() => boxen()[3].click());
   expect(wahl!.bereiche).toEqual([
     { von: 1, bis: 3 },
@@ -87,6 +88,76 @@ it("ticking chapters shows what the window holds and reports the ranges", async 
   root = createRoot(host);
   await zeige();
   expect(boxen().map((b) => b.checked)).toEqual([true, false, true]);
+});
+
+it("LV2015: unticking subchapters after parent pick keeps remaining ones and sets parent indeterminate", async () => {
+  const tief: LektionGliederung = {
+    quelle: "Optik.pdf",
+    herkunft: "lesezeichen",
+    seiten: 50,
+    kapitel: [
+      { titel: "4.4 Huygens Principle", ebene: 1, von: 10, bis: 27 },
+      { titel: "4.4.1 Grundlagen", ebene: 2, von: 10, bis: 12 },
+      { titel: "4.4.2 Elementarwellen", ebene: 2, von: 13, bis: 15 },
+      { titel: "4.4.3 Brechung", ebene: 2, von: 16, bis: 18 },
+      { titel: "4.4.4 Beugung", ebene: 2, von: 19, bis: 21 },
+      { titel: "4.4.5 Interferenz", ebene: 2, von: 22, bis: 24 },
+      { titel: "4.4.6 Zusammenfassung", ebene: 2, von: 25, bis: 27 },
+    ],
+  };
+  let wahl: KapitelWahl | undefined;
+  const zeige = async () =>
+    act(async () =>
+      root.render(
+        <Kapitelwahl datei="D" wahl={wahl} onWahl={(w) => (wahl = w)} laden={async () => tief} />,
+      ),
+    );
+  await zeige();
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="4.4 Huygens Principle aufklappen"]')!.click());
+  const boxen = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+
+  // Tick parent -> parent and all 6 subchapters are checked, none disabled.
+  act(() => boxen()[0].click());
+  await zeige();
+  expect(boxen().map((b) => b.checked)).toEqual([true, true, true, true, true, true, true]);
+  expect(boxen().every((b) => !b.disabled)).toBe(true);
+  expect(boxen()[0].indeterminate).toBe(false);
+  expect(wahl!.bereiche).toEqual([{ von: 10, bis: 27 }]);
+
+  // Untick 4.4.2, 4.4.3, 4.4.6 -> keep only 4.4.1, 4.4.4, 4.4.5; parent becomes indeterminate.
+  act(() => boxen()[2].click());
+  await zeige();
+  act(() => boxen()[3].click());
+  await zeige();
+  act(() => boxen()[6].click());
+  await zeige();
+  expect(boxen().map((b) => b.checked)).toEqual([false, true, false, false, true, true, false]);
+  expect(boxen()[0].indeterminate).toBe(true);
+  expect(wahl!.titel).toEqual(["4.4.1 Grundlagen", "4.4.4 Beugung", "4.4.5 Interferenz"]);
+  expect(wahl!.bereiche).toEqual([
+    { von: 10, bis: 12 },
+    { von: 19, bis: 21 },
+    { von: 22, bis: 24 },
+  ]);
+
+  // Clicking the indeterminate parent selects all subchapters again cleanly.
+  act(() => boxen()[0].click());
+  await zeige();
+  expect(boxen().map((b) => b.checked)).toEqual([true, true, true, true, true, true, true]);
+  expect(boxen()[0].indeterminate).toBe(false);
+  expect(wahl!.titel).toEqual(["4.4 Huygens Principle"]);
+  expect(wahl!.bereiche).toEqual([{ von: 10, bis: 27 }]);
+
+  // Unticking all subchapters one by one leaves parent fully unticked (not indeterminate).
+  for (let idx = 1; idx <= 6; idx++) {
+    act(() => boxen()[idx].click());
+    await zeige();
+  }
+  expect(boxen().map((b) => b.checked)).toEqual([false, false, false, false, false, false, false]);
+  expect(boxen()[0].indeterminate).toBe(false);
+  expect(wahl!.haken).toEqual([]);
+  expect(wahl!.titel).toEqual([]);
+  expect(wahl!.bereiche).toEqual([]);
 });
 
 it("without bookmarks only the pages", async () => {
