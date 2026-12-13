@@ -173,6 +173,15 @@ impl Zuhoerer {
         }
     }
 
+    /// Aborts an open turn (e.g. when the tutor takes over while interrupting is disabled).
+    pub fn abbrechen(&mut self) {
+        self.rede_ms = 0;
+        self.still_ms = 0;
+        self.redet = false;
+        self.geprueft = false;
+        self.frist_ms = self.regeln.geduld.pause_ms();
+    }
+
     pub fn takt(&mut self, spricht: bool, ms: u64) -> Option<Takt> {
         if spricht {
             self.rede_ms += ms;
@@ -277,9 +286,9 @@ fn pegel(pcm: &[f32]) -> f32 {
 pub struct EchoTor {
     erlaubt: bool,
     ab: f32,
-    min_ms: u64,
+    min_samples: u64,
     glatt: f32,
-    laut_ms: u64,
+    laut_samples: u64,
     offen: bool,
     vorlauf: Vec<f32>,
 }
@@ -290,9 +299,9 @@ impl EchoTor {
         EchoTor {
             erlaubt: regeln.unterbrechen_erlaubt,
             ab,
-            min_ms,
+            min_samples: min_ms * u64::from(RATE) / 1000,
             glatt: 0.0,
-            laut_ms: 0,
+            laut_samples: 0,
             offen: false,
             vorlauf: Vec::new(),
         }
@@ -303,7 +312,7 @@ impl EchoTor {
     pub fn durch(&mut self, pcm: &[f32], tutor_spricht: bool) -> Vec<f32> {
         if !tutor_spricht {
             self.glatt = 0.0;
-            self.laut_ms = 0;
+            self.laut_samples = 0;
             self.offen = false;
             self.vorlauf.clear();
             return pcm.to_vec();
@@ -314,19 +323,19 @@ impl EchoTor {
         if !self.erlaubt || pcm.is_empty() {
             return Vec::new();
         }
-        let ms = pcm.len() as u64 * 1000 / RATE as u64;
+        let ms = pcm.len() as f32 * 1000.0 / RATE as f32;
         let p = pegel(pcm);
-        self.glatt += (p * p - self.glatt) * (ms as f32 / GLAETTUNG_MS).min(1.0);
-        self.laut_ms = if self.glatt.sqrt() >= self.ab {
-            self.laut_ms + ms
+        self.glatt += (p * p - self.glatt) * (ms / GLAETTUNG_MS).min(1.0);
+        self.laut_samples = if self.glatt.sqrt() >= self.ab {
+            self.laut_samples + pcm.len() as u64
         } else {
             0
         };
         self.vorlauf.extend_from_slice(pcm);
-        let halte = ((VORLAUF_MS + self.min_ms) * RATE as u64 / 1000) as usize;
+        let halte = (VORLAUF_MS * u64::from(RATE) / 1000 + self.min_samples) as usize;
         let weg = self.vorlauf.len().saturating_sub(halte);
         self.vorlauf.drain(..weg);
-        if self.laut_ms >= self.min_ms {
+        if self.laut_samples >= self.min_samples {
             self.offen = true;
             return std::mem::take(&mut self.vorlauf);
         }
@@ -469,13 +478,12 @@ impl Ohr {
     /// Processes one frame of [`RAHMEN`] samples without running a recognizer.
     pub fn schritt(&mut self, rahmen: &[f32; RAHMEN], tutor_spricht: bool) -> OhrSchritt {
         if tutor_spricht && !self.zuhoerer.regeln.unterbrechen_erlaubt {
-            self.zuhoerer.wach();
+            self.zuhoerer.abbrechen();
             self.zuhoerer.min_ms = MIN_REDE_MS;
             self.glatt = 0.0;
-            if !self.zuhoerer.redet() {
-                self.rede.clear();
-                self.tutor_echo.clear();
-            }
+            self.bestaetigt = false;
+            self.rede.clear();
+            self.tutor_echo.clear();
             return OhrSchritt::Still;
         }
         let (ab, min_ms) = self.zuhoerer.regeln.unterbrechen.schwelle();
@@ -1192,5 +1200,35 @@ mod tests {
     fn the_detector_hears_no_speech_in_silence() {
         let mut e = earshot();
         assert!((0..20).all(|_| !e(&[0.0; RAHMEN])));
+    }
+
+    #[test]
+    fn echo_tor_opens_also_for_sub_millisecond_chunks() {
+        let mut tor = EchoTor::neu(&regeln());
+        let klein = vec![0.3f32; 8]; // 0.5 ms at 16 kHz
+        let mut geoeffnet = false;
+        for _ in 0..2_000 {
+            if !tor.durch(&klein, true).is_empty() {
+                geoeffnet = true;
+                break;
+            }
+        }
+        assert!(geoeffnet, "EchoTor must also open for 0.5 ms chunks");
+    }
+
+    #[test]
+    fn plan_b_resets_an_already_open_turn_when_tutor_starts_speaking() {
+        let r = Regeln {
+            unterbrechen_erlaubt: false,
+            ..regeln()
+        };
+        let mut ohr = Ohr::neu(r, pegel_erkennung());
+        // User starts speaking before the tutor takes over.
+        let _ = ohr.hoere(&laut(400), false, &mut Laenge).unwrap();
+        assert!(ohr.redet());
+        // Tutor starts speaking with interrupting disabled.
+        let _ = ohr.hoere(&laut(200), true, &mut Laenge).unwrap();
+        assert!(!ohr.redet());
+        assert!(ohr.rede().is_empty());
     }
 }
