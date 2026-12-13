@@ -278,14 +278,20 @@ export function PdfFenster({
   // shortcut: a page not drawn yet takes the shape of the first one drawn; a PDF of mixed formats moves a little as it draws.
   const form = (n: number) => formate[n] ?? Object.values(formate)[0] ?? Math.SQRT2;
 
-  /** Saves his annotations; `stand` is the version they were made from, then the one written. True when it wrote. */
-  async function speichereDokument(d: PdfDokument, ziel: string, wo: object, stand: { wert: Promise<string> }) {
+  /** Saves his annotations; returns `"aufgelegt"` when a newer file on disk was merged and must be reloaded. */
+  async function speichereDokument(
+    d: PdfDokument,
+    ziel: string,
+    wo: object,
+    stand: { wert: Promise<string> },
+  ): Promise<"nichts" | "gespeichert" | "aufgelegt"> {
     const schreiber = schreibenRef.current;
-    if (!schreiber) return false;
+    if (!schreiber) return "nichts";
     const gespeichert = await d.speichere?.();
-    if (!gespeichert) return false;
+    if (!gespeichert) return "nichts";
     let daten = gespeichert.daten;
     let neuerStand: string;
+    let aufgelegt = false;
     // Only a final failure gives the strokes back; a retry that lands must not log them twice.
     try {
       neuerStand = await pdfVersion(daten);
@@ -300,6 +306,7 @@ export function PdfFenster({
         daten = await d.legeAuf(frisch);
         neuerStand = await pdfVersion(daten);
         await schreiber(ziel, daten, frischerStand);
+        aufgelegt = true;
       }
     } catch (e) {
       // Not on disk: the strokes stay to be saved, the next save tries again.
@@ -316,7 +323,7 @@ export function PdfFenster({
         ...brettRef.current,
       });
     }
-    return true;
+    return aufgelegt ? "aufgelegt" : "gespeichert";
   }
 
   useEffect(() => {
@@ -328,12 +335,11 @@ export function PdfFenster({
     // Taken when the file opens: on a switch of `datei` the save runs after the new render and must still name the old PDF.
     const wo = kennung ? { datei: kennung } : { quelle: datei };
     const stand = { wert: Promise.resolve("") };
-    // Written while it stays open: it opens again from the file, else the strokes it saved would
-    // be laid onto a newer version a second time.
+    // Only reload after a conflict merge so normal autosaves do not close the open document mid-edit.
     const sichern = (d: PdfDokument) =>
       (speichern = speichern
         .then(async () => {
-          if ((await speichereDokument(d, datei, wo, stand)) && aktuell) setLadung((n) => n + 1);
+          if ((await speichereDokument(d, datei, wo, stand)) === "aufgelegt" && aktuell) setLadung((n) => n + 1);
         })
         .catch((e) => fehlerMelden.current(String(e))));
     const sofortSichern = (d: PdfDokument) => {
@@ -355,6 +361,7 @@ export function PdfFenster({
     let abAenderung: (() => void) | null = null;
     let vorEntladen: (() => void) | null = null;
     // Without a new mount (Sitzung) a new file must not keep the pictures and shapes of the old one.
+    setDokument(null);
     gemalt.current.clear();
     linksGeladen.current.clear();
     setSeitenLinks({});

@@ -22,6 +22,8 @@ export interface NotizSpeicher {
    * nothing is open or being written; false (and nothing changes) otherwise.
    */
   uebernehmen(text: string): boolean;
+  /** Adopts a text already in the file as the new saved baseline, dropping pending edits. */
+  ersetze(text: string): void;
 }
 
 interface Optionen {
@@ -98,6 +100,11 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
       if (aktiv || uhr !== null || neu !== gespeichert) return false;
       neu = gespeichert = text;
       return true;
+    },
+    ersetze(text) {
+      anhalten();
+      neu = gespeichert = text;
+      onZustand("ruhe");
     },
   };
 }

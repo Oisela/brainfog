@@ -482,5 +482,41 @@ describe("Seite", () => {
       await act(async () => per<HTMLButtonElement>("notiz-gliederung")!.click());
       expect(onGliederung).toHaveBeenCalled();
     });
+
+    it("updates stand.current after zuordnen and umbenennen so the next save does not trigger a false conflict", async () => {
+      api.notizZuordnen.mockResolvedValueOnce({ ...SEITE, fach: "F1", stand: "s-zuo" });
+      await zeige({
+        faecher: [{ id: "F1", titel: "Optik", kurz: "Optik", datum: null, tage_bis: null, themen: [] }],
+      });
+
+      const wahl = ziel.querySelector<HTMLSelectElement>('select[aria-label="Fach oder Bereich"]')!;
+      await act(async () => {
+        wahl.value = "F1";
+        wahl.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await zeit(0);
+
+      tippe("Weitergetippt");
+      await zeit(800);
+      expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "Weitergetippt", "s-zuo");
+      expect(per("notiz-konflikt")).toBeNull();
+
+      api.notizSeiteLesen.mockResolvedValueOnce({ ...SEITE, titel: "Neu", stand: "s-titel" });
+      await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+      const punkt = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Umbenennen …")!;
+      await act(async () => punkt.click());
+      const feld = per<HTMLInputElement>("notiz-umbenennen")!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(feld, "Neu");
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await zeit(0);
+
+      tippe("Nach Titel");
+      await zeit(800);
+      expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "Nach Titel", "s-titel");
+    });
   });
 });

@@ -19,9 +19,15 @@ export function notizOeffnen(themaId: string, speicher: Pick<NotizSpeicher, "sof
   geoeffnet.add(speicher);
   return () => {
     geoeffnet.delete(speicher);
-    const fertig = Promise.all([schreiben.get(themaId), speicher.sofort()]).then(() => {
-      if (schreiben.get(themaId) === fertig) schreiben.delete(themaId);
-    });
+    const vorher = schreiben.get(themaId);
+    const start = vorher
+      ? vorher.catch(() => {}).then(() => speicher.sofort())
+      : Promise.resolve().then(() => speicher.sofort());
+    const fertig = start
+      .catch(() => {})
+      .finally(() => {
+        if (schreiben.get(themaId) === fertig) schreiben.delete(themaId);
+      });
     schreiben.set(themaId, fertig);
   };
 }
