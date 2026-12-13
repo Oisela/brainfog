@@ -173,11 +173,16 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
   const karte = useSyncExternalStore(mindmap.abonniere, mindmap.zustand)?.brett === brett;
   const [zu, setZu] = useState<unknown>(null);
   const [closedProposal, setClosedProposal] = useState<string | null>(null);
-  if (ansicht !== "tutor" || wartet || karte) return null;
+  const versteckt = wartet || karte;
+  if (ansicht !== "tutor") return null;
   if (brett && proposal && closedProposal !== proposal.revision) {
-    return <ClosingProposal key={proposal.revision} board={brett} plan={proposal.plan} decided={proposal.decided} abschluss={a} titel={tutorBrett.zustand()?.titel ?? ""} onClose={() => setClosedProposal(proposal.revision)} />;
+    return (
+      <div hidden={versteckt}>
+        <ClosingProposal key={proposal.revision} board={brett} plan={proposal.plan} decided={proposal.decided} abschluss={a} titel={tutorBrett.zustand()?.titel ?? ""} onClose={() => setClosedProposal(proposal.revision)} />
+      </div>
+    );
   }
-  if (!a || zu === a.t) return null;
+  if (versteckt || !a || zu === a.t) return null;
   return (
     <div className="frage-offen abschluss" data-testid="abschluss">
       <p className="frage-kopf">

@@ -145,4 +145,16 @@ describe("suggestions in the editor", () => {
     view.destroy();
     expect(s.schnappschuss()).toBeNull();
   });
+
+  it("refuses out-of-bounds or modified anchor spans instead of corrupting user edits", () => {
+    const { view, s } = editor();
+    const snap = s.schnappschuss()!;
+    const von = TEXT.indexOf("träge");
+    expect(s.anwenden([{ id: "OOB", von: -1, bis: 5, ersatz: "x" }], snap)).toBeNull();
+    expect(s.anwenden([{ id: "OOB2", von: 0, bis: TEXT.length + 10, ersatz: "x" }], snap)).toBeNull();
+    // User edits the target word before accepting the suggestion.
+    view.dispatch({ changes: { from: von, to: von + 5, insert: "massiv" } });
+    expect(s.anwenden([{ id: "V1", von, bis: von + 5, ersatz: "schwer" }], snap)).toBeNull();
+    expect(view.state.doc.toString()).toBe(TEXT.replace("träge", "massiv"));
+  });
 });

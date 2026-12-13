@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { meldeAnsicht, vergissMessung } from "./messung";
+import { meldeAnsicht, schreibeMessung, vergissMessung } from "./messung";
 
 /** A clock the test moves and a frame that fires at once, so the times are exact. */
 function uhr() {
@@ -44,5 +44,29 @@ describe("Messung der Ansichten (TE4)", () => {
     });
     expect(() => meldeAnsicht("heute", { ...u, senden })).not.toThrow();
     await Promise.resolve();
+  });
+
+  it("serializes concurrent writes without duplicating or dropping entries", async () => {
+    const gesendet: Array<[string, string]> = [];
+    let weiter!: () => void;
+    let erster = true;
+    const senden = vi.fn(async (w: string, t: string) => {
+      if (erster) {
+        erster = false;
+        await new Promise<void>((r) => {
+          weiter = r;
+        });
+      }
+      gesendet.push([w, t]);
+    });
+    const p1 = schreibeMessung("A", "eins", senden);
+    const p2 = schreibeMessung("B", "zwei", senden);
+    await Promise.resolve();
+    weiter();
+    await Promise.all([p1, p2]);
+    expect(gesendet).toEqual([
+      ["A", "eins"],
+      ["B", "zwei"],
+    ]);
   });
 });

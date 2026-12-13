@@ -115,7 +115,12 @@ interface AnlegenProps {
   onFertig: () => void;
 }
 
-const zahl = (s: string): number | null => (s.trim() === "" ? null : Number(s));
+const zahl = (s: string): number | null => {
+  const t = s.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+};
 
 /** „Auftrag anlegen“: the task as he got it, the points (proposed, changed, removed), the limits. */
 export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: AnlegenProps) {

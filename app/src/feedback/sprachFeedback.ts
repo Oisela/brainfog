@@ -158,8 +158,10 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
     }, MAX_MS);
   }
 
+  let abbruchLaeuft = false;
+
   async function stoppe() {
-    if (z.phase !== "laeuft") return;
+    if (z.phase !== "laeuft" || abbruchLaeuft) return;
     aufraeumen();
     const sek = letzterSchnitt;
     const ende = sekunde();
@@ -188,15 +190,20 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   }
 
   async function breche() {
-    if (z.phase !== "laeuft") return;
+    if (z.phase !== "laeuft" || abbruchLaeuft) return;
+    abbruchLaeuft = true;
     lauf += 1;
     aufraeumen();
-    await api.abbruch().catch(() => {});
-    stuecke = [];
-    spur = [];
-    offen = [];
-    entwurf.loesche();
-    setze(RUHE);
+    try {
+      await api.abbruch().catch(() => {});
+      stuecke = [];
+      spur = [];
+      offen = [];
+      entwurf.loesche();
+      setze(RUHE);
+    } finally {
+      abbruchLaeuft = false;
+    }
   }
 
   /** A draft left by a crash is saved as it is, once a vault is open. */

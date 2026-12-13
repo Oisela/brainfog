@@ -16,20 +16,25 @@ const standard: Senden = async (was, text) => {
 
 /** Lines the app could not write yet (no vault open at the start): sent with the next one. */
 const offen: Array<[string, string]> = [];
+let kette: Promise<void> = Promise.resolve();
 
-async function schreibe(senden: Senden, was: string, text: string) {
+function schreibe(senden: Senden, was: string, text: string): Promise<void> {
   offen.push([was, text]);
-  while (offen.length) {
-    const [w, t] = offen[0];
-    try {
-      await senden(w, t);
-    } catch {
-      // Not written (still no vault): the line waits, and the log must never cost the page.
-      if (offen.length > 20) offen.shift();
-      return;
+  const lauf = kette.then(async () => {
+    while (offen.length) {
+      const [w, t] = offen[0];
+      try {
+        await senden(w, t);
+      } catch {
+        // Not written (still no vault): the line waits, and the log must never cost the page.
+        if (offen.length > 20) offen.shift();
+        return;
+      }
+      offen.shift();
     }
-    offen.shift();
-  }
+  });
+  kette = lauf;
+  return lauf;
 }
 
 /** One line into the app log under `was` (`Brett-Probe`, ...); waits and retries like the others. */
@@ -68,4 +73,5 @@ export function meldeAnsicht(
 export function vergissMessung() {
   letzte = null;
   offen.length = 0;
+  kette = Promise.resolve();
 }

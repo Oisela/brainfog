@@ -27,3 +27,13 @@ it("ein Fokus-Stopp nach 5 s startet eine Pause von 2 min", () => {
   timerStore.startePause();
   expect(timerStore.zustand()).toMatchObject({ status: "pause", pauseZielMs: 120_000, gearbeitetMs: 5_000 });
 });
+
+it("setzeLaengen behält gespeichertes an: false bei", async () => {
+  const { pomodoroLesen, pomodoroSetzen } = await import("../einstellungen/befehle");
+  vi.mocked(pomodoroLesen).mockResolvedValueOnce({ an: false, arbeit_min: 25, pause_min: 5 });
+  vi.mocked(pomodoroSetzen).mockClear();
+  timerStore.setzeLaengen(30, 10);
+  await vi.waitFor(() => {
+    expect(pomodoroSetzen).toHaveBeenCalledWith({ an: false, arbeit_min: 30, pause_min: 10 });
+  });
+});
