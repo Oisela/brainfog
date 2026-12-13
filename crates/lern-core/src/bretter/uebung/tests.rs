@@ -4760,3 +4760,97 @@ fn generated_script_exercise_skips_pdf_cutouts_on_tile_and_order() {
     assert!(order.contains("als `text`"), "{order}");
     assert!(!order.contains("`ausschnitt`"), "{order}");
 }
+
+/// LV1974: generated exercises (`erzeugen: true`) must require a prepared `loesung` block in
+/// `plan_fuer` before reaching „Bereit“, and both paths from a classified script PDF (generate vs.
+/// pick a real exercise sheet of the same subject) must prepare cleanly.
+#[test]
+fn generated_exercise_requires_solution_block_and_both_script_paths_prepare() {
+    let (_d, drive, v, blatt) = vault();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    let blatt_id = dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.kennung.to_string() == blatt)
+        .unwrap()
+        .kennung;
+    dateien::einordnen(&v, vid, blatt_id, "uebungsblatt", Some("T3")).unwrap();
+
+    std::fs::write(
+        drive.path().join("T3/Vorlesungsskriptum.pdf"),
+        crate::testvault::pdf_mit_zeilen(&[vec![
+            (80.0, 760.0, 14.0, "1 Einleitung"),
+            (80.0, 730.0, 10.0, "Grundlagen der Thermodynamik."),
+        ]]),
+    )
+    .unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let skript = dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "T3/Vorlesungsskriptum.pdf")
+        .unwrap();
+    dateien::einordnen(&v, vid, skript.kennung, "skript", Some("T3")).unwrap();
+
+    // Starting on the classified script PDF exposes both the script (`skript`) and the subject's sheet (`uebungsblatt`).
+    let ang = plan::angebot(&v, Some(&skript.kennung.to_string()), None).unwrap();
+    assert_eq!(ang.cortex.as_deref(), Some("T3"));
+    assert!(ang
+        .quellen
+        .iter()
+        .any(|q| q.datei == skript.kennung.to_string() && q.dateiart.as_deref() == Some("skript")));
+    assert!(ang
+        .quellen
+        .iter()
+        .any(|q| q.datei == blatt && q.dateiart.as_deref() == Some("uebungsblatt")));
+
+    // Path 1: `erzeugen: true` rejects a numbered plan without a `loesung` block.
+    let mut w_erzeugen = wunsch(&skript.kennung.to_string(), true, false);
+    w_erzeugen.erzeugen = true;
+    let nur_plan = "Titel: Übung zum Skript\n\
+        1. Aufgabe 1: Ideales Gas\n\
+           - a) Berechne p fuer n = 2 mol, T = 300 K, V = 0.05 m^3\n";
+    let err = plan_fuer(&v, &w_erzeugen, nur_plan)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Lösungsblock"), "{err}");
+
+    // With a valid `loesung` block, Path 1 succeeds and prepares the covered solution sheet without script cutouts.
+    let mit_block = format!(
+        "{nur_plan}```loesung\n{{\"sprache\": \"de\", \"abschnitte\": [\
+         {{\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Druck\", \"zeilen\": [\
+           {{\"art\": \"ergebnis\", \"formel\": \"$p = 100\\\\,\\\\text{{kPa}}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}}]}}\
+         ]}}\n```"
+    );
+    let vor_erz = vorbereiten(&v, &w_erzeugen).unwrap();
+    assert!(
+        vor_erz.auftrag.contains("```loesung"),
+        "{}",
+        vor_erz.auftrag
+    );
+    let plan_erz = plan_fuer(&v, &w_erzeugen, &mit_block).unwrap();
+    assert!(plan_erz
+        .loesung
+        .as_ref()
+        .is_some_and(|l| !l.abschnitte.is_empty()));
+    let brett_erz = beginne(&v, &w_erzeugen, &plan_erz, um()).unwrap();
+    let st_erz = crate::bretter::lesen(&v, &brett_erz.kopf.id).unwrap();
+    let kachel_erz = st_erz
+        .elemente
+        .iter()
+        .find(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+        .expect("generated exercise has covered solution sheet tile");
+    assert!(kachel_erz.element.get("ausschnitte").is_none());
+
+    // Path 2: switching to the real exercise sheet of the same subject prepares cleanly without `erzeugen`.
+    let w_blatt = wunsch(&blatt, true, false);
+    let vor_blatt = vorbereiten(&v, &w_blatt).unwrap();
+    assert!(
+        vor_blatt.auftrag.contains("Blatt 5.pdf"),
+        "{}",
+        vor_blatt.auftrag
+    );
+    let plan_blatt = plan_fuer(&v, &w_blatt, PLAN).unwrap();
+    let brett_blatt = beginne(&v, &w_blatt, &plan_blatt, um()).unwrap();
+    assert_eq!(brett_blatt.kopf.cortex.as_deref(), Some("T3"));
+}

@@ -88,6 +88,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [ausAllen, setAusAllen] = useState(false);
   const [fachBlaetter, setFachBlaetter] = useState<LektionQuelle[] | null>(null);
+  const [fachFehler, setFachFehler] = useState<string | null>(null);
+  const [fachVersuch, setFachVersuch] = useState(0);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
   const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
     wiederWunsch?.erzeugen ? "erzeugen" : null,
@@ -168,20 +170,30 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const keinBlatt = istKeinBlatt(blattName);
   const erzeugen = keinBlatt && skriptWahl === "erzeugen";
   useEffect(() => {
-    if (!ausAllen || !keinBlatt || !blatt) {
-      setFachBlaetter(null);
+    if (!ausAllen || !keinBlatt || !blatt || skriptWahl !== "blatt") {
+      if (!ausAllen || !keinBlatt || !blatt) {
+        setFachBlaetter(null);
+        setFachFehler(null);
+      }
       return;
     }
     let aus = false;
     setFachBlaetter(null);
+    setFachFehler(null);
     lektionApi
       .start({ datei: blatt })
-      .then((a) => aus || setFachBlaetter(a.quellen.filter(istUebungsdatei)))
-      .catch(() => aus || setFachBlaetter([]));
+      .then((a) => {
+        if (aus) return;
+        setFachBlaetter(a.quellen.filter(istUebungsdatei));
+      })
+      .catch((e) => {
+        if (aus) return;
+        setFachFehler(String(e));
+      });
     return () => {
       aus = true;
     };
-  }, [ausAllen, keinBlatt, blatt]);
+  }, [ausAllen, keinBlatt, blatt, skriptWahl, fachVersuch]);
   const uebungsblaetter = useMemo(
     () => (ausAllen ? fachBlaetter : (liste ?? []).filter(istUebungsdatei)),
     [ausAllen, fachBlaetter, liste],
@@ -368,13 +380,23 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                       type="button"
                       className={skriptWahl === "blatt" ? "lektion-chip gewaehlt" : "lektion-chip"}
                       aria-pressed={skriptWahl === "blatt"}
-                      onClick={() => setSkriptWahl("blatt")}
+                      onClick={() => {
+                        setSkriptWahl("blatt");
+                        if (fachFehler) setFachVersuch((n) => n + 1);
+                      }}
                     >
                       Übungsblatt wählen
                     </button>
                   </div>
                   {skriptWahl === "blatt" &&
-                    (uebungsblaetter === null ? (
+                    (fachFehler ? (
+                      <div className="uebung-skript-fehler" role="alert">
+                        <p className="fehler">Übungsblätter konnten nicht geladen werden: {fachFehler}</p>
+                        <button type="button" onClick={() => setFachVersuch((n) => n + 1)}>
+                          Erneut laden
+                        </button>
+                      </div>
+                    ) : uebungsblaetter === null ? (
                       <p className="gedaempft">Übungsblätter werden gesucht …</p>
                     ) : uebungsblaetter.length > 0 ? (
                       <ul className="lektion-quellen" aria-label="Übungsblätter in diesem Fach">

@@ -630,6 +630,22 @@ pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionP
         }
         v
     });
+    if w.erzeugen
+        && plan
+            .loesung
+            .as_ref()
+            .is_none_or(|v| v.abschnitte.is_empty())
+    {
+        crate::applog::schreibe(
+            vault,
+            "Übung vorbereiten",
+            "Lösungsblatt fehlt bei erzeugten Aufgaben",
+        );
+        return Err(abgelehnt(
+            "Für erzeugte Aufgaben fehlt der vorbereitete Lösungsblock. Bitte noch einmal \
+             vorbereiten.",
+        ));
+    }
     if let Some(t) = plan.thema.take() {
         let themen = match cortex_von(vault, w)? {
             Some(c) => protokoll::themen_des_cortex(vault, &c)?,

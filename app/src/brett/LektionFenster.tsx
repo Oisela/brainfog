@@ -186,6 +186,9 @@ function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
   const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
     ? "Der Tutor konnte keinen Lernweg vorbereiten."
     : text;
+  if (was === "Übung" && /Theorie-Kacheln/i.test(fehler)) {
+    return /Theorie erneut bauen/.test(fehler) ? fehler : `${fehler} Klicke auf „Theorie erneut bauen“.`;
+  }
   return `${fehler} Klicke auf „Neu versuchen“.`;
 }
 
