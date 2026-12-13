@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { aussenEinstellung, kalenderSetzen, wetterOrtSetzen, type AussenEinstellung } from "./befehle";
+import { bereinige } from "../feedback/konsole";
 import { fehlerText } from "./meldungen";
 
 /** Weather on "Heute": off until a place is set. The place is looked up once, on saving. */
@@ -113,7 +114,7 @@ export function KalenderEinstellung() {
       setEingabe("");
       setMeldung("Gespeichert. „Heute“ zeigt die Termine, sobald der Kalender geladen ist.");
     } catch (err) {
-      setMeldung(fehlerText(err));
+      setMeldung(bereinige(fehlerText(err)));
     }
   }
 
@@ -122,7 +123,7 @@ export function KalenderEinstellung() {
       setStand(await kalenderSetzen(""));
       setMeldung("Kalender ist aus.");
     } catch (err) {
-      setMeldung(fehlerText(err));
+      setMeldung(bereinige(fehlerText(err)));
     }
   }
 

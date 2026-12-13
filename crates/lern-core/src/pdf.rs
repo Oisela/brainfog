@@ -167,13 +167,76 @@ pub fn alle_ordner(vault: &Vault) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Shortens a local path for messages that may reach a model: vault-relative if inside the vault,
+/// `~` if it is the home folder itself, otherwise only its basename (or `"Ordner"`).
+pub(crate) fn pfad_anzeige(vault: Option<&Vault>, pfad: &Path) -> String {
+    pfad_anzeige_mit_home(vault, pfad, home().as_deref().map(Path::new))
+}
+
+fn pfad_anzeige_mit_home(vault: Option<&Vault>, pfad: &Path, home: Option<&Path>) -> String {
+    if let Some(v) = vault {
+        if let Ok(rel) = pfad.strip_prefix(v.root()) {
+            let s = rel.to_string_lossy().replace('\\', "/");
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    if ist_home_pfad(pfad, home) {
+        return "~".into();
+    }
+    pfad.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Ordner".into())
+}
+
+fn ist_home_pfad(pfad: &Path, home: Option<&Path>) -> bool {
+    if let Some(h) = home {
+        if pfad == h {
+            return true;
+        }
+        if let (Ok(a), Ok(b)) = (pfad.canonicalize(), h.canonicalize()) {
+            if a == b {
+                return true;
+            }
+        }
+    }
+    if pfad
+        .parent()
+        .is_some_and(|p| p == Path::new("/home") || p == Path::new("/Users"))
+        && pfad.file_name().is_some()
+    {
+        return true;
+    }
+    let s = pfad.to_string_lossy();
+    let norm = s.trim_end_matches(['/', '\\']);
+    let bytes = norm.as_bytes();
+    if bytes.len() > 9
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+    {
+        let rest = &norm[3..];
+        if let Some(after) = rest
+            .strip_prefix("Users/")
+            .or_else(|| rest.strip_prefix("Users\\"))
+            .or_else(|| rest.strip_prefix("users/"))
+            .or_else(|| rest.strip_prefix("users\\"))
+        {
+            return !after.is_empty() && !after.contains(['/', '\\']);
+        }
+    }
+    false
+}
+
 /// For a message when a PDF is not found: where it was looked for, and what the tutor should do
 /// instead of letting the learner wait (PDF-ORDNER-MEHRERE).
 pub fn nicht_gefunden_hinweis(vault: &Vault) -> String {
     let orte = orte(vault)
         .unwrap_or_default()
         .iter()
-        .map(|o| o.display().to_string())
+        .map(|o| pfad_anzeige(Some(vault), o))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -700,13 +763,35 @@ mod tests {
         std::fs::create_dir_all(&uni).unwrap();
         ordner_hinzufuegen(&vault, &uni).unwrap();
         let e = nicht_gefunden_hinweis(&vault);
-        assert!(
-            // Native separators: on Windows the folder reads `quellen\dateien`.
-            e.contains(&vault.path("quellen").join("dateien").display().to_string())
-                && e.contains(&uni.display().to_string()),
-            "{e}"
-        );
+        assert!(e.contains("quellen/dateien") && e.contains("uni"), "{e}");
+        assert!(!e.contains(&dir.path().display().to_string()), "{e}");
         assert!(e.contains("Screenshot"), "{e}");
+    }
+
+    #[test]
+    fn home_folder_as_pdf_folder_does_not_leak_account_name() {
+        let (dir, vault) = fixture();
+        let fake_home = dir.path().join("geheimkonto");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        assert_eq!(
+            pfad_anzeige_mit_home(Some(&vault), &fake_home, Some(&fake_home)),
+            "~"
+        );
+        assert_eq!(
+            pfad_anzeige_mit_home(Some(&vault), Path::new("/home/geheimkonto"), None),
+            "~"
+        );
+        assert_eq!(
+            pfad_anzeige_mit_home(Some(&vault), Path::new("C:\\Users\\geheimkonto"), None),
+            "~"
+        );
+
+        let datei = vault.root().join(".lern/pdf-ordner");
+        std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        std::fs::write(&datei, "/home/geheimkonto\n").unwrap();
+        let hinweis = nicht_gefunden_hinweis(&vault);
+        assert!(hinweis.contains("~"), "{hinweis}");
+        assert!(!hinweis.contains("geheimkonto"), "{hinweis}");
     }
 
     #[test]

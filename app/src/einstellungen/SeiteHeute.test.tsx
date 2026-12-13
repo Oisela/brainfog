@@ -85,6 +85,17 @@ describe("KalenderEinstellung", () => {
     expect(meldung.textContent).toContain("https");
     expect(meldung.className).not.toContain("fehler");
   });
+
+  it("redacts secret calendar URLs if an error echoes them", async () => {
+    befehle.kalenderSetzen.mockRejectedValue(`Fehler beim Laden von ${GEHEIM}: 401`);
+    await act(async () => root.render(<KalenderEinstellung />));
+    const feld = wurzel.querySelector<HTMLInputElement>("#kalender-quelle")!;
+    await act(async () => tippe(feld, GEHEIM));
+    await sende("kalender");
+    const meldung = wurzel.querySelector("#kalender-meldung")!;
+    expect(meldung.textContent).toContain("[Adresse]");
+    expect(meldung.textContent).not.toContain("geheim-token");
+  });
 });
 
 describe("WetterEinstellung", () => {
