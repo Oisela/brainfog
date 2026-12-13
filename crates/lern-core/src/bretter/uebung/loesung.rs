@@ -905,12 +905,13 @@ pub(super) fn treffer_zeile(abschnitte: &[&Abschnitt], id: Id) -> Option<Vec<Id>
     Some(bis_index(&zeilen, i))
 }
 
-/// Uncovers up to the last covered line of `schicht` in `abschnitte`.
+/// Uncovers up to the first covered section's run of `schicht` in `abschnitte` (never crossing
+/// section boundaries).
 pub(super) fn treffer_schicht(abschnitte: &[&Abschnitt], schicht: Schicht) -> Vec<Id> {
     let zeilen = flach(abschnitte);
     let Some(i) = zeilen
         .iter()
-        .rposition(|(_, z)| z.verdeckt && z.schicht == Some(schicht))
+        .position(|(_, z)| z.verdeckt && z.schicht == Some(schicht))
     else {
         return Vec::new();
     };

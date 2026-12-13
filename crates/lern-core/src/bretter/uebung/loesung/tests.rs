@@ -227,9 +227,12 @@ fn two_consecutive_step_sections_with_same_layer_do_not_spoiler_each_other() {
     assert_eq!(naechste_stufe(&abs(&v)), vec![s1]);
     // Matching section 1's formula via `treffer` also stops at the section boundary.
     assert_eq!(treffer(&abs(&v), "$\\langle E \\rangle = 0$"), vec![s1]);
+    // `treffer_schicht` also stops at section 1 instead of jumping to section 2.
+    assert_eq!(treffer_schicht(&abs(&v), Schicht::Zwischen), vec![s1]);
 
     v.abschnitte[0].zeilen[0].verdeckt = false;
     assert_eq!(naechste_stufe(&abs(&v)), vec![s2]);
+    assert_eq!(treffer_schicht(&abs(&v), Schicht::Zwischen), vec![s2]);
     v.abschnitte[1].zeilen[0].verdeckt = false;
     assert_eq!(naechste_stufe(&abs(&v)), vec![s3]);
 }

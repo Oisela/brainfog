@@ -249,13 +249,10 @@ pub fn aufdecken(
 /// that still has a covered line, from its first covered line on, every following covered line of
 /// the same layer within that section (never across section boundaries). Empty when all are open.
 pub fn naechste_stufe(abschnitte: &[&Abschnitt]) -> Vec<Id> {
-    let Some(a) = abschnitte
+    let Some((a, i)) = abschnitte
         .iter()
-        .find(|a| a.zeilen.iter().any(|z| z.verdeckt))
+        .find_map(|a| a.zeilen.iter().position(|z| z.verdeckt).map(|i| (*a, i)))
     else {
-        return Vec::new();
-    };
-    let Some(i) = a.zeilen.iter().position(|z| z.verdeckt) else {
         return Vec::new();
     };
     let schicht = a.zeilen[i].schicht;
