@@ -281,6 +281,7 @@ pub fn vorschlag_lesen(vault: &Vault, vorschlag_id: Id) -> Result<Option<PlanVor
 /// created ("first writer wins"), writes the plan atomically via [`super::schreiben`] (which also
 /// re-validates all references and logs `plan_geaendert`), then logs `plan_vorschlag_uebernommen`.
 pub fn vorschlag_uebernehmen(vault: &Vault, vorschlag_id: Id) -> Result<PathBuf> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let v = vorschlag_lesen(vault, vorschlag_id)?
         .ok_or_else(|| Error::Rejected("Diesen Vorschlag gibt es nicht.".into()))?;
     match v.status {
@@ -302,7 +303,7 @@ pub fn vorschlag_uebernehmen(vault: &Vault, vorschlag_id: Id) -> Result<PathBuf>
             "Der Plan wurde seit diesem Vorschlag geändert.".into(),
         ));
     }
-    let datei = super::schreiben(vault, &v.nachher, v.quelle.as_deref())?;
+    let datei = super::schreiben_gesperrt(vault, &v.nachher, v.quelle.as_deref())?;
     entscheid_schreiben(vault, ART_VORSCHLAG_UEBERNOMMEN, v.id, v.plan)?;
     Ok(datei)
 }
@@ -934,5 +935,34 @@ mod tests {
             r2.entschieden_am.as_deref(),
             Some("2026-12-10T10:05:00+01:00")
         );
+    }
+
+    #[test]
+    fn concurrent_vorschlag_uebernehmen_allows_only_one_winner() {
+        let (_d, v) = vault();
+        let a = beispiel_plan(fach(&v, "t3"), fach(&v, "t4"));
+        plan::schreiben(&v, &a, None).unwrap();
+
+        let mut b = a.clone();
+        b.titel = "Variante B".into();
+        let mut c = a.clone();
+        c.titel = "Variante C".into();
+        let v1 = vorschlagen(&v, &VorschlagEingabe::neu(b, Some("tutor"))).unwrap();
+        let v2 = vorschlagen(&v, &VorschlagEingabe::neu(c, Some("bruecke"))).unwrap();
+
+        let (v_a, v_b) = (v.clone(), v.clone());
+        let t1 = std::thread::spawn(move || vorschlag_uebernehmen(&v_a, v1.id));
+        let t2 = std::thread::spawn(move || vorschlag_uebernehmen(&v_b, v2.id));
+        let ok = [t1.join().unwrap().is_ok(), t2.join().unwrap().is_ok()]
+            .into_iter()
+            .filter(|x| *x)
+            .count();
+        assert_eq!(ok, 1, "genau ein konkurrierender Vorschlag darf gewinnen");
+        let angenommen = vorschlaege(&v)
+            .unwrap()
+            .into_iter()
+            .filter(|x| x.status == VorschlagStatus::Uebernommen)
+            .count();
+        assert_eq!(angenommen, 1);
     }
 }

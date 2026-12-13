@@ -847,6 +847,7 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         return Ok((transport.sende(anfrage, text).await?, 0.0));
     }
     let geschaetzt = schaetze_anfrage(anfrage);
+    let sitzung = kern.sitzung();
     let reserviert = ki::reserviere(
         vault,
         zweck,
@@ -854,13 +855,9 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         prompt.version,
         geschaetzt,
         u64::from(transport.max_tokens()),
-        kern.sitzung(),
+        sitzung,
         transport.verbindung(),
     )?;
-
-    let ergebnis = transport.sende(anfrage, text).await;
-    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
-    let sitzung = kern.sitzung();
     let aufruf = |modell: String, verbrauch| Aufruf {
         zweck: zweck.into(),
         modell,
@@ -869,6 +866,25 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         sitzung,
         verbindung: transport.verbindung().map(str::to_string),
     };
+    let mut offen = anbieter::Offen {
+        vault,
+        reserviert: Some(reserviert),
+        aufruf: aufruf(
+            transport.modell().to_string(),
+            Verbrauch {
+                tokens_ein: geschaetzt,
+                ..Verbrauch::default()
+            },
+        ),
+        gestreamt: 0,
+    };
+    let mut zaehlen = |t: &str| {
+        offen.gestreamt += t.len() as u64;
+        text(t);
+    };
+    let ergebnis = transport.sende(anfrage, &mut zaehlen).await;
+    offen.reserviert = None;
+    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
     let kosten = abrechnen(
         vault,
         kern,

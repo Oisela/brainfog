@@ -483,3 +483,20 @@ fn naechste_stufe_never_crosses_section_boundary_for_same_layer() {
     abschnitte[1].zeilen[1].verdeckt = false;
     assert!(refs(&abschnitte).is_empty());
 }
+
+#[test]
+fn missing_device_refuses_before_writing_sheet_file() {
+    let (d, v) = vault();
+    let (b, n, _) = blatt(&v);
+    std::fs::remove_file(d.path().join(".lern/geraet")).unwrap();
+    let v_ohne = Vault::open(d.path()).unwrap();
+    assert!(ersetzen(
+        &v_ohne,
+        b.id,
+        n,
+        formel("$n = 1{,}33$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .is_err());
+    assert_eq!(lesen(&v, b.id).unwrap(), Some(b));
+}

@@ -1419,6 +1419,7 @@ pub fn verschieben_mit_lauf(
     nach: &str,
     lauf: Option<&str>,
 ) -> Result<()> {
+    v.device()?.ok_or(Error::NoDevice)?;
     pruefe_pfad(nach)?;
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
@@ -1442,7 +1443,6 @@ pub fn verschieben_mit_lauf(
             "den Zielordner von {nach:?} gibt es nicht"
         )));
     }
-    crate::atomic::rename(&quelle, &ziel)?;
     let ev = DateiVerschobenEreignis {
         art: "datei_verschoben".into(),
         vault,
@@ -1451,7 +1451,14 @@ pub fn verschieben_mit_lauf(
         nach: nach.to_string(),
         lauf: lauf.map(str::to_string),
     };
-    anhaengen(v, vec![ereignis(serde_json::to_value(ev)?)])
+    let event = ereignis(serde_json::to_value(ev)?);
+    crate::atomic::rename(&quelle, &ziel)?;
+    if let Err(e) = anhaengen(v, vec![event]) {
+        // Best-effort rollback so disk and log do not diverge.
+        let _ = crate::atomic::rename(&ziel, &quelle);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Files a sorted file with optional `herkunft`, deriving `cortex` from its current path.
@@ -1677,9 +1684,13 @@ pub fn notiz_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
 
 /// Like [`notiz_anlegen`], with `inhalt` in it (the clean solution as a PDF).
 pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
+    v.device()?.ok_or(Error::NoDevice)?;
     let ziel = neuer_platz(v, vault, pfad)?;
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
-    einlesen(v, vault)?;
+    if let Err(e) = einlesen(v, vault) {
+        let _ = std::fs::remove_file(&ziel);
+        return Err(e);
+    }
     let s = stand(&ereignisse(v)?.events, vault);
     let id = s
         .nach_pfad()
@@ -1698,6 +1709,7 @@ pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
 // shortcut: the file is read into memory whole (at most `pdf::MAX_BYTES`); stream it if big files
 // (videos) are ever dropped in.
 pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<Id> {
+    v.device()?.ok_or(Error::NoDevice)?;
     pruefe_ordner(ordner)?;
     let meta = std::fs::metadata(quelle).map_err(io(quelle))?;
     let name = quelle
@@ -1717,7 +1729,10 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     };
     let ziel = neuer_platz(v, vault, &pfad)?;
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
-    einlesen(v, vault)?;
+    if let Err(e) = einlesen(v, vault) {
+        let _ = std::fs::remove_file(&ziel);
+        return Err(e);
+    }
     stand(&ereignisse(v)?.events, vault)
         .nach_pfad()
         .get(pfad.as_str())
@@ -3292,5 +3307,32 @@ mod tests {
 
         pdf_notiz_loeschen(&v, dv, pdf_id, &notiz.notiz).unwrap();
         assert!(pdf_notizen(&v, dv, pdf_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn without_device_name_filesystem_stays_untouched() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "x");
+        std::fs::create_dir_all(drive.path().join("b")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["a/x.pdf"].kennung;
+
+        // Remove device name to simulate missing setup.
+        std::fs::remove_file(v.path(LOCAL_DIR).join("geraet")).unwrap();
+
+        assert!(matches!(
+            verschieben(&v, id, k, "b/x.pdf"),
+            Err(Error::NoDevice)
+        ));
+        assert!(drive.path().join("a/x.pdf").is_file());
+        assert!(!drive.path().join("b/x.pdf").exists());
+
+        assert!(matches!(
+            notiz_anlegen(&v, id, "b/neu.md"),
+            Err(Error::NoDevice)
+        ));
+        assert!(!drive.path().join("b/neu.md").exists());
     }
 }

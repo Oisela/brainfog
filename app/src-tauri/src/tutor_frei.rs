@@ -1147,6 +1147,7 @@ pub(crate) async fn runde_bauen(
     brett: &str,
     text: String,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
+    #[cfg(feature = "abo-motor")] abo: std::sync::Arc<crate::abo_motor::AboState>,
 ) -> Result<(), String> {
     let tutor = app.state::<TutorState>();
     let kontext = FreiKontext {
@@ -1173,6 +1174,8 @@ pub(crate) async fn runde_bauen(
         abbruch,
         false,
         None,
+        #[cfg(feature = "abo-motor")]
+        Some(abo),
     )
     .await?;
     if a.abgelehnt {
@@ -1293,6 +1296,8 @@ pub(crate) async fn frage_runde(
             &mut abbruch,
             vorige_abgebrochen,
             ersatz.as_ref().map(|e| e.id.as_str()),
+            #[cfg(feature = "abo-motor")]
+            None,
         )
         .await;
         let fehler = r.as_ref().err().cloned();
@@ -1414,6 +1419,7 @@ async fn runde_frei(
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
     ersatz: Option<&str>,
+    #[cfg(feature = "abo-motor")] bau_abo: Option<std::sync::Arc<crate::abo_motor::AboState>>,
 ) -> Result<FreiErgebnis, String> {
     // Everything of the turn counts, the key and the context too (0.8, S1).
     let beginn = Instant::now();
@@ -1472,9 +1478,10 @@ async fn runde_frei(
             &geholt,
         ));
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
+        let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
         return crate::abo_motor::frage(
-            app, tutor, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag, text,
-            bild, kanal, beginn, zweck,
+            app, tutor, abo, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag,
+            text, bild, kanal, beginn, zweck,
         )
         .await;
     }

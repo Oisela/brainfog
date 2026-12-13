@@ -875,6 +875,34 @@ pub(crate) fn frei_vorbereitungen_abbrechen(id: Option<&str>) -> bool {
     true
 }
 
+/// Stops all running background preparations (free and lesson/exercise) and clears cached placement
+/// questions on vault switch, restore, or app exit.
+pub(crate) fn alle_beenden() {
+    let freie: Vec<_> = FREIE_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .map(|(_, v)| v)
+        .collect();
+    for lauf in freie {
+        lauf.abbruch.send_replace(true);
+        lauf.tutor.frei_abbrechen();
+    }
+    let laeufe: Vec<_> = LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .map(|(_, t)| t)
+        .collect();
+    for t in laeufe {
+        t.frei_abbrechen();
+    }
+    FACH_FRAGEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 struct FreiLaufGuard {
     lauf_id: String,
     vault_lauf: Option<(Vault, String)>,

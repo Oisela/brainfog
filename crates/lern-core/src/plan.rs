@@ -310,6 +310,16 @@ pub fn gilt_am(vault: &Vault, tag: NaiveDate) -> Result<Option<Plan>> {
 /// Writes a plan (new or changed) after checking it, and logs the change with before and after.
 /// An unchanged plan writes nothing. `quelle` is `tutor` or `bruecke`, `None` for the learner.
 pub fn schreiben(vault: &Vault, plan: &Plan, quelle: Option<&str>) -> Result<PathBuf> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
+    schreiben_gesperrt(vault, plan, quelle)
+}
+
+/// Like [`schreiben`], for callers already holding `bruecke::sperre_nehmen`.
+pub(super) fn schreiben_gesperrt(
+    vault: &Vault,
+    plan: &Plan,
+    quelle: Option<&str>,
+) -> Result<PathBuf> {
     let fehler: Vec<String> = pruefe_plan(Some(vault), plan)
         .into_iter()
         .filter(|b| b.schwere == Schwere::Fehler)

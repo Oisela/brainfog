@@ -851,6 +851,17 @@ pub fn sende_feedback(
     }
 }
 
+/// Stops all running background tasks and clears vault-dependent caches on vault switch, backup
+/// restore, or exit so nothing writes into a closed or replaced vault.
+pub(crate) fn hintergrund_stoppen(app: &tauri::AppHandle) {
+    app.state::<tutor::TutorState>().frei_abbrechen();
+    app.state::<bauen::BauState>().alle_abbrechen();
+    tutor_lektion::alle_beenden();
+    #[cfg(feature = "sprache")]
+    live::stop_session(&app.state::<live::LiveState>());
+    app.state::<schreiben::SchreibState>().leeren();
+}
+
 // Errors cross the IPC boundary as the core's plain text; the UI adds the German context.
 // async: Tauri runs these off the main thread, so a large vault on a slow drive
 // does not freeze the window while `stats()` walks it.
@@ -861,6 +872,7 @@ async fn vault_open(
     path: String,
 ) -> Result<VaultSummary, String> {
     let (summary, vault) = oeffnen_und_wachen(&app, Path::new(&path))?;
+    hintergrund_stoppen(&app);
     // The exchanges belong to a lesson of the old vault.
     tutor.vergiss();
     // F-BAK2: the daily backup happens on the first open of the day, in the background.
@@ -2560,10 +2572,9 @@ pub fn run() {
         .run(|app, ereignis| {
             // The window is gone: one last sync of what is still open, with a time limit.
             if let tauri::RunEvent::Exit = ereignis {
-                // A running subscription tutor and its `lern-mcp` must not write after that sync.
-                // Its writes are atomic or one appended line each, so a cut turn leaves nothing half.
-                #[cfg(feature = "abo-motor")]
-                app.state::<tutor::TutorState>().abo.abbrechen();
+                // Running background tasks and any subscription `claude` + `lern-mcp` must not
+                // write after that sync.
+                hintergrund_stoppen(app);
                 sicherung::beim_beenden(app);
             }
         });
