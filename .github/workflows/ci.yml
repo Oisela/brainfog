@@ -68,6 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
@@ -75,11 +77,11 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test --all
+        run: cargo test --locked --all
       - name: Clippy (Feature ts)
-        run: cargo clippy --all-targets --features lern-core/ts -- -D warnings
+        run: cargo clippy --locked --all-targets --features lern-core/ts -- -D warnings
       - name: TypeScript-Typen aktuell?
         run: |
           scripts/typen.sh
@@ -101,6 +103,8 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: CSS-Wächter (UI-PRUEFE)
         working-directory: .
         shell: bash
@@ -171,11 +175,16 @@ jobs:
       # This measures every main view at 1024/1280/1920 px, light and dark, in the debug app and fails
       # on any fault not in scripts/ui-geometrie.ausnahmen. tauri-driver and WebKitWebDriver go to the
       # runner user's home (cargo install, apt-get download), no system package, no sudo.
+      - name: tauri-driver aus Cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: ${{ runner.os }}-tauri-driver-2.2.0
       - name: UI-Geometrie (Selbsttest und Prüfung)
         working-directory: .
         timeout-minutes: 25
         run: |
-          command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
+          command -v tauri-driver >/dev/null || cargo install tauri-driver --version 2.2.0 --locked
           node --test scripts/ui-geometrie.test.mjs scripts/latest-json.test.mjs
           scripts/ui-bilder.sh --selbsttest --app app/src-tauri/target/debug/lern-app
           scripts/ui-bilder.sh --geometrie --app app/src-tauri/target/debug/lern-app
@@ -203,6 +212,8 @@ jobs:
         working-directory: scripts/katex
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

@@ -10,8 +10,7 @@ set -euo pipefail
 liste=$(mktemp)
 trap 'rm -f "$liste"' EXIT
 printf '%s\n' "$WORTLISTE" | sed -e 's/\r$//' -e '/^[[:space:]]*$/d' -e '/^#/d' >"$liste"
-# The words as one extended regex, each at the start of a word.
-muster="(^|[^A-Za-z0-9])($(sed 's/[][\.*^$+?(){}|/]/\\&/g' "$liste" | paste -sd'|'))"
+[ -s "$liste" ] || { echo "::error::Secret WORTLISTE enthält keine Wörter"; exit 1; }
 funde=0
 melde() { echo "::error::Gelistetes Wort in $1"; funde=$((funde + 1)); }
 melde_zeilen() {
@@ -19,14 +18,26 @@ melde_zeilen() {
   while IFS= read -r ort; do melde "$ort"; done <<< "$1"
 }
 # Shared awk helper: loads word list and checks whether a text starts a word with a listed word.
+# Explicit umlaut fold so matching stays case-insensitive even under LC_ALL=C or mawk.
 awk_basis='
-  BEGIN { while ((getline w < liste) > 0) woerter[tolower(w)] = 1 }
+  function klein(s) {
+    s = tolower(s)
+    gsub(/Ä/, "ä", s); gsub(/Ö/, "ö", s); gsub(/Ü/, "ü", s)
+    return s
+  }
+  BEGIN { while ((getline w < liste) > 0) woerter[klein(w)] = 1 }
   function trifft(text,   n, i, w, teile) {
-    n = split(tolower(text), teile, /[^A-Za-z0-9äöüßÄÖÜ]+/)
+    n = split(klein(text), teile, /[^A-Za-z0-9äöüß]+/)
     for (i = 1; i <= n; i++) for (w in woerter) if (index(teile[i], w) == 1) return 1
     return 0
   }
 '
+trifft_text() {
+  # Read to EOF instead of exiting early: otherwise pipefail turns SIGPIPE on >64 KB inputs into fail-open.
+  awk -v liste="$liste" "$awk_basis"'
+    !ok && trifft($0) { ok = 1 }
+    END { exit (ok ? 0 : 1) }'
+}
 if [ "${1:-}" = "--alles" ]; then
   ref="${2:-HEAD}"
   leer="$(git hash-object -t tree /dev/null)"
@@ -34,9 +45,9 @@ if [ "${1:-}" = "--alles" ]; then
   diff_args=("$leer" "$ref")
 else
   basis="$1" kopf="$2"
-  printf '%s\n%s\n' "${PR_TITEL:-}" "${PR_TEXT:-}" | grep -iE "$muster" >/dev/null && melde "Titel oder Text des PR"
+  printf '%s\n%s\n' "${PR_TITEL:-}" "${PR_TEXT:-}" | trifft_text && melde "Titel oder Text des PR"
   nachrichten="$(git log --format='%H %B' "$basis..$kopf")"
-  printf '%s\n' "$nachrichten" | grep -iE "$muster" >/dev/null && melde "einer Commit-Nachricht"
+  printf '%s\n' "$nachrichten" | trifft_text && melde "einer Commit-Nachricht"
   pfad_cmd=(git -c core.quotepath=false diff --name-only --diff-filter=d "$basis...$kopf")
   diff_args=("$basis...$kopf")
 fi

@@ -28,7 +28,7 @@ EOF
   # 1. Ausgabe für eval testen
   local out
   out="$(cd "$r1" && CARGO_CONFIG="$cfg_test" bash "$SKRIPT")"
-  local erwartet="export CARGO_TARGET_DIR=\"$tmp/bau/target-repo1\""
+  local erwartet="export CARGO_TARGET_DIR='$tmp/bau/target-repo1'"
   if [ "$out" != "$erwartet" ]; then
     echo "FEHLER Selbsttest 1: Erwartet '$erwartet', erhalten '$out'" >&2
     return 1
@@ -108,6 +108,18 @@ EOF
     return 1
   fi
 
+  # 9. Sonderzeichen im Ordnernamen: keine Shell-Injection bei eval
+  local r3="$tmp/repo'\$(touch $tmp/pwned)\"x"
+  mkdir -p "$r3"
+  git -C "$r3" init -q
+  out="$(cd "$r3" && CARGO_CONFIG="$cfg_test" bash "$SKRIPT")"
+  local eval_res
+  eval_res="$(eval "$out"; printf '%s' "$CARGO_TARGET_DIR")"
+  if [ -e "$tmp/pwned" ] || [ "$eval_res" != "$tmp/bau/target-$(basename "$r3")" ]; then
+    echo "FEHLER Selbsttest 9: Shell-Injection oder falsches Escaping: '$eval_res'" >&2
+    return 1
+  fi
+
   echo "Selbsttest erfolgreich."
 }
 
@@ -176,6 +188,6 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "export CARGO_TARGET_DIR=\"$ziel\""
+    printf "export CARGO_TARGET_DIR='%s'\n" "${ziel//\'/\'\\\'\'}"
     ;;
 esac
