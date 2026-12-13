@@ -19,6 +19,71 @@ function unter(k: LektionKapitel[], i: number): number[] {
   return out;
 }
 
+/** Direct parent index of `i`, or null for a top-level entry. */
+function elter(k: LektionKapitel[], i: number): number | null {
+  for (let a = i - 1; a >= 0; a--) {
+    if (k[a].ebene < k[i].ebene) return a;
+  }
+  return null;
+}
+
+/** Direct children of `i` in the flat outline. */
+function kinder(k: LektionKapitel[], i: number): number[] {
+  const out: number[] = [];
+  for (let j = i + 1; j < k.length && k[j].ebene > k[i].ebene; j++) {
+    if (elter(k, j) === i) out.push(j);
+  }
+  return out;
+}
+
+/**
+ * Toggle chapter `i` on or off while keeping `haken` minimal: turning on promotes parents once
+ * all direct children are ticked; turning off splits any ticked ancestor so siblings stay selected.
+ */
+export function schalteKapitel(
+  k: LektionKapitel[],
+  haken: ReadonlySet<number>,
+  i: number,
+  an: boolean,
+): Set<number> {
+  const h = new Set(haken);
+  if (an) {
+    h.add(i);
+    for (const c of unter(k, i)) h.delete(c);
+    for (let p = elter(k, i); p !== null; p = elter(k, p)) {
+      const ks = kinder(k, p);
+      if (ks.length > 0 && ks.every((c) => h.has(c))) {
+        for (const c of ks) h.delete(c);
+        h.add(p);
+      } else {
+        break;
+      }
+    }
+    return h;
+  }
+  if (h.has(i)) {
+    h.delete(i);
+    for (const c of unter(k, i)) h.delete(c);
+    return h;
+  }
+  const pfad: number[] = [i];
+  for (let p = elter(k, i); p !== null; p = elter(k, p)) {
+    pfad.push(p);
+    if (h.has(p)) {
+      h.delete(p);
+      for (let s = pfad.length - 1; s > 0; s--) {
+        const oben = pfad[s];
+        const weg = pfad[s - 1];
+        for (const c of kinder(k, oben)) {
+          if (c !== weg) h.add(c);
+        }
+      }
+      break;
+    }
+  }
+  return h;
+}
+
 function gewaehlteKapitel(k: LektionKapitel[], haken: ReadonlySet<number>): LektionKapitel[] {
   const drin = new Set([...haken].flatMap((i) => unter(k, i)));
   return [...haken]
@@ -262,6 +327,8 @@ export function Kapitelwahl({
                 if (!sichtbar(i)) return null;
                 const hatKinder = i + 1 < k.length && k[i + 1].ebene > x.ebene;
                 const auf = hatKinder && istOffen(i);
+                const voll = haken.has(i) || drin.has(i);
+                const teil = !voll && unter(k, i).some((c) => haken.has(c));
                 return (
                   <li key={i} className="lektion-kapitel-zeile" style={{ paddingLeft: `${(x.ebene - 1) * 1.1}rem` }}>
                     {hatKinder ? (
@@ -277,17 +344,22 @@ export function Kapitelwahl({
                     ) : (
                       <span className="lektion-kapitel-platz" aria-hidden="true" />
                     )}
-                    <label className={haken.has(i) || drin.has(i) ? "lektion-quelle gewaehlt" : "lektion-quelle"}>
+                    <label
+                      className={
+                        voll
+                          ? "lektion-quelle gewaehlt"
+                          : teil
+                            ? "lektion-quelle teilgewaehlt"
+                            : "lektion-quelle"
+                      }
+                    >
                       <input
                         type="checkbox"
-                        checked={haken.has(i) || drin.has(i)}
-                        disabled={drin.has(i)}
-                        onChange={(e) => {
-                          const h = new Set(haken);
-                          if (e.target.checked) h.add(i);
-                          else h.delete(i);
-                          melde(h, von, bis);
+                        ref={(el) => {
+                          if (el) el.indeterminate = teil;
                         }}
+                        checked={voll}
+                        onChange={(e) => melde(schalteKapitel(k, haken, i, e.target.checked), von, bis)}
                       />
                       <span>{x.titel}</span>
                       <small>S. {spanne(x)}</small>
