@@ -636,9 +636,13 @@ mod tests {
             .unwrap_err()
             .contains("noch nicht gelesen"));
         let fehlt = w.lies_pdf("Fehlt.pdf", None).unwrap_err();
+        let drive_name = drive.path().file_name().unwrap().to_string_lossy();
         assert!(
-            fehlt.contains(&drive.path().display().to_string()) && fehlt.contains("Screenshot"),
-            "names the folders searched: {fehlt}"
+            fehlt.contains("quellen/dateien")
+                && fehlt.contains(drive_name.as_ref())
+                && !fehlt.contains(&drive.path().display().to_string())
+                && fehlt.contains("Screenshot"),
+            "names the folders searched without leaking full path: {fehlt}"
         );
         // Not read by the app yet (test F41): read now, the page asked for first.
         fs::write(

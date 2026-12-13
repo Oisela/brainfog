@@ -28,6 +28,7 @@ const geladen = new Set<string>();
 // goes again then, or a real message within three seconds (a block of the tutor) would be swallowed (KB5).
 const eigeneZeile = (e: BrettEreignis) => {
   const marke = Date.now();
+  eigene = eigene.filter((t) => marke - t < EIGENE_FRIST_MS);
   eigene.push(marke);
   void Promise.resolve()
     .then(() => protokolliere(e))
@@ -44,7 +45,11 @@ const melde = () => {
 };
 const heute = (id: unknown) => {
   let i = id as string;
-  while (ersetzt.has(i)) i = ersetzt.get(i)!;
+  const gesehen = new Set<string>();
+  while (ersetzt.has(i) && !gesehen.has(i)) {
+    gesehen.add(i);
+    i = ersetzt.get(i)!;
+  }
   return i;
 };
 
@@ -63,17 +68,19 @@ export const werkzeug = {
   /** Remembers how to take back what he just did on board `brett`. */
   merke(brett: string, g: Gegenteil | null) {
     if (!g) return;
-    for (const [alt, neu] of g.ersetzt ?? []) ersetzt.set(alt, neu);
+    for (const [alt, neu] of g.ersetzt ?? []) if (alt !== neu) ersetzt.set(alt, neu);
     // The last hundred are enough; an older one would rarely still apply.
     const zug = neueZugId();
     stapel = [...stapel, { brett, g, zug }].slice(-100);
     melde();
     eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
   },
-  /** Whether the log just grew by a line of his own (`wb_zug`): true once per such line, within three seconds. */
+  /** Whether the log just grew by a line of his own (`wb_zug`): true once per coalesced burst, within three seconds. */
   eigeneZeile(): boolean {
-    eigene = eigene.filter((t) => Date.now() - t < EIGENE_FRIST_MS);
-    return eigene.shift() !== undefined;
+    const jetzt = Date.now();
+    const hat = eigene.some((t) => jetzt - t < EIGENE_FRIST_MS);
+    eigene = [];
+    return hat;
   },
   /** How many things he can take back on this board. */
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
@@ -98,7 +105,7 @@ export const werkzeug = {
       const alt = await invoke<{ zug: string; zurueck: BrettEreignis[]; ersetzt: [string, string][] }[] | null>("wb_zuege", { id: brett });
       const da = new Set(stapel.map((s) => s.zug));
       const neu = (alt ?? []).filter((z) => !da.has(z.zug));
-      for (const z of neu) for (const [a, b] of z.ersetzt) ersetzt.set(a, b);
+      for (const z of neu) for (const [a, b] of z.ersetzt) if (a !== b) ersetzt.set(a, b);
       if (!neu.length) return;
       stapel = [...neu.map((z) => ({ brett, zug: z.zug, g: { zurueck: z.zurueck, ersetzt: z.ersetzt } })), ...stapel].slice(-100);
       melde();
@@ -138,7 +145,13 @@ export function gegenteil(e: BrettEreignis, stand: BrettStand, neueId: () => str
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: el.id, felder }] };
   }
   if (e.art === "brett_aendere" && v) {
-    const vorher = { text: v.text ?? null, richtung: v.richtung ?? null, farbe: v.farbe ?? null, seite: v.seite ?? null };
+    const vorher = {
+      text: v.text ?? null,
+      richtung: v.richtung ?? null,
+      farbe: v.farbe ?? null,
+      seite: v.seite ?? null,
+      von_seite: v.von_seite ?? null,
+    };
     const felder = Object.fromEntries(Object.keys(e.felder as typeof vorher).map((k) => [k, vorher[k as keyof typeof vorher]]));
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: v.id, felder }] };
   }

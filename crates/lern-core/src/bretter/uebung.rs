@@ -925,8 +925,8 @@ fn geloest(vault: &Vault, brett: &str, l: &Lauf, seit: &[Event]) -> bool {
     // 0.8.21 K2: on the solution sheet the part is solved by its final value (`schluss`).
     if seit.iter().any(|e| {
         e.get("art").and_then(Value::as_str) == Some("wb_blatt_geaendert")
-            && e["womit"]["art"] == "ergebnis"
-            && e["womit"]["stufe"] == "schluss"
+            && e.get("womit").and_then(|w| w.get("art")) == Some(&json!("ergebnis"))
+            && e.get("womit").and_then(|w| w.get("stufe")) == Some(&json!("schluss"))
     }) {
         return true;
     }
@@ -3959,13 +3959,13 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
             "Noch ist keine Teilaufgabe fertig, die er erklären könnte.",
         ));
     };
-    let s = fertig["schritt"].as_u64().unwrap_or(0) as usize;
+    let s = fertig.get("schritt").and_then(Value::as_u64).unwrap_or(0) as usize;
     let t = fertig
         .get("teil")
         .and_then(Value::as_u64)
         .map(|t| t as usize);
     let gleich = |e: &&Event| {
-        e["schritt"].as_u64() == Some(s as u64)
+        e.get("schritt").and_then(Value::as_u64) == Some(s as u64)
             && e.get("teil").and_then(Value::as_u64) == t.map(|t| t as u64)
     };
     if log
@@ -4113,7 +4113,10 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
                     .count() as u64
             };
             let urteil = wort(ansatz, "urteil");
-            let hilfe = ansatz.and_then(|e| e["hilfe"].as_u64()).unwrap_or(0);
+            let hilfe = ansatz
+                .and_then(|e| e.get("hilfe"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let zeitdruck =
                 wort(ansatz, "grund").as_deref() == Some("zeitdruck") || taten("zeitdruck") > 0;
             let ersetzt = taten("ersetzt");

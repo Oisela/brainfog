@@ -144,5 +144,26 @@ describe("the page Einblick", () => {
     expect(usdText(0.126)).toBe("0,13 $");
     expect(bereinige("ohne alles")).toBe("ohne alles");
     expect(bereinige("git@host fehlt, webcal://a.b/c?token=x")).toBe("git@host fehlt, [Adresse]");
+    expect(bereinige("Key AIzaSyB1234567890abcdefghijklmnopqrstuv")).toBe("Key [Schlüssel]");
+    expect(bereinige("Token ghp_1234567890abcdef1234 und github_pat_11ABCDEFGH_0123456789")).toBe(
+      "Token [Schlüssel] und [Schlüssel]",
+    );
+    expect(bereinige("Auth Bearer geheim.tok.en und xi-abcdefgh1234")).toBe("Auth Bearer [Schlüssel] und [Schlüssel]");
+    expect(bereinige("JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.sig123456")).toBe("JWT [Schlüssel]");
+    expect(bereinige("Konto max.muster@example.org fehlgeschlagen")).toBe("Konto [E-Mail] fehlgeschlagen");
+    expect(bereinige("Pfad /home/alice/vault und /Users/bob/docs und C:\\Users\\carol\\vault")).toBe(
+      "Pfad ~/vault und ~/docs und ~\\vault",
+    );
+  });
+
+  it("shortens home paths in vault and app log display", () => {
+    zeige(
+      stand({
+        vault: "/home/alice/mein-vault",
+        app_log: { datei: "C:\\Users\\alice\\mein-vault\\.lern\\app.log", zeilen: [], tutor_zeiten: null },
+      }),
+    );
+    expect(ziel.querySelector('[data-testid="einblick-vault"]')!.textContent).toBe("~/mein-vault");
+    expect(ziel.querySelector('[data-testid="einblick-applog-datei"]')!.textContent).toBe("~\\mein-vault\\.lern\\app.log");
   });
 });

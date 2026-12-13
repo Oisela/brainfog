@@ -161,6 +161,7 @@ export function Seite({
     let lebt = true;
     const schliessen: (() => void)[] = [];
     let schaut = false;
+    let eigenerTitel = "";
 
     async function schreibeText(t: string) {
       const r = await notizSeiteSpeichern(id, t, stand.current);
@@ -173,6 +174,7 @@ export function Seite({
           void notizSeiteLesen(id).then(
             (n) => {
               if (!lebt) return;
+              eigenerTitel = n.titel;
               setSeite((s) => (s && s.titel !== n.titel ? { ...s, titel: n.titel } : s));
               onTitelGeaendert?.();
             },
@@ -186,8 +188,12 @@ export function Seite({
         throw "Die Datei wurde außerhalb der App geändert.";
       }
       // Nobody is left to decide: the text goes into a note of its own instead of getting lost.
-      const kopie = await notizSeiteAnlegen(`${titelRef.current} (Konfliktkopie)`, null, [], []);
-      await notizSeiteSpeichern(kopie.id, t, kopie.stand);
+      const kopieTitel = (eigenerTitel || titelRef.current || "Ohne Titel").trim();
+      const kopie = await notizSeiteAnlegen(`${kopieTitel} (Konfliktkopie)`, null, [], []);
+      const gespeichert = await notizSeiteSpeichern(kopie.id, t, kopie.stand);
+      if (gespeichert && gespeichert.art !== "ok") {
+        throw "Konfliktkopie konnte nicht gespeichert werden.";
+      }
     }
 
     /**
@@ -213,6 +219,7 @@ export function Seite({
           setText(n.text);
           setNeuGeladen(true);
         }
+        eigenerTitel = n.titel;
         setSeite((s) =>
           s &&
           (s.fach !== n.fach || s.themen.join() !== n.themen.join() || s.knoten.join() !== n.knoten.join() || s.titel !== n.titel)
@@ -231,6 +238,7 @@ export function Seite({
       .then(
         (n) => {
           if (!lebt) return;
+          eigenerTitel = n.titel;
           stand.current = n.stand;
           setSeite(n);
           setText(n.text);
@@ -367,19 +375,30 @@ export function Seite({
     else setMeldung(`${artWort(z.art)} „${z.titel}“ lässt sich von hier nicht öffnen.`);
   }
 
-  async function zuordnen(aendere: (b: Bezuege) => Bezuege) {
-    setMeldung(null);
-    try {
-      // From the file, not from this page: saving may have added nodes in the meantime.
-      await textSpeicher.current?.sofort();
-      const a = await notizSeiteLesen(id);
-      const b = aendere({ fach: a.fach, themen: a.themen, knoten: a.knoten });
-      const neu = await notizZuordnen(id, b.fach, b.themen, b.knoten);
-      stand.current = neu.stand;
-      setSeite(neu);
-    } catch (e) {
-      setMeldung(String(e));
-    }
+  const aktivId = useRef(id);
+  aktivId.current = id;
+  const zuordnenKette = useRef<Promise<void>>(Promise.resolve());
+
+  function zuordnen(aendere: (b: Bezuege) => Bezuege): Promise<void> {
+    const zielId = id;
+    const schritt = zuordnenKette.current.catch(() => {}).then(async () => {
+      if (aktivId.current !== zielId) return;
+      setMeldung(null);
+      try {
+        // From the file, not from this page: saving may have added nodes in the meantime.
+        await textSpeicher.current?.sofort();
+        const a = await notizSeiteLesen(zielId);
+        const b = aendere({ fach: a.fach, themen: a.themen, knoten: a.knoten });
+        const neu = await notizZuordnen(zielId, b.fach, b.themen, b.knoten);
+        if (aktivId.current !== zielId) return;
+        stand.current = neu.stand;
+        setSeite(neu);
+      } catch (e) {
+        if (aktivId.current === zielId) setMeldung(String(e));
+      }
+    });
+    zuordnenKette.current = schritt;
+    return schritt;
   }
 
   async function umbenennen(t: string) {

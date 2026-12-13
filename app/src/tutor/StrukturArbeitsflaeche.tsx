@@ -1468,11 +1468,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const ansatzOffen = !!ansatz?.offen && !ansatz.lesen;
   const fragtAnsatz =
     useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !brettPlan.nochmal(brettId) : false)) && ansatzOffen;
+  const [weiterFehler, setWeiterFehler] = useState<string | null>(null);
   const weiterAktiv = Boolean(brettId && (stand.modus === "lektion" || stand.modus === "uebung"));
   const weiterJetzt = useRef<() => void>(() => {});
   weiterJetzt.current = () => {
     if (!weiterAktiv || !brettId || freiSteuerung.laeuft() || fragtAnsatz || planFertig || !planDran(brettId)) return;
-    void planWeiter(brettId).catch(() => {});
+    setWeiterFehler(null);
+    void planWeiter(brettId).catch((f) => setWeiterFehler(String(f)));
   };
   const weiterLos = useRef(() => weiterJetzt.current()).current;
   useEffect(() => {
@@ -1513,12 +1515,23 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [g5Gemerk, setG5Gemerk] = useState(0);
 
   useEffect(() => {
+    setOffeneStufen({});
+    setHilfeIndex({});
+    setBlattNotizen({});
+    setSkriptHinweis(null);
+    setWeiterFehler(null);
+    setPdfExportiert({});
+    setPdfFehler({});
+    setEingekreist(null);
+    setZeigenAktiv(false);
+    setAktKachelIdx(0);
+    geseheneBefehle.current.clear();
+    setBrettStand(null);
+    setVaultBlaetter([]);
+    setBrettVerlauf([]);
+    setTafelTitel({});
     if (!brettId) {
       ladeRef.current = null;
-      setBrettStand(null);
-      setVaultBlaetter([]);
-      setBrettVerlauf([]);
-      setTafelTitel({});
       return;
     }
     let aktiv = true;
@@ -3132,6 +3145,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               ×
             </button>
           </div>
+        </div>
+      )}
+
+      {weiterFehler && (
+        <div className="sf-zeigen-balken" role="alert">
+          <span>{weiterFehler}</span>
+          <button type="button" className="sf-mini" onClick={() => setWeiterFehler(null)} aria-label="Fehlermeldung schließen">
+            ×
+          </button>
         </div>
       )}
 

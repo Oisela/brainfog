@@ -501,6 +501,18 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     expect(aufrufe("abschluss_vorschlag")).toEqual([]);
   });
 
+  it("keeps ClosingProposal edits when the mindmap opens and closes", async () => {
+    await zeige();
+    const feld = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Eigene Formulierung");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => mindmap.setze({ brett: "B1", karte: KARTE, auf: [] }));
+    await act(async () => mindmap.setze(null));
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Eigene Formulierung");
+  });
+
   it("shows and edits the points, then sends the kept cards and changed formula mark only on confirmation", async () => {
     await zeige();
     expect(aufrufe("abschluss_vorschlag")).toEqual([{ brett: "B1" }]);

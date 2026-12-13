@@ -331,6 +331,12 @@ export function vorschlagSteuerung(): VorschlagSteuerung {
     anwenden(ersetzungen, s) {
       const m = seit(s.nr);
       if (!view || !m || ersetzungen.length === 0) return null;
+      for (const e of ersetzungen) {
+        if (e.von < 0 || e.bis > s.text.length || e.von > e.bis) return null;
+        const von = m.mapPos(e.von, 1);
+        const bis = m.mapPos(e.bis, -1);
+        if (von > bis || view.state.sliceDoc(von, bis) !== s.text.slice(e.von, e.bis)) return null;
+      }
       let roh: ChangeSet;
       try {
         roh = ChangeSet.of(

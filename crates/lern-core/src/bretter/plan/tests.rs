@@ -5306,3 +5306,50 @@ fn im_chat_auswahl_respects_unberuehrt_pdfs_and_tutor_read_lock() {
     let wahl_privat = vec!["T3/Privat/Notiz.md".to_string()];
     assert!(im_chat(&v, Some("T3"), "Notiz", "start", Some(&wahl_privat), um()).is_err());
 }
+
+#[test]
+fn an_unanswered_einstieg_question_does_not_panic_on_first_weiter() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let mut p = plan_aus(
+        "Titel: Gauß\n1. Fluss\n2. Gesetz\n\
+         F1: Frage eins? | richtig | falsch\n\
+         F2: Frage zwei? | richtig | falsch",
+    )
+    .unwrap();
+    // First question answered, second left open -> wb_frage_uebergangen without `weiss_nicht`.
+    p.fragen[0].gewaehlt = Some(p.fragen[0].richtig);
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let auftrag = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(auftrag.contains("offen gelassen"), "{auftrag}");
+}
+
+#[test]
+fn lauf_handles_wb_schritt_missing_schritt_key() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let p = plan_aus("Titel: Gauß\n1. Fluss\n2. Gesetz").unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let plan_id = lauf(&v, &b.kopf.id).unwrap().unwrap().plan;
+    let mut e = json!({"art": "wb_schritt", "brett": b.kopf.id, "plan": plan_id})
+        .as_object()
+        .unwrap()
+        .clone();
+    e.insert("t".into(), "2026-12-06T10:01:00+01:00".into());
+    crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+
+    let l = lauf(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(l.bei, None);
+}

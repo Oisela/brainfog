@@ -196,6 +196,31 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
+  it("keeps typed Feynman text when hidden via Später and reopened", () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01SPAET", MESSUNG);
+      messen.zeige(a, true);
+    });
+    const feynmanTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Feynman"),
+    )!;
+    act(() => feynmanTab.click());
+    const feld = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Meine Erklärung");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const spaeterBtn = fenster()!.querySelector<HTMLButtonElement>('button[aria-label="Später"]')!;
+    act(() => spaeterBtn.click());
+    expect(fenster()).toBeNull();
+    act(() => messen.zeige(a, true));
+    expect(fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!.value).toBe("Meine Erklärung");
+    act(() => messen.weg(a));
+  });
+
   it("shows „War geschätzt / Bauchgefühl“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
     let a = "";
     act(() => {

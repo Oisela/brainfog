@@ -64,6 +64,9 @@ export class FreiSteuerung {
   private lauf = 0;
   /** Running BG2 background preparation IDs in start order. */
   private hintergrundLaeufe = new Set<string>();
+  private leseUhr: ReturnType<typeof setTimeout> | undefined;
+  /** True while we paused playback ourselves for an in-between question (survives back-to-back questions). */
+  private selbstAngehalten = false;
 
   constructor(private readonly api: FreiApi) {}
 
@@ -113,10 +116,14 @@ export class FreiSteuerung {
     const spielt = chat.zustand().spielt;
     // Only pause the whiteboard when a block is actually playing; without one there is nothing to pause (#1700).
     const dazwischen = spielt !== null;
-    if (dazwischen) chat.setze({ angehalten: true });
+    if (dazwischen) {
+      if (!chat.zustand().angehalten) this.selbstAngehalten = true;
+      chat.setze({ angehalten: true });
+    }
     // Clear any stale spoken/Drehbuch sentence when starting a fresh turn so it never sticks below the new answer (#1907, #1928).
     else if (chat.zustand().satz !== null) chat.setze({ satz: null });
     if (this.z.frage === null && spielt) void protokolliere({ art: "wb_unterbrochen", ...spielt }).catch(() => {});
+    clearTimeout(this.leseUhr);
     const lauf = ++this.lauf;
     let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
@@ -129,7 +136,10 @@ export class FreiSteuerung {
     if (ansage && !kontext.brett) {
       // Without a board the tutor takes it to the background and stays free to talk.
       this.setze({ frage: null, live: null });
-      if (dazwischen) chat.setze({ angehalten: false });
+      if (dazwischen && this.selbstAngehalten && this.gestoppt === null) {
+        this.selbstAngehalten = false;
+        chat.setze({ angehalten: false });
+      }
       return this.hintergrund(frage, ansage, kontext);
     }
     // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
@@ -168,12 +178,20 @@ export class FreiSteuerung {
     } finally {
       halten.ende(lauf, fehler);
       // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
-      // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state to that one.
-      if (this.lauf === lauf && this.z.frage !== null) this.setze({ frage: null, live: null });
-      // Not at once (N4): the next step would take the bar before the answer could be read.
-      const weiter = () => this.lauf === lauf && chat.setze({ angehalten: false });
-      if (dazwischen && antwort) setTimeout(weiter, lesezeit(antwort, tempo.wert()));
-      else if (dazwischen) weiter();
+      // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state and timer to that one.
+      if (this.lauf === lauf) {
+        if (this.z.frage !== null) this.setze({ frage: null, live: null });
+        // Not at once (N4): the next step would take the bar before the answer could be read.
+        const weiter = () => {
+          if (this.lauf !== lauf) return;
+          const darfWeiter = this.selbstAngehalten && this.gestoppt === null;
+          this.selbstAngehalten = false;
+          if (darfWeiter) chat.setze({ angehalten: false });
+        };
+        clearTimeout(this.leseUhr);
+        if (dazwischen && antwort) this.leseUhr = setTimeout(weiter, lesezeit(antwort, tempo.wert()));
+        else if (dazwischen) weiter();
+      }
     }
   }
 
@@ -276,6 +294,8 @@ export class FreiSteuerung {
 
   /** Cards, proposals, and stale chat/playback buffers belong to the talk they came from (#1907). */
   async frisch(): Promise<void> {
+    clearTimeout(this.leseUhr);
+    this.selbstAngehalten = false;
     this.lauf++;
     this.setze({
       stand: this.z.stand ? { ...this.z.stand, verlauf: [] } : null,
