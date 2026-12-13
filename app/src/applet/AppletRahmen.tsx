@@ -75,29 +75,33 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   const [lauf, setLauf] = useState(0);
   // When the last `puls` came; 0 while none came, so a tile that never pulses is never watched.
   const letzterPuls = useRef(0);
+  const schluessel = `${lauf} ${src}`;
+  const [letzterSchluessel, setLetzterSchluessel] = useState(schluessel);
   const [zustand, setZustand] = useState<Zustand>("laedt");
-  const webgl = useWebglSlot(zustand !== "angehalten");
-  const frameSrc = useMemo(() => webgl ? appletUrl(applet, undefined, undefined, true, einpassen) : src, [applet, src, webgl, einpassen]);
-  const zustandRef = useRef<Zustand>("laedt");
-  zustandRef.current = zustand;
-  // True once `init` went out for the current `src`; reset when the iframe is replaced.
-  const initGesendet = useRef(false);
   // The iframe stays invisible until the start state (lock, hidden parts, scene) is sent, so
   // live values of a locked wette never flash up.
   const [sichtbar, setSichtbar] = useState(false);
+  // True once `init` went out for the current `src`; reset when the iframe is replaced.
+  const initGesendet = useRef(false);
+  if (letzterSchluessel !== schluessel) {
+    setLetzterSchluessel(schluessel);
+    setZustand("laedt");
+    setSichtbar(false);
+    initGesendet.current = false;
+    letzterPuls.current = 0;
+  }
+  const aktiverZustand: Zustand = letzterSchluessel === schluessel ? zustand : "laedt";
+  const aktivSichtbar = letzterSchluessel === schluessel ? sichtbar : false;
+  const webgl = useWebglSlot(aktiverZustand !== "angehalten");
+  const frameSrc = useMemo(() => webgl ? appletUrl(applet, undefined, undefined, true, einpassen) : src, [applet, src, webgl, einpassen]);
+  const zustandRef = useRef<Zustand>("laedt");
+  zustandRef.current = aktiverZustand;
 
   // Callbacks and init data change without restarting the applet: keep the latest in a ref.
   const neuestes = useRef({ stufe, farbschema, onBereit, onKeinApplet, onNachricht });
   neuestes.current = { stufe, farbschema, onBereit, onKeinApplet, onNachricht };
 
   useImperativeHandle(ref, () => ({ bruecke: () => brueckeRef.current }), []);
-
-  useEffect(() => {
-    setZustand("laedt");
-    setSichtbar(false);
-    initGesendet.current = false;
-    letzterPuls.current = 0;
-  }, [src, lauf]);
 
   // Layout effect: the bridge and its listener must exist before the iframe's `load` event.
   useLayoutEffect(() => {
@@ -201,38 +205,38 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   // each ready frame learns its state; a frame that never hears it draws as usual.
   useEffect(() => {
     const el = rahmenRef.current;
-    if (zustand !== "bereit" || !el || typeof IntersectionObserver === "undefined") return;
+    if (aktiverZustand !== "bereit" || !el || typeof IntersectionObserver === "undefined") return;
     const beobachter = new IntersectionObserver((e) => {
       const letzter = e[e.length - 1];
       if (letzter) brueckeRef.current?.sichtbar(letzter.isIntersecting);
     });
     beobachter.observe(el);
     return () => beobachter.disconnect();
-  }, [zustand, src, lauf, webgl]);
+  }, [aktiverZustand, src, lauf, webgl]);
 
   // Declarative state is sent only to a ready applet, and again after each change.
   useEffect(() => {
-    if (zustand === "bereit") brueckeRef.current?.sperre(sperre);
-  }, [zustand, sperre]);
+    if (aktiverZustand === "bereit") brueckeRef.current?.sperre(sperre);
+  }, [aktiverZustand, sperre]);
   const teileSchluessel = [...ausblenden].sort().join(",");
   useEffect(() => {
-    if (zustand !== "bereit") return;
+    if (aktiverZustand !== "bereit") return;
     brueckeRef.current?.ausblenden(teileSchluessel ? (teileSchluessel.split(",") as Teil[]) : []);
-  }, [zustand, teileSchluessel]);
+  }, [aktiverZustand, teileSchluessel]);
   useEffect(() => {
-    if (zustand === "bereit" && szene) brueckeRef.current?.szene(szene);
-  }, [zustand, szene]);
+    if (aktiverZustand === "bereit" && szene) brueckeRef.current?.szene(szene);
+  }, [aktiverZustand, szene]);
   // Declared last on purpose: runs after the sending effects of the same commit. The short
   // delay lets the iframe process those messages before it is painted.
   useEffect(() => {
-    if (zustand !== "bereit") return;
+    if (aktiverZustand !== "bereit") return;
     const timer = setTimeout(() => setSichtbar(true), 50);
     return () => clearTimeout(timer);
-  }, [zustand]);
+  }, [aktiverZustand]);
 
   return (
-    <div className="applet-rahmen" ref={rahmenRef} data-zustand={zustand} data-sichtbar={sichtbar ? "1" : "0"}>
-      {zustand === "angehalten" ? (
+    <div className="applet-rahmen" ref={rahmenRef} data-zustand={aktiverZustand} data-sichtbar={aktivSichtbar ? "1" : "0"}>
+      {aktiverZustand === "angehalten" ? (
         // The hung frame goes with its iframe; the rest of the app never waited for it.
         <div className="applet-rahmen-hinweis" role="alert">
           <p>Diese Kachel rechnet zu lange und ist angehalten.</p>
@@ -249,7 +253,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
         </div>
       ) : webgl !== null && (
         <iframe
-          key={`${lauf} ${src}`}
+          key={schluessel}
           ref={iframeRef}
           title={applet.meta.titel}
           sandbox={SANDBOX}
@@ -259,7 +263,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
           onLoad={beiLoad}
         />
       )}
-      {zustand === "fehlt" && (
+      {aktiverZustand === "fehlt" && (
         <p className="gedaempft applet-rahmen-hinweis">
           {applet.html !== undefined ? "Die Tafel antwortet nicht." : "Das Applet antwortet nicht."}
         </p>

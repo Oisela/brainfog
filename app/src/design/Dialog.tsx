@@ -118,7 +118,11 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
 
   useEffect(() => {
     const container = dialogRef.current;
-    if (!container) return;
+    if (!container || versteckt) return;
+    const aktiv = document.activeElement;
+    if (aktiv instanceof HTMLElement && aktiv !== document.body && !container.contains(aktiv)) {
+      ausloeserRef.current = aktiv;
+    }
     stapel.push(container);
 
     // React's autoFocus sets no attribute, it focuses on mount: a field that asked for it keeps the focus.
@@ -145,7 +149,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
         }
       }
     };
-  }, []);
+  }, [versteckt]);
 
   // The stored size goes on as inline style, which beats the CSS default but not min/max, so a smaller
   // screen still clamps it. Only a size he drags to is written, so opening alone never pins today's default.
@@ -192,16 +196,22 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") return;
 
       if (fangTasten) {
-        const insideInteractive =
-          container.contains(e.target as Node) &&
-          ((e.target as HTMLElement).tagName === "BUTTON" ||
-            (e.target as HTMLElement).tagName === "INPUT" ||
-            (e.target as HTMLElement).tagName === "TEXTAREA" ||
-            (e.target as HTMLElement).tagName === "A");
-        const aufKnopf = insideInteractive && (e.key === "Enter" || e.key === " ");
+        const ziel = e.target instanceof HTMLElement ? e.target : null;
+        const imDialog = ziel !== null && container.contains(ziel);
+        const imEingabeFeld =
+          imDialog &&
+          (ziel.tagName === "INPUT" ||
+            ziel.tagName === "TEXTAREA" ||
+            ziel.tagName === "SELECT" ||
+            ziel.isContentEditable);
+        const aufKnopf =
+          imDialog &&
+          (ziel.tagName === "BUTTON" || ziel.tagName === "A") &&
+          (e.key === "Enter" || e.key === " ");
         e.stopPropagation();
         if (aufKnopf) return;
-        e.preventDefault();
+        if (imEingabeFeld && e.key !== "Escape" && e.key !== "Tab") return;
+        if (e.key !== "Escape" && e.key !== "Tab") e.preventDefault();
       }
 
       if (e.key === "Escape") {
