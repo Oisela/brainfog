@@ -5353,3 +5353,48 @@ fn lauf_handles_wb_schritt_missing_schritt_key() {
     let l = lauf(&v, &b.kopf.id).unwrap().unwrap();
     assert_eq!(l.bei, None);
 }
+
+#[test]
+fn freigehalten_schuetzt_alle_abschnitte_einer_kapitel_lektion() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Felder".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let p = plan_aus(
+        "Ziel: Felder berechnen\nTitel: T\n1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n2. [kapitel] Magnetostatik\n   - Strom\n   - Feld",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let frei = freigehalten(&v, &b.kopf.id).unwrap();
+    assert_eq!(
+        frei.len(),
+        4,
+        "all four sections 1.1, 1.2, 2.1, 2.2 must stay reserved"
+    );
+}
+
+#[test]
+fn zwischen_nach_kapitel_ohne_abschnitte_erscheint_im_weg() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Felder".into(),
+        stil: stil(),
+        bereiche: Vec::new(),
+    };
+    let p = plan_aus(
+        "Ziel: Felder\nTitel: T\n1. [kapitel] Elektrostatik\n   - Ladung\n2. [kapitel] Magnetostatik",
+    )
+    .unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let neu = einfuegen(&v, &b.kopf.id, 2, None, "Zusatz", um()).unwrap();
+    assert_eq!(neu.weg.nummer, "2+1");
+    let st = stand(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(st.zwischen.len(), 1);
+    assert_eq!(st.zwischen[0].id, neu.id);
+}

@@ -354,6 +354,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       laufSpeicher.weg(id.current);
     }
     id.current = null;
+    setGemerkt(undefined);
     setZeilen([]);
     setWarnung(null);
     setLauf(null);
@@ -759,8 +760,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   useEffect(() => {
     setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
   }, [haengt, aktivesModell, stilleSek]);
-  // A run brought back keeps his wish of then (VH1); the sheet may not show all of it.
-  const wunschLos = gemerkt ?? wunsch;
+  // While running or ready, keep the run's wish (VH1); back in the form after error/abort, edited options win.
+  const wunschLos = lauf ? (gemerkt ?? wunsch) : wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;
   // #2022: once MessenFenster already measured prior knowledge, don't ask the legacy plan.fragen again.
   const messenAbgegeben = useSyncExternalStore(messen.abonniere, () =>
@@ -797,7 +798,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           { text: "Minimieren", aus: false, tu: ablegen }
         : {
             text: fehler ? "Neu versuchen" : "Los",
-            aus: liest || (ohneZiel && !gemerkt),
+            aus: liest || ohneZiel,
             tu: () => {
               setWeg(false);
               void los(wunschLos);
