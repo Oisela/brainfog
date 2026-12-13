@@ -144,6 +144,7 @@ export function merkeRegeln(r: Partial<LiveRegeln>): void {
 export type LiveMeldung =
   | { art: "beginnt"; ausloeser?: string; text?: string; pegel_db?: number }
   | { art: "teil"; text: string }
+  | { art: "spricht"; text?: string }
   | { art: "gehoert"; text: string }
   | { art: "nichts" }
   | { art: "aus" }
@@ -241,11 +242,14 @@ export function neuerLive(
 ) {
   let z = AUS;
   let chain = true;
+  let laeuftFn = laeuft;
+  let abonniereZugFn = abonniereZug;
   /** The board was halted by us, so ours to let go when it was only noise. */
   let angehalten = false;
   /** Queued substantive utterance while the previous turn is still finishing (#1997). */
   let wartendeFrage: string | null = null;
   let zugAbo: (() => void) | null = null;
+  let chatAbo: (() => void) | null = null;
   const hoerer = new Set<() => void>();
   // When his last sentence ended: the shell logs the time to the acknowledgement and to the answer's first sound.
   let satzende: number | null = null;
@@ -314,7 +318,7 @@ export function neuerLive(
   }
 
   function leereWarteschlange() {
-    if (!z.an || !wartendeFrage || laeuft()) return;
+    if (!z.an || !wartendeFrage || laeuftFn() || chat.zustand().stimme === "spricht") return;
     const text = wartendeFrage;
     wartendeFrage = null;
     sendeTurn(text);
@@ -325,6 +329,8 @@ export function neuerLive(
     wartendeFrage = null;
     zugAbo?.();
     zugAbo = null;
+    chatAbo?.();
+    chatAbo = null;
     loslassen();
     meldeSprecher(null);
     chat.setze({ stimme: null });
@@ -337,7 +343,7 @@ export function neuerLive(
       case "beginnt":
         // Log-Beweis (#1997): a brief hesitation ("Äh." / "Nee.") while the tutor is thinking
         // must not cancel the turn or leave the UI stuck.
-        if (laeuft() && m.text !== undefined && istKurzerFuelllaut(m.text)) {
+        if (laeuftFn() && m.text !== undefined && istKurzerFuelllaut(m.text)) {
           break;
         }
         keineQuittung();
@@ -352,6 +358,10 @@ export function neuerLive(
       case "teil":
         setze({ teil: m.text || null });
         break;
+      case "spricht":
+        chat.setze({ stimme: "spricht" });
+        if (m.text !== undefined) setze({ teil: m.text || null });
+        break;
       case "gehoert":
         // Only the ear of the chain reports a finished turn: Gemini Live fell back to it (0.8.15
         // bug: the answers stood there as text and were read only after the live mode was off).
@@ -362,7 +372,7 @@ export function neuerLive(
         }
         setze({ teil: null });
         chat.setze({ stimme: "hoert" });
-        if (laeuft()) {
+        if (laeuftFn()) {
           // Never abort a thinking tutor turn on a short filler/hesitation ("Äh.", "Nee.").
           if (istKurzerFuelllaut(m.text)) {
             loslassen();
@@ -406,7 +416,8 @@ export function neuerLive(
     async ein(regeln: Partial<LiveRegeln> | null = null): Promise<void> {
       if (z.an) return;
       setze({ an: true, grund: null, teil: null, hinweis: null, fehler: null });
-      zugAbo = abonniereZug(leereWarteschlange);
+      zugAbo = abonniereZugFn(leereWarteschlange);
+      chatAbo = chat.abonniere(leereWarteschlange);
       // In the live mode reading aloud is always on.
       const weg = gemerkterGespraechsweg();
       chain = weg === "kette";
@@ -421,6 +432,16 @@ export function neuerLive(
     },
     vergissFehler(): void {
       if (z.fehler) setze({ fehler: null });
+    },
+    /** Binds turn-busy tracking to the active conversation (free tutor or lesson) and speech chain. */
+    binde(neuLaeuft: () => boolean, neuAbonniere: (f: () => void) => () => void): void {
+      laeuftFn = neuLaeuft;
+      abonniereZugFn = neuAbonniere;
+      if (z.an) {
+        zugAbo?.();
+        zugAbo = abonniereZugFn(leereWarteschlange);
+        leereWarteschlange();
+      }
     },
     async aus(): Promise<void> {
       if (!z.an) return;

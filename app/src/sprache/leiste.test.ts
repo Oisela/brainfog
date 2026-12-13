@@ -438,4 +438,69 @@ describe("an answer sentence by sentence (LF1)", () => {
     expect(api.vorladen).toHaveBeenCalledTimes(1);
     expect(api.vorladen).toHaveBeenCalledWith("Der zweite Satz ist als Nächster dran.");
   });
+
+  it("queues spoken follow-ups against the active lesson conversation instead of the idle free tutor", async () => {
+    const api = stimme();
+    const gesendet: string[] = [];
+    const frei = tutor();
+    const lektion = tutor();
+    const live = neuerLive(api, (text) => {
+      gesendet.push(text);
+      lektion.fragt(text);
+      return true;
+    });
+    const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung: frei });
+    const zurueck = leiste.nimm(lektion);
+    await live.ein();
+
+    lektion.fragt("Erste Lektionsfrage");
+    expect(leiste.zustand().verarbeitet).toBe(true);
+    api.hoert({ art: "gehoert", text: "Nachfrage in der Lektion" });
+    expect(gesendet).toEqual([]);
+
+    lektion.antwortet("");
+    expect(leiste.zustand().verarbeitet).toBe(true);
+    expect(gesendet).toEqual(["Nachfrage in der Lektion"]);
+    zurueck();
+    await live.aus();
+  });
+
+  it("waits until all sentences of a finished answer have been spoken before flushing a queued follow-up", async () => {
+    const api = stimme();
+    const gesendet: string[] = [];
+    const steuerung = tutor();
+    const live = neuerLive(api, (text) => {
+      gesendet.push(text);
+      steuerung.fragt(text);
+      return true;
+    });
+    neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung });
+    await live.ein();
+
+    steuerung.fragt("Erste Frage");
+    steuerung.schreibt("Der erste Satz läuft noch. Der zweite");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Der erste Satz läuft noch."]);
+
+    api.hoert({ art: "gehoert", text: "Eingereihte Nachfrage" });
+    expect(gesendet).toEqual([]);
+
+    // Text answer finishes while sentence 1 is still playing and sentence 2 is appended.
+    steuerung.antwortet("Der erste Satz läuft noch. Der zweite Satz kommt direkt danach.");
+    await Promise.resolve();
+    expect(gesendet).toEqual([]);
+    expect(api.still).not.toHaveBeenCalled();
+
+    // Sentence 1 ends -> sentence 2 starts playing; queued follow-up still waits.
+    api.fertig();
+    await vi.waitFor(() =>
+      expect(api.gesprochen).toEqual(["Der erste Satz läuft noch.", "Der zweite Satz kommt direkt danach."]),
+    );
+    expect(gesendet).toEqual([]);
+
+    // Sentence 2 ends -> queued follow-up flushes exactly once.
+    api.fertig();
+    await vi.waitFor(() => expect(gesendet).toEqual(["Eingereihte Nachfrage"]));
+    await live.aus();
+  });
 });

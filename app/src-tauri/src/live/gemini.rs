@@ -152,6 +152,8 @@ where
     let mut zug_beginn = Instant::now();
     let mut tor = EchoTor::neu(regeln);
     let mut stimme_bis = Instant::now();
+    let mut spricht_gerade = false;
+    let mut warte_auf_ausgabe = false;
 
     let mut abschluss = |question: &mut String,
                          answer: &mut String,
@@ -185,6 +187,11 @@ where
             _ = tick.tick() => {
                 if ende.load(Ordering::SeqCst) {
                     return Ok(());
+                }
+                if warte_auf_ausgabe && output.uebrig() == 0 {
+                    warte_auf_ausgabe = false;
+                    spricht_gerade = false;
+                    melde(Meldung::Nichts);
                 }
                 if crate::tutor_lektion::vorbereitung_laeuft() {
                     activity = Instant::now();
@@ -226,15 +233,27 @@ where
                         let pcm = umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate());
                         stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
                         output.gib(&pcm);
+                        warte_auf_ausgabe = false;
+                        if !spricht_gerade {
+                            spricht_gerade = true;
+                            melde(Meldung::Spricht { text: None });
+                        }
                     }
                     Live::Gehoert(fragment) => {
                         activity = Instant::now();
+                        warte_auf_ausgabe = false;
+                        spricht_gerade = false;
                         // New user speech while a model answer was already in flight closes that turn.
                         if !answer.is_empty() {
                             abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
                         }
                         if question.is_empty() {
                             zug_beginn = Instant::now();
+                            melde(Meldung::Beginnt {
+                                ausloeser: "gemini".into(),
+                                text: fragment.clone(),
+                                pegel_db: 0,
+                            });
                         }
                         question.push_str(&fragment);
                         melde(Meldung::Teil { text: question.clone() });
@@ -243,7 +262,9 @@ where
                         activity = Instant::now();
                         zug.gesagt(ms_seit(zug_beginn));
                         answer.push_str(&fragment);
-                        melde(Meldung::Teil { text: answer.clone() });
+                        warte_auf_ausgabe = false;
+                        spricht_gerade = true;
+                        melde(Meldung::Spricht { text: Some(answer.clone()) });
                     }
                     Live::Werkzeuge(calls) => {
                         activity = Instant::now();
@@ -265,15 +286,26 @@ where
                     Live::Unterbrochen => {
                         activity = Instant::now();
                         output.still();
+                        let war_aktiv = spricht_gerade || warte_auf_ausgabe || !answer.is_empty();
+                        spricht_gerade = false;
+                        warte_auf_ausgabe = false;
                         if !answer.is_empty() {
                             abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
+                        }
+                        if war_aktiv {
                             melde(Meldung::Nichts);
                         }
                     }
                     Live::Fertig => {
                         output.freigeben();
                         abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
-                        melde(Meldung::Nichts);
+                        if spricht_gerade && output.uebrig() > 0 {
+                            warte_auf_ausgabe = true;
+                        } else {
+                            spricht_gerade = false;
+                            warte_auf_ausgabe = false;
+                            melde(Meldung::Nichts);
+                        }
                     }
                     Live::Kosten(_) => {} // Already booked by LiveEmpfaenger.
                 }
@@ -1044,7 +1076,7 @@ mod tests {
         events: Vec<Result<Option<Live>, TutorFehler>>,
         ausgabe: Arc<crate::lautsprecher::TestAusgabe>,
         nach_fertig: impl FnOnce(&crate::lautsprecher::TestAusgabe) + Send + 'static,
-    ) {
+    ) -> Vec<Meldung> {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
@@ -1070,6 +1102,8 @@ mod tests {
         });
         let ende = Arc::new(AtomicBool::new(false));
         let ausgabe_klon = Arc::clone(&ausgabe);
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let meldungen_loop = Arc::clone(&meldungen);
 
         let ergebnis = warte_auf(async move {
             let spieler = tauri::async_runtime::spawn_blocking(move || {
@@ -1087,7 +1121,7 @@ mod tests {
                 &ende,
                 &Regeln::default(),
                 || true,
-                |_| {},
+                move |m| sperre(&meldungen_loop).push(m),
                 |_, _, _, _, _| Ok(()),
             )
             .await;
@@ -1095,6 +1129,8 @@ mod tests {
             r
         });
         assert_eq!(ergebnis, Err(GeminiEnde::Ausweichen));
+        let erg = sperre(&meldungen).clone();
+        erg
     }
 
     #[test]
@@ -1161,6 +1197,50 @@ mod tests {
                 );
                 assert!(spitze > 0.2, "audio turned silent: {spitze}");
             },
+        );
+    }
+
+    #[test]
+    fn gemini_live_reports_input_speaking_and_audio_end_distinctly() {
+        let ausgabe = Arc::new(crate::lautsprecher::TestAusgabe::neu(24_000, 1.0));
+        let meldungen = fuehre_mit_ausgabe(
+            vec![
+                Ok(Some(Live::Gehoert("Was ist".into()))),
+                Ok(Some(Live::Gehoert(" Spin?".into()))),
+                Ok(Some(Live::Ton(sinus_pcm16(2_400)))),
+                Ok(Some(Live::Gesagt("Eigendrehimpuls.".into()))),
+                Ok(Some(Live::Fertig)),
+            ],
+            Arc::clone(&ausgabe),
+            |aus| {
+                // Audio is still queued right after Live::Fertig; drain it and wait one tick.
+                assert!(aus.uebrig() > 0);
+                while aus.uebrig() > 0 {
+                    aus.spiele_frames(240);
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            },
+        );
+        assert_eq!(
+            meldungen,
+            vec![
+                Meldung::Beginnt {
+                    ausloeser: "gemini".into(),
+                    text: "Was ist".into(),
+                    pegel_db: 0,
+                },
+                Meldung::Teil {
+                    text: "Was ist".into(),
+                },
+                Meldung::Teil {
+                    text: "Was ist Spin?".into(),
+                },
+                Meldung::Spricht { text: None },
+                Meldung::Spricht {
+                    text: Some("Eigendrehimpuls.".into()),
+                },
+                Meldung::Nichts,
+            ]
         );
     }
 }

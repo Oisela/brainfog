@@ -30,11 +30,6 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
   const diktat = useAufnahme(sprachAufnahme).phase !== "ruhe";
   const stimme = useSyncExternalStore(chat.abonniere, () => chat.zustand().stimme, () => chat.zustand().stimme);
   const leisteStand = useSyncExternalStore(leiste.abonniere, leiste.zustand, leiste.zustand);
-  const freiLaeuft = useSyncExternalStore(
-    freiSteuerung.abonniere,
-    () => freiSteuerung.zustand().frage !== null,
-    () => freiSteuerung.zustand().frage !== null,
-  );
   useEffect(() => leiste.zeige(), []);
   const weg = gemerkterGespraechsweg();
   const zustand: LiveStatusArt = !live.an
@@ -45,7 +40,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         ? "nimmt_auf"
         : stimme === "spricht"
           ? "spricht"
-          : freiLaeuft
+          : leisteStand.verarbeitet
             ? "verarbeitet"
             : "hoert";
   const name = live.an ? `Live-Modus beenden (${LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]})` : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;

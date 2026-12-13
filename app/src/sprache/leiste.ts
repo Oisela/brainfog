@@ -14,6 +14,8 @@ export interface LeisteZustand {
   fehler: string | null;
   /** The voice holds where it is until he goes on (VP1). */
   pausiert: boolean;
+  /** The active conversation (free tutor or lesson) is currently answering a question. */
+  verarbeitet: boolean;
 }
 
 interface Teile {
@@ -67,8 +69,17 @@ const KURZ = 12;
  * answer without a block has no step, so it is read here once the round is over.
  */
 export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
-  let z: LeisteZustand = { vorlesen: lies(VORLESEN_KEY) === "an", fehler: null, pausiert: false };
+  let z: LeisteZustand = {
+    vorlesen: lies(VORLESEN_KEY) === "an",
+    fehler: null,
+    pausiert: false,
+    verarbeitet: start.zustand().frage !== null,
+  };
   const hoerer = new Set<() => void>();
+  const bereitschaft = new Set<() => void>();
+  const meldeBereitschaft = () => {
+    for (const f of bereitschaft) f();
+  };
   const stimme = stimmeSprecher(api, () => null);
   // Each sentence asks the voice anew (test 29. 11.: the keychain failed on every one), so a failure
   // is said once per cause; it comes again only after the voice worked or "Vorlesen" was switched on.
@@ -126,6 +137,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   };
   let runde: Runde | null = null;
   let lesen: AbortController | null = null;
+  let aktuelleKette: Promise<void> | null = null;
   let angehalten = chat.zustand().angehalten;
   chat.abonniere(() => {
     const c = chat.zustand();
@@ -159,15 +171,26 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       };
       const p = r.kette ? r.kette.then(los) : Promise.resolve(los());
       r.kette = p;
-      void p.then(() => {
-        if (r.kette === p) r.kette = null;
-      });
+      aktuelleKette = p;
+      void p
+        .catch(() => {})
+        .finally(() => {
+          if (r.kette === p) r.kette = null;
+          if (aktuelleKette === p) {
+            aktuelleKette = null;
+            meldeBereitschaft();
+          }
+        });
     }
   }
   const vorlesen = () => z.vorlesen || live.zustand().an;
   /** Every turn of the board waits, not only the first: nothing is said while he is away. */
   const abseits = (r: Runde) => r.amBrett && !ansichtStand.beiTutor();
   let steuerung = start;
+  const aktualisiereVerarbeitet = (s: Gespraech) => {
+    const verarbeitet = s.zustand().frage !== null;
+    if (z.verarbeitet !== verarbeitet) setze({ verarbeitet });
+  };
   const beobachte = () => {
     const s = steuerung.zustand();
     const verlauf = s.stand?.verlauf ?? [];
@@ -188,19 +211,24 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       };
     }
     const r = runde;
-    if (!r) return;
-    if (s.frage !== null) {
-      if (!s.live || r.neu || !vorlesen() || abseits(r)) return;
-      const neu = saetze(sprechbar(s.live, true)).fertig.slice(r.gesagt);
-      r.gesagt += neu.length;
-      sage(r, neu);
-      return;
+    if (r) {
+      if (s.frage !== null) {
+        if (s.live && !r.neu && vorlesen() && !abseits(r)) {
+          const neu = saetze(sprechbar(s.live, true)).fertig.slice(r.gesagt);
+          r.gesagt += neu.length;
+          sage(r, neu);
+        }
+      } else {
+        runde = null;
+        const text = verlauf.length > r.laenge ? sprechbar(verlauf.at(-1)!.antwort) : "";
+        if (text && !r.neu && vorlesen() && !abseits(r)) {
+          const { fertig, rest } = saetze(text);
+          sage(r, [...fertig.slice(r.gesagt), ...(rest ? [rest] : [])]);
+        }
+      }
     }
-    runde = null;
-    const text = verlauf.length > r.laenge ? sprechbar(verlauf.at(-1)!.antwort) : "";
-    if (!text || r.neu || !vorlesen() || abseits(r)) return;
-    const { fertig, rest } = saetze(text);
-    sage(r, [...fertig.slice(r.gesagt), ...(rest ? [rest] : [])]);
+    aktualisiereVerarbeitet(steuerung);
+    meldeBereitschaft();
   };
   let ab = steuerung.abonniere(beobachte);
   const wechsle = (s: Gespraech) => {
@@ -208,7 +236,16 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     runde = null;
     steuerung = s;
     ab = s.abonniere(beobachte);
+    aktualisiereVerarbeitet(s);
+    meldeBereitschaft();
   };
+  live.binde(
+    () => steuerung.zustand().frage !== null || aktuelleKette !== null,
+    (f) => {
+      bereitschaft.add(f);
+      return () => bereitschaft.delete(f);
+    },
+  );
   let knoepfe = 0;
 
   return {

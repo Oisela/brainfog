@@ -248,8 +248,7 @@ impl Leser<'_> {
                 if let Some(hit) = self.rangle_bei(p) {
                     return (hit.0 > self.i).then_some(hit);
                 }
-                if self.strich_bei(p).is_some()
-                    || matches!(self.z[p], '=' | '<' | '>' | '⟨' | ',' | ';')
+                if self.strich_bei(p).is_some() || matches!(self.z[p], '=' | '<' | '>' | '⟨' | ';')
                 {
                     return None;
                 }
@@ -298,7 +297,7 @@ impl Leser<'_> {
                     p = bar.1;
                     continue;
                 }
-                if matches!(self.z[p], '=' | '⟨' | ',' | ';') {
+                if matches!(self.z[p], '=' | '⟨' | ';') {
                     break;
                 }
             }
@@ -411,6 +410,10 @@ impl Leser<'_> {
             '°' => "Grad",
             '²' => "Quadrat",
             '³' => "hoch 3",
+            '√' => {
+                self.wort("Wurzel aus");
+                return self.zeichen();
+            }
             '⟨' => {
                 self.versuche_dirac_bra().ok()?;
                 return Some(());
@@ -771,10 +774,22 @@ mod tests {
             ("â|n⟩", "a Dach Ket n"),
             ("⟨n|n-1⟩", "Skalarprodukt n mit n minus 1"),
             ("⟨n|Ê²|n⟩", "Erwartungswert von E Dach Quadrat in Zustand n"),
+            (
+                "â|n⟩ = √n |n-1⟩",
+                "a Dach Ket n gleich Wurzel aus n Ket n minus 1",
+            ),
+            ("|n,m⟩", "Ket n, m"),
+            ("⟨n,m|", "Bra n, m"),
+            ("⟨n,m|k,l⟩", "Skalarprodukt n, m mit k, l"),
             ("|f|²", "Betrag von f Quadrat"),
         ] {
             assert_eq!(formel_in_worten(roh).as_deref(), Some(gesagt), "{roh}");
         }
+        assert_eq!(
+            crate::bretter::block::sprechtext("$â|n⟩ = √n |n-1⟩$"),
+            "a Dach Ket n gleich Wurzel aus n Ket n minus 1"
+        );
+        assert_eq!(crate::bretter::block::sprechtext("$|n,m⟩$"), "Ket n, m");
     }
 
     #[test]
