@@ -686,6 +686,9 @@ pub fn fragen_system() -> &'static str {
      Harte Regeln:\n\
      - Jede Frage hat 3 oder 4 plausible fachliche Antwort-Optionen, genau EINE richtige Option (`richtig`, 0-basiert) \
        und eine kurze fachliche Begründung (1–2 Sätze).\n\
+     - Jede Frage muss aus sich heraus eindeutig verständlich sein: Nenne alle verwendeten Symbole/Variablen \
+       (z. B. $r$, $z$, $x$) und den physikalischen Kontext kurz in 1 Satz direkt in der Frage — nie bloße \
+       Symbolnamen ohne Erklärung.\n\
      - VERBOTEN: Meta- oder Selbsteinschätzungsfragen („Wie sicher bist du?“, „Sitzen die Grundlagen?“, \
        „Was bringst du mit?“, „Findest du das gut?“) und Selbsteinschätzungs-Optionen („Sitzen sicher“, \
        „Neu für mich“, „Grundidee bekannt“, „Weiß ich nicht“).\n\
@@ -712,7 +715,7 @@ pub fn fragen_werkzeug() -> WerkzeugDef {
                         "required": ["konzept", "frage", "optionen", "richtig", "begruendung"],
                         "properties": {
                             "konzept": { "type": "string", "description": "Kurzer Name des geprüften Fachkonzepts" },
-                            "frage": { "type": "string", "description": "Konkrete fachliche Prüffrage (nie Selbsteinschätzung)" },
+                            "frage": { "type": "string", "description": "Aus sich heraus verständliche fachliche Prüffrage inkl. kurzem Kontext & Symbolbedeutung (nie Selbsteinschätzung)" },
                             "optionen": {
                                 "type": "array",
                                 "items": { "type": "string" },
@@ -808,7 +811,7 @@ pub fn fragen_annehmen(kontext: &MessKontext, eingabe: &Value) -> Result<Messung
         let frage = eintrag["frage"].as_str().map(str::trim).unwrap_or("");
         let begruendung = eintrag["begruendung"].as_str().map(str::trim).unwrap_or("");
         if frage.is_empty()
-            || frage.chars().count() > 300
+            || frage.chars().count() > 450
             || begruendung.is_empty()
             || begruendung.chars().count() > MAX_ANTWORT_ZEICHEN
         {
@@ -1231,10 +1234,13 @@ pub fn feynman_pruefen_lokal(punkte: &[FeynmanPunkt], erklaerung: &str) -> Feynm
     }
 }
 
-/// What he answered, in words for the log: the chosen options or the typed text.
+/// What he answered, in words for the log: the chosen options, "Weiß ich nicht", or the typed text.
 fn antwort_text(f: &EinstufungsFrage, a: &EinstufungsAntwort) -> String {
     if let Some(e) = &a.eingabe {
         return e.clone();
+    }
+    if a.gewaehlt.is_none() && a.einschaetzung == Some(Einschaetzung::Fehlt) {
+        return "Weiß ich nicht".into();
     }
     let gewaehlt = a.gewaehlt.as_deref().unwrap_or_default();
     f.optionen
@@ -1402,24 +1408,28 @@ pub fn abgeben_fragen(
                 "Meta- oder Selbsteinschätzungsfragen werden beim Messen nicht akzeptiert.".into(),
             ));
         }
-        let gewaehlt = a.gewaehlt.as_deref().unwrap_or_default();
-        if gewaehlt.is_empty() || gewaehlt.iter().any(|&i| i >= f.optionen.len()) {
-            return Err(Error::Rejected(format!(
-                "Für „{}“ fehlt eine gültige Auswahl.",
-                a.frage
-            )));
-        }
-        let gewaehlt_set: BTreeSet<usize> = gewaehlt.iter().copied().collect();
-        let richtig_set: BTreeSet<usize> = f.richtig.iter().copied().collect();
-        let treffer = !richtig_set.is_empty() && gewaehlt_set == richtig_set;
-        let u = if treffer {
-            if a.geraten {
-                Einschaetzung::Unsicher
-            } else {
-                Einschaetzung::Gekonnt
-            }
-        } else {
+        let u = if a.gewaehlt.is_none() && a.einschaetzung == Some(Einschaetzung::Fehlt) {
             Einschaetzung::Fehlt
+        } else {
+            let gewaehlt = a.gewaehlt.as_deref().unwrap_or_default();
+            if gewaehlt.is_empty() || gewaehlt.iter().any(|&i| i >= f.optionen.len()) {
+                return Err(Error::Rejected(format!(
+                    "Für „{}“ fehlt eine gültige Auswahl.",
+                    a.frage
+                )));
+            }
+            let gewaehlt_set: BTreeSet<usize> = gewaehlt.iter().copied().collect();
+            let richtig_set: BTreeSet<usize> = f.richtig.iter().copied().collect();
+            let treffer = !richtig_set.is_empty() && gewaehlt_set == richtig_set;
+            if treffer {
+                if a.geraten {
+                    Einschaetzung::Unsicher
+                } else {
+                    Einschaetzung::Gekonnt
+                }
+            } else {
+                Einschaetzung::Fehlt
+            }
         };
         let richtig = u == Einschaetzung::Gekonnt;
         for &k in &f.knoten {

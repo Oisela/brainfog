@@ -774,3 +774,99 @@ fn guessed_right_answer_is_downgraded_to_unsicher_in_abgeben_and_abgeben_fragen(
     assert!(!ki_zeilen[0].richtig);
     assert_eq!(ki_zeilen[0].ergebnis, Einschaetzung::Unsicher);
 }
+
+#[test]
+fn weiss_ich_nicht_records_fehlt_without_guessing_and_rejects_self_assessed_gekonnt() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = m.fragen.iter().find(|f| f.knoten == vec![w.a]).unwrap();
+
+    // Vault card/task path (`abgeben`): `einschaetzung: Some(Fehlt)` without `gewaehlt` is accepted
+    // as an honest "Weiß ich nicht", never as `gekonnt`.
+    let weiss_nicht = EinstufungsAntwort {
+        frage: fa.id.clone(),
+        einschaetzung: Some(Einschaetzung::Fehlt),
+        ..Default::default()
+    };
+    let lauf = Id::new().to_string();
+    let res = abgeben(&w.v, &lauf, &w.thema, &[weiss_nicht], jetzt()).unwrap();
+    assert!(res.sitzt.is_empty());
+    assert!(res.fehlt.iter().any(|k| k.titel == "Bildort"));
+    assert!(!res.fragen[0].richtig);
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(zeilen[0].ergebnis, Einschaetzung::Fehlt);
+    assert_eq!(zeilen[0].antwort, "Weiß ich nicht");
+
+    // Self-assessing `Gekonnt` or `Unsicher` without a choice must still be rejected.
+    let schummel = EinstufungsAntwort {
+        frage: fa.id.clone(),
+        einschaetzung: Some(Einschaetzung::Gekonnt),
+        ..Default::default()
+    };
+    assert!(abgeben(&w.v, &Id::new().to_string(), &w.thema, &[schummel], jetzt()).is_err());
+
+    // AI-generated domain MC path (`abgeben_fragen`): same honest "Weiß ich nicht" support.
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let knoten_id = k.knoten[0].id.to_string();
+    let eingabe = json!({
+        "fragen": [
+            {
+                "konzept": "Fresnel-Näherung",
+                "frage": "In der Fresnel-Näherung beschreibt $r = \\sqrt{z^2 + (x-x')^2 + (y-y')^2}$ den Abstand zwischen Quelle und Schirm bei $z \\gg |x-x'|, |y-y'|$. Wie lautet die Näherung erster Ordnung von $r$?",
+                "optionen": [
+                    "$r \\approx z + \\frac{(x-x')^2 + (y-y')^2}{2z}$",
+                    "$r \\approx z + (x-x')^2 + (y-y')^2$",
+                    "$r \\approx \\frac{z^2}{2((x-x')^2 + (y-y')^2)}$"
+                ],
+                "richtig": 0,
+                "begruendung": "Mit $\\sqrt{1+\\varepsilon} \\approx 1 + \\varepsilon/2$ folgt $r \\approx z + \\frac{(x-x')^2 + (y-y')^2}{2z}$.",
+                "knoten": [knoten_id]
+            }
+        ]
+    });
+    let fm = fragen_annehmen(&k, &eingabe).unwrap();
+    assert_eq!(fm.fragen.len(), 1);
+    let f = &fm.fragen[0];
+    let res_ki = abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &[EinstufungsAntwort {
+            frage: f.id.clone(),
+            einschaetzung: Some(Einschaetzung::Fehlt),
+            ..Default::default()
+        }],
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!res_ki.fragen[0].richtig);
+    assert!(res_ki.sitzt.is_empty());
+    assert_eq!(res_ki.fehlt.len(), 1);
+    let ki_zeilen = lesen(&w.v, Some(&fm.thema.id)).unwrap();
+    assert_eq!(ki_zeilen.len(), 1);
+    assert_eq!(ki_zeilen[0].ergebnis, Einschaetzung::Fehlt);
+    assert_eq!(ki_zeilen[0].antwort, "Weiß ich nicht");
+
+    // Self-assessing `Gekonnt` without choice is also rejected in `abgeben_fragen`.
+    assert!(abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &[EinstufungsAntwort {
+            frage: f.id.clone(),
+            einschaetzung: Some(Einschaetzung::Gekonnt),
+            ..Default::default()
+        }],
+        jetzt(),
+    )
+    .is_err());
+
+    // Prompt explicitly demands self-contained questions with symbol/variable context.
+    let prompt = fragen_system();
+    assert!(prompt.contains("aus sich heraus eindeutig verständlich"));
+    assert!(prompt.contains("Symbole/Variablen"));
+}

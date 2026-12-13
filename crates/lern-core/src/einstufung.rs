@@ -545,6 +545,9 @@ pub(crate) fn urteil(
             .einschaetzung
             .ok_or_else(|| Error::Rejected(format!("Zu „{}“ fehlt die Einschätzung.", a.frage)))?;
         (e, false)
+    } else if a.gewaehlt.is_none() && a.einschaetzung == Some(Einschaetzung::Fehlt) {
+        // Honest "Weiß ich nicht": never grants `gekonnt`, avoids forcing a blind guess.
+        (Einschaetzung::Fehlt, true)
     } else {
         let gewaehlt: BTreeSet<usize> = a
             .gewaehlt
