@@ -1,6 +1,6 @@
 import { bausteine } from "./umformung";
 
-// The typing engine of Alessio's "Umformung Testfeld" (9. 10.), ported: a line of a calculation is
+// The typing engine of the "Umformung Testfeld" prototype, ported: a line of a calculation is
 // a list of pieces, and a step from the line above to the new one is a list of cursor actions
 // (go there, select, delete, type), worked out from the two lines by their longest common
 // subsequence. Played as frames: with a cursor that walks, selects, deletes and types piece by
@@ -146,7 +146,7 @@ export function seitenTex(b: Bild, von: number, bis: number): string {
   return out.join(" ");
 }
 
-// Times of putting a side formula in (Alessio, 11. 12.: first point at it, then take it and drag).
+// Times of putting a side formula in (first point at it, then take it and drag).
 const E = { zeigt: 1800, greift: 400, zieht: 1100 };
 
 /**

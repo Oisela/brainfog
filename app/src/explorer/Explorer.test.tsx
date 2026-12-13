@@ -1357,4 +1357,103 @@ describe("Explorer", () => {
     expect(geheZu).not.toHaveBeenCalled();
     lektionFenster.schliesse();
   });
+
+  it("lets the learner type a 4-digit year digit by digit in CortexEinrichten", async () => {
+    const a = api();
+    await render(a);
+    const eintraege = (m: HTMLElement) => [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
+    const fenster = () => document.querySelector<HTMLElement>("[aria-label='Cortex einrichten: 00_Inbox']")!;
+    const weiter = () =>
+      [...fenster().querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen",
+      )!;
+    await klick(weiter());
+    await klick(weiter());
+
+    const jahrFeld = fenster().querySelector<HTMLInputElement>("input.cortex-start-jahr")!;
+    const tippe = async (wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(jahrFeld, wert);
+        jahrFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await tippe("2");
+    expect(jahrFeld.value).toBe("2");
+    await tippe("20");
+    expect(jahrFeld.value).toBe("20");
+    await tippe("2024");
+    expect(jahrFeld.value).toBe("2024");
+
+    await klick(weiter());
+    await klick(weiter());
+    expect(a.cortexEinrichten).toHaveBeenCalledWith(
+      "a",
+      "00_Inbox",
+      expect.objectContaining({
+        altpruefungen: [expect.objectContaining({ jahr: 2024 })],
+      }),
+    );
+  });
+
+  it("ignores stale laden() responses when a newer tree finished earlier", async () => {
+    const a = api();
+    let ersterBaum!: (b: Baum) => void;
+    const altBaum: Baum = { dateien: [datei("T3/alt.md")], ordner: ["T3"], cortex: ["T3"], verschieben: ["T3"] };
+    const neuBaum: Baum = {
+      dateien: [datei("T3/alt.md"), datei("T3/neu.md")],
+      ordner: ["T3"],
+      cortex: ["T3"],
+      verschieben: ["T3"],
+    };
+    a.baum
+      .mockImplementationOnce(() => new Promise<Baum>((resolve) => (ersterBaum = resolve)))
+      .mockImplementationOnce(async () => neuBaum);
+
+    await render(a);
+    // Trigger a second load (e.g. DATEIEN_GEAENDERT) that finishes before the first one.
+    await act(async () => {
+      window.dispatchEvent(new Event("lern:dateien-geaendert"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await klick(knopf("T3"));
+    await klick(knopf("neu.md"));
+    expect(wurzel.querySelector("[aria-current=page]")?.textContent).toBe("neu.md");
+
+    // Now the older response resolves and must not overwrite the newer tree or close neu.md.
+    await act(async () => {
+      ersterBaum(altBaum);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(wurzel.querySelector("[aria-current=page]")?.textContent).toBe("neu.md");
+    expect(knopf("neu.md")).toBeDefined();
+  });
+
+  it("does not create a conflict copy on a plain write error when navigating away", async () => {
+    const a = api({ "id-T3/alt.md": "alt" });
+    a.textSchreiben.mockRejectedValue(new Error("Kein Schreibzugriff"));
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("alt.md"));
+    const view = EditorView.findFromDOM(await editor())!;
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: " neu" } }));
+    await klick(knopf("Blatt 5.pdf"));
+    await warte(50);
+    expect(a.notizAnlegen).not.toHaveBeenCalled();
+  });
+
+  it("does not write back immediately or on unmount after loading the external version", async () => {
+    const a = api();
+    await tippeNachAenderungVonAussen(a);
+    await warte(900);
+    a.textSchreiben.mockClear();
+    await klick(knopf("Andere Fassung laden"));
+    await warte(900);
+    expect(a.textSchreiben).not.toHaveBeenCalled();
+    await klick(knopf("Blatt 5.pdf"));
+    await warte(50);
+    expect(a.textSchreiben).not.toHaveBeenCalled();
+  });
 });

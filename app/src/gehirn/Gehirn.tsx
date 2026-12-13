@@ -1,11 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { gehirnAnsicht, gehirnThemaAendern } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
-import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
@@ -81,27 +80,12 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
     );
 }
 
-const CortexWerkstatt = lazy(() =>
-  import("./werkstatt/CortexWerkstatt").then((m) => ({ default: m.CortexWerkstatt })),
-);
-
 /**
- * "Gehirn": renders the daily Cortex-Werkstatt view (3D volume brain, overview, reflector,
- * individual A/B training). Unit tests in `Gehirn.test.tsx` continue to exercise `GehirnSternbild`.
+ * "Gehirn": real knowledge constellation backed by vault data (`gehirnAnsicht`),
+ * graph, chronicle, and direct node navigation (`knotenZiel`).
+ * The experimental Cortex-Werkstatt stays accessible under Einstellungen › Tutor-Werkstatt.
  */
 export function Gehirn() {
-  const [sprache] = useAppSprache();
-  if (import.meta.env.MODE === "test") {
-    return <GehirnSternbild />;
-  }
-  return (
-    <Suspense fallback={<p className="gedaempft" role="status">{uebersetze(sprache, "Cortex-Werkstatt lädt …", "Loading Brain & Cortex …")}</p>}>
-      <CortexWerkstatt bereich="gehirn" />
-    </Suspense>
-  );
-}
-
-function GehirnSternbild() {
   const { vault } = useVault();
   const { lernpfad, geheZu, knotenZiel, oeffneFach } = useNavigation();
   const { oeffneNotiz } = useNotizNavigation();

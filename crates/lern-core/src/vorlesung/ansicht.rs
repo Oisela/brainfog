@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::{abgelehnt, abschnitte, aufarbeiten, datei, ton, Vorlesung, ORDNER};
 use crate::{uebersicht, Id, Result, Vault};
 
-/// Seconds played before and after a place (Alessio, 6. 12.).
+/// Seconds played before and after a place.
 pub const STELLE_VOR: u32 = 30;
 pub const STELLE_NACH: u32 = 60;
 /// Longest piece of text shown around a hit of the search.

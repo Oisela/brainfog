@@ -142,7 +142,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
   }, [auf, offen, hier]);
 
+  const ladeNr = useRef(0);
+  const lebt = useRef(true);
+
+  useEffect(() => {
+    lebt.current = true;
+    return () => {
+      lebt.current = false;
+    };
+  }, []);
+
   const laden = useCallback(async () => {
+    const nr = ++ladeNr.current;
     setFehler(null);
     try {
       // Vaults set up on another device only have no folder here.
@@ -151,6 +162,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         Promise.all(v.map((d) => api.baum(d.id))),
         Promise.all(v.map((d) => api.vorschlaege(d.id))),
       ]);
+      if (!lebt.current || nr !== ladeNr.current) return;
       const neuBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
       setBaeume(neuBaeume);
       setVorschlaege(p.flat());
@@ -163,7 +175,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         return frisch ? { vault: o.vault, datei: frisch } : null;
       });
     } catch (e) {
-      setFehler(String(e));
+      if (lebt.current && nr === ladeNr.current) setFehler(String(e));
     }
   }, [api]);
 

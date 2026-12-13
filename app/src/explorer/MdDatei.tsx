@@ -174,13 +174,13 @@ export function MdDatei({
             return;
           } catch (e) {
             const aussen = await api.textLesen(vault, datei.kennung).catch(() => null);
-            if (kachelRef.current && aussen === neu) {
+            if (aussen === neu) {
               bekannt.current = neu;
               return;
             }
+            // Unreadable or unchanged: not a change from outside, never create a bogus conflict copy.
+            if (aussen === null || aussen === bekannt.current) throw e;
             if (lebt && !fensterSchliesst()) {
-              // Unreadable or unchanged: not a change from outside, the plain error tells more.
-              if (aussen === null || aussen === bekannt.current) throw e;
               setKonflikt(aussen);
               throw "Die Datei wurde außerhalb der App geändert.";
             }
@@ -239,6 +239,7 @@ export function MdDatei({
   function andereFassung() {
     if (konflikt === null) return;
     bekannt.current = konflikt;
+    speicher.current?.uebernehmen(konflikt, true);
     setInhalt(konflikt);
     griff.current?.setzeText(konflikt);
     setKonflikt(null);

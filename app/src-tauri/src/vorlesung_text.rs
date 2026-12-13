@@ -172,8 +172,8 @@ pub async fn vorlesung_text_start(
     let (_, v) = vorlesung::finden(&vault, id)
         .map_err(|e| e.to_string())?
         .ok_or("Diese Vorlesung gibt es nicht.")?;
-    let ordner = ordner(&app)?;
-    if !datei::klang_da(&ordner, id) {
+    let ton_ordner = ordner(&app)?;
+    if !datei::klang_da(&ton_ordner, id) {
         return Err(KEIN_TON.into());
     }
     let fehler = Arc::new(Mutex::new(None));
@@ -189,26 +189,15 @@ pub async fn vorlesung_text_start(
     };
     let aufgabe = match weg {
         Weg::Lokal => {
-            let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
-            if !variante.vorhanden(&ordner) {
-                return Err(crate::sprache::OHNE_MODELL.to_string());
-            }
-            let modell = variante.name();
-            let ab = match v.text_bis {
-                Some(b) if v.modell.as_deref() == Some(modell) => b,
-                _ => {
-                    vorlesung::text_beginnen(&vault, id, modell).map_err(|e| e.to_string())?;
-                    0
-                }
-            };
+            let (variante, modell_ordner) = crate::sprache::aktives_modell(&app)?;
+            let (klang, ab) =
+                vorbereite_lokal(&vault, id, &v, &ton_ordner, variante, &modell_ordner)?;
             bis.store(ab, Ordering::Relaxed);
-            // Opened here, so a file that cannot be read says so at once, not in the status bar.
-            let klang = datei::klang_oeffnen(&ordner, id).map_err(|e| e.to_string())?;
             let (bis, abbruch) = (Arc::clone(&bis), Arc::clone(&abbruch));
             let dauer = v.dauer;
             std::thread::spawn(move || {
                 let r = lokal_schreiben(&vault, id, dauer, klang, ab, &bis, &abbruch, || {
-                    lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
+                    lern_sprache::laden(variante, &modell_ordner).map_err(|e| e.to_string())
                 });
                 melde(r.err());
             });
@@ -224,7 +213,7 @@ pub async fn vorlesung_text_start(
             let bis = Arc::clone(&bis);
             Some(tauri::async_runtime::spawn(async move {
                 let r = async {
-                    let (ton, name) = scribe_bytes(&ordner, id)?;
+                    let (ton, name) = scribe_bytes(&ton_ordner, id)?;
                     let woerter = client
                         .scribe_datei(ton, &name, &k)
                         .await
@@ -275,6 +264,33 @@ pub async fn vorlesung_text_start(
 #[tauri::command]
 pub async fn vorlesung_text_start(_id: String, _weg: Weg) -> Result<TextStand, String> {
     Err(crate::sprache::NICHT_EINGEBAUT.to_string())
+}
+
+/// Checks the local model, opens the sound from `ton_ordner`, and only then resets the vault's
+/// transcript state so a missing or unreadable sound file never wipes earlier progress.
+#[cfg(feature = "sprache")]
+fn vorbereite_lokal(
+    vault: &lern_core::Vault,
+    id: Id,
+    v: &vorlesung::Vorlesung,
+    ton_ordner: &std::path::Path,
+    variante: lern_sprache::modell::ModellVariante,
+    modell_ordner: &std::path::Path,
+) -> Result<(datei::Klang, u32), String> {
+    if !variante.vorhanden(modell_ordner) {
+        return Err(crate::sprache::OHNE_MODELL.to_string());
+    }
+    // Opened before `text_beginnen`, so an unreadable file fails at once without resetting state.
+    let klang = datei::klang_oeffnen(ton_ordner, id).map_err(|e| e.to_string())?;
+    let modell = variante.name();
+    let ab = match v.text_bis {
+        Some(b) if v.modell.as_deref() == Some(modell) => b,
+        _ => {
+            vorlesung::text_beginnen(vault, id, modell).map_err(|e| e.to_string())?;
+            0
+        }
+    };
+    Ok((klang, ab))
 }
 
 /// The loop on the device: a window of sound, its pieces with their seconds, saved, the next.
@@ -532,5 +548,47 @@ mod tests {
         // The file is as it was, and nothing but the note was added to the app's folder.
         assert_eq!(std::fs::read(&datei_pfad).unwrap(), vorher);
         assert_eq!(std::fs::read_dir(&ton_ordner).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn local_prepare_uses_separate_sound_and_model_dirs_and_keeps_state_on_missing_sound() {
+        let (dir, vault, id, _pfad) = aufnahme(5);
+        vorlesung::text_weiter(&vault, id, vec![], 3).unwrap();
+        let v = vorlesung::finden(&vault, id).unwrap().unwrap().1;
+        assert_eq!(v.text_bis, Some(3));
+        assert_eq!(v.modell.as_deref(), Some("test"));
+
+        let variante = lern_sprache::modell::ModellVariante::Base;
+        let modell_ordner = dir.path().join("modell");
+        std::fs::create_dir_all(&modell_ordner).unwrap();
+        for d in variante.dateien() {
+            std::fs::File::create(modell_ordner.join(d.name))
+                .unwrap()
+                .set_len(d.groesse)
+                .unwrap();
+        }
+        let leerer_ton = dir.path().join("leer");
+        std::fs::create_dir_all(&leerer_ton).unwrap();
+
+        // Missing sound must fail before `text_beginnen` touches `text_bis` or `modell`.
+        assert!(vorbereite_lokal(&vault, id, &v, &leerer_ton, variante, &modell_ordner).is_err());
+        let unveraendert = vorlesung::finden(&vault, id).unwrap().unwrap().1;
+        assert_eq!(unveraendert.text_bis, Some(3));
+        assert_eq!(unveraendert.modell.as_deref(), Some("test"));
+
+        // Separate audio and model folders succeed and start fresh for the new model.
+        let (_, ab) = vorbereite_lokal(
+            &vault,
+            id,
+            &v,
+            &dir.path().join("ton"),
+            variante,
+            &modell_ordner,
+        )
+        .unwrap();
+        assert_eq!(ab, 0);
+        let neu = vorlesung::finden(&vault, id).unwrap().unwrap().1;
+        assert_eq!(neu.text_bis, Some(0));
+        assert_eq!(neu.modell.as_deref(), Some(variante.name()));
     }
 }

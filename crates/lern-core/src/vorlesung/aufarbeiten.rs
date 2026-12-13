@@ -17,7 +17,7 @@ use crate::karten::{self, NeueKarte};
 use crate::log::{self, Event};
 use crate::{Error, Id, Result, Vault};
 
-/// New cards from lectures per day, over all lectures (Alessio, 6. 12.).
+/// New cards from lectures per day, over all lectures.
 pub const MAX_KARTEN_TAG: u32 = 5;
 pub const MAX_KARTEN_MARKER: u32 = 2;
 const ART_KARTE: &str = "vo_karte";

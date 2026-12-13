@@ -432,6 +432,58 @@ describe("Dialog", () => {
     expect(untenZu).toHaveBeenCalledTimes(1);
     expect(verstecktZu).not.toHaveBeenCalled();
   });
+
+  it("allows typing inside an input when fangTasten is true while blocking background listeners", async () => {
+    const hintergrund = vi.fn();
+    window.addEventListener("keydown", hintergrund);
+    try {
+      await zeige(
+        <Dialog label="Eingabe-Sperre" fangTasten>
+          <input className="feld" />
+        </Dialog>,
+      );
+      const feld = box.querySelector<HTMLInputElement>(".feld")!;
+      feld.focus();
+      const ev = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+      feld.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+      expect(hintergrund).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", hintergrund);
+    }
+  });
+
+  it("does not steal focus when mounted with versteckt and rises to top when shown again", async () => {
+    const ausloeser = document.createElement("button");
+    document.body.appendChild(ausloeser);
+    ausloeser.focus();
+
+    function TestApp({ versteckt }: { versteckt: boolean }) {
+      return (
+        <>
+          <Dialog label="Unten">
+            <button type="button">U</button>
+          </Dialog>
+          <Dialog label="Wechsel" versteckt={versteckt}>
+            <button type="button" className="wechsel-btn">
+              W
+            </button>
+          </Dialog>
+        </>
+      );
+    }
+
+    try {
+      await zeige(<TestApp versteckt />);
+      expect(obersterDialog()?.getAttribute("aria-label")).toBe("Unten");
+
+      await zeige(<TestApp versteckt={false} />);
+      expect(obersterDialog()?.getAttribute("aria-label")).toBe("Wechsel");
+      expect(document.activeElement?.className).toBe("wechsel-btn");
+    } finally {
+      ausloeser.remove();
+    }
+  });
 });
 
 describe("Dialog merkt sich die Größe (T6m)", () => {
