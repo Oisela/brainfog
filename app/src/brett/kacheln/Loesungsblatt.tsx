@@ -4,6 +4,7 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
+import { strukturBus } from "../../tutor/strukturBus";
 import { gesetzt, innen } from "../formel/umformung";
 import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
@@ -281,8 +282,9 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     try {
       const datei = await invoke<string>("brett_ausschnitt_pdf", { quelle: skript.quelle });
-      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar.
-      if (brett && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
+      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar,
+      // unless Struktur-Modus is active (where the whiteboard is hidden).
+      if (brett && strukturBus.stand().modus === null && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
       if (pdfLeiste.da()) pdfLeiste.zeige(datei, skript.seite, "ich");
       else setPdf({ datei, seite: skript.seite });
     } catch (e) {

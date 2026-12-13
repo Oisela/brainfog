@@ -27,6 +27,8 @@ it("picks sheet-prefixed tasks like 1.3 in planAbAufgabe", () => {
   };
   expect(planAbAufgabe(blattPlan, 3, "").schritte).toEqual([{ titel: "Aufgabe 1.3: Kommutator", teile: ["a) Zeigen"] }]);
   expect(planAbAufgabe(blattPlan, 3, "a").schritte).toEqual([{ titel: "Aufgabe 1.3: Kommutator", teile: ["a) Zeigen"] }]);
+  const mitBlatt = { titel: "Blatt 3", schritte: [{ titel: "Blatt 3, Aufgabe 2: Feld" }] };
+  expect(planAbAufgabe(mitBlatt, 2, "").schritte).toEqual([{ titel: "Blatt 3, Aufgabe 2: Feld" }]);
 });
 
 it("rejects a plan missing the requested task or subtask", () => {

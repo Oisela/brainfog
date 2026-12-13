@@ -398,11 +398,20 @@ fn starte_scribe_diktat(
 }
 
 #[cfg(feature = "sprache")]
+type FeedbackErkenner = Option<(
+    modell::ModellVariante,
+    PathBuf,
+    Box<dyn lern_sprache::Erkenner + Send>,
+)>;
+
+#[cfg(feature = "sprache")]
 pub struct SpracheState {
     pub(crate) mikrofon: Box<dyn Mikrofon>,
     laufend: Mutex<Option<LaufendeAufnahme>>,
     /// The voice feedback (SF1), a stream of its own beside dictation and the live mode.
     feedback: Mutex<Option<Box<dyn Aufnahme>>>,
+    /// Reused across voice-feedback cuts so the local model is not reloaded from disk on every cut.
+    feedback_erkenner: Arc<Mutex<FeedbackErkenner>>,
     /// Set while the model is being fetched; storing `true` in it cancels that.
     laden: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -414,6 +423,7 @@ impl SpracheState {
             mikrofon: Box::new(mikrofon),
             laufend: Mutex::new(None),
             feedback: Mutex::new(None),
+            feedback_erkenner: Arc::new(Mutex::new(None)),
             laden: Mutex::new(None),
         }
     }
@@ -558,14 +568,37 @@ pub fn feedback_beenden(state: &SpracheState) -> Result<Vec<f32>, String> {
 
 /// Silence is no error here: a minute of clicking without a word is normal.
 #[cfg(feature = "sprache")]
-async fn feedback_text(app: &tauri::AppHandle, pcm: Vec<f32>) -> Result<String, String> {
+async fn feedback_text(
+    app: &tauri::AppHandle,
+    cache: Arc<Mutex<FeedbackErkenner>>,
+    pcm: Vec<f32>,
+    freigeben: bool,
+) -> Result<String, String> {
     if pcm.is_empty() {
+        if freigeben {
+            *sperre(&cache) = None;
+        }
         return Ok(String::new());
     }
     let (variante, ordner) = aktives_modell(app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
-        aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
+        let mut slot = sperre(&cache);
+        let neu_laden = !matches!(slot.as_ref(), Some((v, o, _)) if *v == variante && *o == ordner);
+        if neu_laden {
+            *slot = Some((
+                variante,
+                ordner.clone(),
+                lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?,
+            ));
+        }
+        let ergebnis = {
+            let (_, _, erkenner) = slot.as_mut().expect("recognizer just loaded");
+            aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
+        };
+        if freigeben {
+            *slot = None;
+        }
+        ergebnis
     })
     .await
     .map_err(|e| e.to_string())?
@@ -595,7 +628,7 @@ pub async fn sprachfeedback_schnitt(
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
     let pcm = feedback_nimm(&state)?;
-    feedback_text(&app, pcm).await
+    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, false).await
 }
 
 #[cfg(not(feature = "sprache"))]
@@ -612,7 +645,7 @@ pub async fn sprachfeedback_stopp(
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
     let pcm = feedback_beenden(&state)?;
-    feedback_text(&app, pcm).await
+    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, true).await
 }
 
 #[cfg(not(feature = "sprache"))]

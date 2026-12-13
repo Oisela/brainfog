@@ -1817,6 +1817,9 @@ pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<
 /// Reads each one: there is no index of plain files.
 pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
     let alle = dateien(v, vault)?;
+    let Ok(root) = wurzel(v, vault) else {
+        return Ok(Vec::new());
+    };
     let namen = nach_link_name(&alle);
     Ok(alle
         .iter()
@@ -1824,11 +1827,16 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
         .filter(|d| {
             let hier = ordner_teil(&d.pfad);
             // A file that cannot be read now links nowhere; the others still show.
-            text_lesen(v, vault, d.kennung).is_ok_and(|t| {
-                crate::notizen::link_stellen(&t)
-                    .into_iter()
-                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
-            })
+            let pfad = root.join(&d.pfad);
+            pfad.is_file()
+                && std::fs::read(&pfad)
+                    .ok()
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .is_some_and(|t| {
+                        crate::notizen::link_stellen(&t)
+                            .into_iter()
+                            .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
+                    })
         })
         .cloned()
         .collect())

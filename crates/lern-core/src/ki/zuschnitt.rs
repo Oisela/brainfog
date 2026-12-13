@@ -56,10 +56,19 @@ impl Zuschnitt {
     /// Takes a delta of the stream and returns what may be shown of it now
     /// (possibly empty: held back, or the limit is reached).
     pub fn stueck(&mut self, delta: &str) -> String {
-        if self.grenze.is_some() {
+        if self.grenze.is_some() || delta.is_empty() {
             return String::new();
         }
         self.voll.push_str(delta);
+        // Fast path: without whitespace, sentence punctuation, or `$` and still within `max_zeichen`
+        // (UTF-8 byte length >= char count), no new safe cut or limit can have appeared yet.
+        if self.voll.len() <= self.max_zeichen
+            && !delta
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '.' | '?' | '!' | '…' | '$'))
+        {
+            return String::new();
+        }
         let a = analysiere(&self.voll, false);
         self.grenze = self.grenze_in(&self.voll, &a);
         // Up to the last whitespace outside math within the character limit:

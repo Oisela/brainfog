@@ -83,8 +83,8 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
       )}
       {fehler && <SpracheFehler text={fehler} />}
       {g.meldung?.art === "fehler" && <SpracheFehler text={g.meldung.text} />}
-      {/* A send failure stays until it is read (a recording failure also clears itself after 6 s, aufnahme.ts); the bar must not stand in the way forever. */}
-      {(fehler || g.meldung?.art === "fehler") && (
+      {/* A send failure or idle notice stays until dismissed; the bar must not stand in the way forever. */}
+      {(fehler || g.meldung?.art === "fehler" || (hinweis && !hoert && !schreibt)) && (
         <button
           className="verweis"
           data-testid="gedanke-schliessen"

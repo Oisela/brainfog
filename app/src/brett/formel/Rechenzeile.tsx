@@ -137,10 +137,16 @@ export function Rechenzeile({
   useEffect(() => () => void (fuehrt.current && fuehrung.setze(null)), []);
   // shortcut: the error is put into the tutor's field, not sent: sent by itself, a tutor that keeps
   // writing broken formulas would loop; upgrade once the round can count its own repairs.
+  const gemeldet = useRef<string | null>(null);
   useEffect(() => {
     const kaputt = ([[`Zeile ${nr + 1}`, fehler], [`Die Anmerkung zu Zeile ${nr + 1}`, textFehler(zeile.warum)], ["Der Titel", textFehler(titel)]] as const).find(([, f]) => f);
-    if (spielt && kaputt) legeVor(`${ort}${kaputt[0]} lässt sich nicht setzen (${kaputt[1]}). Schreib das bitte neu.`, kennung);
-  }, []);
+    if (!spielt || !kaputt) return;
+    const text = `${ort}${kaputt[0]} lässt sich nicht setzen (${kaputt[1]}). Schreib das bitte neu.`;
+    const schluessel = `${kennung}:${text}`;
+    if (gemeldet.current === schluessel) return;
+    gemeldet.current = schluessel;
+    legeVor(text, kennung);
+  }, [spielt, fehler, zeile.warum, titel, nr, ort, kennung]);
 
   if (fehler) {
     return (

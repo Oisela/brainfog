@@ -631,6 +631,7 @@
       zuletzt = ms;
       if (document.documentElement.dataset.bewegung === "aus") dt = 0;
       dt *= api.tempo;
+      if (dt === 0) return;
       t += dt;
       male(dt);
     });

@@ -10,7 +10,7 @@ import { gemerkterTextWeg, vorlesungText } from "./text";
  * copied nor changed; then the text is written the way he chose, like after a recording.
  */
 
-export const ENDUNGEN = ["mp3", "m4a", "mp4", "wav", "ogg"] as const;
+export const ENDUNGEN = ["mp3", "m4a", "mp4", "wav", "ogg", "flac"] as const;
 
 export const keineTonDatei = `Das ist keine Ton- oder Videodatei (${ENDUNGEN.join(", ")}).`;
 

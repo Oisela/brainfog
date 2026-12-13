@@ -117,7 +117,7 @@ export function Checkout({
         <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
           Zurück
         </button>
-        <button type="button" className="primaer" disabled={speichert} onClick={() => void fertig()}>
+        <button type="button" disabled={speichert} onClick={() => void fertig()}>
           Fertig, bis morgen
         </button>
       </>

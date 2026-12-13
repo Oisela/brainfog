@@ -146,20 +146,17 @@ function UebersichtDialog({
   // The one Cortex folded open; before he chose, the one of the open board.
   const [auf, setAuf] = useState<string | null | undefined>(undefined);
 
+  const geladen = useRef(new Set<string>());
+
   useEffect(() => {
     let aus = false;
+    geladen.current.clear();
+    setStaende({});
     (async () => {
       const [liste, alle] = await Promise.all([whiteboardsListe(), geraetCortexe()]);
       if (aus) return;
       setCortexe(alle);
       setListe(liste);
-      // shortcut: reads every whiteboard state on open; when many whiteboards accumulate, read only visible ones.
-      for (const w of liste) {
-        api.lesen(w.id).then(
-          (s) => !aus && setStaende((alt) => ({ ...alt, [w.id]: s })),
-          () => {},
-        );
-      }
     })().catch((e) => !aus && setFehler(String(e)));
     return () => {
       aus = true;
@@ -175,6 +172,25 @@ function UebersichtDialog({
       .map((r) => ({ ...r, whiteboards: r.whiteboards.filter((w) => w.titel.toLowerCase().includes(anfrage)) }))
       .filter((r) => r.whiteboards.length > 0);
   }, [reihen, anfrage]);
+
+  const offenerCortex = auf === undefined ? (liste?.find((w) => w.id === offenesId)?.cortex ?? null) : auf;
+  useEffect(() => {
+    let aus = false;
+    for (const r of sichtbar) {
+      if (!anfrage && r.cortex !== offenerCortex) continue;
+      for (const w of r.whiteboards) {
+        if (geladen.current.has(w.id)) continue;
+        geladen.current.add(w.id);
+        api.lesen(w.id).then(
+          (s) => !aus && setStaende((alt) => ({ ...alt, [w.id]: s })),
+          () => {},
+        );
+      }
+    }
+    return () => {
+      aus = true;
+    };
+  }, [api, sichtbar, anfrage, offenerCortex]);
 
   async function oeffne(w: Whiteboard) {
     if (wartet) return;

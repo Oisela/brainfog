@@ -65,12 +65,14 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
   const raf = useRef<number | null>(null);
   const punkt = useRef<Punkt | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const vorher = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = vorher;
       if (raf.current !== null) cancelAnimationFrame(raf.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   function setzeHoverGleich(neu: Rahmen | null) {
     setHover((alt) => {
