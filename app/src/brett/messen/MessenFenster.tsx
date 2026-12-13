@@ -10,14 +10,14 @@ import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
 import type { FeynmanStand } from "../../../../typen/FeynmanStand";
 import "./messen.css";
 
-type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string; geraten?: boolean }>;
+type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string; geraten?: boolean; weissNicht?: boolean }>;
 type MessenModus = "mc" | "feynman";
 type PunktAnzeige = "ok" | "frage" | "fehlt" | "offen";
 
 const BUCHSTABEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 const beantwortet = (f: EinstufungsFrage, a: Antworten[string] | undefined) =>
-  f.eingabe ? !!a?.eingabe?.trim() : (a?.gewaehlt?.length ?? 0) > 0;
+  f.eingabe ? !!a?.eingabe?.trim() : !!a?.weissNicht || (a?.gewaehlt?.length ?? 0) > 0;
 
 function anzeigeFuer(stand: FeynmanStand | undefined): PunktAnzeige {
   if (stand === "gekonnt") return "ok";
@@ -39,8 +39,10 @@ function Frage({
 }) {
   const mehrere = f.richtig.length > 1;
   const gewaehlt = a?.gewaehlt ?? [];
+  const weissNicht = !!a?.weissNicht;
   const hatLoesung = f.richtig.length > 0;
   const komplettRichtig =
+    !weissNicht &&
     hatLoesung &&
     gewaehlt.length === f.richtig.length &&
     gewaehlt.every((i) => f.richtig.includes(i));
@@ -65,7 +67,7 @@ function Frage({
       ) : (
         <div className="messen-optionen">
           {f.optionen.map((o, idx) => {
-            const an = gewaehlt.includes(o.index);
+            const an = !weissNicht && gewaehlt.includes(o.index);
             const zeichen = BUCHSTABEN[idx] ?? String(idx + 1);
             const istRichtig = hatLoesung && f.richtig.includes(o.index);
             const zustand = !an || !hatLoesung ? "" : geraten ? " unsicher" : istRichtig ? " richtig" : " falsch";
@@ -95,21 +97,38 @@ function Frage({
               </label>
             );
           })}
-          {hatLoesung && gewaehlt.length > 0 && (komplettRichtig || f.antwort) && (
+          <label className={`messen-option messen-option-weiss-nicht${weissNicht ? " aktiv unsicher" : ""}`}>
+            <input
+              className="messen-input"
+              type={mehrere ? "checkbox" : "radio"}
+              name={f.id}
+              checked={weissNicht}
+              onChange={() => {
+                setze(mehrere && weissNicht ? {} : { weissNicht: true });
+              }}
+            />
+            <span className="messen-option-nr" aria-hidden="true">
+              ?
+            </span>
+            <span className="messen-option-text">Weiß ich nicht</span>
+          </label>
+          {(weissNicht || (hatLoesung && gewaehlt.length > 0 && (komplettRichtig || f.antwort))) && (
             <div
               className={`messen-mc-hinweis${
-                geraten ? " unsicher" : komplettRichtig ? " richtig" : " falsch"
+                weissNicht || geraten ? " unsicher" : komplettRichtig ? " richtig" : " falsch"
               }`}
               role="status"
             >
               <div className="messen-mc-hinweis-zeile">
                 <span className="messen-mc-hinweis-text">
                   <strong>
-                    {geraten
-                      ? `? Unsicher${f.antwort ? ":" : " – wird mit erklärt."}`
-                      : komplettRichtig
-                        ? `✓ Richtig${f.antwort ? ":" : "."}`
-                        : "✗ Hinweis:"}
+                    {weissNicht
+                      ? "? Kein Problem – wird mit erklärt."
+                      : geraten
+                        ? `? Geschätzt / Bauchgefühl${f.antwort ? ":" : " – wird kurz gefestigt."}`
+                        : komplettRichtig
+                          ? `✓ Richtig${f.antwort ? ":" : "."}`
+                          : "✗ Hinweis:"}
                   </strong>
                   {f.antwort && (
                     <>
@@ -125,7 +144,7 @@ function Frage({
                     aria-pressed={geraten}
                     onClick={() => setze({ gewaehlt, geraten: !geraten })}
                   >
-                    War geraten / Unsicher
+                    War geschätzt / Bauchgefühl
                   </button>
                 )}
               </div>
@@ -195,6 +214,9 @@ function Fenster({ o }: { o: OffeneMessung }) {
     setG5Verbunden(true);
     const liste: EinstufungsAntwort[] = o.messung.fragen.map((f) => {
       const ant = antworten[f.id];
+      if (ant?.weissNicht) {
+        return { frage: f.id, einschaetzung: "fehlt" };
+      }
       return {
         frage: f.id,
         ...(ant?.gewaehlt ? { gewaehlt: ant.gewaehlt } : {}),

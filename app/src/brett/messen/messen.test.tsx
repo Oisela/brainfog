@@ -196,7 +196,7 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
-  it("shows „War geraten / Unsicher“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
+  it("shows „War geschätzt / Bauchgefühl“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
     let a = "";
     act(() => {
       a = lektionFenster.oeffne({});
@@ -208,10 +208,10 @@ describe("Messen (NO7)", () => {
     const radios = () => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]");
     const unsicherKnopf = () =>
       [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        b.textContent?.includes("War geraten / Unsicher"),
+        b.textContent?.includes("War geschätzt / Bauchgefühl"),
       ) ?? null;
 
-    // Wrong option: no "War geraten / Unsicher" button.
+    // Wrong option: no "War geschätzt / Bauchgefühl" button.
     act(() => radios()[0].click());
     expect(unsicherKnopf()).toBeNull();
     expect(fenster()!.querySelector(".messen-mc-hinweis.falsch")).not.toBeNull();
@@ -242,6 +242,42 @@ describe("Messen (NO7)", () => {
       id: "01RATE",
       thema: "01THEMA",
       antworten: [{ frage: "aufgabe:L#s-1", gewaehlt: [1], geraten: true }],
+    });
+    expect(fenster()).toBeNull();
+    act(() => messen.weg(a));
+  });
+
+  it("offers „Weiß ich nicht“ directly on MC questions without guessing and submits einschaetzung: fehlt", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01WEISS", MESSUNG);
+      messen.zeige(a, true);
+    });
+    expect(fenster()).not.toBeNull();
+    expect(knopf("Abgeben").disabled).toBe(true);
+
+    const weissNichtLabel = [...fenster()!.querySelectorAll<HTMLLabelElement>(".messen-option")].find((el) =>
+      el.textContent?.includes("Weiß ich nicht"),
+    )!;
+    expect(weissNichtLabel).not.toBeUndefined();
+    const weissNichtInput = weissNichtLabel.querySelector<HTMLInputElement>("input")!;
+
+    // Selecting "Weiß ich nicht" directly (no prior MC choice) unlocks "Abgeben" and shows feedback.
+    act(() => weissNichtInput.click());
+    expect(weissNichtInput.checked).toBe(true);
+    expect(knopf("Abgeben").disabled).toBe(false);
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")).not.toBeNull();
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")?.textContent).toContain("wird mit erklärt");
+
+    const ergebnis = { fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }], fehlt: [], sitzt: [] };
+    invoke.mockImplementation((befehl: string) => (befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {})));
+    await act(async () => knopf("Abgeben").click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_abgeben", {
+      id: "01WEISS",
+      thema: "01THEMA",
+      antworten: [{ frage: "aufgabe:L#s-1", einschaetzung: "fehlt" }],
     });
     expect(fenster()).toBeNull();
     act(() => messen.weg(a));
