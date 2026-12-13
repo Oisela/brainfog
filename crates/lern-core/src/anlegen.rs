@@ -553,7 +553,7 @@ mod tests {
         bearbeiten::setze_pruefungsdatum(&w.v, &w.fach, Some(d)).unwrap();
         assert!(!f(&w.v)[0].gebiet);
         bearbeiten::setze_pruefungsdatum(&w.v, &w.fach, None).unwrap();
-        bearbeiten::setze_pruefer(&w.v, &w.fach, "Teschl").unwrap();
+        bearbeiten::setze_pruefer(&w.v, &w.fach, "Beispiel").unwrap();
         assert!(!f(&w.v)[0].gebiet, "an examiner means there is an exam");
     }
 

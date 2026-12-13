@@ -4112,7 +4112,7 @@ mod tests {
 
     /// TE6: every tool the guide of the code names (`tutor_anleitung`, with every kind of
     /// session) is in the set `lernen`, or the tutor of the app would reach for nothing. The
-    /// vault's own texts are Alessio's and not read here; the example vault has none.
+    /// vault's own texts belong to the user and are not read here; the example vault has none.
     #[test]
     fn every_tool_the_tutor_guide_names_is_in_the_learning_set() {
         let (_dir, w) = crate::testhilfe::beispiel();
