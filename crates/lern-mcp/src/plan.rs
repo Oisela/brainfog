@@ -103,7 +103,7 @@ impl Werkzeuge {
         let nachher = mit_ids(e["plan"].clone())?;
         let s = |k: &str| e[k].as_str().map(str::to_string);
         let eingabe = plan::VorschlagEingabe {
-            quelle: Some(if w.client.as_deref() == Some(crate::tutor::CLIENT) {
+            quelle: Some(if self.klick {
                 "tutor".into()
             } else {
                 "bruecke".into()
@@ -256,11 +256,7 @@ impl Werkzeuge {
                 "pausiert": an,
             }));
         }
-        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-            "tutor"
-        } else {
-            "bruecke"
-        };
+        let quelle = if self.klick { "tutor" } else { "bruecke" };
         let spur = SpurNeu {
             werkzeug: "fach_pausieren".into(),
             aktion: "neu".into(),
@@ -325,11 +321,7 @@ impl Werkzeuge {
         // Validate again under the lock before leaving a trail entry.
         let (ids, _) = fachformat::aufsparen_pruefen(&self.vault, fach_id, &pruefungen, grund)
             .map_err(fehler)?;
-        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-            "tutor"
-        } else {
-            "bruecke"
-        };
+        let quelle = if self.klick { "tutor" } else { "bruecke" };
         let spur = SpurNeu {
             werkzeug: "aufsparen_vorschlagen".into(),
             aktion: "neu".into(),
@@ -384,11 +376,7 @@ impl Werkzeuge {
             return pretty(&json!({"gespeichert": false, "trocken": true}));
         }
         let _sperre = self.sperre(w)?;
-        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-            "tutor"
-        } else {
-            "bruecke"
-        };
+        let quelle = if self.klick { "tutor" } else { "bruecke" };
         let spur = SpurNeu {
             werkzeug: "zuruecksetzen_vorschlagen".into(),
             aktion: "neu".into(),

@@ -274,11 +274,7 @@ impl Werkzeuge {
         // `bearbeiten::setze_fach`; the written file wins if logging fails.
         if art == Art::Fach {
             if let Some(a) = alt {
-                let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-                    "tutor"
-                } else {
-                    "bruecke"
-                };
+                let quelle = if self.klick { "tutor" } else { "bruecke" };
                 for feld in lern_core::fachformat::ANGABEN {
                     let (vorher_w, nachher_w) = (a.doc.meta.get(feld), doc.meta.get(feld));
                     if vorher_w != nachher_w {
@@ -1069,7 +1065,10 @@ impl Werkzeuge {
             }
         };
         let pixel = bruecke::pruefe_bild(pfad, &bytes).map_err(ablehnen)?;
-        let datei = self.vault.root().join(pfad);
+        let datei = lern_core::sync_v2::manifest::lokalen_pfad_pruefen(self.vault.root(), pfad)
+            .map_err(|_| {
+                format!("Fehler: {pfad} enthält einen symbolischen Link oder ungültigen Pfad.")
+            })?;
         pruefe_keine_verknuepfung(&datei, pfad)?;
         let alt = match std::fs::read(&datei) {
             Ok(b) => Some(b),

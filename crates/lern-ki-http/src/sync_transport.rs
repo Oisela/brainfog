@@ -203,12 +203,67 @@ fn endpoint_parsen(raw: &str) -> Result<(String, String, String), SyncTransportF
     Ok((basis_url, host_header, basis_pfad))
 }
 
-fn prefix_normalisieren(prefix: &str) -> String {
+/// Upper bound for a single sync HTTP response (64 MiB) to prevent OOM from rogue servers.
+const MAX_ANTWORT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Validates a remote object key against path traversal (`..`, `.`), backslashes, NUL bytes,
+/// and empty segments.
+fn schluessel_pruefen(schluessel: &str) -> Result<&str, SyncTransportFehler> {
+    let sauber = schluessel.trim_start_matches('/');
+    if sauber.is_empty()
+        || sauber.contains('\0')
+        || sauber.contains('\\')
+        || sauber
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(SyncTransportFehler::Konfiguration(
+            "Ungültiger Sync-Objektschlüssel.".into(),
+        ));
+    }
+    Ok(sauber)
+}
+
+fn geheimer_auth_header(wert: &str) -> Result<reqwest::header::HeaderValue, SyncTransportFehler> {
+    let mut v = reqwest::header::HeaderValue::from_str(wert).map_err(|_| {
+        SyncTransportFehler::Konfiguration("Ungültige Zeichen im Authorization-Header.".into())
+    })?;
+    v.set_sensitive(true);
+    Ok(v)
+}
+
+async fn lese_antwort_begrenzt(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, SyncTransportFehler> {
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(SyncTransportFehler::Format(
+            "Antwort des Sync-Servers überschreitet das Größenlimit.".into(),
+        ));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| klassifiziere_netz_fehler(&e))?
+    {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(SyncTransportFehler::Format(
+                "Antwort des Sync-Servers überschreitet das Größenlimit.".into(),
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+fn prefix_normalisieren(prefix: &str) -> Result<String, SyncTransportFehler> {
     let bereinigt = prefix.trim().trim_matches('/');
     if bereinigt.is_empty() {
-        String::new()
+        Ok(String::new())
     } else {
-        format!("{bereinigt}/")
+        schluessel_pruefen(bereinigt)?;
+        Ok(format!("{bereinigt}/"))
     }
 }
 
@@ -357,20 +412,20 @@ impl S3Speicher {
             basis_pfad,
             bucket,
             region,
-            prefix: prefix_normalisieren(&konfig.prefix),
+            prefix: prefix_normalisieren(&konfig.prefix)?,
             access_key_id,
             secret_access_key: konfig.secret_access_key,
         })
     }
 
-    fn objekt_pfad(&self, schluessel: &str) -> String {
-        let sauber = schluessel.trim_start_matches('/');
+    fn objekt_pfad(&self, schluessel: &str) -> Result<String, SyncTransportFehler> {
+        let sauber = schluessel_pruefen(schluessel)?;
         let bucket_kod = uri_kodieren(&self.bucket, false);
         let rest_kod = uri_kodieren(&format!("{}{sauber}", self.prefix), true);
         if self.basis_pfad.is_empty() {
-            format!("/{bucket_kod}/{rest_kod}")
+            Ok(format!("/{bucket_kod}/{rest_kod}"))
         } else {
-            format!("{}/{bucket_kod}/{rest_kod}", self.basis_pfad)
+            Ok(format!("{}/{bucket_kod}/{rest_kod}", self.basis_pfad))
         }
     }
 
@@ -424,6 +479,7 @@ impl S3Speicher {
             &self.access_key_id,
             self.secret_access_key.as_str(),
         );
+        let auth_header = geheimer_auth_header(&signatur.authorization)?;
         let url = self.url_fuer_pfad(pfad);
         let http = self.http.clone();
         let host = self.host_header.clone();
@@ -436,7 +492,7 @@ impl S3Speicher {
                 .header(HOST, host)
                 .header("x-amz-date", signatur.amz_date)
                 .header("x-amz-content-sha256", signatur.payload_hash)
-                .header(AUTHORIZATION, signatur.authorization);
+                .header(AUTHORIZATION, auth_header);
             if let Some(ct) = ct {
                 req = req.header(CONTENT_TYPE, ct);
             }
@@ -456,11 +512,8 @@ impl S3Speicher {
                 .get(ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| klassifiziere_netz_fehler(&e))?;
-            Ok((status, etag, bytes.to_vec()))
+            let bytes = lese_antwort_begrenzt(resp, MAX_ANTWORT_BYTES).await?;
+            Ok((status, etag, bytes))
         })
     }
 
@@ -486,7 +539,9 @@ impl S3Speicher {
 
 impl SyncSpeicher for S3Speicher {
     fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
-        let pfad = self.objekt_pfad(MANIFEST_KEY);
+        let pfad = self
+            .objekt_pfad(MANIFEST_KEY)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, etag, bytes) = self
             .senden_mit_bedingung(Method::GET, &pfad, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -518,7 +573,9 @@ impl SyncSpeicher for S3Speicher {
     ) -> lern_core::Result<String> {
         manifest.pruefen()?;
         let bytes = serde_json::to_vec_pretty(manifest)?;
-        let pfad = self.objekt_pfad(MANIFEST_KEY);
+        let pfad = self
+            .objekt_pfad(MANIFEST_KEY)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, etag, _) = self
             .senden_mit_bedingung(
                 Method::PUT,
@@ -546,7 +603,9 @@ impl SyncSpeicher for S3Speicher {
     }
 
     fn blob_vorhanden(&self, schluessel: &str) -> lern_core::Result<bool> {
-        let pfad = self.objekt_pfad(schluessel);
+        let pfad = self
+            .objekt_pfad(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, _) = self
             .senden(Method::HEAD, &pfad, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -564,7 +623,9 @@ impl SyncSpeicher for S3Speicher {
     }
 
     fn blob_laden(&self, schluessel: &str) -> lern_core::Result<Vec<u8>> {
-        let pfad = self.objekt_pfad(schluessel);
+        let pfad = self
+            .objekt_pfad(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, bytes) = self
             .senden(Method::GET, &pfad, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -584,7 +645,9 @@ impl SyncSpeicher for S3Speicher {
     }
 
     fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> lern_core::Result<()> {
-        let pfad = self.objekt_pfad(schluessel);
+        let pfad = self
+            .objekt_pfad(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, _) = self
             .senden(
                 Method::PUT,
@@ -707,13 +770,9 @@ impl WebDavSpeicher {
         })
     }
 
-    fn url_fuer_schluessel(&self, schluessel: &str) -> String {
-        let sauber = schluessel.trim_start_matches('/');
-        if sauber.is_empty() {
-            format!("{}/", self.basis_url)
-        } else {
-            format!("{}/{}", self.basis_url, uri_kodieren(sauber, true))
-        }
+    fn url_fuer_schluessel(&self, schluessel: &str) -> Result<String, SyncTransportFehler> {
+        let sauber = schluessel_pruefen(schluessel)?;
+        Ok(format!("{}/{}", self.basis_url, uri_kodieren(sauber, true)))
     }
 
     fn senden(
@@ -737,14 +796,16 @@ impl WebDavSpeicher {
         bedingung: Option<(HeaderName, String)>,
     ) -> Result<(StatusCode, Option<String>, Vec<u8>), SyncTransportFehler> {
         let http = self.http.clone();
-        let auth_header = self.auth.header_wert();
+        let auth_raw = self.auth.header_wert();
+        let auth_header = geheimer_auth_header(auth_raw.as_str())?;
+        drop(auth_raw);
         let body_vec = body.map(|b| b.to_vec());
         let ct = content_type.map(str::to_string);
 
         block_on(async move {
             let mut req = http
                 .request(methode, &url)
-                .header(AUTHORIZATION, auth_header.as_str());
+                .header(AUTHORIZATION, auth_header);
             if let Some(ct) = ct {
                 req = req.header(CONTENT_TYPE, ct);
             }
@@ -764,17 +825,14 @@ impl WebDavSpeicher {
                 .get(ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| klassifiziere_netz_fehler(&e))?;
-            Ok((status, etag, bytes.to_vec()))
+            let bytes = lese_antwort_begrenzt(resp, MAX_ANTWORT_BYTES).await?;
+            Ok((status, etag, bytes))
         })
     }
 
     /// Creates missing parent directories along `schluessel` using `MKCOL`.
     fn eltern_ordner_anlegen(&self, schluessel: &str) -> Result<(), SyncTransportFehler> {
-        let sauber = schluessel.trim_start_matches('/');
+        let sauber = schluessel_pruefen(schluessel)?;
         let Some((eltern, _)) = sauber.rsplit_once('/') else {
             return Ok(());
         };
@@ -793,7 +851,7 @@ impl WebDavSpeicher {
             {
                 continue;
             }
-            let url = format!("{}/", self.url_fuer_schluessel(&laufend));
+            let url = format!("{}/", self.url_fuer_schluessel(&laufend)?);
             let (status, _) = self.senden(mkcol.clone(), url, None, None)?;
             match status {
                 // 201 Created, 200/204 OK, 405 Method Not Allowed (already exists), 301 Moved
@@ -821,7 +879,7 @@ impl WebDavSpeicher {
 
     /// Checks WebDAV base collection reachability and credentials via `HEAD {basis_url}/`.
     pub fn verbindung_testen(&self) -> Result<(), SyncTransportFehler> {
-        let url = self.url_fuer_schluessel("");
+        let url = format!("{}/", self.basis_url);
         let (status, _) = self.senden(Method::HEAD, url, None, None)?;
         match status {
             s if s.is_success() => Ok(()),
@@ -840,7 +898,9 @@ impl WebDavSpeicher {
 
 impl SyncSpeicher for WebDavSpeicher {
     fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
-        let url = self.url_fuer_schluessel(MANIFEST_KEY);
+        let url = self
+            .url_fuer_schluessel(MANIFEST_KEY)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, etag, bytes) = self
             .senden_mit_bedingung(Method::GET, url, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -872,7 +932,9 @@ impl SyncSpeicher for WebDavSpeicher {
     ) -> lern_core::Result<String> {
         manifest.pruefen()?;
         let bytes = serde_json::to_vec_pretty(manifest)?;
-        let url = self.url_fuer_schluessel(MANIFEST_KEY);
+        let url = self
+            .url_fuer_schluessel(MANIFEST_KEY)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, etag, _) = self
             .senden_mit_bedingung(
                 Method::PUT,
@@ -900,7 +962,9 @@ impl SyncSpeicher for WebDavSpeicher {
     }
 
     fn blob_vorhanden(&self, schluessel: &str) -> lern_core::Result<bool> {
-        let url = self.url_fuer_schluessel(schluessel);
+        let url = self
+            .url_fuer_schluessel(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, _) = self
             .senden(Method::HEAD, url, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -918,7 +982,9 @@ impl SyncSpeicher for WebDavSpeicher {
     }
 
     fn blob_laden(&self, schluessel: &str) -> lern_core::Result<Vec<u8>> {
-        let url = self.url_fuer_schluessel(schluessel);
+        let url = self
+            .url_fuer_schluessel(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, bytes) = self
             .senden(Method::GET, url, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -940,7 +1006,9 @@ impl SyncSpeicher for WebDavSpeicher {
     fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> lern_core::Result<()> {
         self.eltern_ordner_anlegen(schluessel)
             .map_err(SyncTransportFehler::als_core_fehler)?;
-        let url = self.url_fuer_schluessel(schluessel);
+        let url = self
+            .url_fuer_schluessel(schluessel)
+            .map_err(SyncTransportFehler::als_core_fehler)?;
         let (status, _) = self
             .senden(
                 Method::PUT,
@@ -1164,7 +1232,7 @@ mod tests {
         })
         .unwrap();
 
-        let pfad = s3.objekt_pfad("notizen/a b.md");
+        let pfad = s3.objekt_pfad("notizen/a b.md").unwrap();
         assert_eq!(pfad, "/my%20s3/mein-bucket/mein%20ordner/notizen/a%20b.md");
         assert!(!pfad.contains("%2520"));
 
@@ -1440,5 +1508,18 @@ mod tests {
         assert_eq!(err, SyncTransportFehler::Unberechtigt);
         assert!(!err.to_string().contains(token));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn schluessel_traversal_und_sensitiver_header() {
+        for bad in ["../secret", "a/../b", "a/./b", "a\\b", "", "a//b"] {
+            assert!(
+                schluessel_pruefen(bad).is_err(),
+                "key {bad:?} must be rejected"
+            );
+        }
+        assert!(prefix_normalisieren("../escape").is_err());
+        let h = geheimer_auth_header("Bearer geheim").unwrap();
+        assert!(h.is_sensitive());
     }
 }

@@ -45,11 +45,7 @@ impl Werkzeuge {
             }
         };
         self.schreiben_frei(w)?;
-        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-            "tutor"
-        } else {
-            "bruecke"
-        };
+        let quelle = if self.klick { "tutor" } else { "bruecke" };
         let _sperre = if w.trocken {
             None
         } else {

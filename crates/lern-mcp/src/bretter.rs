@@ -317,8 +317,13 @@ impl Werkzeuge {
     /// While the app shows a whiteboard, the tutor writes on no other and renames no other (Z1b,
     /// test point 26: API wrote the new topic on one of the vault and gave it the topic's name).
     /// The bridge (Claude from outside) keeps naming any board, the tutor one he made this answer.
-    fn nur_das_offene(&self, id: &str, w: &Wunsch, jetzt: DateTime<FixedOffset>) -> ToolResult<()> {
-        if w.client.as_deref() != Some(crate::tutor::CLIENT) {
+    fn nur_das_offene(
+        &self,
+        id: &str,
+        _w: &Wunsch,
+        jetzt: DateTime<FixedOffset>,
+    ) -> ToolResult<()> {
+        if !self.klick {
             return Ok(());
         }
         let wo = lern_core::wobinich::wo_bin_ich(&self.vault, jetzt).ok();
@@ -443,13 +448,15 @@ impl Werkzeuge {
     /// that would make a new whiteboard comes on a board with an empty `id` (0.8, N3): nearly every
     /// new question in free learning makes one.
     pub fn brett_vorschau(&self, e: &Value) -> Result<(bretter::BrettStand, Block), String> {
+        let mut als_tutor = self.clone();
+        als_tutor.klick = true;
         let w = Wunsch {
             trocken: true,
             client: Some(crate::tutor::CLIENT.into()),
             ..Wunsch::default()
         };
         let mut aus = None;
-        self.block_legen(e, &w, Some(&mut aus))?;
+        als_tutor.block_legen(e, &w, Some(&mut aus))?;
         aus.ok_or_else(|| "Fehler: Der Aufruf hat keinen Block.".into())
     }
 
@@ -708,7 +715,7 @@ impl Werkzeuge {
         let modus = bretter::formel::formelsammlung(&self.vault, &wahl).map_err(fehler)?;
         bretter::formel::marken(modus.as_deref(), vorher.as_ref(), &mut ereignisse)
             .map_err(|f| format!("Fehler: {f}"))?;
-        if w.client.as_deref() == Some(crate::tutor::CLIENT) {
+        if self.klick {
             // The core checks kinds and cycles for everyone. The tutor may link only what
             // he is allowed to read, including when he changes a tile's target.
             for ev in &ereignisse {

@@ -83,8 +83,27 @@ fn folge_pfad(cortex_dir: &Path, slug: &str) -> Result<PathBuf> {
     Ok(pfad)
 }
 
+/// Validates an optional episode audio filename (must be a plain file name inside `Podcasts/`).
+pub fn pruefe_audio_datei(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(abgelehnt(format!(
+            "Ungültiger Audio-Dateiname im Podcast: {name:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// Atomically writes `<cortex_dir>/Podcasts/<folge.slug>.podcast.json`.
 pub fn speichere_folge(cortex_dir: &Path, folge: &PodcastFolge) -> Result<PathBuf> {
+    if let Some(audio) = folge.audio_datei.as_deref() {
+        pruefe_audio_datei(audio)?;
+    }
     let pfad = folge_pfad(cortex_dir, &folge.slug)?;
     write_json(&pfad, folge)?;
     Ok(pfad)
@@ -94,7 +113,11 @@ pub fn speichere_folge(cortex_dir: &Path, folge: &PodcastFolge) -> Result<PathBu
 pub fn lade_folge(cortex_dir: &Path, slug: &str) -> Result<PodcastFolge> {
     let pfad = folge_pfad(cortex_dir, slug)?;
     let bytes = std::fs::read(&pfad).map_err(io(&pfad))?;
-    Ok(serde_json::from_slice(&bytes)?)
+    let folge: PodcastFolge = serde_json::from_slice(&bytes)?;
+    if let Some(audio) = folge.audio_datei.as_deref() {
+        pruefe_audio_datei(audio)?;
+    }
+    Ok(folge)
 }
 
 /// Lists all valid episodes in `<cortex_dir>/Podcasts/`, newest first.
@@ -272,5 +295,31 @@ mod tests {
             Err(Error::Rejected(_))
         ));
         assert!(liste_folgen(&cortex_b).unwrap().is_empty());
+    }
+
+    #[test]
+    fn blocks_invalid_audio_datei() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden.wav",
+            "../evil.wav",
+            "sub/a.wav",
+            "a\\b.wav",
+            "a:b.wav",
+            "a\nb.wav",
+        ] {
+            let mut f = test_folge("test-folge", "2026-12-11T10:00:00Z");
+            f.audio_datei = Some(bad.into());
+            assert!(
+                matches!(speichere_folge(dir.path(), &f), Err(Error::Rejected(_))),
+                "audio_datei {bad:?} must be rejected"
+            );
+        }
+        let mut ok = test_folge("test-folge", "2026-12-11T10:00:00Z");
+        ok.audio_datei = Some("beugung.wav".into());
+        assert!(speichere_folge(dir.path(), &ok).is_ok());
     }
 }

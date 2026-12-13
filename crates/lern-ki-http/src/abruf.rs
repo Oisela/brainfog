@@ -44,8 +44,24 @@ fn auf_https(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
     }
 }
 
+/// Upper bound for file downloads (`lade_datei`) to prevent unbounded disk exhaustion.
+const MAX_DATEI_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Rejects plaintext `http://` URLs to remote hosts (loopback is allowed for local mock servers).
+fn pruefe_url(url: &str) -> Result<(), AbrufFehler> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| AbrufFehler::Netz)?;
+    if parsed.scheme() == "https" {
+        return Ok(());
+    }
+    if parsed.scheme() == "http" && matches!(parsed.host_str(), Some("127.0.0.1" | "::1")) {
+        return Ok(());
+    }
+    Err(AbrufFehler::Netz)
+}
+
 /// The body of a GET, at most `max_bytes` long.
 pub async fn hole(url: &str, max_bytes: usize) -> Result<Vec<u8>, AbrufFehler> {
+    pruefe_url(url)?;
     // See `Client::neu`: reqwest is built without a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let http = reqwest::Client::builder()
@@ -60,9 +76,15 @@ pub async fn hole(url: &str, max_bytes: usize) -> Result<Vec<u8>, AbrufFehler> {
     if !antwort.status().is_success() {
         return Err(AbrufFehler::Status(antwort.status().as_u16()));
     }
+    if antwort
+        .content_length()
+        .is_some_and(|n| n > max_bytes as u64)
+    {
+        return Err(AbrufFehler::ZuGross);
+    }
     let mut bytes = Vec::new();
     while let Some(stueck) = antwort.chunk().await.map_err(|_| AbrufFehler::Netz)? {
-        if bytes.len() + stueck.len() > max_bytes {
+        if bytes.len().saturating_add(stueck.len()) > max_bytes {
             return Err(AbrufFehler::ZuGross);
         }
         bytes.extend_from_slice(&stueck);
@@ -79,6 +101,7 @@ pub async fn lade_datei(
     abbruch: &AtomicBool,
     mut fortschritt: impl FnMut(u64),
 ) -> Result<(), AbrufFehler> {
+    pruefe_url(url)?;
     // See `Client::neu`: reqwest is built without a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let http = reqwest::Client::builder()
@@ -93,10 +116,21 @@ pub async fn lade_datei(
     if !antwort.status().is_success() {
         return Err(AbrufFehler::Status(antwort.status().as_u16()));
     }
+    if antwort
+        .content_length()
+        .is_some_and(|n| n > MAX_DATEI_BYTES)
+    {
+        return Err(AbrufFehler::ZuGross);
+    }
     let mut datei = File::create(ziel).map_err(|_| AbrufFehler::Datei)?;
+    let mut geschrieben: u64 = 0;
     while let Some(stueck) = antwort.chunk().await.map_err(|_| AbrufFehler::Netz)? {
         if abbruch.load(Ordering::Relaxed) {
             return Err(AbrufFehler::Abgebrochen);
+        }
+        geschrieben = geschrieben.saturating_add(stueck.len() as u64);
+        if geschrieben > MAX_DATEI_BYTES {
+            return Err(AbrufFehler::ZuGross);
         }
         datei.write_all(&stueck).map_err(|_| AbrufFehler::Datei)?;
         fortschritt(stueck.len() as u64);

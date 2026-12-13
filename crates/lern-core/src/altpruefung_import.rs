@@ -103,15 +103,21 @@ fn pruefe_pdf_pfad(pfad: &str) -> Result<()> {
         ));
     }
     if p.split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
     {
         return Err(invalid(
-            "`pdf_pfad` darf kein Path-Traversal (`..`, `.`) enthalten",
+            "`pdf_pfad` darf kein Path-Traversal (`..`, `.`) und keine versteckten Ordner enthalten",
         ));
     }
     let dateiname = p.rsplit('/').next().unwrap_or("");
-    if dateiname.len() <= ".pdf".len() || !dateiname.to_ascii_lowercase().ends_with(".pdf") {
-        return Err(invalid("`pdf_pfad` muss auf `.pdf` enden"));
+    let klein = dateiname.to_ascii_lowercase();
+    if dateiname.len() <= ".pdf".len()
+        || !klein.ends_with(".pdf")
+        || klein.ends_with(".original.pdf")
+    {
+        return Err(invalid(
+            "`pdf_pfad` muss auf `.pdf` enden und darf keine `.original.pdf`-Sicherung sein",
+        ));
     }
     Ok(())
 }
@@ -550,6 +556,10 @@ mod tests {
             ".pdf",
             "notiz.md",
             "   ",
+            ".lern/geheim.pdf",
+            "ordner/.hidden/alt.pdf",
+            "klausur.original.pdf",
+            "archiv/Klausur.ORIGINAL.PDF",
         ] {
             let mut e = beispiel_entwurf(fach, false);
             e.pdf_pfad = Some(bad.to_string());
