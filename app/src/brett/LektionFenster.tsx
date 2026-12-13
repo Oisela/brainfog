@@ -91,7 +91,7 @@ export async function alleDateien(): Promise<LektionQuelle[]> {
   return baeume
     .flatMap((b) => b.dateien)
     .filter((d) => d.da && /\.(pdf|md)$/i.test(d.pfad))
-    .map((d) => ({ datei: d.kennung, pfad: d.pfad, gewaehlt: false }));
+    .map((d) => ({ datei: d.kennung, pfad: d.pfad, gewaehlt: false, dateiart: d.art ?? undefined }));
 }
 
 /** Lines that start a step in what he writes while planning ("1. …"), for the progress. */
@@ -186,7 +186,10 @@ function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
   const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
     ? "Der Tutor konnte keinen Lernweg vorbereiten."
     : text;
-  return `${fehler} Drück noch einmal Los.`;
+  if (was === "Übung" && /Theorie-Kacheln/i.test(fehler)) {
+    return /Theorie erneut bauen/.test(fehler) ? fehler : `${fehler} Klicke auf „Theorie erneut bauen“.`;
+  }
+  return `${fehler} Klicke auf „Neu versuchen“.`;
 }
 
 /** What Los and Go call: the lesson's commands or the exercise's (0.7, K4, K6). */
@@ -777,7 +780,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
           { text: "Minimieren", aus: false, tu: ablegen }
         : {
-            text: "Los",
+            text: fehler ? "Neu versuchen" : "Los",
             aus: liest || (ohneZiel && !gemerkt),
             tu: () => {
               setWeg(false);

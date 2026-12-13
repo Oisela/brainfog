@@ -59,6 +59,8 @@ function Weg({ modus }: { modus: "blatt" | "kette" }) {
 }
 
 const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
+const istUebungsdatei = (q: LektionQuelle) => q.dateiart === "uebungsblatt" || q.dateiart === "altpruefung";
+const istKeinBlatt = (q: LektionQuelle | undefined) => !!q?.dateiart && !istUebungsdatei(q);
 
 /** "1, 3", "1 und 3" or "9.1, 9.2" (sheet.task) → [1, 3] / [1, 2]: the numbers of the tasks on the sheet. */
 export const nummern = (text: string): number[] => [
@@ -84,7 +86,18 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const wiederWunsch = wo.wieder?.wunsch as Partial<UebungWunsch> | undefined;
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? wiederWunsch?.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
+  const [ausAllen, setAusAllen] = useState(false);
+  const [fachBlaetter, setFachBlaetter] = useState<LektionQuelle[] | null>(null);
+  const [fachFehler, setFachFehler] = useState<string | null>(null);
+  const [fachVersuch, setFachVersuch] = useState(0);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
+  const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
+    wiederWunsch?.erzeugen ? "erzeugen" : null,
+  );
+  const waehleBlatt = (id: string) => {
+    setBlatt(id);
+    setSkriptWahl(null);
+  };
   const [suche, setSuche] = useState("");
   const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : (wo.aufgabe ?? ""));
   const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
@@ -105,6 +118,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       const dateien = a.quellen.length ? a.quellen : await alleDateien();
       if (aus) return;
       setCortex(a.cortex);
+      setAusAllen(a.quellen.length === 0);
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
       setBlatt((alt) => alt ?? wo.datei ?? null);
@@ -152,11 +166,44 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   const anfrage = suche.trim().toLowerCase();
   const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
-  // Template (8. 12.): one field only, empty means all.
-  const aufgaben = diese.trim() ? nummern(diese) : [];
-  const gueltig = blatt && (!diese.trim() || aufgaben.length > 0);
-  const wunsch: UebungWunsch | null = gueltig ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst } : null;
   const blattName = liste?.find((q) => q.datei === blatt);
+  const keinBlatt = istKeinBlatt(blattName);
+  const erzeugen = keinBlatt && skriptWahl === "erzeugen";
+  useEffect(() => {
+    if (!ausAllen || !keinBlatt || !blatt || skriptWahl !== "blatt") {
+      if (!ausAllen || !keinBlatt || !blatt) {
+        setFachBlaetter(null);
+        setFachFehler(null);
+      }
+      return;
+    }
+    let aus = false;
+    setFachBlaetter(null);
+    setFachFehler(null);
+    lektionApi
+      .start({ datei: blatt })
+      .then((a) => {
+        if (aus) return;
+        setFachBlaetter(a.quellen.filter(istUebungsdatei));
+      })
+      .catch((e) => {
+        if (aus) return;
+        setFachFehler(String(e));
+      });
+    return () => {
+      aus = true;
+    };
+  }, [ausAllen, keinBlatt, blatt, skriptWahl, fachVersuch]);
+  const uebungsblaetter = useMemo(
+    () => (ausAllen ? fachBlaetter : (liste ?? []).filter(istUebungsdatei)),
+    [ausAllen, fachBlaetter, liste],
+  );
+  // Template (8. 12.): one field only, empty means all.
+  const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
+  const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
+  const wunsch: UebungWunsch | null = gueltig
+    ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
+    : null;
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
   const stilleSek = lauf?.art === "liest" ? Math.max(0, Math.floor((jetzt - lauf.letzteAktivitaet) / 1000)) : 0;
@@ -176,7 +223,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: theorieFehler ? "Theorie erneut bauen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
+        : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
@@ -193,7 +240,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   const zusammen = [
     blattName ? name(blattName.pfad) : "",
-    aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben",
+    erzeugen ? "Aufgaben erzeugen" : aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben",
     DAVOR[theorie ? 1 : 0][1],
     RECHNEN[selbst ? 0 : 1][1],
   ]
@@ -313,6 +360,60 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   </p>
                 </div>
               )}
+              {keinBlatt && (
+                <div className="uebung-skript-wahl" role="region" aria-label="Skriptum gewählt">
+                  <p>
+                    {blattName?.dateiart === "skript"
+                      ? "Das ist ein Skriptum — möchtest du passende Übungsaufgaben dazu erzeugen lassen oder ein Übungsblatt aus diesem Fach wählen?"
+                      : "Das ist kein Übungsblatt — möchtest du passende Übungsaufgaben dazu erzeugen lassen oder ein Übungsblatt aus diesem Fach wählen?"}
+                  </p>
+                  <div className="uebung-skript-knoepfe">
+                    <button
+                      type="button"
+                      className={skriptWahl === "erzeugen" ? "lektion-chip gewaehlt" : "lektion-chip"}
+                      aria-pressed={skriptWahl === "erzeugen"}
+                      onClick={() => setSkriptWahl("erzeugen")}
+                    >
+                      Übungsaufgaben dazu erzeugen
+                    </button>
+                    <button
+                      type="button"
+                      className={skriptWahl === "blatt" ? "lektion-chip gewaehlt" : "lektion-chip"}
+                      aria-pressed={skriptWahl === "blatt"}
+                      onClick={() => {
+                        setSkriptWahl("blatt");
+                        if (fachFehler) setFachVersuch((n) => n + 1);
+                      }}
+                    >
+                      Übungsblatt wählen
+                    </button>
+                  </div>
+                  {skriptWahl === "blatt" &&
+                    (fachFehler ? (
+                      <div className="uebung-skript-fehler" role="alert">
+                        <p className="fehler">Übungsblätter konnten nicht geladen werden: {fachFehler}</p>
+                        <button type="button" onClick={() => setFachVersuch((n) => n + 1)}>
+                          Erneut laden
+                        </button>
+                      </div>
+                    ) : uebungsblaetter === null ? (
+                      <p className="gedaempft">Übungsblätter werden gesucht …</p>
+                    ) : uebungsblaetter.length > 0 ? (
+                      <ul className="lektion-quellen" aria-label="Übungsblätter in diesem Fach">
+                        {uebungsblaetter.map((q) => (
+                          <li key={q.datei}>
+                            <button type="button" className="lektion-quelle uebung-skript-blatt" onClick={() => waehleBlatt(q.datei)}>
+                              <span title={q.pfad}>{name(q.pfad)}</span>
+                              <small>{art(q.pfad)}</small>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="gedaempft">Kein Übungsblatt in diesem Fach gefunden.</p>
+                    ))}
+                </div>
+              )}
               <p className="lektion-titel">
                 {blatt ? "Anderes Blatt wählen (optional)" : cortex ? `Blatt wählen, in diesem Cortex: ${cortex}` : "Blatt wählen"}
               </p>
@@ -333,17 +434,21 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   .map((q) => (
                     <li key={q.datei}>
                       <label className="lektion-quelle">
-                        <input type="radio" name="Blatt" checked={false} onChange={() => setBlatt(q.datei)} />
+                        <input type="radio" name="Blatt" checked={false} onChange={() => waehleBlatt(q.datei)} />
                         <span title={q.pfad}>{name(q.pfad)}</span>
                         <small>{art(q.pfad)}</small>
                       </label>
                     </li>
                   ))}
               </ul>
-              <label className="lektion-titel" htmlFor="uebung-diese">
-                Welche Aufgaben? (leer = alle)
-              </label>
-              <input id="uebung-diese" type="text" aria-label="Nummern der Aufgaben" value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+              {!erzeugen && (
+                <>
+                  <label className="lektion-titel" htmlFor="uebung-diese">
+                    Welche Aufgaben? (leer = alle)
+                  </label>
+                  <input id="uebung-diese" type="text" aria-label="Nummern der Aufgaben" value={diese} placeholder="1, 3" onChange={(e) => setDiese(e.target.value)} />
+                </>
+              )}
               <Wahl titel="Theorie davor?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
               <fieldset className="lektion-wahl">

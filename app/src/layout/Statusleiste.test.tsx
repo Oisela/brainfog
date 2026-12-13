@@ -414,4 +414,34 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("LV1974: shows an active step as error (not spinning) when the run failed", async () => {
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      lektionFenster.melde({ was: "Übung", art: "fehler" }, key, {
+        vid: "V-LV1974-ERR",
+        fertig: 1,
+        gesamt: 2,
+        schritte: [
+          { text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { text: "Aufgaben planen", stand: "laeuft" },
+        ],
+        fehler: "Rückfrage des Tutors: Soll ich Aufgaben erzeugen?",
+      });
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("fehler");
+      act(() => marke.click());
+      const schritte = [...document.body.querySelectorAll<HTMLLIElement>(".kopf-plan li")];
+      expect(schritte).toHaveLength(2);
+      expect(schritte[1].getAttribute("data-stand")).toBe("fehler");
+      expect(schritte[1].querySelector(".kopf-fehler")).not.toBeNull();
+      expect(schritte[1].querySelector(".dreht")).toBeNull();
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });

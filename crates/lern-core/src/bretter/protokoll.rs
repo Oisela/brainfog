@@ -491,6 +491,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("pruefung", F::Id),
             ("theorie_zuerst", F::Bool),
             ("selbst", F::Bool),
+            // LV1974: tasks generated from a script have no sheet PDF to cut out from.
+            ("erzeugen", F::Bool),
             // K7b: the steps he had right at the start. Not on the steps, whose
             // `deny_unknown_fields` would make older readers drop the whole plan.
             ("sitzen", F::Eigen),

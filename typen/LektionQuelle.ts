@@ -15,4 +15,8 @@ pfad: string,
 /**
  * Ticked when the window opens: the file the lesson was started on.
  */
-gewaehlt: boolean, };
+gewaehlt: boolean, 
+/**
+ * File kind (`skript`, `uebungsblatt`, `altpruefung`, …) from `dateien`, if classified.
+ */
+dateiart?: string, };
