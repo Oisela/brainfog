@@ -169,22 +169,26 @@ pub(super) fn kachel_legen(
                     m.insert("angabe".into(), json!(s.teile.join("\n")));
                 }
             }
-            if let (Some(pfad), Some(n)) = (
-                blatt_pfad
-                    .as_deref()
-                    .filter(|p| p.to_lowercase().ends_with(".pdf")),
-                nr_u32,
-            ) {
-                if let Some(stellen) = crate::pdftext::aufgabe::stellen(vault, pfad, n)
-                    .ok()
-                    .flatten()
-                    .filter(|v| !v.is_empty())
-                {
-                    let ausschnitte: Vec<Value> = stellen
-                        .into_iter()
-                        .map(|st| json!({"quelle": pfad, "seite": st.seite, "bereich": st.bereich}))
-                        .collect();
-                    m.insert("ausschnitte".into(), Value::Array(ausschnitte));
+            if !lauf.as_ref().is_some_and(|l| l.erzeugen) {
+                if let (Some(pfad), Some(n)) = (
+                    blatt_pfad
+                        .as_deref()
+                        .filter(|p| p.to_lowercase().ends_with(".pdf")),
+                    nr_u32,
+                ) {
+                    if let Some(stellen) = crate::pdftext::aufgabe::stellen(vault, pfad, n)
+                        .ok()
+                        .flatten()
+                        .filter(|v| !v.is_empty())
+                    {
+                        let ausschnitte: Vec<Value> = stellen
+                            .into_iter()
+                            .map(|st| {
+                                json!({"quelle": pfad, "seite": st.seite, "bereich": st.bereich})
+                            })
+                            .collect();
+                        m.insert("ausschnitte".into(), Value::Array(ausschnitte));
+                    }
                 }
             }
         }

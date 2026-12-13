@@ -2004,6 +2004,8 @@ pub(super) struct Lauf {
     /// Of an exercise: „ich rechne selbst“ (else „nur zeigen“) and theory before each task.
     pub(super) selbst: bool,
     pub(super) theorie_zuerst: bool,
+    /// Generated from a script without an exercise sheet (LV1974): never cut out from the PDF.
+    pub(super) erzeugen: bool,
     /// The steps he had right at the start (K7b).
     pub(super) sitzen: Vec<usize>,
     /// The lesson sketch of this plan (LK2), from its `wb_skizze`.
@@ -2085,6 +2087,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
             .find_map(|e| e.get("selbst").and_then(Value::as_bool))
             .unwrap_or(true),
         theorie_zuerst: lies("theorie_zuerst").as_bool().unwrap_or(false),
+        erzeugen: lies("erzeugen").as_bool().unwrap_or(false),
         sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
         skizze: skizze_aus_log(&log, &plan),
     };

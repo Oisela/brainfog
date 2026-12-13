@@ -189,12 +189,15 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                   )}
                   {lauf.schritte.length > 0 && (
                     <ul>
-                      {lauf.schritte.map((s, k) => (
-                        <li key={k} data-stand={s.stand}>
-                          {s.stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : s.stand === "fertig" ? <Haken /> : s.stand === "fehler" ? <span className="kopf-fehler" aria-hidden="true" /> : <span className="kopf-plan-offen" aria-hidden="true" />}
-                          {s.text}
-                        </li>
-                      ))}
+                      {lauf.schritte.map((s, k) => {
+                        const stand = art === "fehler" && s.stand === "laeuft" ? "fehler" : s.stand;
+                        return (
+                          <li key={k} data-stand={stand}>
+                            {stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : stand === "fertig" ? <Haken /> : stand === "fehler" ? <span className="kopf-fehler" aria-hidden="true" /> : <span className="kopf-plan-offen" aria-hidden="true" />}
+                            {s.text}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   {art === "bereit" && (

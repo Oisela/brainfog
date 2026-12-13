@@ -4622,6 +4622,22 @@ fn plain_text_tutor_reply_or_empty_loesung_is_never_reported_as_empty() {
     let nur_leerer_block = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": []}\n```";
     let err_nur_block = plan_fuer(&v, &w, nur_leerer_block).unwrap_err().to_string();
     assert!(!err_nur_block.contains("war leer"), "{err_nur_block}");
+    assert!(
+        err_nur_block.contains("Lösungsblock") && !err_nur_block.contains("abschnitte"),
+        "{err_nur_block}"
+    );
+
+    let nur_voller_block = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Geheim\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$E = 42\\\\,\\\\text{J}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}]}\n```";
+    let err_voller_block = plan_fuer(&v, &w, nur_voller_block).unwrap_err().to_string();
+    assert!(
+        err_voller_block.contains("Lösungsblock")
+            && !err_voller_block.contains("42")
+            && !err_voller_block.contains("abschnitte")
+            && !err_voller_block.contains("war leer"),
+        "{err_voller_block}"
+    );
 }
 
 /// LV1974: `erzeugen: true` asks the tutor to generate tasks (plus hidden `loesung` block and
@@ -4656,7 +4672,91 @@ fn script_erzeugen_prompt_and_angebot_dateiart() {
         vor.auftrag
     );
     assert!(vor.auftrag.contains("erzeuge 2 bis 3"), "{}", vor.auftrag);
+    assert!(
+        vor.auftrag.contains("vollständige Angabe"),
+        "{}",
+        vor.auftrag
+    );
     assert!(vor.auftrag.contains("```loesung"), "{}", vor.auftrag);
     assert!(vor.auftrag.contains("erklaer_bauen"), "{}", vor.auftrag);
     assert!(vor.auftrag.contains("Das Skriptum:"), "{}", vor.auftrag);
+}
+
+/// LV1974: generated tasks from a script PDF with numbered chapter headings („1 Einleitung“) must
+/// never attach script PDF `ausschnitte` to the task tile or ask the tutor to cut from the PDF.
+#[test]
+fn generated_script_exercise_skips_pdf_cutouts_on_tile_and_order() {
+    let (_d, drive, v, _blatt) = vault();
+    std::fs::write(
+        drive.path().join("T3/Skript.pdf"),
+        crate::testvault::pdf_mit_zeilen(&[vec![
+            (80.0, 760.0, 14.0, "1 Einleitung"),
+            (80.0, 730.0, 10.0, "Grundlagen der Thermodynamik."),
+            (80.0, 620.0, 14.0, "2 Geometrische Optik"),
+            (80.0, 590.0, 10.0, "Fermatsches Prinzip."),
+        ]]),
+    )
+    .unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let skript = dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "T3/Skript.pdf")
+        .unwrap();
+    dateien::einordnen(&v, vid, skript.kennung, "skript", Some("T3")).unwrap();
+
+    // Sanity check: without `erzeugen`, the script heading „1 Einleitung“ would match task 1.
+    assert!(
+        pdftext::aufgabe::stellen(&v, "T3/Skript.pdf", 1)
+            .unwrap()
+            .is_some_and(|s| !s.is_empty()),
+        "script PDF chapter heading should match pdftext::aufgabe::stellen"
+    );
+
+    let mut w = wunsch(&skript.kennung.to_string(), true, false);
+    w.erzeugen = true;
+
+    // 1) With prepared solution sheet (`kachel_legen` runs at Go): no `ausschnitte`, keeps `angabe`.
+    let antwort = "Titel: Übung zum Skript\n\
+        1. Aufgabe 1: Ideales Gas\n\
+           - a) Berechne p fuer n = 2 mol, T = 300 K, V = 0.05 m^3\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Druck\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$p = 100\\\\,\\\\text{kPa}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let p = plan_fuer(&v, &w, antwort).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let st = crate::bretter::lesen(&v, &b.kopf.id).unwrap();
+    let kachel = st
+        .elemente
+        .iter()
+        .find(|e| e.element.get("art").and_then(Value::as_str) == Some("loesungsblatt"))
+        .expect("solution sheet tile laid");
+    assert!(
+        kachel.element.get("ausschnitte").is_none(),
+        "generated task must not get script PDF cutouts: {:?}",
+        kachel.element
+    );
+    assert!(
+        kachel
+            .element
+            .get("angabe")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.contains("n = 2 mol")),
+        "task tile must keep statement from plan: {:?}",
+        kachel.element
+    );
+
+    // 2) Without prepared solution sheet (`punkt_auftrag` fallback): lays task as `text`, no PDF cutout.
+    let ohne_loesung = plan_aus(
+        "Titel: Übung ohne Block\n\
+         1. Aufgabe 1: Ideales Gas\n\
+            - a) Berechne p fuer n = 2 mol, T = 300 K, V = 0.05 m^3\n",
+    )
+    .unwrap();
+    let b2 = beginne(&v, &w, &ohne_loesung, um()).unwrap();
+    let order = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert!(order.contains("als `text`"), "{order}");
+    assert!(!order.contains("`ausschnitt`"), "{order}");
 }

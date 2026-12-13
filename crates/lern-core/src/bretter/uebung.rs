@@ -230,8 +230,10 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
                  Das ist ein Vorlesungsskriptum ohne fertiges Übungsblatt — erzeuge 2 bis 3 \
                  passende, prüfungsnahe Übungsaufgaben (mit realistischen Angaben und \
                  Teilaufgaben a), b), …) direkt zum Inhalt dieses Skriptums und rechne jede \
-                 Teilaufgabe für dich durch. Suche ohne Zwischenmeldungen. Kündige die Aufgabe \
-                 in der Vorbereitung nicht an."
+                 Teilaufgabe für dich durch. Schreib die vollständige Angabe (samt Zahlenwerten \
+                 und gegebenen Größen) direkt in die Zeilen der Teilaufgaben (`- a) …`, `- b) …`) \
+                 im Plan, weil es kein Übungsblatt zum Ausschneiden gibt. Suche ohne \
+                 Zwischenmeldungen. Kündige die Aufgabe in der Vorbereitung nicht an."
             ),
             "Das Skriptum",
         )
@@ -572,10 +574,16 @@ fn cortex_von(vault: &Vault, w: &UebungWunsch) -> Result<Option<String>> {
 /// tutor's topic as its fixed ID: an ID or title of the Cortex's list or `neu`, anything else
 /// goes („ohne Thema“, he sets it with one click).
 pub fn plan_fuer(vault: &Vault, w: &UebungWunsch, text: &str) -> Result<LektionPlan> {
-    // LV1974: parse the plan first so a plain-text question/explanation (even with an empty
-    // `loesung` block) surfaces the real reply instead of „Die Lösung hat keinen Abschnitt.“.
+    // LV1974: parse the plan first (outside the hidden `loesung` block) so a plain-text
+    // question/explanation surfaces intact without ever leaking JSON from the solution block.
     let ohne = loesung::ohne(text);
-    let mut plan = plan_aus(if ohne.trim().is_empty() { text } else { &ohne })?;
+    if ohne.trim().is_empty() && !text.trim().is_empty() {
+        return Err(abgelehnt(
+            "Der Tutor hat nur den Lösungsblock geliefert, keinen nummerierten Plan. Bitte noch \
+             einmal vorbereiten.",
+        ));
+    }
+    let mut plan = plan_aus(&ohne)?;
     // LZ1: the whole solution, checked before anything is kept; the plan reader never sees it.
     let vorlage = loesung::aus(text).map_err(|g| {
         crate::applog::schreibe(
@@ -756,6 +764,9 @@ pub fn beginne(
             }
             e.insert("theorie_zuerst".into(), w.theorie_zuerst.into());
             e.insert("selbst".into(), w.selbst.into());
+            if w.erzeugen {
+                e.insert("erzeugen".into(), true.into());
+            }
             e
         },
     )?;
@@ -3478,15 +3489,18 @@ fn punkt_auftrag(
                  keine eigene Aufgaben-Kachel, keinen Ausschnitt und keinen Merksatz daneben. ",
             );
         } else {
-            let pfad = match l.quellen.iter().find_map(plan::quelle_ort) {
-                Some(id) => plan::datei_von(vault, id)?.map(|(p, _)| p),
-                None => None,
+            let wie = if l.erzeugen {
+                "als `text`".to_string()
+            } else {
+                let pfad = match l.quellen.iter().find_map(plan::quelle_ort) {
+                    Some(id) => plan::datei_von(vault, id)?.map(|(p, _)| p),
+                    None => None,
+                };
+                pfad.filter(|p| p.to_lowercase().ends_with(".pdf"))
+                    .map_or("als `text`".to_string(), |p| {
+                        ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
+                    })
             };
-            let wie = pfad
-                .filter(|p| p.to_lowercase().ends_with(".pdf"))
-                .map_or("als `text`".to_string(), |p| {
-                    ausschnitt_auftrag(vault, &p, aufgabe_nr(l, s))
-                });
             a.push_str(&format!(
                 "Leg zuerst die ganze Aufgabe hin, sie bleibt stehen: {wie}, daneben als `text` \
                  einen kurzen Merksatz mit dem Werkzeug, das man für die Aufgabe braucht (z. B. \
