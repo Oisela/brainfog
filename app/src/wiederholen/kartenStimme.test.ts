@@ -186,4 +186,45 @@ describe("a round of cards by voice", () => {
     expect(k.zustand().fehler).toBe("Kein Mikrofon.");
     expect(k.zustand().an).toBe(false);
   });
+
+  it("waits for pending cleanup on rapid stop and restart without stopping the new round", async () => {
+    const { api } = kern([karte(1), karte(2)]);
+    const origNaechste = api.naechste;
+    let schliesseFrei: () => void = () => {};
+    let ersterAbschluss = true;
+    api.naechste = vi.fn(async (sitzung, beenden) => {
+      if (beenden && ersterAbschluss) {
+        ersterAbschluss = false;
+        await new Promise<void>((ja) => {
+          schliesseFrei = ja;
+        });
+      }
+      return origNaechste(sitzung, beenden);
+    });
+    const ohr = attrappe();
+    const k = neueKartenStimme(api, ohr, { aus: async () => {} });
+
+    const lauf1 = k.schalte();
+    await tick();
+    expect(k.zustand()).toMatchObject({ an: true, phase: "hoert", frage: "Frage 1?" });
+
+    // Rapid off -> on while round 1 is still waiting for api.naechste(..., true).
+    await k.schalte();
+    const lauf2 = k.schalte();
+    await tick();
+    expect(ohr.start).toHaveBeenCalledTimes(1);
+
+    schliesseFrei();
+    await lauf1;
+    await tick();
+
+    expect(k.zustand()).toMatchObject({ an: true, phase: "hoert", frage: "Frage 2?" });
+    expect(ohr.start).toHaveBeenCalledTimes(2);
+    expect(ohr.stopp).toHaveBeenCalledTimes(1);
+    expect(ohr.stopp.mock.invocationCallOrder[0]).toBeLessThan(ohr.start.mock.invocationCallOrder[1]);
+
+    await k.schalte();
+    await lauf2;
+    expect(k.zustand()).toMatchObject({ an: false, phase: "aus" });
+  });
 });
