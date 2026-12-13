@@ -52,7 +52,6 @@ unit_arg() {
 MCP_BIN="$(unit_arg "$HOME/.local/bin/lern-mcp")"
 LERN_BIN="$(unit_arg "$HOME/.local/bin/lern")"
 VAULT_ARG="$(unit_arg "$VAULT")"
-TOKEN_ARG="$(unit_arg "$KONF/token.env")"
 NAME_ARG="$(unit_arg "$NAME")"
 
 cat > "$UNITS/lern-mcp.service" <<EOF
@@ -61,7 +60,7 @@ Description=lern-mcp für claude.ai (Streamable HTTP)
 After=network-online.target
 
 [Service]
-EnvironmentFile=$TOKEN_ARG
+EnvironmentFile=%h/.config/lern-mcp/token.env
 ExecStart=$MCP_BIN --vault $VAULT_ARG --http 127.0.0.1:$PORT --host $NAME_ARG
 Restart=always
 RestartSec=10

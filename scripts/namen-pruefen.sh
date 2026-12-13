@@ -33,9 +33,10 @@ awk_basis='
   }
 '
 trifft_text() {
+  # Read to EOF instead of exiting early: otherwise pipefail turns SIGPIPE on >64 KB inputs into fail-open.
   awk -v liste="$liste" "$awk_basis"'
-    trifft($0) { ok = 1; exit }
-    END { exit !ok }'
+    !ok && trifft($0) { ok = 1 }
+    END { exit (ok ? 0 : 1) }'
 }
 if [ "${1:-}" = "--alles" ]; then
   ref="${2:-HEAD}"

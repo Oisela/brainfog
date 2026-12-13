@@ -98,4 +98,10 @@ if WORTLISTE=$'# nur kommentar\n  \n' "$SKRIPT" --alles >/dev/null 2>&1; then
   echo "FEHLER 9: leere Wortliste gab 0 zurück"; exit 1
 fi
 
+# 10. Large PR text (>100 KB) with listed word at start must not fail open via SIGPIPE.
+GROSSER_TEXT="Geheimname am Anfang"$'\n'"$(printf '%0*d' 120000 0)"
+if WORTLISTE="$LISTE" PR_TEXT="$GROSSER_TEXT" "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 10: Treffer in großem PR-Text (>100 KB) durch SIGPIPE übersehen"; exit 1
+fi
+
 echo "namen-pruefen: Selbsttest grün."
