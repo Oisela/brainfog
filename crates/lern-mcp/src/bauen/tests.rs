@@ -771,3 +771,25 @@ fn coverage_names_what_the_paths_miss() {
     assert_eq!(teile[1]["lernpfade"][0]["id"], LEKTION, "{v}");
     assert!(w.abdeckung("gibt-es-nicht").is_err());
 }
+
+#[test]
+fn art_ki_probe_runs_full_exam_and_ki_probe_validation() {
+    let (_d, w) = beispiel();
+    let schlecht = ki_probe_text("").replace("ki: ungeprueft", "ki: geprueft");
+    let err = w
+        .text_schreiben(Art::KiProbe, Ziel::Vault, &schlecht, &Wunsch::default())
+        .unwrap_err();
+    let v = json(&err);
+    assert_eq!(v["gespeichert"], false);
+    assert!(
+        v["befunde"].to_string().contains("pruefung.ki_probe"),
+        "{v}"
+    );
+
+    let falsch_art = pruefung_text("");
+    let err = w
+        .text_schreiben(Art::KiProbe, Ziel::Vault, &falsch_art, &Wunsch::default())
+        .unwrap_err();
+    let v = json(&err);
+    assert!(v["befunde"].to_string().contains("art: ki_probe"), "{v}");
+}

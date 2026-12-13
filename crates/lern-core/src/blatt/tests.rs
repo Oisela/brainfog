@@ -743,3 +743,19 @@ fn weitermachen_starts_at_the_first_untouched_part() {
     }
     assert_eq!(f.eines("2026-11-10").weiter, None, "nothing left");
 }
+
+#[test]
+fn a_held_back_sheet_refuses_edits_and_answers() {
+    let f = fix();
+    let id = f.neu("Blatt", Some("2026-11-02"), &["1"]);
+    crate::altpruefung::markiere_unberuehrt(&f.datei(&id), true).unwrap();
+    let edit = BlattEingabe {
+        id: Some(id.clone()),
+        fach: f.fach.clone(),
+        titel: Some("Umbenannt".into()),
+        ..Default::default()
+    };
+    assert!(blatt_schreiben(&f.v, &edit).is_err());
+    assert!(stand_setzen(&f.v, &id, "1", TeilStand::Allein, um("2026-11-01")).is_err());
+    assert!(ansatz_setzen(&f.v, &id, "1", "Idee", um("2026-11-01")).is_err());
+}

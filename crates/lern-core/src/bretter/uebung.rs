@@ -355,18 +355,23 @@ pub fn blatt_aus_text(
     text: &str,
 ) -> Result<Vec<LektionQuelle>> {
     let darf = dateien::tutor_darf(vault)?;
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
     let mut alle = Vec::new();
     for dv in dateien::vaults(vault)? {
         let Some(wurzel) = dv.pfad.clone() else {
             continue;
         };
+        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
             let name = dateien::gefaltet(&name_von(&d.pfad));
+            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             if d.da
                 && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
                 && plan::lesbar(&d.pfad)
+                && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
                 && !LOESUNG_WOERTER.iter().any(|b| name.contains(b))
+                && lesen(ordner)
                 && darf(&ort.canonicalize().unwrap_or(ort))
             {
                 alle.push(LektionQuelle {

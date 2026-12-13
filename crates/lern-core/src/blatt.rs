@@ -373,6 +373,11 @@ pub fn blatt_schreiben(vault: &Vault, e: &BlattEingabe) -> Result<String> {
             let g = uebersicht::finde_pruefung(vault, id)?
                 .filter(|g| g.pruefung.art == Art::Uebung)
                 .ok_or_else(|| abgelehnt("Dieses Blatt gibt es nicht."))?;
+            if g.pruefung.unberuehrt {
+                return Err(abgelehnt(
+                    "Dieses Blatt ist zurückgehalten und bleibt bis zur Probeprüfung zu.",
+                ));
+            }
             if g.fach != e.fach.trim() {
                 return Err(abgelehnt("Dieses Blatt liegt in einem anderen Fach."));
             }
@@ -958,6 +963,11 @@ fn pruefe_teil(vault: &Vault, blatt: &str, nr: &str) -> Result<Id> {
     let g = uebersicht::finde_pruefung(vault, id)?
         .filter(|g| g.pruefung.art == Art::Uebung)
         .ok_or_else(|| abgelehnt("Dieses Blatt gibt es nicht."))?;
+    if g.pruefung.unberuehrt {
+        return Err(abgelehnt(
+            "Dieses Blatt ist zurückgehalten und bleibt bis zur Probeprüfung zu.",
+        ));
+    }
     if !g.pruefung.teilaufgaben.iter().any(|t| t.nr == nr) {
         return Err(abgelehnt("Diese Teilaufgabe gibt es nicht."));
     }

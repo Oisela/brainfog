@@ -184,6 +184,11 @@ pub fn regal(
         })
         .filter(|l| l.thema.as_deref() == thema)
         .map(|l| {
+            if l.verdeckt {
+                let mut d = Ding::neu(DingArt::Lektion, l.id.clone(), String::new(), None);
+                d.verdeckt = true;
+                return d;
+            }
             let knoten: Vec<&KnotenStand> =
                 l.id.parse()
                     .ok()
@@ -199,7 +204,6 @@ pub fn regal(
                 l.titel.clone(),
                 Some(lektion_stand(&l, &knoten)),
             );
-            d.verdeckt = l.verdeckt;
             d.rolle = l.rolle;
             d.dauer_min = l.dauer_min;
             d

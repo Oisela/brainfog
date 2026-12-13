@@ -5272,3 +5272,37 @@ fn geraten_einstieg_answer_prevents_sitzen_and_reports_unsure() {
         "lesson Go prompt must not say 'auf dem neuen Whiteboard': {start}"
     );
 }
+
+#[test]
+fn im_chat_auswahl_respects_unberuehrt_pdfs_and_tutor_read_lock() {
+    let (_d, dr, v, vid) = vault();
+    // 1. Held-back exam PDF must be rejected even when named explicitly in `auswahl`.
+    let p = v
+        .root()
+        .join("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(
+        p.parent().unwrap().join("fach.md"),
+        "---\nid: 01M61H2CE45YKR6N0PCTWSMM3C\ntyp: fach\nschema: 1\ntitel: Mechanik\nkurz: TM\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("alt.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: 01M61H2CE45YKR6N0PCTWSMM3C\nart: pruefung\nunberuehrt: true\nlink: Elektrostatik.pdf\nteilaufgaben: []\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    let wahl = vec!["T3/Skriptum/Elektrostatik.pdf".to_string()];
+    assert!(im_chat(&v, Some("T3"), "Elektrostatik", "start", Some(&wahl), um()).is_err());
+
+    // 2. Folder with tutor read lock off must be rejected in `auswahl`.
+    let privat = dr.path().join("T3/Privat/Notiz.md");
+    std::fs::create_dir_all(privat.parent().unwrap()).unwrap();
+    std::fs::write(&privat, "Geheim\n").unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    dateien::schalter_setzen(&v, vid, "T3/Privat", dateien::Schalter::Lesen, false).unwrap();
+    let wahl_privat = vec!["T3/Privat/Notiz.md".to_string()];
+    assert!(im_chat(&v, Some("T3"), "Notiz", "start", Some(&wahl_privat), um()).is_err());
+}

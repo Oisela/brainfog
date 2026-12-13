@@ -490,11 +490,14 @@ pub fn quellen_im_chat(
         let Some(wurzel) = dv.pfad.clone() else {
             continue;
         };
+        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
+            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             if !d.da
                 || !lesbar(&d.pfad)
                 || cortex.is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
+                || !lesen(ordner)
                 || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
             {
                 continue;
@@ -575,35 +578,46 @@ pub fn im_chat(
         Some(liste) => {
             let mut gewaehlt: Vec<LektionQuelle> = Vec::new();
             let mut alle_cache: Option<Vec<LektionQuelle>> = None;
+            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+            let darf = dateien::tutor_darf(vault)?;
             for w in liste {
-                let treffer = finde_quelle(&gefunden, w).cloned().or_else(|| {
-                    let alle = alle_cache.get_or_insert_with(|| {
-                        let Ok(darf) = dateien::tutor_darf(vault) else {
-                            return Vec::new();
-                        };
-                        let mut v = Vec::new();
-                        for dv in dateien::vaults(vault).unwrap_or_default() {
-                            let Some(wurzel) = dv.pfad else { continue };
-                            for d in dateien::dateien(vault, dv.id).unwrap_or_default() {
-                                let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-                                if d.da
-                                    && lesbar(&d.pfad)
-                                    && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
-                                    && darf(&ort.canonicalize().unwrap_or(ort))
-                                {
-                                    v.push(LektionQuelle {
-                                        datei: d.kennung.to_string(),
-                                        pfad: d.pfad,
-                                        gewaehlt: true,
-                                        dateiart: d.art,
-                                    });
+                let treffer = match finde_quelle(&gefunden, w) {
+                    Some(q) => Some(q.clone()),
+                    None => {
+                        let alle = match alle_cache.as_ref() {
+                            Some(v) => v,
+                            None => {
+                                let mut v = Vec::new();
+                                for dv in dateien::vaults(vault)? {
+                                    let Some(wurzel) = dv.pfad else { continue };
+                                    let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
+                                    for d in dateien::dateien(vault, dv.id)? {
+                                        let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
+                                        let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+                                        if d.da
+                                            && lesbar(&d.pfad)
+                                            && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
+                                            && cortex.is_none_or(|c| {
+                                                d.pfad.starts_with(&format!("{c}/"))
+                                            })
+                                            && lesen(ordner)
+                                            && darf(&ort.canonicalize().unwrap_or(ort))
+                                        {
+                                            v.push(LektionQuelle {
+                                                datei: d.kennung.to_string(),
+                                                pfad: d.pfad,
+                                                gewaehlt: true,
+                                                dateiart: d.art,
+                                            });
+                                        }
+                                    }
                                 }
+                                alle_cache.insert(v)
                             }
-                        }
-                        v
-                    });
-                    finde_quelle(alle, w).cloned()
-                });
+                        };
+                        finde_quelle(alle, w).cloned()
+                    }
+                };
                 let Some(q) = treffer else {
                     return Err(abgelehnt(format!(
                         "Quelle „{w}“ nicht gefunden. Nenn den Pfad oder die Kennung aus der Suche."
