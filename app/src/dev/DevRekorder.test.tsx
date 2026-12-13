@@ -177,8 +177,8 @@ describe("DevRekorder UI in der orangen Dev-Leiste", () => {
     const { rekorder, daten } = erstelleTestRekorder(mikro);
     await act(async () => {
       await rekorder.starte();
-      const snapId = rekorder.zustand().snapshots[0].id;
       await rekorder.sende();
+      const snapId = rekorder.zustand().snapshots[0].id;
       rekorder.setzeRueckkanal({
         fixes: [{ id: "f1", titel: "Button-Kontrast erhöht" }],
         fragen: [{ id: "q1", text: "Meinst du diesen Bereich?", snapshotId: snapId }],

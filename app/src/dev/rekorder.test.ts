@@ -147,33 +147,27 @@ describe("Tutor-Chat & Werkzeug-Extraktion", () => {
 });
 
 describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkanal)", () => {
-  it("startet Aufnahme, nimmt Event-Snapshots auf und erlaubt mehrfaches Senden mitten im Test", async () => {
+  it("protokolliert Start, Klick, Zoom, Ort und Tutor-Schritt ohne Screenshots und erlaubt mehrfaches Senden", async () => {
     const h = testTeile();
     const r = neuerDevRekorder(h.teile);
 
     await r.starte();
     expect(r.zustand().phase).toBe("laeuft");
-    expect(r.zustand().snapshots).toHaveLength(1);
-    expect(r.zustand().snapshots[0].ausloeser).toBe("start");
-
-    // New tutor step triggers an immediate snapshot
     h.vorwaerts(2000);
     await h.cb()!.onTutorSchritt("Neuer Schritt: Feldlinien");
-    expect(r.zustand().snapshots).toHaveLength(2);
-    expect(r.zustand().snapshots[1].ausloeser).toBe("tutor_schritt");
-
-    // Rapid clicks are throttled to avoid snapshot spam
-    h.vorwaerts(300);
-    await h.cb()!.onEreignis("klick", "Klick: button „Weiter“");
-    h.vorwaerts(200);
-    await h.cb()!.onEreignis("zoom", "Zoom: 120%");
-    expect(r.zustand().snapshots).toHaveLength(2);
-
-    // After throttle window, zoom creates a snapshot
+    await h.cb()!.onEreignis("klick", "Klick: Weiter");
     h.vorwaerts(2000);
     await h.cb()!.onEreignis("zoom", "Zoom: 150%");
-    expect(r.zustand().snapshots).toHaveLength(3);
-    expect(r.zustand().snapshots[2].ausloeser).toBe("zoom");
+    await h.cb()!.onEreignis("ort", "Ort: Übung");
+    expect(h.teile.nimmSnapshot).not.toHaveBeenCalled();
+    expect(r.zustand().snapshots).toEqual([]);
+    expect(r.zustand().ereignisse).toEqual([
+      { sek: 0, art: "start", text: expect.stringContaining("Start") },
+      { sek: 2, art: "tutor_schritt", text: "Neuer Schritt: Feldlinien" },
+      { sek: 2, art: "klick", text: "Klick: Weiter" },
+      { sek: 4, art: "zoom", text: "Zoom: 150%" },
+      { sek: 4, art: "ort", text: "Ort: Übung" },
+    ]);
 
     // First send mid-session: keeps recording running!
     h.vorwaerts(1000);
@@ -201,6 +195,19 @@ describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkan
     expect(r.zustand().phase).toBe("ruhe");
     expect(h.istAbgemeldet()).toBe(true);
     expect(r.zustand().letztesPaket?.paketNr).toBe(3);
+    expect(r.zustand().snapshots.map((s) => s.ausloeser)).toEqual(["senden", "kommentar", "senden", "stopp"]);
+  });
+
+  it("nimmt beim ersten ausdrücklichen Meta-Kommentar auch ohne vorherigen Start ein Bild auf", async () => {
+    const h = testTeile();
+    const r = neuerDevRekorder(h.teile);
+
+    const kommentar = await r.kommentarHinzufuegen("PDF und Kachel sind offen", "text", "meta");
+
+    expect(r.zustand().phase).toBe("laeuft");
+    expect(r.zustand().snapshots).toMatchObject([
+      { id: kommentar?.snapshotId, ausloeser: "kommentar", dataUrl: "data:image/png;base64,SNAP_1" },
+    ]);
   });
 
   it("klassifiziert Sprach-Kommentar automatisch als 'tutor' wenn Tutor-Mikro aktiv ist", async () => {
@@ -211,14 +218,15 @@ describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkan
     await r.kommentarHinzufuegen("Kannst du das noch mal herleiten?", "sprache");
     expect(r.zustand().kommentare[0].quelle).toBe("tutor");
     expect(r.zustand().kommentare[0].art).toBe("sprache");
+    expect(h.teile.nimmSnapshot).not.toHaveBeenCalled();
   });
 
   it("verknüpft Rückkanal-Fragen mit dem zugehörigen Snapshot und räumt bei Erledigt/Löschen alles auf", async () => {
     const h = testTeile();
     const r = neuerDevRekorder(h.teile);
     await r.starte();
-    const snapId = r.zustand().snapshots[0].id;
     await r.sende();
+    const snapId = r.zustand().snapshots[0].id;
 
     r.setzeRueckkanal({
       fixes: [{ id: "fix-1", titel: "Kachel-Schrift vergrößert" }],
@@ -269,13 +277,13 @@ describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkan
     await r.starte();
     for (let i = 0; i < 7; i++) {
       h.vorwaerts(2000);
-      await h.cb()!.onTutorSchritt(`Schritt ${i + 1}`);
+      await r.kommentarHinzufuegen(`Schritt ${i + 1}`, "text");
     }
 
     await r.stoppe();
     expect(versuche).toBe(2);
     const gespeichert = JSON.parse(daten.get(REKORDER_PAKET_KEY)!) as { snapshots: { dataUrl: string | null }[] };
-    expect(gespeichert.snapshots).toHaveLength(9);
+    expect(gespeichert.snapshots).toHaveLength(8);
     expect(gespeichert.snapshots.filter((s) => s.dataUrl !== null)).toHaveLength(6);
     expect(r.zustand().meldung).toContain("lokal gespeichert");
 
@@ -334,23 +342,16 @@ describe("Dev-Sitzungsrekorder (Start, mehrfaches Senden, Stopp, Paket, Rückkan
     });
     const r = neuerDevRekorder(h.teile);
 
-    const startP = r.starte();
-    resolver.shift()!({ dataUrl: "data:image/png;base64,START", hinweis: null });
-    await startP;
-
-    // Start a slow snapshot, then clear before it resolves -> late snapshot must be discarded
-    const eventP = h.cb()!.onTutorSchritt("Langsamer Schritt");
+    await r.starte();
+    const kommentar = r.kommentarHinzufuegen("Langsamer Kommentar", "text");
     r.erledigeUndLoesche();
     resolver.shift()!({ dataUrl: "data:image/png;base64,LATE", hinweis: null });
-    await eventP;
+    await kommentar;
     expect(r.zustand().snapshots).toHaveLength(0);
     expect(r.zustand().ereignisse).toHaveLength(0);
+    expect(r.zustand().kommentare).toHaveLength(0);
 
-    // Double-click race on stoppe(): second concurrent call returns null and only one stopp snapshot is taken
-    const start2 = r.starte();
-    resolver.shift()!({ dataUrl: "data:image/png;base64,START2", hinweis: null });
-    await start2;
-
+    await r.starte();
     const stopp1 = r.stoppe();
     const stopp2 = r.stoppe();
     expect(resolver).toHaveLength(1);
