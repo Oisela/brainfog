@@ -503,4 +503,40 @@ describe("an answer sentence by sentence (LF1)", () => {
     await vi.waitFor(() => expect(gesendet).toEqual(["Eingereihte Nachfrage"]));
     await live.aus();
   });
+
+  it("keeps speaking subsequent sentences when the first sentence rejects, and reports the error", async () => {
+    vi.useFakeTimers();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { api, leiste, steuerung } = baue();
+      let versuch = 0;
+      api.sprich.mockImplementation((satz: string) => {
+        versuch++;
+        if (versuch === 1) return Promise.reject("Netzwerk kurz weg");
+        api.gesprochen.push(satz);
+        return new Promise<void>((ja) => (api.fertig = ja));
+      });
+      leiste.schalteVorlesen();
+
+      steuerung.fragt("Erklär den Fluss.");
+      steuerung.antwortet("Erster langer Satz hier. Zweiter langer Satz danach.");
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(leiste.zustand().fehler).toBe("Netzwerk kurz weg");
+
+      await vi.runAllTimersAsync();
+      expect(api.gesprochen).toEqual(["Zweiter langer Satz danach."]);
+      expect(leiste.zustand().fehler).toBe("Netzwerk kurz weg");
+
+      api.fertig();
+      await vi.runAllTimersAsync();
+      expect(leiste.zustand().fehler).toBeNull();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.useRealTimers();
+    }
+  });
 });

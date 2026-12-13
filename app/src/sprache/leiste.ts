@@ -163,24 +163,27 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         r.offen.push(satz);
         if (r.offen.length === 1) vorladen(satz);
       }
-      const los = () => {
-        if (r.neu || signal.aborted) return undefined;
+      const los = (): Promise<void> => {
+        if (r.neu || signal.aborted) return Promise.resolve();
         if (r.offen[0] === satz) r.offen.shift();
         if (r.offen[0]) vorladen(r.offen[0]);
-        return spricht(satz, signal);
+        // Failures are already reported by `sprecher` in `z.fehler`; never freeze the chain.
+        try {
+          return Promise.resolve(spricht(satz, signal)).catch(() => {});
+        } catch {
+          return Promise.resolve();
+        }
       };
-      const p = r.kette ? r.kette.then(los) : Promise.resolve(los());
+      const p = r.kette ? r.kette.then(los, los) : los();
       r.kette = p;
       aktuelleKette = p;
-      void p
-        .catch(() => {})
-        .finally(() => {
-          if (r.kette === p) r.kette = null;
-          if (aktuelleKette === p) {
-            aktuelleKette = null;
-            meldeBereitschaft();
-          }
-        });
+      void p.finally(() => {
+        if (r.kette === p) r.kette = null;
+        if (aktuelleKette === p) {
+          aktuelleKette = null;
+          meldeBereitschaft();
+        }
+      });
     }
   }
   const vorlesen = () => z.vorlesen || live.zustand().an;
