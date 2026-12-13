@@ -1,5 +1,6 @@
 import type { Einblick } from "../../../typen/Einblick";
-import { leseFehler } from "../feedback/konsole";
+import { bereinige, leseFehler } from "../feedback/konsole";
+export { bereinige };
 import { useAppVersion, versionText } from "../update/appVersion";
 import { backupStatus, einblickStand, syncStatus } from "../einstellungen/befehle";
 import { aktionText } from "../einstellungen/mcp";
@@ -40,16 +41,6 @@ export function usdText(usd: number): string {
   return `${usd.toFixed(2).replace(".", ",")} $`;
 }
 
-/**
- * An error can quote what it failed on. Addresses and keys stay off this page, whatever a message
- * brings along: a calendar address, say, can hold a token.
- */
-export function bereinige(text: string): string {
-  return text
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[Adresse]")
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "[Schlüssel]");
-}
-
 function Zahl({ name, wert }: { name: string; wert: string | number }) {
   return (
     <>
@@ -61,7 +52,7 @@ function Zahl({ name, wert }: { name: string; wert: string | number }) {
 
 /** The tutor's table and the end of the app log, as copied: one text to send. */
 export function zeitenText(e: Einblick): string {
-  const teile = [e.app_log.tutor_zeiten ?? "", e.app_log.zeilen.map(bereinige).join("\n")];
+  const teile = [bereinige(e.app_log.tutor_zeiten ?? ""), e.app_log.zeilen.map(bereinige).join("\n")];
   return teile.filter((t) => t.trim() !== "").join("\n\n");
 }
 
@@ -88,7 +79,7 @@ export function EinblickAnzeige({
           <Zahl name="Gerät" wert={e.geraet ?? "nicht gesetzt"} />
         </dl>
         <p className="mono pfad" data-testid="einblick-vault">
-          {e.vault}
+          {bereinige(e.vault)}
         </p>
       </section>
 
@@ -191,7 +182,7 @@ export function EinblickAnzeige({
           Wie lange Tutor, Abgleich und Stimme gebraucht haben. Kopieren und schicken, oder die ganze Datei anhängen:
         </p>
         <p className="mono pfad" data-testid="einblick-applog-datei">
-          {e.app_log.datei}
+          {bereinige(e.app_log.datei)}
         </p>
         {e.app_log.tutor_zeiten === null && e.app_log.zeilen.length === 0 ? (
           <p className="gedaempft">Noch nichts gemessen.</p>

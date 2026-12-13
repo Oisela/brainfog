@@ -167,13 +167,24 @@ pub fn alle_ordner(vault: &Vault) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Folder name for messages sent to a model: vault-relative or basename, never the full local path.
+fn ordner_anzeige(vault: &Vault, pfad: &Path) -> String {
+    if let Ok(rel) = pfad.strip_prefix(vault.root()) {
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    pfad.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Ordner".into())
+}
+
 /// For a message when a PDF is not found: where it was looked for, and what the tutor should do
 /// instead of letting the learner wait (PDF-ORDNER-MEHRERE).
 pub fn nicht_gefunden_hinweis(vault: &Vault) -> String {
     let orte = orte(vault)
         .unwrap_or_default()
         .iter()
-        .map(|o| o.display().to_string())
+        .map(|o| ordner_anzeige(vault, o))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -700,12 +711,8 @@ mod tests {
         std::fs::create_dir_all(&uni).unwrap();
         ordner_hinzufuegen(&vault, &uni).unwrap();
         let e = nicht_gefunden_hinweis(&vault);
-        assert!(
-            // Native separators: on Windows the folder reads `quellen\dateien`.
-            e.contains(&vault.path("quellen").join("dateien").display().to_string())
-                && e.contains(&uni.display().to_string()),
-            "{e}"
-        );
+        assert!(e.contains("quellen/dateien") && e.contains("uni"), "{e}");
+        assert!(!e.contains(&dir.path().display().to_string()), "{e}");
         assert!(e.contains("Screenshot"), "{e}");
     }
 

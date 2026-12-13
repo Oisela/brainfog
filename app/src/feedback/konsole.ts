@@ -17,6 +17,20 @@ function uhrzeit(d: Date): string {
   return `${zwei(d.getHours())}:${zwei(d.getMinutes())}:${zwei(d.getSeconds())}`;
 }
 
+/**
+ * Strips secrets, addresses, emails and local user paths from errors and logs before they are
+ * shown, copied or stored in feedback.
+ */
+export function bereinige(text: string): string {
+  return text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[Adresse]")
+    .replace(/\bBearer\s+[^\s"']+/gi, "Bearer [Schlüssel]")
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, "[Schlüssel]")
+    .replace(/\b(?:sk-|xi-|AIza|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[Schlüssel]")
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[E-Mail]")
+    .replace(/(?:\/(?:home|Users)\/|\b[A-Za-z]:[/\\]Users[/\\])[^/\\\s"'<>]+/gi, "~");
+}
+
 function kuerze(text: string): string {
   // One line per error, so the section stays a plain list.
   const zeile = text.replace(/\r?\n/g, " ⏎ ").trim();
@@ -27,8 +41,9 @@ function kuerze(text: string): string {
 const fehlerHoerer = new Set<(zeile: string) => void>();
 
 export function merkeFehler(text: string, jetzt: Date = new Date()): void {
-  puffer = [...puffer, `${uhrzeit(jetzt)} ${kuerze(text)}`].slice(-KONSOLE_MAX);
-  fehlerHoerer.forEach((h) => h(kuerze(text)));
+  const zeile = kuerze(bereinige(text));
+  puffer = [...puffer, `${uhrzeit(jetzt)} ${zeile}`].slice(-KONSOLE_MAX);
+  fehlerHoerer.forEach((h) => h(zeile));
 }
 
 /** Hears every error as it is recorded, cut like the section (the voice feedback traces them). */
@@ -68,7 +83,7 @@ export function formatiere(teile: readonly unknown[]): string {
 /** The feedback text with the errors as a section of their own below it (docs/FORMAT.md). */
 export function mitKonsolenfehlern(text: string, fehler: readonly string[]): string {
   if (fehler.length === 0) return text;
-  const liste = fehler.map((f) => `- ${codeSpanne(f)}`).join("\n");
+  const liste = fehler.map((f) => `- ${codeSpanne(bereinige(f))}`).join("\n");
   const kopf = text.trimEnd();
   return kopf ? `${kopf}\n\n## Konsolenfehler\n\n${liste}\n` : `## Konsolenfehler\n\n${liste}\n`;
 }

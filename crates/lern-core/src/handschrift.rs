@@ -114,7 +114,7 @@ pub fn schauen(
     let Some((neu_pfad, neu_t)) = bilder.last() else {
         return Err(Error::Rejected(format!(
             "Im Ordner {} liegt noch kein Bildschirmfoto (png, jpg).",
-            ordner.display()
+            ordner_anzeige(vault, &ordner)
         )));
     };
     let basis = match neu_seit {
@@ -258,6 +258,18 @@ fn zuletzt_gesehen(vault: &Vault) -> Result<Option<String>> {
         .map(str::to_string))
 }
 
+fn ordner_anzeige(vault: &Vault, pfad: &Path) -> String {
+    if let Ok(rel) = pfad.strip_prefix(vault.root()) {
+        return rel.to_string_lossy().replace('\\', "/");
+    }
+    let name = dateiname(pfad);
+    if name.is_empty() {
+        "Handschrift-Ordner".into()
+    } else {
+        name
+    }
+}
+
 fn dateiname(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -283,11 +295,11 @@ fn lade(pfad: &Path) -> Result<GrayImage> {
     if groesse > MAX_BYTES as u64 {
         return Err(Error::Rejected(format!(
             "{} ist größer als 20 MB.",
-            pfad.display()
+            dateiname(pfad)
         )));
     }
     let bytes = std::fs::read(pfad).map_err(io(pfad))?;
-    dekodieren(&bytes).map_err(|e| Error::Rejected(format!("{}: {e}", pfad.display())))
+    dekodieren(&bytes).map_err(|e| Error::Rejected(format!("{}: {e}", dateiname(pfad))))
 }
 
 fn dekodieren(bytes: &[u8]) -> std::result::Result<GrayImage, String> {
@@ -694,5 +706,38 @@ mod tests {
             .to_string()
             .contains("20 MB"));
         assert_eq!(bilder(&ordner(&vault).unwrap()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn errors_do_not_leak_local_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let eingang = ordner(&vault).unwrap();
+        std::fs::create_dir_all(&eingang).unwrap();
+        let wurzel = dir.path().display().to_string();
+
+        let leer = schauen(&vault, None, jetzt()).unwrap_err().to_string();
+        assert!(leer.contains(".lern/handschrift-eingang"), "{leer}");
+        assert!(!leer.contains(&wurzel), "{leer}");
+
+        // External folder outside the vault: only its basename appears, never the full local path.
+        let extern_root = tempfile::tempdir().unwrap();
+        let extern_dir = extern_root.path().join("Boox");
+        std::fs::create_dir_all(&extern_dir).unwrap();
+        std::fs::write(
+            dir.path().join(".lern/handschrift-ordner"),
+            extern_dir.display().to_string(),
+        )
+        .unwrap();
+        let extern_wurzel = extern_root.path().display().to_string();
+        let leer_ext = schauen(&vault, None, jetzt()).unwrap_err().to_string();
+        assert!(leer_ext.contains("Boox"), "{leer_ext}");
+        assert!(!leer_ext.contains(&extern_wurzel), "{leer_ext}");
+
+        // Broken image: only the file name appears, never the full local path.
+        datei(&extern_dir.join("kaputt.png"), b"kein bild", 0);
+        let kaputt = schauen(&vault, None, jetzt()).unwrap_err().to_string();
+        assert!(kaputt.contains("kaputt.png"), "{kaputt}");
+        assert!(!kaputt.contains(&extern_wurzel), "{kaputt}");
     }
 }
