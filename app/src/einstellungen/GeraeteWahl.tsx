@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AUSGABE_KEY,
   geraeteAnwenden,
@@ -80,6 +80,7 @@ export function GeraeteWahl({ api = TAURI_GERAETE }: { api?: GeraeteApi }) {
   const [fehler, setFehler] = useState<string | null>(null);
   const [pegelFehler, setPegelFehler] = useState<string | null>(null);
   const [toent, setToent] = useState(false);
+  const pegelKette = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let lebt = true;
@@ -95,28 +96,46 @@ export function GeraeteWahl({ api = TAURI_GERAETE }: { api?: GeraeteApi }) {
   // The meter listens on the chosen microphone while this page is open and again after each change.
   useEffect(() => {
     let lebt = true;
+    let gestartet = false;
     let uhr: ReturnType<typeof setInterval> | undefined;
-    api
-      .anwenden()
-      .then(() => api.pegelStart())
-      .then(
-        () => {
-          if (!lebt) return;
-          setPegelFehler(null);
-          uhr = setInterval(() => {
-            api.pegel().then(
-              (p) => lebt && setPegel(p),
-              () => {},
-            );
-          }, PEGEL_MS);
-        },
-        (e) => lebt && setPegelFehler(fehlerText(e)),
-      );
+
+    pegelKette.current = pegelKette.current
+      .catch(() => {})
+      .then(async () => {
+        if (!lebt) return;
+        await api.anwenden();
+        if (!lebt) return;
+        await api.pegelStart();
+        gestartet = true;
+        if (!lebt) {
+          gestartet = false;
+          await api.pegelStopp().catch(() => {});
+          return;
+        }
+        setPegelFehler(null);
+        uhr = setInterval(() => {
+          api.pegel().then(
+            (p) => lebt && setPegel(p),
+            () => {},
+          );
+        }, PEGEL_MS);
+      })
+      .catch((e) => {
+        if (lebt) setPegelFehler(fehlerText(e));
+      });
+
     return () => {
       lebt = false;
       if (uhr) clearInterval(uhr);
       setPegel(0);
-      void api.pegelStopp().catch(() => {});
+      pegelKette.current = pegelKette.current
+        .catch(() => {})
+        .then(async () => {
+          if (gestartet) {
+            gestartet = false;
+            await api.pegelStopp().catch(() => {});
+          }
+        });
     };
   }, [api, mikrofon]);
 

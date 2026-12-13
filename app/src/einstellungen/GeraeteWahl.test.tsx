@@ -112,4 +112,50 @@ describe("GeraeteWahl", () => {
     await zeige(api);
     expect(ziel.querySelector('[data-testid="geraet-pegel-fehler"]')!.textContent).toContain("kein Mikrofon");
   });
+
+  it("does not leave the microphone open when unmounted before anwenden resolves", async () => {
+    let anwendenFertig!: () => void;
+    const api = attrappe();
+    api.anwenden = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          anwendenFertig = resolve;
+        }),
+    );
+
+    await zeige(api);
+    await act(async () => root.unmount());
+    root = createRoot(ziel);
+
+    await act(async () => {
+      anwendenFertig();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(api.pegelStart).not.toHaveBeenCalled();
+  });
+
+  it("stops the microphone immediately if unmounted while pegelStart is in flight", async () => {
+    let startFertig!: () => void;
+    const api = attrappe();
+    api.pegelStart = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          startFertig = resolve;
+        }),
+    );
+
+    await zeige(api);
+    await act(async () => root.unmount());
+    root = createRoot(ziel);
+
+    await act(async () => {
+      startFertig();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(api.pegelStopp).toHaveBeenCalledTimes(1);
+  });
 });
