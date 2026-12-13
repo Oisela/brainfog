@@ -14,13 +14,23 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use lern_core::sync_v2::manifest::SyncManifest;
-use lern_core::sync_v2::speicher::{papierkorb_schluessel, SyncSpeicher};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use lern_core::sync_v2::speicher::{papierkorb_schluessel, ManifestStand, SyncSpeicher};
+use reqwest::header::{
+    HeaderName, AUTHORIZATION, CONTENT_TYPE, ETAG, HOST, IF_MATCH, IF_NONE_MATCH,
+};
 use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha256 = Hmac<Sha256>;
+
+fn cas_header(erwartete_revision: Option<&str>) -> Option<(HeaderName, String)> {
+    match erwartete_revision {
+        None => Some((IF_NONE_MATCH, "*".to_string())),
+        Some(rev) if !rev.is_empty() => Some((IF_MATCH, rev.to_string())),
+        Some(_) => None,
+    }
+}
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -387,6 +397,19 @@ impl S3Speicher {
         body: Option<&[u8]>,
         content_type: Option<&str>,
     ) -> Result<(StatusCode, Vec<u8>), SyncTransportFehler> {
+        let (status, _, bytes) =
+            self.senden_mit_bedingung(methode, pfad, body, content_type, None)?;
+        Ok((status, bytes))
+    }
+
+    fn senden_mit_bedingung(
+        &self,
+        methode: Method,
+        pfad: &str,
+        body: Option<&[u8]>,
+        content_type: Option<&str>,
+        bedingung: Option<(HeaderName, String)>,
+    ) -> Result<(StatusCode, Option<String>, Vec<u8>), SyncTransportFehler> {
         let payload = body.unwrap_or(&[]);
         let payload_hash = sha256_hex(payload);
         let signatur = sigv4_signieren(
@@ -417,6 +440,9 @@ impl S3Speicher {
             if let Some(ct) = ct {
                 req = req.header(CONTENT_TYPE, ct);
             }
+            if let Some((name, wert)) = bedingung {
+                req = req.header(name, wert);
+            }
             if let Some(bytes) = body_vec {
                 req = req.body(bytes);
             }
@@ -425,11 +451,16 @@ impl S3Speicher {
                 .await
                 .map_err(|e| klassifiziere_netz_fehler(&e))?;
             let status = resp.status();
+            let etag = resp
+                .headers()
+                .get(ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let bytes = resp
                 .bytes()
                 .await
                 .map_err(|e| klassifiziere_netz_fehler(&e))?;
-            Ok((status, bytes.to_vec()))
+            Ok((status, etag, bytes.to_vec()))
         })
     }
 
@@ -454,17 +485,20 @@ impl S3Speicher {
 }
 
 impl SyncSpeicher for S3Speicher {
-    fn manifest_laden(&self) -> lern_core::Result<Option<SyncManifest>> {
+    fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
         let pfad = self.objekt_pfad(MANIFEST_KEY);
-        let (status, bytes) = self
-            .senden(Method::GET, &pfad, None, None)
+        let (status, etag, bytes) = self
+            .senden_mit_bedingung(Method::GET, &pfad, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
             s if s.is_success() => {
                 let manifest: SyncManifest = serde_json::from_slice(&bytes)
                     .map_err(|e| SyncTransportFehler::Format(e.to_string()).als_core_fehler())?;
                 manifest.pruefen()?;
-                Ok(Some(manifest))
+                Ok(Some(ManifestStand {
+                    manifest,
+                    revision: etag.unwrap_or_default(),
+                }))
             }
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -477,15 +511,30 @@ impl SyncSpeicher for S3Speicher {
         }
     }
 
-    fn manifest_speichern(&self, manifest: &SyncManifest) -> lern_core::Result<()> {
+    fn manifest_speichern(
+        &self,
+        manifest: &SyncManifest,
+        erwartete_revision: Option<&str>,
+    ) -> lern_core::Result<String> {
         manifest.pruefen()?;
         let bytes = serde_json::to_vec_pretty(manifest)?;
         let pfad = self.objekt_pfad(MANIFEST_KEY);
-        let (status, _) = self
-            .senden(Method::PUT, &pfad, Some(&bytes), Some("application/json"))
+        let (status, etag, _) = self
+            .senden_mit_bedingung(
+                Method::PUT,
+                &pfad,
+                Some(&bytes),
+                Some("application/json"),
+                cas_header(erwartete_revision),
+            )
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(()),
+            s if s.is_success() => Ok(etag.unwrap_or_default()),
+            StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => {
+                Err(lern_core::Error::Rejected(
+                    "remote manifest changed concurrently; retry sync".into(),
+                ))
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
             }
@@ -674,6 +723,19 @@ impl WebDavSpeicher {
         body: Option<&[u8]>,
         content_type: Option<&str>,
     ) -> Result<(StatusCode, Vec<u8>), SyncTransportFehler> {
+        let (status, _, bytes) =
+            self.senden_mit_bedingung(methode, url, body, content_type, None)?;
+        Ok((status, bytes))
+    }
+
+    fn senden_mit_bedingung(
+        &self,
+        methode: Method,
+        url: String,
+        body: Option<&[u8]>,
+        content_type: Option<&str>,
+        bedingung: Option<(HeaderName, String)>,
+    ) -> Result<(StatusCode, Option<String>, Vec<u8>), SyncTransportFehler> {
         let http = self.http.clone();
         let auth_header = self.auth.header_wert();
         let body_vec = body.map(|b| b.to_vec());
@@ -686,6 +748,9 @@ impl WebDavSpeicher {
             if let Some(ct) = ct {
                 req = req.header(CONTENT_TYPE, ct);
             }
+            if let Some((name, wert)) = bedingung {
+                req = req.header(name, wert);
+            }
             if let Some(bytes) = body_vec {
                 req = req.body(bytes);
             }
@@ -694,11 +759,16 @@ impl WebDavSpeicher {
                 .await
                 .map_err(|e| klassifiziere_netz_fehler(&e))?;
             let status = resp.status();
+            let etag = resp
+                .headers()
+                .get(ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let bytes = resp
                 .bytes()
                 .await
                 .map_err(|e| klassifiziere_netz_fehler(&e))?;
-            Ok((status, bytes.to_vec()))
+            Ok((status, etag, bytes.to_vec()))
         })
     }
 
@@ -769,17 +839,20 @@ impl WebDavSpeicher {
 }
 
 impl SyncSpeicher for WebDavSpeicher {
-    fn manifest_laden(&self) -> lern_core::Result<Option<SyncManifest>> {
+    fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
         let url = self.url_fuer_schluessel(MANIFEST_KEY);
-        let (status, bytes) = self
-            .senden(Method::GET, url, None, None)
+        let (status, etag, bytes) = self
+            .senden_mit_bedingung(Method::GET, url, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
             s if s.is_success() => {
                 let manifest: SyncManifest = serde_json::from_slice(&bytes)
                     .map_err(|e| SyncTransportFehler::Format(e.to_string()).als_core_fehler())?;
                 manifest.pruefen()?;
-                Ok(Some(manifest))
+                Ok(Some(ManifestStand {
+                    manifest,
+                    revision: etag.unwrap_or_default(),
+                }))
             }
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -792,15 +865,30 @@ impl SyncSpeicher for WebDavSpeicher {
         }
     }
 
-    fn manifest_speichern(&self, manifest: &SyncManifest) -> lern_core::Result<()> {
+    fn manifest_speichern(
+        &self,
+        manifest: &SyncManifest,
+        erwartete_revision: Option<&str>,
+    ) -> lern_core::Result<String> {
         manifest.pruefen()?;
         let bytes = serde_json::to_vec_pretty(manifest)?;
         let url = self.url_fuer_schluessel(MANIFEST_KEY);
-        let (status, _) = self
-            .senden(Method::PUT, url, Some(&bytes), Some("application/json"))
+        let (status, etag, _) = self
+            .senden_mit_bedingung(
+                Method::PUT,
+                url,
+                Some(&bytes),
+                Some("application/json"),
+                cas_header(erwartete_revision),
+            )
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(()),
+            s if s.is_success() => Ok(etag.unwrap_or_default()),
+            StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => {
+                Err(lern_core::Error::Rejected(
+                    "remote manifest changed concurrently; retry sync".into(),
+                ))
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
             }
@@ -1165,8 +1253,14 @@ mod tests {
         assert!(s3.manifest_laden().expect("empty manifest").is_none());
 
         let manifest = SyncManifest::neu();
-        s3.manifest_speichern(&manifest).expect("save manifest");
-        assert_eq!(s3.manifest_laden().expect("load manifest"), Some(manifest));
+        s3.manifest_speichern(&manifest, None)
+            .expect("save manifest");
+        assert_eq!(
+            s3.manifest_laden()
+                .expect("load manifest")
+                .map(|s| s.manifest),
+            Some(manifest)
+        );
 
         let blob_key = "blobs/abcdef0123456789";
         assert!(!s3.blob_vorhanden(blob_key).expect("blob missing"));
@@ -1186,6 +1280,10 @@ mod tests {
         assert_eq!(geloggt.len(), 9);
         assert_eq!(geloggt[0].pfad, "/mein-bucket");
         assert_eq!(geloggt[1].pfad, "/mein-bucket/vault/manifest.json");
+        assert_eq!(
+            geloggt[2].header.get("if-none-match").map(String::as_str),
+            Some("*")
+        );
         assert!(geloggt[8]
             .pfad
             .starts_with("/mein-bucket/vault/papierkorb/"));
@@ -1292,8 +1390,14 @@ mod tests {
         assert!(dav.manifest_laden().expect("empty manifest").is_none());
 
         let manifest = SyncManifest::neu();
-        dav.manifest_speichern(&manifest).expect("save manifest");
-        assert_eq!(dav.manifest_laden().expect("load manifest"), Some(manifest));
+        dav.manifest_speichern(&manifest, None)
+            .expect("save manifest");
+        assert_eq!(
+            dav.manifest_laden()
+                .expect("load manifest")
+                .map(|s| s.manifest),
+            Some(manifest)
+        );
 
         dav.blob_speichern("blobs/ab/cd", b"blob-daten")
             .expect("put blob with mkcol");
@@ -1305,6 +1409,10 @@ mod tests {
 
         handle.join().expect("server thread");
         let geloggt = anfragen.lock().unwrap();
+        assert_eq!(
+            geloggt[2].header.get("if-none-match").map(String::as_str),
+            Some("*")
+        );
         assert_eq!(geloggt[4].methode, "MKCOL");
         assert_eq!(geloggt[4].pfad, "/dav/blobs/");
         assert_eq!(geloggt[5].methode, "MKCOL");

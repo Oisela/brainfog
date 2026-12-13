@@ -8,13 +8,26 @@ use chrono::{DateTime, Utc};
 use crate::error::{Error, Result};
 use crate::sync_v2::manifest::{pfad_pruefen, SyncManifest};
 
+/// Remote manifest together with its opaque revision token (ETag / generation) for CAS updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestStand {
+    pub manifest: SyncManifest,
+    pub revision: String,
+}
+
 /// Backend-agnostic storage interface for manifests, content-addressed blobs, and 30-day trash snapshots.
 pub trait SyncSpeicher: Send + Sync {
-    /// Loads the current remote manifest, or `None` if the remote has not been initialized yet.
-    fn manifest_laden(&self) -> Result<Option<SyncManifest>>;
+    /// Loads the current remote manifest with its revision, or `None` if not initialized yet.
+    fn manifest_laden(&self) -> Result<Option<ManifestStand>>;
 
-    /// Persists the updated remote manifest.
-    fn manifest_speichern(&self, manifest: &SyncManifest) -> Result<()>;
+    /// Persists the updated remote manifest only if the remote revision still matches
+    /// `erwartete_revision` (`None` requires that no remote manifest exists yet).
+    /// Returns the new revision token.
+    fn manifest_speichern(
+        &self,
+        manifest: &SyncManifest,
+        erwartete_revision: Option<&str>,
+    ) -> Result<String>;
 
     /// Checks whether a content-addressed blob (`blobs/<sha256>`) already exists remotely.
     fn blob_vorhanden(&self, schluessel: &str) -> Result<bool>;
@@ -45,6 +58,7 @@ pub fn papierkorb_schluessel(pfad: &str, zeitstempel: DateTime<Utc>) -> Result<S
 #[derive(Default)]
 struct AttrappeZustand {
     manifest: Option<SyncManifest>,
+    revision: u64,
     blobs: BTreeMap<String, Vec<u8>>,
     papierkorb: BTreeMap<String, Vec<u8>>,
 }
@@ -78,14 +92,30 @@ impl SpeicherAttrappe {
 }
 
 impl SyncSpeicher for SpeicherAttrappe {
-    fn manifest_laden(&self) -> Result<Option<SyncManifest>> {
-        Ok(self.zustand.lock().expect("attrappe lock").manifest.clone())
+    fn manifest_laden(&self) -> Result<Option<ManifestStand>> {
+        let g = self.zustand.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(g.manifest.clone().map(|manifest| ManifestStand {
+            manifest,
+            revision: g.revision.to_string(),
+        }))
     }
 
-    fn manifest_speichern(&self, manifest: &SyncManifest) -> Result<()> {
+    fn manifest_speichern(
+        &self,
+        manifest: &SyncManifest,
+        erwartete_revision: Option<&str>,
+    ) -> Result<String> {
         manifest.pruefen()?;
-        self.zustand.lock().expect("attrappe lock").manifest = Some(manifest.clone());
-        Ok(())
+        let mut g = self.zustand.lock().unwrap_or_else(|e| e.into_inner());
+        let aktuell = g.manifest.as_ref().map(|_| g.revision.to_string());
+        if aktuell.as_deref() != erwartete_revision {
+            return Err(Error::Rejected(
+                "remote manifest changed concurrently; retry sync".into(),
+            ));
+        }
+        g.revision += 1;
+        g.manifest = Some(manifest.clone());
+        Ok(g.revision.to_string())
     }
 
     fn blob_vorhanden(&self, schluessel: &str) -> Result<bool> {
