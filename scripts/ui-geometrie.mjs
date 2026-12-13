@@ -16,7 +16,7 @@ export const GRUENDE = {
   ragt: "ragt rechts aus dem Fenster (waagrechtes Scrollen)",
 };
 
-export function geometrie() {
+export function geometrie(popoverSelektor) {
   const befunde = [];
   const name = (e) => {
     const tag = e.tagName.toLowerCase();
@@ -123,11 +123,14 @@ export function geometrie() {
   );
 
   // 3. Overlap of two controls that do not lie in one another (1 px slack for shared borders).
+  // An explicitly measured pop-up is meant to cover part of the underlying page.
+  const popover = popoverSelektor ? document.querySelector(popoverSelektor) : null;
   for (let i = 0; i < bedienbar.length; i++) {
     for (let j = i + 1; j < bedienbar.length; j++) {
       const a = bedienbar[i];
       const b = bedienbar[j];
       if (a.contains(b) || b.contains(a)) continue;
+      if (popover && popover.contains(a) !== popover.contains(b)) continue;
       const ra = sicht.get(a);
       const rb = sicht.get(b);
       const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
@@ -270,7 +273,7 @@ export const KAPUTT = `
 <p class="t erlaubt" title="Ein sehr langer gekürzter Satz" style="left:10px; top:60px; width:60px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis">Ein sehr langer gekürzter Satz</p>
 <input class="t platzhalter" placeholder="Ein langer Platzhalter" style="left:10px; top:110px; width:40px; height:30px">
 <button class="t ueber-a" style="left:200px; top:10px; width:60px; height:30px">Eins</button>
-<button class="t ueber-b" style="left:230px; top:20px; width:60px; height:30px">Zwei</button>
+<div class="t-popover"><button class="t ueber-b" style="left:230px; top:20px; width:60px; height:30px">Zwei</button></div>
 <button class="t leer" aria-label="Blau auf Blau" style="left:200px; top:110px; width:32px; height:32px; background:rgb(0,0,255); color:rgb(0,0,255)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M3 3h14v14H3z"/></svg></button>
 <button class="t leer-name" style="left:300px; top:110px; width:32px; height:32px; background:rgb(0,0,255); color:rgb(255,255,255)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M3 3h14v14H3z"/></svg></button>
 <button class="t gut" aria-label="Gut" style="left:250px; top:110px; width:32px; height:32px; background:rgb(0,0,255); color:rgb(255,255,255)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M3 3h14v14H3z"/></svg></button>

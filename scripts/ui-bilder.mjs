@@ -84,15 +84,15 @@ async function zeige(titel) {
 }
 
 // Measured layout faults next to each picture (scripts/ui-geometrie.mjs).
-const MESSUNG = `return (${geometrie.toString()})();`;
+const MESSUNG = `return (${geometrie.toString()})(arguments[0]);`;
 
 const befunde = [];
 
-async function bild(name, ansicht, breite, thema) {
+async function bild(name, ansicht, breite, thema, popoverSelektor = null) {
   const png = await wd("GET", `/session/${sid}/screenshot`);
   const datei = path.join(AUS, `${name}.png`);
   fs.writeFileSync(datei, Buffer.from(png, "base64"));
-  const funde = await js(MESSUNG);
+  const funde = await js(MESSUNG, popoverSelektor);
   fs.writeFileSync(path.join(AUS, `${name}.json`), JSON.stringify(funde, null, 2) + "\n");
   for (const f of funde) befunde.push({ ansicht, breite, thema, ...f });
   console.log(datei);
@@ -195,8 +195,9 @@ async function durchgang(thema) {
       await bild(n("1c-dateien-md"), "dateien-md", breite, thema);
       // The sync on start found the files of the example not filed yet: its proposals in the pop-up (0.5, D6).
       await js(`document.querySelector('[data-testid="explorer-baum"] .explorer-neu-knopf[aria-expanded="false"]')?.click();`);
+      await warte(`document.querySelector(".explorer-neu")`, "Neue Dateien geöffnet");
       await pause(800);
-      await bild(n("1d-dateien-neu"), "dateien-neu", breite, thema);
+      await bild(n("1d-dateien-neu"), "dateien-neu", breite, thema, ".explorer-neu");
       // The pop-up lies over the tree on purpose; a click into the field would close it, too.
       await js(`document.querySelector('.explorer-neu-knopf[aria-expanded="true"]')?.click();`);
       // From 1000 px the bar is a column with the field in its own row: the commands must open above it.
@@ -292,8 +293,14 @@ async function selbsttest() {
       gut &&= ok;
       console.log(`${ok ? "ROT wie erwartet" : "FALSCH"}: ${GRUENDE[grund]} (${n.length}×)${n.map((f) => ` ${f.element}: ${f.detail}`).join(";")}`);
     }
+    const mitPopover = await js(MESSUNG, ".t-popover");
+    const getrennt = mitPopover.every((f) => f.grund !== "ueberlappung") && mitPopover.length === funde.length - 1;
+    await js(`document.querySelector(".t-popover").append(document.querySelector(".ueber-a"));`);
+    const imPopover = await js(MESSUNG, ".t-popover");
+    const innen = imPopover.filter((f) => f.grund === "ueberlappung").length === 1;
+    console.log(`${getrennt && innen ? "OK" : "FALSCH"}: Überlappungen innerhalb eines Pop-ups werden geprüft.`);
     // Nothing else may fire: the allowed look-alikes on the page must stay quiet.
-    return gut && funde.length === Object.keys(GRUENDE).length + LEER_DETAILS.length - 1;
+    return gut && getrennt && innen && funde.length === Object.keys(GRUENDE).length + LEER_DETAILS.length - 1;
   } finally {
     await wd("DELETE", `/session/${sid}`).catch(() => {});
   }

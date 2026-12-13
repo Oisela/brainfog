@@ -8,4 +8,3 @@
 
 # Oberfläche aus dem UI-Entwicklermodus (3. und 4. 12.): bewusst so gebaut, er bessert dort nach.
 leer | einstellungen | akzent-punkt | Farbpunkte der Akzentfarbe: die Farbe ist das Symbol, der Name steht im aria-label
-ueberlappung | dateien-neu | notiz-info-link-knopf | Rückverweis-Knopf liegt neben „Zustimmen“ (Entwurf von Alessio), im Dev-Modus nachzumessen
