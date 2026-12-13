@@ -72,6 +72,10 @@ pub struct LektionQuelle {
     pub pfad: String,
     /// Ticked when the window opens: the file the lesson was started on.
     pub gewaehlt: bool,
+    /// File kind (`skript`, `uebungsblatt`, `altpruefung`, …) from `dateien`, if classified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub dateiart: Option<String>,
 }
 
 /// What the lesson window shows first (test point 1).
@@ -459,6 +463,7 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
             datei: d.kennung.to_string(),
             pfad: d.pfad.clone(),
             gewaehlt: gestartet.is_some_and(|(g, _)| g.kennung == d.kennung),
+            dateiart: d.art.clone(),
         })
         .collect();
     Ok(LektionAngebot { cortex, quellen })
@@ -530,6 +535,7 @@ pub fn quellen_im_chat(
             datei: d.kennung.to_string(),
             pfad: d.pfad,
             gewaehlt: true,
+            dateiart: d.art,
         })
         .collect())
 }
@@ -589,6 +595,7 @@ pub fn im_chat(
                                         datei: d.kennung.to_string(),
                                         pfad: d.pfad,
                                         gewaehlt: true,
+                                        dateiart: d.art,
                                     });
                                 }
                             }
@@ -1174,25 +1181,29 @@ pub fn auftrag_mit_antwort(auftrag: &str, frage: &str, antwort: &str) -> String 
     format!("{auftrag}\n\nDu hast vorhin zurückgefragt: „{frage}“\n{dazu} Frag nicht noch einmal.")
 }
 
+/// Error when a tutor reply contains no numbered steps: surfaces a question (`RUECKFRAGE`) or
+/// raw excerpt so non-empty prose is never reported as empty (L13, LV1974).
+pub(super) fn ohne_schritte_fehler(text: &str) -> crate::Error {
+    if let Some(frage) = rueckfrage(text) {
+        return abgelehnt(format!("{RUECKFRAGE}{frage}"));
+    }
+    abgelehnt(if text.trim().is_empty() {
+        "Der Tutor hat aufgehört, ohne etwas zu schreiben: seine Antwort war leer. Bitte noch \
+         einmal vorbereiten."
+            .to_string()
+    } else {
+        format!(
+            "Der Tutor hat geantwortet, aber ich finde darin keine nummerierten Schritte. \
+             Seine Antwort: „{}“ Bitte noch einmal vorbereiten.",
+            auszug(text)
+        )
+    })
+}
+
 fn plan_mit(text: &str, ersatz: impl Fn(&LektionPlan) -> String) -> Result<LektionPlan> {
     let mut plan = gliederung(text);
     if plan.schritte.is_empty() {
-        if let Some(frage) = rueckfrage(text) {
-            return Err(abgelehnt(format!("{RUECKFRAGE}{frage}")));
-        }
-        // L13 (#1136): his raw answer goes along, so the next report shows whether it was empty,
-        // cut off or only shaped differently.
-        return Err(abgelehnt(if text.trim().is_empty() {
-            "Der Tutor hat aufgehört, ohne etwas zu schreiben: seine Antwort war leer. Bitte noch \
-             einmal vorbereiten."
-                .to_string()
-        } else {
-            format!(
-                "Der Tutor hat geantwortet, aber ich finde darin keine nummerierten Schritte. \
-                 Seine Antwort: „{}“ Bitte noch einmal vorbereiten.",
-                auszug(text)
-            )
-        }));
+        return Err(ohne_schritte_fehler(text));
     }
     if plan.titel.is_empty() {
         plan.titel = ersatz(&plan);

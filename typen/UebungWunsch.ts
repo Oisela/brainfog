@@ -28,4 +28,8 @@ selbst: boolean,
  * The exercise sheet (`typ: pruefung`) when started from it (0.8.21, K3): goes to
  * `wb_plan.pruefung`, so the subject finds its parts without guessing by file name.
  */
-pruefung?: string, };
+pruefung?: string, 
+/**
+ * Source is a script (no exercise sheet): generate fitting practice tasks from it (LV1974).
+ */
+erzeugen?: boolean, };

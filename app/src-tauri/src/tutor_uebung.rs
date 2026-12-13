@@ -95,7 +95,9 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
     let plan = match uebung::plan_fuer(vault, wunsch, &antwort.text) {
         Ok(plan) => plan,
         Err(erstfehler) => match uebung::loesung::aus(&antwort.text) {
-            Err(loesung_fehler) => {
+            Err(loesung_fehler)
+                if uebung::plan_aus(&uebung::loesung::ohne(&antwort.text)).is_ok() =>
+            {
                 lern_core::applog::schreibe(
                     vault,
                     "Übung vorbereiten",
@@ -147,7 +149,7 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
                 antwort = korrektur;
                 plan
             }
-            Ok(_) => return Err(fehler_mit_grund(vault, erstfehler, grund.as_deref())),
+            _ => return Err(fehler_mit_grund(vault, erstfehler, grund.as_deref())),
         },
     };
     Ok((antwort, plan))
@@ -1033,5 +1035,45 @@ mod tests {
         assert_eq!(schreiben_aufrufe, 0);
         assert_eq!(aufrufe.get(), 0);
         assert!(antwort.warnungen.is_empty());
+    }
+
+    /// LV1974: a plain-text tutor question (even with an empty `loesung` block) must not trigger
+    /// a pointless correction round and must surface the tutor's real message.
+    #[tokio::test]
+    async fn plain_text_question_with_empty_solution_skips_correction_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        let rueckfrage = "Das ist ein Skriptum ohne Aufgaben. Soll ich Aufgaben dazu erstellen?\n\
+            ```loesung\n{\"sprache\": \"de\", \"abschnitte\": []}\n```";
+        let aufrufe = std::cell::Cell::new(0usize);
+        let err = vorbereitungsrunde(&vault, &wunsch, "Blatt lesen".into(), |_| {
+            aufrufe.set(aufrufe.get() + 1);
+            std::future::ready(Ok(FreiErgebnis {
+                text: rueckfrage.into(),
+                abgelehnt: false,
+                kosten_usd: 0.,
+                warnungen: vec![],
+                karten: vec![],
+                vorhaben: vec![],
+                meldung: lern_core::modellmeldung::melde("", "", None),
+                stop_grund: None,
+            }))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            aufrufe.get(),
+            1,
+            "must not run a correction round on a plain question"
+        );
+        assert!(err.contains("Soll ich Aufgaben dazu erstellen?"), "{err}");
+        assert!(
+            !err.contains("keinen Abschnitt") && !err.contains("war leer"),
+            "{err}"
+        );
     }
 }

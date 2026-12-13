@@ -49,6 +49,7 @@ fn wunsch(blatt: &str, selbst: bool, theorie_zuerst: bool) -> UebungWunsch {
         theorie_zuerst,
         selbst,
         pruefung: None,
+        erzeugen: false,
     }
 }
 
@@ -4226,6 +4227,7 @@ fn vorbereiten_and_beginne_resolve_vault_quellen_pdf() {
         theorie_zuerst: false,
         selbst: true,
         pruefung: None,
+        erzeugen: false,
     };
 
     let vor = vorbereiten(&v, &w).unwrap();
@@ -4576,4 +4578,85 @@ fn dotted_task_selection_and_sheet_page_stay_consistent() {
     let (l, _) = laufende(&v, &b.kopf.id).unwrap();
     assert_eq!(blatt_seite(&v, &l, 0, None).unwrap(), Some(12));
     assert_eq!(blatt_seite(&v, &l, 1, None).unwrap(), Some(24));
+}
+
+/// LV1974: plain-text tutor question or explanation (with or without an empty `loesung` block)
+/// must never be swallowed as „seine Antwort war leer“ or „Die Lösung hat keinen Abschnitt.“.
+#[test]
+fn plain_text_tutor_reply_or_empty_loesung_is_never_reported_as_empty() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+
+    let frage = "Das ist ein Vorlesungsskriptum und kein Übungsblatt. Soll ich passende Aufgaben erstellen?";
+    let err_frage = plan_aus(frage).unwrap_err().to_string();
+    assert!(
+        err_frage.contains("Rückfrage des Tutors:")
+            && err_frage.contains("Soll ich passende Aufgaben erstellen?"),
+        "{err_frage}"
+    );
+    assert!(!err_frage.contains("war leer"), "{err_frage}");
+
+    let erklaerung = "Diese Datei ist ein Skriptum ohne nummerierte Übungsaufgaben.";
+    let err_klartext = plan_aus(erklaerung).unwrap_err().to_string();
+    assert!(
+        err_klartext.contains("Skriptum ohne nummerierte Übungsaufgaben"),
+        "{err_klartext}"
+    );
+    assert!(!err_klartext.contains("war leer"), "{err_klartext}");
+
+    let mit_leerem_block =
+        format!("{frage}\n```loesung\n{{\"sprache\": \"de\", \"abschnitte\": []}}\n```");
+    let err_mit_block = plan_fuer(&v, &w, &mit_leerem_block)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_mit_block.contains("Rückfrage des Tutors:")
+            && err_mit_block.contains("Soll ich passende Aufgaben erstellen?"),
+        "{err_mit_block}"
+    );
+    assert!(
+        !err_mit_block.contains("keinen Abschnitt") && !err_mit_block.contains("war leer"),
+        "{err_mit_block}"
+    );
+
+    let nur_leerer_block = "```loesung\n{\"sprache\": \"de\", \"abschnitte\": []}\n```";
+    let err_nur_block = plan_fuer(&v, &w, nur_leerer_block).unwrap_err().to_string();
+    assert!(!err_nur_block.contains("war leer"), "{err_nur_block}");
+}
+
+/// LV1974: `erzeugen: true` asks the tutor to generate tasks (plus hidden `loesung` block and
+/// optional theory tiles) from a script, and `plan::angebot` exposes `dateiart`.
+#[test]
+fn script_erzeugen_prompt_and_angebot_dateiart() {
+    let (_d, drive, v, _blatt) = vault();
+    std::fs::write(drive.path().join("T3/Skript.pdf"), "%PDF").unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    let skript = dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "T3/Skript.pdf")
+        .unwrap();
+    dateien::einordnen(&v, vid, skript.kennung, "skript", Some("T3")).unwrap();
+
+    let ang = plan::angebot(&v, Some(&skript.kennung.to_string()), None).unwrap();
+    let q = ang
+        .quellen
+        .iter()
+        .find(|q| q.datei == skript.kennung.to_string())
+        .unwrap();
+    assert_eq!(q.dateiart.as_deref(), Some("skript"));
+
+    let mut w = wunsch(&skript.kennung.to_string(), true, true);
+    w.erzeugen = true;
+    let vor = vorbereiten(&v, &w).unwrap();
+    assert!(
+        vor.auftrag.contains("Vorlesungsskriptum"),
+        "{}",
+        vor.auftrag
+    );
+    assert!(vor.auftrag.contains("erzeuge 2 bis 3"), "{}", vor.auftrag);
+    assert!(vor.auftrag.contains("```loesung"), "{}", vor.auftrag);
+    assert!(vor.auftrag.contains("erklaer_bauen"), "{}", vor.auftrag);
+    assert!(vor.auftrag.contains("Das Skriptum:"), "{}", vor.auftrag);
 }

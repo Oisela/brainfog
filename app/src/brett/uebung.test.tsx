@@ -1530,4 +1530,82 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
       }
     }
   });
+
+  it("LV1974: error message points to „Neu versuchen“ instead of „Drück noch einmal Los.“", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }],
+    });
+    befehle.tutor_uebung_vorbereiten = () => Promise.reject("Verbindung unterbrochen.");
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
+    await klick("Los");
+    const meldung = document.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(meldung).toContain("Neu versuchen");
+    expect(meldung).not.toContain("Drück noch einmal Los");
+  });
+
+  it("LV1974: script file shows upfront choice to generate tasks or pick a real exercise sheet", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D_SKRIPT", pfad: "T3/Vorlesungsskriptum.pdf", gewaehlt: true, dateiart: "skript" },
+        { datei: "D_BLATT1", pfad: "T3/Übungsblatt 1.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+        { datei: "D_KLAUSUR", pfad: "T3/Altklausur 2024.pdf", gewaehlt: false, dateiart: "altpruefung" },
+      ],
+    });
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D_SKRIPT", uebung: true }} />));
+
+    const region = document.querySelector('[aria-label="Skriptum gewählt"]');
+    expect(region?.textContent).toContain(
+      "Das ist ein Skriptum — möchtest du passende Übungsaufgaben dazu erzeugen lassen oder ein Übungsblatt aus diesem Fach wählen?",
+    );
+    // Los is disabled until the user explicitly decides.
+    expect(knopf("Los").disabled).toBe(true);
+
+    // Path 1: "Übungsaufgaben dazu erzeugen" enables Los and sets erzeugen: true.
+    await klick("Übungsaufgaben dazu erzeugen");
+    expect(knopf("Los").disabled).toBe(false);
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[0].wunsch).toEqual({
+      cortex: "T3",
+      blatt: "D_SKRIPT",
+      aufgaben: [],
+      theorie_zuerst: false,
+      selbst: true,
+      erzeugen: true,
+    });
+  });
+
+  it("LV1974: choosing „Übungsblatt wählen“ on a script lists real exercise sheets for 1-click selection", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D_SKRIPT", pfad: "T3/Vorlesungsskriptum.pdf", gewaehlt: true, dateiart: "skript" },
+        { datei: "D_BUCH", pfad: "T3/Lehrbuch.pdf", gewaehlt: false, dateiart: "buch" },
+        { datei: "D_BLATT1", pfad: "T3/Übungsblatt 1.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+      ],
+    });
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D_SKRIPT", uebung: true }} />));
+
+    await klick("Übungsblatt wählen");
+    const liste = document.querySelector('[aria-label="Übungsblätter in diesem Fach"]');
+    expect(liste?.textContent).toContain("Übungsblatt 1");
+    expect(liste?.textContent).not.toContain("Lehrbuch");
+
+    // 1-click selection switches to the real sheet and clears the script banner.
+    const blattKnopf = liste!.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => blattKnopf.click());
+    expect(document.querySelector('[aria-label="Skriptum gewählt"]')).toBeNull();
+    expect(knopf("Los").disabled).toBe(false);
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")[0].wunsch).toEqual({
+      cortex: "T3",
+      blatt: "D_BLATT1",
+      aufgaben: [],
+      theorie_zuerst: false,
+      selbst: true,
+    });
+  });
 });

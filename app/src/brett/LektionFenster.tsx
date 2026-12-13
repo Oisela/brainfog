@@ -91,7 +91,7 @@ export async function alleDateien(): Promise<LektionQuelle[]> {
   return baeume
     .flatMap((b) => b.dateien)
     .filter((d) => d.da && /\.(pdf|md)$/i.test(d.pfad))
-    .map((d) => ({ datei: d.kennung, pfad: d.pfad, gewaehlt: false }));
+    .map((d) => ({ datei: d.kennung, pfad: d.pfad, gewaehlt: false, dateiart: d.art ?? undefined }));
 }
 
 /** Lines that start a step in what he writes while planning ("1. …"), for the progress. */
@@ -186,7 +186,7 @@ function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
   const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
     ? "Der Tutor konnte keinen Lernweg vorbereiten."
     : text;
-  return `${fehler} Drück noch einmal Los.`;
+  return `${fehler} Klicke auf „Neu versuchen“.`;
 }
 
 /** What Los and Go call: the lesson's commands or the exercise's (0.7, K4, K6). */

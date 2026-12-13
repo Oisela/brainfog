@@ -770,6 +770,30 @@ button.plan-schritt:hover {
   color: var(--muted);
   font-weight: 400;
 }
+/* LV1974: choice banner when a script (non-sheet) is opened for an exercise. */
+.uebung-skript-wahl {
+  margin-bottom: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2, var(--accent-soft));
+}
+.uebung-skript-wahl > p {
+  margin: 0 0 var(--s2);
+  color: var(--ink);
+}
+.uebung-skript-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+.uebung-skript-blatt {
+  width: 100%;
+  background: transparent;
+  border: 1px solid var(--line);
+  text-align: left;
+}
 /* With more sources folded below, the chosen ones do not take the room: „Weitere Quellen“ follows them directly (8. 12.). */
 .lektion-seite:has(> .lektion-uebrige) > .lektion-quellen:only-of-type {
   flex: none;
