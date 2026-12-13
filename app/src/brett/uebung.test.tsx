@@ -346,15 +346,15 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(document.body.textContent).toContain("zu lang");
 
     await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "abc");
-    expect(knopf("Los").disabled).toBe(true);
-    await klick("Los");
+    expect(knopf("Neu versuchen").disabled).toBe(true);
+    await klick("Neu versuchen");
     await act(async () => void lektionFenster.nochmal(key));
     expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(1);
 
     // Changing the sheet and task numbers after a failure must send the updated wish, not the stale failed one.
     await act(async () => document.querySelector<HTMLInputElement>('input[name="Blatt"]')!.click());
     await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "2");
-    await klick("Los");
+    await klick("Neu versuchen");
     expect(aufrufe("tutor_uebung_vorbereiten")[1].wunsch).toMatchObject({ blatt: "D6", aufgaben: [2] });
 
     // Failing again still exposes Abbrechen to cleanly close the window.
@@ -1531,17 +1531,80 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     }
   });
 
-  it("LV1974: error message points to „Neu versuchen“ instead of „Drück noch einmal Los.“", async () => {
+  it("LV1974: error message points to „Neu versuchen“ and clicking that button retries", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
       quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }],
     });
-    befehle.tutor_uebung_vorbereiten = () => Promise.reject("Verbindung unterbrochen.");
+    let versuch = 0;
+    befehle.tutor_uebung_vorbereiten = () =>
+      ++versuch === 1 ? Promise.reject("Verbindung unterbrochen.") : new Promise(() => {});
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     await klick("Los");
     const meldung = document.querySelector('[role="alert"]')?.textContent ?? "";
     expect(meldung).toContain("Neu versuchen");
     expect(meldung).not.toContain("Drück noch einmal Los");
+    expect(knopf("Neu versuchen")).toBeDefined();
+    expect(knopf("Los")).toBeUndefined();
+    await klick("Neu versuchen");
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(2);
+  });
+
+  it("LV1974: Los stays disabled while sources load so an early click cannot skip script choice", async () => {
+    let ladeFertig: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_start = () => new Promise((ja) => (ladeFertig = ja));
+    befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D_SKRIPT", uebung: true }} />));
+
+    // Before tutor_lektion_start resolves, Los must be disabled and clicking it must not start preparation.
+    expect(knopf("Los").disabled).toBe(true);
+    await klick("Los");
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(0);
+
+    await act(async () =>
+      ladeFertig({
+        cortex: "T3",
+        quellen: [{ datei: "D_SKRIPT", pfad: "T3/Vorlesungsskriptum.pdf", gewaehlt: true, dateiart: "skript" }],
+      }),
+    );
+    expect(document.querySelector('[aria-label="Skriptum gewählt"]')).not.toBeNull();
+    expect(knopf("Los").disabled).toBe(true);
+    expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(0);
+  });
+
+  it("LV1974: choosing a script from all-subject list loads only that script's subject exercise sheets", async () => {
+    befehle.tutor_lektion_start = (a) => {
+      if (a.datei === "D_OPTIK_SKRIPT") {
+        return {
+          cortex: "Optik",
+          quellen: [
+            { datei: "D_OPTIK_SKRIPT", pfad: "Optik/Skriptum.pdf", gewaehlt: true, dateiart: "skript" },
+            { datei: "D_OPTIK_BLATT1", pfad: "Optik/Übungsblatt 1.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+          ],
+        };
+      }
+      return { cortex: null, quellen: [] };
+    };
+    befehle.dateien_vaults = () => [{ id: "V1", pfad: "/vault" }];
+    befehle.dateien_baum = () => ({
+      dateien: [
+        { kennung: "D_OPTIK_SKRIPT", pfad: "Optik/Skriptum.pdf", da: true, art: "skript" },
+        { kennung: "D_OPTIK_BLATT1", pfad: "Optik/Übungsblatt 1.pdf", da: true, art: "uebungsblatt" },
+        { kennung: "D_MECH_BLATT1", pfad: "Mechanik/Übungsblatt Mechanik.pdf", da: true, art: "uebungsblatt" },
+      ],
+    });
+    await act(async () => root.render(<UebungFenster wo={{ uebung: true }} />));
+
+    // Pick the Optik script from the cross-subject file list.
+    const optikRadio = [...document.querySelectorAll<HTMLInputElement>('input[name="Blatt"]')].find((r) =>
+      r.parentElement?.textContent?.includes("Skriptum"),
+    )!;
+    await act(async () => optikRadio.click());
+    await klick("Übungsblatt wählen");
+
+    const blattListe = document.querySelector('[aria-label="Übungsblätter in diesem Fach"]');
+    expect(blattListe?.textContent).toContain("Übungsblatt 1");
+    expect(blattListe?.textContent).not.toContain("Übungsblatt Mechanik");
   });
 
   it("LV1974: script file shows upfront choice to generate tasks or pick a real exercise sheet", async () => {

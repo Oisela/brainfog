@@ -1040,6 +1040,24 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
+  it("LV1974: error message points to „Neu versuchen“ and clicking that button retries", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let versuch = 0;
+    befehle.tutor_lektion_vorbereiten = () =>
+      ++versuch === 1 ? Promise.reject("Verbindung unterbrochen.") : new Promise(() => {});
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await klick("Los");
+    const meldung = document.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(meldung).toContain("Neu versuchen");
+    expect(knopf("Neu versuchen")).toBeDefined();
+    expect(knopf("Los")).toBeUndefined();
+    await klick("Neu versuchen");
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(2);
+  });
+
   it("after „Neu versuchen“ the old run's late answer touches neither the new run nor its state (T6j)", async () => {
     vi.useFakeTimers();
     try {

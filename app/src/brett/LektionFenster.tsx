@@ -777,7 +777,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
           { text: "Minimieren", aus: false, tu: ablegen }
         : {
-            text: "Los",
+            text: fehler ? "Neu versuchen" : "Los",
             aus: liest || (ohneZiel && !gemerkt),
             tu: () => {
               setWeg(false);

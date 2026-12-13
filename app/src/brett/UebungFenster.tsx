@@ -86,6 +86,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const wiederWunsch = wo.wieder?.wunsch as Partial<UebungWunsch> | undefined;
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? wiederWunsch?.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
+  const [ausAllen, setAusAllen] = useState(false);
+  const [fachBlaetter, setFachBlaetter] = useState<LektionQuelle[] | null>(null);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
   const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
     wiederWunsch?.erzeugen ? "erzeugen" : null,
@@ -114,6 +116,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       const dateien = a.quellen.length ? a.quellen : await alleDateien();
       if (aus) return;
       setCortex(a.cortex);
+      setAusAllen(a.quellen.length === 0);
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
       setBlatt((alt) => alt ?? wo.datei ?? null);
@@ -164,10 +167,28 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const blattName = liste?.find((q) => q.datei === blatt);
   const keinBlatt = istKeinBlatt(blattName);
   const erzeugen = keinBlatt && skriptWahl === "erzeugen";
-  const uebungsblaetter = useMemo(() => (liste ?? []).filter(istUebungsdatei), [liste]);
+  useEffect(() => {
+    if (!ausAllen || !keinBlatt || !blatt) {
+      setFachBlaetter(null);
+      return;
+    }
+    let aus = false;
+    setFachBlaetter(null);
+    lektionApi
+      .start({ datei: blatt })
+      .then((a) => aus || setFachBlaetter(a.quellen.filter(istUebungsdatei)))
+      .catch(() => aus || setFachBlaetter([]));
+    return () => {
+      aus = true;
+    };
+  }, [ausAllen, keinBlatt, blatt]);
+  const uebungsblaetter = useMemo(
+    () => (ausAllen ? fachBlaetter : (liste ?? []).filter(istUebungsdatei)),
+    [ausAllen, fachBlaetter, liste],
+  );
   // Template (8. 12.): one field only, empty means all.
   const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
-  const gueltig = blatt && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
+  const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
   const wunsch: UebungWunsch | null = gueltig
     ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
     : null;
@@ -190,7 +211,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: theorieFehler ? "Theorie erneut bauen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
+        : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
@@ -353,7 +374,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     </button>
                   </div>
                   {skriptWahl === "blatt" &&
-                    (uebungsblaetter.length > 0 ? (
+                    (uebungsblaetter === null ? (
+                      <p className="gedaempft">Übungsblätter werden gesucht …</p>
+                    ) : uebungsblaetter.length > 0 ? (
                       <ul className="lektion-quellen" aria-label="Übungsblätter in diesem Fach">
                         {uebungsblaetter.map((q) => (
                           <li key={q.datei}>
