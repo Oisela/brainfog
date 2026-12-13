@@ -720,7 +720,9 @@ pub fn aufraeumen_mit_handschrift(
     if zuege.is_empty() && gesetzt.is_empty() {
         // Still lying as the last tidying left it (a double click, or back on the board): its
         // way back stays. Else logged, so „Alte Anordnung“ takes nothing older back.
-        if letztes_aufraeumen(vault, &st.id)?.is_none_or(|e| e["art"] != "wb_aufgeraeumt") {
+        if letztes_aufraeumen(vault, &st.id)?
+            .is_none_or(|e| e.get("art").and_then(Value::as_str) != Some("wb_aufgeraeumt"))
+        {
             protokoll::schreibe(vault, e, jetzt)?;
         }
         if let Some(u) = ungelesen_ev {
@@ -806,13 +808,18 @@ pub fn ansehen(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resu
 /// or that was taken back already.
 pub fn alte_anordnung(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
     let st = super::lesen(vault, brett)?;
-    let Some(e) = letztes_aufraeumen(vault, &st.id)?.filter(|e| e["art"] == "wb_aufgeraeumt")
+    let Some(e) = letztes_aufraeumen(vault, &st.id)?
+        .filter(|e| e.get("art").and_then(Value::as_str) == Some("wb_aufgeraeumt"))
     else {
         return Err(abgelehnt(
             "Es gibt keine alte Anordnung: seit dem letzten Zurücknehmen wurde nicht aufgeräumt.",
         ));
     };
-    let zuege: Vec<WbZug> = serde_json::from_value(e["aeste"].clone())?;
+    let aeste = e
+        .get("aeste")
+        .cloned()
+        .ok_or_else(|| abgelehnt("Der letzte Aufräum-Eintrag ist unvollständig."))?;
+    let zuege: Vec<WbZug> = serde_json::from_value(aeste)?;
     let zurueck: Vec<WbZug> = zuege.iter().cloned().map(gegen).collect();
     schiebe(vault, &st, &zurueck, jetzt)?;
     let e = json!({"art": "wb_aufgeraeumt_zurueck", "brett": st.id});
@@ -2409,5 +2416,20 @@ mod tests {
         karte_am_schluss(&v, &wb.id, &neu(6)).unwrap();
         plan("uebung");
         assert!(karte_am_schluss(&v, &wb.id, &neu(7)).is_err());
+    }
+
+    #[test]
+    fn alte_anordnung_rejects_wb_aufgeraeumt_missing_aeste_key() {
+        let (_d, v) = vault();
+        let wb = whiteboards::anlegen_frei(&v, "Optik", None, jetzt()).unwrap();
+        let mut e = json!({"art": "wb_aufgeraeumt", "brett": wb.id})
+            .as_object()
+            .unwrap()
+            .clone();
+        e.insert("t".into(), "2026-11-28T10:00:00+01:00".into());
+        crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+
+        let err = alte_anordnung(&v, &wb.id, jetzt()).unwrap_err().to_string();
+        assert!(err.contains("unvollständig"), "{err}");
     }
 }

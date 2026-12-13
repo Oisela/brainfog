@@ -4956,3 +4956,29 @@ fn uebung_aufdecken_and_weiter_stop_at_section_boundary_for_same_layer() {
     assert!(!s2.zeile(sq_id).unwrap().verdeckt);
     assert!(s2.zeile(erg_id).unwrap().verdeckt);
 }
+
+#[test]
+fn missing_keys_in_log_events_do_not_panic() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, false, false));
+    let brett = b.kopf.id.as_str();
+    let plan_id = plan::lauf(&v, brett).unwrap().unwrap().plan;
+    let roh = |val: Value| {
+        let mut e = val.as_object().unwrap().clone();
+        e.insert("brett".into(), brett.into());
+        e.insert("t".into(), "2026-12-06T10:01:00+01:00".into());
+        crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+    };
+    // wb_blatt_geaendert missing `womit`, wb_ansatz missing `hilfe`, wb_teilaufgabe missing `schritt`.
+    roh(json!({"art": "wb_blatt_geaendert", "plan": plan_id}));
+    roh(json!({"art": "wb_ansatz", "plan": plan_id, "schritt": 0, "urteil": "allein"}));
+    roh(json!({"art": "wb_teilaufgabe", "plan": plan_id}));
+
+    let teile = teilaufgaben(&v, brett).unwrap();
+    assert!(!teile.is_empty());
+    assert_eq!(teile[0].hilfe, 0);
+    // erklaeren_auftrag calls zu_erklaeren; must not panic on missing `schritt`.
+    let _ = erklaeren_auftrag(&v, brett);
+    // weiter exercises geloest on the incomplete wb_blatt_geaendert.
+    let _ = weiter(&v, brett, um());
+}
