@@ -799,3 +799,36 @@ fn meilenstein_und_testvault_v0820_funktioniert() {
         .iter()
         .all(|x| !x.titel.contains("Experimentalphysik")));
 }
+
+#[test]
+fn wochenende_verschieben_bleibt_gueltig_wenn_posten_ein_datum_hat() {
+    let (_d, v) = vault();
+    let t4 = fach(&v, "T4");
+    let mut p_datiert = posten_text("T4 Aufgabe mit Tag");
+    p_datiert.tag = Some(tag("2026-12-09"));
+    let pid = p_datiert.id;
+
+    let plan = plan_mit(vec![
+        woche(
+            "2026-12-07",
+            &[
+                ("2026-12-09", Tagesart::Ganz),
+                ("2026-12-12", Tagesart::Halb),
+            ],
+            vec![fw(t4, 0.5, vec![p_datiert])],
+        ),
+        woche("2026-12-14", &[("2026-12-14", Tagesart::Ganz)], Vec::new()),
+    ]);
+    plan::schreiben(&v, &plan, None).unwrap();
+
+    let vor = wochenende_vorschlag(&v, &plan, tag("2026-12-12"))
+        .unwrap()
+        .unwrap();
+    let nachher = &vor.verschieben.as_ref().unwrap().nachher;
+    assert!(pruefe_plan(Some(&v), nachher)
+        .iter()
+        .all(|b| b.schwere != Schwere::Fehler));
+    let verschoben = nachher.posten().find(|p| p.id == pid).unwrap();
+    assert_eq!(verschoben.tag, None);
+    plan::schreiben(&v, nachher, None).unwrap();
+}

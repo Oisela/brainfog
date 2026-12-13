@@ -260,7 +260,8 @@ impl TutorSitzung {
     }
 
     /// One exchange. An answer that is empty leaves no line: the reader takes it as "no answer".
-    /// The answer names the model and effort that gave it (0.7, K8).
+    /// The answer names the model and effort that gave it (0.7, K8). Both lines are written in one
+    /// batch so a partial write cannot duplicate the learner's question on retry.
     fn chat_anhaengen(
         &mut self,
         a: &ChatAustausch,
@@ -268,38 +269,53 @@ impl TutorSitzung {
         aufwand: &str,
         messung: Option<&Messung>,
     ) -> Result<()> {
-        self.schreibe(
-            "tutor_nachricht",
+        let baue = |felder: serde_json::Value| {
+            let serde_json::Value::Object(mut e) = felder else {
+                unreachable!("events are built as objects");
+            };
+            e.insert("art".into(), "tutor_nachricht".into());
+            e.insert("sitzung".into(), self.id.to_string().into());
+            e
+        };
+        let mut paket = vec![baue(
             json!({"rolle": "lernender", "text": ohne_binaer(&a.frage)}),
-        )?;
-        if a.antwort.trim().is_empty() {
-            return Ok(());
-        }
-        let mut felder = json!({"rolle": "tutor", "text": ohne_binaer(&a.antwort), "modell": modell, "aufwand": aufwand});
-        if let Some(m) = messung {
-            if let Some(g) = &m.gemeldet {
-                felder["gemeldet"] = json!(g.trim());
+        )];
+        if !a.antwort.trim().is_empty() {
+            let mut felder = json!({"rolle": "tutor", "text": ohne_binaer(&a.antwort), "modell": modell, "aufwand": aufwand});
+            if let Some(m) = messung {
+                if let Some(g) = &m.gemeldet {
+                    felder["gemeldet"] = json!(g.trim());
+                }
+                if m.zeiten {
+                    felder["dauer_ms"] = m.dauer_ms.into();
+                    felder["werkzeug_runden"] = m.werkzeug_runden.into();
+                    if let Some(ms) = m.erstes_wort_ms {
+                        felder["erstes_wort_ms"] = ms.into();
+                    }
+                    // Always there (TE4), so a line without data reads as "this connection reported
+                    // none" and not as an old line: empty `aufrufe`, `kontext_tokens` null.
+                    felder["aufrufe"] = json!(m.aufrufe);
+                    felder["kontext_tokens"] =
+                        json!(m.runden.iter().map(|r| r.kontext_tokens).max());
+                    if !m.runden.is_empty() {
+                        felder["runden"] = json!(m.runden);
+                    }
+                    if let Some(ms) = m.erste_kachel_ms {
+                        felder["erste_kachel_ms"] = ms.into();
+                    }
+                    crate::applog::schreibe(&self.vault, "Tutor-Zug", &zug_zeile(m, modell));
+                }
             }
-            if m.zeiten {
-                felder["dauer_ms"] = m.dauer_ms.into();
-                felder["werkzeug_runden"] = m.werkzeug_runden.into();
-                if let Some(ms) = m.erstes_wort_ms {
-                    felder["erstes_wort_ms"] = ms.into();
-                }
-                // Always there (TE4), so a line without data reads as "this connection reported
-                // none" and not as an old line: empty `aufrufe`, `kontext_tokens` null.
-                felder["aufrufe"] = json!(m.aufrufe);
-                felder["kontext_tokens"] = json!(m.runden.iter().map(|r| r.kontext_tokens).max());
-                if !m.runden.is_empty() {
-                    felder["runden"] = json!(m.runden);
-                }
-                if let Some(ms) = m.erste_kachel_ms {
-                    felder["erste_kachel_ms"] = ms.into();
-                }
-                crate::applog::schreibe(&self.vault, "Tutor-Zug", &zug_zeile(m, modell));
-            }
+            paket.push(baue(felder));
         }
-        self.schreibe("tutor_nachricht", felder)
+        let geraet = ki::geraet(&self.vault)?;
+        if !self.trocken {
+            crate::log::append_many(&self.vault.path(super::ORDNER), &geraet, paket.clone())?;
+        }
+        for e in &paket {
+            self.anwenden(e);
+        }
+        Ok(())
     }
 
     fn chat_verlauf(&self) -> Vec<ChatAustausch> {
@@ -352,7 +368,7 @@ impl FreiChat {
         let verlauf = s.chat_verlauf();
         Ok(FreiChat {
             id: Some(id),
-            brett: None,
+            brett: s.brett,
             gesichert: verlauf.len(),
             verlauf,
             geholt: Vec::new(),
@@ -1342,5 +1358,23 @@ mod tests {
         assert_eq!(fortschritt(&v).unwrap().sitzungen, 1);
         let l = gehirn::chronik(&v, Local::now().fixed_offset(), 10).unwrap();
         assert_eq!(l.len(), 1);
+    }
+
+    #[test]
+    fn opening_a_whiteboard_chat_by_id_keeps_its_board_binding() {
+        let (_d, v) = vault();
+        let brett = "01M7D4J9Z3F5P7B1S6E0Y4G8KC";
+        let mut c = FreiChat::zum_brett(&v, brett).unwrap();
+        c.antwort(&v, "Gauß?", "Ja", MODELL, AUFWAND, None).unwrap();
+        let id = c.id().unwrap();
+
+        let mut wieder = FreiChat::oeffne(&v, id).unwrap();
+        assert_eq!(wieder.brett(), Some(brett));
+
+        // A newly created whiteboard must not overwrite the existing binding.
+        let seit = Local::now().fixed_offset();
+        let _anderes = crate::bretter::whiteboards::anlegen_frei(&v, "Neu", None, seit).unwrap();
+        wieder.zum_neuen_whiteboard(&v, seit).unwrap();
+        assert_eq!(wieder.brett(), Some(brett));
     }
 }
