@@ -72,7 +72,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
             {LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]}
           </span>
         )}
-        {live.an && <MikrofonPegel stummErlaubt={stimme === "spricht" || leisteStand.pausiert} />}
+        {live.an && <MikrofonPegel stummErlaubt={stimme === "spricht" || leisteStand.pausiert} nurBisErstenTon />}
         {live.teil && (
           <span className="klein gedaempft diktat-vorschau" role="status" data-testid="live-vorschau">
             {live.teil}

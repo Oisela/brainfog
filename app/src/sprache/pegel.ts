@@ -16,22 +16,30 @@ export interface PegelStand {
 }
 
 /**
- * The rule of the notice, apart from the clock so that it can be tested: only warn when NO sound
- * has ever arrived since the recording started (`seit`). Once any sound above `schwelle` arrived,
- * a later thinking pause never triggers a false alarm (#2001). While `pausiert` is true (e.g.
- * while the tutor is speaking), the initial wait does not expire.
+ * The rule of the notice, apart from the clock so that it can be tested: a level over the threshold
+ * is a sign of life and starts the wait again; the notice shows when none came for `frist` ms since
+ * `seit` (the start of the recording or the last sign of life). With `nurBisErstenTon` (Live mode,
+ * #2001), once any sound above `schwelle` arrived, later thinking pauses never trigger a false
+ * alarm. While `pausiert` is true (e.g. while the tutor is speaking), the wait does not expire.
  */
 export function neuerPegelwaechter(
   seit: number,
   schwelle = KEIN_TON_SCHWELLE,
   frist = KEIN_TON_NACH_MS,
+  nurBisErstenTon = false,
 ) {
-  let start = seit;
+  let letzter = seit;
   let hatTon = false;
   return (pegel: number, jetzt: number, pausiert = false): PegelStand => {
-    if (pegel > schwelle) hatTon = true;
-    if (pausiert && !hatTon) start = jetzt;
-    return { pegel, keinTon: !hatTon && !pausiert && jetzt - start >= frist };
+    if (pegel > schwelle) {
+      letzter = jetzt;
+      hatTon = true;
+    }
+    if (pausiert) letzter = jetzt;
+    return {
+      pegel,
+      keinTon: (!nurBisErstenTon || !hatTon) && !pausiert && jetzt - letzter >= frist,
+    };
   };
 }
 
@@ -46,6 +54,7 @@ export function useMikrofonPegel(
   lies: () => Promise<number> = mikrofonPegel,
   jetzt: () => number = Date.now,
   stummErlaubt = false,
+  nurBisErstenTon = false,
 ): PegelStand {
   const [stand, setStand] = useState<PegelStand>(STILL);
   const stummRef = useRef(stummErlaubt);
@@ -55,7 +64,7 @@ export function useMikrofonPegel(
       setStand(STILL);
       return;
     }
-    const pruefe = neuerPegelwaechter(jetzt());
+    const pruefe = neuerPegelwaechter(jetzt(), KEIN_TON_SCHWELLE, KEIN_TON_NACH_MS, nurBisErstenTon);
     let lebt = true;
     const uhr = setInterval(() => {
       lies().then(
@@ -67,6 +76,6 @@ export function useMikrofonPegel(
       lebt = false;
       clearInterval(uhr);
     };
-  }, [aktiv, lies, jetzt]);
+  }, [aktiv, lies, jetzt, nurBisErstenTon]);
   return stand;
 }

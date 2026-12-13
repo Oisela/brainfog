@@ -412,9 +412,7 @@ impl Leser<'_> {
             '²' => "Quadrat",
             '³' => "hoch 3",
             '⟨' => {
-                if self.versuche_dirac_bra().ok()? {
-                    return Some(());
-                }
+                self.versuche_dirac_bra().ok()?;
                 return Some(());
             }
             '⟩' => return Some(()),

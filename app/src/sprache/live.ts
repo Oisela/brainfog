@@ -264,8 +264,6 @@ export function neuerLive(
   );
   let warte: ReturnType<typeof setTimeout> | null = null;
   let quittung: Promise<void> | null = null;
-  /** At most one filler per tutor turn, never two in quick succession (#1997). */
-  let quittiertFuerZug = false;
   let zuletzt = -1;
   const keineQuittung = () => {
     if (warte !== null) clearTimeout(warte);
@@ -273,8 +271,7 @@ export function neuerLive(
   };
   function quittiere() {
     warte = null;
-    if (quittiertFuerZug || quittung !== null) return;
-    quittiertFuerZug = true;
+    if (quittung !== null) return;
     // Never the same twice in a row.
     let i = Math.floor(Math.random() * (QUITTUNGEN.length - (zuletzt < 0 ? 0 : 1)));
     if (zuletzt >= 0 && i >= zuletzt) i++;
@@ -289,7 +286,6 @@ export function neuerLive(
   // The answer's first word ends the wait; one that comes during the acknowledgement plays right behind it.
   const sprecher: Sprecher = (satz, ende) => {
     keineQuittung();
-    quittiertFuerZug = false;
     return quittung ? quittung.then(() => stimme(satz, ende)) : stimme(satz, ende);
   };
 
@@ -308,7 +304,6 @@ export function neuerLive(
       angehalten = false;
       satzende = performance.now();
       keineQuittung();
-      quittiertFuerZug = false;
       if (chain && quittungAn() && quittung === null) {
         warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
       }
@@ -327,7 +322,6 @@ export function neuerLive(
 
   function beende(grund: LiveGrund, fehler: string | null = null) {
     keineQuittung();
-    quittiertFuerZug = false;
     wartendeFrage = null;
     zugAbo?.();
     zugAbo = null;

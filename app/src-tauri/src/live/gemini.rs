@@ -313,8 +313,7 @@ async fn conversation(
         )
     };
     let since = Local::now().fixed_offset();
-    // PA3 / #1997: only load the skills of the active Tutor view so Live context stays lean.
-    let skills = skills::waehle(&skills::fuer_lage(skills::lage(&vault, "tutor", false)));
+    let skills = skills::waehle(skills::FREI);
     let tools =
         TutorKasten::neu(vault.clone(), &skills, since).map_err(|_| GeminiEnde::Ausweichen)?;
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
@@ -764,8 +763,7 @@ mod tests {
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
         let brett = lern_core::bretter::anlegen(&vault, "Gemini Probe", None, None, None).unwrap();
-        // PA3 / #1997: only load the skills of the active Tutor view so Live context stays lean.
-        let skills = skills::waehle(&skills::fuer_lage(skills::lage(&vault, "tutor", false)));
+        let skills = skills::waehle(skills::FREI);
         let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
 
         let raw_call = format!(
@@ -869,8 +867,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
-        // PA3 / #1997: only load the skills of the active Tutor view so Live context stays lean.
-        let skills = skills::waehle(&skills::fuer_lage(skills::lage(&vault, "tutor", false)));
+        let skills = skills::waehle(skills::FREI);
         let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
         let mut receiver = FakeLeser {
             events: VecDeque::from([Err(TutorFehler::Ki(KiFehler::StimmeGrenze {
@@ -954,8 +951,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
-        // PA3 / #1997: only load the skills of the active Tutor view so Live context stays lean.
-        let skills = skills::waehle(&skills::fuer_lage(skills::lage(&vault, "tutor", false)));
+        let skills = skills::waehle(skills::FREI);
         let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
         let mut receiver = EinmalLeser(VecDeque::from([
             Live::Ton([0x00, 0x40].repeat(LIVE_AUS_RATE as usize)),
@@ -1052,8 +1048,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
-        // PA3 / #1997: only load the skills of the active Tutor view so Live context stays lean.
-        let skills = skills::waehle(&skills::fuer_lage(skills::lage(&vault, "tutor", false)));
+        let skills = skills::waehle(skills::FREI);
         let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let weiter = Arc::new(tokio::sync::Notify::new());

@@ -9,13 +9,15 @@ import "./sprache.css";
 export function MikrofonPegel({
   aktiv = true,
   stummErlaubt = false,
+  nurBisErstenTon = false,
   lies,
 }: {
   aktiv?: boolean;
   stummErlaubt?: boolean;
+  nurBisErstenTon?: boolean;
   lies?: () => Promise<number>;
 }) {
-  const { pegel, keinTon } = useMikrofonPegel(aktiv, lies, Date.now, stummErlaubt);
+  const { pegel, keinTon } = useMikrofonPegel(aktiv, lies, Date.now, stummErlaubt, nurBisErstenTon);
   if (!aktiv) return null;
   const prozent = Math.round(Math.min(1, pegel) * 100);
   return (
