@@ -164,6 +164,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const aktivesModell = (lauf?.art === "liest" ? lauf.modell : null) ?? modell?.modell ?? "";
   // While running, keep the active run's wish; once back in the form (e.g. after an error), edited options win (#1807).
   const wunschLos = lauf ? (gemerkt ?? wunsch) : wunsch;
+  const hatSchrittFehler = lauf?.art === "bereit" && zeilen.some((z) => z.stand === "fehler");
+  const theorieFehler = !lauf && !!fehler && theorie && /Theorie-Kacheln/i.test(fehler);
   const haupt =
     lauf?.art === "bereit"
       ? {
@@ -174,17 +176,17 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
+        : { text: theorieFehler ? "Theorie erneut bauen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
-  const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
+  const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
   // NO2b / #1807: report stalled preparations to the header error mark too, and wire Retry/Model switch.
   useEffect(() => {
     setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
   }, [haengt, aktivesModell, stilleSek]);
   useEffect(() => {
-    const hatFehler = !!fehler || haengt;
+    const hatFehler = !!fehler || haengt || hatSchrittFehler;
     lektionFenster.setzeWiederholen(schluessel, hatFehler && wunschLos ? () => { abbrechen(); void los(wunschLos); } : null);
     lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
   });
@@ -455,6 +457,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         {(lauf || fehler) && (
           <button type="button" className="lektion-abbrechen" disabled={lauf?.art === "go"} onClick={lauf?.art === "liest" ? abbrechen : zu}>
             Abbrechen
+          </button>
+        )}
+        {hatSchrittFehler && wunschLos && (
+          <button type="button" onClick={() => { abbrechen(); void los(wunschLos); }}>
+            Theorie erneut bauen
           </button>
         )}
         <button type="button" className="primaer" disabled={haupt.aus} onClick={haupt.tu}>

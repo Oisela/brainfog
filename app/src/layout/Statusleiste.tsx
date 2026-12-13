@@ -107,15 +107,22 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   return (
     <>
       {laeufe.map((lauf, i) => {
-        const teil = teilweise(lauf);
-        const art = lauf.art;
+        // LV1976: a preparation with a failed step (e.g. 0 theory tiles built) must never show green „ist bereit“.
+        const hatSchrittFehler = lauf.art === "bereit" && lauf.schritte.some((s) => s.stand === "fehler");
+        const art = hatSchrittFehler ? "fehler" : lauf.art;
+        const teil = !hatSchrittFehler && teilweise(lauf);
         const titel = `${lauf.was} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil
           ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`
-          : lauf.art === "laeuft" && messen.abgegeben(lauf.key)
+          : art === "laeuft" && messen.abgegeben(lauf.key)
             ? "passt die Kacheln an"
-            : LAUF_TEXT[lauf.art];
+            : LAUF_TEXT[art];
+        const fehlerText =
+          lauf.fehler ??
+          lauf.schritte.find((s) => s.stand === "fehler")?.text ??
+          "Die Vorbereitung ist fehlgeschlagen.";
+        const wiederholenText = /Theorie-Kacheln/i.test(fehlerText) ? "Theorie erneut bauen" : "Neu versuchen";
         const sichtbar = offen === lauf.key || nah === lauf.key;
         return (
           <span key={lauf.key} className="kopf-marke-platz">
@@ -149,10 +156,10 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               createPortal(
                 <div ref={offen === lauf.key ? feld : undefined} className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }} onMouseEnter={() => zeigeNah(lauf.key)} onMouseLeave={lassNah}>
                   <strong>{name}</strong>
-                  {lauf.art === "fehler" ? (
+                  {art === "fehler" ? (
                     <p className="kopf-plan-fehler" role="alert">
-                      {lauf.fehler ?? "Die Vorbereitung ist fehlgeschlagen."}
-                      {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(lauf.fehler ?? "") && (
+                      {fehlerText}
+                      {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehlerText) && (
                         <>
                           {" "}
                           <a className="verweis" href={hashFuer("verbindungen")} onClick={zu}>
@@ -181,7 +188,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       ))}
                     </ul>
                   )}
-                  {lauf.art === "bereit" && (
+                  {art === "bereit" && (
                     <>
                       <button
                         type="button"
@@ -224,7 +231,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       </div>
                     </>
                   )}
-                  {lauf.art === "fehler" && (
+                  {art === "fehler" && (
                     <>
                       <div className="kopf-plan-aktionen">
                         <button
@@ -235,7 +242,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                             if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
                           }}
                         >
-                          Neu versuchen
+                          {wiederholenText}
                         </button>
                         <button
                           type="button"
@@ -259,7 +266,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       </button>
                     </>
                   )}
-                  {lauf.art === "wartet" && (
+                  {art === "wartet" && (
                     <button
                       type="button"
                       className="primaer kopf-plan-los"
@@ -272,7 +279,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       Beantworten
                     </button>
                   )}
-                  {lauf.art !== "bereit" && lauf.art !== "fehler" && (
+                  {art !== "bereit" && art !== "fehler" && (
                     <button
                       type="button"
                       className="kopf-plan-ab"

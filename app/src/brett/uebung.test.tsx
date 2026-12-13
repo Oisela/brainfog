@@ -794,6 +794,20 @@ describe("Angaben und Hinweis der Übung bleiben sichtbar (0.7, Z3-A, test point
     const warnungen = [...document.querySelectorAll(".lektion-schritt-warnung")].map((n) => n.textContent);
     expect(warnungen.some((t) => t?.includes("Theorie-Kacheln fehlgeschlagen"))).toBe(true);
     expect(warnungen.some((t) => t?.includes("ohne vorbereitete Theorie-Kacheln"))).toBe(true);
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Theorie erneut bauen")).toBe(true);
+  });
+
+  it("LV1976: offers „Theorie erneut bauen“ when theory-first preparation fails with 0 tiles", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Blatt 5.pdf", gewaehlt: true }] });
+    befehle.tutor_uebung_vorbereiten = () =>
+      Promise.reject("Für „Erst Theorie“ konnten auch nach dem Nachbau keine Theorie-Kacheln erstellt werden. Bitte „Theorie erneut bauen“ versuchen.");
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", cortex: "T3", uebung: true, theorie: true }} />));
+    await act(async () => {});
+    const losKnopf = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Los")!;
+    await act(async () => losKnopf.click());
+    await act(async () => {});
+    expect(document.body.textContent).toContain("keine Theorie-Kacheln");
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Theorie erneut bauen")).toBe(true);
   });
 });
 

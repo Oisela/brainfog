@@ -236,6 +236,12 @@ pub fn planen(
     schreibe(vault, e, jetzt)
 }
 
+/// The tutor writes theory sections now (LV1976).
+pub fn schreiben(vault: &Vault, id: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
+    let e = json!({"art": SCHRITT, "vorbereitung": id, "schritt": Schritt::Schreiben});
+    schreibe(vault, zeile(e), jetzt)
+}
+
 /// The run ended: with what it gave, or with the sentence why not.
 pub fn ende(
     vault: &Vault,
@@ -416,10 +422,10 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
     let zeilen = schritte
         .iter()
         .map(|&sch| {
-            // #1852: never report „✓ Theorie geschrieben“ when Erst-Theorie built zero sections.
+            // #1852 / LV1976: never report „✓ Theorie geschrieben“ when Erst-Theorie built zero sections.
             let theorie_fehlt = l.was == Was::Uebung
                 && sch == Schritt::Schreiben
-                && art == Art::Bereit
+                && (art == Art::Bereit || (art == Art::Fehler && erreicht == Schritt::Schreiben))
                 && l.gebaut.is_empty();
             let stand = if theorie_fehlt {
                 SchrittStand::Fehler
@@ -654,6 +660,25 @@ mod tests {
             "expected clear failure text, got: {}",
             st.zeilen[2].text
         );
+    }
+
+    #[test]
+    fn schreiben_sets_theory_step_running_and_marks_failure_on_zero_tiles_error() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Uebung, json!({"theorie_zuerst": true}), "p1");
+        planen(&v, &id, Some("PLAN_LV1976"), um(1)).unwrap();
+        schreiben(&v, &id, um(2)).unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.zeilen[1].stand, SchrittStand::Fertig);
+        assert_eq!(st.zeilen[2].schritt, Schritt::Schreiben);
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Laeuft);
+        assert_eq!(st.zeilen[2].text, "Theorie vorbereiten");
+
+        ende(&v, &id, Err("Keine Theorie-Kacheln gebaut.".into()), um(3)).unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.art, Art::Fehler);
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Fehler);
+        assert!(st.zeilen[2].text.contains("keine Kachel gebaut"));
     }
 
     #[test]

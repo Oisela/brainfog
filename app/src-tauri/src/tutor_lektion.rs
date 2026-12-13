@@ -392,6 +392,12 @@ impl Lauf {
         }
     }
 
+    pub(crate) fn schreiben(&self, vault: &Vault) {
+        if let Some(id) = &self.0 {
+            let _ = vorbereitung::schreiben(vault, id, Local::now().fixed_offset());
+        }
+    }
+
     pub(crate) fn ende<T: Serialize>(&self, vault: &Vault, r: &Result<T, String>) {
         let Some(id) = &self.0 else { return };
         let ergebnis = match r {
