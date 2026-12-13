@@ -855,6 +855,38 @@ struct MeldenderKasten<'a> {
 /// When the first tile of a turn stood on the board, by the finished call or ahead of it (TW2).
 type ErsteKachel = std::sync::Mutex<Option<Instant>>;
 
+/// Minimum interval between stream heartbeat events sent to the frontend (LV1982).
+pub(crate) const LEBENSZEICHEN_ABSTAND: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Throttles stream heartbeat callbacks so bursts of thinking/tool-JSON chunks send at most one
+/// signal per `abstand`, while the first event resets silence immediately (LV1982).
+fn lebenszeichen_mit<F>(abstand: std::time::Duration, senden: F) -> lern_ki_http::Lebenszeichen
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    let letzter = std::sync::Mutex::new(None::<Instant>);
+    std::sync::Arc::new(move || {
+        let mut s = letzter.lock().unwrap_or_else(|e| e.into_inner());
+        let jetzt = Instant::now();
+        if s.is_none_or(|t| jetzt.duration_since(t) >= abstand) {
+            *s = Some(jetzt);
+            senden();
+        }
+    })
+}
+
+/// Sends a lightweight `TutorStueck { lebt: true }` at most every [`LEBENSZEICHEN_ABSTAND`] while
+/// SSE or CLI stream events arrive (LV1982).
+pub(crate) fn lebenszeichen_ueber_api(kanal: &Channel<TutorStueck>) -> lern_ki_http::Lebenszeichen {
+    let kanal = kanal.clone();
+    lebenszeichen_mit(LEBENSZEICHEN_ABSTAND, move || {
+        let _ = kanal.send(TutorStueck {
+            lebt: true,
+            ..TutorStueck::default()
+        });
+    })
+}
+
 /// Mitspielen over the API (TW2): each step of a `brett_block` call that is complete in the stream
 /// is checked and placed like the real call, written by nobody (`brett_vorschau`), and goes to the
 /// window, as over the subscription (`abo_motor`). The real call takes over when it is done; what it
@@ -1453,7 +1485,8 @@ async fn runde_frei(
         };
         let client = OpenAi::neu(&token, konfig)
             .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
+            .mit_verbindung(Some(v.id.clone()))
+            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(token);
         return api_frage(
             &client,
@@ -1485,7 +1518,8 @@ async fn runde_frei(
         };
         let client = OpenAi::neu(&key, konfig)
             .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
+            .mit_verbindung(Some(v.id.clone()))
+            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(key);
         return api_frage(
             &client,
@@ -1516,7 +1550,8 @@ async fn runde_frei(
         };
         let client = Gemini::neu(&key, konfig)
             .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
+            .mit_verbindung(Some(v.id.clone()))
+            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(key);
         return api_frage(
             &client,
@@ -1551,7 +1586,8 @@ async fn runde_frei(
             &vault,
             &kanal,
             std::sync::Arc::clone(&erste_kachel),
-        ));
+        ))
+        .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
     drop(key);
     api_frage(
         &client,
@@ -3373,5 +3409,24 @@ mod tests {
         // Calling without ID signals the foreground turn.
         frei_abbrechen_mit_vorbereitung(&t, None);
         assert!(rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn lebenszeichen_drosselt_auf_abstand() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let gesendet = std::sync::Arc::new(AtomicUsize::new(0));
+        let g = std::sync::Arc::clone(&gesendet);
+        let puls = lebenszeichen_mit(std::time::Duration::from_millis(40), move || {
+            g.fetch_add(1, Ordering::SeqCst);
+        });
+        // First event fires immediately, burst within interval is suppressed.
+        puls();
+        puls();
+        puls();
+        assert_eq!(gesendet.load(Ordering::SeqCst), 1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        puls();
+        puls();
+        assert_eq!(gesendet.load(Ordering::SeqCst), 2);
     }
 }

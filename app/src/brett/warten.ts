@@ -3,11 +3,11 @@
  * quiet, and from when that counts as stuck. Pure, so the thresholds are tested without a window.
  */
 
-/** Below this a quiet model is normal: thinking and tool calls take that long. */
-export const HAENGT_AB_S = 60;
+/** Below this a quiet model is normal: thinking and tool calls take that long (LV1982). */
+export const HAENGT_AB_S = 180;
 
 /**
- * Seconds of silence from which the window warns: 60 s, or twice the longest pause this run already
+ * Seconds of silence from which the window warns: 180 s, or twice the longest pause this run already
  * had and came back from, so a slow model that keeps answering is not called stuck.
  */
 export function haengtAb(laengstePauseMs: number): number {

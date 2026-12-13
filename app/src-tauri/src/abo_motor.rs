@@ -418,10 +418,10 @@ impl Strom {
         stueck(t);
     }
 
-    fn zeile(&mut self, zeile: &str, stueck: &mut dyn FnMut(&str)) -> Result<(), String> {
+    fn zeile(&mut self, zeile: &str, stueck: &mut dyn FnMut(&str)) -> Result<bool, String> {
         // Anything that is not one of its JSON lines is not ours to read.
         let Ok(v) = serde_json::from_str::<Value>(zeile) else {
-            return Ok(());
+            return Ok(false);
         };
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
@@ -527,7 +527,7 @@ impl Strom {
             }
             _ => {}
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -626,6 +626,28 @@ pub fn lauf(
 /// [`lauf`], and `vorab` gets what of a block being written can play already (0.8, S5); it says
 /// whether the app got it.
 pub fn lauf_mit(
+    befehl: Command,
+    eingabe: &str,
+    zustand: &AboState,
+    stille: Duration,
+    ansage: Option<lern_core::ki::Zuschnitt>,
+    stueck: &mut dyn FnMut(&str),
+    vorab: &mut dyn FnMut(String, Value) -> bool,
+) -> Result<Antwort, String> {
+    lauf_innen(
+        befehl,
+        eingabe,
+        zustand,
+        stille,
+        ansage,
+        stueck,
+        vorab,
+        &mut || {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lauf_innen(
     mut befehl: Command,
     eingabe: &str,
     zustand: &AboState,
@@ -633,6 +655,7 @@ pub fn lauf_mit(
     ansage: Option<lern_core::ki::Zuschnitt>,
     stueck: &mut dyn FnMut(&str),
     vorab: &mut dyn FnMut(String, Value) -> bool,
+    lebenszeichen: &mut dyn FnMut(),
 ) -> Result<Antwort, String> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut befehl, 0);
@@ -685,7 +708,10 @@ pub fn lauf_mit(
     loop {
         let fehler = match zeilen.recv_timeout(stille) {
             Ok(z) => match strom.zeile(&z, stueck) {
-                Ok(()) => {
+                Ok(ereignis) => {
+                    if ereignis {
+                        lebenszeichen();
+                    }
                     if let Some((id, v)) = strom.vorab.take() {
                         let n = v["block"]["schritte"].as_array().map_or(0, Vec::len);
                         if vorab(id, v) {
@@ -874,7 +900,9 @@ pub async fn frage(
                 ..TutorStueck::default()
             });
         };
-        lauf_mit(
+        let puls = crate::tutor_frei::lebenszeichen_ueber_api(&kanal);
+        let mut lebenszeichen = || puls();
+        lauf_innen(
             befehl,
             &eingabe,
             &zustand,
@@ -882,6 +910,7 @@ pub async fn frage(
             ansage,
             &mut stueck,
             &mut vorab,
+            &mut lebenszeichen,
         )
         .map(|a| nie_leer(a, &mut stueck))
     })
@@ -2273,5 +2302,33 @@ mod tests {
         assert_eq!(bloecke[2]["source"]["data"], "AAAA");
         assert_eq!(bloecke[3]["text"], "Notiz 2:");
         assert_eq!(bloecke[4]["source"]["data"], "BBBB");
+    }
+
+    #[test]
+    fn thinking_and_tool_json_lines_trigger_heartbeat_without_text() {
+        let s = Schein::neu(
+            &zeilen(&[
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "Denke..."}}}),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{\"x\":1}"}}}),
+                ergebnis(false, "fertig"),
+            ]),
+            "",
+        );
+        let mut gestreamt = String::new();
+        let mut pulse = 0usize;
+        let a = lauf_innen(
+            s.befehl(&[]),
+            "frage",
+            &AboState::default(),
+            Duration::from_secs(5),
+            None,
+            &mut |t| gestreamt.push_str(t),
+            &mut |_, _| false,
+            &mut || pulse += 1,
+        )
+        .unwrap();
+        assert_eq!(a.text, "fertig");
+        assert!(gestreamt.is_empty());
+        assert_eq!(pulse, 3);
     }
 }

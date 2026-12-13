@@ -366,4 +366,52 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("LV1982: shows silence warning calmly in header and pop-up (not red error) with Retry and Model switch", async () => {
+    let key = "";
+    const wiederholen = vi.fn();
+    const modellWechsel = vi.fn();
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      lektionFenster.melde({ was: "Übung", art: "laeuft" }, key, {
+        vid: "V-LV1982",
+        fertig: 1,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+          { text: "Aufgaben planen", stand: "laeuft" },
+        ],
+        fehler: null,
+        warnung: "Claude Opus 5.5 antwortet seit 185 s nicht.",
+      });
+      lektionFenster.setzeWiederholen(key, wiederholen);
+      lektionFenster.setzeModellWechsel(key, modellWechsel);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      // Calm running chip with warning indicator, never red "fehler".
+      expect(marke.getAttribute("data-art")).toBe("laeuft");
+      expect(marke.getAttribute("data-warnung")).toBe("ja");
+      expect(marke.getAttribute("aria-label")).not.toContain("fehlgeschlagen");
+      expect(marke.querySelector(".dreht")).not.toBeNull();
+      expect(marke.querySelector(".kopf-fehler")).toBeNull();
+
+      act(() => marke.click());
+      expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
+      const warn = document.body.querySelector(".kopf-plan-warnung");
+      expect(warn?.getAttribute("role")).toBe("status");
+      expect(warn?.textContent).toContain("Claude Opus 5.5 antwortet seit 185 s nicht.");
+
+      const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];
+      const neu = knoepfe.find((b) => b.textContent?.trim() === "Neu versuchen");
+      const modell = knoepfe.find((b) => b.textContent?.trim() === "Anderes Modell");
+      expect(neu).not.toBeUndefined();
+      expect(modell).not.toBeUndefined();
+      act(() => neu!.click());
+      expect(wiederholen).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });

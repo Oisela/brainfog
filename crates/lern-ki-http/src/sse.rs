@@ -126,11 +126,15 @@ pub struct Sammler {
     stop: Option<String>,
     fertig: bool,
     vorab: Option<Vorab>,
+    lebenszeichen: Option<Lebenszeichen>,
 }
 
 /// Mitspielen over the API (TW2): gets the ID of a `brett_block` call and its input as far as it
 /// has streamed, after each piece. The caller decides what of it can play already.
 pub type Vorab = std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// Heartbeat from an active stream (SSE event / thinking / tool JSON) while no visible text arrives (LV1982).
+pub type Lebenszeichen = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// The tool whose input streams piece by piece when [`Vorab`] is set (`eager_input_streaming`).
 pub const VORAB_WERKZEUG: &str = "brett_block";
@@ -145,12 +149,19 @@ impl Sammler {
             stop: None,
             fertig: false,
             vorab: None,
+            lebenszeichen: None,
         }
     }
 
     /// [`Sammler::neu`] that hands each piece of a `brett_block` input to `vorab`.
     pub fn mit_vorab(mut self, vorab: Option<Vorab>) -> Self {
         self.vorab = vorab;
+        self
+    }
+
+    /// Notifies `lebenszeichen` on each processed SSE event (thinking, tool JSON, pings, etc.).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: Option<Lebenszeichen>) -> Self {
+        self.lebenszeichen = lebenszeichen;
         self
     }
 
@@ -163,6 +174,9 @@ impl Sammler {
         self.sse.fuettern(bytes);
         while let Some((event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(event.as_deref(), &data, text)?;
+            if let Some(l) = &self.lebenszeichen {
+                l();
+            }
         }
         Ok(())
     }
@@ -428,5 +442,31 @@ mod vorab_tests {
         let b = mit.body(&anfrage);
         assert_eq!(b["tools"][1]["eager_input_streaming"], true);
         assert!(b["tools"][0].get("eager_input_streaming").is_none());
+    }
+
+    /// LV1982: thinking chunks, tool input deltas and pings fire the heartbeat hook without visible text.
+    #[test]
+    fn non_text_sse_events_fire_heartbeat_without_emitting_text() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let zaehler = Arc::new(AtomicUsize::new(0));
+        let z = Arc::clone(&zaehler);
+        let hook: Lebenszeichen = Arc::new(move || {
+            z.fetch_add(1, Ordering::SeqCst);
+        });
+        let mut s = Sammler::neu("claude-opus-5-5", 4096).mit_lebenszeichen(Some(hook));
+        let mut gestreamt = String::new();
+        for v in [
+            json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 3}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "Rechne nach..."}}),
+            json!({"type": "ping"}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": "erklaer_bauen"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"titel\":\"A\"}"}}),
+            json!({"type": "message_stop"}),
+        ] {
+            s.stueck(&zeile(v), &mut |t| gestreamt.push_str(t)).unwrap();
+        }
+        assert!(gestreamt.is_empty());
+        assert_eq!(zaehler.load(Ordering::SeqCst), 7);
     }
 }

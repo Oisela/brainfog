@@ -110,14 +110,17 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         // LV1976: a preparation with a failed step (e.g. 0 theory tiles built) must never show green „ist bereit“.
         const hatSchrittFehler = lauf.art === "bereit" && lauf.schritte.some((s) => s.stand === "fehler");
         const art = hatSchrittFehler ? "fehler" : lauf.art;
+        const hatWarnung = art === "laeuft" && !!lauf.warnung;
         const teil = !hatSchrittFehler && teilweise(lauf);
         const titel = `${lauf.was} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil
           ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`
-          : art === "laeuft" && messen.abgegeben(lauf.key)
-            ? "passt die Kacheln an"
-            : LAUF_TEXT[art];
+          : hatWarnung
+            ? "dauert länger"
+            : art === "laeuft" && messen.abgegeben(lauf.key)
+              ? "passt die Kacheln an"
+              : LAUF_TEXT[art];
         const fehlerText =
           lauf.fehler ??
           lauf.schritte.find((s) => s.stand === "fehler")?.text ??
@@ -131,6 +134,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               className="kopf-marke"
               data-key={lauf.key}
               data-art={art}
+              data-warnung={hatWarnung ? "ja" : undefined}
               aria-label={`${titel} ${wo}`}
               aria-expanded={sichtbar}
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
@@ -171,6 +175,11 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                   ) : (
                     <>
                       <p className="gedaempft">{wo}</p>
+                      {hatWarnung && (
+                        <p className="kopf-plan-warnung" role="status">
+                          {lauf.warnung}
+                        </p>
+                      )}
                       {messen.zusammenfassung(lauf.key) && (
                         <p className="kopf-plan-messen" role="status">
                           {messen.zusammenfassung(lauf.key)}
@@ -265,6 +274,28 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         Abbrechen
                       </button>
                     </>
+                  )}
+                  {hatWarnung && (
+                    <div className="kopf-plan-aktionen">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          zu();
+                          if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
+                        }}
+                      >
+                        Neu versuchen
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          zu();
+                          if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
+                        }}
+                      >
+                        Anderes Modell
+                      </button>
+                    </div>
                   )}
                   {art === "wartet" && (
                     <button
