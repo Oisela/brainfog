@@ -258,4 +258,26 @@ describe("AppletRahmen mit einer Tafel", () => {
     expect(schliessen).toHaveBeenCalledTimes(1);
     expect(tasten).toEqual([]);
   });
+
+  it("resets to laedt and invisible immediately on applet change and fires onBereit for the new applet", async () => {
+    const onBereit = vi.fn();
+    const post = vi.spyOn(rahmenFenster, "postMessage");
+    try {
+      await act(async () => root.render(<AppletRahmen applet={tafel} farbschema="hell" sperre onBereit={onBereit} />));
+      bereit();
+      expect(onBereit).toHaveBeenCalledTimes(1);
+      post.mockClear();
+
+      const zweite = { ...tafel, meta: { ...tafel.meta, key: "T-NEU" }, html: "<p>neu</p>" };
+      await act(async () => root.render(<AppletRahmen applet={zweite} farbschema="hell" sperre onBereit={onBereit} />));
+      expect(ziel.querySelector(".applet-rahmen")?.getAttribute("data-zustand")).toBe("laedt");
+      expect(ziel.querySelector(".applet-rahmen")?.getAttribute("data-sichtbar")).toBe("0");
+      expect(post.mock.calls.some(([n]) => (n as { typ?: string }).typ === "sperre")).toBe(false);
+
+      vomRahmen({ typ: "bereit", key: "T-NEU", version: 1, parameter: [], presets: [], messgroessen: [] });
+      expect(onBereit).toHaveBeenCalledTimes(2);
+    } finally {
+      post.mockRestore();
+    }
+  });
 });

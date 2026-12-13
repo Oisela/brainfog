@@ -174,4 +174,33 @@ describe("Eingang", () => {
     await klicke("Ablehnen");
     expect(wurzel.querySelectorAll("textarea")[0].value).toBe("Noch einer");
   });
+
+  it("does not submit via Ctrl+Enter when core statement is empty", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+    await tippe(0, "   ");
+    const feld = wurzel.querySelectorAll("textarea")[0];
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(a.bestaetigen).not.toHaveBeenCalled();
+  });
+
+  it("clears the undo banner when switching vaults", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+    await klicke("Bestätigen");
+    expect(wurzel.querySelector('[data-testid="eingang-schritt"]')).not.toBeNull();
+
+    const andererVault = { vault: { root: "/vault-2" } as VaultSummary, wechsle: () => {}, fehler: null };
+    await act(async () =>
+      root!.render(
+        <VaultContext.Provider value={andererVault}>
+          <Eingang api={a} />
+        </VaultContext.Provider>,
+      ),
+    );
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="eingang-schritt"]')).toBeNull();
+  });
 });

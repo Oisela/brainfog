@@ -156,4 +156,35 @@ describe("ThemaEinstufung", () => {
     await act(async () => knopf("Neu beginnen").click());
     expect(wurzel.textContent).toContain("Frage 1 von 3");
   });
+
+  it("retries loading on Neu beginnen after a load failure and ignores stale auswerten results", async () => {
+    const laden = vi.fn().mockRejectedValueOnce("Lesefehler").mockResolvedValueOnce(E);
+    let fertigeAuswertung!: (r: EinstufungsErgebnis) => void;
+    const auswerten = vi.fn(() => new Promise<EinstufungsErgebnis>((ok) => (fertigeAuswertung = ok)));
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(<ThemaEinstufung themaId="T" titel="Linsen" onLernpfad={() => {}} laden={laden} auswerten={auswerten} />),
+    );
+    expect(wurzel.querySelector("[role=alert]")?.textContent).toContain("Lesefehler");
+
+    await act(async () => knopf("Neu beginnen").click());
+    expect(laden).toHaveBeenCalledTimes(2);
+    expect(wurzel.textContent).toContain("Frage 1 von 3");
+
+    await act(async () => knopf("Antwort zeigen").click());
+    await act(async () => knopf("Gekonnt").click());
+    await act(async () => knopf("Überspringen").click());
+    await act(async () => knopf("Überspringen").click());
+    expect(wurzel.textContent).toContain("Wird ausgewertet");
+
+    // Topic switches before the old evaluation returns.
+    await act(async () =>
+      root!.render(<ThemaEinstufung themaId="T2" titel="Prismen" onLernpfad={() => {}} laden={async () => E} auswerten={auswerten} />),
+    );
+    await act(async () => fertigeAuswertung(R));
+    expect(wurzel.textContent).toContain("Frage 1 von 3");
+    expect(wurzel.textContent).not.toContain("Zuerst die Grundlagen");
+  });
 });

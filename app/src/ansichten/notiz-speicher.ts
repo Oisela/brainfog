@@ -19,9 +19,9 @@ export interface NotizSpeicher {
   offen(): boolean;
   /**
    * The file holds this text now, written outside the app: it counts as saved. Only while
-   * nothing is open or being written; false (and nothing changes) otherwise.
+   * nothing is open or being written unless `erzwingen` is set (conflict resolved to disk).
    */
-  uebernehmen(text: string): boolean;
+  uebernehmen(text: string, erzwingen?: boolean): boolean;
 }
 
 interface Optionen {
@@ -94,9 +94,11 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
       return pumpe();
     },
     offen: () => neu !== gespeichert,
-    uebernehmen(text) {
-      if (aktiv || uhr !== null || neu !== gespeichert) return false;
+    uebernehmen(text, erzwingen = false) {
+      if (!erzwingen && (aktiv || uhr !== null || neu !== gespeichert)) return false;
+      anhalten();
       neu = gespeichert = text;
+      if (erzwingen) onZustand("gespeichert");
       return true;
     },
   };
