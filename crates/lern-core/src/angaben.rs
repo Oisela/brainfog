@@ -388,12 +388,12 @@ mod tests {
     #[test]
     fn the_weighting_of_the_lernzentrale_reads_as_it_is() {
         let g = gewichtung(&fach(
-            "gewichtung:\n  halbwert: 3\n  uebung: 0.2\n  profs:\n    Hiesmayr: 0.25\n    Steinacker: 1\n    unbekannt: 0.1\n",
+            "gewichtung:\n  halbwert: 3\n  uebung: 0.2\n  profs:\n    Muster: 0.25\n    Beispiel: 1\n    unbekannt: 0.1\n",
         ));
         assert_eq!(g.halbwert, 3.0);
         assert_eq!(g.uebung, 0.2);
         assert_eq!(g.unbekannt, 0.1);
-        assert_eq!(g.profs.get("hiesmayr"), Some(&0.25));
+        assert_eq!(g.profs.get("muster"), Some(&0.25));
 
         let schlecht = gewichtung(&fach("gewichtung: {halbwert: 0, uebung: viel}\n"));
         assert_eq!(schlecht, Gewichtung::default());
@@ -438,10 +438,10 @@ mod tests {
     #[test]
     fn another_examiner_counts_little_and_named_weights_win() {
         let m = Massstab::aus_fach(
-            &fach("prof: Steinacker\ndatum: 2027-01-27\ngewichtung: {profs: {Hiesmayr: 0.1}}\n"),
+            &fach("prof: Beispiel\ndatum: 2027-01-27\ngewichtung: {profs: {Muster: 0.1}}\n"),
             tag("2026-01-01"),
         );
-        let e = m.einschaetzen(&pruefung("pruefung", Some("2027-01-27"), Some("Hiesmayr")));
+        let e = m.einschaetzen(&pruefung("pruefung", Some("2027-01-27"), Some("Muster")));
         assert_eq!(e.prof, ProfStand::Anderer);
         assert_eq!(e.gewicht, Some(0.1));
         let e = m.einschaetzen(&pruefung("pruefung", Some("2027-01-27"), Some("Mayer")));

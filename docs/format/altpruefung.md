@@ -21,7 +21,7 @@ formelsammlung: {modus: eigene, text: 'A4 handschriftlich, Taschenrechner'}
 gewichtung:
   halbwert: 2
   uebung: 0.5
-  profs: {Steinacker: 1, Hiesmayr: 0.4, unbekannt: 0.4}
+  profs: {Beispiel: 1, Muster: 0.4, unbekannt: 0.4}
 ```
 - **`prof`** ist der erste Prüfer. Mehrere Namen sind erlaubt (Liste oder `Beispiel, Muster`); verglichen wird je Name, Groß- und Kleinschreibung zählt nicht.
 - **`datum`** bleibt der erste Termin. **`termine`** sind die weiteren: eine Liste aus ISO-Daten oder `{datum, text}`, sortiert nach Datum, unlesbare Einträge entfallen. Gezählt wird (Tage bis zur Prüfung, Reihenfolge der Fächer, Zeitplan, `lage`, Stichtag) zum nächsten Termin aus `datum` und `termine`, der noch kommt; sind alle vorbei, zum letzten (`angaben::naechster_termin`, seit 0.8.10, #954). In der Datei ändert sich dadurch nichts.

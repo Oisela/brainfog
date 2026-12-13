@@ -330,7 +330,7 @@ export function BrettFlaeche({
       return setze((kam) => zumBlick(kam, k, true), gleitend);
     }
     // A played lesson lays tafel tiles without a step: the tile Hans speaks about now, not the
-    // whole board between two tiles (TA1, Alessio 4. 12.).
+    // whole board between two tiles (TA1).
     const gespielt = abspiel.tafel(stand.id);
     const kachel = gespielt ? elemente.find((e) => e.art === "tafel" && e.ziel === gespielt) : undefined;
     if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k, passeKachel);
