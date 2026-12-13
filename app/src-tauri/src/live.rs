@@ -413,7 +413,10 @@ where
     if lokal.is_some() {
         return true;
     }
-    let lade = lade_lokal.take().expect("called once");
+    let Some(lade) = lade_lokal.take() else {
+        ende.store(true, Ordering::SeqCst);
+        return false;
+    };
     let geladen = tauri::async_runtime::spawn_blocking(lade)
         .await
         .map_err(|e| e.to_string())
@@ -685,7 +688,7 @@ async fn hoere_scribe_mit<F, L>(
                                     )
                                     .await
                                     {
-                                        break;
+                                        break 'hoeren;
                                     }
                                 }
                             }
@@ -703,7 +706,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -751,7 +754,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -797,7 +800,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -807,7 +810,7 @@ async fn hoere_scribe_mit<F, L>(
                         Some(t) => (t, "scribe"),
                         None => {
                             if lokal.is_none() {
-                                break;
+                                break 'hoeren;
                             }
                             match erkenne_lokal(&mut lokal, ohr.rede()).await {
                                 Ok(t) => (t, "lokal"),
@@ -849,13 +852,13 @@ async fn hoere_scribe_mit<F, L>(
                         )
                         .await
                     {
-                        break;
+                        break 'hoeren;
                     }
                 }
                 OhrSchritt::Aus => {
                     melde(Meldung::Aus);
                     ende.store(true, Ordering::SeqCst);
-                    break;
+                    break 'hoeren;
                 }
                 OhrSchritt::Still => {}
             }
@@ -2668,6 +2671,50 @@ mod tests {
             m.contains(&Meldung::Gehoert {
                 text: "Von Scribe".into()
             }),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn scribe_fallback_failure_with_multiple_chunks_ends_cleanly_without_panic() {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: true,
+                tx,
+                teil: None,
+                fertig: String::new(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende.clone(),
+            Satz::default(),
+            vault,
+            Some(erste),
+            || Box::pin(async { Err(HttpFehler::KeineVerbindung("offline".into())) }),
+            || Err(LIVE_OHNE_MODELL.into()),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        assert!(ende.load(Ordering::SeqCst));
+        let m = sperre(&meldungen);
+        assert!(
+            m.iter()
+                .any(|x| matches!(x, Meldung::Fehler { text } if text == LIVE_OHNE_MODELL)),
             "{m:?}"
         );
     }
