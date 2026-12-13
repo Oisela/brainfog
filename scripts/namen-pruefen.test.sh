@@ -80,4 +80,22 @@ if WORTLISTE="$LISTE" "$SKRIPT" gibt-es-nicht "$LEER_KOPF" >/dev/null 2>&1; then
   echo "FEHLER 7b: ungültiger Verweis im PR-Modus gab 0 zurück"; exit 1
 fi
 
+# 8. German umlauts fold case-insensitively even under LC_ALL=C (content, filename, PR title).
+git rm -q -f privatpfad-leer.txt
+printf 'Hier steht ärgers Text\n' >umlaut.txt
+git add umlaut.txt
+git commit -q -m "Umlaut"
+UMLAUT_KOPF="$(git rev-parse HEAD)"
+if LC_ALL=C WORTLISTE="Ärger" "$SKRIPT" --alles >/dev/null 2>&1; then
+  echo "FEHLER 8a: Umlaut-Treffer unter LC_ALL=C nicht erkannt"; exit 1
+fi
+if LC_ALL=C WORTLISTE="Übung" PR_TITEL="über die übungen" "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 8b: Umlaut-Treffer im PR-Titel unter LC_ALL=C nicht erkannt"; exit 1
+fi
+
+# 9. Comment-only word list fails closed.
+if WORTLISTE=$'# nur kommentar\n  \n' "$SKRIPT" --alles >/dev/null 2>&1; then
+  echo "FEHLER 9: leere Wortliste gab 0 zurück"; exit 1
+fi
+
 echo "namen-pruefen: Selbsttest grün."

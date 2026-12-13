@@ -31,6 +31,8 @@ jobs:
       neu: ${{ steps.v.outputs.neu }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - id: v
         shell: bash
         run: |
@@ -82,6 +84,8 @@ jobs:
         run: |
           [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts gebaut, nichts hochgeladen."; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
         # CI1: apt hung 74 min once (8. 12.); the mirror is sometimes only slow
@@ -169,6 +173,8 @@ jobs:
       TAG: v${{ needs.pruefen.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bau-*

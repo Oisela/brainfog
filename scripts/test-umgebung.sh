@@ -27,7 +27,7 @@ ORT=${LERN_TEST_UMGEBUNG:-/mnt/daten/bau/test-umgebung}
 
 # Only a test vault may be used or deleted; anything else in that place stays as it is.
 nur_testvault() {
-  [ -z "$(ls -A "$1" 2>/dev/null)" ] || grep -q '"test": true' "$1/vault.json" 2>/dev/null \
+  [ -z "$(ls -A "$1" 2>/dev/null)" ] || grep -qE '"test"[[:space:]]*:[[:space:]]*true' "$1/vault.json" 2>/dev/null \
     || { echo "$1 ist kein Test-Vault, Abbruch." >&2; return 2; }
 }
 
@@ -69,6 +69,8 @@ selbsttest() {
   nur_testvault "$t/fehlt" && nur_testvault "$t" || { echo "Selbsttest: leerer Ordner abgelehnt" >&2; return 1; }
   echo '{"test": true}' >"$t/vault.json"
   nur_testvault "$t" || { echo "Selbsttest: Test-Vault abgelehnt" >&2; return 1; }
+  echo '{"test":true}' >"$t/vault.json"
+  nur_testvault "$t" || { echo "Selbsttest: kompakter Test-Vault abgelehnt" >&2; return 1; }
   echo '{"id": "x"}' >"$t/vault.json"
   ! nur_testvault "$t" 2>/dev/null || { echo "Selbsttest: echter Vault angenommen" >&2; return 1; }
   mkdir -p "$t/ort/xdg" "$t/ort/vault"
@@ -119,8 +121,12 @@ lern() { cargo run -q -p lern-cli --bin lern -- "$@"; }
 # An environment from before 0.5 keeps its vault and only gets the Datei-Vaults.
 [ -e "$ORT/vault-a" ] || lern testvault-dateien "$ORT" --vault "$ORT/vault"
 # Test sync commands in place of Google Drive: one brings a file into Vault A, one fails.
-printf '#!/bin/sh\n# Brings "Blatt 5.pdf" into Vault A once, as Google Drive would.\n[ -e "%s" ] || cp "%s" "%s"\n' \
-  "$ORT/vault-a/00_Inbox/Blatt 5.pdf" "$ORT/neu/Blatt 5.pdf" "$ORT/vault-a/00_Inbox/" >"$ORT/abgleich-ok.sh"
+cat <<'EOF' >"$ORT/abgleich-ok.sh"
+#!/bin/sh
+# Brings "Blatt 5.pdf" into Vault A once, as Google Drive would.
+DIR="$(dirname "$0")"
+[ -e "$DIR/vault-a/00_Inbox/Blatt 5.pdf" ] || cp "$DIR/neu/Blatt 5.pdf" "$DIR/vault-a/00_Inbox/"
+EOF
 printf '#!/bin/sh\necho "Google Drive nicht erreichbar (Test)" >&2\nexit 1\n' >"$ORT/abgleich-fehler.sh"
 chmod +x "$ORT/abgleich-ok.sh" "$ORT/abgleich-fehler.sh"
 # The memory syncs over Git; a local bare remote next to each vault keeps that step green.

@@ -6,7 +6,7 @@
 //   node scripts/latest-json.mjs <ziel.json> <version> <notizen> <schluessel,…> <url> <sig-datei> [<bestehend.json>]
 //
 // <schluessel> are the updater targets, e.g. "linux-x86_64,linux-x86_64-appimage".
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** Pure: `bestehend` is the parsed old manifest or null. */
@@ -18,7 +18,16 @@ export function zusammenfuehren(bestehend, { version, notes, schluessel, url, si
   return { version, notes: alt?.notes ?? notes, pub_date: pubDate, platforms: sortiert };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function istDirektaufruf() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (istDirektaufruf()) {
   const [ziel, version, notes, schluessel, url, sigDatei, alt] = process.argv.slice(2);
   if (!sigDatei) {
     console.error("Aufruf: node scripts/latest-json.mjs <ziel.json> <version> <notizen> <schluessel,…> <url> <sig-datei> [<bestehend.json>]");

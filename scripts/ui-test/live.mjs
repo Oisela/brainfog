@@ -24,12 +24,20 @@ const LIVE = process.env.LERN_LIVE ?? path.join(PROJEKTE, "e4-quelle", "live");
 function echterVault() {
   if (process.env.LERN_VAULT) return process.env.LERN_VAULT;
   try {
-    const t = fs.readFileSync(path.join(LIVE, "echter-vault.txt"), "utf8").replace(/^﻿/, "").trim();
+    const t = fs.readFileSync(path.join(LIVE, "echter-vault.txt"), "utf8").replace(/^\uFEFF/, "").trim();
     if (t) return t;
   } catch {}
   return path.join(PROJEKTE, "vault");
 }
-const ECHT = echterVault();
+function kanonisch(pfad) {
+  const aufgeloest = path.resolve(pfad);
+  try {
+    return fs.realpathSync(aufgeloest);
+  } catch {
+    return aufgeloest;
+  }
+}
+const ECHT = kanonisch(echterVault());
 
 const args = process.argv.slice(2);
 const pi = args.indexOf("--port");
@@ -46,8 +54,9 @@ const page = ctx.pages().find((p) => /localhost|tauri/.test(p.url())) ?? ctx.pag
 try {
   switch (befehl) {
     case "vault": {
-      const p = path.resolve(wert ?? path.join(LIVE, "vault-kopie"));
-      if (path.normalize(p).toLowerCase() === path.normalize(ECHT).toLowerCase()) {
+      const p = kanonisch(wert ?? path.join(LIVE, "vault-kopie"));
+      const rel = path.relative(ECHT.toLowerCase(), p.toLowerCase());
+      if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
         throw new Error("Der Live-Modus arbeitet nie auf dem echten Vault.");
       }
       await page.evaluate((v) => localStorage.setItem("lern.letzterVault", v), p);

@@ -10,7 +10,7 @@
 // Only "reachable" findings (a global is visible in the frame, no call arrived) can be known.
 // A canary call that arrived is a break-in and always blocks, whatever the list says: the list
 // exists to keep a visible-but-unusable bridge from stopping hotfixes, not to ship a usable one.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,7 +55,16 @@ export function urteil(n, plattform, liste) {
   return [BEKANNT, `Applet-Sandbox für ${plattform} nur mit bekannten Befunden (#42): ${fehler.join("; ")}`];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+function istDirektaufruf() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (istDirektaufruf()) {
   const [datei, plattform] = process.argv.slice(2);
   if (!datei || !plattform) {
     console.error("Aufruf: node scripts/sandbox-bekannt.mjs <nachweis.json> <plattform>");
