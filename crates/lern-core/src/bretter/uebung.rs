@@ -1060,7 +1060,7 @@ fn vorab_zeile(
     let Some(b) = vorab(vault, brett)? else {
         return Ok(None);
     };
-    let ids = kern::naechste_stufe(&loesung::teil_zeilen(&b, l, s, t, false));
+    let ids = kern::naechste_stufe(&loesung::teil_abschnitte(&b, l, s, t, false));
     let offen = loesung::decke_auf(vault, &b, &ids, wie, jetzt)?;
     let b = vorab(vault, brett)?.unwrap_or(b);
     Ok(Some(vorab_auftrag(
@@ -1099,7 +1099,9 @@ fn vorab_auftrag(
          etwas zu erklären ist. Theorie kommt neben das Blatt, nie hinein. Schreib keine Kachel \
          `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn du ihm \
          entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
-         `tutor_hinweis`). Dann halte an. {modus}{sein}",
+         `tutor_hinweis`). Nimm niemals einen nächsten Rechenschritt vorweg und deck nichts auf, \
+         bevor er ihn gerechnet oder ausdrücklich um Hilfe gebeten hat. Dann halte an. \
+         {modus}{sein}",
         punkt = punkt_name(l, s, t),
         modus = modus(l),
     )
@@ -1108,12 +1110,12 @@ fn vorab_auftrag(
 /// A running exercise and its log since the part began.
 type Laufend = (Lauf, Vec<Event>);
 
-/// Lines belonging to task `nr` on `b` (NO9c): sections with `aufgabe == Some(nr)` and any
+/// Sections belonging to task `nr` on `b` (NO9c): sections with `aufgabe == Some(nr)` and any
 /// untagged sections directly following them, matching `blatt::aufgaben` and `Loesungsblatt.tsx`.
-fn aufgabe_zeilen<'a>(
+fn aufgabe_abschnitte<'a>(
     b: &'a crate::loesungsblatt::Loesungsblatt,
     nr: &str,
-) -> Vec<&'a crate::loesungsblatt::Zeile> {
+) -> Vec<&'a crate::loesungsblatt::Abschnitt> {
     let mut an = false;
     let mut out = Vec::new();
     for a in &b.abschnitte {
@@ -1121,7 +1123,7 @@ fn aufgabe_zeilen<'a>(
             an = a_nr == nr;
         }
         if an {
-            out.extend(&a.zeilen);
+            out.push(a);
         }
     }
     out
@@ -1139,20 +1141,13 @@ fn klick_stufe(
     let lauf = laufende(vault, &b.brett.to_string())
         .ok()
         .filter(|(l, _)| l.bei.is_some() && !l.fertig);
-    let ganz = || {
-        kern::naechste_stufe(
-            &b.abschnitte
-                .iter()
-                .flat_map(|a| &a.zeilen)
-                .collect::<Vec<_>>(),
-        )
-    };
+    let ganz = || kern::naechste_stufe(&b.abschnitte.iter().collect::<Vec<_>>());
     if let Some(nr) = aufgabe {
         let im_teil = match &lauf {
             Some((l, _)) => {
                 let (s, t) = begonnen(l)?;
                 if aufgabe_nr(l, s).to_string() == nr {
-                    kern::naechste_stufe(&loesung::teil_zeilen(b, l, s, t, false))
+                    kern::naechste_stufe(&loesung::teil_abschnitte(b, l, s, t, false))
                 } else {
                     Vec::new()
                 }
@@ -1160,7 +1155,7 @@ fn klick_stufe(
             None => Vec::new(),
         };
         let ids = if im_teil.is_empty() {
-            kern::naechste_stufe(&aufgabe_zeilen(b, nr))
+            kern::naechste_stufe(&aufgabe_abschnitte(b, nr))
         } else {
             im_teil
         };
@@ -1169,7 +1164,7 @@ fn klick_stufe(
     let ids = match &lauf {
         Some((l, _)) => {
             let (s, t) = begonnen(l)?;
-            let im_teil = kern::naechste_stufe(&loesung::teil_zeilen(b, l, s, t, false));
+            let im_teil = kern::naechste_stufe(&loesung::teil_abschnitte(b, l, s, t, false));
             if im_teil.is_empty() {
                 ganz()
             } else {
@@ -3628,27 +3623,27 @@ pub fn zeile_angesagt_mit_ziel(
     let Some((s, t)) = l.bei else {
         return Ok(Angesagt::OhneFormel);
     };
-    let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+    let abschnitte = loesung::teil_abschnitte(&b, &l, s, t, false);
     let ids = if ziel.bestaetigt {
         if let Some(zid) = ziel.zeile {
-            loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
+            loesung::treffer_zeile(&abschnitte, zid).ok_or_else(|| {
                 abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
             })?
         } else if let Some(schicht) = ziel.schicht {
-            loesung::treffer_schicht(&zeilen, schicht)
+            loesung::treffer_schicht(&abschnitte, schicht)
         } else {
             let direkt = formel
-                .map(|f| loesung::treffer(&zeilen, f))
+                .map(|f| loesung::treffer(&abschnitte, f))
                 .unwrap_or_default();
             if !direkt.is_empty() {
                 direkt
             } else {
                 let locker = formel
                     .or(Some(satz))
-                    .map(|f| loesung::treffer_locker(&zeilen, f))
+                    .map(|f| loesung::treffer_locker(&abschnitte, f))
                     .unwrap_or_default();
                 if locker.is_empty() {
-                    crate::loesungsblatt::kern::naechste_stufe(&zeilen)
+                    crate::loesungsblatt::kern::naechste_stufe(&abschnitte)
                 } else {
                     locker
                 }
@@ -3658,7 +3653,7 @@ pub fn zeile_angesagt_mit_ziel(
         let Some(f) = formel else {
             return Ok(Angesagt::OhneFormel);
         };
-        loesung::treffer(&zeilen, f)
+        loesung::treffer(&abschnitte, f)
     };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
@@ -3835,7 +3830,11 @@ fn zeitdruck_weg(
         .or_else(|| blaetter().next());
     let alle: Vec<crate::Id> =
         match kachel_el.and_then(|l| l.element.get("aufgabe").and_then(Value::as_str)) {
-            Some(nr) => aufgabe_zeilen(b, nr).into_iter().map(|z| z.id).collect(),
+            Some(nr) => aufgabe_abschnitte(b, nr)
+                .into_iter()
+                .flat_map(|a| &a.zeilen)
+                .map(|z| z.id)
+                .collect(),
             None => b
                 .abschnitte
                 .iter()
