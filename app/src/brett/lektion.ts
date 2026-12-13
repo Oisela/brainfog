@@ -45,18 +45,20 @@ export interface ProbeBitte {
   t: string;
 }
 
-/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1) and `modell` the running model (T6p). */
+/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1), `modell` the running model (T6p) and `lebt` a stream heartbeat (LV1982). */
 export function kanal(
   stueck: (text: string) => void,
   gelesen?: (zeile: string) => void,
   aktion?: (text: string) => void,
   modell?: (name: string) => void,
+  lebt?: () => void,
 ) {
-  const k = new Channel<{ text: string; gelesen?: string; vorschau?: Vorschau; aktion?: string; modell?: string }>();
+  const k = new Channel<{ text: string; gelesen?: string; vorschau?: Vorschau; aktion?: string; modell?: string; lebt?: boolean }>();
   k.onmessage = (m) => {
     if (m.gelesen !== undefined) gelesen?.(m.gelesen);
     else if (m.aktion !== undefined) aktion?.(m.aktion);
     else if (m.modell !== undefined) modell?.(m.modell);
+    else if (m.lebt) lebt?.();
     else stueckOderVorschau(m, stueck);
   };
   return k;
@@ -77,11 +79,12 @@ export const lektionApi = {
     vorbereitung?: string,
     modell?: LektionModell | null,
     aktivesModell?: (name: string) => void,
+    lebt?: () => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, gelesen, aktion, aktivesModell),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell, lebt),
       rueckfrage: null,
       vorbereitung: vorbereitung ?? null,
       // MW1: his pick for this one lesson; without it the core takes the preparation default.
@@ -243,8 +246,10 @@ interface Eintrag {
   abschnitte: Abschnitte | null;
   /** The steps of the run as the core counts them, for the small field under its mark (NO2). */
   schritte: KopfSchritt[];
-  /** Reason shown in the error mark's small field when a preparation failed or stalled (NO2b). */
+  /** Reason shown in the error mark's small field when a preparation failed (NO2b). */
   fehler: string | null;
+  /** Calm wait-time hint while a preparation is still running (LV1982). */
+  warnung: string | null;
 }
 
 /** One step of a preparation as the header lists it (NO2): its text and where it stands. */
@@ -262,6 +267,7 @@ export interface LaufAnzeige extends FensterLauf {
   abschnitte: Abschnitte | null;
   schritte: KopfSchritt[];
   fehler: string | null;
+  warnung: string | null;
 }
 
 let eintraege: Eintrag[] = [];
@@ -271,7 +277,7 @@ let laufAnzeigen: LaufAnzeige[] = [];
 let fensterZaehler = 0;
 const fensterHoerer = new Set<() => void>();
 const fensterMelde = () => {
-  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, schritte: e.schritte, fehler: e.fehler, klein: e.klein }] : []));
+  const neu = eintraege.flatMap((e) => (e.lauf ? [{ ...e.lauf, key: e.key, fertig: e.fertig, gesamt: e.gesamt, abschnitte: e.abschnitte, schritte: e.schritte, fehler: e.fehler, warnung: e.warnung, klein: e.klein }] : []));
   const gleich = neu.length === laufAnzeigen.length && neu.every((n, i) => JSON.stringify(n) === JSON.stringify(laufAnzeigen[i]));
   if (!gleich) laufAnzeigen = neu;
   for (const l of fensterHoerer) l();
@@ -316,7 +322,7 @@ export const lektionFenster = {
     const key = `fenster-${++fensterZaehler}`;
     eintraege = [
       ...eintraege.filter((e) => e.lauf || e.wo.wieder).map((e) => ({ ...e, klein: true })),
-      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null, schritte: [], fehler: null },
+      { key, wo, klein: false, lauf: null, vid: wo.wieder?.id ?? null, fertig: 0, gesamt: 0, abschnitte: null, schritte: [], fehler: null, warnung: null },
     ];
     aktuell = key;
     liste();
@@ -397,7 +403,7 @@ export const lektionFenster = {
     fn();
     return true;
   },
-  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number; schritte?: KopfSchritt[]; fehler?: string | null }) {
+  melde(lauf: FensterLauf | null, key?: string, fortschritt?: { vid: string | null; fertig: number; gesamt: number; schritte?: KopfSchritt[]; fehler?: string | null; warnung?: string | null }) {
     aenderung(key, (e) => {
       e.lauf = lauf;
       if (fortschritt) Object.assign(e, fortschritt);

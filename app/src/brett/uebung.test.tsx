@@ -363,7 +363,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(lektionFenster.zustand()).toBeNull();
   });
 
-  it("marks a stalled exercise preparation as error in the header and wires Retry (#1807)", async () => {
+  it("reports a stalled exercise preparation calmly as warning (not red error) after 180 s and wires Retry (#1807, LV1982)", async () => {
     vi.useFakeTimers();
     try {
       befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
@@ -372,13 +372,20 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
       await act(async () => root.render(<StartFenster />));
       await klick("Los");
-      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft" });
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft", fehler: null, warnung: null });
+
+      // 74 s of thinking must not trigger any warning or error.
+      await act(async () => {
+        vi.advanceTimersByTime(74_000);
+      });
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft", fehler: null, warnung: null });
 
       await act(async () => {
-        vi.advanceTimersByTime(61_000);
+        vi.advanceTimersByTime(107_000);
       });
-      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "fehler" });
-      expect(lektionFenster.laeufe()[0].fehler).toContain("antwortet seit");
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Übung", art: "laeuft", fehler: null });
+      expect(lektionFenster.laeufe()[0].warnung).toContain("antwortet seit");
+      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("antwortet seit");
       expect(lektionFenster.nochmal(key)).toBe(true);
       expect(aufrufe("tutor_uebung_vorbereiten")).toHaveLength(2);
     } finally {

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
+import { HAENGT_AB_S, haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
 
 describe("Statuszeile der Vorbereitung (T6j)", () => {
-  it("warnt ab 60 s, bei einem langsamen Modell erst ab der doppelten längsten Pause", () => {
-    expect(haengtAb(0)).toBe(60);
-    expect(haengtAb(25_000)).toBe(60);
-    expect(haengtAb(45_000)).toBe(90);
+  it("warnt ab 180 s, bei einem langsamen Modell erst ab der doppelten längsten Pause", () => {
+    expect(HAENGT_AB_S).toBe(180);
+    expect(haengtAb(0)).toBe(180);
+    expect(haengtAb(74_000)).toBe(180);
+    expect(haengtAb(100_000)).toBe(200);
   });
 
   it("merkt sich die längste Pause", () => {

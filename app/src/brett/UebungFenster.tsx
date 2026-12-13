@@ -93,7 +93,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
-    { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m) },
+    { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m, l) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
     "Übung",
     wo.wieder,
     schluessel,
@@ -426,6 +426,26 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                     modell: modellKurz(aktivesModell),
                   })}
                 </p>
+              )}
+              {lauf.art === "liest" && haengt && (
+                <div className="lektion-haengt" role="status">
+                  <p>
+                    {modellKurz(aktivesModell)} antwortet seit {stilleSek} s nicht. Läuft noch weiter – du kannst abwarten, es neu versuchen oder ein anderes Modell nehmen.
+                  </p>
+                  <div className="lektion-haengt-knoepfe">
+                    {wunschLos && (
+                      <button type="button" onClick={() => { abbrechen(); void los(wunschLos); }}>
+                        Neu versuchen
+                      </button>
+                    )}
+                    <button type="button" onClick={() => { abbrechen(); setFehler(null); }}>
+                      Anderes Modell
+                    </button>
+                    <button type="button" onClick={abbrechen}>
+                      Abbrechen
+                    </button>
+                  </div>
+                </div>
               )}
               {v?.antwort?.warnungen?.map((w) => (
                 <p key={w} className="gedaempft" role="status">

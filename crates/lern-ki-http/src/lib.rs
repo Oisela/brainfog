@@ -96,7 +96,7 @@ pub use schreiben::{
     SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
     SCHREIBEN_WOERTER_MAX_TOKENS,
 };
-pub use sse::{Sammler, Vorab};
+pub use sse::{Lebenszeichen, Sammler, Vorab};
 pub use sync_transport::{
     sigv4_signieren, Geheimnis, S3Konfig, S3Speicher, SigV4Signatur, SyncTransportFehler,
     WebDavAuth, WebDavKonfig, WebDavSpeicher, STANDARD_S3_REGION,
@@ -257,6 +257,7 @@ pub struct Client {
     api_key: String,
     verbindung: Option<String>,
     vorab: Option<sse::Vorab>,
+    lebenszeichen: Option<sse::Lebenszeichen>,
 }
 
 /// Never prints the key.
@@ -280,6 +281,7 @@ impl Client {
             api_key: api_key.to_string(),
             verbindung: None,
             vorab: None,
+            lebenszeichen: None,
         })
     }
 
@@ -293,6 +295,12 @@ impl Client {
     /// (`eager_input_streaming`), and each piece goes to `vorab`.
     pub fn mit_vorab(mut self, vorab: sse::Vorab) -> Self {
         self.vorab = Some(vorab);
+        self
+    }
+
+    /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: sse::Lebenszeichen) -> Self {
+        self.lebenszeichen = Some(lebenszeichen);
         self
     }
 
@@ -375,8 +383,9 @@ impl Client {
             .map_err(netzfehler)?;
 
         let antwort = nur_ok(antwort).await?;
-        let mut sammler =
-            Sammler::neu(&self.konfig.modell, self.konfig.max_tokens).mit_vorab(self.vorab.clone());
+        let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens)
+            .mit_vorab(self.vorab.clone())
+            .mit_lebenszeichen(self.lebenszeichen.clone());
         let mut antwort = antwort;
         loop {
             match antwort.chunk().await {

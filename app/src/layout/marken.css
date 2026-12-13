@@ -28,6 +28,10 @@
   border-color: var(--bad);
   color: var(--bad);
 }
+.kopf-marke[data-warnung="ja"] {
+  border-color: var(--status-hilfe);
+  color: var(--status-hilfe);
+}
 /* Only the small sign moves; the mark and its name stay still (8. 12.). */
 .kopf-ruft,
 .kopf-fehler {
@@ -101,6 +105,9 @@
 }
 .kopf-plan-fehler {
   color: var(--bad);
+}
+.kopf-plan-warnung {
+  color: var(--status-hilfe);
 }
 .kopf-plan-messen {
   margin: var(--s1) 0 0;

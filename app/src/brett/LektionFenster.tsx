@@ -199,6 +199,7 @@ export interface Vorbereiter<W> {
     aktion?: (text: string) => void,
     vorbereitung?: string,
     aktivesModell?: (name: string) => void,
+    lebt?: () => void,
   ) => Promise<LektionVorbereitet>;
   go: (
     wunsch: W,
@@ -249,26 +250,24 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
   const klein = useSyncExternalStore(lektionFenster.abonniere, () => lektionFenster.klein(schluessel));
   // NO7: while its check questions are open the run needs him („braucht dich“, „Beantworten“).
   const fragt = useSyncExternalStore(messen.abonniere, () => !!schluessel && messen.wartet(schluessel));
-  // NO2b: failed or stalled preparations blink red in the header mark instead of popping open.
-  const fehlerGrund = fehler ?? (lauf?.art === "liest" ? warnung : null);
+  // LV1982: a silence warning while still running stays calm ("laeuft" + warnung), never red "fehler".
+  const laufWarnung = lauf?.art === "liest" ? warnung : null;
   const stand = lauf?.art === "bereit"
     ? "bereit"
-    : lauf?.art === "liest" && warnung
-      ? "fehler"
-      : lauf && fragt
-        ? "wartet"
-        : lauf
-          ? "laeuft"
-          : fehler
-            ? "fehler"
-            : klein
-              ? "wartet"
-              : null;
+    : lauf && fragt
+      ? "wartet"
+      : lauf
+        ? "laeuft"
+        : fehler
+          ? "fehler"
+          : klein
+            ? "wartet"
+            : null;
   // VH2: the header lists every run with its ID and how far its steps are.
   const fertig = zeilen.filter((z) => z.stand === "fertig").length;
   useEffect(
-    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length, schritte: zeilen.map(({ text, stand }) => ({ text, stand })), fehler: fehlerGrund }),
-    [stand, was, schluessel, fertig, zeilen, lauf, fehlerGrund],
+    () => lektionFenster.melde(stand && { was, art: stand }, schluessel, { vid: id.current, fertig, gesamt: zeilen.length, schritte: zeilen.map(({ text, stand }) => ({ text, stand })), fehler, warnung: laufWarnung }),
+    [stand, was, schluessel, fertig, zeilen, lauf, fehler, laufWarnung],
   );
   const begonnen = useRef(false);
   const laufRef = useRef(lauf);
@@ -459,6 +458,17 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                 }
               : l,
           ),
+        () =>
+          aktuell() &&
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  letzteAktivitaet: Date.now(),
+                  pause: pauseNach(l, Date.now()),
+                }
+              : l,
+          ),
       ));
       laufSpeicher.weg(neu);
       if (!aktuell()) return;
@@ -553,7 +563,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const [modell, setModell] = useState<LektionModell | null>(null);
   const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt } =
     useVorbereiten<LektionWunsch>(
-      { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m) },
+      { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m, l) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
       "Lektion",
       wo.wieder,
       schluessel,
@@ -1112,8 +1122,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                         })}
                       </p>
                       {haengt && (
-                        // Yellow, a warning: nothing broke yet, it may still come (T6j). Errors stay red below.
-                        <div className="lektion-haengt" role="alert">
+                        // Yellow, a warning: nothing broke yet, it may still come (T6j, LV1982). Errors stay red below.
+                        <div className="lektion-haengt" role="status">
                           <p>
                             {modellKurz(aktivesModell)} antwortet seit {stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.
                           </p>

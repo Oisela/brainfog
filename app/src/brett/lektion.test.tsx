@@ -879,10 +879,16 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       expect(document.body.textContent).not.toContain("Anderes Modell");
 
       await act(async () => {
-        vi.advanceTimersByTime(55_000);
+        vi.advanceTimersByTime(70_000);
       });
-      expect(document.body.textContent).toContain("wartet seit 60 s auf Claude Opus 5.5");
-      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Opus 5.5 antwortet seit 60 s nicht.");
+      // LV1982: 75 s of silence (thinking/tool-JSON) must not warn yet.
+      expect(document.querySelector(".lektion-haengt")).toBeNull();
+
+      await act(async () => {
+        vi.advanceTimersByTime(105_000);
+      });
+      expect(document.body.textContent).toContain("wartet seit 180 s auf Claude Opus 5.5");
+      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Opus 5.5 antwortet seit 180 s nicht.");
 
       await klick("Abbrechen");
       expect(aufrufe("tutor_vorbereitung_weg").length).toBeGreaterThanOrEqual(1);
@@ -892,14 +898,14 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await klick("Los");
       const vorher = aufrufe("tutor_lektion_vorbereiten").length;
       await act(async () => {
-        vi.advanceTimersByTime(60_000);
+        vi.advanceTimersByTime(180_000);
       });
       await klick("Neu versuchen");
       expect(aufrufe("tutor_lektion_vorbereiten").length).toBe(vorher + 1);
 
       // „Anderes Modell“ stops it and shows the single-sheet form with the model choice.
       await act(async () => {
-        vi.advanceTimersByTime(60_000);
+        vi.advanceTimersByTime(180_000);
       });
       await klick("Anderes Modell");
       expect(document.body.textContent).toContain("Modell");
@@ -909,7 +915,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     }
   });
 
-  it("reports a 60s timeout while minimized on the header error mark without popping up (NO2b)", async () => {
+  it("reports a 180s silence warning while minimized calmly without red error state (NO2b, LV1982)", async () => {
     vi.useFakeTimers();
     try {
       const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
@@ -924,12 +930,45 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await klick("Minimieren");
       expect(lektionFenster.klein()).toBe(true);
       await act(async () => {
-        vi.advanceTimersByTime(60_000);
+        vi.advanceTimersByTime(74_000);
       });
-      // Stays minimized; header mark reports error with timeout reason.
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "laeuft", fehler: null, warnung: null });
+      await act(async () => {
+        vi.advanceTimersByTime(106_000);
+      });
+      // Stays minimized; header mark stays running with a calm warning, NOT red "fehler".
       expect(lektionFenster.klein()).toBe(true);
-      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "fehler" });
-      expect(lektionFenster.laeufe()[0].fehler).toContain("antwortet seit 60 s nicht");
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "laeuft", fehler: null });
+      expect(lektionFenster.laeufe()[0].warnung).toContain("antwortet seit 180 s nicht");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets silence timer on stream heartbeats (lebt: true) during long thinking (LV1982)", async () => {
+    vi.useFakeTimers();
+    try {
+      const opus = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+      befehle.tutor_frei_wahl = () => ({ modelle: [opus], gewaehlt: opus, vorbereiten: opus, aufwand: "medium", vorbereiten_aufwand: "medium", aufwaende: ["medium"] });
+      befehle.tutor_lektion_start = () => ({
+        cortex: "T3",
+        quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+      });
+      befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
+      await zeigeImKopf();
+      await klick("Los");
+      const kanal = aufrufe("tutor_lektion_vorbereiten")[0].kanal as { onmessage: (m: unknown) => void };
+      // 240 s total with heartbeats every 10 s must never trigger the hang warning.
+      for (let i = 0; i < 24; i++) {
+        await act(async () => {
+          vi.advanceTimersByTime(10_000);
+        });
+        await act(async () => {
+          kanal.onmessage({ text: "", lebt: true });
+        });
+      }
+      expect(document.querySelector(".lektion-haengt")).toBeNull();
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ was: "Lektion", art: "laeuft", fehler: null, warnung: null });
     } finally {
       vi.useRealTimers();
     }
@@ -974,13 +1013,14 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       expect(document.body.textContent).not.toContain("Claude Opus 5.5");
       expect(document.querySelector(".lektion-haengt")).toBeNull();
 
-      // After 60 s silence on the fallback model, the hang warning names Sonnet, not Opus.
+      // After 180 s silence on the fallback model, the hang warning names Sonnet, not Opus.
       await act(async () => {
-        vi.advanceTimersByTime(40_000);
+        vi.advanceTimersByTime(160_000);
       });
-      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
+      expect(document.querySelector(".lektion-haengt")?.textContent).toContain("Claude Sonnet 5.5 antwortet seit 180 s nicht.");
       expect(document.querySelector(".lektion-haengt")?.textContent).not.toContain("Opus");
-      expect(lektionFenster.laeufe()[0]?.fehler).toContain("Claude Sonnet 5.5 antwortet seit 60 s nicht.");
+      expect(lektionFenster.laeufe()[0]).toMatchObject({ art: "laeuft", fehler: null });
+      expect(lektionFenster.laeufe()[0]?.warnung).toContain("Claude Sonnet 5.5 antwortet seit 180 s nicht.");
 
       // Once ready, the fallback warning from the core is shown in the window.
       await act(async () =>
@@ -1012,7 +1052,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
       await klick("Los");
       await act(async () => {
-        vi.advanceTimersByTime(60_000);
+        vi.advanceTimersByTime(180_000);
       });
       await klick("Neu versuchen");
       expect(fertig).toHaveLength(2);

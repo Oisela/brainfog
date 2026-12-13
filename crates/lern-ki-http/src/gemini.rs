@@ -76,6 +76,7 @@ pub struct Gemini {
     konfig: GeminiKonfig,
     api_key: String,
     verbindung: Option<String>,
+    lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
 /// Never prints the key.
@@ -97,12 +98,19 @@ impl Gemini {
             konfig,
             api_key: api_key.to_string(),
             verbindung: None,
+            lebenszeichen: None,
         })
     }
 
     /// The connection this key belongs to (`verbindungen.json`).
     pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
         self.verbindung = verbindung;
+        self
+    }
+
+    /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: crate::sse::Lebenszeichen) -> Self {
+        self.lebenszeichen = Some(lebenszeichen);
         self
     }
 
@@ -162,7 +170,8 @@ impl Gemini {
             .map_err(netzfehler)?;
 
         let mut antwort = nur_ok(antwort).await?;
-        let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
+            .mit_lebenszeichen(self.lebenszeichen.clone());
         loop {
             match antwort.chunk().await {
                 Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
@@ -387,6 +396,7 @@ pub struct GeminiSammler {
     finish_reason: Option<String>,
     blockiert: bool,
     fertig: bool,
+    lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
 impl GeminiSammler {
@@ -403,7 +413,14 @@ impl GeminiSammler {
             finish_reason: None,
             blockiert: false,
             fertig: false,
+            lebenszeichen: None,
         }
+    }
+
+    /// Notifies `lebenszeichen` on each processed SSE event (LV1982).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: Option<crate::sse::Lebenszeichen>) -> Self {
+        self.lebenszeichen = lebenszeichen;
+        self
     }
 
     /// Feeds one chunk of the body; complete SSE events are processed.
@@ -415,6 +432,9 @@ impl GeminiSammler {
         self.sse.fuettern(bytes);
         while let Some((_event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(&data, text)?;
+            if let Some(l) = &self.lebenszeichen {
+                l();
+            }
         }
         Ok(())
     }
@@ -1037,5 +1057,27 @@ mod tests {
             client.schaetze_bitte(&mit_bild),
             client.schaetze_bitte(&ohne_bild) + FOTO_TOKENS
         );
+    }
+
+    /// LV1982: thought-only SSE chunks fire the heartbeat hook without emitting visible text.
+    #[test]
+    fn thought_only_sse_chunks_fire_heartbeat() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let zaehler = Arc::new(AtomicUsize::new(0));
+        let z = Arc::clone(&zaehler);
+        let mut s = GeminiSammler::neu("gemini-4-argon", 500).mit_lebenszeichen(Some(Arc::new(
+            move || {
+                z.fetch_add(1, Ordering::SeqCst);
+            },
+        )));
+        let mut gestreamt = String::new();
+        s.stueck(
+            b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"Ich ueberlege...\"}]}}]}\n\n",
+            &mut |t| gestreamt.push_str(t),
+        )
+        .unwrap();
+        assert!(gestreamt.is_empty());
+        assert_eq!(zaehler.load(Ordering::SeqCst), 1);
     }
 }

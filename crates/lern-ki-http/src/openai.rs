@@ -76,6 +76,7 @@ pub struct OpenAi {
     konfig: OpenAiKonfig,
     api_key: String,
     verbindung: Option<String>,
+    lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
 /// Never prints the key.
@@ -97,12 +98,19 @@ impl OpenAi {
             konfig,
             api_key: api_key.to_string(),
             verbindung: None,
+            lebenszeichen: None,
         })
     }
 
     /// The connection this key belongs to (`verbindungen.json`).
     pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
         self.verbindung = verbindung;
+        self
+    }
+
+    /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: crate::sse::Lebenszeichen) -> Self {
+        self.lebenszeichen = Some(lebenszeichen);
         self
     }
 
@@ -162,7 +170,8 @@ impl OpenAi {
             .map_err(netzfehler)?;
 
         let mut antwort = nur_ok(antwort).await?;
-        let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens);
+        let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
+            .mit_lebenszeichen(self.lebenszeichen.clone());
         loop {
             match antwort.chunk().await {
                 Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
@@ -341,6 +350,7 @@ pub struct OpenAiSammler {
     roh: Vec<Value>,
     stop: Option<Stop>,
     fertig: bool,
+    lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
 impl OpenAiSammler {
@@ -356,7 +366,14 @@ impl OpenAiSammler {
             roh: Vec::new(),
             stop: None,
             fertig: false,
+            lebenszeichen: None,
         }
+    }
+
+    /// Notifies `lebenszeichen` on each processed SSE event (LV1982).
+    pub fn mit_lebenszeichen(mut self, lebenszeichen: Option<crate::sse::Lebenszeichen>) -> Self {
+        self.lebenszeichen = lebenszeichen;
+        self
     }
 
     /// Feeds one chunk of the body; complete SSE events are processed.
@@ -368,6 +385,9 @@ impl OpenAiSammler {
         self.sse.fuettern(bytes);
         while let Some((event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(event.as_deref(), &data, text)?;
+            if let Some(l) = &self.lebenszeichen {
+                l();
+            }
         }
         Ok(())
     }
@@ -872,5 +892,27 @@ mod tests {
         assert_eq!(body["store"], false);
         assert_eq!(body["stream"], true);
         assert_eq!(body["instructions"], "Du bist ein Tutor.");
+    }
+
+    /// LV1982: non-text SSE events (reasoning / tool arguments) fire the heartbeat hook.
+    #[test]
+    fn non_text_sse_events_fire_heartbeat() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let zaehler = Arc::new(AtomicUsize::new(0));
+        let z = Arc::clone(&zaehler);
+        let mut s =
+            OpenAiSammler::neu("gpt-6.1-sol", 500).mit_lebenszeichen(Some(Arc::new(move || {
+                z.fetch_add(1, Ordering::SeqCst);
+            })));
+        let mut gestreamt = String::new();
+        for chunk in [
+            b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-6.1-sol\"}}\n\n".as_slice(),
+            b"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"a\\\":1}\"}\n\n".as_slice(),
+        ] {
+            s.stueck(chunk, &mut |t| gestreamt.push_str(t)).unwrap();
+        }
+        assert!(gestreamt.is_empty());
+        assert_eq!(zaehler.load(Ordering::SeqCst), 2);
     }
 }

@@ -135,6 +135,9 @@ pub struct TutorStueck {
     /// sent when a round starts or falls back so the window never names a different model (T6p).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modell: Option<String>,
+    /// Heartbeat from an active stream (thinking/tool-JSON/SSE) while no visible text arrives (LV1982).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lebt: bool,
 }
 
 // Only these targets have a keyring backend enabled in Cargo.toml. Everywhere
@@ -1349,5 +1352,11 @@ mod tests {
             g,
             serde_json::json!({"text": "", "gelesen": "Notizen.md gelesen"})
         );
+        let l = serde_json::to_value(TutorStueck {
+            lebt: true,
+            ..TutorStueck::default()
+        })
+        .unwrap();
+        assert_eq!(l, serde_json::json!({"text": "", "lebt": true}));
     }
 }
