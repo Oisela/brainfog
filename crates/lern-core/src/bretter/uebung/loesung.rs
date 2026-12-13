@@ -561,8 +561,19 @@ fn teil_von(
     (nr, teil)
 }
 
-/// The lines of the part `(s, t)` in sheet order; a part the sheet does not name (numbers that
+/// The sections of the part `(s, t)` in sheet order; a part the sheet does not name (numbers that
 /// do not fit) falls back to the whole sheet, so a click always uncovers something.
+pub(super) fn teil_abschnitte<'a>(
+    b: &'a Loesungsblatt,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    ganze_aufgabe: bool,
+) -> Vec<&'a Abschnitt> {
+    abschnitte_im_teil(b, &l.schritte, s, t, ganze_aufgabe)
+}
+
+/// The lines of the part `(s, t)` in sheet order.
 pub(super) fn teil_zeilen<'a>(
     b: &'a Loesungsblatt,
     l: &Lauf,
@@ -580,18 +591,26 @@ fn zeilen_im_teil<'a>(
     t: Option<usize>,
     ganze_aufgabe: bool,
 ) -> Vec<&'a Zeile> {
+    abschnitte_im_teil(b, schritte, s, t, ganze_aufgabe)
+        .into_iter()
+        .flat_map(|a| &a.zeilen)
+        .collect()
+}
+
+fn abschnitte_im_teil<'a>(
+    b: &'a Loesungsblatt,
+    schritte: &[WbPlanSchritt],
+    s: usize,
+    t: Option<usize>,
+    ganze_aufgabe: bool,
+) -> Vec<&'a Abschnitt> {
     let (nr, teil) = teil_von(schritte, s, t);
     let passt = |a: &Abschnitt| {
         nr.is_some()
             && a.aufgabe == nr
             && (ganze_aufgabe || teil.is_none() || a.teil.is_none() || a.teil == teil)
     };
-    let eigene: Vec<&Zeile> = b
-        .abschnitte
-        .iter()
-        .filter(|a| passt(a))
-        .flat_map(|a| &a.zeilen)
-        .collect();
+    let eigene: Vec<&Abschnitt> = b.abschnitte.iter().filter(|a| passt(a)).collect();
     if eigene.is_empty() {
         // Plan says `Aufgabe 5.1`, solution block split it as `aufgabe: "5", teil: "1"`:
         // match only that split task (plus any shared header for `5`) instead of uncovering the whole sheet.
@@ -601,21 +620,20 @@ fn zeilen_im_teil<'a>(
                 .iter()
                 .any(|a| a.aufgabe.as_deref() == Some(kopf) && a.teil.as_deref() == Some(sub));
             if hat_sub {
-                let geteilt: Vec<&Zeile> = b
+                let geteilt: Vec<&Abschnitt> = b
                     .abschnitte
                     .iter()
                     .filter(|a| {
                         a.aufgabe.as_deref() == Some(kopf)
                             && (a.teil.as_deref() == Some(sub) || a.teil.is_none())
                     })
-                    .flat_map(|a| &a.zeilen)
                     .collect();
                 if !geteilt.is_empty() {
                     return geteilt;
                 }
             }
         }
-        return b.abschnitte.iter().flat_map(|a| &a.zeilen).collect();
+        return b.abschnitte.iter().collect();
     }
     eigene
 }
@@ -810,34 +828,48 @@ pub fn passt(seine: &str, z: &Zeile) -> bool {
             .any(|f| normal(f) == seine)
 }
 
-/// Every covered line of `zeilen` up to index `i` plus the rest of its layer.
-fn bis_index(zeilen: &[&Zeile], i: usize) -> Vec<Id> {
-    let schicht = zeilen[i].schicht;
-    let ende = i + zeilen[i + 1..]
+/// Flattens `abschnitte` into `(abschnitt_id, zeile)` pairs in sheet order.
+fn flach<'a>(abschnitte: &[&'a Abschnitt]) -> Vec<(Id, &'a Zeile)> {
+    abschnitte
         .iter()
-        .take_while(|z| z.verdeckt && z.schicht == schicht)
-        .count();
-    zeilen[..=ende]
-        .iter()
-        .filter(|z| z.verdeckt)
-        .map(|z| z.id)
+        .flat_map(|a| a.zeilen.iter().map(move |z| (a.id, z)))
         .collect()
 }
 
-/// Up to which line of `zeilen` his formula reaches: the last covered line it matches, with
-/// every covered line before it in the part (he got there himself) and the rest of its stage.
-pub(super) fn treffer(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
-    let Some(i) = zeilen.iter().rposition(|z| z.verdeckt && passt(seine, z)) else {
+/// Every covered line of `zeilen` up to index `i` plus the rest of its layer within the same
+/// section (never across section boundaries).
+fn bis_index(zeilen: &[(Id, &Zeile)], i: usize) -> Vec<Id> {
+    let (abschnitt, schicht) = (zeilen[i].0, zeilen[i].1.schicht);
+    let ende = i + zeilen[i + 1..]
+        .iter()
+        .take_while(|(a, z)| *a == abschnitt && z.verdeckt && z.schicht == schicht)
+        .count();
+    zeilen[..=ende]
+        .iter()
+        .filter(|(_, z)| z.verdeckt)
+        .map(|(_, z)| z.id)
+        .collect()
+}
+
+/// Up to which line of `abschnitte` his formula reaches: the last covered line it matches, with
+/// every covered line before it in the part (he got there himself) and the rest of its stage
+/// within the same section.
+pub(super) fn treffer(abschnitte: &[&Abschnitt], seine: &str) -> Vec<Id> {
+    let zeilen = flach(abschnitte);
+    let Some(i) = zeilen
+        .iter()
+        .rposition(|(_, z)| z.verdeckt && passt(seine, z))
+    else {
         return Vec::new();
     };
-    bis_index(zeilen, i)
+    bis_index(&zeilen, i)
 }
 
 /// Relaxed match used ONLY when the tutor explicitly confirms that the student's formula is
 /// mathematically equivalent to a covered line (e.g. `|f|^2 = 1` omitted, different algebraic form):
 /// matches the last covered line sharing the same normalized LHS (or non-trivial RHS).
-pub(super) fn treffer_locker(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
-    let direkt = treffer(zeilen, seine);
+pub(super) fn treffer_locker(abschnitte: &[&Abschnitt], seine: &str) -> Vec<Id> {
+    let direkt = treffer(abschnitte, seine);
     if !direkt.is_empty() {
         return direkt;
     }
@@ -846,7 +878,7 @@ pub(super) fn treffer_locker(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
         return Vec::new();
     }
     let seiten = norm.split_once('=');
-    let passt_locker = |z: &&Zeile| {
+    let passt_locker = |(_, z): &(Id, &Zeile)| {
         z.verdeckt
             && z.fassung.inhalt.formeln().iter().any(|f| {
                 let fn_ = normal(f);
@@ -859,27 +891,30 @@ pub(super) fn treffer_locker(zeilen: &[&Zeile], seine: &str) -> Vec<Id> {
                 }
             })
     };
+    let zeilen = flach(abschnitte);
     let Some(i) = zeilen.iter().rposition(passt_locker) else {
         return Vec::new();
     };
-    bis_index(zeilen, i)
+    bis_index(&zeilen, i)
 }
 
-/// Uncovers up to an explicitly named covered line ID in `zeilen`; `None` if unknown/already open.
-pub(super) fn treffer_zeile(zeilen: &[&Zeile], id: Id) -> Option<Vec<Id>> {
-    let i = zeilen.iter().position(|z| z.id == id && z.verdeckt)?;
-    Some(bis_index(zeilen, i))
+/// Uncovers up to an explicitly named covered line ID in `abschnitte`; `None` if unknown/already open.
+pub(super) fn treffer_zeile(abschnitte: &[&Abschnitt], id: Id) -> Option<Vec<Id>> {
+    let zeilen = flach(abschnitte);
+    let i = zeilen.iter().position(|(_, z)| z.id == id && z.verdeckt)?;
+    Some(bis_index(&zeilen, i))
 }
 
-/// Uncovers up to the last covered line of `schicht` in `zeilen`.
-pub(super) fn treffer_schicht(zeilen: &[&Zeile], schicht: Schicht) -> Vec<Id> {
+/// Uncovers up to the last covered line of `schicht` in `abschnitte`.
+pub(super) fn treffer_schicht(abschnitte: &[&Abschnitt], schicht: Schicht) -> Vec<Id> {
+    let zeilen = flach(abschnitte);
     let Some(i) = zeilen
         .iter()
-        .rposition(|z| z.verdeckt && z.schicht == Some(schicht))
+        .rposition(|(_, z)| z.verdeckt && z.schicht == Some(schicht))
     else {
         return Vec::new();
     };
-    bis_index(zeilen, i)
+    bis_index(&zeilen, i)
 }
 
 /// Lays the prepared sheet on the new board of the exercise at Go, every line covered, with its

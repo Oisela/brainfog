@@ -4854,3 +4854,50 @@ fn generated_exercise_requires_solution_block_and_both_script_paths_prepare() {
     let brett_blatt = beginne(&v, &w_blatt, &plan_blatt, um()).unwrap();
     assert_eq!(brett_blatt.kopf.cortex.as_deref(), Some("T3"));
 }
+
+/// #1988: two consecutive `schritt` sections of the same subtask (`teil: "a"`) sharing
+/// `schicht: zwischen` must never be uncovered together across the section boundary.
+#[test]
+fn uebung_aufdecken_and_weiter_stop_at_section_boundary_for_same_layer() {
+    let (_d, _dr, v, blatt) = vault();
+    let antwort = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Feldfluktuationen\n   - a) Erwartungswert und Quadrat\n\n\
+        Aufgabe 1: n-Fock-Zustand.\n\
+        ```loesung\n\
+        {\"sprache\": \"en\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\hat{E} = \\\\varepsilon_\\\\omega (a + a^\\\\dagger)$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Mean field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle n | \\\\hat{E} | n \\\\rangle = 0$\", \"schicht\": \"zwischen\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Square of the field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle n | \\\\hat{E}^2 | n \\\\rangle = \\\\varepsilon_\\\\omega^2 (2n+1)$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\Delta E = \\\\varepsilon_\\\\omega \\\\sqrt{2n+1}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```\n";
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, antwort).unwrap();
+    let brett = beginne(&v, &w, &plan, um()).unwrap();
+    let brett_id = brett.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett_id).unwrap().unwrap();
+    let mean_id = sheet.abschnitte[1].zeilen[0].id;
+    let sq_id = sheet.abschnitte[2].zeilen[0].id;
+    let erg_id = sheet.abschnitte[2].zeilen[1].id;
+
+    // Move to part a) and open the start question.
+    weiter(&v, brett_id, um()).unwrap();
+    weiter(&v, brett_id, um()).unwrap();
+
+    // Preview and click must open ONLY section 1 ("Mean field"), never section 2 ("Square of the field").
+    let vor = aufdecken_vorschau(&v, sheet.id).unwrap();
+    assert_eq!(vor, vec![mean_id]);
+    let s1 = aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(!s1.zeile(mean_id).unwrap().verdeckt);
+    assert!(s1.zeile(sq_id).unwrap().verdeckt);
+    assert!(s1.zeile(erg_id).unwrap().verdeckt);
+
+    // Next step (`weiter`) opens ONLY section 2's `zwischen` line, leaving `ergebnis` covered.
+    let auftrag = weiter(&v, brett_id, um()).unwrap();
+    assert!(auftrag.contains("Nimm niemals einen nächsten Rechenschritt vorweg"));
+    let s2 = blatt::zum_brett(&v, brett_id).unwrap().unwrap();
+    assert!(!s2.zeile(sq_id).unwrap().verdeckt);
+    assert!(s2.zeile(erg_id).unwrap().verdeckt);
+}

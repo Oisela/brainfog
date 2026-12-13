@@ -183,28 +183,62 @@ fn prepared_solution_preserves_script_source_and_page_on_given_formulas() {
 }
 
 #[test]
-fn the_next_stage_is_the_run_of_covered_lines_of_one_layer() {
-    let v = aus(ANTWORT).unwrap().unwrap();
-    let mut zeilen: Vec<Zeile> = v.abschnitte[..2]
-        .iter()
-        .flat_map(|a| a.zeilen.clone())
-        .collect();
-    let refs = |z: &Vec<Zeile>| -> Vec<Id> { naechste_stufe(&z.iter().collect::<Vec<_>>()) };
-    // Given and the first line of the step: both `ansatz`, across the sections.
-    assert_eq!(refs(&zeilen), vec![zeilen[0].id, zeilen[1].id]);
-    zeilen[0].verdeckt = false;
-    zeilen[1].verdeckt = false;
-    assert_eq!(refs(&zeilen), vec![zeilen[2].id, zeilen[3].id]);
-    for z in &mut zeilen {
-        z.verdeckt = false;
+fn the_next_stage_is_the_run_of_covered_lines_of_one_layer_within_one_section() {
+    let mut v = aus(ANTWORT).unwrap().unwrap();
+    let refs = |a: &[Abschnitt]| -> Vec<Id> { naechste_stufe(&a.iter().collect::<Vec<_>>()) };
+    let z0 = v.abschnitte[0].zeilen[0].id;
+    let z1 = v.abschnitte[1].zeilen[0].id;
+    let z2 = v.abschnitte[1].zeilen[1].id;
+    let z3 = v.abschnitte[1].zeilen[2].id;
+    // Given and the first line of the step are both `ansatz`, but in separate sections: never
+    // uncovered together across the section boundary.
+    assert_eq!(refs(&v.abschnitte[..2]), vec![z0]);
+    v.abschnitte[0].zeilen[0].verdeckt = false;
+    assert_eq!(refs(&v.abschnitte[..2]), vec![z1]);
+    v.abschnitte[1].zeilen[0].verdeckt = false;
+    assert_eq!(refs(&v.abschnitte[..2]), vec![z2, z3]);
+    for a in &mut v.abschnitte[..2] {
+        for z in &mut a.zeilen {
+            z.verdeckt = false;
+        }
     }
-    assert!(refs(&zeilen).is_empty());
+    assert!(refs(&v.abschnitte[..2]).is_empty());
+}
+
+#[test]
+fn two_consecutive_step_sections_with_same_layer_do_not_spoiler_each_other() {
+    let zwei_schritte = "```loesung\n\
+        {\"sprache\": \"en\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Mean field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle E \\\\rangle = 0$\", \"schicht\": \"zwischen\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Square of the field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle E^2 \\\\rangle = \\\\hbar\\\\omega$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\Delta E = \\\\sqrt{\\\\hbar\\\\omega}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let mut v = aus(zwei_schritte).unwrap().unwrap();
+    let s1 = v.abschnitte[0].zeilen[0].id;
+    let s2 = v.abschnitte[1].zeilen[0].id;
+    let s3 = v.abschnitte[1].zeilen[1].id;
+    fn abs(v: &Vorlage) -> Vec<&Abschnitt> {
+        v.abschnitte.iter().collect()
+    }
+
+    // `naechste_stufe` opens only section 1 ("Mean field"), never section 2 ("Square of the field").
+    assert_eq!(naechste_stufe(&abs(&v)), vec![s1]);
+    // Matching section 1's formula via `treffer` also stops at the section boundary.
+    assert_eq!(treffer(&abs(&v), "$\\langle E \\rangle = 0$"), vec![s1]);
+
+    v.abschnitte[0].zeilen[0].verdeckt = false;
+    assert_eq!(naechste_stufe(&abs(&v)), vec![s2]);
+    v.abschnitte[1].zeilen[0].verdeckt = false;
+    assert_eq!(naechste_stufe(&abs(&v)), vec![s3]);
 }
 
 #[test]
 fn his_formula_matches_a_covered_line_written_a_little_differently() {
     let v = aus(ANTWORT).unwrap().unwrap();
-    let a: Vec<&Zeile> = v.abschnitte[..2].iter().flat_map(|a| &a.zeilen).collect();
+    let abs: Vec<&Abschnitt> = v.abschnitte[..2].iter().collect();
+    let a: Vec<&Zeile> = abs.iter().flat_map(|a| &a.zeilen).collect();
     // Spaces, `\,` and braces do not count.
     assert!(passt("$dF=-S dT-p dV$", a[1]));
     assert!(passt(
@@ -223,9 +257,9 @@ fn his_formula_matches_a_covered_line_written_a_little_differently() {
     assert!(!passt("$x = y$", a[3]) && !passt("", a[3]));
 
     // A hit uncovers every covered line of the part up to it and the rest of its stage.
-    let bis = treffer(&a, "$c = d$");
+    let bis = treffer(&abs, "$c = d$");
     assert_eq!(bis, a[..4].iter().map(|z| z.id).collect::<Vec<_>>());
-    assert!(treffer(&a, "$q = r$").is_empty());
+    assert!(treffer(&abs, "$q = r$").is_empty());
 }
 
 #[test]
@@ -440,12 +474,21 @@ fn unicode_braket_and_latex_variants_match_without_false_positives() {
     // Relaxed match when tutor confirms mathematical equivalence (e.g. |f|^2 = 1 omitted).
     let mit_f =
         zeile("$\\langle n | \\hat{E}^2 | n \\rangle = \\varepsilon_\\omega^2 |f|^2 (2n+1)$");
+    let mit_f_id = mit_f.id;
     assert!(!passt("$<n|E^2|n> = ε_ω^2 (2n+1)$", &mit_f));
+    let mit_f_abschnitt = Abschnitt {
+        id: Id::new(),
+        art: AbschnittArt::Schritt,
+        aufgabe: Some("1".into()),
+        teil: None,
+        titel: Some("Feld".into()),
+        zeilen: vec![mit_f],
+    };
     assert_eq!(
-        treffer_locker(&[&mit_f], "$<n|E^2|n> = ε_ω^2 (2n+1)$"),
-        vec![mit_f.id]
+        treffer_locker(&[&mit_f_abschnitt], "$<n|E^2|n> = ε_ω^2 (2n+1)$"),
+        vec![mit_f_id]
     );
-    assert!(treffer_locker(&[&mit_f], "$y = z$").is_empty());
+    assert!(treffer_locker(&[&mit_f_abschnitt], "$y = z$").is_empty());
 
     // #1965: Semantic accents (\overline, \bar, \tilde) must NOT be stripped away.
     let konjugiert = zeile("$\\overline{z_1 z_2} = \\bar z_1 \\bar z_2$");

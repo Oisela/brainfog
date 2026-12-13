@@ -408,8 +408,8 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
         }],
     )
     .unwrap();
-    fn alle(b: &Loesungsblatt) -> Vec<&Zeile> {
-        b.abschnitte[0].zeilen.iter().collect()
+    fn alle(b: &Loesungsblatt) -> Vec<&Abschnitt> {
+        b.abschnitte.iter().collect()
     }
     assert_eq!(naechste_stufe(&alle(&b)), ids[..1]);
     let gesichert = std::fs::read(datei_von(&v.path(ORDNER), b.id).unwrap().unwrap()).unwrap();
@@ -439,4 +439,47 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
     .unwrap();
     assert!(lesen(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
     assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+}
+
+#[test]
+fn naechste_stufe_never_crosses_section_boundary_for_same_layer() {
+    let zeile = |f: &str, schicht| Zeile {
+        id: Id::new(),
+        fassung: formel(f, Herkunft::Vorbereitet),
+        vorher: Vec::new(),
+        schicht: Some(schicht),
+        verdeckt: true,
+    };
+    let z1 = zeile("$\\langle E \\rangle = 0$", Schicht::Zwischen);
+    let z2 = zeile("$\\langle E^2 \\rangle = \\hbar\\omega$", Schicht::Zwischen);
+    let z3 = zeile("$\\Delta E = \\sqrt{\\hbar\\omega}$", Schicht::Ergebnis);
+    let (id1, id2, id3) = (z1.id, z2.id, z3.id);
+    let mut abschnitte = vec![
+        Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: Some("a".into()),
+            titel: Some("Mean field".into()),
+            zeilen: vec![z1],
+        },
+        Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: Some("a".into()),
+            titel: Some("Square of the field".into()),
+            zeilen: vec![z2, z3],
+        },
+    ];
+    let refs = |a: &[Abschnitt]| naechste_stufe(&a.iter().collect::<Vec<_>>());
+    // Section 1 only: must not open any line of section 2 even though both are `Zwischen`.
+    assert_eq!(refs(&abschnitte), vec![id1]);
+    abschnitte[0].zeilen[0].verdeckt = false;
+    // Next call opens section 2's `Zwischen` line, still stopping before `Ergebnis`.
+    assert_eq!(refs(&abschnitte), vec![id2]);
+    abschnitte[1].zeilen[0].verdeckt = false;
+    assert_eq!(refs(&abschnitte), vec![id3]);
+    abschnitte[1].zeilen[1].verdeckt = false;
+    assert!(refs(&abschnitte).is_empty());
 }

@@ -245,14 +245,21 @@ pub fn aufdecken(
     Ok((b, offen))
 }
 
-/// The next stage to uncover among `kandidaten` (lines in sheet order): from the first covered
-/// line on, every following covered line of the same layer. Empty when all are open.
-pub fn naechste_stufe(kandidaten: &[&Zeile]) -> Vec<Id> {
-    let Some(i) = kandidaten.iter().position(|z| z.verdeckt) else {
+/// The next stage to uncover among `abschnitte` (sections in sheet order): in the first section
+/// that still has a covered line, from its first covered line on, every following covered line of
+/// the same layer within that section (never across section boundaries). Empty when all are open.
+pub fn naechste_stufe(abschnitte: &[&Abschnitt]) -> Vec<Id> {
+    let Some(a) = abschnitte
+        .iter()
+        .find(|a| a.zeilen.iter().any(|z| z.verdeckt))
+    else {
         return Vec::new();
     };
-    let schicht = kandidaten[i].schicht;
-    kandidaten[i..]
+    let Some(i) = a.zeilen.iter().position(|z| z.verdeckt) else {
+        return Vec::new();
+    };
+    let schicht = a.zeilen[i].schicht;
+    a.zeilen[i..]
         .iter()
         .take_while(|z| z.verdeckt && z.schicht == schicht)
         .map(|z| z.id)
