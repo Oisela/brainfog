@@ -331,4 +331,39 @@ describe("Statusleiste", () => {
       abbrechen.mockRestore();
     }
   });
+
+  it("LV1976: never shows green ready when a preparation step failed (0 theory tiles) and offers „Theorie erneut bauen“", async () => {
+    let key = "";
+    const wiederholen = vi.fn();
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      lektionFenster.melde({ was: "Übung", art: "bereit" }, key, {
+        vid: "V-LV1976",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+          { text: "Aufgaben geplant", stand: "fertig" },
+          { text: "Theorie-Kacheln fehlgeschlagen (keine Kachel gebaut)", stand: "fehler" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.setzeWiederholen(key, wiederholen);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("fehler");
+      expect(marke.getAttribute("aria-label")).not.toContain("ist bereit");
+      act(() => marke.click());
+      const retry = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find(
+        (b) => b.textContent?.trim() === "Theorie erneut bauen",
+      );
+      expect(retry).not.toBeUndefined();
+      act(() => retry!.click());
+      expect(wiederholen).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });

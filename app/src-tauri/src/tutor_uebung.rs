@@ -153,6 +153,70 @@ async fn vorbereitungsrunde<F: Future<Output = Result<FreiErgebnis, String>>>(
     Ok((antwort, plan))
 }
 
+fn fehlende_theorie_punkte(vault: &Vault, plan_id: &str, aufgaben: usize) -> Vec<usize> {
+    let gebaut: std::collections::BTreeSet<usize> = lern_core::erklaer::abschnitte(vault, plan_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.punkt)
+        .collect();
+    (0..aufgaben).filter(|p| !gebaut.contains(p)).collect()
+}
+
+/// Mandatory step 2 in the same preparation chat (LV1976): when „Erst Theorie“ (`plan_id`) was
+/// requested and fewer theory sections (`erklaer::abschnitte`) were built than tasks in the plan,
+/// ask specifically for the missing `punkt` indices (`erklaer_bauen` + `drehbuch_schreiben`),
+/// retrying remaining missing points at most once. Fails if 0 tiles were built in the end.
+async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
+    vault: &Vault,
+    plan_id: &str,
+    plan: &LektionPlan,
+    antwort: &mut FreiErgebnis,
+    mut on_schreiben: impl FnMut(),
+    frage: impl Fn(String) -> F,
+) -> Result<(), String> {
+    let anzahl = plan.schritte.len();
+    if anzahl == 0 {
+        return Ok(());
+    }
+    let mut fehlend = fehlende_theorie_punkte(vault, plan_id, anzahl);
+    if fehlend.is_empty() {
+        return Ok(());
+    }
+    on_schreiben();
+    for _ in 0..2 {
+        let punkte: String = fehlend
+            .iter()
+            .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let auftrag = format!(
+            "Plan und Lösungsblatt sind schon gespeichert – wiederhole sie nicht.\n\
+             Baue jetzt noch die fehlenden Theorie-Erklärkacheln für `plan` `{plan_id}`:\n\
+             {punkte}\n\
+             Rufe für jeden fehlenden Punkt `erklaer_bauen` und danach `drehbuch_schreiben` \
+             mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf (je Zug höchstens eine Kachel, \
+             klein und schlank; nur Theorie, nichts von der Aufgabe vorrechnen)."
+        );
+        let nachbau = frage(auftrag).await?;
+        antwort.kosten_usd += nachbau.kosten_usd;
+        antwort.warnungen.extend(nachbau.warnungen);
+        fehlend = fehlende_theorie_punkte(vault, plan_id, anzahl);
+        if fehlend.is_empty() {
+            return Ok(());
+        }
+    }
+    let gebaut = anzahl.saturating_sub(fehlend.len());
+    if gebaut == 0 {
+        let fehler = "Für „Erst Theorie“ konnten auch nach dem Nachbau keine Theorie-Kacheln erstellt werden. Bitte „Theorie erneut bauen“ versuchen.";
+        lern_core::applog::schreibe(vault, "Übung vorbereiten", fehler);
+        return Err(fehler.into());
+    }
+    antwort.warnungen.push(format!(
+        "Hinweis: Für „Erst Theorie“ wurden {gebaut} von {anzahl} Theorie-Kacheln erstellt – fehlende Theorie wird beim Start direkt mit dem Tutor nachgeholt."
+    ));
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn uebung_vorbereiten(
     app: tauri::AppHandle,
@@ -193,7 +257,7 @@ async fn uebung_vorbereiten(
     } else {
         None
     };
-    let runde = vorbereitungsrunde(vault, &wunsch, v.auftrag, |auftrag| {
+    let frage = |auftrag: String| {
         frage_runde(
             app.clone(),
             state.clone(),
@@ -204,21 +268,29 @@ async fn uebung_vorbereiten(
             false,
             Zweck::Vorbereiten,
         )
-    });
-    let (mut antwort, plan) =
-        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
-    // #1852: when „Erst Theorie“ was requested and zero theory sections were built, warn clearly
-    // instead of silently pretending theory tiles succeeded.
-    if let Some(plan_id) = v.plan.as_deref() {
-        let gebaut = lern_core::erklaer::abschnitte(vault, plan_id)
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-        if !gebaut {
-            antwort.warnungen.push(
-                "Hinweis: Für „Erst Theorie“ konnten keine vorbereiteten Theorie-Kacheln erstellt werden – die Theorie wird beim Start direkt mit dem Tutor nachgeholt.".into(),
-            );
+    };
+    let runde = async {
+        let (mut antwort, plan) = vorbereitungsrunde(vault, &wunsch, v.auftrag, &frage).await?;
+        if let Some(plan_id) = v.plan.as_deref() {
+            theorie_nachbauen(
+                vault,
+                plan_id,
+                &plan,
+                &mut antwort,
+                || {
+                    lauf.schreiben(vault);
+                    let _ = kanal.send(TutorStueck {
+                        aktion: Some("Theorie vorbereiten".into()),
+                        ..TutorStueck::default()
+                    });
+                },
+                &frage,
+            )
+            .await?;
         }
-    }
+        Ok((antwort, plan))
+    };
+    let (antwort, plan) = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -743,5 +815,223 @@ mod tests {
             .unwrap_err();
             assert!(err.contains("Lösungsblock"), "{zweite:?}: {err}");
         }
+    }
+
+    fn lege_theorie_abschnitt(vault: &Vault, plan_id: &str, punkt: usize) {
+        let jetzt = Local::now().fixed_offset();
+        let neu = lern_core::tafeln::neu(
+            vault,
+            &format!("Theorie {punkt}"),
+            lern_core::tafeln::Quelle::Geruest(
+                r#"<div data-schritt="1" data-teil="t0">Theorie</div>"#,
+            ),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(vault, &neu).unwrap().id;
+        lern_core::bretter::protokoll::schreibe(
+            vault,
+            serde_json::json!({
+                "art": "wb_abschnitt",
+                "plan": plan_id,
+                "punkt": punkt,
+                "tafel": tafel,
+                "drehbuch": [{"satz": "Start.", "befehle": [{"schritt": 1}]}],
+                "fragen": [{"text": "Frage?", "optionen": [{"text": "A"}, {"text": "B"}], "richtig": [0]}],
+                "formeln": []
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+    }
+
+    fn vier_aufgaben_plan() -> LektionPlan {
+        uebung::plan_aus(
+            "Titel: Blatt 4\n\
+             1. Aufgabe 1: Kraft\n\
+             2. Aufgabe 2: Energie\n\
+             3. Aufgabe 3: Impuls\n\
+             4. Aufgabe 4: Drehimpuls",
+        )
+        .unwrap()
+    }
+
+    fn leeres_ergebnis(kosten_usd: f64) -> FreiErgebnis {
+        FreiErgebnis {
+            text: String::new(),
+            abgelehnt: false,
+            kosten_usd,
+            warnungen: vec![],
+            karten: vec![],
+            vorhaben: vec![],
+            meldung: lern_core::modellmeldung::melde("", "", None),
+            stop_grund: None,
+        }
+    }
+
+    /// LV1976: a 4-task exercise with `theorie_zuerst: true` where round 1 built 0 theory tiles
+    /// must immediately run a targeted step-2 round in the same chat for `punkt = 0..4`.
+    #[tokio::test]
+    async fn theory_first_with_zero_tiles_triggers_followup_round_and_succeeds_when_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+
+        theorie_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |auftrag| {
+                auftraege.borrow_mut().push(auftrag);
+                for p in 0..4 {
+                    lege_theorie_abschnitt(&vault, &plan_id, p);
+                }
+                std::future::ready(Ok(leeres_ergebnis(0.03)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 1);
+        assert_eq!(auftraege.borrow().len(), 1);
+        let prompt = &auftraege.borrow()[0];
+        assert!(prompt.contains(&plan_id), "{prompt}");
+        assert!(prompt.contains("erklaer_bauen"), "{prompt}");
+        assert!(prompt.contains("drehbuch_schreiben"), "{prompt}");
+        for p in 0..4 {
+            assert!(prompt.contains(&format!("`punkt`: {p}")), "{prompt}");
+        }
+        assert!((antwort.kosten_usd - 0.08).abs() < 1e-9);
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
+    }
+
+    /// LV1976: if follow-up round 1 builds only a subset, retry at most once for the remaining
+    /// missing points only, then stop.
+    #[tokio::test]
+    async fn theory_first_retries_only_remaining_missing_points_at_most_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_ergebnis(0.05);
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+
+        theorie_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |auftrag| {
+                let runde = auftraege.borrow().len();
+                auftraege.borrow_mut().push(auftrag);
+                if runde == 0 {
+                    lege_theorie_abschnitt(&vault, &plan_id, 0);
+                    lege_theorie_abschnitt(&vault, &plan_id, 1);
+                } else if runde == 1 {
+                    lege_theorie_abschnitt(&vault, &plan_id, 2);
+                }
+                std::future::ready(Ok(leeres_ergebnis(0.02)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(auftraege.borrow().len(), 2);
+        let zweite = &auftraege.borrow()[1];
+        assert!(!zweite.contains("`punkt`: 0"), "{zweite}");
+        assert!(!zweite.contains("`punkt`: 1"), "{zweite}");
+        assert!(zweite.contains("`punkt`: 2"), "{zweite}");
+        assert!(zweite.contains("`punkt`: 3"), "{zweite}");
+        assert!(
+            antwort.warnungen.iter().any(|w| w.contains("3 von 4")),
+            "{:?}",
+            antwort.warnungen
+        );
+    }
+
+    /// LV1976: if 0 theory tiles were built even after the follow-up rounds, fail instead of
+    /// reporting a false green ready state.
+    #[tokio::test]
+    async fn theory_first_fails_when_zero_tiles_built_after_followups() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_ergebnis(0.05);
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        let err = theorie_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(aufrufe.get(), 2);
+        assert!(
+            err.contains("Theorie-Kacheln") && err.contains("Theorie erneut bauen"),
+            "{err}"
+        );
+        let log = lern_core::applog::letzte(&vault, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Übung vorbereiten") && z.contains("Theorie-Kacheln")),
+            "{log:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn theory_first_skips_followup_when_all_tiles_already_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        for p in 0..4 {
+            lege_theorie_abschnitt(&vault, &plan_id, p);
+        }
+        let mut antwort = leeres_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        theorie_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 0);
+        assert_eq!(aufrufe.get(), 0);
+        assert!(antwort.warnungen.is_empty());
     }
 }
