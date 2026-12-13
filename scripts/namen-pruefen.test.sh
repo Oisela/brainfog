@@ -35,17 +35,49 @@ if WORTLISTE="$LISTE" "$SKRIPT" --alles >/dev/null 2>&1; then echo "FEHLER 2c: -
 AUSGABE_PR="$(WORTLISTE="$LISTE" "$SKRIPT" "$BASIS" "$KOPF" 2>&1 || true)"
 printf '%s\n' "$AUSGABE_PR" | grep -q "fund.txt:2" || { echo "FEHLER 3: PR-Modus fand fund.txt:2 nicht ($AUSGABE_PR)"; exit 1; }
 
-# 4. --alles catches a listed word in a filename too.
+# 4. --alles catches a listed word in a filename (and content) without leaking the listed words.
 git rm -q -f fund.txt
-printf 'harmlos\n' >privatpfad-notiz.txt
+printf 'harmlos\nHier steht geheimnames Text\n' >privatpfad-notiz.txt
 git add privatpfad-notiz.txt
 git commit -q -m "Dateiname"
-AUSGABE_NAME="$(WORTLISTE="$LISTE" "$SKRIPT" --alles 2>&1 || true)"
-printf '%s\n' "$AUSGABE_NAME" | grep -q "privatpfad-notiz.txt" || { echo "FEHLER 4: Dateiname nicht gemeldet ($AUSGABE_NAME)"; exit 1; }
+if AUSGABE_NAME="$(WORTLISTE="$LISTE" "$SKRIPT" --alles 2>&1)"; then
+  echo "FEHLER 4a: Dateiname gab 0 zurück"; exit 1
+fi
+printf '%s\n' "$AUSGABE_NAME" | grep -q "einem Dateinamen" || { echo "FEHLER 4b: Dateiname nicht gemeldet ($AUSGABE_NAME)"; exit 1; }
+if printf '%s\n' "$AUSGABE_NAME" | grep -qiE "privatpfad|geheimname"; then
+  echo "FEHLER 4c: gelistetes Wort ausgegeben ($AUSGABE_NAME)"; exit 1
+fi
 
 # 5. Removing the offending file makes --alles green again.
 git rm -q -f privatpfad-notiz.txt
 git commit -q -m "Bereinigt"
+SAUBER="$(git rev-parse HEAD)"
 WORTLISTE="$LISTE" "$SKRIPT" --alles >/dev/null || { echo "FEHLER 5: bereinigter Stand noch gemeldet"; exit 1; }
+
+# 6. Empty file with listed word in filename is caught in both --alles and PR diff mode without leaking.
+: >privatpfad-leer.txt
+git add privatpfad-leer.txt
+git commit -q -m "Leere Datei"
+LEER_KOPF="$(git rev-parse HEAD)"
+if AUSGABE_LEER="$(WORTLISTE="$LISTE" "$SKRIPT" --alles 2>&1)"; then
+  echo "FEHLER 6a: leere Datei in --alles gab 0 zurück"; exit 1
+fi
+if printf '%s\n' "$AUSGABE_LEER" | grep -qi "privatpfad"; then
+  echo "FEHLER 6b: gelistetes Wort bei leerer Datei ausgegeben ($AUSGABE_LEER)"; exit 1
+fi
+if AUSGABE_LEER_PR="$(WORTLISTE="$LISTE" "$SKRIPT" "$SAUBER" "$LEER_KOPF" 2>&1)"; then
+  echo "FEHLER 6c: leere Datei im PR-Modus gab 0 zurück"; exit 1
+fi
+if printf '%s\n' "$AUSGABE_LEER_PR" | grep -qi "privatpfad"; then
+  echo "FEHLER 6d: gelistetes Wort im PR-Modus ausgegeben ($AUSGABE_LEER_PR)"; exit 1
+fi
+
+# 7. Invalid git refs fail with non-zero status.
+if WORTLISTE="$LISTE" "$SKRIPT" --alles gibt-es-nicht >/dev/null 2>&1; then
+  echo "FEHLER 7a: ungültiger Verweis in --alles gab 0 zurück"; exit 1
+fi
+if WORTLISTE="$LISTE" "$SKRIPT" gibt-es-nicht "$LEER_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 7b: ungültiger Verweis im PR-Modus gab 0 zurück"; exit 1
+fi
 
 echo "namen-pruefen: Selbsttest grün."
