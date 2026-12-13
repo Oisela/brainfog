@@ -557,7 +557,31 @@
 }
 .hans-feld > .diktat-knopf[data-phase="hoert"],
 .hans-feld > .diktat > .diktat-knopf[data-phase="hoert"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.hans-feld > .diktat-knopf[data-phase="schreibt"],
+.hans-feld > .diktat > .diktat-knopf[data-phase="schreibt"] {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.hans-feld > button.tutor-symbol.live-knopf[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="nimmt_auf"] {
+  background: var(--bad);
+  color: var(--on-accent);
+}
+.hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="pausiert"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px dashed var(--accent);
+}
+.hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="verarbeitet"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
 }
 /* Every key of the tutor in its field (3. 12.): symbols left, pause beside "Senden" right. */
 .hans-feld > .tutor-symbol .symbol,

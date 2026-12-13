@@ -236,6 +236,7 @@ pub fn vorbereitet(
     modell: &str,
     aufwand: &str,
     mcp: &str,
+    wahl: &[skills::Skill],
     kontext: &str,
     gemerkt: &[String],
     redemenge: &str,
@@ -244,8 +245,7 @@ pub fn vorbereitet(
     bild: Option<&Foto>,
 ) -> (Vec<String>, String) {
     let anfrage = anfrage_aus(&Bitte {
-        system: skills::system_text_mit(&skills::waehle(skills::FREI), kontext, gemerkt)
-            + redemenge,
+        system: skills::system_text_mit(wahl, kontext, gemerkt) + redemenge,
         nachrichten: gespraech(verlauf, frage),
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
@@ -817,6 +817,7 @@ pub async fn frage(
     daten: &Path,
     modell: &str,
     aufwand: &str,
+    wahl: &[skills::Skill],
     verlauf: Vec<Austausch>,
     frage: String,
     auftrag: &str,
@@ -860,6 +861,7 @@ pub async fn frage(
             Some(seit.timestamp_millis()),
             ohne_buehne,
         ),
+        wahl,
         &kontext,
         &skills::gemerkt(&vault),
         &lern_core::redemenge::abschnitt_jetzt(&vault),
@@ -1755,10 +1757,12 @@ mod tests {
                 antwort: String::new(),
             },
         ];
+        let wahl = skills::waehle(skills::FREI);
         let (a, eingabe) = vorbereitet(
             "opus",
             "medium",
             "MCP",
+            &wahl,
             "Ansicht: faecher",
             &["Achsen größer.".into()],
             "",
@@ -1766,7 +1770,6 @@ mod tests {
             "  Und der Abstand?  ",
             None,
         );
-        let wahl = skills::waehle(skills::FREI);
         // What he asked to remember goes along, as on the API key (0.6, K5).
         assert_eq!(
             a[a.iter().position(|x| x == "--system-prompt").unwrap() + 1],
@@ -1784,6 +1787,7 @@ mod tests {
             "opus",
             "medium",
             "MCP",
+            &wahl,
             "",
             &[],
             "",
@@ -1801,10 +1805,12 @@ mod tests {
             medientyp: "image/png".into(),
             daten: "AAAA".into(),
         };
+        let wahl = skills::waehle(skills::FREI);
         let (ohne_args, ohne_ein) = vorbereitet(
             "opus",
             "medium",
             "MCP",
+            &wahl,
             "K",
             &[],
             "",
@@ -1816,6 +1822,7 @@ mod tests {
             "opus",
             "medium",
             "MCP",
+            &wahl,
             "K",
             &[],
             "",

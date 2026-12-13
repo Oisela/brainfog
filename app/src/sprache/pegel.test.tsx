@@ -15,11 +15,18 @@ describe("the rule of the notice", () => {
     expect(pruefe(0, KEIN_TON_NACH_MS).keinTon).toBe(true);
   });
 
-  it("starts the wait again at every sign of life", () => {
+  it("never warns during a thinking pause once sound has arrived (#2001)", () => {
     const pruefe = neuerPegelwaechter(0);
-    expect(pruefe(0.3, 2900)).toEqual({ pegel: 0.3, keinTon: false });
+    expect(pruefe(0.3, 1000)).toEqual({ pegel: 0.3, keinTon: false });
     expect(pruefe(0, 5000).keinTon).toBe(false);
-    expect(pruefe(0, 5900).keinTon).toBe(true);
+    expect(pruefe(0, 60_000).keinTon).toBe(false);
+  });
+
+  it("never warns while silence is expected, e.g. while the tutor speaks (#2001)", () => {
+    const pruefe = neuerPegelwaechter(0);
+    expect(pruefe(0, 4000, true).keinTon).toBe(false);
+    expect(pruefe(0, 4000 + KEIN_TON_NACH_MS - 1, false).keinTon).toBe(false);
+    expect(pruefe(0, 4000 + KEIN_TON_NACH_MS, false).keinTon).toBe(true);
   });
 
   it("does not count a level at the noise floor as sound", () => {

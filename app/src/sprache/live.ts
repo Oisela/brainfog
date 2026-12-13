@@ -23,8 +23,50 @@ export const QUITTUNG_KEY = "lern.liveQuittung";
  * still"). Fixed in the code, not from the model, so it costs no turn and comes at once.
  */
 export const QUITTUNGEN = ["Mhm, okay.", "Ja, Moment.", "Gute Frage, ich schau kurz.", "Okay, ich bereite das vor."];
-/** Without a word from the tutor this long after his sentence ended, the voice acknowledges it. */
-export const QUITTUNG_NACH_MS = 1200;
+/** Without a word from the tutor this long after his sentence ended, the voice acknowledges it (#1997: > 2.5 s). */
+export const QUITTUNG_NACH_MS = 2600;
+
+const FUELLLAUTE = new Set([
+  "äh",
+  "ähm",
+  "öh",
+  "öhm",
+  "hm",
+  "hmm",
+  "mhm",
+  "mmh",
+  "nee",
+  "ne",
+  "nö",
+  "ach",
+  "oh",
+  "uh",
+  "uhm",
+  "na",
+  "so",
+  "aha",
+  "tja",
+]);
+const ABBRUCH_WOERTER = new Set(["stopp", "stop", "halt", "warte", "abbrechen"]);
+
+/** Single short hesitation/filler ("Äh.", "Nee.", "Hm.") that must never abort a thinking tutor turn (#1997). */
+export function istKurzerFuelllaut(text: string): boolean {
+  const w = text
+    .trim()
+    .toLowerCase()
+    .replace(/^[.,!?;:…„“"']+|[.,!?;:…„“"']+$/g, "");
+  if (!w) return true;
+  if (/\s/.test(w)) return false;
+  return FUELLLAUTE.has(w);
+}
+
+function istAbbruchWort(text: string): boolean {
+  const w = text
+    .trim()
+    .toLowerCase()
+    .replace(/^[.,!?;:…„“"']+|[.,!?;:…„“"']+$/g, "");
+  return ABBRUCH_WOERTER.has(w);
+}
 
 export const quittungAn = (): boolean => lies(QUITTUNG_KEY) !== "aus";
 export const merkeQuittung = (an: boolean): void => schreib(QUITTUNG_KEY, an ? "an" : "aus");
@@ -194,11 +236,16 @@ export function stimmeSprecher(api: LiveApi, danach: () => "hoert" | null): Spre
 export function neuerLive(
   api: LiveApi = tauriLiveApi,
   senden: (text: string) => boolean = (text) => sendeAnTutor({ aktion: "weiter", text }),
+  laeuft: () => boolean = () => freiSteuerung.laeuft(),
+  abonniereZug: (f: () => void) => () => void = freiSteuerung.abonniere,
 ) {
   let z = AUS;
   let chain = true;
   /** The board was halted by us, so ours to let go when it was only noise. */
   let angehalten = false;
+  /** Queued substantive utterance while the previous turn is still finishing (#1997). */
+  let wartendeFrage: string | null = null;
+  let zugAbo: (() => void) | null = null;
   const hoerer = new Set<() => void>();
   // When his last sentence ended: the shell logs the time to the acknowledgement and to the answer's first sound.
   let satzende: number | null = null;
@@ -217,6 +264,8 @@ export function neuerLive(
   );
   let warte: ReturnType<typeof setTimeout> | null = null;
   let quittung: Promise<void> | null = null;
+  /** At most one filler per tutor turn, never two in quick succession (#1997). */
+  let quittiertFuerZug = false;
   let zuletzt = -1;
   const keineQuittung = () => {
     if (warte !== null) clearTimeout(warte);
@@ -224,18 +273,23 @@ export function neuerLive(
   };
   function quittiere() {
     warte = null;
+    if (quittiertFuerZug || quittung !== null) return;
+    quittiertFuerZug = true;
     // Never the same twice in a row.
     let i = Math.floor(Math.random() * (QUITTUNGEN.length - (zuletzt < 0 ? 0 : 1)));
     if (zuletzt >= 0 && i >= zuletzt) i++;
     zuletzt = i;
-    const q = stimme(QUITTUNGEN[i]).catch(() => {});
-    quittung = q.finally(() => {
-      if (quittung === q) quittung = null;
-    });
+    const q = stimme(QUITTUNGEN[i])
+      .catch(() => {})
+      .finally(() => {
+        if (quittung === q) quittung = null;
+      });
+    quittung = q;
   }
   // The answer's first word ends the wait; one that comes during the acknowledgement plays right behind it.
   const sprecher: Sprecher = (satz, ende) => {
     keineQuittung();
+    quittiertFuerZug = false;
     return quittung ? quittung.then(() => stimme(satz, ende)) : stimme(satz, ende);
   };
 
@@ -249,8 +303,34 @@ export function neuerLive(
     angehalten = false;
   }
 
+  function sendeTurn(text: string) {
+    if (senden(text)) {
+      angehalten = false;
+      satzende = performance.now();
+      keineQuittung();
+      quittiertFuerZug = false;
+      if (chain && quittungAn() && quittung === null) {
+        warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
+      }
+    } else {
+      loslassen();
+      setze({ fehler: NIEMAND });
+    }
+  }
+
+  function leereWarteschlange() {
+    if (!z.an || !wartendeFrage || laeuft()) return;
+    const text = wartendeFrage;
+    wartendeFrage = null;
+    sendeTurn(text);
+  }
+
   function beende(grund: LiveGrund, fehler: string | null = null) {
     keineQuittung();
+    quittiertFuerZug = false;
+    wartendeFrage = null;
+    zugAbo?.();
+    zugAbo = null;
     loslassen();
     meldeSprecher(null);
     chat.setze({ stimme: null });
@@ -261,6 +341,11 @@ export function neuerLive(
     if (!z.an) return;
     switch (m.art) {
       case "beginnt":
+        // Log-Beweis (#1997): a brief hesitation ("Äh." / "Nee.") while the tutor is thinking
+        // must not cancel the turn or leave the UI stuck.
+        if (laeuft() && m.text !== undefined && istKurzerFuelllaut(m.text)) {
+          break;
+        }
         keineQuittung();
         quittung = null;
         setze({ teil: null });
@@ -283,15 +368,22 @@ export function neuerLive(
         }
         setze({ teil: null });
         chat.setze({ stimme: "hoert" });
-        if (senden(m.text)) {
-          angehalten = false;
-          satzende = performance.now();
-          keineQuittung();
-          if (chain && quittungAn()) warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
-        } else {
-          loslassen();
-          setze({ fehler: NIEMAND });
+        if (laeuft()) {
+          // Never abort a thinking tutor turn on a short filler/hesitation ("Äh.", "Nee.").
+          if (istKurzerFuelllaut(m.text)) {
+            loslassen();
+            break;
+          }
+          if (istAbbruchWort(m.text)) {
+            wartendeFrage = null;
+            sendeTurn(m.text);
+            break;
+          }
+          // Lock while the previous turn is still finishing: queue and flush once it settles.
+          wartendeFrage = wartendeFrage ? `${wartendeFrage} ${m.text}` : m.text;
+          break;
         }
+        sendeTurn(m.text);
         break;
       case "nichts":
         setze({ teil: null });
@@ -320,6 +412,7 @@ export function neuerLive(
     async ein(regeln: Partial<LiveRegeln> | null = null): Promise<void> {
       if (z.an) return;
       setze({ an: true, grund: null, teil: null, hinweis: null, fehler: null });
+      zugAbo = abonniereZug(leereWarteschlange);
       // In the live mode reading aloud is always on.
       const weg = gemerkterGespraechsweg();
       chain = weg === "kette";

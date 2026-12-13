@@ -1461,10 +1461,20 @@ async fn runde_frei(
         if let Some(l) = live_state.as_deref() {
             l.merke_anfrage("abo", vorige_abgebrochen);
         }
+        let geholt = tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .geholt()
+            .to_vec();
+        let wahl = skills::waehle(&skills::mit_geholten(
+            &skill_namen(&vault, &kontext, zweck),
+            &geholt,
+        ));
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
         return crate::abo_motor::frage(
-            app, tutor, vault, &daten, &modell, &aufwand, verlauf, frage, &auftrag, text, bild,
-            kanal, beginn, zweck,
+            app, tutor, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag, text,
+            bild, kanal, beginn, zweck,
         )
         .await;
     }

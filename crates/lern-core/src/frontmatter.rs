@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_yaml::{Mapping, Value};
@@ -98,6 +100,62 @@ pub fn read(path: &Path) -> Result<Document> {
     })
 }
 
+/// Reads only the YAML frontmatter of `path` and stops at the closing `---` without reading the
+/// body (#1997: avoids loading large HTML/SVG bodies when listing tafeln).
+pub fn read_meta(path: &Path) -> Result<Document> {
+    let file = File::open(path).map_err(io(path))?;
+    let mut reader = BufReader::new(file);
+    let mut first = String::new();
+    let n = reader.read_line(&mut first).map_err(io(path))?;
+    if n == 0 {
+        return Ok(Document::default());
+    }
+    let trimmed = first.strip_prefix('\u{feff}').unwrap_or(&first).trim_end();
+    if trimmed != "---" {
+        return Ok(Document::default());
+    }
+    let mut yaml = String::new();
+    let mut line = String::new();
+    let mut closed = false;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(io(path))? == 0 {
+            break;
+        }
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        yaml.push_str(&line);
+    }
+    if !closed {
+        return Err(Error::Frontmatter {
+            path: path.to_path_buf(),
+            message: "frontmatter is not closed with '---'".into(),
+        });
+    }
+    let meta = if yaml.trim().is_empty() {
+        Mapping::new()
+    } else {
+        match serde_yaml::from_str::<Value>(&yaml).map_err(|e| Error::Frontmatter {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })? {
+            Value::Mapping(m) => m,
+            _ => {
+                return Err(Error::Frontmatter {
+                    path: path.to_path_buf(),
+                    message: "frontmatter is not a key-value mapping".into(),
+                })
+            }
+        }
+    };
+    Ok(Document {
+        meta,
+        body: String::new(),
+    })
+}
+
 pub fn write(path: &Path, doc: &Document) -> Result<()> {
     write_atomic(path, doc.render().as_bytes())
 }
@@ -182,5 +240,9 @@ mod tests {
         assert_eq!(back.id(), Some(id));
         assert_eq!(back.get_str("typ"), Some("notiz"));
         assert_eq!(back.meta.get("schema").and_then(Value::as_u64), Some(1));
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.id(), Some(id));
+        assert_eq!(meta.get_str("titel"), Some("Erste Notiz"));
+        assert!(meta.body.is_empty());
     }
 }

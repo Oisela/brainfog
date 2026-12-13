@@ -162,6 +162,214 @@ impl Leser<'_> {
         Some(())
     }
 
+    /// Skips spaces and size prefixes (`\left`, `\right`, `\big`, `\Big`, `\bigg`, `\Bigg`, `\middle`) at `p`.
+    fn ohne_groesse(&self, mut p: usize) -> usize {
+        loop {
+            while self.z.get(p) == Some(&' ') {
+                p += 1;
+            }
+            if self.z.get(p) != Some(&'\\') {
+                return p;
+            }
+            let ende = self.z[p + 1..]
+                .iter()
+                .position(|c| !c.is_ascii_alphabetic())
+                .map_or(self.z.len(), |k| p + 1 + k);
+            let name: String = self.z[p + 1..ende].iter().collect();
+            if matches!(
+                name.as_str(),
+                "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "middle"
+            ) {
+                p = ende;
+            } else {
+                return p;
+            }
+        }
+    }
+
+    /// If `p` stands at `⟩` or `\rangle` (optionally after `\right`/`\big`…), returns `(before, after)`.
+    fn rangle_bei(&self, p: usize) -> Option<(usize, usize)> {
+        let q = self.ohne_groesse(p);
+        if self.z.get(q) == Some(&'⟩') {
+            return Some((p, q + 1));
+        }
+        if self.z.get(q) == Some(&'\\') {
+            let ende = self.z[q + 1..]
+                .iter()
+                .position(|c| !c.is_ascii_alphabetic())
+                .map_or(self.z.len(), |k| q + 1 + k);
+            if ende - (q + 1) == 6 && self.z[q + 1..ende].iter().copied().eq("rangle".chars()) {
+                return Some((p, ende));
+            }
+        }
+        None
+    }
+
+    /// If `p` stands at `|` or `\vert` (optionally after `\middle`/`\big`…), returns `(before, after)`.
+    fn strich_bei(&self, p: usize) -> Option<(usize, usize)> {
+        let q = self.ohne_groesse(p);
+        if self.z.get(q) == Some(&'|') {
+            return Some((p, q + 1));
+        }
+        if self.z.get(q) == Some(&'\\') {
+            let ende = self.z[q + 1..]
+                .iter()
+                .position(|c| !c.is_ascii_alphabetic())
+                .map_or(self.z.len(), |k| q + 1 + k);
+            if ende - (q + 1) == 4 && self.z[q + 1..ende].iter().copied().eq("vert".chars()) {
+                return Some((p, ende));
+            }
+        }
+        None
+    }
+
+    /// Reads the slice `z[von..bis]` with a fresh reader so Dirac parts can be compared and joined.
+    fn lies_teil(&self, von: usize, bis: usize) -> Option<Vec<String>> {
+        let mut sub = Leser {
+            z: &self.z[von..bis],
+            i: 0,
+            worte: Vec::new(),
+            betrag: false,
+            abbildung: false,
+        };
+        while sub.i < sub.z.len() {
+            sub.zeichen()?;
+        }
+        Some(sub.worte)
+    }
+
+    /// Scans from `self.i` (right after `|`) for a closing `⟩`/`\rangle` at brace depth 0 before
+    /// any other `|` or relation sign. Returns `(content_end, after_rangle)` for a Ket.
+    fn finde_ket(&self) -> Option<(usize, usize)> {
+        let mut p = self.i;
+        let mut tiefe = 0usize;
+        while p < self.z.len() {
+            if tiefe == 0 {
+                if let Some(hit) = self.rangle_bei(p) {
+                    return (hit.0 > self.i).then_some(hit);
+                }
+                if self.strich_bei(p).is_some()
+                    || matches!(self.z[p], '=' | '<' | '>' | '⟨' | ',' | ';')
+                {
+                    return None;
+                }
+            }
+            match self.z[p] {
+                '{' => {
+                    tiefe += 1;
+                    p += 1;
+                }
+                '}' => {
+                    tiefe = tiefe.checked_sub(1)?;
+                    p += 1;
+                }
+                '\\' => {
+                    p += 1;
+                    while self.z.get(p).is_some_and(char::is_ascii_alphabetic) {
+                        p += 1;
+                    }
+                    if self.z.get(p - 1) == Some(&'\\') && p < self.z.len() {
+                        p += 1;
+                    }
+                }
+                _ => p += 1,
+            }
+        }
+        None
+    }
+
+    /// Emits a Dirac bra (`⟨n|`), inner product (`⟨n|m⟩`), or expectation/matrix element (`⟨n|A|m⟩`)
+    /// starting at `self.i` (right after `⟨` or `\langle`). Returns `Ok(true)` if consumed,
+    /// `Ok(false)` if this is not Dirac notation (e.g. `\langle a, b\rangle`), `Err(())` on error.
+    fn versuche_dirac_bra(&mut self) -> std::result::Result<bool, ()> {
+        let start = self.i;
+        let mut p = start;
+        let mut tiefe = 0usize;
+        let mut striche: Vec<(usize, usize)> = Vec::new();
+        let mut rangle: Option<(usize, usize)> = None;
+        while p < self.z.len() {
+            if tiefe == 0 {
+                if let Some(hit) = self.rangle_bei(p) {
+                    rangle = Some(hit);
+                    break;
+                }
+                if let Some(bar) = self.strich_bei(p) {
+                    striche.push(bar);
+                    p = bar.1;
+                    continue;
+                }
+                if matches!(self.z[p], '=' | '⟨' | ',' | ';') {
+                    break;
+                }
+            }
+            match self.z[p] {
+                '{' => {
+                    tiefe += 1;
+                    p += 1;
+                }
+                '}' => {
+                    if tiefe == 0 {
+                        break;
+                    }
+                    tiefe -= 1;
+                    p += 1;
+                }
+                '\\' => {
+                    p += 1;
+                    while self.z.get(p).is_some_and(char::is_ascii_alphabetic) {
+                        p += 1;
+                    }
+                    if self.z.get(p - 1) == Some(&'\\') && p < self.z.len() {
+                        p += 1;
+                    }
+                }
+                _ => p += 1,
+            }
+        }
+        if let Some((ende, nach)) = rangle {
+            match striche.as_slice() {
+                [(b1, b1_nach)] => {
+                    let links = self.lies_teil(start, *b1).ok_or(())?;
+                    let rechts = self.lies_teil(*b1_nach, ende).ok_or(())?;
+                    self.wort("Skalarprodukt");
+                    self.worte.extend(links);
+                    self.wort("mit");
+                    self.worte.extend(rechts);
+                    self.i = nach;
+                    return Ok(true);
+                }
+                [(b1, b1_nach), (b2, b2_nach)] => {
+                    let links = self.lies_teil(start, *b1).ok_or(())?;
+                    let mitte = self.lies_teil(*b1_nach, *b2).ok_or(())?;
+                    let rechts = self.lies_teil(*b2_nach, ende).ok_or(())?;
+                    if links == rechts {
+                        self.wort("Erwartungswert von");
+                        self.worte.extend(mitte);
+                        self.wort("in Zustand");
+                        self.worte.extend(links);
+                    } else {
+                        self.wort("Bra");
+                        self.worte.extend(links);
+                        self.worte.extend(mitte);
+                        self.wort("Ket");
+                        self.worte.extend(rechts);
+                    }
+                    self.i = nach;
+                    return Ok(true);
+                }
+                _ => return Ok(false),
+            }
+        }
+        if let Some(&(b1, b1_nach)) = striche.first() {
+            let links = self.lies_teil(start, b1).ok_or(())?;
+            self.wort("Bra");
+            self.worte.extend(links);
+            self.i = b1_nach;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Says the one sign or `{…}` group at `i` and moves past it.
     fn zeichen(&mut self) -> Option<()> {
         // A command's argument may stand after a space: `\dot x`.
@@ -201,7 +409,25 @@ impl Leser<'_> {
                 "von"
             }
             '°' => "Grad",
+            '²' => "Quadrat",
+            '³' => "hoch 3",
+            '⟨' => {
+                if self.versuche_dirac_bra().ok()? {
+                    return Some(());
+                }
+                return Some(());
+            }
+            '⟩' => return Some(()),
             '|' => {
+                if !self.betrag {
+                    if let Some((ende, nach)) = self.finde_ket() {
+                        let innen = self.lies_teil(self.i, ende)?;
+                        self.wort("Ket");
+                        self.worte.extend(innen);
+                        self.i = nach;
+                        return Some(());
+                    }
+                }
                 self.betrag = !self.betrag;
                 if self.betrag {
                     self.wort("Betrag von");
@@ -231,6 +457,11 @@ impl Leser<'_> {
                 self.worte.push(zahl);
                 return Some(());
             }
+            c if zirkumflex(c).is_some() => {
+                self.worte.push(zirkumflex(c).unwrap().to_string());
+                self.wort("Dach");
+                return Some(());
+            }
             c if c.is_alphabetic() => {
                 self.worte.push(c.to_string());
                 return Some(());
@@ -256,7 +487,51 @@ impl Leser<'_> {
                 return Some(());
             }
             "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "displaystyle" | "quad"
-            | "qquad" | "limits" | "nolimits" | "langle" | "rangle" => return Some(()),
+            | "qquad" | "limits" | "nolimits" | "rangle" => return Some(()),
+            "langle" => {
+                self.versuche_dirac_bra().ok()?;
+                return Some(());
+            }
+            "ket" => {
+                self.wort("Ket");
+                return self.zeichen();
+            }
+            "bra" => {
+                self.wort("Bra");
+                return self.zeichen();
+            }
+            "braket" => {
+                let roh = self.gruppe_roh()?;
+                let teile = split_top_level(&roh, '|');
+                let lese = |s: &str| formel_in_worten(s);
+                match teile.as_slice() {
+                    [a, b] => {
+                        self.wort("Skalarprodukt");
+                        self.wort(&lese(a)?);
+                        self.wort("mit");
+                        self.wort(&lese(b)?);
+                    }
+                    [a, m, b] => {
+                        let links = lese(a)?;
+                        let mitte = lese(m)?;
+                        let rechts = lese(b)?;
+                        if links == rechts {
+                            self.wort("Erwartungswert von");
+                            self.wort(&mitte);
+                            self.wort("in Zustand");
+                            self.wort(&links);
+                        } else {
+                            self.wort("Bra");
+                            self.wort(&links);
+                            self.wort(&mitte);
+                            self.wort("Ket");
+                            self.wort(&rechts);
+                        }
+                    }
+                    _ => self.wort(&lese(&roh)?),
+                }
+                return Some(());
+            }
             "vec" => {
                 self.wort("Vektor");
                 return self.zeichen();
@@ -382,6 +657,45 @@ impl Leser<'_> {
     }
 }
 
+/// Circumflex operator shorthand (`â`, `Â`, `Ê`, …) mapped to its base letter so TTS says „a Dach“.
+fn zirkumflex(c: char) -> Option<char> {
+    Some(match c {
+        'â' => 'a',
+        'Â' => 'A',
+        'ê' => 'e',
+        'Ê' => 'E',
+        'î' => 'i',
+        'Î' => 'I',
+        'ô' => 'o',
+        'Ô' => 'O',
+        'û' => 'u',
+        'Û' => 'U',
+        'ĥ' => 'h',
+        'Ĥ' => 'H',
+        _ => return None,
+    })
+}
+
+/// Splits `s` on `sep` at brace depth 0 (for `\braket{n|m}` and `\braket{n|A|n}`).
+fn split_top_level(s: &str, sep: char) -> Vec<&str> {
+    let mut teile = Vec::new();
+    let mut start = 0;
+    let mut tiefe = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '{' => tiefe += 1,
+            '}' => tiefe = tiefe.saturating_sub(1),
+            c if c == sep && tiefe == 0 => {
+                teile.push(&s[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    teile.push(&s[start..]);
+    teile
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,6 +760,20 @@ mod tests {
             (r"x;y", "x, y"),
             (r"x \in \mathbb{R}", "x Element von R"),
             (r"g \circ f", "g verknüpft mit f"),
+            // Dirac Bra-Ket notation (#1995) before absolute-value rule; true |f|² stays absolute value.
+            ("|n⟩", "Ket n"),
+            (r"\ket{n}", "Ket n"),
+            ("⟨n|", "Bra n"),
+            (r"\bra{n}", "Bra n"),
+            ("⟨n|m⟩", "Skalarprodukt n mit m"),
+            (r"\braket{n|m}", "Skalarprodukt n mit m"),
+            (r"\langle n|m\rangle", "Skalarprodukt n mit m"),
+            ("⟨n|Â|n⟩", "Erwartungswert von A Dach in Zustand n"),
+            ("⟨n|Â|m⟩", "Bra n A Dach Ket m"),
+            ("â|n⟩", "a Dach Ket n"),
+            ("⟨n|n-1⟩", "Skalarprodukt n mit n minus 1"),
+            ("⟨n|Ê²|n⟩", "Erwartungswert von E Dach Quadrat in Zustand n"),
+            ("|f|²", "Betrag von f Quadrat"),
         ] {
             assert_eq!(formel_in_worten(roh).as_deref(), Some(gesagt), "{roh}");
         }

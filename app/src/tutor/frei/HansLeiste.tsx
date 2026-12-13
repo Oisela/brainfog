@@ -904,15 +904,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             </div>
           )}
           <div className="hans-status">
-            {/* Unfolded, what he says stands in the talk above; only a notice stays here. */}
-            {(!imVerlauf || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
+            {/* Unfolded, what he says stands in the talk above (and thinking is shown once in `.hans-karte-kopf`, #2006); only a notice stays here. */}
+            {((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
               // A new arrow each render on purpose: the check runs again with every new line.
               <span className="hans-status-text" role="status" title={zeile} ref={(n) => mehrDa(n)} onScroll={(e) => mehrDa(e.currentTarget)}>
                 <Zeile text={kurzeZeile(zeile)} />
               </span>
             )}
-            {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.). */}
-            {!zeigeKarte && schild && schild !== "wartet" && (
+            {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.) or when the status text already says "Hans denkt nach …" (#2006). */}
+            {!zeigeKarte && schild && schild !== "wartet" && schild !== "denkt" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
                 {schildText(schild, sprache)}
               </span>

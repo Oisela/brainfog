@@ -93,8 +93,14 @@ describe("the voice buttons in the tutor bar", () => {
     expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("true");
     // LI1: on, the button carries its pulsing dot; off, it is gone.
     expect(knopf(/^Live-Modus/).querySelector('[data-testid="live-punkt"]')).not.toBeNull();
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("hoert");
     expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
     expect(knopf(/^Vorlesen/).disabled).toBe(true);
+    // #1994: distinct visual states for listening, recording, speaking, paused.
+    act(() => chat.setze({ stimme: "nimmt_auf" }));
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("nimmt_auf");
+    act(() => chat.setze({ stimme: "spricht" }));
+    expect(knopf(/^Live-Modus/).dataset.liveZustand).toBe("spricht");
   });
 });
 

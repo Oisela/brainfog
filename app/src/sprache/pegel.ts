@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mikrofonPegel } from "./api";
 
 /** The meter's step: the shell gives the peak since the last call, so this is also the resolution. */
@@ -16,19 +16,22 @@ export interface PegelStand {
 }
 
 /**
- * The rule of the notice, apart from the clock so that it can be tested: a level over the threshold
- * is a sign of life and starts the wait again; the notice shows when none came for `frist` ms since
- * `seit` (the start of the recording or the last sign of life).
+ * The rule of the notice, apart from the clock so that it can be tested: only warn when NO sound
+ * has ever arrived since the recording started (`seit`). Once any sound above `schwelle` arrived,
+ * a later thinking pause never triggers a false alarm (#2001). While `pausiert` is true (e.g.
+ * while the tutor is speaking), the initial wait does not expire.
  */
 export function neuerPegelwaechter(
   seit: number,
   schwelle = KEIN_TON_SCHWELLE,
   frist = KEIN_TON_NACH_MS,
 ) {
-  let letzter = seit;
-  return (pegel: number, jetzt: number): PegelStand => {
-    if (pegel > schwelle) letzter = jetzt;
-    return { pegel, keinTon: jetzt - letzter >= frist };
+  let start = seit;
+  let hatTon = false;
+  return (pegel: number, jetzt: number, pausiert = false): PegelStand => {
+    if (pegel > schwelle) hatTon = true;
+    if (pausiert && !hatTon) start = jetzt;
+    return { pegel, keinTon: !hatTon && !pausiert && jetzt - start >= frist };
   };
 }
 
@@ -42,8 +45,11 @@ export function useMikrofonPegel(
   aktiv: boolean,
   lies: () => Promise<number> = mikrofonPegel,
   jetzt: () => number = Date.now,
+  stummErlaubt = false,
 ): PegelStand {
   const [stand, setStand] = useState<PegelStand>(STILL);
+  const stummRef = useRef(stummErlaubt);
+  stummRef.current = stummErlaubt;
   useEffect(() => {
     if (!aktiv) {
       setStand(STILL);
@@ -53,8 +59,8 @@ export function useMikrofonPegel(
     let lebt = true;
     const uhr = setInterval(() => {
       lies().then(
-        (p) => lebt && setStand(pruefe(p, jetzt())),
-        () => lebt && setStand(pruefe(0, jetzt())),
+        (p) => lebt && setStand(pruefe(p, jetzt(), stummRef.current)),
+        () => lebt && setStand(pruefe(0, jetzt(), stummRef.current)),
       );
     }, PEGEL_MS);
     return () => {
