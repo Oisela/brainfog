@@ -3181,6 +3181,19 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     const markiert = eingekreist?.kachelId === aufg.id;
                     const istAktuell = aIdx === sicherUebIdx;
                     const komplettOffen = naechste === null;
+                    const deckeNaechsteAuf = () => {
+                      if (aufg.vaultBlattId) {
+                        // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
+                        void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
+                          .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
+                          .catch(() => {});
+                        return;
+                      }
+                      if (!naechste) return;
+                      // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
+                      const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
+                      setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
+                    };
 
                     return (
                       <article
@@ -3239,6 +3252,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                           oeffne={(skript) =>
                             setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
                           }
+                          onAufdecken={deckeNaechsteAuf}
                           notiz={{
                             neu: (zeile, text) => speichereNotizNeu(aufg, zeile, text),
                             aendern: (notizId, text) => speichereNotizAendern(aufg, notizId, text),
@@ -3350,16 +3364,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               title="Deckt die nächste Stufe der Lösung auf (Ansatz → Zwischenschritt → Ergebnis)"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (aufg.vaultBlattId) {
-                                  // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
-                                  void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
-                                    .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
-                                    .catch(() => {});
-                                  return;
-                                }
-                                // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
-                                const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
-                                setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
+                                deckeNaechsteAuf();
                               }}
                             >
                               Nächste Stufe aufdecken ({SCHICHT_LABEL[naechste.schicht ?? "zwischen"]})

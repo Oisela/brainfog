@@ -3860,16 +3860,15 @@ fn zeitdruck_weg(
     })
 }
 
-/// „Zeitdruck“ (0.8.21 K2, test point 16): on his word only, the whole solution of the task at
-/// once in his style, without a question or a hint. Every part of the task still open counts
-/// `gezeigt` with `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at
-/// the next task. It holds for the task, not the whole sheet.
+/// „Zeitdruck“ (#2009): on his word only, the whole solution of the current sub-task at once
+/// in his style, without a question or a hint. Only the current sub-task counts `gezeigt` with
+/// `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at the next
+/// sub-task or task. Never uncovers or skips later sub-tasks.
 pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
     let (l, seit) = laufende(vault, brett)?;
     let (s, t) = begonnen(&l)?;
-    let naechste =
-        (s + 1 < l.schritte.len()).then(|| (s + 1, l.schritte[s + 1].teile.first().map(|_| 0)));
-    // The order first, then the log: a failed order must not log the parts (Kann 3).
+    let naechste = plan::naechster(&l);
+    // The order first, then the log: a failed order must not log the part (Kann 3).
     let danach = match naechste {
         Some((s2, t2)) => format!(
             "Danach geht es weiter: {}",
@@ -3878,33 +3877,13 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
         None => String::new(),
     };
     schreibe_tat(vault, brett, &l, "zeitdruck", None, None, jetzt)?;
-    let letzter = l.schritte[s].teile.len();
-    let teile: Vec<Option<usize>> = match t {
-        Some(t) => (t..letzter).map(Some).collect(),
-        None => vec![None],
-    };
-    for (i, teil) in teile.into_iter().enumerate() {
-        let erster = i == 0;
-        if !erster {
-            let e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
-            schreibe_mit_teil_ohne_thema(vault, e, teil, jetzt)?;
-        }
-        if !erster || !hat_ansatz(&l, &seit) {
-            let hilfe = if erster { leiter(&seit) } else { 0 };
-            let e = json!({"art": "wb_ansatz", "brett": brett, "plan": l.plan, "schritt": s,
-                "urteil": "gezeigt", "hilfe": hilfe, "grund": "zeitdruck"});
-            schreibe_mit_teil(vault, brett, &l, e, teil, jetzt)?;
-        }
-        schreibe_teilaufgabe(
-            vault,
-            brett,
-            &l,
-            s,
-            teil,
-            if erster { &seit } else { &[] },
-            jetzt,
-        )?;
+    if !hat_ansatz(&l, &seit) {
+        let hilfe = leiter(&seit);
+        let e = json!({"art": "wb_ansatz", "brett": brett, "plan": l.plan, "schritt": s,
+            "urteil": "gezeigt", "hilfe": hilfe, "grund": "zeitdruck"});
+        schreibe_mit_teil(vault, brett, &l, e, t, jetzt)?;
     }
+    schreibe_teilaufgabe(vault, brett, &l, s, t, &seit, jetzt)?;
     match naechste {
         Some((s2, t2)) => {
             let e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s2});
@@ -3915,17 +3894,17 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
             protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
         }
     }
-    // LZ1: the prepared solution of the whole task opens at once, and they go through it.
+    // LZ1 / #2009: uncover strictly the current sub-task, never later sub-tasks of the task.
     if let Some(b) = vorab(vault, brett)? {
-        let zeilen = loesung::teil_zeilen(&b, &l, s, t, true);
+        let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
         let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
         let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
         loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
         let a = format!(
-            "Zeitdruck: Die ganze Lösung von {punkt} bis zum Ende der Aufgabe steht jetzt offen \
+            "Zeitdruck: Die ganze Lösung von {punkt} steht jetzt offen \
              auf dem Lösungsblatt in der Mitte. Geht sie zusammen durch. {weg} Schreib keine \
-             zweite Lösung, keine Kachel `rechnung` und keine Zeile aufs Blatt. Kein Wort über \
-             den Notausgang. ",
+             zweite Lösung, keine Kachel `rechnung`, keine Zeile aufs Blatt und öffne kein \
+             anderes PDF. Kein Wort über den Notausgang. ",
             punkt = punkt_name(&l, s, t),
         );
         return Ok(match naechste {
@@ -3934,10 +3913,10 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
         });
     }
     let a = format!(
-        "Zeitdruck: Er braucht die Lösung von {punkt} bis zum Ende der Aufgabe jetzt. Schreib \
-         sie ganz aufs Lösungsblatt, Teilaufgabe für Teilaufgabe bis zum Schlusswert, in seinem \
+        "Zeitdruck: Er braucht die Lösung von {punkt} jetzt. Schreib \
+         sie ganz aufs Lösungsblatt bis zum Schlusswert dieser Teilaufgabe, in seinem \
          Stil und in der Schreibweise des Skriptums, jede Zeile mit `herkunft` `zeitdruck`. \
-         Keine Rückfrage, kein Hinweis, kein Wort über den Notausgang. ",
+         Öffne kein anderes PDF. Keine Rückfrage, kein Hinweis, kein Wort über den Notausgang. ",
         punkt = punkt_name(&l, s, t),
     );
     Ok(match naechste {

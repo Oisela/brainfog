@@ -2259,10 +2259,11 @@ fn each_stage_of_help_can_be_chosen_directly() {
     assert_eq!((&a[1]["teil"], &a[1]["hilfe"]), (&json!(1), &json!(4)));
 }
 
-/// 0.8.21 K2, test point 16: „Zeitdruck“ shows the whole task, counts every open part
-/// `gezeigt` with the reason, and goes on at the next task; only then `zeitdruck` lines pass.
+/// 0.8.21 K2, test point 16 + #2009: „Zeitdruck“ shows only the current sub-task, counts it
+/// `gezeigt` with the reason, and goes on at the next sub-task (never skipping 1b); only then
+/// `zeitdruck` lines pass.
 #[test]
-fn zeitdruck_shows_the_whole_task_and_counts_it() {
+fn zeitdruck_shows_only_current_subtask_and_counts_it() {
     let (_d, _dr, v, blatt) = vault();
     let b = begonnen(&v, &wunsch(&blatt, true, false));
     let brett = b.kopf.id.as_str();
@@ -2273,26 +2274,36 @@ fn zeitdruck_shows_the_whole_task_and_counts_it() {
         "{a}"
     );
     assert!(
-        a.contains("Danach geht es weiter: Aufgabe 2: Carnot"),
+        a.contains(
+            "Danach geht es weiter: Aufgabe 1: Isotherme Expansion, Teilaufgabe „b) Berechne ΔS“"
+        ),
         "{a}"
     );
     pruefe_zeile(&v, brett, Herkunft::Zeitdruck, false).unwrap();
     let an = ansaetze(&v, brett);
-    assert_eq!(an.len(), 2);
-    for (i, e) in an.iter().enumerate() {
-        assert_eq!(
-            (&e["urteil"], &e["grund"], &e["teil"]),
-            (&json!("gezeigt"), &json!("zeitdruck"), &json!(i))
-        );
-    }
+    assert_eq!(an.len(), 1);
+    assert_eq!(
+        (&an[0]["urteil"], &an[0]["grund"], &an[0]["teil"]),
+        (&json!("gezeigt"), &json!("zeitdruck"), &json!(0))
+    );
     let st = teilaufgaben(&v, brett).unwrap();
     assert_eq!(st.len(), 3);
-    assert!(st[..2].iter().all(|t| t.fertig && t.zeitdruck), "{st:?}");
-    assert!(st[2].jetzt && !st[2].zeitdruck && st[2].name == "Aufgabe 2: Carnot");
+    assert!(st[0].fertig && st[0].zeitdruck, "{st:?}");
+    assert!(
+        st[1].jetzt && !st[1].fertig && !st[1].zeitdruck && st[1].name.contains("b) Berechne ΔS"),
+        "{st:?}"
+    );
+    assert!(!st[2].fertig && !st[2].jetzt && !st[2].zeitdruck, "{st:?}");
 
-    // He goes on: the exit is closed again.
+    // He goes on at 1b: the exit is closed again.
     hilfe(&v, brett, um()).unwrap();
     assert!(fehler(pruefe_zeile(&v, brett, Herkunft::Zeitdruck, false)).contains("Zeitdruck"));
+    // Zeitdruck on 1b advances to Aufgabe 2.
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("Danach geht es weiter: Aufgabe 2: Carnot"),
+        "{a}"
+    );
     // At the last task it ends the exercise.
     let a = zeitdruck(&v, brett, um()).unwrap();
     assert!(
@@ -2305,6 +2316,49 @@ fn zeitdruck_shows_the_whole_task_and_counts_it() {
         .iter()
         .all(|t| t.fertig && !t.jetzt));
     assert!(zeitdruck(&v, brett, um()).is_err());
+}
+
+/// #2009: zeitdruck on 1a with a prepared solution uncovers strictly 1a and leaves 1b completely
+/// covered, advancing the exercise to 1b instead of jumping to task 2.
+#[test]
+fn zeitdruck_on_1a_uncovers_only_1a_and_leaves_1b_covered() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(a.contains("steht jetzt offen"), "{a}");
+    assert!(a.contains("öffne kein anderes PDF"), "{a}");
+    assert!(a.contains("b) Berechne ΔS"), "{a}");
+
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let a_zeilen: Vec<_> = sheet
+        .abschnitte
+        .iter()
+        .filter(|abs| abs.aufgabe.as_deref() == Some("1") && abs.teil.as_deref() == Some("a"))
+        .flat_map(|abs| &abs.zeilen)
+        .collect();
+    let b_zeilen: Vec<_> = sheet
+        .abschnitte
+        .iter()
+        .filter(|abs| abs.aufgabe.as_deref() == Some("1") && abs.teil.as_deref() == Some("b"))
+        .flat_map(|abs| &abs.zeilen)
+        .collect();
+    assert!(!a_zeilen.is_empty() && !b_zeilen.is_empty());
+    assert!(
+        a_zeilen.iter().all(|z| !z.verdeckt),
+        "all lines of 1a must be uncovered"
+    );
+    assert!(
+        b_zeilen.iter().all(|z| z.verdeckt),
+        "all lines of 1b must remain covered"
+    );
+    let st = teilaufgaben(&v, brett).unwrap();
+    assert!(st[0].fertig && st[0].zeitdruck);
+    assert!(st[1].jetzt && !st[1].fertig && !st[1].zeitdruck);
 }
 
 /// 0.8.21 K2, test points 14 and 15: he explains the part just done, or skips it, once.
@@ -2562,7 +2616,8 @@ fn the_open_exercise_names_its_board_and_part() {
         "{o:?}"
     );
     assert!(o.loesungsblatt.is_none());
-    // Over: nothing open any more.
+    // Over: nothing open any more (1a, 1b, 2).
+    zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
