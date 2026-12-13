@@ -745,6 +745,7 @@ export const abspiel = {
     if (!bruecke) {
       kacheln.delete(tafel);
       kachelEl.delete(tafel);
+      for (const a of abspiele.values()) if (a.tafel === tafel) halte(a);
       return;
     }
     kacheln.set(tafel, bruecke);

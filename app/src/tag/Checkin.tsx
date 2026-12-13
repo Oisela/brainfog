@@ -111,7 +111,7 @@ export function Checkin({
         <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
           Zurück
         </button>
-        <button type="button" className="primaer" disabled={speichert} onClick={() => void los()}>
+        <button type="button" disabled={speichert} onClick={() => void los()}>
           Los
         </button>
       </>

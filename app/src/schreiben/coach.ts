@@ -606,24 +606,41 @@ export function coach(
       try {
         // Both `schreiben_ki` and `schreiben_ueberdenken` share the backend's tutor lock.
         if (this.kiLauf) await this.kiLauf;
-        if (aktiv !== this) return;
+        if (aktiv !== this) {
+          meldeUeber({ laeuft: false, anmerkungen: 0, vorschlaege: 0, fehler: null });
+          return;
+        }
         hatteRuhe = this.ruheStopp() || hatteRuhe;
         const text = this.text;
         const r = await schreibenUeberdenken(id, text);
-        if (aktiv !== this) return;
+        if (aktiv !== this) {
+          meldeUeber({ laeuft: false, anmerkungen: 0, vorschlaege: 0, fehler: null });
+          return;
+        }
         if (r.fehler || !r.ergebnis) return this.meldeStand(false, r.fehler ?? "Es kam keine Antwort.");
         // The places belong to the text that was read.
         if (this.text !== text) return this.meldeStand(false, "Der Text hat sich geändert. Überdenke noch einmal.");
         const e = r.ergebnis;
+        const docLen = this.view.state.doc.length;
+        const gueltig = e.anmerkungen
+          .map((a) => ({
+            from: Math.max(0, Math.min(a.at, docLen)),
+            to: Math.max(0, Math.min(a.at + a.len, docLen)),
+            was: a.was,
+            warum: a.warum,
+            tun: a.tun,
+            fassung: a.fassung,
+          }))
+          .filter((a) => a.to > a.from);
         this.rep = null;
         this.lauf = {
           id,
-          zahlen: { anmerkungen: e.anmerkungen.length, vorschlaege: e.verschiebungen.length, angenommen: 0, abgelehnt: 0, selbstGeloest: 0 },
+          zahlen: { anmerkungen: gueltig.length, vorschlaege: e.verschiebungen.length, angenommen: 0, abgelehnt: 0, selbstGeloest: 0 },
         };
         this.eigenDispatch({
           effects: [
             setzeTipp.of(null),
-            setzeAnmerkungen.of(e.anmerkungen.map((a) => ({ from: a.at, to: a.at + a.len, was: a.was, warum: a.warum, tun: a.tun, fassung: a.fassung }))),
+            setzeAnmerkungen.of(gueltig),
             setzeVorschlaege.of(e.verschiebungen),
           ],
         });

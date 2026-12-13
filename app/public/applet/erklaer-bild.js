@@ -594,6 +594,13 @@
       },
     });
 
+    var letztesBildKey = "";
+    function bildSignatur() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var d = document.documentElement.dataset;
+      return canvas.clientWidth + "x" + canvas.clientHeight + "@" + dpr + ":" + (d.theme || "") + ":" + (d.bewegung || "");
+    }
+
     function male(dt) {
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
       var b = canvas.clientWidth;
@@ -603,6 +610,7 @@
         canvas.width = Math.round(b * dpr);
         canvas.height = Math.round(h * dpr);
       }
+      letztesBildKey = bildSignatur();
       bildNr++;
       g.B = b;
       g.H = h;
@@ -631,9 +639,11 @@
       zuletzt = ms;
       if (document.documentElement.dataset.bewegung === "aus") dt = 0;
       dt *= api.tempo;
+      if (dt === 0 && letztesBildKey && letztesBildKey === bildSignatur()) return;
       t += dt;
       male(dt);
     });
+    window.addEventListener("resize", neu);
     // A step is complete the moment it is set: the probe looks right after it, without a frame.
     for (var k = 1; k <= schritte; k++) window.Erklaer.bei(k, neu);
     neu();

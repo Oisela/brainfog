@@ -133,12 +133,19 @@ export function Lernen({ api = tauriLernApi }: Props) {
   }, [api, wahl]);
 
   useEffect(() => {
-    api.lektionen().then(setListe, (e) => setFehler(String(e)));
+    let aktuell = true;
+    api.lektionen().then(
+      (l) => aktuell && setListe(l),
+      (e) => aktuell && setFehler(String(e)),
+    );
     // Chapters are a convenience: without them the list is one plain list.
     faecherUebersicht().then(
-      (u) => setFaecher(u.faecher),
-      () => setFaecher([]),
+      (u) => aktuell && setFaecher(u.faecher),
+      () => aktuell && setFaecher([]),
     );
+    return () => {
+      aktuell = false;
+    };
   }, [api]);
 
   const key = z.stand?.applet ?? null;

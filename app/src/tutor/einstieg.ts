@@ -133,10 +133,15 @@ export async function oeffneLektionEinstieg(opts: {
   if (gesucht) {
     try {
       const liste = await whiteboardsListe();
-      const treffer = liste.filter((w) => {
-        const wt = normalisiereTitel(w.titel);
-        return wt === gesucht || (gesucht.length >= 4 && (wt.includes(gesucht) || gesucht.includes(wt)));
-      });
+      const exakt = liste.filter((w) => normalisiereTitel(w.titel) === gesucht);
+      const teil =
+        gesucht.length >= 4
+          ? liste.filter((w) => {
+              const wt = normalisiereTitel(w.titel);
+              return wt !== gesucht && (wt.includes(gesucht) || (wt.length >= 4 && gesucht.includes(wt)));
+            })
+          : [];
+      const treffer = [...exakt, ...teil];
       for (const w of treffer) {
         const st = await lektionApi.stand(w.id).catch(() => null);
         if (st?.ablauf === "lektion") {

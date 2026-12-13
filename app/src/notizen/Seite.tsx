@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Extension } from "@codemirror/state";
 import {
   notizLoeschen,
@@ -22,6 +22,7 @@ import {
   type NotizSpeicher,
   type SpeicherZustand,
 } from "../ansichten/notiz-speicher";
+import { BildKontext } from "../bild/BildDialog";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation } from "../layout/navigation";
 import { Markdown } from "../markdown/Markdown";
@@ -137,6 +138,8 @@ export function Seite({
   const [neuerTitel, setNeuerTitel] = useState<string | null>(null);
   const [lesen, setLesen] = useState(false);
   useEffect(() => onLesen?.(lesen), [lesen, onLesen]);
+  const bildLader = useContext(BildKontext);
+  const verzText = useDeferredValue(text);
   // Suggestions: one link between editor and list per note, its extension before the given ones.
   const vorschlaege = useMemo(() => vorschlagSteuerung(), [id]);
   const alleErweiterungen = useMemo(
@@ -163,6 +166,33 @@ export function Seite({
     let schaut = false;
     let eigenerTitel = "";
 
+    let letzteTitelQuelle: string | null = null;
+    // Mirrors `lern_core::notizen::titel_aus_text`: first heading of any level (#..######) outside
+    // fenced code blocks, else the first non-empty line without list/quote markers.
+    const titelQuelle = (s: string): string => {
+      let imCode = false;
+      let ersteZeile = "";
+      for (const roh of s.split(/\r?\n/)) {
+        const zeile = roh.trim();
+        if (zeile.startsWith("```") || zeile.startsWith("~~~")) {
+          imCode = !imCode;
+          continue;
+        }
+        if (imCode || !zeile) continue;
+        const m = /^#{1,6}\s+(.+)$/.exec(zeile);
+        if (m) {
+          const t = m[1].replace(/#+$/, "").trim();
+          if (t) return t;
+          continue;
+        }
+        if (!ersteZeile) {
+          const wort = zeile.replace(/^[>\-*+\s]+/, "").trim();
+          if (wort) ersteZeile = wort;
+        }
+      }
+      return ersteZeile;
+    };
+
     async function schreibeText(t: string) {
       const r = await notizSeiteSpeichern(id, t, stand.current);
       if (r.art === "ok") {
@@ -170,16 +200,20 @@ export function Seite({
         if (lebt) {
           setSeite((s) => s && { ...s, knoten: r.knoten });
           setKonflikt(null);
-          // The core may have named the page by its text just now.
-          void notizSeiteLesen(id).then(
-            (n) => {
-              if (!lebt) return;
-              eigenerTitel = n.titel;
-              setSeite((s) => (s && s.titel !== n.titel ? { ...s, titel: n.titel } : s));
-              onTitelGeaendert?.();
-            },
-            () => {},
-          );
+          const ueb = titelQuelle(t);
+          if (ueb !== letzteTitelQuelle) {
+            letzteTitelQuelle = ueb;
+            // The core may have named the page by its heading or first line just now.
+            void notizSeiteLesen(id).then(
+              (n) => {
+                if (!lebt) return;
+                eigenerTitel = n.titel;
+                setSeite((s) => (s && s.titel !== n.titel ? { ...s, titel: n.titel } : s));
+                onTitelGeaendert?.();
+              },
+              () => {},
+            );
+          }
         }
         return;
       }
@@ -217,6 +251,7 @@ export function Seite({
           // must be the new text too, or the next keystroke would write the old one back.
           setSeite((s) => s && { ...s, text: n.text });
           setText(n.text);
+          letzteTitelQuelle = titelQuelle(n.text);
           setNeuGeladen(true);
         }
         eigenerTitel = n.titel;
@@ -239,6 +274,7 @@ export function Seite({
         (n) => {
           if (!lebt) return;
           eigenerTitel = n.titel;
+          letzteTitelQuelle = titelQuelle(n.text);
           stand.current = n.stand;
           setSeite(n);
           setText(n.text);
@@ -528,7 +564,7 @@ export function Seite({
               onBlur={() => setNeuerTitel(null)}
             />
           )}
-          <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={text} onAendern={(f) => void zuordnen(f)} />
+          <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={verzText} onAendern={(f) => void zuordnen(f)} />
           {konflikt && (
             <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
               <p className="klein">
@@ -571,6 +607,7 @@ export function Seite({
                 quelltext={quelltext}
                 erweiterungen={alleErweiterungen}
                 griff={griff}
+                bildLader={bildLader}
               />
             </Suspense>
           </div>
@@ -586,7 +623,7 @@ export function Seite({
         </article>
       </div>
       {gliederung && (
-        <NotizInfo text={text} notizId={id} onOeffne={onOeffne} onSpringeZu={springeZu} onSchliessen={onGliederung}>
+        <NotizInfo text={verzText} notizId={id} onOeffne={onOeffne} onSpringeZu={springeZu} onSchliessen={onGliederung}>
           <h2>Schreiben</h2>
           <p className="klein gedaempft">
             Die Zeile mit dem Cursor zeigt den Quelltext, alles andere steht da wie fertig; Esc beendet das Schreiben.

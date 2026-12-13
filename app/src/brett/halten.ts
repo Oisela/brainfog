@@ -35,8 +35,8 @@ export type Halt = {
 let jetzt: Halt | null = null;
 /** The round being watched: its count, board, start and the timer that makes it long. */
 let lauf: { n: number; brett: string; seit: number; uhr?: ReturnType<typeof setTimeout> } | null = null;
-/** The board whose next round prepares something bigger (Theorie, Go). */
-let gross: string | null = null;
+/** Boards whose next round prepares something bigger (Theorie, Go). */
+const gross = new Set<string>();
 /** He clicked the status bar: the board glides to the frame once it shows. */
 let zeigen = false;
 const hoerer = new Set<() => void>();
@@ -85,7 +85,7 @@ export const halten = {
   },
   /** The next round on `brett` prepares something bigger: Theorie, Go of a lesson or an exercise. */
   gross(brett: string) {
-    gross = brett;
+    gross.add(brett);
   },
   /**
    * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: the core found his own question
@@ -93,8 +93,7 @@ export const halten = {
    */
   beginne(n: number, brett: string | null, nochmal: () => void, frei = false) {
     if (!brett) return;
-    const istGrossNun = gross === brett || frei;
-    if (gross === brett) gross = null;
+    const istGrossNun = gross.delete(brett) || frei;
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
     // A question in between replaces the round that prepares: the frame stays and waits for that one.
@@ -167,7 +166,7 @@ export const halten = {
   /** For tests only. */
   leere() {
     zeigen = false;
-    gross = null;
+    gross.clear();
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
     setze(null);

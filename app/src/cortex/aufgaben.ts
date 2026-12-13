@@ -72,7 +72,7 @@ export async function blattWhiteboard(
 }
 
 function aufgabeZahl(titel: string): number | null {
-  const m = /(\d+)(?:\.(\d+))?/.exec(titel);
+  const m = /aufgabe\s*(\d+)(?:\.(\d+))?/i.exec(titel) ?? /(\d+)(?:\.(\d+))?/.exec(titel);
   if (!m) return null;
   const nach = m[2] ? Number(m[2]) : 0;
   return nach > 0 ? nach : Number(m[1]);
