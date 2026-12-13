@@ -71,8 +71,8 @@ export interface Loesungsblatt {
 }
 
 const UEBERSCHRIFT = {
-  de: { gegeben: "Gegeben", gesucht: "Gesucht", geaendert: "geändert", skript: "Stelle im Skriptum zeigen", verdeckt: "verdeckt" },
-  en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script", verdeckt: "covered" },
+  de: { gegeben: "Gegeben", gesucht: "Gesucht", geaendert: "geändert", skript: "Stelle im Skriptum zeigen", verdeckt: "verdeckt", aufdecken: "Klick zum Aufdecken" },
+  en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script", verdeckt: "covered", aufdecken: "Click to uncover" },
 };
 const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
 
@@ -299,6 +299,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }
 
   const naechste = naechsteVerdeckte(anzeige, stufe);
+  const aufdecken = () => {
+    if (deckt) return;
+    setDeckt(true);
+    setPdfFehler(null);
+    loesungsblattAufdecken(blatt.id, el.aufgabe)
+      .then(
+        (b) => setLage({ art: "da", blatt: b }),
+        (e) => setPdfFehler(String(e)),
+      )
+      .finally(() => setDeckt(false));
+  };
   return (
     <div
       ref={flaeche}
@@ -346,6 +357,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         blatt={anzeige}
         ohneTitel={!!(el.angabe || el.ausschnitte?.length)}
         oeffne={oeffne}
+        onAufdecken={aufdecken}
         notiz={{
           neu: (zeile, text) => loesungsblattNotiz(blatt.id, zeile, text).then((b) => setLage({ art: "da", blatt: b })),
           aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => setLage({ art: "da", blatt: b })),
@@ -363,16 +375,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             disabled={deckt}
             title="Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe."
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
-              setDeckt(true);
-              setPdfFehler(null);
-              loesungsblattAufdecken(blatt.id, el.aufgabe)
-                .then(
-                  (b) => setLage({ art: "da", blatt: b }),
-                  (e) => setPdfFehler(String(e)),
-                )
-                .finally(() => setDeckt(false));
-            }}
+            onClick={aufdecken}
           >
             {deckt ? "…" : `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"]})`}
           </button>
@@ -429,12 +432,14 @@ export function abschnitteFuerAufgabe<T extends { aufgabe?: string }>(abschnitte
 export function BlattInhalt({
   blatt,
   oeffne,
+  onAufdecken,
   notiz,
   druck,
   ohneTitel,
 }: {
   blatt: Loesungsblatt;
   oeffne: (s: Skript) => void;
+  onAufdecken?: (zeile: BlattZeile) => void;
   notiz?: NotizSchreiben;
   druck?: boolean;
   ohneTitel?: boolean;
@@ -465,26 +470,32 @@ export function BlattInhalt({
         </h3>
         {a.zeilen.map((z) =>
           z.verdeckt ? (
-            // LZ1: a covered line is a bar, its content never in the page; the PDF leaves it out.
-            druck ? null : <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
+            // LZ1/#2009: a covered line is a bar, its content never in the page; clicking it uncovers directly.
+            druck ? null : onAufdecken ? (
+              <button
+                key={z.id}
+                type="button"
+                className="lb-zeile lb-verdeckt"
+                data-zeile={z.id}
+                data-schicht={z.schicht}
+                aria-label={w.aufdecken}
+                title={w.aufdecken}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAufdecken(z);
+                }}
+              />
+            ) : (
+              <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
+            )
           ) : (
           <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id} data-schicht={z.schicht}>
             <div className="lb-haupt">
               <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
             </div>
-            {/* The margin on the right, as on paper (3. 12.): the mark, script source and comments. */}
+            {/* The margin on the right, as on paper (3. 12.): the mark and comments (script link is the dot, #1984). */}
             <div className="lb-rand">
-              {z.skript && (
-                <button
-                  type="button"
-                  className="lb-skript-quelle"
-                  title={`${z.skript.quelle}, S. ${z.skript.seite}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => oeffne(z.skript!)}
-                >
-                  {z.skript.quelle.split("/").pop()}, S. {z.skript.seite}
-                </button>
-              )}
               {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
               {anZeile(blatt.notizen, z.id).map((n) =>
                 notiz && schreibt?.alt?.id === n.id ? (
@@ -588,8 +599,8 @@ function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: 
     <button
       type="button"
       className="lb-punkt"
-      aria-label={skriptLabel}
-      title={`${z.skript.quelle.split("/").pop()}, S. ${z.skript.seite}`}
+      aria-label={`${skriptLabel}: ${z.skript.quelle}, S. ${z.skript.seite}`}
+      title={`${z.skript.quelle}, S. ${z.skript.seite}`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={() => oeffne(z.skript!)}
     />

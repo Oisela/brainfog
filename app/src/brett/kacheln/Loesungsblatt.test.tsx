@@ -341,21 +341,29 @@ describe("Kachel loesungsblatt", () => {
     expect(q(".lb-geaendert").textContent).toBe("geändert");
   });
 
-  it("opens the script at its page from the dot of a formula and shows source + page in the margin", async () => {
+  it("opens the script at its page from the dot alone without duplicate margin text (#1984)", async () => {
     await zeige();
     const punkte = alle(".lb-punkt");
     expect(punkte).toHaveLength(1);
     expect(punkte[0].closest("[data-zeile]")!.getAttribute("data-zeile")).toBe(id(3));
+    expect(punkte[0].title).toBe("Optik/Skript.pdf, S. 87");
+    expect(alle(".lb-skript-quelle")).toHaveLength(0);
     await act(async () => punkte[0].click());
     expect(aufrufe.at(-1)).toEqual({ befehl: "brett_ausschnitt_pdf", args: { quelle: "Optik/Skript.pdf" } });
     expect(gezeigt).toEqual([["Optik/Skript.pdf", 87, "ich"]]);
+  });
 
-    const quellen = alle(".lb-skript-quelle");
-    expect(quellen).toHaveLength(1);
-    expect(quellen[0].textContent).toBe("Skript.pdf, S. 87");
-    await act(async () => quellen[0].click());
-    expect(gezeigt).toHaveLength(2);
-    expect(gezeigt[1]).toEqual(["Optik/Skript.pdf", 87, "ich"]);
+  it("clicking a covered bar uncovers directly (#2009)", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < 2 ? "ansatz" : "zwischen" }));
+    await zeige();
+    const balken = alle(".lb-verdeckt");
+    expect(balken).toHaveLength(zeilen.length);
+    expect(balken[0].tagName).toBe("BUTTON");
+    expect(balken[0].title).toBe("Click to uncover");
+    await act(async () => balken[0].click());
+    expect(aufrufe).toContainEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length - 2);
   });
 
   it("explains a symbol on hover with its meaning and unit", async () => {

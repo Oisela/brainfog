@@ -473,8 +473,10 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "uebung_zeitdruck",
         klasse: Klasse::Stunde,
-        beschreibung: "Nur auf sein Wort „Zeitdruck“, nie selbst vorschlagen: die ganze Lösung \
-                       der Aufgabe jetzt, wird gezählt. Antwort: dein Auftrag.",
+        beschreibung: "Nur auf sein Wort („Zeitdruck“, „zeig mir die Lösung“), nie selbst \
+                       vorschlagen: deckt genau die aktuelle Teilaufgabe auf dem offenen \
+                       Lösungsblatt auf (nie per `suche`/`zeige_pdf` ein PDF öffnen), wird \
+                       gezählt. Antwort: dein Auftrag.",
         schema: schema_nur_brett,
     },
     Werkzeug {
