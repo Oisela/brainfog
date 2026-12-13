@@ -2655,4 +2655,205 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(navMitZuerst.querySelector('button[aria-label="Vorherige Spalte"]')).not.toBeNull();
     expect(navMitZuerst.querySelector('button[aria-label="Nächste Spalte"]')).not.toBeNull();
   });
+
+  it("wechselt bei neuer Theorie-Kachel (brett_block) automatisch auf 1 · Theorie, scrollt hin und hebt kurz hervor (#1991)", async () => {
+    const { useSyncExternalStore } = await import("react");
+    function LiveArbeitsflaeche() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1991-A",
+      titel: "Blatt 5",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Impulserhaltung ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1991-LB", ziel: "LB-1991-A", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1991-A",
+          titel: "Mechanik Blatt 5",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") {
+        return [{ art: "wb_plan", plan: "P-1991-A", ablauf: "uebung", theorie_zuerst: false, selbst: true }];
+      }
+      return null;
+    });
+
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B-1991-A", titel: "Mechanik Blatt 5" }, { ablauf: "uebung", theorieZuerst: false });
+      strukturBus.oeffne("uebung", { brettId: "B-1991-A", titel: "Mechanik Blatt 5", aufgabeIdx: 1 });
+      await act(async () => {
+        root.render(<LiveArbeitsflaeche />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"]')?.textContent).not.toContain("1 · Theorie");
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // Tutor schreibt einen neuen brett_block in die Theorie-Spalte
+      elemente = [
+        ...elemente,
+        { art: "formel", id: "K-1991-BLK", formel: "$p = m \\cdot v$", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      const aktiverTab = host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]');
+      expect(aktiverTab?.textContent).toContain("1 · Theorie");
+      const kachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-BLK");
+      expect(kachel).not.toBeNull();
+      expect(kachel?.classList.contains("aktuell")).toBe(true);
+      expect(kachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  it("springt beim initialen Laden mit vorhandener Theorie nicht weg, wechselt aber bei neuem Theorie-Block oder Kasten-Kind auf 1 · Theorie (#1991)", async () => {
+    const { useSyncExternalStore } = await import("react");
+    function LiveArbeitsflaeche() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1991-B",
+      titel: "Blatt 6",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Drehimpuls ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1991-LB2", ziel: "LB-1991-B", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+      { art: "kasten", id: "K-1991-KASTEN", titel: "Vorhandene Theorie", wer: "tutor", x: 0, y: 0, b: 60, h: 40 },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1991-B",
+          titel: "Mechanik Blatt 6",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") {
+        return [{ art: "wb_plan", plan: "P-1991-B", ablauf: "uebung", theorie_zuerst: false, selbst: true }];
+      }
+      return null;
+    });
+
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B-1991-B", titel: "Mechanik Blatt 6" }, { ablauf: "uebung", theorieZuerst: false });
+      strukturBus.oeffne("uebung", { brettId: "B-1991-B", titel: "Mechanik Blatt 6", aufgabeIdx: 1 });
+      await act(async () => {
+        root.render(<LiveArbeitsflaeche />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Initial-Load mit bereits vorhandener Theorie-Kachel bleibt auf 2 · Lösungsblatt
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]')?.textContent).toContain("2 · Lösungsblatt");
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // 1) Neue Theorie-Kachel (tafel / brett_lege) kommt dazu -> Wechsel auf 1 · Theorie + Scroll + Highlight auf 2. Kachel
+      elemente = [
+        ...elemente,
+        { art: "tafel", id: "K-1991-TAFEL", ziel: "T-1991", wer: "tutor", x: 0, y: 60, b: 60, h: 40 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]')?.textContent).toContain("1 · Theorie");
+      const neueKachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-TAFEL");
+      expect(neueKachel).not.toBeNull();
+      expect(neueKachel?.classList.contains("aktuell")).toBe(true);
+      expect(neueKachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+      // Nutzer geht zurück aufs Lösungsblatt
+      await act(async () => {
+        strukturBus.setzeAufgabe(1);
+      });
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+      // 2) Neuer Block innerhalb des bestehenden Theorie-Kastens kommt dazu -> wieder Wechsel auf 1 · Theorie + Scroll zum Kasten
+      elemente = [
+        ...elemente,
+        { art: "formel", id: "K-1991-KIND", formel: "$L = r \\times p$", auf: "K-1991-KASTEN", wer: "tutor", x: 5, y: 10, b: 30, h: 12 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      const kastenKachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-KASTEN");
+      expect(kastenKachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
 });
+

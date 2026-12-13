@@ -1746,6 +1746,62 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     if (hatEchtesBrett && brettStand?.id !== brettId) return;
     strukturBus.setzeAufgabe(1);
   }, [stand.modus, hatTheorie, stand.aufgabeIdx, hatEchtesBrett, brettStand?.id, brettId]);
+
+  const bekannteTheorieRef = useRef<{ brettId: string | null; ids: Set<string> }>({
+    brettId: null,
+    ids: new Set(),
+  });
+  const [hervorgehobeneTheorieId, setHervorgehobeneTheorieId] = useState<string | null>(null);
+  const [offenerTheorieScrollId, setOffenerTheorieScrollId] = useState<string | null>(null);
+  const istUebungTheorieSichtbar = stand.modus === "uebung" && hatTheorie && stand.aufgabeIdx === 0;
+
+  // #1991: when the tutor adds a new real theory tile or block during an exercise, switch to 1 · Theorie, scroll to it, and highlight it briefly.
+  useEffect(() => {
+    if (!hatEchtesBrett || !brettId) {
+      bekannteTheorieRef.current = { brettId: null, ids: new Set() };
+      setHervorgehobeneTheorieId(null);
+      setOffenerTheorieScrollId(null);
+      return;
+    }
+    if (brettStand?.id !== brettId) return;
+
+    const echteKacheln = uebungTheorie.filter(
+      (k) => k.id !== "plan-th-anfordern" && k.vorlageKey !== "theorie-anfordern",
+    );
+    const echteIds = new Set(echteKacheln.map((k) => k.id));
+    const eintraege: Array<{ key: string; kachelId: string }> = echteKacheln.map((k) => ({ key: k.id, kachelId: k.id }));
+    const alleEl = brettStand.elemente ?? [];
+    for (const el of alleEl) {
+      const kasten = zeichnungVon(el, alleEl);
+      if (kasten?.art === "kasten" && echteIds.has(kasten.id)) {
+        eintraege.push({ key: `${kasten.id}:${el.id}`, kachelId: kasten.id });
+      }
+    }
+
+    const aktuell = bekannteTheorieRef.current;
+    if (aktuell.brettId !== brettId) {
+      // Baseline on initial board load so starting on Lösungsblatt never jumps away unexpectedly.
+      bekannteTheorieRef.current = { brettId, ids: new Set(eintraege.map((e) => e.key)) };
+      setHervorgehobeneTheorieId(null);
+      setOffenerTheorieScrollId(null);
+      return;
+    }
+
+    let neuKachelId: string | null = null;
+    for (const e of eintraege) {
+      if (!aktuell.ids.has(e.key)) neuKachelId = e.kachelId;
+    }
+    aktuell.ids = new Set(eintraege.map((e) => e.key));
+
+    if (!neuKachelId || stand.modus !== "uebung") return;
+    if (!uebungTheorie.some((k) => k.id === neuKachelId)) return;
+
+    setHervorgehobeneTheorieId(neuKachelId);
+    setOffenerTheorieScrollId(neuKachelId);
+    if (stand.aufgabeIdx !== 0 || strukturBus.stand().aufgabeIdx !== 0) {
+      strukturBus.setzeAufgabe(0);
+    }
+  }, [hatEchtesBrett, brettId, brettStand, uebungTheorie, stand.modus, stand.aufgabeIdx]);
   const uebungAufgaben = useMemo(
     () => aufgabenAusVault(vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel),
     [vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel],
@@ -1948,6 +2004,21 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       setAktKachelIdx(0);
     }
   }, [stand.kapitelIdx, stand.aufgabeIdx, stand.modus, uebungAufgaben.length]);
+
+  // #1991: runs after the column-switch reset above so the newly arrived theory tile stays focused and scrolled into view.
+  useEffect(() => {
+    if (!istUebungTheorieSichtbar || !offenerTheorieScrollId) return;
+    const zielIdx = uebungTheorie.findIndex((k) => k.id === offenerTheorieScrollId);
+    if (zielIdx >= 0) setAktKachelIdx(zielIdx);
+    document.getElementById(`sf-ueb-${offenerTheorieScrollId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setOffenerTheorieScrollId(null);
+  }, [istUebungTheorieSichtbar, offenerTheorieScrollId, uebungTheorie]);
+
+  useEffect(() => {
+    if (!hervorgehobeneTheorieId) return;
+    const t = window.setTimeout(() => setHervorgehobeneTheorieId(null), 2200);
+    return () => window.clearTimeout(t);
+  }, [hervorgehobeneTheorieId]);
 
   // Allow workflow events to jump directly to a tile, uncover a Lösungsblatt stage, or demo-circle
   useEffect(() => {
@@ -3081,11 +3152,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   {uebungTheorie.map((k, kIdx) => {
                     const markiert = eingekreist?.kachelId === k.id;
                     const istAktuell = kIdx === sicherUebIdx;
+                    const istHervorgehoben = hervorgehobeneTheorieId === k.id;
                     return (
                       <article
                         key={k.id}
                         id={`sf-ueb-${k.id}`}
-                        className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        className={`sf-karte${istAktuell ? " aktuell" : ""}${istHervorgehoben ? " hervorgehoben" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
                         onClick={() => {
                           if (!zeigenAktiv) setAktKachelIdx(kIdx);
                         }}

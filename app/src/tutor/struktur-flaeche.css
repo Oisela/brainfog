@@ -171,6 +171,11 @@
   border-color: var(--accent);
 }
 
+.sf-karte.hervorgehoben {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--sheet));
+}
+
 .sf-kachel-box .brett-el.brett-karte {
   position: relative;
   left: auto;
