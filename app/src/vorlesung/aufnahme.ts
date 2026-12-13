@@ -95,6 +95,7 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
   let z: VorlesungZustand = { stand: null, angefangene: [], meldung: null, marker: [], fenster: false };
   const hoerer = new Set<() => void>();
   let uhrId: ReturnType<typeof setInterval> | null = null;
+  let gen = 0;
 
   const setze = (neu: Partial<VorlesungZustand>) => {
     z = { ...z, ...neu };
@@ -106,7 +107,8 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     uhrId = null;
   };
 
-  const mitStand = (stand: AufnahmeStand | null) => {
+  const mitStand = (stand: AufnahmeStand | null, meinGen = gen) => {
+    if (meinGen !== gen) return;
     setze({ stand });
     if (!stand) return stoppeUhr();
     if (stand.abgebrochen) {
@@ -115,7 +117,8 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
       return;
     }
     uhrId ??= setInterval(() => {
-      api.stand().then(mitStand, () => {});
+      const g = gen;
+      api.stand().then((s) => mitStand(s, g), () => {});
     }, takt);
   };
 
@@ -127,11 +130,16 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     zustand: (): VorlesungZustand => z,
     /** What runs now and what a crash left behind. Quiet without a shell (tests, a browser). */
     async pruefe() {
+      const g = ++gen;
       try {
         const stand = (await api.stand()) ?? null;
-        mitStand(stand);
+        if (g !== gen) return;
+        mitStand(stand, g);
         // After a reload of the window the markers set so far are back in the list.
-        if (stand) setze({ marker: (await api.markerListe()) ?? [] });
+        if (stand && !stand.abgebrochen) {
+          const marker = (await api.markerListe()) ?? [];
+          if (g === gen) setze({ marker });
+        }
         const angefangene = await api.angefangene();
         setze({ angefangene: Array.isArray(angefangene) ? angefangene : [] });
       } catch {
@@ -139,22 +147,25 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
       }
     },
     async start(fach: string) {
+      const g = ++gen;
       try {
         setze({ meldung: null, marker: [] });
-        mitStand(await api.start(fach));
-        setze({ fenster: true });
+        mitStand(await api.start(fach), g);
+        if (g === gen) setze({ fenster: true });
       } catch (e) {
         setze({ meldung: text(e) });
       }
     },
     async pause(an: boolean) {
+      const g = gen;
       try {
-        mitStand(await api.pause(an));
+        mitStand(await api.pause(an), g);
       } catch (e) {
         setze({ meldung: text(e) });
       }
     },
     async stopp() {
+      gen++;
       stoppeUhr();
       try {
         const v = await api.stopp();

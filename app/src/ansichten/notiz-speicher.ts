@@ -22,6 +22,8 @@ export interface NotizSpeicher {
    * nothing is open or being written unless `erzwingen` is set (conflict resolved to disk).
    */
   uebernehmen(text: string, erzwingen?: boolean): boolean;
+  /** Adopts a text already in the file as the new saved baseline, dropping pending edits. */
+  ersetze(text: string): void;
 }
 
 interface Optionen {
@@ -100,6 +102,11 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
       neu = gespeichert = text;
       if (erzwingen) onZustand("gespeichert");
       return true;
+    },
+    ersetze(text) {
+      anhalten();
+      neu = gespeichert = text;
+      onZustand("ruhe");
     },
   };
 }

@@ -114,12 +114,12 @@ export function ThemaNotiz({
     void speicher.current?.sofort();
   }
 
-  /** The other text in the field; saving it again from its state changes nothing in the file. */
+  /** The other text in the field, taken over as saved without writing the file again. */
   function andereFassung() {
     if (!konflikt) return;
     stand.current = konflikt.stand;
     setText(konflikt.text);
-    speicher.current?.aendern(konflikt.text);
+    speicher.current?.ersetze(konflikt.text);
     setKonflikt(null);
   }
 
@@ -131,6 +131,7 @@ export function ThemaNotiz({
   /** The same file as a whole page: what is typed goes first, a note without text is created now. */
   async function alsSeite() {
     await speicher.current?.sofort();
+    if (speicher.current?.offen()) return;
     const n = await laden(themaId);
     oeffneNotiz(n.id ?? (await anlegen(`Notiz: ${titel}`, null, [themaId], [])).id);
   }

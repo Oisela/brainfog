@@ -248,4 +248,25 @@ describe("Vorschlaege", () => {
     expect(wer("tutor")).toBe("Tutor");
     expect(markierungen(liste([eintrag("V1", { status: "veraltet", stelle: null }), eintrag("V2")])).map((m) => m.id)).toEqual(["V2"]);
   });
+
+  it("rolls back accepted suggestions when steuerung.anwenden throws and blocks concurrent tooltip clicks", async () => {
+    api.notizVorschlaege.mockResolvedValue(liste([eintrag("V1")]));
+    api.notizVorschlaegeAnnehmen.mockResolvedValue({
+      ersetzungen: [{ id: "V1", von: 14, bis: 19, ersatz: "x" }],
+      uebersprungen: [],
+      text: "",
+    });
+    const { s, aktionen } = steuerung();
+    s.anwenden.mockImplementation(() => {
+      throw new RangeError("invalid range");
+    });
+    await zeige(s);
+
+    await act(async () => {
+      aktionen().annehmen("V1");
+      aktionen().annehmen("V1");
+    });
+    expect(api.notizVorschlaegeAnnehmen).toHaveBeenCalledTimes(1);
+    expect(api.notizVorschlagZuruecknehmen).toHaveBeenCalledWith("N1", "V1");
+  });
 });

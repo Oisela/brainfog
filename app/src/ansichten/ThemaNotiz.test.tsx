@@ -259,6 +259,37 @@ describe("ThemaNotiz", () => {
     expect(oeffneNotiz).toHaveBeenCalledWith("N-2");
   });
 
+  it("adopting the other version does not write back, and alsSeite stays put on write failure", async () => {
+    vi.useFakeTimers();
+    const oeffneNotiz = vi.fn();
+    const schreiben = vi.fn(async (): Promise<NotizGeschrieben> => ({
+      art: "geaendert",
+      text: "vom anderen Gerät",
+      stand: "s9",
+    }));
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <NotizNavigationKontext.Provider value={{ oeffneNotiz, notizZiel: null }}>
+          <ThemaNotiz themaId="T-1" titel="Federn" laden={async () => ({ id: "N-1", text: "alt", stand: "s1", weitere: 0 })} schreiben={schreiben} />
+        </NotizNavigationKontext.Provider>,
+      ),
+    );
+    await act(async () => {});
+    await act(async () => wurzel.querySelector<HTMLElement>(".thema-notiz-vorschau")!.click());
+    await act(async () => tippe(wurzel.querySelector("textarea")!, "lokal"));
+    await act(async () => wurzel.querySelector<HTMLElement>('[data-testid="notiz-als-seite"]')!.click());
+    expect(oeffneNotiz).not.toHaveBeenCalled();
+
+    schreiben.mockClear();
+    const ladenKnopf = [...wurzel.querySelectorAll("button")].find((b) => b.textContent === "Andere Fassung laden")!;
+    await act(async () => ladenKnopf.click());
+    await act(async () => void vi.advanceTimersByTime(1000));
+    expect(schreiben).not.toHaveBeenCalled();
+  });
+
   it("points out further notes about the topic", async () => {
     await zeige({ text: "eins", stand: "s1", weitere: 1 });
     expect(wurzel.textContent).toContain("noch eine weitere Notiz im Vault");

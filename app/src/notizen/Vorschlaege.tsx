@@ -140,7 +140,11 @@ export function Vorschlaege({ notiz, steuerung }: Props) {
     };
   }, [laden, steuerung]);
 
+  const laeuftRef = useRef(false);
+
   async function tu(f: () => Promise<void>) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setArbeitet(true);
     setFehler(null);
     try {
@@ -148,6 +152,7 @@ export function Vorschlaege({ notiz, steuerung }: Props) {
     } catch (e) {
       if (lebt.current) setFehler(String(e));
     } finally {
+      laeuftRef.current = false;
       if (lebt.current) setArbeitet(false);
       await laden();
     }
@@ -161,9 +166,14 @@ export function Vorschlaege({ notiz, steuerung }: Props) {
       if (!s) throw "Der Text ist gerade nicht offen. Öffne die Notiz zum Schreiben.";
       const a = await notizVorschlaegeAnnehmen(notiz, ids, s.text);
       const genommen = a.ersetzungen.map((e) => e.id);
-      const rueckweg = steuerung.anwenden(a.ersetzungen, s);
+      let rueckweg: Rueckweg | null = null;
+      try {
+        rueckweg = steuerung.anwenden(a.ersetzungen, s);
+      } catch {
+        rueckweg = null;
+      }
       if (genommen.length > 0 && !rueckweg) {
-        // The editor went away meanwhile: the text did not change, so the decision must not stay.
+        // The editor went away or rejected the range: the text did not change, so the decision must not stay.
         await Promise.all(genommen.map((id) => notizVorschlagZuruecknehmen(notiz, id)));
         throw "Der Text hat sich zu stark geändert. Bitte noch einmal annehmen.";
       }

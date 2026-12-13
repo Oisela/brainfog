@@ -14,6 +14,7 @@ import {
   speichereG2Kalibrierung,
   speichereG2VorlageHtml,
   speichereNeueVorlage,
+  speicherePersoenlichAb,
   vorlageWunschZuGrundtyp,
 } from "./kalibrierungStore";
 
@@ -72,7 +73,9 @@ describe("kalibrierungStore", () => {
       html: "<div>neu</div>",
     });
 
-    invokeMock.mockResolvedValueOnce("cortex/g2-kalibrierung.json");
+    invokeMock
+      .mockResolvedValueOnce({ version: 1, eintraege: {}, neueVorlagen: [] })
+      .mockResolvedValueOnce("cortex/g2-kalibrierung.json");
     const erg = await speichereNeueVorlage({
       key: "eigene-kachel",
       titel: "Eigene Kachel",
@@ -152,7 +155,9 @@ describe("kalibrierungStore", () => {
     );
     const ladePromise = ladeG2Kalibrierung();
 
-    invokeMock.mockResolvedValueOnce("cortex/g2-kalibrierung.json");
+    invokeMock
+      .mockResolvedValueOnce({ version: 1, eintraege: {}, neueVorlagen: [] })
+      .mockResolvedValueOnce("cortex/g2-kalibrierung.json");
     await speichereNeueVorlage({
       key: "lokal-neu",
       titel: "Lokal Neu",
@@ -179,6 +184,82 @@ describe("kalibrierungStore", () => {
 
     const erg = await ladePromise;
     expect(erg.neueVorlagen?.map((v) => v.key)).toEqual(["vault-alt", "lokal-neu"]);
+  });
+
+  it("preserves existing backend calibrations when saving with empty localStorage", async () => {
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    localStorage.clear();
+
+    invokeMock
+      .mockResolvedValueOnce({
+        version: 1,
+        eintraege: {
+          "welle-phase": {
+            vorlageKey: "welle-phase",
+            titel: "Welle",
+            gewinnerVariante: "B",
+            gewinnerTitel: "Variante B",
+            confidence: 90,
+            runde: 1,
+            codeFixNoetig: false,
+            feedback: "Alt",
+            stammbaum: [],
+            gespeichertAm: "2026-12-01T10:00:00.000Z",
+          },
+        },
+        neueVorlagen: [],
+      })
+      .mockResolvedValueOnce("cortex/g2-kalibrierung.json");
+
+    const res = await speichereG2Kalibrierung({
+      vorlageKey: "geometrie-schnitt",
+      titel: "Brewster",
+      gewinnerVariante: "B",
+      gewinnerTitel: "Variante B",
+      confidence: 80,
+      runde: 1,
+      codeFixNoetig: false,
+      feedback: "Neu",
+      stammbaum: [],
+      gespeichertAm: "2026-12-13T18:45:00.000Z",
+    });
+
+    expect(res.repoGespeichert).toBe(true);
+    expect(Object.keys(res.daten.eintraege).sort()).toEqual(["geometrie-schnitt", "welle-phase"]);
+  });
+
+  it("preserves existing backend personal A/B entries when saving with empty localStorage", async () => {
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    localStorage.clear();
+
+    const alt = {
+      titel: "Alt",
+      text: "Vorher",
+      variante: "A" as const,
+      modell: "m1",
+      confidence: 80,
+      feedback: "Gut",
+      gespeichertAm: "2026-12-01T10:00:00.000Z",
+    };
+    const neu = {
+      titel: "Neu",
+      text: "Jetzt",
+      variante: "B" as const,
+      modell: "m2",
+      confidence: 90,
+      feedback: "Besser",
+      gespeichertAm: "2026-12-13T18:45:00.000Z",
+    };
+    invokeMock
+      .mockResolvedValueOnce({ version: 1, eintraege: [alt] })
+      .mockResolvedValueOnce("cortex/g3-ab-praeferenzen.json");
+
+    const res = await speicherePersoenlichAb(neu);
+    expect(res).toEqual({ vaultGespeichert: true, pfad: "cortex/g3-ab-praeferenzen.json" });
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "ab_persoenlich_laden");
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "ab_persoenlich_speichern", {
+      daten: { version: 1, eintraege: [neu, alt] },
+    });
   });
 });
 

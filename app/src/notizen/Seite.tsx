@@ -374,9 +374,25 @@ export function Seite({
       await textSpeicher.current?.sofort();
       const a = await notizSeiteLesen(id);
       const b = aendere({ fach: a.fach, themen: a.themen, knoten: a.knoten });
-      setSeite(await notizZuordnen(id, b.fach, b.themen, b.knoten));
+      const neu = await notizZuordnen(id, b.fach, b.themen, b.knoten);
+      stand.current = neu.stand;
+      setSeite(neu);
     } catch (e) {
       setMeldung(String(e));
+    }
+  }
+
+  async function umbenennen(t: string) {
+    if (!t || t === titel) return;
+    try {
+      await textSpeicher.current?.sofort();
+      await notizTitelSetzen(id, t);
+      const aktuell = await notizSeiteLesen(id);
+      stand.current = aktuell.stand;
+      setSeite((s) => (s ? { ...s, titel: aktuell.titel } : aktuell));
+      onTitelGeaendert?.();
+    } catch (f) {
+      setFehler(String(f));
     }
   }
 
@@ -487,14 +503,7 @@ export function Seite({
                   e.preventDefault();
                   const t = neuerTitel.trim();
                   setNeuerTitel(null);
-                  if (!t || t === titel) return;
-                  void notizTitelSetzen(id, t).then(
-                    () => {
-                      setSeite((s) => (s ? { ...s, titel: t } : s));
-                      onTitelGeaendert?.();
-                    },
-                    (f) => setFehler(String(f)),
-                  );
+                  void umbenennen(t);
                 }
               }}
               onBlur={() => setNeuerTitel(null)}

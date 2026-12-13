@@ -106,4 +106,22 @@ describe("vorlesungAufnahme", () => {
     await v.pruefe();
     expect(v.zustand()).toEqual({ stand: null, angefangene: [], meldung: null, marker: [], fenster: false });
   });
+
+  it("ignores an in-flight stand() poll that resolves after stopp()", async () => {
+    const a = api();
+    let loesePoll!: (s: AufnahmeStand | null) => void;
+    a.stand.mockImplementationOnce(() => new Promise((r) => (loesePoll = r)));
+    const v = bauVorlesungAufnahme(a, 1000, vi.fn());
+    await v.start("F1");
+    await vi.advanceTimersByTimeAsync(1000);
+    await v.stopp();
+    expect(v.zustand().stand).toBeNull();
+
+    loesePoll(stand({ sekunden: 1 }));
+    await Promise.resolve();
+    expect(v.zustand().stand).toBeNull();
+    const calls = a.stand.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(a.stand.mock.calls.length).toBe(calls);
+  });
 });
