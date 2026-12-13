@@ -126,6 +126,19 @@ describe("Gehirn", () => {
     await warte();
   }
 
+  it("renders real vault data and resolves knotenZiel in production mode without the CortexWerkstatt prototype", async () => {
+    vi.stubEnv("MODE", "production");
+    try {
+      daten.aktuell = ansicht([knoten("K1", { titel: "Bragg-Bedingung" })]);
+      nav = { ...nav, knotenZiel: "K1" };
+      await zeige();
+      expect(details()?.textContent).toContain("Bragg-Bedingung");
+      expect(qs('[data-testid="cortex-werkstatt"]')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("selects the node a link in a note names, whatever the filters said", async () => {
     localStorage.setItem("lern.gehirn.fach", "F2");
     daten.aktuell = {
