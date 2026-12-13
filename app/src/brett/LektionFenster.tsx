@@ -755,6 +755,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   // A run brought back keeps his wish of then (VH1); the sheet may not show all of it.
   const wunschLos = gemerkt ?? wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;
+  // #2022: once MessenFenster already measured prior knowledge, don't ask the legacy plan.fragen again.
+  const messenAbgegeben = useSyncExternalStore(messen.abonniere, () =>
+    !!schluessel && messen.abgegeben(schluessel),
+  );
   const haupt =
     lauf?.art === "bereit"
       ? {
@@ -763,17 +767,22 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           tu: () =>
             void go(
               wunschLos,
-              weg
+              messenAbgegeben
                 ? {
                     ...lauf.v,
-                    plan: {
-                      ...lauf.v.plan,
-                      fragen: lauf.v.plan.fragen?.map(
-                        ({ gewaehlt: _, weiss_nicht: __, geraten: ___, ...f }) => f,
-                      ),
-                    },
+                    plan: { ...lauf.v.plan, fragen: [] },
                   }
-                : lauf.v,
+                : weg
+                  ? {
+                      ...lauf.v,
+                      plan: {
+                        ...lauf.v.plan,
+                        fragen: lauf.v.plan.fragen?.map(
+                          ({ gewaehlt: _, weiss_nicht: __, geraten: ___, ...f }) => f,
+                        ),
+                      },
+                    }
+                  : lauf.v,
             ),
         }
       : lauf?.art === "liest"
@@ -788,7 +797,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             },
           };
 
-  const fragen = v?.plan.fragen ?? [];
+  const fragen = messenAbgegeben ? [] : (v?.plan.fragen ?? []);
   const offeneFragen = !weg && fragen.some((f) => f.gewaehlt === undefined && !f.weiss_nicht);
   // UG1828: short visible takeaway of what Messen took over for this lesson.
   const messenHinweis = useSyncExternalStore(messen.abonniere, () =>

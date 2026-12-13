@@ -10,7 +10,7 @@ import { tutorBrett } from "../brett/seite";
 import { halten } from "../brett/halten";
 import { plan, lektionFenster } from "../brett/lektion";
 import { LektionFenster } from "../brett/LektionFenster";
-import { messen } from "../brett/messen/messen";
+import { messen, messenApi } from "../brett/messen/messen";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -312,6 +312,70 @@ describe("Statusleiste", () => {
     expect(lektionFenster.klein(key)).toBe(false);
     expect(document.body.querySelector(".lektion-fragen")).not.toBeNull();
     act(() => lektionFenster.leere());
+  });
+
+  it("#2022: Los in Statusleiste starts directly without duplicate plan.fragen after MessenFenster finished", async () => {
+    const abgeben = vi.spyOn(messenApi, "abgeben").mockResolvedValue({
+      fragen: [{ frage: "q1", richtig: false, loesung: "A" }],
+      fehlt: [],
+      sitzt: [],
+    });
+    const starteSpy = vi.spyOn(lektionFenster, "starte");
+    const bereit = {
+      id: "01LAUF2022",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: { cortex: null, quellen: [], was: "Planck", stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" } },
+      ergebnis: {
+        plan: {
+          titel: "Planck",
+          schritte: [{ titel: "Einstieg", teile: [] }],
+          fragen: [{ schritt: 0, text: "Doppelte Vorab-Frage?", optionen: ["A", "B"], richtig: 0 }],
+        },
+        gelesen: [],
+        antwort: { text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] },
+        chat: null,
+      },
+      fehler: null,
+    };
+    let key = "";
+    try {
+      act(() => {
+        key = lektionFenster.oeffne({ was: "Planck", wieder: bereit });
+        lektionFenster.setzeKlein(true, key);
+        messen.frage(key, "01MESS2022", {
+          thema: { id: "vorwissen", titel: "Planck" },
+          luecken: true,
+          fragen: [
+            { id: "q1", knoten: [], frage: "Was ist $h\\nu$?", optionen: [{ index: 0, text: "Energie" }], richtig: [0], eingabe: false, antwort: "Energie" },
+          ],
+        });
+      });
+      await act(async () =>
+        root.render(
+          <>
+            <Statusleiste onWaehle={() => {}} />
+            <LektionFenster wo={{ was: "Planck", wieder: bereit }} schluessel={key} />
+          </>,
+        ),
+      );
+      await act(async () => void (await messen.abgeben(key, [{ frage: "q1", gewaehlt: [0] }])));
+      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+      const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
+      act(() => los.click());
+      // Direct start succeeded (starte returned true) and did not reopen LektionFenster for duplicate plan.fragen.
+      expect(starteSpy).toHaveReturnedWith(true);
+      expect(lektionFenster.klein(key)).toBe(true);
+      expect(document.body.querySelector(".lektion-fragen")).toBeNull();
+    } finally {
+      abgeben.mockRestore();
+      starteSpy.mockRestore();
+      act(() => {
+        messen.weg(key);
+        lektionFenster.leere();
+      });
+    }
   });
 
   it("offers a cancel button on the free background preparation status pill (#1747)", async () => {

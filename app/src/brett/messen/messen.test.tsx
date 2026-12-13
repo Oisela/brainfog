@@ -307,7 +307,7 @@ describe("Messen (NO7)", () => {
         fehlt: [],
         sitzt: [],
       }),
-    ).toBe("Übernommen: Wo entsteht das Bild zuerst erklären.");
+    ).toBe("Vorwissen übernommen: 1 Thema wird zuerst erklärt.");
 
     let a = "";
     act(() => {
@@ -337,5 +337,110 @@ describe("Messen (NO7)", () => {
     );
     act(() => messen.weg(a));
     expect(messen.zusammenfassung(a)).toBeNull();
+  });
+
+  it("#2022: never puts truncated raw LaTeX question text into the status banner summary", async () => {
+    const latexMessung: Messung = {
+      thema: { id: "01OPT", titel: "Wellenoptik" },
+      luecken: true,
+      fragen: [
+        {
+          id: "q1",
+          knoten: [],
+          frage: "Warum fällt die Amplitude einer Kugelwelle $e^{ikR}/R$ mit $1/R$ ab?",
+          optionen: [{ index: 0, text: "Energieerhaltung" }, { index: 1, text: "Dämpfung" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "Energieerhaltung",
+        },
+        {
+          id: "q2",
+          knoten: [],
+          frage: "Wie lautet die Näherung erster Ordnung von $R=\\sqrt{z^2+\\rho^2}$ für $\\rho \\ll z$?",
+          optionen: [{ index: 0, text: "z + rho^2/(2z)" }, { index: 1, text: "z" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "z + rho^2/(2z)",
+        },
+        {
+          id: "q3",
+          knoten: [],
+          frage: "Welche Gleichung erfüllt die räumliche Amplitude $E(\\vec{r})$ einer monochromatischen Welle?",
+          optionen: [{ index: 0, text: "Helmholtz-Gleichung" }, { index: 1, text: "Diffusionsgleichung" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "Helmholtz-Gleichung",
+        },
+      ],
+    };
+
+    const dreiFehlen = messenZusammenfassung(latexMessung, {
+      fragen: [
+        { frage: "q1", richtig: false, loesung: "Energieerhaltung" },
+        { frage: "q2", richtig: false, loesung: "z + rho^2/(2z)" },
+        { frage: "q3", richtig: false, loesung: "Helmholtz-Gleichung" },
+      ],
+      fehlt: [],
+      sitzt: [],
+    });
+    expect(dreiFehlen).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
+    expect(dreiFehlen).not.toContain("$");
+    expect(dreiFehlen).not.toContain("\\");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [
+          { frage: "q1", richtig: false, loesung: "A" },
+          { frage: "q2", richtig: false, loesung: "B" },
+          { frage: "q3", richtig: true, loesung: "C" },
+        ],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 2 Themen werden zuerst erklärt, 1 Thema kürzer.");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [{ frage: "q1", richtig: true, loesung: "A" }],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 1 Thema sitzt – wird kürzer gehalten.");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [],
+        fehlt: [{ id: "k1", titel: "Kugelwelle $e^{ikR}/R$" }],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 1 Thema wird zuerst erklärt.");
+
+    // End-to-end check in the Statusleiste popup banner.
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01LATEX", latexMessung);
+      messen.zeige(a, true);
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, a);
+    });
+    const ergebnis = {
+      fragen: [
+        { frage: "q1", richtig: false, loesung: "Energieerhaltung" },
+        { frage: "q2", richtig: false, loesung: "z + rho^2/(2z)" },
+        { frage: "q3", richtig: false, loesung: "Helmholtz-Gleichung" },
+      ],
+      fehlt: [],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {}),
+    );
+    await act(async () => void (await messen.abgeben(a, [{ frage: "q1", gewaehlt: [1] }])));
+    act(() => marke().click());
+    const banner = document.body.querySelector(".kopf-plan-messen")?.textContent ?? "";
+    expect(banner).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
+    expect(banner).not.toContain("$");
+    act(() => messen.weg(a));
   });
 });
