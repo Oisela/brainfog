@@ -22,7 +22,7 @@ export function notizOeffnen(themaId: string, speicher: Pick<NotizSpeicher, "sof
     const vorher = schreiben.get(themaId);
     const start = vorher
       ? vorher.catch(() => {}).then(() => speicher.sofort())
-      : Promise.resolve().then(() => speicher.sofort());
+      : new Promise<void>((ok) => ok(speicher.sofort()));
     const fertig = start
       .catch(() => {})
       .finally(() => {

@@ -8,7 +8,7 @@ import { meldePdf } from "../buehne/zustand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
 import { istTextfeld } from "../layout/tastatur";
-import { notizOeffnen } from "./notiz-offen";
+import { notizOeffnen, offenesSchreiben } from "./notiz-offen";
 import { ladePdf, type Gliederung, type PdfDokument, type PdfLink, type PdfWerkzeug } from "./pdf-laden";
 
 /** Highlight colors configured in pdf.js's AnnotationEditorUIManager (`pdf-laden.ts`). */
@@ -409,9 +409,9 @@ export function PdfFenster({
       planeSpeichernRef.current = null;
       const zuSchliessen = offen;
       if (!zuSchliessen) return;
-      // `zu` saves at once through `sofort`, which sets `speichern`.
+      // `zu` queues the final save under `pdf:${datei}` (possibly after a prior close write).
       zu?.();
-      void speichern.finally(() => zuSchliessen.schliesse());
+      void Promise.all([speichern, offenesSchreiben(`pdf:${datei}`)]).finally(() => zuSchliessen.schliesse());
     };
   }, [datei, ladung]);
 

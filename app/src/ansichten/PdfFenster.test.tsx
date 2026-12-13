@@ -979,4 +979,43 @@ describe("PdfFenster annotations", () => {
       vi.useRealTimers();
     }
   });
+
+  it("finishes saving annotations before closing the PDF document on unmount", async () => {
+    const ablauf: string[] = [];
+    let schreibFertig!: () => void;
+    const schreiben = vi.fn(
+      () =>
+        new Promise<void>((ok) => {
+          ablauf.push("schreiben-start");
+          schreibFertig = () => {
+            ablauf.push("schreiben-ende");
+            ok();
+          };
+        }),
+    );
+    dokument.speichere.mockImplementationOnce(async () => {
+      ablauf.push("speichere");
+      return { daten: new Uint8Array([1, 2]), gezeichnet: [{ seite: 1, werkzeug: "stift" }] };
+    });
+    dokument.schliesse.mockImplementation(() => {
+      ablauf.push("schliesse");
+    });
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(<PdfFenster datei="unmount.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} schreiben={schreiben} onFehler={() => {}} />),
+    );
+    act(() => {
+      for (const fn of aenderungHoerer) fn();
+    });
+    await act(async () => root.unmount());
+    expect(ablauf).toEqual(["speichere", "schreiben-start"]);
+    expect(dokument.schliesse).not.toHaveBeenCalled();
+
+    schreibFertig();
+    await act(async () => {});
+    expect(ablauf).toEqual(["speichere", "schreiben-start", "schreiben-ende", "schliesse"]);
+  });
 });
