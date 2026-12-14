@@ -643,6 +643,31 @@ function pfadAusPunkten(punkte: Array<{ x: number; y: number }>): string {
   return `${start} ${rest}`;
 }
 
+function ermittleSichtbareKachelIdx(container: HTMLElement, elementIds: string[]): number {
+  if (elementIds.length <= 1) return 0;
+  const maxScroll = container.scrollHeight - container.clientHeight;
+  if (maxScroll > 2) {
+    if (container.scrollTop <= 1) return 0;
+    if (container.scrollTop >= maxScroll - 2) return elementIds.length - 1;
+  }
+  const cRect = container.getBoundingClientRect();
+  const ankerY = cRect.top + cRect.height * 0.4;
+  let besterIdx = 0;
+  let besterAbstand = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < elementIds.length; i++) {
+    const el = document.getElementById(elementIds[i]);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top <= ankerY && r.bottom >= ankerY) return i;
+    const abstand = Math.abs((r.top + r.bottom) / 2 - ankerY);
+    if (abstand < besterAbstand) {
+      besterAbstand = abstand;
+      besterIdx = i;
+    }
+  }
+  return besterIdx;
+}
+
 /** Renders the exercise task statement primarily as native Markdown/LaTeX text (#1828, #1998) with an optional collapsible "Original-PDF" cut-out. */
 function UebungPdfAusschnitt({
   ausschnitt,
@@ -1525,6 +1550,28 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
   const zeichnetRef = useRef<boolean>(false);
   const [aktKachelIdx, setAktKachelIdx] = useState(0);
+  const koerperRef = useRef<HTMLDivElement | null>(null);
+  const ignoriereScrollRef = useRef(false);
+  function scrolleZuElement(elementId: string, sperreSpy = false) {
+    const el = document.getElementById(elementId);
+    if (!el?.scrollIntoView) return;
+    const koerper = koerperRef.current;
+    const vorher = koerper?.scrollTop;
+    el.scrollIntoView({ behavior: "auto", block: "center" });
+    if (sperreSpy && koerper && koerper.scrollTop !== vorher) {
+      ignoriereScrollRef.current = true;
+    }
+  }
+  function beiKachelScroll(elementIds: string[]) {
+    if (ignoriereScrollRef.current) {
+      ignoriereScrollRef.current = false;
+      return;
+    }
+    const koerper = koerperRef.current;
+    if (!koerper || elementIds.length <= 1) return;
+    const neu = ermittleSichtbareKachelIdx(koerper, elementIds);
+    setAktKachelIdx((alt) => (alt === neu ? alt : neu));
+  }
   const [zoomPct, setZoomPct] = useState(100);
   const [kopfMenueOffen, setKopfMenueOffen] = useState(false);
   const kopfMenueRef = useRef<HTMLDivElement | null>(null);
@@ -1927,13 +1974,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         const kapIdx = lektionKapitel.findIndex((kap) => kap.kacheln.some((k) => k.id === elId));
         if (kapIdx >= 0) {
           if (kapIdx !== stand.kapitelIdx) strukturBus.setzeKapitel(kapIdx);
-          document.getElementById(`sf-kachel-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-kachel-${elId}`);
         }
       } else if (stand.modus === "uebung") {
         const thIdx = uebungTheorie.findIndex((k) => k.id === elId);
         if (thIdx >= 0) {
           if (stand.aufgabeIdx !== 0) strukturBus.setzeAufgabe(0);
-          document.getElementById(`sf-ueb-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-ueb-${elId}`);
         }
       }
     };
@@ -2112,6 +2159,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   // Sync active vertical tile index when switching chapters or exercise columns
   useEffect(() => {
+    ignoriereScrollRef.current = false;
     if (stand.modus === "uebung" && stand.aufgabeIdx >= 1) {
       setAktKachelIdx(Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1));
     } else {
@@ -2124,7 +2172,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     if (!istUebungTheorieSichtbar || !offenerTheorieScrollId) return;
     const zielIdx = uebungTheorie.findIndex((k) => k.id === offenerTheorieScrollId);
     if (zielIdx >= 0) setAktKachelIdx(zielIdx);
-    document.getElementById(`sf-ueb-${offenerTheorieScrollId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    scrolleZuElement(`sf-ueb-${offenerTheorieScrollId}`, true);
     setOffenerTheorieScrollId(null);
   }, [istUebungTheorieSichtbar, offenerTheorieScrollId, uebungTheorie]);
 
@@ -2143,7 +2191,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         const kap = lektionKapitel[Math.max(0, Math.min(lektionKapitel.length - 1, stand.kapitelIdx))];
         const k = kap?.kacheln[d.kachelIdx];
         if (k) {
-          document.getElementById(`sf-kachel-${k.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-kachel-${k.id}`, true);
         }
       }
       if (d?.demoKreis) {
@@ -2180,7 +2228,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             ? uebungTheorie[d.kachelIdx]?.id
             : uebungAufgaben[d.kachelIdx]?.id;
         if (zielId) {
-          document.getElementById(`sf-ueb-${zielId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-ueb-${zielId}`, true);
         }
       }
       if (d?.aufgabeId && typeof d.stufe === "number") {
@@ -2295,7 +2343,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       setAktKachelIdx(begrenzt);
       const ziel = alleKacheln[begrenzt];
       if (ziel) {
-        document.getElementById(`sf-kachel-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        scrolleZuElement(`sf-kachel-${ziel.id}`, true);
       }
     }
 
@@ -2386,7 +2434,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
         {/* Voller Fokus auf EINE Spalte (links), rechts am Rand vertikale Kachel-Punkte zum Kachel-für-Kachel-Weiterklicken */}
         <div className="sf-lektion-buehne">
-          <div className="sf-koerper" onWheel={beiZoomRad}>
+          <div
+            ref={koerperRef}
+            className="sf-koerper"
+            onWheel={beiZoomRad}
+            onScroll={() => beiKachelScroll(alleKacheln.map((k) => `sf-kachel-${k.id}`))}
+          >
             <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
               <div className="sf-kapitel-kopf">
                 <strong>
@@ -3023,7 +3076,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     setAktKachelIdx(begrenzt);
     const ziel = uebKacheln[begrenzt];
     if (ziel) {
-      document.getElementById(`sf-ueb-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrolleZuElement(`sf-ueb-${ziel.id}`, true);
     }
   }
 
@@ -3159,7 +3212,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
       {/* Voller Fokus auf die aktive Spalte + vertikale Punkte-Leiste am rechten Rand */}
       <div className="sf-lektion-buehne">
-        <div className="sf-koerper" onWheel={beiZoomRad}>
+        <div
+          ref={koerperRef}
+          className="sf-koerper"
+          onWheel={beiZoomRad}
+          onScroll={() => beiKachelScroll(uebKacheln.map((k) => `sf-ueb-${k.id}`))}
+        >
           <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
             {istTheorieSpalte ? (
               <>
