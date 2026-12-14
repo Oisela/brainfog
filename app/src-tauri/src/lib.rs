@@ -104,9 +104,10 @@ pub struct AppState {
     /// The lesson being learned. It survives switching views, so leaving
     /// "Lernen" for a moment does not end the session.
     lernen: Mutex<Option<Lernsitzung>>,
-    /// Held by whatever moves the vault's branch over a longer time (sync, restore), so one
-    /// never runs into the other. Lock order: this, `vault`, `lernen`.
-    git_lauf: Mutex<()>,
+    /// Held by whatever moves the vault's branch or files over a longer time (Git sync, Sync v2,
+    /// backup, restore), so one never runs into the other. Lock order: this, `SYNC_V2_LAUF` /
+    /// `vault`, `lernen`.
+    git_lauf: std::sync::Arc<Mutex<()>>,
 }
 
 pub(crate) const NO_VAULT: &str = "Es ist kein Vault geöffnet.";

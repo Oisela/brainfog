@@ -1275,6 +1275,8 @@ mod tests {
     use lern_core::dateien;
     use std::sync::atomic::Ordering;
 
+    static LAEUFE_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
     /// L6 (#1101): a preparation that does not end is stopped after its time, with a sentence
     /// for him; one in time is left alone.
     #[test]
@@ -1358,6 +1360,7 @@ mod tests {
     /// its own chat over, the other stays apart.
     #[test]
     fn preparations_have_chats_of_their_own_and_go_takes_only_its_own() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1511,6 +1514,7 @@ mod tests {
     /// must be cleaned up on finish and never returned as open lesson/exercise preparations.
     #[test]
     fn free_background_questions_are_cleaned_up_and_never_returned_as_open_preparations() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1602,6 +1606,7 @@ mod tests {
     /// clears `FREIE_LAEUFE`/`LAEUFE`/`vb_*`, and leaves unrelated lesson runs in `LAEUFE` intact.
     #[test]
     fn free_background_preparation_can_be_cancelled_while_leaving_lessons_untouched() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1815,5 +1820,31 @@ mod tests {
             let err = versuch(daten.path(), &tutor).await.unwrap_err();
             assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
         });
+    }
+
+    #[test]
+    fn alle_beenden_stoppt_alle_laufenden_vorbereitungen() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let lektion_id = lern_core::Id::new().to_string();
+        let frei_id = lern_core::Id::new().to_string();
+
+        let lektion_tutor = lauf_tutor(Some(&lektion_id));
+        let lektion_rx = lektion_tutor.frei_abbruch.subscribe();
+
+        let frei_tutor = lauf_tutor(Some(&frei_id));
+        let frei_rx = frei_tutor.frei_abbruch.subscribe();
+        let frei_eintrag = frei_lauf_registrieren(&frei_id, &frei_tutor);
+        let frei_abbruch_rx = frei_eintrag.abbruch.subscribe();
+
+        alle_beenden();
+
+        assert!(lektion_rx.has_changed().unwrap());
+        assert!(frei_rx.has_changed().unwrap());
+        assert!(*frei_abbruch_rx.borrow());
+        assert!(!Arc::ptr_eq(&lektion_tutor, &lauf_tutor(Some(&lektion_id))));
+        assert!(!Arc::ptr_eq(&frei_tutor, &lauf_tutor(Some(&frei_id))));
+        assert!(!frei_vorbereitungen_abbrechen(Some(&frei_id)));
+        lauf_beenden(&lektion_id);
+        lauf_beenden(&frei_id);
     }
 }

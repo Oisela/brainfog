@@ -6,7 +6,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::Utc;
 use lern_core::atomic::write_atomic;
@@ -38,6 +38,14 @@ const MIN_TAKT_S: u64 = 5;
 
 /// Serializes concurrent Sync v2 runs on the blocking worker pool.
 static SYNC_V2_LAUF: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+/// Serializes a Sync v2 vault operation against Git/backup/restore (`git_lauf`) and other
+/// Sync v2 runs (`SYNC_V2_LAUF`). Lock order: `git_lauf` before `SYNC_V2_LAUF`.
+fn mit_sync_v2_sperre<T>(git_lauf: &Mutex<()>, f: impl FnOnce() -> T) -> T {
+    let _git = git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+    let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -547,35 +555,37 @@ pub async fn sync_v2_abgleichen(
         .device()
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "geraet".to_string());
+    let git_lauf = Arc::clone(&state.git_lauf);
 
     blockierend(move || {
-        let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
-        let konfig = konfig_laden_aus(&ordner)?;
-        pruefe_konfig(&konfig)?;
-        let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
-            .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
-        let schluessel = if konfig.e2e_aktiv {
-            let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
-                "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
-                    .to_string()
-            })?;
-            Some(
-                SyncSchluessel::aus_wiederherstellungs_schluessel(&text)
-                    .map_err(|_| "Gespeicherter E2E-Schlüssel ist ungültig.".to_string())?,
-            )
-        } else {
-            None
-        };
+        mit_sync_v2_sperre(&git_lauf, || {
+            let konfig = konfig_laden_aus(&ordner)?;
+            pruefe_konfig(&konfig)?;
+            let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
+                .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
+            let schluessel = if konfig.e2e_aktiv {
+                let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
+                    "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
+                        .to_string()
+                })?;
+                Some(
+                    SyncSchluessel::aus_wiederherstellungs_schluessel(&text)
+                        .map_err(|_| "Gespeicherter E2E-Schlüssel ist ungültig.".to_string())?,
+                )
+            } else {
+                None
+            };
 
-        let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
-        let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
-        optionen.selektiv = konfig.selektiv;
-        optionen.schluessel = schluessel;
+            let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+            let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
+            optionen.selektiv = konfig.selektiv;
+            optionen.schluessel = schluessel;
 
-        let basis_pfad = basis_manifest_pfad(&vault_wurzel);
-        let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
-            .map_err(|e| e.to_string())?;
-        Ok(bericht.into())
+            let basis_pfad = basis_manifest_pfad(&vault_wurzel);
+            let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
+                .map_err(|e| e.to_string())?;
+            Ok(bericht.into())
+        })
     })
     .await
 }
@@ -600,9 +610,9 @@ pub async fn sync_v2_konflikt_loesen(
 ) -> Result<SyncV2KonfliktAntwort, String> {
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
+    let git_lauf = Arc::clone(&state.git_lauf);
     blockierend(move || {
-        let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
-        konflikt_loesen_in(&vault_wurzel, &eingabe)
+        mit_sync_v2_sperre(&git_lauf, || konflikt_loesen_in(&vault_wurzel, &eingabe))
     })
     .await
 }
@@ -833,5 +843,63 @@ mod tests {
                 erwartet_inhalt
             );
         }
+    }
+
+    #[test]
+    fn sync_v2_wartet_auf_git_lauf_und_sperrt_beide() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let tmp = TempDir::new().unwrap();
+        let state = AppState::default();
+        let eingabe = SyncV2KonfliktEingabe {
+            pfad: "notizen/sperre.md".into(),
+            lokal: "Lokal\n".into(),
+            remote: "Remote\n".into(),
+            markiert: String::new(),
+            loesung: KonfliktLoesungDto::LokalBehalten,
+        };
+        let gestartet = AtomicBool::new(false);
+        let fertig = AtomicBool::new(false);
+
+        let git_lauf = Arc::clone(&state.git_lauf);
+
+        std::thread::scope(|s| {
+            let git = state.git_lauf.lock().unwrap();
+            s.spawn(|| {
+                gestartet.store(true, Ordering::SeqCst);
+                mit_sync_v2_sperre(&git_lauf, || {
+                    assert!(
+                        state.git_lauf.try_lock().is_err(),
+                        "git_lauf must stay held during Sync v2"
+                    );
+                    assert!(
+                        SYNC_V2_LAUF.try_lock().is_err(),
+                        "SYNC_V2_LAUF must stay held during Sync v2"
+                    );
+                    konflikt_loesen_in(tmp.path(), &eingabe).unwrap();
+                });
+                fertig.store(true, Ordering::SeqCst);
+            });
+
+            while !gestartet.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(
+                !fertig.load(Ordering::SeqCst),
+                "Sync v2 ran past a held git_lauf"
+            );
+            assert!(!tmp.path().join("notizen/sperre.md").exists());
+            drop(git);
+        });
+
+        assert!(fertig.load(Ordering::SeqCst));
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("notizen/sperre.md")).unwrap(),
+            "Lokal\n"
+        );
+        assert!(state.git_lauf.try_lock().is_ok());
+        assert!(SYNC_V2_LAUF.try_lock().is_ok());
     }
 }

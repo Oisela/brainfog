@@ -23,7 +23,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Serialize;
 
-use super::{auto_name, backup_with, eintrag, verify_bundle, Reihung};
+use super::{auto_name, backup_with, eintrag, verify_bundle, verify_mit_stand, Reihung};
 use crate::bruecke;
 use crate::error::{io, Error, Result};
 use crate::sync::{ausfuehren, git_command, sync_sperre, SYNC_LAEUFT};
@@ -409,7 +409,7 @@ fn mit_quelle(
         vault_root,
         sicherung_dir,
         VOR_WIEDERHERSTELLEN,
-        verify_bundle,
+        verify_mit_stand(vault_root, &stand),
     );
     let _ = git.ok(&["update-ref", "-d", STAND_REF]);
     let sicherung = match sicherung {
