@@ -141,13 +141,16 @@ struct Herunter {
 }
 
 impl Herunter {
-    fn neu(rate_ein: u32) -> Self {
-        Herunter {
+    fn neu(rate_ein: u32) -> Result<Self> {
+        if rate_ein == 0 {
+            return Err(fehler("Die Abtastrate der Datei ist 0."));
+        }
+        Ok(Herunter {
             schritt: f64::from(rate_ein) / f64::from(RATE),
             start: 0.0,
             puffer: VecDeque::new(),
             ab: 0,
-        }
+        })
     }
 
     fn schiebe(&mut self, mono: &[f32], aus: &mut Vec<f32>) {
@@ -202,7 +205,9 @@ impl DateiLeser {
                 Ok(Some(p)) => p,
                 Ok(None) => return Ok(false),
                 // A file cut off mid-packet is read up to the cut, like a rescued recording.
-                Err(SymError::IoError(_)) => return Ok(false),
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Ok(false);
+                }
                 Err(e) => return Err(fehler(format!("Beim Lesen: {e}"))),
             };
             if paket.track_id != self.strom.spur {
@@ -221,9 +226,10 @@ impl DateiLeser {
                 .chunks_exact(kanaele)
                 .map(|f| f.iter().sum::<f32>() / kanaele as f32)
                 .collect();
-            let h = self
-                .herunter
-                .get_or_insert_with(|| Herunter::neu(puffer.spec().rate()));
+            let h = match self.herunter.as_mut() {
+                Some(h) => h,
+                None => self.herunter.insert(Herunter::neu(puffer.spec().rate())?),
+            };
             let mut aus = Vec::new();
             h.schiebe(&mono, &mut aus);
             self.vorrat.extend(aus);
