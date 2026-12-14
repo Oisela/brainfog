@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::write_json;
 use crate::error::{io, Result};
 use crate::lektion::{self, Befund, Schwere};
-use crate::{frontmatter, gehirn, Id, Vault};
+use crate::{frontmatter, gehirn, tafeln, vorlesung, Id, Vault};
 
 /// What the app remembers between starts. Unknown or broken content counts as empty, so a
 /// damaged file can never block the start.
@@ -361,6 +361,18 @@ pub fn fehler_im_vault(vault: &Vault) -> Result<BTreeSet<String>> {
             .befunde
             .iter()
             .filter_map(|k| schluessel(&k.datei, &k.befund)),
+    );
+    let (_, tafel_befunde) = tafeln::pruefe(vault)?;
+    out.extend(
+        tafel_befunde
+            .iter()
+            .filter_map(|(datei, b)| schluessel(datei, b)),
+    );
+    let (_, vorlesung_befunde) = vorlesung::pruefe(vault)?;
+    out.extend(
+        vorlesung_befunde
+            .iter()
+            .filter_map(|(datei, b)| schluessel(datei, b)),
     );
     Ok(out)
 }
@@ -778,5 +790,31 @@ mod tests {
 
         let weg = tmp.path().join("gibt-es-nicht");
         assert!(matches!(pruefe_vault(&weg), Pruefung::NichtLesbar(_)));
+    }
+
+    #[test]
+    fn fehler_im_vault_reports_broken_tafeln_and_vorlesungen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+
+        let tafel_ordner = tmp.path().join("tafeln").join("kaputt");
+        fs::create_dir_all(&tafel_ordner).unwrap();
+        fs::write(tafel_ordner.join("tafel.md"), "kein frontmatter\n").unwrap();
+
+        let vo_ordner = tmp.path().join("faecher").join("optik").join("vorlesungen");
+        fs::create_dir_all(&vo_ordner).unwrap();
+        fs::write(vo_ordner.join("vo-01.md"), "kein frontmatter\n").unwrap();
+
+        let fehler = fehler_im_vault(&vault).unwrap();
+        assert!(
+            fehler.iter().any(|f| f.starts_with("tafeln/kaputt/")),
+            "expected tafel error, got: {fehler:?}"
+        );
+        assert!(
+            fehler
+                .iter()
+                .any(|f| f.starts_with("faecher/optik/vorlesungen/vo-01.md: ")),
+            "expected vorlesung error, got: {fehler:?}"
+        );
     }
 }

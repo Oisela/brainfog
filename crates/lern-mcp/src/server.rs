@@ -661,7 +661,9 @@ pub struct VorlesungLesenParams {
     pub vorlesung: String,
     #[schemars(description = "ID oder Kürzel des Fachs, wenn Titel oder Nummer mehrdeutig sind.")]
     pub fach: Option<String>,
-    #[schemars(description = "Titel eines Abschnitts (Abschnitte gibt es noch nicht).")]
+    #[schemars(
+        description = "Nummer oder Titel (Teil genügt) eines Abschnitts aus der Übersicht: Text dieses Abschnitts."
+    )]
     pub abschnitt: Option<String>,
     #[schemars(
         description = "ID oder Nummer eines Markers aus der Übersicht: Text zwei Minuten davor und danach."
@@ -2985,7 +2987,7 @@ impl LernServer {
 
     #[tool(
         name = "vorlesung_lesen",
-        description = "Eine Vorlesung: Übersicht mit allen Markern, oder mit `marker` / `sekunde` der gesprochene Text zwei Minuten davor und danach (höchstens 6000 Zeichen). Nie die ganze Vorlesung lesen. Abschnitte gibt es noch nicht.",
+        description = "Eine Vorlesung: Übersicht mit allen Markern und Abschnitten, oder der gesprochene Text zu `abschnitt` (Nummer oder Titel) bzw. zwei Minuten vor und nach `marker` / `sekunde` (höchstens 6000 Zeichen). Nie die ganze Vorlesung lesen.",
         annotations(
             title = "Vorlesung lesen",
             read_only_hint = true,
