@@ -527,3 +527,167 @@ fn partial_apply_of_same_plan_uses_distinct_lauf_ids_and_undoes_cleanly() {
     assert!(!drive.path().join("Optik/Teil1").exists());
     assert!(!drive.path().join("Optik/Teil2").exists());
 }
+
+#[test]
+fn case_insensitive_collisions_and_case_only_renames_are_blocked() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Ablegen, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Blatt.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/skript_kap3.pdf".into(),
+                ziel: "Optik/blatt.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/kopie_bl4.pdf".into(),
+                ziel: "Optik/vorhanden.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ],
+    )
+    .unwrap();
+
+    assert!(plan.eintraege[0].freigabe_fehler.is_none());
+    assert!(plan.eintraege[1].freigabe_fehler.is_some());
+    assert_eq!(
+        plan.eintraege[1].kollision_vorschlag.as_deref(),
+        Some("Optik/blatt (2).pdf")
+    );
+    assert!(plan.eintraege[2].freigabe_fehler.is_some());
+    assert_eq!(
+        plan.eintraege[2].kollision_vorschlag.as_deref(),
+        Some("Optik/vorhanden (2).pdf")
+    );
+    assert!(anwenden(&v, &plan, Some(&[0, 1])).is_err());
+    assert!(anwenden(&v, &plan, Some(&[2])).is_err());
+
+    // Case-only rename is rejected explicitly rather than treated as a suffix collision.
+    let case_only = plan_erstellen(
+        &v,
+        id,
+        &[GeplanterZug {
+            quelle: "Eingang/bl4.pdf".into(),
+            ziel: "Eingang/BL4.pdf".into(),
+            art: None,
+            herkunft: None,
+            begruendung: None,
+        }],
+    )
+    .unwrap();
+    assert!(case_only.eintraege[0]
+        .freigabe_fehler
+        .as_deref()
+        .is_some_and(|f| f.contains("Groß-/Kleinschreibung")));
+    assert_eq!(case_only.eintraege[0].kollision_vorschlag, None);
+    assert!(anwenden(&v, &case_only, None).is_err());
+
+    // `eindeutiger_zielpfad` matches `belegt` case-insensitively even when callers pass mixed case.
+    let mut belegt = HashSet::new();
+    belegt.insert("Optik/Blatt.pdf".to_string());
+    belegt.insert("Optik/Blatt (2).pdf".to_string());
+    assert_eq!(
+        eindeutiger_zielpfad(drive.path(), "Optik/blatt.pdf", &belegt),
+        "Optik/blatt (3).pdf"
+    );
+}
+
+#[test]
+fn rollback_on_mid_run_error_leaves_no_einordnen_events_and_restores_disk() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    // Entry 0 creates Optik/Neu and moves bl4.pdf -> Optik/Neu/Blatt.pdf.
+    // Entry 1 passes pre-flight (Optik/Neu/Blatt.pdf does not exist yet), then fails during
+    // `ordner_kette_anlegen` because Optik/Neu/Blatt.pdf is now a regular file.
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Neu/Blatt.pdf".into(),
+                art: Some("uebungsblatt".into()),
+                herkunft: Some("Vorlesung Optik".into()),
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/skript_kap3.pdf".into(),
+                ziel: "Optik/Neu/Blatt.pdf/Skript.pdf".into(),
+                art: Some("skript".into()),
+                herkunft: None,
+                begruendung: None,
+            },
+        ],
+    )
+    .unwrap();
+    assert!(plan.eintraege[0].freigabe_fehler.is_none());
+    assert!(plan.eintraege[1].freigabe_fehler.is_none());
+
+    let err = anwenden(&v, &plan, None).unwrap_err();
+    assert!(err.to_string().contains("kein Ordner"), "{err}");
+
+    // Disk and vault state are rolled back completely.
+    assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+    assert!(drive.path().join("Eingang/skript_kap3.pdf").is_file());
+    assert!(!drive.path().join("Optik/Neu").exists());
+
+    let bl4 = dateien::dateien(&v, id)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "Eingang/bl4.pdf")
+        .unwrap();
+    assert_eq!(bl4.art, None);
+    assert_eq!(bl4.herkunft, None);
+
+    // No half-applied `datei_eingeordnet` or `sortier_lauf` events exist in the log.
+    let log = dateien::ereignisse(&v).unwrap();
+    assert!(!log
+        .events
+        .iter()
+        .any(|e| e.get("art").and_then(Value::as_str) == Some("datei_eingeordnet")));
+    assert!(!log
+        .events
+        .iter()
+        .any(|e| e.get("art").and_then(Value::as_str) == Some("sortier_lauf")));
+}
+
+#[test]
+fn rollback_zuege_reports_failed_reverse_moves_in_error() {
+    let (_g, drive, v, id) = aufbau();
+    let bl4_id = kennung(&v, id, "Eingang/bl4.pdf");
+    dateien::verschieben_mit_lauf(&v, id, bl4_id, "Optik/Blatt.pdf", None).unwrap();
+
+    // Block the original source path so the reverse move during rollback must fail.
+    fs::write(drive.path().join("Eingang/bl4.pdf"), "blockiert").unwrap();
+
+    let err = fehler_mit_rollback(
+        abgelehnt("Move fehlgeschlagen"),
+        &v,
+        id,
+        drive.path(),
+        vec![(bl4_id, "Eingang/bl4.pdf".into(), "Optik/Blatt.pdf".into())],
+        &[],
+    );
+    let msg = err.to_string();
+    assert!(msg.contains("Move fehlgeschlagen"), "{msg}");
+    assert!(msg.contains("Rollback unvollständig"), "{msg}");
+    assert!(msg.contains("Optik/Blatt.pdf"), "{msg}");
+}
