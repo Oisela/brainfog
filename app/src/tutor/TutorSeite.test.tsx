@@ -573,4 +573,49 @@ describe("Seite Tutor (0.6, A1)", () => {
       setzeAppSprache("de");
     }
   });
+
+  it("closes an inherited PDF on entering a lesson, toggles it on demand via the Skript button, and keeps the lesson full-width (#2023)", async () => {
+    const { pdfLeiste } = await import("../brett/pdf-leiste");
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    try {
+      await act(async () => {
+        pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 14, "ich");
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+
+      // Entering a lesson closes the inherited PDF sidebar automatically.
+      await act(async () => {
+        strukturBus.oeffne("lektion", { brettId: "B-LEK-2023", titel: "Potentialtopf" });
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+      expect(pdfLeiste.zustand().offen).toBe(false);
+
+      // Tutor remembering a page updates the Skript button without opening the PDF.
+      await act(async () => {
+        pdfLeiste.merke("10-Quantenmechanik/Skriptum.pdf", 21);
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+      const skriptBtn = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
+        b.textContent?.includes("Skript S. 21"),
+      );
+      expect(skriptBtn).toBeTruthy();
+
+      // Clicking the Skript button opens the PDF overlay on demand; clicking again closes it.
+      await act(async () => skriptBtn!.click());
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+      expect(skriptBtn!.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => skriptBtn!.click());
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+
+      // CSS must never inset .sf-seite[data-modus="lektion"] when .pdf-offen is active.
+      const css = readFileSync(resolve(__dirname, "./tutor-seite.css"), "utf8");
+      expect(css).toContain('.sf-seite:not([data-modus="lektion"])');
+    } finally {
+      await act(async () => {
+        pdfLeiste.leere();
+        strukturBus.schliesse();
+      });
+    }
+  });
 });

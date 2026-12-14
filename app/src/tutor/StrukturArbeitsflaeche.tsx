@@ -1584,6 +1584,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
   const [pdfFehler, setPdfFehler] = useState<Record<string, string | null>>({});
   const [g5Gemerk, setG5Gemerk] = useState(0);
+  const pdfZustand = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
 
   useEffect(() => {
     if (!kopfMenueOffen) return;
@@ -2337,6 +2338,29 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     ];
     const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
     const istLetztes = kapIdx >= lektionKapitel.length - 1;
+    const kapQuelle = quelleFuerKapitel(kapIdx, plan, brettVerlauf, brettStand);
+    const pdfSeite = pdfZustand.pdf?.seite ?? kapQuelle?.seite ?? null;
+
+    function schalteLektionPdf() {
+      if (pdfZustand.offen) {
+        pdfLeiste.schliesse();
+        return;
+      }
+      if (pdfZustand.pdf) {
+        pdfLeiste.oeffne();
+      } else if (kapQuelle?.pdf) {
+        pdfLeiste.zeige(
+          kapQuelle.pdf,
+          kapQuelle.seite ?? 1,
+          "ich",
+          kapQuelle.abschnitt ? { text: kapQuelle.abschnitt } : undefined,
+        );
+      } else if (kapQuelle?.datei) {
+        void zeigeBlockQuelle(kapQuelle);
+      } else {
+        pdfLeiste.oeffne();
+      }
+    }
 
     function springeZuKachel(idx: number) {
       const begrenzt = Math.max(0, Math.min(alleKacheln.length - 1, idx));
@@ -2397,6 +2421,22 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 ↩ Zurück: {stand.pausiert.titel}
               </button>
             )}
+
+            <button
+              type="button"
+              className={`sf-btn${pdfZustand.offen ? " aktiv" : ""}`}
+              aria-pressed={pdfZustand.offen}
+              title={
+                pdfZustand.offen
+                  ? "Skript-PDF schließen"
+                  : pdfSeite
+                    ? `Skript-PDF auf Seite ${pdfSeite} als Overlay öffnen`
+                    : "Skript-PDF als Overlay öffnen"
+              }
+              onClick={schalteLektionPdf}
+            >
+              {pdfSeite ? `Skript S. ${pdfSeite}` : "Skript"}
+            </button>
 
             <button
               type="button"

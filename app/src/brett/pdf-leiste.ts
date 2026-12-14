@@ -136,6 +136,13 @@ export const pdfLeiste = {
     schreib(ZULETZT_KEY, JSON.stringify(pdf));
     setze({ pdf: { ...pdf, nr: ++nr, markiere }, notiz: null, offen: true, fehler: null });
   },
+  /** Remembers a PDF place without opening the sidebar (LV2023: lessons never auto-open the PDF). */
+  merke(datei: string, seite: number, markiere?: Markierung, fest?: { kennung?: string; cortex?: string }) {
+    const { kennung, cortex } = fest ?? (jetzt.pdf?.datei === datei ? jetzt.pdf : {});
+    const pdf = { datei, seite, kennung, cortex };
+    schreib(ZULETZT_KEY, JSON.stringify(pdf));
+    setze({ pdf: { ...pdf, nr: ++nr, markiere }, notiz: null, fehler: null });
+  },
   /** Opens the sidebar with a Markdown note, optionally framing a section (0.7, Z3-A, point 4). */
   zeigeNotiz(eintrag: { vault: string; datei: Datei }, abschnitt?: string) {
     setze({ notiz: { ...eintrag, abschnitt, nr: ++nr }, offen: true, fehler: null });

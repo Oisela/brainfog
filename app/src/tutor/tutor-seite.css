@@ -601,11 +601,15 @@
 .tutor-whiteboard:not(.pdf-offen) > .brett-hinweis {
   top: calc(2 * var(--s3) + var(--knopf-h) + 2 * var(--s1) + 2px);
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett, .sf-seite) {
+.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett, .sf-seite:not([data-modus="lektion"])) {
   right: var(--wb-pdf);
 }
-.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett, .sf-seite) {
+.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett, .sf-seite:not([data-modus="lektion"])) {
   left: var(--wb-pdf);
+}
+/* During a lesson the PDF opens on demand as an overlay drawer so the lesson keeps its full width (LV2023). */
+.tutor-whiteboard.pdf-offen:has(> .sf-seite[data-modus="lektion"]) > .wb-pdf {
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 .tutor-whiteboard.pdf-offen.pdf-links :is(.wb-kopf, .wb-werkzeuge) {
   left: calc(var(--wb-pdf) + var(--s4));
