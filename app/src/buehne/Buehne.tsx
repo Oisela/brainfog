@@ -377,9 +377,14 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
         setVerlauf(v);
         const n = frueher.length;
         const weiter = (s: Stelle | null) => s && { ...s, pos: s.pos + n };
+        const weiterW = (w: typeof wartetRef.current) =>
+          w && { ...w, links: w.links && { ...w.links, pos: w.links.pos + n }, rechts: w.rechts && { ...w.rechts, pos: w.rechts.pos + n } };
+        stelleRef.current = weiter(stelleRef.current);
+        linksStelleRef.current = weiter(linksStelleRef.current);
+        wartetRef.current = weiterW(wartetRef.current);
         setStelle(weiter);
         setLinksStelle(weiter);
-        setWartet((w) => w && { ...w, links: w.links && { ...w.links, pos: w.links.pos + n }, rechts: w.rechts && { ...w.rechts, pos: w.rechts.pos + n } });
+        setWartet(weiterW);
       },
       () => {},
     );
@@ -479,6 +484,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   useEffect(() => {
     let zuletzt = "";
     let wann = 0;
+    let gesendetSeq = 0;
+    let bestaetigtSeq = 0;
     let gleich: ReturnType<typeof setTimeout> | undefined;
     const melde = () => {
       const zustand = appZustand();
@@ -491,10 +498,13 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       const z = JSON.stringify(zustand);
       if (!erzwingen.current && z === zuletzt && Date.now() - wann < SPAETESTENS_MS) return;
       const fuer = erzwingen.current;
+      const seq = ++gesendetSeq;
       // Remembered only once written, so a failed report is tried again on the next tick. A
       // failure only means `wo_bin_ich` guesses from the sessions, as before.
       api.melde(JSON.parse(z)).then(
         () => {
+          if (seq < bestaetigtSeq) return;
+          bestaetigtSeq = seq;
           zuletzt = z;
           wann = Date.now();
           // An answer to an older report does not settle a command that came since.

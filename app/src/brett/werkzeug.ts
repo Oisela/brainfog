@@ -24,6 +24,8 @@ let eigene: number[] = [];
 const EIGENE_FRIST_MS = 3000;
 // The boards whose saved moves are read already.
 const geladen = new Set<string>();
+// Serializes undo operations per board against concurrent Ctrl+Z calls.
+const zurueckAktiv = new Set<string>();
 // Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only. Its mark
 // goes again then, or a real message within three seconds (a block of the tutor) would be swallowed (KB5).
 const eigeneZeile = (e: BrettEreignis) => {
@@ -86,15 +88,34 @@ export const werkzeug = {
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
   /** Takes back the last thing he did on this board, through `schreiben`. A refused event rejects. */
   async zurueck(brett: string, schreiben: (e: BrettEreignis) => Promise<unknown>) {
+    if (zurueckAktiv.has(brett)) return;
     const i = stapel.map((s) => s.brett).lastIndexOf(brett);
     if (i < 0) return;
-    const [{ g, zug }] = stapel.splice(i, 1);
-    melde();
-    eigeneZeile({ art: "wb_zug_zurueck", brett, zug });
-    for (const e of g.zurueck) {
-      const jetzt = { ...e };
-      for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
-      await schreiben(jetzt);
+    const eintrag = stapel[i];
+    zurueckAktiv.add(brett);
+    let erledigt = 0;
+    try {
+      for (const e of eintrag.g.zurueck) {
+        const jetzt = { ...e };
+        for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
+        await schreiben(jetzt);
+        erledigt++;
+      }
+      const pos = stapel.indexOf(eintrag);
+      if (pos >= 0) stapel.splice(pos, 1);
+      melde();
+      eigeneZeile({ art: "wb_zug_zurueck", brett, zug: eintrag.zug });
+    } catch (err) {
+      if (erledigt > 0) {
+        const pos = stapel.indexOf(eintrag);
+        if (pos >= 0) {
+          stapel[pos] = { ...eintrag, g: { ...eintrag.g, zurueck: eintrag.g.zurueck.slice(erledigt) } };
+          melde();
+        }
+      }
+      throw err;
+    } finally {
+      zurueckAktiv.delete(brett);
     }
   },
   /** Reads the moves of this board that were saved in an earlier session, once; they come before the new ones. */
@@ -119,6 +140,7 @@ export const werkzeug = {
     eigene = [];
     geladen.clear();
     ersetzt.clear();
+    zurueckAktiv.clear();
     melde();
   },
 };
@@ -169,6 +191,33 @@ export function gegenteil(e: BrettEreignis, stand: BrettStand, neueId: () => str
     };
   }
   return v ? { zurueck: [verbinde(v)], ersetzt } : null;
+}
+
+/** Inverse of an event batch against `stand`: deduplicates connections between tiles deleted together. */
+export function gegenteilAlle(evs: BrettEreignis[], stand: BrettStand, neueId: () => string): Gegenteil | null {
+  if (!evs.length) return null;
+  if (evs.every((e) => e.art === "brett_weg")) {
+    const wegIds = new Set(evs.map((e) => String(e.id)));
+    const teile = stand.elemente.filter((e) => wegIds.has(e.id));
+    const kanten = stand.verbindungen.filter((v) => wegIds.has(v.id) || wegIds.has(v.von) || wegIds.has(v.nach));
+    if (!teile.length && !kanten.length) return null;
+    const neu = new Map(teile.map((e) => [e.id, neueId()]));
+    const ersetzt: [string, string][] = [...neu];
+    const lege = teile.map((el) => {
+      const { wer: _wer, schritt: _schritt, ...element } = el as Record<string, unknown> & { id: string };
+      return { art: "brett_lege", wer: "ich", element: { ...element, id: neu.get(el.id)! } };
+    });
+    const verbinde = kanten.map(({ id: alt, wer: _wer, ...v }) => {
+      const id = neueId();
+      ersetzt.push([alt, id]);
+      return { ...v, art: "brett_verbinde", wer: "ich", id, von: neu.get(v.von) ?? v.von, nach: neu.get(v.nach) ?? v.nach };
+    });
+    return { zurueck: [...lege, ...verbinde], ersetzt };
+  }
+  const teile = evs.map((ev) => gegenteil(ev, stand, neueId)).filter((g): g is Gegenteil => !!g);
+  return teile.length
+    ? { zurueck: teile.flatMap((g) => g.zurueck), ersetzt: teile.flatMap((g) => g.ersetzt ?? []) }
+    : null;
 }
 
 /**

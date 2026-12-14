@@ -9,7 +9,8 @@ import { Dialog } from "../design/Dialog";
 import { Shell } from "../layout/Shell";
 import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
-import type { BuehnenBefehl, BuehnenGesendet } from "./api";
+import type { BuehnenApi, BuehnenBefehl, BuehnenGesendet } from "./api";
+import { Buehne } from "./Buehne";
 import { wechsleBuehnePdfSeite, zeigeImTutor } from "./lokal";
 import { istBeschaeftigt, merkeTun } from "./vorrang";
 import { appZustand } from "./zustand";
@@ -1445,6 +1446,38 @@ describe("Bühne", () => {
         strukturBus.schliesse();
         tutorBrett.setze(null);
       }
+    });
+
+    it("keeps position refs in sync when a live command arrives right after heute()", async () => {
+      act(() => root.unmount());
+      let gibHeute!: (h: BuehnenGesendet[]) => void;
+      const api: BuehnenApi = {
+        bei: async (cb) => {
+          sende = cb;
+          return () => {};
+        },
+        melde: async () => {},
+        heute: () => new Promise((r) => (gibHeute = r)),
+        linkOeffnen: async () => {},
+      };
+      root = createRoot(ziel);
+      await act(async () =>
+        root.render(
+          <Buehne ansicht="tutor" api={api}>
+            <Inhalt a="tutor" />
+          </Buehne>,
+        ),
+      );
+      await act(async () => {
+        sende!({ art: "pdf", datei: "a.pdf", seite: 1 });
+      });
+      await act(async () => {
+        gibHeute([{ art: "applet", key: "alt", titel: "Alt" }]);
+        await Promise.resolve();
+        sende!({ art: "tafel", tafel: "T1", titel: "Neu" });
+      });
+      expect(ziel.querySelector(".buehne-links [data-testid=pdf]")?.textContent).toBe("a.pdf S. 1");
+      expect(ziel.querySelector(".buehne:not(.buehne-links) h2")?.textContent).toBe("Neu");
     });
   });
 });
