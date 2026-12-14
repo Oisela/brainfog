@@ -91,10 +91,13 @@ impl Werkzeuge {
         &self,
         vault: Option<&str>,
         zuege: &[lern_core::sortieren::GeplanterZug],
+        w: &crate::schreiben::Wunsch,
     ) -> ToolResult {
+        self.schreiben_frei(w)?;
         if zuege.is_empty() {
             return Err("Fehler: `zuege` darf nicht leer sein.".into());
         }
+        let _sperre = self.sperre(w)?;
         let lokale: Vec<_> = lern_core::dateien::vaults(&self.vault)
             .map_err(fehler("Dateien"))?
             .into_iter()
@@ -126,7 +129,20 @@ impl Werkzeuge {
 
         let plan = lern_core::sortieren::plan_erstellen_fuer_tutor(&self.vault, vault_id, zuege)
             .map_err(fehler("Sortierplan"))?;
-        lern_core::sortieren::plan_speichern(&self.vault, &plan).map_err(fehler("Sortierplan"))?;
+        if !w.trocken {
+            let spur = lern_core::bruecke::SpurNeu {
+                werkzeug: "dateien_sortierplan_vorschlagen".into(),
+                aktion: "neu".into(),
+                pfad: ".lern/sortierplan.json".into(),
+                id: Some(vault_id.to_string()),
+                client: w.client.clone(),
+                ..lern_core::bruecke::SpurNeu::default()
+            };
+            lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
+                .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts gespeichert."))?;
+            lern_core::sortieren::plan_speichern(&self.vault, &plan)
+                .map_err(fehler("Sortierplan"))?;
+        }
 
         let bereit = plan
             .eintraege
@@ -139,14 +155,21 @@ impl Werkzeuge {
             .iter()
             .filter(|e| e.duplikat_von.is_some())
             .count();
+        let hinweis = if w.trocken {
+            "Trockenlauf: Sortierplan wurde nur geprüft und nicht gespeichert."
+        } else {
+            "Nur als offener Sortierplan gespeichert; keine Datei wurde verschoben oder geändert. Der Nutzer prüft und bestätigt den Plan in der App."
+        };
 
         pretty(&json!({
+            "gespeichert": !w.trocken,
+            "trocken": w.trocken,
             "plan": plan,
             "anzahl": plan.eintraege.len(),
             "bereit": bereit,
             "blockiert": blockiert,
             "duplikate": duplikate,
-            "hinweis": "Nur als offener Sortierplan gespeichert; keine Datei wurde verschoben oder geändert. Der Nutzer prüft und bestätigt den Plan in der App.",
+            "hinweis": hinweis,
         }))
     }
 }
@@ -298,6 +321,7 @@ mod tests {
         dateien::schalter_setzen(&vault, id, "Eingang", Schalter::Verschieben, true).unwrap();
         dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
 
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
         let w = Werkzeuge::new(vault.clone());
         let zuege = vec![
             GeplanterZug {
@@ -316,7 +340,12 @@ mod tests {
             },
         ];
 
-        let antwort = parse(&w.dateien_sortierplan_vorschlagen(None, &zuege).unwrap());
+        let antwort = parse(
+            &w.dateien_sortierplan_vorschlagen(None, &zuege, &crate::schreiben::Wunsch::default())
+                .unwrap(),
+        );
+        assert_eq!(antwort["gespeichert"], true);
+        assert_eq!(antwort["trocken"], false);
         assert_eq!(antwort["anzahl"], 2);
         assert_eq!(antwort["bereit"], 1);
         assert_eq!(antwort["blockiert"], 1);
@@ -360,6 +389,7 @@ mod tests {
         dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
         dateien::schalter_setzen(&vault, id, "Privat", Schalter::Lesen, false).unwrap();
 
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
         let w = Werkzeuge::new(vault);
         let zuege = vec![
             GeplanterZug {
@@ -392,7 +422,10 @@ mod tests {
             },
         ];
 
-        let antwort = parse(&w.dateien_sortierplan_vorschlagen(None, &zuege).unwrap());
+        let antwort = parse(
+            &w.dateien_sortierplan_vorschlagen(None, &zuege, &crate::schreiben::Wunsch::default())
+                .unwrap(),
+        );
         let eintraege = antwort["plan"]["eintraege"].as_array().unwrap();
 
         // Duplicate in `lesen: false` folder must never be leaked.
@@ -408,5 +441,77 @@ mod tests {
             assert!(eintraege[idx]["kollision_vorschlag"].is_null(), "idx={idx}");
             assert!(eintraege[idx]["duplikat_von"].is_null(), "idx={idx}");
         }
+    }
+
+    #[test]
+    fn sortierplan_vorschlagen_respects_write_gate_nur_lesen_trocken_and_spur() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Eingang")).unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        fs::write(drive.path().join("Eingang/a.pdf"), "x").unwrap();
+        let id = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, id).unwrap();
+        dateien::schalter_setzen(&vault, id, "Eingang", Schalter::Verschieben, true).unwrap();
+        dateien::schalter_setzen(&vault, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+        let zuege = vec![GeplanterZug {
+            quelle: "Eingang/a.pdf".into(),
+            ziel: "Optik/a.pdf".into(),
+            art: None,
+            herkunft: None,
+            begruendung: None,
+        }];
+        let frei = crate::schreiben::Wunsch::default();
+        let trocken = crate::schreiben::Wunsch {
+            trocken: true,
+            ..Default::default()
+        };
+
+        // Without write permission: rejected; dry run allowed and writes nothing.
+        lern_core::bruecke::schreiben_setzen(&vault, false).unwrap();
+        let w = Werkzeuge::new(vault.clone());
+        assert!(w
+            .dateien_sortierplan_vorschlagen(None, &zuege, &frei)
+            .is_err());
+        let probe = parse(
+            &w.dateien_sortierplan_vorschlagen(None, &zuege, &trocken)
+                .unwrap(),
+        );
+        assert_eq!(probe["gespeichert"], false);
+        assert_eq!(probe["trocken"], true);
+        assert!(sortieren::plan_lesen(&vault).unwrap().is_none());
+        assert!(parse(&w.schreibspur(None).unwrap())["spur"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        // --nur-lesen blocks writes even when the vault setting allows writing.
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
+        let nur_lesen = Werkzeuge::new(vault.clone()).mit_nur_lesen(true);
+        assert!(nur_lesen
+            .dateien_sortierplan_vorschlagen(None, &zuege, &frei)
+            .is_err());
+        assert!(nur_lesen
+            .dateien_sortierplan_vorschlagen(None, &zuege, &trocken)
+            .is_ok());
+        assert!(sortieren::plan_lesen(&vault).unwrap().is_none());
+
+        // With write permission: plan is saved and audit trail entry is written.
+        let ok = parse(
+            &w.dateien_sortierplan_vorschlagen(None, &zuege, &frei)
+                .unwrap(),
+        );
+        assert_eq!(ok["gespeichert"], true);
+        assert_eq!(ok["trocken"], false);
+        assert!(sortieren::plan_lesen(&vault).unwrap().is_some());
+        let spur = parse(&w.schreibspur(None).unwrap());
+        assert_eq!(
+            spur["spur"][0]["werkzeug"],
+            "dateien_sortierplan_vorschlagen"
+        );
+        assert_eq!(spur["spur"][0]["pfad"], ".lern/sortierplan.json");
     }
 }
