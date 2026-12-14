@@ -11,6 +11,7 @@ import { appZustand, meldeBuehne } from "../buehne/zustand";
 import { vorschau } from "../brett/vorschau";
 import { chat } from "../brett/chat";
 import { tempo } from "../brett/tempo";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus } from "./strukturBus";
 import { TutorSeite } from "./TutorSeite";
@@ -541,6 +542,22 @@ describe("Seite Tutor (0.6, A1)", () => {
         pdfLeiste.schliesse();
         strukturBus.schliesse();
       });
+    }
+  });
+
+  it("opens the WhiteboardKopf menu via state/props when clicking Open whiteboard in English (#2092)", async () => {
+    setzeAppSprache("en");
+    try {
+      await act(async () => {});
+      const openBtn = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="tutor-start-karte"] button')].find(
+        (b) => b.textContent?.trim() === "Open whiteboard",
+      );
+      expect(openBtn).toBeTruthy();
+      await act(async () => openBtn!.click());
+      expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).not.toBeNull();
+    } finally {
+      setzeAppSprache("de");
     }
   });
 });

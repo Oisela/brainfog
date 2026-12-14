@@ -400,7 +400,16 @@ function nenne(id: string, titel: string) {
  * controls of the board, which `BrettFlaeche` puts into `.wb-kopf-ansicht`.
  */
 /** `mitte`: what stands in the row between the name and the slot, e.g. the tools of the page "Tutor". */
-export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi; mitte?: ReactNode }) {
+export function WhiteboardKopf({
+  api = tauriBrettApi,
+  mitte,
+  menueOeffnenSignal = 0,
+}: {
+  api?: BrettApi;
+  mitte?: ReactNode;
+  /** Increment to open the "Neu oder öffnen" menu programmatically (e.g. from Tutor start card). */
+  menueOeffnenSignal?: number;
+}) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [titel, setTitel] = useState(brett?.titel ?? "");
   const [cortex, setCortex] = useState<{ id: string; wert: string | null } | null>(null);
@@ -411,6 +420,12 @@ export function WhiteboardKopf({ api = tauriBrettApi, mitte }: { api?: BrettApi;
   // No Cortex open and none used yet: the Cortices to pick from, right in the menu (#1370).
   const [fachWahl, setFachWahl] = useState<string[] | null>(null);
   const menueRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (menueOeffnenSignal > 0) {
+      setFachWahl(null);
+      setMenue(true);
+    }
+  }, [menueOeffnenSignal]);
   useEffect(() => {
     if (!menue) return;
     const zu = (e: Event) => {
