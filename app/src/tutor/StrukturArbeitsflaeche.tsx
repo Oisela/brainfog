@@ -2021,10 +2021,22 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   function wechsleKapitel(zielIdx: number) {
     const begrenzt = Math.max(0, Math.min(lektionKapitel.length - 1, zielIdx));
     strukturBus.setzeKapitel(begrenzt);
+    const pdfZustand = pdfLeiste.zustand();
     const quelle = quelleFuerKapitel(begrenzt, plan, brettVerlauf, brettStand);
+    if (stand.modus === "lektion") {
+      // In lessons the PDF is an on-demand overlay: close on column switch so it does not stick (#2202).
+      if (pdfZustand.offen) pdfLeiste.schliesse();
+      if (!quelle?.seite) return;
+      wechsleBuehnePdfSeite(quelle);
+      if (quelle.pdf) {
+        pdfLeiste.merke(quelle.pdf, quelle.seite, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
+      } else if (!quelle.datei && pdfZustand.pdf) {
+        pdfLeiste.merke(pdfZustand.pdf.datei, quelle.seite, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
+      }
+      return;
+    }
     if (!quelle?.seite) return;
     wechsleBuehnePdfSeite(quelle);
-    const pdfZustand = pdfLeiste.zustand();
     if (pdfZustand.offen) {
       if (quelle.pdf) {
         pdfLeiste.zeige(quelle.pdf, quelle.seite, null, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
@@ -2368,14 +2380,16 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
     const istLetztes = kapIdx >= lektionKapitel.length - 1;
     const kapQuelle = quelleFuerKapitel(kapIdx, plan, brettVerlauf, brettStand);
-    const pdfSeite = pdfZustand.pdf?.seite ?? kapQuelle?.seite ?? null;
+    const gemerkt =
+      pdfZustand.pdf && (!kapQuelle?.pdf || pdfZustand.pdf.datei === kapQuelle.pdf) ? pdfZustand.pdf : null;
+    const pdfSeite = gemerkt?.seite ?? kapQuelle?.seite ?? null;
 
     function schalteLektionPdf() {
       if (pdfZustand.offen) {
         pdfLeiste.schliesse();
         return;
       }
-      if (pdfZustand.pdf) {
+      if (gemerkt) {
         pdfLeiste.oeffne();
       } else if (kapQuelle?.pdf) {
         pdfLeiste.zeige(
