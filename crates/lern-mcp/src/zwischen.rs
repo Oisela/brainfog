@@ -31,8 +31,18 @@ impl Werkzeuge {
         args: &str,
         neu: impl FnOnce() -> ToolResult,
     ) -> ToolResult {
-        // Without a stand (the walk failed) nothing is reused.
-        let Ok(stand) = lern_core::vault_stand::vault_stand(&self.vault) else {
+        self.zwischen_um(werkzeug, args, std::time::SystemTime::now(), neu)
+    }
+
+    pub(crate) fn zwischen_um(
+        &self,
+        werkzeug: &'static str,
+        args: &str,
+        jetzt: std::time::SystemTime,
+        neu: impl FnOnce() -> ToolResult,
+    ) -> ToolResult {
+        // Without a stand (the walk failed or a file is too young) nothing is reused.
+        let Some(stand) = lern_core::vault_stand::vault_stand_um(&self.vault, jetzt) else {
             return neu();
         };
         let minute = chrono::Local::now().timestamp() / SEKUNDEN;

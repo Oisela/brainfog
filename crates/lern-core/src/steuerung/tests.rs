@@ -1647,3 +1647,44 @@ fn the_table_of_a_topic_stays_fast_on_a_big_vault() {
         assert!(je < std::time::Duration::from_millis(100), "{je:?}");
     }
 }
+
+#[test]
+fn zurueckgehaltene_pdfs_stay_open_after_reset() {
+    let f = fix();
+    let pruefung = Id::new();
+    let ordner = f.pfad.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        ordner.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2025\nfach: {}\n\
+             art: pruefung\ndauer_min: 60\nunberuehrt: true\nlink: 'klausur-2025.pdf'\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 10\n  link: 'teil-2025.pdf#page=2'\n  themen: []\n  lektionen: []\n---\n",
+            f.fach,
+        ),
+    )
+    .unwrap();
+
+    // Before a mock exam is handed in, both PDFs are held back.
+    let vorher = zurueckgehaltene_pdfs(&f.v).unwrap();
+    assert!(vorher.contains("klausur-2025.pdf"));
+    assert!(vorher.contains("teil-2025.pdf"));
+
+    // Handing in the mock exam unlocks the exam and its PDFs.
+    f.probe_zu(pruefung, 8.0, None, None, "2026-11-01");
+    assert!(zurueckgehaltene_pdfs(&f.v).unwrap().is_empty());
+
+    // Resetting the subject's learning state must not hide the handed-in exam's PDFs again.
+    crate::zuruecksetzen::zuruecksetzen(
+        &f.v,
+        &crate::zuruecksetzen::Auswahl {
+            fach: Some(f.fach),
+            vor: None,
+            verlauf: false,
+        },
+        um("2026-11-10"),
+    )
+    .unwrap();
+    assert!(zurueckgehaltene_pdfs(&f.v).unwrap().is_empty());
+    assert!(zurueckgehaltene_pruefungen(&f.v).unwrap().is_empty());
+}

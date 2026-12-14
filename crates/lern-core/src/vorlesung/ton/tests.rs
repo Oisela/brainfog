@@ -20,8 +20,8 @@ fn lies(pfad: &Path) -> Vec<i32> {
     let daten = std::fs::read(pfad).unwrap();
     assert_eq!(&daten[..4], b"fLaC");
     let mut proben = Vec::new();
-    let laenge = ganze_bloecke(&daten, |f| proben.extend(f.decode())).unwrap();
-    assert_eq!(laenge, daten.len(), "Rest nach dem letzten Block");
+    let laenge = ganze_bloecke(&daten[..], pfad, |f| proben.extend(f.decode())).unwrap();
+    assert_eq!(laenge, daten.len() as u64, "Rest nach dem letzten Block");
     proben
 }
 
@@ -171,4 +171,32 @@ fn leser_gibt_den_ton_in_fenstern_zurueck() {
     let (start, _) = l.fenster(5).unwrap().unwrap();
     assert!(start <= 40 * RATE as usize && start + BLOCK > 40 * RATE as usize);
     assert!(Leser::oeffnen(&dir.path().join("fehlt.flac")).is_err());
+}
+
+#[test]
+fn retten_streamt_ueber_mehrere_lesebloecke() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let teil = teil_pfad(dir.path(), id);
+    let block = ton(0, BLOCK);
+    let mut bloecke = 0usize;
+    while std::fs::metadata(&teil).unwrap().len() <= LESEN as u64 + 32_768 {
+        s.schreibe(&block).unwrap();
+        bloecke += 1;
+    }
+    drop(s);
+
+    let gute_laenge = std::fs::metadata(&teil).unwrap().len();
+    assert!(gute_laenge > LESEN as u64);
+    let mut f = OpenOptions::new().append(true).open(&teil).unwrap();
+    f.write_all(&[0xff; 300]).unwrap();
+    drop(f);
+
+    let (pfad, sekunden) = retten(dir.path(), id).unwrap();
+    assert_eq!(pfad, fertig_pfad(dir.path(), id));
+    assert!(!teil.exists());
+    assert_eq!(std::fs::metadata(&pfad).unwrap().len(), gute_laenge);
+    assert_eq!(sekunden, (bloecke * BLOCK / RATE as usize) as u32);
+    assert_eq!(lies(&pfad).len(), bloecke * BLOCK);
 }

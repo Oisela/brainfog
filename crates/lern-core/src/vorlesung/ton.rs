@@ -163,7 +163,7 @@ impl TonSchreiber {
         abschliessen(&mut self.datei, &self.pfad, self.samples)?;
         drop(self.datei);
         let ziel = fertig_pfad(&self.ordner, self.id);
-        std::fs::rename(&self.pfad, &ziel).map_err(io(&self.pfad))?;
+        crate::atomic::rename(&self.pfad, &ziel)?;
         Ok((ziel, (self.samples / RATE as usize) as u32))
     }
 }
@@ -348,34 +348,69 @@ pub fn angefangene(ordner: &Path) -> Result<Vec<Id>> {
 /// Hands each whole block at the start of a file to `je`, one at a time so two hours do not sit
 /// in memory, and gives the byte length they reach to. Stops at the first
 /// block that does not parse with its checksum: from there on the file is what a crash cut off.
-fn ganze_bloecke(daten: &[u8], mut je: impl FnMut(&Frame)) -> Result<usize> {
+fn ganze_bloecke(
+    mut quelle: impl std::io::Read,
+    pfad: &Path,
+    mut je: impl FnMut(&Frame),
+) -> Result<u64> {
     let kopf_len = kopf(0)?.len();
     let info = stream_info(0)?;
-    let mut rest = daten.get(kopf_len..).unwrap_or_default();
-    while let Ok((weiter, frame)) = parser::frame::<()>(&info, true)(rest) {
-        je(&frame);
-        rest = weiter;
+    let mut puffer = Vec::new();
+    let mut ende = false;
+    let mut nachladen = |puffer: &mut Vec<u8>, ende: &mut bool| -> Result<()> {
+        let alt = puffer.len();
+        puffer.resize(alt + LESEN, 0);
+        let n = quelle.read(&mut puffer[alt..]).map_err(io(pfad))?;
+        puffer.truncate(alt + n);
+        *ende = n == 0;
+        Ok(())
+    };
+    while puffer.len() < kopf_len && !ende {
+        nachladen(&mut puffer, &mut ende)?;
     }
-    Ok(daten.len().max(kopf_len) - rest.len())
+    if puffer.len() < kopf_len {
+        return Ok(kopf_len as u64);
+    }
+    puffer.drain(..kopf_len);
+    let mut gut = kopf_len as u64;
+    loop {
+        let ergebnis = match parser::frame::<()>(&info, true)(&puffer) {
+            Ok((rest, frame)) => Ok((puffer.len() - rest.len(), frame)),
+            Err(nom::Err::Incomplete(_)) => Err(true),
+            Err(_) => Err(false),
+        };
+        match ergebnis {
+            Ok((gelesen, frame)) => {
+                je(&frame);
+                puffer.drain(..gelesen);
+                gut += gelesen as u64;
+            }
+            // A valid 4096-sample mono frame is ~8 KB; cap buffer so corrupt input cannot grow it.
+            Err(true) if !ende && puffer.len() < LESEN * 2 => {
+                nachladen(&mut puffer, &mut ende)?;
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(gut)
 }
 
 /// Finishes a recording a crash left behind: keeps every whole block, cuts what was half
 /// written, and renames it like [`TonSchreiber::beende`]. Gives the path and the seconds kept.
 pub fn retten(ordner: &Path, id: Id) -> Result<(PathBuf, u32)> {
     let pfad = teil_pfad(ordner, id);
-    let daten = std::fs::read(&pfad).map_err(io(&pfad))?;
-    let kopf_len = kopf(0)?.len();
-    let mut samples = 0;
-    let gut = ganze_bloecke(&daten, |f| samples += f.block_size())?;
     let mut datei = OpenOptions::new()
+        .read(true)
         .write(true)
         .open(&pfad)
         .map_err(io(&pfad))?;
-    datei.set_len(gut.max(kopf_len) as u64).map_err(io(&pfad))?;
+    let mut samples = 0;
+    let gut = ganze_bloecke(&mut datei, &pfad, |f| samples += f.block_size())?;
+    datei.set_len(gut).map_err(io(&pfad))?;
     abschliessen(&mut datei, &pfad, samples)?;
     drop(datei);
     let ziel = fertig_pfad(ordner, id);
-    std::fs::rename(&pfad, &ziel).map_err(io(&pfad))?;
+    crate::atomic::rename(&pfad, &ziel)?;
     Ok((ziel, (samples / RATE as usize) as u32))
 }
 

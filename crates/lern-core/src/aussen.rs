@@ -26,6 +26,7 @@ use crate::Vault;
 const DATEI_EINSTELLUNG: &str = "heute.json";
 const DATEI_ZWISCHENSTAND: &str = "heute-stand.json";
 const DATEI_KALENDER: &str = "heute-kalender.ics";
+const DATEI_SPERRE: &str = "heute.lock";
 
 /// Largest answer that is taken in; a calendar of many years stays far below it.
 pub const MAX_ANTWORT_BYTES: usize = 5 * 1024 * 1024;
@@ -242,8 +243,13 @@ pub fn einstellung(vault: &Vault) -> AussenEinstellung {
     }
 }
 
+fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    crate::bruecke::sperre_an(&pfad(vault, DATEI_SPERRE), crate::bruecke::SPERRE_WARTEN)
+}
+
 /// Sets the place or, with `None`, switches the weather off; the old answer goes with it.
 pub fn ort_setzen(vault: &Vault, ort: Option<Ort>) -> Result<()> {
+    let _sperre = sperre(vault)?;
     let mut e: Einstellungen = lies_json_zum_aendern(&pfad(vault, DATEI_EINSTELLUNG))?;
     e.wetter = ort;
     schreib_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
@@ -256,6 +262,7 @@ pub fn ort_setzen(vault: &Vault, ort: Option<Ort>) -> Result<()> {
 /// Sets the source or, with `None`, switches the calendar off. The copy of the old calendar is
 /// deleted: it holds private appointments, and a new source must not show them.
 pub fn kalender_setzen(vault: &Vault, quelle: Option<KalenderQuelle>) -> Result<()> {
+    let _sperre = sperre(vault)?;
     let mut e: Einstellungen = lies_json_zum_aendern(&pfad(vault, DATEI_EINSTELLUNG))?;
     e.kalender = quelle;
     schreib_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
@@ -264,6 +271,27 @@ pub fn kalender_setzen(vault: &Vault, quelle: Option<KalenderQuelle>) -> Result<
     z.kalender_abgerufen = None;
     z.kalender_versuch = None;
     schreib_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
+}
+
+fn dateipfad_aus_eingabe<'a>(text: &'a str, klein: &str) -> &'a str {
+    let pfad = if klein.starts_with("file:///") {
+        &text["file://".len()..]
+    } else if klein.starts_with("file://localhost/") {
+        &text["file://localhost".len()..]
+    } else {
+        return text;
+    };
+    // Windows `file:///C:/...` carries a leading `/` before the drive letter; Unix needs it.
+    let ohne = &pfad[1..];
+    let laufwerk = ohne.len() >= 3
+        && ohne.as_bytes()[0].is_ascii_alphabetic()
+        && ohne.as_bytes()[1] == b':'
+        && matches!(ohne.as_bytes()[2], b'/' | b'\\');
+    if laufwerk {
+        ohne
+    } else {
+        pfad
+    }
 }
 
 /// Reads what the learner typed. An address only over https: it is a secret, and on plain http
@@ -284,7 +312,7 @@ pub fn kalender_quelle(eingabe: &str) -> std::result::Result<KalenderQuelle, &'s
     if klein.starts_with("http://") {
         return Err("Das geht nur mit einer https-Adresse: Die Adresse ist geheim.");
     }
-    let datei = text.strip_prefix("file:///").unwrap_or(text);
+    let datei = dateipfad_aus_eingabe(text, &klein);
     if !datei.contains("://") && Path::new(datei).is_absolute() && Path::new(datei).is_file() {
         return Ok(KalenderQuelle::Datei(PathBuf::from(datei)));
     }
@@ -484,6 +512,7 @@ pub fn wetter_merken(
     jetzt: DateTime<FixedOffset>,
     antwort: Option<&str>,
 ) -> Result<()> {
+    let _sperre = sperre(vault)?;
     if einstellungen(vault).wetter.as_ref() != Some(ort) {
         return Ok(());
     }
@@ -504,6 +533,7 @@ pub fn kalender_merken(
     jetzt: DateTime<FixedOffset>,
     antwort: Option<&[u8]>,
 ) -> Result<()> {
+    let _sperre = sperre(vault)?;
     if einstellungen(vault).kalender.as_ref() != Some(quelle) {
         return Ok(());
     }
@@ -968,5 +998,100 @@ mod tests {
         std::fs::write(lern.join(DATEI_ZWISCHENSTAND), alt).unwrap();
         assert_eq!(stand(&v, jetzt()).wetter, None);
         assert_eq!(faellig(&v, jetzt()).wetter, None);
+    }
+
+    #[test]
+    fn file_url_keeps_leading_slash_on_unix_and_strips_it_for_windows_drives() {
+        for (eingabe, erwartet) in [
+            ("file:///home/user/cal.ics", "/home/user/cal.ics"),
+            ("FILE:///Home/User/Cal.ics", "/Home/User/Cal.ics"),
+            ("file://localhost/home/user/cal.ics", "/home/user/cal.ics"),
+            ("file:///C:/Users/a/cal.ics", "C:/Users/a/cal.ics"),
+            ("file://localhost/d:/cal.ics", "d:/cal.ics"),
+            (r"file:///C:\Users\a\cal.ics", r"C:\Users\a\cal.ics"),
+            (
+                "file://otherhost/share/cal.ics",
+                "file://otherhost/share/cal.ics",
+            ),
+        ] {
+            let klein = eingabe.to_ascii_lowercase();
+            assert_eq!(
+                dateipfad_aus_eingabe(eingabe, &klein),
+                erwartet,
+                "{eingabe}"
+            );
+        }
+        assert!(kalender_quelle("file://otherhost/share/cal.ics").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let cal = dir.path().join("k.ics");
+        std::fs::write(&cal, ICS).unwrap();
+        let praefix = if cfg!(windows) { "file:///" } else { "file://" };
+        assert_eq!(
+            kalender_quelle(&format!("{praefix}{}", cal.display())),
+            Ok(KalenderQuelle::Datei(cal.clone()))
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                kalender_quelle(&format!("FILE://{}", cal.display())),
+                Ok(KalenderQuelle::Datei(cal.clone()))
+            );
+            assert_eq!(
+                kalender_quelle(&format!("file://localhost{}", cal.display())),
+                Ok(KalenderQuelle::Datei(cal))
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_writes_to_heute_stand_do_not_lose_updates() {
+        use std::sync::{Arc, Barrier};
+
+        let (_d, v) = vault();
+        let start = Arc::new(Barrier::new(2));
+        let (v1, v2, b1, b2) = (v.clone(), v.clone(), Arc::clone(&start), Arc::clone(&start));
+        let s1 = std::thread::spawn(move || {
+            b1.wait();
+            ort_setzen(&v1, Some(berlin())).unwrap();
+        });
+        let s2 = std::thread::spawn(move || {
+            b2.wait();
+            kalender_setzen(&v2, Some(geheim())).unwrap();
+        });
+        s1.join().unwrap();
+        s2.join().unwrap();
+        assert_eq!(
+            einstellung(&v),
+            AussenEinstellung {
+                wetter_ort: Some(berlin().name),
+                kalender: Some(KalenderArt::Adresse),
+            }
+        );
+
+        let (v1, v2, b1, b2) = (v.clone(), v.clone(), Arc::clone(&start), Arc::clone(&start));
+        let t1 = std::thread::spawn(move || {
+            b1.wait();
+            for _ in 0..30 {
+                wetter_merken(&v1, &berlin(), jetzt(), Some(WETTER)).unwrap();
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            b2.wait();
+            for _ in 0..30 {
+                kalender_merken(&v2, &geheim(), jetzt(), Some(ICS.as_bytes())).unwrap();
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let s = stand(&v, jetzt());
+        assert!(s.wetter.is_some());
+        assert!(s.kalender.is_some());
+        let z = zwischenstand(&v);
+        assert!(z.wetter.is_some());
+        assert!(z.wetter_versuch.is_some());
+        assert!(z.kalender_abgerufen.is_some());
+        assert!(z.kalender_versuch.is_some());
     }
 }

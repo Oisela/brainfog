@@ -79,7 +79,7 @@
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 2.var(--s1);
+  gap: var(--s-fein);
   width: 13px;
 }
 .gehirn-filter-icon i {

@@ -1856,4 +1856,31 @@ describe("Hans' bar", () => {
     expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
     expect(frage).toHaveBeenCalled();
   });
+
+  it("removes --hans-spalte when belegt becomes true and restores it afterwards (#2094)", async () => {
+    function Beleger({ aktiv }: { aktiv: boolean }) {
+      useTutorBelegen(aktiv);
+      return null;
+    }
+    await zeige(<Beleger aktiv={false} />, "dateien");
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).not.toBe("");
+
+    await zeige(<Beleger aktiv={true} />, "dateien");
+    expect(box.querySelector(".hans-unten")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe("");
+
+    await zeige(<Beleger aktiv={false} />, "dateien");
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).not.toBe("");
+  });
+
+  it("unfolds a collapsed side column when pressing / outside a text field (#2094)", async () => {
+    await zeige(null, "faecher");
+    const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+
+    await taste("/", document.body);
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(feld().value).toBe("/");
+    expect(document.activeElement).toBe(feld());
+  });
 });

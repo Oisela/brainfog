@@ -132,6 +132,7 @@ fn sperre(q: &Warteschlange) -> std::sync::MutexGuard<'_, Puffer> {
 
 /// 16-bit little-endian PCM (what ElevenLabs sends) as samples in [-1, 1]. An odd last byte is
 /// dropped.
+#[cfg(test)]
 pub fn aus_pcm16(bytes: &[u8]) -> Vec<f32> {
     bytes
         .as_chunks::<2>()
@@ -142,6 +143,7 @@ pub fn aus_pcm16(bytes: &[u8]) -> Vec<f32> {
 }
 
 /// From `von` to `nach` Hz by linear interpolation; enough for a voice going to the speakers.
+#[cfg(test)]
 pub fn umrechnen(pcm: &[f32], von: u32, nach: u32) -> Vec<f32> {
     if von == nach || pcm.is_empty() || von == 0 || nach == 0 {
         return pcm.to_vec();

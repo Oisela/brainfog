@@ -10,6 +10,7 @@ use crate::blatt::{self, BlattFrist};
 use crate::error::{Error, Result};
 use crate::fortschritt::Stufe;
 use crate::gehirn::lernstand::Gelesen;
+use crate::gehirn::Gehirn;
 use crate::probepruefung::{self, Phase};
 use crate::uebersicht::{self, FachZeile};
 use crate::{Id, Vault};
@@ -196,9 +197,9 @@ impl Bild {
 
 /// The button of a subject and the mixed start of its tasks.
 pub fn jetzt(vault: &Vault, jetzt: DateTime<FixedOffset>, fach: &str) -> Result<FachJetzt> {
-    let bild = Bild::aufbauen(vault, jetzt)?;
-    let lage = bild.lage(vault, Umfang::Fach(fach))?;
     let gelesen = Gelesen::laden(vault)?;
+    let bild = Bild::aufbauen_mit(vault, jetzt, Gehirn::laden(vault)?, &gelesen)?;
+    let lage = bild.lage(vault, Umfang::Fach(fach))?;
     Ok(FachJetzt {
         jetzt: bild.jetzt_fuer(vault, fach, jetzt.date_naive(), &gelesen, &lage)?,
         gemischt: mischen(&lage.uebungen),

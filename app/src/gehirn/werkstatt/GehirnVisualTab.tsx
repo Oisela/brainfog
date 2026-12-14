@@ -2064,15 +2064,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     };
     scheduleRenderRef.current = scheduleRender;
 
-    // Initial single crisp frame + gentle low-CPU ~16 fps heartbeat for subtle living synapse pulses
+    // Initial single crisp frame (further frames only on interaction or active camera/growth animation)
     scheduleRender();
-    const pulseInterval =
-      !animAus
-        ? window.setInterval(() => {
-            if (typeof document !== "undefined" && document.hidden) return;
-            scheduleRender();
-          }, 62)
-        : 0;
 
     const onResize = () => {
       if (!isFullscreen) return;
@@ -2156,7 +2149,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      if (pulseInterval) window.clearInterval(pulseInterval);
       canvas.removeEventListener("mousedown", onMouseDown);
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("wheel", onWheel);
@@ -2164,7 +2156,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("resize", onResize);
     };
-  }, [adjustZoom, animAus, focusRegion, isFullscreen, selectNode]);
+  }, [adjustZoom, focusRegion, isFullscreen, selectNode]);
 
   // Redraw immediately on any reactive state change (0% CPU when idle!)
   useEffect(() => {
