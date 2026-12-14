@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashSet};
 use chrono::NaiveDate;
 use serde_json::Value;
 
-use crate::altpruefung::Pruefung;
+use crate::altpruefung::{Art, Pruefung};
 use crate::frontmatter::{self, Document};
 use crate::lektion::{self, Schritt};
 use crate::log::{self, Event};
@@ -262,18 +262,85 @@ impl Lage {
                 }
             }
             t.push('\n');
-            // A sheet's hints are the ladder the tutor gives in turn (docs/format/uebungsblatt.md).
-            for h in blatt::hinweise(d, &a.nr) {
-                t.push_str(&format!("  - Hinweis: {h}\n"));
+            // A sheet's hints are the ladder the tutor gives in turn (docs/format/uebungsblatt.md);
+            // other exam kinds wait for an own attempt.
+            if p.art == Art::Uebung || beantwortet(&a.nr) {
+                for h in blatt::hinweise(d, &a.nr) {
+                    t.push_str(&format!("  - Hinweis: {h}\n"));
+                }
             }
         }
-        if p.teilaufgaben.iter().any(|a| beantwortet(&a.nr)) && !d.body.trim().is_empty() {
-            t.push('\n');
-            t.push_str(d.body.trim());
-            t.push('\n');
+        if !d.body.trim().is_empty() {
+            let gefiltert = pruefung_body_filtern(&d.body, &p, &beantwortet);
+            if !gefiltert.trim().is_empty() {
+                t.push('\n');
+                t.push_str(gefiltert.trim());
+                t.push('\n');
+            }
         }
         Ok(t)
     }
+}
+
+/// Matches a `## <heading>` line to a known part number of `p`, accepting `## 1`, `## 1: Titel`,
+/// `## Aufgabe 1`, or `## Teilaufgabe 1`. Unknown headings return `None`.
+fn abschnitt_nr<'a>(ueberschrift: &str, p: &'a Pruefung) -> Option<&'a str> {
+    let rest = ueberschrift.trim();
+    let ohne_wort = ["aufgabe ", "teilaufgabe "]
+        .iter()
+        .find_map(|prefix| {
+            rest.get(..prefix.len())
+                .filter(|head| head.eq_ignore_ascii_case(prefix))
+                .map(|_| rest[prefix.len()..].trim_start())
+        })
+        .unwrap_or(rest);
+    let token = ohne_wort.split_whitespace().next().unwrap_or("");
+    let bereinigt = token.trim_end_matches([':', '.', ')', '-', '–']);
+    p.teilaufgaben
+        .iter()
+        .find(|a| a.nr == rest || a.nr == ohne_wort || a.nr == token || a.nr == bereinigt)
+        .map(|a| a.nr.as_str())
+}
+
+/// Keeps only `## <nr>` sections of answered parts; unknown headings and preamble stay out.
+/// A body without `## ` sections only opens once every part has been answered.
+fn pruefung_body_filtern(body: &str, p: &Pruefung, beantwortet: &impl Fn(&str) -> bool) -> String {
+    let mut in_code = false;
+    let hat_abschnitte = body.lines().any(|z| {
+        let t = z.trim_start();
+        if t.starts_with("```") {
+            in_code = !in_code;
+            return false;
+        }
+        !in_code && t.starts_with("## ")
+    });
+    if !hat_abschnitte {
+        return if !p.teilaufgaben.is_empty() && p.teilaufgaben.iter().all(|a| beantwortet(&a.nr)) {
+            body.to_string()
+        } else {
+            String::new()
+        };
+    }
+    let mut out = String::new();
+    let mut sichtbar = false;
+    let mut in_code = false;
+    for zeile in body.lines() {
+        let trimmed = zeile.trim_start();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code {
+            if let Some(rest) = trimmed.strip_prefix("## ") {
+                sichtbar = abschnitt_nr(rest, p).is_some_and(beantwortet);
+            } else if trimmed.starts_with("# ") {
+                sichtbar = false;
+            }
+        }
+        if sichtbar {
+            out.push_str(zeile);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// One step. Before an attempt only what the learner sees before answering: a step that asks
@@ -662,5 +729,76 @@ mod tests {
         lage.abgegeben.insert(id);
         let s = lage.sicht("x/p.md", &zurueck).unwrap();
         assert!(s.contains("Themen: Geheimthema"), "{s}");
+    }
+
+    #[test]
+    fn answering_part_one_never_leaks_the_solution_of_unanswered_part_two() {
+        let id = Id::new();
+        let doc = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n  hinweise: [Hinweis-Eins]\n\
+             - nr: '2'\n  punkte: 6\n  hinweise: [Hinweis-Zwei]\n---\n\
+             Vorbemerkung.\n\n\
+             ## 1\n\n:::frage\nFrage eins\n:::\n\n:::loesung\nLoesung-Eins\n:::\n\n\
+             ## 2\n\n:::frage\nFrage zwei\n:::\n\n:::loesung\nGeheime-Loesung-Zwei\n:::\n\n\
+             ## Allgemein\nUnbekannter-Abschnitt\n"
+        );
+        let vor = Lage::default().sicht("x/p.md", &doc).unwrap();
+        for verborgen in [
+            "Hinweis-Eins",
+            "Hinweis-Zwei",
+            "Loesung-Eins",
+            "Geheime-Loesung-Zwei",
+            "Vorbemerkung",
+            "Unbekannter-Abschnitt",
+        ] {
+            assert!(
+                !vor.contains(verborgen),
+                "{verborgen} before attempt: {vor}"
+            );
+        }
+
+        let mut lage = Lage::default();
+        lage.beantwortet.insert((id.to_string(), "1".into()));
+        let s = lage.sicht("x/p.md", &doc).unwrap();
+        assert!(s.contains("Frage eins"), "{s}");
+        assert!(s.contains("Loesung-Eins"), "{s}");
+        assert!(s.contains("Hinweis: Hinweis-Eins"), "{s}");
+        for verborgen in [
+            "Frage zwei",
+            "Geheime-Loesung-Zwei",
+            "Hinweis-Zwei",
+            "Vorbemerkung",
+            "Unbekannter-Abschnitt",
+        ] {
+            assert!(!s.contains(verborgen), "{verborgen} leaked: {s}");
+        }
+    }
+
+    #[test]
+    fn exam_heading_variants_and_unsectioned_body() {
+        let id = Id::new();
+        let varianten = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n- nr: '2'\n  punkte: 6\n---\n\
+             ## Aufgabe 1: Federpendel\nText-Eins\n\n\
+             ## Teilaufgabe 2\nText-Zwei\n"
+        );
+        let mut lage = Lage::default();
+        lage.beantwortet.insert((id.to_string(), "1".into()));
+        let s = lage.sicht("x/p.md", &varianten).unwrap();
+        assert!(s.contains("Text-Eins"), "{s}");
+        assert!(!s.contains("Text-Zwei"), "{s}");
+
+        let ohne_abschnitte = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n- nr: '2'\n  punkte: 6\n---\n\
+             Gemeinsamer-Text.\n"
+        );
+        let halb = lage.sicht("x/p.md", &ohne_abschnitte).unwrap();
+        assert!(!halb.contains("Gemeinsamer-Text"), "{halb}");
+        lage.beantwortet.insert((id.to_string(), "2".into()));
+        let ganz = lage.sicht("x/p.md", &ohne_abschnitte).unwrap();
+        assert!(ganz.contains("Gemeinsamer-Text"), "{ganz}");
     }
 }
