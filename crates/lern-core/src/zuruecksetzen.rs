@@ -228,16 +228,25 @@ impl Zuordnung {
         }
         for f in faecher {
             let Some(id) = f.id() else { continue };
-            z.je_cortex.insert(dateien::gefaltet(f.titel()), id);
-            if let Some(ordner) = f.path.parent().and_then(|p| p.file_name()) {
-                let n = ordner.to_string_lossy();
-                let ohne_id = if n.len() > 27 && n.as_bytes()[26] == b'-' {
-                    &n[27..]
-                } else {
-                    &n[..]
-                };
-                z.je_cortex.insert(dateien::gefaltet(ohne_id), id);
+            if let Some(fach_dir) = f.path.parent() {
+                for pfad in md_dateien(&fach_dir.join(crate::vorlesung::ORDNER)) {
+                    if let Ok(doc) = frontmatter::read(&pfad) {
+                        if let Some(vid) = frontmatter::text(&doc, "id") {
+                            z.je_id.entry(vid).or_insert(id);
+                        }
+                    }
+                }
+                if let Some(ordner) = fach_dir.file_name() {
+                    let n = ordner.to_string_lossy();
+                    let ohne_id = if n.len() > 27 && n.as_bytes()[26] == b'-' {
+                        &n[27..]
+                    } else {
+                        &n[..]
+                    };
+                    z.je_cortex.insert(dateien::gefaltet(ohne_id), id);
+                }
             }
+            z.je_cortex.insert(dateien::gefaltet(f.titel()), id);
         }
         Ok(z)
     }
@@ -266,7 +275,16 @@ impl Zuordnung {
         if let Some(f) = text(e, "karte").and_then(|k| self.karte(k)) {
             return Some(f);
         }
-        for k in ["objekt", "lektion", "thema", "pruefung", "fach", "brett"] {
+        for k in [
+            "objekt",
+            "lektion",
+            "thema",
+            "pruefung",
+            "blatt",
+            "vorlesung",
+            "fach",
+            "brett",
+        ] {
             if let Some(f) = text(e, k).and_then(|v| self.id(v)) {
                 return Some(f);
             }
