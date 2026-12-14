@@ -508,4 +508,86 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("LV2014: never shows green ready or „Mit 0 von 4 starten“ when 0 chapters were built, and wraps long filenames", async () => {
+    let key = "";
+    const wiederholen = vi.fn();
+    const modellWechsel = vi.fn();
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-LV2014",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Bildschirmfoto_20261213_104029.png", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+          { text: "Schritte fehlgeschlagen (kein Kapitel gebaut)", stand: "fehler" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [] }, key);
+      lektionFenster.setzeWiederholen(key, wiederholen);
+      lektionFenster.setzeModellWechsel(key, modellWechsel);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("fehler");
+      expect(marke.textContent).not.toContain("(0/4)");
+      expect(marke.getAttribute("aria-label")).not.toContain("ist bereit");
+      expect(marke.getAttribute("aria-label")).not.toContain("0 von 4 Kapiteln bereit");
+
+      act(() => marke.click());
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).not.toContain("Mit 0 von 4 starten");
+      expect(planText).not.toContain("0 von 4 Kapiteln bereit");
+      expect(document.body.querySelector(".kopf-plan-fehler")?.getAttribute("role")).toBe("alert");
+
+      const textSpans = [...document.body.querySelectorAll<HTMLElement>(".kopf-plan li .kopf-plan-text")];
+      expect(textSpans[0]?.textContent).toBe("Gelesen: Bildschirmfoto_20261213_104029.png");
+
+      const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];
+      const neu = knoepfe.find((b) => b.textContent?.trim() === "Neu versuchen");
+      const modell = knoepfe.find((b) => b.textContent?.trim() === "Anderes Modell");
+      expect(neu).not.toBeUndefined();
+      expect(modell).not.toBeUndefined();
+      act(() => neu!.click());
+      expect(wiederholen).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
+
+  it("LV2014 NB1: while section status is still loading (laedt: true, bereitePunkte: []), shows running instead of error or „Mit 0 von N starten“", async () => {
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-LV2014-LAEDT",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [], laedt: true }, key);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("laeuft");
+      expect(marke.querySelector(".dreht")).not.toBeNull();
+      expect(marke.querySelector(".kopf-fehler")).toBeNull();
+      act(() => marke.click());
+      expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).not.toContain("Mit 0 von 4 starten");
+      expect(planText).not.toContain("Es wurden keine Kapitel gebaut");
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });

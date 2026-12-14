@@ -207,29 +207,30 @@ describe("der ehrliche Balken (Testpunkt 2)", () => {
     expect(knopf(/starten|Go/).textContent).toBe("Go");
   });
 
-  it("with no section built the bar says „0 von 2“, and the start plays nothing, the model goes as before", async () => {
+  it("LV2014: with no section built never offers „Mit 0 von 2 starten“, shows error and retries instead of starting", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
     const v = { plan: { titel: "Gauß", schritte: [{ titel: "Fluss", teile: [] }, { titel: "Feld", teile: [] }] }, gelesen: [], antwort: { text: "" }, chat: null, abschnitte: PLAN };
     befehle.tutor_lektion_vorbereiten = () => v;
     befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 0, abschnitte: [] });
     await act(async () => root.render(<LektionFenster wo={{ seite: "start", was: "Gauß" }} />));
-    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
-    await act(async () => knopf(/^Los$/).click());
+    const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""));
+    await act(async () => knopf(/^Los$/)!.click());
     await warte();
     expect(document.querySelector('[role="progressbar"]')!.className).not.toMatch(/voll/);
     expect(document.body.textContent).toContain("0 von 2 Abschnitten bereit");
     expect(document.querySelector(".lektion-schritt .dreht")).toBeNull();
     expect(document.body.textContent).not.toContain("Bereit.");
-    expect(knopf(/starten|Go/).textContent).toBe("Mit 0 von 2 starten");
+    expect(document.body.textContent).not.toContain("Mit 0 von 2 starten");
+    expect(knopf(/starten|Go/)).toBeUndefined();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("keine Kapitel gebaut");
+    expect(knopf(/^Anderes Modell$/)).not.toBeUndefined();
+    const retry = knopf(/^Neu versuchen$/)!;
+    expect(retry).not.toBeUndefined();
 
-    befehle.erklaer_abschnitte = () => [];
-    befehle.tutor_lektion_go = () => ({ kopf: { id: "B", titel: "Gauß" } });
-    befehle.zettel_stand = () => null;
-    befehle.tutor_lektion_weiter = () => ({ text: "Der Fluss.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
-    await act(async () => knopf(/starten/).click());
+    await act(async () => retry.click());
     await warte();
-    expect(aufrufe("tutor_lektion_abschnitt")).toEqual([]);
-    expect(aufrufe("tutor_lektion_weiter")).toEqual([expect.objectContaining({ brett: "B", nochmal: false })]);
+    expect(aufrufe("tutor_lektion_go")).toEqual([]);
+    expect(aufrufe("tutor_lektion_vorbereiten")).toHaveLength(2);
   });
 });
 
@@ -282,7 +283,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     await warte();
     const chip = () => lektionFenster.laeufe()[0];
     expect(chip().art).toBe("bereit");
-    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
     await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [{ punkt: 1, bereit: true }] }));
     await warte();
     expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [1] });
@@ -299,7 +300,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
   });
 
   it("a section count that cannot be read leaves the chip at „0 von 2 bereit“", async () => {
@@ -313,7 +314,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
   });
 
   it("AT1895: never hangs at 93 % or leaks raw probe findings when 1 of 3 sections has an overlap finding", async () => {
