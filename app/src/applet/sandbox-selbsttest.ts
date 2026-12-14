@@ -9,6 +9,8 @@ import type { Bruecke } from "./bruecke";
 import { imVerstecktenRahmen, imVerstecktenRahmenAus } from "./selbsttest";
 import { SONDE_ROH_PFAD, sandboxSonde, sandboxTafelSonde } from "./sonde";
 import { pruefeTafelWege, type TafelWeg } from "./tafel-proben";
+// Main-window CSP omits `'self'` from `connect-src`, so `fetch("applet/sonde.js")` fails in WebKitGTK.
+import sondeCodeRoh from "../../public/applet/sonde.js?raw";
 
 export interface Einbruchsversuch {
   weg: string;
@@ -214,15 +216,16 @@ export async function sammleNachweis(
 }
 
 /** Loads `sonde.js` as inline tile script inside `/applet/kachel.html` to verify hardening & CSP (#1918). */
-async function pruefeKachelFrame(fristMs: number): Promise<Pick<Nachweis, "rahmen" | "hinweis">> {
-  const res = await fetch(new URL(sandboxSonde.codeUrl, document.baseURI).href);
-  if (!res.ok) return { rahmen: null, hinweis: `sonde.js HTTP ${res.status}` };
-  const sondeCode = (await res.text()).replace(/<\/script/gi, "<\\/script");
+function pruefeKachelFrame(fristMs: number): Promise<Pick<Nachweis, "rahmen" | "hinweis">> {
+  const sondeCode = sondeCodeRoh.replace(/<\/script/gi, "<\\/script");
 
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
     iframe.sandbox.add("allow-scripts");
-    iframe.style.display = "none";
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.tabIndex = -1;
+    iframe.style.cssText =
+      "position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0;visibility:hidden";
     iframe.src = new URL("applet/kachel.html", document.baseURI).href;
     let bereit = false;
     let erledigt = false;
