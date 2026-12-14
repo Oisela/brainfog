@@ -23,6 +23,10 @@ beispiel?: string,
  */
 probe?: string, 
 /**
+ * FL7a (#2119): one-sentence Feynman explanation task announced before tile 1 and taken up again at the end.
+ */
+erklaer_auftrag?: string, 
+/**
  * The role of each step of the plan, one entry per step, `""` for none.
  */
 rollen?: Array<string>, };

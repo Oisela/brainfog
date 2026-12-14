@@ -1092,6 +1092,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       </b>
                     </p>
                   )}
+                  {v?.plan.skizze?.erklaer_auftrag && (
+                    <p className="lektion-ziel lektion-erklaer-auftrag" data-testid="lektion-erklaer-auftrag">
+                      Erklär-Auftrag:{" "}
+                      <b>
+                        <Text text={v.plan.skizze.erklaer_auftrag} />
+                      </b>
+                    </p>
+                  )}
                   {messenHinweis && (
                     <p className="lektion-messen-hinweis" role="status">
                       {messenHinweis}

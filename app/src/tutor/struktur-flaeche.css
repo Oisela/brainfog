@@ -371,6 +371,17 @@
   font-size: var(--t-xs);
 }
 
+.sf-erklaer-auftrag {
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+}
+
 .sf-lektion-buehne {
   position: relative;
   flex: 1 1 0;
