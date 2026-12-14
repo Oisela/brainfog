@@ -3102,6 +3102,65 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       HTMLElement.prototype.scrollIntoView = origScroll;
     }
   });
+
+  it("öffnet die Tafel bei Lektion + Vorlesen AN direkt unter der aktiven Kachel und blendet sie bei Vorlesen AUS sowie Übung inline aus (#2026)", async () => {
+    const { leiste } = await import("../sprache/LeisteKnoepfe");
+    hansKachelBus.zuruecksetzen();
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    const warVorlesen = leiste.zustand().vorlesen;
+
+    try {
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      // Ohne offene Tafel kein Inline-Tafel-Element
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+
+      // Tafel öffnen -> erscheint inline direkt nach Kachel 1 (zwischen Kachel 1 und Kachel 2)
+      await act(async () => {
+        hansKachelBus.oeffne(4, { kontext: "tutor" });
+      });
+      const liste = host.querySelector<HTMLElement>(".sf-kacheln-vertikal")!;
+      const kinder1 = [...liste.children];
+      expect(kinder1[0].id).toBe("sf-kachel-k1-1");
+      expect(kinder1[1].getAttribute("data-testid")).toBe("sf-inline-tafel");
+      expect(kinder1[2].id).toBe("sf-kachel-k1-2");
+      expect(kinder1[1].querySelector(".hans-kachel-buehne.inline")).not.toBeNull();
+      expect(kinder1[1].querySelector(".hans-kachel-trenner")).toBeNull();
+
+      // Klick auf Kachel 2 -> Inline-Tafel wandert direkt unter Kachel 2
+      await act(async () => {
+        host.querySelector<HTMLElement>("#sf-kachel-k1-2")!.click();
+      });
+      const kinder2 = [...liste.children];
+      expect(kinder2[0].id).toBe("sf-kachel-k1-1");
+      expect(kinder2[1].id).toBe("sf-kachel-k1-2");
+      expect(kinder2[2].getAttribute("data-testid")).toBe("sf-inline-tafel");
+      expect(kinder2[3].id).toBe("sf-kachel-k1-3");
+
+      // Vorlesen AUS -> keine Inline-Tafel mehr (gehört wieder in die rechte Tutor-Spalte)
+      await act(async () => {
+        leiste.schalteVorlesen();
+      });
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+
+      // Übung + Vorlesen AN -> ebenfalls keine Inline-Tafel (bleibt fest rechts oben im Tutor)
+      await act(async () => {
+        leiste.schalteVorlesen();
+        strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+    } finally {
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    }
+  });
 });
 
 

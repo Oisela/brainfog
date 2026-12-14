@@ -511,6 +511,11 @@
   gap: var(--s2);
 }
 
+.sf-inline-tafel {
+  width: 100%;
+  min-width: 0;
+}
+
 .sf-karte {
   position: relative;
 }

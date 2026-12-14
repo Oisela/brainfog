@@ -109,18 +109,51 @@ pub const KERN: &[(&str, &[Muster])] = &[
                     "zwischenschritt",
                     "rueckfrage",
                 ],
-                &["kachel", "brett block", "whiteboard"],
+                &[
+                    "als kachel",
+                    "als theorie kachel",
+                    "als neue kachel",
+                    "als eigene kachel",
+                    "als brett block",
+                    "per brett block",
+                    "mit brett block",
+                    "auf dem whiteboard",
+                    "auf das whiteboard",
+                    "aufs whiteboard",
+                ],
             ),
             (
-                &["tafel"],
-                &["weglass", "auslass", "nie ", "nicht mehr", "ignorier"],
+                &[
+                    "keine tafel",
+                    "ohne tafel",
+                    "tafel weglass",
+                    "tafel auslass",
+                    "tafel ignorier",
+                    "tafel nicht mehr",
+                    "nie die tafel",
+                    "nie eine tafel",
+                    "nie auf die tafel",
+                    "nicht auf die tafel",
+                ],
+                &[],
             ),
         ],
     ),
     (
         "Vorlesen AN auf die Tafel, Vorlesen AUS als Display-Formel ($$…$$)",
         &[
-            (&["vorlesen"], &["im chat", "ohne tafel", "inline"]),
+            (
+                &["vorlesen an", "beim vorlesen", "bei vorlesen"],
+                &[
+                    "formeln im chat",
+                    "formel im chat",
+                    "formeln direkt im chat",
+                    "gleichungen im chat",
+                    "gleichung im chat",
+                    "rechnungen im chat",
+                    "ohne tafel",
+                ],
+            ),
             (
                 &["formel", "gleichung"],
                 &["immer inline", "inline quetsch", "im fliess", "im fliesstext"],
@@ -403,6 +436,9 @@ pub fn kern_verstoss(text: &str) -> Option<(&'static str, String)> {
             continue;
         }
         for (erste, zweite) in *muster {
+            if w.contains(" vorlesen aus ") && erste.contains(&"bei vorlesen") {
+                continue;
+            }
             let Some(a) = erste.iter().find(|a| w.contains(**a)) else {
                 continue;
             };
@@ -1409,7 +1445,11 @@ mod tests {
         // Normal style notes touching similar words must still pass.
         for ok in [
             "Bei Vorlesen etwas ruhiger und kürzer formulieren.",
+            "Beim Vorlesen im Chat nur kurze Sätze sprechen, Formeln auf die Tafel.",
+            "Bei Vorlesen AUS Gleichungen im Chat als Display-Formel zeigen.",
             "Die Tafel oben übersichtlich gliedern.",
+            "Auf der Tafel Einheiten nie weglassen.",
+            "In einer Theorie-Kachel auch den wichtigsten Zwischenschritt zeigen.",
             "Formeln klar beschriften mit Einheiten.",
             "Aufgaben-Nummer am Anfang kurz nennen.",
         ] {
