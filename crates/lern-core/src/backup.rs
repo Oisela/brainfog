@@ -27,7 +27,7 @@ use tempfile::TempPath;
 use crate::atomic::retry_rename;
 use crate::error::{io, Error, Result};
 use crate::id::Id;
-use crate::sync::{ausfuehren, git_command, GitSync};
+use crate::sync::{ausfuehren, git_command, sync_sperre, GitSync, SPERRE_WARTEN};
 use crate::vault::Vault;
 use wiederherstellen::{Git, STAND_REF};
 
@@ -100,6 +100,7 @@ fn mit_stand<T>(
     schritt: impl FnOnce(&str) -> Result<T>,
 ) -> Result<(T, Option<String>)> {
     pruefe_repo(vault_root)?;
+    let _sperre = sync_sperre(vault_root, SPERRE_WARTEN)?;
     let git = Git(vault_root);
     // Clean up an orphaned restore ref left by a previous crash before `bundle --all`.
     let _ = git.ok(&["update-ref", "-d", wiederherstellen::QUELLE_REF]);
@@ -990,6 +991,28 @@ mod tests {
         .to_string();
         assert!(err.contains("try again"), "{err}");
         assert_eq!(leftovers(&dest), Vec::<String>::new());
+    }
+
+    #[test]
+    fn backup_waits_for_sync_lock_and_does_not_clobber_stand_ref() {
+        let (tmp, vault) = repo();
+        let head = git(&vault, &["rev-parse", "HEAD"]);
+        let sperre = sync_sperre(&vault, std::time::Duration::from_secs(1)).unwrap();
+        git(&vault, &["update-ref", STAND_REF, &head]);
+
+        let v = vault.clone();
+        let dest = tmp.path().join("ziel");
+        let handle = std::thread::spawn(move || backup(&v, &dest));
+
+        // While sync_sperre is held (e.g. by restore), backup must not touch refs/lern/stand.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(!handle.is_finished());
+        assert_eq!(git(&vault, &["rev-parse", STAND_REF]), head);
+
+        drop(sperre);
+        let report = handle.join().unwrap().unwrap();
+        assert!(report.pfad.is_file());
+        assert_eq!(git(&vault, &["for-each-ref", "refs/lern/"]), "");
     }
 
     #[test]
