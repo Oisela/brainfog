@@ -2,6 +2,7 @@
 //! main script, examiner, form, aids, depth, files that count, past exams. One file per Cortex in
 //! `cortexe/`; planning and tutor only read it. Weights and proposals are computed, never stored.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -456,17 +457,15 @@ pub struct Durchsicht {
 
 const ZAEHLT: [&str; 3] = ["skript", "uebungsblatt", "altpruefung"];
 
-/// Where the held-back exams (`unberuehrt`) come from: their `quelle` and `link`, folded. A file
-/// whose name stands in one of them is never shown, proposed or named to the tutor.
-/// An exam file that cannot be read is skipped and named in the hints: one bad hand edit must
-/// not stop the look-through, and he should know that a held-back exam might hide in it.
-fn zurueckgehalten(v: &Vault) -> Result<(Vec<String>, Vec<String>)> {
+/// Local PDFs of held-back exams (`unberuehrt`, via [`crate::steuerung::zurueckgehaltene_pdfs`])
+/// and hints for exam files or folders that could not be read: one bad hand edit must not stop
+/// the look-through, and he should know that a held-back exam might hide in it.
+fn zurueckgehalten(v: &Vault) -> Result<(BTreeSet<String>, Vec<String>)> {
     let (faecher, _) = crate::objekte::list(v, crate::objekte::Typ::Fach)?;
-    let mut out = Vec::new();
     let mut hinweise = Vec::new();
     for f in faecher {
         let Some(dir) = f.path.parent() else { continue };
-        let (pruefungen, kaputt) = match crate::altpruefung::lade_fach(dir) {
+        let (_, kaputt) = match crate::altpruefung::lade_fach(dir) {
             Ok(g) => g,
             Err(e) => {
                 // Only the path inside the vault: the hint is shown and must not reveal the device.
@@ -486,16 +485,8 @@ fn zurueckgehalten(v: &Vault) -> Result<(Vec<String>, Vec<String>)> {
                 .map_or(String::new(), |n| n.to_string_lossy().into_owned());
             hinweise.push(format!("Prüfung {name} übersprungen: {grund}"));
         }
-        for p in pruefungen.into_iter().filter(|p| p.unberuehrt) {
-            out.extend(
-                p.quelle
-                    .iter()
-                    .chain(p.link.iter())
-                    .map(|t| dateien::gefaltet(t)),
-            );
-        }
     }
-    Ok((out, hinweise))
+    Ok((crate::steuerung::zurueckgehaltene_pdfs(v)?, hinweise))
 }
 
 /// Cuts the vault root out of an error text. The text is no path, so `Path::strip_prefix` cannot
@@ -505,11 +496,6 @@ fn ohne_wurzel(text: &str, root: &std::path::Path) -> String {
     text.replace(&format!("{r}/"), "")
         .replace(&format!("{r}\\"), "")
         .replace(&r, "")
-}
-
-fn verborgen(gesperrt: &[String], pfad: &str) -> bool {
-    let name = dateien::gefaltet(pfad.rsplit('/').next().unwrap_or_default());
-    !name.is_empty() && gesperrt.iter().any(|q| q.contains(&name))
 }
 
 /// Reads the folder by rules (kind from the file name or the filing, year and examiner of past
@@ -530,7 +516,10 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     let (gesperrt, hinweise) = zurueckgehalten(v)?;
     let dateien: Vec<DurchDatei> = dateien::dateien(v, vault)?
         .into_iter()
-        .filter(|d: &Datei| d.da && d.pfad.starts_with(&praefix) && !verborgen(&gesperrt, &d.pfad))
+        .filter(|d: &Datei| {
+            d.da && d.pfad.starts_with(&praefix)
+                && !crate::steuerung::pdf_verdeckt(&gesperrt, &d.pfad)
+        })
         .map(|d| {
             let art = d
                 .art
@@ -783,7 +772,7 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| !verborgen(&gesperrt, &d.pfad))
+        .filter(|d| !crate::steuerung::pdf_verdeckt(&gesperrt, &d.pfad))
         .collect();
     let da = |id: &Id| liste.iter().any(|d| d.kennung == *id);
     c.angaben.altpruefungen.retain(|p| da(&p.datei));
