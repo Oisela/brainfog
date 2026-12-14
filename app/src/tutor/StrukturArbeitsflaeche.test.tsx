@@ -2964,6 +2964,49 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(zuLek).not.toBeNull();
     expect(zuLek.classList.contains("sf-icon-btn")).toBe(true);
   });
+
+  it("zeigt Aufgabenstellung primär als nativen Text mit aufklappbarem Original-PDF-Knopf (#1998)", async () => {
+    const spy = vi.spyOn(ausschnittKarte, "usePdfAusschnitt");
+    try {
+      await act(async () => {
+        root.render(
+          <StrukturArbeitsflaeche
+            stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          />,
+        );
+      });
+
+      const karte = host.querySelector<HTMLElement>('[data-testid="uebung-loesungsblatt-1a"]')!;
+      expect(karte).not.toBeNull();
+
+      // Primary task statement is immediately readable as native Markdown/LaTeX text, no blank PDF canvas box.
+      const angabeText = karte.querySelector(".lb-angabe .lb-angabe-text");
+      expect(angabeText?.textContent).toContain("Brewster-Winkel");
+      expect(karte.querySelector(".sf-lb-ausschnitt")).toBeNull();
+
+      // Initial usePdfAusschnitt call passes aktiv=false so no PDF canvas is loaded until requested.
+      const initAufruf = spy.mock.calls.find(([quelle, seite]) => quelle === "blatt-optik.pdf" && seite === 1);
+      expect(initAufruf?.[4]).toBe(false);
+
+      // Compact "Original-PDF" button expands the PDF cut-out while keeping the native task text visible.
+      const pdfKnopf = karte.querySelector<HTMLButtonElement>(".sf-lb-pdf-knopf")!;
+      expect(pdfKnopf).not.toBeNull();
+      expect(pdfKnopf.textContent?.trim()).toBe("Original-PDF");
+      expect(pdfKnopf.getAttribute("aria-expanded")).toBe("false");
+
+      await act(async () => {
+        pdfKnopf.click();
+      });
+
+      expect(pdfKnopf.getAttribute("aria-expanded")).toBe("true");
+      expect(pdfKnopf.textContent?.trim()).toBe("Original-PDF ausblenden");
+      expect(karte.querySelector(".sf-lb-ausschnitt")).not.toBeNull();
+      expect(karte.querySelector(".lb-angabe .lb-angabe-text")?.textContent).toContain("Brewster-Winkel");
+      expect(spy.mock.calls.some(([quelle, seite, , , aktiv]) => quelle === "blatt-optik.pdf" && seite === 1 && aktiv === true)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 

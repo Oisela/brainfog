@@ -28,6 +28,32 @@ export type AusschnittLage =
  */
 const SEITE_TEXTGROSS = 595 * 1.6;
 
+/** Returns false if the canvas is 0×0 or its 2D pixel buffer is completely transparent (blank, #1998). */
+export function hatCanvasInhalt(canvas: HTMLCanvasElement | null): boolean {
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return false;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext("2d");
+  } catch {
+    return true;
+  }
+  if (!ctx || typeof ctx.getImageData !== "function") return true;
+  try {
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const pixel = data.length / 4;
+    if (pixel === 0) return false;
+    // Check every pixel on small canvases, or ~4096 evenly spaced pixels on large ones.
+    const schritt = Math.max(1, Math.floor(pixel / 4096)) * 4;
+    for (let i = 3; i < data.length; i += schritt) {
+      if (data[i] > 0) return true;
+    }
+    return false;
+  } catch {
+    // Tainted or non-readable canvas: assume drawn rather than falsely hiding it.
+    return true;
+  }
+}
+
 /**
  * Loads a PDF cut-out through the app's one PDF path (`brett_ausschnitt_pdf` + `pdf_lesen`, pdf.js),
  * draws `bereich` onto `leinwand`, and closes the document right away so no worker stays around.
@@ -37,14 +63,20 @@ export function usePdfAusschnitt(
   seite: number,
   bereich: Bereich,
   breite: number,
+  aktiv = true,
 ): { lage: AusschnittLage; leinwand: RefObject<HTMLCanvasElement | null> } {
   const [lage, setLage] = useState<AusschnittLage>({ art: "laedt" });
+  const [neuZeichnen, setNeuZeichnen] = useState(0);
   const leinwand = useRef<HTMLCanvasElement>(null);
   const { x, y, b, h } = bereich;
 
   // Drawn already: a new width (he resizes the tile, F38) keeps the picture, scaled, until he stops.
   const gezeigt = lage.art === "da";
   useEffect(() => {
+    if (!aktiv) {
+      setLage({ art: "laedt" });
+      return;
+    }
     let aktuell = true;
     // Cancels a drawing still running when the card goes or changes.
     let schliesse: (() => void) | undefined;
@@ -56,6 +88,9 @@ export function usePdfAusschnitt(
             if (!aktuell) return;
             if (!gezeigt) setLage({ art: "laedt", datei });
             try {
+              const canvas = leinwand.current;
+              if (!canvas) throw "Canvas nicht bereit.";
+              if (!(b > 0 && h > 0 && breite > 0)) throw "Ungültiger PDF-Bereich.";
               const d = await ladePdf(await pdfLesen(datei));
               schliesse = d.schliesse;
               // Closed as soon as the cut-out is drawn: no pdf.js document and worker per tile on the board.
@@ -63,11 +98,16 @@ export function usePdfAusschnitt(
                 if (!aktuell) return;
                 if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
                 // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
-                await d.zeichne(seite, leinwand.current!, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
+                await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
               } finally {
                 d.schliesse();
               }
-              if (aktuell) setLage({ art: "da", datei });
+              if (!aktuell) return;
+              // Never mark "da" when the canvas stayed 0×0 or blank/transparent (e.g. cancelled render, #1998).
+              if (leinwand.current !== canvas || !hatCanvasInhalt(canvas)) {
+                throw "PDF-Ausschnitt blieb leer.";
+              }
+              setLage({ art: "da", datei });
             } catch (e) {
               if (aktuell) setLage({ art: "fehlt", titel: "PDF fehlt", grund: String(e), datei });
             }
@@ -84,7 +124,25 @@ export function usePdfAusschnitt(
       clearTimeout(warte);
       schliesse?.();
     };
-  }, [quelle, seite, breite, x, y, b, h]);
+  }, [quelle, seite, breite, x, y, b, h, aktiv, neuZeichnen]);
+
+  // If the browser clears the canvas backing store on resize/remount while marked "da", redraw once (#1998).
+  useEffect(() => {
+    if (!aktiv || lage.art !== "da") return;
+    const canvas = leinwand.current;
+    if (!canvas) return;
+    const pruefe = () => {
+      if (!hatCanvasInhalt(canvas)) {
+        setLage({ art: "laedt", datei: lage.datei });
+        setNeuZeichnen((n) => n + 1);
+      }
+    };
+    pruefe();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(pruefe);
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [aktiv, lage.art, lage.datei]);
 
   return { lage, leinwand };
 }

@@ -643,7 +643,7 @@ function pfadAusPunkten(punkte: Array<{ x: number; y: number }>): string {
   return `${start} ${rest}`;
 }
 
-/** Renders the real cropped PDF exercise sheet cut-out on top of a Lösungsblatt tile (NO9c), falling back cleanly outside Tauri. */
+/** Renders the exercise task statement primarily as native Markdown/LaTeX text (#1828, #1998) with an optional collapsible "Original-PDF" cut-out. */
 function UebungPdfAusschnitt({
   ausschnitt,
   ersatz,
@@ -651,20 +651,50 @@ function UebungPdfAusschnitt({
   ausschnitt: { quelle: string; seite: number; bereich: Bereich };
   ersatz: string;
 }) {
-  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, 680);
+  const hatText = ersatz.trim().length > 0;
+  const [pdfOffen, setPdfOffen] = useState(!hatText);
+  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, 680, pdfOffen);
+  const dateiname = ausschnitt.quelle.split("/").pop() ?? ausschnitt.quelle;
+  const absaetze = hatText ? ersatz.split("\n").filter((z) => z.trim().length > 0) : [];
+
   return (
-    <div className="lb-angabe-bild sf-lb-ausschnitt">
-      <div className="sf-lb-ausschnitt-meta">
-        <span>
-          Ausschnitt · {ausschnitt.quelle} (S. {ausschnitt.seite})
+    <div className="sf-lb-angabe-block">
+      {hatText && (
+        <div className="lb-angabe-text">
+          {absaetze.map((z, i) => (
+            <p key={i}>
+              <Text text={z} />
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="sf-lb-ausschnitt-aktion">
+        <button
+          type="button"
+          className="sf-btn sf-lb-pdf-knopf"
+          aria-expanded={pdfOffen}
+          title={`${ausschnitt.quelle} (S. ${ausschnitt.seite})`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPdfOffen((v) => !v);
+          }}
+        >
+          {pdfOffen ? "Original-PDF ausblenden" : "Original-PDF"}
+        </button>
+        <span className="sf-lb-ausschnitt-meta">
+          {dateiname} (S. {ausschnitt.seite})
         </span>
       </div>
-      <canvas ref={leinwand} hidden={lage.art !== "da"} />
-      {lage.art !== "da" && (
-        <div className="lb-angabe-text">
-          <p>
-            <Text text={ersatz} />
-          </p>
+      {pdfOffen && (
+        <div className="lb-angabe-bild sf-lb-ausschnitt">
+          <canvas ref={leinwand} hidden={lage.art !== "da"} />
+          {lage.art === "laedt" && <p className="sf-lb-ausschnitt-hinweis">Original-PDF wird geladen …</p>}
+          {lage.art === "fehlt" && (
+            <p className="sf-lb-ausschnitt-hinweis">
+              {lage.titel}: {lage.grund}
+            </p>
+          )}
         </div>
       )}
     </div>

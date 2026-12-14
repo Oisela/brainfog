@@ -197,4 +197,45 @@ describe("Karten ausschnitt und frage", () => {
     expect(box.querySelectorAll("button").length).toBe(4); // only the surface's own
     expect(gezeichnet).toEqual([]);
   });
+
+  it("never reports a 0×0 or blank transparent canvas as drawn and falls back to the text (#1998)", async () => {
+    const { hatCanvasInhalt } = await import("./AusschnittKarte");
+
+    const leer0 = document.createElement("canvas");
+    leer0.width = 0;
+    leer0.height = 0;
+    expect(hatCanvasInhalt(leer0)).toBe(false);
+
+    const blank = document.createElement("canvas");
+    blank.width = 4;
+    blank.height = 4;
+    const blankPixels = new Uint8ClampedArray(4 * 4 * 4); // all alpha = 0
+    vi.spyOn(blank, "getContext").mockReturnValue({
+      getImageData: () => ({ data: blankPixels }),
+    } as unknown as CanvasRenderingContext2D);
+    expect(hatCanvasInhalt(blank)).toBe(false);
+
+    const gemalt = document.createElement("canvas");
+    gemalt.width = 4;
+    gemalt.height = 4;
+    const gemaltPixels = new Uint8ClampedArray(4 * 4 * 4);
+    gemaltPixels[3] = 255;
+    vi.spyOn(gemalt, "getContext").mockReturnValue({
+      getImageData: () => ({ data: gemaltPixels }),
+    } as unknown as CanvasRenderingContext2D);
+    expect(hatCanvasInhalt(gemalt)).toBe(true);
+
+    // End-to-end through AusschnittKarte: when the rendered canvas stays transparent, it falls back to text.
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      getImageData: () => ({ data: new Uint8ClampedArray(16) }),
+    } as unknown as CanvasRenderingContext2D);
+    try {
+      await zeige(brett([ausschnitt("blank", "Optik/Skript.pdf")]));
+      expect(k("blank").textContent).toContain("PDF fehlt");
+      expect(k("blank").textContent).toContain("Aufgabe 2 vom Blatt");
+      expect(k("blank").querySelector("canvas")!.hidden).toBe(true);
+    } finally {
+      ctxSpy.mockRestore();
+    }
+  });
 });
