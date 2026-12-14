@@ -1520,6 +1520,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     (vorlesenAktiv || liveAktiv) &&
     kachelStand.offen &&
     lies("lern.tutorSeite.lektionVorlesen") !== "seite";
+  const aktTafelId = kachelStand.kacheln[kachelStand.index]?.id ?? null;
+  useEffect(() => {
+    if (!zeigeInlineTafel) return;
+    const el = koerperRef.current?.querySelector<HTMLElement>('[data-testid="sf-inline-tafel"]');
+    el?.scrollIntoView?.({ behavior: "auto", block: "nearest" });
+  }, [zeigeInlineTafel, aktTafelId]);
   const brettId = aktBrett?.brett ?? stand.brettId ?? null;
   const hatEchtesBrett = Boolean(brettId);
   const plan = usePlanStand(brettId);
@@ -2693,6 +2699,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     </Fragment>
                   );
                 })}
+                {zeigeInlineTafel && alleKacheln.length === 0 && (
+                  <div className="sf-inline-tafel" data-testid="sf-inline-tafel">
+                    <HansKachelBuehne stand={kachelStand} kontext="tutor" inline />
+                  </div>
+                )}
               </div>
 
               {/* Spalten-Wechsel am Fuß (links ↔ rechts) */}

@@ -2040,4 +2040,89 @@ describe("Hans' bar", () => {
       tafelReiter.leere();
     }
   });
+
+  it("opens inline Tafel immediately on zeige_tafel in a lesson even when collapsed or when Vorlesen toggles mid-fetch (#2205)", async () => {
+    const { leiste } = await import("../../sprache/LeisteKnoepfe");
+    hansKachelBus.zuruecksetzen();
+    tafelReiter.leere();
+    const warVorlesen = leiste.zustand().vorlesen;
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    localStorage.removeItem("lern.tutorSeite.tutor");
+    localStorage.removeItem("lern.dateienTutorZu.tutor");
+
+    let resolveTafel!: (v: unknown) => void;
+    vi.mocked(invoke).mockImplementation((cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as { id?: string } | undefined;
+      if (cmd === "tafel_quelle" && args?.id === "T-LIVE-2205-A") {
+        return new Promise((r) => {
+          resolveTafel = r;
+        });
+      }
+      if (cmd === "tafel_quelle" && args?.id === "T-LIVE-2205-B") {
+        return Promise.resolve({
+          tafel: { id: "T-LIVE-2205-B", titel: "Skizze eingeklappt", geruest: 1 },
+          html: "<p>Kraftpfeile</p>",
+          skript: null,
+          daten: null,
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    try {
+      // 1) Lektion + Vorlesen AN: zeige_tafel arrives and Vorlesen toggles while tafel_quelle is in flight
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [] } };
+      await zeige(null, "tutor");
+
+      await act(async () => {
+        tafelReiter.nimm({ art: "tafel", tafel: "T-LIVE-2205-A", titel: "Skizze Vorlesen" });
+      });
+      // Immediately marked open before tafel_quelle even resolves
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(true);
+
+      // Toggle Vorlesen OFF while fetch is still in flight -> must not drop the tafel!
+      await act(async () => {
+        leiste.schalteVorlesen();
+      });
+      await act(async () => {
+        resolveTafel({
+          tafel: { id: "T-LIVE-2205-A", titel: "Skizze Vorlesen", geruest: 1 },
+          html: "<p>Vektoren</p>",
+          skript: null,
+          daten: null,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(true);
+      expect(hansKachelBus.standFuer("tutor").kacheln.some((k) => k.id === "T-LIVE-2205-A")).toBe(true);
+
+      // 2) Lektion + Vorlesen AUS + tutor column collapsed (spalte === false): zeige_tafel still opens Tafel visibly
+      await act(async () => {
+        hansKachelBus.schliesse("tutor");
+        localStorage.setItem("lern.dateienTutorZu.tutor", "1");
+      });
+      await zeige(null, "tutor");
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+
+      await act(async () => {
+        tafelReiter.nimm({ art: "tafel", tafel: "T-LIVE-2205-B", titel: "Skizze eingeklappt" });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(true);
+      expect(hansKachelBus.standFuer("tutor").kacheln.some((k) => k.id === "T-LIVE-2205-B")).toBe(true);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+    } finally {
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      tafelReiter.leere();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+      localStorage.removeItem("lern.tutorSeite.tutor");
+      localStorage.removeItem("lern.dateienTutorZu.tutor");
+    }
+  });
 });

@@ -146,13 +146,13 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "zeige_tafel",
         klasse: Klasse::Zeigen,
-        beschreibung: "Schnelle Tafelskizze mit `titel` und `inhalt` (Markdown/KaTeX), oder `titel`, `vorlage` und `daten`. Umformungen Schritt für Schritt mit `herleitung` zeigen, Zahlen mit `rechnen` prüfen. Vorhandene Tafel mit `id` zeigen.",
+        beschreibung: "Schnelle Tafelskizze sofort direkt mit `titel` + `inhalt`/`markdown` (KaTeX) ohne `tafeln` oder `faehigkeit_holen`; oder `vorlage`/`daten` (`herleitung`), Zahlen mit `rechnen`, bestehende mit `id`.",
         schema: schema_zeige_tafel,
     },
     Werkzeug {
         name: "tafeln",
         klasse: Klasse::Lesen,
-        beschreibung: "Tafeln im Vault (neueste zuerst) plus `vorlagen` (`key`, `schema`) für `zeige_tafel`; mit `thema` gefiltert.",
+        beschreibung: "Bestehende Vault-Tafeln (`thema`) + `vorlagen`-Schemas; für neue Skizzen direkt `zeige_tafel` nutzen.",
         schema: schema_tafeln,
     },
 ];
