@@ -278,7 +278,7 @@ fn schema_kachel_auftrag() -> Value {
         "type": "object",
         "properties": {
             "was": {"type": "string", "description": "was sie zeigen soll, verständlich ohne dein Gespräch"},
-            "kachel": {"type": "string", "description": "Kachel zum Neuzeichnen; ohne: eine neue neben der Hauptkachel"},
+            "kachel": {"type": "string", "description": "Kachel zum Neuzeichnen; ohne: eine neue Theorie-Kachel"},
             "brett": {"type": "string", "description": "ID des Whiteboards"},
             "trocken": trocken(),
         },
@@ -372,12 +372,13 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "brett_block",
         klasse: Klasse::Stunde,
-        beschreibung: "Legt einen ganzen Block aufs Whiteboard, alles oder nichts: Kacheln wie \
-                       bei `brett_lege` und `block` mit den Schritten, je Satz und Zeiger. \
-                       Reihenfolge: Ziel (`neues_whiteboard`), Änderungen (`aendere`, `weg`, \
-                       `verbinde`, `feedback`), `block` mit nur dem ersten Schritt, `elemente` mit \
-                       dessen Kachel zuerst, `weitere_schritte`. So spielt die App schon beim \
-                       Schreiben.",
+        beschreibung: "NUR für große, dauerhafte Theorie-Blöcke (Kurzfragen/Nebenrechnungen → \
+                       `zeige_tafel`). Legt einen ganzen Block aufs Brett, alles oder nichts: \
+                       Kacheln wie bei `brett_lege` und `block` mit den Schritten, je Satz und \
+                       Zeiger. Reihenfolge: Ziel (`neues_whiteboard`), Änderungen (`aendere`, \
+                       `weg`, `verbinde`, `feedback`), `block` mit nur dem ersten Schritt, \
+                       `elemente` mit dessen Kachel zuerst, `weitere_schritte`. So spielt die App \
+                       schon beim Schreiben.",
         schema: schema_brett_block,
     },
     Werkzeug {
@@ -413,7 +414,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "kachel_auftrag",
         klasse: Klasse::Stunde,
-        beschreibung: "Bestellt eine Kachel, die ein zweiter Aufruf baut, während du antwortest: zu seiner Zwischenfrage in der Lektion oder Übung eine neue neben der Hauptkachel (in der Übung das Lösungsblatt), oder mit `kachel` eine neu gezeichnete. Sag in einem Satz, dass sie kommt, und zeig auf das, was liegt (`brett_block` ohne `elemente`). Leg sie nicht selbst.",
+        beschreibung: "NUR für große, dauerhafte Theorie-Kacheln (nie für spontane Nebenrechnungen/Zwischenfragen — dafür `zeige_tafel`): bestellt eine Kachel im Hintergrund (oder mit `kachel` eine neu gezeichnete). Sag in einem Satz, dass sie kommt, und leg sie nicht selbst.",
         schema: schema_kachel_auftrag,
     },
     Werkzeug {

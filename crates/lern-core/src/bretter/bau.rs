@@ -225,8 +225,9 @@ pub fn auftrag(
                 || !in_zwischenfrage(&log)
             {
                 return Err(abgelehnt(
-                    "Nur zu einer Zwischenfrage mitten in der Lektion oder Übung oder mit \
-                     `kachel` zum Überarbeiten. Sonst leg die Kachel selbst mit `brett_block`.",
+                    "Nur für große, dauerhafte Theorie-Kacheln in einer Lektion/Übung oder mit \
+                     `kachel` zum Überarbeiten. Für spontane Nebenrechnungen, Zwischenfragen oder \
+                     einzelne Formeln nutze `zeige_tafel` (Tafel oben rechts) statt `brett_block`.",
                 ));
             }
             let haupt = match blatt {
