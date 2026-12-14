@@ -91,7 +91,7 @@ export function UebersichtTab({
           </div>
           <div className="cw-aktionen">
             <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-              Individuelles A/B (im Gehirn) →
+              Individuelles A/B öffnen →
             </button>
             {onStartAdminAb && (
               <button type="button" className="cw-knopf" onClick={onStartAdminAb}>
@@ -458,7 +458,7 @@ export function UebersichtTab({
             )}
             {gInfo.id === "G3" && (
               <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-                Im Gehirn: Individuelles A/B (Dein Stil) öffnen →
+                Individuelles A/B (Dein Stil) öffnen →
               </button>
             )}
             {gInfo.id === "G4" && (

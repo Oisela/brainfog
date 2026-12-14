@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { hashFuer } from "../../einstellungen/seiten";
-import { useNavigation } from "../../layout/navigation";
 import { AbTrainingTab } from "./AbTrainingTab";
 import type { AdminAbBereich } from "./AdminRegieDaten";
 import { AssemblerTab } from "./AssemblerTab";
@@ -38,15 +37,16 @@ type TabId =
   | "vorlagen"
   | "reflector"
   | "ab"
+  | "abIndividuell"
   | "pruefstand";
 
 /**
  * Interactive DEV prototype split cleanly into two areas:
  * - `bereich="gehirn"` (default, Strg+3): 4 calm daily user tabs (Gehirn-Visualisierung, Flowchart, Curator & Rückfragen, Individuelles A/B-Training).
- * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 7 deep engineering/admin tabs (Übersicht, Live-Assembler, Playbook, Vorlagen, Admin-A/B, Curator-Test, System-Prüfstand).
+ * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 9 deep engineering/admin tabs (Übersicht, Flowchart, Live-Assembler, Playbook, Vorlagen, Admin-A/B, Individuelles A/B, Curator-Test, System-Prüfstand).
+ *   Since #424 the Gehirn view no longer renders `bereich="gehirn"`, so Flowchart and Individuelles A/B live here (#2201).
  */
 export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "einstellungen" } = {}) {
-  const { geheZu } = useNavigation();
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const istWerkstatt = bereich === "einstellungen";
@@ -107,14 +107,6 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     window.location.hash = hashFuer("werkstatt");
   }
 
-  function oeffneIndividuellAbImGehirn() {
-    if (typeof window !== "undefined") {
-      window.sessionStorage.setItem("brainfog.gehirn.startTab", "ab");
-      window.dispatchEvent(new CustomEvent("brainfog:gehirn-tab", { detail: "ab" }));
-    }
-    geheZu("gehirn");
-  }
-
   useEffect(() => {
     const key = istWerkstatt ? "brainfog.werkstatt.startTab" : "brainfog.gehirn.startTab";
     const evName = istWerkstatt ? "brainfog:werkstatt-tab" : "brainfog:gehirn-tab";
@@ -131,6 +123,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     return () => window.removeEventListener(evName, lausche);
   }, [istWerkstatt]);
 
+  const abModus = istWerkstatt && tab === "ab" ? "admin" : "individuell";
   const offeneDiffs = diffs.filter((d) => d.status === "offen").length;
 
   function zeigeHinweis(text: string) {
@@ -371,10 +364,12 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
   const tabs: { id: TabId; name: string; badge?: string }[] = istWerkstatt
     ? [
         { id: "uebersicht", name: t("Übersicht", "Overview") },
+        { id: "whiteboard", name: t("Flowchart", "Flowchart") },
         { id: "assembler", name: t("Live-Assembler", "Live Assembler") },
         { id: "playbook", name: t("Regeln & Playbook", "Rules & Playbook"), badge: String(bausteine.filter((b) => b.aktiv).length) },
         { id: "vorlagen", name: t("Vorlagen-Katalog", "Template Catalog"), badge: String(vorlagenKatalog.length) },
         { id: "ab", name: t("Admin-A/B-Training", "Admin A/B Training") },
+        { id: "abIndividuell", name: t("Individuelles A/B", "Personal A/B") },
         { id: "reflector", name: t("Curator-Test", "Curator Simulator"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
         { id: "pruefstand", name: t("System-Prüfstand", "System Diagnostics"), badge: "5" },
       ]
@@ -406,8 +401,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
           <p className="cw-klein cw-muted">
             {istWerkstatt
               ? t(
-                  `Übersicht (G1–G6), Live-Assembler mit Auto-Modus & Modell-IDs, Regeln & Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, Admin-A/B, Curator-Test und System-Prüfstand (Flowchart unter Gehirn → Flowchart).`,
-                  `Overview (G1–G6), Live Assembler with auto mode & model IDs, Rules & Playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, Admin A/B, Curator Simulator, and System Diagnostics (flowchart under Brain → Flowchart).`,
+                  `Übersicht (G1–G6), Live-Assembler mit Auto-Modus & Modell-IDs, Regeln & Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, 90°-Flowchart, Admin-A/B, Individuelles A/B, Curator-Test und System-Prüfstand.`,
+                  `Overview (G1–G6), Live Assembler with auto mode & model IDs, Rules & Playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, 90° flowchart, Admin A/B, Personal A/B, Curator Simulator, and System Diagnostics.`,
                 )
               : t(
                   "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
@@ -465,7 +460,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
                 oeffneWerkstattInEinstellungen();
                 return;
               }
-              setTab(ziel);
+              setTab(istWerkstatt && ziel === "ab" ? "abIndividuell" : ziel);
             }}
           />
         )}
@@ -479,8 +474,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             themen={FAECHER_THEMEN}
             offeneDiffs={offeneDiffs}
             onStartIndividuellAb={() => {
-              if (istWerkstatt) oeffneIndividuellAbImGehirn();
-              else setTab("ab");
+              setTab(istWerkstatt ? "abIndividuell" : "ab");
             }}
             onStartAdminAb={() => {
               setAbStartBereich("kacheln");
@@ -560,10 +554,10 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
           />
         )}
 
-        {tab === "ab" && (
+        {(tab === "ab" || tab === "abIndividuell") && (
           <AbTrainingTab
-            key={`${istWerkstatt ? "admin" : "individuell"}-${abStartBereich}-${abFokusVorlage ?? "default"}`}
-            startModus={istWerkstatt ? "admin" : "individuell"}
+            key={`${abModus}-${abStartBereich}-${abFokusVorlage ?? "default"}`}
+            startModus={abModus}
             modusFest
             startAdminBereich={abStartBereich}
             fokusVorlage={abFokusVorlage}
