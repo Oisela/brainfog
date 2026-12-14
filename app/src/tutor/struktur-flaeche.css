@@ -19,18 +19,89 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  flex-wrap: wrap;
-  padding: var(--s2) var(--s3);
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: var(--s1) var(--s3);
   background: var(--sheet);
   border-bottom: 1px solid var(--rule);
 }
 
-.sf-kopf-links,
-.sf-kopf-rechts {
+.sf-kopf-links {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.sf-kopf-rechts {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.sf-kopf-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sf-icon-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 0;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+}
+
+.sf-icon-btn:hover,
+.sf-icon-btn[aria-expanded="true"] {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.sf-kopf-mehr-wrap {
+  position: relative;
+  flex: none;
+}
+
+.sf-kopf-mehr-menue {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
+  background: var(--sheet);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ink) 12%, transparent);
+  white-space: nowrap;
+}
+
+.sf-kopf-mehr-label {
+  font-size: var(--t-xs);
+  color: var(--muted);
 }
 
 .sf-pille {
@@ -287,12 +358,6 @@
   background: var(--faint);
 }
 
-.sf-kapitel-name {
-  font-size: var(--t-xs);
-  color: var(--ink);
-  white-space: nowrap;
-}
-
 .sf-zeigen-balken {
   flex: none;
   display: flex;
@@ -315,10 +380,11 @@
 }
 
 .sf-spalten-leiste {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .sf-kapitel-fokus {
@@ -782,18 +848,7 @@
   font-size: var(--t-l);
 }
 
-/* PDF-style centered Zoom bar for Lektion & Whiteboard canvas */
-.sf-zoom-leiste {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding: 0.25rem var(--s3);
-  border-bottom: 1px solid var(--rule);
-  background: var(--faint);
-}
-
+/* Compact inline zoom controls (header overflow menu & Whiteboard) */
 .sf-zoom-inline {
   display: inline-flex;
   align-items: center;
@@ -1164,6 +1219,12 @@
 .sf-wb-echt-kopf {
   flex-wrap: wrap;
   gap: var(--s2);
+}
+
+.sf-wb-echt-kopf .sf-kopf-links,
+.sf-wb-echt-kopf .sf-kopf-rechts {
+  flex-wrap: wrap;
+  overflow: visible;
 }
 
 .sf-wb-werkzeuge {

@@ -720,9 +720,8 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(host.textContent).not.toContain("Brewster-Geometrie");
 
     // Schließen leert strukturBus und tutorBrett
-    const zuBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      /Übung schließen/.test(b.textContent ?? ""),
-    )!;
+    const zuBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+    expect(zuBtn).not.toBeNull();
     await act(async () => zuBtn.click());
     expect(strukturBus.stand().modus).toBeNull();
     expect(tutorBrett.zustand()).toBeNull();
@@ -2635,10 +2634,10 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     const navMitKachel = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
     expect(navMitKachel.textContent).toContain("1 · Theorie");
     expect(navMitKachel.textContent).toContain("2 · Lösungsblatt");
-    expect(navMitKachel.querySelector('button[aria-label="Vorherige Spalte"]')).not.toBeNull();
-    expect(navMitKachel.querySelector('button[aria-label="Nächste Spalte"]')).not.toBeNull();
+    expect(navMitKachel.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navMitKachel.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
 
-    // 3) Übung mit theorie_zuerst: true (noch ohne gelegte Kachel) -> Tab 1 · Theorie + Pfeile sofort sichtbar
+    // 3) Übung mit theorie_zuerst: true (noch ohne gelegte Kachel) -> Tab 1 · Theorie sofort sichtbar (ohne Pfeile, #1993)
     elemente = [
       { art: "loesungsblatt", id: "K-1985-LB", ziel: "LB-1985", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
     ];
@@ -2655,8 +2654,8 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
 
     const navMitZuerst = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
     expect(navMitZuerst.textContent).toContain("1 · Theorie");
-    expect(navMitZuerst.querySelector('button[aria-label="Vorherige Spalte"]')).not.toBeNull();
-    expect(navMitZuerst.querySelector('button[aria-label="Nächste Spalte"]')).not.toBeNull();
+    expect(navMitZuerst.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navMitZuerst.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
   });
 
   it("wechselt bei neuer Theorie-Kachel (brett_block) automatisch auf 1 · Theorie, scrollt hin und hebt kurz hervor (#1991)", async () => {
@@ -2894,5 +2893,77 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     await act(async () => gehirnBtn!.click());
     expect(geheZu).toHaveBeenCalledWith("gehirn");
   });
+
+  it("hält die Kopfzeile in Übung und Lektion auf 1 ruhige Zeile ohne doppeltes Label, Pfeile und Extra-Zoom-Leiste (#1993)", async () => {
+    // 1) Übung
+    strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    const uebKopf = host.querySelector<HTMLElement>("header.sf-kopf")!;
+    expect(uebKopf).not.toBeNull();
+    expect(uebKopf.querySelector(".sf-kopf-titel")?.textContent).toContain("Übung ·");
+    expect(uebKopf.querySelector(".sf-pille")).toBeNull();
+    expect(uebKopf.querySelector(".sf-kapitel-name")).toBeNull();
+    expect(uebKopf.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(uebKopf.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(host.querySelector(".sf-zoom-leiste")).toBeNull();
+
+    const wbBtnUeb = [...uebKopf.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übersichts-Whiteboard/.test(b.textContent ?? ""),
+    )!;
+    expect(wbBtnUeb).toBeTruthy();
+    expect(wbBtnUeb.classList.contains("primaer")).toBe(false);
+
+    const zuUeb = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+    expect(zuUeb).not.toBeNull();
+    expect(zuUeb.classList.contains("sf-icon-btn")).toBe(true);
+    expect(zuUeb.textContent?.trim()).toBe("×");
+
+    // Zoom über ⋯-Menü steuerbar
+    const mehrBtn = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Zoom und weitere Aktionen"]')!;
+    expect(mehrBtn).not.toBeNull();
+    await act(async () => mehrBtn.click());
+    const plusBtn = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Vergrößern"]')!;
+    expect(plusBtn).not.toBeNull();
+    await act(async () => plusBtn.click());
+    expect(host.querySelector<HTMLElement>(".sf-kapitel-fokus")?.style.zoom).toBe("110%");
+
+    // Zoom über Strg + Scroll auf dem Inhalt
+    const koerper = host.querySelector<HTMLElement>(".sf-koerper")!;
+    const rad = new WheelEvent("wheel", { deltaY: 100, ctrlKey: true, bubbles: true, cancelable: true });
+    // happy-dom's WheelEvent drops ctrlKey from its init.
+    Object.defineProperty(rad, "ctrlKey", { value: true });
+    await act(async () => {
+      koerper.dispatchEvent(rad);
+    });
+    expect(host.querySelector<HTMLElement>(".sf-kapitel-fokus")?.style.zoom).toBe("100%");
+
+    // 2) Lektion
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    const lekKopf = host.querySelector<HTMLElement>("header.sf-kopf")!;
+    expect(lekKopf.querySelector(".sf-kopf-titel")?.textContent).toContain("Lektion ·");
+    expect(lekKopf.querySelector(".sf-pille")).toBeNull();
+    expect(lekKopf.querySelector(".sf-kapitel-name")).toBeNull();
+    expect(lekKopf.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(lekKopf.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(host.querySelector(".sf-zoom-leiste")).toBeNull();
+
+    const wbBtnLek = [...lekKopf.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übersichts-Whiteboard/.test(b.textContent ?? ""),
+    )!;
+    expect(wbBtnLek).toBeTruthy();
+    expect(wbBtnLek.classList.contains("primaer")).toBe(false);
+
+    const zuLek = lekKopf.querySelector<HTMLButtonElement>('button[aria-label="Lektion schließen"]')!;
+    expect(zuLek).not.toBeNull();
+    expect(zuLek.classList.contains("sf-icon-btn")).toBe(true);
+  });
 });
+
 
