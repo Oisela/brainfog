@@ -1267,7 +1267,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 51);
+        assert_eq!(waehle(&["frei"])[0].version, 52);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1815,7 +1815,7 @@ mod tests {
         assert!(LERNSTUNDE.contains("Kapitel-Abschluss (Pflicht)"));
         assert!(LERNSTUNDE.contains("Verständnisfrage"));
         assert!(LERNSTUNDE
-            .contains("In einer aktiven Lektion öffnest du das Skript-PDF nie von selbst"));
+            .contains("Skript-PDF in aktiven Lektionen nie selbst per `zeige_pdf` öffnen"));
         let lernstunde = waehle(&["lernstunde"]).pop().unwrap();
         assert!(
             lernstunde.text.contains("Kapitel-Start") && lernstunde.text.contains("Orientierung")
