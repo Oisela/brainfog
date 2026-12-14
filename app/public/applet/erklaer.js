@@ -132,6 +132,7 @@
         kette = kette.then(ruhe).catch(function () {});
       }, 50);
     }
+    if (!PROBE) planeHoehe();
     return fehlerHier;
   }
 
@@ -743,6 +744,7 @@
       setzeRegler(name, input.value);
     });
     setzeRegler(name, o.wert == null ? von : o.wert);
+    if (!PROBE) planeHoehe();
   }
 
   // ---- time limit ----
@@ -1060,6 +1062,7 @@
         PROBE = still;
       }
       if (fe.length) throw new Error(fe.join(" "));
+      planeHoehe();
       return;
     }
     if (b.regler && typeof b.regler === "object") {
@@ -1085,6 +1088,34 @@
     throw new Error("Befehle: schritt, zeige, regler, weg.");
   }
 
+  // ---- content height for inline auto-sizing (#2025) ----
+  var letzteHoehe = 0;
+  var letzteBreite = 0;
+  function meldeHoehe() {
+    if (PROBE || !document.body) return;
+    // `.bild-seite` fills 100% of the frame by design (`erklaer-bild.css`); measuring it echoes the iframe height.
+    if (document.documentElement.classList.contains("bild-seite")) return;
+    var r = document.body.getBoundingClientRect ? document.body.getBoundingClientRect() : { height: 0 };
+    var h = Math.ceil(Math.max(r.height || 0, document.body.scrollHeight || 0));
+    if (h > 0 && h !== letzteHoehe) {
+      letzteHoehe = h;
+      sende({ typ: "hoehe", hoehe: h });
+    }
+  }
+  function planeHoehe() {
+    if (PROBE) return;
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(meldeHoehe);
+    else meldeHoehe();
+  }
+  window.addEventListener("resize", function () {
+    // Only re-measure on width changes so iframe height updates never trigger a feedback loop.
+    var b = document.documentElement.clientWidth || 0;
+    if (b > 0 && b !== letzteBreite) {
+      letzteBreite = b;
+      planeHoehe();
+    }
+  });
+
   var probeKette = Promise.resolve();
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent) return;
@@ -1097,6 +1128,9 @@
       // The sliders were made while the page loaded, before the app listened: say their start
       // values now, or the tutor knows nothing until the first drag.
       meldeStand();
+      letzteBreite = document.documentElement.clientWidth || 0;
+      planeHoehe();
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(planeHoehe);
     } else if (d.typ === "befehl" && typeof d.nr === "number") {
       try {
         befehl(d.befehl);

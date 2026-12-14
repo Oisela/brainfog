@@ -76,6 +76,8 @@
       "#kachel-wurzel { padding: 8px; display: flow-root; }\n" +
       "canvas { display: block; max-width: 100%; }\n" +
       "svg { max-width: 100%; height: auto; display: block; }\n" +
+      ".katex { font-size: max(1rem, 1.05em); }\n" +
+      ".katex-display { display: block; margin: 8px 0; font-size: max(1.05rem, 1.1em); overflow-x: auto; overflow-y: hidden; }\n" +
       "button, input, select { font: inherit; color: inherit; }";
   }
 
