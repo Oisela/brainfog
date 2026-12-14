@@ -78,7 +78,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }, [menue]);
   let pins: string[] = [];
   try {
-    pins = JSON.parse(lies(PIN_KEY) ?? "[]");
+    const roh: unknown = JSON.parse(lies(PIN_KEY) ?? "[]");
+    if (Array.isArray(roh)) pins = roh.filter((p): p is string => typeof p === "string");
   } catch {
     // A broken entry counts as no pins.
   }

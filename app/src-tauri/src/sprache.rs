@@ -1049,6 +1049,13 @@ pub async fn sprache_modell_laden(
     let ordner = basis.join(aktiv.name());
     let dateien = aktiv.dateien();
     let abbruch = lade_beginn(&state)?;
+    struct LadeWache<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+    impl Drop for LadeWache<'_> {
+        fn drop(&mut self) {
+            sperre(self.0).take();
+        }
+    }
+    let _wache = LadeWache(&state.laden);
     let gesamt = aktiv.gesamt();
     let bytes = std::sync::atomic::AtomicU64::new(0);
     let melde = |neu: u64| {
@@ -1061,7 +1068,6 @@ pub async fn sprache_modell_laden(
         async move { lern_ki_http::lade_datei(&url, &ziel, abbruch, melde).await }
     })
     .await;
-    sperre(&state.laden).take();
     Ok(ende? == LadeEnde::Fertig)
 }
 

@@ -14,7 +14,7 @@ vi.mock("./loesungsblatt-schriften", () => ({
   SCHRIFTEN: "@font-face{font-family:'Mock';src:url(data:font/woff2;base64,AA);}",
 }));
 
-import { A4_BREITE, A4_HOEHE, seitenAlsJpeg } from "./loesungsblatt-pdf";
+import { A4_BREITE, A4_HOEHE, seitenAlsJpeg, seitenUmbrueche } from "./loesungsblatt-pdf";
 
 function erstelleMehrseitenBlatt(): Loesungsblatt {
   return {
@@ -127,5 +127,12 @@ describe("loesungsblatt-pdf (#1960)", () => {
     // When both attempts reject with a DOM Event, throw a readable Error (never raw Event / "[object Event]").
     toCanvasMock.mockRejectedValue(new Event("error"));
     await expect(seitenAlsJpeg(erstelleMehrseitenBlatt())).rejects.toThrow(/PDF-Seite|gerendert/i);
+  });
+
+  it("terminates on degenerate page heights or top margins >= page height", () => {
+    expect(seitenUmbrueche([], 1000, 0)).toEqual([1000]);
+    expect(seitenUmbrueche([], 1000, -10)).toEqual([1000]);
+    expect(seitenUmbrueche([], 1000, 100, 100)).toEqual([100, 1000]);
+    expect(seitenUmbrueche([], 1000, 100, 150)).toEqual([100, 1000]);
   });
 });

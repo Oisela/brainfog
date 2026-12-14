@@ -8,9 +8,12 @@ const waiting = new Set<() => void>();
 export function acquireWebglSlot(): (() => void) | null {
   if (active >= WEBGL_LIMIT) return null;
   active++;
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     active--;
-    for (const available of waiting) available();
+    for (const available of [...waiting]) available();
   };
 }
 

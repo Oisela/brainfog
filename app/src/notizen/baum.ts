@@ -84,7 +84,13 @@ export function baue(
   };
 
   for (const o of liste.ordner) {
-    if (o.gesperrt) continue;
+    if (o.gesperrt || !o.pfad) continue;
+    const da = je.get(o.pfad);
+    if (da) {
+      da.titel = o.titel;
+      da.fach = o.fach;
+      continue;
+    }
     const neu: BaumOrdner = { pfad: o.pfad, titel: o.titel, fach: o.fach, unter: [], notizen: [] };
     je.set(o.pfad, neu);
     ordner(eltern(o.pfad)).unter.push(neu);

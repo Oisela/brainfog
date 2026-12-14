@@ -67,6 +67,7 @@
   if (typeof raf === "function" && typeof caf === "function") {
     var verdeckt = false;
     var wartend = new Map();
+    var echte = new Map();
     var naechste = -1;
     window.requestAnimationFrame = function (cb) {
       if (!verdeckt) return raf.call(window, cb);
@@ -74,7 +75,13 @@
       return naechste--;
     };
     window.cancelAnimationFrame = function (id) {
-      if (!wartend.delete(id)) caf.call(window, id);
+      if (wartend.delete(id)) return;
+      if (echte.has(id)) {
+        caf.call(window, echte.get(id));
+        echte.delete(id);
+        return;
+      }
+      caf.call(window, id);
     };
     window.addEventListener("message", function (e) {
       var d = e.data;
@@ -84,8 +91,14 @@
       if (verdeckt) return;
       var alle = wartend;
       wartend = new Map();
-      alle.forEach(function (cb) {
-        raf.call(window, cb);
+      alle.forEach(function (cb, id) {
+        echte.set(
+          id,
+          raf.call(window, function (t) {
+            echte.delete(id);
+            cb(t);
+          }),
+        );
       });
     });
   }

@@ -377,12 +377,23 @@ pub async fn backups_liste(
 #[tauri::command]
 pub async fn backup_wiederherstellen(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     pfad: String,
 ) -> Result<Wiederhergestellt, String> {
     crate::hintergrund_stoppen(&app);
-    let w = wiederherstellen_in(&state, &stand_datei(&app)?, &backup_basis(&app)?, &pfad)?;
+    let datei = stand_datei(&app)?;
+    let basis = backup_basis(&app)?;
+    let app_clone = app.clone();
+    let w = tauri::async_runtime::spawn_blocking(move || {
+        wiederherstellen_in(
+            &tauri::Manager::state::<AppState>(&app_clone),
+            &datei,
+            &basis,
+            &pfad,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     // The exchanges belong to a lesson of the state before.
     tutor.vergiss();
     crate::brett::wache_beenden(&app);

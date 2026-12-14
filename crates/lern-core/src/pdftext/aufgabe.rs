@@ -166,6 +166,9 @@ pub(crate) fn rahmen(seiten: &[Seite], nr: u32) -> Option<Vec<Stelle>> {
     let mut aus = Vec::new();
     for (p, zs) in rumpf.iter().enumerate().skip(p0).take(MAX_SEITEN) {
         let s = &seiten[p];
+        if !s.breite.is_finite() || !s.hoehe.is_finite() || s.breite <= 0.0 || s.hoehe <= 0.0 {
+            continue;
+        }
         // On its own page the search starts after the heading, on the next pages at the top.
         let (ab, suche) = if p == p0 { (i0, i0 + 1) } else { (0, 0) };
         let ende = zs[suche..]
@@ -187,8 +190,21 @@ pub(crate) fn rahmen(seiten: &[Seite], nr: u32) -> Option<Vec<Stelle>> {
             // the sheet's margins, so an equation number at the right stays in.
             let links = (zs.iter().map(|z| z.x).fold(f64::MAX, f64::min) - RAND).max(0.0);
             let rechts = (s.breite - links).max(links + 1.0);
-            let oben = oben.clamp(0.0, s.hoehe);
-            let unten = unten.clamp(oben + 1.0, s.hoehe);
+            let oben_max = (s.hoehe - 1.0).max(0.0);
+            let oben = if oben.is_finite() {
+                oben.clamp(0.0, oben_max)
+            } else {
+                0.0
+            };
+            let unten_min = (oben + 1.0).min(s.hoehe);
+            let unten = if unten.is_finite() {
+                unten.clamp(unten_min, s.hoehe)
+            } else {
+                s.hoehe
+            };
+            if unten <= oben {
+                continue;
+            }
             let bereich = Bereich {
                 x: runde(links / s.breite),
                 y: runde(oben / s.hoehe),

@@ -187,3 +187,30 @@ fn the_frames_come_from_a_real_pdf() {
     );
     assert!(stellen(&v, "Optik/Fehlt.pdf", 1).unwrap().is_none());
 }
+
+#[test]
+fn rahmen_does_not_panic_at_bottom_edge_or_zero_page() {
+    let seiten = vec![Seite {
+        breite: 595.0,
+        hoehe: 842.0,
+        zeilen: vec![Zeile {
+            y: 860.0,
+            x: 50.0,
+            groesse: 10.0,
+            text: "Aufgabe 1".into(),
+        }],
+    }];
+    assert!(rahmen(&seiten, 1).is_some());
+
+    let leer = vec![Seite {
+        breite: 0.0,
+        hoehe: 0.0,
+        zeilen: vec![Zeile {
+            y: 0.0,
+            x: 0.0,
+            groesse: 10.0,
+            text: "Aufgabe 1".into(),
+        }],
+    }];
+    assert!(rahmen(&leer, 1).is_none());
+}

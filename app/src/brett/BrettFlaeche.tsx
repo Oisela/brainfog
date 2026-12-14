@@ -859,7 +859,9 @@ export function BrettFlaeche({
       const p = el as BrettLiegend & Partial<Box>;
       // A text without a width written is as wide as its content is drawn: `b` is the CSS width, and
       // padding and border come on top of it (review of #941, Muss 1).
-      const n = welt.current?.querySelector<HTMLElement>(`:scope > [data-id="${el.id}"]`);
+      const n = Array.from(welt.current?.children ?? []).find(
+        (c): c is HTMLElement => c instanceof HTMLElement && c.dataset.id === el.id,
+      );
       const s = n ? getComputedStyle(n) : undefined;
       const rand = s ? [s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth].reduce((a, w) => a + (parseFloat(w) || 0), 0) : 0;
       const box = { x: p.x!, y: p.y!, b: p.b ?? Math.round(((kisten.get(el.id)?.b ?? 0) - rand) / EINHEIT), h: p.h };
