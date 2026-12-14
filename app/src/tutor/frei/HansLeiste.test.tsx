@@ -1950,4 +1950,61 @@ describe("Hans' bar", () => {
     const denktFeld = regel(".hans-feld.hans-feld-denkt");
     expect(denktFeld).not.toContain("border-width:");
   });
+
+  it("places Tutor at the bottom for Lektion + Vorlesen AN without docking on Tafel open, and keeps side column for Vorlesen AUS and Übung (#2026)", async () => {
+    hansKachelBus.zuruecksetzen();
+    strukturBus.schliesse();
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    localStorage.removeItem("lern.tutorSeite.tutor");
+    const warVorlesen = leiste.zustand().vorlesen;
+
+    try {
+      // 1) Lektion + Vorlesen AN -> compact bottom bar (no .hans-seite), full width for lesson
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await zeige(null, "tutor");
+
+      const unten = box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten.classList.contains("hans-seite")).toBe(false);
+
+      // Opening Tafel in Lektion + Vorlesen AN keeps Tutor at bottom (Tafel renders inline in StrukturArbeitsflaeche)
+      await act(async () => {
+        hansKachelBus.oeffne(0, { kontext: "tutor" });
+      });
+      expect(unten.classList.contains("hans-seite")).toBe(false);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).toBeNull();
+
+      // Tafel button in bottom bar toggles hansKachelBus
+      const tafelBtn = box.querySelector<HTMLButtonElement>(".hans-kachel-knopf")!;
+      expect(tafelBtn).not.toBeNull();
+      expect(tafelBtn.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => tafelBtn.click());
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+
+      // 2) Lektion + Vorlesen AUS -> right chat column open, Tafel renders in side column
+      await act(async () => {
+        leiste.schalteVorlesen();
+      });
+      expect(leiste.zustand().vorlesen).toBe(false);
+      expect(unten.classList.contains("hans-seite")).toBe(true);
+      await act(async () => {
+        hansKachelBus.oeffne(0, { kontext: "tutor" });
+      });
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+
+      // 3) Übung + Vorlesen AN -> right side column stays open with Tafel top-right
+      await act(async () => {
+        leiste.schalteVorlesen();
+        strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+      });
+      expect(leiste.zustand().vorlesen).toBe(true);
+      expect(unten.classList.contains("hans-seite")).toBe(true);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+    } finally {
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    }
+  });
 });
