@@ -247,7 +247,7 @@ pub fn vorbereitet(
     redemenge: &str,
     verlauf: &[Austausch],
     frage: &str,
-    bild: Option<&Foto>,
+    bilder: &[Foto],
 ) -> (Vec<String>, String) {
     let anfrage = anfrage_aus(&Bitte {
         system: skills::system_text_mit(wahl, kontext, gemerkt) + redemenge,
@@ -257,24 +257,27 @@ pub fn vorbereitet(
     });
     let mut args = argumente(modell, aufwand, mcp, &anfrage.system);
     let text = abschrift(&anfrage);
-    let eingabe = match bild {
-        Some(f) => {
-            args.extend(["--input-format".into(), "stream-json".into()]);
-            format!(
-                "{}\n",
-                json!({
-                    "type": "user",
-                    "message": {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": text},
-                            {"type": "image", "source": {"type": "base64", "media_type": f.medientyp, "data": f.daten}}
-                        ]
-                    }
-                })
-            )
+    let eingabe = if bilder.is_empty() {
+        text
+    } else {
+        args.extend(["--input-format".into(), "stream-json".into()]);
+        let mut content = vec![json!({"type": "text", "text": text})];
+        for f in bilder {
+            content.push(json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": f.medientyp, "data": f.daten}
+            }));
         }
-        None => text,
+        format!(
+            "{}\n",
+            json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": content
+                }
+            })
+        )
     };
     (args, eingabe)
 }
@@ -855,7 +858,7 @@ pub async fn frage(
     frage: String,
     auftrag: &str,
     kontext: String,
-    bild: Option<Foto>,
+    bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
     zweck: crate::tutor_frei::Zweck,
@@ -898,7 +901,7 @@ pub async fn frage(
         &lern_core::redemenge::abschnitt_jetzt(&vault),
         &verlauf,
         &frage,
-        bild.as_ref(),
+        &bilder,
     );
     let mut befehl = frei_befehl();
     befehl.args(argumente).current_dir(&ordner);
@@ -1799,7 +1802,7 @@ mod tests {
             "",
             &verlauf,
             "  Und der Abstand?  ",
-            None,
+            &[],
         );
         // What he asked to remember goes along, as on the API key (0.6, K5).
         assert_eq!(
@@ -1824,7 +1827,7 @@ mod tests {
             "",
             &[],
             "--resume x",
-            None,
+            &[],
         );
         assert!(eingabe.starts_with("### Lernender\n--resume x\n\n"));
         assert!(!a.contains(&"--resume".into()) && !a.iter().any(|x| x.contains("resume x")));
@@ -1847,7 +1850,7 @@ mod tests {
             "",
             &[],
             "Stimmt das?",
-            None,
+            &[],
         );
         let (mit_args, mit_ein) = vorbereitet(
             "opus",
@@ -1859,7 +1862,7 @@ mod tests {
             "",
             &[],
             "Stimmt das?",
-            Some(&foto),
+            std::slice::from_ref(&foto),
         );
         assert_eq!(&mit_args[..ohne_args.len()], ohne_args.as_slice());
         assert_eq!(
