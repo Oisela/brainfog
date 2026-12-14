@@ -113,8 +113,8 @@ const FELDER_THEMA: &[&str] = &[
     "applet",
     "quellen",
 ];
-const FELDER_KARTE: &[&str] = &["art", "fach", "thema", "quelle"];
-const FELDER_NOTIZ: &[&str] = &["fach", "themen", "knoten", "seite", "quelle"];
+const FELDER_KARTE: &[&str] = &["art", "fach", "thema"];
+const FELDER_NOTIZ: &[&str] = &["fach", "themen", "knoten", "seite", "erstellt"];
 const FELDER_KNOTEN: &[&str] = &[
     "art",
     "aussage",
@@ -128,10 +128,11 @@ const FELDER_KNOTEN: &[&str] = &[
     "fallen",
     "quellen",
     "herleitung",
-    "quelle",
 ];
 const FELDER_LESEPLAN: &[&str] = &["fach", "abschnitte", "notation"];
-const FELDER_IMMER: &[&str] = &["id", "typ", "schema", "titel", "vorbild", "herkunft"];
+const FELDER_IMMER: &[&str] = &[
+    "id", "typ", "schema", "titel", "vorbild", "herkunft", "quelle",
+];
 
 fn id_aus(wert: Option<&Yaml>) -> Option<Id> {
     wert?.as_str()?.trim().parse().ok()

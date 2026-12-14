@@ -232,7 +232,8 @@ fn note_am_wort(woerter: &[&str], i: usize) -> Option<u8> {
             "nicht" | "kein" | "keine" | "nie" | "nichts"
         );
     let (positiv, note) = match wort {
-        "nochmal" | "falsch" | "wiederholen" => return Some(1),
+        "nochmal" | "wiederholen" => return (!verneint).then_some(1),
+        "falsch" => (false, 1),
         "schwer" | "mühsam" | "mühe" | "knapp" | "unsicher" | "schwierig" => (false, 2),
         "leicht" | "einfach" | "locker" | "sicher" | "mühelos" => (true, 4),
         "gut" | "richtig" | "gewusst" | "stimmt" | "sofort" => (true, 3),
@@ -298,5 +299,18 @@ pub fn wort_lesen(text: &str) -> Wort {
         [n] => Wort::Note { note: *n },
         [n, rest @ ..] if rest.iter().all(|r| r == n) => Wort::Note { note: *n },
         _ => Wort::Unklar,
+    }
+}
+
+#[cfg(test)]
+mod stimme_negation_tests {
+    use super::*;
+
+    #[test]
+    fn nicht_falsch_is_good_not_again() {
+        assert_eq!(wort_lesen("nicht falsch"), Wort::Note { note: 3 });
+        assert_eq!(wort_lesen("falsch"), Wort::Note { note: 1 });
+        assert_eq!(wort_lesen("nicht nochmal"), Wort::Unklar);
+        assert_eq!(wort_lesen("nochmal"), Wort::Note { note: 1 });
     }
 }

@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, Werkzeugkasten};
 use lern_core::profil::Profil;
 use lern_core::skills::{self, Klasse, Skill};
-use lern_core::Vault;
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::ToolCallContext;
@@ -80,8 +79,7 @@ impl LernServer {
 }
 
 fn rufe(ctx: ToolCallContext<'_, LernServer>, zaehler: Arc<Mutex<Zaehler>>) -> Antwort<'_> {
-    let vault = ctx.service.werkzeuge.vault().clone();
-    let nur_lesen = ctx.service.werkzeuge.nur_lesen;
+    let werkzeuge = ctx.service.werkzeuge.clone();
     let aufruf = WerkzeugAufruf {
         id: String::new(),
         name: ctx.name.to_string(),
@@ -90,7 +88,7 @@ fn rufe(ctx: ToolCallContext<'_, LernServer>, zaehler: Arc<Mutex<Zaehler>>) -> A
     Box::pin(async move {
         let e = tokio::task::spawn_blocking(move || {
             let mut z = zaehler.lock().unwrap_or_else(|e| e.into_inner());
-            ausfuehren(&vault, nur_lesen, &mut z, &aufruf)
+            ausfuehren(&werkzeuge, &mut z, &aufruf)
         })
         .await
         .unwrap_or_else(|e| Ergebnis::nein(format!("Fehler: Werkzeug abgebrochen ({e}).")));
@@ -104,8 +102,11 @@ fn rufe(ctx: ToolCallContext<'_, LernServer>, zaehler: Arc<Mutex<Zaehler>>) -> A
     })
 }
 
-/// A fresh kasten per call, so the view is read at the moment of the call and fails closed.
-fn ausfuehren(vault: &Vault, nur_lesen: bool, z: &mut Zaehler, a: &WerkzeugAufruf) -> Ergebnis {
+/// A fresh kasten per call, so the view is read at the moment of the call and fails closed, while
+/// sharing the server's cached search index.
+fn ausfuehren(werkzeuge: &Werkzeuge, z: &mut Zaehler, a: &WerkzeugAufruf) -> Ergebnis {
+    let vault = werkzeuge.vault();
+    let nur_lesen = werkzeuge.nur_lesen;
     let klasse = skills::werkzeug(&a.name).map(|w| w.klasse);
     let trocken = a.eingabe["trocken"].as_bool() == Some(true);
     let zaehlt = match klasse {
@@ -133,7 +134,7 @@ fn ausfuehren(vault: &Vault, nur_lesen: bool, z: &mut Zaehler, a: &WerkzeugAufru
         }
     }
     let jetzt = chrono::Local::now().fixed_offset();
-    let mut k = match TutorKasten::neu(vault.clone(), &wahl(), jetzt) {
+    let mut k = match TutorKasten::mit_werkzeugen(werkzeuge.clone(), &wahl(), jetzt) {
         Ok(k) => k.mit_runde(z.runde.clone()),
         Err(e) => return Ergebnis::nein(format!("Fehler: {e}")),
     };

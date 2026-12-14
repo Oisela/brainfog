@@ -61,10 +61,17 @@
     var n = parseInt(el.getAttribute("data-schritt"), 10);
     return isNaN(n) ? 0 : n;
   }
+  function gueltigerName(name) {
+    return typeof name === "string" && NAME.test(name);
+  }
   function schritte() {
     var max = 0;
     document.querySelectorAll("[data-schritt]").forEach(function (e) {
       max = Math.max(max, schrittVon(e));
+    });
+    Object.keys(bei).forEach(function (k) {
+      var n = Number(k);
+      if (isFinite(n) && n > max) max = n;
     });
     return max;
   }
@@ -77,6 +84,7 @@
     return ab;
   }
   function setzeSchritt(n) {
+    if (angehalten) return [];
     var fehlerHier = [];
     var von = n > stand ? stand + 1 : 1;
     var einer = n === stand + 1;
@@ -98,7 +106,8 @@
       e.classList.toggle("erklaer-an", schrittVon(e) <= n);
     });
     for (var k = von; k <= n; k++) {
-      (bei[k] || []).forEach(function (fn) {
+      (bei[k] || []).slice().forEach(function (fn) {
+        if (angehalten) return;
         // Each step function counts on its own: a jump and the probe run many in one task.
         aufgabe = -1;
         imSchritt = k;
@@ -131,7 +140,7 @@
     var namen = [];
     document.querySelectorAll("[data-teil]").forEach(function (e) {
       var n = e.getAttribute("data-teil");
-      if (NAME.test(n) && namen.indexOf(n) < 0) namen.push(n);
+      if (gueltigerName(n) && namen.indexOf(n) < 0) namen.push(n);
     });
     return namen;
   }
@@ -143,7 +152,7 @@
     return namen.sort();
   }
   function teilEl(name) {
-    return NAME.test(name) ? document.querySelector('[data-teil="' + name + '"]') : null;
+    return gueltigerName(name) ? document.querySelector('[data-teil="' + name + '"]') : null;
   }
   // A part as {x, y, b, h} in page pixels, or the reason the tutor gets when there is none.
   function rechteck(name) {
@@ -211,12 +220,25 @@
     if (maus) maus.remove();
     maus = mausBei = null;
   }
+  var tippeAktiv = null;
+  function tippeFertig() {
+    if (!tippeAktiv) return;
+    tippeAktiv.seiten.forEach(function (e) {
+      e.style.clipPath = "";
+    });
+    tippeAktiv.luecken.forEach(function (l) {
+      l.style.visibility = "";
+    });
+    tippeAktiv = null;
+    if (cursor) cursor.classList.remove("an");
+  }
   // A new step: what still runs jumps to its end, what waits appears at once.
   function neuerZug() {
     zug++;
     laufend.splice(0).forEach(function (a) {
       a.finish();
     });
+    tippeFertig();
   }
   // Plays the keyframes; the end state is set inline first, so nothing has to stay "filled".
   function spiele(el, frames, ms, ende) {
@@ -599,6 +621,7 @@
     seiten.forEach(function (e) {
       e.style.clipPath = deckung(0);
     });
+    tippeAktiv = { seiten: seiten, luecken: luecken };
     if (!cursor || !cursor.isConnected) {
       cursor = document.createElement("span");
       cursor.className = "erklaer-cursor";
@@ -632,9 +655,11 @@
                 if (meinZug !== zug) return;
                 var z = l.getBoundingClientRect();
                 return schreibe(e, R, f, (z.left - R.left) / R.width).then(function () {
+                  if (meinZug !== zug) return;
                   f = (z.right - R.left) / R.width;
                   e.style.clipPath = deckung(f);
                   return trage(l, meinZug).then(function () {
+                    if (meinZug !== zug) return;
                     l.style.visibility = "";
                   });
                 });
@@ -647,14 +672,7 @@
       }, Promise.resolve())
       .catch(function () {})
       .then(function () {
-        // Done or cut short by the next step: everything stands written.
-        seiten.forEach(function (e) {
-          e.style.clipPath = "";
-        });
-        luecken.forEach(function (l) {
-          l.style.visibility = "";
-        });
-        if (meinZug === zug) cursor.classList.remove("an");
+        if (meinZug === zug) tippeFertig();
       });
   }
 
@@ -733,6 +751,7 @@
     if (angehalten) return;
     angehalten = true;
     bilder = [];
+    neuerZug();
     hinweis = document.createElement("div");
     hinweis.className = "erklaer-angehalten";
     hinweis.setAttribute("role", "alert");
@@ -960,7 +979,7 @@
     var befundeErst = [];
     document.querySelectorAll("[data-teil]").forEach(function (e) {
       var name = e.getAttribute("data-teil");
-      if (!NAME.test(name)) befundeErst.push("Schritt " + liste[0] + ": Teil-Name „" + kurz(name) + "“ geht nicht (a-z, 0-9 und -, höchstens 40 Zeichen).");
+      if (!gueltigerName(name)) befundeErst.push("Schritt " + liste[0] + ": Teil-Name „" + kurz(name) + "“ geht nicht (a-z, 0-9 und -, höchstens 40 Zeichen).");
     });
     liste.forEach(function (s, i) {
       // The first step also reports what went wrong while the page loaded.

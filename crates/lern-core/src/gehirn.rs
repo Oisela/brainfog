@@ -675,15 +675,23 @@ struct Versuchslage {
 /// order, as [`log::read_all`] returns them.
 fn schritt_ergebnisse(events: &[Event]) -> BTreeMap<(String, String), Beherrschung> {
     let mut maske: BTreeMap<String, String> = BTreeMap::new();
+    let mut bau: BTreeSet<String> = BTreeSet::new();
     let mut lagen: BTreeMap<(String, String, String), Versuchslage> = BTreeMap::new();
     for e in events {
         let (Some(sitzung), Some(art)) = (text(e, "sitzung"), text(e, "art")) else {
             continue;
         };
         if art == "start" {
+            if text(e, "modus").as_deref() == Some("bau") {
+                bau.insert(sitzung);
+                continue;
+            }
             if let Some(s) = text(e, "stufe") {
                 maske.insert(sitzung.clone(), s);
             }
+            continue;
+        }
+        if bau.contains(&sitzung) {
             continue;
         }
         let (Some(lektion), Some(schritt)) = (text(e, "lektion"), text(e, "schritt")) else {

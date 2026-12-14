@@ -39,11 +39,16 @@ jobs:
           version=$(node -p "require('./app/package.json').version")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Keine Release-Version: $version"; exit 1; }
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "::notice::v$version hat schon einen Tag, kein neues Release."
             echo "neu=false" >>"$GITHUB_OUTPUT"
-          else
+          elif [ "$rc" -eq 2 ]; then
             echo "neu=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::git ls-remote fehlgeschlagen (Exit $rc)"
+            exit "$rc"
           fi
 
   # Both installations (Linux and Windows) get each release. Built on GitHub's runners, free for a
@@ -128,8 +133,11 @@ jobs:
         run: |
           r=app/src-tauri/target/release
           test -f "$r/${{ matrix.mcp }}" || { echo "::error::lern-mcp fehlt neben der App (externalBin)"; exit 1; }
+          shopt -s nullglob
           muster='${{ matrix.datei }}'
-          installer=$(ls $r/bundle/${muster/VERSION/$VERSION})
+          treffer=("$r"/bundle/${muster/VERSION/$VERSION})
+          [ "${#treffer[@]}" -eq 1 ] || { echo "::error::Erwartet genau einen Installer (${#treffer[@]} gefunden)"; exit 1; }
+          installer="${treffer[0]}"
           [ -s "$installer.sig" ] || { echo "::error::Signatur fehlt: $installer.sig"; exit 1; }
           mkdir -p aus
           cp "$installer" "$installer.sig" aus/

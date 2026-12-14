@@ -3,4 +3,4 @@
 /**
  * An open PR.
  */
-export type BauPr = { repo: string | null, nr: number | null, titel: string | null, url: string | null, branch: string | null, entwurf: boolean | null, urteil: string | null, };
+export type BauPr = { repo: string | null, nr: number | null, titel: string | null, url: string | null, branch: string | null, entwurf: boolean | null, urteil: string | null, modell?: string, still_min?: number, };

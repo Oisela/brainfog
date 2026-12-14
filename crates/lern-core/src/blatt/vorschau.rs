@@ -260,7 +260,7 @@ impl BlattPlan {
             .vorschau
             .titel
             .as_deref()
-            .is_some_and(|t| t.trim().eq_ignore_ascii_case(titel));
+            .is_some_and(|t| t.trim().to_lowercase() == titel.to_lowercase());
         let id = self
             .vorschau
             .bestehend

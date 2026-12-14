@@ -523,7 +523,11 @@ pub fn punkt_abhaken_am(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> 
             {
                 let pos = p.posten().find(|x| x.id == id);
                 let nr_filter = pos.and_then(|x| x.nr.as_deref());
-                let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+                let sitzungen_log = crate::zuruecksetzen::lesen(
+                    vault,
+                    "sitzungen",
+                    crate::zuruecksetzen::Sicht::Lernstand,
+                )?;
                 let stand_map: HashMap<String, TeilStand> = blatt::antworten(&sitzungen_log.events)
                     .into_iter()
                     .filter(|a| a.blatt == pid)

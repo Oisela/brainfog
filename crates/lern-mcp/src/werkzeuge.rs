@@ -223,13 +223,25 @@ impl Werkzeuge {
                 }
                 let seiten = pdftext::lesen(&self.vault, &kopf.quelle).ok()??.1;
                 let seite = quelltext::auswahl(&seiten, suche).first().map(|s| s.seite);
-                Some(json!({
+                let kennung = lern_core::dateien::tutor::finden(&self.vault, &kopf.quelle)
+                    .ok()
+                    .and_then(|treffer| {
+                        treffer
+                            .into_iter()
+                            .find(|f| f.datei.pfad == kopf.quelle)
+                            .map(|f| f.datei.kennung.to_string())
+                    });
+                let mut obj = json!({
                     "typ": "pdf",
                     "quelle": kopf.quelle,
                     "titel": h.titel,
                     "seite": seite,
                     "ausschnitt": h.ausschnitt,
-                }))
+                });
+                if let Some(k) = kennung {
+                    obj["kennung"] = json!(k);
+                }
+                Some(obj)
             })
             .collect();
         // QP1: the script of the reading plan before slides before the rest, whatever the search ranks.

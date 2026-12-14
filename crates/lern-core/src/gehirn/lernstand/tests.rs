@@ -1495,13 +1495,15 @@ fn whiteboard_retrieval_maps_to_good_hard_again_and_being_shown_does_not_count()
         a("gezeigt", 0),
         a("uebersprungen", 0),
         a("unbekannt", 0),
-        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0, "hilfe": 0})),
+        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 1, "hilfe": 0})),
         t(
-            json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0, "hilfe": 0, "theorie": true}),
+            json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 1, "hilfe": 0, "theorie": true}),
         ),
-        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0, "hilfe": 1})),
-        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0, "hilfe": 2})),
-        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0})),
+        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 1, "hilfe": 1})),
+        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 1, "hilfe": 2})),
+        // Ansatz on schritt 0 needed help -> hilfe: 0 on schritt 0 still maps to HARD (2).
+        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 0, "hilfe": 0})),
+        t(json!({"art": "wb_teilaufgabe", "plan": PLAN1, "schritt": 1})),
         t(
             json!({"art": "wb_frage_offen", "frage": FRAGE2, "plan": PLAN1, "form": "feynman", "text": "?"}),
         ),
@@ -1526,6 +1528,7 @@ fn whiteboard_retrieval_maps_to_good_hard_again_and_being_shown_does_not_count()
             (Teilaufgabe, 2),
             (Teilaufgabe, 2),
             (Teilaufgabe, 1),
+            (Teilaufgabe, 2),
             (Frage, 3),
             (Frage, 2),
             (Frage, 1),

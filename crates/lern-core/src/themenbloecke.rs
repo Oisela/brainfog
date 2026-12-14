@@ -101,7 +101,8 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
     let dir = uebersicht::fach_verzeichnis(vault, &fid)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let belege = Belege::laden(vault)?;
-    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen_log =
+        crate::zuruecksetzen::lesen(vault, "sitzungen", crate::zuruecksetzen::Sicht::Lernstand)?;
     let sitzungen = &sitzungen_log.events;
     let fach_doc = objekte::find(vault, fach)?.map(|o| o.doc);
 
@@ -148,7 +149,7 @@ pub fn themen_bloecke(vault: &Vault, fach: Id, tag: NaiveDate) -> Result<Vec<The
                     fachformat::zweck_lektion(&o.doc),
                 ));
             }
-            Some("karte") => karten.push(thema.to_string()),
+            Some("karte") if !archiviert.contains(&id) => karten.push(thema.to_string()),
             _ => {}
         }
     }
