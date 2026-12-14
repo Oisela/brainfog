@@ -1111,3 +1111,66 @@ fn a_task_of_an_exam_kept_back_is_listed_without_its_title() {
     assert_eq!(l.titel, VERDECKT_TITEL);
     assert_eq!(l.id, LEKTION);
 }
+
+#[test]
+fn starting_a_task_of_an_exam_kept_back_is_refused() {
+    let (_d, vault) = vault();
+    let ordner = vault.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    let p = Id::new();
+    std::fs::write(
+        ordner.join(format!("{p}-p.md")),
+        format!(
+            "---\nid: {p}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\nunberuehrt: true\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {LEKTION}\n---\n"
+        ),
+    )
+    .unwrap();
+    let id: Id = LEKTION.parse().unwrap();
+    let err = Lernsitzung::starte(&vault, id, None, s(0)).err().unwrap();
+    assert!(
+        err.to_string().contains("zurückgehaltenen Prüfung"),
+        "{err}"
+    );
+    assert!(Lernsitzung::starte_sprung(&vault, id, "s-ansatz", s(0)).is_err());
+    assert!(sitzungs_log(&vault).is_empty());
+}
+
+#[test]
+fn unsichere_voraussetzungen_hides_withheld_exam_lessons() {
+    let (_d, vault) = vault();
+    let knoten = Id::new();
+    let lektion = Id::new();
+    let fach = "01M61H2CE45YKR6N0PCTWSMM3C";
+    std::fs::write(
+        vault.path("knoten").join(format!("{knoten}-k.md")),
+        format!("---\nid: {knoten}\ntyp: knoten\nschema: 1\ntitel: Drehimpuls\nart: begriff\nfach: {fach}\n---\n"),
+    )
+    .unwrap();
+    let l_dir = vault.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/lektionen");
+    std::fs::create_dir_all(&l_dir).unwrap();
+    std::fs::write(
+        l_dir.join(format!("{lektion}-l.md")),
+        format!("---\nid: {lektion}\ntyp: lektion\nschema: 1\ntitel: Geheime Aufgabe\nfach: {fach}\nvoraussetzungen:\n  - {knoten}\n---\n## A {{#s-a}}\nText\n"),
+    )
+    .unwrap();
+    let jetzt = chrono::Local::now().fixed_offset();
+    assert_eq!(
+        unsichere_voraussetzungen(&vault, lektion, jetzt)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let p_dir = vault.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p_dir).unwrap();
+    let p = Id::new();
+    std::fs::write(
+        p_dir.join(format!("{p}-p.md")),
+        format!("---\nid: {p}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {lektion}\n---\n"),
+    )
+    .unwrap();
+    assert!(unsichere_voraussetzungen(&vault, lektion, jetzt)
+        .unwrap()
+        .is_empty());
+}

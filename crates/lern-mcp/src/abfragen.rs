@@ -752,6 +752,9 @@ impl Werkzeuge {
 
     pub fn eingang_liste(&self, ordner: Option<&str>) -> ToolResult {
         let basis = self.vault.path(lern_core::eingang::FOLDER);
+        if std::fs::symlink_metadata(&basis).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Fehler (Eingang): Symlinks im Eingang sind nicht erlaubt.".into());
+        }
         let start = match ordner.map(str::trim).filter(|o| !o.is_empty() && *o != ".") {
             None => basis.clone(),
             Some(o) => {
@@ -763,7 +766,13 @@ impl Werkzeuge {
                         "Fehler: ordner `{o}` muss ein Unterordner von eingang/ sein (a-z, 0-9, -)."
                     ));
                 }
-                basis.join(o)
+                let unter = basis.join(o);
+                if std::fs::symlink_metadata(&unter).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(format!(
+                        "Fehler (Eingang): Symlink `{o}` im Eingang ist nicht erlaubt."
+                    ));
+                }
+                unter
             }
         };
         let mut eintraege = Vec::new();
@@ -960,8 +969,10 @@ impl Werkzeuge {
 
     pub fn applets_liste(&self) -> ToolResult {
         let mut applets = Vec::new();
-        for ordner in sortierte_ordner(&self.vault.path("applets"))? {
-            applets.push(applet_json(&self.vault, &ordner));
+        if let Some(basis) = vault_ordner(&self.vault, &["applets"]) {
+            for ordner in sortierte_ordner(&basis)? {
+                applets.push(applet_json(&self.vault, &ordner));
+            }
         }
         pretty(&json!({ "applets": applets }))
     }
@@ -1041,7 +1052,12 @@ pub(crate) fn applet_json(vault: &Vault, ordner: &Path) -> Value {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let code = std::fs::read_to_string(ordner.join("applet.js")).ok();
+    let code_pfad = ordner.join("applet.js");
+    let code = if echte_datei(&code_pfad) {
+        read_capped(&code_pfad, bruecke::MAX_CODE).ok().flatten()
+    } else {
+        None
+    };
     let hat_code = code.is_some();
     let rel = relativ(vault, ordner);
     let meta_datei = format!("{rel}/meta.json");
@@ -1108,7 +1124,10 @@ fn sammle_eingang(
         Err(e) => return Err(e),
     };
     entries.sort_by_key(|e| e.file_name());
-    if entries.iter().any(|e| e.file_name() == "meta.json") {
+    if entries
+        .iter()
+        .any(|e| e.file_name() == "meta.json" && e.file_type().is_ok_and(|t| t.is_file()))
+    {
         let mut v = applet_json(vault, dir);
         v["typ"] = json!("applet");
         v["pfad"] = json!(format!("{}/", relativ(vault, dir)));
@@ -1303,32 +1322,39 @@ mod tests {
     fn a_second_call_without_a_change_comes_from_memory_and_a_change_ends_it() {
         let d = tempfile::tempdir().unwrap();
         let w = Werkzeuge::new(Vault::init(d.path()).unwrap());
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let mut berechnet = 0;
-        let mut rufe = |w: &Werkzeuge| {
-            w.zwischen("test", "a", || {
+        let mut rufe = |w: &Werkzeuge, t: std::time::SystemTime| {
+            w.zwischen_um("test", "a", t, || {
                 berechnet += 1;
                 Ok(format!("antwort {berechnet}"))
             })
             .unwrap()
         };
-        assert_eq!(rufe(&w), "antwort 1");
-        assert_eq!(rufe(&w), "antwort 1");
+        assert_eq!(rufe(&w, spaeter), "antwort 1");
+        assert_eq!(rufe(&w, spaeter), "antwort 1");
         // Another call (other arguments) is its own answer.
         assert_eq!(
-            w.zwischen("test", "b", || Ok("anders".into())).unwrap(),
+            w.zwischen_um("test", "b", spaeter, || Ok("anders".into()))
+                .unwrap(),
             "anders"
         );
         let log = d.path().join("sitzungen");
         std::fs::create_dir_all(&log).unwrap();
         std::fs::write(log.join("pc-2026-12.jsonl"), "{}\n").unwrap();
-        assert_eq!(rufe(&w), "antwort 2");
-        assert_eq!(rufe(&w), "antwort 2");
+        // A freshly written file is younger than UNSICHER and never cached at SystemTime::now().
+        assert_eq!(rufe(&w, std::time::SystemTime::now()), "antwort 2");
+        assert_eq!(rufe(&w, std::time::SystemTime::now()), "antwort 3");
+        // Past the coarse-clock window, the new stand is cached again.
+        assert_eq!(rufe(&w, spaeter), "antwort 4");
+        assert_eq!(rufe(&w, spaeter), "antwort 4");
         // A failed answer is never kept.
         assert!(w
-            .zwischen("fehler", "", || Err("Fehler: x".into()))
+            .zwischen_um("fehler", "", spaeter, || Err("Fehler: x".into()))
             .is_err());
         assert_eq!(
-            w.zwischen("fehler", "", || Ok("jetzt gut".into())).unwrap(),
+            w.zwischen_um("fehler", "", spaeter, || Ok("jetzt gut".into()))
+                .unwrap(),
             "jetzt gut"
         );
     }

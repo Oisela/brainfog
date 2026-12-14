@@ -11,6 +11,7 @@ import { appZustand, meldeBuehne } from "../buehne/zustand";
 import { vorschau } from "../brett/vorschau";
 import { chat } from "../brett/chat";
 import { tempo } from "../brett/tempo";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus } from "./strukturBus";
 import { TutorSeite } from "./TutorSeite";
@@ -49,6 +50,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     strukturBus.schliesse();
     tutorBrett.setze(null);
     lektionFenster.leere();
+    werkzeug.leere();
     freiSteuerung.gestoppt = null;
   });
 
@@ -140,8 +142,8 @@ describe("Seite Tutor (0.6, A1)", () => {
     expect(zurueck.disabled).toBe(false);
     await act(async () => zurueck.click());
     expect(invoke).toHaveBeenCalledWith("brett_anhaengen", { id: "B1", ereignis: { art: "brett_weg", wer: "ich", id: "S" } });
-    expect(zurueck.disabled).toBe(true);
-    // The mock knows no such command: what the core refuses is said.
+    // The mock knows no such command: what the core refuses is said, and the undo entry stays on the stack.
+    expect(zurueck.disabled).toBe(false);
     expect(ziel.querySelector('.tutor-whiteboard > [role="alert"]')?.textContent).toContain("brett_anhaengen");
   });
 
@@ -375,9 +377,8 @@ describe("Seite Tutor (0.6, A1)", () => {
         /Zurück ins Lösungsblatt/.test(b.textContent ?? ""),
       )!;
       await act(async () => schliessenBtn.click());
-      const uebZu = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        /Übung schließen/.test(b.textContent ?? ""),
-      )!;
+      const uebZu = ziel.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+      expect(uebZu).not.toBeNull();
       await act(async () => uebZu.click());
       expect(tutorBrett.zustand()).toBeNull();
       expect(strukturBus.stand().modus).toBeNull();
@@ -538,6 +539,81 @@ describe("Seite Tutor (0.6, A1)", () => {
     } finally {
       await act(async () => {
         pdfLeiste.schliesse();
+        strukturBus.schliesse();
+      });
+    }
+  });
+
+  it("opens the WhiteboardKopf menu via state/props when clicking Open whiteboard in English and does not reopen it after returning from StrukturArbeitsflaeche (#2092)", async () => {
+    setzeAppSprache("en");
+    try {
+      await act(async () => {});
+      const openBtn = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="tutor-start-karte"] button')].find(
+        (b) => b.textContent?.trim() === "Open whiteboard",
+      );
+      expect(openBtn).toBeTruthy();
+      await act(async () => openBtn!.click());
+      expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).not.toBeNull();
+
+      // Switch to StrukturArbeitsflaeche (unmounts WhiteboardKopf) and return: menu must stay closed.
+      await act(async () => {
+        strukturBus.oeffne("lektion", { brettId: "B-2092", titel: "Optik" });
+      });
+      expect(ziel.querySelector(".wb-kopf")).toBeNull();
+      await act(async () => {
+        strukturBus.schliesse();
+      });
+      expect(ziel.querySelector(".wb-kopf")).not.toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        strukturBus.schliesse();
+      });
+      setzeAppSprache("de");
+    }
+  });
+
+  it("closes an inherited PDF on entering a lesson, toggles it on demand via the Skript button, and keeps the lesson full-width (#2023)", async () => {
+    const { pdfLeiste } = await import("../brett/pdf-leiste");
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    try {
+      await act(async () => {
+        pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 14, "ich");
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+
+      // Entering a lesson closes the inherited PDF sidebar automatically.
+      await act(async () => {
+        strukturBus.oeffne("lektion", { brettId: "B-LEK-2023", titel: "Potentialtopf" });
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+      expect(pdfLeiste.zustand().offen).toBe(false);
+
+      // Tutor remembering a page updates the Skript button without opening the PDF.
+      await act(async () => {
+        pdfLeiste.merke("10-Quantenmechanik/Skriptum.pdf", 21);
+      });
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+      const skriptBtn = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
+        b.textContent?.includes("Skript S. 21"),
+      );
+      expect(skriptBtn).toBeTruthy();
+
+      // Clicking the Skript button opens the PDF overlay on demand; clicking again closes it.
+      await act(async () => skriptBtn!.click());
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+      expect(skriptBtn!.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => skriptBtn!.click());
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+
+      // CSS must never inset .sf-seite[data-modus="lektion"] when .pdf-offen is active.
+      const css = readFileSync(resolve(__dirname, "./tutor-seite.css"), "utf8");
+      expect(css).toContain('.sf-seite:not([data-modus="lektion"])');
+    } finally {
+      await act(async () => {
+        pdfLeiste.leere();
         strukturBus.schliesse();
       });
     }

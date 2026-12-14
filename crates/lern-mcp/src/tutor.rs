@@ -316,8 +316,17 @@ impl TutorKasten {
         skills: &[Skill],
         jetzt: DateTime<FixedOffset>,
     ) -> Result<Self, String> {
+        Self::mit_werkzeugen(Werkzeuge::new(vault), skills, jetzt)
+    }
+
+    /// Same as [`Self::neu`], reusing an existing [`Werkzeuge`] (and its cached search index).
+    pub fn mit_werkzeugen(
+        w: Werkzeuge,
+        skills: &[Skill],
+        jetzt: DateTime<FixedOffset>,
+    ) -> Result<Self, String> {
         Ok(TutorKasten {
-            w: Werkzeuge::new(vault),
+            w,
             werkzeuge: skills::werkzeuge_von(skills),
             lage: std::sync::OnceLock::new(),
             jetzt,
@@ -1027,7 +1036,7 @@ impl TutorKasten {
                 s("ansatz"),
                 &wunsch,
             ),
-            _ => {
+            "tutor_sitzung_eintragen" => {
                 let eintrag = Eintrag {
                     thema: s("thema").unwrap_or_default().to_string(),
                     knoten: texte("knoten"),
@@ -1038,6 +1047,7 @@ impl TutorKasten {
                 };
                 w.tutor_sitzung_eintragen(&eintrag, &wunsch)
             }
+            _ => Err(format!("Fehler: unbekanntes Werkzeug `{name}`.")),
         }
     }
 

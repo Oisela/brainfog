@@ -145,14 +145,15 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "erklaer_bauen",
         klasse: Klasse::Stunde,
-        beschreibung: "Baut die Erklärkachel eines Abschnitts: schreibt die Seite als Tafel auf \
-                       dem Grundgerüst, lässt die App sie unsichtbar zur Probe rendern und wartet \
-                       höchstens 20 s darauf. Zurück kommen `tafel` (die ID für \
-                       `drehbuch_schreiben`) und die Probe: `schritte`, `teile` (je `ab` welchem \
-                       Schritt zu sehen), `regler` und `befunde`, wörtlich. Befunde berichtigen \
-                       und mit demselben `titel` noch einmal schicken; je Kachel höchstens zwei \
-                       Runden, dann bleibt der Abschnitt mit Befund stehen. Legt nichts aufs \
-                       Whiteboard.",
+        beschreibung: "NUR für große, dauerhafte Theorie-Kacheln/Abschnitte (nie für Kurzfragen \
+                       oder spontane Nebenrechnungen — dafür `zeige_tafel`). Baut die Erklärkachel \
+                       eines Abschnitts: schreibt die Seite als Tafel auf dem Grundgerüst, lässt \
+                       die App sie unsichtbar zur Probe rendern und wartet höchstens 20 s darauf. \
+                       Zurück kommen `tafel` (die ID für `drehbuch_schreiben`) und die Probe: \
+                       `schritte`, `teile` (je `ab` welchem Schritt zu sehen), `regler` und \
+                       `befunde`, wörtlich. Befunde berichtigen und mit demselben `titel` noch \
+                       einmal schicken; je Kachel höchstens zwei Runden, dann bleibt der Abschnitt \
+                       mit Befund stehen. Legt nichts aufs Brett.",
         schema: schema_erklaer_bauen,
     },
     Werkzeug {
@@ -281,7 +282,7 @@ mod tests {
             .into_iter()
             .find(|s| s.name == "erklaerung")
             .expect("erklaerung in FREI");
-        assert_eq!(skill.version, 3);
+        assert_eq!(skill.version, 5);
         assert_eq!(
             skill.werkzeuge,
             [

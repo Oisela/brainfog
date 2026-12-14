@@ -68,7 +68,7 @@ export function VorlesungAufnehmen({
       {offen && !gelesen && (
         <Dialog className="vl-fenster" label="Einverständnis der Lehrperson" onSchliessen={() => setOffen(false)} portal>
           <h2 className="vl-titel">Bevor du aufnimmst</h2>
-          <p data-testid="vorlesung-einverstaendnis">Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung Uni Wien, § 6 Abs. 2).</p>
+          <p data-testid="vorlesung-einverstaendnis">Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung der Hochschule beachten).</p>
           <div className="vl-fuss">
             <button type="button" onClick={() => setOffen(false)}>
               Abbrechen

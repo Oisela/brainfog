@@ -14,7 +14,7 @@ import "./kacheln/DreiD";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { bezug, kennung, verschoben } from "./stand";
 import { BRETT_GELEERT } from "./leeren";
-import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, gegenteil, gezeigteStelle, leeren, strich, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, gegenteil, gegenteilAlle, gezeigteStelle, leeren, strich, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
 import type { BrettVerbindung } from "../../../typen/BrettVerbindung";
 import { hoereVorlagen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 // The 3D tile loads three.js and a cut-out pdf.js lazily; loaded here, with the file, they do not eat
@@ -228,6 +228,34 @@ describe("Eigene Zeile im Verlauf", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(werkzeug.eigeneZeile()).toBe(true);
     expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+
+  it("consumes a burst of own lines in one eigeneZeile() check so a later tutor event is not swallowed", () => {
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "E1" }] });
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "E2" }] });
+    expect(werkzeug.eigeneZeile()).toBe(true);
+    expect(werkzeug.eigeneZeile()).toBe(false);
+  });
+
+  it("does not loop infinitely on a cycle in ersetzt and restores von_seite in gegenteil", async () => {
+    const geschrieben: unknown[] = [];
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "A" }], ersetzt: [["A", "B"], ["B", "A"]] });
+    await werkzeug.zurueck("B", async (e) => {
+      geschrieben.push(e);
+    });
+    expect(geschrieben).toHaveLength(1);
+
+    const g = gegenteil(
+      { art: "brett_aendere", wer: "ich", id: "V2", felder: { von_seite: "links" } },
+      {
+        ...STAND,
+        verbindungen: [{ id: "V2", von: "EIGEN", nach: KASTEN.id, von_seite: "oben", wer: "ich" }],
+      },
+      () => "X",
+    );
+    expect(g).toEqual({
+      zurueck: [{ art: "brett_aendere", wer: "ich", id: "V2", felder: { von_seite: "oben" } }],
+    });
   });
 });
 
@@ -939,5 +967,48 @@ describe("Rückgängig über die Sitzung hinaus (WB1b)", () => {
     await werkzeug.zurueck("B2", schreiben);
     expect(schreiben).toHaveBeenCalledWith(weg("A"));
     expect(werkzeug.tiefe("B2")).toBe(0);
+  });
+
+  it("keeps the undo step on failed write and serializes concurrent Ctrl+Z", async () => {
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "A" }] });
+    await expect(werkzeug.zurueck("B", async () => Promise.reject("gesperrt"))).rejects.toBe("gesperrt");
+    expect(werkzeug.tiefe("B")).toBe(1);
+
+    let los!: () => void;
+    const geschrieben: unknown[] = [];
+    werkzeug.merke("B", { zurueck: [{ art: "brett_weg", wer: "ich", id: "B1" }, { art: "brett_weg", wer: "ich", id: "B2" }] });
+    const erster = werkzeug.zurueck("B", async (e) => {
+      geschrieben.push(e);
+      if (geschrieben.length === 1) await new Promise<void>((r) => (los = r));
+    });
+    await werkzeug.zurueck("B", async (e) => void geschrieben.push(e));
+    expect(geschrieben).toHaveLength(1);
+    los();
+    await erster;
+    expect(geschrieben.map((e) => (e as { id: string }).id)).toEqual(["B1", "B2"]);
+    expect(werkzeug.tiefe("B")).toBe(1);
+  });
+
+  it("gegenteilAlle deduplicates connections between tiles deleted together and maps both endpoint IDs", () => {
+    const s: BrettStand = {
+      id: "B",
+      titel: "T",
+      elemente: [
+        { art: "text", id: "A", text: "eins", wer: "ich", x: 0, y: 0 },
+        { art: "text", id: "B", text: "zwei", wer: "ich", x: 10, y: 0 },
+      ],
+      fremde: [],
+      verbindungen: [{ id: "V1", von: "A", nach: "B", wer: "ich" }],
+      schritte: [],
+      gemeldet: [],
+    };
+    let n = 0;
+    const g = gegenteilAlle(
+      [{ art: "brett_weg", wer: "ich", id: "A" }, { art: "brett_weg", wer: "ich", id: "B" }],
+      s,
+      () => `N${++n}`,
+    )!;
+    expect(g.zurueck.map((e) => e.art)).toEqual(["brett_lege", "brett_lege", "brett_verbinde"]);
+    expect(g.zurueck[2]).toMatchObject({ art: "brett_verbinde", von: "N1", nach: "N2" });
   });
 });

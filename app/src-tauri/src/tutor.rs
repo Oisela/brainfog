@@ -80,10 +80,6 @@ pub struct TutorState {
     /// The running `claude` of the subscription engine and its session.
     #[cfg(feature = "abo-motor")]
     pub(crate) abo: std::sync::Arc<crate::abo_motor::AboState>,
-    /// The same for the builds of the role „bauen“ (KW6): the tutor stays free while one runs, and
-    /// a new question must not end the `claude` that builds.
-    #[cfg(feature = "abo-motor")]
-    pub(crate) bau_abo: std::sync::Arc<crate::abo_motor::AboState>,
 }
 
 impl TutorState {
@@ -167,13 +163,14 @@ pub(crate) fn test_vault_offen() {
 pub(crate) fn dienst() -> &'static str {
     dienst_fuer(
         TESTLAUF.load(Ordering::SeqCst),
-        std::env::var_os(crate::sicherung::DATEN_VARIABLE).is_some(),
+        std::env::var_os(crate::sicherung::DATEN_VARIABLE).is_some_and(|v| !v.is_empty()),
+        cfg!(debug_assertions),
     )
 }
 
-/// A test vault or an own app data folder (`LERN_APP_DATEN`) is a test run.
-fn dienst_fuer(test_vault: bool, eigene_daten: bool) -> &'static str {
-    if test_vault || eigene_daten {
+/// A test vault, a non-empty app data folder (`LERN_APP_DATEN`), or a debug build is a test run.
+fn dienst_fuer(test_vault: bool, eigene_daten: bool, debug_build: bool) -> &'static str {
+    if test_vault || eigene_daten || debug_build {
         DIENST_TEST
     } else {
         DIENST
@@ -247,8 +244,13 @@ impl KeyringSession {
                 self.blocked.remove(service);
                 self.unlocked.insert(service);
                 self.known.insert(name.clone(), key.is_some());
-                if let Some(k) = &key {
-                    self.keys.insert(name, k.clone());
+                match &key {
+                    Some(k) => {
+                        self.keys.insert(name, k.clone());
+                    }
+                    None => {
+                        self.keys.remove(&name);
+                    }
                 }
                 Ok(key)
             }
@@ -257,6 +259,7 @@ impl KeyringSession {
                     self.blocked.insert(service);
                 }
                 self.known.remove(&name);
+                self.keys.remove(&name);
                 Err(KEY_UNREADABLE.into())
             }
         }
@@ -292,15 +295,14 @@ impl KeyringSession {
         account: &str,
         entry: impl FnOnce() -> Result<keyring::Entry, String>,
     ) -> Result<(), String> {
-        if self.blocked.contains(service) {
-            return Err(KEY_UNREADABLE.into());
-        }
         let result = entry().and_then(|entry| match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(schluesselbund(error)),
         });
         let name = (service, account.to_owned());
         if result.is_ok() {
+            self.blocked.remove(service);
+            self.unlocked.insert(service);
             self.known.insert(name.clone(), false);
             self.keys.remove(&name);
         } else if !self.unlocked.contains(service) {
@@ -1153,10 +1155,13 @@ mod tests {
 
     #[test]
     fn only_a_test_run_is_kept_off_the_real_keychain_entry() {
-        assert_eq!(dienst_fuer(false, false), DIENST);
-        assert_eq!(dienst_fuer(true, false), DIENST_TEST);
-        assert_eq!(dienst_fuer(false, true), DIENST_TEST);
-        assert_eq!(dienst_fuer(true, true), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, false, false), DIENST);
+        assert_eq!(dienst_fuer(true, false, false), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, true, false), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, false, true), DIENST_TEST);
+        assert_eq!(dienst_fuer(true, true, true), DIENST_TEST);
+        // Debug builds (including `cargo test` and `cargo tauri dev`) never touch the real keychain.
+        assert_eq!(dienst(), DIENST_TEST);
     }
 
     /// The accident of 11. 11. 2026: a test run replaced the real key with a fake one.

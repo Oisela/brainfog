@@ -64,7 +64,11 @@ pub(super) fn formeln_sammeln(aufruf: &mut Map<String, Value>) {
     let mut i = 0;
     while i < elemente.len() {
         let mut j = i + 1;
-        while ist_formel(&elemente[i]) && j < elemente.len() && folgt(j, &elemente[j]) {
+        while ist_formel(&elemente[i])
+            && !genannt.contains(&(i + 1))
+            && j < elemente.len()
+            && folgt(j, &elemente[j])
+        {
             j += 1;
         }
         if j - i < 2 {

@@ -174,6 +174,8 @@ pub struct BrettOption {
 
 /// A PDF cut-out of a task statement embedded at the top of its solution sheet tile (NO9c).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AufgabeAusschnitt.ts"))]
 pub struct AufgabeAusschnitt {
     pub quelle: String,
     pub seite: u32,
@@ -278,23 +280,22 @@ pub enum Form {
         #[serde(flatten)]
         rahmen: Rahmen,
     },
-    // The other new forms join the TypeScript union once the app draws them.
     /// A whole PDF of a Datei-Vault in a viewer (0.8.9): `ziel` is its fixed ID.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Pdf {
         ziel: String,
         /// The page it opens at (NO9: the script's place beside the exercise); without, page 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         seite: Option<u32>,
         /// A sentence on that page the app frames (NA1: the paragraph the tutor means).
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         markiere: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
     /// Another board, shown small (0.8.9): `ziel` is its ID. Never the board itself, not even
     /// over other boards.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Brett {
         ziel: String,
         #[serde(flatten)]
@@ -304,14 +305,16 @@ pub enum Form {
     /// `loesungsblaetter/`, the tile only holds the place. NO9c: one tile per task carries its
     /// task number (`aufgabe`), heading (`titel`), statement (`angabe`) and PDF cut-outs
     /// (`ausschnitte`) directly on top of the sheet.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Loesungsblatt {
         ziel: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         aufgabe: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         angabe: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ausschnitte: Vec<AufgabeAusschnitt>,
@@ -319,8 +322,8 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// A frame with a title (0.8.9). Which tiles belong to it the app sees from where they lie.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Gruppe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
         #[serde(flatten)]
@@ -1351,17 +1354,37 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         } if laenge("markiere", t, 1, MAX_TEXT).is_err() => laenge("markiere", t, 1, MAX_TEXT)?,
         Form::Loesungsblatt {
             ziel,
+            aufgabe,
+            titel,
+            angabe,
             ausschnitte,
             rahmen: r,
-            ..
         } => {
             rahmen(r)?;
             if ziel.parse::<Id>().is_err() {
                 return Err(format!("`ziel` „{ziel}“ ist keine ID (ULID)."));
             }
+            if let Some(t) = aufgabe {
+                laenge("aufgabe", t, 0, MAX_KASTEN_TITEL)?;
+            }
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_TITEL)?;
+            }
+            if let Some(t) = angabe {
+                laenge("angabe", t, 0, MAX_TEXT)?;
+            }
             for a in ausschnitte {
+                if a.quelle.parse::<Id>().is_err() && !crate::pdf::gueltige_quelle(&a.quelle) {
+                    return Err(format!(
+                        "`ausschnitte[].quelle` „{}“ ist weder die ID einer Quelle noch ein PDF-Pfad wie `Optik/Skript.pdf`.",
+                        a.quelle
+                    ));
+                }
                 if a.seite == 0 {
                     return Err("`ausschnitte[].seite` zählt ab 1.".into());
+                }
+                if !a.bereich.auf_seite() {
+                    return Err("`ausschnitte[].bereich` ist `{x, y, b, h}` in Anteilen der Seite von links oben (0 bis 1), `b` und `h` größer als 0, ganz auf der Seite.".into());
                 }
             }
         }
@@ -1850,11 +1873,12 @@ fn fertig(vault: &Vault, mut st: BrettStand) -> Result<BrettStand> {
 /// with its connections, and `gemeldet` says so. Writing one is refused; this is for one that got
 /// into the log anyway (by hand, from Git, or before the exam was kept back).
 fn verdeckte_weg(vault: &Vault, st: &mut BrettStand) -> Result<()> {
-    if !st
-        .elemente
-        .iter()
-        .any(|l| matches!(l.element["art"].as_str(), Some("ausschnitt" | "pdf")))
-    {
+    if !st.elemente.iter().any(|l| {
+        matches!(
+            l.element["art"].as_str(),
+            Some("ausschnitt" | "pdf" | "loesungsblatt")
+        )
+    }) {
         return Ok(());
     }
     let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
@@ -1879,16 +1903,21 @@ fn verdeckte_weg(vault: &Vault, st: &mut BrettStand) -> Result<()> {
     Ok(())
 }
 
-/// The PDF of an `ausschnitt`: its `quelle` if that is a path, the `datei` of the source if it is
-/// the ID of one, `None` if there is no such source.
-fn ausschnitt_datei(vault: &Vault, el: &Map<String, Value>) -> Result<Option<String>> {
-    let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+/// The PDF of a `quelle`: the path itself, or the `datei` of a source object if it is an ID.
+fn quelle_datei(vault: &Vault, quelle: &str) -> Result<Option<String>> {
     match quelle.parse::<Id>() {
         Err(_) => Ok(Some(quelle.to_string())),
         Ok(id) => Ok(objekte::find(vault, id)?
             .filter(|o| o.doc.get_str("typ") == Some("quelle"))
             .and_then(|o| frontmatter::text(&o.doc, "datei"))),
     }
+}
+
+/// The PDF of an `ausschnitt`: its `quelle` if that is a path, the `datei` of the source if it is
+/// the ID of one, `None` if there is no such source.
+fn ausschnitt_datei(vault: &Vault, el: &Map<String, Value>) -> Result<Option<String>> {
+    let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+    quelle_datei(vault, quelle)
 }
 
 /// The PDF an `ausschnitt` shows, for the app (the `datei` of a source ID, a path as it is).
@@ -1929,10 +1958,29 @@ fn ausschnitt_verdeckt(
     verdeckt: &BTreeSet<String>,
     el: &Map<String, Value>,
 ) -> Result<bool> {
-    if el.get("art").and_then(Value::as_str) != Some("ausschnitt") || verdeckt.is_empty() {
+    if verdeckt.is_empty() {
         return Ok(false);
     }
-    Ok(ausschnitt_datei(vault, el)?.is_some_and(|d| steuerung::pdf_verdeckt(verdeckt, &d)))
+    match el.get("art").and_then(Value::as_str) {
+        Some("ausschnitt") => {
+            Ok(ausschnitt_datei(vault, el)?.is_some_and(|d| steuerung::pdf_verdeckt(verdeckt, &d)))
+        }
+        Some("loesungsblatt") => {
+            let Some(liste) = el.get("ausschnitte").and_then(Value::as_array) else {
+                return Ok(false);
+            };
+            for a in liste {
+                let Some(q) = a.get("quelle").and_then(Value::as_str) else {
+                    continue;
+                };
+                if quelle_datei(vault, q)?.is_some_and(|d| steuerung::pdf_verdeckt(verdeckt, &d)) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The ID of an object of type `typ` that is in the vault.
@@ -2060,7 +2108,9 @@ fn ziel_fehler(
         let k = if ausschnitt { "quelle" } else { "ziel" };
         return Ok(Some(format!("`{k}` gibt es im Vault nicht.")));
     }
-    if ausschnitt && ausschnitt_verdeckt(vault, &steuerung::zurueckgehaltene_pdfs(vault)?, el)? {
+    if matches!(art, Some("ausschnitt" | "loesungsblatt"))
+        && ausschnitt_verdeckt(vault, &steuerung::zurueckgehaltene_pdfs(vault)?, el)?
+    {
         return Ok(Some(
             "Das PDF gehört zu einer zurückgehaltenen Prüfung und wird nicht gezeigt.".into(),
         ));

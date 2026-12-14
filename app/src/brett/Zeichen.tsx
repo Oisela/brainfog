@@ -230,8 +230,8 @@ const spitzeAuf = (k: Kiste): [number, number] => (k.b === 0 && k.h === 0 ? [k.x
 /**
  * The tutor's mouse (0.7, A2; UZ1; 0.8.34, E1): the one drawn pointer of the board. It points at
  * `stelle` only when a step points somewhere (`ruht` false); otherwise it rests out of the way,
- * below right of the tile the step talks about, for the text cursor explains a line (Alessio,
- * 11. 12.). An engine takes the lead for a moment (`fuehrung`): then it glides where the engine
+ * below right of the tile the step talks about, for the text cursor explains a line. An engine
+ * takes the lead for a moment (`fuehrung`): then it glides where the engine
  * says, carries what it drags and lights up places, and back once the engine lets go. It always
  * glides from where it was, never jumps. It comes `ab` ms after the place changed: while he
  * writes a line it is the text cursor of that line (`formel/Rechenzeile.tsx`), so the arrow waits

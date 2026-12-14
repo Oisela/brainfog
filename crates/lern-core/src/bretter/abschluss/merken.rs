@@ -288,6 +288,7 @@ pub fn entscheiden(
     e: &Entscheidung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Vec<String>> {
+    let _sperre = protokoll::sperre(vault)?;
     let Some(v) = vorschlag(vault, brett)? else {
         return Err(abgelehnt(
             "Zu dieser Lektion gibt es noch keinen Vorschlag.",
@@ -345,15 +346,25 @@ pub fn entscheiden(
         )));
     }
     let mut ids = Vec::new();
-    // shortcut: if a later card fails to write, the earlier ones stay without
-    // `wb_abschluss_entschieden` and a retry writes them again; upgrade when that shows up.
+    let mut geschrieben = Vec::new();
     for (id, pfad, doc) in gebaut {
-        crate::frontmatter::write(&pfad, &doc)?;
+        if let Err(err) = crate::frontmatter::write(&pfad, &doc) {
+            for p in &geschrieben {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(err);
+        }
+        geschrieben.push(pfad);
         ids.push(id.to_string());
     }
     let z = json!({"art": "wb_abschluss_entschieden", "brett": brett, "plan": v.plan,
                    "merken": e.merken, "karten": ids, "formeln": e.formeln});
-    protokoll::schreibe(vault, ereignis(z), jetzt)?;
+    if let Err(err) = protokoll::schreibe_gesperrt(vault, ereignis(z), jetzt) {
+        for p in &geschrieben {
+            let _ = std::fs::remove_file(p);
+        }
+        return Err(err);
+    }
     Ok(ids)
 }
 

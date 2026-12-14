@@ -142,6 +142,8 @@ pub struct DateienSortierplanParams {
         description = "Liste geplanter Verschiebungen/Umbenennungen. Wird nur geprüft und als offener Plan gespeichert, niemals direkt ausgeführt."
     )]
     pub zuege: Vec<SortierZugParam>,
+    #[schemars(description = "true: nur prüfen, keinen Plan speichern.")]
+    pub trocken: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -659,7 +661,9 @@ pub struct VorlesungLesenParams {
     pub vorlesung: String,
     #[schemars(description = "ID oder Kürzel des Fachs, wenn Titel oder Nummer mehrdeutig sind.")]
     pub fach: Option<String>,
-    #[schemars(description = "Titel eines Abschnitts (Abschnitte gibt es noch nicht).")]
+    #[schemars(
+        description = "Nummer oder Titel (Teil genügt) eines Abschnitts aus der Übersicht: Text dieses Abschnitts."
+    )]
     pub abschnitt: Option<String>,
     #[schemars(
         description = "ID oder Nummer eines Markers aus der Übersicht: Text zwei Minuten davor und danach."
@@ -1503,7 +1507,7 @@ impl LernServer {
 
     #[tool(
         name = "dateien_sortierplan_vorschlagen",
-        description = "Prüft geplante Verschiebungen/Umbenennungen im Datei-Vault (Ordner-Rechte `verschieben`/`ablegen`, Namenskollisionen, SHA-256-Duplikate) und legt das Ergebnis nur als offenen Sortierplan für die App ab. Verschiebt, benennt um und löscht niemals selbst Dateien auf der Platte — ausgeführt wird erst nach ausdrücklicher Bestätigung des Nutzers in der App.",
+        description = "Prüft geplante Verschiebungen/Umbenennungen im Datei-Vault (Ordner-Rechte `verschieben`/`ablegen`, Namenskollisionen, SHA-256-Duplikate) und legt das Ergebnis nur als offenen Sortierplan für die App ab. Verschiebt, benennt um und löscht niemals selbst Dateien auf der Platte — ausgeführt wird erst nach ausdrücklicher Bestätigung des Nutzers in der App. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         annotations(
             title = "Sortierplan vorschlagen",
             read_only_hint = false,
@@ -1514,8 +1518,10 @@ impl LernServer {
     )]
     async fn dateien_sortierplan_vorschlagen(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<DateienSortierplanParams>,
     ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
         let zuege: Vec<lern_core::sortieren::GeplanterZug> = p
             .zuege
             .into_iter()
@@ -1527,7 +1533,7 @@ impl LernServer {
                 begruendung: z.begruendung,
             })
             .collect();
-        self.run(move |w| w.dateien_sortierplan_vorschlagen(p.vault.as_deref(), &zuege))
+        self.run(move |w| w.dateien_sortierplan_vorschlagen(p.vault.as_deref(), &zuege, &wunsch))
             .await
     }
 
@@ -2981,7 +2987,7 @@ impl LernServer {
 
     #[tool(
         name = "vorlesung_lesen",
-        description = "Eine Vorlesung: Übersicht mit allen Markern, oder mit `marker` / `sekunde` der gesprochene Text zwei Minuten davor und danach (höchstens 6000 Zeichen). Nie die ganze Vorlesung lesen. Abschnitte gibt es noch nicht.",
+        description = "Eine Vorlesung: Übersicht mit allen Markern und Abschnitten, oder der gesprochene Text zu `abschnitt` (Nummer oder Titel) bzw. zwei Minuten vor und nach `marker` / `sekunde` (höchstens 6000 Zeichen). Nie die ganze Vorlesung lesen.",
         annotations(
             title = "Vorlesung lesen",
             read_only_hint = true,
@@ -3266,7 +3272,7 @@ impl LernServer {
 
     #[tool(
         name = "zeige_tafel",
-        description = "Bühne: eine Tafel, eine kleine HTML-Seite, die du jetzt baust; die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Für eine Formelreihe, Skizze oder einen Regler, wenn es keine Lektion und kein Applet gibt. Neu: `titel` mit `html` oder mit `vorlage` und `daten` (schneller und geprüft, wenn eine passt; Vorlagen mit Schema nennt `tafeln`), dazu `thema` und `knoten`. Wieder zeigen: nur `id`. Baust du an derselben Erklärung weiter, schreib sie fort statt neu: `id` mit `html` (ganz neu), `anhaengen` (HTML dahinter) oder `ersetze` (`alt` genau einmal wörtlich, `neu`), bei einer Vorlage mit neuen `daten`; die Tafel behält ihre ID, ältere Fassungen bleiben als Verlauf. KaTeX setzt `$…$`, `$$…$$`, `\\(…\\)` selbst, im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz, nichts nachladen (kein `<script src>`, `fetch`, `http(s)://`; Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`addEventListener` geht), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts gespeichert. Anlegen und Fortschreiben brauchen die Freigabe des Nutzers (`trocken: true` prüft nur), Zeigen nicht. Wirkt nur mit offener App auf demselben Rechner.",
+        description = "Schnelle Tafel oben rechts im Tutor für alles zwischendrin (Kurzfragen, Rückfragen, spontane Nebenrechnungen, Zwischenschritte, einzelne Formeln/Umformungen) statt Kacheln — eine kleine HTML-Seite, die du jetzt baust; die App zeigt sie sofort und behält sie im Vault (`tafeln/`). Für eine Formelreihe, Skizze oder einen Regler, wenn es keine Lektion und kein Applet gibt. Neu: `titel` mit `html` oder mit `vorlage` und `daten` (schneller und geprüft, wenn eine passt; Vorlagen mit Schema nennt `tafeln`), dazu `thema` und `knoten`. Wieder zeigen: nur `id`. Baust du an derselben Erklärung weiter, schreib sie fort statt neu: `id` mit `html` (ganz neu), `anhaengen` (HTML dahinter) oder `ersetze` (`alt` genau einmal wörtlich, `neu`), bei einer Vorlage mit neuen `daten`; die Tafel behält ihre ID, ältere Fassungen bleiben als Verlauf. KaTeX setzt `$…$`, `$$…$$`, `\\(…\\)` selbst, im Skript `katex.render(tex, el)`, `renderMathInElement(el)` oder `Kit.formel(el, tex)`; Farben `var(--ink)`, `var(--paper)`, `var(--sheet)`, `var(--muted)`, `var(--accent)`, `var(--rule)`, `<html data-theme>` ist `hell` oder `dunkel`. Grenzen: kein Netz, nichts nachladen (kein `<script src>`, `fetch`, `http(s)://`; Bilder nur als `data:` oder inline-SVG), keine Inline-Handler (`addEventListener` geht), höchstens 512 KB; ein Verstoß wird mit Grund abgelehnt, nichts gespeichert. Anlegen und Fortschreiben brauchen die Freigabe des Nutzers (`trocken: true` prüft nur), Zeigen nicht. Wirkt nur mit offener App auf demselben Rechner.",
         annotations(
             title = "Tafel zeigen",
             read_only_hint = false,
@@ -4112,7 +4118,7 @@ mod tests {
 
     /// TE6: every tool the guide of the code names (`tutor_anleitung`, with every kind of
     /// session) is in the set `lernen`, or the tutor of the app would reach for nothing. The
-    /// vault's own texts are Alessio's and not read here; the example vault has none.
+    /// vault's own texts belong to the user and are not read here; the example vault has none.
     #[test]
     fn every_tool_the_tutor_guide_names_is_in_the_learning_set() {
         let (_dir, w) = crate::testhilfe::beispiel();

@@ -51,6 +51,7 @@ function Vorschlag({
   const [aussage, setAussage] = useState(k.aussage);
   const [text, setText] = useState(k.text);
   const offen = k.offen.length > 0;
+  const kannBestaetigen = !offen && !beschaeftigt && aussage.trim().length > 0;
   const kopf = [k.art ? ARTEN[k.art] ?? k.art : null, ...k.themen.map((t) => t.titel), k.quelle && `von ${k.quelle}`];
 
   return (
@@ -65,14 +66,14 @@ function Vorschlag({
         titel="Kernaussage, in deinen Worten"
         wert={aussage}
         onWert={setAussage}
-        onAbschicken={() => !offen && onBestaetigen(aussage, text, false)}
+        onAbschicken={() => kannBestaetigen && onBestaetigen(aussage, text, false)}
         deaktiviert={beschaeftigt}
       />
       <Denkfeld
         titel="Formel und Text, darf leer sein"
         wert={text}
         onWert={setText}
-        onAbschicken={() => !offen && onBestaetigen(aussage, text, false)}
+        onAbschicken={() => kannBestaetigen && onBestaetigen(aussage, text, false)}
         deaktiviert={beschaeftigt}
       />
       {k.gueltig_wenn && (
@@ -92,7 +93,7 @@ function Vorschlag({
       )}
       <div className="wiederholen-knoepfe">
         {!offen && (
-          <button className="primaer" disabled={beschaeftigt || !aussage.trim()} onClick={() => onBestaetigen(aussage, text, false)}>
+          <button className="primaer" disabled={!kannBestaetigen} onClick={() => onBestaetigen(aussage, text, false)}>
             Bestätigen <kbd>Strg+Enter</kbd>
           </button>
         )}
@@ -130,8 +131,22 @@ export function Eingang({ api = tauriEingangApi }: Props) {
   }, [api]);
 
   useEffect(() => {
-    laden().catch((e) => setFehler(String(e)));
-  }, [laden, vault.root]);
+    let aktiv = true;
+    setStand(null);
+    setSchritt(null);
+    setFehler(null);
+    api.stand().then(
+      (s) => {
+        if (!aktiv) return;
+        setStand(s);
+        setOffenId((id) => (s.vorschlaege.some((k) => k.id === id) ? id : s.vorschlaege[0]?.id ?? null));
+      },
+      (e) => aktiv && setFehler(String(e)),
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [api, vault.root]);
 
   async function tu(schrittTun: () => Promise<Schritt | null>) {
     if (beschaeftigt) return;

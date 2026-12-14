@@ -306,7 +306,23 @@ impl GitSync {
         }
         Ok(name)
     }
+
+    /// Keeps at most `behalten` newest `snapshot/*` tags so `.git/refs/tags` stays bounded.
+    fn snapshot_tags_rotieren(&self, behalten: usize) -> Result<()> {
+        let liste = self.ok(&["tag", "--list", "snapshot/*", "--sort=version:refname"])?;
+        let tags: Vec<&str> = liste.lines().filter(|l| !l.is_empty()).collect();
+        if tags.len() <= behalten {
+            return Ok(());
+        }
+        let mut args = vec!["tag", "-d"];
+        args.extend_from_slice(&tags[..tags.len() - behalten]);
+        self.ok(&args)?;
+        Ok(())
+    }
 }
+
+/// Number of `snapshot/*` pull tags kept locally before older ones are rotated away.
+const MAX_SNAPSHOT_TAGS: usize = 30;
 
 /// What the app shows about sync, without touching the network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -426,6 +442,20 @@ fn sync_jetzt_warten(
         ));
     }
     let _sperre = sync_sperre(root, warten)?;
+    // Same lock order as backup::wiederherstellen (`sync_sperre` -> `bruecke`) so commit/pull
+    // never interleave with multi-file vault writes; dropped before the network push.
+    let bruecke = if root.join("vault.json").is_file() {
+        Some(
+            crate::bruecke::sperre_an(&crate::bruecke::sperr_pfad(root), warten).map_err(|e| {
+                match e {
+                    Error::Rejected(_) => Error::Git(SYNC_LAEUFT.into()),
+                    other => other,
+                }
+            })?,
+        )
+    } else {
+        None
+    };
     if git.merge_in_progress()? {
         let offen: Vec<String> = git
             .conflicts()?
@@ -450,6 +480,7 @@ fn sync_jetzt_warten(
     sichere_merge_regel(root)?;
     let committet = git.commit_all(nachricht)?;
     let geholt = git.pull()?;
+    drop(bruecke);
     let hochgeladen = !matches!(geholt, PullOutcome::Conflicts(_));
     if hochgeladen {
         git.push()?;
@@ -959,6 +990,7 @@ impl Sync for GitSync {
         }
         let tag = self.snapshot_tag()?;
         self.ok(&["tag", &tag])?;
+        self.snapshot_tags_rotieren(MAX_SNAPSHOT_TAGS)?;
         // A folder renamed on one device takes along what the other just put into it. Without
         // this, git calls that a conflict, and one new note holds up the whole sync.
         let (merged, out) = self.run(&[
@@ -1770,6 +1802,35 @@ mod tests {
         assert_eq!(st.branch, "main");
         assert_eq!(st.changed, vec!["neu.md".to_string()]);
         assert_eq!((st.ahead, st.behind), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn snapshot_tag_rotation_keeps_newest_and_leaves_other_tags() {
+        let (_tmp, a, _b) = setup();
+        let s = GitSync::new(&a);
+        for tag in [
+            "v1.0.0",
+            "snapshot/2026-01-01T00-00-00Z",
+            "snapshot/2026-01-01T00-00-00Z-2",
+            "snapshot/2026-01-01T00-00-00Z-10",
+            "snapshot/2026-01-02T00-00-00Z",
+            "snapshot/2026-01-03T00-00-00Z",
+        ] {
+            git(&a, &["tag", tag]);
+        }
+
+        s.snapshot_tags_rotieren(3).unwrap();
+
+        let verbleibend: Vec<String> = snapshot_tags(&a).lines().map(ToString::to_string).collect();
+        assert_eq!(
+            verbleibend,
+            vec![
+                "snapshot/2026-01-01T00-00-00Z-10",
+                "snapshot/2026-01-02T00-00-00Z",
+                "snapshot/2026-01-03T00-00-00Z",
+            ]
+        );
+        assert!(s.tag_exists("v1.0.0").unwrap());
     }
 }
 

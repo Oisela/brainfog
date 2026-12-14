@@ -34,6 +34,7 @@ import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
 import { leiste } from "../../sprache/LeisteKnoepfe";
+import { liveModus } from "../../sprache/live";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
@@ -305,6 +306,18 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     zuNeu((n) => n + 1);
   };
   // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
+  const vorlesenAktiv = useSyncExternalStore(
+    leiste.abonniere,
+    () => leiste.zustand().vorlesen,
+    () => leiste.zustand().vorlesen,
+  );
+  const liveAktiv = useSyncExternalStore(
+    liveModus.abonniere,
+    () => liveModus.zustand().an,
+    () => liveModus.zustand().an,
+  );
+  const vorlesenAn = vorlesenAktiv || liveAktiv;
+  const lektionVorlesen = ansicht === "tutor" && strukturStand.modus === "lektion" && vorlesenAn;
   const [, neuLesen] = useState(0);
   useEffect(() => {
     const syncEvent = () => neuLesen((n) => n + 1);
@@ -316,11 +329,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const breiteSync = lies("lern.hansSpalteBreite.sync") === "ja";
   // Hans can be switched off in the gear.
   const mitHans = lies("lern.hansZeigen") === "ja";
-  const platzKey = `${TUTOR_SEITE_KEY}.${ueberall ? "alle" : ansicht}`;
+  // Lektion + Vorlesen AN defaults to full-width lesson with compact bottom bar (#2026);
+  // Vorlesen AUS (reading mode) and Übung keep the right side column.
+  const platzKey = lektionVorlesen
+    ? `${TUTOR_SEITE_KEY}.lektionVorlesen`
+    : `${TUTOR_SEITE_KEY}.${ueberall ? "alle" : ansicht}`;
   const gemerkt = lies(platzKey);
   // The key only goes between the middle and the side; which side is set once in the gear (3. 12.).
   const welcheSeite: Stellung = lies(`${TUTOR_SEITE_KEY}.seite`) === "links" ? "links" : "rechts";
-  const amRand = gemerkt !== "unten";
+  const amRand = lektionVorlesen ? gemerkt === "seite" : gemerkt !== "unten";
   const stellung: Stellung = amRand ? welcheSeite : "unten";
   const naechste: Stellung = amRand ? "unten" : welcheSeite;
   const seite = stellung !== "unten";
@@ -330,9 +347,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   // As a column he drags its inner edge: screens differ.
   const spalte = seite && !dateienSpalteZu;
   useEffect(() => {
-    if (!kachelStand.offen) return;
+    if (!kachelStand.offen || (lektionVorlesen && !amRand)) return;
     let geaendert = false;
-    if (lies(zuKey) === "1") {
+    if (spalteZu) {
       schreib(zuKey, "0");
       geaendert = true;
     }
@@ -344,7 +361,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       zuNeu((n) => n + 1);
       neuLesen((n) => n + 1);
     }
-  }, [kachelStand.offen, platzKey, zuKey]);
+  }, [kachelStand.offen, lektionVorlesen, amRand, platzKey, zuKey, spalteZu]);
   const schmal = window.innerWidth <= 1000;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
     key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
@@ -360,11 +377,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     proPx: () => (linksRef.current ? -1 : 1),
   });
   useEffect(() => {
-    if (!spalte) return;
+    if (!spalte || belegt) return;
     const ds = document.documentElement;
     ds.style.setProperty("--hans-spalte", `${spaltenBreite}px`);
     return () => void ds.style.removeProperty("--hans-spalte");
-  }, [spalte, spaltenBreite]);
+  }, [spalte, spaltenBreite, belegt]);
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const zahnradId = useId();
   const feld = useRef<HTMLTextAreaElement>(null);
@@ -388,6 +405,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       datei: offeneDatei(),
       stift,
       tafel_offen: hansKachelBus.standFuer(ansicht).offen,
+      vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
       ...(struktur ? { struktur } : {}),
     };
   };
@@ -416,14 +434,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (letzteTafelAntwort.current === key) return;
     letzteTafelAntwort.current = key;
     const aktion = tafelAktionAusAntwort(trenneWerkzeuge(letzte.antwort).text);
-    if (aktion === "oeffnen" && spalte) hansKachelBus.oeffne(undefined, { kontext: ansicht });
+    if (aktion === "oeffnen" && (spalte || lektionVorlesen)) hansKachelBus.oeffne(undefined, { kontext: ansicht });
     else if (aktion === "schliessen") hansKachelBus.schliesse(ansicht);
-  }, [laeuft, verlauf.length, letzte, spalte, ansicht]);
+  }, [laeuft, verlauf.length, letzte, spalte, lektionVorlesen, ansicht]);
   // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) while StrukturArbeitsflaeche or Dateien is active.
   const letzteReiterTafel = useRef(tafelReiter.stand().tafeln.at(-1) ?? null);
   useEffect(() => {
     const erlaubt = (ansicht === "tutor" && strukturStand.modus !== null) || ansicht === "dateien";
-    if (!spalte || !erlaubt) return;
+    if ((!spalte && !lektionVorlesen) || !erlaubt) return;
     let aktiv = true;
     const verarbeite = () => {
       const neu = tafelReiter.stand().tafeln.at(-1) ?? null;
@@ -448,7 +466,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
     verarbeite();
     return tafelReiter.abonniere(verarbeite);
-  }, [spalte, ansicht, strukturStand.modus]);
+  }, [spalte, lektionVorlesen, ansicht, strukturStand.modus]);
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
@@ -523,8 +541,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();
@@ -532,7 +550,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
   }
   function sendeFrei(text: string, kennung?: string) {
-    if (ref.current.dateienSpalteZu) klappeSpalte(false);
+    if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
     if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
     const k = ref.current.kontext(stift?.daten ?? null);
@@ -549,7 +567,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       void sendeFrei(frageAusAuswahl(a.aktion, a.text));
     });
     const ohneVorlagen = hoereVorlagen((text, kennung) => {
-      if (ref.current.dateienSpalteZu) klappeSpalte(false);
+      if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
       vorlage.current = kennung ? { text, kennung } : null;
       flushSync(() => setEingabe(text));
       feld.current?.focus();
@@ -574,7 +592,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       }
       if (istTutorTaste(e)) {
         e.preventDefault();
-        if (ref.current.dateienSpalteZu) klappeSpalte(false);
+        if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
         feld.current?.focus();
         return;
       }
@@ -582,6 +600,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istTextfeld(e.target) && !obersterDialog()) {
         e.preventDefault();
         flushSync(() => {
+          if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
           setEingabe("/");
           setWahl(0);
         });
@@ -661,14 +680,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     }
   }
 
-  async function schicke() {
-    if (gewaehlt >= 0) {
+  async function schicke(direkt?: string) {
+    if (direkt === undefined && gewaehlt >= 0) {
       if (liste[gewaehlt]?.handlung) fuehreAus(liste[gewaehlt]);
       return;
     }
-    const t = eingabe;
-    // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3).
-    if (!t.trim() && !neueStriche) return chat.zustand().weiter?.los();
+    const t = direkt ?? eingabe;
+    // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3); dictation never triggers Weiter (#2006).
+    if (!t.trim() && !neueStriche) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
     unterbrichWiedergabe();
     setEingabe("");
     window.clearTimeout(antwortTimer.current);
@@ -939,13 +958,19 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {t("Antwort zeigen", "Show reply")}
               </button>
             )}
-            {spalte && !zeigeKarte && (
+            {(spalte || lektionVorlesen) && !zeigeKarte && (
               <button
                 type="button"
-                className="hans-kachel-knopf"
-                aria-pressed={false}
-                title={t("Tafel über dem Tutor-Chat einblenden", "Show board above tutor chat")}
-                onClick={() => hansKachelBus.oeffne(undefined, { kontext: ansicht })}
+                className={`hans-kachel-knopf${kachelStand.offen ? " aktiv" : ""}`}
+                aria-pressed={kachelStand.offen}
+                title={
+                  kachelStand.offen
+                    ? t("Tafel ausblenden", "Hide board")
+                    : lektionVorlesen
+                      ? t("Tafel unter der aktiven Kachel einblenden", "Show board below active tile")
+                      : t("Tafel über dem Tutor-Chat einblenden", "Show board above tutor chat")
+                }
+                onClick={() => hansKachelBus.umschalten(ansicht)}
               >
                 {t("Tafel", "Board")}
               </button>
@@ -1056,7 +1081,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             <div className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}`}>
               <BlattKnopf steuerung={freiSteuerung} aus={!bereit || freiSteuerung.laeuft()} />
               {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
-              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={() => feld.current?.form?.requestSubmit()} />
+              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={(text) => void schicke(text)} />
               <Steckplatz platz="links" ansicht={ansicht} />
               <textarea
                 ref={feld}
@@ -1126,6 +1151,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 )}
                 onClick={() => {
                   schreib(platzKey, naechste === "unten" ? "unten" : "seite");
+                  window.dispatchEvent(new Event("brainfog:tutor-platz"));
                   neuLesen((n) => n + 1);
                 }}
               >

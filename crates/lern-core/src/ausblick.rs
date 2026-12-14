@@ -363,8 +363,15 @@ fn grund(t: Option<&AusblickThema>, von: u32) -> String {
 
 /// Points of each topic: integers that add up to `max`, each at least 1, by largest remainder.
 fn verteilen(anteile: &[f64], max: u32) -> Vec<u32> {
+    if anteile.is_empty() {
+        return Vec::new();
+    }
     let summe: f64 = anteile.iter().sum();
-    let genau: Vec<f64> = anteile.iter().map(|a| a / summe * f64::from(max)).collect();
+    let genau: Vec<f64> = if summe > 0.0 {
+        anteile.iter().map(|a| a / summe * f64::from(max)).collect()
+    } else {
+        vec![f64::from(max) / anteile.len() as f64; anteile.len()]
+    };
     let mut punkte: Vec<u32> = genau.iter().map(|g| (g.floor() as u32).max(1)).collect();
     let mut plaetze: Vec<usize> = (0..punkte.len()).collect();
     plaetze.sort_by(|a, b| {
@@ -402,41 +409,43 @@ pub fn plan(
     if teile == 0 {
         return None;
     }
-    let gewaehlt: Vec<(String, String, f64, String)> = match ausblick {
-        Some(a) => {
-            let gewichtet = a.themen.iter().filter(|t| t.gewicht > 0.0).count();
-            let vorn = gewichtet.min(teile - 1);
-            let rest = &a.themen[vorn..];
-            let mut wahl: Vec<&AusblickThema> = a.themen[..vorn].iter().collect();
-            wahl.extend(
-                rest.iter()
-                    .cycle()
-                    .skip(ziehung % rest.len().max(1))
-                    .take(teile - vorn),
-            );
-            let summe: f64 = wahl.iter().map(|t| t.gewicht).sum();
-            let gleich = if a.unsicher { 0.4 } else { 0.15 };
-            let n = teile as f64;
-            wahl.into_iter()
-                .map(|t| {
-                    let anteil = if summe > 0.0 { t.gewicht / summe } else { 0.0 };
-                    (
-                        t.thema.clone(),
-                        t.titel.clone(),
-                        (1.0 - gleich) * anteil + gleich / n,
-                        grund(Some(t), a.pruefungen),
-                    )
-                })
-                .collect()
-        }
-        None => themen
-            .iter()
-            .cycle()
-            .skip(ziehung * teile % themen.len())
-            .take(teile)
-            .map(|t| (t.id.clone(), t.titel.clone(), 1.0, grund(None, 0)))
-            .collect(),
-    };
+    let gewaehlt: Vec<(String, String, f64, String)> =
+        match ausblick.filter(|a| !a.themen.is_empty()) {
+            Some(a) => {
+                let teile = teile.min(a.themen.len());
+                let gewichtet = a.themen.iter().filter(|t| t.gewicht > 0.0).count();
+                let vorn = gewichtet.min(teile - 1);
+                let rest = &a.themen[vorn..];
+                let mut wahl: Vec<&AusblickThema> = a.themen[..vorn].iter().collect();
+                wahl.extend(
+                    rest.iter()
+                        .cycle()
+                        .skip(ziehung % rest.len().max(1))
+                        .take(teile - vorn),
+                );
+                let summe: f64 = wahl.iter().map(|t| t.gewicht).sum();
+                let gleich = if a.unsicher { 0.4 } else { 0.15 };
+                let n = teile as f64;
+                wahl.into_iter()
+                    .map(|t| {
+                        let anteil = if summe > 0.0 { t.gewicht / summe } else { 0.0 };
+                        (
+                            t.thema.clone(),
+                            t.titel.clone(),
+                            (1.0 - gleich) * anteil + gleich / n,
+                            grund(Some(t), a.pruefungen),
+                        )
+                    })
+                    .collect()
+            }
+            None => themen
+                .iter()
+                .cycle()
+                .skip(ziehung * teile % themen.len())
+                .take(teile)
+                .map(|t| (t.id.clone(), t.titel.clone(), 1.0, grund(None, 0)))
+                .collect(),
+        };
     let anteile: Vec<f64> = gewaehlt.iter().map(|g| g.2).collect();
     let punkte = verteilen(&anteile, max);
     Some(ProbePlan {
@@ -497,7 +506,13 @@ pub fn lage_mit(
 ) -> Result<Lage> {
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
-    let (pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    let (mut pruefungen, _) = altpruefung::lade_fach(&dir)?;
+    if pruefungen.iter().any(|p| p.unberuehrt) {
+        let zurueck = crate::steuerung::zurueckgehaltene_pruefungen(vault)?;
+        for p in &mut pruefungen {
+            p.unberuehrt = zurueck.contains(&p.id);
+        }
+    }
     let doc = frontmatter::read(&dir.join("fach.md"))?;
     let massstab = Massstab::aus_fach(&doc, heute);
     let themen = uebersicht::faecher(vault, heute)?
@@ -821,5 +836,74 @@ mod tests {
         p.dauer_min = Some(120);
         let ki = pruefung("ki_probe", None, &[("A", 500.0)], false);
         assert_eq!(vorgabe(&[p, ki]), (120, 40));
+    }
+
+    #[test]
+    fn handed_in_mock_exam_unlocks_ausblick_and_abdeckung() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap();
+        let thema = objekte::create(&v, Typ::Thema, "Linsen", Some(fach_id))
+            .unwrap()
+            .id()
+            .unwrap();
+        let pruef_dir = fach.path.parent().unwrap().join("pruefungen");
+        std::fs::create_dir_all(&pruef_dir).unwrap();
+        let p_id = Id::new();
+        std::fs::write(
+            pruef_dir.join(format!("{p_id}-klausur.md")),
+            format!(
+                "---\nid: {p_id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\ndatum: 2025-06-01\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  themen: [{thema}]\n---\n"
+            ),
+        )
+        .unwrap();
+        let heute = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        assert!(lage(&v, &fach_id.to_string(), heute, None)
+            .unwrap()
+            .ausblick
+            .is_none());
+        assert_eq!(
+            crate::abdeckung::abdeckung(&v, &fach_id.to_string(), heute)
+                .unwrap()
+                .pruefungen,
+            0
+        );
+
+        let probe = Id::new().to_string();
+        for ev in [
+            serde_json::json!({"art": "probe_start", "probe": probe, "pruefung": p_id.to_string(), "limit_min": 60, "t": "2026-01-01T10:00:00+01:00"}),
+            serde_json::json!({"art": "probe_abgabe", "probe": probe, "t": "2026-01-01T11:00:00+01:00"}),
+        ] {
+            crate::log::append(&v.path("sitzungen"), "pc", ev.as_object().cloned().unwrap())
+                .unwrap();
+        }
+        let danach = lage(&v, &fach_id.to_string(), heute, None)
+            .unwrap()
+            .ausblick
+            .unwrap();
+        assert_eq!(danach.pruefungen, 1);
+        assert_eq!(
+            crate::abdeckung::abdeckung(&v, &fach_id.to_string(), heute)
+                .unwrap()
+                .pruefungen,
+            1
+        );
+    }
+
+    #[test]
+    fn plan_handles_ausblick_with_empty_topics_without_panicking() {
+        let themen = vec![thema("A"), thema("B"), thema("C")];
+        let leer = Ausblick {
+            unsicher: true,
+            hinweis: String::new(),
+            pruefungen: 0,
+            uebungen: 0,
+            ohne_thema: 0,
+            themen: Vec::new(),
+        };
+        let p = plan(Some(&leer), &themen, 90, 90, 0).unwrap();
+        assert_eq!(p.themen.iter().map(|t| t.punkte).sum::<u32>(), 90);
     }
 }

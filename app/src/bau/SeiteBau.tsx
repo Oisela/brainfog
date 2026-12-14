@@ -103,9 +103,19 @@ function LaeuferZeile({ l }: { l: BauLaeufer }) {
   );
 }
 
+function sichereHttpUrl(roh: string | null | undefined): string | null {
+  if (!roh) return null;
+  try {
+    const u = new URL(roh);
+    return u.protocol === "https:" || u.protocol === "http:" ? roh : null;
+  } catch {
+    return null;
+  }
+}
+
 function PrZeile({ pr, jetzt }: { pr: Partial<BauPr> & Partial<BauGebaut>; jetzt?: Date }) {
   const titel = pr.titel || "ohne Titel";
-  const url = pr.url;
+  const url = sichereHttpUrl(pr.url);
   const [fehler, setFehler] = useState<string | null>(null);
   return (
     <li className="mein-feedback">

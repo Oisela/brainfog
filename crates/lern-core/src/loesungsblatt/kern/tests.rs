@@ -343,9 +343,15 @@ fn diverging_replacements_from_two_devices_never_go_back_to_an_older_version() {
 
 /// 7. 12.: what is given is open from the start, even if the preparation covered it.
 #[test]
-fn given_lines_are_never_covered() {
+fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
     let (_d, v) = vault();
     let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap();
+    let mut mit_skript = formel("$H = \\hbar\\omega(n + 1/2)$", Herkunft::Vorbereitet);
+    mit_skript.skript = Some(Skript {
+        quelle: "Optik/Skript.pdf".into(),
+        seite: 12,
+    });
+    let skript_id = Id::new();
     let b = anlegen_vorbereitet(
         &v,
         "Blatt 5",
@@ -359,17 +365,31 @@ fn given_lines_are_never_covered() {
             aufgabe: Some("1".into()),
             teil: None,
             titel: None,
-            zeilen: vec![Zeile {
-                id: Id::new(),
-                fassung: formel("$d = 1$", Herkunft::Vorbereitet),
-                vorher: Vec::new(),
-                schicht: Some(Schicht::Ansatz),
-                verdeckt: true,
-            }],
+            zeilen: vec![
+                Zeile {
+                    id: Id::new(),
+                    fassung: formel("$d = 1$", Herkunft::Vorbereitet),
+                    vorher: Vec::new(),
+                    schicht: Some(Schicht::Ansatz),
+                    verdeckt: true,
+                },
+                Zeile {
+                    id: skript_id,
+                    fassung: mit_skript,
+                    vorher: Vec::new(),
+                    schicht: Some(Schicht::Ansatz),
+                    verdeckt: true,
+                },
+            ],
         }],
     )
     .unwrap();
-    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+    let s = stand(&v, b.id).unwrap().unwrap();
+    assert!(!s.abschnitte[0].zeilen[0].verdeckt);
+    assert!(s.abschnitte[0].zeilen[1].verdeckt);
+    let (_, offen) = aufdecken(&v, b.id, &[skript_id], Wie::Klick, jetzt()).unwrap();
+    assert_eq!(offen, vec![skript_id]);
+    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[1].verdeckt);
 }
 
 /// LZ1: a prepared sheet is uncovered line by line, logged, and a lost file version still has
@@ -408,8 +428,8 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
         }],
     )
     .unwrap();
-    fn alle(b: &Loesungsblatt) -> Vec<&Zeile> {
-        b.abschnitte[0].zeilen.iter().collect()
+    fn alle(b: &Loesungsblatt) -> Vec<&Abschnitt> {
+        b.abschnitte.iter().collect()
     }
     assert_eq!(naechste_stufe(&alle(&b)), ids[..1]);
     let gesichert = std::fs::read(datei_von(&v.path(ORDNER), b.id).unwrap().unwrap()).unwrap();
@@ -439,4 +459,91 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
     .unwrap();
     assert!(lesen(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
     assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+}
+
+#[test]
+fn naechste_stufe_never_crosses_section_boundary_for_same_layer() {
+    let zeile = |f: &str, schicht| Zeile {
+        id: Id::new(),
+        fassung: formel(f, Herkunft::Vorbereitet),
+        vorher: Vec::new(),
+        schicht: Some(schicht),
+        verdeckt: true,
+    };
+    let z1 = zeile("$\\langle E \\rangle = 0$", Schicht::Zwischen);
+    let z2 = zeile("$\\langle E^2 \\rangle = \\hbar\\omega$", Schicht::Zwischen);
+    let z3 = zeile("$\\Delta E = \\sqrt{\\hbar\\omega}$", Schicht::Ergebnis);
+    let (id1, id2, id3) = (z1.id, z2.id, z3.id);
+    let mut abschnitte = vec![
+        Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: Some("a".into()),
+            titel: Some("Mean field".into()),
+            zeilen: vec![z1],
+        },
+        Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: Some("a".into()),
+            titel: Some("Square of the field".into()),
+            zeilen: vec![z2, z3],
+        },
+    ];
+    let refs = |a: &[Abschnitt]| naechste_stufe(&a.iter().collect::<Vec<_>>());
+    // Section 1 only: must not open any line of section 2 even though both are `Zwischen`.
+    assert_eq!(refs(&abschnitte), vec![id1]);
+    abschnitte[0].zeilen[0].verdeckt = false;
+    // Next call opens section 2's `Zwischen` line, still stopping before `Ergebnis`.
+    assert_eq!(refs(&abschnitte), vec![id2]);
+    abschnitte[1].zeilen[0].verdeckt = false;
+    assert_eq!(refs(&abschnitte), vec![id3]);
+    abschnitte[1].zeilen[1].verdeckt = false;
+    assert!(refs(&abschnitte).is_empty());
+}
+
+#[test]
+fn missing_device_refuses_before_writing_sheet_file() {
+    let (d, v) = vault();
+    let (b, n, _) = blatt(&v);
+    std::fs::remove_file(d.path().join(".lern/geraet")).unwrap();
+    let v_ohne = Vault::open(d.path()).unwrap();
+    assert!(ersetzen(
+        &v_ohne,
+        b.id,
+        n,
+        formel("$n = 1{,}33$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .is_err());
+    assert_eq!(lesen(&v, b.id).unwrap(), Some(b));
+}
+
+#[test]
+fn ersetzen_succeeds_after_user_note_anchors_on_old_formula() {
+    let (_d, v) = vault();
+    let (b, n, _) = blatt(&v);
+    notiz(
+        &v,
+        b.id,
+        Wer::Nutzer,
+        Anker {
+            zeile: n,
+            ausschnitt: Some("1{,}5".into()),
+        },
+        "Brechungsindex prüfen",
+    )
+    .unwrap();
+    let neu = ersetzen(
+        &v,
+        b.id,
+        n,
+        formel("$n = 1{,}33$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(neu.notizen.len(), 1);
+    assert_eq!(neu.zeile(n).unwrap().vorher.len(), 1);
 }

@@ -83,18 +83,33 @@ pub fn anlegen(
     schreiben(vault, b, None)
 }
 
-/// Reads the current state under the sheet's lock, lets `aendern` change it and writes it.
-fn aendern<T>(
+/// Reads the current state under the sheet's lock, lets `aendern` change it, writes it, and runs
+/// `nachher` (e.g. appending to the log) while still holding the lock.
+fn aendern_mit<T>(
     vault: &Vault,
     id: Id,
+    braucht_geraet: bool,
     aendern: impl FnOnce(&mut Loesungsblatt) -> Result<T>,
+    nachher: impl FnOnce(&Loesungsblatt, &T) -> Result<()>,
 ) -> Result<(Loesungsblatt, T)> {
+    if braucht_geraet && vault.device()?.is_none() {
+        return Err(Error::NoDevice);
+    }
     let _sperre = crate::bretter::sperre(vault, id)?;
     let datei = lesen(vault, id)?.ok_or_else(|| nein(format!("Das Blatt {id} gibt es nicht.")))?;
     let mut b = mit_log(vault, datei.clone())?;
     let wert = aendern(&mut b)?;
     let b = schreiben(vault, b, Some(datei.fassung))?;
+    nachher(&b, &wert)?;
     Ok((b, wert))
+}
+
+fn aendern<T>(
+    vault: &Vault,
+    id: Id,
+    aendern: impl FnOnce(&mut Loesungsblatt) -> Result<T>,
+) -> Result<(Loesungsblatt, T)> {
+    aendern_mit(vault, id, false, aendern, |_, _| Ok(()))
 }
 
 fn protokollieren(
@@ -138,30 +153,35 @@ pub fn anhaengen(
         schicht: None,
         verdeckt: false,
     };
-    let (b, abschnitt) = aendern(vault, blatt, |b| {
-        if let Wohin::Neu {
-            art,
-            aufgabe,
-            teil,
-            titel,
-        } = wohin
-        {
-            b.abschnitte.push(Abschnitt {
-                id: Id::new(),
+    let (b, _) = aendern_mit(
+        vault,
+        blatt,
+        true,
+        |b| {
+            if let Wohin::Neu {
                 art,
                 aufgabe,
                 teil,
                 titel,
-                zeilen: Vec::new(),
-            });
-        }
-        let a = b.abschnitte.last_mut().ok_or_else(|| {
-            nein("Das Blatt hat noch keinen Abschnitt; die erste Zeile kommt mit einem neuen.")
-        })?;
-        a.zeilen.push(zeile.clone());
-        Ok(a.id)
-    })?;
-    protokollieren(vault, &b, "angehaengt", abschnitt, &zeile, jetzt)?;
+            } = wohin
+            {
+                b.abschnitte.push(Abschnitt {
+                    id: Id::new(),
+                    art,
+                    aufgabe,
+                    teil,
+                    titel,
+                    zeilen: Vec::new(),
+                });
+            }
+            let a = b.abschnitte.last_mut().ok_or_else(|| {
+                nein("Das Blatt hat noch keinen Abschnitt; die erste Zeile kommt mit einem neuen.")
+            })?;
+            a.zeilen.push(zeile.clone());
+            Ok(a.id)
+        },
+        |b, abschnitt| protokollieren(vault, b, "angehaengt", *abschnitt, &zeile, jetzt),
+    )?;
     Ok((b, zeile.id))
 }
 
@@ -174,23 +194,28 @@ pub fn ersetzen(
     fassung: Fassung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Loesungsblatt> {
-    let (b, (abschnitt, neu)) = aendern(vault, blatt, |b| {
-        let (a, z) = b
-            .abschnitte
-            .iter_mut()
-            .find_map(|a| {
-                let id = a.id;
-                a.zeilen.iter_mut().find(|z| z.id == zeile).map(|z| (id, z))
-            })
-            .ok_or_else(|| nein(format!("Die Zeile {zeile} gibt es auf dem Blatt nicht.")))?;
-        if z.fassung == fassung {
-            return Err(nein(format!("Die Zeile {zeile} ist schon so.")));
-        }
-        let alt = std::mem::replace(&mut z.fassung, fassung);
-        z.vorher.push(alt);
-        Ok((a, z.clone()))
-    })?;
-    protokollieren(vault, &b, "ersetzt", abschnitt, &neu, jetzt)?;
+    let (b, _) = aendern_mit(
+        vault,
+        blatt,
+        true,
+        |b| {
+            let (a, z) = b
+                .abschnitte
+                .iter_mut()
+                .find_map(|a| {
+                    let id = a.id;
+                    a.zeilen.iter_mut().find(|z| z.id == zeile).map(|z| (id, z))
+                })
+                .ok_or_else(|| nein(format!("Die Zeile {zeile} gibt es auf dem Blatt nicht.")))?;
+            if z.fassung == fassung {
+                return Err(nein(format!("Die Zeile {zeile} ist schon so.")));
+            }
+            let alt = std::mem::replace(&mut z.fassung, fassung);
+            z.vorher.push(alt);
+            Ok((a, z.clone()))
+        },
+        |b, (abschnitt, neu)| protokollieren(vault, b, "ersetzt", *abschnitt, neu, jetzt),
+    )?;
     Ok(b)
 }
 
@@ -218,41 +243,53 @@ pub fn aufdecken(
     wie: Wie,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Loesungsblatt, Vec<Id>)> {
-    let (b, offen) = aendern(vault, blatt, |b| {
-        let mut offen = Vec::new();
-        for z in b.abschnitte.iter_mut().flat_map(|a| &mut a.zeilen) {
-            if z.verdeckt && zeilen.contains(&z.id) {
-                z.verdeckt = false;
-                offen.push(z.id);
+    let (b, offen) = aendern_mit(
+        vault,
+        blatt,
+        true,
+        |b| {
+            let mut offen = Vec::new();
+            for z in b.abschnitte.iter_mut().flat_map(|a| &mut a.zeilen) {
+                if z.verdeckt && zeilen.contains(&z.id) {
+                    z.verdeckt = false;
+                    offen.push(z.id);
+                }
             }
-        }
-        Ok(offen)
-    })?;
-    if !offen.is_empty() {
-        let mut e = json!({
-            "art": AUFGEDECKT,
-            "brett": b.brett.to_string(),
-            "loesungsblatt": b.id.to_string(),
-            "zeilen": offen.iter().map(Id::to_string).collect::<Vec<_>>(),
-            "wie": wie,
-        });
-        if let Some(p) = b.plan {
-            e["plan"] = json!(p.to_string());
-        }
-        let Value::Object(e) = e else { unreachable!() };
-        protokoll::schreibe(vault, e, jetzt)?;
-    }
+            Ok(offen)
+        },
+        |b, offen| {
+            if offen.is_empty() {
+                return Ok(());
+            }
+            let mut e = json!({
+                "art": AUFGEDECKT,
+                "brett": b.brett.to_string(),
+                "loesungsblatt": b.id.to_string(),
+                "zeilen": offen.iter().map(Id::to_string).collect::<Vec<_>>(),
+                "wie": wie,
+            });
+            if let Some(p) = b.plan {
+                e["plan"] = json!(p.to_string());
+            }
+            let Value::Object(e) = e else { unreachable!() };
+            protokoll::schreibe(vault, e, jetzt).map(|_| ())
+        },
+    )?;
     Ok((b, offen))
 }
 
-/// The next stage to uncover among `kandidaten` (lines in sheet order): from the first covered
-/// line on, every following covered line of the same layer. Empty when all are open.
-pub fn naechste_stufe(kandidaten: &[&Zeile]) -> Vec<Id> {
-    let Some(i) = kandidaten.iter().position(|z| z.verdeckt) else {
+/// The next stage to uncover among `abschnitte` (sections in sheet order): in the first section
+/// that still has a covered line, from its first covered line on, every following covered line of
+/// the same layer within that section (never across section boundaries). Empty when all are open.
+pub fn naechste_stufe(abschnitte: &[&Abschnitt]) -> Vec<Id> {
+    let Some((a, i)) = abschnitte
+        .iter()
+        .find_map(|a| a.zeilen.iter().position(|z| z.verdeckt).map(|i| (*a, i)))
+    else {
         return Vec::new();
     };
-    let schicht = kandidaten[i].schicht;
-    kandidaten[i..]
+    let schicht = a.zeilen[i].schicht;
+    a.zeilen[i..]
         .iter()
         .take_while(|z| z.verdeckt && z.schicht == schicht)
         .map(|z| z.id)
@@ -427,15 +464,17 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
             }
         }
     }
-    // What the sheet gives is never covered (7. 12.): he has it already, so it shows from the start
-    // and no click on „aufdecken“ is spent on it.
+    // What the exercise sheet itself gives is open from the start (7. 12.); formulas pulled from
+    // the script (`skript.is_some()`) stay covered until clicked or answered (#2000).
     for a in b
         .abschnitte
         .iter_mut()
         .filter(|a| a.art == AbschnittArt::Gegeben)
     {
         for z in &mut a.zeilen {
-            z.verdeckt = false;
+            if z.fassung.skript.is_none() {
+                z.verdeckt = false;
+            }
         }
     }
     Ok(b)

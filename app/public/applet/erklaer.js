@@ -61,10 +61,17 @@
     var n = parseInt(el.getAttribute("data-schritt"), 10);
     return isNaN(n) ? 0 : n;
   }
+  function gueltigerName(name) {
+    return typeof name === "string" && NAME.test(name);
+  }
   function schritte() {
     var max = 0;
     document.querySelectorAll("[data-schritt]").forEach(function (e) {
       max = Math.max(max, schrittVon(e));
+    });
+    Object.keys(bei).forEach(function (k) {
+      var n = Number(k);
+      if (isFinite(n) && n > max) max = n;
     });
     return max;
   }
@@ -77,6 +84,7 @@
     return ab;
   }
   function setzeSchritt(n) {
+    if (angehalten) return [];
     var fehlerHier = [];
     var von = n > stand ? stand + 1 : 1;
     var einer = n === stand + 1;
@@ -98,7 +106,8 @@
       e.classList.toggle("erklaer-an", schrittVon(e) <= n);
     });
     for (var k = von; k <= n; k++) {
-      (bei[k] || []).forEach(function (fn) {
+      (bei[k] || []).slice().forEach(function (fn) {
+        if (angehalten) return;
         // Each step function counts on its own: a jump and the probe run many in one task.
         aufgabe = -1;
         imSchritt = k;
@@ -114,16 +123,18 @@
     }
     if (einer && dauer(1)) tippe(Array.prototype.slice.call(document.querySelectorAll('.zeile[data-schritt="' + n + '"]')));
     if (!n) mausWeg();
-    else if (!PROBE) {
-      // After the commands that came with the step: a mark takes the mouse along anyway, and only
-      // without one it looks for its place by itself.
-      var meinZug = zug;
-      setTimeout(function () {
-        if (meinZug !== zug || wartend) return;
-        kette = kette.then(ruhe).catch(function () {});
-      }, 50);
-    }
+    else pruefeMausOhneZeiger();
+    if (!PROBE) planeHoehe();
     return fehlerHier;
+  }
+  // Hide the mouse after the step's commands settle if no active mark is pointing at anything (#2021).
+  function pruefeMausOhneZeiger() {
+    if (PROBE) return;
+    var meinZug = zug;
+    setTimeout(function () {
+      if (meinZug !== zug || wartend) return;
+      if (!marken.some(function (m) { return m.art !== "streichen"; })) mausWeg();
+    }, 50);
   }
 
   // ---- parts ----
@@ -131,7 +142,7 @@
     var namen = [];
     document.querySelectorAll("[data-teil]").forEach(function (e) {
       var n = e.getAttribute("data-teil");
-      if (NAME.test(n) && namen.indexOf(n) < 0) namen.push(n);
+      if (gueltigerName(n) && namen.indexOf(n) < 0) namen.push(n);
     });
     return namen;
   }
@@ -143,7 +154,7 @@
     return namen.sort();
   }
   function teilEl(name) {
-    return NAME.test(name) ? document.querySelector('[data-teil="' + name + '"]') : null;
+    return gueltigerName(name) ? document.querySelector('[data-teil="' + name + '"]') : null;
   }
   // A part as {x, y, b, h} in page pixels, or the reason the tutor gets when there is none.
   function rechteck(name) {
@@ -157,6 +168,9 @@
     var ab = abSchritt(el);
     if (ab > stand) return "Teil „" + name + "“ ist erst ab Schritt " + ab + " zu sehen (jetzt Schritt " + stand + ").";
     var b = umriss(el);
+    if (document.body && document.body.getBoundingClientRect().width > 0 && !(b.width > 0 || b.height > 0)) {
+      return "Teil „" + name + "“ hat gerade keine sichtbare Fläche.";
+    }
     return { x: b.left + window.scrollX, y: b.top + window.scrollY, b: b.width, h: b.height };
   }
 
@@ -211,12 +225,25 @@
     if (maus) maus.remove();
     maus = mausBei = null;
   }
+  var tippeAktiv = null;
+  function tippeFertig() {
+    if (!tippeAktiv) return;
+    tippeAktiv.seiten.forEach(function (e) {
+      e.style.clipPath = "";
+    });
+    tippeAktiv.luecken.forEach(function (l) {
+      l.style.visibility = "";
+    });
+    tippeAktiv = null;
+    if (cursor) cursor.classList.remove("an");
+  }
   // A new step: what still runs jumps to its end, what waits appears at once.
   function neuerZug() {
     zug++;
     laufend.splice(0).forEach(function (a) {
       a.finish();
     });
+    tippeFertig();
   }
   // Plays the keyframes; the end state is set inline first, so nothing has to stay "filled".
   function spiele(el, frames, ms, ende) {
@@ -381,14 +408,20 @@
     var r = m.r;
     var g = form("g", { "data-art": m.art });
     m.ab = 0;
-    // "zeiger" is the mouse alone: its tip just below the place, so it covers nothing it points at.
-    m.spitze = { x: r.x + Math.min(r.b * 0.4, 60), y: r.y + r.h + 6 };
+    var breite = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
+    var hoehe = Math.max(document.documentElement.clientHeight, document.documentElement.scrollHeight);
+    // "zeiger" is the mouse alone: its tip just below the place, clamped inside the tile so it
+    // covers nothing it points at and never points off-screen (#2021).
+    var spx = r.x + Math.min(r.b * 0.4, 60);
+    var spy = r.y + r.h + 6;
+    m.spitze = {
+      x: breite > 24 ? Math.max(4, Math.min(breite - 20, spx)) : spx,
+      y: hoehe > 32 ? Math.max(4, Math.min(hoehe - 28, spy)) : spy,
+    };
     if (m.art === "kreis") {
       // A rounded frame around the outline with air all round, clamped inside the tile inset (#1928)
       // so the 2.6 px stroke is never clipped at the iframe edges.
       var pad = 3;
-      var breite = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
-      var hoehe = Math.max(document.documentElement.clientHeight, document.documentElement.scrollHeight);
       var x0 = Math.max(pad, r.x - 6), y0 = Math.max(pad, r.y - 6);
       var x1 = breite > x0 + pad + 4 ? Math.min(breite - pad, r.x + r.b + 6) : r.x + r.b + 6;
       var y1 = hoehe > y0 + pad + 4 ? Math.min(hoehe - pad, r.y + r.h + 6) : r.y + r.h + 6;
@@ -477,7 +510,7 @@
           e.style.opacity = "";
         });
         wartend--;
-        if (!wartend && meinZug === zug) return ruhe();
+        if (!wartend && meinZug === zug && m.art !== "zeiger") return ruhe();
       })
       .catch(function () {});
   }
@@ -599,6 +632,7 @@
     seiten.forEach(function (e) {
       e.style.clipPath = deckung(0);
     });
+    tippeAktiv = { seiten: seiten, luecken: luecken };
     if (!cursor || !cursor.isConnected) {
       cursor = document.createElement("span");
       cursor.className = "erklaer-cursor";
@@ -632,9 +666,11 @@
                 if (meinZug !== zug) return;
                 var z = l.getBoundingClientRect();
                 return schreibe(e, R, f, (z.left - R.left) / R.width).then(function () {
+                  if (meinZug !== zug) return;
                   f = (z.right - R.left) / R.width;
                   e.style.clipPath = deckung(f);
                   return trage(l, meinZug).then(function () {
+                    if (meinZug !== zug) return;
                     l.style.visibility = "";
                   });
                 });
@@ -647,14 +683,7 @@
       }, Promise.resolve())
       .catch(function () {})
       .then(function () {
-        // Done or cut short by the next step: everything stands written.
-        seiten.forEach(function (e) {
-          e.style.clipPath = "";
-        });
-        luecken.forEach(function (l) {
-          l.style.visibility = "";
-        });
-        if (meinZug === zug) cursor.classList.remove("an");
+        if (meinZug === zug) tippeFertig();
       });
   }
 
@@ -725,6 +754,7 @@
       setzeRegler(name, input.value);
     });
     setzeRegler(name, o.wert == null ? von : o.wert);
+    if (!PROBE) planeHoehe();
   }
 
   // ---- time limit ----
@@ -733,6 +763,7 @@
     if (angehalten) return;
     angehalten = true;
     bilder = [];
+    neuerZug();
     hinweis = document.createElement("div");
     hinweis.className = "erklaer-angehalten";
     hinweis.setAttribute("role", "alert");
@@ -783,7 +814,8 @@
       try {
         b.fn(t);
       } catch (e) {
-        bilder.splice(bilder.indexOf(b), 1);
+        var idx = bilder.indexOf(b);
+        if (idx >= 0) bilder.splice(idx, 1);
         if (!angehalten) melde(e);
       }
     });
@@ -873,6 +905,35 @@
       var z = regler[n].zeile.getBoundingClientRect();
       if (ragt(z, B, H) || regler[n].input.getBoundingClientRect().width < 100) befunde.push(vor + "Regler „" + n + "“ hat keinen Platz.");
     });
+    // Hard SVG bounds check (#2021): labels inside an SVG must never extend past its box, and
+    // shapes in an unclipped SVG must never spill out into titles or formula boxes.
+    document.querySelectorAll("svg").forEach(function (svg) {
+      if (!sichtbarImSchritt(svg) || svg.classList.contains("erklaer-zeige") || svg.closest(".katex")) return;
+      var sr = svg.getBoundingClientRect();
+      if (!(sr.width > 0 && sr.height > 0)) return;
+      var ragtAusSvg = function (r) {
+        return r.left < sr.left - 2 || r.top < sr.top - 2 || r.right > sr.right + 2 || r.bottom > sr.bottom + 2;
+      };
+      svg.querySelectorAll("text").forEach(function (t) {
+        if (!sichtbarImSchritt(t) || !t.textContent || !t.textContent.trim()) return;
+        var tr = t.getBoundingClientRect();
+        if ((tr.width > 0 || tr.height > 0) && ragtAusSvg(tr)) {
+          befunde.push(vor + "Text „" + kurz(t.textContent) + "“ ragt über die SVG-Zeichenfläche hinaus.");
+        }
+      });
+      var stil = typeof window.getComputedStyle === "function" ? window.getComputedStyle(svg) : null;
+      if (!stil || stil.overflow !== "hidden") {
+        svg.querySelectorAll(GEFORMT).forEach(function (el) {
+          if (!sichtbarImSchritt(el) || el.closest("defs, marker, clipPath, mask, pattern, symbol")) return;
+          var er = el.getBoundingClientRect();
+          if ((er.width > 0 || er.height > 0) && ragtAusSvg(er)) {
+            var teil = el.closest("[data-teil]");
+            var name = teil ? " „" + teil.getAttribute("data-teil") + "“" : "";
+            befunde.push(vor + "SVG-Element" + name + " ragt über seine Zeichenfläche hinaus.");
+          }
+        });
+      }
+    });
     // Rules 4 and 11: at the end of a step no frame, arrow or strike runs through a formula, a text
     // or a line of a drawing, no marker lies over a foreign one, and the mouse rests on none.
     var boxe = boxen().filter(function (b) {
@@ -960,7 +1021,7 @@
     var befundeErst = [];
     document.querySelectorAll("[data-teil]").forEach(function (e) {
       var name = e.getAttribute("data-teil");
-      if (!NAME.test(name)) befundeErst.push("Schritt " + liste[0] + ": Teil-Name „" + kurz(name) + "“ geht nicht (a-z, 0-9 und -, höchstens 40 Zeichen).");
+      if (!gueltigerName(name)) befundeErst.push("Schritt " + liste[0] + ": Teil-Name „" + kurz(name) + "“ geht nicht (a-z, 0-9 und -, höchstens 40 Zeichen).");
     });
     liste.forEach(function (s, i) {
       // The first step also reports what went wrong while the page loaded.
@@ -1040,6 +1101,8 @@
         PROBE = still;
       }
       if (fe.length) throw new Error(fe.join(" "));
+      mausWeg();
+      planeHoehe();
       return;
     }
     if (b.regler && typeof b.regler === "object") {
@@ -1049,9 +1112,18 @@
       if (typeof b.regler.wert !== "number" || !isFinite(b.regler.wert)) throw new Error("Regler „" + b.regler.name + "“ braucht eine Zahl als Wert.");
       return setzeRegler(b.regler.name, b.regler.wert);
     }
-    if (b.weg === true) return wischen(true);
+    if (b.weg === true) {
+      neuerZug();
+      wischen(true);
+      mausWeg();
+      return;
+    }
     // The stage's, between two sentences on one step: the last sentence's marks go, strikes stay.
-    if (b.weg === "fluechtig") return wischen(false);
+    if (b.weg === "fluechtig") {
+      wischen(false);
+      pruefeMausOhneZeiger();
+      return;
+    }
     // From the stage, not the tutor: the whiteboard has one mouse, so it leaves a tile Hans leaves.
     if (b.maus === false) {
       neuerZug();
@@ -1065,6 +1137,35 @@
     throw new Error("Befehle: schritt, zeige, regler, weg.");
   }
 
+  // ---- content height for inline auto-sizing (#2025) ----
+  var letzteHoehe = 0;
+  var letzteBreite = 0;
+  function meldeHoehe() {
+    if (PROBE || !document.body) return;
+    // `.bild-seite` fills 100% of the frame by design (`erklaer-bild.css`); measuring it echoes the iframe height.
+    if (document.documentElement.classList.contains("bild-seite")) return;
+    var r = document.body.getBoundingClientRect ? document.body.getBoundingClientRect() : { height: 0 };
+    var h = Math.ceil(Math.max(r.height || 0, document.body.scrollHeight || 0));
+    if (h > 0 && h !== letzteHoehe) {
+      letzteHoehe = h;
+      sende({ typ: "hoehe", hoehe: h });
+    }
+  }
+  function planeHoehe() {
+    if (PROBE) return;
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(meldeHoehe);
+    else meldeHoehe();
+  }
+  window.addEventListener("resize", function () {
+    // Only re-measure on width changes so iframe height updates never trigger a feedback loop.
+    var b = document.documentElement.clientWidth || 0;
+    if (b > 0 && b !== letzteBreite) {
+      letzteBreite = b;
+      planeHoehe();
+    }
+  });
+
+  var probeKette = Promise.resolve();
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent) return;
     var d = e.data;
@@ -1076,6 +1177,9 @@
       // The sliders were made while the page loaded, before the app listened: say their start
       // values now, or the tutor knows nothing until the first drag.
       meldeStand();
+      letzteBreite = document.documentElement.clientWidth || 0;
+      planeHoehe();
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(planeHoehe);
     } else if (d.typ === "befehl" && typeof d.nr === "number") {
       try {
         befehl(d.befehl);
@@ -1084,11 +1188,18 @@
         sende({ typ: "befehl_fehler", nr: d.nr, grund: String((err && err.message) || err).slice(0, 1000) });
       }
     } else if (d.typ === "probe" && typeof d.nr === "number") {
-      // After the fonts, so the probe measures what der Nutzer will see.
+      // After the fonts, so the probe measures what der Nutzer will see; serialized so two probes never overlap.
+      var nr = d.nr;
+      var zeichen = Array.isArray(d.zeichen) ? d.zeichen.slice(0, MAX_LISTE) : [];
       var fertig = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-      fertig.then(function () {
-        probe(d.nr, Array.isArray(d.zeichen) ? d.zeichen.slice(0, MAX_LISTE) : []);
-      });
+      probeKette = probeKette
+        .then(function () {
+          return fertig;
+        })
+        .then(function () {
+          probe(nr, zeichen);
+        })
+        .catch(function () {});
     }
   });
 

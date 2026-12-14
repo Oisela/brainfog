@@ -39,7 +39,7 @@ const tippe = (wert: string) => {
 };
 
 describe("Feedback an der Kachel (0.7, I1)", () => {
-  it("stands at the tiles only: the tutor window has none, the round button of the head is the one (Alessio, 3. 12.)", async () => {
+  it("stands at the tiles only: the tutor window has none, the round button of the head is the one", async () => {
     await import("./feedback.platz");
     expect(gefuellt("kachel")).toBe(true);
     expect(gefuellt("hinten")).toBe(false);

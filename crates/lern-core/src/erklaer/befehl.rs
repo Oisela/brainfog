@@ -161,9 +161,14 @@ pub fn ereignis(
 /// What the log needs for `wb_befehl`: the section and line exist, the tile is the section's,
 /// and every command names a step, a part seen by then or a slider in range of its probe.
 pub fn pruefe(vault: &Vault, e: &Event) -> Result<std::result::Result<(), String>> {
-    let zahl = |k: &str| e.get(k).and_then(Value::as_u64).unwrap_or_default() as usize;
+    let Some(punkt) = e.get("punkt").and_then(Value::as_u64) else {
+        return Ok(Err("`punkt` fehlt oder ist keine ganze Zahl ab 0.".into()));
+    };
+    let Some(zeile) = e.get("zeile").and_then(Value::as_u64) else {
+        return Ok(Err("`zeile` fehlt oder ist keine ganze Zahl ab 0.".into()));
+    };
     let plan = e.get("plan").and_then(Value::as_str).unwrap_or_default();
-    let o = match ort(vault, plan, zahl("punkt"), zahl("zeile")) {
+    let o = match ort(vault, plan, punkt as usize, zeile as usize) {
         Ok(o) => o,
         Err(Error::Rejected(t)) => return Ok(Err(t)),
         Err(f) => return Err(f),

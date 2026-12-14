@@ -324,6 +324,15 @@ describe("Verbindungen", () => {
     const zwei = { ...DATEN, verbindungen: [...DATEN.verbindungen, v], tutoren: { frei: "api", gefuehrt: "v3", vorbereiten: "v3" } };
     expect(ohne(zwei, "v3").tutoren).toEqual({ frei: "api", gefuehrt: undefined, vorbereiten: undefined });
     expect(ohne(zwei, "api").tutoren.frei).toBe("abo");
+    const mitStimme = {
+      ...DATEN,
+      verbindungen: [
+        { id: "el1", name: "ElevenLabs 1", art: "elevenlabs", modelle: { normal: "", schnell: "" }, schluessel: "elevenlabs-api-key-el1" },
+        DATEN.verbindungen[0],
+      ],
+      tutoren: { frei: "api" },
+    };
+    expect(ohne(mitStimme, "api").tutoren.frei).toBeUndefined();
     const gpt = neueVerbindung(
       { art: "openai-api", name: "ChatGPT (API-Schlüssel)", modelle: [{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", hinweis: "" }] },
       DATEN.verbindungen,

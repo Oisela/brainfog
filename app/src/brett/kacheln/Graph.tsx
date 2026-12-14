@@ -200,15 +200,17 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
   // A move from before this graph was drawn is not played again.
   const [alterZug] = useState(zug);
   useEffect(() => {
-    if (!zug || zug === alterZug || zug.kachel !== el.id || !el.regler?.some((r) => r.name === zug.regler)) return;
-    const von = reglerWerte[zug.regler] ?? zug.wert;
-    if (zug.ms <= 0) return void setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [zug.regler]: zug.wert } }));
+    const r = zug ? el.regler?.find((x) => x.name === zug.regler) : undefined;
+    if (!zug || zug === alterZug || zug.kachel !== el.id || !r) return;
+    const ziel = Math.min(r.bis, Math.max(r.von, zug.wert));
+    const von = reglerWerte[zug.regler] ?? r.wert;
+    if (zug.ms <= 0) return void setReglerStand((s) => ({ key: reglerKey, werte: { ...(s.key === reglerKey ? s.werte : basisRegler), [zug.regler]: ziel } }));
     const schritte = Math.max(1, Math.round(zug.ms / 40));
     let i = 0;
     const t = setInterval(() => {
       i++;
-      const w = i >= schritte ? zug.wert : von + ((zug.wert - von) * i) / schritte;
-      setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [zug.regler]: w } }));
+      const w = i >= schritte ? ziel : von + ((ziel - von) * i) / schritte;
+      setReglerStand((s) => ({ key: reglerKey, werte: { ...(s.key === reglerKey ? s.werte : basisRegler), [zug.regler]: w } }));
       if (i >= schritte) clearInterval(t);
     }, zug.ms / schritte);
     return () => clearInterval(t);

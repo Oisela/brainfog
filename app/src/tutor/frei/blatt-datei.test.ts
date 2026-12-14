@@ -34,4 +34,16 @@ describe("blattDatei (#1725)", () => {
     const img = new File(["png"], "seite.png", { type: "image/png" });
     await expect(blattDatei(img)).resolves.toEqual({ name: "seite.png", text: null, fotos: ["QUJD"] });
   });
+
+  it("rejects SVG images and files exceeding the 25 MB size limit", async () => {
+    const svg = new File(["<svg/>"], "bild.svg", { type: "image/svg+xml" });
+    await expect(blattDatei(svg)).rejects.toThrow("Bitte ein Bild oder PDF anhängen.");
+
+    const svgOhneTyp = new File(["<svg/>"], "bild.svg", { type: "" });
+    await expect(blattDatei(svgOhneTyp)).rejects.toThrow("Bitte ein Bild oder PDF anhängen.");
+
+    const riesig = new File(["x"], "riesig.pdf", { type: "application/pdf" });
+    Object.defineProperty(riesig, "size", { value: 25 * 1024 * 1024 + 1 });
+    await expect(blattDatei(riesig)).rejects.toThrow("zu groß");
+  });
 });

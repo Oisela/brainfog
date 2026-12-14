@@ -96,6 +96,8 @@ pub struct FreiKontext {
     pub struktur: Option<String>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
+    /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
+    pub vorlesen_an: Option<bool>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<OffeneKarte>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
@@ -256,6 +258,12 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
         t.push_str(&format!(
             "Tafel (oben in der Tutor-Spalte rechts): {}\n",
             if offen { "offen" } else { "geschlossen" }
+        ));
+    }
+    if let Some(an) = k.vorlesen_an {
+        t.push_str(&format!(
+            "Vorlesen (Sprach-/Live-Modus): {}\n",
+            if an { "an" } else { "aus" }
         ));
     }
     if ansicht == "wiederholen" {
@@ -1153,6 +1161,7 @@ pub(crate) async fn runde_bauen(
     brett: &str,
     text: String,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
+    #[cfg(feature = "abo-motor")] abo: std::sync::Arc<crate::abo_motor::AboState>,
 ) -> Result<(), String> {
     let tutor = app.state::<TutorState>();
     let kontext = FreiKontext {
@@ -1174,11 +1183,13 @@ pub(crate) async fn runde_bauen(
         false,
         Zweck::Bauen,
         kontext,
-        None,
+        Vec::new(),
         nichts,
         abbruch,
         false,
         None,
+        #[cfg(feature = "abo-motor")]
+        Some(abo),
     )
     .await?;
     if a.abgelehnt {
@@ -1219,10 +1230,38 @@ pub(crate) async fn frage_runde(
     state: State<'_, AppState>,
     tutor: &TutorState,
     frage: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    getippt: bool,
+    zweck: Zweck,
+) -> Result<FreiErgebnis, String> {
+    frage_runde_mit_bildern(
+        app,
+        state,
+        tutor,
+        frage,
+        kontext,
+        kanal,
+        getippt,
+        zweck,
+        Vec::new(),
+    )
+    .await
+}
+
+/// Like [`frage_runde`], with additional Vision image attachments (e.g. image sources of a lesson
+/// or exercise, #2013).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn frage_runde_mit_bildern(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: &TutorState,
+    frage: String,
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     getippt: bool,
     zweck: Zweck,
+    mut bilder: Vec<korrektur::Foto>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
     // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
@@ -1230,11 +1269,14 @@ pub(crate) async fn frage_runde(
     if getippt {
         let _ = lern_core::redemenge::befolge(&vault, &frage);
     }
-    let bild = match stift_foto(&kontext)? {
+    let extra = match stift_foto(&kontext)? {
         Some(b) => Some(b),
         None if getippt => schau_foto(&vault, &kontext, &frage, Local::now().fixed_offset()),
         None => None,
     };
+    if let Some(b) = extra {
+        bilder.push(b);
+    }
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
     let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
@@ -1294,11 +1336,13 @@ pub(crate) async fn frage_runde(
             getippt,
             zweck,
             kontext.clone(),
-            bild.clone(),
+            bilder.clone(),
             kanal.clone(),
             &mut abbruch,
             vorige_abgebrochen,
             ersatz.as_ref().map(|e| e.id.as_str()),
+            #[cfg(feature = "abo-motor")]
+            None,
         )
         .await;
         let fehler = r.as_ref().err().cloned();
@@ -1415,11 +1459,12 @@ async fn runde_frei(
     ist_getippt: bool,
     zweck: Zweck,
     kontext: FreiKontext,
-    bild: Option<korrektur::Foto>,
+    bilder: Vec<korrektur::Foto>,
     kanal: Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
     ersatz: Option<&str>,
+    #[cfg(feature = "abo-motor")] bau_abo: Option<std::sync::Arc<crate::abo_motor::AboState>>,
 ) -> Result<FreiErgebnis, String> {
     // Everything of the turn counts, the key and the context too (0.8, S1).
     let beginn = Instant::now();
@@ -1478,9 +1523,10 @@ async fn runde_frei(
             &geholt,
         ));
         let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
+        let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
         return crate::abo_motor::frage(
-            app, tutor, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag, text,
-            bild, kanal, beginn, zweck,
+            app, tutor, abo, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag,
+            text, bilder, kanal, beginn, zweck,
         )
         .await;
     }
@@ -1514,7 +1560,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1547,7 +1593,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1579,7 +1625,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1615,7 +1661,7 @@ async fn runde_frei(
         &frage,
         &auftrag,
         &kontext,
-        bild.as_ref(),
+        &bilder,
         &kanal,
         abbruch,
         beginn,
@@ -1672,7 +1718,7 @@ async fn api_frage<A: Anbieter + Sync>(
     frage: &str,
     auftrag: &str,
     kontext: &FreiKontext,
-    bild: Option<&korrektur::Foto>,
+    bilder: &[korrektur::Foto],
     kanal: &Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     beginn: Instant,
@@ -1737,7 +1783,7 @@ async fn api_frage<A: Anbieter + Sync>(
                 &text,
                 verlauf,
                 frage,
-                bild,
+                bilder,
                 &mut senden,
             )
             .await
@@ -1750,7 +1796,7 @@ async fn api_frage<A: Anbieter + Sync>(
                 &text,
                 verlauf,
                 frage,
-                bild,
+                bilder.first(),
                 &mut senden,
             )
             .await
@@ -2140,6 +2186,7 @@ mod tests {
             bezug: None,
             struktur: None,
             tafel_offen: None,
+            vorlesen_an: None,
             karte: None,
             modell: None,
         };
@@ -3357,6 +3404,33 @@ mod tests {
         assert!(
             zu.contains("Tafel (oben in der Tutor-Spalte rechts): geschlossen\n"),
             "{zu}"
+        );
+    }
+
+    #[test]
+    fn kontext_text_reports_vorlesen_an_and_aus_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let an = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                vorlesen_an: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(an.contains("Vorlesen (Sprach-/Live-Modus): an\n"), "{an}");
+        let aus = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                vorlesen_an: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(
+            aus.contains("Vorlesen (Sprach-/Live-Modus): aus\n"),
+            "{aus}"
         );
     }
 

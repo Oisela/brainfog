@@ -275,21 +275,45 @@ async fn handschrift_seite(
 }
 
 /// Host part of an authority (`name`, `name:port`, `[::1]:port`), lowercase.
-fn host_name(autoritaet: &str) -> String {
+fn host_name(autoritaet: &str) -> Option<String> {
     let a = autoritaet.trim();
+    if a.is_empty() || a.contains(['/', '\\', '@', '?', '#']) || a.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
     let host = if let Some(rest) = a.strip_prefix('[') {
-        rest.split(']').next().unwrap_or_default()
+        let (ip, nach) = rest.split_once(']')?;
+        if ip.contains('[') {
+            return None;
+        }
+        let ok = nach.is_empty()
+            || nach
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+        if !ok {
+            return None;
+        }
+        ip
     } else {
-        a.rsplit_once(':')
-            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-            .map_or(a, |(h, _)| h)
+        if a.contains(['[', ']']) {
+            return None;
+        }
+        if let Some((h, port)) = a.rsplit_once(':') {
+            if h.contains(':') || port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            h
+        } else {
+            a
+        }
     };
-    host.to_ascii_lowercase()
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// Names a browser or client may use to reach this server: loopback and what `--host` added.
 fn erlaubt(name: &str, hosts: &[String]) -> bool {
-    matches!(name, "localhost" | "127.0.0.1" | "::1") || hosts.iter().any(|h| host_name(h) == name)
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
+        || hosts.iter().any(|h| host_name(h).as_deref() == Some(name))
 }
 
 /// DNS rebinding and cross-site requests from a browser: the `Host` must be one of our
@@ -297,17 +321,18 @@ fn erlaubt(name: &str, hosts: &[String]) -> bool {
 /// checks `Host` as well; this check does not rely on it.
 fn herkunft_ok(req: &Request<Incoming>, hosts: &[String]) -> bool {
     let kopf = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
-    let Some(host) = kopf(http::header::HOST) else {
+    let Some(host) = kopf(http::header::HOST).and_then(host_name) else {
         return false;
     };
-    if !erlaubt(&host_name(host), hosts) {
+    if !erlaubt(&host, hosts) {
         return false;
     }
     match kopf(http::header::ORIGIN) {
         None => true,
         Some(origin) => origin
             .split_once("://")
-            .is_some_and(|(_, autoritaet)| erlaubt(&host_name(autoritaet), hosts)),
+            .and_then(|(_, autoritaet)| host_name(autoritaet))
+            .is_some_and(|h| erlaubt(&h, hosts)),
     }
 }
 
@@ -337,6 +362,11 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
         eprintln!("lern-mcp: {HANDSCHRIFT} ist aus (kein LERN_MCP_HANDSCHRIFT_TOKEN)");
     }
 
+    // Bound concurrent TCP connections and /mcp request bodies against DoS (Funnel = internet).
+    const MAX_VERBINDUNGEN: usize = 64;
+    const MAX_MCP_BODY: usize = 4 * 1024 * 1024;
+    let verbindungen = Arc::new(tokio::sync::Semaphore::new(MAX_VERBINDUNGEN));
+
     // A client that never sends its head would hold a file handle forever (Funnel = internet).
     // The env variable only exists so the test does not wait 10 s.
     let kopf_frist = std::env::var("LERN_MCP_KOPF_FRIST_MS")
@@ -363,12 +393,17 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
             },
             _ = tokio::signal::ctrl_c() => break,
         };
+        let Ok(platz) = verbindungen.clone().try_acquire_owned() else {
+            drop(stream);
+            continue;
+        };
         let service = service.clone();
         let token = token.clone();
         let handschrift_token = handschrift_token.clone();
         let hosts = hosts.clone();
         let vault = vault.clone();
         tokio::spawn(async move {
+            let _platz = platz;
             let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
                 let mut service = service.clone();
                 let token = token.clone();
@@ -401,6 +436,29 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
                         );
                         return Ok(r);
                     }
+                    if req
+                        .headers()
+                        .get(http::header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .is_some_and(|n| n > MAX_MCP_BODY)
+                    {
+                        return Ok(einfach(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "Anfrage ist größer als 4 MB",
+                        ));
+                    }
+                    let (parts, body) = req.into_parts();
+                    let bytes = match Limited::new(body, MAX_MCP_BODY).collect().await {
+                        Ok(b) => b.to_bytes(),
+                        Err(_) => {
+                            return Ok(einfach(
+                                StatusCode::PAYLOAD_TOO_LARGE,
+                                "Anfrage ist größer als 4 MB",
+                            ));
+                        }
+                    };
+                    let req = Request::from_parts(parts, Full::new(bytes));
                     service.call(req).await
                 }
             });
@@ -465,14 +523,44 @@ mod tests {
 
     #[test]
     fn host_names_are_compared_without_port() {
-        assert_eq!(host_name("127.0.0.1:8765"), "127.0.0.1");
-        assert_eq!(host_name("[::1]:80"), "::1");
-        assert_eq!(host_name("LocalHost"), "localhost");
+        assert_eq!(host_name("127.0.0.1:8765").as_deref(), Some("127.0.0.1"));
+        assert_eq!(host_name("[::1]:80").as_deref(), Some("::1"));
+        assert_eq!(host_name("[::1]").as_deref(), Some("::1"));
+        assert_eq!(host_name("LocalHost").as_deref(), Some("localhost"));
         let hosts = vec!["host.docker.internal".to_string()];
         assert!(erlaubt("host.docker.internal", &hosts));
         assert!(erlaubt("localhost", &[]));
         assert!(!erlaubt("evil.example", &hosts));
         assert!(!erlaubt("localhost.evil.example", &hosts));
+    }
+
+    #[test]
+    fn host_name_lehnt_restzeichen_nach_ipv6_userinfo_pfade_und_leere_ports_ab() {
+        for schlecht in [
+            "",
+            "   ",
+            "[]",
+            "[::1].evil.com",
+            "[::1]@evil.com",
+            "[::1]:",
+            "[::1]:abc",
+            "[::1]:80/pfad",
+            "[[::1]]",
+            "evil[::1]",
+            "localhost]",
+            "localhost:",
+            "localhost:abc",
+            "localhost:80:90",
+            ":8080",
+            "localhost/pfad",
+            "localhost\\pfad",
+            "localhost@evil.com",
+            "localhost?q=1",
+            "localhost#frag",
+            "local host",
+        ] {
+            assert_eq!(host_name(schlecht), None, "{schlecht}");
+        }
     }
 
     #[test]

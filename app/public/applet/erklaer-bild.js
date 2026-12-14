@@ -118,11 +118,22 @@
     el.textContent = s;
   }
 
+  function findeRegler(name, kind) {
+    var ziel = "regler-" + name;
+    var teile = document.querySelectorAll("[data-teil]");
+    for (var i = 0; i < teile.length; i++) {
+      if (teile[i].getAttribute("data-teil") === ziel) {
+        return teile[i].querySelector(kind);
+      }
+    }
+    return null;
+  }
+
   // Ready-made settings: sets the frame's sliders by name, through their own input event, so the
   // frame reports the new values as if the learner had dragged them.
   function stelle(werte) {
     Object.keys(werte || {}).forEach(function (name) {
-      var input = document.querySelector('[data-teil="regler-' + name + '"] input');
+      var input = findeRegler(name, "input");
       if (!input) return;
       input.value = String(werte[name]);
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -169,7 +180,7 @@
       fn(i);
       // After the frame has written the number.
       Promise.resolve().then(function () {
-        var aus = document.querySelector('[data-teil="regler-' + name + '"] output');
+        var aus = findeRegler(name, "output");
         if (aus) aus.textContent = stufen[i];
       });
     });
@@ -594,6 +605,13 @@
       },
     });
 
+    var letztesBildKey = "";
+    function bildSignatur() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var d = document.documentElement.dataset;
+      return canvas.clientWidth + "x" + canvas.clientHeight + "@" + dpr + ":" + (d.theme || "") + ":" + (d.bewegung || "");
+    }
+
     function male(dt) {
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
       var b = canvas.clientWidth;
@@ -603,6 +621,7 @@
         canvas.width = Math.round(b * dpr);
         canvas.height = Math.round(h * dpr);
       }
+      letztesBildKey = bildSignatur();
       bildNr++;
       g.B = b;
       g.H = h;
@@ -631,9 +650,11 @@
       zuletzt = ms;
       if (document.documentElement.dataset.bewegung === "aus") dt = 0;
       dt *= api.tempo;
+      if (dt === 0 && letztesBildKey && letztesBildKey === bildSignatur()) return;
       t += dt;
       male(dt);
     });
+    window.addEventListener("resize", neu);
     // A step is complete the moment it is set: the probe looks right after it, without a frame.
     for (var k = 1; k <= schritte; k++) window.Erklaer.bei(k, neu);
     neu();

@@ -341,21 +341,47 @@ describe("Kachel loesungsblatt", () => {
     expect(q(".lb-geaendert").textContent).toBe("geändert");
   });
 
-  it("opens the script at its page from the dot of a formula and shows source + page in the margin", async () => {
+  it("opens the script at its page from the dot alone without duplicate margin text (#1984)", async () => {
     await zeige();
     const punkte = alle(".lb-punkt");
     expect(punkte).toHaveLength(1);
     expect(punkte[0].closest("[data-zeile]")!.getAttribute("data-zeile")).toBe(id(3));
+    expect(punkte[0].title).toBe("Optik/Skript.pdf, S. 87");
+    expect(alle(".lb-skript-quelle")).toHaveLength(0);
     await act(async () => punkte[0].click());
     expect(aufrufe.at(-1)).toEqual({ befehl: "brett_ausschnitt_pdf", args: { quelle: "Optik/Skript.pdf" } });
     expect(gezeigt).toEqual([["Optik/Skript.pdf", 87, "ich"]]);
+  });
 
-    const quellen = alle(".lb-skript-quelle");
-    expect(quellen).toHaveLength(1);
-    expect(quellen[0].textContent).toBe("Skript.pdf, S. 87");
-    await act(async () => quellen[0].click());
-    expect(gezeigt).toHaveLength(2);
-    expect(gezeigt[1]).toEqual(["Optik/Skript.pdf", 87, "ich"]);
+  it("clicking a covered bar uncovers directly (#2009)", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < 2 ? "ansatz" : "zwischen" }));
+    await zeige();
+    const balken = alle(".lb-verdeckt");
+    expect(balken).toHaveLength(zeilen.length);
+    expect(balken[0].tagName).toBe("BUTTON");
+    expect(balken[0].title).toBe("Click to uncover");
+    await act(async () => balken[0].click());
+    expect(aufrufe).toContainEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(alle(".lb-verdeckt")).toHaveLength(zeilen.length - 2);
+  });
+
+  it("covered Gegeben line with script keeps its clickable script dot without uncovering (#2000)", async () => {
+    blatt.abschnitte[0].zeilen[1].verdeckt = true;
+    blatt.abschnitte[0].zeilen[1].schicht = "ansatz";
+    await zeige();
+    const punkte = alle(".lb-punkt");
+    expect(punkte).toHaveLength(1);
+    expect(punkte[0].closest("[data-zeile]")!.getAttribute("data-zeile")).toBe(id(3));
+    expect(punkte[0].title).toBe("Optik/Skript.pdf, S. 87");
+    expect(alle(".lb-verdeckt")).toHaveLength(1);
+    await act(async () => punkte[0].click());
+    expect(aufrufe.some((a) => a.befehl === "loesungsblatt_aufdecken")).toBe(false);
+    expect(gezeigt).toEqual([["Optik/Skript.pdf", 87, "ich"]]);
+    expect(alle(".lb-verdeckt")).toHaveLength(1);
+    await act(async () => q<HTMLButtonElement>(".lb-verdeckt").click());
+    expect(aufrufe).toContainEqual({ befehl: "loesungsblatt_aufdecken", args: { id: blatt.id } });
+    expect(alle(".lb-verdeckt")).toHaveLength(0);
   });
 
   it("explains a symbol on hover with its meaning and unit", async () => {
@@ -436,6 +462,19 @@ describe("Kachel loesungsblatt", () => {
     blatt = undefined as unknown as Loesungsblatt;
     await zeige();
     expect(q('[data-id="k1"]').textContent).toContain("gibt es auf diesem Gerät nicht");
+  });
+
+  it("prevents duplicate notes on rapid double Enter", async () => {
+    await zeige();
+    const zeile = alle(".lb-zeile")[0];
+    await act(async () => zeile.querySelector<HTMLButtonElement>(".lb-notiz-neu")!.click());
+    const feld = q<HTMLTextAreaElement>(".lb-notiz-feld textarea");
+    await schreibe(feld, "einmal");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_notiz")).toHaveLength(1);
   });
 });
 

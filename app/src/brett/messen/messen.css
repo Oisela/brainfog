@@ -269,18 +269,18 @@
   flex: none;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  border: 1px solid var(--rule-stark);
+  border: 1px solid color-mix(in srgb, var(--status-hilfe) 55%, var(--rule-stark));
   border-radius: var(--r-sm);
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--t-xs);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
 .messen-unsicher-knopf:hover {
   border-color: var(--status-hilfe);
-  background: var(--faint);
+  background: color-mix(in srgb, var(--status-hilfe) 10%, var(--sheet));
 }
 .messen-unsicher-knopf:focus-visible {
   outline: 2px solid var(--accent);
@@ -291,6 +291,15 @@
   background: color-mix(in srgb, var(--status-hilfe) 16%, var(--sheet));
   color: var(--status-hilfe);
   font-weight: 600;
+}
+.messen-option-weiss-nicht {
+  margin-top: var(--s-fein);
+  border-style: dashed;
+  color: var(--muted);
+}
+.messen-option-weiss-nicht.aktiv {
+  border-style: solid;
+  color: var(--ink);
 }
 .messen-option-text {
   flex: 1;

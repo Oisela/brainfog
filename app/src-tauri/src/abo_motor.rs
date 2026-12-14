@@ -131,10 +131,15 @@ impl AboState {
     }
 }
 
+#[cfg(unix)]
+fn gueltige_gruppe(pid: u32) -> Option<i32> {
+    i32::try_from(pid).ok().filter(|&g| g > 1)
+}
+
 /// A child of `claude` holding its pipes would keep the read waiting, so the whole group goes.
 fn beenden(k: &mut Child) {
     #[cfg(unix)]
-    if let Ok(gruppe) = i32::try_from(k.id()) {
+    if let Some(gruppe) = gueltige_gruppe(k.id()) {
         // SAFETY: a plain signal to the group `lauf` made for this child, not yet reaped.
         unsafe {
             libc::kill(-gruppe, libc::SIGKILL);
@@ -242,7 +247,7 @@ pub fn vorbereitet(
     redemenge: &str,
     verlauf: &[Austausch],
     frage: &str,
-    bild: Option<&Foto>,
+    bilder: &[Foto],
 ) -> (Vec<String>, String) {
     let anfrage = anfrage_aus(&Bitte {
         system: skills::system_text_mit(wahl, kontext, gemerkt) + redemenge,
@@ -252,24 +257,27 @@ pub fn vorbereitet(
     });
     let mut args = argumente(modell, aufwand, mcp, &anfrage.system);
     let text = abschrift(&anfrage);
-    let eingabe = match bild {
-        Some(f) => {
-            args.extend(["--input-format".into(), "stream-json".into()]);
-            format!(
-                "{}\n",
-                json!({
-                    "type": "user",
-                    "message": {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": text},
-                            {"type": "image", "source": {"type": "base64", "media_type": f.medientyp, "data": f.daten}}
-                        ]
-                    }
-                })
-            )
+    let eingabe = if bilder.is_empty() {
+        text
+    } else {
+        args.extend(["--input-format".into(), "stream-json".into()]);
+        let mut content = vec![json!({"type": "text", "text": text})];
+        for f in bilder {
+            content.push(json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": f.medientyp, "data": f.daten}
+            }));
         }
-        None => text,
+        format!(
+            "{}\n",
+            json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": content
+                }
+            })
+        )
     };
     (args, eingabe)
 }
@@ -686,10 +694,6 @@ fn lauf_innen(
                 .last()
         })
     });
-    if let Some(mut ein) = ein {
-        // A child that is already gone says why on stdout or stderr.
-        let _ = ein.write_all(eingabe.as_bytes());
-    }
     let (senden, zeilen) = mpsc::channel();
     if let Some(aus) = aus {
         std::thread::spawn(move || {
@@ -700,6 +704,13 @@ fn lauf_innen(
             }
         });
     }
+    let schreiber = ein.map(|mut ein| {
+        let daten = eingabe.as_bytes().to_vec();
+        std::thread::spawn(move || {
+            // A child that is already gone says why on stdout or stderr.
+            let _ = ein.write_all(&daten);
+        })
+    });
     let mut strom = Strom {
         ansage,
         ..Strom::default()
@@ -746,11 +757,14 @@ fn lauf_innen(
         if kaputt.is_none() && !zustand.abgebrochen.load(Ordering::SeqCst) {
             abwarten(&mut k, ENDE);
         }
-        // After a break the child may still be writing; it was killed, this only reaps it. After
-        // a normal end it only takes along what it left running.
+        // On Unix `abwarten` uses `WNOWAIT`, so the child is still unreaped here and its PGID
+        // cannot have been recycled before `beenden` takes along any leftover grandchildren.
         beenden(&mut k);
         k.wait().ok()
     });
+    if let Some(t) = schreiber {
+        let _ = t.join();
+    }
     let fehlerzeile = fehler.join().ok().flatten();
     if let Some(z) = strom.ansage.take() {
         let (_, rest) = z.ende();
@@ -783,10 +797,31 @@ fn lauf_innen(
     }
 }
 
-/// Gives a child whose output ended a moment to exit on its own.
+/// Checks if the child exited without reaping it, keeping its PID/PGID reserved until `wait()`.
+#[cfg(unix)]
+fn kind_fertig_ohne_reap(k: &mut Child) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is valid zeroed memory; `WNOWAIT` inspects the child without reaping it.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            k.id() as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    rc != 0 || info.si_signo != 0
+}
+
+/// Gives a child whose output ended a moment to exit on its own (without reaping it on Unix).
 fn abwarten(k: &mut Child, frist: Duration) {
     let bis = Instant::now() + frist;
     while Instant::now() < bis {
+        #[cfg(unix)]
+        if kind_fertig_ohne_reap(k) {
+            return;
+        }
+        #[cfg(not(unix))]
         if !matches!(k.try_wait(), Ok(None)) {
             return;
         }
@@ -813,6 +848,7 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
 pub async fn frage(
     app: &tauri::AppHandle,
     tutor: &TutorState,
+    abo: &Arc<AboState>,
     vault: Vault,
     daten: &Path,
     modell: &str,
@@ -822,15 +858,13 @@ pub async fn frage(
     frage: String,
     auftrag: &str,
     kontext: String,
-    bild: Option<Foto>,
+    bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
     zweck: crate::tutor_frei::Zweck,
 ) -> Result<FreiErgebnis, String> {
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
-    // KW6: a build has its own `claude`, so the tutor's next question does not end it.
-    let abo = if bauen { &tutor.bau_abo } else { &tutor.abo };
     // Before anything else, so a click during the preparation still counts.
     abo.abgebrochen.store(false, Ordering::SeqCst);
     let modell = MODELLE
@@ -867,7 +901,7 @@ pub async fn frage(
         &lern_core::redemenge::abschnitt_jetzt(&vault),
         &verlauf,
         &frage,
-        bild.as_ref(),
+        &bilder,
     );
     let mut befehl = frei_befehl();
     befehl.args(argumente).current_dir(&ordner);
@@ -1768,7 +1802,7 @@ mod tests {
             "",
             &verlauf,
             "  Und der Abstand?  ",
-            None,
+            &[],
         );
         // What he asked to remember goes along, as on the API key (0.6, K5).
         assert_eq!(
@@ -1793,7 +1827,7 @@ mod tests {
             "",
             &[],
             "--resume x",
-            None,
+            &[],
         );
         assert!(eingabe.starts_with("### Lernender\n--resume x\n\n"));
         assert!(!a.contains(&"--resume".into()) && !a.iter().any(|x| x.contains("resume x")));
@@ -1816,7 +1850,7 @@ mod tests {
             "",
             &[],
             "Stimmt das?",
-            None,
+            &[],
         );
         let (mit_args, mit_ein) = vorbereitet(
             "opus",
@@ -1828,7 +1862,7 @@ mod tests {
             "",
             &[],
             "Stimmt das?",
-            Some(&foto),
+            std::slice::from_ref(&foto),
         );
         assert_eq!(&mit_args[..ohne_args.len()], ohne_args.as_slice());
         assert_eq!(
@@ -2337,5 +2371,56 @@ mod tests {
         assert_eq!(a.text, "fertig");
         assert!(gestreamt.is_empty());
         assert_eq!(pulse, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grosse_eingabe_mit_paralleler_stdout_ausgabe_deadlockt_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        // Script writes >128 KB to stdout before reading stdin to EOF.
+        let skript = format!(
+            "head -c 131072 /dev/zero | tr '\\0' 'x'; echo; cat > '{d}/eingabe'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}}'\n",
+            d = dir.path().display()
+        );
+        let pfad = dir.path().join("claude.sh");
+        std::fs::write(&pfad, skript).unwrap();
+        let mut cmd = Command::new("sh");
+        cmd.arg(&pfad);
+        let gross = "A".repeat(256 * 1024);
+        let a = lauf(
+            cmd,
+            &gross,
+            &AboState::default(),
+            Duration::from_secs(10),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(a.text, "ok");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("eingabe"))
+                .unwrap()
+                .len(),
+            gross.len()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gueltige_gruppe_lehnt_pid_kleiner_gleich_eins_und_ueberlauf_ab() {
+        assert_eq!(gueltige_gruppe(0), None);
+        assert_eq!(gueltige_gruppe(1), None);
+        assert_eq!(gueltige_gruppe(u32::MAX), None);
+        assert_eq!(gueltige_gruppe(42), Some(42));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abwarten_laesst_kind_bis_nach_beenden_ungereaped() {
+        let mut kind = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let los = Instant::now();
+        abwarten(&mut kind, Duration::from_secs(2));
+        assert!(los.elapsed() < Duration::from_secs(1));
+        // Still unreaped (WNOWAIT), so `try_wait` can still reap it cleanly.
+        assert!(kind.try_wait().unwrap().is_some_and(|s| s.success()));
     }
 }

@@ -34,6 +34,15 @@ impl Drop for Riegel {
     }
 }
 
+/// Reads a local file up to `max` bytes; returns `None` on I/O error or if it is larger.
+fn lies_begrenzt(pfad: &std::path::Path, max: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(pfad).ok()?;
+    let mut buf = Vec::new();
+    f.take(max as u64 + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() <= max).then_some(buf)
+}
+
 /// Fetches what is due and stores it. `holen` is the network, so a test can count the calls.
 /// A failure is not an error: the field keeps the last state.
 pub async fn aktualisieren<F, Fut>(
@@ -54,7 +63,7 @@ where
     if let Some(quelle) = faellig.kalender {
         let antwort = match &quelle {
             KalenderQuelle::Adresse(url) => holen(url.clone()).await.ok(),
-            KalenderQuelle::Datei(pfad) => std::fs::read(pfad).ok(),
+            KalenderQuelle::Datei(pfad) => lies_begrenzt(pfad, MAX_ANTWORT_BYTES),
         };
         aussen::kalender_merken(vault, &quelle, jetzt, antwort.as_deref())
             .map_err(|e| e.to_string())?;
@@ -266,5 +275,14 @@ mod tests {
         assert!(Riegel::nimm().is_none());
         drop(erster);
         assert!(Riegel::nimm().is_some());
+    }
+
+    #[test]
+    fn bounded_read_rejects_oversized_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("k.ics");
+        std::fs::write(&p, b"123456").unwrap();
+        assert_eq!(lies_begrenzt(&p, 6).as_deref(), Some(&b"123456"[..]));
+        assert!(lies_begrenzt(&p, 5).is_none());
     }
 }

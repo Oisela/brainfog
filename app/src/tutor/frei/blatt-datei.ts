@@ -8,7 +8,9 @@ const MAX_SEITEN = 4;
 const SEITE_BREITE = 900;
 const QUALITAET = 0.85;
 
-const BILD_ENDUNG = /\.(png|jpe?g|webp|gif|bmp|svg|avif|heic|heif|tiff?)$/i;
+/** Maximum attachment size before reading into memory (25 MiB). */
+export const MAX_BLATT_BYTES = 25 * 1024 * 1024;
+const BILD_ENDUNG = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif|tiff?)$/i;
 const NICHT_UNTERSTUETZT = "Bitte ein Bild oder PDF anhängen.";
 
 export function istPdf(datei: { name: string; type: string }): boolean {
@@ -16,6 +18,7 @@ export function istPdf(datei: { name: string; type: string }): boolean {
 }
 
 export function istBild(datei: { name: string; type: string }): boolean {
+  if (datei.type.toLowerCase() === "image/svg+xml" || datei.name.toLowerCase().endsWith(".svg")) return false;
   return datei.type ? datei.type.startsWith("image/") : BILD_ENDUNG.test(datei.name);
 }
 
@@ -38,6 +41,9 @@ async function seitenbilder(daten: ArrayBuffer): Promise<string[]> {
 
 /** What goes to the tutor: the text of a PDF, the pictures of a scan, or the photo. */
 export async function blattDatei(datei: File): Promise<BlattDatei> {
+  if (datei.size > MAX_BLATT_BYTES) {
+    throw new Error("Die Datei ist zu groß (höchstens 25 MB).");
+  }
   if (!istPdf(datei)) {
     if (!istBild(datei)) throw new Error(NICHT_UNTERSTUETZT);
     try {

@@ -32,22 +32,31 @@ function UpdateLeiste() {
   const [kanal, setKanal] = useState<boolean | null>(null);
   const [ergebnis, setErgebnis] = useState<CheckResult | null>(null);
   const [sucht, setSucht] = useState(false);
+  const aktivRef = useRef(true);
+  const suchtRef = useRef(false);
   useEffect(() => {
-    let aktiv = true;
+    aktivRef.current = true;
     // An older shell without the command cannot say: treat it like a test build, never update it.
     updateKanal().then(
-      (k) => aktiv && setKanal(k),
-      () => aktiv && setKanal(false),
+      (k) => aktivRef.current && setKanal(k),
+      () => aktivRef.current && setKanal(false),
     );
     return () => {
-      aktiv = false;
+      aktivRef.current = false;
     };
   }, []);
 
   async function suche() {
+    if (suchtRef.current) return;
+    suchtRef.current = true;
     setSucht(true);
-    setErgebnis(await checkReleases(true));
-    setSucht(false);
+    try {
+      const r = await checkReleases(true);
+      if (aktivRef.current) setErgebnis(r);
+    } finally {
+      suchtRef.current = false;
+      if (aktivRef.current) setSucht(false);
+    }
   }
 
   const lage = updateLage(kanal, ergebnis);

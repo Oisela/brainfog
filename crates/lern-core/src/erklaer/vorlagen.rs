@@ -173,4 +173,27 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn templates_avoid_100vh_dead_space_and_document_readable_display_formulas() {
+        for t in VORLAGEN {
+            assert!(
+                !t.html.contains("100vh"),
+                "{}: .bild must not depend on 100vh (breaks auto-height)",
+                t.key
+            );
+            assert!(
+                !t.html.contains("overflow: visible"),
+                "{}: .bild > svg must clip with overflow: hidden (#2021)",
+                t.key
+            );
+            assert!(
+                t.html.contains("overflow: hidden"),
+                "{}: .bild > svg must set overflow: hidden (#2021)",
+                t.key
+            );
+        }
+        let g = VORLAGEN[0].html;
+        assert!(g.contains(">= 1rem") && g.contains("\\dfrac") && g.contains(".formel-zeile"));
+    }
 }

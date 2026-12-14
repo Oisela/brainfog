@@ -16,23 +16,26 @@ jobs:
   namen:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          fetch-depth: 0
-          persist-credentials: false
-      # The base branch's own copy of the script: a PR cannot weaken the check it is judged by.
+      # The base branch's own copy of the script in a sibling directory, outside the PR checkout:
+      # a PR cannot weaken or shadow the check it is judged by.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: basis
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
       - name: Gelistete Wörter?
+        working-directory: pr
         env:
           WORTLISTE: ${{ secrets.WORTLISTE }}
           PR_TITEL: ${{ github.event.pull_request.title }}
           PR_TEXT: ${{ github.event.pull_request.body }}
           BASIS: ${{ github.event.pull_request.base.sha }}
           KOPF: ${{ github.event.pull_request.head.sha }}
-        run: bash basis/scripts/namen-pruefen.sh "$BASIS" "$KOPF"
+        run: bash "$GITHUB_WORKSPACE/basis/scripts/namen-pruefen.sh" "$BASIS" "$KOPF"

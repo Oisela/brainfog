@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::fortschritt::{self, WocheFortschritt, WochenStatus};
-use super::{alle, id_feld, pruefe_unlesbar, schreiben, FachWoche, Plan, Posten};
+use super::{alle, id_feld, pruefe_unlesbar, FachWoche, Plan, Posten};
 use crate::error::{Error, Result};
 use crate::felder::farbe_ok;
 use crate::log::{self, Event};
@@ -210,6 +210,7 @@ fn stelle_einfuegen(
 /// Edits title, date, position/week, subject, color, or symbol of an existing plan point.
 /// Writes once via `plan::schreiben` so weekly plan and calendar (`heute::fristen`) stay in sync.
 pub fn punkt_aendern(vault: &Vault, a: &PunktAenderung) -> Result<Posten> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let mut plan = finde_plan_fuer_posten(vault, a.plan, a.posten)?;
     let (wi, fi, pi) = plan
         .wochen
@@ -302,12 +303,13 @@ pub fn punkt_aendern(vault: &Vault, a: &PunktAenderung) -> Result<Posten> {
         stelle_einfuegen(&mut plan.wochen[ziel_wi].faecher, ziel_fach, None, p);
     }
 
-    schreiben(vault, &plan, None)?;
+    super::schreiben_gesperrt(vault, &plan, None)?;
     Ok(aktuell)
 }
 
 /// Inserts a new point at position/date into the weekly plan (and thereby into the calendar).
 pub fn punkt_einfuegen(vault: &Vault, ein: &PunktEinfuegen) -> Result<Posten> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let (mut plan, ab) = match (ein.woche, ein.tag) {
         (Some(w_tag), Some(d)) => {
             let (p, ab) = finde_plan_und_woche(vault, ein.plan, w_tag)?;
@@ -391,7 +393,7 @@ pub fn punkt_einfuegen(vault: &Vault, ein: &PunktEinfuegen) -> Result<Posten> {
 
     let aktuell = posten.clone();
     stelle_einfuegen(&mut plan.wochen[wi].faecher, ziel_fach, ein.stelle, posten);
-    schreiben(vault, &plan, None)?;
+    super::schreiben_gesperrt(vault, &plan, None)?;
     Ok(aktuell)
 }
 
@@ -660,7 +662,7 @@ mod tests {
     use crate::frontmatter::{self, Document};
     use crate::heute::{fristen, FristArt};
     use crate::lektion::Schwere;
-    use crate::plan::{lesen, pruefe, Tagesart, Woche};
+    use crate::plan::{lesen, pruefe, schreiben, Tagesart, Woche};
 
     fn tag(s: &str) -> NaiveDate {
         s.parse().unwrap()

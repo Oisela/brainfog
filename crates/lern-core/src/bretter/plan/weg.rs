@@ -231,7 +231,48 @@ fn setze_kapitel_einschuebe(
     fertig: bool,
 ) -> Vec<Zwischenschritt> {
     let mut aus = Vec::new();
+    let mut haenge_an = |w: &WegPunkt, nach: usize, abschnitt: Option<usize>| -> f64 {
+        let mut unten = w.platz[1] + w.platz[3] + ABSTAND;
+        let mut schub = 0.0;
+        for (k, z) in zw
+            .iter()
+            .filter(|z| z.nach == nach && z.abschnitt == abschnitt)
+            .enumerate()
+        {
+            let kachel = z.kachel.as_ref().and_then(|id| liegt.get(id));
+            let platz = kachel.map_or([w.platz[0], unten, KACHEL[0], KACHEL[1]], |l| l.kiste);
+            aus.push(Zwischenschritt {
+                nach: z.nach,
+                abschnitt: z.abschnitt,
+                id: z.id.clone(),
+                titel: z.titel.clone(),
+                weg: WegPunkt {
+                    nummer: format!("{}+{}", w.nummer, k + 1),
+                    hauptkachel: kachel.map(|l| l.id.clone()),
+                    zustand: if fertig || kachel.is_some() {
+                        WegZustand::Fertig
+                    } else {
+                        WegZustand::Kommt
+                    },
+                    nebenkacheln: Vec::new(),
+                    platz,
+                    quelle: None,
+                    pruefungsrelevant: false,
+                    gang: None,
+                },
+            });
+            unten = platz[1] + platz[3] + ABSTAND;
+            schub += zwischen::SCHUB;
+        }
+        schub
+    };
     for (kapitel, schritt) in schritte.iter_mut().enumerate() {
+        if schritt.teile.is_empty() {
+            if let Some(w) = &schritt.weg {
+                haenge_an(w, kapitel + 1, None);
+            }
+            continue;
+        }
         let mut schub = 0.0;
         for (teil, abschnitt) in schritt.teile.iter_mut().enumerate() {
             let Some(w) = &mut abschnitt.weg else {
@@ -240,37 +281,7 @@ fn setze_kapitel_einschuebe(
             if w.hauptkachel.is_none() {
                 w.platz[1] += schub;
             }
-            let mut unten = w.platz[1] + w.platz[3] + ABSTAND;
-            for (k, z) in zw
-                .iter()
-                .filter(|z| z.nach == kapitel + 1 && z.abschnitt == Some(teil + 1))
-                .enumerate()
-            {
-                let kachel = z.kachel.as_ref().and_then(|id| liegt.get(id));
-                let platz = kachel.map_or([w.platz[0], unten, KACHEL[0], KACHEL[1]], |l| l.kiste);
-                aus.push(Zwischenschritt {
-                    nach: z.nach,
-                    abschnitt: z.abschnitt,
-                    id: z.id.clone(),
-                    titel: z.titel.clone(),
-                    weg: WegPunkt {
-                        nummer: format!("{}+{}", w.nummer, k + 1),
-                        hauptkachel: kachel.map(|l| l.id.clone()),
-                        zustand: if fertig || kachel.is_some() {
-                            WegZustand::Fertig
-                        } else {
-                            WegZustand::Kommt
-                        },
-                        nebenkacheln: Vec::new(),
-                        platz,
-                        quelle: None,
-                        pruefungsrelevant: false,
-                        gang: None,
-                    },
-                });
-                unten = platz[1] + platz[3] + ABSTAND;
-                schub += zwischen::SCHUB;
-            }
+            schub += haenge_an(w, kapitel + 1, Some(teil + 1));
         }
     }
     aus
@@ -378,7 +389,11 @@ fn setze_kapitel(
                 None => Vec::new(),
             },
             platz: platz(i),
-            quelle: None,
+            quelle: if k.teil.is_none() {
+                quellen.remove(&k.schritt)
+            } else {
+                None
+            },
             pruefungsrelevant: relevant && i == 0,
             // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
             gang: None,
@@ -631,10 +646,15 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
     if st.fertig {
         return Ok(Vec::new());
     }
-    Ok(st
-        .schritte
-        .iter()
-        .filter_map(|s| s.weg.as_ref())
+    let punkte = st.schritte.iter().flat_map(|s| {
+        let teile: Vec<&WegPunkt> = s.teile.iter().filter_map(|t| t.weg.as_ref()).collect();
+        if teile.is_empty() {
+            s.weg.as_ref().into_iter().collect()
+        } else {
+            teile
+        }
+    });
+    Ok(punkte
         .chain(st.zwischen.iter().map(|z| &z.weg))
         .chain(st.theorie.iter().filter_map(|p| p.weg.as_ref()))
         .filter(|w| w.hauptkachel.is_none())

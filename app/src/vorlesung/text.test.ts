@@ -88,4 +88,22 @@ describe("vorlesungText", () => {
     await t.start("A", "lokal");
     expect(t.zustand().meldung).toBe("Das Sprachmodell fehlt.");
   });
+
+  it("ignores an in-flight stand() poll that resolves after schliessen()", async () => {
+    const a = api();
+    let loesePoll!: (s: TextStand | null) => void;
+    a.stand.mockImplementationOnce(() => new Promise((r) => (loesePoll = r)));
+    const t = bauVorlesungText(a, 2000);
+    await t.start("A", "lokal");
+    await vi.advanceTimersByTimeAsync(2000);
+    await t.schliessen();
+    expect(t.zustand().stand).toBeNull();
+
+    loesePoll(stand({ bis: 1200, fertig: false }));
+    await Promise.resolve();
+    expect(t.zustand().stand).toBeNull();
+    const calls = a.stand.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(a.stand.mock.calls.length).toBe(calls);
+  });
 });

@@ -18,6 +18,7 @@ import { UebungLesen } from "../brett/uebung.platz";
 import { abschlussBus } from "../gehirn/abschlussBus";
 import { beiBuehnePdfSeite } from "../buehne/lokal";
 import { Statusleiste } from "../layout/Statusleiste";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { BlattInhalt, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { seitenAlsJpeg } from "../brett/kacheln/loesungsblatt-pdf";
 import { freiSteuerung } from "./frei/steuerung";
@@ -719,9 +720,8 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(host.textContent).not.toContain("Brewster-Geometrie");
 
     // Schließen leert strukturBus und tutorBrett
-    const zuBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      /Übung schließen/.test(b.textContent ?? ""),
-    )!;
+    const zuBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+    expect(zuBtn).not.toBeNull();
     await act(async () => zuBtn.click());
     expect(strukturBus.stand().modus).toBeNull();
     expect(tutorBrett.zustand()).toBeNull();
@@ -1645,7 +1645,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(demoPdfBtn.textContent?.trim()).toBe("↓ PDF");
     expect(demoKarte.querySelector('[role="alert"]')?.textContent).toMatch(/PDF|Lösungsblatt/);
 
-    // Bug 2c: Übersichts-Whiteboard-Export („↓ Fertiges Lösungsblatt (PDF)“) exportiert vollständig aufgedecktes Blatt
+    // GR4-04: Übersichts-Whiteboard-Export („↓ Fertiges Lösungsblatt (PDF)“) deckt verdeckte Zeilen nicht ungefragt auf
     const vaultVerdeckt: Loesungsblatt = {
       id: "LB-WB-1900",
       titel: "Blatt 4",
@@ -1658,7 +1658,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
           aufgabe: "1",
           teil: "a",
           titel: "Ansatz",
-          zeilen: [{ id: "z1", art: "formel", formel: "$p = m v$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+          zeilen: [{ id: "z1", art: "formel", formel: "$p = m v$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: false }],
         },
         {
           id: "s-b",
@@ -1709,7 +1709,9 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
     expect(vi.mocked(seitenAlsJpeg)).toHaveBeenCalledTimes(1);
     const exportiertesBlatt = vi.mocked(seitenAlsJpeg).mock.calls[0][0];
-    expect(exportiertesBlatt.abschnitte.flatMap((a) => a.zeilen).every((z) => !z.verdeckt)).toBe(true);
+    const exportZeilen = exportiertesBlatt.abschnitte.flatMap((a) => a.zeilen);
+    expect(exportZeilen.find((z) => z.id === "z1")?.verdeckt).toBe(false);
+    expect(exportZeilen.find((z) => z.id === "z2")?.verdeckt).toBe(true);
   });
 
   it("zeigt „Lies die Aufgabe durch, dann Weiter“ nicht in Spalte 1 Theorie, nach Chat-Runden, nach Aufdecken oder im Übersichts-Whiteboard (#1904)", async () => {
@@ -1759,7 +1761,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
 
     await freiSteuerung.lade();
-    tutorBrett.setze({ art: "brett", brett: "B-1904", titel: "Blatt 5" });
+    tutorBrett.setze({ art: "brett", brett: "B-1904", titel: "Blatt 5" }, { ablauf: "uebung", theorieZuerst: true });
     await brettPlan.lies("B-1904");
     chat.setze({ weiter: { frei: true, titel: "Weiter", los: () => {} } });
 
@@ -2556,4 +2558,609 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(alert?.textContent).not.toContain("[object Event]");
     expect(alert?.textContent).toMatch(/PDF-Export fehlgeschlagen/i);
   });
+
+  it("blendet Tab 1 · Theorie und Spalten-Pfeile ohne Theorie aus und zeigt sie bei nachträglicher Theorie-Kachel oder theorie_zuerst (#1985)", async () => {
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1985",
+      titel: "Blatt 4",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Energieerhaltung ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1985-LB", ziel: "LB-1985", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    let verlauf: Array<Record<string, unknown>> = [
+      { art: "wb_plan", plan: "P-1985", ablauf: "uebung", theorie_zuerst: false, selbst: true },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1985",
+          titel: "Mechanik Blatt 4",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") return verlauf;
+      return null;
+    });
+
+    // 1) Reine Übung ohne Theorie (theorie_zuerst: false, keine Theorie-Kacheln) — auch bei aufgabeIdx: 0 landet Ansicht sauber auf Lösungsblatt
+    tutorBrett.setze({ art: "brett", brett: "B-1985", titel: "Mechanik Blatt 4" }, { ablauf: "uebung", theorieZuerst: false });
+    strukturBus.oeffne("uebung", { brettId: "B-1985", titel: "Mechanik Blatt 4", aufgabeIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navOhne = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navOhne).toBeTruthy();
+    expect(navOhne.textContent).not.toContain("1 · Theorie");
+    expect(navOhne.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navOhne.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(navOhne.querySelector('button[aria-current="step"]')?.textContent).toContain("Lösungsblatt");
+    expect(host.querySelector('[data-testid^="uebung-loesungsblatt-"]')).not.toBeNull();
+    expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+    // 2) Tutor legt später während der Übung doch eine Theorie-Kachel an -> Tab 1 · Theorie + Pfeile erscheinen automatisch
+    elemente = [
+      ...elemente,
+      { art: "brett_block", id: "K-1985-TH", block: "formel", titel: "Energieerhaltung", text: "$E = T + V$", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navMitKachel = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navMitKachel.textContent).toContain("1 · Theorie");
+    expect(navMitKachel.textContent).toContain("2 · Lösungsblatt");
+    expect(navMitKachel.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navMitKachel.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+
+    // 3) Übung mit theorie_zuerst: true (noch ohne gelegte Kachel) -> Tab 1 · Theorie sofort sichtbar (ohne Pfeile, #1993)
+    elemente = [
+      { art: "loesungsblatt", id: "K-1985-LB", ziel: "LB-1985", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    verlauf = [
+      { art: "wb_plan", plan: "P-1985", ablauf: "uebung", theorie_zuerst: true, selbst: true },
+    ];
+    tutorBrett.setze({ art: "brett", brett: "B-1985", titel: "Mechanik Blatt 4" }, { ablauf: "uebung", theorieZuerst: true });
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const navMitZuerst = host.querySelector('nav[aria-label="Übungs-Spalten"]')!;
+    expect(navMitZuerst.textContent).toContain("1 · Theorie");
+    expect(navMitZuerst.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(navMitZuerst.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+  });
+
+  it("wechselt bei neuer Theorie-Kachel (brett_block) automatisch auf 1 · Theorie, scrollt hin und hebt kurz hervor (#1991)", async () => {
+    const { useSyncExternalStore } = await import("react");
+    function LiveArbeitsflaeche() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1991-A",
+      titel: "Blatt 5",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Impulserhaltung ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1991-LB", ziel: "LB-1991-A", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1991-A",
+          titel: "Mechanik Blatt 5",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") {
+        return [{ art: "wb_plan", plan: "P-1991-A", ablauf: "uebung", theorie_zuerst: false, selbst: true }];
+      }
+      return null;
+    });
+
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B-1991-A", titel: "Mechanik Blatt 5" }, { ablauf: "uebung", theorieZuerst: false });
+      strukturBus.oeffne("uebung", { brettId: "B-1991-A", titel: "Mechanik Blatt 5", aufgabeIdx: 1 });
+      await act(async () => {
+        root.render(<LiveArbeitsflaeche />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"]')?.textContent).not.toContain("1 · Theorie");
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // Tutor schreibt einen neuen brett_block in die Theorie-Spalte
+      elemente = [
+        ...elemente,
+        { art: "formel", id: "K-1991-BLK", formel: "$p = m \\cdot v$", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      const aktiverTab = host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]');
+      expect(aktiverTab?.textContent).toContain("1 · Theorie");
+      const kachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-BLK");
+      expect(kachel).not.toBeNull();
+      expect(kachel?.classList.contains("aktuell")).toBe(true);
+      expect(kachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  it("springt beim initialen Laden mit vorhandener Theorie nicht weg, wechselt aber bei neuem Theorie-Block oder Kasten-Kind auf 1 · Theorie (#1991)", async () => {
+    const { useSyncExternalStore } = await import("react");
+    function LiveArbeitsflaeche() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-1991-B",
+      titel: "Blatt 6",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          titel: "Ansatz",
+          zeilen: [{ id: "z1", art: "satz", text: "Drehimpuls ansetzen.", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+        },
+      ],
+    };
+    let elemente: Array<Record<string, unknown>> = [
+      { art: "loesungsblatt", id: "K-1991-LB2", ziel: "LB-1991-B", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 },
+      { art: "kasten", id: "K-1991-KASTEN", titel: "Vorhandene Theorie", wer: "tutor", x: 0, y: 0, b: 60, h: 40 },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-1991-B",
+          titel: "Mechanik Blatt 6",
+          elemente,
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return structuredClone(vaultBlatt);
+      if (cmd === "wb_verlauf") {
+        return [{ art: "wb_plan", plan: "P-1991-B", ablauf: "uebung", theorie_zuerst: false, selbst: true }];
+      }
+      return null;
+    });
+
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B-1991-B", titel: "Mechanik Blatt 6" }, { ablauf: "uebung", theorieZuerst: false });
+      strukturBus.oeffne("uebung", { brettId: "B-1991-B", titel: "Mechanik Blatt 6", aufgabeIdx: 1 });
+      await act(async () => {
+        root.render(<LiveArbeitsflaeche />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Initial-Load mit bereits vorhandener Theorie-Kachel bleibt auf 2 · Lösungsblatt
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]')?.textContent).toContain("2 · Lösungsblatt");
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // 1) Neue Theorie-Kachel (tafel / brett_lege) kommt dazu -> Wechsel auf 1 · Theorie + Scroll + Highlight auf 2. Kachel
+      elemente = [
+        ...elemente,
+        { art: "tafel", id: "K-1991-TAFEL", ziel: "T-1991", wer: "tutor", x: 0, y: 60, b: 60, h: 40 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      expect(host.querySelector('nav[aria-label="Übungs-Spalten"] button[aria-current="step"]')?.textContent).toContain("1 · Theorie");
+      const neueKachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-TAFEL");
+      expect(neueKachel).not.toBeNull();
+      expect(neueKachel?.classList.contains("aktuell")).toBe(true);
+      expect(neueKachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+      // Nutzer geht zurück aufs Lösungsblatt
+      await act(async () => {
+        strukturBus.setzeAufgabe(1);
+      });
+      expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+      // 2) Neuer Block innerhalb des bestehenden Theorie-Kastens kommt dazu -> wieder Wechsel auf 1 · Theorie + Scroll zum Kasten
+      elemente = [
+        ...elemente,
+        { art: "formel", id: "K-1991-KIND", formel: "$L = r \\times p$", auf: "K-1991-KASTEN", wer: "tutor", x: 5, y: 10, b: 30, h: 12 },
+      ];
+      await act(async () => {
+        for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(strukturBus.stand().aufgabeIdx).toBe(0);
+      const kastenKachel = host.querySelector<HTMLElement>("#sf-ueb-K-1991-KASTEN");
+      expect(kastenKachel?.classList.contains("hervorgehoben")).toBe(true);
+      expect(scrollSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  it("navigiert im Fokus-Modus (ohne Kopfzeile/ReiterLinks im DOM) per useNavigation().geheZu zu Dateien und Gehirn (#2092)", async () => {
+    const geheZu = vi.fn();
+    const nav = { geheZu } as unknown as Navigation;
+
+    // 1) Chat-Startansicht -> "PDF aus Dateien holen →" ruft geheZu("dateien") auf
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <StrukturArbeitsflaeche stand={{ ...strukturBus.stand(), modus: "chat" }} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    const dateienBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("PDF aus Dateien holen"),
+    );
+    expect(dateienBtn).toBeTruthy();
+    await act(async () => dateienBtn!.click());
+    expect(geheZu).toHaveBeenCalledWith("dateien");
+
+    // 2) Lektion-Mindmap -> "✓ Abschließen → Gehirn" ruft geheZu("gehirn") auf
+    geheZu.mockClear();
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <StrukturArbeitsflaeche stand={{ ...strukturBus.stand(), modus: "mindmap" }} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    const gehirnBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Abschließen → Gehirn"),
+    );
+    expect(gehirnBtn).toBeTruthy();
+    await act(async () => gehirnBtn!.click());
+    expect(geheZu).toHaveBeenCalledWith("gehirn");
+  });
+
+  it("hält die Kopfzeile in Übung und Lektion auf 1 ruhige Zeile ohne doppeltes Label, Pfeile und Extra-Zoom-Leiste (#1993)", async () => {
+    // 1) Übung
+    strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    const uebKopf = host.querySelector<HTMLElement>("header.sf-kopf")!;
+    expect(uebKopf).not.toBeNull();
+    expect(uebKopf.querySelector(".sf-kopf-titel")?.textContent).toContain("Übung ·");
+    expect(uebKopf.querySelector(".sf-pille")).toBeNull();
+    expect(uebKopf.querySelector(".sf-kapitel-name")).toBeNull();
+    expect(uebKopf.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(uebKopf.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(host.querySelector(".sf-zoom-leiste")).toBeNull();
+
+    const wbBtnUeb = [...uebKopf.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übersichts-Whiteboard/.test(b.textContent ?? ""),
+    )!;
+    expect(wbBtnUeb).toBeTruthy();
+    expect(wbBtnUeb.classList.contains("primaer")).toBe(false);
+
+    const zuUeb = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+    expect(zuUeb).not.toBeNull();
+    expect(zuUeb.classList.contains("sf-icon-btn")).toBe(true);
+    expect(zuUeb.textContent?.trim()).toBe("×");
+
+    // Zoom über ⋯-Menü steuerbar
+    const mehrBtn = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Zoom und weitere Aktionen"]')!;
+    expect(mehrBtn).not.toBeNull();
+    await act(async () => mehrBtn.click());
+    const plusBtn = uebKopf.querySelector<HTMLButtonElement>('button[aria-label="Vergrößern"]')!;
+    expect(plusBtn).not.toBeNull();
+    await act(async () => plusBtn.click());
+    expect(host.querySelector<HTMLElement>(".sf-kapitel-fokus")?.style.zoom).toBe("110%");
+
+    // Zoom über Strg + Scroll auf dem Inhalt
+    const koerper = host.querySelector<HTMLElement>(".sf-koerper")!;
+    const rad = new WheelEvent("wheel", { deltaY: 100, ctrlKey: true, bubbles: true, cancelable: true });
+    // happy-dom's WheelEvent drops ctrlKey from its init.
+    Object.defineProperty(rad, "ctrlKey", { value: true });
+    await act(async () => {
+      koerper.dispatchEvent(rad);
+    });
+    expect(host.querySelector<HTMLElement>(".sf-kapitel-fokus")?.style.zoom).toBe("100%");
+
+    // 2) Lektion
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+
+    const lekKopf = host.querySelector<HTMLElement>("header.sf-kopf")!;
+    expect(lekKopf.querySelector(".sf-kopf-titel")?.textContent).toContain("Lektion ·");
+    expect(lekKopf.querySelector(".sf-pille")).toBeNull();
+    expect(lekKopf.querySelector(".sf-kapitel-name")).toBeNull();
+    expect(lekKopf.querySelector('button[aria-label="Vorherige Spalte"]')).toBeNull();
+    expect(lekKopf.querySelector('button[aria-label="Nächste Spalte"]')).toBeNull();
+    expect(host.querySelector(".sf-zoom-leiste")).toBeNull();
+
+    const wbBtnLek = [...lekKopf.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Übersichts-Whiteboard/.test(b.textContent ?? ""),
+    )!;
+    expect(wbBtnLek).toBeTruthy();
+    expect(wbBtnLek.classList.contains("primaer")).toBe(false);
+
+    const zuLek = lekKopf.querySelector<HTMLButtonElement>('button[aria-label="Lektion schließen"]')!;
+    expect(zuLek).not.toBeNull();
+    expect(zuLek.classList.contains("sf-icon-btn")).toBe(true);
+  });
+
+  it("zeigt Aufgabenstellung primär als nativen Text mit aufklappbarem Original-PDF-Knopf (#1998)", async () => {
+    const spy = vi.spyOn(ausschnittKarte, "usePdfAusschnitt");
+    try {
+      await act(async () => {
+        root.render(
+          <StrukturArbeitsflaeche
+            stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          />,
+        );
+      });
+
+      const karte = host.querySelector<HTMLElement>('[data-testid="uebung-loesungsblatt-1a"]')!;
+      expect(karte).not.toBeNull();
+
+      // Primary task statement is immediately readable as native Markdown/LaTeX text, no blank PDF canvas box.
+      const angabeText = karte.querySelector(".lb-angabe .lb-angabe-text");
+      expect(angabeText?.textContent).toContain("Brewster-Winkel");
+      expect(karte.querySelector(".sf-lb-ausschnitt")).toBeNull();
+
+      // Initial usePdfAusschnitt call passes aktiv=false so no PDF canvas is loaded until requested.
+      const initAufruf = spy.mock.calls.find(([quelle, seite]) => quelle === "blatt-optik.pdf" && seite === 1);
+      expect(initAufruf?.[4]).toBe(false);
+
+      // Compact "Original-PDF" button expands the PDF cut-out while keeping the native task text visible.
+      const pdfKnopf = karte.querySelector<HTMLButtonElement>(".sf-lb-pdf-knopf")!;
+      expect(pdfKnopf).not.toBeNull();
+      expect(pdfKnopf.textContent?.trim()).toBe("Original-PDF");
+      expect(pdfKnopf.getAttribute("aria-expanded")).toBe("false");
+
+      await act(async () => {
+        pdfKnopf.click();
+      });
+
+      expect(pdfKnopf.getAttribute("aria-expanded")).toBe("true");
+      expect(pdfKnopf.textContent?.trim()).toBe("Original-PDF ausblenden");
+      expect(karte.querySelector(".sf-lb-ausschnitt")).not.toBeNull();
+      expect(karte.querySelector(".lb-angabe .lb-angabe-text")?.textContent).toContain("Brewster-Winkel");
+      expect(spy.mock.calls.some(([quelle, seite, , , aktiv]) => quelle === "blatt-optik.pdf" && seite === 1 && aktiv === true)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("synchronisiert Scroll-Punkte beim Scrollen, springt ohne Smooth-Animation und legt die Leiste als Overlay an den Rand (#1999)", async () => {
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      // 1) Lektion: Klick auf Punkt springt mit behavior: "auto" (nie "smooth")
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      const punkteLek = [...host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")];
+      expect(punkteLek.length).toBeGreaterThanOrEqual(2);
+      expect(punkteLek[0].getAttribute("aria-current")).toBe("step");
+
+      await act(async () => {
+        punkteLek[1].click();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "center" });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[1].getAttribute("aria-current")).toBe("step");
+
+      // Scroll-Spy in Lektion: Scrollen aktualisiert aktiven Punkt und aktive Kachel
+      const koerperLek = host.querySelector<HTMLElement>(".sf-koerper")!;
+      const kachelnLek = [...host.querySelectorAll<HTMLElement>(".sf-kacheln-vertikal > article.sf-karte")];
+      expect(kachelnLek.length).toBeGreaterThanOrEqual(2);
+
+      Object.defineProperty(koerperLek, "scrollHeight", { configurable: true, value: 1400 });
+      Object.defineProperty(koerperLek, "clientHeight", { configurable: true, value: 500 });
+      Object.defineProperty(koerperLek, "scrollTop", { configurable: true, writable: true, value: 300 });
+      koerperLek.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 500, height: 500, left: 0, right: 800, width: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      kachelnLek.forEach((el, idx) => {
+        // Kachel 0 liegt über dem Viewport, Kachel 1 liegt in der Mitte (ankerY = 200)
+        const top = idx === 0 ? -350 : idx === 1 ? 50 : 600 + idx * 300;
+        el.getBoundingClientRect = () =>
+          ({ top, bottom: top + 300, height: 300, left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+      });
+
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[1].getAttribute("aria-current")).toBe("step");
+      expect(kachelnLek[1].classList.contains("aktuell")).toBe(true);
+
+      // Ganz nach oben -> erster Punkt aktiv
+      koerperLek.scrollTop = 0;
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[0].getAttribute("aria-current")).toBe("step");
+
+      // Ganz nach unten -> letzter Punkt aktiv
+      koerperLek.scrollTop = 900;
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      const letzterIdx = kachelnLek.length - 1;
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[letzterIdx].getAttribute("aria-current")).toBe(
+        "step",
+      );
+
+      // 2) Übung: Klick auf Punkt springt mit behavior: "auto" und Scroll-Spy folgt auch hier
+      scrollSpy.mockClear();
+      strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      const punkteUeb = [...host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")];
+      expect(punkteUeb.length).toBeGreaterThanOrEqual(2);
+      await act(async () => {
+        punkteUeb[1].click();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "center" });
+
+      const koerperUeb = host.querySelector<HTMLElement>(".sf-koerper")!;
+      Object.defineProperty(koerperUeb, "scrollHeight", { configurable: true, value: 1200 });
+      Object.defineProperty(koerperUeb, "clientHeight", { configurable: true, value: 500 });
+      Object.defineProperty(koerperUeb, "scrollTop", { configurable: true, writable: true, value: 0 });
+      await act(async () => {
+        koerperUeb.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[0].getAttribute("aria-current")).toBe("step");
+
+      // 3) CSS: .sf-kachel-rail schwebt als absolutes Overlay über .sf-lektion-buehne statt Kachelbreite zu nehmen
+      const { readFileSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      const css = readFileSync(resolve(process.cwd(), "src/tutor/struktur-flaeche.css"), "utf8");
+      expect(css).toMatch(/\.sf-lektion-buehne\s*\{[^}]*position:\s*relative;/s);
+      expect(css).toMatch(/\.sf-kachel-rail\s*\{[^}]*position:\s*absolute;[^}]*z-index:\s*var\(--z-leiste\);/s);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  it("öffnet die Tafel bei Lektion + Vorlesen AN direkt unter der aktiven Kachel und blendet sie bei Vorlesen AUS sowie Übung inline aus (#2026)", async () => {
+    const { leiste } = await import("../sprache/LeisteKnoepfe");
+    hansKachelBus.zuruecksetzen();
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    const warVorlesen = leiste.zustand().vorlesen;
+
+    try {
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      // Ohne offene Tafel kein Inline-Tafel-Element
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+
+      // Tafel öffnen -> erscheint inline direkt nach Kachel 1 (zwischen Kachel 1 und Kachel 2)
+      await act(async () => {
+        hansKachelBus.oeffne(4, { kontext: "tutor" });
+      });
+      const liste = host.querySelector<HTMLElement>(".sf-kacheln-vertikal")!;
+      const kinder1 = [...liste.children];
+      expect(kinder1[0].id).toBe("sf-kachel-k1-1");
+      expect(kinder1[1].getAttribute("data-testid")).toBe("sf-inline-tafel");
+      expect(kinder1[2].id).toBe("sf-kachel-k1-2");
+      expect(kinder1[1].querySelector(".hans-kachel-buehne.inline")).not.toBeNull();
+      expect(kinder1[1].querySelector(".hans-kachel-trenner")).toBeNull();
+
+      // Klick auf Kachel 2 -> Inline-Tafel wandert direkt unter Kachel 2
+      await act(async () => {
+        host.querySelector<HTMLElement>("#sf-kachel-k1-2")!.click();
+      });
+      const kinder2 = [...liste.children];
+      expect(kinder2[0].id).toBe("sf-kachel-k1-1");
+      expect(kinder2[1].id).toBe("sf-kachel-k1-2");
+      expect(kinder2[2].getAttribute("data-testid")).toBe("sf-inline-tafel");
+      expect(kinder2[3].id).toBe("sf-kachel-k1-3");
+
+      // Vorlesen AUS -> keine Inline-Tafel mehr (gehört wieder in die rechte Tutor-Spalte)
+      await act(async () => {
+        leiste.schalteVorlesen();
+      });
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+
+      // Übung + Vorlesen AN -> ebenfalls keine Inline-Tafel (bleibt fest rechts oben im Tutor)
+      await act(async () => {
+        leiste.schalteVorlesen();
+        strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+      expect(host.querySelector('[data-testid="sf-inline-tafel"]')).toBeNull();
+    } finally {
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    }
+  });
 });
+
+

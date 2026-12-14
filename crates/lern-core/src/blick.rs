@@ -583,8 +583,12 @@ impl TaktWaechter {
         naechste_kosten_usd: f64,
     ) -> TaktEntscheidung {
         if let Some(max_usd) = self.konfig.max_kosten_usd {
-            let gesamt = self.verbraucht_usd + naechste_kosten_usd.max(0.0);
-            if gesamt > max_usd + 1e-12 {
+            let ungueltig = !max_usd.is_finite()
+                || !self.verbraucht_usd.is_finite()
+                || !naechste_kosten_usd.is_finite()
+                || naechste_kosten_usd < 0.0;
+            let gesamt = self.verbraucht_usd + naechste_kosten_usd;
+            if ungueltig || gesamt > max_usd + 1e-12 {
                 return TaktEntscheidung::KostenlimitErreicht {
                     verbraucht_usd: self.verbraucht_usd,
                     max_usd,
@@ -619,7 +623,9 @@ impl TaktWaechter {
             self.gesendet.pop_front();
         }
         self.gesendet.push_back(jetzt);
-        self.verbraucht_usd += kosten_usd.max(0.0);
+        if kosten_usd.is_finite() && kosten_usd > 0.0 {
+            self.verbraucht_usd += kosten_usd;
+        }
     }
 
     pub fn verbraucht_usd(&self) -> f64 {
@@ -1073,5 +1079,32 @@ mod tests {
         assert_eq!(std::fs::read(&p2).unwrap(), b"png-2");
         let dateien: Vec<_> = std::fs::read_dir(p2.parent().unwrap()).unwrap().collect();
         assert_eq!(dateien.len(), 1, "at most one transient preview file");
+    }
+
+    #[test]
+    fn takt_waechter_blocks_nan_and_negative_costs() {
+        let mut w = TaktWaechter::neu(TaktKonfig {
+            mindestabstand_s: 0,
+            max_pro_stunde: 100,
+            max_kosten_usd: Some(1.0),
+        });
+        let t = zeit("2026-12-10T10:00:00+01:00");
+        assert!(matches!(
+            w.pruefen(t, f64::NAN),
+            TaktEntscheidung::KostenlimitErreicht { .. }
+        ));
+        assert!(matches!(
+            w.pruefen(t, -0.5),
+            TaktEntscheidung::KostenlimitErreicht { .. }
+        ));
+        assert!(matches!(
+            w.pruefen(t, f64::INFINITY),
+            TaktEntscheidung::KostenlimitErreicht { .. }
+        ));
+        w.verbuchen(t, f64::NAN);
+        w.verbuchen(t, f64::INFINITY);
+        w.verbuchen(t, -5.0);
+        assert_eq!(w.verbraucht_usd(), 0.0);
+        assert_eq!(w.pruefen(t, 0.5), TaktEntscheidung::Erlaubt);
     }
 }

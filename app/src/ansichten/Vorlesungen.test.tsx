@@ -225,4 +225,28 @@ describe("VL6: Vorlesungen", () => {
     expect(wurzel.querySelector("select[aria-label='Art des Markers']")).toBeNull();
     expect(api.vorlesungAnsicht).toHaveBeenCalledTimes(2);
   });
+
+  it("ignores stale search results and reports audio deletion errors", async () => {
+    await zeige();
+    let resolveAlt!: (v: { sekunde: number; abschnitt: number; auszug: string }[]) => void;
+    vi.mocked(api.vorlesungSuche)
+      .mockImplementationOnce(() => new Promise((r) => (resolveAlt = r)))
+      .mockResolvedValueOnce([]);
+    const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
+    const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setze.call(feld, "alt");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      setze.call(feld, "");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => resolveAlt([{ sekunde: 100, abschnitt: 1, auszug: "veraltet" }]));
+    expect(wurzel.querySelector("[aria-label=Treffer]")).toBeNull();
+
+    vi.mocked(api.vorlesungTonLoeschen).mockRejectedValueOnce("Datei gesperrt");
+    await act(async () => knopf("Ton jetzt löschen")!.click());
+    expect(wurzel.querySelector("[role=alert]")?.textContent).toContain("Datei gesperrt");
+  });
 });

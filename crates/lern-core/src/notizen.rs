@@ -23,7 +23,7 @@ use crate::backup::fnv1a;
 use crate::bearbeiten::{self, setze_zeilen, Aenderung};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
-use crate::notiz::{self, hat_konfliktmarken, relativ, SCHREIBEN};
+use crate::notiz::{self, hat_konfliktmarken, relativ};
 use crate::objekte::{self, DoppelteId, Typ};
 use crate::ordner::{self, NotizOrdner};
 use crate::slug::file_name;
@@ -600,7 +600,7 @@ fn liste_yaml(eintraege: &[String]) -> (String, Value) {
 /// their file names, so `stand` can belong to a text that differs from `text` in these.
 pub fn speichern(vault: &Vault, id: Id, text: &str, stand: &str) -> Result<NotizGespeichert> {
     let text = text.replace("\r\n", "\n");
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, doc) = finde_notiz(vault, id)?;
     let text = text_zum_speichern(vault, &doc, &text)?;
     let jetzt = stand_von(&doc.body);
@@ -648,7 +648,7 @@ pub fn speichern(vault: &Vault, id: Id, text: &str, stand: &str) -> Result<Notiz
 /// Changes the title; the file name stays (objects are found by ID).
 pub fn titel_setzen(vault: &Vault, id: Id, titel: &str) -> Result<()> {
     let (yaml, titel) = bearbeiten::titel_yaml(titel)?;
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, _) = finde_notiz(vault, id)?;
     // Only `titel` changes, and `titel_yaml` holds its rule; `felder::notiz_pruefen` has none.
     setze_zeilen(
@@ -731,7 +731,7 @@ pub fn anlegen_in(
     let (_, titel) = bearbeiten::titel_yaml(titel)?;
     let fach =
         pruefe_bezuege(vault, fach, themen, knoten)?.or_else(|| fach_des_ordners(vault, ablage));
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let dir = ordner::ziel(vault, ablage, false)?;
     let id = Id::new();
     let mut doc = Document::new(id, "notiz", &titel);
@@ -778,7 +778,7 @@ pub fn anlegen_aus_sitzung(
         knoten,
     } = bezuege;
     let fach = pruefe_bezuege(vault, fach, themen, knoten)?;
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let id = Id::new();
     let mut doc = Document::new(id, "notiz", &titel);
     if let Some(f) = fach {
@@ -847,7 +847,7 @@ pub fn gedanke_sammeln(
     }
     let titel = gedanke_titel(&text);
     let bezug = lektion.and_then(|l| bezug_der_lektion(vault, l));
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let id = Id::new();
     let mut doc = Document::new(id, "notiz", &titel);
     doc.set("gedanke", true);
@@ -880,7 +880,7 @@ pub fn zuordnen(
     knoten: &[Id],
 ) -> Result<NotizSeite> {
     let fach = pruefe_bezuege(vault, fach, themen, knoten)?;
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, doc) = finde_notiz(vault, id)?;
     // A thought assigned later must not become the note of its topic by that.
     let seite = if ist_gedanke(&doc) {
@@ -944,7 +944,7 @@ fn hat_fach(doc: &Document) -> bool {
 /// note without a subject takes that of a folder that has one. A subject it has never changes,
 /// the frontmatter decides. Into `notizen/gedanken` only thoughts go.
 pub fn verschieben(vault: &Vault, id: Id, ablage: &str) -> Result<NotizVerschoben> {
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, doc) = finde_notiz(vault, id)?;
     let dir = ordner::ziel(vault, ablage, ist_gedanke(&doc))?;
     let von = ablage_von(&vault.path("notizen"), &path);
@@ -982,7 +982,7 @@ pub fn verschieben_zurueck(
     von: &str,
     fach: Option<Id>,
 ) -> Result<NotizSeite> {
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, doc) = finde_notiz(vault, id)?;
     let dir = ordner::ziel_zurueck(vault, von)?;
     let neu = if path.parent() == Some(dir.as_path()) {
@@ -999,7 +999,7 @@ pub fn verschieben_zurueck(
 /// Moves the note to `papierkorb/notizen/`, below the same folders as before, so it can find its
 /// way back. Returns the new path relative to the vault.
 pub fn loeschen(vault: &Vault, id: Id) -> Result<String> {
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, _) = finde_notiz(vault, id)?;
     let ablage = ablage_von(&vault.path("notizen"), &path);
     let ziel = verschiebe(&path, &vault.path(PAPIERKORB).join(ablage))?;
@@ -1010,7 +1010,7 @@ pub fn loeschen(vault: &Vault, id: Id) -> Result<String> {
 /// got a new note in the meantime has two then; the older one counts, and the app points out the
 /// other.
 pub fn wiederherstellen(vault: &Vault, id: Id) -> Result<NotizSeite> {
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = notiz::sperre(vault)?;
     let (path, _) = finde(&vault.path(PAPIERKORB), id)?.ok_or_else(|| nicht_gefunden(id))?;
     let notizen = vault.path("notizen");
     let ablage = notizen.join(ablage_von(&vault.path(PAPIERKORB), &path));
@@ -1021,12 +1021,16 @@ pub fn wiederherstellen(vault: &Vault, id: Id) -> Result<NotizSeite> {
 
 /// Everything a link in a note can point to, by title.
 pub fn verweis_ziele(vault: &Vault) -> Result<Vec<VerweisZiel>> {
+    let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
     let mut ziele: Vec<VerweisZiel> = objekte::alle(vault)?
         .into_iter()
         .filter_map(|o| {
             let id = o.id()?;
             let art = o.doc.get_str("typ")?;
             if !["notiz", "lektion", "knoten", "thema"].contains(&art) || ist_auftrag(&o.doc) {
+                return None;
+            }
+            if art == "lektion" && verborgen.contains(&id) {
                 return None;
             }
             Some(VerweisZiel {
@@ -1930,5 +1934,50 @@ mod tests {
         assert_eq!(neu, format!("{kopf}[[{name}|Z]]\n"));
         let ohne = format!("{kopf}Kein Link\n");
         assert_eq!(datei_mit_slugs(&w.v, &ohne).unwrap(), ohne);
+    }
+
+    #[test]
+    fn speichern_creates_cross_process_lock_file() {
+        let w = welt();
+        let n = anlegen(&w.v, "Sperre", None, &[], &[]).unwrap();
+        speichern(&w.v, n.id, "Hallo\n", &n.stand).unwrap();
+        assert!(w
+            .v
+            .root()
+            .join(crate::vault::LOCAL_DIR)
+            .join("notizen.lock")
+            .exists());
+    }
+
+    #[test]
+    fn verweis_ziele_excludes_withheld_exam_lessons() {
+        let w = welt();
+        let lektion = Id::new();
+        let pruefung = Id::new();
+        let l_dir = w.v.path("faecher/test/lektionen");
+        fs::create_dir_all(&l_dir).unwrap();
+        fs::write(
+            l_dir.join(format!("{lektion}.md")),
+            format!("---\nid: {lektion}\ntyp: lektion\nschema: 1\ntitel: Geheime Klausuraufgabe\nfach: {}\n---\n## A {{#s-a}}\nText\n", w.fach),
+        )
+        .unwrap();
+        assert!(verweis_ziele(&w.v).unwrap().iter().any(|z| z.id == lektion));
+
+        let p_dir = w.v.path("faecher/test/pruefungen");
+        fs::create_dir_all(&p_dir).unwrap();
+        fs::write(
+            w.v.path("faecher/test/fach.md"),
+            format!(
+                "---\nid: {}\ntyp: fach\nschema: 1\ntitel: Test\n---\n",
+                w.fach
+            ),
+        )
+        .unwrap();
+        fs::write(
+            p_dir.join(format!("{pruefung}-p.md")),
+            format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {lektion}\n---\n", w.fach),
+        )
+        .unwrap();
+        assert!(!verweis_ziele(&w.v).unwrap().iter().any(|z| z.id == lektion));
     }
 }

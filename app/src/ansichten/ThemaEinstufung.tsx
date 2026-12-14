@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   einstufungAuswerten,
   einstufungEingabePruefen,
@@ -63,9 +63,30 @@ export function ThemaEinstufung({
   const [gezeigt, setGezeigt] = useState(false);
   const [ergebnis, setErgebnis] = useState<EinstufungsErgebnis | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
+  const laufId = useRef(0);
+  const lebtRef = useRef(true);
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let lebt = true;
+    laufId.current += 1;
+    setE(null);
+    setFehler(null);
+    setNr(0);
+    setAntworten([]);
+    setGewaehlt([]);
+    setEingabe("");
+    setGeprueft(null);
+    setGezeigt(false);
+    setErgebnis(null);
+    setLaeuft(false);
     laden(themaId).then(
       (x) => lebt && setE(x),
       (x) => lebt && setFehler(String(x)),
@@ -73,7 +94,7 @@ export function ThemaEinstufung({
     return () => {
       lebt = false;
     };
-  }, [themaId, laden]);
+  }, [themaId, laden, ladeVersuch]);
 
   const fragen = e?.fragen ?? [];
   const f = fragen[nr];
@@ -90,33 +111,42 @@ export function ThemaEinstufung({
     setNr((n) => n + 1);
 
     if (nr + 1 >= fragen.length && neueAntworten.length > 0) {
+      const id = ++laufId.current;
       auswerten(themaId, neueAntworten).then(
-        (r) => setErgebnis(r),
-        (x) => setFehler(String(x)),
+        (r) => lebtRef.current && laufId.current === id && setErgebnis(r),
+        (x) => lebtRef.current && laufId.current === id && setFehler(String(x)),
       );
     }
   }
 
   async function eingabePruefen() {
     if (!f || eingabe.trim() === "" || laeuft) return;
+    const id = laufId.current;
     setLaeuft(true);
     try {
       const g = await pruefen(themaId, f.id, eingabe);
+      if (!lebtRef.current || laufId.current !== id) return;
       setGeprueft(g);
       // Unreadable: the message says why, the learner types again.
       if (g.ergebnis) setGezeigt(true);
     } catch (x) {
-      setFehler(String(x));
+      if (lebtRef.current && laufId.current === id) setFehler(String(x));
     } finally {
-      setLaeuft(false);
+      if (lebtRef.current && laufId.current === id) setLaeuft(false);
     }
   }
 
   function neu() {
+    laufId.current += 1;
     setAntworten([]);
+    setGewaehlt([]);
+    setEingabe("");
+    setGeprueft(null);
+    setGezeigt(false);
     setErgebnis(null);
     setFehler(null);
     setNr(0);
+    if (!e) setLadeVersuch((v) => v + 1);
   }
 
   const rahmen = (inhalt: ReactNode) => (

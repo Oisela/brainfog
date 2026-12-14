@@ -326,21 +326,40 @@ impl Stand {
         out
     }
 
-    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+    fn schalter_wert(&self, ordner: &str, s: Schalter, ci: bool) -> Option<bool> {
+        if let Some(an) = self.schalter.get(&(ordner.to_string(), s)) {
+            return Some(*an);
+        }
+        if ci {
+            let ziel = ordner.to_lowercase();
+            return self
+                .schalter
+                .iter()
+                .find(|((k, sc), _)| *sc == s && k.to_lowercase() == ziel)
+                .map(|(_, an)| *an);
+        }
+        None
+    }
+
+    fn gilt_mit(&self, ordner: &str, s: Schalter, ci: bool) -> bool {
         if s == Schalter::Cortex {
-            return self.schalter.get(&(ordner.to_string(), s)).copied() == Some(true);
+            return self.schalter_wert(ordner, s, ci) == Some(true);
         }
         // Walks up to the root `""`, which may carry its own setting too.
         let mut o = ordner;
         loop {
-            if let Some(an) = self.schalter.get(&(o.to_string(), s)) {
-                return *an;
+            if let Some(an) = self.schalter_wert(o, s, ci) {
+                return an;
             }
             if o.is_empty() {
                 return s.standard();
             }
             o = o.rsplit_once('/').map_or("", |(eltern, _)| eltern);
         }
+    }
+
+    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+        self.gilt_mit(ordner, s, cfg!(windows))
     }
 }
 
@@ -643,6 +662,76 @@ pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
     Ok(out)
 }
 
+/// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
+/// match on Windows, and resolves `.`/`..` lexically when a path cannot be canonicalized.
+fn normalisiere_pfad(pfad: &Path) -> PathBuf {
+    let aufgeloest = pfad.canonicalize().unwrap_or_else(|_| {
+        let mut out = PathBuf::new();
+        for c in pfad.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if !out.pop() {
+                        out.push(c);
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    });
+    ohne_verbatim(&aufgeloest)
+}
+
+fn ohne_verbatim(pfad: &Path) -> PathBuf {
+    let Some(s) = pfad.to_str() else {
+        return pfad.to_path_buf();
+    };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        pfad.to_path_buf()
+    }
+}
+
+/// Case-insensitive prefix check for Windows paths (including drive roots like `C:\`).
+#[cfg(any(windows, test))]
+fn unter_wurzel_ci(datei: &str, wurzel: &str) -> Option<String> {
+    let d_norm = datei.replace('\\', "/");
+    let w_norm = wurzel.replace('\\', "/");
+    let w_trim = w_norm.trim_end_matches('/');
+    let d_low = d_norm.to_ascii_lowercase();
+    let w_low = w_trim.to_ascii_lowercase();
+    let rest = d_low.strip_prefix(&w_low)?;
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rel = if d_norm.len() == d_low.len() && d_norm.is_char_boundary(w_low.len() + 1) {
+        &d_norm[w_low.len() + 1..]
+    } else {
+        &rest[1..]
+    };
+    Some(rel.to_string())
+}
+
+fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = datei.strip_prefix(wurzel) {
+        return Some(rel.to_path_buf());
+    }
+    #[cfg(windows)]
+    {
+        return unter_wurzel_ci(&datei.to_string_lossy(), &wurzel.to_string_lossy())
+            .map(PathBuf::from);
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Whether the tutor may read a file, by its resolved path: no only below a folder of a
 /// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
 pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
@@ -650,15 +739,20 @@ pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
     let wurzeln: Vec<(PathBuf, Stand)> = vaults(v)?
         .into_iter()
         .filter_map(|d| {
-            let echt = Path::new(&d.pfad?).canonicalize().ok()?;
-            Some((echt, stand(&events.events, d.id)))
+            let roh = d.pfad?;
+            Some((
+                normalisiere_pfad(Path::new(&roh)),
+                stand(&events.events, d.id),
+            ))
         })
         .collect();
     Ok(move |datei: &Path| {
+        let echt = normalisiere_pfad(datei);
         wurzeln.iter().all(|(w, s)| {
-            let Some(ordner) = datei.strip_prefix(w).ok().and_then(Path::parent) else {
+            let Some(rel) = unter_wurzel(&echt, w) else {
                 return true;
             };
+            let ordner = rel.parent().unwrap_or_else(|| Path::new(""));
             let ordner: Vec<_> = ordner.iter().map(|t| t.to_string_lossy()).collect();
             s.gilt(&ordner.join("/"), Schalter::Lesen)
         })
@@ -694,7 +788,7 @@ pub fn schalter_setzen(
     an: bool,
 ) -> Result<()> {
     pruefe_ordner(ordner)?;
-    let dir = wurzel(v, vault)?.join(ordner);
+    let dir = pruefe_ohne_symlinks(&wurzel(v, vault)?, ordner)?;
     if !dir.is_dir() {
         return Err(abgelehnt(format!("Ordner {ordner:?} gibt es nicht")));
     }
@@ -703,7 +797,7 @@ pub fn schalter_setzen(
     }
     if schalter == Schalter::Cortex && an {
         for name in CORTEX_ORDNER {
-            let unter = dir.join(name);
+            let unter = pruefe_ohne_symlinks(&dir, name)?;
             std::fs::create_dir_all(&unter).map_err(io(&unter))?;
         }
     }
@@ -1419,6 +1513,7 @@ pub fn verschieben_mit_lauf(
     nach: &str,
     lauf: Option<&str>,
 ) -> Result<()> {
+    v.device()?.ok_or(Error::NoDevice)?;
     pruefe_pfad(nach)?;
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
@@ -1427,9 +1522,10 @@ pub fn verschieben_mit_lauf(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
         )));
     };
-    let quelle = wurzel.join(&d.pfad);
-    let ziel = wurzel.join(nach);
-    if !quelle.is_file() {
+    pruefe_pfad(&d.pfad)?;
+    let quelle = pruefe_ohne_symlinks(&wurzel, &d.pfad)?;
+    let ziel = pruefe_ohne_symlinks(&wurzel, nach)?;
+    if !std::fs::symlink_metadata(&quelle).is_ok_and(|m| m.file_type().is_file()) {
         return Err(abgelehnt(
             "die Datei kommt noch, sie liegt hier nicht auf der Platte",
         ));
@@ -1442,7 +1538,6 @@ pub fn verschieben_mit_lauf(
             "den Zielordner von {nach:?} gibt es nicht"
         )));
     }
-    crate::atomic::rename(&quelle, &ziel)?;
     let ev = DateiVerschobenEreignis {
         art: "datei_verschoben".into(),
         vault,
@@ -1451,7 +1546,14 @@ pub fn verschieben_mit_lauf(
         nach: nach.to_string(),
         lauf: lauf.map(str::to_string),
     };
-    anhaengen(v, vec![ereignis(serde_json::to_value(ev)?)])
+    let event = ereignis(serde_json::to_value(ev)?);
+    crate::atomic::rename(&quelle, &ziel)?;
+    if let Err(e) = anhaengen(v, vec![event]) {
+        // Best-effort rollback so disk and log do not diverge.
+        let _ = crate::atomic::rename(&ziel, &quelle);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Files a sorted file with optional `herkunft`, deriving `cortex` from its current path.
@@ -1507,6 +1609,7 @@ pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
+/// Symlinks and paths resolving outside the Datei-Vault are rejected.
 fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
@@ -1514,14 +1617,32 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
         .dateien
         .get(&datei)
         .ok_or_else(|| abgelehnt(format!("Datei {datei} ist im Gedächtnis nicht bekannt")))?;
-    let pfad = wurzel.join(&d.pfad);
-    if !pfad.is_file() {
+    let pfad = pruefe_ohne_symlinks(&wurzel, &d.pfad)?;
+    let meta = match std::fs::symlink_metadata(&pfad) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(abgelehnt(format!(
+                "{} kommt noch, sie liegt hier nicht auf der Platte",
+                d.pfad
+            )));
+        }
+        Err(e) => return Err(io(&pfad)(e)),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(abgelehnt(format!(
-            "{} kommt noch, sie liegt hier nicht auf der Platte",
+            "{} ist keine reguläre Datei im Datei-Vault",
             d.pfad
         )));
     }
-    Ok((pfad, d.pfad.clone()))
+    let wurzel_echt = std::fs::canonicalize(&wurzel).map_err(io(&wurzel))?;
+    let pfad_echt = std::fs::canonicalize(&pfad).map_err(io(&pfad))?;
+    if !pfad_echt.starts_with(&wurzel_echt) {
+        return Err(abgelehnt(format!(
+            "{} zeigt aus dem Datei-Vault hinaus",
+            d.pfad
+        )));
+    }
+    Ok((pfad_echt, d.pfad.clone()))
 }
 
 /// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
@@ -1654,10 +1775,29 @@ pub fn text_schreiben(v: &Vault, vault: Id, datei: Id, vorher: &str, text: &str)
     crate::atomic::write_atomic(&pfad, text.as_bytes())
 }
 
+/// Walks `rel` component by component below `basis` and rejects any symlink component.
+fn pruefe_ohne_symlinks(basis: &Path, rel: &str) -> Result<PathBuf> {
+    let mut aktuell = basis.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        aktuell.push(seg);
+        match std::fs::symlink_metadata(&aktuell) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(abgelehnt(format!(
+                    "Symlinks sind im Datei-Vault nicht erlaubt: {rel:?}"
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(&aktuell)(e)),
+        }
+    }
+    Ok(aktuell)
+}
+
 /// Checks a new name in an existing folder of the Datei-Vault and gives its place on disk.
 fn neuer_platz(v: &Vault, vault: Id, pfad: &str) -> Result<PathBuf> {
     pruefe_pfad(pfad)?;
-    let ziel = wurzel(v, vault)?.join(pfad);
+    let ziel = pruefe_ohne_symlinks(&wurzel(v, vault)?, pfad)?;
     if !ziel.parent().is_some_and(Path::is_dir) {
         return Err(abgelehnt(format!("den Ordner von {pfad:?} gibt es nicht")));
     }
@@ -1677,9 +1817,13 @@ pub fn notiz_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
 
 /// Like [`notiz_anlegen`], with `inhalt` in it (the clean solution as a PDF).
 pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
+    v.device()?.ok_or(Error::NoDevice)?;
     let ziel = neuer_platz(v, vault, pfad)?;
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
-    einlesen(v, vault)?;
+    if let Err(e) = einlesen(v, vault) {
+        let _ = std::fs::remove_file(&ziel);
+        return Err(e);
+    }
     let s = stand(&ereignisse(v)?.events, vault);
     let id = s
         .nach_pfad()
@@ -1698,6 +1842,7 @@ pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
 // shortcut: the file is read into memory whole (at most `pdf::MAX_BYTES`); stream it if big files
 // (videos) are ever dropped in.
 pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<Id> {
+    v.device()?.ok_or(Error::NoDevice)?;
     pruefe_ordner(ordner)?;
     let meta = std::fs::metadata(quelle).map_err(io(quelle))?;
     let name = quelle
@@ -1717,7 +1862,10 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     };
     let ziel = neuer_platz(v, vault, &pfad)?;
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
-    einlesen(v, vault)?;
+    if let Err(e) = einlesen(v, vault) {
+        let _ = std::fs::remove_file(&ziel);
+        return Err(e);
+    }
     stand(&ereignisse(v)?.events, vault)
         .nach_pfad()
         .get(pfad.as_str())
@@ -1817,6 +1965,9 @@ pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<
 /// Reads each one: there is no index of plain files.
 pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
     let alle = dateien(v, vault)?;
+    let Ok(root) = wurzel(v, vault) else {
+        return Ok(Vec::new());
+    };
     let namen = nach_link_name(&alle);
     Ok(alle
         .iter()
@@ -1824,11 +1975,16 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
         .filter(|d| {
             let hier = ordner_teil(&d.pfad);
             // A file that cannot be read now links nowhere; the others still show.
-            text_lesen(v, vault, d.kennung).is_ok_and(|t| {
-                crate::notizen::link_stellen(&t)
-                    .into_iter()
-                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
-            })
+            let pfad = root.join(&d.pfad);
+            pfad.is_file()
+                && std::fs::read(&pfad)
+                    .ok()
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .is_some_and(|t| {
+                        crate::notizen::link_stellen(&t)
+                            .into_iter()
+                            .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
+                    })
         })
         .cloned()
         .collect())
@@ -3292,5 +3448,180 @@ mod tests {
 
         pdf_notiz_loeschen(&v, dv, pdf_id, &notiz.notiz).unwrap();
         assert!(pdf_notizen(&v, dv, pdf_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn without_device_name_filesystem_stays_untouched() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "a/x.pdf", "x");
+        std::fs::create_dir_all(drive.path().join("b")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["a/x.pdf"].kennung;
+
+        // Remove device name to simulate missing setup.
+        std::fs::remove_file(v.path(LOCAL_DIR).join("geraet")).unwrap();
+
+        assert!(matches!(
+            verschieben(&v, id, k, "b/x.pdf"),
+            Err(Error::NoDevice)
+        ));
+        assert!(drive.path().join("a/x.pdf").is_file());
+        assert!(!drive.path().join("b/x.pdf").exists());
+
+        assert!(matches!(
+            notiz_anlegen(&v, id, "b/neu.md"),
+            Err(Error::NoDevice)
+        ));
+        assert!(!drive.path().join("b/neu.md").exists());
+    }
+
+    #[test]
+    fn tutor_darf_blocks_non_canonical_paths_and_strips_verbatim_prefix() {
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\C:\Users\a\privat\x.pdf")),
+            PathBuf::from(r"C:\Users\a\privat\x.pdf")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\UNC\server\share\x.pdf")),
+            PathBuf::from(r"\\server\share\x.pdf")
+        );
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "privat/geheim.pdf", "x");
+        datei(drive.path(), "offen/ok.pdf", "y");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "privat", Schalter::Lesen, false).unwrap();
+        let darf = tutor_darf(&v).unwrap();
+        assert!(darf(&drive.path().join("offen/ok.pdf")));
+        assert!(!darf(&drive.path().join("privat/geheim.pdf")));
+        // Non-canonical `..` path and non-existent path inside locked folder must also be denied.
+        assert!(!darf(&drive.path().join("offen/../privat/geheim.pdf")));
+        assert!(!darf(&drive.path().join("offen/../privat/neu.pdf")));
+    }
+
+    #[test]
+    fn windows_case_insensitive_root_and_drive_root_never_fail_open() {
+        assert_eq!(
+            unter_wurzel_ci(r"c:\uni\Privat\geheim.pdf", r"C:\Uni").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        assert_eq!(
+            unter_wurzel_ci(r"C:\Uni\privat\neu.pdf", r"C:\Uni").as_deref(),
+            Some("privat/neu.pdf")
+        );
+        // Drive root `C:\` must match without requiring a doubled backslash.
+        assert_eq!(
+            unter_wurzel_ci(r"c:\Privat\geheim.pdf", r"C:\").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        // Sibling folder `C:\Uni2` must not match `C:\Uni`.
+        assert_eq!(unter_wurzel_ci(r"C:\Uni2\a.pdf", r"C:\Uni"), None);
+
+        // Mixed-case folder switch lookup (`Privat` locked, queried as `privat` or `PRIVAT/Sub`).
+        let mut s = Stand::default();
+        s.schalter
+            .insert(("Privat".to_string(), Schalter::Lesen), false);
+        assert!(!s.gilt_mit("Privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
+        assert!(s.gilt_mit("Offen", Schalter::Lesen, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_datei_vault_are_never_read_or_written() {
+        let (_g, v) = geraet("pc");
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "geheim.md", "geheim");
+        datei(aussen.path(), "geheim.pdf", "%PDF-1.4\ngeheim\n");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/notiz.md", "ok");
+        datei(drive.path(), "T3/skript.pdf", "%PDF-1.4\nok\n");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k_md = nach_pfad(&v, id)["T3/notiz.md"].kennung;
+        let k_pdf = nach_pfad(&v, id)["T3/skript.pdf"].kennung;
+
+        // Replace tracked files with symlinks pointing outside the Datei-Vault.
+        let ziel_md = drive.path().join("T3/notiz.md");
+        std::fs::remove_file(&ziel_md).unwrap();
+        std::os::unix::fs::symlink(aussen.path().join("geheim.md"), &ziel_md).unwrap();
+
+        let ziel_pdf = drive.path().join("T3/skript.pdf");
+        std::fs::remove_file(&ziel_pdf).unwrap();
+        std::os::unix::fs::symlink(aussen.path().join("geheim.pdf"), &ziel_pdf).unwrap();
+
+        assert!(lies(&v, id, k_md).is_err());
+        assert!(text_lesen(&v, id, k_md).is_err());
+        assert!(text_schreiben(&v, id, k_md, "geheim", "neu").is_err());
+        assert!(tutor::lesen(&v, k_md).is_err());
+
+        assert!(lies(&v, id, k_pdf).is_err());
+        assert!(pdf_schreiben(
+            &v,
+            id,
+            k_pdf,
+            b"%PDF-1.4\nneu\n",
+            &crate::pdf_anmerkungen::stand(b"%PDF-1.4\ngeheim\n"),
+        )
+        .is_err());
+        assert!(tutor::lesen(&v, k_pdf).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(aussen.path().join("geheim.md")).unwrap(),
+            "geheim"
+        );
+        assert_eq!(
+            std::fs::read(aussen.path().join("geheim.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_subfolder_outside_datei_vault_is_rejected() {
+        let (_g, v) = geraet("pc");
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "notiz.md", "geheim");
+        datei(aussen.path(), "skript.pdf", "%PDF-1.4\ngeheim\n");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/notiz.md", "ok");
+        datei(drive.path(), "T3/skript.pdf", "%PDF-1.4\nok\n");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k_md = nach_pfad(&v, id)["T3/notiz.md"].kennung;
+        let k_pdf = nach_pfad(&v, id)["T3/skript.pdf"].kennung;
+
+        // Replace the whole subfolder with a symlink to a directory outside the Datei-Vault.
+        let ordner = drive.path().join("T3");
+        std::fs::remove_dir_all(&ordner).unwrap();
+        std::os::unix::fs::symlink(aussen.path(), &ordner).unwrap();
+
+        assert!(lies(&v, id, k_md).is_err());
+        assert!(text_lesen(&v, id, k_md).is_err());
+        assert!(text_schreiben(&v, id, k_md, "geheim", "neu").is_err());
+        assert!(tutor::lesen(&v, k_md).is_err());
+
+        assert!(lies(&v, id, k_pdf).is_err());
+        assert!(pdf_schreiben(
+            &v,
+            id,
+            k_pdf,
+            b"%PDF-1.4\nneu\n",
+            &crate::pdf_anmerkungen::stand(b"%PDF-1.4\ngeheim\n"),
+        )
+        .is_err());
+        assert!(tutor::lesen(&v, k_pdf).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(aussen.path().join("notiz.md")).unwrap(),
+            "geheim"
+        );
+        assert_eq!(
+            std::fs::read(aussen.path().join("skript.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim\n"
+        );
     }
 }

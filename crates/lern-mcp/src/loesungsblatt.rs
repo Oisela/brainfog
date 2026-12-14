@@ -107,22 +107,17 @@ impl Werkzeuge {
                 titel: feld(a, "titel")?,
             }),
         };
-        // The gate before the trail: a refused line leaves no line behind (`blatt::schreiben`
-        // asks it again under the lock).
+        self.schreiben_frei(w)?;
+        let _sperre = self.sperre(w)?;
+        // The gate before the trail, under the lock: a refused line leaves no line behind.
         let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
         uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
-        let (b, zeile) = self
-            .uebung_schreiben(
-                "loesungsblatt_schreiben",
-                "loesungsblaetter",
-                &brett,
-                w,
-                || blatt::schreiben(&self.vault, &brett, tat, fassung, sprache, jetzt()),
-            )?
-            .expect("not dry");
+        self.spur("loesungsblatt_schreiben", "loesungsblaetter", &brett, w)?;
+        let (b, zeile) = blatt::schreiben(&self.vault, &brett, tat, fassung, sprache, jetzt())
+            .map_err(fehler)?;
         pretty(&json!({
             "loesungsblatt": b.id.to_string(),
             "zeile": zeile.to_string(),
@@ -185,6 +180,11 @@ impl Werkzeuge {
         let stufe = e["stufe"].as_u64();
         if !e["stufe"].is_null() && stufe.is_none() {
             return Err("Fehler: `stufe` ist 1 bis 4.".into());
+        }
+        if let Some(s) = stufe {
+            if !(1..=4).contains(&s) {
+                return Err("Fehler: Hilfe gibt es nur in den Stufen 1 bis 4.".into());
+            }
         }
         let spaeter = e["spaeter"].as_bool() == Some(true);
         if spaeter && stufe.is_some() {

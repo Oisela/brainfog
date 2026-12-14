@@ -74,7 +74,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     document.body.appendChild(box);
     root = createRoot(box);
     vaults.liste = [{ id: "v1", name: "Uni", pfad: "/uni" }];
-    vaults.dateien = { v1: [datei("01PDF000000000000000000001", "Optik/Skriptum Dellago.pdf")] };
+    vaults.dateien = { v1: [datei("01PDF000000000000000000001", "Optik/Skriptum Optik.pdf")] };
     vaults.fehler = null;
     dokument.zeichne.mockClear();
     dokument.schliesse.mockClear();
@@ -106,7 +106,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
 
   it("renders a real PDF viewer with outline, zoom, page count and grey filename above (points 6, 14)", async () => {
     await zeige([pdfKachel("p1", "01PDF000000000000000000001")]);
-    expect(name("p1")).toBe("Skriptum Dellago.pdf");
+    expect(name("p1")).toBe("Skriptum Optik.pdf");
     expect(k("p1").querySelector(".pdf-fenster")).not.toBeNull();
     expect(k("p1").querySelector("[aria-label='Inhaltsverzeichnis']")).not.toBeNull();
     expect(k("p1").querySelector("[aria-label='Kleiner']")).not.toBeNull();

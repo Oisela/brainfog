@@ -200,7 +200,7 @@ def main():
 def selbsttest():
     import importlib.util
     pfad = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plattform-freigabe.py")
-    # The Freigabe lives on the PC side (Build-Anything); the code repo has no copy, so the
+    # The Freigabe lives outside this repo on the local PC; the code repo has no copy, so the
     # cross-check below runs only where both scripts are present.
     freigabe = None
     if os.path.exists(pfad):

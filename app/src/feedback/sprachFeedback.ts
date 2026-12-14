@@ -78,6 +78,8 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   let spur: FeedbackZeitstueck[] = [];
   let offen: Promise<void>[] = [];
   let letzterSchnitt = 0;
+  let lauf = 0;
+  let rettet = false;
   let schnittUhr: ReturnType<typeof setInterval> | undefined;
   let endUhr: ReturnType<typeof setTimeout> | undefined;
   let meldungUhr: ReturnType<typeof setTimeout> | undefined;
@@ -107,13 +109,19 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   }
 
   function schneide() {
+    const dieserLauf = lauf;
     const sek = letzterSchnitt;
-    letzterSchnitt = sekunde();
+    const jetztSek = sekunde();
+    letzterSchnitt = jetztSek;
     offen.push(
       api.schnitt().then(
-        (text) => merke(sek, text),
+        (text) => {
+          if (dieserLauf !== lauf) return;
+          merke(sek, text);
+        },
         (e) => {
-          spur.push({ sek: letzterSchnitt, text: `Transkript fehlt ab ${mmss(sek)}: ${String(e)}` });
+          if (dieserLauf !== lauf) return;
+          spur.push({ sek: jetztSek, text: `Transkript fehlt ab ${mmss(sek)}: ${String(e)}` });
         },
       ),
     );
@@ -136,6 +144,7 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
       melde("fehler", String(e));
       return;
     }
+    lauf += 1;
     stuecke = [];
     spur = [];
     offen = [];
@@ -149,8 +158,10 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
     }, MAX_MS);
   }
 
+  let abbruchLaeuft = false;
+
   async function stoppe() {
-    if (z.phase !== "laeuft") return;
+    if (z.phase !== "laeuft" || abbruchLaeuft) return;
     aufraeumen();
     const sek = letzterSchnitt;
     const ende = sekunde();
@@ -179,24 +190,47 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   }
 
   async function breche() {
-    if (z.phase !== "laeuft") return;
+    if (z.phase !== "laeuft" || abbruchLaeuft) return;
+    abbruchLaeuft = true;
+    lauf += 1;
     aufraeumen();
-    await api.abbruch().catch(() => {});
-    entwurf.loesche();
-    setze(RUHE);
+    try {
+      await api.abbruch().catch(() => {});
+      stuecke = [];
+      spur = [];
+      offen = [];
+      entwurf.loesche();
+      setze(RUHE);
+    } finally {
+      abbruchLaeuft = false;
+    }
   }
 
   /** A draft left by a crash is saved as it is, once a vault is open. */
   async function rette() {
-    if (z.phase !== "ruhe") return;
+    if (z.phase !== "ruhe" || rettet) return;
     const roh = entwurf.lies();
     if (!roh) return;
-    entwurf.loesche();
+    let alt: FeedbackSprache;
     try {
-      const alt = JSON.parse(roh) as FeedbackSprache;
-      if (Array.isArray(alt.transkript) && alt.transkript.length > 0) await sende(alt, true);
+      alt = JSON.parse(roh) as FeedbackSprache;
     } catch {
       // A broken draft is no feedback; it must not come back on every start.
+      entwurf.loesche();
+      return;
+    }
+    if (!Array.isArray(alt.transkript) || alt.transkript.length === 0) {
+      entwurf.loesche();
+      return;
+    }
+    rettet = true;
+    try {
+      await sende(alt, true);
+      entwurf.loesche();
+    } catch {
+      // Saving failed transiently: keep the draft for the next attempt.
+    } finally {
+      rettet = false;
     }
   }
 

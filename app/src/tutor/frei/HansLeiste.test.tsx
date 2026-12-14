@@ -29,6 +29,7 @@ import { plan } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
+import { tauriAufnahmeApi } from "../../sprache/api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
@@ -264,12 +265,12 @@ describe("Hans' bar", () => {
     await zeige();
     await tippe("Was ist ein Gitter?");
     await sende();
-    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
     expect(tutorHoertZu()).toBe(true);
     await act(async () => {
       sendeAnTutor({ aktion: "erklaeren", text: "Integral" });
     });
-    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
   });
 
   it("sends the open Explorer Markdown file with every question", async () => {
@@ -286,6 +287,7 @@ describe("Hans' bar", () => {
       datei: "01ABC",
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
     meldeOffeneDatei(null);
     await tippe("Und ohne Datei?");
@@ -298,6 +300,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
   });
 
@@ -329,7 +332,7 @@ describe("Hans' bar", () => {
       sendeAnTutor({ aktion: "weiter", text: "Weiter: Leg den nächsten Schritt auf das Brett." });
     });
     const brett = { id: "B1", schritt: 2, schritte: 2 };
-    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
     // "Frage dazu": the ID goes with the question, never into the field (finding 6).
     await act(async () => legeVor("Zu „Brewster“, Zeile 2: ", "E1, zeile 1"));
     expect(feld().value).toBe("Zu „Brewster“, Zeile 2: ");
@@ -1095,6 +1098,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
 
     // Answer right via key "1" and arrow keys.
@@ -1202,6 +1206,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
       tafel_offen: false,
+      vorlesen_an: false,
     });
     expect(knopf().disabled).toBe(false);
 
@@ -1217,6 +1222,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
       tafel_offen: false,
+      vorlesen_an: false,
     });
     expect(knopf().disabled).toBe(true);
   });
@@ -1829,6 +1835,176 @@ describe("Hans' bar", () => {
       expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe("280px");
     } finally {
       setzeBreite(vorher);
+    }
+  });
+
+  it("unfolds the collapsed faecher column via Alt+T, legeVor and sendeAnTutor after switching from heute", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige(null, "heute");
+    // Navigate in-place without unmounting HansLeiste (as Shell does).
+    await zeige(null, "faecher");
+    const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+
+    await taste("t", document.body, { altKey: true });
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(localStorage.getItem("lern.dateienTutorZu.faecher")).toBe("0");
+    expect(localStorage.getItem("lern.dateienTutorZu.heute")).toBeNull();
+
+    // Fold again and test legeVor + sendeAnTutor.
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!.click());
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+    await act(async () => legeVor("Frage dazu: "));
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!.click());
+    await act(async () => void sendeAnTutor({ aktion: "erklaeren", text: "Entropie" }));
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(frage).toHaveBeenCalled();
+  });
+
+  it("removes --hans-spalte when belegt becomes true and restores it afterwards (#2094)", async () => {
+    function Beleger({ aktiv }: { aktiv: boolean }) {
+      useTutorBelegen(aktiv);
+      return null;
+    }
+    await zeige(<Beleger aktiv={false} />, "dateien");
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).not.toBe("");
+
+    await zeige(<Beleger aktiv={true} />, "dateien");
+    expect(box.querySelector(".hans-unten")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).toBe("");
+
+    await zeige(<Beleger aktiv={false} />, "dateien");
+    expect(document.documentElement.style.getPropertyValue("--hans-spalte")).not.toBe("");
+  });
+
+  it("unfolds a collapsed side column when pressing / outside a text field (#2094)", async () => {
+    await zeige(null, "faecher");
+    const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+
+    await taste("/", document.body);
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(feld().value).toBe("/");
+    expect(document.activeElement).toBe(feld());
+  });
+
+  it("stops active dictation on Enter, waits for transcription, and sends directly to the tutor without triggering Weiter (#2006)", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const weiterLos = vi.fn();
+    chat.setze({ weiter: { los: weiterLos, frei: true, lauf: false, titel: "Weiter" } });
+
+    let sage: (text: string) => void = () => {};
+    vi.spyOn(tauriAufnahmeApi, "start").mockResolvedValue(undefined);
+    vi.spyOn(tauriAufnahmeApi, "abbruch").mockResolvedValue(undefined);
+    vi.spyOn(tauriAufnahmeApi, "stopp").mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          sage = resolve;
+        }),
+    );
+
+    await zeige(null, "tutor");
+    const diktatKnopf = box.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    await act(async () => diktatKnopf.click());
+    expect(diktatKnopf.getAttribute("data-phase")).toBe("hoert");
+
+    // Pressing Enter while recording stops dictation, does NOT trigger Weiter, and waits for transcription.
+    await taste("Enter", feld());
+    expect(diktatKnopf.getAttribute("data-phase")).toBe("schreibt");
+    expect(weiterLos).not.toHaveBeenCalled();
+    expect(frage).not.toHaveBeenCalled();
+
+    // Once transcription resolves, the text is sent immediately to the tutor.
+    await act(async () => sage("Wie funktioniert das Gaußsche Gesetz?"));
+    expect(frage).toHaveBeenCalledTimes(1);
+    expect(frage.mock.calls[0][0]).toBe("Wie funktioniert das Gaußsche Gesetz?");
+    expect(weiterLos).not.toHaveBeenCalled();
+    expect(feld().value).toBe("");
+
+    // Empty transcription does not trigger Weiter either.
+    frage.mockClear();
+    await act(async () => diktatKnopf.click());
+    await taste("Enter", feld());
+    await act(async () => sage(""));
+    expect(frage).not.toHaveBeenCalled();
+    expect(weiterLos).not.toHaveBeenCalled();
+  });
+
+  it("reserves fixed status, header, and input border heights so thinking causes 0 px vertical reflow (#2006)", () => {
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const regel = (selektor: string) => {
+      const m = new RegExp(`(?:^|\\n)\\s*${selektor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
+      if (!m) throw new Error(`no rule ${selektor}`);
+      return m[1];
+    };
+    const status = regel(".hans-status");
+    expect(status).toContain("box-sizing: border-box;");
+    expect(status).toContain("min-height: calc(var(--s2) + var(--knopf-h-klein));");
+
+    const kopf = regel(".hans-karte-kopf");
+    expect(kopf).toContain("box-sizing: border-box;");
+    expect(kopf).toContain("min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));");
+
+    const denktFeld = regel(".hans-feld.hans-feld-denkt");
+    expect(denktFeld).not.toContain("border-width:");
+  });
+
+  it("places Tutor at the bottom for Lektion + Vorlesen AN without docking on Tafel open, and keeps side column for Vorlesen AUS and Übung (#2026)", async () => {
+    hansKachelBus.zuruecksetzen();
+    strukturBus.schliesse();
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    localStorage.removeItem("lern.tutorSeite.tutor");
+    const warVorlesen = leiste.zustand().vorlesen;
+
+    try {
+      // 1) Lektion + Vorlesen AN -> compact bottom bar (no .hans-seite), full width for lesson
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await zeige(null, "tutor");
+
+      const unten = box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten.classList.contains("hans-seite")).toBe(false);
+
+      // Opening Tafel in Lektion + Vorlesen AN keeps Tutor at bottom (Tafel renders inline in StrukturArbeitsflaeche)
+      await act(async () => {
+        hansKachelBus.oeffne(0, { kontext: "tutor" });
+      });
+      expect(unten.classList.contains("hans-seite")).toBe(false);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).toBeNull();
+
+      // Tafel button in bottom bar toggles hansKachelBus
+      const tafelBtn = box.querySelector<HTMLButtonElement>(".hans-kachel-knopf")!;
+      expect(tafelBtn).not.toBeNull();
+      expect(tafelBtn.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => tafelBtn.click());
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+
+      // 2) Lektion + Vorlesen AUS -> right chat column open, Tafel renders in side column
+      await act(async () => {
+        leiste.schalteVorlesen();
+      });
+      expect(leiste.zustand().vorlesen).toBe(false);
+      expect(unten.classList.contains("hans-seite")).toBe(true);
+      await act(async () => {
+        hansKachelBus.oeffne(0, { kontext: "tutor" });
+      });
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+
+      // 3) Übung + Vorlesen AN -> right side column stays open with Tafel top-right
+      await act(async () => {
+        leiste.schalteVorlesen();
+        strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+      });
+      expect(leiste.zustand().vorlesen).toBe(true);
+      expect(unten.classList.contains("hans-seite")).toBe(true);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+    } finally {
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
     }
   });
 });

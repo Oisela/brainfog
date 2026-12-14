@@ -153,3 +153,14 @@ fn the_next_day_is_computed_anew() {
     // And back: the day before had its own result, which is still the right one.
     assert_eq!(runde(&v, heute), frisch(&v, heute));
 }
+
+#[cfg(unix)]
+#[test]
+fn stempel_skips_symlink_cycles() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("a");
+    std::fs::create_dir(&sub).unwrap();
+    std::os::unix::fs::symlink(dir.path(), sub.join("loop")).unwrap();
+    let jetzt = SystemTime::now() + std::time::Duration::from_secs(60);
+    assert!(stempel(dir.path(), jetzt).is_some());
+}

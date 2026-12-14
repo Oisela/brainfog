@@ -9,7 +9,8 @@ import { Dialog } from "../design/Dialog";
 import { Shell } from "../layout/Shell";
 import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
-import type { BuehnenBefehl, BuehnenGesendet } from "./api";
+import type { BuehnenApi, BuehnenBefehl, BuehnenGesendet } from "./api";
+import { Buehne } from "./Buehne";
 import { wechsleBuehnePdfSeite, zeigeImTutor } from "./lokal";
 import { istBeschaeftigt, merkeTun } from "./vorrang";
 import { appZustand } from "./zustand";
@@ -1417,7 +1418,7 @@ describe("Bühne", () => {
       expect(ziel.querySelector(".tutor-fenster")).toBeNull();
     });
 
-    it("routes tutor zeige_pdf into the PdfLeiste sidebar instead of the legacy center window during StrukturArbeitsflaeche exercise and lesson (#1953)", async () => {
+    it("routes tutor zeige_pdf into PdfLeiste during exercise, and during a lesson remembers it without auto-opening a closed sidebar (#1953, #2023)", async () => {
       pdfLeiste.melde(true);
       try {
         tutorBrett.setze({ art: "brett", brett: "B-UEB-1953", titel: "Quantenmechanik" });
@@ -1429,15 +1430,23 @@ describe("Bühne", () => {
           pdf: { datei: "qm-skript.pdf", seite: 14, markiere: { text: "Schrödinger" } },
         });
 
-        // Also opens in sidebar during a structured lesson even when sidebar was closed
+        // During a structured lesson, never auto-open a closed PDF sidebar (even with spalte: "links"); remember it for on-demand opening (#2023).
         pdfLeiste.schliesse();
         tutorBrett.setze({ art: "brett", brett: "B-LEK-1953", titel: "Potentialtopf" });
         strukturBus.oeffne("lektion", { brettId: "B-LEK-1953", titel: "Potentialtopf" });
-        await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 21 });
+        await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 21, spalte: "links" });
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({
-          offen: true,
+          offen: false,
           pdf: { datei: "qm-skript.pdf", seite: 21 },
+        });
+
+        // Once the user opens the PDF on demand, subsequent zeige_pdf follows to the new page.
+        pdfLeiste.oeffne();
+        await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 22 });
+        expect(pdfLeiste.zustand()).toMatchObject({
+          offen: true,
+          pdf: { datei: "qm-skript.pdf", seite: 22 },
         });
       } finally {
         pdfLeiste.schliesse();
@@ -1445,6 +1454,38 @@ describe("Bühne", () => {
         strukturBus.schliesse();
         tutorBrett.setze(null);
       }
+    });
+
+    it("keeps position refs in sync when a live command arrives right after heute()", async () => {
+      act(() => root.unmount());
+      let gibHeute!: (h: BuehnenGesendet[]) => void;
+      const api: BuehnenApi = {
+        bei: async (cb) => {
+          sende = cb;
+          return () => {};
+        },
+        melde: async () => {},
+        heute: () => new Promise((r) => (gibHeute = r)),
+        linkOeffnen: async () => {},
+      };
+      root = createRoot(ziel);
+      await act(async () =>
+        root.render(
+          <Buehne ansicht="tutor" api={api}>
+            <Inhalt a="tutor" />
+          </Buehne>,
+        ),
+      );
+      await act(async () => {
+        sende!({ art: "pdf", datei: "a.pdf", seite: 1 });
+      });
+      await act(async () => {
+        gibHeute([{ art: "applet", key: "alt", titel: "Alt" }]);
+        await Promise.resolve();
+        sende!({ art: "tafel", tafel: "T1", titel: "Neu" });
+      });
+      expect(ziel.querySelector(".buehne-links [data-testid=pdf]")?.textContent).toBe("a.pdf S. 1");
+      expect(ziel.querySelector(".buehne:not(.buehne-links) h2")?.textContent).toBe("Neu");
     });
   });
 });

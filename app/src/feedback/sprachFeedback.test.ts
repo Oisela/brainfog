@@ -143,6 +143,76 @@ describe("voice feedback", () => {
     expect(t.entwurf()).toBeNull();
     expect(t.gesendet).toHaveLength(0);
   });
+
+  it("ignores a late schnitt resolution after discarding so no ghost draft is written", async () => {
+    let schnittFertig!: (t: string) => void;
+    const t = aufbau();
+    vi.mocked(t.api.schnitt).mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          schnittFertig = resolve;
+        }),
+    );
+    await t.sf.starte();
+    await t.vergeht(SCHNITT_MS);
+    await t.sf.breche();
+    schnittFertig("verworfenes Wort");
+    await Promise.resolve();
+    expect(t.entwurf()).toBeNull();
+  });
+
+  it("ignores stoppe() while breche() is still awaiting api.abbruch()", async () => {
+    let abbruchFertig!: () => void;
+    const t = aufbau();
+    vi.mocked(t.api.abbruch).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          abbruchFertig = resolve;
+        }),
+    );
+    await t.sf.starte();
+    const p = t.sf.breche();
+    await t.sf.stoppe();
+    expect(t.api.stopp).not.toHaveBeenCalled();
+    abbruchFertig();
+    await p;
+    expect(t.sf.zustand().phase).toBe("ruhe");
+  });
+
+  it("keeps a rescued draft if sending fails transiently", async () => {
+    let versuche = 0;
+    const gesendet: FeedbackSprache[] = [];
+    let gespeichert: string | null = JSON.stringify({
+      dauer_sek: 70,
+      transkript: [{ sek: 0, text: "wichtig" }],
+      spur: [],
+    });
+    const sf = neuesSprachFeedback({
+      api: { start: vi.fn(), schnitt: vi.fn(), stopp: vi.fn(), abbruch: vi.fn() },
+      jetzt: () => Date.now(),
+      beobachte: () => () => {},
+      sende: async (aufnahme) => {
+        versuche++;
+        if (versuche === 1) throw new Error("Vault noch zu");
+        gesendet.push(aufnahme);
+      },
+      entwurf: {
+        lies: () => gespeichert,
+        schreib: (w) => {
+          gespeichert = w;
+        },
+        loesche: () => {
+          gespeichert = null;
+        },
+      },
+    });
+    await sf.rette();
+    expect(gespeichert).not.toBeNull();
+    expect(gesendet).toHaveLength(0);
+    await sf.rette();
+    expect(gespeichert).toBeNull();
+    expect(gesendet).toHaveLength(1);
+  });
 });
 
 describe("trace of the app", () => {

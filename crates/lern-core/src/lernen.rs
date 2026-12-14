@@ -230,6 +230,12 @@ impl Lernsitzung {
         let objekt = objekte::find(vault, lektion)?
             .filter(|o| o.doc.get_str("typ") == Some(Typ::Lektion.as_str()))
             .ok_or_else(|| AblaufFehler::Unpassend("Diese Lektion gibt es nicht.".into()))?;
+        if crate::steuerung::ist_zurueckgehalten(vault, lektion)? {
+            return Err(AblaufFehler::Unpassend(
+                "Diese Aufgabe gehört zu einer zurückgehaltenen Prüfung und wird erst in der Probeprüfung geöffnet."
+                    .into(),
+            ));
+        }
         let text = std::fs::read_to_string(&objekt.path).map_err(|e| crate::Error::Io {
             path: objekt.path.clone(),
             source: e,
@@ -762,6 +768,9 @@ pub fn unsichere_voraussetzungen(
     let Some(o) = objekte::find(vault, lektion)? else {
         return Ok(Vec::new());
     };
+    if crate::steuerung::ist_zurueckgehalten(vault, lektion)? {
+        return Ok(Vec::new());
+    }
     let ids = lektion::voraussetzungen(&o.doc);
     if ids.is_empty() {
         return Ok(Vec::new());

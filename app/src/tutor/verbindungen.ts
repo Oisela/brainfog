@@ -158,10 +158,10 @@ export function nutzer(daten: Verbindungen, id: string): string {
   return "Kein Tutor";
 }
 
-/** Without the connection: tutors that named it fall back to the first one left. */
+/** Without the connection: tutors that named it fall back to the first LLM connection left. */
 export function ohne(daten: Verbindungen, id: string): Verbindungen {
   const verbindungen = daten.verbindungen.filter((v) => v.id !== id);
-  const erste = verbindungen[0]?.id;
+  const erste = verbindungen.find((v) => v.art !== "elevenlabs")?.id;
   const frei = daten.tutoren.frei === id ? erste : daten.tutoren.frei;
   const gefuehrt = daten.tutoren.gefuehrt === id ? undefined : daten.tutoren.gefuehrt;
   const vorbereiten = daten.tutoren.vorbereiten === id ? undefined : daten.tutoren.vorbereiten;

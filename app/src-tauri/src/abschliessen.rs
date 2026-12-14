@@ -2,6 +2,7 @@
 //! handwriting typesetting, K5d) and saving the clean solution next to the sheet (Markdown or
 //! PDF). What both do decides `lern_core::bretter::abschluss`.
 
+use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
@@ -9,9 +10,9 @@ use chrono::Local;
 use lern_core::bretter::abschluss::merken::{self, Entscheidung, Vorschlag};
 use lern_core::bretter::abschluss::{self, ErkannteNotiz, HandschriftNotiz, Mindmap};
 use lern_core::bretter::uebung::{self, FeynmanOffen};
-#[cfg(feature = "abo-motor")]
-use lern_core::verbindungen::ART_ABO;
-use lern_core::verbindungen::{Tutor, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
+use lern_core::verbindungen::{
+    Tutor, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+};
 use lern_core::{Id, Vault};
 use lern_ki_http::{
     handschrift_erkennen, Client, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig,
@@ -41,104 +42,132 @@ pub async fn abschluss_feynman_offen(
 }
 
 #[tauri::command]
-pub async fn abschluss_entscheiden(
-    state: State<'_, AppState>,
+pub async fn abschluss_entscheiden<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     brett: String,
     plan: String,
     entscheidung: Entscheidung,
 ) -> Result<Vec<String>, String> {
-    // Keep two confirmations or a vault restore from interleaving the reads and writes.
-    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
-    let vault = aktueller_vault(&state)?;
-    let proposal = merken::vorschlag(&vault, &brett).map_err(|e| e.to_string())?;
-    if !proposal.is_some_and(|p| p.plan == plan) {
-        return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
-    }
-    merken::entscheiden(&vault, &brett, &entscheidung, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = tauri::Manager::state::<AppState>(&app);
+        // Keep two confirmations or a vault restore from interleaving the reads and writes.
+        let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = aktueller_vault(&state)?;
+        let proposal = merken::vorschlag(&vault, &brett).map_err(|e| e.to_string())?;
+        if !proposal.is_some_and(|p| p.plan == plan) {
+            return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
+        }
+        merken::entscheiden(&vault, &brett, &entscheidung, Local::now().fixed_offset())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Recognizes handwritten notes on the configured `Tutor::Frei` connection (fast model, low
 /// effort). Used only when the board actually has unrecognized handwriting.
 async fn erkenne_handschrift(
     app: &tauri::AppHandle,
-    #[allow(unused_variables)] tutor: &TutorState,
+    tutor: &TutorState,
     vault: &Vault,
     titel: &str,
     notizen: &[HandschriftNotiz],
 ) -> Result<(Vec<ErkannteNotiz>, Vec<String>), String> {
-    let v = verbindungen::fuer(app, Tutor::Frei)?;
+    let daten = crate::sicherung::daten_ordner(app)?;
+    erkenne_handschrift_aus(&daten, tutor, vault, titel, notizen).await
+}
+
+async fn erkenne_handschrift_aus(
+    daten: &Path,
+    tutor: &TutorState,
+    vault: &Vault,
+    titel: &str,
+    notizen: &[HandschriftNotiz],
+) -> Result<(Vec<ErkannteNotiz>, Vec<String>), String> {
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let v = verbindungen::fuer_aus(daten, Tutor::Frei)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {
         v.modelle.schnell.clone()
     };
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = crate::sicherung::daten_ordner(app)?;
-        let transport =
-            crate::abo_motor::AboTransport::neu(&modell, "low", &daten, Arc::clone(&tutor.abo));
-        return handschrift_erkennen(&transport, vault, titel, notizen)
-            .await
-            .map_err(|e| e.to_string());
+    match v.art.as_str() {
+        #[cfg(feature = "abo-motor")]
+        ART_ABO => {
+            let transport =
+                crate::abo_motor::AboTransport::neu(&modell, "low", daten, Arc::clone(&tutor.abo));
+            handschrift_erkennen(&transport, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "abo-motor"))]
+        ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
+        ART_OPENAI_ABO => {
+            let token = verbindungen::chatgpt_token(false).await?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: HANDSCHRIFT_MAX_TOKENS,
+                abo: true,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let client = OpenAi::neu(&token, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            handschrift_erkennen(&client, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        ART_OPENAI_API => {
+            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens: HANDSCHRIFT_MAX_TOKENS,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::default()
+            };
+            let client = OpenAi::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            handschrift_erkennen(&client, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        ART_GOOGLE_API => {
+            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = GeminiKonfig {
+                modell,
+                max_tokens: HANDSCHRIFT_MAX_TOKENS,
+                aufwand: Some("low".into()),
+                ..GeminiKonfig::default()
+            };
+            let client = Gemini::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            handschrift_erkennen(&client, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        ART_API => {
+            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = Konfig {
+                modell,
+                max_tokens: HANDSCHRIFT_MAX_TOKENS,
+                aufwand: "low".into(),
+                ..Konfig::default()
+            };
+            let client = Client::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            handschrift_erkennen(&client, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        _ => Err(format!(
+            "„{}“ ist kein Sprachmodell und kann hier nicht genutzt werden.",
+            v.name
+        )),
     }
-    if v.art == ART_OPENAI_ABO {
-        let token = verbindungen::chatgpt_token(false).await?;
-        let konfig = OpenAiKonfig {
-            modell,
-            max_tokens: HANDSCHRIFT_MAX_TOKENS,
-            abo: true,
-            aufwand: Some("low".into()),
-            ..OpenAiKonfig::default()
-        };
-        let client = OpenAi::neu(&token, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
-        return handschrift_erkennen(&client, vault, titel, notizen)
-            .await
-            .map_err(|e| e.to_string());
-    }
-    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-    if v.art == ART_OPENAI_API {
-        let konfig = OpenAiKonfig {
-            modell,
-            max_tokens: HANDSCHRIFT_MAX_TOKENS,
-            aufwand: Some("low".into()),
-            ..OpenAiKonfig::default()
-        };
-        let client = OpenAi::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
-        return handschrift_erkennen(&client, vault, titel, notizen)
-            .await
-            .map_err(|e| e.to_string());
-    }
-    if v.art == ART_GOOGLE_API {
-        let konfig = GeminiKonfig {
-            modell,
-            max_tokens: HANDSCHRIFT_MAX_TOKENS,
-            aufwand: Some("low".into()),
-            ..GeminiKonfig::default()
-        };
-        let client = Gemini::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
-        return handschrift_erkennen(&client, vault, titel, notizen)
-            .await
-            .map_err(|e| e.to_string());
-    }
-    let konfig = Konfig {
-        modell,
-        max_tokens: HANDSCHRIFT_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
-    handschrift_erkennen(&client, vault, titel, notizen)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 /// Typesets unrecognized handwriting (when a connection is available) and moves the branches on
@@ -167,6 +196,7 @@ pub async fn brett_aufraeumen(
             }
         }
     };
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     abschluss::aufraeumen_mit_handschrift(&vault, &brett, &erkannt, &ungelesen, jetzt)
         .map_err(|e| e.to_string())
 }
@@ -182,6 +212,7 @@ pub async fn brett_mindmap(state: State<'_, AppState>, brett: String) -> Result<
 /// „Alte Anordnung“: moves back what the last „Aufräumen“ moved.
 #[tauri::command]
 pub async fn brett_alte_anordnung(state: State<'_, AppState>, brett: String) -> Result<(), String> {
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let vault = aktueller_vault(&state)?;
     abschluss::alte_anordnung(&vault, &brett, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
@@ -282,7 +313,7 @@ mod tests {
             let cards = || objekte::list(&vault, Typ::Karte).unwrap().0;
             assert!(cards().is_empty());
             assert!(abschluss_entscheiden(
-                state(),
+                app.handle().clone(),
                 brett.clone(),
                 Id::new().to_string(),
                 decision.clone()
@@ -291,10 +322,15 @@ mod tests {
             .is_err());
             assert!(cards().is_empty());
             assert_eq!(
-                abschluss_entscheiden(state(), brett.clone(), plan.clone(), decision.clone())
-                    .await
-                    .unwrap()
-                    .len(),
+                abschluss_entscheiden(
+                    app.handle().clone(),
+                    brett.clone(),
+                    plan.clone(),
+                    decision.clone()
+                )
+                .await
+                .unwrap()
+                .len(),
                 1
             );
             assert!(
@@ -304,10 +340,28 @@ mod tests {
                     .unwrap()
                     .entschieden
             );
-            assert!(abschluss_entscheiden(state(), brett, plan, decision)
-                .await
-                .is_err());
+            assert!(
+                abschluss_entscheiden(app.handle().clone(), brett, plan, decision)
+                    .await
+                    .is_err()
+            );
             assert_eq!(cards().len(), 1);
+        });
+    }
+
+    #[test]
+    fn erkenne_handschrift_lehnt_ab_wenn_slot_belegt() {
+        tauri::async_runtime::block_on(async {
+            let daten = tempfile::tempdir().unwrap();
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(vault_dir.path()).unwrap();
+            let tutor = TutorState::default();
+            let _sperre = tutor.panel.belege().unwrap();
+
+            let err = erkenne_handschrift_aus(daten.path(), &tutor, &vault, "Brett", &[])
+                .await
+                .unwrap_err();
+            assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
         });
     }
 }

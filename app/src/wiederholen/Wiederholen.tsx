@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
+import { obersterDialog } from "../design/Dialog";
 import { setzeKontext } from "../feedback/kontext";
 import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
@@ -50,7 +51,12 @@ const BEWERTUNGEN = [
 ];
 
 function istTextfeld(el: Element | null): boolean {
-  return !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "text"));
+  if (!el) return false;
+  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  if (el.tagName !== "INPUT") return false;
+  const typ = (el as HTMLInputElement).type;
+  return typ !== "checkbox" && typ !== "radio" && typ !== "button" && typ !== "submit" && typ !== "reset";
 }
 
 function istBedienelement(el: Element | null): boolean {
@@ -423,8 +429,10 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
 
   function weiter() {
-    if (runde.phase === "frage") setRunde((r) => ({ ...r, phase: "antwort" }));
-    else if (runde.phase === "optionen") pruefe();
+    if (runde.phase === "frage") {
+      if (karte?.eintippen) return;
+      setRunde((r) => ({ ...r, phase: "antwort" }));
+    } else if (runde.phase === "optionen") pruefe();
     else if (runde.phase === "ergebnis" && ergebnis) naechste(ergebnis.note);
   }
 
@@ -448,7 +456,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   useEffect(() => {
     if (!laeuft) return;
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || obersterDialog()) return;
       if (schlechtSicherRef.current && e.key === "Escape" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         setSchlechtSicher(false);
@@ -478,7 +486,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   useEffect(() => {
     if (!fertig) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || obersterDialog()) return;
       e.preventDefault();
       geheZu("heute");
     }

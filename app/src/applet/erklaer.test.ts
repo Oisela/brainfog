@@ -130,7 +130,7 @@ describe("Teile und Zeige-Schicht", () => {
 
   // Rule 1: one mouse in the tile, there while Hans is. Where it travels and rests needs layout
   // (erklaer.browser.test.ts).
-  it("has one mouse, on top of the marks, which stays over weg and goes when Hans leaves the tile", () => {
+  it("has one mouse, on top of the marks, which hides on weg and when Hans leaves the tile", () => {
     const { doc, befehl } = kachel(SKIZZE);
     const maeuse = () => doc.querySelectorAll("svg.erklaer-zeige > .erklaer-maus").length;
     befehl({ schritt: 2 });
@@ -140,6 +140,8 @@ describe("Teile und Zeige-Schicht", () => {
     expect(maeuse()).toBe(1);
     expect(doc.querySelector("svg.erklaer-zeige")!.lastElementChild!.getAttribute("class")).toBe("erklaer-maus");
     befehl({ weg: true });
+    expect(maeuse()).toBe(0);
+    befehl({ zeige: { art: "kreis", teil: "zylinder" } });
     expect(maeuse()).toBe(1);
     expect(befehl({ maus: false })?.typ).toBe("getan");
     expect(maeuse()).toBe(0);
@@ -465,5 +467,116 @@ describe("getippte Zeilen", () => {
     expect(Math.min(...coords)).toBeGreaterThanOrEqual(3);
     expect(Math.max(...coords)).toBeLessThanOrEqual(397);
     expect(win).toBeTruthy();
+  });
+
+  it("reports tight body content height on init/step and skips .bild-seite (#2025)", async () => {
+    const { doc, gesendet, sende, befehl } = kachel('<div data-schritt="1">Inhalt</div>');
+    let h = 340;
+    doc.body.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 600, bottom: h, width: 600, height: h, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    sende({ typ: "init" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(gesendet.some((n) => n.typ === "hoehe" && n.hoehe === 340)).toBe(true);
+    h = 420;
+    befehl({ schritt: 1 });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(gesendet.some((n) => n.typ === "hoehe" && n.hoehe === 420)).toBe(true);
+
+    // `.bild-seite` fills 100% of the frame by design and must not echo iframe height.
+    const bild = kachel('<div class="bild-flaeche"></div>');
+    bild.doc.documentElement.classList.add("bild-seite");
+    bild.doc.body.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 600, bottom: 540, width: 600, height: 540, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    bild.sende({ typ: "init" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(bild.gesendet.some((n) => n.typ === "hoehe")).toBe(false);
+  });
+
+  it("enforces readable >= 1rem formulas and display-math blocks in erklaer.css (#2025)", () => {
+    const css = readFileSync(new URL("../../public/applet/erklaer.css", import.meta.url), "utf8");
+    expect(css).toContain(".katex");
+    expect(css).toContain("max(1rem");
+    expect(css).toContain(".katex-display");
+    expect(css).toContain(".formel-zeile");
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 380 })).toEqual({ typ: "hoehe", hoehe: 380 });
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 0 })).toBeNull();
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: -10 })).toBeNull();
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 99_999 })).toBeNull();
+  });
+
+  it("clips drawing SVGs in erklaer.css and flags unclipped SVG overflow & clipped SVG text in probe (#2021)", async () => {
+    const css = readFileSync(new URL("../../public/applet/erklaer.css", import.meta.url), "utf8");
+    expect(css).toContain(".bild > svg");
+    expect(css).toContain("overflow: hidden");
+    expect(css).toContain(".katex svg");
+
+    const { doc, gesendet, sende } = kachel(
+      '<div class="bild" data-schritt="1"><svg id="s" viewBox="0 0 200 100"><circle id="c" data-teil="welle" cx="100" cy="50" r="90"/><text id="t" x="190" y="50">P</text></svg></div>',
+    );
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 600, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 400, configurable: true });
+    const rect = (l: number, t: number, w: number, h: number) =>
+      ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h, x: l, y: t, toJSON() {} }) as DOMRect;
+    doc.body.getBoundingClientRect = () => rect(0, 0, 600, 400);
+    const svg = doc.getElementById("s") as unknown as SVGSVGElement;
+    svg.style.overflow = "visible";
+    svg.getBoundingClientRect = () => rect(50, 50, 200, 100);
+    doc.getElementById("c")!.getBoundingClientRect = () => rect(60, 10, 180, 180);
+    doc.getElementById("t")!.getBoundingClientRect = () => rect(235, 90, 30, 14);
+
+    sende({ typ: "probe", nr: 9 });
+    await new Promise((r) => setTimeout(r, 20));
+    const schritt1 = gesendet.find((n) => n.typ === "probe" && n.nr === 9 && n.schritt === 1);
+    expect(schritt1 && schritt1.typ === "probe" ? schritt1.befunde : []).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("SVG-Element „welle“ ragt über seine Zeichenfläche hinaus."),
+        expect.stringContaining("Text „P“ ragt über die SVG-Zeichenfläche hinaus."),
+      ]),
+    );
+  });
+
+  it("aligns zeiger below data-teil and hides mouse on weg, ende, and steps without zeige (#2021)", async () => {
+    const { doc, befehl } = kachel(
+      '<div data-schritt="1"><span data-teil="punkt" id="p">P</span></div><div data-schritt="2">Ohne Zeiger</div>',
+    );
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 300, configurable: true });
+    const rect = (l: number, t: number, w: number, h: number) =>
+      ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h, x: l, y: t, toJSON() {} }) as DOMRect;
+    doc.body.getBoundingClientRect = () => rect(0, 0, 400, 300);
+    doc.getElementById("p")!.getBoundingClientRect = () => rect(100, 80, 20, 16);
+
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    befehl({ schritt: 1 });
+    expect(befehl({ zeige: { art: "zeiger", teil: "punkt" } })?.typ).toBe("getan");
+    await tick();
+    const maus = () => doc.querySelector<SVGGElement>(".erklaer-maus");
+    expect(maus()).not.toBeNull();
+    // Tip sits 6px below target box (y = 80 + 16 + 6 = 102), never over the letters.
+    expect(maus()!.style.transform).toContain("102px");
+
+    // weg: true hides the mouse immediately, and also cancels a queued zeiger before it runs.
+    befehl({ weg: true });
+    expect(maus()).toBeNull();
+    befehl({ zeige: { art: "zeiger", teil: "punkt" } });
+    befehl({ weg: true });
+    await tick();
+    expect(maus()).toBeNull();
+
+    // ende: true hides the mouse immediately.
+    befehl({ zeige: { art: "zeiger", teil: "punkt" } });
+    await tick();
+    expect(maus()).not.toBeNull();
+    befehl({ ende: true });
+    expect(maus()).toBeNull();
+
+    // A step without any zeige command hides any leftover mouse after settling.
+    befehl({ schritt: 1 });
+    befehl({ zeige: { art: "zeiger", teil: "punkt" } });
+    await tick();
+    expect(maus()).not.toBeNull();
+    befehl({ schritt: 2 });
+    await new Promise((r) => setTimeout(r, 70));
+    expect(maus()).toBeNull();
   });
 });

@@ -124,6 +124,7 @@ pub fn berechne(events: &[Event]) -> (BTreeMap<Id, WasWirkt>, WasWirkt) {
     let mut mc_antworten: BTreeMap<&str, ZeitUrteile> = BTreeMap::new();
     // Question ID -> all judgement outcomes (`true` = `allein`), matching `plan::haengen_blieb`.
     let mut offen_urteile: BTreeMap<&str, Vec<bool>> = BTreeMap::new();
+    let mut uebergangen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
 
     for e in events {
         match text(e, "art") {
@@ -214,6 +215,11 @@ pub fn berechne(events: &[Event]) -> (BTreeMap<Id, WasWirkt>, WasWirkt) {
                 };
                 offen_urteile.entry(frage).or_default().push(allein);
             }
+            Some("wb_frage_uebergangen") => {
+                if let Some(frage) = text(e, "frage") {
+                    uebergangen.insert(frage);
+                }
+            }
             _ => {}
         }
     }
@@ -236,22 +242,28 @@ pub fn berechne(events: &[Event]) -> (BTreeMap<Id, WasWirkt>, WasWirkt) {
         }
     };
 
-    // Every follow-up question counts once, using the same rule as `plan::haengen_blieb`:
-    // choice questions are `allein` only if the first answer was right; open questions only if
-    // judged at least once and every judgement is `allein`.
+    // Every answered or skipped follow-up question counts once, using the same rule as
+    // `plan::haengen_blieb`: choice questions are `allein` only if the first answer was right;
+    // open questions only if every judgement is `allein`; unanswered open questions are ignored.
     for (frage, (block_id, art)) in frage_block {
-        let allein = match art {
-            FrageArt::Auswahl => mc_antworten.remove(frage).is_some_and(|mut antworten| {
-                antworten.sort_by_key(|(ts, _)| *ts);
-                antworten
-                    .first()
-                    .is_some_and(|&(_, erste_richtig)| erste_richtig)
-            }),
-            FrageArt::Offen => offen_urteile
-                .get(frage)
-                .is_some_and(|u| !u.is_empty() && u.iter().all(|&a| a)),
+        let ergebnis = match art {
+            FrageArt::Auswahl => match mc_antworten.remove(frage) {
+                Some(mut antworten) if !antworten.is_empty() => {
+                    antworten.sort_by_key(|(ts, _)| *ts);
+                    Some(antworten[0].1)
+                }
+                _ if uebergangen.contains(frage) => Some(false),
+                _ => None,
+            },
+            FrageArt::Offen => match offen_urteile.get(frage) {
+                Some(u) if !u.is_empty() => Some(u.iter().all(|&a| a)),
+                _ if uebergangen.contains(frage) => Some(false),
+                _ => None,
+            },
         };
-        buche_frage(block_id, allein);
+        if let Some(allein) = ergebnis {
+            buche_frage(block_id, allein);
+        }
     }
 
     // Second pass for thumbs: `wb_feedback` can reference any block by ID or tile.
@@ -644,5 +656,36 @@ mod tests {
         assert!(!themen.contains_key(&t1));
         assert_eq!(themen[&t2].arten[0].art, "rechnen");
         assert_eq!(themen[&t2].arten[0].daumen_hoch, 1);
+    }
+
+    #[test]
+    fn unanswered_open_questions_do_not_penalize_erklaerart() {
+        let t1: Id = T1.parse().unwrap();
+        let events = vec![
+            ev(json!({
+                "art": "wb_block", "brett": "B1", "block": "BL1", "kacheln": ["K1"],
+                "erklaerart": "rechnen", "thema": T1, "t": "2026-11-20T10:00:00+01:00"
+            })),
+            ev(json!({
+                "art": "wb_frage", "brett": "B1", "frage": "F1", "form": "kontrollfrage",
+                "kachel": "K1", "t": "2026-11-20T10:01:00+01:00"
+            })),
+            ev(json!({
+                "art": "wb_frage_beantwortet", "brett": "B1", "frage": "F1", "richtig": true,
+                "t": "2026-11-20T10:02:00+01:00"
+            })),
+            // Two open questions without answer and without `wb_frage_uebergangen`.
+            ev(json!({
+                "art": "wb_frage", "brett": "B1", "frage": "F2", "form": "kontrollfrage",
+                "kachel": "K1", "t": "2026-11-20T10:03:00+01:00"
+            })),
+            ev(json!({
+                "art": "wb_frage_offen", "brett": "B1", "frage": "F3", "form": "feynman",
+                "kachel": "K1", "t": "2026-11-20T10:04:00+01:00"
+            })),
+        ];
+        let (themen, _) = berechne(&events);
+        let art = &themen[&t1].arten[0];
+        assert_eq!((art.fragen_allein, art.fragen_gesamt), (1, 1));
     }
 }

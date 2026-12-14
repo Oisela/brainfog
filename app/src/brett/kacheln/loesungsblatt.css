@@ -168,11 +168,12 @@
 .lb-zwischen {
   border-bottom: 1.5px solid var(--bad);
 }
-/* The formula is in the script: one small dot at its top right, the page opens beside. Beside the
+/* The formula is in the script: one small dot vertically centered beside it (#1984). Beside the
    formula, not on it, so the scrolling line never hides it. */
 .lb-punkt {
   position: relative;
-  align-self: flex-start;
+  align-self: center;
+  margin-left: var(--s2);
   flex: none;
   width: 9px;
   height: 9px;
@@ -195,8 +196,9 @@
 }
 .lb-kette > .lb-punkt {
   position: absolute;
-  top: var(--s1);
+  top: 50%;
   right: 0;
+  transform: translateY(-50%);
 }
 /* Only a hint: small, with a dotted line around it. */
 .lb-geaendert {
@@ -205,23 +207,6 @@
   border: 1px dashed var(--due);
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
-}
-/* Script source + page directly visible beside formulas taken from the script (UG1828). */
-.lb-skript-quelle {
-  font: 500 var(--t-xs) var(--sans);
-  color: var(--accent);
-  background: none;
-  border: 0;
-  padding: 0;
-  min-height: 0;
-  text-align: left;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-.lb-skript-quelle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .lb-notiz,
 .lb-hinweis {
@@ -285,16 +270,42 @@
   min-width: 12em;
 }
 
-/* LZ1: a covered line of the prepared solution is a bar as long as a short formula; the
-   button below opens the next stage. */
-.lb-zeile.lb-verdeckt {
+/* LZ1/#2009/#2000: a covered line of the prepared solution is a clickable bar as long as a short
+   formula; when it carries a script dot, bar and dot sit side by side in a flex row. */
+.lb-zeile.lb-verdeckt-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--s2) 0;
+}
+.lb-verdeckt {
+  display: block;
+  width: 70%;
   height: 1.4em;
+  min-height: 0;
+  padding: 0;
+  border: 0;
   margin: var(--s2) 15%;
   background: var(--rule);
   border-radius: var(--r-xs);
 }
-.lb-zeile.lb-verdeckt[data-schicht="ergebnis"] {
+.lb-verdeckt[data-schicht="ergebnis"] {
+  width: 40%;
   margin-inline: 30%;
+}
+.lb-verdeckt-zeile > .lb-verdeckt {
+  margin: 0;
+}
+button.lb-verdeckt {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+button.lb-verdeckt:hover {
+  background: color-mix(in srgb, var(--accent) 25%, var(--rule));
+}
+button.lb-verdeckt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .lb-aufdecken {
   display: block;

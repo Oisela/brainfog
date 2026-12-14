@@ -143,11 +143,11 @@ export function neueAufnahme(api: AufnahmeApi = tauriAufnahmeApi): Aufnahme {
       if (z.phase === "ruhe") await starte(besitzer, onText);
       else if (z.phase === "hoert" && z.besitzer === besitzer) await beende();
     },
-    // Called on every key in Hans' field: only an error is cleared, a running dictation's hint stays.
+    // Called on every key in Hans' field: only an error (or a leftover hint once idle) is cleared, a running dictation's hint stays.
     vergissFehler: () => {
-      if (!z.fehler) return;
+      if (!z.fehler && !(z.phase === "ruhe" && z.hinweis)) return;
       clearTimeout(fehlerUhr);
-      setze({ fehler: null });
+      setze({ fehler: null, ...(z.phase === "ruhe" ? { hinweis: null } : {}) });
     },
   };
 }

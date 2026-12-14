@@ -46,19 +46,25 @@ async function fetchRepo(quelle: (typeof RELEASE_QUELLEN)[number], init: Request
 
 async function fetchReleases(): Promise<CheckResult> {
   const current = await getVersion();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   const init: RequestInit = {
     headers: { Accept: "application/vnd.github+json" },
     cache: "no-store",
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: controller.signal,
   };
-  const antworten = await Promise.allSettled(RELEASE_QUELLEN.map((q) => fetchRepo(q, init)));
-  // One missing repository is fine (brainfog before its first release); private only if all are.
-  const fehler = antworten.flatMap((a) => (a.status === "rejected" ? [a.reason as unknown] : []));
-  const echt = fehler.find((e) => !(e instanceof PrivateRepo));
-  if (echt !== undefined) throw echt;
-  if (fehler.length === antworten.length) throw new PrivateRepo();
-  const raw = antworten.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
-  return { current, releases: parseReleases(raw), privateRepo: false, stale: false };
+  try {
+    const antworten = await Promise.allSettled(RELEASE_QUELLEN.map((q) => fetchRepo(q, init)));
+    // One missing repository is fine (brainfog before its first release); private only if all are.
+    const fehler = antworten.flatMap((a) => (a.status === "rejected" ? [a.reason as unknown] : []));
+    const echt = fehler.find((e) => !(e instanceof PrivateRepo));
+    if (echt !== undefined) throw echt;
+    if (fehler.length === antworten.length) throw new PrivateRepo();
+    const raw = antworten.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
+    return { current, releases: parseReleases(raw), privateRepo: false, stale: false };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

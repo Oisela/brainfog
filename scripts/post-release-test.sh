@@ -109,11 +109,12 @@ melde_fehler() { echo "[FEHLER] $1" >&2; FEHLER=$((FEHLER + 1)); }
 melde_ok() { echo "[OK] $1"; }
 
 # 1. Check GitHub release tag v<version>
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] \
+  || { echo "Ungültige Version: $VERSION" >&2; exit 2; }
 TAG="v${VERSION}"
 RELEASE_OK=0
 for REPO_NAME in Oisela/lernplattform-releases Oisela/brainfog; do
-  if curl -fsSL "https://api.github.com/repos/${REPO_NAME}/releases?per_page=20" 2>/dev/null \
-      | grep -q "\"tag_name\"[[:space:]]*:[[:space:]]*\"${TAG}\""; then
+  if curl -fsSL --max-time 15 "https://api.github.com/repos/${REPO_NAME}/releases/tags/${TAG}" >/dev/null 2>&1; then
     melde_ok "Release-Tag ${TAG} in ${REPO_NAME} gefunden"
     RELEASE_OK=1
     break

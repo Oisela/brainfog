@@ -139,8 +139,8 @@ fn zeitpunkt(text: &str) -> Option<String> {
     Some(zeit.to_rfc3339())
 }
 
-/// The address if it may go to the browser or the network: https, a host, no credentials (they
-/// can dress one host up as another), and nothing that would need quoting anywhere.
+/// The address if it may go to the browser or the network: https, a public host (no loopback,
+/// private/link-local IPs, or local hostnames), no credentials, and nothing that needs quoting.
 pub fn sichere_adresse(text: &str) -> Option<String> {
     let text = text.trim();
     if text.len() > MAX_ADRESSE_BYTES {
@@ -150,14 +150,75 @@ pub fn sichere_adresse(text: &str) -> Option<String> {
         .get(..8)
         .filter(|s| s.eq_ignore_ascii_case("https://"))
         .and_then(|_| text.get(8..))?;
-    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host_port = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     let sauber = |c: char| {
         !c.is_whitespace()
             && !c.is_control()
             && !matches!(c, '"' | '<' | '>' | '\\' | '`' | '^' | '{' | '}' | '|')
     };
-    (!host.is_empty() && !host.contains('@') && rest.chars().all(sauber))
-        .then(|| format!("https://{rest}"))
+    if host_port.is_empty()
+        || host_port.contains('@')
+        || !rest.chars().all(sauber)
+        || !oeffentlicher_host(host_port)
+    {
+        return None;
+    }
+    Some(format!("https://{rest}"))
+}
+
+fn oeffentlicher_host(host_port: &str) -> bool {
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        let Some((ip, _)) = rest.split_once(']') else {
+            return false;
+        };
+        ip
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() {
+        return false;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+    {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return oeffentliche_ip(ip);
+    }
+    true
+}
+
+fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !v4.is_private()
+                && !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                // CGNAT 100.64.0.0/10
+                && !(v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return oeffentliche_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                // Unique local (fc00::/7) and link-local unicast (fe80::/10)
+                && (seg0 & 0xfe00) != 0xfc00
+                && (seg0 & 0xffc0) != 0xfe80
+        }
+    }
 }
 
 /// Text without markup. Stripped on both sides of the entities: many feeds escape their HTML
@@ -183,6 +244,13 @@ fn unsichtbar(c: char) -> bool {
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
+fn finde_ascii_ci(heuhaufen: &str, nadel: &[u8]) -> Option<usize> {
+    heuhaufen
+        .as_bytes()
+        .windows(nadel.len())
+        .position(|w| w.eq_ignore_ascii_case(nadel))
+}
+
 fn ohne_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -198,10 +266,15 @@ fn ohne_html(text: &str) -> String {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
-        let Some(ende) = rest.find('>').filter(|_| tag) else {
+        if !tag {
             out.push('<');
             rest = &rest[1..];
             continue;
+        }
+        let Some(ende) = rest.find('>') else {
+            // No closing '>' remains anywhere in `rest`, so copying verbatim avoids O(n^2) rescans.
+            out.push_str(rest);
+            return out;
         };
         let name = tag_name(&rest[1..ende]);
         rest = &rest[ende + 1..];
@@ -224,8 +297,7 @@ fn ohne_html(text: &str) -> String {
         }
         if matches!(name.as_str(), "script" | "style") {
             let ziel = format!("</{name}");
-            let klein = rest.to_ascii_lowercase();
-            rest = klein.find(&ziel).map_or("", |e| {
+            rest = finde_ascii_ci(rest, ziel.as_bytes()).map_or("", |e| {
                 let nach = &rest[e..];
                 nach.find('>').map_or("", |g| &nach[g + 1..])
             });
@@ -542,6 +614,17 @@ Abstract: Something long.</description>
             "https://a.example/a\nb",
             "/x",
             "äääää\u{1F600}https://",
+            "https://localhost/feed.xml",
+            "https://foo.localhost/feed.xml",
+            "https://printer.local/feed.xml",
+            "https://127.0.0.1/feed.xml",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/feed.xml",
+            "https://192.168.1.1/feed.xml",
+            "https://172.16.0.1/feed.xml",
+            "https://[::1]/feed.xml",
+            "https://[fe80::1]/feed.xml",
+            "https://[fc00::1]/feed.xml",
         ] {
             assert_eq!(sichere_adresse(falsch), None, "{falsch}");
         }
@@ -549,6 +632,13 @@ Abstract: Something long.</description>
             sichere_adresse(&format!("https://a.example/{}", "x".repeat(3000))),
             None
         );
+    }
+
+    #[test]
+    fn ohne_html_handles_many_unclosed_tags_linearly() {
+        let eingabe = "<a ".repeat(20_000);
+        let aus = ohne_html(&eingabe);
+        assert_eq!(aus, eingabe);
     }
 
     #[test]

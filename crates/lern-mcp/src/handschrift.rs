@@ -116,4 +116,23 @@ mod tests {
             .unwrap_err()
             .contains("HH:MM"));
     }
+
+    #[test]
+    fn io_errors_do_not_leak_local_paths() {
+        let (d, w) = beispiel();
+        let extern_root = tempfile::tempdir().unwrap();
+        let keine_dir = extern_root.path().join("kein-ordner.txt");
+        std::fs::write(&keine_dir, b"x").unwrap();
+        std::fs::create_dir_all(d.path().join(".lern")).unwrap();
+        std::fs::write(
+            d.path().join(".lern/handschrift-ordner"),
+            keine_dir.display().to_string(),
+        )
+        .unwrap();
+
+        let fehler = w.handschrift(None, &Wunsch::default()).unwrap_err();
+        let extern_wurzel = extern_root.path().display().to_string();
+        assert!(fehler.contains("kein-ordner.txt"), "{fehler}");
+        assert!(!fehler.contains(&extern_wurzel), "{fehler}");
+    }
 }

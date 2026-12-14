@@ -328,7 +328,15 @@ function EchteTutorMaus({
  * - Brainfog's real Tutor mouse (`Zeichen.tsx` polygon) gliding smoothly between the real PDF and the tile
  * - Voice/Focus toggle (`Fokus`) that shrinks the chat below so the tile fills the column while talking
  */
-export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; kontext?: string }) {
+export function HansKachelBuehne({
+  stand,
+  kontext,
+  inline = false,
+}: {
+  stand: HansKachelStand;
+  kontext?: string;
+  inline?: boolean;
+}) {
   const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
   const aktiveLektion = strukturStand.modus === "lektion" || strukturStand.modus === "mindmap";
@@ -408,10 +416,10 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
   return (
     <section
       ref={buehneRef}
-      className={`hans-kachel-buehne${stand.fokus ? " fokus" : ""}`}
+      className={`hans-kachel-buehne${stand.fokus ? " fokus" : ""}${inline ? " inline" : ""}`}
       aria-label="Tafel des Tutors"
       data-testid="hans-kachel-buehne"
-      style={{ "--hans-kachel-h": `${hoehe}%` } as CSSProperties}
+      style={inline ? undefined : ({ "--hans-kachel-h": `${hoehe}%` } as CSSProperties)}
     >
       <header className="hans-kachel-kopf">
         <div className="hans-kachel-kopf-oben">
@@ -568,42 +576,44 @@ export function HansKachelBuehne({ stand, kontext }: { stand: HansKachelStand; k
         </>
       )}
 
-      <div
-        className="hans-kachel-trenner"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Größe zwischen Kachel-Bühne und Tutor-Chat anpassen"
-        aria-valuemin={MIN_HOEHE}
-        aria-valuemax={MAX_HOEHE}
-        aria-valuenow={Math.round(hoehe)}
-        title="Ziehen zum Vergrößern/Verkleinern · Doppelklick = Standardgröße"
-        tabIndex={0}
-        onPointerDown={starteZiehen}
-        onDoubleClick={() => {
-          hansKachelBus.setzeFokus(false, kontext);
-          setHoehe(STANDARD_HOEHE);
-          speichereHoehe(STANDARD_HOEHE);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
+      {!inline && (
+        <div
+          className="hans-kachel-trenner"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Größe zwischen Kachel-Bühne und Tutor-Chat anpassen"
+          aria-valuemin={MIN_HOEHE}
+          aria-valuemax={MAX_HOEHE}
+          aria-valuenow={Math.round(hoehe)}
+          title="Ziehen zum Vergrößern/Verkleinern · Doppelklick = Standardgröße"
+          tabIndex={0}
+          onPointerDown={starteZiehen}
+          onDoubleClick={() => {
             hansKachelBus.setzeFokus(false, kontext);
-            setHoehe((h) => {
-              const neu = Math.max(MIN_HOEHE, h - 5);
-              speichereHoehe(neu);
-              return neu;
-            });
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            hansKachelBus.setzeFokus(false, kontext);
-            setHoehe((h) => {
-              const neu = Math.min(MAX_HOEHE, h + 5);
-              speichereHoehe(neu);
-              return neu;
-            });
-          }
-        }}
-      />
+            setHoehe(STANDARD_HOEHE);
+            speichereHoehe(STANDARD_HOEHE);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              hansKachelBus.setzeFokus(false, kontext);
+              setHoehe((h) => {
+                const neu = Math.max(MIN_HOEHE, h - 5);
+                speichereHoehe(neu);
+                return neu;
+              });
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              hansKachelBus.setzeFokus(false, kontext);
+              setHoehe((h) => {
+                const neu = Math.min(MAX_HOEHE, h + 5);
+                speichereHoehe(neu);
+                return neu;
+              });
+            }
+          }}
+        />
+      )}
     </section>
   );
 }

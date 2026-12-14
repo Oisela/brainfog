@@ -11,7 +11,7 @@ import { leseFehler, mitKonsolenfehlern, vergissFehler } from "./konsole";
 import { sprachFeedback } from "./sprachFeedback";
 import { entwurfKontext, leseKontext, type FeedbackKontext } from "./kontext";
 import { MarkierEbene } from "./MarkierEbene";
-import { FEEDBACK_UI, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
+import { FEEDBACK_UI, MARKIERUNGEN_MAX, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
 import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildschirm } from "./screenshot";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 
@@ -142,8 +142,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   // The novelty the draft is about, if it was opened from "Feedback dazu".
   const neuerung = useRef<string | null>(null);
   const debug = useRef<DebugInfo | null>(null);
-  const zustand = useRef({ text, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, markierungen, offen, anhaenge, nimmtBilder: !markieren };
+  const zustand = useRef({ text, art, sperrt, mitBild, markierungen, offen, anhaenge, nimmtBilder: true });
+  zustand.current = { text, art, sperrt, mitBild, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -308,7 +308,14 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       await bildKette.current;
       wartet.current = false;
     }
-    const entwurf = { text, art, sperrt, markierungen, anhaenge: zustand.current.anhaenge };
+    const aktuell = zustand.current;
+    const entwurf = {
+      text: aktuell.text,
+      art: aktuell.art,
+      sperrt: aktuell.sperrt,
+      markierungen: aktuell.markierungen,
+      anhaenge: aktuell.anhaenge,
+    };
     const fehlerListe = leseFehler();
     const info = debug.current ?? sammleDebug();
     const ort = {
@@ -318,10 +325,11 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       neuerung: neuerung.current,
     };
     const vorOrt = { kontext: kontext.current, neuerung: neuerung.current, debug: debug.current };
-    const bildWunsch = mitBild;
+    const bildWunsch = aktuell.mitBild;
     kontext.current = null;
     neuerung.current = null;
     debug.current = null;
+    zustand.current = { ...zustand.current, text: "", art: null, sperrt: false, markierungen: [] };
     setFehler(null);
     setText("");
     setArt(null);
@@ -361,10 +369,21 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   ) {
     const neuerLeer = leer();
     const jetzt = zustand.current;
-    setText(neuerLeer ? entwurf.text : `${entwurf.text}\n\n${jetzt.text}`);
+    const neuerText = !entwurf.text ? jetzt.text : !jetzt.text ? entwurf.text : `${entwurf.text}\n\n${jetzt.text}`;
+    const neueMarkierungen = [...entwurf.markierungen, ...jetzt.markierungen]
+      .slice(0, MARKIERUNGEN_MAX)
+      .map((m, i) => ({ ...m, nr: i + 1 }));
+    zustand.current = {
+      ...jetzt,
+      text: neuerText,
+      art: neuerLeer ? entwurf.art : jetzt.art,
+      sperrt: jetzt.sperrt || entwurf.sperrt,
+      markierungen: neueMarkierungen,
+    };
+    setText(neuerText);
     if (neuerLeer) setArt(entwurf.art);
     setSperrt((s) => s || entwurf.sperrt);
-    if (jetzt.markierungen.length === 0) setMarkierungen(entwurf.markierungen);
+    setMarkierungen(neueMarkierungen);
     setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
     kontext.current ??= vor.kontext;
     neuerung.current ??= vor.neuerung;

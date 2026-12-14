@@ -14,6 +14,8 @@ import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus, strukturKontextText } from "../tutor/strukturBus";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import { stueckOderVorschau, type Vorschau } from "./vorschau";
@@ -255,7 +257,7 @@ interface Eintrag {
 /** One step of a preparation as the header lists it (NO2): its text and where it stands. */
 export type KopfSchritt = { text: string; stand: "offen" | "laeuft" | "fertig" | "fehler" };
 
-type Abschnitte = { geplant: number; bereitePunkte: number[] };
+type Abschnitte = { geplant: number; bereitePunkte: number[]; laedt?: true };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
@@ -413,6 +415,7 @@ export const lektionFenster = {
   meldeAbschnitte(a: Abschnitte | null, key?: string) {
     const e = eintrag(key);
     if (!e || (e.abschnitte?.geplant === a?.geplant &&
+      e.abschnitte?.laedt === a?.laedt &&
       e.abschnitte?.bereitePunkte.join(",") === a?.bereitePunkte.join(","))) return;
     aenderung(key, (x) => (x.abschnitte = a));
   },
@@ -591,6 +594,7 @@ export function kontext(brett: string): FreiKontext {
     datei: offeneDatei(),
     stift: null,
     tafel_offen: hansKachelBus.standFuer("tutor").offen,
+    vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
     ...(struktur ? { struktur } : {}),
   };
 }
@@ -612,6 +616,8 @@ interface Abspiel {
   tafel: string | null;
   /** T6k: while the tile plays its sentences one after another; `Weiter` then stops it. */
   lauf?: AbortController;
+  /** Stopped by pause, so resuming continues right here. */
+  pausiert?: boolean;
 }
 const abspiele = new Map<string, Abspiel>();
   /** The explanation tiles on screen, by tafel: the bridge to send commands through. */
@@ -679,7 +685,17 @@ function halte(a: Abspiel) {
 
 chat.abonniere(() => {
   if (chat.zustand().angehalten) {
-    for (const a of abspiele.values()) halte(a);
+    for (const a of abspiele.values()) {
+      if (a.lauf) a.pausiert = true;
+      halte(a);
+    }
+  } else {
+    for (const [brett, a] of abspiele) {
+      if (a.pausiert && !gestoppteBretter.has(brett)) {
+        a.pausiert = false;
+        spieleKachel(a);
+      }
+    }
   }
 });
 
@@ -693,7 +709,10 @@ const gestoppteBretter = new Set<string>();
 export const halteBrett = (brett: string) => {
   gestoppteBretter.add(brett);
   const a = abspiele.get(brett);
-  if (a) halte(a);
+  if (a) {
+    a.pausiert = false;
+    halte(a);
+  }
 };
 export const starteBrett = (brett: string) => void gestoppteBretter.delete(brett);
 export const istBrettGestoppt = (brett: string) => gestoppteBretter.has(brett);
@@ -745,6 +764,7 @@ export const abspiel = {
     if (!bruecke) {
       kacheln.delete(tafel);
       kachelEl.delete(tafel);
+      for (const a of abspiele.values()) if (a.tafel === tafel) halte(a);
       return;
     }
     kacheln.set(tafel, bruecke);
@@ -892,8 +912,9 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     chat.setze({ satz: null });
     return "nochmal";
   }
-  a.tafel = neu.tafel;
   await lege(brett, neu.tafel, api, s);
+  a.tafel = neu.tafel;
+  a.pausiert = false;
   spieleKachel(a);
   return "gespielt";
 }

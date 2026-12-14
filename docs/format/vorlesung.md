@@ -73,7 +73,7 @@ kandidaten:
 ```
 
 - `abschnitte`: höchstens 15, Startsekunden steigen streng, der erste beginnt bei 0, keine liegt nach `dauer`. `titel` fehlt bei Abschnitten ohne Modell. `themen`: IDs von Themen desselben Fachs; was es nicht gibt, verwirft Code.
-- `kandidaten`: Vorschläge für Prüfungsinfos (`pruefungsinfo`) und Todos (`todo`) mit Stelle und einem Satz. Erst Alessio bestätigt sie.
+- `kandidaten`: Vorschläge für Prüfungsinfos (`pruefungsinfo`) und Todos (`todo`) mit Stelle und einem Satz. Erst der Nutzer bestätigt sie.
 - Ohne Modell, ohne Budget oder ohne brauchbare Antwort gibt es Abschnitte alle 10 Minuten ohne Titel (bei langen Vorlesungen so, dass es nicht mehr als 15 werden). Der Aufruf wird gebucht (`zweck: vorlesung_abschnitte`).
 - Ein neuer Lauf ersetzt beides.
 

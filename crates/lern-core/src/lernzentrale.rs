@@ -611,7 +611,10 @@ fn bild_holen(q: &Quelle, src: &str) -> std::result::Result<(String, Vec<u8>), S
         "png" => inhalt.starts_with(b"\x89PNG\r\n\x1a\n"),
         "jpg" | "jpeg" => inhalt.starts_with(&[0xff, 0xd8, 0xff]),
         "webp" => inhalt.len() > 12 && inhalt.starts_with(b"RIFF") && &inhalt[8..12] == b"WEBP",
-        _ => String::from_utf8_lossy(&inhalt).contains("<svg"),
+        _ => {
+            crate::bruecke::pruefe_svg_inhalt(&inhalt, false)?;
+            true
+        }
     };
     if !passt {
         return Err(format!("Inhalt ist kein {endung}-Bild"));
@@ -729,10 +732,41 @@ fn datei_holen(q: &Quelle, src: &str) -> std::result::Result<(String, Vec<u8>), 
         .ok_or("Endung nicht erlaubt (png, jpg, jpeg, webp, svg)")?;
     for dir in &q.bilder {
         let pfad = teile.iter().fold(dir.clone(), |p, t| p.join(t));
-        if pfad.is_file() {
-            let inhalt = std::fs::read(&pfad).map_err(|e| format!("nicht lesbar ({e})"))?;
-            return Ok((endung, inhalt));
+        let Ok(meta) = std::fs::symlink_metadata(&pfad) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
         }
+        let Ok(basis) = dir.canonicalize() else {
+            continue;
+        };
+        let Ok(echt) = pfad.canonicalize() else {
+            continue;
+        };
+        if !echt.starts_with(&basis) {
+            return Err("Datei zeigt über einen Link aus dem Bildordner hinaus".into());
+        }
+        if meta.len() > GROESSE_MAX {
+            return Err(format!(
+                "{} groß, die App lädt höchstens {}",
+                anhang::mb(meta.len()),
+                anhang::mb(GROESSE_MAX)
+            ));
+        }
+        use std::io::Read;
+        let mut inhalt = Vec::new();
+        std::fs::File::open(&echt)
+            .and_then(|f| f.take(GROESSE_MAX + 1).read_to_end(&mut inhalt))
+            .map_err(|e| format!("nicht lesbar ({e})"))?;
+        if inhalt.len() as u64 > GROESSE_MAX {
+            return Err(format!(
+                "{} groß, die App lädt höchstens {}",
+                anhang::mb(inhalt.len() as u64),
+                anhang::mb(GROESSE_MAX)
+            ));
+        }
+        return Ok((endung, inhalt));
     }
     q.fehlend.set(q.fehlend.get() + 1);
     Err("Datei nicht gefunden".into())
@@ -747,7 +781,7 @@ fn verwaiste_bilder_melden(vault: &Vault, fach: &str, benutzt: &BTreeSet<String>
     };
     let mut namen: Vec<String> = es
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_file())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| format!("{ordner}{}", e.file_name().to_string_lossy()))
         .filter(|p| !benutzt.contains(p))
         .collect();
@@ -1014,8 +1048,12 @@ fn themen_map_lesen(
                 .join(", ")
         )));
     };
+    let wert = json_lesen(pfad)?;
+    let eintraege = wert.as_array().ok_or_else(|| {
+        Error::InvalidObject(format!("{}: erwartet ein JSON-Array", pfad.display()))
+    })?;
     let mut map = BTreeMap::new();
-    for e in json_lesen(pfad)?.as_array().into_iter().flatten() {
+    for e in eintraege {
         let lz = e.get("lz").and_then(Value::as_str);
         let id = e
             .get("ausgabe")
@@ -3465,5 +3503,18 @@ Nachtrag
         );
         // Imported images are never taken for the user's.
         assert!(nutzerbilder(":::bild anhang/e4/lz/a.png\n:::\n", lz).is_empty());
+    }
+
+    #[test]
+    fn themen_map_rejects_non_array_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let map_path = dir.path().join("themen-map.json");
+        std::fs::write(&map_path, r#"{"lz": "01J00000000000000000000000"}"#).unwrap();
+        let mut b = Bericht::default();
+        let err = themen_map_lesen(dir.path(), Some(&map_path), &mut b).unwrap_err();
+        assert!(
+            matches!(err, Error::InvalidObject(ref m) if m.contains("JSON-Array")),
+            "expected InvalidObject for non-array JSON, got {err:?}"
+        );
     }
 }

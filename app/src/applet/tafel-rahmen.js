@@ -288,9 +288,10 @@
     var f = breite / (rechts - links);
     // The page's own bottom padding counts, or the last line would touch the tile's edge.
     if (document.documentElement.dataset.einpassen === "1" && hoehe > 0) {
-      // Not below half size: smaller is unreadable, the tile's page then scrolls.
-      f = Math.min(f, Math.max(0.5, hoehe / (unten - oben + (parseFloat(getComputedStyle(body).paddingBottom) || 0))));
+      f = Math.min(f, hoehe / (unten - oben + (parseFloat(getComputedStyle(body).paddingBottom) || 0)));
     }
+    // Not below half size: smaller is unreadable, the tile's page then scrolls.
+    f = Math.max(0.5, f);
     if (f < 0.99) body.style.setProperty("zoom", String(f));
   }
   function plane() {

@@ -1,6 +1,7 @@
 # Auto-merge without the PC: switches on squash auto-merge for every ready PR of this repo, like the PC
 # timer (Weg B), so nothing waits for the PC to be on. GitHub still merges only once the required
-# statuses (`pruefer`, `fertig`, `namen`) are green; this workflow never merges or sets a status itself.
+# statuses (`pruefer`, `fertig`, `namen`) are green; this workflow never sets a status itself
+# (and only squash-merges directly when a PR is already clean, pinned to its head SHA).
 #
 # Why a token secret and not GITHUB_TOKEN: a merge done with GITHUB_TOKEN starts no workflows, so CI on
 # main and the release (release.yml, push to main) would never run. AUTO_MERGE_TOKEN is a fine-grained
@@ -40,12 +41,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN }}
           REPOS: ${{ github.repository }} ${{ vars.AUTO_MERGE_WEITERE }}
+        shell: bash
         run: |
-          if [ -z "$GH_TOKEN" ]; then
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
             echo "::notice::Secret AUTO_MERGE_TOKEN fehlt, nichts eingeschaltet."
             exit 0
           fi
-          for repo in $REPOS; do
+          read -ra repos <<< "${REPOS:-}" || true
+          for repo in "${repos[@]}"; do
+            if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              echo "::warning::Ungültiger Repo-Name übersprungen: $repo"
+              continue
+            fi
             if ! ziel=$(gh api "repos/$repo" --jq .default_branch) ||
                ! prs=$(gh pr list --repo "$repo" --state open --base "$ziel" --limit 100 \
                 --json id,number,headRefOid,isDraft,autoMergeRequest,isCrossRepository \

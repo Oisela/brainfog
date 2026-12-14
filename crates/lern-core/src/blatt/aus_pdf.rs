@@ -142,7 +142,7 @@ fn aufgaben(text: &str, kopf: fn(&str) -> Kopf) -> Vec<(u32, Vec<char>)> {
         if let Some((n, angehaengt)) = kopf(zeile) {
             match out.last() {
                 None => out.push((n, Vec::new())),
-                Some((m, _)) if n == m + 1 => out.push((n, Vec::new())),
+                Some((m, _)) if m.checked_add(1) == Some(n) => out.push((n, Vec::new())),
                 Some((m, _)) if n == *m => {}
                 Some(_) => continue,
             }
@@ -197,7 +197,14 @@ fn titel_aus(quelle: &str) -> String {
     let name = pdf::name_von(quelle);
     match crate::bretter::uebung::blatt_nummer(name, false) {
         Some(n) => format!("Blatt {n}"),
-        None => name[..name.len().saturating_sub(4)].to_string(),
+        None => {
+            let bytes = name.as_bytes();
+            if bytes.len() > 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".pdf") {
+                name[..name.len() - 4].to_string()
+            } else {
+                name.to_string()
+            }
+        }
     }
 }
 

@@ -91,6 +91,17 @@ describe("Texte zum Eintragen je OS", () => {
     expect(plattformName("linux")).toBe("Linux");
     expect(plattformName("other")).toBe("Andere");
   });
+
+  it("quotes shell metacharacters safely and does not recommend --token", () => {
+    const [, codeLinux, , httpLinux] = eintraege("/opt/a'b/lern-mcp", "/home/u/$(id);rm\n/v", "linux");
+    expect(codeLinux.text).toBe("claude mcp add --scope user lern -- '/opt/a'\\''b/lern-mcp' --vault '/home/u/$(id);rm/v'");
+    expect(httpLinux.text).toBe("'/opt/a'\\''b/lern-mcp' --vault '/home/u/$(id);rm/v' --http 127.0.0.1:8765");
+    expect(httpLinux.schritte.map((s) => s.text).join(" ")).not.toContain("--token");
+    expect(httpLinux.schritte.map((s) => s.text).join(" ")).toContain("LERN_MCP_TOKEN");
+
+    const [, codeWin] = eintraege("C:\\bin\\lern-mcp.exe", 'C:\\Users\\a"&calc\\vault\\', "windows");
+    expect(codeWin.text).toBe('claude mcp add --scope user lern -- C:\\bin\\lern-mcp.exe --vault "C:\\Users\\a\\"&calc\\vault\\\\"');
+  });
 });
 
 describe("McpAnzeige", () => {

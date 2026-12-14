@@ -662,7 +662,7 @@ pub async fn chatgpt_abmelden() -> Result<(), String> {
 pub async fn chatgpt_anmelden(app: tauri::AppHandle) -> Result<ChatGptStand, String> {
     let alt_client_id = blockierend(|| chatgpt_token_lesen(true))
         .await?
-        .map(|t| t.client_id);
+        .map(|t| t.client_id.clone());
     let (empfaenger, pkce, url, redirect_uri) =
         anmeldung_vorbereiten(AUTH_BASIS_URL, alt_client_id.as_deref())
             .map_err(|e| e.to_string())?;
@@ -678,6 +678,7 @@ pub async fn chatgpt_anmelden(app: tauri::AppHandle) -> Result<ChatGptStand, Str
     .await?;
     let client_id = cb
         .client_id
+        .clone()
         .or(alt_client_id)
         .unwrap_or_else(|| ERST_CLIENT_ID.to_string());
     let token = code_tauschen(

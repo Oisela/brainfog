@@ -45,17 +45,15 @@ impl Werkzeuge {
             }
         };
         self.schreiben_frei(w)?;
-        let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-            "tutor"
-        } else {
-            "bruecke"
-        };
+        let quelle = if self.klick { "tutor" } else { "bruecke" };
         let _sperre = if w.trocken {
             None
         } else {
             Some(self.sperre(w)?)
         };
-        if !w.trocken {
+        let treffer =
+            archiv::aendern(&self.vault, &ziel, an, Some(quelle), true).map_err(fehler)?;
+        let gespeichert = if !w.trocken && !treffer.is_empty() {
             let spur = SpurNeu {
                 werkzeug: "lektionen_archivieren".into(),
                 aktion: "neu".into(),
@@ -65,15 +63,17 @@ impl Werkzeuge {
             };
             bruecke::spur_anhaengen(&self.vault, &spur)
                 .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))?;
-        }
-        let treffer =
-            archiv::aendern(&self.vault, &ziel, an, Some(quelle), w.trocken).map_err(fehler)?;
+            archiv::aendern(&self.vault, &ziel, an, Some(quelle), false).map_err(fehler)?;
+            true
+        } else {
+            false
+        };
         let liste: Vec<Value> = treffer
             .iter()
             .map(|t| json!({ "id": t.id.to_string(), "titel": t.titel }))
             .collect();
         pretty(&json!({
-            "gespeichert": !w.trocken && !treffer.is_empty(),
+            "gespeichert": gespeichert,
             "trocken": w.trocken,
             "archiviert": an,
             "anzahl": liste.len(),

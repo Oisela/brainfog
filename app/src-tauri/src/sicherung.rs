@@ -519,11 +519,11 @@ pub async fn backup_status(
 }
 
 #[tauri::command]
-pub async fn backup_jetzt(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<BackupNeu, String> {
-    backup_jetzt_in(&state, &backup_basis(&app)?)
+pub async fn backup_jetzt(app: tauri::AppHandle) -> Result<BackupNeu, String> {
+    let basis = backup_basis(&app)?;
+    tauri::async_runtime::spawn_blocking(move || backup_jetzt_in(&app.state::<AppState>(), &basis))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -533,10 +533,13 @@ pub async fn sync_status(state: State<'_, AppState>) -> Result<SyncStand, String
 
 #[tauri::command]
 pub async fn sync_jetzt(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     auto: State<'_, AutoSync>,
 ) -> Result<SyncErgebnis, String> {
-    let ergebnis = sync_jetzt_roh(&state);
+    let ergebnis =
+        tauri::async_runtime::spawn_blocking(move || sync_jetzt_roh(&app.state::<AppState>()))
+            .await
+            .map_err(|e| e.to_string())?;
     auto.senden(Botschaft::NachHand(ergebnis.as_ref().err().cloned()));
     ergebnis.map_err(|roh| sicherung_text(&roh))
 }

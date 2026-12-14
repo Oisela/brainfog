@@ -23,7 +23,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Serialize;
 
-use super::{auto_name, backup_with, eintrag, verify_bundle, Reihung};
+use super::{auto_name, backup_with, eintrag, verify_bundle, verify_mit_stand, Reihung};
 use crate::bruecke;
 use crate::error::{io, Error, Result};
 use crate::sync::{ausfuehren, git_command, sync_sperre, SYNC_LAEUFT};
@@ -36,7 +36,7 @@ pub const VOR_WIEDERHERSTELLEN: &str = "vor-wiederherstellen";
 /// exists in the vault only while that bundle is written, so each bundle holds its own.
 pub(super) const STAND_REF: &str = "refs/lern/stand";
 /// Where the commit to restore lands while it is fetched from the bundle.
-const QUELLE_REF: &str = "refs/lern/quelle";
+pub(super) const QUELLE_REF: &str = "refs/lern/quelle";
 /// How long a restore waits for the locks of sync and bridge. A moment, not their 30 s: the
 /// user should hear why it cannot run, not wait. Not zero: a child process another thread forks
 /// keeps a copy of a just-released lock until it execs.
@@ -249,16 +249,17 @@ pub fn vault_id(vault_root: &Path) -> Option<String> {
 
 /// The vault ID inside a bundle, read in a throwaway repository, so no vault is touched.
 fn vault_id_im_bundle(bundle: &Path) -> Option<String> {
+    let bundle = std::path::absolute(bundle).ok()?;
     // In the system temp dir for the reason given at `verify_bundle`.
     let scratch = tempfile::Builder::new().prefix("lern-id-").tempdir().ok()?;
     let git = Git(scratch.path());
     // Not bare, for the reason given at `verify_bundle`.
     git.ok(&["init", "-q"]).ok()?;
-    quellen_im_bundle(&git, bundle)
+    quellen_im_bundle(&git, &bundle)
         .ok()?
         .iter()
         .find_map(|quelle| {
-            git.hole_quelle(bundle, quelle).ok()?;
+            git.hole_quelle(&bundle, quelle).ok()?;
             let text = git
                 .ok(&["show", format!("{QUELLE_REF}:vault.json").as_str()])
                 .ok()?;
@@ -333,12 +334,16 @@ fn wiederherstellen_mit(
         )));
     }
     verify_bundle(&bundle)?;
-    let ergebnis = quelle_holen(&git, &bundle).and_then(|verworfen| {
+    struct QuelleWaechter<'a>(&'a Git<'a>);
+    impl Drop for QuelleWaechter<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.ok(&["update-ref", "-d", QUELLE_REF]);
+        }
+    }
+    let _quelle_waechter = QuelleWaechter(&git);
+    quelle_holen(&git, &bundle).and_then(|verworfen| {
         mit_quelle(vault_root, &git, &bundle, sicherung_dir, verworfen, pruefe)
-    });
-    // Best effort: the restored files are reachable from the new commit anyway.
-    let _ = git.ok(&["update-ref", "-d", QUELLE_REF]);
-    ergebnis
+    })
 }
 
 fn besetzt(wer: &str) -> Error {
@@ -392,7 +397,9 @@ fn mit_quelle(
         )
     });
 
-    // 1. Save what is there now.
+    // 1. Save what is there now. Drop QUELLE_REF before bundling so `bundle --all` does not
+    // embed the temporary restore ref in the safety backup.
+    let _ = git.ok(&["update-ref", "-d", QUELLE_REF]);
     let alt = git.rev("HEAD")?;
     let stand = git.stand_mit_aenderungen(&alt, &git.ignorierte_in(&ziel_baum)?)?;
     let tag = freier_tag(git)?;
@@ -402,7 +409,7 @@ fn mit_quelle(
         vault_root,
         sicherung_dir,
         VOR_WIEDERHERSTELLEN,
-        verify_bundle,
+        verify_mit_stand(vault_root, &stand),
     );
     let _ = git.ok(&["update-ref", "-d", STAND_REF]);
     let sicherung = match sicherung {
@@ -474,7 +481,7 @@ fn mit_quelle(
 /// The refs in the bundle that can hold the state to restore, best first: the saved state, then
 /// the bundle's `HEAD`, without one its only branch.
 fn quellen_im_bundle(git: &Git, bundle: &Path) -> Result<Vec<String>> {
-    let heads = git.ok(&[os("bundle"), os("list-heads"), bundle.as_os_str()])?;
+    let heads = git.ok(&[os("bundle"), os("list-heads"), os("--"), bundle.as_os_str()])?;
     let refs: Vec<&str> = heads
         .lines()
         .filter_map(|l| l.split_once(' ').map(|(_, r)| r.trim()))
@@ -573,7 +580,11 @@ fn ist_marke(zeile: &[u8]) -> bool {
 /// of them holds lines that belong in it.
 fn ohne_marken(text: &[u8]) -> Vec<u8> {
     text.split_inclusive(|b| *b == b'\n')
-        .filter(|z| !ist_marke(z.strip_suffix(b"\n").unwrap_or(z)))
+        .filter(|z| {
+            let z = z.strip_suffix(b"\n").unwrap_or(z);
+            let z = z.strip_suffix(b"\r").unwrap_or(z);
+            !ist_marke(z)
+        })
         .flatten()
         .copied()
         .collect()
@@ -583,7 +594,9 @@ fn ohne_marken(text: &[u8]) -> Vec<u8> {
 /// occurs twice on purpose (two events in the same second) stays twice, nothing is doubled.
 fn zeilen_vereinen(stand: &[u8], ziel: &[u8]) -> Vec<u8> {
     fn zeilen(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-        text.split(|b| *b == b'\n').filter(|z| !z.is_empty())
+        text.split(|b| *b == b'\n')
+            .map(|z| z.strip_suffix(b"\r").unwrap_or(z))
+            .filter(|z| !z.is_empty())
     }
     let mut vorhanden: BTreeMap<&[u8], usize> = BTreeMap::new();
     for z in zeilen(stand) {
@@ -658,6 +671,7 @@ impl Git<'_> {
             os("fetch"),
             os("-q"),
             os("--no-tags"),
+            os("--"),
             bundle.as_os_str(),
             os(&format!("+{quelle}:{QUELLE_REF}")),
         ])
@@ -1704,5 +1718,13 @@ mod tests {
             Some(Some("1.2.3-beta-2".to_string()))
         );
         assert_eq!(ordner_von(Path::new("x.bundle")), PathBuf::from("."));
+    }
+
+    #[test]
+    fn crlf_conflict_markers_are_stripped_and_lines_deduplicated() {
+        let crlf = b"<<<<<<< HEAD\r\n{\"a\":1}\r\n=======\r\n{\"b\":2}\r\n>>>>>>> branch\r\n";
+        assert_eq!(ohne_marken(crlf), b"{\"a\":1}\r\n{\"b\":2}\r\n");
+        let vereint = zeilen_vereinen(b"{\"a\":1}\r\n", b"{\"a\":1}\n{\"b\":2}\n");
+        assert_eq!(vereint, b"{\"a\":1}\r\n{\"b\":2}\n");
     }
 }

@@ -1061,32 +1061,33 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
             false => Ok(()),
         }
     };
+    let wert = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
     if art == "wb_blatt_geaendert" {
         use crate::loesungsblatt::{Herkunft, Zeile};
-        let zeile: Zeile = serde_json::from_value(e["womit"].clone())
+        let zeile: Zeile = serde_json::from_value(wert("womit"))
             .map_err(|f| format!("`womit` ist eine Zeile des Lösungsblatts: {f}"))?;
         if !zeile.vorher.is_empty() {
             return Err("`womit` ist die neue Zeile ohne `vorher`.".into());
         }
-        if e["zeile"].as_str() != Some(zeile.id.to_string().as_str()) {
+        if e.get("zeile").and_then(Value::as_str) != Some(zeile.id.to_string().as_str()) {
             return Err("`zeile` ist die `id` der Zeile in `womit`.".into());
         }
         zeile.pruefe().map_err(|f| format!("`womit`: {f}"))?;
-        let herkunft: Herkunft = serde_json::from_value(e["herkunft"].clone())
-            .map_err(|f| format!("`herkunft`: {f}"))?;
+        let herkunft: Herkunft =
+            serde_json::from_value(wert("herkunft")).map_err(|f| format!("`herkunft`: {f}"))?;
         if herkunft != zeile.fassung.herkunft {
             return Err("`herkunft` ist dieselbe wie in `womit`.".into());
         }
     }
     if art == "wb_blatt_aufgedeckt" {
-        let ids: Vec<crate::Id> = serde_json::from_value(e["zeilen"].clone())
+        let ids: Vec<crate::Id> = serde_json::from_value(wert("zeilen"))
             .map_err(|f| format!("`zeilen` ist eine Liste von Zeilen-IDs: {f}"))?;
         if ids.is_empty() {
             return Err("`zeilen` nennt mindestens eine Zeile.".into());
         }
     }
     if art == "wb_plan" {
-        let schritte: Vec<WbPlanSchritt> = serde_json::from_value(e["schritte"].clone())
+        let schritte: Vec<WbPlanSchritt> = serde_json::from_value(wert("schritte"))
             .map_err(|f| format!("`schritte` ist eine Liste von `{{titel, teile?}}`: {f}"))?;
         if !(1..=MAX_SCHRITTE).contains(&schritte.len()) {
             return Err(format!("`schritte` hat 1 bis {MAX_SCHRITTE} Schritte."));
@@ -1172,13 +1173,13 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
     super::zuege::pruefe_form(art, e)?;
     super::abschluss::merken::pruefe_form(art, e)?;
     if art == "wb_lektion_start" {
-        serde_json::from_value::<Vec<Id>>(e["dateien"].clone())
+        serde_json::from_value::<Vec<Id>>(wert("dateien"))
             .ok()
             .filter(|d| d.len() <= MAX_QUELLEN)
             .ok_or_else(|| format!("`dateien` ist eine Liste von höchstens {MAX_QUELLEN} IDs."))?;
     }
     if art == "wb_aufgeraeumt" {
-        let aeste: Vec<WbZug> = serde_json::from_value(e["aeste"].clone())
+        let aeste: Vec<WbZug> = serde_json::from_value(wert("aeste"))
             .map_err(|f| format!("`aeste` ist eine Liste von `{{ids, verschiebung}}`: {f}"))?;
         let mut n: usize = aeste.iter().map(|a| a.ids.len()).sum();
         if let Some(g) = e.get("gesetzt") {
@@ -1200,7 +1201,7 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
         }
     }
     if art == "wb_handschrift_ungelesen" {
-        let striche: Vec<Id> = serde_json::from_value(e["striche"].clone())
+        let striche: Vec<Id> = serde_json::from_value(wert("striche"))
             .map_err(|f| format!("`striche` ist eine Liste von Strich-IDs: {f}"))?;
         if striche.is_empty() || striche.len() > MAX_AUFGERAEUMT {
             return Err(format!("`striche` hat 1 bis {MAX_AUFGERAEUMT} Strich-IDs."));
@@ -1216,7 +1217,11 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
                 .into(),
         );
     }
-    if art == "wb_teilaufgabe" && e["hilfe"].as_u64().is_some_and(|h| h > MAX_HILFE) {
+    if art == "wb_teilaufgabe"
+        && e.get("hilfe")
+            .and_then(Value::as_u64)
+            .is_some_and(|h| h > MAX_HILFE)
+    {
         return Err(format!("`hilfe` ist 0 bis {MAX_HILFE}."));
     }
     // NO9b: the Feynman points he said of himself, numbered from 1 as the order lists them.
@@ -1255,11 +1260,11 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
                     .into(),
             );
         }
-        let hilfe = e["hilfe"].as_u64().unwrap_or(0);
+        let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
         if hilfe > MAX_ANSATZ_HILFE {
             return Err(format!("`hilfe` ist 0 bis {MAX_ANSATZ_HILFE}."));
         }
-        match e["urteil"].as_str() {
+        match e.get("urteil").and_then(Value::as_str) {
             Some("allein") if hilfe > 0 => {
                 return Err("`urteil: allein` gilt nur bei `hilfe: 0`.".into());
             }
@@ -1268,7 +1273,7 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
             }
             _ => {}
         }
-        if e.contains_key("grund") && e["urteil"].as_str() != Some("gezeigt") {
+        if e.contains_key("grund") && e.get("urteil").and_then(Value::as_str) != Some("gezeigt") {
             return Err("`grund` gibt es nur bei `urteil: gezeigt`.".into());
         }
     }
@@ -1512,6 +1517,28 @@ fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
     })
 }
 
+const SPERRE_DATEI: &str = "sitzungen.lock";
+
+/// Cross-process write lock for `sitzungen/` (app and `lern-mcp`).
+pub(crate) fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join(SPERRE_DATEI);
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)
+}
+
+/// Like [`schreibe`], for callers already holding [`sperre`].
+pub(crate) fn schreibe_gesperrt(
+    vault: &Vault,
+    e: Event,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<PathBuf> {
+    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
+    let e = fertig(vault, e, jetzt)?;
+    log::append(&vault.path(ORDNER), &geraet, e)
+}
+
 /// Checks one event and appends it to this device's log in `sitzungen/`; `t` and `geraet` are
 /// set here, and so are `cortex` (the whiteboard's, or the one a PDF lies in) and the `datei` of
 /// a PDF named by `quelle`, where there are such. Refused, with nothing appended: an unknown
@@ -1520,9 +1547,8 @@ fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
 /// a place on a tile that does not lie, an answer to a question never asked. Whether an answer
 /// is right decides the core from the question in the log, not the caller.
 pub fn schreibe(vault: &Vault, e: Event, jetzt: DateTime<FixedOffset>) -> Result<PathBuf> {
-    let geraet = vault.device()?.ok_or(Error::NoDevice)?;
-    let e = fertig(vault, e, jetzt)?;
-    log::append(&vault.path(ORDNER), &geraet, e)
+    let _sperre = sperre(vault)?;
+    schreibe_gesperrt(vault, e, jetzt)
 }
 
 /// [`schreibe`] without writing: every check, gives the line as it would be appended.
@@ -1566,8 +1592,9 @@ pub fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Resu
             block::pruefe(&super::lesen(vault, b)?, &block).map_err(nein)?;
         }
         ("wb_gezeigt", Some(b)) => {
-            let stelle: Stelle = serde_json::from_value(e["stelle"].clone())
-                .map_err(|f| nein(format!("`stelle`: {f}")))?;
+            let stelle: Stelle =
+                serde_json::from_value(e.get("stelle").cloned().unwrap_or(Value::Null))
+                    .map_err(|f| nein(format!("`stelle`: {f}")))?;
             block::pruefe_stelle(&super::lesen(vault, b)?, "stelle", &stelle).map_err(nein)?;
         }
         ("wb_frage", Some(b)) => {
@@ -1604,14 +1631,20 @@ pub fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Resu
         ("wb_frage_beantwortet", _) => {
             let frage = frueher(vault, "wb_frage", "frage", &e)?
                 .ok_or_else(|| nein("Diese Frage wurde auf dem Whiteboard nie gestellt.".into()))?;
-            let gewaehlt = e["gewaehlt"].as_u64().unwrap_or(u64::MAX);
-            let n = frage["optionen"].as_array().map_or(0, Vec::len) as u64;
+            let gewaehlt = e
+                .get("gewaehlt")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX);
+            let n = frage
+                .get("optionen")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len) as u64;
             if gewaehlt >= n {
                 return Err(nein(format!(
                     "`gewaehlt` ist {gewaehlt}, die Frage hat {n} Antworten (gezählt ab 0)."
                 )));
             }
-            let richtig = frage["richtig"] == json!([gewaehlt]);
+            let richtig = frage.get("richtig") == Some(&json!([gewaehlt]));
             e.insert("richtig".into(), richtig.into());
         }
         ("wb_frage_bewertet", _) => {
@@ -1833,8 +1866,21 @@ pub fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Resu
         "t".into(),
         jetzt.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
     );
-    if serde_json::to_string(&e)?.len() >= MAX_ZEILE {
-        return Err(nein("Die Zeile wäre länger als 64 KB.".into()));
+    // `log::append` adds `"geraet":"<device>"` after `fertig`; count that overhead here.
+    // `wb_zug` carries up to `zuege::MAX_BYTES` in `zurueck` plus envelope fields.
+    let geraet_overhead = vault.device()?.map_or(0, |d| {
+        serde_json::to_string(&d).map_or(d.len() + 2, |s| s.len()) + 10
+    });
+    let max_zeile = if art == "wb_zug" {
+        super::zuege::MAX_BYTES + MAX_ZEILE
+    } else {
+        MAX_ZEILE
+    };
+    if serde_json::to_string(&e)?.len() + geraet_overhead >= max_zeile {
+        return Err(nein(format!(
+            "Die Zeile wäre länger als {} KB.",
+            max_zeile / 1024
+        )));
     }
     Ok(e)
 }
@@ -2043,7 +2089,13 @@ pub fn unterbrochen(
         .rev()
         .find(|e| e.get("art").and_then(Value::as_str) == Some("wb_block"));
     let kachel = block
-        .and_then(|b| b["schritte"].as_array()?.last()?["kachel"].as_str())
+        .and_then(|b| {
+            b.get("schritte")?
+                .as_array()?
+                .last()?
+                .get("kachel")?
+                .as_str()
+        })
         .map(str::to_string);
     let mut e = Event::new();
     e.insert("art".into(), "wb_unterbrochen".into());
@@ -3323,5 +3375,28 @@ mod tests {
                 "kacheln": [kachel], "schritte": [{"kachel": kachel, "zeile": 0, "satz": "x"}]}),
         )
         .contains("`erstes_wort_ms`"));
+    }
+
+    #[test]
+    fn incomplete_log_entries_do_not_panic_in_unterbrochen_or_fertig() {
+        let (_d, v, brett, _kachel) = tafel();
+        let kopf = super::super::fuer_tutor(&v, &brett).unwrap();
+        let mut b = ev(json!({"art": "wb_block", "brett": brett, "block": Id::new().to_string()}));
+        b.insert("t".into(), "2026-11-14T10:00:00+01:00".into());
+        crate::log::append(&v.path(ORDNER), "pc", b).unwrap();
+        assert_eq!(unterbrochen(&v, &kopf, None, jetzt()).unwrap(), None);
+
+        let fid = Id::new().to_string();
+        let mut f = ev(json!({"art": "wb_frage", "brett": brett, "frage": fid}));
+        f.insert("t".into(), "2026-11-14T10:01:00+01:00".into());
+        crate::log::append(&v.path(ORDNER), "pc", f).unwrap();
+        let err = schreibe(
+            &v,
+            ev(json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": fid, "gewaehlt": 0})),
+            jetzt(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("0 Antworten"), "{err}");
     }
 }

@@ -619,7 +619,6 @@ const NODES: readonly CortexNode[] = [
   },
 ];
 
-const NODE_BY_ID: Record<string, CortexNode> = Object.fromEntries(NODES.map((n) => [n.id, n]));
 
 const EDGES: readonly EdgeDef[] = [
   ["g1_loop", "g1_try", "#FACC15", false],
@@ -1466,7 +1465,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
   const selectNode = useCallback(
     (id: string, focusItsRegion = false) => {
-      const node = NODE_BY_ID[id];
+      const node = alleNodeById[id];
       if (!node) return;
       setSelectedId(id);
       if (focusItsRegion) {
@@ -1475,7 +1474,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       const meta = REGION_BY_ID[node.region];
       aimCameraAt(meta.camera.yaw, meta.camera.pitch);
     },
-    [aimCameraAt],
+    [aimCameraAt, alleNodeById],
   );
 
   const replayGrowth = useCallback(() => {
@@ -1505,7 +1504,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
   }, [aimCameraAt]);
 
   const toggleUndoNode = useCallback((nodeId: string) => {
-    const node = NODE_BY_ID[nodeId];
+    const node = alleNodeById[nodeId];
     if (!node || node.region === "G1") return;
     setUndoneIds((prev) => {
       const next = new Set(prev);
@@ -1513,7 +1512,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       else next.add(nodeId);
       return next;
     });
-  }, []);
+  }, [alleNodeById]);
 
   const adjustZoom = useCallback((delta: number) => {
     const cam = camRef.current;
@@ -2065,15 +2064,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     };
     scheduleRenderRef.current = scheduleRender;
 
-    // Initial single crisp frame + gentle low-CPU ~16 fps heartbeat for subtle living synapse pulses
+    // Initial single crisp frame (further frames only on interaction or active camera/growth animation)
     scheduleRender();
-    const pulseInterval =
-      !animAus
-        ? window.setInterval(() => {
-            if (typeof document !== "undefined" && document.hidden) return;
-            scheduleRender();
-          }, 62)
-        : 0;
 
     const onResize = () => {
       if (!isFullscreen) return;
@@ -2157,7 +2149,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      if (pulseInterval) window.clearInterval(pulseInterval);
       canvas.removeEventListener("mousedown", onMouseDown);
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("wheel", onWheel);
@@ -2165,7 +2156,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("resize", onResize);
     };
-  }, [adjustZoom, animAus, focusRegion, isFullscreen, selectNode]);
+  }, [adjustZoom, focusRegion, isFullscreen, selectNode]);
 
   // Redraw immediately on any reactive state change (0% CPU when idle!)
   useEffect(() => {

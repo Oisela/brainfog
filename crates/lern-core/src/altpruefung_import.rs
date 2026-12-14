@@ -97,21 +97,27 @@ fn pruefe_pdf_pfad(pfad: &str) -> Result<()> {
     if p.is_empty() {
         return Err(invalid("`pdf_pfad` darf nicht leer sein"));
     }
-    if hat_steuerzeichen(p) || p.contains(['\\', ':', '\0']) || p.starts_with('/') {
+    if hat_steuerzeichen(p) || p.contains(['\\', ':', '\0', '#', '?']) || p.starts_with('/') {
         return Err(invalid(
-            "`pdf_pfad` muss ein relativer PDF-Pfad ohne Backslashes, Doppelpunkt oder führendes `/` sein",
+            "`pdf_pfad` muss ein relativer PDF-Pfad ohne Backslashes, Doppelpunkt, `#`, `?` oder führendes `/` sein",
         ));
     }
     if p.split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
     {
         return Err(invalid(
-            "`pdf_pfad` darf kein Path-Traversal (`..`, `.`) enthalten",
+            "`pdf_pfad` darf kein Path-Traversal (`..`, `.`) und keine versteckten Ordner enthalten",
         ));
     }
     let dateiname = p.rsplit('/').next().unwrap_or("");
-    if dateiname.len() <= ".pdf".len() || !dateiname.to_ascii_lowercase().ends_with(".pdf") {
-        return Err(invalid("`pdf_pfad` muss auf `.pdf` enden"));
+    let klein = dateiname.to_ascii_lowercase();
+    if dateiname.len() <= ".pdf".len()
+        || !klein.ends_with(".pdf")
+        || klein.ends_with(".original.pdf")
+    {
+        return Err(invalid(
+            "`pdf_pfad` muss auf `.pdf` enden und darf keine `.original.pdf`-Sicherung sein",
+        ));
     }
     Ok(())
 }
@@ -200,6 +206,7 @@ pub fn entwurf_fuer_vorschau(entwurf: &ImportEntwurf) -> ImportEntwurf {
     let mut vorschau = entwurf.clone();
     if vorschau.aufgespart {
         for aufgabe in &mut vorschau.aufgaben {
+            aufgabe.titel.clear();
             aufgabe.text = None;
         }
     }
@@ -550,6 +557,10 @@ mod tests {
             ".pdf",
             "notiz.md",
             "   ",
+            ".lern/geheim.pdf",
+            "ordner/.hidden/alt.pdf",
+            "klausur.original.pdf",
+            "archiv/Klausur.ORIGINAL.PDF",
         ] {
             let mut e = beispiel_entwurf(fach, false);
             e.pdf_pfad = Some(bad.to_string());
@@ -585,6 +596,23 @@ mod tests {
         let vorschau_offen = entwurf_fuer_vorschau(&offen);
         assert_eq!(vorschau_offen, offen);
         assert!(vorschau_offen.aufgaben.iter().all(|a| a.text.is_some()));
+    }
+
+    #[test]
+    fn aufgesparte_vorschau_verraet_weder_titel_noch_text_und_pfad_lehnt_anker_ab() {
+        let fach = Id::new();
+        let aufgespart = beispiel_entwurf(fach, true);
+        let vorschau = entwurf_fuer_vorschau(&aufgespart);
+        for a in &vorschau.aufgaben {
+            assert!(a.titel.is_empty(), "Aufgabentitel geleakt: {}", a.titel);
+            assert_eq!(a.text, None);
+        }
+
+        for bad in ["alt#1.pdf", "archiv/alt?v=2.pdf"] {
+            let mut e = beispiel_entwurf(fach, false);
+            e.pdf_pfad = Some(bad.to_string());
+            assert!(entwurf_pruefen(&e).is_err(), "{bad} muss abgelehnt werden");
+        }
     }
 
     #[test]

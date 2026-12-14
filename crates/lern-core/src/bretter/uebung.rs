@@ -71,39 +71,52 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     if !dateien::tutor_darf(vault)?(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
         return Err(abgelehnt(format!("{name} ist für den Tutor gesperrt.")));
     }
-    let text = if pfad.to_lowercase().ends_with(".pdf") {
-        pdftext::aktuell(vault, &pfad)?.map(|seiten| {
-            seiten
-                .iter()
-                .map(|s| format!("[Seite {}]\n{}\n", s.seite, s.text))
-                .collect::<String>()
-        })
+    let mut bilder = Vec::new();
+    let (blatt, gelesen) = if plan::ist_bild_quelle(&pfad) {
+        let foto = plan::foto_aus_datei(&ort)
+            .map_err(|f| abgelehnt(format!("Bild „{name}“ konnte nicht geladen werden: {f}")))?;
+        bilder.push(foto);
+        (
+            format!(
+                "[Bild-Quelle `{pfad}`: als Bildanhang beigefügt — lies alle Aufgaben direkt aus dem angehängten Bild, nicht über `datei_lesen`.]"
+            ),
+            format!("{name} gelesen"),
+        )
     } else {
-        std::fs::read_to_string(&ort).ok()
-    }
-    .filter(|t| !t.trim().is_empty());
-    let lese_hinweis = if w.blatt.parse::<crate::Id>().is_ok() {
-        format!("`datei_lesen` (`datei` {})", w.blatt)
-    } else {
-        format!("`lies` (`quelle` {pfad})")
-    };
-    let (blatt, gelesen) = match text {
-        Some(t) => {
-            let mut chars = t.chars();
-            let mut inhalt: String = chars.by_ref().take(MAX_KONTEXT_ZEICHEN).collect();
-            if chars.next().is_some() {
-                inhalt.push_str(&format!(
-                    "\n[Abgeschnitten: lies den Rest mit {lese_hinweis}.]"
-                ));
-                (inhalt, format!("{name} gelesen (gekürzt)"))
-            } else {
-                (inhalt, format!("{name} gelesen"))
-            }
+        let text = if pfad.to_lowercase().ends_with(".pdf") {
+            pdftext::aktuell(vault, &pfad)?.map(|seiten| {
+                seiten
+                    .iter()
+                    .map(|s| format!("[Seite {}]\n{}\n", s.seite, s.text))
+                    .collect::<String>()
+            })
+        } else {
+            std::fs::read_to_string(&ort).ok()
         }
-        None => (
-            format!("Der Text ist noch nicht gelesen: lies es mit {lese_hinweis}."),
-            format!("{name}: Text noch nicht gelesen, er liest selbst"),
-        ),
+        .filter(|t| !t.trim().is_empty());
+        let lese_hinweis = if w.blatt.parse::<crate::Id>().is_ok() {
+            format!("`datei_lesen` (`datei` {})", w.blatt)
+        } else {
+            format!("`lies` (`quelle` {pfad})")
+        };
+        match text {
+            Some(t) => {
+                let mut chars = t.chars();
+                let mut inhalt: String = chars.by_ref().take(MAX_KONTEXT_ZEICHEN).collect();
+                if chars.next().is_some() {
+                    inhalt.push_str(&format!(
+                        "\n[Abgeschnitten: lies den Rest mit {lese_hinweis}.]"
+                    ));
+                    (inhalt, format!("{name} gelesen (gekürzt)"))
+                } else {
+                    (inhalt, format!("{name} gelesen"))
+                }
+            }
+            None => (
+                format!("Der Text ist noch nicht gelesen: lies es mit {lese_hinweis}."),
+                format!("{name}: Text noch nicht gelesen, er liest selbst"),
+            ),
+        }
     };
     // Befund 6 (0.8, F2): „Aufgaben: 2.“ was read as a count, so the order says what it is.
     let nummern = || {
@@ -264,14 +277,16 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}{theorie_block}\n\
-         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt}{vorlagen_block}",
+         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt_daten}{vorlagen_block}",
         loesung = loesung::AUFTRAG,
         lernprofil = crate::lehrhinweise::block(vault),
+        blatt_daten = crate::dialog::datenblock("blatt", &blatt),
     );
     Ok(Vorbereitung {
         auftrag,
         gelesen: vec![gelesen],
         plan: theorie_plan,
+        bilder,
     })
 }
 
@@ -355,18 +370,23 @@ pub fn blatt_aus_text(
     text: &str,
 ) -> Result<Vec<LektionQuelle>> {
     let darf = dateien::tutor_darf(vault)?;
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
     let mut alle = Vec::new();
     for dv in dateien::vaults(vault)? {
         let Some(wurzel) = dv.pfad.clone() else {
             continue;
         };
+        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
             let name = dateien::gefaltet(&name_von(&d.pfad));
+            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             if d.da
                 && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
                 && plan::lesbar(&d.pfad)
+                && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
                 && !LOESUNG_WOERTER.iter().any(|b| name.contains(b))
+                && lesen(ordner)
                 && darf(&ort.canonicalize().unwrap_or(ort))
             {
                 alle.push(LektionQuelle {
@@ -542,7 +562,7 @@ pub fn plan_aus(text: &str) -> Result<LektionPlan> {
             thema = Some(t.trim().to_string()).filter(|t| !t.is_empty());
         } else if let Some(t) = plan::kopf(z, "Titel") {
             kern.push_str(&format!("Titel: {t}\n"));
-        } else if aufgabe || (punkt && offen) {
+        } else if aufgabe || (punkt && offen) || plan::ist_lehre_zeile(z) {
             hat_aufgabe |= aufgabe;
             kern.push_str(z);
             kern.push('\n');
@@ -752,12 +772,13 @@ pub fn beginne(
     }];
     plan::pruefe(plan, &quellen, None).map_err(abgelehnt)?;
     pruefe_plan(plan).map_err(abgelehnt)?;
+    plan::pruefe_fragen(plan)?;
     // UE3: link prior-knowledge check answers (`F<Nr>:`) to `wb_plan.sitzen` so tasks whose
     // basics already sit skip the theory step while keeping all calculation sub-tasks.
     let mut sitzen = Vec::new();
     for i in 0..plan.schritte.len() {
         let mut dazu = plan.fragen.iter().filter(|f| f.schritt == i).peekable();
-        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig)) {
+        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig) && !f.geraten) {
             sitzen.push(i);
         }
     }
@@ -920,8 +941,8 @@ fn geloest(vault: &Vault, brett: &str, l: &Lauf, seit: &[Event]) -> bool {
     // 0.8.21 K2: on the solution sheet the part is solved by its final value (`schluss`).
     if seit.iter().any(|e| {
         e.get("art").and_then(Value::as_str) == Some("wb_blatt_geaendert")
-            && e["womit"]["art"] == "ergebnis"
-            && e["womit"]["stufe"] == "schluss"
+            && e.get("womit").and_then(|w| w.get("art")) == Some(&json!("ergebnis"))
+            && e.get("womit").and_then(|w| w.get("stufe")) == Some(&json!("schluss"))
     }) {
         return true;
     }
@@ -1060,7 +1081,7 @@ fn vorab_zeile(
     let Some(b) = vorab(vault, brett)? else {
         return Ok(None);
     };
-    let ids = kern::naechste_stufe(&loesung::teil_zeilen(&b, l, s, t, false));
+    let ids = kern::naechste_stufe(&loesung::teil_abschnitte(&b, l, s, t, false));
     let offen = loesung::decke_auf(vault, &b, &ids, wie, jetzt)?;
     let b = vorab(vault, brett)?.unwrap_or(b);
     Ok(Some(vorab_auftrag(
@@ -1099,7 +1120,9 @@ fn vorab_auftrag(
          etwas zu erklären ist. Theorie kommt neben das Blatt, nie hinein. Schreib keine Kachel \
          `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn du ihm \
          entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
-         `tutor_hinweis`). Dann halte an. {modus}{sein}",
+         `tutor_hinweis`). Nimm niemals einen nächsten Rechenschritt vorweg und deck nichts auf, \
+         bevor er ihn gerechnet oder ausdrücklich um Hilfe gebeten hat. Dann halte an. \
+         {modus}{sein}",
         punkt = punkt_name(l, s, t),
         modus = modus(l),
     )
@@ -1108,12 +1131,12 @@ fn vorab_auftrag(
 /// A running exercise and its log since the part began.
 type Laufend = (Lauf, Vec<Event>);
 
-/// Lines belonging to task `nr` on `b` (NO9c): sections with `aufgabe == Some(nr)` and any
+/// Sections belonging to task `nr` on `b` (NO9c): sections with `aufgabe == Some(nr)` and any
 /// untagged sections directly following them, matching `blatt::aufgaben` and `Loesungsblatt.tsx`.
-fn aufgabe_zeilen<'a>(
+fn aufgabe_abschnitte<'a>(
     b: &'a crate::loesungsblatt::Loesungsblatt,
     nr: &str,
-) -> Vec<&'a crate::loesungsblatt::Zeile> {
+) -> Vec<&'a crate::loesungsblatt::Abschnitt> {
     let mut an = false;
     let mut out = Vec::new();
     for a in &b.abschnitte {
@@ -1121,7 +1144,7 @@ fn aufgabe_zeilen<'a>(
             an = a_nr == nr;
         }
         if an {
-            out.extend(&a.zeilen);
+            out.push(a);
         }
     }
     out
@@ -1139,20 +1162,13 @@ fn klick_stufe(
     let lauf = laufende(vault, &b.brett.to_string())
         .ok()
         .filter(|(l, _)| l.bei.is_some() && !l.fertig);
-    let ganz = || {
-        kern::naechste_stufe(
-            &b.abschnitte
-                .iter()
-                .flat_map(|a| &a.zeilen)
-                .collect::<Vec<_>>(),
-        )
-    };
+    let ganz = || kern::naechste_stufe(&b.abschnitte.iter().collect::<Vec<_>>());
     if let Some(nr) = aufgabe {
         let im_teil = match &lauf {
             Some((l, _)) => {
                 let (s, t) = begonnen(l)?;
                 if aufgabe_nr(l, s).to_string() == nr {
-                    kern::naechste_stufe(&loesung::teil_zeilen(b, l, s, t, false))
+                    kern::naechste_stufe(&loesung::teil_abschnitte(b, l, s, t, false))
                 } else {
                     Vec::new()
                 }
@@ -1160,7 +1176,7 @@ fn klick_stufe(
             None => Vec::new(),
         };
         let ids = if im_teil.is_empty() {
-            kern::naechste_stufe(&aufgabe_zeilen(b, nr))
+            kern::naechste_stufe(&aufgabe_abschnitte(b, nr))
         } else {
             im_teil
         };
@@ -1169,7 +1185,7 @@ fn klick_stufe(
     let ids = match &lauf {
         Some((l, _)) => {
             let (s, t) = begonnen(l)?;
-            let im_teil = kern::naechste_stufe(&loesung::teil_zeilen(b, l, s, t, false));
+            let im_teil = kern::naechste_stufe(&loesung::teil_abschnitte(b, l, s, t, false));
             if im_teil.is_empty() {
                 ganz()
             } else {
@@ -1441,14 +1457,14 @@ fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
 /// What the tutor reads with a question he types in an exercise (FX4 + UE3).
 pub const ZWISCHENFRAGE: &str =
     "Zwischenfrage in der Übung: Antworte sofort in maximal 2 kurzen Sätzen im Chat — keine \
-     Textwand, keine lange Aufzählung und keine Lösungszeile verraten. Bei jeder Verständnis-, \
-     Funktions- oder Symbol-Frage bestell sofort eine echte Erklär-Tafel (`tafel`) mit \
-     `kachel_auftrag` (in `was`: klare Erklärung + vollständige Symbol-Legende mit Bedeutung und \
-     Einheit jedes Symbols): Ein zweiter Aufruf baut sie, das Programm legt sie als eigene \
-     `tafel`-Kachel links neben die Aufgabe, verbunden und mit Nummer, seine Frage steht darüber. \
-     Du wartest nicht darauf. Nur bei einer reinen 1-Satz-Rückfrage ohne Erklärung/Symbole \
-     verzichte auf `kachel_auftrag`. Das Lösungsblatt bleibt, wie es ist, und die Übung geht \
-     danach am selben Punkt weiter.\n";
+     Textwand, keine Lösungszeile verraten und keine Umformung fertig vorrechnen! Geh sokratisch \
+     vor: lass ihn den Rechenschritt selbst ansetzen/rechnen, prüf kurz, und zeig erst bei echtem \
+     Hängen den kleinsten nächsten Hinweis auf der schnellen Tafel oben rechts (`zeige_tafel`). \
+     Spontane Nebenrechnungen, Umformungen, Zwischenschritte oder Kurzfragen gehören IMMER auf \
+     `zeige_tafel` — NIE als `kachel_auftrag` oder `brett_block` in die Theorie-Spalte! \
+     `kachel_auftrag` (`tafel`-Kachel mit Symbol-Legende links neben die Aufgabe) NUR für große, \
+     dauerhafte Theorie-Erklärungen; du wartest nicht darauf. Das Lösungsblatt bleibt, wie es \
+     ist, und die Übung geht danach am selben Punkt weiter.\n";
 
 /// FX4: the sheet a tile for his question lies beside, while an exercise is at a part and its
 /// sheet lies; `None` else. In an exercise a question is one in between at any time, also in the
@@ -1478,17 +1494,19 @@ fn linke_spalte_oeffnen(
     let versatz = max_b + SPALTEN_ABSTAND;
     let mut schieben = Vec::new();
     for el in &st.elemente {
+        if el.wer != super::Wer::Tutor {
+            continue;
+        }
         let Some(id) = el.element.get("id").and_then(Value::as_str) else {
             continue;
         };
-        let Some(x) = el.element.get("x").and_then(Value::as_f64) else {
-            continue;
-        };
+        let [x, ..] = super::stunde::rahmen(&el.element);
         if x >= bx - 0.1 {
+            let felder = super::abschluss::verschoben(&el.element, [versatz, 0.0]);
             let aendere = json!({
                 "art": "brett_aendere",
                 "id": id,
-                "felder": {"x": x + versatz},
+                "felder": felder,
                 "wer": "tutor"
             });
             schieben.extend(aendere.as_object().cloned());
@@ -1673,9 +1691,6 @@ pub fn vorbereitete_theorie(
                 .fold(0.0_f64, f64::max);
             (rechts, 0.0)
         });
-        for ev in schieben {
-            super::anhaengen(vault, brett, ev, jetzt)?;
-        }
         let kachel_id = crate::Id::new().to_string();
         let lege = json!({
             "art": "brett_lege",
@@ -1690,12 +1705,9 @@ pub fn vorbereitete_theorie(
                 "h": THEORIE_KACHEL[1]
             }
         });
-        super::anhaengen(
-            vault,
-            brett,
-            lege.as_object().cloned().unwrap_or_default(),
-            jetzt,
-        )?;
+        let mut ereignisse = schieben;
+        ereignisse.push(lege.as_object().cloned().unwrap_or_default());
+        super::anhaengen_alle(vault, brett, ereignisse, jetzt)?;
         if let Some(b) = blatt {
             let n = json!({
                 "art": "wb_nebenkachel",
@@ -2580,11 +2592,23 @@ fn frage_auftrag(
         ),
         _ => String::new(),
     };
+    let skript_frage = match blatt::zum_brett(vault, brett)? {
+        Some(b)
+            if loesung::teil_abschnitte(&b, l, s, t, false)
+                .into_iter()
+                .filter(|a| a.art == crate::loesungsblatt::AbschnittArt::Gegeben)
+                .flat_map(|a| &a.zeilen)
+                .any(|z| z.verdeckt && z.fassung.skript.is_some()) =>
+        {
+            " Frag dabei auch: „Weißt du, welche Formeln aus dem Skriptum du dafür brauchst?“"
+        }
+        _ => "",
+    };
     Ok(format!(
         "{beispiel}Bevor die Lösung kommt, fragst du: „Wie fängst du an?“ zu {punkt}, ein Satz \
-         reicht. Die Frage ist der letzte Satz deiner Antwort, so steht sie in seinem Fenster. \
-         Schreib keine Zeile der Lösung, keine Formel und keinen Hinweis, wie man anfängt. Dann \
-         halte an."
+         reicht.{skript_frage} Die Frage ist der letzte Satz deiner Antwort, so steht sie in \
+         seinem Fenster. Schreib keine Zeile der Lösung, keine Formel und keinen Hinweis, wie man \
+         anfängt. Dann halte an."
     ))
 }
 
@@ -3612,6 +3636,45 @@ pub fn zeile_angesagt_mit_ziel(
             "`zeile` und `schicht` decken nur zusammen mit `bestaetigt: true` auf.",
         ));
     }
+    // Validate the target line before logging `angesagt`, so a rejected call writes nothing.
+    let vorab_blatt = vorab(vault, brett)?;
+    let aufdecken_ids = match (&vorab_blatt, l.bei) {
+        (Some(b), Some((s, t))) => {
+            let abschnitte = loesung::teil_abschnitte(b, &l, s, t, false);
+            if ziel.bestaetigt {
+                let ids = if let Some(zid) = ziel.zeile {
+                    loesung::treffer_zeile(&abschnitte, zid).ok_or_else(|| {
+                        abgelehnt(
+                            "Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.",
+                        )
+                    })?
+                } else if let Some(schicht) = ziel.schicht {
+                    loesung::treffer_schicht(&abschnitte, schicht)
+                } else {
+                    let direkt = formel
+                        .map(|f| loesung::treffer(&abschnitte, f))
+                        .unwrap_or_default();
+                    if !direkt.is_empty() {
+                        direkt
+                    } else {
+                        let locker = formel
+                            .or(Some(satz))
+                            .map(|f| loesung::treffer_locker(&abschnitte, f))
+                            .unwrap_or_default();
+                        if locker.is_empty() {
+                            crate::loesungsblatt::kern::naechste_stufe(&abschnitte)
+                        } else {
+                            locker
+                        }
+                    }
+                };
+                Some(ids)
+            } else {
+                formel.map(|f| loesung::treffer(&abschnitte, f))
+            }
+        }
+        _ => None,
+    };
     let mut e = json!({"art": "wb_uebung", "brett": brett, "plan": l.plan, "tat": "angesagt",
         "satz": satz});
     if let Some((s, t)) = l.bei {
@@ -3621,44 +3684,11 @@ pub fn zeile_angesagt_mit_ziel(
         }
     }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
-    // LZ1: on a prepared sheet the code compares his formula with the covered lines.
-    let Some(b) = vorab(vault, brett)? else {
+    let Some(b) = vorab_blatt else {
         return Ok(Angesagt::Frei);
     };
-    let Some((s, t)) = l.bei else {
+    let Some(ids) = aufdecken_ids else {
         return Ok(Angesagt::OhneFormel);
-    };
-    let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
-    let ids = if ziel.bestaetigt {
-        if let Some(zid) = ziel.zeile {
-            loesung::treffer_zeile(&zeilen, zid).ok_or_else(|| {
-                abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
-            })?
-        } else if let Some(schicht) = ziel.schicht {
-            loesung::treffer_schicht(&zeilen, schicht)
-        } else {
-            let direkt = formel
-                .map(|f| loesung::treffer(&zeilen, f))
-                .unwrap_or_default();
-            if !direkt.is_empty() {
-                direkt
-            } else {
-                let locker = formel
-                    .or(Some(satz))
-                    .map(|f| loesung::treffer_locker(&zeilen, f))
-                    .unwrap_or_default();
-                if locker.is_empty() {
-                    crate::loesungsblatt::kern::naechste_stufe(&zeilen)
-                } else {
-                    locker
-                }
-            }
-        }
-    } else {
-        let Some(f) = formel else {
-            return Ok(Angesagt::OhneFormel);
-        };
-        loesung::treffer(&zeilen, f)
     };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
@@ -3835,7 +3865,11 @@ fn zeitdruck_weg(
         .or_else(|| blaetter().next());
     let alle: Vec<crate::Id> =
         match kachel_el.and_then(|l| l.element.get("aufgabe").and_then(Value::as_str)) {
-            Some(nr) => aufgabe_zeilen(b, nr).into_iter().map(|z| z.id).collect(),
+            Some(nr) => aufgabe_abschnitte(b, nr)
+                .into_iter()
+                .flat_map(|a| &a.zeilen)
+                .map(|z| z.id)
+                .collect(),
             None => b
                 .abschnitte
                 .iter()
@@ -3861,16 +3895,15 @@ fn zeitdruck_weg(
     })
 }
 
-/// „Zeitdruck“ (0.8.21 K2, test point 16): on his word only, the whole solution of the task at
-/// once in his style, without a question or a hint. Every part of the task still open counts
-/// `gezeigt` with `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at
-/// the next task. It holds for the task, not the whole sheet.
+/// „Zeitdruck“ (#2009): on his word only, the whole solution of the current sub-task at once
+/// in his style, without a question or a hint. Only the current sub-task counts `gezeigt` with
+/// `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at the next
+/// sub-task or task. Never uncovers or skips later sub-tasks.
 pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
     let (l, seit) = laufende(vault, brett)?;
     let (s, t) = begonnen(&l)?;
-    let naechste =
-        (s + 1 < l.schritte.len()).then(|| (s + 1, l.schritte[s + 1].teile.first().map(|_| 0)));
-    // The order first, then the log: a failed order must not log the parts (Kann 3).
+    let naechste = plan::naechster(&l);
+    // The order first, then the log: a failed order must not log the part (Kann 3).
     let danach = match naechste {
         Some((s2, t2)) => format!(
             "Danach geht es weiter: {}",
@@ -3878,34 +3911,26 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
         ),
         None => String::new(),
     };
-    schreibe_tat(vault, brett, &l, "zeitdruck", None, None, jetzt)?;
-    let letzter = l.schritte[s].teile.len();
-    let teile: Vec<Option<usize>> = match t {
-        Some(t) => (t..letzter).map(Some).collect(),
-        None => vec![None],
+    // LZ1 / #2009: uncover strictly the current sub-task BEFORE logging completion/next step,
+    // so a failure or crash while uncovering cannot advance or finish the exercise while leaving
+    // the solution covered.
+    let aufgedeckt = if let Some(b) = vorab(vault, brett)? {
+        let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+        let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
+        let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
+        loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
+        Some(weg)
+    } else {
+        None
     };
-    for (i, teil) in teile.into_iter().enumerate() {
-        let erster = i == 0;
-        if !erster {
-            let e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
-            schreibe_mit_teil_ohne_thema(vault, e, teil, jetzt)?;
-        }
-        if !erster || !hat_ansatz(&l, &seit) {
-            let hilfe = if erster { leiter(&seit) } else { 0 };
-            let e = json!({"art": "wb_ansatz", "brett": brett, "plan": l.plan, "schritt": s,
-                "urteil": "gezeigt", "hilfe": hilfe, "grund": "zeitdruck"});
-            schreibe_mit_teil(vault, brett, &l, e, teil, jetzt)?;
-        }
-        schreibe_teilaufgabe(
-            vault,
-            brett,
-            &l,
-            s,
-            teil,
-            if erster { &seit } else { &[] },
-            jetzt,
-        )?;
+    schreibe_tat(vault, brett, &l, "zeitdruck", None, None, jetzt)?;
+    if !hat_ansatz(&l, &seit) {
+        let hilfe = leiter(&seit);
+        let e = json!({"art": "wb_ansatz", "brett": brett, "plan": l.plan, "schritt": s,
+            "urteil": "gezeigt", "hilfe": hilfe, "grund": "zeitdruck"});
+        schreibe_mit_teil(vault, brett, &l, e, t, jetzt)?;
     }
+    schreibe_teilaufgabe(vault, brett, &l, s, t, &seit, jetzt)?;
     match naechste {
         Some((s2, t2)) => {
             let e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s2});
@@ -3916,17 +3941,12 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
             protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
         }
     }
-    // LZ1: the prepared solution of the whole task opens at once, and they go through it.
-    if let Some(b) = vorab(vault, brett)? {
-        let zeilen = loesung::teil_zeilen(&b, &l, s, t, true);
-        let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
-        let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
-        loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
+    if let Some(weg) = aufgedeckt {
         let a = format!(
-            "Zeitdruck: Die ganze Lösung von {punkt} bis zum Ende der Aufgabe steht jetzt offen \
+            "Zeitdruck: Die ganze Lösung von {punkt} steht jetzt offen \
              auf dem Lösungsblatt in der Mitte. Geht sie zusammen durch. {weg} Schreib keine \
-             zweite Lösung, keine Kachel `rechnung` und keine Zeile aufs Blatt. Kein Wort über \
-             den Notausgang. ",
+             zweite Lösung, keine Kachel `rechnung`, keine Zeile aufs Blatt und öffne kein \
+             anderes PDF. Kein Wort über den Notausgang. ",
             punkt = punkt_name(&l, s, t),
         );
         return Ok(match naechste {
@@ -3935,10 +3955,10 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
         });
     }
     let a = format!(
-        "Zeitdruck: Er braucht die Lösung von {punkt} bis zum Ende der Aufgabe jetzt. Schreib \
-         sie ganz aufs Lösungsblatt, Teilaufgabe für Teilaufgabe bis zum Schlusswert, in seinem \
+        "Zeitdruck: Er braucht die Lösung von {punkt} jetzt. Schreib \
+         sie ganz aufs Lösungsblatt bis zum Schlusswert dieser Teilaufgabe, in seinem \
          Stil und in der Schreibweise des Skriptums, jede Zeile mit `herkunft` `zeitdruck`. \
-         Keine Rückfrage, kein Hinweis, kein Wort über den Notausgang. ",
+         Öffne kein anderes PDF. Keine Rückfrage, kein Hinweis, kein Wort über den Notausgang. ",
         punkt = punkt_name(&l, s, t),
     );
     Ok(match naechste {
@@ -3976,13 +3996,13 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
             "Noch ist keine Teilaufgabe fertig, die er erklären könnte.",
         ));
     };
-    let s = fertig["schritt"].as_u64().unwrap_or(0) as usize;
+    let s = fertig.get("schritt").and_then(Value::as_u64).unwrap_or(0) as usize;
     let t = fertig
         .get("teil")
         .and_then(Value::as_u64)
         .map(|t| t as usize);
     let gleich = |e: &&Event| {
-        e["schritt"].as_u64() == Some(s as u64)
+        e.get("schritt").and_then(Value::as_u64) == Some(s as u64)
             && e.get("teil").and_then(Value::as_u64) == t.map(|t| t as u64)
     };
     if log
@@ -4130,7 +4150,10 @@ pub fn teilaufgaben(vault: &Vault, brett: &str) -> Result<Vec<TeilaufgabeStand>>
                     .count() as u64
             };
             let urteil = wort(ansatz, "urteil");
-            let hilfe = ansatz.and_then(|e| e["hilfe"].as_u64()).unwrap_or(0);
+            let hilfe = ansatz
+                .and_then(|e| e.get("hilfe"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
             let zeitdruck =
                 wort(ansatz, "grund").as_deref() == Some("zeitdruck") || taten("zeitdruck") > 0;
             let ersetzt = taten("ersetzt");

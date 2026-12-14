@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import type { Befehl } from "../applet/protokoll";
 import { usePdfAusschnitt } from "../brett/AusschnittKarte";
 import {
@@ -31,11 +31,15 @@ import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { Quelle } from "../../../typen/Quelle";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
+import { lies } from "../einstellungen/speicher";
 import { abschlussBus } from "../gehirn/abschlussBus";
 import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
-import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
+import { useNavigation } from "../layout/navigation";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
+import { HansKachelBuehne, TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus, type StrukturStand, type UebernommeneKachel } from "./strukturBus";
@@ -642,17 +646,32 @@ function pfadAusPunkten(punkte: Array<{ x: number; y: number }>): string {
   return `${start} ${rest}`;
 }
 
-function springeInsGehirn() {
-  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="gehirn"]');
-  btn?.click();
+function ermittleSichtbareKachelIdx(container: HTMLElement, elementIds: string[]): number {
+  if (elementIds.length <= 1) return 0;
+  const maxScroll = container.scrollHeight - container.clientHeight;
+  if (maxScroll > 2) {
+    if (container.scrollTop <= 1) return 0;
+    if (container.scrollTop >= maxScroll - 2) return elementIds.length - 1;
+  }
+  const cRect = container.getBoundingClientRect();
+  const ankerY = cRect.top + cRect.height * 0.4;
+  let besterIdx = 0;
+  let besterAbstand = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < elementIds.length; i++) {
+    const el = document.getElementById(elementIds[i]);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top <= ankerY && r.bottom >= ankerY) return i;
+    const abstand = Math.abs((r.top + r.bottom) / 2 - ankerY);
+    if (abstand < besterAbstand) {
+      besterAbstand = abstand;
+      besterIdx = i;
+    }
+  }
+  return besterIdx;
 }
 
-function springeZuDateienPdf() {
-  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="dateien"]');
-  btn?.click();
-}
-
-/** Renders the real cropped PDF exercise sheet cut-out on top of a Lösungsblatt tile (NO9c), falling back cleanly outside Tauri. */
+/** Renders the exercise task statement primarily as native Markdown/LaTeX text (#1828, #1998) with an optional collapsible "Original-PDF" cut-out. */
 function UebungPdfAusschnitt({
   ausschnitt,
   ersatz,
@@ -660,20 +679,50 @@ function UebungPdfAusschnitt({
   ausschnitt: { quelle: string; seite: number; bereich: Bereich };
   ersatz: string;
 }) {
-  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, 680);
+  const hatText = ersatz.trim().length > 0;
+  const [pdfOffen, setPdfOffen] = useState(!hatText);
+  const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, 680, pdfOffen);
+  const dateiname = ausschnitt.quelle.split("/").pop() ?? ausschnitt.quelle;
+  const absaetze = hatText ? ersatz.split("\n").filter((z) => z.trim().length > 0) : [];
+
   return (
-    <div className="lb-angabe-bild sf-lb-ausschnitt">
-      <div className="sf-lb-ausschnitt-meta">
-        <span>
-          Ausschnitt · {ausschnitt.quelle} (S. {ausschnitt.seite})
+    <div className="sf-lb-angabe-block">
+      {hatText && (
+        <div className="lb-angabe-text">
+          {absaetze.map((z, i) => (
+            <p key={i}>
+              <Text text={z} />
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="sf-lb-ausschnitt-aktion">
+        <button
+          type="button"
+          className="sf-btn sf-lb-pdf-knopf"
+          aria-expanded={pdfOffen}
+          title={`${ausschnitt.quelle} (S. ${ausschnitt.seite})`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPdfOffen((v) => !v);
+          }}
+        >
+          {pdfOffen ? "Original-PDF ausblenden" : "Original-PDF"}
+        </button>
+        <span className="sf-lb-ausschnitt-meta">
+          {dateiname} (S. {ausschnitt.seite})
         </span>
       </div>
-      <canvas ref={leinwand} hidden={lage.art !== "da"} />
-      {lage.art !== "da" && (
-        <div className="lb-angabe-text">
-          <p>
-            <Text text={ersatz} />
-          </p>
+      {pdfOffen && (
+        <div className="lb-angabe-bild sf-lb-ausschnitt">
+          <canvas ref={leinwand} hidden={lage.art !== "da"} />
+          {lage.art === "laedt" && <p className="sf-lb-ausschnitt-hinweis">Original-PDF wird geladen …</p>}
+          {lage.art === "fehlt" && (
+            <p className="sf-lb-ausschnitt-hinweis">
+              {lage.titel}: {lage.grund}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -753,7 +802,7 @@ function EchteBrettKachel({
 }) {
   const ziel = el?.art === "tafel" ? el.ziel : tafelZiel;
   if (ziel) {
-    return <TafelKarte el={{ id: el?.id ?? ziel, ziel }} style={{ position: "relative", width: "100%", height: TAFEL_KARTE_HOEHE }} />;
+    return <TafelKarte el={{ id: el?.id ?? ziel, ziel }} style={{ position: "relative", width: "100%", height: TAFEL_KARTE_HOEHE }} autoHoehe />;
   }
   if (!el) return null;
   if (el.art === "ausschnitt") {
@@ -1442,7 +1491,35 @@ function aufgabenAusVault(
  * - Temporary Tafel above the Tutor handles Multiple Choice, follow-up questions & scratch sketches
  */
 export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
+  const { geheZu } = useNavigation();
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
+  const aktBrettMeta = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.meta, tutorBrett.meta);
+  const vorlesenAktiv = useSyncExternalStore(
+    leiste.abonniere,
+    () => leiste.zustand().vorlesen,
+    () => leiste.zustand().vorlesen,
+  );
+  const liveAktiv = useSyncExternalStore(
+    liveModus.abonniere,
+    () => liveModus.zustand().an,
+    () => liveModus.zustand().an,
+  );
+  const kachelStand = useSyncExternalStore(
+    hansKachelBus.abonniere,
+    () => hansKachelBus.standFuer("tutor"),
+    () => hansKachelBus.standFuer("tutor"),
+  );
+  const [, setTutorPlatzTick] = useState(0);
+  useEffect(() => {
+    const sync = () => setTutorPlatzTick((n) => n + 1);
+    window.addEventListener("brainfog:tutor-platz", sync);
+    return () => window.removeEventListener("brainfog:tutor-platz", sync);
+  }, []);
+  const zeigeInlineTafel =
+    stand.modus === "lektion" &&
+    (vorlesenAktiv || liveAktiv) &&
+    kachelStand.offen &&
+    lies("lern.tutorSeite.lektionVorlesen") !== "seite";
   const brettId = aktBrett?.brett ?? stand.brettId ?? null;
   const hatEchtesBrett = Boolean(brettId);
   const plan = usePlanStand(brettId);
@@ -1467,11 +1544,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const ansatzOffen = !!ansatz?.offen && !ansatz.lesen;
   const fragtAnsatz =
     useSyncExternalStore(brettPlan.abonniere, () => (brettId ? !brettPlan.nochmal(brettId) : false)) && ansatzOffen;
+  const [weiterFehler, setWeiterFehler] = useState<string | null>(null);
   const weiterAktiv = Boolean(brettId && (stand.modus === "lektion" || stand.modus === "uebung"));
   const weiterJetzt = useRef<() => void>(() => {});
   weiterJetzt.current = () => {
     if (!weiterAktiv || !brettId || freiSteuerung.laeuft() || fragtAnsatz || planFertig || !planDran(brettId)) return;
-    void planWeiter(brettId).catch(() => {});
+    setWeiterFehler(null);
+    void planWeiter(brettId).catch((f) => setWeiterFehler(String(f)));
   };
   const weiterLos = useRef(() => weiterJetzt.current()).current;
   useEffect(() => {
@@ -1500,7 +1579,31 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
   const zeichnetRef = useRef<boolean>(false);
   const [aktKachelIdx, setAktKachelIdx] = useState(0);
+  const koerperRef = useRef<HTMLDivElement | null>(null);
+  const ignoriereScrollRef = useRef(false);
+  function scrolleZuElement(elementId: string, sperreSpy = false) {
+    const el = document.getElementById(elementId);
+    if (!el?.scrollIntoView) return;
+    const koerper = koerperRef.current;
+    const vorher = koerper?.scrollTop;
+    el.scrollIntoView({ behavior: "auto", block: "center" });
+    if (sperreSpy && koerper && koerper.scrollTop !== vorher) {
+      ignoriereScrollRef.current = true;
+    }
+  }
+  function beiKachelScroll(elementIds: string[]) {
+    if (ignoriereScrollRef.current) {
+      ignoriereScrollRef.current = false;
+      return;
+    }
+    const koerper = koerperRef.current;
+    if (!koerper || elementIds.length <= 1) return;
+    const neu = ermittleSichtbareKachelIdx(koerper, elementIds);
+    setAktKachelIdx((alt) => (alt === neu ? alt : neu));
+  }
   const [zoomPct, setZoomPct] = useState(100);
+  const [kopfMenueOffen, setKopfMenueOffen] = useState(false);
+  const kopfMenueRef = useRef<HTMLDivElement | null>(null);
   const [offeneStufen, setOffeneStufen] = useState<Record<string, number>>({});
   const [hilfeIndex, setHilfeIndex] = useState<Record<string, number>>({});
   const [blattNotizen, setBlattNotizen] = useState<
@@ -1510,14 +1613,100 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [pdfExportiert, setPdfExportiert] = useState<Record<string, boolean>>({});
   const [pdfFehler, setPdfFehler] = useState<Record<string, string | null>>({});
   const [g5Gemerk, setG5Gemerk] = useState(0);
+  const pdfZustand = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
 
   useEffect(() => {
+    if (!kopfMenueOffen) return;
+    const beiKlick = (e: PointerEvent) => {
+      if (kopfMenueRef.current && !kopfMenueRef.current.contains(e.target as Node)) {
+        setKopfMenueOffen(false);
+      }
+    };
+    const beiTaste = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKopfMenueOffen(false);
+    };
+    document.addEventListener("pointerdown", beiKlick);
+    document.addEventListener("keydown", beiTaste);
+    return () => {
+      document.removeEventListener("pointerdown", beiKlick);
+      document.removeEventListener("keydown", beiTaste);
+    };
+  }, [kopfMenueOffen]);
+
+  const beiZoomRad = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    setZoomPct((z) => Math.max(75, Math.min(135, z + (e.deltaY < 0 ? 10 : -10))));
+  };
+
+  const zoomMenue = (
+    <div className="sf-kopf-mehr-wrap" ref={kopfMenueRef}>
+      <button
+        type="button"
+        className="sf-icon-btn"
+        aria-label="Zoom und weitere Aktionen"
+        aria-expanded={kopfMenueOffen}
+        aria-haspopup="menu"
+        title="Zoom (auch Strg + Scroll)"
+        onClick={() => setKopfMenueOffen((v) => !v)}
+      >
+        ⋯
+      </button>
+      {kopfMenueOffen && (
+        <div className="sf-kopf-mehr-menue" role="menu" aria-label="Zoom">
+          <span className="sf-kopf-mehr-label">Zoom</span>
+          <div className="sf-zoom-inline" aria-label="Inhalts-Zoom">
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Verkleinern"
+              disabled={zoomPct <= 75}
+              onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="sf-zoom-wert"
+              title="Auf 100 % zurücksetzen"
+              onClick={() => setZoomPct(100)}
+            >
+              {zoomPct} %
+            </button>
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Vergrößern"
+              disabled={zoomPct >= 135}
+              onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  useEffect(() => {
+    setOffeneStufen({});
+    setHilfeIndex({});
+    setBlattNotizen({});
+    setSkriptHinweis(null);
+    setWeiterFehler(null);
+    setPdfExportiert({});
+    setPdfFehler({});
+    setEingekreist(null);
+    setZeigenAktiv(false);
+    setKopfMenueOffen(false);
+    setAktKachelIdx(0);
+    geseheneBefehle.current.clear();
+    setBrettStand(null);
+    setVaultBlaetter([]);
+    setBrettVerlauf([]);
+    setTafelTitel({});
     if (!brettId) {
       ladeRef.current = null;
-      setBrettStand(null);
-      setVaultBlaetter([]);
-      setBrettVerlauf([]);
-      setTafelTitel({});
       return;
     }
     let aktiv = true;
@@ -1728,6 +1917,79 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     () => theorieAusPlan(plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel, tafelTitel),
     [plan, brettStand, brettVerlauf, erklaerAbschnitte, hatEchtesBrett, uebungTitel, tafelTitel],
   );
+  const theorieZuerst = useMemo(() => {
+    if (aktBrett?.brett === brettId && aktBrettMeta?.theorieZuerst === true) return true;
+    for (let i = brettVerlauf.length - 1; i >= 0; i--) {
+      const ev = brettVerlauf[i];
+      if (ev.art !== "wb_plan") continue;
+      if (plan?.plan && ev.plan && ev.plan !== plan.plan) continue;
+      return ev.theorie_zuerst === true;
+    }
+    return false;
+  }, [aktBrett?.brett, brettId, aktBrettMeta?.theorieZuerst, brettVerlauf, plan?.plan]);
+  const hatTheorie = !hatEchtesBrett || theorieZuerst || uebungTheorie.some((k) => k.id !== "plan-th-anfordern");
+  // #1985: once the board is loaded, never leave an exercise without theory stuck on hidden column 0.
+  useEffect(() => {
+    if (stand.modus !== "uebung" || hatTheorie || stand.aufgabeIdx !== 0) return;
+    if (hatEchtesBrett && brettStand?.id !== brettId) return;
+    strukturBus.setzeAufgabe(1);
+  }, [stand.modus, hatTheorie, stand.aufgabeIdx, hatEchtesBrett, brettStand?.id, brettId]);
+
+  const bekannteTheorieRef = useRef<{ brettId: string | null; ids: Set<string> }>({
+    brettId: null,
+    ids: new Set(),
+  });
+  const [hervorgehobeneTheorieId, setHervorgehobeneTheorieId] = useState<string | null>(null);
+  const [offenerTheorieScrollId, setOffenerTheorieScrollId] = useState<string | null>(null);
+  const istUebungTheorieSichtbar = stand.modus === "uebung" && hatTheorie && stand.aufgabeIdx === 0;
+
+  // #1991: when the tutor adds a new real theory tile or block during an exercise, switch to 1 · Theorie, scroll to it, and highlight it briefly.
+  useEffect(() => {
+    if (!hatEchtesBrett || !brettId) {
+      bekannteTheorieRef.current = { brettId: null, ids: new Set() };
+      setHervorgehobeneTheorieId(null);
+      setOffenerTheorieScrollId(null);
+      return;
+    }
+    if (brettStand?.id !== brettId) return;
+
+    const echteKacheln = uebungTheorie.filter(
+      (k) => k.id !== "plan-th-anfordern" && k.vorlageKey !== "theorie-anfordern",
+    );
+    const echteIds = new Set(echteKacheln.map((k) => k.id));
+    const eintraege: Array<{ key: string; kachelId: string }> = echteKacheln.map((k) => ({ key: k.id, kachelId: k.id }));
+    const alleEl = brettStand.elemente ?? [];
+    for (const el of alleEl) {
+      const kasten = zeichnungVon(el, alleEl);
+      if (kasten?.art === "kasten" && echteIds.has(kasten.id)) {
+        eintraege.push({ key: `${kasten.id}:${el.id}`, kachelId: kasten.id });
+      }
+    }
+
+    const aktuell = bekannteTheorieRef.current;
+    if (aktuell.brettId !== brettId) {
+      // Baseline on initial board load so starting on Lösungsblatt never jumps away unexpectedly.
+      bekannteTheorieRef.current = { brettId, ids: new Set(eintraege.map((e) => e.key)) };
+      setHervorgehobeneTheorieId(null);
+      setOffenerTheorieScrollId(null);
+      return;
+    }
+
+    let neuKachelId: string | null = null;
+    for (const e of eintraege) {
+      if (!aktuell.ids.has(e.key)) neuKachelId = e.kachelId;
+    }
+    aktuell.ids = new Set(eintraege.map((e) => e.key));
+
+    if (!neuKachelId || stand.modus !== "uebung") return;
+    if (!uebungTheorie.some((k) => k.id === neuKachelId)) return;
+
+    setHervorgehobeneTheorieId(neuKachelId);
+    setOffenerTheorieScrollId(neuKachelId);
+    if (stand.aufgabeIdx !== 0 || strukturBus.stand().aufgabeIdx !== 0) {
+      strukturBus.setzeAufgabe(0);
+    }
+  }, [hatEchtesBrett, brettId, brettStand, uebungTheorie, stand.modus, stand.aufgabeIdx]);
   const uebungAufgaben = useMemo(
     () => aufgabenAusVault(vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel),
     [vaultBlaetter, brettStand, plan, hatEchtesBrett, uebungTitel],
@@ -1742,13 +2004,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         const kapIdx = lektionKapitel.findIndex((kap) => kap.kacheln.some((k) => k.id === elId));
         if (kapIdx >= 0) {
           if (kapIdx !== stand.kapitelIdx) strukturBus.setzeKapitel(kapIdx);
-          document.getElementById(`sf-kachel-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-kachel-${elId}`);
         }
       } else if (stand.modus === "uebung") {
         const thIdx = uebungTheorie.findIndex((k) => k.id === elId);
         if (thIdx >= 0) {
           if (stand.aufgabeIdx !== 0) strukturBus.setzeAufgabe(0);
-          document.getElementById(`sf-ueb-${elId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-ueb-${elId}`);
         }
       }
     };
@@ -1863,12 +2125,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }
     try {
       const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
-      const basisBlatt = komplettAufgedeckt
-        ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
-        : ziel.blatt;
-      const extraNotizen = komplettAufgedeckt
-        ? Object.values(blattNotizen).flat()
-        : (blattNotizen[ziel.id] ?? []);
+      const gesamt = key === "gesamt";
+      const basisBlatt =
+        gesamt || komplettAufgedeckt
+          ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
+          : ziel.blatt;
+      const extraNotizen =
+        gesamt || komplettAufgedeckt
+          ? Object.values(blattNotizen).flat()
+          : (blattNotizen[ziel.id] ?? []);
       const druckBlatt: Loesungsblatt = komplettAufgedeckt
         ? alleZeilenAufgedeckt(basisBlatt, extraNotizen)
         : { ...basisBlatt, notizen: [...(basisBlatt.notizen ?? []), ...extraNotizen] };
@@ -1924,12 +2189,28 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
   // Sync active vertical tile index when switching chapters or exercise columns
   useEffect(() => {
+    ignoriereScrollRef.current = false;
     if (stand.modus === "uebung" && stand.aufgabeIdx >= 1) {
       setAktKachelIdx(Math.min(uebungAufgaben.length - 1, stand.aufgabeIdx - 1));
     } else {
       setAktKachelIdx(0);
     }
   }, [stand.kapitelIdx, stand.aufgabeIdx, stand.modus, uebungAufgaben.length]);
+
+  // #1991: runs after the column-switch reset above so the newly arrived theory tile stays focused and scrolled into view.
+  useEffect(() => {
+    if (!istUebungTheorieSichtbar || !offenerTheorieScrollId) return;
+    const zielIdx = uebungTheorie.findIndex((k) => k.id === offenerTheorieScrollId);
+    if (zielIdx >= 0) setAktKachelIdx(zielIdx);
+    scrolleZuElement(`sf-ueb-${offenerTheorieScrollId}`, true);
+    setOffenerTheorieScrollId(null);
+  }, [istUebungTheorieSichtbar, offenerTheorieScrollId, uebungTheorie]);
+
+  useEffect(() => {
+    if (!hervorgehobeneTheorieId) return;
+    const t = window.setTimeout(() => setHervorgehobeneTheorieId(null), 2200);
+    return () => window.clearTimeout(t);
+  }, [hervorgehobeneTheorieId]);
 
   // Allow workflow events to jump directly to a tile, uncover a Lösungsblatt stage, or demo-circle
   useEffect(() => {
@@ -1940,7 +2221,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         const kap = lektionKapitel[Math.max(0, Math.min(lektionKapitel.length - 1, stand.kapitelIdx))];
         const k = kap?.kacheln[d.kachelIdx];
         if (k) {
-          document.getElementById(`sf-kachel-${k.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-kachel-${k.id}`, true);
         }
       }
       if (d?.demoKreis) {
@@ -1977,7 +2258,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             ? uebungTheorie[d.kachelIdx]?.id
             : uebungAufgaben[d.kachelIdx]?.id;
         if (zielId) {
-          document.getElementById(`sf-ueb-${zielId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          scrolleZuElement(`sf-ueb-${zielId}`, true);
         }
       }
       if (d?.aufgabeId && typeof d.stufe === "number") {
@@ -2066,7 +2347,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               >
                 Übung + Kurz-Theorie (Blatt 9)
               </button>
-              <button type="button" className="sf-btn" onClick={springeZuDateienPdf}>
+              <button type="button" className="sf-btn" onClick={() => geheZu("dateien")}>
                 PDF aus Dateien holen →
               </button>
             </div>
@@ -2086,13 +2367,36 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     ];
     const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
     const istLetztes = kapIdx >= lektionKapitel.length - 1;
+    const kapQuelle = quelleFuerKapitel(kapIdx, plan, brettVerlauf, brettStand);
+    const pdfSeite = pdfZustand.pdf?.seite ?? kapQuelle?.seite ?? null;
+
+    function schalteLektionPdf() {
+      if (pdfZustand.offen) {
+        pdfLeiste.schliesse();
+        return;
+      }
+      if (pdfZustand.pdf) {
+        pdfLeiste.oeffne();
+      } else if (kapQuelle?.pdf) {
+        pdfLeiste.zeige(
+          kapQuelle.pdf,
+          kapQuelle.seite ?? 1,
+          "ich",
+          kapQuelle.abschnitt ? { text: kapQuelle.abschnitt } : undefined,
+        );
+      } else if (kapQuelle?.datei) {
+        void zeigeBlockQuelle(kapQuelle);
+      } else {
+        pdfLeiste.oeffne();
+      }
+    }
 
     function springeZuKachel(idx: number) {
       const begrenzt = Math.max(0, Math.min(alleKacheln.length - 1, idx));
       setAktKachelIdx(begrenzt);
       const ziel = alleKacheln[begrenzt];
       if (ziel) {
-        document.getElementById(`sf-kachel-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        scrolleZuElement(`sf-kachel-${ziel.id}`, true);
       }
     }
 
@@ -2102,19 +2406,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         {/* Oben NUR die Spalten (1 · 2 · 3 · 4 · 5) + Werkzeuge */}
         <header className="sf-kopf">
           <div className="sf-kopf-links">
-            <span className="sf-pille">Lektion · {lektionKopfTitel}</span>
+            <span className="sf-kopf-titel" title={`Lektion · ${lektionKopfTitel}`}>
+              Lektion · {lektionKopfTitel}
+            </span>
 
             <nav className="sf-spalten-leiste" aria-label="Lektions-Spalten">
-              <button
-                type="button"
-                className="sf-mini"
-                aria-label="Vorherige Spalte"
-                title="Spalte nach links"
-                disabled={kapIdx <= 0}
-                onClick={() => wechsleKapitel(kapIdx - 1)}
-              >
-                ‹
-              </button>
               {lektionKapitel.map((k, idx) => (
                 <button
                   key={k.nr}
@@ -2127,19 +2423,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   {k.nr}
                 </button>
               ))}
-              <button
-                type="button"
-                className="sf-mini"
-                aria-label="Nächste Spalte"
-                title="Spalte nach rechts"
-                disabled={istLetztes}
-                onClick={() => wechsleKapitel(kapIdx + 1)}
-              >
-                ›
-              </button>
-              <strong className="sf-kapitel-name">
-                <Text text={kap.kurz} />
-              </strong>
             </nav>
           </div>
 
@@ -2148,13 +2431,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               type="button"
               className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
               aria-pressed={zeigenAktiv}
-              title="Zeigen-Werkzeug: Ziehe auf einer Kachel einen Kreis um eine Formel oder Stelle"
+              title="Zeigen (Einkreisen): Ziehe auf einer Kachel einen Kreis um eine Formel oder Stelle"
               onClick={() => {
                 setZeigenAktiv((v) => !v);
                 if (zeigenAktiv) setEingekreist(null);
               }}
             >
-              ◎ Zeigen (Einkreisen)
+              ◎ Zeigen
             </button>
 
             {stand.pausiert && (
@@ -2170,52 +2453,41 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
             <button
               type="button"
-              className="sf-btn primaer"
-              onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
+              className={`sf-btn${pdfZustand.offen ? " aktiv" : ""}`}
+              aria-pressed={pdfZustand.offen}
+              title={
+                pdfZustand.offen
+                  ? "Skript-PDF schließen"
+                  : pdfSeite
+                    ? `Skript-PDF auf Seite ${pdfSeite} als Overlay öffnen`
+                    : "Skript-PDF als Overlay öffnen"
+              }
+              onClick={schalteLektionPdf}
             >
-              Übersichts-Whiteboard →
+              {pdfSeite ? `Skript S. ${pdfSeite}` : "Skript"}
             </button>
 
             <button
               type="button"
               className="sf-btn"
+              onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
+            >
+              Übersichts-Whiteboard
+            </button>
+
+            {zoomMenue}
+
+            <button
+              type="button"
+              className="sf-icon-btn"
+              aria-label="Lektion schließen"
               title="Lektion schließen und zurück zum Tutor-Start"
               onClick={schliesseStruktur}
             >
-              × Lektion schließen
+              ×
             </button>
           </div>
         </header>
-
-        {/* Zentrierte Zoom-Leiste wie beim PDF-Viewer */}
-        <div className="sf-zoom-leiste" aria-label="Kachel-Zoom">
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Verkleinern"
-            disabled={zoomPct <= 75}
-            onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="sf-zoom-wert"
-            title="Auf 100 % zurücksetzen"
-            onClick={() => setZoomPct(100)}
-          >
-            {zoomPct} %
-          </button>
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Vergrößern"
-            disabled={zoomPct >= 135}
-            onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
-          >
-            +
-          </button>
-        </div>
 
         {eingekreist && (
           <div className="sf-zeigen-balken" role="status">
@@ -2231,7 +2503,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
         {/* Voller Fokus auf EINE Spalte (links), rechts am Rand vertikale Kachel-Punkte zum Kachel-für-Kachel-Weiterklicken */}
         <div className="sf-lektion-buehne">
-          <div className="sf-koerper">
+          <div
+            ref={koerperRef}
+            className="sf-koerper"
+            onWheel={beiZoomRad}
+            onScroll={() => beiKachelScroll(alleKacheln.map((k) => `sf-kachel-${k.id}`))}
+          >
             <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
               <div className="sf-kapitel-kopf">
                 <strong>
@@ -2248,145 +2525,158 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   const istAktuell = kIdx === sicherKachelIdx;
                   const mitErklaerung = zeigeKachelErklaerung(k.titel, k.erklaerung);
                   return (
-                    <article
-                      key={k.id}
-                      id={`sf-kachel-${k.id}`}
-                      className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
-                      onClick={() => {
-                        if (!zeigenAktiv) setAktKachelIdx(kIdx);
-                      }}
-                      onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
-                      onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
-                      onPointerUp={beendeEinkreisen}
-                      onPointerCancel={beendeEinkreisen}
-                    >
-                      <div className="sf-karte-kopf">
-                        <strong>
-                          <Text text={k.titel} />
-                        </strong>
-                        {k.vorlageKey === "merken" ? (
-                          <SynapseVerknuepfung
-                            inline
-                            rechtsLabel="Gehirn"
-                            verknuepft={g5Gemerk > 0}
-                            ausloeser={g5Gemerk}
-                            statusText="Im Gehirn verknüpft"
-                          />
-                        ) : null}
-                      </div>
-                      {mitErklaerung && (
-                        <p className="sf-text">
-                          <Text text={k.erklaerung} />
-                        </p>
-                      )}
-                      {k.vorlageKey === "merken" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-antwort">
-                            <strong>Kern:</strong>{" "}
-                            {hatEchtesBrett ? (
-                              <Text text={plan?.ziel || lektionTitel} />
-                            ) : (
-                              <>
-                                <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas: θ_B ≈ 56,3°, R_p = 0 %).
-                              </>
-                            )}
+                    <Fragment key={k.id}>
+                      <article
+                        id={`sf-kachel-${k.id}`}
+                        className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        onClick={() => {
+                          if (!zeigenAktiv) setAktKachelIdx(kIdx);
+                        }}
+                        onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
+                        onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
+                        onPointerUp={beendeEinkreisen}
+                        onPointerCancel={beendeEinkreisen}
+                      >
+                        <div className="sf-karte-kopf">
+                          <strong>
+                            <Text text={k.titel} />
+                          </strong>
+                          {k.vorlageKey === "merken" ? (
+                            <SynapseVerknuepfung
+                              inline
+                              rechtsLabel="Gehirn"
+                              verknuepft={g5Gemerk > 0}
+                              ausloeser={g5Gemerk}
+                              statusText="Im Gehirn verknüpft"
+                            />
+                          ) : null}
+                        </div>
+                        {mitErklaerung && (
+                          <p className="sf-text">
+                            <Text text={k.erklaerung} />
                           </p>
+                        )}
+                        {k.vorlageKey === "merken" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-antwort">
+                              <strong>Kern:</strong>{" "}
+                              {hatEchtesBrett ? (
+                                <Text text={plan?.ziel || lektionTitel} />
+                              ) : (
+                                <>
+                                  <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas: θ_B ≈ 56,3°, R_p = 0 %).
+                                </>
+                              )}
+                            </p>
+                            <div className="sf-aktionen">
+                              <button
+                                type="button"
+                                className="sf-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setG5Gemerk((n) => n + 1);
+                                }}
+                              >
+                                Im Gehirn verknüpfen
+                              </button>
+                              <button
+                                type="button"
+                                className="sf-btn primaer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setG5Gemerk((n) => n + 1);
+                                  strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx });
+                                }}
+                              >
+                                Übersichts-Whiteboard erstellen →
+                              </button>
+                            </div>
+                          </div>
+                        ) : k.vorlageKey === "lektion-starten" ? (
                           <div className="sf-aktionen">
-                            <button
-                              type="button"
-                              className="sf-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setG5Gemerk((n) => n + 1);
-                              }}
-                            >
-                              Im Gehirn verknüpfen
-                            </button>
                             <button
                               type="button"
                               className="sf-btn primaer"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setG5Gemerk((n) => n + 1);
-                                strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx });
+                                lektionFenster.oeffne({ cortex: fachLabel });
                               }}
                             >
-                              Übersichts-Whiteboard erstellen →
+                              Lektion aus Quellen erstellen …
                             </button>
+                            {brettId && (
+                              <button
+                                type="button"
+                                className="sf-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void uebungFrage(brettId, "theorie").catch(() => {});
+                                }}
+                              >
+                                Theorie beim Tutor anfordern
+                              </button>
+                            )}
                           </div>
-                        </div>
-                      ) : k.vorlageKey === "lektion-starten" ? (
-                        <div className="sf-aktionen">
-                          <button
-                            type="button"
-                            className="sf-btn primaer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              lektionFenster.oeffne({ cortex: fachLabel });
-                            }}
+                        ) : k.vorlageKey === "laden" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-muted">{k.erklaerung}</p>
+                          </div>
+                        ) : k.vorlageKey === "offen" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-muted">Wird vom Tutor erklärt — drücke Weiter oder frag rechts.</p>
+                          </div>
+                        ) : k.vorlageKey === "echt" ? (
+                          <div className="sf-kachel-box">
+                            <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} alleElemente={brettStand?.elemente ?? []} />
+                          </div>
+                        ) : hatEchtesBrett ? null : (
+                          <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                        )}
+                        {markiert && eingekreist && (
+                          <svg
+                            className="sf-zeigen-svg"
+                            viewBox="0 0 100 100"
+                            preserveAspectRatio="none"
+                            aria-hidden="true"
                           >
-                            Lektion aus Quellen erstellen …
-                          </button>
-                          {brettId && (
-                            <button
-                              type="button"
-                              className="sf-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void uebungFrage(brettId, "theorie").catch(() => {});
-                              }}
-                            >
-                              Theorie beim Tutor anfordern
-                            </button>
-                          )}
+                            <path d={pfadAusPunkten(eingekreist.punkte)} />
+                          </svg>
+                        )}
+                      </article>
+                      {zeigeInlineTafel && istAktuell && (
+                        <div className="sf-inline-tafel" data-testid="sf-inline-tafel">
+                          <HansKachelBuehne stand={kachelStand} kontext="tutor" inline />
                         </div>
-                      ) : k.vorlageKey === "laden" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-muted">{k.erklaerung}</p>
-                        </div>
-                      ) : k.vorlageKey === "offen" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-muted">Wird vom Tutor erklärt — drücke Weiter oder frag rechts.</p>
-                        </div>
-                      ) : k.vorlageKey === "echt" ? (
-                        <div className="sf-kachel-box">
-                          <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} alleElemente={brettStand?.elemente ?? []} />
-                        </div>
-                      ) : hatEchtesBrett ? null : (
-                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
                       )}
-                      {markiert && eingekreist && (
-                        <svg
-                          className="sf-zeigen-svg"
-                          viewBox="0 0 100 100"
-                          preserveAspectRatio="none"
-                          aria-hidden="true"
-                        >
-                          <path d={pfadAusPunkten(eingekreist.punkte)} />
-                        </svg>
-                      )}
-                    </article>
+                    </Fragment>
                   );
                 })}
 
                 {/* Kacheln, die von der temporären Tafel rechts unten in diese Spalte übernommen wurden */}
                 {extras.map((ex, eIdx) => {
                   const gesamtIdx = kap.kacheln.length + eIdx;
+                  const istAktuell = gesamtIdx === sicherKachelIdx;
                   return (
-                    <article
-                      key={ex.id}
-                      id={`sf-kachel-${ex.id}`}
-                      className={`sf-karte sf-karte-uebernommen${gesamtIdx === sicherKachelIdx ? " aktuell" : ""}`}
-                      onClick={() => setAktKachelIdx(gesamtIdx)}
-                    >
-                      <div className="sf-karte-kopf">
-                        <strong>
-                          <Text text={ex.titel} />
-                        </strong>
-                        <span className="sf-badge ok">{ex.quelleHinweis}</span>
-                      </div>
-                      <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
-                    </article>
+                    <Fragment key={ex.id}>
+                      <article
+                        id={`sf-kachel-${ex.id}`}
+                        className={`sf-karte sf-karte-uebernommen${istAktuell ? " aktuell" : ""}`}
+                        onClick={() => setAktKachelIdx(gesamtIdx)}
+                      >
+                        <div className="sf-karte-kopf">
+                          <strong>
+                            <Text text={ex.titel} />
+                          </strong>
+                          <span className="sf-badge ok">{ex.quelleHinweis}</span>
+                        </div>
+                        <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
+                      </article>
+                      {zeigeInlineTafel && istAktuell && (
+                        <div className="sf-inline-tafel" data-testid="sf-inline-tafel">
+                          <HansKachelBuehne stand={kachelStand} kontext="tutor" inline />
+                        </div>
+                      )}
+                    </Fragment>
                   );
                 })}
               </div>
@@ -2575,7 +2865,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   zusammenfassung: `${lektionKapitel.length} Kapitel · ins Gehirn übernehmen`,
                 });
                 schliesseStruktur();
-                springeInsGehirn();
+                geheZu("gehirn");
               }}
             >
               ✓ Abschließen → Gehirn
@@ -2814,7 +3104,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0], true)}
+              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0])}
             >
               {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
             </button>
@@ -2839,7 +3129,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   zusammenfassung: `${uebungAufgaben.length} Aufgaben · ins Gehirn übernehmen`,
                 });
                 schliesseStruktur();
-                springeInsGehirn();
+                geheZu("gehirn");
               }}
             >
               ✓ Abschließen → Gehirn
@@ -2850,8 +3140,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     );
   }
 
-  // modus === "uebung": 2 Spalten — Spalte 1 = Theorie (wie Lektion), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
-  const istTheorieSpalte = stand.aufgabeIdx === 0;
+  // modus === "uebung": Spalte 1 = Theorie (nur wenn gewählt/vorhanden), Spalte 2 = Lösungsblatt (Aufgabe 1a–2, Stufe für Stufe)
+  const istTheorieSpalte = hatTheorie && stand.aufgabeIdx === 0;
   const uebKacheln = istTheorieSpalte
     ? uebungTheorie.map((k) => ({ id: k.id, titel: k.titel, fertig: false }))
     : uebungAufgaben.map((a) => ({
@@ -2868,7 +3158,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     setAktKachelIdx(begrenzt);
     const ziel = uebKacheln[begrenzt];
     if (ziel) {
-      document.getElementById(`sf-ueb-${ziel.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrolleZuElement(`sf-ueb-${ziel.id}`, true);
     }
   }
 
@@ -2881,55 +3171,34 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   return (
     <section className="sf-seite sf-spalte" data-testid="struktur-flaeche" data-modus="uebung" aria-label="Strukturierte Übung">
       {hatEchtesBrett && <ProbeLaeufer beiAntwort={() => ladeRef.current?.()} />}
-      {/* Oben genau die 2 Spalten (1 · Theorie · 2 · Lösungsblatt) + Werkzeuge wie in der Lektion */}
+      {/* Oben die Spalten (1 · Theorie nur wenn gewählt/vorhanden + Lösungsblatt) + Werkzeuge wie in der Lektion */}
       <header className="sf-kopf">
         <div className="sf-kopf-links">
-          <span className="sf-pille">Übung · {uebungKopfTitel}</span>
+          <span className="sf-kopf-titel" title={`Übung · ${uebungKopfTitel}`}>
+            Übung · {uebungKopfTitel}
+          </span>
 
           <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Vorherige Spalte"
-              title="Spalte nach links (Theorie)"
-              disabled={istTheorieSpalte}
-              onClick={() => strukturBus.setzeAufgabe(0)}
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
-              aria-current={istTheorieSpalte ? "step" : undefined}
-              title="Spalte 1: Theorie (wie in der Lektion)"
-              onClick={() => strukturBus.setzeAufgabe(0)}
-            >
-              1 · Theorie
-            </button>
+            {hatTheorie && (
+              <button
+                type="button"
+                className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
+                aria-current={istTheorieSpalte ? "step" : undefined}
+                title="Spalte 1: Theorie (wie in der Lektion)"
+                onClick={() => strukturBus.setzeAufgabe(0)}
+              >
+                1 · Theorie
+              </button>
+            )}
             <button
               type="button"
               className={`sf-tab${!istTheorieSpalte ? " aktiv" : ""}`}
               aria-current={!istTheorieSpalte ? "step" : undefined}
-              title={`Spalte 2: Lösungsblatt (${aufgabeKurzListe} — Stufe für Stufe)`}
+              title={`Spalte ${hatTheorie ? "2" : "1"}: Lösungsblatt (${aufgabeKurzListe} — Stufe für Stufe)`}
               onClick={() => strukturBus.setzeAufgabe(1)}
             >
-              2 · Lösungsblatt
+              {hatTheorie ? "2 · Lösungsblatt" : "Lösungsblatt"}
             </button>
-            <button
-              type="button"
-              className="sf-mini"
-              aria-label="Nächste Spalte"
-              title="Spalte nach rechts (Lösungsblatt)"
-              disabled={!istTheorieSpalte}
-              onClick={() => strukturBus.setzeAufgabe(1)}
-            >
-              ›
-            </button>
-            <strong className="sf-kapitel-name">
-              {istTheorieSpalte
-                ? `1 · Theorie (${uebungTheorie.length} ${uebungTheorie.length === 1 ? "Kachel" : "Kacheln"})`
-                : `2 · Lösungsblatt (${aufgabeKurzListe})`}
-            </strong>
           </nav>
         </div>
 
@@ -2938,13 +3207,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             type="button"
             className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
             aria-pressed={zeigenAktiv}
-            title="Zeigen-Werkzeug: Ziehe auf einer Kachel oder Lösung einen Kreis um eine Formel"
+            title="Zeigen (Einkreisen): Ziehe auf einer Kachel oder Lösung einen Kreis um eine Formel"
             onClick={() => {
               setZeigenAktiv((v) => !v);
               if (zeigenAktiv) setEingekreist(null);
             }}
           >
-            ◎ Zeigen (Einkreisen)
+            ◎ Zeigen
           </button>
 
           <button
@@ -2958,52 +3227,26 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
           <button
             type="button"
-            className="sf-btn primaer"
+            className="sf-btn"
             title="Öffnet erst das Übungs-Whiteboard (fertige Datei, Übergänge, Merken-Kacheln & Notizen) vor dem Gehirn"
             onClick={() => strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: stand.aufgabeIdx })}
           >
-            Übersichts-Whiteboard →
+            Übersichts-Whiteboard
           </button>
+
+          {zoomMenue}
 
           <button
             type="button"
-            className="sf-btn"
+            className="sf-icon-btn"
+            aria-label="Übung schließen"
+            title="Übung schließen und zurück zum Tutor-Start"
             onClick={schliesseStruktur}
           >
-            × Übung schließen
+            ×
           </button>
         </div>
       </header>
-
-      {/* Zentrierte Zoom-Leiste wie in der Lektion */}
-      <div className="sf-zoom-leiste" aria-label="Übungs-Zoom">
-        <button
-          type="button"
-          className="sf-mini"
-          aria-label="Verkleinern"
-          disabled={zoomPct <= 75}
-          onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="sf-zoom-wert"
-          title="Auf 100 % zurücksetzen"
-          onClick={() => setZoomPct(100)}
-        >
-          {zoomPct} %
-        </button>
-        <button
-          type="button"
-          className="sf-mini"
-          aria-label="Vergrößern"
-          disabled={zoomPct >= 135}
-          onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
-        >
-          +
-        </button>
-      </div>
 
       {eingekreist && (
         <div className="sf-zeigen-balken" role="status">
@@ -3040,9 +3283,23 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         </div>
       )}
 
+      {weiterFehler && (
+        <div className="sf-zeigen-balken" role="alert">
+          <span>{weiterFehler}</span>
+          <button type="button" className="sf-mini" onClick={() => setWeiterFehler(null)} aria-label="Fehlermeldung schließen">
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Voller Fokus auf die aktive Spalte + vertikale Punkte-Leiste am rechten Rand */}
       <div className="sf-lektion-buehne">
-        <div className="sf-koerper">
+        <div
+          ref={koerperRef}
+          className="sf-koerper"
+          onWheel={beiZoomRad}
+          onScroll={() => beiKachelScroll(uebKacheln.map((k) => `sf-ueb-${k.id}`))}
+        >
           <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
             {istTheorieSpalte ? (
               <>
@@ -3057,11 +3314,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   {uebungTheorie.map((k, kIdx) => {
                     const markiert = eingekreist?.kachelId === k.id;
                     const istAktuell = kIdx === sicherUebIdx;
+                    const istHervorgehoben = hervorgehobeneTheorieId === k.id;
                     return (
                       <article
                         key={k.id}
                         id={`sf-ueb-${k.id}`}
-                        className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        className={`sf-karte${istAktuell ? " aktuell" : ""}${istHervorgehoben ? " hervorgehoben" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
                         onClick={() => {
                           if (!zeigenAktiv) setAktKachelIdx(kIdx);
                         }}
@@ -3135,10 +3393,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               <>
                 <div className="sf-kapitel-kopf">
                   <strong>
-                    Spalte 2 · Lösungsblatt ({aufgabeSpanne ? `Aufgabe ${aufgabeSpanne} · ` : ""}öffnet sich Stufe für Stufe)
+                    {hatTheorie ? "Spalte 2 · Lösungsblatt" : "Lösungsblatt"} ({aufgabeSpanne ? `Aufgabe ${aufgabeSpanne} · ` : ""}öffnet sich Stufe für Stufe)
                   </strong>
                   <span className="sf-meta">
-                    Spalte 2 / 2 · {uebungAufgaben[sicherUebIdx]?.kurz ?? uebungTitel} ({sicherUebIdx + 1} /{" "}
+                    {hatTheorie ? "Spalte 2 / 2 · " : ""}{uebungAufgaben[sicherUebIdx]?.kurz ?? uebungTitel} ({sicherUebIdx + 1} /{" "}
                     {uebungAufgaben.length})
                   </span>
                 </div>
@@ -3157,6 +3415,19 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                     const markiert = eingekreist?.kachelId === aufg.id;
                     const istAktuell = aIdx === sicherUebIdx;
                     const komplettOffen = naechste === null;
+                    const deckeNaechsteAuf = () => {
+                      if (aufg.vaultBlattId) {
+                        // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
+                        void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
+                          .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
+                          .catch(() => {});
+                        return;
+                      }
+                      if (!naechste) return;
+                      // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
+                      const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
+                      setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
+                    };
 
                     return (
                       <article
@@ -3215,6 +3486,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                           oeffne={(skript) =>
                             setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
                           }
+                          onAufdecken={deckeNaechsteAuf}
                           notiz={{
                             neu: (zeile, text) => speichereNotizNeu(aufg, zeile, text),
                             aendern: (notizId, text) => speichereNotizAendern(aufg, notizId, text),
@@ -3283,7 +3555,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 if (brettId) {
                                   void uebungFrage(brettId, "theorie").catch(() => {});
                                 }
-                                strukturBus.setzeAufgabe(0);
+                                if (hatTheorie) strukturBus.setzeAufgabe(0);
                               }}
                             >
                               Theorie
@@ -3326,16 +3598,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               title="Deckt die nächste Stufe der Lösung auf (Ansatz → Zwischenschritt → Ergebnis)"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (aufg.vaultBlattId) {
-                                  // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
-                                  void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
-                                    .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
-                                    .catch(() => {});
-                                  return;
-                                }
-                                // Without a Vault sheet this reveals locally only: planWeiter would advance the real plan past this task.
-                                const naechsteStufe = naechste.schicht ? SCHICHT_STUFE[naechste.schicht] : stufe + 1;
-                                setOffeneStufen((p) => ({ ...p, [aufg.id]: Math.max(stufe + 1, naechsteStufe) }));
+                                deckeNaechsteAuf();
                               }}
                             >
                               Nächste Stufe aufdecken ({SCHICHT_LABEL[naechste.schicht ?? "zwischen"]})
@@ -3385,13 +3648,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 </div>
 
                 <div className="sf-kapitel-fuss">
-                  <button
-                    type="button"
-                    className="sf-btn"
-                    onClick={() => strukturBus.setzeAufgabe(0)}
-                  >
-                    ← 1 · Theorie
-                  </button>
+                  {hatTheorie && (
+                    <button
+                      type="button"
+                      className="sf-btn"
+                      onClick={() => strukturBus.setzeAufgabe(0)}
+                    >
+                      ← 1 · Theorie
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="sf-btn primaer"

@@ -51,9 +51,12 @@ export interface OffeneMessung {
 }
 
 const MAX_PUNKT_ZEICHEN = 56;
+// Raw LaTeX delimiters or commands must never be truncated or shown unrendered in the plain-text status banner (#2022).
+const HAT_LATEX = /[$\\]/;
 
-function kurzLabel(text: string): string {
+function saubererTitel(text: string): string | null {
   const sauber = text.trim().replace(/[?:!.,;]+$/, "");
+  if (!sauber || HAT_LATEX.test(sauber)) return null;
   if (sauber.length <= MAX_PUNKT_ZEICHEN) return sauber;
   return `${sauber.slice(0, MAX_PUNKT_ZEICHEN - 1).trimEnd()}…`;
 }
@@ -69,33 +72,48 @@ function verbinde(namen: string[]): string {
   return rest > 0 ? `${basis} (+${rest} weitere)` : basis;
 }
 
-/**
- * UG1828: short, concrete summary of what Messen took over from the learner's answers so they see
- * immediately how their answers shape the lesson (e.g. „Übernommen: Feldoperator & Kommutator zuerst erklären.“).
- */
-export function messenZusammenfassung(messung: Messung, ergebnis: MessErgebnis): string {
-  const frageTitel = (id: string) => {
-    const q = messung.fragen.find((f) => f.id === id);
-    return q ? kurzLabel(q.frage) : "";
-  };
-  const fehlt = ergebnis.fehlt.length
-    ? ergebnis.fehlt.map((k) => k.titel)
-    : ergebnis.fragen.filter((f) => !f.richtig).map((f) => frageTitel(f.frage));
-  const sitzt = ergebnis.sitzt.length
-    ? ergebnis.sitzt.map((k) => k.titel)
-    : ergebnis.fragen.filter((f) => f.richtig).map((f) => frageTitel(f.frage));
-  const fehltText = verbinde(fehlt);
-  const sitztText = verbinde(sitzt);
-  if (fehltText && sitztText) {
-    return `Übernommen: ${fehltText} zuerst erklären; ${sitztText} kürzer.`;
+function zaehlZusammenfassung(fehltZahl: number, sitztZahl: number): string {
+  const fehlt = fehltZahl === 1 ? "1 Thema wird" : `${fehltZahl} Themen werden`;
+  const sitztKurz = sitztZahl === 1 ? "1 Thema" : `${sitztZahl} Themen`;
+  if (fehltZahl > 0 && sitztZahl > 0) {
+    return `Vorwissen übernommen: ${fehlt} zuerst erklärt, ${sitztKurz} kürzer.`;
   }
-  if (fehltText) {
-    return `Übernommen: ${fehltText} zuerst erklären.`;
+  if (fehltZahl > 0) {
+    return `Vorwissen übernommen: ${fehlt} zuerst erklärt.`;
   }
-  if (sitztText) {
-    return `Übernommen: ${sitztText} sitzt – wird kürzer gehalten.`;
+  if (sitztZahl > 0) {
+    return `Vorwissen übernommen: ${sitztZahl === 1 ? "1 Thema sitzt" : `${sitztZahl} Themen sitzen`} – wird kürzer gehalten.`;
   }
   return "Übernommen: Antworten fließen in die Lektion ein.";
+}
+
+/**
+ * UG1828 / #2022: short, concrete plain-text summary of what Messen took over from the learner's
+ * answers (clean concept titles when available, otherwise clean topic counts — never raw LaTeX question text).
+ */
+export function messenZusammenfassung(_messung: Messung, ergebnis: MessErgebnis): string {
+  const fehltNamen = ergebnis.fehlt.map((k) => saubererTitel(k.titel));
+  const sitztNamen = ergebnis.sitzt.map((k) => saubererTitel(k.titel));
+  const alleNamenSauber =
+    (ergebnis.fehlt.length > 0 || ergebnis.sitzt.length > 0) &&
+    fehltNamen.every((n): n is string => n !== null) &&
+    sitztNamen.every((n): n is string => n !== null);
+  if (alleNamenSauber) {
+    const fehltText = verbinde(fehltNamen);
+    const sitztText = verbinde(sitztNamen);
+    if (fehltText && sitztText) {
+      return `Übernommen: ${fehltText} zuerst erklären; ${sitztText} kürzer.`;
+    }
+    if (fehltText) {
+      return `Übernommen: ${fehltText} zuerst erklären.`;
+    }
+    if (sitztText) {
+      return `Übernommen: ${sitztText} sitzt – wird kürzer gehalten.`;
+    }
+  }
+  const fehltZahl = ergebnis.fehlt.length || ergebnis.fragen.filter((f) => !f.richtig).length;
+  const sitztZahl = ergebnis.sitzt.length || ergebnis.fragen.filter((f) => f.richtig).length;
+  return zaehlZusammenfassung(fehltZahl, sitztZahl);
 }
 
 let offene: OffeneMessung[] = [];

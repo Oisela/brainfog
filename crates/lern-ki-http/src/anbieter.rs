@@ -155,14 +155,14 @@ impl<T: Transport + Sync> Anbieter for T {
 /// its reservation with what streamed so far instead of leaving the worst case open (audit 0.6, 4).
 // shortcut: reasoning and tool input stream without text and count as nothing here; read the
 // provider's bill if the budget must be exact.
-struct Offen<'a> {
-    vault: &'a Vault,
+pub(crate) struct Offen<'a> {
+    pub(crate) vault: &'a Vault,
     /// Taken once the call ended; then [`abrechnen`] closes it.
-    reserviert: Option<Id>,
+    pub(crate) reserviert: Option<Id>,
     /// Input as estimated for the reservation.
-    aufruf: Aufruf,
+    pub(crate) aufruf: Aufruf,
     /// Bytes of text streamed so far, about four to a token.
-    gestreamt: u64,
+    pub(crate) gestreamt: u64,
 }
 
 impl Drop for Offen<'_> {

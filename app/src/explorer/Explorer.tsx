@@ -17,6 +17,7 @@ import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./a
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
+import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
 import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
@@ -142,7 +143,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
   }, [auf, offen, hier]);
 
+  const ladeNr = useRef(0);
+  const lebt = useRef(true);
+
+  useEffect(() => {
+    lebt.current = true;
+    return () => {
+      lebt.current = false;
+    };
+  }, []);
+
   const laden = useCallback(async () => {
+    const nr = ++ladeNr.current;
     setFehler(null);
     try {
       // Vaults set up on another device only have no folder here.
@@ -151,6 +163,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         Promise.all(v.map((d) => api.baum(d.id))),
         Promise.all(v.map((d) => api.vorschlaege(d.id))),
       ]);
+      if (!lebt.current || nr !== ladeNr.current) return;
       const neuBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
       setBaeume(neuBaeume);
       setVorschlaege(p.flat());
@@ -163,7 +176,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         return frisch ? { vault: o.vault, datei: frisch } : null;
       });
     } catch (e) {
-      setFehler(String(e));
+      if (lebt.current && nr === ladeNr.current) setFehler(String(e));
     }
   }, [api]);
 
@@ -727,8 +740,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).
     const kurz = art === "pdf";
     const cortex = datei.cortex && baeume[vault]?.cortex.includes(datei.cortex) ? datei.cortex : null;
-    const erlaubt = Boolean(datei.cortex) || kurz;
-    // At the open file (VR1821, #1879): PDFs also allow Lektion/Übung without a Cortex (`cortex: null`), matching the context menu.
+    const erlaubt = Boolean(datei.cortex) || kurz || istVisionBildEndung(art);
+    // At the open file (VR1821, #1879, #2013): PDFs and Vision images also allow Lektion/Übung without a Cortex (`cortex: null`), matching the context menu.
     const lektion = erlaubt && (
       <button
         type="button"
@@ -830,6 +843,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           onUmbenennen={(name) => verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitMd(name)))}
         />
       );
+    }
+    if (istBildEndung(art)) {
+      return <BildDatei key={datei.kennung} api={api} vault={vault} datei={datei} kopf={kopf} />;
     }
     return <p className="gedaempft explorer-leer">{t("Diese Art Datei kann die App noch nicht zeigen.", "This file type cannot be displayed yet.")}</p>;
   }

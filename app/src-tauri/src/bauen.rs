@@ -28,10 +28,28 @@ pub struct BauFehler {
     pub satz: String,
 }
 
-/// The boards a loop of builds runs on, each with the way to cut it off.
+struct BauLauf {
+    stopp: watch::Sender<()>,
+    #[cfg(feature = "abo-motor")]
+    abo: std::sync::Arc<crate::abo_motor::AboState>,
+}
+
+/// The boards a loop of builds runs on, each with its own way to cut it off.
 #[derive(Default)]
 pub struct BauState {
-    laeuft: Mutex<HashMap<String, watch::Sender<()>>>,
+    laeuft: Mutex<HashMap<String, BauLauf>>,
+}
+
+impl BauState {
+    /// Stops all running tile builds (e.g. on vault switch, restore, or exit).
+    pub fn alle_abbrechen(&self) {
+        let l = self.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+        for eintrag in l.values() {
+            eintrag.stopp.send_replace(());
+            #[cfg(feature = "abo-motor")]
+            eintrag.abo.abbrechen();
+        }
+    }
 }
 
 /// Starts the builds of `brett` if orders wait and no loop runs on it. Safe to call after every
@@ -43,18 +61,35 @@ pub fn anstossen(app: &AppHandle, vault: &Vault, brett: &str) {
     }
     let state = app.state::<BauState>();
     let (tx, rx) = watch::channel(());
+    #[cfg(feature = "abo-motor")]
+    let abo = std::sync::Arc::new(crate::abo_motor::AboState::default());
     {
         let mut l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
         if l.contains_key(brett) {
             return;
         }
-        l.insert(brett.to_string(), tx);
+        l.insert(
+            brett.to_string(),
+            BauLauf {
+                stopp: tx,
+                #[cfg(feature = "abo-motor")]
+                abo: std::sync::Arc::clone(&abo),
+            },
+        );
     }
     let (app, vault, brett) = (app.clone(), vault.clone(), brett.to_string());
     tauri::async_runtime::spawn(async move {
         let mut rx = rx;
         loop {
-            lauf(&app, &vault, &brett, &mut rx).await;
+            lauf(
+                &app,
+                &vault,
+                &brett,
+                &mut rx,
+                #[cfg(feature = "abo-motor")]
+                std::sync::Arc::clone(&abo),
+            )
+            .await;
             let state = app.state::<BauState>();
             let mut l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
             // An order that came in while the loop ended starts another round, not a lost one.
@@ -68,7 +103,13 @@ pub fn anstossen(app: &AppHandle, vault: &Vault, brett: &str) {
     });
 }
 
-async fn lauf(app: &AppHandle, vault: &Vault, brett: &str, rx: &mut watch::Receiver<()>) {
+async fn lauf(
+    app: &AppHandle,
+    vault: &Vault,
+    brett: &str,
+    rx: &mut watch::Receiver<()>,
+    #[cfg(feature = "abo-motor")] abo: std::sync::Arc<crate::abo_motor::AboState>,
+) {
     let mut zeilen = Vec::new();
     let mut hoere = |z: &str| zeilen.push(z.to_string());
     let mut geaendert = || {
@@ -81,10 +122,21 @@ async fn lauf(app: &AppHandle, vault: &Vault, brett: &str, rx: &mut watch::Recei
         |_b: Bau, text: String| {
             let (app, vault) = (app.clone(), vault.clone());
             let brett = brett.to_string();
+            #[cfg(feature = "abo-motor")]
+            let abo = std::sync::Arc::clone(&abo);
             // The cut-off of the loop drops this future (`select!`): its own receiver stays quiet.
             async move {
                 let (_tx, mut still) = watch::channel(());
-                crate::tutor_frei::runde_bauen(&app, vault, &brett, text, &mut still).await
+                crate::tutor_frei::runde_bauen(
+                    &app,
+                    vault,
+                    &brett,
+                    text,
+                    &mut still,
+                    #[cfg(feature = "abo-motor")]
+                    abo,
+                )
+                .await
             }
         },
         &mut hoere,
@@ -112,19 +164,13 @@ async fn lauf(app: &AppHandle, vault: &Vault, brett: &str, rx: &mut watch::Recei
 /// „Abbrechen“ at a placeholder: the build that runs and the ones that wait end, their
 /// placeholders go. Where a build runs on the subscription its `claude` ends too.
 #[tauri::command]
-pub fn bau_abbrechen(
-    app: AppHandle,
-    state: State<'_, BauState>,
-    brett: String,
-) -> Result<(), String> {
+pub fn bau_abbrechen(state: State<'_, BauState>, brett: String) -> Result<(), String> {
     let l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(tx) = l.get(&brett) {
-        tx.send_replace(());
+    if let Some(eintrag) = l.get(&brett) {
+        eintrag.stopp.send_replace(());
+        #[cfg(feature = "abo-motor")]
+        eintrag.abo.abbrechen();
     }
-    #[cfg(feature = "abo-motor")]
-    app.state::<crate::tutor::TutorState>().bau_abo.abbrechen();
-    #[cfg(not(feature = "abo-motor"))]
-    let _ = app;
     Ok(())
 }
 
@@ -137,4 +183,43 @@ pub fn bau_offen(state: State<'_, AppState>, brett: String) -> Result<Vec<Bau>, 
         Local::now().fixed_offset(),
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abbruch_eines_bretts_laesst_andere_bretter_unberuehrt() {
+        let state = BauState::default();
+        let (tx_a, rx_a) = watch::channel(());
+        let (tx_b, rx_b) = watch::channel(());
+        {
+            let mut l = state.laeuft.lock().unwrap();
+            l.insert(
+                "brett-a".into(),
+                BauLauf {
+                    stopp: tx_a,
+                    #[cfg(feature = "abo-motor")]
+                    abo: Default::default(),
+                },
+            );
+            l.insert(
+                "brett-b".into(),
+                BauLauf {
+                    stopp: tx_b,
+                    #[cfg(feature = "abo-motor")]
+                    abo: Default::default(),
+                },
+            );
+        }
+        {
+            let l = state.laeuft.lock().unwrap();
+            l.get("brett-a").unwrap().stopp.send_replace(());
+        }
+        assert!(rx_a.has_changed().unwrap());
+        assert!(!rx_b.has_changed().unwrap());
+        state.alle_abbrechen();
+        assert!(rx_b.has_changed().unwrap());
+    }
 }

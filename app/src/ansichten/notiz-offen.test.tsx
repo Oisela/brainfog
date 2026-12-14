@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NotizGeschrieben, NotizStand } from "../api";
-import { allesSpeichern, SCHLIESSEN_WARTEN_MS } from "./notiz-offen";
+import { allesSpeichern, notizOeffnen, offenesSchreiben, SCHLIESSEN_WARTEN_MS } from "./notiz-offen";
 import { ThemaNotiz } from "./ThemaNotiz";
 
 const fenster = vi.hoisted(() => ({
@@ -206,5 +206,34 @@ describe("closing and opening a note quickly", () => {
     expect(laden).toHaveBeenCalledWith("T-ZWEI");
     antworten[0]();
     await allesSpeichern();
+  });
+
+  it("runs a second close write only after the first finishes and clears a rejected write", async () => {
+    const ablauf: string[] = [];
+    let ersteFertig!: () => void;
+    const zu1 = notizOeffnen("T-SEQ", {
+      sofort: () =>
+        new Promise<void>((ok) => {
+          ablauf.push("start1");
+          ersteFertig = () => {
+            ablauf.push("ende1");
+            ok();
+          };
+        }),
+    });
+    const zu2 = notizOeffnen("T-SEQ", {
+      sofort: async () => {
+        ablauf.push("start2");
+        throw new Error("kaputt");
+      },
+    });
+    zu1();
+    zu2();
+    await Promise.resolve();
+    expect(ablauf).toEqual(["start1"]);
+    ersteFertig();
+    await offenesSchreiben("T-SEQ");
+    expect(ablauf).toEqual(["start1", "ende1", "start2"]);
+    await expect(offenesSchreiben("T-SEQ")).resolves.toBeUndefined();
   });
 });

@@ -196,7 +196,32 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
-  it("shows „War geraten / Unsicher“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
+  it("keeps typed Feynman text when hidden via Später and reopened", () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01SPAET", MESSUNG);
+      messen.zeige(a, true);
+    });
+    const feynmanTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Feynman"),
+    )!;
+    act(() => feynmanTab.click());
+    const feld = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Meine Erklärung");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const spaeterBtn = fenster()!.querySelector<HTMLButtonElement>('button[aria-label="Später"]')!;
+    act(() => spaeterBtn.click());
+    expect(fenster()).toBeNull();
+    act(() => messen.zeige(a, true));
+    expect(fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!.value).toBe("Meine Erklärung");
+    act(() => messen.weg(a));
+  });
+
+  it("shows „War geschätzt / Bauchgefühl“ on right MC pick, toggles UI state to unsicher, and sends geraten: true", async () => {
     let a = "";
     act(() => {
       a = lektionFenster.oeffne({});
@@ -208,10 +233,10 @@ describe("Messen (NO7)", () => {
     const radios = () => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]");
     const unsicherKnopf = () =>
       [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        b.textContent?.includes("War geraten / Unsicher"),
+        b.textContent?.includes("War geschätzt / Bauchgefühl"),
       ) ?? null;
 
-    // Wrong option: no "War geraten / Unsicher" button.
+    // Wrong option: no "War geschätzt / Bauchgefühl" button.
     act(() => radios()[0].click());
     expect(unsicherKnopf()).toBeNull();
     expect(fenster()!.querySelector(".messen-mc-hinweis.falsch")).not.toBeNull();
@@ -247,6 +272,42 @@ describe("Messen (NO7)", () => {
     act(() => messen.weg(a));
   });
 
+  it("offers „Weiß ich nicht“ directly on MC questions without guessing and submits einschaetzung: fehlt", async () => {
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01WEISS", MESSUNG);
+      messen.zeige(a, true);
+    });
+    expect(fenster()).not.toBeNull();
+    expect(knopf("Abgeben").disabled).toBe(true);
+
+    const weissNichtLabel = [...fenster()!.querySelectorAll<HTMLLabelElement>(".messen-option")].find((el) =>
+      el.textContent?.includes("Weiß ich nicht"),
+    )!;
+    expect(weissNichtLabel).not.toBeUndefined();
+    const weissNichtInput = weissNichtLabel.querySelector<HTMLInputElement>("input")!;
+
+    // Selecting "Weiß ich nicht" directly (no prior MC choice) unlocks "Abgeben" and shows feedback.
+    act(() => weissNichtInput.click());
+    expect(weissNichtInput.checked).toBe(true);
+    expect(knopf("Abgeben").disabled).toBe(false);
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")).not.toBeNull();
+    expect(fenster()!.querySelector(".messen-mc-hinweis.unsicher")?.textContent).toContain("wird mit erklärt");
+
+    const ergebnis = { fragen: [{ frage: "aufgabe:L#s-1", richtig: false, loesung: "Hinter der Linse." }], fehlt: [], sitzt: [] };
+    invoke.mockImplementation((befehl: string) => (befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {})));
+    await act(async () => knopf("Abgeben").click());
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_abgeben", {
+      id: "01WEISS",
+      thema: "01THEMA",
+      antworten: [{ frage: "aufgabe:L#s-1", einschaetzung: "fehlt" }],
+    });
+    expect(fenster()).toBeNull();
+    act(() => messen.weg(a));
+  });
+
   it("UG1828: formats and surfaces what Messen took over for the lesson right after submitting", async () => {
     expect(
       messenZusammenfassung(MESSUNG, {
@@ -271,7 +332,7 @@ describe("Messen (NO7)", () => {
         fehlt: [],
         sitzt: [],
       }),
-    ).toBe("Übernommen: Wo entsteht das Bild zuerst erklären.");
+    ).toBe("Vorwissen übernommen: 1 Thema wird zuerst erklärt.");
 
     let a = "";
     act(() => {
@@ -301,5 +362,110 @@ describe("Messen (NO7)", () => {
     );
     act(() => messen.weg(a));
     expect(messen.zusammenfassung(a)).toBeNull();
+  });
+
+  it("#2022: never puts truncated raw LaTeX question text into the status banner summary", async () => {
+    const latexMessung: Messung = {
+      thema: { id: "01OPT", titel: "Wellenoptik" },
+      luecken: true,
+      fragen: [
+        {
+          id: "q1",
+          knoten: [],
+          frage: "Warum fällt die Amplitude einer Kugelwelle $e^{ikR}/R$ mit $1/R$ ab?",
+          optionen: [{ index: 0, text: "Energieerhaltung" }, { index: 1, text: "Dämpfung" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "Energieerhaltung",
+        },
+        {
+          id: "q2",
+          knoten: [],
+          frage: "Wie lautet die Näherung erster Ordnung von $R=\\sqrt{z^2+\\rho^2}$ für $\\rho \\ll z$?",
+          optionen: [{ index: 0, text: "z + rho^2/(2z)" }, { index: 1, text: "z" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "z + rho^2/(2z)",
+        },
+        {
+          id: "q3",
+          knoten: [],
+          frage: "Welche Gleichung erfüllt die räumliche Amplitude $E(\\vec{r})$ einer monochromatischen Welle?",
+          optionen: [{ index: 0, text: "Helmholtz-Gleichung" }, { index: 1, text: "Diffusionsgleichung" }],
+          richtig: [0],
+          eingabe: false,
+          antwort: "Helmholtz-Gleichung",
+        },
+      ],
+    };
+
+    const dreiFehlen = messenZusammenfassung(latexMessung, {
+      fragen: [
+        { frage: "q1", richtig: false, loesung: "Energieerhaltung" },
+        { frage: "q2", richtig: false, loesung: "z + rho^2/(2z)" },
+        { frage: "q3", richtig: false, loesung: "Helmholtz-Gleichung" },
+      ],
+      fehlt: [],
+      sitzt: [],
+    });
+    expect(dreiFehlen).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
+    expect(dreiFehlen).not.toContain("$");
+    expect(dreiFehlen).not.toContain("\\");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [
+          { frage: "q1", richtig: false, loesung: "A" },
+          { frage: "q2", richtig: false, loesung: "B" },
+          { frage: "q3", richtig: true, loesung: "C" },
+        ],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 2 Themen werden zuerst erklärt, 1 Thema kürzer.");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [{ frage: "q1", richtig: true, loesung: "A" }],
+        fehlt: [],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 1 Thema sitzt – wird kürzer gehalten.");
+
+    expect(
+      messenZusammenfassung(latexMessung, {
+        fragen: [],
+        fehlt: [{ id: "k1", titel: "Kugelwelle $e^{ikR}/R$" }],
+        sitzt: [],
+      }),
+    ).toBe("Vorwissen übernommen: 1 Thema wird zuerst erklärt.");
+
+    // End-to-end check in the Statusleiste popup banner.
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01LATEX", latexMessung);
+      messen.zeige(a, true);
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, a);
+    });
+    const ergebnis = {
+      fragen: [
+        { frage: "q1", richtig: false, loesung: "Energieerhaltung" },
+        { frage: "q2", richtig: false, loesung: "z + rho^2/(2z)" },
+        { frage: "q3", richtig: false, loesung: "Helmholtz-Gleichung" },
+      ],
+      fehlt: [],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {}),
+    );
+    await act(async () => void (await messen.abgeben(a, [{ frage: "q1", gewaehlt: [1] }])));
+    act(() => marke().click());
+    const banner = document.body.querySelector(".kopf-plan-messen")?.textContent ?? "";
+    expect(banner).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
+    expect(banner).not.toContain("$");
+    act(() => messen.weg(a));
   });
 });

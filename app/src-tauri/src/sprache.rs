@@ -229,6 +229,7 @@ struct ScribeDiktat {
 
 #[cfg(feature = "sprache")]
 enum LaufendeAufnahme {
+    Startet,
     Lokal(Box<dyn Aufnahme>),
     Scribe(ScribeDiktat),
 }
@@ -398,11 +399,20 @@ fn starte_scribe_diktat(
 }
 
 #[cfg(feature = "sprache")]
+type FeedbackErkenner = Option<(
+    modell::ModellVariante,
+    PathBuf,
+    Box<dyn lern_sprache::Erkenner + Send>,
+)>;
+
+#[cfg(feature = "sprache")]
 pub struct SpracheState {
     pub(crate) mikrofon: Box<dyn Mikrofon>,
     laufend: Mutex<Option<LaufendeAufnahme>>,
     /// The voice feedback (SF1), a stream of its own beside dictation and the live mode.
     feedback: Mutex<Option<Box<dyn Aufnahme>>>,
+    /// Reused across voice-feedback cuts so the local model is not reloaded from disk on every cut.
+    feedback_erkenner: Arc<Mutex<FeedbackErkenner>>,
     /// Set while the model is being fetched; storing `true` in it cancels that.
     laden: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -414,6 +424,7 @@ impl SpracheState {
             mikrofon: Box::new(mikrofon),
             laufend: Mutex::new(None),
             feedback: Mutex::new(None),
+            feedback_erkenner: Arc::new(Mutex::new(None)),
             laden: Mutex::new(None),
         }
     }
@@ -459,6 +470,7 @@ pub fn starten(
 async fn aufnahme_beenden(state: &SpracheState) -> Result<ScribeDiktatEnde, String> {
     let laufend = sperre(&state.laufend).take().ok_or(KEINE_AUFNAHME)?;
     match laufend {
+        LaufendeAufnahme::Startet => Err(KEINE_AUFNAHME.to_string()),
         LaufendeAufnahme::Lokal(a) => {
             let a = a.beende();
             Ok(ScribeDiktatEnde::LokalRueckfall {
@@ -558,14 +570,45 @@ pub fn feedback_beenden(state: &SpracheState) -> Result<Vec<f32>, String> {
 
 /// Silence is no error here: a minute of clicking without a word is normal.
 #[cfg(feature = "sprache")]
-async fn feedback_text(app: &tauri::AppHandle, pcm: Vec<f32>) -> Result<String, String> {
+async fn feedback_text(
+    app: &tauri::AppHandle,
+    cache: Arc<Mutex<FeedbackErkenner>>,
+    pcm: Vec<f32>,
+    freigeben: bool,
+) -> Result<String, String> {
     if pcm.is_empty() {
+        if freigeben {
+            *sperre(&cache) = None;
+        }
         return Ok(String::new());
     }
-    let (variante, ordner) = aktives_modell(app)?;
+    let (variante, ordner) = match aktives_modell(app) {
+        Ok(m) => m,
+        Err(e) => {
+            if freigeben {
+                *sperre(&cache) = None;
+            }
+            return Err(e);
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
-        aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
+        let mut slot = sperre(&cache);
+        let neu_laden = !matches!(slot.as_ref(), Some((v, o, _)) if *v == variante && *o == ordner);
+        if neu_laden {
+            *slot = Some((
+                variante,
+                ordner.clone(),
+                lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?,
+            ));
+        }
+        let ergebnis = {
+            let (_, _, erkenner) = slot.as_mut().expect("recognizer just loaded");
+            aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
+        };
+        if freigeben {
+            *slot = None;
+        }
+        ergebnis
     })
     .await
     .map_err(|e| e.to_string())?
@@ -595,7 +638,7 @@ pub async fn sprachfeedback_schnitt(
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
     let pcm = feedback_nimm(&state)?;
-    feedback_text(&app, pcm).await
+    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, false).await
 }
 
 #[cfg(not(feature = "sprache"))]
@@ -612,7 +655,7 @@ pub async fn sprachfeedback_stopp(
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
     let pcm = feedback_beenden(&state)?;
-    feedback_text(&app, pcm).await
+    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, true).await
 }
 
 #[cfg(not(feature = "sprache"))]
@@ -625,6 +668,7 @@ pub async fn sprachfeedback_stopp() -> Result<String, String> {
 #[tauri::command]
 pub async fn sprachfeedback_abbruch(state: State<'_, SpracheState>) -> Result<(), String> {
     sperre(&state.feedback).take();
+    *sperre(&state.feedback_erkenner) = None;
     Ok(())
 }
 
@@ -889,10 +933,22 @@ pub async fn sprache_start(
     let ordner = basis.join(variante.name());
     if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
         {
-            if sperre(&state.laufend).is_some() {
+            let mut laufend = sperre(&state.laufend);
+            if laufend.is_some() {
                 return Err(LAEUFT_SCHON.to_string());
             }
+            *laufend = Some(LaufendeAufnahme::Startet);
         }
+        struct StartWaechter<'a>(&'a Mutex<Option<LaufendeAufnahme>>);
+        impl Drop for StartWaechter<'_> {
+            fn drop(&mut self) {
+                let mut laufend = sperre(self.0);
+                if matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                    *laufend = None;
+                }
+            }
+        }
+        let _waechter = StartWaechter(&state.laufend);
         let bereit = match vorbereite_scribe(&app, &app_state).await {
             Ok((client, vault)) => client
                 .scribe_mit(&self::fachwoerter(&vault, fachwoerter.unwrap_or(false)))
@@ -903,24 +959,38 @@ pub async fn sprache_start(
         };
         match bereit {
             Ok((sender, empfaenger, vault)) => {
-                let mut laufend = sperre(&state.laufend);
-                if laufend.is_some() {
-                    return Err(LAEUFT_SCHON.to_string());
+                let abgebrochen = {
+                    let mut laufend = sperre(&state.laufend);
+                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                        true
+                    } else {
+                        let aufnahme = state.mikrofon.starte()?;
+                        let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
+                            let _ = kanal.send(m);
+                        });
+                        *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
+                            aufnahme,
+                            Box::new(sender),
+                            Box::new(empfaenger),
+                            vault,
+                            melde,
+                        )));
+                        return Ok(());
+                    }
+                };
+                if abgebrochen {
+                    let _ = sender.schliesse().await;
                 }
-                let aufnahme = state.mikrofon.starte()?;
-                let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
-                    let _ = kanal.send(m);
-                });
-                *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
-                    aufnahme,
-                    Box::new(sender),
-                    Box::new(empfaenger),
-                    vault,
-                    melde,
-                )));
                 return Ok(());
             }
             Err(grund) => {
+                {
+                    let mut laufend = sperre(&state.laufend);
+                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                        return Ok(());
+                    }
+                    *laufend = None;
+                }
                 let hinweis = scribe_hinweis(&grund);
                 let _ = kanal.send(DiktatMeldung::Hinweis {
                     text: hinweis.clone(),
@@ -1007,6 +1077,13 @@ pub async fn sprache_modell_laden(
     let ordner = basis.join(aktiv.name());
     let dateien = aktiv.dateien();
     let abbruch = lade_beginn(&state)?;
+    struct LadeWaechter<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+    impl Drop for LadeWaechter<'_> {
+        fn drop(&mut self) {
+            sperre(self.0).take();
+        }
+    }
+    let _waechter = LadeWaechter(&state.laden);
     let gesamt = aktiv.gesamt();
     let bytes = std::sync::atomic::AtomicU64::new(0);
     let melde = |neu: u64| {
@@ -1019,7 +1096,6 @@ pub async fn sprache_modell_laden(
         async move { lern_ki_http::lade_datei(&url, &ziel, abbruch, melde).await }
     })
     .await;
-    sperre(&state.laden).take();
     Ok(ende? == LadeEnde::Fertig)
 }
 

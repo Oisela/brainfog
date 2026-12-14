@@ -228,16 +228,25 @@ impl Zuordnung {
         }
         for f in faecher {
             let Some(id) = f.id() else { continue };
-            z.je_cortex.insert(dateien::gefaltet(f.titel()), id);
-            if let Some(ordner) = f.path.parent().and_then(|p| p.file_name()) {
-                let n = ordner.to_string_lossy();
-                let ohne_id = if n.len() > 27 && n.as_bytes()[26] == b'-' {
-                    &n[27..]
-                } else {
-                    &n[..]
-                };
-                z.je_cortex.insert(dateien::gefaltet(ohne_id), id);
+            if let Some(fach_dir) = f.path.parent() {
+                for pfad in md_dateien(&fach_dir.join(crate::vorlesung::ORDNER)) {
+                    if let Ok(doc) = frontmatter::read(&pfad) {
+                        if let Some(vid) = frontmatter::text(&doc, "id") {
+                            z.je_id.entry(vid).or_insert(id);
+                        }
+                    }
+                }
+                if let Some(ordner) = fach_dir.file_name() {
+                    let n = ordner.to_string_lossy();
+                    let ohne_id = if n.len() > 27 && n.as_bytes()[26] == b'-' {
+                        &n[27..]
+                    } else {
+                        &n[..]
+                    };
+                    z.je_cortex.insert(dateien::gefaltet(ohne_id), id);
+                }
             }
+            z.je_cortex.insert(dateien::gefaltet(f.titel()), id);
         }
         Ok(z)
     }
@@ -266,7 +275,16 @@ impl Zuordnung {
         if let Some(f) = text(e, "karte").and_then(|k| self.karte(k)) {
             return Some(f);
         }
-        for k in ["objekt", "lektion", "thema", "pruefung", "fach", "brett"] {
+        for k in [
+            "objekt",
+            "lektion",
+            "thema",
+            "pruefung",
+            "blatt",
+            "vorlesung",
+            "fach",
+            "brett",
+        ] {
             if let Some(f) = text(e, k).and_then(|v| self.id(v)) {
                 return Some(f);
             }
@@ -487,10 +505,6 @@ pub fn vorschau(vault: &Vault, a: &Auswahl, jetzt: DateTime<FixedOffset>) -> Res
     })
 }
 
-fn im_papierkorb(pfad: &str) -> String {
-    format!("{PAPIERKORB}/{pfad}")
-}
-
 /// Forgets the learning state of the choice: appends the event first, then moves the cards, so
 /// an undo finds every card even if the move stopped halfway. Returns the ID of the reset.
 pub fn zuruecksetzen(vault: &Vault, a: &Auswahl, jetzt: DateTime<FixedOffset>) -> Result<Id> {
@@ -516,13 +530,42 @@ pub fn zuruecksetzen(vault: &Vault, a: &Auswahl, jetzt: DateTime<FixedOffset>) -
     e.insert("karten".into(), karten.clone().into());
     log::append(&vault.path(JOURNAL), &heute::ensure_device(vault)?, e)?;
     for k in &karten {
-        verschiebe(&vault.root().join(k), &vault.root().join(im_papierkorb(k)))?;
+        verschiebe_karte(vault, k, true)?;
     }
     Ok(id)
 }
 
+/// Validates a card's relative vault path and checks neither the vault path nor its trash copy
+/// traverses a symlink before moving it.
+fn verschiebe_karte(vault: &Vault, rel: &str, in_papierkorb: bool) -> Result<()> {
+    let norm = crate::sync_v2::manifest::pfad_pruefen(rel)?;
+    let vault_pfad = crate::sync_v2::manifest::lokalen_pfad_pruefen(vault.root(), &norm)?;
+    let korb_wurzel = vault.root().join(PAPIERKORB);
+    // Reject symlinks on `.lern` and `.lern/papierkorb` before descending into the trash path.
+    let mut aktuell = vault.root().to_path_buf();
+    for seg in PAPIERKORB.split('/') {
+        aktuell.push(seg);
+        if let Ok(meta) = std::fs::symlink_metadata(&aktuell) {
+            if meta.file_type().is_symlink() {
+                return Err(Error::Rejected(format!(
+                    "Symlink im Papierkorb-Pfad nicht erlaubt: {PAPIERKORB}"
+                )));
+            }
+        }
+    }
+    let korb_pfad = crate::sync_v2::manifest::lokalen_pfad_pruefen(&korb_wurzel, &norm)?;
+    if in_papierkorb {
+        verschiebe(&vault_pfad, &korb_pfad)
+    } else {
+        verschiebe(&korb_pfad, &vault_pfad)
+    }
+}
+
 fn verschiebe(von: &Path, nach: &Path) -> Result<()> {
-    if !von.is_file() || nach.exists() {
+    let Ok(meta) = std::fs::symlink_metadata(von) else {
+        return Ok(());
+    };
+    if !meta.file_type().is_file() || std::fs::symlink_metadata(nach).is_ok() {
         return Ok(());
     }
     if let Some(p) = nach.parent() {
@@ -544,6 +587,9 @@ pub fn aufheben(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> Result<(
     if weg {
         return Err(Error::Rejected("Das ist schon rückgängig gemacht.".into()));
     }
+    for k in &r.karten {
+        crate::sync_v2::manifest::pfad_pruefen(k)?;
+    }
     let mut e = Event::new();
     e.insert("art".into(), ART_AUFGEHOBEN.into());
     e.insert("id".into(), id.to_string().into());
@@ -553,7 +599,7 @@ pub fn aufheben(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> Result<(
     );
     log::append(&vault.path(JOURNAL), &heute::ensure_device(vault)?, e)?;
     for k in &r.karten {
-        verschiebe(&vault.root().join(im_papierkorb(k)), &vault.root().join(k))?;
+        verschiebe_karte(vault, k, false)?;
     }
     Ok(())
 }

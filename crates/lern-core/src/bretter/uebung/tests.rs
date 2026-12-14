@@ -1586,6 +1586,31 @@ fn lines_below_the_plan_are_no_parts() {
     assert_eq!(p.titel, "Blatt 5");
 }
 
+#[test]
+fn plan_aus_keeps_merkmal_falle_and_feynman_while_ignoring_trailing_bullets() {
+    let antwort = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Gaußsches Gesetz\n\
+           - a) Feld innen\n\
+           - b) Feld außen\n\n\
+        Aufgabe 1: Angaben Kugel R; Theorie: Kap. 2; Merkmal: Kugelsymmetrie erkennen; \
+        Falle: eingeschlossene Ladung statt Gesamtladung; \
+        Feynman: Symmetrie | Hüllfläche | eingeschlossene Ladung\n\
+        - Notiz nur für mich, darf keine Teilaufgabe werden\n";
+    let p = plan_aus(antwort).unwrap();
+    assert_eq!(p.schritte.len(), 1);
+    let s = &p.schritte[0];
+    assert_eq!(s.teile, ["a) Feld innen", "b) Feld außen"]);
+    assert_eq!(s.merkmal.as_deref(), Some("Kugelsymmetrie erkennen"));
+    assert_eq!(
+        s.falle.as_deref(),
+        Some("eingeschlossene Ladung statt Gesamtladung")
+    );
+    assert_eq!(
+        s.feynman,
+        ["Symmetrie", "Hüllfläche", "eingeschlossene Ladung"]
+    );
+}
+
 /// 0.8 F2, Befund 6: „nur diese: 2“ is task 2 of the sheet, in the order's words and in code:
 /// a plan with more than the chosen tasks loses the others.
 #[test]
@@ -2259,10 +2284,11 @@ fn each_stage_of_help_can_be_chosen_directly() {
     assert_eq!((&a[1]["teil"], &a[1]["hilfe"]), (&json!(1), &json!(4)));
 }
 
-/// 0.8.21 K2, test point 16: „Zeitdruck“ shows the whole task, counts every open part
-/// `gezeigt` with the reason, and goes on at the next task; only then `zeitdruck` lines pass.
+/// 0.8.21 K2, test point 16 + #2009: „Zeitdruck“ shows only the current sub-task, counts it
+/// `gezeigt` with the reason, and goes on at the next sub-task (never skipping 1b); only then
+/// `zeitdruck` lines pass.
 #[test]
-fn zeitdruck_shows_the_whole_task_and_counts_it() {
+fn zeitdruck_shows_only_current_subtask_and_counts_it() {
     let (_d, _dr, v, blatt) = vault();
     let b = begonnen(&v, &wunsch(&blatt, true, false));
     let brett = b.kopf.id.as_str();
@@ -2273,26 +2299,36 @@ fn zeitdruck_shows_the_whole_task_and_counts_it() {
         "{a}"
     );
     assert!(
-        a.contains("Danach geht es weiter: Aufgabe 2: Carnot"),
+        a.contains(
+            "Danach geht es weiter: Aufgabe 1: Isotherme Expansion, Teilaufgabe „b) Berechne ΔS“"
+        ),
         "{a}"
     );
     pruefe_zeile(&v, brett, Herkunft::Zeitdruck, false).unwrap();
     let an = ansaetze(&v, brett);
-    assert_eq!(an.len(), 2);
-    for (i, e) in an.iter().enumerate() {
-        assert_eq!(
-            (&e["urteil"], &e["grund"], &e["teil"]),
-            (&json!("gezeigt"), &json!("zeitdruck"), &json!(i))
-        );
-    }
+    assert_eq!(an.len(), 1);
+    assert_eq!(
+        (&an[0]["urteil"], &an[0]["grund"], &an[0]["teil"]),
+        (&json!("gezeigt"), &json!("zeitdruck"), &json!(0))
+    );
     let st = teilaufgaben(&v, brett).unwrap();
     assert_eq!(st.len(), 3);
-    assert!(st[..2].iter().all(|t| t.fertig && t.zeitdruck), "{st:?}");
-    assert!(st[2].jetzt && !st[2].zeitdruck && st[2].name == "Aufgabe 2: Carnot");
+    assert!(st[0].fertig && st[0].zeitdruck, "{st:?}");
+    assert!(
+        st[1].jetzt && !st[1].fertig && !st[1].zeitdruck && st[1].name.contains("b) Berechne ΔS"),
+        "{st:?}"
+    );
+    assert!(!st[2].fertig && !st[2].jetzt && !st[2].zeitdruck, "{st:?}");
 
-    // He goes on: the exit is closed again.
+    // He goes on at 1b: the exit is closed again.
     hilfe(&v, brett, um()).unwrap();
     assert!(fehler(pruefe_zeile(&v, brett, Herkunft::Zeitdruck, false)).contains("Zeitdruck"));
+    // Zeitdruck on 1b advances to Aufgabe 2.
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(
+        a.contains("Danach geht es weiter: Aufgabe 2: Carnot"),
+        "{a}"
+    );
     // At the last task it ends the exercise.
     let a = zeitdruck(&v, brett, um()).unwrap();
     assert!(
@@ -2305,6 +2341,49 @@ fn zeitdruck_shows_the_whole_task_and_counts_it() {
         .iter()
         .all(|t| t.fertig && !t.jetzt));
     assert!(zeitdruck(&v, brett, um()).is_err());
+}
+
+/// #2009: zeitdruck on 1a with a prepared solution uncovers strictly 1a and leaves 1b completely
+/// covered, advancing the exercise to 1b instead of jumping to task 2.
+#[test]
+fn zeitdruck_on_1a_uncovers_only_1a_and_leaves_1b_covered() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    let a = zeitdruck(&v, brett, um()).unwrap();
+    assert!(a.contains("steht jetzt offen"), "{a}");
+    assert!(a.contains("öffne kein anderes PDF"), "{a}");
+    assert!(a.contains("b) Berechne ΔS"), "{a}");
+
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let a_zeilen: Vec<_> = sheet
+        .abschnitte
+        .iter()
+        .filter(|abs| abs.aufgabe.as_deref() == Some("1") && abs.teil.as_deref() == Some("a"))
+        .flat_map(|abs| &abs.zeilen)
+        .collect();
+    let b_zeilen: Vec<_> = sheet
+        .abschnitte
+        .iter()
+        .filter(|abs| abs.aufgabe.as_deref() == Some("1") && abs.teil.as_deref() == Some("b"))
+        .flat_map(|abs| &abs.zeilen)
+        .collect();
+    assert!(!a_zeilen.is_empty() && !b_zeilen.is_empty());
+    assert!(
+        a_zeilen.iter().all(|z| !z.verdeckt),
+        "all lines of 1a must be uncovered"
+    );
+    assert!(
+        b_zeilen.iter().all(|z| z.verdeckt),
+        "all lines of 1b must remain covered"
+    );
+    let st = teilaufgaben(&v, brett).unwrap();
+    assert!(st[0].fertig && st[0].zeitdruck);
+    assert!(st[1].jetzt && !st[1].fertig && !st[1].zeitdruck);
 }
 
 /// 0.8.21 K2, test points 14 and 15: he explains the part just done, or skips it, once.
@@ -2562,7 +2641,8 @@ fn the_open_exercise_names_its_board_and_part() {
         "{o:?}"
     );
     assert!(o.loesungsblatt.is_none());
-    // Over: nothing open any more.
+    // Over: nothing open any more (1a, 1b, 2).
+    zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     zeitdruck(&v, brett, um()).unwrap();
     assert!(blatt::offene(&v).unwrap().is_none());
@@ -4853,4 +4933,335 @@ fn generated_exercise_requires_solution_block_and_both_script_paths_prepare() {
     let plan_blatt = plan_fuer(&v, &w_blatt, PLAN).unwrap();
     let brett_blatt = beginne(&v, &w_blatt, &plan_blatt, um()).unwrap();
     assert_eq!(brett_blatt.kopf.cortex.as_deref(), Some("T3"));
+}
+
+/// #1988: two consecutive `schritt` sections of the same subtask (`teil: "a"`) sharing
+/// `schicht: zwischen` must never be uncovered together across the section boundary.
+#[test]
+fn uebung_aufdecken_and_weiter_stop_at_section_boundary_for_same_layer() {
+    let (_d, _dr, v, blatt) = vault();
+    let antwort = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Feldfluktuationen\n   - a) Erwartungswert und Quadrat\n\n\
+        Aufgabe 1: n-Fock-Zustand.\n\
+        ```loesung\n\
+        {\"sprache\": \"en\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\hat{E} = \\\\varepsilon_\\\\omega (a + a^\\\\dagger)$\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Mean field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle n | \\\\hat{E} | n \\\\rangle = 0$\", \"schicht\": \"zwischen\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Square of the field\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$\\\\langle n | \\\\hat{E}^2 | n \\\\rangle = \\\\varepsilon_\\\\omega^2 (2n+1)$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\Delta E = \\\\varepsilon_\\\\omega \\\\sqrt{2n+1}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```\n";
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, antwort).unwrap();
+    let brett = beginne(&v, &w, &plan, um()).unwrap();
+    let brett_id = brett.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett_id).unwrap().unwrap();
+    let mean_id = sheet.abschnitte[1].zeilen[0].id;
+    let sq_id = sheet.abschnitte[2].zeilen[0].id;
+    let erg_id = sheet.abschnitte[2].zeilen[1].id;
+
+    // Move to part a) and open the start question.
+    weiter(&v, brett_id, um()).unwrap();
+    weiter(&v, brett_id, um()).unwrap();
+
+    // Preview and click must open ONLY section 1 ("Mean field"), never section 2 ("Square of the field").
+    let vor = aufdecken_vorschau(&v, sheet.id).unwrap();
+    assert_eq!(vor, vec![mean_id]);
+    let s1 = aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(!s1.zeile(mean_id).unwrap().verdeckt);
+    assert!(s1.zeile(sq_id).unwrap().verdeckt);
+    assert!(s1.zeile(erg_id).unwrap().verdeckt);
+
+    // Next step (`weiter`) opens ONLY section 2's `zwischen` line, leaving `ergebnis` covered.
+    let auftrag = weiter(&v, brett_id, um()).unwrap();
+    assert!(auftrag.contains("Nimm niemals einen nächsten Rechenschritt vorweg"));
+    let s2 = blatt::zum_brett(&v, brett_id).unwrap().unwrap();
+    assert!(!s2.zeile(sq_id).unwrap().verdeckt);
+    assert!(s2.zeile(erg_id).unwrap().verdeckt);
+}
+
+#[test]
+fn blatt_aus_text_and_im_chat_respect_unberuehrt_pdfs_and_tutor_read_lock() {
+    let (_d, drive, v, _blatt) = vault();
+    // 1. unberuehrt PDF lock: a held-back exam PDF must not be found or started.
+    let fach_id = Id::new();
+    let fach_dir = v.path("faecher").join(format!("{fach_id}-physik"));
+    let pruef_dir = fach_dir.join("pruefungen");
+    std::fs::create_dir_all(&pruef_dir).unwrap();
+    std::fs::write(
+        fach_dir.join("fach.md"),
+        format!("---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Physik\n---\n"),
+    )
+    .unwrap();
+    let dv = dateien::vaults(&v).unwrap()[0].id;
+    let pdf = drive.path().join("StatPhys/Blatt_9.pdf");
+    std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4\n").unwrap();
+    dateien::einlesen(&v, dv).unwrap();
+    assert_eq!(
+        blatt_aus_text(&v, Some("StatPhys"), "Blatt 9")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    std::fs::write(
+        pruef_dir.join("klausur.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: Blatt_9.pdf\nteilaufgaben: []\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    assert!(blatt_aus_text(&v, Some("StatPhys"), "Blatt 9")
+        .unwrap()
+        .is_empty());
+    assert!(im_chat(&v, Some("StatPhys"), "Blatt 9", false, um()).is_err());
+
+    // 2. Tutor read lock on folder blocks files even if the file on disk is missing/unresolvable.
+    let privat = drive.path().join("StatPhys/Privat/Blatt_8.pdf");
+    std::fs::create_dir_all(privat.parent().unwrap()).unwrap();
+    std::fs::write(&privat, b"%PDF-1.4\n").unwrap();
+    dateien::einlesen(&v, dv).unwrap();
+    dateien::schalter_setzen(&v, dv, "StatPhys/Privat", dateien::Schalter::Lesen, false).unwrap();
+    assert!(blatt_aus_text(&v, Some("StatPhys"), "Blatt 8")
+        .unwrap()
+        .is_empty());
+    assert!(im_chat(&v, Some("StatPhys"), "Blatt 8", false, um()).is_err());
+}
+
+#[test]
+fn missing_keys_in_log_events_do_not_panic() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, false, false));
+    let brett = b.kopf.id.as_str();
+    let plan_id = plan::lauf(&v, brett).unwrap().unwrap().plan;
+    let roh = |val: Value| {
+        let mut e = val.as_object().unwrap().clone();
+        e.insert("brett".into(), brett.into());
+        e.insert("t".into(), "2026-12-06T10:01:00+01:00".into());
+        crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+    };
+    // wb_blatt_geaendert missing `womit`, wb_ansatz missing `hilfe`, wb_teilaufgabe missing `schritt`.
+    roh(json!({"art": "wb_blatt_geaendert", "plan": plan_id}));
+    roh(json!({"art": "wb_ansatz", "plan": plan_id, "schritt": 0, "urteil": "allein"}));
+    roh(json!({"art": "wb_teilaufgabe", "plan": plan_id}));
+
+    let teile = teilaufgaben(&v, brett).unwrap();
+    assert!(!teile.is_empty());
+    assert_eq!(teile[0].hilfe, 0);
+    // erklaeren_auftrag calls zu_erklaeren; must not panic on missing `schritt`.
+    let _ = erklaeren_auftrag(&v, brett);
+    // weiter exercises geloest on the incomplete wb_blatt_geaendert.
+    let _ = weiter(&v, brett, um());
+}
+
+#[test]
+fn linke_spalte_oeffnen_laesst_nutzer_elemente_unangetastet() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let p = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    // Learner puts an own note to the right of the solution sheet.
+    let eigen_id = Id::new().to_string();
+    super::super::anhaengen(
+        &v,
+        brett,
+        json!({
+            "art": "brett_lege",
+            "wer": "ich",
+            "element": {"art": "text", "id": eigen_id, "x": 80, "y": 5, "text": "Meine Notiz"}
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+
+    weiter(&v, brett, um()).unwrap();
+    weiter(&v, brett, um()).unwrap();
+    let mut ev = vec![json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {"art": "text", "id": Id::new().to_string(), "text": "Idee"}
+    })
+    .as_object()
+    .unwrap()
+    .clone()];
+    let (_neben, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
+    assert!(anker.is_some());
+    assert!(!ev
+        .iter()
+        .any(|e| e.get("id").and_then(Value::as_str) == Some(eigen_id.as_str())));
+
+    let st = super::super::lesen(&v, brett).unwrap();
+    let liegt = super::super::platz::liegt(&st, &Default::default());
+    let neue = ev
+        .iter_mut()
+        .filter(|e| e["art"] == "brett_lege")
+        .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
+        .collect();
+    super::super::platz::lege_am(liegt, neue, anker.unwrap()).unwrap();
+    super::super::anhaengen_alle(&v, brett, ev, um()).unwrap();
+
+    let nach = super::super::lesen(&v, brett).unwrap();
+    let eigen = nach
+        .elemente
+        .iter()
+        .find(|e| e.element["id"] == eigen_id)
+        .unwrap();
+    assert_eq!(eigen.element["x"].as_f64(), Some(80.0));
+}
+
+#[test]
+fn beginne_ignores_geraten_for_sitzen_and_rejects_invalid_fragen_without_board() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let mut p = plan_fuer(&v, &w, PLAN).unwrap();
+    p.fragen = vec![plan::EinstiegFrage {
+        schritt: 0,
+        text: "Was ist konstant bei isotherm?".into(),
+        optionen: vec!["Temperatur".into(), "Druck".into()],
+        richtig: 0,
+        gewaehlt: Some(0),
+        weiss_nicht: false,
+        geraten: true,
+    }];
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    assert!(
+        plan::lauf(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap()
+            .sitzen
+            .is_empty(),
+        "guessed answer must not put step into sitzen"
+    );
+
+    // Invalid question (gewaehlt out of range) must fail before creating any new board.
+    let anzahl_vorher = crate::bretter::whiteboards::liste(&v).unwrap().len();
+    let mut kaputt = plan_fuer(&v, &w, PLAN).unwrap();
+    kaputt.fragen = vec![plan::EinstiegFrage {
+        schritt: 0,
+        text: "Was ist konstant?".into(),
+        optionen: vec!["T".into(), "p".into()],
+        richtig: 0,
+        gewaehlt: Some(5),
+        weiss_nicht: false,
+        geraten: false,
+    }];
+    assert!(beginne(&v, &w, &kaputt, um()).is_err());
+    assert_eq!(
+        crate::bretter::whiteboards::liste(&v).unwrap().len(),
+        anzahl_vorher
+    );
+}
+
+#[test]
+fn zeile_angesagt_mit_ziel_does_not_log_on_invalid_zeile_id() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    let fehler = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "Mein Ergebnis",
+        None,
+        AngesagtZiel {
+            zeile: Some(Id::new()),
+            schicht: None,
+            bestaetigt: true,
+        },
+        um(),
+    );
+    assert!(fehler.is_err());
+    let angesagt = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            e.get("art") == Some(&json!("wb_uebung")) && e.get("tat") == Some(&json!("angesagt"))
+        })
+        .count();
+    assert_eq!(
+        angesagt, 0,
+        "rejected zeile must not leave an angesagt event"
+    );
+}
+
+#[test]
+fn zeitdruck_uncovers_prepared_sheet_before_logging_next_step() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    zeitdruck(&v, brett, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    let pos_aufgedeckt = log
+        .iter()
+        .position(|e| e.get("art") == Some(&json!("wb_blatt_aufgedeckt")))
+        .expect("wb_blatt_aufgedeckt must be logged");
+    let pos_schritt = log
+        .iter()
+        .rposition(|e| e.get("art") == Some(&json!("wb_schritt")))
+        .expect("next wb_schritt must be logged");
+    assert!(
+        pos_aufgedeckt < pos_schritt,
+        "solution must be uncovered before advancing to next step"
+    );
+}
+
+#[test]
+fn given_script_formulas_stay_covered_and_tutor_asks_for_them() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan_mit_skript = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"gegeben\",\"aufgabe\":\"1\",\"teil\":\"a\",\"zeilen\":[\
+           {{\"art\":\"formel\",\"formel\":\"$n = 1\\\\,\\\\mathrm{{mol}}$\",\"schicht\":\"ansatz\"}},\
+           {{\"art\":\"formel\",\"formel\":\"$H = \\\\hbar\\\\omega(n + 1/2)$\",\"schicht\":\"ansatz\",\"skript\":{{\"quelle\":\"Skript.pdf\",\"seite\":12}}}}]}},\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_skript).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let gegeben = &sheet.abschnitte[0].zeilen;
+    assert!(!gegeben[0].verdeckt, "sheet-given line must be open");
+    assert!(gegeben[1].verdeckt, "script-given line must stay covered");
+
+    weiter(&v, brett, um()).unwrap();
+    let frage = weiter(&v, brett, um()).unwrap();
+    assert!(
+        frage.contains("welche Formeln aus dem Skriptum du dafür brauchst"),
+        "{frage}"
+    );
+
+    let nach = aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(!nach.abschnitte[0].zeilen[1].verdeckt);
+    assert!(nach.abschnitte[1].zeilen[0].verdeckt);
 }

@@ -20,13 +20,19 @@ const JPEG_QUALITAET = 0.92;
  * `oben` is the room the pages after the first leave free at the top.
  */
 export function seitenUmbrueche(bloecke: { oben: number; unten: number }[], gesamt: number, seite: number, oben = 0): number[] {
+  if (!(gesamt > 0) || !(seite > 0)) return [Math.max(0, gesamt)];
   const enden: number[] = [];
   let start = 0;
-  while (gesamt - start > (enden.length ? seite - oben : seite)) {
-    const platz = start + (enden.length ? seite - oben : seite);
-    const passt = bloecke.filter((b) => b.unten <= platz && b.unten > start).map((b) => b.unten);
+  while (true) {
+    const schritt = enden.length ? seite - oben : seite;
+    if (!(schritt > 0) || gesamt - start <= schritt) break;
+    const platz = start + schritt;
+    let ende = -Infinity;
+    for (const b of bloecke) {
+      if (b.unten <= platz && b.unten > start && b.unten > ende) ende = b.unten;
+    }
     // Between two blocks; a block taller than a page is cut where the page ends.
-    const ende = passt.length ? Math.max(...passt) : platz;
+    if (ende <= start) ende = platz;
     enden.push(ende);
     start = ende;
   }

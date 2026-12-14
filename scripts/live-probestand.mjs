@@ -7,12 +7,27 @@
 import fs from "node:fs";
 import path from "node:path";
 
+function kanonisch(pfad) {
+  const aufgeloest = path.resolve(pfad);
+  try {
+    return fs.realpathSync(aufgeloest);
+  } catch {
+    return aufgeloest;
+  }
+}
+
 const kopie = process.argv[2];
 if (!kopie) throw new Error("Aufruf: node scripts/live-probestand.mjs <vault-kopie>");
 if (path.basename(path.resolve(kopie)) !== "vault-kopie") throw new Error(`Nur für die Live-Kopie: ${kopie}`);
 const echterVault = path.join(path.dirname(path.resolve(kopie)), "echter-vault.txt");
-if (fs.existsSync(echterVault) && path.resolve(fs.readFileSync(echterVault, "utf8").trim()) === path.resolve(kopie)) {
-  throw new Error("Das ist der echte Vault.");
+if (fs.existsSync(echterVault)) {
+  const echtText = fs.readFileSync(echterVault, "utf8").replace(/^\uFEFF/, "").trim();
+  if (echtText) {
+    const rel = path.relative(kanonisch(echtText).toLowerCase(), kanonisch(kopie).toLowerCase());
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+      throw new Error("Das ist der echte Vault.");
+    }
+  }
 }
 
 const DATEI = path.join(kopie, "fortschritt", "probestand-2026-11.jsonl");

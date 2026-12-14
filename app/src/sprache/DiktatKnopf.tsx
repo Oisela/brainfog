@@ -63,6 +63,8 @@ interface Props {
   /** The field this dictates into: Alt+D works while the focus is in it. */
   ziel: () => Element | null;
   deaktiviert?: boolean;
+  /** True when finishing dictation sends immediately (tutor bar, #2006). */
+  enterSendet?: boolean;
   /** Replaceable for tests. */
   aufnahme?: Aufnahme;
 }
@@ -72,7 +74,7 @@ interface Props {
  * Esc throws the recording away. Leaving the view ends it too (docs/LEHRMOTOR-SPEZ.md §6.3), so the
  * microphone never stays on behind the learner's back.
  */
-export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = sprachAufnahme }: Props) {
+export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = false, aufnahme = sprachAufnahme }: Props) {
   const id = useId();
   const z = useAufnahme(aufnahme);
   const meins = z.besitzer === id;
@@ -102,7 +104,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = spra
         e.preventDefault();
         e.stopPropagation();
         aufnahme.breche(id);
-      } else if (e.key === "Enter" && !e.altKey && (hoert || schreibt)) {
+      } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && (hoert || schreibt)) {
         e.preventDefault();
         e.stopPropagation();
         if (hoert && !e.repeat) {
@@ -124,6 +126,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = spra
   useEffect(() => () => aufnahme.breche(id), [aufnahme, id]);
 
   const name = hoert ? "Diktat beenden (Alt+D)" : "Diktieren (Alt+D)";
+  const enterTat = enterSendet ? "sendet" : "beendet";
   return (
     <span className="diktat" data-testid="diktat">
       <button
@@ -150,11 +153,11 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, aufnahme = spra
                 <span className="diktat-vorschau" data-testid="diktat-vorschau">
                   {z.teil}
                 </span>{" "}
-                <kbd>Enter</kbd> beendet, <kbd>Esc</kbd> verwirft.
+                <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
               </>
             ) : (
               <>
-                Ich höre zu {laufzeit}. <kbd>Enter</kbd> beendet, <kbd>Esc</kbd> verwirft.
+                Ich höre zu {laufzeit}. <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
               </>
             )}
           </span>
@@ -181,8 +184,8 @@ interface FeldProps {
   onWert: (text: string) => void;
   deaktiviert?: boolean;
   aufnahme?: Aufnahme;
-  /** The words are in the field: the tutor bar sends them at once (v0.6.5, test point 6). */
-  onFertig?: () => void;
+  /** The words are in the field: the tutor bar sends them at once (v0.6.5, test point 6; #2006). */
+  onFertig?: (wert: string) => void;
 }
 
 /** [`DiktatKnopf`] for a plain field: the words land at its cursor and stay editable. */
@@ -194,13 +197,21 @@ export function FeldDiktat({ feld, wert, onWert, deaktiviert, aufnahme, onFertig
     <DiktatKnopf
       ziel={() => feld.current}
       deaktiviert={deaktiviert}
+      enterSendet={!!onFertig}
       aufnahme={aufnahme}
       onText={(text) => {
+        if (!text.trim()) return;
         const fertig = stand.current.onFertig;
-        if (!fertig) return fuegeInFeldEin(feld, stand.current.wert, stand.current.onWert, text);
+        if (!fertig) {
+          fuegeInFeldEin(feld, stand.current.wert, stand.current.onWert, text);
+          return;
+        }
+        let neu = "";
         // Rendered first, so what sends reads the field with the words in it.
-        flushSync(() => fuegeInFeldEin(feld, stand.current.wert, stand.current.onWert, text));
-        fertig();
+        flushSync(() => {
+          neu = fuegeInFeldEin(feld, stand.current.wert, stand.current.onWert, text);
+        });
+        if (neu.trim()) fertig(neu);
       }}
     />
   );

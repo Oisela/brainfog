@@ -30,6 +30,7 @@ export function KorrekturTutor({
   const [stand, setStand] = useState<KorrekturStand | null>(null);
   const [vorschlag, setVorschlag] = useState<KorrekturVorschlag | null>(start);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [kosten, setKosten] = useState<number | null>(null);
   const gefuellt = useRef(false);
@@ -69,6 +70,8 @@ export function KorrekturTutor({
   }
 
   async function hole() {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     setKosten(null);
@@ -79,6 +82,7 @@ export function KorrekturTutor({
     } catch (e) {
       setFehler(String(e));
     } finally {
+      laeuftRef.current = false;
       setLaeuft(false);
     }
   }

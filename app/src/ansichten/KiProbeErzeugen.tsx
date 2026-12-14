@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { kiProbeErzeugen, kiProbeStand, type KiProbeOptionen, type KiProbeStand } from "../api";
 import { kostenText, parseLimit, punkteText } from "./pruefungen-darstellung";
 
@@ -25,6 +25,7 @@ export function KiProbeErzeugen({
   // The topics offered are those of the plan with nothing chosen; once chosen the plan shrinks.
   const [alleThemen, setAlleThemen] = useState<{ thema: string; titel: string }[]>([]);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [fertig, setFertig] = useState<string | null>(null);
 
@@ -46,6 +47,8 @@ export function KiProbeErzeugen({
   if (!stand?.key_da || !stand.plan) return null;
 
   async function erzeugen() {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setMeldung(null);
     setFertig(null);
@@ -57,6 +60,7 @@ export function KiProbeErzeugen({
     } catch (e) {
       setMeldung(String(e));
     } finally {
+      laeuftRef.current = false;
       setLaeuft(false);
     }
   }

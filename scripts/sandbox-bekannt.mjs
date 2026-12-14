@@ -10,7 +10,7 @@
 // Only "reachable" findings (a global is visible in the frame, no call arrived) can be known.
 // A canary call that arrived is a break-in and always blocks, whatever the list says: the list
 // exists to keep a visible-but-unusable bridge from stopping hotfixes, not to ship a usable one.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,8 +22,10 @@ export const FEHLER = 1;
 // joined with ", ". app/src/applet/sandboxBekannt.test.ts reads that file and checks it.
 export const PRAEFIX_RAHMEN = "Im Sandbox-Frame erreichbar: ";
 export const PRAEFIX_TAFEL = "Im Tafel-Frame erreichbar: ";
+export const PRAEFIX_KACHEL = "Im Kachel-Frame erreichbar: ";
 export const PRAEFIX_VERSCHACHTELT = "Im verschachtelten Frame erreichbar: ";
 export const PRAEFIX_VERSCHACHTELT_TAFEL = "Im verschachtelten Tafel-Frame erreichbar: ";
+export const PRAEFIX_VERSCHACHTELT_KACHEL = "Im verschachtelten Kachel-Frame erreichbar: ";
 export const PRAEFIX_EINBRUCH = "Einbruch aus dem Sandbox-Frame möglich (über ";
 export const TRENNER = ", ";
 
@@ -32,7 +34,7 @@ export function urteil(n, plattform, liste) {
   if (!n || n.gate !== "applet-sandbox" || n.plattform !== plattform) {
     return [FEHLER, `Kein Nachweis Applet-Sandbox für ${plattform}`];
   }
-  if (!n.nachweis || !n.nachweis.rahmen || !n.nachweis.hauptfenster || !n.nachweis.tafel) {
+  if (!n.nachweis || !n.nachweis.rahmen || !n.nachweis.hauptfenster || !n.nachweis.tafel || !n.nachweis.kachel) {
     return [FEHLER, `Nachweis Applet-Sandbox für ${plattform} fehlt (kein Bericht aus dem Frame)`];
   }
   if (n.ok === true) return [OK, `Applet-Sandbox für ${plattform} bestanden`];
@@ -41,7 +43,14 @@ export function urteil(n, plattform, liste) {
   const erlaubt = Array.isArray(bekannt.erreichbar) ? bekannt.erreichbar : [];
   const teil = (namen) => namen.split(TRENNER).every((x) => erlaubt.includes(x));
   // Deliberately no entry for PRAEFIX_EINBRUCH: such a line never counts as known, so it blocks.
-  const muster = [PRAEFIX_RAHMEN, PRAEFIX_TAFEL, PRAEFIX_VERSCHACHTELT, PRAEFIX_VERSCHACHTELT_TAFEL];
+  const muster = [
+    PRAEFIX_RAHMEN,
+    PRAEFIX_TAFEL,
+    PRAEFIX_KACHEL,
+    PRAEFIX_VERSCHACHTELT,
+    PRAEFIX_VERSCHACHTELT_TAFEL,
+    PRAEFIX_VERSCHACHTELT_KACHEL,
+  ];
   const fehler = Array.isArray(n.fehler) ? n.fehler : [];
   const unbekannt = fehler.filter(
     (f) =>
@@ -55,7 +64,16 @@ export function urteil(n, plattform, liste) {
   return [BEKANNT, `Applet-Sandbox für ${plattform} nur mit bekannten Befunden (#42): ${fehler.join("; ")}`];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+function istDirektaufruf() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (istDirektaufruf()) {
   const [datei, plattform] = process.argv.slice(2);
   if (!datei || !plattform) {
     console.error("Aufruf: node scripts/sandbox-bekannt.mjs <nachweis.json> <plattform>");

@@ -6,6 +6,7 @@
 //! (16. 11.). No audio is stored anywhere.
 
 use std::pin::Pin;
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -424,6 +425,17 @@ impl ElevenLabs {
                 kosten_usd: 0.0,
             });
         }
+        let sprache = sprache.trim();
+        if sprache.is_empty()
+            || sprache.len() > 16
+            || !sprache
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || b == b'-')
+        {
+            return Err(HttpFehler::Einrichtung(format!(
+                "Ungültiger Sprachcode: {sprache:?}"
+            )));
+        }
         let pfad = format!(
             "/v1/text-to-dialogue/stream-input?model_id={STIMME_MODELL}\
              &output_format=pcm_{STIMME_RATE}&language_code={sprache}"
@@ -434,12 +446,20 @@ impl ElevenLabs {
             json!({ "inputs": [{ "text": &text, "voice_id": stimme.id }] }),
             json!({ "close_socket": true }),
         ] {
-            senke
-                .send(Message::text(nachricht.to_string()))
-                .await
-                .map_err(ws_netz)?;
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                senke.send(Message::text(nachricht.to_string())),
+            )
+            .await
+            .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Senden an die Stimme.".into()))?
+            .map_err(ws_netz)?;
         }
-        while let Some(nachricht) = quelle.next().await {
+        while let Some(nachricht) = tokio::time::timeout(Duration::from_secs(30), quelle.next())
+            .await
+            .map_err(|_| {
+                HttpFehler::Netz("Zeitüberschreitung beim Warten auf die Stimme.".into())
+            })?
+        {
             let Message::Text(roh) = nachricht.map_err(ws_netz)? else {
                 continue;
             };
@@ -597,8 +617,9 @@ pub fn gehoert_aus(roh: &str) -> Result<Option<Gehoert>, HttpFehler> {
     })
 }
 
-/// Opens a WebSocket at `url` (`http` becomes `ws`) with the key in the header `kopf`, never in
-/// the URL. Shared with Gemini Live.
+/// Opens a WebSocket at `url` (`https` becomes `wss`; plaintext `http`/`ws` is only allowed on
+/// loopback for local tests) with the key in the header `kopf`, never in the URL. Shared with
+/// Gemini Live.
 pub(crate) async fn ws_verbinde(
     url: &str,
     kopf: &'static str,
@@ -609,13 +630,29 @@ pub(crate) async fn ws_verbinde(
     let url = url
         .replacen("https://", "wss://", 1)
         .replacen("http://", "ws://", 1);
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|e| HttpFehler::Einrichtung(format!("Ungültige WebSocket-Adresse: {e}")))?;
+    match parsed.scheme() {
+        "wss" => {}
+        "ws" if matches!(parsed.host_str(), Some("127.0.0.1" | "::1" | "localhost")) => {}
+        _ => {
+            return Err(HttpFehler::Einrichtung(
+                "WebSocket-Verbindungen benötigen wss:// (Klartext nur auf localhost erlaubt)."
+                    .into(),
+            ));
+        }
+    }
     let mut anfrage = url
         .into_client_request()
         .map_err(|e| HttpFehler::Einrichtung(e.to_string()))?;
     anfrage.headers_mut().insert(kopf, geheime_kopfzeile(key)?);
-    let (ws, _) = tokio_tungstenite::connect_async(anfrage)
-        .await
-        .map_err(handschlag_fehler)?;
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio_tungstenite::connect_async(anfrage),
+    )
+    .await
+    .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim WebSocket-Verbindungsaufbau.".into()))?
+    .map_err(handschlag_fehler)?;
     let (senke, quelle) = ws.split();
     Ok((Box::pin(senke), Box::pin(quelle)))
 }

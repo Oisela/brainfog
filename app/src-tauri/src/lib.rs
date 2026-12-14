@@ -104,9 +104,10 @@ pub struct AppState {
     /// The lesson being learned. It survives switching views, so leaving
     /// "Lernen" for a moment does not end the session.
     lernen: Mutex<Option<Lernsitzung>>,
-    /// Held by whatever moves the vault's branch over a longer time (sync, restore), so one
-    /// never runs into the other. Lock order: this, `vault`, `lernen`.
-    git_lauf: Mutex<()>,
+    /// Held by whatever moves the vault's branch or files over a longer time (Git sync, Sync v2,
+    /// backup, restore), so one never runs into the other. Lock order: this, `SYNC_V2_LAUF` /
+    /// `vault`, `lernen`.
+    git_lauf: std::sync::Arc<Mutex<()>>,
 }
 
 pub(crate) const NO_VAULT: &str = "Es ist kein Vault geöffnet.";
@@ -851,6 +852,17 @@ pub fn sende_feedback(
     }
 }
 
+/// Stops all running background tasks and clears vault-dependent caches on vault switch, backup
+/// restore, or exit so nothing writes into a closed or replaced vault.
+pub(crate) fn hintergrund_stoppen(app: &tauri::AppHandle) {
+    app.state::<tutor::TutorState>().frei_abbrechen();
+    app.state::<bauen::BauState>().alle_abbrechen();
+    tutor_lektion::alle_beenden();
+    #[cfg(feature = "sprache")]
+    live::stop_session(&app.state::<live::LiveState>());
+    app.state::<schreiben::SchreibState>().leeren();
+}
+
 // Errors cross the IPC boundary as the core's plain text; the UI adds the German context.
 // async: Tauri runs these off the main thread, so a large vault on a slow drive
 // does not freeze the window while `stats()` walks it.
@@ -861,6 +873,7 @@ async fn vault_open(
     path: String,
 ) -> Result<VaultSummary, String> {
     let (summary, vault) = oeffnen_und_wachen(&app, Path::new(&path))?;
+    hintergrund_stoppen(&app);
     // The exchanges belong to a lesson of the old vault.
     tutor.vergiss();
     // F-BAK2: the daily backup happens on the first open of the day, in the background.
@@ -1474,9 +1487,79 @@ fn bild_pruefen(b64: &str) -> Result<(), String> {
     feedback::pruefe_anhang(&bytes).map(|_| ())
 }
 
+/// Canonical paths recently dropped onto the native window, so `feedback_bild_lesen` only reads
+/// files the user explicitly dropped (or files inside the open vault / Datei-Vaults).
+#[derive(Default)]
+struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
+
+impl AbwurfPfade {
+    const MAX: usize = 32;
+
+    fn merken(&self, pfade: &[std::path::PathBuf]) {
+        let mut liste = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        for p in pfade {
+            if let Ok(echt) = std::fs::canonicalize(p) {
+                if !liste.iter().any(|x| x == &echt) {
+                    if liste.len() >= Self::MAX {
+                        liste.pop_front();
+                    }
+                    liste.push_back(echt);
+                }
+            }
+        }
+    }
+
+    fn enthaelt(&self, echt: &Path) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|p| p == echt)
+    }
+}
+
+fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
+    let Ok(guard) = state.vault.lock() else {
+        return false;
+    };
+    let Some(v) = guard.as_ref() else {
+        return false;
+    };
+    if v.root().canonicalize().is_ok_and(|w| echt.starts_with(&w)) {
+        return true;
+    }
+    lern_core::dateien::vaults(v).is_ok_and(|ds| {
+        ds.into_iter().any(|d| {
+            d.pfad
+                .as_deref()
+                .and_then(|p| Path::new(p).canonicalize().ok())
+                .is_some_and(|w| echt.starts_with(&w))
+        })
+    })
+}
+
+fn feedback_bild_lesen_erlaubt(
+    state: &AppState,
+    abwurf: &AbwurfPfade,
+    pfad: &Path,
+) -> Result<String, String> {
+    let echt = std::fs::canonicalize(pfad).map_err(|_| "Bild nicht lesbar".to_string())?;
+    if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
+        return Err(
+            "Dieses Bild liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
+                .to_string(),
+        );
+    }
+    bild_als_data_url(&echt)
+}
+
 #[tauri::command]
-async fn feedback_bild_lesen(pfad: String) -> Result<String, String> {
-    bild_als_data_url(Path::new(&pfad))
+async fn feedback_bild_lesen(
+    state: State<'_, AppState>,
+    abwurf: State<'_, AbwurfPfade>,
+    pfad: String,
+) -> Result<String, String> {
+    feedback_bild_lesen_erlaubt(&state, &abwurf, Path::new(&pfad))
 }
 
 #[tauri::command]
@@ -1966,6 +2049,12 @@ pub fn run() {
         .manage(buehne::BuehneState::default())
         .manage(brett::BrettState::default())
         .manage(schreiben::SchreibState::default())
+        .manage(AbwurfPfade::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<AbwurfPfade>().merken(paths);
+            }
+        })
         .setup(|app| {
             // Before the window: a start that crashes from here on counts (#1316).
             update::sicherer_start(app.handle());
@@ -2560,10 +2649,9 @@ pub fn run() {
         .run(|app, ereignis| {
             // The window is gone: one last sync of what is still open, with a time limit.
             if let tauri::RunEvent::Exit = ereignis {
-                // A running subscription tutor and its `lern-mcp` must not write after that sync.
-                // Its writes are atomic or one appended line each, so a cut turn leaves nothing half.
-                #[cfg(feature = "abo-motor")]
-                app.state::<tutor::TutorState>().abo.abbrechen();
+                // Running background tasks and any subscription `claude` + `lern-mcp` must not
+                // write after that sync.
+                hintergrund_stoppen(app);
                 sicherung::beim_beenden(app);
             }
         });
@@ -3882,6 +3970,30 @@ mod tests {
             bild_als_data_url(&text).unwrap_err(),
             "nur PNG, JPG oder WebP"
         );
+    }
+
+    #[test]
+    fn feedback_bild_lesen_erlaubt_blocks_arbitrary_paths_and_allows_vault_or_drop() {
+        let draussen = tempfile::tempdir().unwrap();
+        let fremd = draussen.path().join("fremd.png");
+        std::fs::write(&fremd, kleines_png()).unwrap();
+
+        let vault_dir = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(vault_dir.path()).unwrap();
+        let im_vault = vault_dir.path().join("ok.png");
+        std::fs::write(&im_vault, kleines_png()).unwrap();
+
+        let state = AppState::default();
+        *state.vault.lock().unwrap() = Some(v);
+        let abwurf = AbwurfPfade::default();
+
+        // Outside vault and not dropped: refused.
+        assert!(feedback_bild_lesen_erlaubt(&state, &abwurf, &fremd).is_err());
+        // Inside vault: allowed.
+        assert!(feedback_bild_lesen_erlaubt(&state, &abwurf, &im_vault).is_ok());
+        // After native window drop: allowed.
+        abwurf.merken(std::slice::from_ref(&fremd));
+        assert!(feedback_bild_lesen_erlaubt(&state, &abwurf, &fremd).is_ok());
     }
 
     #[test]

@@ -28,8 +28,11 @@ const kit = join(dirname(fileURLToPath(import.meta.url)), "../app/src/applet/kit
 const ordner = join(vault, "applets");
 
 function seite(meta) {
-  // `<` escaped so a title cannot end the script element.
-  const m = meta.replace(/</g, "\\u003c");
+  // Parse and re-serialize so meta.json cannot inject arbitrary JS or break out of <script>.
+  const m = JSON.stringify(JSON.parse(meta))
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
   return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/kit.css">
 <style>html,body{height:100%;margin:0}</style></head><body>
 <script>window.__APPLET_META__=${m}</script><script src="/kit.js"></script><script src="/applet.js"></script></body></html>`;
@@ -37,53 +40,56 @@ function seite(meta) {
 
 const browser = await chromium.launch();
 const zeilen = [];
-for (const key of readdirSync(ordner).sort()) {
-  const dir = join(ordner, key);
-  if (!existsSync(join(dir, "applet.js")) || !existsSync(join(dir, "meta.json"))) continue;
-  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-  const fehler = [];
-  page.on("pageerror", (e) => fehler.push(String(e.message ?? e)));
-  await page.addInitScript(() => {
-    const raf = window.requestAnimationFrame.bind(window);
-    const m = (window.__messung = { an: false, ms: [] });
-    window.requestAnimationFrame = (cb) =>
-      raf((t) => {
-        const a = performance.now();
-        cb(t);
-        if (m.an) m.ms.push(performance.now() - a);
-      });
-  });
-  const dateien = {
-    "/": ["text/html", seite(readFileSync(join(dir, "meta.json"), "utf8"))],
-    "/kit.js": ["text/javascript", readFileSync(join(kit, "applet-kit.js"))],
-    "/kit.css": ["text/css", readFileSync(join(kit, "applet-kit.css"))],
-    "/applet.js": ["text/javascript", readFileSync(join(dir, "applet.js"))],
-  };
-  // The applet gets no network, as in the frame: only these four files answer.
-  await page.route("**/*", (r) => {
-    const d = dateien[new URL(r.request().url()).pathname];
-    return d ? r.fulfill({ contentType: d[0], body: d[1] }) : r.abort();
-  });
-  await page.goto("http://applet.invalid/");
-  await page.evaluate(() =>
-    window.postMessage({ protokoll: 1, typ: "init", stufe: "C", farbschema: "dunkel", sprache: "de", bewegung: "an" }, "*"),
-  );
-  await page.waitForTimeout(500);
-  await page.evaluate(() => (window.__messung.an = true));
-  await page.waitForTimeout(sekunden * 1000);
-  const r = await page.evaluate(() => {
-    const ms = window.__messung.ms.slice().sort((a, b) => a - b);
-    return {
-      bilder: ms.length,
-      p95: ms.length ? ms[Math.floor(ms.length * 0.95)] : 0,
-      elemente: document.getElementsByTagName("*").length,
+try {
+  for (const key of readdirSync(ordner).sort()) {
+    const dir = join(ordner, key);
+    if (!existsSync(join(dir, "applet.js")) || !existsSync(join(dir, "meta.json"))) continue;
+    const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+    const fehler = [];
+    page.on("pageerror", (e) => fehler.push(String(e.message ?? e)));
+    await page.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      const m = (window.__messung = { an: false, ms: [] });
+      window.requestAnimationFrame = (cb) =>
+        raf((t) => {
+          const a = performance.now();
+          cb(t);
+          if (m.an) m.ms.push(performance.now() - a);
+        });
+    });
+    const dateien = {
+      "/": ["text/html", seite(readFileSync(join(dir, "meta.json"), "utf8"))],
+      "/kit.js": ["text/javascript", readFileSync(join(kit, "applet-kit.js"))],
+      "/kit.css": ["text/css", readFileSync(join(kit, "applet-kit.css"))],
+      "/applet.js": ["text/javascript", readFileSync(join(dir, "applet.js"))],
     };
-  });
-  await page.close();
-  const urteil = fehler.length ? "fehler" : r.p95 > ZU_LANGSAM_MS ? "zu langsam" : r.p95 > WARNUNG_MS ? "warnung" : "ok";
-  zeilen.push({ key, ...r, urteil, fehler: fehler[0] ?? "" });
+    // The applet gets no network, as in the frame: only these four files answer.
+    await page.route("**/*", (r) => {
+      const d = dateien[new URL(r.request().url()).pathname];
+      return d ? r.fulfill({ contentType: d[0], body: d[1] }) : r.abort();
+    });
+    await page.goto("http://applet.invalid/");
+    await page.evaluate(() =>
+      window.postMessage({ protokoll: 1, typ: "init", stufe: "C", farbschema: "dunkel", sprache: "de", bewegung: "an" }, "*"),
+    );
+    await page.waitForTimeout(500);
+    await page.evaluate(() => (window.__messung.an = true));
+    await page.waitForTimeout(sekunden * 1000);
+    const r = await page.evaluate(() => {
+      const ms = window.__messung.ms.slice().sort((a, b) => a - b);
+      return {
+        bilder: ms.length,
+        p95: ms.length ? ms[Math.floor(ms.length * 0.95)] : 0,
+        elemente: document.getElementsByTagName("*").length,
+      };
+    });
+    await page.close();
+    const urteil = fehler.length ? "fehler" : r.p95 > ZU_LANGSAM_MS ? "zu langsam" : r.p95 > WARNUNG_MS ? "warnung" : "ok";
+    zeilen.push({ key, ...r, urteil, fehler: fehler[0] ?? "" });
+  }
+} finally {
+  await browser.close();
 }
-await browser.close();
 
 zeilen.sort((a, b) => b.p95 - a.p95);
 console.log("applet\tbilder/s\tp95 ms\telemente\turteil");

@@ -113,8 +113,8 @@ const FELDER_THEMA: &[&str] = &[
     "applet",
     "quellen",
 ];
-const FELDER_KARTE: &[&str] = &["art", "fach", "thema", "quelle"];
-const FELDER_NOTIZ: &[&str] = &["fach", "themen", "knoten", "seite", "quelle"];
+const FELDER_KARTE: &[&str] = &["art", "fach", "thema"];
+const FELDER_NOTIZ: &[&str] = &["fach", "themen", "knoten", "seite", "erstellt"];
 const FELDER_KNOTEN: &[&str] = &[
     "art",
     "aussage",
@@ -128,10 +128,11 @@ const FELDER_KNOTEN: &[&str] = &[
     "fallen",
     "quellen",
     "herleitung",
-    "quelle",
 ];
 const FELDER_LESEPLAN: &[&str] = &["fach", "abschnitte", "notation"];
-const FELDER_IMMER: &[&str] = &["id", "typ", "schema", "titel", "vorbild", "herkunft"];
+const FELDER_IMMER: &[&str] = &[
+    "id", "typ", "schema", "titel", "vorbild", "herkunft", "quelle",
+];
 
 fn id_aus(wert: Option<&Yaml>) -> Option<Id> {
     wert?.as_str()?.trim().parse().ok()
@@ -274,11 +275,7 @@ impl Werkzeuge {
         // `bearbeiten::setze_fach`; the written file wins if logging fails.
         if art == Art::Fach {
             if let Some(a) = alt {
-                let quelle = if w.client.as_deref() == Some(crate::tutor::CLIENT) {
-                    "tutor"
-                } else {
-                    "bruecke"
-                };
+                let quelle = if self.klick { "tutor" } else { "bruecke" };
                 for feld in lern_core::fachformat::ANGABEN {
                     let (vorher_w, nachher_w) = (a.doc.meta.get(feld), doc.meta.get(feld));
                     if vorher_w != nachher_w {
@@ -593,7 +590,18 @@ impl Werkzeuge {
                 self.thema_im_fach(doc, text, datei, regeln::FRONTMATTER, &mut m);
                 return m;
             }
-            Art::Pruefung => return self.pruefung_meldungen(text, datei, modus),
+            Art::Pruefung | Art::KiProbe => {
+                let mut m = self.pruefung_meldungen(text, datei, modus);
+                if art == Art::KiProbe && doc.get_str("art") != Some("ki_probe") {
+                    m.push(Meldung::fehler(
+                        datei,
+                        kopf_zeile(text, "art").or(Some(1)),
+                        "Eine KI-Probeprüfung braucht `art: ki_probe`",
+                        regeln::PRUEFUNG_KI,
+                    ));
+                }
+                return m;
+            }
             _ => Vec::new(),
         };
         kopf_meldungen(art, doc, text, datei, &mut m);
@@ -1069,7 +1077,10 @@ impl Werkzeuge {
             }
         };
         let pixel = bruecke::pruefe_bild(pfad, &bytes).map_err(ablehnen)?;
-        let datei = self.vault.root().join(pfad);
+        let datei = lern_core::sync_v2::manifest::lokalen_pfad_pruefen(self.vault.root(), pfad)
+            .map_err(|_| {
+                format!("Fehler: {pfad} enthält einen symbolischen Link oder ungültigen Pfad.")
+            })?;
         pruefe_keine_verknuepfung(&datei, pfad)?;
         let alt = match std::fs::read(&datei) {
             Ok(b) => Some(b),

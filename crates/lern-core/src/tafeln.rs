@@ -218,8 +218,11 @@ pub fn fortschreiben(
     aenderung: Aenderung<'_>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Neu> {
-    rette_alte(vault)?;
-    let alt = lesen(vault, id)?;
+    let alt = {
+        let _sperre = sperre(vault)?;
+        rette_alte(vault)?;
+        lesen(vault, id)?
+    };
     let t = &alt.tafel;
     if t.fassung >= MAX_FASSUNGEN {
         return Err(abgelehnt(format!(
@@ -508,12 +511,25 @@ pub fn schreiben(vault: &Vault, neu: &Neu) -> Result<Tafel> {
     gebaut.map(|()| neu.tafel.clone())
 }
 
+const SPERRE_DATEI: &str = "tafeln.lock";
+
+/// Cross-process write lock for `tafeln/` folder swaps (`fortschreiben_schreiben` and `rette_alte`).
+/// Separate from `bruecke::sperre_nehmen`, which MCP callers may already hold.
+fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join(SPERRE_DATEI);
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)
+}
+
 /// Carries on a tafel in its folder as a whole, like a new one: the folder is built anew beside
 /// it (old files, the history with the old version added, the new files) and then takes its
 /// place, so a break leaves either the old tafel or the new one, never files of both. Between
 /// the two renames the folder is missing for an instant; a break there leaves it as `.alt-<id>`,
 /// which the next write puts back (`rette_alte`).
 fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> {
+    let _sperre = sperre(vault)?;
     let ziel = vault.root().join(&neu.tafel.ordner);
     let bau = vault.path(ORDNER).join(format!(".neu-{}", neu.tafel.id));
     let name = ziel
@@ -1096,13 +1112,19 @@ fn im_tag(text: &str, i: usize) -> bool {
         .is_some_and(|l| vor.rfind('>').is_none_or(|g| l > g))
 }
 
+/// Characters that can separate an attribute name from what precedes it inside an HTML/SVG tag
+/// (whitespace, `/` as in `<svg/onload=...>`, or the closing quote of the previous attribute).
+fn ist_attribut_trenner(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'/' | b'"' | b'\'')
+}
+
 /// The values of attribute `name` in lower-case `text`, each from its first character to the
 /// end of `text` (quote skipped); `xlink:href` counts as `href`.
 fn werte<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     text.match_indices(name)
         .filter_map(|(i, _)| {
             let vor = text[..i].bytes().last()?;
-            if !(vor.is_ascii_whitespace() || vor == b':') || !im_tag(text, i) {
+            if !(ist_attribut_trenner(vor) || vor == b':') || !im_tag(text, i) {
                 return None;
             }
             let rest = text[i + name.len()..].trim_start().strip_prefix('=')?;
@@ -1151,7 +1173,7 @@ fn inline_handler(text: &str) -> Option<&str> {
             .take_while(u8::is_ascii_lowercase)
             .count();
         let ende = i + 2 + laenge;
-        (vor.is_ascii_whitespace()
+        (ist_attribut_trenner(vor)
             && laenge >= 3
             && text[ende..].trim_start().starts_with('=')
             && im_tag(text, i))

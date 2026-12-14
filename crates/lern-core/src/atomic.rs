@@ -117,7 +117,15 @@ fn persist(path: &Path, contents: &[u8], no_clobber: bool) -> Result<()> {
             tmp.persist(path)
         };
         match result {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                // On POSIX, rename durability requires syncing the parent directory; best-effort
+                // because some virtual filesystems reject fsync on directories.
+                #[cfg(unix)]
+                if let Ok(d) = std::fs::File::open(dir) {
+                    let _ = d.sync_all();
+                }
+                return Ok(());
+            }
             Err(e) if retry_rename(wiederhol_art(&e.error), &mut attempt) => {
                 tmp = e.file;
             }

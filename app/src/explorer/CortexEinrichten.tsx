@@ -48,6 +48,7 @@ export function CortexEinrichten({ api, vault, ordner, onZu, onFertig }: { api: 
   const [fehler, setFehler] = useState<string | null>(null);
   const [schritt, setSchritt] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
+  const [jahrText, setJahrText] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let lebt = true;
@@ -240,8 +241,13 @@ export function CortexEinrichten({ api, vault, ordner, onZu, onFertig }: { api: 
                       aria-label={`Jahr von ${name}`}
                       placeholder="Jahr"
                       inputMode="numeric"
-                      value={p.jahr ?? ""}
-                      onChange={(e) => setzeAlte(i, { jahr: /^\d{4}$/.test(e.target.value) ? Number(e.target.value) : undefined })}
+                      maxLength={4}
+                      value={jahrText[p.datei] ?? (p.jahr !== undefined ? String(p.jahr) : "")}
+                      onChange={(e) => {
+                        const roh = e.target.value.replace(/\D/g, "").slice(0, 4);
+                        setJahrText((alt) => ({ ...alt, [p.datei]: roh }));
+                        setzeAlte(i, { jahr: roh.length === 4 ? Number(roh) : undefined });
+                      }}
                     />
                     <button type="button" className="cortex-start-weg" aria-label={`${name} ist keine Altprüfung`} title="Ist keine Altprüfung" onClick={() => setze({ altpruefungen: alte.filter((_, j) => j !== i) })}>
                       <SymbolBild name="schliessen" groesse={12} />

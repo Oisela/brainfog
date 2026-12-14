@@ -10,7 +10,7 @@ import { tutorBrett } from "../brett/seite";
 import { halten } from "../brett/halten";
 import { plan, lektionFenster } from "../brett/lektion";
 import { LektionFenster } from "../brett/LektionFenster";
-import { messen } from "../brett/messen/messen";
+import { messen, messenApi } from "../brett/messen/messen";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -314,6 +314,70 @@ describe("Statusleiste", () => {
     act(() => lektionFenster.leere());
   });
 
+  it("#2022: Los in Statusleiste starts directly without duplicate plan.fragen after MessenFenster finished", async () => {
+    const abgeben = vi.spyOn(messenApi, "abgeben").mockResolvedValue({
+      fragen: [{ frage: "q1", richtig: false, loesung: "A" }],
+      fehlt: [],
+      sitzt: [],
+    });
+    const starteSpy = vi.spyOn(lektionFenster, "starte");
+    const bereit = {
+      id: "01LAUF2022",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: { cortex: null, quellen: [], was: "Planck", stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" } },
+      ergebnis: {
+        plan: {
+          titel: "Planck",
+          schritte: [{ titel: "Einstieg", teile: [] }],
+          fragen: [{ schritt: 0, text: "Doppelte Vorab-Frage?", optionen: ["A", "B"], richtig: 0 }],
+        },
+        gelesen: [],
+        antwort: { text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] },
+        chat: null,
+      },
+      fehler: null,
+    };
+    let key = "";
+    try {
+      act(() => {
+        key = lektionFenster.oeffne({ was: "Planck", wieder: bereit });
+        lektionFenster.setzeKlein(true, key);
+        messen.frage(key, "01MESS2022", {
+          thema: { id: "vorwissen", titel: "Planck" },
+          luecken: true,
+          fragen: [
+            { id: "q1", knoten: [], frage: "Was ist $h\\nu$?", optionen: [{ index: 0, text: "Energie" }], richtig: [0], eingabe: false, antwort: "Energie" },
+          ],
+        });
+      });
+      await act(async () =>
+        root.render(
+          <>
+            <Statusleiste onWaehle={() => {}} />
+            <LektionFenster wo={{ was: "Planck", wieder: bereit }} schluessel={key} />
+          </>,
+        ),
+      );
+      await act(async () => void (await messen.abgeben(key, [{ frage: "q1", gewaehlt: [0] }])));
+      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+      const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
+      act(() => los.click());
+      // Direct start succeeded (starte returned true) and did not reopen LektionFenster for duplicate plan.fragen.
+      expect(starteSpy).toHaveReturnedWith(true);
+      expect(lektionFenster.klein(key)).toBe(true);
+      expect(document.body.querySelector(".lektion-fragen")).toBeNull();
+    } finally {
+      abgeben.mockRestore();
+      starteSpy.mockRestore();
+      act(() => {
+        messen.weg(key);
+        lektionFenster.leere();
+      });
+    }
+  });
+
   it("offers a cancel button on the free background preparation status pill (#1747)", async () => {
     const abbrechen = vi.spyOn(freiSteuerung, "abbrechen").mockImplementation(() => {});
     try {
@@ -440,6 +504,88 @@ describe("Statusleiste", () => {
       expect(schritte[1].getAttribute("data-stand")).toBe("fehler");
       expect(schritte[1].querySelector(".kopf-fehler")).not.toBeNull();
       expect(schritte[1].querySelector(".dreht")).toBeNull();
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
+
+  it("LV2014: never shows green ready or „Mit 0 von 4 starten“ when 0 chapters were built, and wraps long filenames", async () => {
+    let key = "";
+    const wiederholen = vi.fn();
+    const modellWechsel = vi.fn();
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-LV2014",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Bildschirmfoto_20261213_104029.png", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+          { text: "Schritte fehlgeschlagen (kein Kapitel gebaut)", stand: "fehler" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [] }, key);
+      lektionFenster.setzeWiederholen(key, wiederholen);
+      lektionFenster.setzeModellWechsel(key, modellWechsel);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("fehler");
+      expect(marke.textContent).not.toContain("(0/4)");
+      expect(marke.getAttribute("aria-label")).not.toContain("ist bereit");
+      expect(marke.getAttribute("aria-label")).not.toContain("0 von 4 Kapiteln bereit");
+
+      act(() => marke.click());
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).not.toContain("Mit 0 von 4 starten");
+      expect(planText).not.toContain("0 von 4 Kapiteln bereit");
+      expect(document.body.querySelector(".kopf-plan-fehler")?.getAttribute("role")).toBe("alert");
+
+      const textSpans = [...document.body.querySelectorAll<HTMLElement>(".kopf-plan li .kopf-plan-text")];
+      expect(textSpans[0]?.textContent).toBe("Gelesen: Bildschirmfoto_20261213_104029.png");
+
+      const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];
+      const neu = knoepfe.find((b) => b.textContent?.trim() === "Neu versuchen");
+      const modell = knoepfe.find((b) => b.textContent?.trim() === "Anderes Modell");
+      expect(neu).not.toBeUndefined();
+      expect(modell).not.toBeUndefined();
+      act(() => neu!.click());
+      expect(wiederholen).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
+
+  it("LV2014 NB1: while section status is still loading (laedt: true, bereitePunkte: []), shows running instead of error or „Mit 0 von N starten“", async () => {
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-LV2014-LAEDT",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [], laedt: true }, key);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("laeuft");
+      expect(marke.querySelector(".dreht")).not.toBeNull();
+      expect(marke.querySelector(".kopf-fehler")).toBeNull();
+      act(() => marke.click());
+      expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).not.toContain("Mit 0 von 4 starten");
+      expect(planText).not.toContain("Es wurden keine Kapitel gebaut");
     } finally {
       act(() => lektionFenster.leere());
     }

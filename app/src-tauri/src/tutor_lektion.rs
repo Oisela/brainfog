@@ -12,7 +12,9 @@ use lern_core::bretter::plan::{
 use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
-use lern_core::verbindungen::{Tutor, ART_ABO, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
+use lern_core::verbindungen::{
+    Tutor, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+};
 use lern_core::Vault;
 use lern_ki_http::{
     gliederung_erkennen, messen_feynman_pruefen, messen_fragen_erzeugen, Client, Gemini,
@@ -27,7 +29,8 @@ use tauri::{Emitter, State};
 
 use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
-    frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+    frage_runde, frage_runde_mit_bildern, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext,
+    Zweck,
 };
 use crate::verbindungen;
 use crate::{aktueller_vault, AppState};
@@ -196,6 +199,61 @@ async fn lektion_vorbereitungsrunde<
     Ok((antwort, plan, hinweis))
 }
 
+fn fehlende_lektion_punkte(vault: &Vault, plan_id: &str, schritte: usize) -> Vec<usize> {
+    let gebaut: std::collections::BTreeSet<usize> = lern_core::erklaer::abschnitte(vault, plan_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.punkt)
+        .collect();
+    (0..schritte).filter(|p| !gebaut.contains(p)).collect()
+}
+
+/// Mandatory follow-up round in the same preparation chat (LV2014, analog LV1976): when a lesson
+/// plan was produced but 0 sections (`erklaer::abschnitte`) were built, push one targeted turn
+/// asking for `erklaer_bauen` + `drehbuch_schreiben` for the planned chapters. Fails cleanly if
+/// 0 chapters are still built afterwards so the UI never shows a false green ready state.
+async fn lektion_abschnitte_nachbauen<
+    F: std::future::Future<Output = Result<FreiErgebnis, String>>,
+>(
+    vault: &Vault,
+    plan_id: &str,
+    plan: &LektionPlan,
+    antwort: &mut FreiErgebnis,
+    mut on_schreiben: impl FnMut(),
+    frage: impl Fn(String) -> F,
+) -> Result<(), String> {
+    let anzahl = plan.schritte.len();
+    if anzahl == 0 {
+        return Ok(());
+    }
+    let fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
+    if fehlend.len() < anzahl {
+        return Ok(());
+    }
+    on_schreiben();
+    let punkte: String = fehlend
+        .iter()
+        .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let auftrag = format!(
+        "Die Gliederung ist schon gespeichert – wiederhole sie nicht.\n\
+         Du hast noch kein einziges Kapitel gebaut. Baue jetzt die geplanten Kapitel für `plan` `{plan_id}`:\n\
+         {punkte}\n\
+         Rufe für jedes Kapitel `erklaer_bauen` und danach `drehbuch_schreiben` \
+         mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf."
+    );
+    let nachbau = frage(auftrag).await?;
+    antwort.kosten_usd += nachbau.kosten_usd;
+    antwort.warnungen.extend(nachbau.warnungen);
+    if fehlende_lektion_punkte(vault, plan_id, anzahl).len() >= anzahl {
+        let fehler = "Es wurden keine Kapitel gebaut.";
+        lern_core::applog::schreibe(vault, "Lektion vorbereiten", fehler);
+        return Err(fehler.into());
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -240,19 +298,42 @@ async fn lektion_vorbereiten(
         })
         .ok()
     });
-    let runde =
-        lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, |auftrag| {
-            frage_runde(
-                app.clone(),
-                state.clone(),
-                &tutor,
-                auftrag,
-                kontext.clone(),
-                kanal.clone(),
-                false,
-                Zweck::Vorbereiten,
+    let bilder = v.bilder;
+    let frage = |auftrag: String| {
+        frage_runde_mit_bildern(
+            app.clone(),
+            state.clone(),
+            &tutor,
+            auftrag,
+            kontext.clone(),
+            kanal.clone(),
+            false,
+            Zweck::Vorbereiten,
+            bilder.clone(),
+        )
+    };
+    let runde = async {
+        let (mut antwort, plan, hinweis) =
+            lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, &frage).await?;
+        if let Some(plan_id) = v.plan.as_deref() {
+            lektion_abschnitte_nachbauen(
+                &vault,
+                plan_id,
+                &plan,
+                &mut antwort,
+                || {
+                    lauf.schreiben(&vault);
+                    let _ = kanal.send(TutorStueck {
+                        aktion: Some("Schritte schreiben".into()),
+                        ..TutorStueck::default()
+                    });
+                },
+                &frage,
             )
-        });
+            .await?;
+        }
+        Ok((antwort, plan, hinweis))
+    };
     let (antwort, plan, hinweis) =
         bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
     if let Some(h) = hinweis {
@@ -452,101 +533,115 @@ fn hole_fach_fragen(ids: &[&str]) -> Vec<lern_core::einstufung::EinstufungsFrage
 }
 
 macro_rules! mit_schnell_anbieter {
-    ($app:expr, $tutor:expr, $max_tokens:expr, |$a:ident| $body:expr) => {{
-        let v = verbindungen::fuer($app, Tutor::Frei)
-            .or_else(|_| verbindungen::fuer($app, Tutor::Gefuehrt))?;
+    ($daten:expr, $tutor:expr, $max_tokens:expr, |$a:ident| $body:expr) => {{
+        let daten: &std::path::Path = $daten;
+        let _belegt = $tutor.panel.belege().map_err(|e| e.to_string())?;
+        let v = verbindungen::fuer_aus(daten, Tutor::Frei)
+            .or_else(|_| verbindungen::fuer_aus(daten, Tutor::Gefuehrt))?;
         let modell = if v.modelle.schnell.trim().is_empty() {
             v.modelle.normal.clone()
         } else {
             v.modelle.schnell.clone()
         };
-        #[cfg(feature = "abo-motor")]
-        if v.art == ART_ABO {
-            let daten = crate::sicherung::daten_ordner($app)?;
-            let $a = crate::abo_motor::AboTransport::neu(
-                &modell,
-                "low",
-                &daten,
-                Arc::clone(&$tutor.abo),
-            );
-            return ($body).await.map_err(|e| e.to_string());
+        match v.art.as_str() {
+            #[cfg(feature = "abo-motor")]
+            ART_ABO => {
+                let $a = crate::abo_motor::AboTransport::neu(
+                    &modell,
+                    "low",
+                    daten,
+                    Arc::clone(&$tutor.abo),
+                );
+                ($body).await.map_err(|e| e.to_string())
+            }
+            #[cfg(not(feature = "abo-motor"))]
+            ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
+            ART_OPENAI_ABO => {
+                let token = verbindungen::chatgpt_token(false).await?;
+                let konfig = OpenAiKonfig {
+                    modell,
+                    max_tokens: $max_tokens,
+                    abo: true,
+                    aufwand: Some("low".into()),
+                    ..OpenAiKonfig::default()
+                };
+                let $a = OpenAi::neu(&token, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone()));
+                ($body).await.map_err(|e| e.to_string())
+            }
+            ART_OPENAI_API => {
+                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+                let konfig = OpenAiKonfig {
+                    modell,
+                    max_tokens: $max_tokens,
+                    aufwand: Some("low".into()),
+                    ..OpenAiKonfig::default()
+                };
+                let $a = OpenAi::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone()));
+                drop(key);
+                ($body).await.map_err(|e| e.to_string())
+            }
+            ART_GOOGLE_API => {
+                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+                let konfig = GeminiKonfig {
+                    modell,
+                    max_tokens: $max_tokens,
+                    aufwand: Some("low".into()),
+                    ..GeminiKonfig::default()
+                };
+                let $a = Gemini::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone()));
+                drop(key);
+                ($body).await.map_err(|e| e.to_string())
+            }
+            ART_API => {
+                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+                let konfig = Konfig {
+                    modell,
+                    max_tokens: $max_tokens,
+                    aufwand: "low".into(),
+                    ..Konfig::default()
+                };
+                let $a = Client::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone()));
+                drop(key);
+                ($body).await.map_err(|e| e.to_string())
+            }
+            _ => Err(format!(
+                "„{}“ ist kein Sprachmodell und kann hier nicht genutzt werden.",
+                v.name
+            )),
         }
-        if v.art == ART_ABO {
-            return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
-        }
-        if v.art == ART_OPENAI_ABO {
-            let token = verbindungen::chatgpt_token(false).await?;
-            let konfig = OpenAiKonfig {
-                modell,
-                max_tokens: $max_tokens,
-                abo: true,
-                aufwand: Some("low".into()),
-                ..OpenAiKonfig::default()
-            };
-            let $a = OpenAi::neu(&token, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            return ($body).await.map_err(|e| e.to_string());
-        }
-        let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-        if v.art == ART_OPENAI_API {
-            let konfig = OpenAiKonfig {
-                modell,
-                max_tokens: $max_tokens,
-                aufwand: Some("low".into()),
-                ..OpenAiKonfig::default()
-            };
-            let $a = OpenAi::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            return ($body).await.map_err(|e| e.to_string());
-        }
-        if v.art == ART_GOOGLE_API {
-            let konfig = GeminiKonfig {
-                modell,
-                max_tokens: $max_tokens,
-                aufwand: Some("low".into()),
-                ..GeminiKonfig::default()
-            };
-            let $a = Gemini::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            return ($body).await.map_err(|e| e.to_string());
-        }
-        let konfig = Konfig {
-            modell,
-            max_tokens: $max_tokens,
-            aufwand: "low".into(),
-            ..Konfig::default()
-        };
-        let $a = Client::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()));
-        drop(key);
-        ($body).await.map_err(|e| e.to_string())
     }};
 }
 
 async fn messen_fragen_mit_ki(
     app: &tauri::AppHandle,
-    #[allow(unused_variables)] tutor: &TutorState,
+    tutor: &TutorState,
     vault: &Vault,
     kontext: &vorbereitung::messen::MessKontext,
 ) -> Result<vorbereitung::messen::Messung, String> {
-    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+    let daten = crate::sicherung::daten_ordner(app)?;
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
         messen_fragen_erzeugen(&a, vault, kontext)
     })
 }
 
 async fn messen_feynman_mit_ki(
     app: &tauri::AppHandle,
-    #[allow(unused_variables)] tutor: &TutorState,
+    tutor: &TutorState,
     vault: &Vault,
     thema: &str,
     punkte: &[vorbereitung::messen::FeynmanPunkt],
     erklaerung: &str,
 ) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
-    mit_schnell_anbieter!(app, tutor, MESSEN_MAX_TOKENS, |a| {
+    let daten = crate::sicherung::daten_ordner(app)?;
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
         messen_feynman_pruefen(&a, vault, thema, punkte, erklaerung)
     })
 }
@@ -873,6 +968,34 @@ pub(crate) fn frei_vorbereitungen_abbrechen(id: Option<&str>) -> bool {
         lauf.tutor.frei_abbrechen();
     }
     true
+}
+
+/// Stops all running background preparations (free and lesson/exercise) and clears cached placement
+/// questions on vault switch, restore, or app exit.
+pub(crate) fn alle_beenden() {
+    let freie: Vec<_> = FREIE_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .map(|(_, v)| v)
+        .collect();
+    for lauf in freie {
+        lauf.abbruch.send_replace(true);
+        lauf.tutor.frei_abbrechen();
+    }
+    let laeufe: Vec<_> = LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .map(|(_, t)| t)
+        .collect();
+    for t in laeufe {
+        t.frei_abbrechen();
+    }
+    FACH_FRAGEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 struct FreiLaufGuard {
@@ -1245,6 +1368,8 @@ mod tests {
     use lern_core::dateien;
     use std::sync::atomic::Ordering;
 
+    static LAEUFE_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
     /// L6 (#1101): a preparation that does not end is stopped after its time, with a sentence
     /// for him; one in time is left alone.
     #[test]
@@ -1328,6 +1453,7 @@ mod tests {
     /// its own chat over, the other stays apart.
     #[test]
     fn preparations_have_chats_of_their_own_and_go_takes_only_its_own() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1481,6 +1607,7 @@ mod tests {
     /// must be cleaned up on finish and never returned as open lesson/exercise preparations.
     #[test]
     fn free_background_questions_are_cleaned_up_and_never_returned_as_open_preparations() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1572,6 +1699,7 @@ mod tests {
     /// clears `FREIE_LAEUFE`/`LAEUFE`/`vb_*`, and leaves unrelated lesson runs in `LAEUFE` intact.
     #[test]
     fn free_background_preparation_can_be_cancelled_while_leaving_lessons_untouched() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1776,6 +1904,7 @@ mod tests {
     /// open chat's vault log.
     #[test]
     fn free_background_run_snapshots_open_chat_history_without_double_writing() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
@@ -1854,5 +1983,200 @@ mod tests {
         assert_eq!(vor, nach);
 
         lauf_beenden(&lauf_id);
+    }
+
+    #[test]
+    fn mit_schnell_anbieter_lehnt_ab_wenn_slot_belegt() {
+        async fn versuch(daten: &std::path::Path, tutor: &TutorState) -> Result<(), String> {
+            mit_schnell_anbieter!(daten, tutor, MESSEN_MAX_TOKENS, |_a| async {
+                Ok::<(), String>(())
+            })
+        }
+        tauri::async_runtime::block_on(async {
+            let daten = tempfile::tempdir().unwrap();
+            let tutor = TutorState::default();
+            let _sperre = tutor.panel.belege().unwrap();
+            let err = versuch(daten.path(), &tutor).await.unwrap_err();
+            assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
+        });
+    }
+
+    #[test]
+    fn alle_beenden_stoppt_alle_laufenden_vorbereitungen() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let lektion_id = lern_core::Id::new().to_string();
+        let frei_id = lern_core::Id::new().to_string();
+
+        let lektion_tutor = lauf_tutor(Some(&lektion_id));
+        let lektion_rx = lektion_tutor.frei_abbruch.subscribe();
+
+        let frei_tutor = lauf_tutor(Some(&frei_id));
+        let frei_rx = frei_tutor.frei_abbruch.subscribe();
+        let frei_eintrag = frei_lauf_registrieren(&frei_id, &frei_tutor);
+        let frei_abbruch_rx = frei_eintrag.abbruch.subscribe();
+
+        alle_beenden();
+
+        assert!(lektion_rx.has_changed().unwrap());
+        assert!(frei_rx.has_changed().unwrap());
+        assert!(*frei_abbruch_rx.borrow());
+        assert!(!Arc::ptr_eq(&lektion_tutor, &lauf_tutor(Some(&lektion_id))));
+        assert!(!Arc::ptr_eq(&frei_tutor, &lauf_tutor(Some(&frei_id))));
+        assert!(!frei_vorbereitungen_abbrechen(Some(&frei_id)));
+        lauf_beenden(&lektion_id);
+        lauf_beenden(&frei_id);
+    }
+
+    fn lektion_plan_test() -> LektionPlan {
+        serde_json::from_value(serde_json::json!({
+            "titel": "Elektrodynamik",
+            "schritte": [
+                { "titel": "Maxwell-Gleichungen", "teile": [] },
+                { "titel": "Wellengleichung", "teile": [] }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn lege_lektion_abschnitt(vault: &Vault, plan_id: &str, punkt: usize) {
+        let jetzt = Local::now().fixed_offset();
+        let neu = lern_core::tafeln::neu(
+            vault,
+            &format!("Kapitel {punkt}"),
+            lern_core::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="k">K</div>"#),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(vault, &neu).unwrap().id;
+        let zeile = serde_json::json!({
+            "art": "wb_abschnitt",
+            "plan": plan_id,
+            "punkt": punkt,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Erklärung.", "befehle": [{"schritt": 1}]}],
+            "fragen": [],
+            "formeln": []
+        });
+        lern_core::bretter::protokoll::schreibe(vault, zeile.as_object().unwrap().clone(), jetzt)
+            .unwrap();
+    }
+
+    fn leeres_frei_ergebnis(kosten: f64) -> FreiErgebnis {
+        FreiErgebnis {
+            text: String::new(),
+            abgelehnt: false,
+            kosten_usd: kosten,
+            warnungen: vec![],
+            karten: vec![],
+            vorhaben: vec![],
+            meldung: lern_core::modellmeldung::melde("", "", None),
+            stop_grund: None,
+        }
+    }
+
+    /// LV2014: when 0 chapters were built after the plan turn, run a targeted follow-up round
+    /// and succeed once at least one chapter is built.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_runs_followup_when_zero_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |auftrag| {
+                auftraege.borrow_mut().push(auftrag);
+                lege_lektion_abschnitt(&vault, &plan_id, 0);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.02)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 1);
+        assert_eq!(auftraege.borrow().len(), 1);
+        let prompt = &auftraege.borrow()[0];
+        assert!(prompt.contains(&plan_id), "{prompt}");
+        assert!(prompt.contains("`punkt`: 0"), "{prompt}");
+        assert!(prompt.contains("`punkt`: 1"), "{prompt}");
+        assert!((antwort.kosten_usd - 0.07).abs() < 1e-9);
+    }
+
+    /// LV2014: when 0 chapters are still built after the follow-up round, fail cleanly instead of
+    /// returning a false green ready state.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_fails_when_still_zero_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        let err = lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(aufrufe.get(), 1);
+        assert!(err.contains("keine Kapitel gebaut"), "{err}");
+        let log = lern_core::applog::letzte(&vault, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Lektion vorbereiten") && z.contains("keine Kapitel gebaut")),
+            "{log:?}"
+        );
+    }
+
+    /// LV2014: skip the follow-up round when at least one chapter was already built.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_skips_when_chapter_already_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        lege_lektion_abschnitt(&vault, &plan_id, 0);
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 0);
+        assert_eq!(aufrufe.get(), 0);
     }
 }

@@ -143,15 +143,29 @@ function Eine({
   const [markerArt, setMarkerArt] = useState("nicht_verstanden");
   const [markerText, setMarkerText] = useState("");
   const lauf = useRef<Lauf | null>(null);
+  const aktivRef = useRef(true);
+  const suchNrRef = useRef(0);
+  const tonNrRef = useRef(0);
   const laden = useCallback(() => {
-    void vorlesungAnsicht(id).then(setA, (e) => setFehler(String(e)));
+    void vorlesungAnsicht(id).then(
+      (v) => aktivRef.current && setA(v),
+      (e) => aktivRef.current && setFehler(String(e)),
+    );
   }, [id]);
-  useEffect(laden, [laden]);
-  useEffect(() => () => lauf.current?.stopp(), []);
+  useEffect(() => {
+    aktivRef.current = true;
+    laden();
+    return () => {
+      aktivRef.current = false;
+      lauf.current?.stopp();
+    };
+  }, [laden]);
 
   async function anhoeren(sekunde: number) {
+    const nr = ++tonNrRef.current;
     lauf.current?.stopp();
     const s = await vorlesungStelle(id, sekunde).catch(() => null);
+    if (!aktivRef.current || tonNrRef.current !== nr) return;
     if (!s) {
       setMeldung("Der Ton dieser Vorlesung ist gelöscht.");
       return;
@@ -178,9 +192,13 @@ function Eine({
 
   async function suchen(text: string) {
     setGesucht(text);
-    setTreffer(
-      text.trim() ? await vorlesungSuche(id, text).catch(() => []) : [],
-    );
+    const nr = ++suchNrRef.current;
+    if (!text.trim()) {
+      setTreffer([]);
+      return;
+    }
+    const erg = await vorlesungSuche(id, text).catch(() => []);
+    if (aktivRef.current && suchNrRef.current === nr) setTreffer(erg);
   }
 
   async function gliedern() {
@@ -246,10 +264,13 @@ function Eine({
           <button
             type="button"
             onClick={() =>
-              void vorlesungTonLoeschen(id).then(() => {
-                lauf.current?.stopp();
-                laden();
-              })
+              void vorlesungTonLoeschen(id).then(
+                () => {
+                  lauf.current?.stopp();
+                  laden();
+                },
+                (e) => aktivRef.current && setFehler(String(e)),
+              )
             }
           >
             Ton jetzt löschen

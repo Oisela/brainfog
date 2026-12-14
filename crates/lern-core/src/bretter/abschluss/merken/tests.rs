@@ -369,3 +369,30 @@ fn a_formula_named_twice_is_called_twice() {
         .to_string();
     assert!(f.contains("doppelt") && f.contains(GAUSS), "{f}");
 }
+
+#[test]
+fn parallele_entscheidungen_schreiben_karten_nur_einmal() {
+    let l = lektion("gestellt", true);
+    let v = vorschlagen(
+        &l.v,
+        &l.brett,
+        vec!["Symmetrie zuerst.".into()],
+        vec![karte(&l, "Gaußsches Gesetz?")],
+        angaben(),
+        jetzt(),
+    )
+    .unwrap();
+    let e = Entscheidung {
+        merken: v.merken.clone(),
+        karten: v.karten.clone(),
+        formeln: wahl(),
+    };
+    let (v1, v2) = (l.v.clone(), l.v.clone());
+    let (b1, b2) = (l.brett.clone(), l.brett.clone());
+    let (e1, e2) = (e.clone(), e.clone());
+    let t1 = std::thread::spawn(move || entscheiden(&v1, &b1, &e1, jetzt()));
+    let t2 = std::thread::spawn(move || entscheiden(&v2, &b2, &e2, jetzt()));
+    let (r1, r2) = (t1.join().unwrap(), t2.join().unwrap());
+    assert_eq!(usize::from(r1.is_ok()) + usize::from(r2.is_ok()), 1);
+    assert_eq!(karten_da(&l.v), 1);
+}

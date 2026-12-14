@@ -121,6 +121,15 @@ export function neueId(jetzt = Date.now()): string {
   return zeit + Array.from(zufall, (b) => CROCKFORD[b % 32]).join("");
 }
 
+const wacheKette = new WeakMap<BrettApi, Promise<void>>();
+function reiheWache(api: BrettApi, ziel: string | null): Promise<void> {
+  const naechste = (wacheKette.get(api) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => api.wache(ziel));
+  wacheKette.set(api, naechste);
+  return naechste;
+}
+
 /**
  * The state of board `id`, kept up to date while it is shown: a line appended by the tutor, a sync
  * or the app itself comes in through the shell's watch. The watch ends when `id` changes or the
@@ -139,49 +148,101 @@ export function useBrett(api: BrettApi, id: string): { stand: BrettStand | null;
       if (aus) return weg();
       hoeren = weg;
       // Watch first, then read: a line appended in between is in the read or comes as an event.
-      await api.wache(id);
+      await reiheWache(api, id);
+      if (aus) return;
       const s = await api.lesen(id);
       if (!aus) setStand(s);
     })().catch((e) => !aus && setFehler(String(e)));
     return () => {
       aus = true;
       hoeren?.();
-      void api.wache(null).catch(() => {});
+      void reiheWache(api, null).catch(() => {});
     };
   }, [api, id]);
   return { stand, fehler };
 }
 
+interface VerlaufEintrag {
+  werte: BrettEreignis[];
+  hoerer: Set<() => void>;
+  gen: number;
+}
+interface VerlaufSpeicher {
+  eintraege: Map<string, VerlaufEintrag>;
+  weg: (() => void) | null;
+  wartend: boolean;
+  refCount: number;
+}
+const verlaufSpeicher = new WeakMap<BrettApi, VerlaufSpeicher>();
+
+function ladeVerlaufEintrag(api: BrettApi, id: string, eintrag: VerlaufEintrag) {
+  const gen = ++eintrag.gen;
+  api.verlauf(id).then(
+    (v) => {
+      if (eintrag.gen !== gen) return;
+      eintrag.werte = v;
+      for (const fn of eintrag.hoerer) fn();
+    },
+    () => {
+      if (eintrag.gen !== gen) return;
+      eintrag.werte = KEIN;
+      for (const fn of eintrag.hoerer) fn();
+    },
+  );
+}
+
 /**
  * The `wb_…` events of whiteboard `id`, read again whenever the shell says they may have grown;
  * `[]` without a board or when they cannot be read (outside the app), so what shows them stays away.
+ * Shared per `(api, id)` so concurrent consumers trigger one `wb_verlauf` call per change, not 15–20.
  */
 export function useVerlauf(id: string | null, api: BrettApi = tauriBrettApi): BrettEreignis[] {
-  const [takt, setTakt] = useState(0);
-  const [verlauf, setVerlauf] = useState<{ id: string; v: BrettEreignis[] } | null>(null);
-  useEffect(() => {
-    let aus = false;
-    let weg: (() => void) | undefined;
-    api.beiVerlauf(() => setTakt((t) => t + 1)).then(
-      (w) => (aus ? w() : (weg = w)),
-      () => {},
-    );
-    return () => {
-      aus = true;
-      weg?.();
-    };
-  }, [api]);
+  const [, setTakt] = useState(0);
   useEffect(() => {
     if (!id) return;
-    let aus = false;
-    api.verlauf(id).then(
-      (v) => aus || setVerlauf({ id, v }),
-      () => aus || setVerlauf({ id, v: [] }),
-    );
+    let speicher = verlaufSpeicher.get(api);
+    if (!speicher) {
+      speicher = { eintraege: new Map(), weg: null, wartend: false, refCount: 0 };
+      verlaufSpeicher.set(api, speicher);
+    }
+    const s = speicher;
+    s.refCount++;
+    if (!s.weg && !s.wartend) {
+      s.wartend = true;
+      api.beiVerlauf(() => {
+        for (const [eId, e] of s.eintraege) ladeVerlaufEintrag(api, eId, e);
+      }).then(
+        (w) => {
+          s.wartend = false;
+          if (s.refCount > 0) s.weg = w;
+          else w();
+        },
+        () => {
+          s.wartend = false;
+        },
+      );
+    }
+    let eintrag = s.eintraege.get(id);
+    const neu = !eintrag;
+    if (!eintrag) {
+      eintrag = { werte: KEIN, hoerer: new Set(), gen: 0 };
+      s.eintraege.set(id, eintrag);
+    }
+    const melde = () => setTakt((t) => t + 1);
+    eintrag.hoerer.add(melde);
+    if (neu) ladeVerlaufEintrag(api, id, eintrag);
+    else melde();
     return () => {
-      aus = true;
+      eintrag.hoerer.delete(melde);
+      if (eintrag.hoerer.size === 0) s.eintraege.delete(id);
+      s.refCount--;
+      if (s.refCount === 0) {
+        s.weg?.();
+        s.weg = null;
+      }
     };
-  }, [api, id, takt]);
-  return id && verlauf?.id === id ? verlauf.v : KEIN;
+  }, [api, id]);
+  if (!id) return KEIN;
+  return verlaufSpeicher.get(api)?.eintraege.get(id)?.werte ?? KEIN;
 }
 const KEIN: BrettEreignis[] = [];

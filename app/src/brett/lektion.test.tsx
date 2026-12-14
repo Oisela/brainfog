@@ -1192,6 +1192,80 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     act(() => messen.weg(key));
   });
 
+  it("#2022: hides duplicate pre-Go questions in LektionFenster once MessenFenster was submitted", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
+    befehle.dateien_vaults = () => [];
+    befehle.tutor_messen_abgeben = () => ({
+      fragen: [{ frage: "f1", richtig: false, loesung: "1" }],
+      fehlt: [],
+      sitzt: [],
+    });
+    befehle.tutor_lektion_go = () => ({
+      kopf: { id: "B2022", titel: "Wellenoptik", ordner: "T1" },
+      plan: "P2022",
+    });
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_lektion_weiter = () => ergebnis("Los geht's.");
+
+    const bereit = {
+      id: "01LAUF2022",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: {
+        cortex: null,
+        quellen: [],
+        was: "Wellenoptik",
+        stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" },
+      },
+      ergebnis: {
+        plan: {
+          titel: "Wellenoptik",
+          schritte: [{ titel: "Kugelwelle", teile: [] }],
+          fragen: [
+            { schritt: 0, text: "Alte Vorab-Frage?", optionen: ["A", "B"], richtig: 0 },
+          ],
+        },
+        gelesen: [],
+        antwort: ergebnis("…"),
+        chat: "C1",
+      },
+      fehler: null,
+    };
+
+    const key = lektionFenster.oeffne({ was: "Wellenoptik", wieder: bereit });
+    await act(async () => root.render(<LektionFenster wo={{ was: "Wellenoptik", wieder: bereit }} schluessel={key} />));
+    // Before Messen is submitted, legacy plan.fragen are shown as before.
+    expect(document.querySelector(".lektion-fragen")).not.toBeNull();
+
+    // Once MessenFenster finishes, the duplicate pre-Go questions vanish and Go starts directly.
+    act(() =>
+      messen.frage(key, "01MESS2022", {
+        thema: { id: "01OPT", titel: "Wellenoptik" },
+        luecken: true,
+        fragen: [
+          {
+            id: "f1",
+            knoten: [],
+            frage: "Warum fällt $e^{ikR}/R$ ab?",
+            optionen: [{ index: 0, text: "A" }, { index: 1, text: "B" }],
+            richtig: [0],
+            eingabe: false,
+            antwort: "A",
+          },
+        ],
+      }),
+    );
+    await act(async () => void (await messen.abgeben(key, [{ frage: "f1", gewaehlt: [1] }])));
+    expect(document.querySelector(".lektion-fragen")).toBeNull();
+    expect(document.body.textContent).not.toContain("Fragen am Anfang");
+
+    await klick("Go");
+    expect(aufrufe("tutor_lektion_go")).toHaveLength(1);
+    expect((aufrufe("tutor_lektion_go")[0].plan as { fragen?: unknown[] }).fragen).toEqual([]);
+    act(() => messen.weg(key));
+  });
+
   it("closed while Go runs, the board before is not opened against the new one", async () => {
     tutorBrett.setze({ art: "brett", brett: "ALT", titel: "Altes Brett" });
     befehle.tutor_lektion_start = () => ({ cortex: null, quellen: [] });
@@ -1808,5 +1882,42 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
       getComputedStyle(document.querySelector(".lektion-seite")!).overflowY,
     ).toBe("auto");
     stil.remove();
+  });
+
+  it("uses edited sources/topic after a failed Los instead of re-sending the stale wish", async () => {
+    const klick = (text: string) => act(async () => knopf(text).click());
+    const tippe = async (el: HTMLInputElement, wert: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(el, wert);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: false },
+      ],
+    });
+    let versuch = 0;
+    befehle.tutor_lektion_vorbereiten = () => {
+      if (++versuch === 1) throw "context_length_exceeded";
+      return new Promise(() => {});
+    };
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await klick("Los");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("zu lang");
+
+    // Unchecking D1 leaves no sources and no topic -> primary button must be disabled.
+    const boxen = () => [...document.querySelectorAll<HTMLInputElement>('.lektion-quellen input[type="checkbox"]')];
+    await act(async () => boxen()[0].click());
+    expect(knopf("Neu versuchen").disabled).toBe(true);
+
+    // Typing a new topic -> second attempt sends the updated wish (without D1).
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Nur Gauß");
+    expect(knopf("Neu versuchen").disabled).toBe(false);
+    await klick("Neu versuchen");
+    expect(aufrufe("tutor_lektion_vorbereiten")[1].wunsch).toMatchObject({ quellen: [], was: "Nur Gauß" });
   });
 });

@@ -264,13 +264,33 @@ pub fn geladene_variante(sprache_basis_ordner: &Path) -> Option<ModellVariante> 
 /// Writes the setting file. An atomic rename without fsync: sufficient for tests;
 /// the Tauri desktop shell writes via `lern_core::atomic::write_atomic`.
 pub fn variante_speichern(sprache_basis_ordner: &Path, variante: ModellVariante) -> io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_NR: AtomicU64 = AtomicU64::new(0);
+
     fs::create_dir_all(sprache_basis_ordner)?;
     let datei = sprache_basis_ordner.join(EINSTELLUNG_DATEI);
     let json = serde_json::to_string_pretty(&variante).map_err(io::Error::other)?;
-    let tmp = sprache_basis_ordner.join(format!("{EINSTELLUNG_DATEI}.tmp"));
-    fs::write(&tmp, json)?;
-    fs::rename(tmp, datei)?;
-    Ok(())
+    let n = TMP_NR.fetch_add(1, Ordering::Relaxed);
+    let tmp = sprache_basis_ordner.join(format!(
+        "{EINSTELLUNG_DATEI}.{}.{n}.tmp",
+        std::process::id()
+    ));
+    let ergebnis = (|| -> io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, &datei)
+    })();
+    if ergebnis.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    ergebnis
 }
 
 /// Frees the space of one model. The saved choice stays: the settings then offer to load it again.

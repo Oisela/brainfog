@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashSet};
 use chrono::NaiveDate;
 use serde_json::Value;
 
-use crate::altpruefung::Pruefung;
+use crate::altpruefung::{Art, Pruefung};
 use crate::frontmatter::{self, Document};
 use crate::lektion::{self, Schritt};
 use crate::log::{self, Event};
@@ -23,7 +23,7 @@ pub const MAX_ZEICHEN: usize = 20_000;
 const NACH_VERSUCH: &str = "_Lösung und Hinweise öffnen sich nach deinem eigenen Versuch._";
 
 /// Typ that goes out as it is: nothing in these waits for an attempt.
-const OFFEN: &[&str] = &["fach", "thema", "notiz", "quelle"];
+const OFFEN: &[&str] = &["fach", "thema", "notiz"];
 /// What a part of an exam says before the first attempt.
 const KOPF_PRUEFUNG: &[&str] = &[
     "id",
@@ -54,6 +54,8 @@ pub struct Lage {
     laufend: BTreeSet<Id>,
     /// Lessons of exams kept back.
     verborgen: BTreeSet<Id>,
+    /// PDF file names (lower case) of exams kept back.
+    verdeckte_pdfs: BTreeSet<String>,
     /// Cards that are not free yet, nodes among them.
     gesperrt: BTreeSet<String>,
 }
@@ -118,6 +120,7 @@ impl Lage {
             abgegeben,
             laufend,
             verborgen: steuerung::zurueckgehaltene_lektionen(vault)?,
+            verdeckte_pdfs: steuerung::zurueckgehaltene_pdfs(vault)?,
             gesperrt: karten::gesperrte(vault, heute)?,
         })
     }
@@ -134,6 +137,7 @@ impl Lage {
             // Notes from Obsidian may come without frontmatter.
             (None, _) if pfad.starts_with("notizen/") => inhalt.to_string(),
             (Some(t), Ok(_)) if OFFEN.contains(&t) => inhalt.to_string(),
+            (Some("quelle"), Ok(d)) => self.quelle(d, inhalt)?,
             (Some("lektion"), Ok(d)) => self.lektion(d, inhalt)?,
             (Some("pruefung"), Ok(d)) => self.pruefung(d)?,
             (Some("karte" | "knoten"), Ok(d)) => self.karte(d, inhalt)?,
@@ -150,6 +154,15 @@ impl Lage {
     /// A snippet of this type cannot give anything away.
     pub fn offen(typ: Option<&str>) -> bool {
         typ.is_some_and(|t| OFFEN.contains(&t))
+    }
+
+    fn quelle(&self, d: &Document, inhalt: &str) -> std::result::Result<String, String> {
+        if d.get_str("datei")
+            .is_some_and(|datei| steuerung::pdf_verdeckt(&self.verdeckte_pdfs, datei))
+        {
+            return Err("Diese Quelle gehört zu einer zurückgehaltenen Prüfung.".into());
+        }
+        Ok(inhalt.to_string())
     }
 
     fn karte(&self, d: &Document, inhalt: &str) -> std::result::Result<String, String> {
@@ -216,13 +229,13 @@ impl Lage {
 
     fn pruefung(&self, d: &Document) -> std::result::Result<String, String> {
         let p = Pruefung::from_document(d).map_err(|_| "Diese Prüfung lässt sich nicht lesen.")?;
-        if p.unberuehrt {
-            return Err("Diese Prüfung ist für die Probeprüfung zurückgehalten.".into());
-        }
         if self.laufend.contains(&p.id) {
             return Err("Zu dieser Prüfung läuft gerade eine Probeprüfung.".into());
         }
         let abgegeben = self.abgegeben.contains(&p.id);
+        if p.unberuehrt && !abgegeben {
+            return Err("Diese Prüfung ist für die Probeprüfung zurückgehalten.".into());
+        }
         let beantwortet = |nr: &str| {
             abgegeben
                 || self
@@ -249,18 +262,85 @@ impl Lage {
                 }
             }
             t.push('\n');
-            // A sheet's hints are the ladder the tutor gives in turn (docs/format/uebungsblatt.md).
-            for h in blatt::hinweise(d, &a.nr) {
-                t.push_str(&format!("  - Hinweis: {h}\n"));
+            // A sheet's hints are the ladder the tutor gives in turn (docs/format/uebungsblatt.md);
+            // other exam kinds wait for an own attempt.
+            if p.art == Art::Uebung || beantwortet(&a.nr) {
+                for h in blatt::hinweise(d, &a.nr) {
+                    t.push_str(&format!("  - Hinweis: {h}\n"));
+                }
             }
         }
-        if p.teilaufgaben.iter().any(|a| beantwortet(&a.nr)) && !d.body.trim().is_empty() {
-            t.push('\n');
-            t.push_str(d.body.trim());
-            t.push('\n');
+        if !d.body.trim().is_empty() {
+            let gefiltert = pruefung_body_filtern(&d.body, &p, &beantwortet);
+            if !gefiltert.trim().is_empty() {
+                t.push('\n');
+                t.push_str(gefiltert.trim());
+                t.push('\n');
+            }
         }
         Ok(t)
     }
+}
+
+/// Matches a `## <heading>` line to a known part number of `p`, accepting `## 1`, `## 1: Titel`,
+/// `## Aufgabe 1`, or `## Teilaufgabe 1`. Unknown headings return `None`.
+fn abschnitt_nr<'a>(ueberschrift: &str, p: &'a Pruefung) -> Option<&'a str> {
+    let rest = ueberschrift.trim();
+    let ohne_wort = ["aufgabe ", "teilaufgabe "]
+        .iter()
+        .find_map(|prefix| {
+            rest.get(..prefix.len())
+                .filter(|head| head.eq_ignore_ascii_case(prefix))
+                .map(|_| rest[prefix.len()..].trim_start())
+        })
+        .unwrap_or(rest);
+    let token = ohne_wort.split_whitespace().next().unwrap_or("");
+    let bereinigt = token.trim_end_matches([':', '.', ')', '-', '–']);
+    p.teilaufgaben
+        .iter()
+        .find(|a| a.nr == rest || a.nr == ohne_wort || a.nr == token || a.nr == bereinigt)
+        .map(|a| a.nr.as_str())
+}
+
+/// Keeps only `## <nr>` sections of answered parts; unknown headings and preamble stay out.
+/// A body without `## ` sections only opens once every part has been answered.
+fn pruefung_body_filtern(body: &str, p: &Pruefung, beantwortet: &impl Fn(&str) -> bool) -> String {
+    let mut in_code = false;
+    let hat_abschnitte = body.lines().any(|z| {
+        let t = z.trim_start();
+        if t.starts_with("```") {
+            in_code = !in_code;
+            return false;
+        }
+        !in_code && t.starts_with("## ")
+    });
+    if !hat_abschnitte {
+        return if !p.teilaufgaben.is_empty() && p.teilaufgaben.iter().all(|a| beantwortet(&a.nr)) {
+            body.to_string()
+        } else {
+            String::new()
+        };
+    }
+    let mut out = String::new();
+    let mut sichtbar = false;
+    let mut in_code = false;
+    for zeile in body.lines() {
+        let trimmed = zeile.trim_start();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code {
+            if let Some(rest) = trimmed.strip_prefix("## ") {
+                sichtbar = abschnitt_nr(rest, p).is_some_and(beantwortet);
+            } else if trimmed.starts_with("# ") {
+                sichtbar = false;
+            }
+        }
+        if sichtbar {
+            out.push_str(zeile);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// One step. Before an attempt only what the learner sees before answering: a step that asks
@@ -621,5 +701,104 @@ mod tests {
             .sicht("notizen/a.md", &"x".repeat(MAX_ZEICHEN + 10))
             .unwrap();
         assert!(s.ends_with("[gekürzt]"));
+    }
+
+    #[test]
+    fn quelle_with_withheld_pdf_is_blocked_and_not_offen() {
+        assert!(!Lage::offen(Some("quelle")));
+        let mut lage = Lage::default();
+        lage.verdeckte_pdfs.insert("klausur_2025.pdf".into());
+        let geheim = "---\ntyp: quelle\ntitel: Klausur\ndatei: Klausur_2025.pdf\n---\nInhalt";
+        let frei = "---\ntyp: quelle\ntitel: Skript\ndatei: Skript.pdf\n---\nInhalt";
+        assert!(lage
+            .sicht("quellen/k.md", geheim)
+            .unwrap_err()
+            .contains("zurückgehaltenen Prüfung"));
+        assert!(lage.sicht("quellen/s.md", frei).is_ok());
+    }
+
+    #[test]
+    fn untouched_exam_opens_after_abgegeben() {
+        let id = Id::new();
+        let zurueck = pruefung(&id.to_string(), "unberuehrt: true\n");
+        let mut lage = Lage::default();
+        assert!(lage
+            .sicht("x/p.md", &zurueck)
+            .unwrap_err()
+            .contains("zurückgehalten"));
+        lage.abgegeben.insert(id);
+        let s = lage.sicht("x/p.md", &zurueck).unwrap();
+        assert!(s.contains("Themen: Geheimthema"), "{s}");
+    }
+
+    #[test]
+    fn answering_part_one_never_leaks_the_solution_of_unanswered_part_two() {
+        let id = Id::new();
+        let doc = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n  hinweise: [Hinweis-Eins]\n\
+             - nr: '2'\n  punkte: 6\n  hinweise: [Hinweis-Zwei]\n---\n\
+             Vorbemerkung.\n\n\
+             ## 1\n\n:::frage\nFrage eins\n:::\n\n:::loesung\nLoesung-Eins\n:::\n\n\
+             ## 2\n\n:::frage\nFrage zwei\n:::\n\n:::loesung\nGeheime-Loesung-Zwei\n:::\n\n\
+             ## Allgemein\nUnbekannter-Abschnitt\n"
+        );
+        let vor = Lage::default().sicht("x/p.md", &doc).unwrap();
+        for verborgen in [
+            "Hinweis-Eins",
+            "Hinweis-Zwei",
+            "Loesung-Eins",
+            "Geheime-Loesung-Zwei",
+            "Vorbemerkung",
+            "Unbekannter-Abschnitt",
+        ] {
+            assert!(
+                !vor.contains(verborgen),
+                "{verborgen} before attempt: {vor}"
+            );
+        }
+
+        let mut lage = Lage::default();
+        lage.beantwortet.insert((id.to_string(), "1".into()));
+        let s = lage.sicht("x/p.md", &doc).unwrap();
+        assert!(s.contains("Frage eins"), "{s}");
+        assert!(s.contains("Loesung-Eins"), "{s}");
+        assert!(s.contains("Hinweis: Hinweis-Eins"), "{s}");
+        for verborgen in [
+            "Frage zwei",
+            "Geheime-Loesung-Zwei",
+            "Hinweis-Zwei",
+            "Vorbemerkung",
+            "Unbekannter-Abschnitt",
+        ] {
+            assert!(!s.contains(verborgen), "{verborgen} leaked: {s}");
+        }
+    }
+
+    #[test]
+    fn exam_heading_variants_and_unsectioned_body() {
+        let id = Id::new();
+        let varianten = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n- nr: '2'\n  punkte: 6\n---\n\
+             ## Aufgabe 1: Federpendel\nText-Eins\n\n\
+             ## Teilaufgabe 2\nText-Zwei\n"
+        );
+        let mut lage = Lage::default();
+        lage.beantwortet.insert((id.to_string(), "1".into()));
+        let s = lage.sicht("x/p.md", &varianten).unwrap();
+        assert!(s.contains("Text-Eins"), "{s}");
+        assert!(!s.contains("Text-Zwei"), "{s}");
+
+        let ohne_abschnitte = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {FACH}\nart: pruefung\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 4\n- nr: '2'\n  punkte: 6\n---\n\
+             Gemeinsamer-Text.\n"
+        );
+        let halb = lage.sicht("x/p.md", &ohne_abschnitte).unwrap();
+        assert!(!halb.contains("Gemeinsamer-Text"), "{halb}");
+        lage.beantwortet.insert((id.to_string(), "2".into()));
+        let ganz = lage.sicht("x/p.md", &ohne_abschnitte).unwrap();
+        assert!(ganz.contains("Gemeinsamer-Text"), "{ganz}");
     }
 }

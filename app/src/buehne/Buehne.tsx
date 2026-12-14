@@ -304,7 +304,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
    */
   function nimmAuf(b: BuehnenGesendet, selbst = false) {
     // A newer bridge may know kinds this app cannot show yet.
-    if (!(b.art in ANZEIGEN)) return;
+    if (!Object.hasOwn(ANZEIGEN, b.art)) return;
     // Kept in step with the state here, so two commands in one tick each get their place.
     const g = { ...b, nr: ++nr.current } as Gezeigt;
     const v = [...verlaufRef.current, g];
@@ -370,16 +370,21 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     api.heute().then(
       (alt) => {
         if (!aktiv || alt.length === 0) return;
-        const frueher = alt.filter((b) => b.art in ANZEIGEN).map((b) => ({ ...b, nr: ++nr.current }) as Gezeigt);
+        const frueher = alt.filter((b) => Object.hasOwn(ANZEIGEN, b.art)).map((b) => ({ ...b, nr: ++nr.current }) as Gezeigt);
         tafelReiter.frueher(frueher.flatMap((b) => (b.art === "tafel" ? [alsTafel(b)] : [])));
         const v = [...frueher, ...verlaufRef.current];
         verlaufRef.current = v;
         setVerlauf(v);
         const n = frueher.length;
         const weiter = (s: Stelle | null) => s && { ...s, pos: s.pos + n };
+        const weiterW = (w: typeof wartetRef.current) =>
+          w && { ...w, links: w.links && { ...w.links, pos: w.links.pos + n }, rechts: w.rechts && { ...w.rechts, pos: w.rechts.pos + n } };
+        stelleRef.current = weiter(stelleRef.current);
+        linksStelleRef.current = weiter(linksStelleRef.current);
+        wartetRef.current = weiterW(wartetRef.current);
         setStelle(weiter);
         setLinksStelle(weiter);
-        setWartet((w) => w && { ...w, links: w.links && { ...w.links, pos: w.links.pos + n }, rechts: w.rechts && { ...w.rechts, pos: w.rechts.pos + n } });
+        setWartet(weiterW);
       },
       () => {},
     );
@@ -479,6 +484,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   useEffect(() => {
     let zuletzt = "";
     let wann = 0;
+    let gesendetSeq = 0;
+    let bestaetigtSeq = 0;
     let gleich: ReturnType<typeof setTimeout> | undefined;
     const melde = () => {
       const zustand = appZustand();
@@ -491,10 +498,13 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       const z = JSON.stringify(zustand);
       if (!erzwingen.current && z === zuletzt && Date.now() - wann < SPAETESTENS_MS) return;
       const fuer = erzwingen.current;
+      const seq = ++gesendetSeq;
       // Remembered only once written, so a failed report is tried again on the next tick. A
       // failure only means `wo_bin_ich` guesses from the sessions, as before.
       api.melde(JSON.parse(z)).then(
         () => {
+          if (seq < bestaetigtSeq) return;
+          bestaetigtSeq = seq;
           zuletzt = z;
           wann = Date.now();
           // An answer to an older report does not settle a command that came since.
@@ -555,10 +565,14 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       // reported and the core resends it on every brett_lege; decide when the session shows boards.
       return;
     }
-    // In StrukturArbeitsflaeche (exercise & lesson) `zeige_pdf` always opens in the PdfLeiste sidebar
-    // beside the workspace instead of the legacy center stage window or an invisible board column (#1953).
+    // In StrukturArbeitsflaeche `zeige_pdf` routes into the PdfLeiste sidebar instead of the legacy center stage window (#1953).
+    // During an active lesson, never ambush-open a closed PDF sidebar (LV2023): remember the target page for on-demand opening.
     if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
-      pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      if (strukturBus.stand().modus === "lektion" && !pdfLeiste.zustand().offen) {
+        pdfLeiste.merke(g.datei, g.seite, g.markiere);
+      } else {
+        pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      }
       if (!geteiltRef.current) setStelle(null);
       return;
     }
@@ -589,6 +603,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
       // In a lesson, never ambush-open a closed PDF sidebar (it squishes the whiteboard); only follow if already open.
       if (ablauf === "lektion" && !pdfLeiste.zustand().offen) {
+        pdfLeiste.merke(g.datei, g.seite, g.markiere);
         if (!geteiltRef.current) setStelle(null);
         return;
       }

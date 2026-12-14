@@ -420,3 +420,74 @@ fn a_proposal_changes_nothing_until_taken_over() {
     assert_eq!(liste(&t.v).unwrap()[0].id, r);
     assert!(vorschlag_uebernehmen(&t.v, w, &a, jetzt()).is_err());
 }
+
+#[test]
+fn single_subject_reset_forgets_blatt_and_vorlesung_events_of_that_subject_only() {
+    let t = testvault();
+    let blatt_o = "01M61H2D000000000000000B01";
+    let blatt_t = "01M61H2D000000000000000B02";
+    let vo_o = "01M61H2D000000000000000V01";
+    let vo_t = "01M61H2D000000000000000V02";
+
+    for (fach, blatt, vo) in [(OPTIK, blatt_o, vo_o), (T4, blatt_t, vo_t)] {
+        schreibe(
+            &t.v,
+            &format!("faecher/{fach}-f/pruefungen/{blatt}-b.md"),
+            &format!("---\nid: {blatt}\ntyp: pruefung\nschema: 1\ntitel: Blatt 1\nart: uebung\nfach: {fach}\n---\n"),
+        );
+        schreibe(
+            &t.v,
+            &format!("faecher/{fach}-f/vorlesungen/{vo}.md"),
+            &format!("---\nid: {vo}\ntyp: vorlesung\nschema: 1\ntitel: VO 1\nfach: {fach}\n---\n"),
+        );
+        logge(
+            &t.v,
+            "sitzungen",
+            json!({"art": "blatt_stand", "blatt": blatt, "nr": "1", "stand": "allein", "t": "2026-12-01T10:00:00+01:00"}),
+        );
+        logge(
+            &t.v,
+            "sitzungen",
+            json!({"art": "blatt_ansatz", "blatt": blatt, "nr": "1", "text": "Ansatz", "t": "2026-12-01T10:05:00+01:00"}),
+        );
+        logge(
+            &t.v,
+            "sitzungen",
+            json!({"art": "vo_marker", "vorlesung": vo, "marker": "M1", "was": "unklar", "sekunde": 12, "text": "", "erledigt": false, "t": "2026-12-01T10:10:00+01:00"}),
+        );
+        logge(
+            &t.v,
+            "sitzungen",
+            json!({"art": "vo_karte", "vorlesung": vo, "marker": "M1", "tag": "2026-12-01", "t": "2026-12-01T10:15:00+01:00"}),
+        );
+    }
+
+    let a = Auswahl {
+        fach: Some(OPTIK.parse().unwrap()),
+        vor: None,
+        verlauf: false,
+    };
+    let reset_id = zuruecksetzen(&t.v, &a, jetzt()).unwrap();
+
+    let nach_reset = lesen(&t.v, "sitzungen", Sicht::Lernstand).unwrap();
+    let hat = |events: &[Event], art: &str, key: &str, val: &str| {
+        events
+            .iter()
+            .any(|e| text(e, "art") == Some(art) && text(e, key) == Some(val))
+    };
+    assert!(!hat(&nach_reset.events, "blatt_stand", "blatt", blatt_o));
+    assert!(!hat(&nach_reset.events, "blatt_ansatz", "blatt", blatt_o));
+    assert!(!hat(&nach_reset.events, "vo_marker", "vorlesung", vo_o));
+    assert!(!hat(&nach_reset.events, "vo_karte", "vorlesung", vo_o));
+    assert!(hat(&nach_reset.events, "blatt_stand", "blatt", blatt_t));
+    assert!(hat(&nach_reset.events, "blatt_ansatz", "blatt", blatt_t));
+    assert!(hat(&nach_reset.events, "vo_marker", "vorlesung", vo_t));
+    assert!(hat(&nach_reset.events, "vo_karte", "vorlesung", vo_t));
+
+    aufheben(&t.v, reset_id, jetzt()).unwrap();
+    let wieder = lesen(&t.v, "sitzungen", Sicht::Lernstand).unwrap();
+    assert!(hat(&wieder.events, "blatt_stand", "blatt", blatt_o));
+    assert!(hat(&wieder.events, "blatt_ansatz", "blatt", blatt_o));
+    assert!(hat(&wieder.events, "vo_marker", "vorlesung", vo_o));
+    assert!(hat(&wieder.events, "vo_karte", "vorlesung", vo_o));
+}

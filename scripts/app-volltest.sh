@@ -76,8 +76,11 @@ APP="$TMP/lern-app"
 lern() { cargo run -q -p lern-cli --bin lern -- "$@"; }
 lern testvault "$TMP/vault" --vorlage docs/beispiel/vault >/dev/null
 lern testvault-dateien "$TMP" --vault "$TMP/vault" >/dev/null
-printf '#!/bin/sh\n[ -e "%s" ] || cp "%s" "%s"\n' \
-  "$TMP/vault-a/00_Inbox/Blatt 5.pdf" "$TMP/neu/Blatt 5.pdf" "$TMP/vault-a/00_Inbox/" >"$TMP/abgleich-ok.sh"
+cat <<'EOF' >"$TMP/abgleich-ok.sh"
+#!/bin/sh
+DIR="$(dirname "$0")"
+[ -e "$DIR/vault-a/00_Inbox/Blatt 5.pdf" ] || cp "$DIR/neu/Blatt 5.pdf" "$DIR/vault-a/00_Inbox/"
+EOF
 printf '#!/bin/sh\necho "Google Drive nicht erreichbar (Test)" >&2\nexit 1\n' >"$TMP/abgleich-fehler.sh"
 chmod +x "$TMP/abgleich-ok.sh" "$TMP/abgleich-fehler.sh"
 lern dateien --vault "$TMP/vault" drive-befehl "$TMP/abgleich-ok.sh" >/dev/null

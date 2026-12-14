@@ -31,17 +31,24 @@ jobs:
       neu: ${{ steps.v.outputs.neu }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - id: v
         shell: bash
         run: |
           version=$(node -p "require('./app/package.json').version")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Keine Release-Version: $version"; exit 1; }
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "::notice::v$version hat schon einen Tag, kein neues Release."
             echo "neu=false" >>"$GITHUB_OUTPUT"
-          else
+          elif [ "$rc" -eq 2 ]; then
             echo "neu=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::git ls-remote fehlgeschlagen (Exit $rc)"
+            exit "$rc"
           fi
 
   # Both installations (Linux and Windows) get each release. Built on GitHub's runners, free for a
@@ -82,6 +89,8 @@ jobs:
         run: |
           [ -n "$KEY" ] || { echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY fehlt in der Umgebung release (docs/RELEASES.md, Einmal einrichten). Nichts gebaut, nichts hochgeladen."; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
         # CI1: apt hung 74 min once (8. 12.); the mirror is sometimes only slow
@@ -124,8 +133,11 @@ jobs:
         run: |
           r=app/src-tauri/target/release
           test -f "$r/${{ matrix.mcp }}" || { echo "::error::lern-mcp fehlt neben der App (externalBin)"; exit 1; }
+          shopt -s nullglob
           muster='${{ matrix.datei }}'
-          installer=$(ls $r/bundle/${muster/VERSION/$VERSION})
+          treffer=("$r"/bundle/${muster/VERSION/$VERSION})
+          [ "${#treffer[@]}" -eq 1 ] || { echo "::error::Erwartet genau einen Installer (${#treffer[@]} gefunden)"; exit 1; }
+          installer="${treffer[0]}"
           [ -s "$installer.sig" ] || { echo "::error::Signatur fehlt: $installer.sig"; exit 1; }
           mkdir -p aus
           cp "$installer" "$installer.sig" aus/
@@ -169,6 +181,8 @@ jobs:
       TAG: v${{ needs.pruefen.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bau-*

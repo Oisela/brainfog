@@ -69,7 +69,7 @@ describe("parseSondenBericht", () => {
 });
 
 describe("meldeNachweis", () => {
-  const nachweis: Nachweis = { rahmen: sauber, rahmen_roh: sauber, tafel: sauber, hauptfenster: sauber, tafeln: [], hinweis: null };
+  const nachweis: Nachweis = { rahmen: sauber, rahmen_roh: sauber, tafel: sauber, kachel: sauber, hauptfenster: sauber, tafeln: [], hinweis: null };
 
   it("sends the evidence once if the shell takes it", async () => {
     const gesendet: unknown[] = [];
@@ -89,6 +89,7 @@ describe("meldeNachweis", () => {
       rahmen: null,
       rahmen_roh: null,
       tafel: null,
+      kachel: null,
       hauptfenster: null,
       tafeln: [],
       hinweis: "selbsttest_melden fehlgeschlagen: invalid args `nachweis`",

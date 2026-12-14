@@ -16,8 +16,22 @@ const istGeruest = (d: TafelDaten | undefined) => (d?.tafel as { geruest?: numbe
 /** The frame of a tafel of the Grundgerüst; `tafelQuelle` knows only plain tafeln. */
 const erklaerQuelle = (d: TafelDaten, api: TafelApi) => ({ ...tafelQuelle(d, api), geruest: true });
 
+/** Bounds for auto-sized inline explanation tiles so they fit tightly without dead space (#2025). */
+const MIN_ERKLAER_HOEHE = 220;
+const MAX_ERKLAER_HOEHE = 1200;
+
 /** The card `tafel`: an explanation tile when its tafel has the Grundgerüst. */
-export function TafelKarte({ el, style, tafelApi = tauriTafelApi }: { el: { id: string; ziel: string }; style: CSSProperties; tafelApi?: TafelApi }) {
+export function TafelKarte({
+  el,
+  style,
+  tafelApi = tauriTafelApi,
+  autoHoehe = false,
+}: {
+  el: { id: string; ziel: string };
+  style: CSSProperties;
+  tafelApi?: TafelApi;
+  autoHoehe?: boolean;
+}) {
   const [daten, setDaten] = useState<TafelDaten | null>(null);
   useEffect(() => {
     let aktuell = true;
@@ -31,10 +45,26 @@ export function TafelKarte({ el, style, tafelApi = tauriTafelApi }: { el: { id: 
       aktuell = false;
     };
   }, [el.ziel, tafelApi]);
-  return daten ? <ErklaerKachel el={el} daten={daten} style={style} tafelApi={tafelApi} /> : <RahmenKarte el={el} art="tafel" style={style} tafelApi={tafelApi} />;
+  return daten ? (
+    <ErklaerKachel el={el} daten={daten} style={style} tafelApi={tafelApi} autoHoehe={autoHoehe} />
+  ) : (
+    <RahmenKarte el={el} art="tafel" style={style} tafelApi={tafelApi} />
+  );
 }
 
-function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; daten: TafelDaten; style: CSSProperties; tafelApi: TafelApi }) {
+function ErklaerKachel({
+  el,
+  daten,
+  style,
+  tafelApi,
+  autoHoehe,
+}: {
+  el: { id: string };
+  daten: TafelDaten;
+  style: CSSProperties;
+  tafelApi: TafelApi;
+  autoHoehe: boolean;
+}) {
   const farbschema = useFarbschema();
   const rahmen = useRef<AppletHandle>(null);
   const quelle = useMemo(() => erklaerQuelle(daten, tafelApi), [daten, tafelApi]);
@@ -42,15 +72,18 @@ function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; dat
   const [versuch, setVersuch] = useState(0);
   const [bereit, setBereit] = useState(false);
   const [haengt, setHaengt] = useState(false);
+  const [inhaltHoehe, setInhaltHoehe] = useState<number | null>(null);
   useEffect(() => {
     setBereit(false);
     setHaengt(false);
+    setInhaltHoehe(null);
     const t = window.setTimeout(() => setHaengt(true), 8000);
     return () => window.clearTimeout(t);
   }, [tafel, versuch]);
   useEffect(() => () => abspiel.kachel(tafel, null), [tafel]);
+  const kachelStyle = autoHoehe && inhaltHoehe !== null ? { ...style, height: `${inhaltHoehe}px` } : style;
   return (
-    <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" aria-busy={!bereit || undefined} style={style} role="group" aria-label={`Erklärung ${daten.tafel.titel}`}>
+    <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" aria-busy={!bereit || undefined} style={kachelStyle} role="group" aria-label={`Erklärung ${daten.tafel.titel}`}>
       {/* An explanation tile is always alive: its sliders must take the pointer (AP1). The card rule
             `.brett-karte:not(.aktiv) .brett-karte-rahmen` is for tafel cards that wait for a click. */}
       <div className="brett-karte-rahmen" style={{ pointerEvents: "auto" }}>
@@ -65,6 +98,12 @@ function ErklaerKachel({ el, daten, style, tafelApi }: { el: { id: string }; dat
             setHaengt(false);
             const b = rahmen.current?.bruecke();
             if (b) abspiel.kachel(tafel, b, el.id);
+          }}
+          onNachricht={(n) => {
+            if (!autoHoehe || n.typ !== "hoehe") return;
+            // +2 px for the 1 px top/bottom border of `.brett-karte[data-lebt="1"]`.
+            const begrenzt = Math.max(MIN_ERKLAER_HOEHE, Math.min(MAX_ERKLAER_HOEHE, Math.ceil(n.hoehe) + 2));
+            setInhaltHoehe((alt) => (alt !== null && Math.abs(alt - begrenzt) <= 2 ? alt : begrenzt));
           }}
         />
         {haengt && !bereit && (
@@ -94,20 +133,37 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
   const [quelle, setQuelle] = useState<ReturnType<typeof erklaerQuelle> | null>(null);
   const fertigRef = useRef(fertig);
   fertigRef.current = fertig;
+  const erledigt = useRef(false);
   const schreibe = (e: Omit<Parameters<typeof protokolliere>[0], "art">) =>
     protokolliere({ art: "wb_probe", plan: bitte.plan, tafel: bitte.tafel, ...(bitte.brett ? { brett: bitte.brett } : {}), ...e }).catch(() => {});
-  const stumm = () => schreibe({ schritte: 0, teile: [], regler: [], befunde: [{ schritt: 0, text: STUMM }] }).finally(() => fertigRef.current());
+  const abschluss = (e: Omit<Parameters<typeof protokolliere>[0], "art">) => {
+    if (erledigt.current) return;
+    erledigt.current = true;
+    void schreibe(e).finally(() => fertigRef.current());
+  };
+  const stumm = () => abschluss({ schritte: 0, teile: [], regler: [], befunde: [{ schritt: 0, text: STUMM }] });
   useEffect(() => {
     let aktuell = true;
+    erledigt.current = false;
     tafelApi
       .tafel(bitte.tafel)
       .then((d) => aktuell && setQuelle(erklaerQuelle(d, tafelApi)))
       // A tafel the core cannot show takes no `wb_probe` either: the preparation hears it from its own wait.
-      .catch(() => aktuell && fertigRef.current());
+      .catch(() => {
+        if (!aktuell || erledigt.current) return;
+        erledigt.current = true;
+        fertigRef.current();
+      });
     return () => {
       aktuell = false;
     };
   }, [bitte.tafel, tafelApi]);
+  // If the frame never fires `onBereit` or `onKeinApplet`, report STUMM after 10 s so the queue never hangs.
+  useEffect(() => {
+    if (!quelle) return;
+    const t = setTimeout(() => stumm(), 10_000);
+    return () => clearTimeout(t);
+  }, [quelle]);
   if (!quelle) return null;
   return (
     <div style={{ ...VERBORGEN, width: bitte.breite ?? GROESSE.breite, height: bitte.hoehe ?? GROESSE.hoehe }} aria-hidden="true">
@@ -116,16 +172,17 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
         applet={quelle}
         farbschema={farbschema}
         onBereit={() => {
+          if (erledigt.current) return;
           const b = rahmen.current?.bruecke();
-          if (!b) return void stumm();
+          if (!b) return stumm();
           // shortcut: probes without the Drehbuch's marks, as the tile is probed before its Drehbuch is
           // written (H4: erklaer_bauen, then drehbuch_schreiben); upgrade when H4 asks again with them.
           probe(b).then(
-            (e) => void schreibe(e).finally(() => fertigRef.current()),
-            () => void stumm(),
+            (e) => abschluss(e),
+            () => stumm(),
           );
         }}
-        onKeinApplet={() => void stumm()}
+        onKeinApplet={() => stumm()}
       />
     </div>
   );

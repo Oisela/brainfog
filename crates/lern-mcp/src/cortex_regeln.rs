@@ -76,6 +76,15 @@ impl Werkzeuge {
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true }));
         }
+        let spur = SpurNeu {
+            werkzeug: "cortex_lernregel_speichern".into(),
+            aktion: "neu".into(),
+            pfad: lehrhinweise::REGELN_ORDNER.into(),
+            client: w.client.clone(),
+            ..SpurNeu::default()
+        };
+        lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts gespeichert."))?;
         let jetzt = chrono::Local::now().fixed_offset();
         let neu = lehrhinweise::regel_speichern(
             &self.vault,
@@ -85,16 +94,6 @@ impl Werkzeuge {
             jetzt,
         )
         .map_err(|e| format!("Fehler: {e}"))?;
-        let spur = SpurNeu {
-            werkzeug: "cortex_lernregel_speichern".into(),
-            aktion: "neu".into(),
-            pfad: lehrhinweise::REGELN_ORDNER.into(),
-            id: Some(neu.id.to_string()),
-            client: w.client.clone(),
-            ..SpurNeu::default()
-        };
-        lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
-            .map_err(|e| format!("Fehler (Spur): {e}"))?;
         pretty(&json!({
             "gespeichert": true,
             "regel": neu,
@@ -118,19 +117,19 @@ impl Werkzeuge {
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true, "regel": ziel }));
         }
-        let jetzt = chrono::Local::now().fixed_offset();
-        let weg = lehrhinweise::regel_entfernen(&self.vault, parsed, jetzt)
-            .map_err(|e| format!("Fehler: {e}"))?;
         let spur = SpurNeu {
             werkzeug: "cortex_lernregel_entfernen".into(),
             aktion: "geaendert".into(),
             pfad: lehrhinweise::REGELN_ORDNER.into(),
-            id: Some(weg.id.to_string()),
+            id: Some(ziel.id.to_string()),
             client: w.client.clone(),
             ..SpurNeu::default()
         };
         lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
-            .map_err(|e| format!("Fehler (Spur): {e}"))?;
+            .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts geändert."))?;
+        let jetzt = chrono::Local::now().fixed_offset();
+        let weg = lehrhinweise::regel_entfernen(&self.vault, parsed, jetzt)
+            .map_err(|e| format!("Fehler: {e}"))?;
         pretty(&json!({
             "gespeichert": true,
             "entfernt": weg,
@@ -265,18 +264,17 @@ impl Werkzeuge {
         if w.trocken {
             return pretty(&json!({ "gespeichert": false, "trocken": true, "angaben": geprueft }));
         }
-        let gespeichert = cortex::einrichten(&self.vault, dv, ordner, geprueft)
-            .map_err(|f| format!("Fehler: {f}"))?;
         let spur = SpurNeu {
             werkzeug: "cortex_onboarding_speichern".into(),
             aktion: "geaendert".into(),
             pfad: cortex::ORDNER.into(),
-            id: Some(gespeichert.id.to_string()),
             client: w.client.clone(),
             ..SpurNeu::default()
         };
         lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
-            .map_err(|f| format!("Fehler (Spur): {f}"))?;
+            .map_err(|f| format!("Fehler (Spur): {f} Es wurde nichts gespeichert."))?;
+        let gespeichert = cortex::einrichten(&self.vault, dv, ordner, geprueft)
+            .map_err(|f| format!("Fehler: {f}"))?;
         pretty(&json!({
             "gespeichert": true,
             "cortex": gespeichert,
@@ -393,5 +391,24 @@ mod tests {
         let danach = json(&w.cortex_onboarding("Optik", None).unwrap());
         assert_eq!(danach["stand"]["eingerichtet"], true);
         assert_eq!(danach["stand"]["offen"], json!([]));
+    }
+
+    #[test]
+    fn cortex_rule_write_does_not_persist_when_trail_fails() {
+        let (d, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let spur_ordner = d.path().join(lern_core::bruecke::SPUR_ORDNER);
+        if spur_ordner.exists() {
+            std::fs::remove_dir_all(&spur_ordner).unwrap();
+        }
+        std::fs::write(&spur_ordner, "blockiert").unwrap();
+
+        let err = w
+            .cortex_lernregel_speichern("Optik", "Erst Symbole klären.", None, &wunsch(false))
+            .unwrap_err();
+        assert!(err.contains("Spur"), "{err}");
+        assert!(lehrhinweise::regeln_laden(w.vault(), "Optik")
+            .unwrap()
+            .is_empty());
     }
 }

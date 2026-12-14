@@ -363,6 +363,45 @@ describe("on screen", () => {
     expect(senden).toHaveBeenCalledWith("Was ist Licht?");
   });
 
+  it("stops on Enter, waits for transcription, and sends via onFertig without sending empty text (#2006)", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    const fertig = vi.fn();
+    await act(async () => root.render(<Feld aufnahme={a} onFertig={fertig} />));
+    feld().focus();
+    await taste("d", { altKey: true });
+    expect(a.zustand().phase).toBe("hoert");
+    expect(ziel.textContent).toContain("Enter sendet");
+
+    // Plain Enter stops recording and starts transcription without calling onFertig prematurely.
+    await act(async () => {
+      feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(a.zustand().phase).toBe("schreibt");
+    expect(fertig).not.toHaveBeenCalled();
+
+    // Another Enter while transcribing is swallowed.
+    await act(async () => {
+      feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(fertig).not.toHaveBeenCalled();
+
+    // Once transcription finishes, onFertig receives the transcribed text immediately.
+    await act(async () => api.sage("Erkläre Beugung."));
+    expect(fertig).toHaveBeenCalledOnce();
+    expect(fertig).toHaveBeenCalledWith("Erkläre Beugung.");
+
+    // Empty transcription does not trigger onFertig (e.g. must not trigger Weiter).
+    fertig.mockClear();
+    await act(async () => root.render(<Feld aufnahme={a} onFertig={fertig} />));
+    await klick(knopf());
+    await act(async () => {
+      feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await act(async () => api.sage("   "));
+    expect(fertig).not.toHaveBeenCalled();
+  });
+
   it("names what is missing in one sentence and leads to the settings, and clears the error automatically (0.8, F5)", async () => {
     vi.useFakeTimers();
     try {

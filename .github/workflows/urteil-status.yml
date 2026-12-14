@@ -32,7 +32,11 @@ jobs:
     # repo is public (anyone can comment).
     if: >-
       github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' ||
-      github.event.issue.pull_request && (contains(github.event.comment.body, 'Urteil ') ||
+      github.event.issue.pull_request &&
+      (github.event.comment.author_association == 'OWNER' ||
+      github.event.comment.author_association == 'MEMBER' ||
+      github.event.comment.author_association == 'COLLABORATOR') &&
+      (contains(github.event.comment.body, 'Urteil ') ||
       contains(github.event.changes.body.from || '', 'Urteil '))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -47,6 +51,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           filter: blob:none
+          persist-credentials: false
       - name: Urteil lesen und Status setzen
         env:
           GH_TOKEN: ${{ github.token }}

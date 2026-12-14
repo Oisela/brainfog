@@ -357,11 +357,14 @@ function VerbindungZeile({
   }
 
   const eigene = budget?.budget_je_verbindung[v.id];
-  // Costs per call: a connection with a key. Others (a subscription) have nothing to count.
+  // Costs per call: an LLM connection with a key. Subscriptions and ElevenLabs (voice budget under Sprache) have no LLM budget here.
+  const mitKiBudget = Boolean(v.schluessel) && v.art !== "elevenlabs";
   const verbrauch = !v.schluessel
     ? art && "kein Budget nötig"
-    : budget &&
-      `${(budget.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2)} $${eigene === undefined ? "" : ` von ${eigene.toFixed(2)} $`}${zeitraumText(budget.zeitraum)}`;
+    : !mitKiBudget
+      ? undefined
+      : budget &&
+        `${(budget.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2)} $${eigene === undefined ? "" : ` von ${eigene.toFixed(2)} $`}${zeitraumText(budget.zeitraum)}`;
 
   const zustand = !art
     ? { klasse: "status-fehler", wort: "nicht in diesem Build" }
@@ -456,11 +459,17 @@ function VerbindungZeile({
               )}
             </>
           )}
-          {v.schluessel && budget && <GrenzeFeld id={`${p}-grenze`} wert={eigene} onGrenze={onGrenze} />}
+          {mitKiBudget && budget && <GrenzeFeld id={`${p}-grenze`} wert={eigene} onGrenze={onGrenze} />}
           {art?.art === "claude-abo" && (
             <>
               <span className="vdetail-etikett">Anmeldung</span>
               <span className="gedaempft klein">Über Claude Code auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.</span>
+            </>
+          )}
+          {art?.art === "openai-abo" && (
+            <>
+              <span className="vdetail-etikett">Anmeldung</span>
+              <span className="gedaempft klein">Über Codex auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.</span>
             </>
           )}
           {art && (

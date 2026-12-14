@@ -86,7 +86,9 @@ fn setze_fach(
     write_atomic(&plan.path, plan.neu.as_bytes())?;
     // Changed exam details go into the log (0.8.20, `docs/format/fach.md`); the file wins if
     // logging fails, so a full disk never undoes an edit that was written.
-    let alt = frontmatter::parse(&plan.alt).map_err(invalid)?;
+    let Ok(alt) = frontmatter::parse(&plan.alt) else {
+        return Ok(());
+    };
     let Some(fach) = doc.id() else {
         return Ok(());
     };
@@ -95,10 +97,19 @@ fn setze_fach(
         if vorher == nachher {
             continue;
         }
-        if fachformat::ANGABEN.contains(feld) {
-            fachformat::angabe_protokollieren(vault, fach, feld, vorher, nachher, None)?;
+        let log_res = if fachformat::ANGABEN.contains(feld) {
+            fachformat::angabe_protokollieren(vault, fach, feld, vorher, nachher, None)
         } else if fachformat::SCHALTER.contains(feld) {
-            fachformat::schalter_protokollieren(vault, fach, None, feld, vorher, nachher, None)?;
+            fachformat::schalter_protokollieren(vault, fach, None, feld, vorher, nachher, None)
+        } else {
+            Ok(())
+        };
+        if let Err(err) = log_res {
+            crate::applog::schreibe(
+                vault,
+                "Fach-Log",
+                &format!("Änderung an `{feld}` ({fach}) nicht protokolliert: {err}"),
+            );
         }
     }
     Ok(())
@@ -266,7 +277,7 @@ pub(crate) fn aendere_text(
     }
 
     let out = format!("{bom}{}", lines.concat());
-    if out == text {
+    if out == text && doc.meta == erwartet {
         return Ok(out);
     }
     // Forms the line edit cannot handle (`key : x`, the value on the next line, a block
@@ -574,6 +585,7 @@ pub fn tausche_themen(vault: &Vault, a: &str, b: &str) -> Result<()> {
     if a == b {
         return Err(invalid("a topic cannot swap with itself"));
     }
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let pa = thema_datei(vault, a)?;
     let pb = thema_datei(vault, b)?;
     if pa.parent() != pb.parent() {
@@ -613,6 +625,7 @@ pub fn tausche_themen(vault: &Vault, a: &str, b: &str) -> Result<()> {
 /// Renames a chapter: `kapitel_titel` on every topic of the subject in that chapter. An empty
 /// title removes the line, and the app shows "Kapitel n" again. All files or none change.
 pub fn setze_kapitel_titel(vault: &Vault, fach_id: &str, kapitel: u32, titel: &str) -> Result<()> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| invalid(format!("no subject with id {fach_id}")))?;
     let wert = if titel.trim().is_empty() {
@@ -1112,5 +1125,34 @@ mod tests {
         let vorher = [lies(&t1), lies(&t2), lies(&t4)];
         assert!(setze_kapitel_titel(&f.vault, "F1", 2, "Neu").is_err());
         assert_eq!([lies(&t1), lies(&t2), lies(&t4)], vorher);
+    }
+
+    #[test]
+    fn subject_edits_with_real_ulid_succeed_even_without_a_device_name() {
+        let f = fixture();
+        // No device name set: writing fach.md must still succeed even if logging fails.
+        let id = crate::Id::new().to_string();
+        let p = schreibe(
+            &f,
+            &format!("faecher/{id}-optik/fach.md"),
+            &format!("---\nid: {id}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        );
+        setze_pruefungsdatum(&f.vault, &id, Some(day("2027-02-01"))).unwrap();
+        setze_pruefer(&f.vault, &id, "Prof. Beispiel").unwrap();
+        setze_prio(&f.vault, &id, Some(Prio::Hoch)).unwrap();
+        let text = lies(&p);
+        assert!(text.contains("datum: 2027-02-01"));
+        assert!(text.contains("prof: Prof. Beispiel"));
+        assert!(text.contains("prio: hoch"));
+    }
+
+    #[test]
+    fn removing_unhandled_key_format_fails_instead_of_silent_noop() {
+        let text = "---\nid: F1\ntyp: fach\nschema: 1\ntitel: Optik\nprof : Alt\n---\n";
+        let res = aendere_text(Path::new("fach.md"), text, &[("prof", None)], true, false);
+        assert!(
+            res.is_err(),
+            "expected error when `prof : Alt` was not removed"
+        );
     }
 }

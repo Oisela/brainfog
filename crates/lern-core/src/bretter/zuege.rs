@@ -19,7 +19,7 @@ pub const MAX_ZUEGE: usize = 100;
 /// Events of one move: a clear of a full board is one move.
 const MAX_EREIGNISSE: usize = 500;
 /// One line of the log; a move with long strokes that does not fit stays in memory only.
-const MAX_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BYTES: usize = 256 * 1024;
 const ARTEN: [&str; 4] = ["brett_lege", "brett_aendere", "brett_weg", "brett_verbinde"];
 
 /// A move that can be taken back: the events that do it, and old ID with new ID for everything
@@ -200,5 +200,24 @@ mod tests {
         let e = json!({"art": "wb_zug", "brett": b, "zug": Id::new().to_string(),
             "zurueck": [{"art": "wb_block", "wer": "ich"}]});
         assert!(protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt).is_err());
+    }
+
+    #[test]
+    fn wb_zug_between_64kb_and_256kb_is_accepted_and_read_back() {
+        let (_d, v) = vault();
+        let b = brett(&v).to_string();
+        let zug_id = Id::new();
+        let payload = "x".repeat(90 * 1024);
+        let e = json!({
+            "art": "wb_zug",
+            "brett": b,
+            "zug": zug_id.to_string(),
+            "zurueck": [{"art": "brett_lege", "wer": "ich", "daten": payload}],
+        });
+        let jetzt = chrono::Local::now().fixed_offset();
+        protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt).unwrap();
+        let o = offene(&v, &b).unwrap();
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].zug, zug_id.to_string());
     }
 }

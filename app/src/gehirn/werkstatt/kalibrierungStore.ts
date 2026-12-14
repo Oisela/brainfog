@@ -129,34 +129,59 @@ export async function speichereG2VorlageHtml(
   }
 }
 
-export async function speicherePersoenlichAb(
-  eintrag: PersoenlichAbEintrag,
-): Promise<{ vaultGespeichert: boolean; pfad?: string }> {
-  let liste: PersoenlichAbEintrag[] = [];
+let schreibKette: Promise<unknown> = Promise.resolve();
+
+function inReihe<T>(aktion: () => Promise<T>): Promise<T> {
+  const weiter = schreibKette.then(aktion, aktion);
+  schreibKette = weiter.catch(() => undefined);
+  return weiter;
+}
+
+function lesePersoenlichLokal(): PersoenlichAbEintrag[] {
   try {
     const roh = typeof localStorage !== "undefined" ? localStorage.getItem(PERSOENLICH_KEY) : null;
     if (roh) {
       const geparst = JSON.parse(roh) as { eintraege?: PersoenlichAbEintrag[] };
-      if (Array.isArray(geparst.eintraege)) liste = geparst.eintraege;
+      if (Array.isArray(geparst.eintraege)) return geparst.eintraege;
     }
   } catch {
     // Ignore cache errors.
   }
-  const neu = { version: 1, eintraege: [eintrag, ...liste].slice(0, 100) };
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(PERSOENLICH_KEY, JSON.stringify(neu));
+  return [];
+}
+
+export function speicherePersoenlichAb(
+  eintrag: PersoenlichAbEintrag,
+): Promise<{ vaultGespeichert: boolean; pfad?: string }> {
+  return inReihe(async () => {
+    let basis = lesePersoenlichLokal();
+    if (hatTauriBackend()) {
+      try {
+        const vault = await invoke<{ eintraege?: PersoenlichAbEintrag[] }>("ab_persoenlich_laden");
+        if (vault && Array.isArray(vault.eintraege)) {
+          const bekannt = new Set(vault.eintraege.map((e) => `${e.gespeichertAm}|${e.titel}|${e.variante}`));
+          basis = [...basis.filter((e) => !bekannt.has(`${e.gespeichertAm}|${e.titel}|${e.variante}`)), ...vault.eintraege];
+        }
+      } catch {
+        // Fall back to local cache when no vault is open or IPC fails.
+      }
     }
-  } catch {
-    // Ignore storage errors.
-  }
-  if (!hatTauriBackend()) return { vaultGespeichert: false };
-  try {
-    const pfad = await invoke<string>("ab_persoenlich_speichern", { daten: neu });
-    return { vaultGespeichert: true, pfad };
-  } catch {
-    return { vaultGespeichert: false };
-  }
+    const neu = { version: 1, eintraege: [eintrag, ...basis].slice(0, 100) };
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(PERSOENLICH_KEY, JSON.stringify(neu));
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    if (!hatTauriBackend()) return { vaultGespeichert: false };
+    try {
+      const pfad = await invoke<string>("ab_persoenlich_speichern", { daten: neu });
+      return { vaultGespeichert: true, pfad };
+    } catch {
+      return { vaultGespeichert: false };
+    }
+  });
 }
 
 export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
@@ -184,45 +209,54 @@ export async function ladeG2Kalibrierung(): Promise<G2KalibrierDatei> {
   return leseLokal();
 }
 
-export async function speichereG2Kalibrierung(
-  eintrag: G2KalibrierEintrag,
-): Promise<{ repoGespeichert: boolean; daten: G2KalibrierDatei }> {
-  const aktuell = leseLokal();
-  const neu: G2KalibrierDatei = {
-    version: 1,
-    eintraege: { ...aktuell.eintraege, [eintrag.vorlageKey]: eintrag },
-    neueVorlagen: aktuell.neueVorlagen ?? [],
-  };
-  schreibeLokal(neu);
-
-  if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
-  try {
-    await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
-    return { repoGespeichert: true, daten: neu };
-  } catch {
-    return { repoGespeichert: false, daten: neu };
-  }
+async function ladeBasisFuerSchreiben(): Promise<G2KalibrierDatei> {
+  if (!hatTauriBackend()) return leseLokal();
+  return ladeG2Kalibrierung();
 }
 
-export async function speichereNeueVorlage(
+export function speichereG2Kalibrierung(
+  eintrag: G2KalibrierEintrag,
+): Promise<{ repoGespeichert: boolean; daten: G2KalibrierDatei }> {
+  return inReihe(async () => {
+    const aktuell = await ladeBasisFuerSchreiben();
+    const neu: G2KalibrierDatei = {
+      version: 1,
+      eintraege: { ...aktuell.eintraege, [eintrag.vorlageKey]: eintrag },
+      neueVorlagen: aktuell.neueVorlagen ?? [],
+    };
+    schreibeLokal(neu);
+
+    if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
+    try {
+      await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
+      return { repoGespeichert: true, daten: neu };
+    } catch {
+      return { repoGespeichert: false, daten: neu };
+    }
+  });
+}
+
+export function speichereNeueVorlage(
   wunsch: VorlageWunsch,
 ): Promise<{ repoGespeichert: boolean; daten: G2KalibrierDatei }> {
-  const aktuell = leseLokal();
-  const vorhanden = (aktuell.neueVorlagen ?? []).filter((v) => v.key !== wunsch.key);
-  const neu: G2KalibrierDatei = {
-    version: 1,
-    eintraege: aktuell.eintraege,
-    neueVorlagen: [...vorhanden, wunsch],
-  };
-  schreibeLokal(neu);
+  return inReihe(async () => {
+    const aktuell = await ladeBasisFuerSchreiben();
+    const vorhanden = (aktuell.neueVorlagen ?? []).filter((v) => v.key !== wunsch.key);
+    const neu: G2KalibrierDatei = {
+      version: 1,
+      eintraege: aktuell.eintraege,
+      neueVorlagen: [...vorhanden, wunsch],
+    };
+    schreibeLokal(neu);
 
-  if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
-  try {
-    await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
-    return { repoGespeichert: true, daten: neu };
-  } catch {
-    return { repoGespeichert: false, daten: neu };
-  }
+    if (!hatTauriBackend()) return { repoGespeichert: false, daten: neu };
+    try {
+      await invoke<string>("g2_kalibrierung_speichern", { daten: neu });
+      return { repoGespeichert: true, daten: neu };
+    } catch {
+      return { repoGespeichert: false, daten: neu };
+    }
+  });
 }
 
 const ERLAUBTE_GRUPPEN: readonly VorlageGrundtyp["gruppe"][] = [

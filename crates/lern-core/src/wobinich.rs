@@ -344,10 +344,14 @@ pub fn laufend(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Option<Lau
         Some(t) if !zu => Some(bezug(vault, t)),
         _ => None,
     };
-    let eingaben: Vec<Value> = eigene
-        .iter()
-        .filter_map(tutorsicht::verlauf_zeile)
-        .collect();
+    let eingaben: Vec<Value> = if zu {
+        Vec::new()
+    } else {
+        eigene
+            .iter()
+            .filter_map(tutorsicht::verlauf_zeile)
+            .collect()
+    };
     let weg = eingaben.len().saturating_sub(MAX_EINGABEN);
     Ok(Some(Laufend {
         lektion: Bezug {

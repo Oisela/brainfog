@@ -774,3 +774,145 @@ fn guessed_right_answer_is_downgraded_to_unsicher_in_abgeben_and_abgeben_fragen(
     assert!(!ki_zeilen[0].richtig);
     assert_eq!(ki_zeilen[0].ergebnis, Einschaetzung::Unsicher);
 }
+
+#[test]
+fn weiss_ich_nicht_records_fehlt_without_guessing_and_rejects_self_assessed_gekonnt() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = m.fragen.iter().find(|f| f.knoten == vec![w.a]).unwrap();
+
+    // Vault card/task path (`abgeben`): `einschaetzung: Some(Fehlt)` without `gewaehlt` is accepted
+    // as an honest "Weiß ich nicht", never as `gekonnt`.
+    let weiss_nicht = EinstufungsAntwort {
+        frage: fa.id.clone(),
+        einschaetzung: Some(Einschaetzung::Fehlt),
+        ..Default::default()
+    };
+    let lauf = Id::new().to_string();
+    let res = abgeben(&w.v, &lauf, &w.thema, &[weiss_nicht], jetzt()).unwrap();
+    assert!(res.sitzt.is_empty());
+    assert!(res.fehlt.iter().any(|k| k.titel == "Bildort"));
+    assert!(!res.fragen[0].richtig);
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen.len(), 1);
+    assert_eq!(zeilen[0].ergebnis, Einschaetzung::Fehlt);
+    assert_eq!(zeilen[0].antwort, "Weiß ich nicht");
+
+    // Self-assessing `Gekonnt` or `Unsicher` without a choice must still be rejected.
+    let schummel = EinstufungsAntwort {
+        frage: fa.id.clone(),
+        einschaetzung: Some(Einschaetzung::Gekonnt),
+        ..Default::default()
+    };
+    assert!(abgeben(&w.v, &Id::new().to_string(), &w.thema, &[schummel], jetzt()).is_err());
+
+    // AI-generated domain MC path (`abgeben_fragen`): same honest "Weiß ich nicht" support.
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let knoten_id = k.knoten[0].id.to_string();
+    let eingabe = json!({
+        "fragen": [
+            {
+                "konzept": "Fresnel-Näherung",
+                "frage": "In der Fresnel-Näherung beschreibt $r = \\sqrt{z^2 + (x-x')^2 + (y-y')^2}$ den Abstand zwischen Quelle und Schirm bei $z \\gg |x-x'|, |y-y'|$. Wie lautet die Näherung erster Ordnung von $r$?",
+                "optionen": [
+                    "$r \\approx z + \\frac{(x-x')^2 + (y-y')^2}{2z}$",
+                    "$r \\approx z + (x-x')^2 + (y-y')^2$",
+                    "$r \\approx \\frac{z^2}{2((x-x')^2 + (y-y')^2)}$"
+                ],
+                "richtig": 0,
+                "begruendung": "Mit $\\sqrt{1+\\varepsilon} \\approx 1 + \\varepsilon/2$ folgt $r \\approx z + \\frac{(x-x')^2 + (y-y')^2}{2z}$.",
+                "knoten": [knoten_id]
+            }
+        ]
+    });
+    let fm = fragen_annehmen(&k, &eingabe).unwrap();
+    assert_eq!(fm.fragen.len(), 1);
+    let f = &fm.fragen[0];
+    let res_ki = abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &[EinstufungsAntwort {
+            frage: f.id.clone(),
+            einschaetzung: Some(Einschaetzung::Fehlt),
+            ..Default::default()
+        }],
+        jetzt(),
+    )
+    .unwrap();
+    assert!(!res_ki.fragen[0].richtig);
+    assert!(res_ki.sitzt.is_empty());
+    assert_eq!(res_ki.fehlt.len(), 1);
+    let ki_zeilen = lesen(&w.v, Some(&fm.thema.id)).unwrap();
+    assert_eq!(ki_zeilen.len(), 1);
+    assert_eq!(ki_zeilen[0].ergebnis, Einschaetzung::Fehlt);
+    assert_eq!(ki_zeilen[0].antwort, "Weiß ich nicht");
+
+    // Self-assessing `Gekonnt` without choice is also rejected in `abgeben_fragen`.
+    assert!(abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &[EinstufungsAntwort {
+            frage: f.id.clone(),
+            einschaetzung: Some(Einschaetzung::Gekonnt),
+            ..Default::default()
+        }],
+        jetzt(),
+    )
+    .is_err());
+
+    // Prompt explicitly demands self-contained questions with symbol/variable context.
+    let prompt = fragen_system();
+    assert!(prompt.contains("aus sich heraus eindeutig verständlich"));
+    assert!(prompt.contains("Symbole/Variablen"));
+}
+
+#[test]
+fn thema_knoten_loads_nested_folgt_aus_prerequisites() {
+    let w = welt();
+    let knoten = thema_knoten(&w.v, &w.thema);
+    let titel: Vec<&str> = knoten.iter().map(|n| n.titel.as_str()).collect();
+    assert!(titel.contains(&"Linsengleichung"), "{titel:?}");
+    assert!(
+        titel.contains(&"Brechungsgesetz"),
+        "nested folgt_aus [[ID]] prerequisite missing: {titel:?}"
+    );
+
+    // Also cover multiple justification groups `[[id1, id2], [id3]]` without duplicates.
+    let fach = objekte::list(&w.v, Typ::Fach).unwrap().0[0].id().unwrap();
+    let thema = objekte::create(&w.v, Typ::Thema, "Interferenz", Some(fach))
+        .unwrap()
+        .id()
+        .unwrap();
+    let (p1, p2, p3, k) = (Id::new(), Id::new(), Id::new(), Id::new());
+    for (id, name, rest) in [
+        (p1, "Superposition", String::new()),
+        (p2, "Phasendifferenz", String::new()),
+        (p3, "Wellenlänge", String::new()),
+        (
+            k,
+            "Doppelspalt",
+            format!("themen: [{thema}]\nfolgt_aus: [[{p1}, {p2}], [{p2}, {p3}]]\n"),
+        ),
+    ] {
+        datei(
+            &w.v.path("knoten").join(format!("{id}.md")),
+            &format!(
+                "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {name}\nfach: {fach}\nart: formel\n{rest}---\n"
+            ),
+        );
+    }
+
+    let ids: Vec<Id> = thema_knoten(&w.v, &thema.to_string())
+        .into_iter()
+        .map(|n| n.id)
+        .collect();
+    assert_eq!(ids.len(), 4, "expected node + 3 unique premises: {ids:?}");
+    for erwartet in [k, p1, p2, p3] {
+        assert!(ids.contains(&erwartet), "missing {erwartet} in {ids:?}");
+    }
+}

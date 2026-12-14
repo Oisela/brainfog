@@ -24,10 +24,13 @@ let eigene: number[] = [];
 const EIGENE_FRIST_MS = 3000;
 // The boards whose saved moves are read already.
 const geladen = new Set<string>();
+// Serializes undo operations per board against concurrent Ctrl+Z calls.
+const zurueckAktiv = new Set<string>();
 // Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only. Its mark
 // goes again then, or a real message within three seconds (a block of the tutor) would be swallowed (KB5).
 const eigeneZeile = (e: BrettEreignis) => {
   const marke = Date.now();
+  eigene = eigene.filter((t) => marke - t < EIGENE_FRIST_MS);
   eigene.push(marke);
   void Promise.resolve()
     .then(() => protokolliere(e))
@@ -44,7 +47,11 @@ const melde = () => {
 };
 const heute = (id: unknown) => {
   let i = id as string;
-  while (ersetzt.has(i)) i = ersetzt.get(i)!;
+  const gesehen = new Set<string>();
+  while (ersetzt.has(i) && !gesehen.has(i)) {
+    gesehen.add(i);
+    i = ersetzt.get(i)!;
+  }
   return i;
 };
 
@@ -63,31 +70,52 @@ export const werkzeug = {
   /** Remembers how to take back what he just did on board `brett`. */
   merke(brett: string, g: Gegenteil | null) {
     if (!g) return;
-    for (const [alt, neu] of g.ersetzt ?? []) ersetzt.set(alt, neu);
+    for (const [alt, neu] of g.ersetzt ?? []) if (alt !== neu) ersetzt.set(alt, neu);
     // The last hundred are enough; an older one would rarely still apply.
     const zug = neueZugId();
     stapel = [...stapel, { brett, g, zug }].slice(-100);
     melde();
     eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
   },
-  /** Whether the log just grew by a line of his own (`wb_zug`): true once per such line, within three seconds. */
+  /** Whether the log just grew by a line of his own (`wb_zug`): true once per coalesced burst, within three seconds. */
   eigeneZeile(): boolean {
-    eigene = eigene.filter((t) => Date.now() - t < EIGENE_FRIST_MS);
-    return eigene.shift() !== undefined;
+    const jetzt = Date.now();
+    const hat = eigene.some((t) => jetzt - t < EIGENE_FRIST_MS);
+    eigene = [];
+    return hat;
   },
   /** How many things he can take back on this board. */
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
   /** Takes back the last thing he did on this board, through `schreiben`. A refused event rejects. */
   async zurueck(brett: string, schreiben: (e: BrettEreignis) => Promise<unknown>) {
+    if (zurueckAktiv.has(brett)) return;
     const i = stapel.map((s) => s.brett).lastIndexOf(brett);
     if (i < 0) return;
-    const [{ g, zug }] = stapel.splice(i, 1);
-    melde();
-    eigeneZeile({ art: "wb_zug_zurueck", brett, zug });
-    for (const e of g.zurueck) {
-      const jetzt = { ...e };
-      for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
-      await schreiben(jetzt);
+    const eintrag = stapel[i];
+    zurueckAktiv.add(brett);
+    let erledigt = 0;
+    try {
+      for (const e of eintrag.g.zurueck) {
+        const jetzt = { ...e };
+        for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
+        await schreiben(jetzt);
+        erledigt++;
+      }
+      const pos = stapel.indexOf(eintrag);
+      if (pos >= 0) stapel.splice(pos, 1);
+      melde();
+      eigeneZeile({ art: "wb_zug_zurueck", brett, zug: eintrag.zug });
+    } catch (err) {
+      if (erledigt > 0) {
+        const pos = stapel.indexOf(eintrag);
+        if (pos >= 0) {
+          stapel[pos] = { ...eintrag, g: { ...eintrag.g, zurueck: eintrag.g.zurueck.slice(erledigt) } };
+          melde();
+        }
+      }
+      throw err;
+    } finally {
+      zurueckAktiv.delete(brett);
     }
   },
   /** Reads the moves of this board that were saved in an earlier session, once; they come before the new ones. */
@@ -98,7 +126,7 @@ export const werkzeug = {
       const alt = await invoke<{ zug: string; zurueck: BrettEreignis[]; ersetzt: [string, string][] }[] | null>("wb_zuege", { id: brett });
       const da = new Set(stapel.map((s) => s.zug));
       const neu = (alt ?? []).filter((z) => !da.has(z.zug));
-      for (const z of neu) for (const [a, b] of z.ersetzt) ersetzt.set(a, b);
+      for (const z of neu) for (const [a, b] of z.ersetzt) if (a !== b) ersetzt.set(a, b);
       if (!neu.length) return;
       stapel = [...neu.map((z) => ({ brett, zug: z.zug, g: { zurueck: z.zurueck, ersetzt: z.ersetzt } })), ...stapel].slice(-100);
       melde();
@@ -112,6 +140,7 @@ export const werkzeug = {
     eigene = [];
     geladen.clear();
     ersetzt.clear();
+    zurueckAktiv.clear();
     melde();
   },
 };
@@ -138,7 +167,13 @@ export function gegenteil(e: BrettEreignis, stand: BrettStand, neueId: () => str
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: el.id, felder }] };
   }
   if (e.art === "brett_aendere" && v) {
-    const vorher = { text: v.text ?? null, richtung: v.richtung ?? null, farbe: v.farbe ?? null, seite: v.seite ?? null };
+    const vorher = {
+      text: v.text ?? null,
+      richtung: v.richtung ?? null,
+      farbe: v.farbe ?? null,
+      seite: v.seite ?? null,
+      von_seite: v.von_seite ?? null,
+    };
     const felder = Object.fromEntries(Object.keys(e.felder as typeof vorher).map((k) => [k, vorher[k as keyof typeof vorher]]));
     return { zurueck: [{ art: "brett_aendere", wer: "ich", id: v.id, felder }] };
   }
@@ -156,6 +191,33 @@ export function gegenteil(e: BrettEreignis, stand: BrettStand, neueId: () => str
     };
   }
   return v ? { zurueck: [verbinde(v)], ersetzt } : null;
+}
+
+/** Inverse of an event batch against `stand`: deduplicates connections between tiles deleted together. */
+export function gegenteilAlle(evs: BrettEreignis[], stand: BrettStand, neueId: () => string): Gegenteil | null {
+  if (!evs.length) return null;
+  if (evs.every((e) => e.art === "brett_weg")) {
+    const wegIds = new Set(evs.map((e) => String(e.id)));
+    const teile = stand.elemente.filter((e) => wegIds.has(e.id));
+    const kanten = stand.verbindungen.filter((v) => wegIds.has(v.id) || wegIds.has(v.von) || wegIds.has(v.nach));
+    if (!teile.length && !kanten.length) return null;
+    const neu = new Map(teile.map((e) => [e.id, neueId()]));
+    const ersetzt: [string, string][] = [...neu];
+    const lege = teile.map((el) => {
+      const { wer: _wer, schritt: _schritt, ...element } = el as Record<string, unknown> & { id: string };
+      return { art: "brett_lege", wer: "ich", element: { ...element, id: neu.get(el.id)! } };
+    });
+    const verbinde = kanten.map(({ id: alt, wer: _wer, ...v }) => {
+      const id = neueId();
+      ersetzt.push([alt, id]);
+      return { ...v, art: "brett_verbinde", wer: "ich", id, von: neu.get(v.von) ?? v.von, nach: neu.get(v.nach) ?? v.nach };
+    });
+    return { zurueck: [...lege, ...verbinde], ersetzt };
+  }
+  const teile = evs.map((ev) => gegenteil(ev, stand, neueId)).filter((g): g is Gegenteil => !!g);
+  return teile.length
+    ? { zurueck: teile.flatMap((g) => g.zurueck), ersetzt: teile.flatMap((g) => g.ersetzt ?? []) }
+    : null;
 }
 
 /**

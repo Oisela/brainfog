@@ -82,6 +82,7 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
   let z: TextZustand = { stand: null, offen: [], frage: null, meldung: null };
   const hoerer = new Set<() => void>();
   let uhrId: ReturnType<typeof setInterval> | null = null;
+  let gen = 0;
 
   const setze = (neu: Partial<TextZustand>) => {
     z = { ...z, ...neu };
@@ -91,11 +92,13 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
     if (uhrId !== null) clearInterval(uhrId);
     uhrId = null;
   };
-  const mitStand = (stand: TextStand | null) => {
+  const mitStand = (stand: TextStand | null, meinGen = gen) => {
+    if (meinGen !== gen) return;
     setze({ stand: stand ?? null });
     if (!stand || stand.fertig) return stoppeUhr();
     uhrId ??= setInterval(() => {
-      api.stand().then(mitStand, () => {});
+      const g = gen;
+      api.stand().then((s) => mitStand(s, g), () => {});
     }, takt);
   };
   const offenNeu = async () => {
@@ -111,32 +114,37 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
     zustand: (): TextZustand => z,
     /** What runs and what stopped half way. Quiet without a shell. */
     async pruefe() {
+      const g = ++gen;
       try {
-        mitStand((await api.stand()) ?? null);
+        mitStand((await api.stand()) ?? null, g);
         await offenNeu();
       } catch {
         /* no shell */
       }
     },
     async start(id: string, weg: TextWeg) {
+      const g = ++gen;
       try {
         setze({ meldung: null, frage: null });
-        mitStand(await api.start(id, weg));
-        setze({ offen: z.offen.filter((o) => o.id !== id) });
+        mitStand(await api.start(id, weg), g);
+        if (g === gen) setze({ offen: z.offen.filter((o) => o.id !== id) });
       } catch (e) {
         setze({ meldung: text(e) });
       }
     },
     async abbrechen() {
+      const g = ++gen;
       try {
         stoppeUhr();
-        mitStand(await api.abbrechen());
+        mitStand(await api.abbrechen(), g);
       } catch (e) {
         setze({ meldung: text(e) });
       }
     },
     /** Takes a finished run off the bar; one that stopped half way shows as "go on" again. */
     async schliessen() {
+      gen++;
+      stoppeUhr();
       try {
         await api.quittieren();
         setze({ stand: null, meldung: null });

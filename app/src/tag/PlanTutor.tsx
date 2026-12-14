@@ -127,10 +127,14 @@ export function PlanTutor({
   // The newest proposal; older ones stay in the log until taken or left.
   const v = seite.vorschlaege.at(-1) ?? null;
 
+  const denktRef = useRef(false);
+  const entscheidetRef = useRef(false);
+
   async function senden(e?: FormEvent) {
     e?.preventDefault();
     const text = eingabe.trim();
-    if (!text || denkt) return;
+    if (!text || denktRef.current) return;
+    denktRef.current = true;
     setEingabe("");
     setFehler(null);
     setDenkt(true);
@@ -143,14 +147,17 @@ export function PlanTutor({
       await onNeu();
     } catch (err) {
       setFehler(String(err));
+      setEingabe((alt) => (alt ? alt : text));
       setGespraech((g) => g.slice(0, -1));
     } finally {
+      denktRef.current = false;
       setDenkt(false);
     }
   }
 
   async function entscheiden(uebernehmen: boolean) {
-    if (!v) return;
+    if (!v || entscheidetRef.current) return;
+    entscheidetRef.current = true;
     setFehler(null);
     try {
       await api.entscheiden(v.id, uebernehmen);
@@ -158,6 +165,8 @@ export function PlanTutor({
       onZurueck(uebernehmen ? "Plan geändert, steht im Verlauf des Plans." : "Nichts geändert.");
     } catch (err) {
       setFehler(String(err));
+    } finally {
+      entscheidetRef.current = false;
     }
   }
 

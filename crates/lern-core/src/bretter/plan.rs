@@ -331,6 +331,9 @@ pub struct Vorbereitung {
     /// in the order; the caller reads their state with it (`erklaer::stand`). An exercise builds
     /// none.
     pub plan: Option<String>,
+    /// Vision image attachments loaded from image sources (`.png`/`.jpg`/`.webp`), scaled to at
+    /// most 1568 px, ready to be sent alongside `auftrag` (#2013).
+    pub bilder: Vec<crate::korrektur::Foto>,
 }
 
 /// A dot of the bar: a step (big) or a part of one (small).
@@ -490,23 +493,29 @@ pub fn quellen_im_chat(
         let Some(wurzel) = dv.pfad.clone() else {
             continue;
         };
+        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
+            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             if !d.da
                 || !lesbar(&d.pfad)
                 || cortex.is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
+                || !lesen(ordner)
                 || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
             {
                 continue;
             }
-            let seiten = match d.pfad.to_lowercase().ends_with(".pdf") {
+            let seiten = if d.pfad.to_lowercase().ends_with(".pdf") {
                 // An exam kept back refuses its text (`pdftext`): not offered at all.
-                true => match pdftext::aktuell(vault, &d.pfad) {
+                match pdftext::aktuell(vault, &d.pfad) {
                     Err(_) => continue,
                     Ok(s) => s.unwrap_or_default().into_iter().map(|s| s.text).collect(),
-                },
+                }
+            } else if ist_bild_quelle(&d.pfad) {
+                Vec::new()
+            } else {
                 // shortcut: a note counts as one page; split it by headings if long notes win.
-                false => vec![std::fs::read_to_string(&ort).unwrap_or_default()],
+                vec![std::fs::read_to_string(&ort).unwrap_or_default()]
             };
             let name = anteil(&gesucht, &d.pfad) >= MIN_ANTEIL;
             let seite = seiten
@@ -575,35 +584,46 @@ pub fn im_chat(
         Some(liste) => {
             let mut gewaehlt: Vec<LektionQuelle> = Vec::new();
             let mut alle_cache: Option<Vec<LektionQuelle>> = None;
+            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+            let darf = dateien::tutor_darf(vault)?;
             for w in liste {
-                let treffer = finde_quelle(&gefunden, w).cloned().or_else(|| {
-                    let alle = alle_cache.get_or_insert_with(|| {
-                        let Ok(darf) = dateien::tutor_darf(vault) else {
-                            return Vec::new();
-                        };
-                        let mut v = Vec::new();
-                        for dv in dateien::vaults(vault).unwrap_or_default() {
-                            let Some(wurzel) = dv.pfad else { continue };
-                            for d in dateien::dateien(vault, dv.id).unwrap_or_default() {
-                                let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-                                if d.da
-                                    && lesbar(&d.pfad)
-                                    && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
-                                    && darf(&ort.canonicalize().unwrap_or(ort))
-                                {
-                                    v.push(LektionQuelle {
-                                        datei: d.kennung.to_string(),
-                                        pfad: d.pfad,
-                                        gewaehlt: true,
-                                        dateiart: d.art,
-                                    });
+                let treffer = match finde_quelle(&gefunden, w) {
+                    Some(q) => Some(q.clone()),
+                    None => {
+                        let alle = match alle_cache.as_ref() {
+                            Some(v) => v,
+                            None => {
+                                let mut v = Vec::new();
+                                for dv in dateien::vaults(vault)? {
+                                    let Some(wurzel) = dv.pfad else { continue };
+                                    let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
+                                    for d in dateien::dateien(vault, dv.id)? {
+                                        let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
+                                        let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+                                        if d.da
+                                            && lesbar(&d.pfad)
+                                            && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
+                                            && cortex.is_none_or(|c| {
+                                                d.pfad.starts_with(&format!("{c}/"))
+                                            })
+                                            && lesen(ordner)
+                                            && darf(&ort.canonicalize().unwrap_or(ort))
+                                        {
+                                            v.push(LektionQuelle {
+                                                datei: d.kennung.to_string(),
+                                                pfad: d.pfad,
+                                                gewaehlt: true,
+                                                dateiart: d.art,
+                                            });
+                                        }
+                                    }
                                 }
+                                alle_cache.insert(v)
                             }
-                        }
-                        v
-                    });
-                    finde_quelle(alle, w).cloned()
-                });
+                        };
+                        finde_quelle(alle, w).cloned()
+                    }
+                };
                 let Some(q) = treffer else {
                     return Err(abgelehnt(format!(
                         "Quelle „{w}“ nicht gefunden. Nenn den Pfad oder die Kennung aus der Suche."
@@ -666,9 +686,102 @@ pub fn lektion_im_chat(vault: &Vault) -> Result<Option<LektionImChat>> {
     Ok(None)
 }
 
+/// Maximum encoded image payload sent to the model as a Vision attachment (providers allow ~5 MB).
+const MAX_VISION_BYTES: usize = 4 * 1024 * 1024;
+
+/// True when `pfad` has an image extension supported as a Vision source (`.png`, `.jpg`, `.jpeg`, `.webp`).
+pub fn ist_bild_quelle(pfad: &str) -> bool {
+    let p = pfad.to_lowercase();
+    p.ends_with(".png") || p.ends_with(".jpg") || p.ends_with(".jpeg") || p.ends_with(".webp")
+}
+
 pub(super) fn lesbar(pfad: &str) -> bool {
     let p = pfad.to_lowercase();
-    p.ends_with(".pdf") || p.ends_with(".md")
+    p.ends_with(".pdf") || p.ends_with(".md") || ist_bild_quelle(&p)
+}
+
+/// Standard Base64 encoder (RFC 4648) so `lern-core` needs no extra dependency.
+fn base64_schreiben(daten: &[u8]) -> String {
+    const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(daten.len().div_ceil(3) * 4);
+    for chunk in daten.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TAB[((n >> 18) & 63) as usize] as char);
+        out.push(TAB[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TAB[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TAB[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Reads an image file from disk, verifies its header, downscales PNG/JPEG to at most 1568 px
+/// (`blick::MAX_KANTE`) when needed, and returns a Vision-ready [`crate::korrektur::Foto`] (#2013).
+pub fn foto_aus_datei(
+    pfad: &std::path::Path,
+) -> std::result::Result<crate::korrektur::Foto, String> {
+    use crate::feedback::Bildart;
+
+    let (art, bytes) = crate::feedback::lies_bilddatei(pfad)?;
+    let (medientyp, fertig) = match art {
+        Bildart::Png | Bildart::Jpg => {
+            let img =
+                image::load_from_memory(&bytes).map_err(|_| "Bild ist beschädigt".to_string())?;
+            let lang = img.width().max(img.height());
+            if lang > crate::handschrift::MAX_KANTE || bytes.len() > MAX_VISION_BYTES {
+                let skaliert =
+                    crate::blick::skalieren(img.to_rgb8(), crate::handschrift::MAX_KANTE);
+                if art == Bildart::Png {
+                    let png = crate::blick::als_png(&skaliert).map_err(|e| e.to_string())?;
+                    if png.len() <= MAX_VISION_BYTES {
+                        ("image/png", png)
+                    } else {
+                        let jpg =
+                            crate::blick::als_jpeg(&skaliert, 85).map_err(|e| e.to_string())?;
+                        ("image/jpeg", jpg)
+                    }
+                } else {
+                    let jpg = crate::blick::als_jpeg(&skaliert, 85).map_err(|e| e.to_string())?;
+                    ("image/jpeg", jpg)
+                }
+            } else {
+                (art.mime(), bytes)
+            }
+        }
+        // shortcut: WebP is passed through without decoding/downscaling (up to 4 MB);
+        // enable `image`'s `webp` feature if large WebP sources need server-side resizing.
+        Bildart::Webp => {
+            if bytes.len() > MAX_VISION_BYTES {
+                return Err(format!(
+                    "WebP-Bild ist zu groß ({} KB, höchstens {} KB)",
+                    bytes.len() / 1024,
+                    MAX_VISION_BYTES / 1024
+                ));
+            }
+            (art.mime(), bytes)
+        }
+    };
+    if fertig.len() > MAX_VISION_BYTES {
+        return Err(format!(
+            "Bild bleibt nach Skalierung zu groß ({} KB, höchstens {} KB)",
+            fertig.len() / 1024,
+            MAX_VISION_BYTES / 1024
+        ));
+    }
+    Ok(crate::korrektur::Foto {
+        medientyp: medientyp.to_string(),
+        daten: base64_schreiben(&fertig),
+    })
 }
 
 /// Reads the chosen sources for the tutor: explicit PDF pages in order, otherwise the pages
@@ -701,6 +814,7 @@ pub fn vorbereiten(
     let cortex = cortex_fuer_wunsch(vault, w)?;
     let mut text = String::new();
     let mut gelesen = Vec::new();
+    let mut bilder = Vec::new();
     let darf = dateien::tutor_darf(vault)?;
     for id in &w.quellen {
         let zeile = 'quelle: {
@@ -711,8 +825,22 @@ pub fn vorbereiten(
             if !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
                 break 'quelle format!("{name}: für den Tutor gesperrt");
             }
+            if ist_bild_quelle(&pfad) {
+                let foto = foto_aus_datei(&ort).map_err(|f| {
+                    abgelehnt(format!("Bild „{name}“ konnte nicht geladen werden: {f}"))
+                })?;
+                bilder.push(foto);
+                text.push_str(&format!(
+                    "\n## {pfad}\n[Bild-Quelle: als Bildanhang beigefügt — lies den Inhalt direkt aus dem angehängten Bild, nicht über `datei_lesen`.]\n"
+                ));
+                break 'quelle format!("{name} gelesen");
+            }
             if !pfad.to_lowercase().ends_with(".pdf") {
-                let inhalt = std::fs::read_to_string(&ort).unwrap_or_default();
+                let Ok(inhalt) = std::fs::read_to_string(&ort) else {
+                    return Err(abgelehnt(format!(
+                        "„{name}“ konnte nicht als Text gelesen werden."
+                    )));
+                };
                 let stueck: String = inhalt.chars().take(budget).collect();
                 text.push_str(&format!("\n## {pfad}\n{stueck}\n"));
                 break 'quelle format!("{name} gelesen");
@@ -943,7 +1071,7 @@ pub fn vorbereiten(
         quellen = if text.is_empty() {
             " keine Quelle, frei erklären.".to_string()
         } else {
-            text
+            format!("\n{}", crate::dialog::datenblock("quellen", &text))
         },
         vorlagen = crate::erklaer::vorlagen::kontext(),
     );
@@ -951,6 +1079,7 @@ pub fn vorbereiten(
         auftrag,
         gelesen,
         plan: Some(plan),
+        bilder,
     })
 }
 
@@ -1304,7 +1433,7 @@ fn gliederung(text: &str) -> LektionPlan {
     for (nr, merkmal, falle, feynman) in lehren {
         for s in schritte
             .iter_mut()
-            .filter(|s| erste_zahl(&s.titel) == Some(nr))
+            .filter(|s| erste_zahl(&s.titel).as_deref() == Some(nr.as_slice()))
         {
             s.merkmal = merkmal.clone().or(s.merkmal.take());
             s.falle = falle.clone().or(s.falle.take());
@@ -1358,7 +1487,12 @@ const LEHRE_KOEPFE: &[&str] = &[
 ];
 
 /// Task number, Merkmal, Falle and Feynman points of a [`lehre_zeile`].
-type LehreZeile = (u32, Option<String>, Option<String>, Vec<String>);
+type LehreZeile = (Vec<u32>, Option<String>, Option<String>, Vec<String>);
+
+/// Whether `z` is a [`lehre_zeile`] carrying at least one of `Merkmal`, `Falle` or `Feynman`.
+pub(super) fn ist_lehre_zeile(z: &str) -> bool {
+    lehre_zeile(z).is_some()
+}
 
 /// The line under an exercise plan per task (LK6): `Aufgabe <n>: Angaben …; Merkmal: …;
 /// Falle: …; Feynman: … | … | …`. Any part may be missing (not all), each cut to
@@ -1420,12 +1554,27 @@ fn lehre_zeile(z: &str) -> Option<LehreZeile> {
         .then_some((nr, merkmal, falle, feynman))
 }
 
-/// The first number in `t` (`Aufgabe 3: …` → 3).
-fn erste_zahl(t: &str) -> Option<u32> {
-    t.split(|c: char| !c.is_ascii_digit())
-        .find(|z| !z.is_empty())?
-        .parse()
-        .ok()
+/// The first task number in `t` (`Aufgabe 3: …` → `[3]`, `Aufgabe 9.1: …` → `[9, 1]`,
+/// `3. Kinematik` → `[3]`). Keeps dot-separated sub-numbers so `9.1` and `9.2` do not collide.
+fn erste_zahl(t: &str) -> Option<Vec<u32>> {
+    let start = t.find(|c: char| c.is_ascii_digit())?;
+    let mut rest = &t[start..];
+    let mut teile = Vec::new();
+    loop {
+        let ende = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        teile.push(rest[..ende].parse().ok()?);
+        rest = &rest[ende..];
+        let Some(nach_punkt) = rest.strip_prefix('.') else {
+            break;
+        };
+        if !nach_punkt.starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        rest = nach_punkt;
+    }
+    Some(teile)
 }
 
 /// `[bild] Titel` → (`bild`, `Titel`); a bracket that is no role stays in the title.
@@ -1707,6 +1856,24 @@ pub(super) fn oeffne_plan(
     Ok(Begonnen { kopf, plan: id })
 }
 
+/// Validates every prior-knowledge check question and answer before a board is created, so a
+/// refused line cannot leave an orphaned board without its entry questions.
+pub(crate) fn pruefe_fragen(plan: &LektionPlan) -> Result<()> {
+    let x = Id::new().to_string();
+    if plan.fragen.iter().any(|f| {
+        f.gewaehlt
+            .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
+            || (f.geraten && f.gewaehlt != Some(f.richtig))
+            || f.schritt >= plan.schritte.len()
+            || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
+    }) {
+        return Err(abgelehnt(
+            "Eine Antwort am Anfang passt nicht zu ihrer Frage. Bitte noch einmal vorbereiten.",
+        ));
+    }
+    Ok(())
+}
+
 /// Go: always a new whiteboard under the plan's title, named for good (`wb_umbenannt`, so the
 /// first block's topic does not rename it), and `wb_plan`. The first „Weiter“ starts step one.
 /// With questions at the start (K7b) the plan reacts to his answers: a step whose every question
@@ -1726,19 +1893,7 @@ pub fn beginne(
         .fragen
         .iter()
         .all(|f| f.gewaehlt.is_none() && !f.weiss_nicht);
-    // Checked before the board is made, so a refused line cannot leave a board without them.
-    let x = Id::new().to_string();
-    if plan.fragen.iter().any(|f| {
-        f.gewaehlt
-            .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
-            || (f.geraten && f.gewaehlt != Some(f.richtig))
-            || f.schritt >= plan.schritte.len()
-            || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
-    }) {
-        return Err(abgelehnt(
-            "Eine Antwort am Anfang passt nicht zu ihrer Frage. Bitte noch einmal vorbereiten.",
-        ));
-    }
+    pruefe_fragen(plan)?;
     // N1 (code before AI): his „Welcher Teil?“ first, then the tutor's `Thema:` (an ID or a
     // title of the Cortex's list, or `neu`), then the plan's title; same resolver as MCP
     // `lernstand`. Anything else stays „ohne Thema“.
@@ -2060,11 +2215,11 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         .rev()
         .filter(von_ihm)
         .find(|e| art(e, "wb_schritt"))
-        .map(|e| {
-            (
-                e["schritt"].as_u64().unwrap_or(0) as usize,
+        .and_then(|e| {
+            Some((
+                e.get("schritt")?.as_u64()? as usize,
                 e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
-            )
+            ))
         });
     let lauf = Lauf {
         plan: plan.as_str().unwrap_or_default().to_string(),
@@ -3408,30 +3563,41 @@ fn einstieg_zeilen(vault: &Vault, brett: &str, plan: &str) -> Result<String> {
             continue;
         };
         let option = |i: Option<u64>| {
-            let o = &f["optionen"][i.unwrap_or(u64::MAX) as usize];
-            o["text"].as_str().unwrap_or_default().to_string()
+            let idx = usize::try_from(i?).ok()?;
+            f.get("optionen")?
+                .get(idx)?
+                .get("text")?
+                .as_str()
+                .map(str::to_string)
         };
-        let richtig = option(f["richtig"][0].as_u64());
+        let richtig = option(
+            f.get("richtig")
+                .and_then(|r| r.get(0))
+                .and_then(Value::as_u64),
+        )
+        .unwrap_or_default();
         let urteil = match (von("wb_frage_beantwortet"), von("wb_frage_uebergangen")) {
             (Some(a), _)
-                if a.get("richtig") == Some(&json!(true))
-                    && a.get("geraten") == Some(&json!(true)) =>
+                if a.get("richtig").and_then(Value::as_bool) == Some(true)
+                    && a.get("geraten").and_then(Value::as_bool) == Some(true) =>
             {
                 "richtig, aber geraten / unsicher (nicht als sicher behandeln)".to_string()
             }
-            (Some(a), _) if a.get("richtig") == Some(&json!(true)) => "richtig".to_string(),
+            (Some(a), _) if a.get("richtig").and_then(Value::as_bool) == Some(true) => {
+                "richtig".to_string()
+            }
             (Some(a), _) => format!(
                 "falsch, er wählte „{}“, richtig ist „{richtig}“",
-                option(a["gewaehlt"].as_u64())
+                option(a.get("gewaehlt").and_then(Value::as_u64)).unwrap_or_default()
             ),
-            (None, Some(u)) if u["weiss_nicht"] == json!(true) => {
+            (None, Some(u)) if u.get("weiss_nicht").and_then(Value::as_bool) == Some(true) => {
                 format!("weiß er nicht mehr, richtig ist „{richtig}“")
             }
             _ => "offen gelassen".to_string(),
         };
         z.push_str(&format!(
             "- „{}“: {urteil}\n",
-            f["text"].as_str().unwrap_or_default()
+            f.get("text").and_then(Value::as_str).unwrap_or_default()
         ));
     }
     z.push_str(NICHT);

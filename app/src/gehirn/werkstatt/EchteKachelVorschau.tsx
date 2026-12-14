@@ -63,8 +63,10 @@ export function baueIframeDoc(htmlFragment: string): string {
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><style>
 :root { ${tokenCss} --line: var(--rule); --font-sans: var(--sans, system-ui, sans-serif); --font-mono: var(--mono, monospace); }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 8px; background: var(--sheet); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 1.4; overflow-x: hidden; }
+html, body { margin: 0; padding: 8px; background: var(--sheet); color: var(--ink); font-family: var(--font-sans); font-size: var(--fs-text, 15px); line-height: 1.4; overflow-x: hidden; }
 svg { max-width: 100%; height: auto; display: block; }
+.katex { font-size: max(1rem, 1.05em); }
+.katex-display { display: block; margin: 8px 0; font-size: max(1.05rem, 1.1em); overflow-x: auto; overflow-y: hidden; }
 button, input, select { font: inherit; color: inherit; }
 </style></head><body>${htmlFragment}</body></html>`;
 }

@@ -171,14 +171,25 @@ describe("UpdateBereich", () => {
     expect(linkOeffnen).not.toHaveBeenCalled();
   });
 
-  it("opens the download page when installing fails", async () => {
-    antworten.zurueck_zu = new Error("signature mismatch");
+  it("opens the download page when installing fails for non-signature reasons", async () => {
+    antworten.zurueck_zu = new Error("installer not supported");
     const w = await zeige(<UpdateBereich />);
     await klick(w, "Vorige Version wiederherstellen");
     await klick(w, "Ja, zurück zu v0.4.0");
     expect(linkOeffnen).toHaveBeenCalledWith(`${base}/tag/v0.4.0`);
-    expect(w.textContent).toContain("signature mismatch");
+    expect(w.textContent).toContain("installer not supported");
     expect(w.textContent).toContain("Download ist im Browser geöffnet");
+  });
+
+  it("never opens the browser download after a signature verification failure", async () => {
+    antworten.zurueck_zu = new Error("signature mismatch");
+    const w = await zeige(<UpdateBereich />);
+    await klick(w, "Vorige Version wiederherstellen");
+    await klick(w, "Ja, zurück zu v0.4.0");
+    expect(linkOeffnen).not.toHaveBeenCalled();
+    expect(w.textContent).toContain("Signaturprüfung fehlgeschlagen");
+    expect(w.textContent).toContain("signature mismatch");
+    expect(w.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it("asks again before installing when the snapshot failed", async () => {

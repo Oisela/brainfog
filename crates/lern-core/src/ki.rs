@@ -861,10 +861,11 @@ pub fn stimme_stand_am(
         .filter(|e| e.get("art").and_then(Value::as_str) == Some("stimme"))
         .filter(|e| e.get("anbieter").and_then(Value::as_str) == Some(anbieter))
         .filter(|e| im_zeitraum(e, ab))
-        // A line without a readable amount still costs, so money never disappears.
+        // A line without a readable non-negative finite amount still costs, so money never disappears.
         .map(|e| {
             e.get("kosten_usd")
                 .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(UNLESBAR_USD)
         })
         .sum();
@@ -884,6 +885,7 @@ pub fn setze_grenze_stimme(vault: &Vault, anbieter: &str, usd: f64) -> Result<()
 /// The hard lock of the voice: before every call, with what it may cost at most (0 when that is
 /// only known afterwards, as with Gemini Live; then a limit reached locks).
 pub fn pruefe_stimme(vault: &Vault, anbieter: &str, noetig_usd: f64) -> Result<StimmeStand> {
+    pruefe_betrag(noetig_usd)?;
     let stand = stimme_stand(vault, anbieter)?;
     if !stand.frei() || stand.ausgegeben_usd + noetig_usd > stand.grenze_usd {
         return Err(KiFehler::StimmeGrenze {
@@ -906,6 +908,7 @@ pub fn buche_stimme(
     modell: &str,
     kosten_usd: f64,
 ) -> Result<PathBuf> {
+    pruefe_betrag(kosten_usd)?;
     let geraet = geraet(vault)?;
     let mut e = Event::new();
     e.insert("art".into(), "stimme".into());

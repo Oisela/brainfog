@@ -72,6 +72,7 @@ export function neueKartenStimme(
   const hoerer = new Set<() => void>();
   let lauf = 0;
   let wartend: ((text: string | null) => void) | null = null;
+  let aktLauf: Promise<void> | null = null;
 
   function setze(neu: Partial<KartenStimmeZustand>) {
     z = { ...z, ...neu };
@@ -109,9 +110,10 @@ export function neueKartenStimme(
   }
 
   function freigeben() {
-    lauf++;
-    wartend?.(null);
+    const w = wartend;
     wartend = null;
+    setze({ an: false });
+    w?.(null);
   }
 
   const hoere = () => new Promise<string | null>((fertig) => (wartend = fertig));
@@ -158,7 +160,7 @@ export function neueKartenStimme(
         setze({ gemacht });
       }
     } catch (e) {
-      setze({ fehler: String(e) });
+      if (lauf === mein) setze({ fehler: String(e) });
     }
     // Close the round whatever ended it: the time and the effect belong to what was graded.
     let satz = grund;
@@ -167,12 +169,14 @@ export function neueKartenStimme(
         const ende = await api.naechste(sitzung, true);
         if (ende.wirkung) satz = wirkungSatz(ende.wirkung);
       } catch (e) {
-        setze({ fehler: String(e) });
+        if (lauf === mein) setze({ fehler: String(e) });
       }
     }
-    await ohr.stopp().catch(() => {});
-    await ohr.still().catch(() => {});
-    if (lauf === mein || z.an) setze({ an: false, phase: "aus", frage: null, teil: null, hinweis: satz ?? z.hinweis });
+    if (lauf === mein) {
+      await ohr.stopp().catch(() => {});
+      await ohr.still().catch(() => {});
+      if (lauf === mein) setze({ an: false, phase: "aus", frage: null, teil: null, hinweis: satz ?? z.hinweis });
+    }
   }
 
   return {
@@ -185,17 +189,22 @@ export function neueKartenStimme(
     async schalte(): Promise<void> {
       if (z.an) {
         // Ending by button: the loop sees it at its next step and closes the round.
-        const w = wartend;
-        wartend = null;
-        setze({ an: false });
-        w?.(null);
+        freigeben();
         await ohr.still().catch(() => {});
         return;
       }
+      if (aktLauf) await aktLauf;
+      if (z.an) return;
       lauf++;
       z = { ...AUS, an: true, phase: "startet" };
       for (const f of hoerer) f();
-      await runde(lauf);
+      const p = runde(lauf);
+      aktLauf = p;
+      try {
+        await p;
+      } finally {
+        if (aktLauf === p) aktLauf = null;
+      }
     },
     vergissFehler(): void {
       if (z.fehler) setze({ fehler: null });

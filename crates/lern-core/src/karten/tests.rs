@@ -1691,3 +1691,33 @@ fn a_wrong_typed_answer_can_be_corrected_by_a_later_good() {
     // Once only.
     assert!(eintippen_korrigieren(&f.v, "S", &k, um("2026-11-10", "10:02")).is_err());
 }
+
+#[test]
+fn correcting_a_wrong_typed_answer_does_not_penalize_fsrs_stability() {
+    let f = fix(None);
+    let direkt = f
+        .knoten("A", "formel", "eintippen: b\n", "$$a = b$$")
+        .to_string();
+    let korrigiert = f
+        .knoten("B", "formel", "eintippen: b\n", "$$a = b$$")
+        .to_string();
+    for k in [&direkt, &korrigiert] {
+        f.review(k, 3, um("2026-11-01", "10:00"));
+        f.review(k, 3, um("2026-11-04", "10:00"));
+        f.review(k, 3, um("2026-11-12", "10:00"));
+    }
+    eintippen_bewerten(&f.v, "S", &direkt, "b", um("2026-11-25", "10:00")).unwrap();
+    eintippen_bewerten(
+        &f.v,
+        "S",
+        &korrigiert,
+        "Tippfehler",
+        um("2026-11-25", "10:00"),
+    )
+    .unwrap();
+    eintippen_korrigieren(&f.v, "S", &korrigiert, um("2026-11-25", "10:01")).unwrap();
+
+    let s = stand(&f.v).unwrap();
+    assert_eq!(s[&korrigiert].gedaechtnis, s[&direkt].gedaechtnis);
+    assert_eq!(s[&korrigiert].wiederholungen, s[&direkt].wiederholungen);
+}

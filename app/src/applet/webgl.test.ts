@@ -78,4 +78,23 @@ it("holds back frames while the tile is out of sight and runs them when it shows
   expect(a).toHaveBeenCalledOnce();
   cancel(7);
   expect(caf).toHaveBeenCalledWith(7);
+
+  // Cancel a negative id after visibility resumed but before the browser RAF ran.
+  sende({ protokoll: 1, typ: "sichtbar", aktiv: false });
+  const spaet = vi.fn();
+  const neg = raf(spaet);
+  expect(neg).toBeLessThan(0);
+  sende({ protokoll: 1, typ: "sichtbar", aktiv: true });
+  cancel(neg);
+  expect(caf).toHaveBeenCalledWith(id);
+});
+
+it("ignores duplicate release() calls without exceeding WEBGL_LIMIT", () => {
+  const first = acquireWebglSlot();
+  expect(first).not.toBeNull();
+  first!();
+  first!();
+  const slots = Array.from({ length: WEBGL_LIMIT + 2 }, acquireWebglSlot);
+  expect(slots.filter(Boolean)).toHaveLength(WEBGL_LIMIT);
+  for (const r of slots) r?.();
 });

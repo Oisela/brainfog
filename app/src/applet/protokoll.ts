@@ -134,8 +134,13 @@ export interface ProbeEnde {
   /** Range of each slider, for the core's check of the Drehbuch (`wb_probe`). */
   bereiche?: { name: string; von: number; bis: number }[];
 }
+/** Content height of an explanation tile in px, so inline hosts fit tightly without dead space (#2025). */
+export interface Hoehe {
+  typ: "hoehe";
+  hoehe: number;
+}
 /** Applet -> app. */
-export type AppletNachricht = Bereit | Wert | Ereignis | Stand | Bild | Taste | Puls | Getan | BefehlFehler | ProbeSchritt | ProbeEnde;
+export type AppletNachricht = Bereit | Wert | Ereignis | Stand | Bild | Taste | Puls | Getan | BefehlFehler | ProbeSchritt | ProbeEnde | Hoehe;
 
 export const PNG_DATEN = "data:image/png;base64,";
 /** Base64 of the 8 MiB the core takes at most (`buehne::bild::MAX_BYTES`). */
@@ -150,6 +155,7 @@ export const TEIL_NAME = /^[a-z0-9-]{1,40}$/;
 /** Bounds for what a tile may report: more is no probe's word. */
 const MAX_TEXT = 2000;
 const MAX_LISTE = 200;
+export const MAX_EREIGNIS_ZEICHEN = 64 * 1024;
 
 /** The shape of `meta.json` as far as the host needs it. */
 export interface Meta {
@@ -174,8 +180,21 @@ function istTextListe(x: unknown): x is string[] {
   return Array.isArray(x) && x.every((e) => typeof e === "string");
 }
 
+function istBegrenzteTextListe(x: unknown): x is string[] {
+  return Array.isArray(x) && x.length <= MAX_LISTE && x.every((e) => typeof e === "string" && e.length <= MAX_TEXT);
+}
+
 function istGanzzahl(x: unknown): x is number {
   return typeof x === "number" && Number.isInteger(x);
+}
+
+function ereignisDatenOk(x: unknown): boolean {
+  try {
+    const s = JSON.stringify(x);
+    return s !== undefined && s.length <= MAX_EREIGNIS_ZEICHEN;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -190,10 +209,11 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
       const { key, version, parameter, presets, messgroessen } = daten;
       if (
         typeof key !== "string" ||
+        key.length > MAX_TEXT ||
         !istGanzzahl(version) ||
-        !istTextListe(parameter) ||
-        !istTextListe(presets) ||
-        !istTextListe(messgroessen)
+        !istBegrenzteTextListe(parameter) ||
+        !istBegrenzteTextListe(presets) ||
+        !istBegrenzteTextListe(messgroessen)
       ) {
         return null;
       }
@@ -202,7 +222,7 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
     case "wert": {
       const { name, wert, nr } = daten;
       // NaN and Infinity are no measurements: a wette must time out instead of scoring them.
-      if (typeof name !== "string" || typeof wert !== "number" || !Number.isFinite(wert)) {
+      if (typeof name !== "string" || name.length > MAX_TEXT || typeof wert !== "number" || !Number.isFinite(wert)) {
         return null;
       }
       if (nr === undefined) return { typ: "wert", name, wert };
@@ -226,10 +246,10 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
     }
     case "ereignis": {
       const { name, daten: nutzdaten } = daten;
-      if (typeof name !== "string") return null;
-      return nutzdaten === undefined
-        ? { typ: "ereignis", name }
-        : { typ: "ereignis", name, daten: nutzdaten };
+      if (typeof name !== "string" || name.length > MAX_TEXT) return null;
+      if (nutzdaten === undefined) return { typ: "ereignis", name };
+      if (!ereignisDatenOk(nutzdaten)) return null;
+      return { typ: "ereignis", name, daten: nutzdaten };
     }
     case "taste": {
       const { taste } = daten;
@@ -264,6 +284,10 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
       if (bereiche !== undefined && !(Array.isArray(bereiche) && bereiche.length <= MAX_LISTE && bereiche.every(bereich))) return null;
       const b = bereiche as { name: string; von: number; bis: number }[] | undefined;
       return { typ: "probe_ende", nr, schritte, teile, regler, ...(b ? { bereiche: b.map(({ name, von, bis }) => ({ name, von, bis })) } : {}) };
+    }
+    case "hoehe": {
+      const { hoehe } = daten;
+      return typeof hoehe === "number" && Number.isFinite(hoehe) && hoehe > 0 && hoehe <= 10_000 ? { typ: "hoehe", hoehe } : null;
     }
     default:
       return null;

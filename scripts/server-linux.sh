@@ -29,9 +29,9 @@ echo "== Token (bleibt in $KONF/token.env)"
 mkdir -p "$KONF" "$UNITS"
 chmod 700 "$KONF"
 if [ ! -f "$KONF/token.env" ]; then
-  umask 077
-  echo "LERN_MCP_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '+/=')" > "$KONF/token.env"
+  (umask 077 && echo "LERN_MCP_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '+/=')" > "$KONF/token.env")
 fi
+chmod 600 "$KONF/token.env"
 # Own token of the upload page /handschrift: it lands in the Boox browser, the one of /mcp never.
 if ! grep -q '^LERN_MCP_HANDSCHRIFT_TOKEN=' "$KONF/token.env"; then
   echo "LERN_MCP_HANDSCHRIFT_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '+/=')" >> "$KONF/token.env"
@@ -48,9 +48,11 @@ unit_arg() {
   s=${s//'$'/'$$'}
   printf '"%s"' "$s"
 }
+[ -n "$NAME" ] || { echo "Tailscale DNSName leer." >&2; exit 1; }
 MCP_BIN="$(unit_arg "$HOME/.local/bin/lern-mcp")"
 LERN_BIN="$(unit_arg "$HOME/.local/bin/lern")"
 VAULT_ARG="$(unit_arg "$VAULT")"
+NAME_ARG="$(unit_arg "$NAME")"
 
 cat > "$UNITS/lern-mcp.service" <<EOF
 [Unit]
@@ -58,8 +60,8 @@ Description=lern-mcp für claude.ai (Streamable HTTP)
 After=network-online.target
 
 [Service]
-EnvironmentFile=$KONF/token.env
-ExecStart=$MCP_BIN --vault $VAULT_ARG --http 127.0.0.1:$PORT --host $NAME
+EnvironmentFile=%h/.config/lern-mcp/token.env
+ExecStart=$MCP_BIN --vault $VAULT_ARG --http 127.0.0.1:$PORT --host $NAME_ARG
 Restart=always
 RestartSec=10
 

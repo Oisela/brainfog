@@ -46,6 +46,25 @@ pub struct Bau {
     pub laeufer: Vec<BauLaeufer>,
     pub antigravity_laeuft: Option<bool>,
     pub platte_prozent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub platte_voll: Option<String>,
+    pub stuecke: Vec<BauStueck>,
+    pub alarme: Vec<String>,
+}
+
+/// Latest line per `stueck.py` log from the last 48 hours.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "BauStueck.ts"))]
+pub struct BauStueck {
+    pub id: Option<String>,
+    pub seit: Option<String>,
+    pub schritt: Option<String>,
+    pub angabe: Option<String>,
+    pub still_min: Option<u32>,
+    pub lebt: Option<bool>,
 }
 
 /// An open PR.
@@ -61,6 +80,12 @@ pub struct BauPr {
     pub branch: Option<String>,
     pub entwurf: Option<bool>,
     pub urteil: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub modell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub still_min: Option<u32>,
 }
 
 /// A merged PR.

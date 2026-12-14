@@ -444,6 +444,9 @@ pub(crate) fn http_client_mit(lesen: Duration) -> Result<reqwest::Client, HttpFe
         .connect_timeout(Duration::from_secs(10))
         // A stalled stream must end instead of hanging the panel.
         .read_timeout(lesen)
+        .referer(false)
+        // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| HttpFehler::Einrichtung(e.to_string()))
 }
@@ -459,7 +462,9 @@ pub(crate) fn geheime_kopfzeile(wert: &str) -> Result<reqwest::header::HeaderVal
 
 /// A connection error as the panel shows it; the address stays out (it may hold a test port).
 pub(crate) fn netzfehler(e: reqwest::Error) -> HttpFehler {
-    if e.is_connect() {
+    if e.is_builder() {
+        HttpFehler::Einrichtung(e.without_url().to_string())
+    } else if e.is_connect() {
         HttpFehler::KeineVerbindung(e.without_url().to_string())
     } else {
         HttpFehler::Netz(e.without_url().to_string())
@@ -879,6 +884,7 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         return Ok((transport.sende(anfrage, text).await?, 0.0));
     }
     let geschaetzt = schaetze_anfrage(anfrage);
+    let sitzung = kern.sitzung();
     let reserviert = ki::reserviere(
         vault,
         zweck,
@@ -886,13 +892,9 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         prompt.version,
         geschaetzt,
         u64::from(transport.max_tokens()),
-        kern.sitzung(),
+        sitzung,
         transport.verbindung(),
     )?;
-
-    let ergebnis = transport.sende(anfrage, text).await;
-    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
-    let sitzung = kern.sitzung();
     let aufruf = |modell: String, verbrauch| Aufruf {
         zweck: zweck.into(),
         modell,
@@ -901,6 +903,25 @@ pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
         sitzung,
         verbindung: transport.verbindung().map(str::to_string),
     };
+    let mut offen = anbieter::Offen {
+        vault,
+        reserviert: Some(reserviert),
+        aufruf: aufruf(
+            transport.modell().to_string(),
+            Verbrauch {
+                tokens_ein: geschaetzt,
+                ..Verbrauch::default()
+            },
+        ),
+        gestreamt: 0,
+    };
+    let mut zaehlen = |t: &str| {
+        offen.gestreamt += t.len() as u64;
+        text(t);
+    };
+    let ergebnis = transport.sende(anfrage, &mut zaehlen).await;
+    offen.reserviert = None;
+    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
     let kosten = abrechnen(
         vault,
         kern,
