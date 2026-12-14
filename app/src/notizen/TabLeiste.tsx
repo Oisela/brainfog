@@ -28,8 +28,10 @@ export function TabLeiste({ tabs, aktiv, titelVon, onWaehle, onSchliesse, status
       const id = tabs[(zu + tabs.length) % tabs.length];
       // The bar sits in the page, which is rebuilt for each tab: render it now, then focus the new one.
       flushSync(() => onWaehle(id));
-      // IDs are ULIDs, safe in a selector.
-      document.querySelector<HTMLElement>(`[role="tablist"] [data-tab="${id}"] [role="tab"]`)?.focus();
+      const ziel = Array.from(document.querySelectorAll<HTMLElement>('[role="tablist"] [data-tab]')).find(
+        (el) => el.dataset.tab === id,
+      );
+      ziel?.querySelector<HTMLElement>('[role="tab"]')?.focus();
     } else if (e.key === "Delete") {
       e.preventDefault();
       onSchliesse(tabs[i]);

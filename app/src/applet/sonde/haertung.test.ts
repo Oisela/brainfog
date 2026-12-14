@@ -95,4 +95,20 @@ describe("haertung.js", () => {
       (w as { __LERN_HAERTUNG__: unknown }).__LERN_HAERTUNG__ = null;
     }).toThrow();
   });
+
+  it("removes __TAURI* on the prototype chain and neuters non-configurable writable properties", () => {
+    const proto: Fenster = {};
+    Object.defineProperty(proto, "__TAURI_CUSTOM__", {
+      value: { secret: 1 },
+      writable: true,
+      configurable: false,
+    });
+    const w = Object.create(proto) as Fenster;
+    const h = haerte(w);
+    expect(h.vorher).toEqual(["__TAURI_CUSTOM__"]);
+    expect(h.entfernt).toEqual(["__TAURI_CUSTOM__"]);
+    expect(h.nicht_entfernbar).toEqual([]);
+    expect(w.__TAURI_CUSTOM__).toBeUndefined();
+    expect(proto.__TAURI_CUSTOM__).toBeUndefined();
+  });
 });

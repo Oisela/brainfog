@@ -5092,3 +5092,118 @@ fn linke_spalte_oeffnen_laesst_nutzer_elemente_unangetastet() {
         .unwrap();
     assert_eq!(eigen.element["x"].as_f64(), Some(80.0));
 }
+
+#[test]
+fn beginne_ignores_geraten_for_sitzen_and_rejects_invalid_fragen_without_board() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let mut p = plan_fuer(&v, &w, PLAN).unwrap();
+    p.fragen = vec![plan::EinstiegFrage {
+        schritt: 0,
+        text: "Was ist konstant bei isotherm?".into(),
+        optionen: vec!["Temperatur".into(), "Druck".into()],
+        richtig: 0,
+        gewaehlt: Some(0),
+        weiss_nicht: false,
+        geraten: true,
+    }];
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    assert!(
+        plan::lauf(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap()
+            .sitzen
+            .is_empty(),
+        "guessed answer must not put step into sitzen"
+    );
+
+    // Invalid question (gewaehlt out of range) must fail before creating any new board.
+    let anzahl_vorher = crate::bretter::whiteboards::liste(&v).unwrap().len();
+    let mut kaputt = plan_fuer(&v, &w, PLAN).unwrap();
+    kaputt.fragen = vec![plan::EinstiegFrage {
+        schritt: 0,
+        text: "Was ist konstant?".into(),
+        optionen: vec!["T".into(), "p".into()],
+        richtig: 0,
+        gewaehlt: Some(5),
+        weiss_nicht: false,
+        geraten: false,
+    }];
+    assert!(beginne(&v, &w, &kaputt, um()).is_err());
+    assert_eq!(
+        crate::bretter::whiteboards::liste(&v).unwrap().len(),
+        anzahl_vorher
+    );
+}
+
+#[test]
+fn zeile_angesagt_mit_ziel_does_not_log_on_invalid_zeile_id() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    let fehler = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "Mein Ergebnis",
+        None,
+        AngesagtZiel {
+            zeile: Some(Id::new()),
+            schicht: None,
+            bestaetigt: true,
+        },
+        um(),
+    );
+    assert!(fehler.is_err());
+    let angesagt = protokoll::lesen(&v, Some(brett))
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            e.get("art") == Some(&json!("wb_uebung")) && e.get("tat") == Some(&json!("angesagt"))
+        })
+        .count();
+    assert_eq!(
+        angesagt, 0,
+        "rejected zeile must not leave an angesagt event"
+    );
+}
+
+#[test]
+fn zeitdruck_uncovers_prepared_sheet_before_logging_next_step() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+
+    zeitdruck(&v, brett, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    let pos_aufgedeckt = log
+        .iter()
+        .position(|e| e.get("art") == Some(&json!("wb_blatt_aufgedeckt")))
+        .expect("wb_blatt_aufgedeckt must be logged");
+    let pos_schritt = log
+        .iter()
+        .rposition(|e| e.get("art") == Some(&json!("wb_schritt")))
+        .expect("next wb_schritt must be logged");
+    assert!(
+        pos_aufgedeckt < pos_schritt,
+        "solution must be uncovered before advancing to next step"
+    );
+}

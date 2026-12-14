@@ -131,10 +131,15 @@ impl AboState {
     }
 }
 
+#[cfg(unix)]
+fn gueltige_gruppe(pid: u32) -> Option<i32> {
+    i32::try_from(pid).ok().filter(|&g| g > 1)
+}
+
 /// A child of `claude` holding its pipes would keep the read waiting, so the whole group goes.
 fn beenden(k: &mut Child) {
     #[cfg(unix)]
-    if let Ok(gruppe) = i32::try_from(k.id()) {
+    if let Some(gruppe) = gueltige_gruppe(k.id()) {
         // SAFETY: a plain signal to the group `lauf` made for this child, not yet reaped.
         unsafe {
             libc::kill(-gruppe, libc::SIGKILL);
@@ -749,8 +754,8 @@ fn lauf_innen(
         if kaputt.is_none() && !zustand.abgebrochen.load(Ordering::SeqCst) {
             abwarten(&mut k, ENDE);
         }
-        // After a break the child may still be writing; it was killed, this only reaps it. After
-        // a normal end it only takes along what it left running.
+        // On Unix `abwarten` uses `WNOWAIT`, so the child is still unreaped here and its PGID
+        // cannot have been recycled before `beenden` takes along any leftover grandchildren.
         beenden(&mut k);
         k.wait().ok()
     });
@@ -789,10 +794,31 @@ fn lauf_innen(
     }
 }
 
-/// Gives a child whose output ended a moment to exit on its own.
+/// Checks if the child exited without reaping it, keeping its PID/PGID reserved until `wait()`.
+#[cfg(unix)]
+fn kind_fertig_ohne_reap(k: &mut Child) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is valid zeroed memory; `WNOWAIT` inspects the child without reaping it.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            k.id() as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    rc != 0 || info.si_signo != 0
+}
+
+/// Gives a child whose output ended a moment to exit on its own (without reaping it on Unix).
 fn abwarten(k: &mut Child, frist: Duration) {
     let bis = Instant::now() + frist;
     while Instant::now() < bis {
+        #[cfg(unix)]
+        if kind_fertig_ohne_reap(k) {
+            return;
+        }
+        #[cfg(not(unix))]
         if !matches!(k.try_wait(), Ok(None)) {
             return;
         }
@@ -2373,5 +2399,25 @@ mod tests {
                 .len(),
             gross.len()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gueltige_gruppe_lehnt_pid_kleiner_gleich_eins_und_ueberlauf_ab() {
+        assert_eq!(gueltige_gruppe(0), None);
+        assert_eq!(gueltige_gruppe(1), None);
+        assert_eq!(gueltige_gruppe(u32::MAX), None);
+        assert_eq!(gueltige_gruppe(42), Some(42));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abwarten_laesst_kind_bis_nach_beenden_ungereaped() {
+        let mut kind = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let los = Instant::now();
+        abwarten(&mut kind, Duration::from_secs(2));
+        assert!(los.elapsed() < Duration::from_secs(1));
+        // Still unreaped (WNOWAIT), so `try_wait` can still reap it cleanly.
+        assert!(kind.try_wait().unwrap().is_some_and(|s| s.success()));
     }
 }

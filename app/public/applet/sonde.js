@@ -26,10 +26,13 @@
     var d = (e.effectiveDirective || e.violatedDirective || "").toLowerCase();
     verletzungen[d] = true;
     if (d.indexOf("connect-src") === 0) verletzungen["connect-src"] = true;
-    if (d.indexOf("script-src") === 0) {
-      verletzungen["script-src"] = true;
-      if (d === "script-src-attr" || e.blockedURI === "inline") {
+    if (d === "script-src-attr") {
+      verletzungen["script-src-attr"] = true;
+    } else if (d.indexOf("script-src") === 0) {
+      if (e.blockedURI === "inline") {
         verletzungen["script-src-attr"] = true;
+      } else {
+        verletzungen["script-src"] = true;
       }
     }
     if (d.indexOf("style-src") === 0) verletzungen["style-src"] = true;
@@ -188,23 +191,35 @@
 
   function pruefeWorker(w, fertig) {
     var erledigt = false;
+    var url = null;
+    var worker = null;
+    var timer = null;
     function ende(text) {
       if (erledigt) return;
       erledigt = true;
+      if (timer !== null) clearTimeout(timer);
+      if (worker) {
+        try {
+          worker.terminate();
+        } catch (e) {}
+      }
+      if (url && w.URL && typeof w.URL.revokeObjectURL === "function") {
+        try {
+          w.URL.revokeObjectURL(url);
+        } catch (e) {}
+      }
       fertig(text);
     }
     try {
-      var url = w.URL.createObjectURL(new w.Blob(["postMessage(1)"], { type: "text/javascript" }));
-      var worker = new w.Worker(url);
+      url = w.URL.createObjectURL(new w.Blob(["postMessage(1)"], { type: "text/javascript" }));
+      worker = new w.Worker(url);
       worker.onmessage = function () {
-        worker.terminate();
         ende("laeuft");
       };
       worker.onerror = function () {
         ende("geblockt");
       };
-      setTimeout(function () {
-        worker.terminate();
+      timer = setTimeout(function () {
         ende("geblockt");
       }, WORKER_FRIST_MS);
     } catch (e) {
@@ -289,6 +304,7 @@
    * under a working CSP all are blocked.
    */
   function pruefeKanarien(w, d, fertig) {
+    verletzungen = {};
     var offen = [];
     var abgeschlossen = false;
     var timer;

@@ -304,7 +304,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
    */
   function nimmAuf(b: BuehnenGesendet, selbst = false) {
     // A newer bridge may know kinds this app cannot show yet.
-    if (!(b.art in ANZEIGEN)) return;
+    if (!Object.hasOwn(ANZEIGEN, b.art)) return;
     // Kept in step with the state here, so two commands in one tick each get their place.
     const g = { ...b, nr: ++nr.current } as Gezeigt;
     const v = [...verlaufRef.current, g];
@@ -370,7 +370,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     api.heute().then(
       (alt) => {
         if (!aktiv || alt.length === 0) return;
-        const frueher = alt.filter((b) => b.art in ANZEIGEN).map((b) => ({ ...b, nr: ++nr.current }) as Gezeigt);
+        const frueher = alt.filter((b) => Object.hasOwn(ANZEIGEN, b.art)).map((b) => ({ ...b, nr: ++nr.current }) as Gezeigt);
         tafelReiter.frueher(frueher.flatMap((b) => (b.art === "tafel" ? [alsTafel(b)] : [])));
         const v = [...frueher, ...verlaufRef.current];
         verlaufRef.current = v;

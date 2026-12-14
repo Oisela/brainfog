@@ -229,6 +229,7 @@ struct ScribeDiktat {
 
 #[cfg(feature = "sprache")]
 enum LaufendeAufnahme {
+    Startet,
     Lokal(Box<dyn Aufnahme>),
     Scribe(ScribeDiktat),
 }
@@ -469,6 +470,7 @@ pub fn starten(
 async fn aufnahme_beenden(state: &SpracheState) -> Result<ScribeDiktatEnde, String> {
     let laufend = sperre(&state.laufend).take().ok_or(KEINE_AUFNAHME)?;
     match laufend {
+        LaufendeAufnahme::Startet => Err(KEINE_AUFNAHME.to_string()),
         LaufendeAufnahme::Lokal(a) => {
             let a = a.beende();
             Ok(ScribeDiktatEnde::LokalRueckfall {
@@ -931,10 +933,22 @@ pub async fn sprache_start(
     let ordner = basis.join(variante.name());
     if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
         {
-            if sperre(&state.laufend).is_some() {
+            let mut laufend = sperre(&state.laufend);
+            if laufend.is_some() {
                 return Err(LAEUFT_SCHON.to_string());
             }
+            *laufend = Some(LaufendeAufnahme::Startet);
         }
+        struct StartWaechter<'a>(&'a Mutex<Option<LaufendeAufnahme>>);
+        impl Drop for StartWaechter<'_> {
+            fn drop(&mut self) {
+                let mut laufend = sperre(self.0);
+                if matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                    *laufend = None;
+                }
+            }
+        }
+        let _waechter = StartWaechter(&state.laufend);
         let bereit = match vorbereite_scribe(&app, &app_state).await {
             Ok((client, vault)) => client
                 .scribe_mit(&self::fachwoerter(&vault, fachwoerter.unwrap_or(false)))
@@ -945,24 +959,38 @@ pub async fn sprache_start(
         };
         match bereit {
             Ok((sender, empfaenger, vault)) => {
-                let mut laufend = sperre(&state.laufend);
-                if laufend.is_some() {
-                    return Err(LAEUFT_SCHON.to_string());
+                let abgebrochen = {
+                    let mut laufend = sperre(&state.laufend);
+                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                        true
+                    } else {
+                        let aufnahme = state.mikrofon.starte()?;
+                        let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
+                            let _ = kanal.send(m);
+                        });
+                        *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
+                            aufnahme,
+                            Box::new(sender),
+                            Box::new(empfaenger),
+                            vault,
+                            melde,
+                        )));
+                        return Ok(());
+                    }
+                };
+                if abgebrochen {
+                    let _ = sender.schliesse().await;
                 }
-                let aufnahme = state.mikrofon.starte()?;
-                let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
-                    let _ = kanal.send(m);
-                });
-                *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
-                    aufnahme,
-                    Box::new(sender),
-                    Box::new(empfaenger),
-                    vault,
-                    melde,
-                )));
                 return Ok(());
             }
             Err(grund) => {
+                {
+                    let mut laufend = sperre(&state.laufend);
+                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                        return Ok(());
+                    }
+                    *laufend = None;
+                }
                 let hinweis = scribe_hinweis(&grund);
                 let _ = kanal.send(DiktatMeldung::Hinweis {
                     text: hinweis.clone(),
@@ -1049,13 +1077,13 @@ pub async fn sprache_modell_laden(
     let ordner = basis.join(aktiv.name());
     let dateien = aktiv.dateien();
     let abbruch = lade_beginn(&state)?;
-    struct LadeWache<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
-    impl Drop for LadeWache<'_> {
+    struct LadeWaechter<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+    impl Drop for LadeWaechter<'_> {
         fn drop(&mut self) {
             sperre(self.0).take();
         }
     }
-    let _wache = LadeWache(&state.laden);
+    let _waechter = LadeWaechter(&state.laden);
     let gesamt = aktiv.gesamt();
     let bytes = std::sync::atomic::AtomicU64::new(0);
     let melde = |neu: u64| {

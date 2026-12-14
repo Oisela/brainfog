@@ -93,8 +93,8 @@ describe("a tafel in the frame (BUEHNE-6)", () => {
     const ab = anmelden(el, testFeder.meta, bruecke, () => false, true);
     bruecke.annehmen(iframe, { protokoll: 1, typ: "stand", werte: { lambda: 2, "radius-1": 0.5 } });
     expect(appletStand()).toMatchObject({ werte: { lambda: 2, "radius-1": 0.5 }, messwerte: {} });
-    bruecke.annehmen(iframe, { protokoll: 1, typ: "stand", werte: { lambda: 3, "radius-1": 0.5 } });
-    expect(appletStand()?.werte.lambda).toBe(3);
+    bruecke.annehmen(iframe, { protokoll: 1, typ: "stand", werte: { lambda: 3, "radius-1": 0.5, constructor: 9, prototype: 8 } });
+    expect(appletStand()?.werte).toEqual({ lambda: 3, "radius-1": 0.5 });
     ab();
     el.remove();
   });

@@ -508,13 +508,13 @@ pub fn bestaetigen(
     }
 
     let name = name_von(&path)?;
-    let original = vault.path(ABLAGE).join(name);
-    let ziel = vault.path(ZIEL).join(name);
-    write_atomic_new(
-        &original,
+    let original = schreibe_frei(
+        &vault.path(ABLAGE),
+        name,
+        id,
         mit_marke(&path, &alt, FELD_UEBERNOMMEN, jetzt)?.as_bytes(),
     )?;
-    let geschrieben = write_atomic_new(&ziel, neu.as_bytes()).and_then(|()| {
+    let geschrieben = schreibe_frei(&vault.path(ZIEL), name, id, neu.as_bytes()).and_then(|ziel| {
         std::fs::remove_file(&path)
             .map_err(io(&path))
             .inspect_err(|_| {
@@ -548,9 +548,13 @@ pub fn zuruecknehmen(vault: &Vault, id: Id, stand: &str) -> Result<()> {
         .filter(|(_, _, d)| d.meta.contains_key(FELD_UEBERNOMMEN))
         .ok_or_else(|| abgelehnt("Das Original des Vorschlags fehlt, der Knoten bleibt."))?;
     drop(doc);
-    let ziel = vault.path(ORDNER).join(name_von(&original)?);
     let vorher = ohne_marke(&original, &alt, FELD_UEBERNOMMEN)?;
-    write_atomic_new(&ziel, vorher.as_bytes())?;
+    let ziel = schreibe_frei(
+        &vault.path(ORDNER),
+        name_von(&original)?,
+        id,
+        vorher.as_bytes(),
+    )?;
     if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
         let _ = std::fs::remove_file(&ziel);
         return Err(e);
@@ -562,9 +566,10 @@ pub fn zuruecknehmen(vault: &Vault, id: Id, stand: &str) -> Result<()> {
 pub fn ablehnen(vault: &Vault, id: Id, stand: &str, jetzt: DateTime<FixedOffset>) -> Result<()> {
     let _sperre = bruecke::sperre_nehmen(vault)?;
     let (path, text, _) = offener_vorschlag(vault, id, stand)?;
-    let ziel = vault.path(ABLAGE).join(name_von(&path)?);
-    write_atomic_new(
-        &ziel,
+    let ziel = schreibe_frei(
+        &vault.path(ABLAGE),
+        name_von(&path)?,
+        id,
         mit_marke(&path, &text, FELD_ABGELEHNT, jetzt)?.as_bytes(),
     )?;
     if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
@@ -580,13 +585,58 @@ pub fn zurueckholen(vault: &Vault, id: Id) -> Result<()> {
     let (path, text, _) = finde(&vault.path(ABLAGE), id)?
         .filter(|(_, _, d)| d.meta.contains_key(FELD_ABGELEHNT))
         .ok_or_else(|| abgelehnt("Diesen Vorschlag gibt es nicht mehr."))?;
-    let ziel = vault.path(ORDNER).join(name_von(&path)?);
-    write_atomic_new(&ziel, ohne_marke(&path, &text, FELD_ABGELEHNT)?.as_bytes())?;
+    let ziel = schreibe_frei(
+        &vault.path(ORDNER),
+        name_von(&path)?,
+        id,
+        ohne_marke(&path, &text, FELD_ABGELEHNT)?.as_bytes(),
+    )?;
     if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
         let _ = std::fs::remove_file(&ziel);
         return Err(e);
     }
     Ok(())
+}
+
+/// Writes `bytes` into `dir/name` without clobbering another object's file. If `dir/name` already
+/// exists with the same `id` (left over from an interrupted move), replaces it atomically; if it
+/// belongs to another object, falls back to `<stem>-<id>.md` so moves never get stuck on
+/// `AlreadyExists`.
+fn schreibe_frei(dir: &Path, name: &std::ffi::OsStr, id: Id, bytes: &[u8]) -> Result<PathBuf> {
+    let ziel = dir.join(name);
+    match write_atomic_new(&ziel, bytes) {
+        Ok(()) => Ok(ziel),
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            if hat_id(&ziel, id) {
+                crate::atomic::write_atomic(&ziel, bytes)?;
+                return Ok(ziel);
+            }
+            let stamm = Path::new(name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("knoten");
+            let alt = dir.join(format!("{stamm}-{id}.md"));
+            match write_atomic_new(&alt, bytes) {
+                Ok(()) => Ok(alt),
+                Err(Error::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::AlreadyExists && hat_id(&alt, id) =>
+                {
+                    crate::atomic::write_atomic(&alt, bytes)?;
+                    Ok(alt)
+                }
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn hat_id(pfad: &Path, id: Id) -> bool {
+    std::fs::read_to_string(pfad)
+        .ok()
+        .and_then(|t| frontmatter::parse(&t).ok())
+        .and_then(|d| d.id())
+        == Some(id)
 }
 
 #[cfg(test)]
@@ -846,5 +896,32 @@ mod tests {
         assert_eq!(s.kaputt.len(), 2);
         assert!(s.vorschlaege.is_empty());
         assert_eq!(s.weitere, 2);
+    }
+
+    #[test]
+    fn filename_collision_in_ablage_does_not_block_ablehnen() {
+        let w = welt();
+        let id = Id::new();
+        let anderes = Id::new();
+        std::fs::create_dir_all(w.v.path(ABLAGE)).unwrap();
+        std::fs::write(
+            w.v.path(ABLAGE).join("hooke.md"),
+            format!("---\nid: {anderes}\ntyp: knoten\nschema: 1\ntitel: Andere\nabgelehnt: 2026-10-01T10:00:00+01:00\n---\n"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(w.v.path(ORDNER)).unwrap();
+        std::fs::write(
+            w.v.path(ORDNER).join("hooke.md"),
+            format!(
+                "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: Hooke\nart: gesetz\naussage: F = -kx\n---\n"
+            ),
+        )
+        .unwrap();
+        let stand = liste(&w.v).unwrap().vorschlaege[0].stand.clone();
+        ablehnen(&w.v, id, &stand, jetzt()).unwrap();
+        assert_eq!(w.im_ordner(ORDNER), 0);
+        assert_eq!(w.im_ordner(ABLAGE), 2);
+        zurueckholen(&w.v, id).unwrap();
+        assert_eq!(w.im_ordner(ORDNER), 1);
     }
 }

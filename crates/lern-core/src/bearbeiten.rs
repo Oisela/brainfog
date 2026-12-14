@@ -277,7 +277,7 @@ pub(crate) fn aendere_text(
     }
 
     let out = format!("{bom}{}", lines.concat());
-    if out == text {
+    if out == text && doc.meta == erwartet {
         return Ok(out);
     }
     // Forms the line edit cannot handle (`key : x`, the value on the next line, a block
@@ -585,6 +585,7 @@ pub fn tausche_themen(vault: &Vault, a: &str, b: &str) -> Result<()> {
     if a == b {
         return Err(invalid("a topic cannot swap with itself"));
     }
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let pa = thema_datei(vault, a)?;
     let pb = thema_datei(vault, b)?;
     if pa.parent() != pb.parent() {
@@ -624,6 +625,7 @@ pub fn tausche_themen(vault: &Vault, a: &str, b: &str) -> Result<()> {
 /// Renames a chapter: `kapitel_titel` on every topic of the subject in that chapter. An empty
 /// title removes the line, and the app shows "Kapitel n" again. All files or none change.
 pub fn setze_kapitel_titel(vault: &Vault, fach_id: &str, kapitel: u32, titel: &str) -> Result<()> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| invalid(format!("no subject with id {fach_id}")))?;
     let wert = if titel.trim().is_empty() {
@@ -1142,5 +1144,15 @@ mod tests {
         assert!(text.contains("datum: 2027-02-01"));
         assert!(text.contains("prof: Prof. Beispiel"));
         assert!(text.contains("prio: hoch"));
+    }
+
+    #[test]
+    fn removing_unhandled_key_format_fails_instead_of_silent_noop() {
+        let text = "---\nid: F1\ntyp: fach\nschema: 1\ntitel: Optik\nprof : Alt\n---\n";
+        let res = aendere_text(Path::new("fach.md"), text, &[("prof", None)], true, false);
+        assert!(
+            res.is_err(),
+            "expected error when `prof : Alt` was not removed"
+        );
     }
 }

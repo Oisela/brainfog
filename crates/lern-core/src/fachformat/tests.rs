@@ -102,7 +102,7 @@ fn calculator_and_form_are_checked_and_logged() {
         text: Some(" fünf Rechenaufgaben ".into()),
     };
     setze_form(&f.v, &fach, &neu).unwrap();
-    setze_pruefer(&f.v, &fach, "Dellago").unwrap();
+    setze_pruefer(&f.v, &fach, "Muster").unwrap();
     setze_taschenrechner(&f.v, &fach, Some(false)).unwrap();
     setze_taschenrechner(&f.v, &fach, Some(false)).unwrap();
     let doc = frontmatter::read(&f.ordner.join("fach.md")).unwrap();

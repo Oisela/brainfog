@@ -176,7 +176,7 @@ enum Command {
     Dateien {
         #[command(subcommand)]
         action: DateienAction,
-        #[arg(long, default_value = ".")]
+        #[arg(long, global = true, default_value = ".")]
         vault: PathBuf,
     },
     /// Zieht alte Inhalte (Lektionen, Tafeln, Applets, Notizen) in die Cortex-Ordner eines Datei-Vaults um.
@@ -637,6 +637,11 @@ fn dateien_befehl(v: &Vault, action: DateienAction) -> lern_core::Result<()> {
             cortex,
         } => dateien::vorschlag_uebernehmen(v, id, datei, &art, cortex.as_deref()),
         DateienAction::DriveBefehl { befehl, aus } => {
+            if let Some(erstes) = befehl.first().filter(|s| s.starts_with('-')) {
+                return Err(lern_core::Error::Rejected(format!(
+                    "Unbekannte Option {erstes:?} (Programmname darf nicht mit '-' beginnen; nach '--' übergeben)"
+                )));
+            }
             if aus || !befehl.is_empty() {
                 dateien::drive_befehl_setzen(v, &befehl)?;
             }
@@ -894,6 +899,10 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
     for (datei, b) in &knoten_befunde {
         melde(datei, b, &mut fehler, &mut warnungen);
     }
+    let lektion_pfade: std::collections::BTreeSet<PathBuf> = dateien
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
     if let Some(v) = vault.as_ref().filter(|_| ordner) {
         let (dateien, befunde) = karten::pruefe(v)?;
         let basis = pfad.canonicalize().map_err(io)?;
@@ -963,9 +972,17 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
                 melde(&datei, b, &mut fehler, &mut warnungen);
             }
         }
-        // Rule 1 across all objects; lessons were compared above, with their line.
+        // Rule 1 across all objects; skip only pure lesson-vs-lesson duplicates already reported above.
         for d in objekte::doppelte_ids(v)? {
-            if ids.contains_key(&d.id) {
+            if ids.contains_key(&d.id)
+                && d.pfade.iter().all(|p| {
+                    v.root()
+                        .join(p)
+                        .canonicalize()
+                        .ok()
+                        .is_some_and(|c| lektion_pfade.contains(&c))
+                })
+            {
                 continue;
             }
             let unter: Vec<PathBuf> = d
@@ -1334,4 +1351,26 @@ fn live_auswertung(letzte: usize, log: Option<PathBuf>) -> lern_core::Result<()>
     let auswertung = lern_core::live_log::auswerten(&runden);
     print!("{}", lern_core::live_log::tabelle(&auswertung));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dateien_drive_befehl_accepts_vault_flag_after_subcommand() {
+        let cli = Cli::try_parse_from(["lern", "dateien", "drive-befehl", "--vault", "/tmp/v"])
+            .expect("should parse --vault after drive-befehl");
+        match cli.command {
+            Command::Dateien {
+                vault,
+                action: DateienAction::DriveBefehl { befehl, aus },
+            } => {
+                assert_eq!(vault, PathBuf::from("/tmp/v"));
+                assert!(befehl.is_empty(), "must not swallow --vault into befehl");
+                assert!(!aus);
+            }
+            _ => panic!("unexpected command"),
+        }
+    }
 }

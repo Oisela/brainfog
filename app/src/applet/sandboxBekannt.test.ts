@@ -5,9 +5,11 @@ import {
   FEHLER,
   OK,
   PRAEFIX_EINBRUCH,
+  PRAEFIX_KACHEL,
   PRAEFIX_RAHMEN,
   PRAEFIX_TAFEL,
   PRAEFIX_VERSCHACHTELT,
+  PRAEFIX_VERSCHACHTELT_KACHEL,
   PRAEFIX_VERSCHACHTELT_TAFEL,
   TRENNER,
   urteil,
@@ -32,7 +34,7 @@ const nachweis = (fehler: unknown, extra: Record<string, unknown> = {}) => ({
   gate: "applet-sandbox",
   plattform: "windows",
   ok: false,
-  nachweis: { rahmen: {}, hauptfenster: {}, tafel: {} },
+  nachweis: { rahmen: {}, hauptfenster: {}, tafel: {}, kachel: {} },
   fehler,
   ...extra,
 });
@@ -47,7 +49,9 @@ describe("urteil", () => {
   it("only warns on known reachable globals", () => {
     const n = nachweis([
       `${PRAEFIX_RAHMEN}__TAURI_INTERNALS__${TRENNER}ipc`,
+      `${PRAEFIX_KACHEL}__TAURI_INTERNALS__${TRENNER}ipc`,
       `${PRAEFIX_VERSCHACHTELT}chrome.webview`,
+      `${PRAEFIX_VERSCHACHTELT_KACHEL}chrome.webview`,
     ]);
     const [c, text] = urteil(n, "windows", liste);
     expect(c).toBe(BEKANNT);
@@ -71,9 +75,10 @@ describe("urteil", () => {
   it("blocks without evidence from the frame or the main window", () => {
     expect(code(null)).toBe(FEHLER);
     expect(code(nachweis([], { ok: true, nachweis: undefined }))).toBe(FEHLER);
-    expect(code(nachweis([], { ok: true, nachweis: { hauptfenster: {}, tafel: {} } }))).toBe(FEHLER);
-    expect(code(nachweis([], { ok: true, nachweis: { rahmen: {}, tafel: {} } }))).toBe(FEHLER);
-    expect(code(nachweis([], { ok: true, nachweis: { rahmen: {}, hauptfenster: {} } }))).toBe(FEHLER);
+    expect(code(nachweis([], { ok: true, nachweis: { hauptfenster: {}, tafel: {}, kachel: {} } }))).toBe(FEHLER);
+    expect(code(nachweis([], { ok: true, nachweis: { rahmen: {}, tafel: {}, kachel: {} } }))).toBe(FEHLER);
+    expect(code(nachweis([], { ok: true, nachweis: { rahmen: {}, hauptfenster: {}, kachel: {} } }))).toBe(FEHLER);
+    expect(code(nachweis([], { ok: true, nachweis: { rahmen: {}, hauptfenster: {}, tafel: {} } }))).toBe(FEHLER);
     expect(code(nachweis([], { ok: true, gate: "anderes" }))).toBe(FEHLER);
   });
 
@@ -129,6 +134,10 @@ describe("texts of selbsttest.rs", () => {
     }
     for (const praefix of [PRAEFIX_TAFEL, PRAEFIX_VERSCHACHTELT_TAFEL]) {
       const re = new RegExp(`"${roh(praefix)}\\{\\}",\\s*t\\.\\w+${trenner}`);
+      expect(selbsttest).toMatch(re);
+    }
+    for (const praefix of [PRAEFIX_KACHEL, PRAEFIX_VERSCHACHTELT_KACHEL]) {
+      const re = new RegExp(`"${roh(praefix)}\\{\\}",\\s*k\\.\\w+${trenner}`);
       expect(selbsttest).toMatch(re);
     }
   });
