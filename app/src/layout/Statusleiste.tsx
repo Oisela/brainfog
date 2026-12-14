@@ -30,8 +30,9 @@ const LAUF_TEXT = {
   fehler: "fehlgeschlagen",
 };
 
-/** T6f: a lesson ready to start whose sections are not all ready is not „fertig“. */
-const teilweise = (l: LaufAnzeige) => l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
+/** T6f / LV2014: a lesson ready to start whose sections are partially ready (never 0). */
+const teilweise = (l: LaufAnzeige) =>
+  l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length > 0 && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
 
 /** A click with the mouse must not leave the focus on the chip (Space belongs to the view). */
 const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
@@ -107,11 +108,14 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   return (
     <>
       {laeufe.map((lauf, i) => {
-        // LV1976: a preparation with a failed step (e.g. 0 theory tiles built) must never show green „ist bereit“.
+        // LV1976 / LV2014: a preparation with a failed step or 0 built chapters must never show green „ist bereit“ or „Mit 0 von N starten“.
+        // While `erklaer_stand` is still loading (`laedt`), stay in calm running state instead of flashing an error.
+        const laedtAbschnitte = lauf.art === "bereit" && !!lauf.abschnitte?.laedt;
+        const nullKapitel = lauf.art === "bereit" && !!lauf.abschnitte && !lauf.abschnitte.laedt && lauf.abschnitte.geplant > 0 && lauf.abschnitte.bereitePunkte.length === 0;
         const hatSchrittFehler = lauf.art === "bereit" && lauf.schritte.some((s) => s.stand === "fehler");
-        const art = hatSchrittFehler ? "fehler" : lauf.art;
+        const art = hatSchrittFehler || nullKapitel ? "fehler" : laedtAbschnitte ? "laeuft" : lauf.art;
         const hatWarnung = art === "laeuft" && !!lauf.warnung;
-        const teil = !hatSchrittFehler && teilweise(lauf);
+        const teil = !hatSchrittFehler && !nullKapitel && !laedtAbschnitte && teilweise(lauf);
         const titel = `${lauf.was} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil
@@ -124,7 +128,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         const fehlerText =
           lauf.fehler ??
           lauf.schritte.find((s) => s.stand === "fehler")?.text ??
-          "Die Vorbereitung ist fehlgeschlagen.";
+          (nullKapitel ? `Es wurden keine Kapitel gebaut (0 von ${lauf.abschnitte!.geplant}).` : "Die Vorbereitung ist fehlgeschlagen.");
         const wiederholenText = /Theorie-Kacheln/i.test(fehlerText) ? "Theorie erneut bauen" : "Neu versuchen";
         const sichtbar = offen === lauf.key || nah === lauf.key;
         return (
@@ -194,7 +198,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         return (
                           <li key={k} data-stand={stand}>
                             {stand === "laeuft" ? <span className="dreht" aria-hidden="true" /> : stand === "fertig" ? <Haken /> : stand === "fehler" ? <span className="kopf-fehler" aria-hidden="true" /> : <span className="kopf-plan-offen" aria-hidden="true" />}
-                            {s.text}
+                            <span className="kopf-plan-text">{s.text}</span>
                           </li>
                         );
                       })}
