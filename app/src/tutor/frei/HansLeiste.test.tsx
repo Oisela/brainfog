@@ -264,12 +264,12 @@ describe("Hans' bar", () => {
     await zeige();
     await tippe("Was ist ein Gitter?");
     await sende();
-    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenCalledWith("Was ist ein Gitter?", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
     expect(tutorHoertZu()).toBe(true);
     await act(async () => {
       sendeAnTutor({ aktion: "erklaeren", text: "Integral" });
     });
-    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenLastCalledWith("Erkläre: „Integral“", { ansicht: "faecher", fach: "optik", blatt: null, brett: null, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
   });
 
   it("sends the open Explorer Markdown file with every question", async () => {
@@ -286,6 +286,7 @@ describe("Hans' bar", () => {
       datei: "01ABC",
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
     meldeOffeneDatei(null);
     await tippe("Und ohne Datei?");
@@ -298,6 +299,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
   });
 
@@ -329,7 +331,7 @@ describe("Hans' bar", () => {
       sendeAnTutor({ aktion: "weiter", text: "Weiter: Leg den nächsten Schritt auf das Brett." });
     });
     const brett = { id: "B1", schritt: 2, schritte: 2 };
-    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null, tafel_offen: false });
+    expect(frage).toHaveBeenLastCalledWith("Weiter: Leg den nächsten Schritt auf das Brett.", { ansicht: "faecher", fach: "optik", blatt: null, brett, datei: null, stift: null, tafel_offen: false, vorlesen_an: false });
     // "Frage dazu": the ID goes with the question, never into the field (finding 6).
     await act(async () => legeVor("Zu „Brewster“, Zeile 2: ", "E1, zeile 1"));
     expect(feld().value).toBe("Zu „Brewster“, Zeile 2: ");
@@ -1095,6 +1097,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: null,
       tafel_offen: false,
+      vorlesen_an: false,
     });
 
     // Answer right via key "1" and arrow keys.
@@ -1202,6 +1205,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
       tafel_offen: false,
+      vorlesen_an: false,
     });
     expect(knopf().disabled).toBe(false);
 
@@ -1217,6 +1221,7 @@ describe("Hans' bar", () => {
       datei: null,
       stift: { bild: "iVBORw0KGgo=", ort: "Striche bei x 3–12, y 5–7" },
       tafel_offen: false,
+      vorlesen_an: false,
     });
     expect(knopf().disabled).toBe(true);
   });

@@ -34,6 +34,7 @@ import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
 import { leiste } from "../../sprache/LeisteKnoepfe";
+import { liveModus } from "../../sprache/live";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
@@ -388,6 +389,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       datei: offeneDatei(),
       stift,
       tafel_offen: hansKachelBus.standFuer(ansicht).offen,
+      vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
       ...(struktur ? { struktur } : {}),
     };
   };

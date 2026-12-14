@@ -1547,7 +1547,8 @@ mod tests {
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
     /// 0.8.34 E1–E6 added `einsetzen`, the signs `zeigen` and `regler` (about 60 tokens).
     /// 0.8.35 KT1830 added Kachel-vs-Tafel separation, Struktur-Ansicht wording, no internal tech leaks, and concise default tone (~170 tokens).
-    const GRENZE_BRETT: usize = 17_820;
+    /// 0.8.36 LV1989 added Vorlesen AN/AUS Tafel-vs-Chat (`zeige_tafel`) and display-math (`$$…$$`) rules (~160 tokens).
+    const GRENZE_BRETT: usize = 18_000;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1801,6 +1802,28 @@ mod tests {
         assert!(
             prompt.contains("knapp") && prompt.contains("Absätze"),
             "{prompt}"
+        );
+    }
+
+    #[test]
+    fn prompt_rules_enforce_tafel_for_vorlesen_an_and_display_math_for_vorlesen_aus() {
+        let prompt = system_text(
+            &waehle(&["frei"]),
+            "Vorlesen (Sprach-/Live-Modus): an\nStruktur-Ansicht: Übung · Blatt 1 · Lösungsblatt",
+        );
+        // Vorlesen AN -> formulas, rules and steps go onto the Tafel via zeige_tafel
+        assert!(prompt.contains("Vorlesen AN"), "{prompt}");
+        assert!(prompt.contains("zeige_tafel"), "{prompt}");
+        // Vorlesen AUS -> formulas allowed in chat, but as standalone display math ($$…$$)
+        assert!(prompt.contains("Vorlesen AUS"), "{prompt}");
+        assert!(prompt.contains("$$…$$"), "{prompt}");
+        // Übung skill also reinforces the Tafel / display-math rule
+        let (_, uebung_text) = geholt("uebung").unwrap();
+        assert!(
+            uebung_text.contains("zeige_tafel")
+                && uebung_text.contains("Vorlesen AN")
+                && uebung_text.contains("$$…$$"),
+            "{uebung_text}"
         );
     }
 }

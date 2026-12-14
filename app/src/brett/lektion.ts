@@ -14,6 +14,8 @@ import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus, strukturKontextText } from "../tutor/strukturBus";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { LektionModell } from "../tutor/frei/modellwahl.platz";
 import { stueckOderVorschau, type Vorschau } from "./vorschau";
@@ -591,6 +593,7 @@ export function kontext(brett: string): FreiKontext {
     datei: offeneDatei(),
     stift: null,
     tafel_offen: hansKachelBus.standFuer("tutor").offen,
+    vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
     ...(struktur ? { struktur } : {}),
   };
 }
