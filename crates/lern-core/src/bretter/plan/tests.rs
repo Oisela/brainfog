@@ -5398,3 +5398,23 @@ fn zwischen_nach_kapitel_ohne_abschnitte_erscheint_im_weg() {
     assert_eq!(st.zwischen.len(), 1);
     assert_eq!(st.zwischen[0].id, neu.id);
 }
+
+#[test]
+fn lehre_zeile_distinguishes_dot_numbered_tasks() {
+    let p = plan_aus(
+        "Titel: Blatt 9\n\
+         1. Aufgabe 9.1: Magnetfeld\n\
+         2. Aufgabe 9.2: Induktion\n\
+         Aufgabe 9.1: Angaben: I, r; Merkmal: Biot-Savart; Falle: Richtung verwechselt\n\
+         Aufgabe 9.2: Angaben: B(t), A; Merkmal: Faraday; Falle: Minuszeichen vergessen",
+    )
+    .unwrap();
+    assert_eq!(p.schritte.len(), 2);
+    assert_eq!(p.schritte[0].merkmal.as_deref(), Some("Biot-Savart"));
+    assert_eq!(p.schritte[0].falle.as_deref(), Some("Richtung verwechselt"));
+    assert_eq!(p.schritte[1].merkmal.as_deref(), Some("Faraday"));
+    assert_eq!(
+        p.schritte[1].falle.as_deref(),
+        Some("Minuszeichen vergessen")
+    );
+}

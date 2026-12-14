@@ -1866,8 +1866,21 @@ pub fn fertig(vault: &Vault, mut e: Event, jetzt: DateTime<FixedOffset>) -> Resu
         "t".into(),
         jetzt.to_rfc3339_opts(SecondsFormat::Secs, false).into(),
     );
-    if serde_json::to_string(&e)?.len() >= MAX_ZEILE {
-        return Err(nein("Die Zeile wäre länger als 64 KB.".into()));
+    // `log::append` adds `"geraet":"<device>"` after `fertig`; count that overhead here.
+    // `wb_zug` carries up to `zuege::MAX_BYTES` in `zurueck` plus envelope fields.
+    let geraet_overhead = vault.device()?.map_or(0, |d| {
+        serde_json::to_string(&d).map_or(d.len() + 2, |s| s.len()) + 10
+    });
+    let max_zeile = if art == "wb_zug" {
+        super::zuege::MAX_BYTES + MAX_ZEILE
+    } else {
+        MAX_ZEILE
+    };
+    if serde_json::to_string(&e)?.len() + geraet_overhead >= max_zeile {
+        return Err(nein(format!(
+            "Die Zeile wäre länger als {} KB.",
+            max_zeile / 1024
+        )));
     }
     Ok(e)
 }

@@ -758,12 +758,13 @@ pub fn beginne(
     }];
     plan::pruefe(plan, &quellen, None).map_err(abgelehnt)?;
     pruefe_plan(plan).map_err(abgelehnt)?;
+    plan::pruefe_fragen(plan)?;
     // UE3: link prior-knowledge check answers (`F<Nr>:`) to `wb_plan.sitzen` so tasks whose
     // basics already sit skip the theory step while keeping all calculation sub-tasks.
     let mut sitzen = Vec::new();
     for i in 0..plan.schritte.len() {
         let mut dazu = plan.fragen.iter().filter(|f| f.schritt == i).peekable();
-        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig)) {
+        if dazu.peek().is_some() && dazu.all(|f| f.gewaehlt == Some(f.richtig) && !f.geraten) {
             sitzen.push(i);
         }
     }
@@ -3609,6 +3610,45 @@ pub fn zeile_angesagt_mit_ziel(
             "`zeile` und `schicht` decken nur zusammen mit `bestaetigt: true` auf.",
         ));
     }
+    // Validate the target line before logging `angesagt`, so a rejected call writes nothing.
+    let vorab_blatt = vorab(vault, brett)?;
+    let aufdecken_ids = match (&vorab_blatt, l.bei) {
+        (Some(b), Some((s, t))) => {
+            let abschnitte = loesung::teil_abschnitte(b, &l, s, t, false);
+            if ziel.bestaetigt {
+                let ids = if let Some(zid) = ziel.zeile {
+                    loesung::treffer_zeile(&abschnitte, zid).ok_or_else(|| {
+                        abgelehnt(
+                            "Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.",
+                        )
+                    })?
+                } else if let Some(schicht) = ziel.schicht {
+                    loesung::treffer_schicht(&abschnitte, schicht)
+                } else {
+                    let direkt = formel
+                        .map(|f| loesung::treffer(&abschnitte, f))
+                        .unwrap_or_default();
+                    if !direkt.is_empty() {
+                        direkt
+                    } else {
+                        let locker = formel
+                            .or(Some(satz))
+                            .map(|f| loesung::treffer_locker(&abschnitte, f))
+                            .unwrap_or_default();
+                        if locker.is_empty() {
+                            crate::loesungsblatt::kern::naechste_stufe(&abschnitte)
+                        } else {
+                            locker
+                        }
+                    }
+                };
+                Some(ids)
+            } else {
+                formel.map(|f| loesung::treffer(&abschnitte, f))
+            }
+        }
+        _ => None,
+    };
     let mut e = json!({"art": "wb_uebung", "brett": brett, "plan": l.plan, "tat": "angesagt",
         "satz": satz});
     if let Some((s, t)) = l.bei {
@@ -3618,44 +3658,11 @@ pub fn zeile_angesagt_mit_ziel(
         }
     }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
-    // LZ1: on a prepared sheet the code compares his formula with the covered lines.
-    let Some(b) = vorab(vault, brett)? else {
+    let Some(b) = vorab_blatt else {
         return Ok(Angesagt::Frei);
     };
-    let Some((s, t)) = l.bei else {
+    let Some(ids) = aufdecken_ids else {
         return Ok(Angesagt::OhneFormel);
-    };
-    let abschnitte = loesung::teil_abschnitte(&b, &l, s, t, false);
-    let ids = if ziel.bestaetigt {
-        if let Some(zid) = ziel.zeile {
-            loesung::treffer_zeile(&abschnitte, zid).ok_or_else(|| {
-                abgelehnt("Diese Zeilen-ID gehört zu keiner verdeckten Zeile dieser Teilaufgabe.")
-            })?
-        } else if let Some(schicht) = ziel.schicht {
-            loesung::treffer_schicht(&abschnitte, schicht)
-        } else {
-            let direkt = formel
-                .map(|f| loesung::treffer(&abschnitte, f))
-                .unwrap_or_default();
-            if !direkt.is_empty() {
-                direkt
-            } else {
-                let locker = formel
-                    .or(Some(satz))
-                    .map(|f| loesung::treffer_locker(&abschnitte, f))
-                    .unwrap_or_default();
-                if locker.is_empty() {
-                    crate::loesungsblatt::kern::naechste_stufe(&abschnitte)
-                } else {
-                    locker
-                }
-            }
-        }
-    } else {
-        let Some(f) = formel else {
-            return Ok(Angesagt::OhneFormel);
-        };
-        loesung::treffer(&abschnitte, f)
     };
     let offen = loesung::decke_auf(vault, &b, &ids, Wie::Treffer, jetzt)?;
     if offen.is_empty() {
@@ -3878,6 +3885,18 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
         ),
         None => String::new(),
     };
+    // LZ1 / #2009: uncover strictly the current sub-task BEFORE logging completion/next step,
+    // so a failure or crash while uncovering cannot advance or finish the exercise while leaving
+    // the solution covered.
+    let aufgedeckt = if let Some(b) = vorab(vault, brett)? {
+        let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+        let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
+        let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
+        loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
+        Some(weg)
+    } else {
+        None
+    };
     schreibe_tat(vault, brett, &l, "zeitdruck", None, None, jetzt)?;
     if !hat_ansatz(&l, &seit) {
         let hilfe = leiter(&seit);
@@ -3896,12 +3915,7 @@ pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Re
             protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
         }
     }
-    // LZ1 / #2009: uncover strictly the current sub-task, never later sub-tasks of the task.
-    if let Some(b) = vorab(vault, brett)? {
-        let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
-        let ids: Vec<crate::Id> = zeilen.iter().filter(|z| z.verdeckt).map(|z| z.id).collect();
-        let weg = zeitdruck_weg(vault, brett, &b, &zeilen)?;
-        loesung::decke_auf(vault, &b, &ids, Wie::Zeitdruck, jetzt)?;
+    if let Some(weg) = aufgedeckt {
         let a = format!(
             "Zeitdruck: Die ganze Lösung von {punkt} steht jetzt offen \
              auf dem Lösungsblatt in der Mitte. Geht sie zusammen durch. {weg} Schreib keine \
