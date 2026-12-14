@@ -11,6 +11,7 @@ import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
 import type { PlanSeiteDaten } from "../tag/planApi";
 import { lektionFenster } from "../brett/lektion";
 import { inTagen } from "../tag/Home";
+import { schlussSignal } from "../tag/schlussSignal";
 import { setzeAppSprache } from "../einstellungen/appSprache";
 import { VaultContext } from "../vault";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -854,5 +855,15 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
       setzeAppSprache("de");
       vi.useRealTimers();
     }
+  });
+
+  it("opens Checkout on mount when schlussSignal was triggered before switching to Home (#2092)", async () => {
+    basisZustand();
+    schlussSignal.ausloesen();
+    await zeige();
+    await act(async () => {});
+    expect(schlussSignal.verbrauche()).toBe(false);
+    expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).toBeNull();
+    expect(wurzel.textContent).toContain("Schau, was du geschafft hast.");
   });
 });

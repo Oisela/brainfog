@@ -318,7 +318,7 @@ mod tests {
         assert!(t.contains("`hilfe: true`") && t.contains("Ist Schreiben aus"));
         // Cards go to RemNote now, not into the vault.
         assert!(!t.contains("karte_schreiben"));
-        // The stage tools are not on main yet; naming them would make a client call what is not there.
+        // The prompt keeps stage tools generic so clients without an open app do not call them blindly.
         assert!(!t.contains("zeige_"));
         let t = status_besprechen();
         assert!([

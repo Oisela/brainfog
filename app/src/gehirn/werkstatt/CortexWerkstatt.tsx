@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { hashFuer } from "../../einstellungen/seiten";
+import { useNavigation } from "../../layout/navigation";
 import { AbTrainingTab } from "./AbTrainingTab";
 import type { AdminAbBereich } from "./AdminRegieDaten";
 import { AssemblerTab } from "./AssemblerTab";
@@ -45,6 +46,7 @@ type TabId =
  * - `bereich="einstellungen"` (Einstellungen → Tutor-Werkstatt): 7 deep engineering/admin tabs (Übersicht, Live-Assembler, Playbook, Vorlagen, Admin-A/B, Curator-Test, System-Prüfstand).
  */
 export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "einstellungen" } = {}) {
+  const { geheZu } = useNavigation();
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const istWerkstatt = bereich === "einstellungen";
@@ -106,17 +108,11 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
   }
 
   function oeffneIndividuellAbImGehirn() {
-    if (typeof window === "undefined") return;
-    window.sessionStorage.setItem("brainfog.gehirn.startTab", "ab");
-    const gehirnBtn = document.querySelector<HTMLButtonElement>(
-      ':is(.reiter-ort, .kopf-orte button)[data-ort="gehirn"]',
-    );
-    if (gehirnBtn) {
-      gehirnBtn.click();
-    } else {
-      window.location.hash = "";
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem("brainfog.gehirn.startTab", "ab");
+      window.dispatchEvent(new CustomEvent("brainfog:gehirn-tab", { detail: "ab" }));
     }
-    window.dispatchEvent(new CustomEvent("brainfog:gehirn-tab", { detail: "ab" }));
+    geheZu("gehirn");
   }
 
   useEffect(() => {

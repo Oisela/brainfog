@@ -227,14 +227,16 @@ impl Verbindungen {
                     ));
                 }
             }
-            let schluessel_ok = match v.schluessel.as_deref() {
-                None => ![ART_API, ART_OPENAI_API, ART_GOOGLE_API, ART_ELEVENLABS]
-                    .contains(&v.art.as_str()),
-                Some(k) if v.art == ART_OPENAI_API => k == openai_konto_fuer(&v.id),
-                Some(k) if v.art == ART_ELEVENLABS => k == elevenlabs_konto_fuer(&v.id),
-                Some(k) if v.art == ART_GOOGLE_API => k == google_konto_fuer(&v.id),
-                Some(_) if v.art == ART_OPENAI_ABO => false,
-                Some(k) => k == STANDARD_KONTO || k == konto_fuer(&v.id),
+            let schluessel_ok = match (v.art.as_str(), v.schluessel.as_deref()) {
+                (ART_API, Some(k)) => k == STANDARD_KONTO || k == konto_fuer(&v.id),
+                (ART_OPENAI_API, Some(k)) => k == openai_konto_fuer(&v.id),
+                (ART_GOOGLE_API, Some(k)) => k == google_konto_fuer(&v.id),
+                (ART_ELEVENLABS, Some(k)) => k == elevenlabs_konto_fuer(&v.id),
+                (ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_ELEVENLABS, None) => false,
+                (ART_ABO | ART_OPENAI_ABO, None) => true,
+                (ART_ABO | ART_OPENAI_ABO, Some(_)) => false,
+                // Unknown kinds from a later version keep whatever keychain entry they carry.
+                (_, _) => true,
             };
             if !schluessel_ok {
                 return Err(format!(
@@ -794,5 +796,36 @@ mod tests {
             .is_err());
         v.tutoren.frei = Some("stimme".into());
         assert!(v.pruefe(mit_el).is_err());
+    }
+
+    #[test]
+    fn claude_abo_rejects_a_key_and_unknown_future_kinds_keep_theirs() {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        v.verbindungen[1].schluessel = Some(STANDARD_KONTO.into());
+        assert!(v.pruefe(ARTEN).is_err(), "claude-abo must not take a key");
+        v.verbindungen[1].schluessel = Some(konto_fuer("abo"));
+        assert!(v.pruefe(ARTEN).is_err(), "claude-abo must not take a key");
+        v.verbindungen[1].schluessel = None;
+        v.pruefe(ARTEN).unwrap();
+
+        v.verbindungen.push(Verbindung {
+            id: "zukunft".into(),
+            name: "Künftiger Anbieter".into(),
+            art: "future-api".into(),
+            modelle: Modelle {
+                normal: "future-1".into(),
+                schnell: "future-mini".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some("future-api-key-zukunft".into()),
+            rest: BTreeMap::new(),
+        });
+        v.pruefe(ARTEN).unwrap();
+
+        v.tutoren.frei = Some("zukunft".into());
+        assert!(
+            v.pruefe(ARTEN).is_err(),
+            "unknown kind still cannot be assigned to a tutor"
+        );
     }
 }

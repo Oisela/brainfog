@@ -18,6 +18,7 @@ import { UebungLesen } from "../brett/uebung.platz";
 import { abschlussBus } from "../gehirn/abschlussBus";
 import { beiBuehnePdfSeite } from "../buehne/lokal";
 import { Statusleiste } from "../layout/Statusleiste";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { BlattInhalt, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { seitenAlsJpeg } from "../brett/kacheln/loesungsblatt-pdf";
 import { freiSteuerung } from "./frei/steuerung";
@@ -2856,6 +2857,42 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     } finally {
       HTMLElement.prototype.scrollIntoView = origScroll;
     }
+  });
+
+  it("navigiert im Fokus-Modus (ohne Kopfzeile/ReiterLinks im DOM) per useNavigation().geheZu zu Dateien und Gehirn (#2092)", async () => {
+    const geheZu = vi.fn();
+    const nav = { geheZu } as unknown as Navigation;
+
+    // 1) Chat-Startansicht -> "PDF aus Dateien holen →" ruft geheZu("dateien") auf
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <StrukturArbeitsflaeche stand={{ ...strukturBus.stand(), modus: "chat" }} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    const dateienBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("PDF aus Dateien holen"),
+    );
+    expect(dateienBtn).toBeTruthy();
+    await act(async () => dateienBtn!.click());
+    expect(geheZu).toHaveBeenCalledWith("dateien");
+
+    // 2) Lektion-Mindmap -> "✓ Abschließen → Gehirn" ruft geheZu("gehirn") auf
+    geheZu.mockClear();
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <StrukturArbeitsflaeche stand={{ ...strukturBus.stand(), modus: "mindmap" }} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    const gehirnBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Abschließen → Gehirn"),
+    );
+    expect(gehirnBtn).toBeTruthy();
+    await act(async () => gehirnBtn!.click());
+    expect(geheZu).toHaveBeenCalledWith("gehirn");
   });
 });
 
