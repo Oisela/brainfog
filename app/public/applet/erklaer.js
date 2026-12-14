@@ -123,17 +123,18 @@
     }
     if (einer && dauer(1)) tippe(Array.prototype.slice.call(document.querySelectorAll('.zeile[data-schritt="' + n + '"]')));
     if (!n) mausWeg();
-    else if (!PROBE) {
-      // After the commands that came with the step: a mark takes the mouse along anyway, and only
-      // without one it looks for its place by itself.
-      var meinZug = zug;
-      setTimeout(function () {
-        if (meinZug !== zug || wartend) return;
-        kette = kette.then(ruhe).catch(function () {});
-      }, 50);
-    }
+    else pruefeMausOhneZeiger();
     if (!PROBE) planeHoehe();
     return fehlerHier;
+  }
+  // Hide the mouse after the step's commands settle if no active mark is pointing at anything (#2021).
+  function pruefeMausOhneZeiger() {
+    if (PROBE) return;
+    var meinZug = zug;
+    setTimeout(function () {
+      if (meinZug !== zug || wartend) return;
+      if (!marken.some(function (m) { return m.art !== "streichen"; })) mausWeg();
+    }, 50);
   }
 
   // ---- parts ----
@@ -167,6 +168,9 @@
     var ab = abSchritt(el);
     if (ab > stand) return "Teil „" + name + "“ ist erst ab Schritt " + ab + " zu sehen (jetzt Schritt " + stand + ").";
     var b = umriss(el);
+    if (document.body && document.body.getBoundingClientRect().width > 0 && !(b.width > 0 || b.height > 0)) {
+      return "Teil „" + name + "“ hat gerade keine sichtbare Fläche.";
+    }
     return { x: b.left + window.scrollX, y: b.top + window.scrollY, b: b.width, h: b.height };
   }
 
@@ -404,14 +408,20 @@
     var r = m.r;
     var g = form("g", { "data-art": m.art });
     m.ab = 0;
-    // "zeiger" is the mouse alone: its tip just below the place, so it covers nothing it points at.
-    m.spitze = { x: r.x + Math.min(r.b * 0.4, 60), y: r.y + r.h + 6 };
+    var breite = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
+    var hoehe = Math.max(document.documentElement.clientHeight, document.documentElement.scrollHeight);
+    // "zeiger" is the mouse alone: its tip just below the place, clamped inside the tile so it
+    // covers nothing it points at and never points off-screen (#2021).
+    var spx = r.x + Math.min(r.b * 0.4, 60);
+    var spy = r.y + r.h + 6;
+    m.spitze = {
+      x: breite > 24 ? Math.max(4, Math.min(breite - 20, spx)) : spx,
+      y: hoehe > 32 ? Math.max(4, Math.min(hoehe - 28, spy)) : spy,
+    };
     if (m.art === "kreis") {
       // A rounded frame around the outline with air all round, clamped inside the tile inset (#1928)
       // so the 2.6 px stroke is never clipped at the iframe edges.
       var pad = 3;
-      var breite = Math.max(document.documentElement.clientWidth, document.documentElement.scrollWidth);
-      var hoehe = Math.max(document.documentElement.clientHeight, document.documentElement.scrollHeight);
       var x0 = Math.max(pad, r.x - 6), y0 = Math.max(pad, r.y - 6);
       var x1 = breite > x0 + pad + 4 ? Math.min(breite - pad, r.x + r.b + 6) : r.x + r.b + 6;
       var y1 = hoehe > y0 + pad + 4 ? Math.min(hoehe - pad, r.y + r.h + 6) : r.y + r.h + 6;
@@ -500,7 +510,7 @@
           e.style.opacity = "";
         });
         wartend--;
-        if (!wartend && meinZug === zug) return ruhe();
+        if (!wartend && meinZug === zug && m.art !== "zeiger") return ruhe();
       })
       .catch(function () {});
   }
@@ -895,6 +905,35 @@
       var z = regler[n].zeile.getBoundingClientRect();
       if (ragt(z, B, H) || regler[n].input.getBoundingClientRect().width < 100) befunde.push(vor + "Regler „" + n + "“ hat keinen Platz.");
     });
+    // Hard SVG bounds check (#2021): labels inside an SVG must never extend past its box, and
+    // shapes in an unclipped SVG must never spill out into titles or formula boxes.
+    document.querySelectorAll("svg").forEach(function (svg) {
+      if (!sichtbarImSchritt(svg) || svg.classList.contains("erklaer-zeige") || svg.closest(".katex")) return;
+      var sr = svg.getBoundingClientRect();
+      if (!(sr.width > 0 && sr.height > 0)) return;
+      var ragtAusSvg = function (r) {
+        return r.left < sr.left - 2 || r.top < sr.top - 2 || r.right > sr.right + 2 || r.bottom > sr.bottom + 2;
+      };
+      svg.querySelectorAll("text").forEach(function (t) {
+        if (!sichtbarImSchritt(t) || !t.textContent || !t.textContent.trim()) return;
+        var tr = t.getBoundingClientRect();
+        if ((tr.width > 0 || tr.height > 0) && ragtAusSvg(tr)) {
+          befunde.push(vor + "Text „" + kurz(t.textContent) + "“ ragt über die SVG-Zeichenfläche hinaus.");
+        }
+      });
+      var stil = typeof window.getComputedStyle === "function" ? window.getComputedStyle(svg) : null;
+      if (!stil || stil.overflow !== "hidden") {
+        svg.querySelectorAll(GEFORMT).forEach(function (el) {
+          if (!sichtbarImSchritt(el) || el.closest("defs, marker, clipPath, mask, pattern, symbol")) return;
+          var er = el.getBoundingClientRect();
+          if ((er.width > 0 || er.height > 0) && ragtAusSvg(er)) {
+            var teil = el.closest("[data-teil]");
+            var name = teil ? " „" + teil.getAttribute("data-teil") + "“" : "";
+            befunde.push(vor + "SVG-Element" + name + " ragt über seine Zeichenfläche hinaus.");
+          }
+        });
+      }
+    });
     // Rules 4 and 11: at the end of a step no frame, arrow or strike runs through a formula, a text
     // or a line of a drawing, no marker lies over a foreign one, and the mouse rests on none.
     var boxe = boxen().filter(function (b) {
@@ -1062,6 +1101,7 @@
         PROBE = still;
       }
       if (fe.length) throw new Error(fe.join(" "));
+      mausWeg();
       planeHoehe();
       return;
     }
@@ -1072,9 +1112,18 @@
       if (typeof b.regler.wert !== "number" || !isFinite(b.regler.wert)) throw new Error("Regler „" + b.regler.name + "“ braucht eine Zahl als Wert.");
       return setzeRegler(b.regler.name, b.regler.wert);
     }
-    if (b.weg === true) return wischen(true);
+    if (b.weg === true) {
+      neuerZug();
+      wischen(true);
+      mausWeg();
+      return;
+    }
     // The stage's, between two sentences on one step: the last sentence's marks go, strikes stay.
-    if (b.weg === "fluechtig") return wischen(false);
+    if (b.weg === "fluechtig") {
+      wischen(false);
+      pruefeMausOhneZeiger();
+      return;
+    }
     // From the stage, not the tutor: the whiteboard has one mouse, so it leaves a tile Hans leaves.
     if (b.maus === false) {
       neuerZug();

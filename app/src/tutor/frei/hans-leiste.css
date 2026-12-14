@@ -1219,6 +1219,26 @@
   flex: 1 1 auto;
   max-height: none;
 }
+.hans-kachel-buehne.inline {
+  flex: none;
+  min-height: 0;
+  max-height: none;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.hans-kachel-buehne.inline .hans-kachel-kopf-oben {
+  padding-left: 0;
+}
+.hans-kachel-buehne.inline .hans-kachel-mitte {
+  flex: 0 1 auto;
+}
+.hans-kachel-buehne.inline .hans-kachel-flaeche {
+  overflow-y: visible;
+}
+.hans-kachel-buehne.inline .hans-kachel-iframe {
+  min-height: 22rem;
+}
 .hans-unten:has(> .hans-kachel-buehne) .hans-karte {
   flex: 1 1 0;
   min-height: 110px;

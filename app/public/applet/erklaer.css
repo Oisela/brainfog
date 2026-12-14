@@ -159,3 +159,15 @@
   text-align: center;
   overflow-x: auto;
 }
+
+/* Clip drawing SVGs to their box (#2021) so circles/waves never overlap title or formula boxes. */
+.bild > svg {
+  overflow: hidden !important;
+}
+svg:not(.erklaer-zeige) {
+  overflow: hidden;
+}
+.katex svg {
+  overflow: visible;
+}
+

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import type { Befehl } from "../applet/protokoll";
 import { usePdfAusschnitt } from "../brett/AusschnittKarte";
 import {
@@ -31,12 +31,15 @@ import type { Bereich } from "../../../typen/PdfBereich";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { Quelle } from "../../../typen/Quelle";
 import { SynapseVerknuepfung } from "../design/SynapseVerknuepfung";
+import { lies } from "../einstellungen/speicher";
 import { abschlussBus } from "../gehirn/abschlussBus";
 import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
 import { useNavigation } from "../layout/navigation";
-import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
+import { HansKachelBuehne, TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
 import { strukturBus, type StrukturStand, type UebernommeneKachel } from "./strukturBus";
@@ -1491,6 +1494,32 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const { geheZu } = useNavigation();
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
   const aktBrettMeta = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.meta, tutorBrett.meta);
+  const vorlesenAktiv = useSyncExternalStore(
+    leiste.abonniere,
+    () => leiste.zustand().vorlesen,
+    () => leiste.zustand().vorlesen,
+  );
+  const liveAktiv = useSyncExternalStore(
+    liveModus.abonniere,
+    () => liveModus.zustand().an,
+    () => liveModus.zustand().an,
+  );
+  const kachelStand = useSyncExternalStore(
+    hansKachelBus.abonniere,
+    () => hansKachelBus.standFuer("tutor"),
+    () => hansKachelBus.standFuer("tutor"),
+  );
+  const [, setTutorPlatzTick] = useState(0);
+  useEffect(() => {
+    const sync = () => setTutorPlatzTick((n) => n + 1);
+    window.addEventListener("brainfog:tutor-platz", sync);
+    return () => window.removeEventListener("brainfog:tutor-platz", sync);
+  }, []);
+  const zeigeInlineTafel =
+    stand.modus === "lektion" &&
+    (vorlesenAktiv || liveAktiv) &&
+    kachelStand.offen &&
+    lies("lern.tutorSeite.lektionVorlesen") !== "seite";
   const brettId = aktBrett?.brett ?? stand.brettId ?? null;
   const hatEchtesBrett = Boolean(brettId);
   const plan = usePlanStand(brettId);
@@ -2496,145 +2525,158 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   const istAktuell = kIdx === sicherKachelIdx;
                   const mitErklaerung = zeigeKachelErklaerung(k.titel, k.erklaerung);
                   return (
-                    <article
-                      key={k.id}
-                      id={`sf-kachel-${k.id}`}
-                      className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
-                      onClick={() => {
-                        if (!zeigenAktiv) setAktKachelIdx(kIdx);
-                      }}
-                      onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
-                      onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
-                      onPointerUp={beendeEinkreisen}
-                      onPointerCancel={beendeEinkreisen}
-                    >
-                      <div className="sf-karte-kopf">
-                        <strong>
-                          <Text text={k.titel} />
-                        </strong>
-                        {k.vorlageKey === "merken" ? (
-                          <SynapseVerknuepfung
-                            inline
-                            rechtsLabel="Gehirn"
-                            verknuepft={g5Gemerk > 0}
-                            ausloeser={g5Gemerk}
-                            statusText="Im Gehirn verknüpft"
-                          />
-                        ) : null}
-                      </div>
-                      {mitErklaerung && (
-                        <p className="sf-text">
-                          <Text text={k.erklaerung} />
-                        </p>
-                      )}
-                      {k.vorlageKey === "merken" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-antwort">
-                            <strong>Kern:</strong>{" "}
-                            {hatEchtesBrett ? (
-                              <Text text={plan?.ziel || lektionTitel} />
-                            ) : (
-                              <>
-                                <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas: θ_B ≈ 56,3°, R_p = 0 %).
-                              </>
-                            )}
+                    <Fragment key={k.id}>
+                      <article
+                        id={`sf-kachel-${k.id}`}
+                        className={`sf-karte${istAktuell ? " aktuell" : ""}${zeigenAktiv ? " zeigen-modus" : ""}${markiert ? " markiert" : ""}`}
+                        onClick={() => {
+                          if (!zeigenAktiv) setAktKachelIdx(kIdx);
+                        }}
+                        onPointerDown={(e) => starteEinkreisen(e, k.id, k.titel)}
+                        onPointerMove={(e) => bewegeEinkreisen(e, k.id)}
+                        onPointerUp={beendeEinkreisen}
+                        onPointerCancel={beendeEinkreisen}
+                      >
+                        <div className="sf-karte-kopf">
+                          <strong>
+                            <Text text={k.titel} />
+                          </strong>
+                          {k.vorlageKey === "merken" ? (
+                            <SynapseVerknuepfung
+                              inline
+                              rechtsLabel="Gehirn"
+                              verknuepft={g5Gemerk > 0}
+                              ausloeser={g5Gemerk}
+                              statusText="Im Gehirn verknüpft"
+                            />
+                          ) : null}
+                        </div>
+                        {mitErklaerung && (
+                          <p className="sf-text">
+                            <Text text={k.erklaerung} />
                           </p>
+                        )}
+                        {k.vorlageKey === "merken" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-antwort">
+                              <strong>Kern:</strong>{" "}
+                              {hatEchtesBrett ? (
+                                <Text text={plan?.ziel || lektionTitel} />
+                              ) : (
+                                <>
+                                  <code>θ_B + θ_t = 90° ⇒ tan(θ_B) = n₂ / n₁</code> (Luft → Glas: θ_B ≈ 56,3°, R_p = 0 %).
+                                </>
+                              )}
+                            </p>
+                            <div className="sf-aktionen">
+                              <button
+                                type="button"
+                                className="sf-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setG5Gemerk((n) => n + 1);
+                                }}
+                              >
+                                Im Gehirn verknüpfen
+                              </button>
+                              <button
+                                type="button"
+                                className="sf-btn primaer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setG5Gemerk((n) => n + 1);
+                                  strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx });
+                                }}
+                              >
+                                Übersichts-Whiteboard erstellen →
+                              </button>
+                            </div>
+                          </div>
+                        ) : k.vorlageKey === "lektion-starten" ? (
                           <div className="sf-aktionen">
-                            <button
-                              type="button"
-                              className="sf-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setG5Gemerk((n) => n + 1);
-                              }}
-                            >
-                              Im Gehirn verknüpfen
-                            </button>
                             <button
                               type="button"
                               className="sf-btn primaer"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setG5Gemerk((n) => n + 1);
-                                strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx });
+                                lektionFenster.oeffne({ cortex: fachLabel });
                               }}
                             >
-                              Übersichts-Whiteboard erstellen →
+                              Lektion aus Quellen erstellen …
                             </button>
+                            {brettId && (
+                              <button
+                                type="button"
+                                className="sf-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void uebungFrage(brettId, "theorie").catch(() => {});
+                                }}
+                              >
+                                Theorie beim Tutor anfordern
+                              </button>
+                            )}
                           </div>
-                        </div>
-                      ) : k.vorlageKey === "lektion-starten" ? (
-                        <div className="sf-aktionen">
-                          <button
-                            type="button"
-                            className="sf-btn primaer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              lektionFenster.oeffne({ cortex: fachLabel });
-                            }}
+                        ) : k.vorlageKey === "laden" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-muted">{k.erklaerung}</p>
+                          </div>
+                        ) : k.vorlageKey === "offen" ? (
+                          <div className="sf-stapel">
+                            <p className="sf-muted">Wird vom Tutor erklärt — drücke Weiter oder frag rechts.</p>
+                          </div>
+                        ) : k.vorlageKey === "echt" ? (
+                          <div className="sf-kachel-box">
+                            <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} alleElemente={brettStand?.elemente ?? []} />
+                          </div>
+                        ) : hatEchtesBrett ? null : (
+                          <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
+                        )}
+                        {markiert && eingekreist && (
+                          <svg
+                            className="sf-zeigen-svg"
+                            viewBox="0 0 100 100"
+                            preserveAspectRatio="none"
+                            aria-hidden="true"
                           >
-                            Lektion aus Quellen erstellen …
-                          </button>
-                          {brettId && (
-                            <button
-                              type="button"
-                              className="sf-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void uebungFrage(brettId, "theorie").catch(() => {});
-                              }}
-                            >
-                              Theorie beim Tutor anfordern
-                            </button>
-                          )}
+                            <path d={pfadAusPunkten(eingekreist.punkte)} />
+                          </svg>
+                        )}
+                      </article>
+                      {zeigeInlineTafel && istAktuell && (
+                        <div className="sf-inline-tafel" data-testid="sf-inline-tafel">
+                          <HansKachelBuehne stand={kachelStand} kontext="tutor" inline />
                         </div>
-                      ) : k.vorlageKey === "laden" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-muted">{k.erklaerung}</p>
-                        </div>
-                      ) : k.vorlageKey === "offen" ? (
-                        <div className="sf-stapel">
-                          <p className="sf-muted">Wird vom Tutor erklärt — drücke Weiter oder frag rechts.</p>
-                        </div>
-                      ) : k.vorlageKey === "echt" ? (
-                        <div className="sf-kachel-box">
-                          <EchteBrettKachel el={k.brettEl} tafelZiel={k.tafelZiel} alleElemente={brettStand?.elemente ?? []} />
-                        </div>
-                      ) : hatEchtesBrett ? null : (
-                        <div className="sf-kachel-box">{kachelFuer(k.vorlageKey, k)}</div>
                       )}
-                      {markiert && eingekreist && (
-                        <svg
-                          className="sf-zeigen-svg"
-                          viewBox="0 0 100 100"
-                          preserveAspectRatio="none"
-                          aria-hidden="true"
-                        >
-                          <path d={pfadAusPunkten(eingekreist.punkte)} />
-                        </svg>
-                      )}
-                    </article>
+                    </Fragment>
                   );
                 })}
 
                 {/* Kacheln, die von der temporären Tafel rechts unten in diese Spalte übernommen wurden */}
                 {extras.map((ex, eIdx) => {
                   const gesamtIdx = kap.kacheln.length + eIdx;
+                  const istAktuell = gesamtIdx === sicherKachelIdx;
                   return (
-                    <article
-                      key={ex.id}
-                      id={`sf-kachel-${ex.id}`}
-                      className={`sf-karte sf-karte-uebernommen${gesamtIdx === sicherKachelIdx ? " aktuell" : ""}`}
-                      onClick={() => setAktKachelIdx(gesamtIdx)}
-                    >
-                      <div className="sf-karte-kopf">
-                        <strong>
-                          <Text text={ex.titel} />
-                        </strong>
-                        <span className="sf-badge ok">{ex.quelleHinweis}</span>
-                      </div>
-                      <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
-                    </article>
+                    <Fragment key={ex.id}>
+                      <article
+                        id={`sf-kachel-${ex.id}`}
+                        className={`sf-karte sf-karte-uebernommen${istAktuell ? " aktuell" : ""}`}
+                        onClick={() => setAktKachelIdx(gesamtIdx)}
+                      >
+                        <div className="sf-karte-kopf">
+                          <strong>
+                            <Text text={ex.titel} />
+                          </strong>
+                          <span className="sf-badge ok">{ex.quelleHinweis}</span>
+                        </div>
+                        <div className="sf-kachel-box">{uebernommeneKachelInhalt(ex, g5Gemerk, kapIdx)}</div>
+                      </article>
+                      {zeigeInlineTafel && istAktuell && (
+                        <div className="sf-inline-tafel" data-testid="sf-inline-tafel">
+                          <HansKachelBuehne stand={kachelStand} kontext="tutor" inline />
+                        </div>
+                      )}
+                    </Fragment>
                   );
                 })}
               </div>
