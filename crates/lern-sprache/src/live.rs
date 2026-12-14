@@ -496,6 +496,12 @@ impl Ohr {
             self.zuhoerer.min_ms = min_ms;
         }
         self.rede.extend_from_slice(rahmen);
+        const MAX_REDE_SAMPLES: usize = 5 * 60 * RATE as usize;
+        let ueber = self.rede.len().saturating_sub(MAX_REDE_SAMPLES);
+        if ueber > 0 {
+            self.rede.drain(..ueber);
+            self.naechste_probe = self.naechste_probe.saturating_sub(ueber);
+        }
         let war_redend = self.zuhoerer.redet();
         let schritt = match self.zuhoerer.takt(spricht, RAHMEN_MS) {
             Some(Takt::Beginnt) => {
@@ -1230,5 +1236,17 @@ mod tests {
         let _ = ohr.hoere(&laut(200), true, &mut Laenge).unwrap();
         assert!(!ohr.redet());
         assert!(ohr.rede().is_empty());
+    }
+
+    #[test]
+    fn rede_buffer_is_capped_during_continuous_speech() {
+        let mut ohr = Ohr::neu(regeln(), Box::new(|_| true));
+        let rahmen = [0.2f32; RAHMEN];
+        let max_samples = 5 * 60 * RATE as usize;
+        let schritte = max_samples / RAHMEN + 50;
+        for _ in 0..schritte {
+            let _ = ohr.schritt(&rahmen, false);
+        }
+        assert!(ohr.rede().len() <= max_samples);
     }
 }

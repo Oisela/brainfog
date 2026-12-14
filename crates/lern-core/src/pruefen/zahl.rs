@@ -66,6 +66,9 @@ fn ziel(wert: f64, einheit: &str, toleranz: Option<&str>) -> Result<Ziel, String
         Toleranz::Relativ(r) => r * si.abs(),
         Toleranz::Absolut(a) => a * einheit.faktor,
     } + REL_RUNDUNG * si.abs();
+    if !si.is_finite() || !toleranz.is_finite() {
+        return Err("Der erwartete Wert ist zu groß.".into());
+    }
     Ok(Ziel {
         si,
         einheit,
@@ -124,6 +127,9 @@ pub(super) fn fehlbild_ziel(
         Toleranz::Absolut(_) if einheit.dim == echt.einheit.dim => echt.toleranz,
         Toleranz::Absolut(a) => a * einheit.faktor,
     } + REL_RUNDUNG * si.abs();
+    if !si.is_finite() || !toleranz.is_finite() {
+        return Err("Der erwartete Wert ist zu groß.".into());
+    }
     Ok(Ziel {
         si,
         einheit,
@@ -153,6 +159,9 @@ pub(super) fn vergleiche(z: &Ziel, eingabe: &str) -> Bewertung {
         ));
     }
     let si = zahl * einheit.faktor;
+    if !si.is_finite() {
+        return Bewertung::falsch(None);
+    }
     if (si - z.si).abs() <= z.toleranz {
         return Bewertung::richtig();
     }
@@ -181,9 +190,18 @@ fn rechnung(eingabe: &str) -> Option<f64> {
     wert.is_finite().then_some(wert)
 }
 
+const MAX_LATEX_TIEFE: usize = 32;
+
 /// Turns what [`normalisiere`] leaves into the plain unit grammar:
 /// `\frac{m}{s^2}` → ` m / s^2 `, `s^{-2}` → `s^ -2 `.
 fn ohne_latex(text: &str) -> Result<String, String> {
+    ohne_latex_tiefe(text, 0)
+}
+
+fn ohne_latex_tiefe(text: &str, tiefe: usize) -> Result<String, String> {
+    if tiefe > MAX_LATEX_TIEFE {
+        return Err("Der Ausdruck ist zu tief verschachtelt.".into());
+    }
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -205,9 +223,9 @@ fn ohne_latex(text: &str) -> Result<String, String> {
                 let (zaehler, weiter) = gruppe(&chars, end)?;
                 let (nenner, weiter) = gruppe(&chars, weiter)?;
                 out.push(' ');
-                out.push_str(&ohne_latex(&zaehler)?);
+                out.push_str(&ohne_latex_tiefe(&zaehler, tiefe + 1)?);
                 out.push_str(" / ");
-                out.push_str(&ohne_latex(&nenner)?);
+                out.push_str(&ohne_latex_tiefe(&nenner, tiefe + 1)?);
                 out.push(' ');
                 i = weiter;
                 continue;
@@ -606,5 +624,7 @@ mod tests {
         assert!(pruefe_erwartet_zahl(2.0, "m", Some("2")).is_err());
         assert!(pruefe_erwartet_zahl(2.0, "m", Some("100%")).is_err());
         assert!(pruefe_erwartet_zahl(2.0, "m", Some("1.9")).is_ok());
+        let tief = "\\frac{".repeat(64) + "1" + "}{1}".repeat(64).as_str();
+        assert!(ohne_latex(&tief).is_err());
     }
 }

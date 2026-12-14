@@ -201,4 +201,18 @@ describe("abwurfBei", () => {
     expect(abwurfBei(baumMit("a").querySelector("p"))).toBeNull();
     expect(abwurfBei(null)).toBeNull();
   });
+
+  it("does not duplicate folder keys when a child precedes its parent or paths repeat", () => {
+    const b = baue({
+      ordner: [
+        { pfad: "a/b", titel: "Kind", fach: null, gesperrt: false },
+        { pfad: "a", titel: "Eltern", fach: null, gesperrt: false },
+        { pfad: "a", titel: "Eltern neu", fach: null, gesperrt: false },
+      ],
+      notizen: [],
+    });
+    expect(b.unter.map((o) => o.pfad)).toEqual(["a"]);
+    expect(b.unter[0].titel).toBe("Eltern neu");
+    expect(b.unter[0].unter.map((o) => o.pfad)).toEqual(["a/b"]);
+  });
 });

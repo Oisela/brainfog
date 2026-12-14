@@ -359,7 +359,7 @@ pub fn lade(vault: &Vault, sitzung: Id) -> Result<Sitzung> {
                 nachrichten.push(Nachricht {
                     rolle,
                     teile: teile.into_iter().map(teil).collect(),
-                    roh: e.get("roh").cloned(),
+                    roh: e.get("roh").filter(|v| !v.is_null()).cloned(),
                 });
             }
             _ => {}
@@ -922,5 +922,24 @@ mod tests {
         let n = ordne(vec![leer_nutzer, verwaist]);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].teile, vec![Teil::Text("Hallo".into())]);
+    }
+
+    #[test]
+    fn explicit_null_roh_loads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let sitzung = Id::new();
+        schreibe(&v, sitzung, "agent_start", json!({"modell": "test"})).unwrap();
+        schreibe(
+            &v,
+            sitzung,
+            "agent_nachricht",
+            json!({"id": Id::new().to_string(), "rolle": "nutzer", "teile": [{"art": "text", "text": "Hi"}], "roh": null}),
+        )
+        .unwrap();
+        let geladen = lade(&v, sitzung).unwrap();
+        assert_eq!(geladen.nachrichten.len(), 1);
+        assert_eq!(geladen.nachrichten[0].roh, None);
     }
 }

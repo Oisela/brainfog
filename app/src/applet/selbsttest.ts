@@ -155,6 +155,7 @@ export async function imVerstecktenRahmen<T>(
 export async function imVerstecktenRahmenAus<T>(
   src: string,
   f: (bruecke: Bruecke) => Promise<T>,
+  ladeMs = 10_000,
 ): Promise<T> {
   const iframe = document.createElement("iframe");
   iframe.setAttribute("sandbox", SANDBOX);
@@ -162,7 +163,11 @@ export async function imVerstecktenRahmenAus<T>(
   iframe.tabIndex = -1;
   iframe.style.cssText =
     "position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0;visibility:hidden";
-  const geladen = new Promise<void>((resolve) => iframe.addEventListener("load", () => resolve()));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const geladen = new Promise<void>((resolve, reject) => {
+    iframe.addEventListener("load", () => resolve(), { once: true });
+    timer = setTimeout(() => reject(new Error(`iframe nicht geladen (${ladeMs} ms)`)), ladeMs);
+  });
   iframe.src = src;
   document.body.appendChild(iframe);
   let bruecke: Bruecke | null = null;
@@ -173,9 +178,11 @@ export async function imVerstecktenRahmenAus<T>(
   window.addEventListener("message", beiNachricht);
   try {
     await geladen;
+    clearTimeout(timer);
     bruecke = new Bruecke(iframe.contentWindow!);
     return await f(bruecke);
   } finally {
+    clearTimeout(timer);
     window.removeEventListener("message", beiNachricht);
     iframe.remove();
   }

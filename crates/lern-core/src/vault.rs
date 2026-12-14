@@ -309,6 +309,14 @@ pub fn sichere_merge_regel(root: &Path) -> Result<bool> {
 }
 
 fn count_markdown(dir: &Path) -> Result<usize> {
+    let mut besucht = BTreeSet::new();
+    if let Ok(k) = std::fs::canonicalize(dir) {
+        besucht.insert(k);
+    }
+    count_markdown_in(dir, &mut besucht)
+}
+
+fn count_markdown_in(dir: &Path, besucht: &mut BTreeSet<PathBuf>) -> Result<usize> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -323,7 +331,11 @@ fn count_markdown(dir: &Path) -> Result<usize> {
     for entry in entries {
         let path = entry.map_err(io(dir))?.path();
         if path.is_dir() {
-            n += count_markdown(&path)?;
+            if let Ok(k) = std::fs::canonicalize(&path) {
+                if besucht.insert(k) {
+                    n += count_markdown_in(&path, besucht)?;
+                }
+            }
         } else if path.extension().is_some_and(|x| x == "md" || x == "jsonl") {
             n += 1;
         }
@@ -593,5 +605,17 @@ mod tests {
         let stats = v.stats().unwrap();
         assert_eq!(stats["sitzungen"], 1);
         assert_eq!(stats["journal"], 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stats_skip_symlink_cycles() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let notizen = dir.path().join("notizen");
+        std::fs::write(notizen.join("a.md"), "").unwrap();
+        std::os::unix::fs::symlink(&notizen, notizen.join("loop")).unwrap();
+        let stats = v.stats().unwrap();
+        assert_eq!(stats["notizen"], 1);
     }
 }

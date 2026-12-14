@@ -149,6 +149,7 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
   const glRef = useRef<GlKontext | null>(null);
   const lastView = useRef<{ key: string; position: THREE.Vector3 } | null>(null);
   const [inView, setInView] = useState(false);
+  const [glFehler, setGlFehler] = useState(false);
   const webgl = useWebglSlot(inView, true);
 
   useEffect(() => {
@@ -168,8 +169,10 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      setGlFehler(false);
     } catch {
       canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      setGlFehler(true);
       return;
     }
 
@@ -356,9 +359,9 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
         <Text text={el.titel ?? "3D"} />
       </div>
       <div className="brett-dreid-szene" ref={szeneHost} onPointerDown={(e) => e.stopPropagation()} />
-      {szene.fehler && (
+      {(szene.fehler || glFehler) && (
         <p className="brett-dreid-fehler" role="status">
-          {szene.fehler}
+          {szene.fehler ?? "3D-Ansicht nicht verfügbar (kein WebGL)."}
         </p>
       )}
       {el.regler && el.regler.length > 0 && (

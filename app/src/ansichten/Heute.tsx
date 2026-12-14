@@ -123,6 +123,7 @@ export function Heute() {
 
   useEffect(() => {
     let aktuell = true;
+    setFehler(null);
     setAbendOffen(false);
     setInRuhe(false);
     faecherUebersicht().then(
@@ -131,7 +132,7 @@ export function Heute() {
     );
     heuteLaden().then(
       (h) => aktuell && setHeute(h),
-      () => {},
+      (e) => aktuell && setFehler(String(e)),
     );
     faecherBereit().then(
       (b) => aktuell && setBereit(b),

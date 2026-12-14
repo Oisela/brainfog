@@ -97,7 +97,11 @@ impl Groessen {
             }
             let (v, e) = zahl::lies_zahl(text).map_err(|f| format!("„{name}“: {f}"))?;
             let e = e.unwrap_or(Einheit::EINS);
-            g.vals.insert(name.clone(), v * e.faktor);
+            let si = v * e.faktor;
+            if !si.is_finite() {
+                return Err(format!("Der Wert von „{name}“ ist zu groß."));
+            }
+            g.vals.insert(name.clone(), si);
             g.dims.insert(name.clone(), e.dim);
         }
         Ok(g)
@@ -169,8 +173,12 @@ fn ausgabe(wert: f64, dim: Dim, ziel: Option<&str>) -> Result<Wert, String> {
             "Das Ergebnis hat die Einheit {dim}, das passt nicht zu {text}."
         ));
     }
+    let umgerechnet = wert / z.faktor;
+    if !umgerechnet.is_finite() {
+        return Err(format!("Das Ergebnis ist in der Einheit {text} zu groß."));
+    }
     Ok(Wert {
-        wert: wert / z.faktor,
+        wert: umgerechnet,
         einheit: text.trim().to_string(),
     })
 }
@@ -190,17 +198,23 @@ fn simpson(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64) -> Result<f64, String>
     if a == b {
         return Ok(0.0);
     }
+    let h = (b - a) / STUECKE as f64;
+    if !h.is_finite() {
+        return Err("Der Integrationsbereich ist zu groß.".into());
+    }
     let mut s = Simpson {
         f,
         rest: MAX_AUSWERTUNGEN,
     };
-    let h = (b - a) / STUECKE as f64;
     let mut teile = Vec::with_capacity(STUECKE);
     let mut groesse = 0.0;
     for i in 0..STUECKE {
         let (x0, x1) = (a + h * i as f64, a + h * (i + 1) as f64);
         let (f0, fm, f1) = (s.f(x0)?, s.f((x0 + x1) / 2.0)?, s.f(x1)?);
         groesse += (h / 6.0 * (f0.abs() + 4.0 * fm.abs() + f1.abs())).abs();
+        if !groesse.is_finite() {
+            return Err("Das Integral ist zu groß.".into());
+        }
         teile.push((x0, x1, f0, fm, f1));
     }
     // Absolute tolerance from the size of |f|, so an integral that is 0 by
@@ -210,6 +224,9 @@ fn simpson(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64) -> Result<f64, String>
     for (x0, x1, f0, fm, f1) in teile {
         let ganz = (x1 - x0) / 6.0 * (f0 + 4.0 * fm + f1);
         summe += s.schritt(x0, x1, f0, fm, f1, ganz, eps, TIEFE)?;
+    }
+    if !summe.is_finite() {
+        return Err("Das Integral ist zu groß.".into());
     }
     Ok(summe)
 }
@@ -369,5 +386,6 @@ mod tests {
         assert!(integral("1/x", "x", "-1", "1", &leer, None).is_err());
         assert!(integral("x", "x", "0", "1", &w(&[("x", "1")]), None).is_err());
         assert!(integral("x", "pi", "0", "1", &leer, None).is_err());
+        assert!(einsetzen("x", &w(&[("x", "1e300 m")]), Some("fm")).is_err());
     }
 }
