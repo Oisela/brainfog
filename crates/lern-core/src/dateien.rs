@@ -1609,6 +1609,7 @@ pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
+/// Symlinks and paths resolving outside the Datei-Vault are rejected.
 fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
@@ -1616,14 +1617,32 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
         .dateien
         .get(&datei)
         .ok_or_else(|| abgelehnt(format!("Datei {datei} ist im Gedächtnis nicht bekannt")))?;
-    let pfad = wurzel.join(&d.pfad);
-    if !pfad.is_file() {
+    let pfad = pruefe_ohne_symlinks(&wurzel, &d.pfad)?;
+    let meta = match std::fs::symlink_metadata(&pfad) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(abgelehnt(format!(
+                "{} kommt noch, sie liegt hier nicht auf der Platte",
+                d.pfad
+            )));
+        }
+        Err(e) => return Err(io(&pfad)(e)),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(abgelehnt(format!(
-            "{} kommt noch, sie liegt hier nicht auf der Platte",
+            "{} ist keine reguläre Datei im Datei-Vault",
             d.pfad
         )));
     }
-    Ok((pfad, d.pfad.clone()))
+    let wurzel_echt = std::fs::canonicalize(&wurzel).map_err(io(&wurzel))?;
+    let pfad_echt = std::fs::canonicalize(&pfad).map_err(io(&pfad))?;
+    if !pfad_echt.starts_with(&wurzel_echt) {
+        return Err(abgelehnt(format!(
+            "{} zeigt aus dem Datei-Vault hinaus",
+            d.pfad
+        )));
+    }
+    Ok((pfad_echt, d.pfad.clone()))
 }
 
 /// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
@@ -3508,5 +3527,101 @@ mod tests {
         assert!(!s.gilt_mit("privat", Schalter::Lesen, true));
         assert!(!s.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
         assert!(s.gilt_mit("Offen", Schalter::Lesen, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_datei_vault_are_never_read_or_written() {
+        let (_g, v) = geraet("pc");
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "geheim.md", "geheim");
+        datei(aussen.path(), "geheim.pdf", "%PDF-1.4\ngeheim\n");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/notiz.md", "ok");
+        datei(drive.path(), "T3/skript.pdf", "%PDF-1.4\nok\n");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k_md = nach_pfad(&v, id)["T3/notiz.md"].kennung;
+        let k_pdf = nach_pfad(&v, id)["T3/skript.pdf"].kennung;
+
+        // Replace tracked files with symlinks pointing outside the Datei-Vault.
+        let ziel_md = drive.path().join("T3/notiz.md");
+        std::fs::remove_file(&ziel_md).unwrap();
+        std::os::unix::fs::symlink(aussen.path().join("geheim.md"), &ziel_md).unwrap();
+
+        let ziel_pdf = drive.path().join("T3/skript.pdf");
+        std::fs::remove_file(&ziel_pdf).unwrap();
+        std::os::unix::fs::symlink(aussen.path().join("geheim.pdf"), &ziel_pdf).unwrap();
+
+        assert!(lies(&v, id, k_md).is_err());
+        assert!(text_lesen(&v, id, k_md).is_err());
+        assert!(text_schreiben(&v, id, k_md, "geheim", "neu").is_err());
+        assert!(tutor::lesen(&v, k_md).is_err());
+
+        assert!(lies(&v, id, k_pdf).is_err());
+        assert!(pdf_schreiben(
+            &v,
+            id,
+            k_pdf,
+            b"%PDF-1.4\nneu\n",
+            &crate::pdf_anmerkungen::stand(b"%PDF-1.4\ngeheim\n"),
+        )
+        .is_err());
+        assert!(tutor::lesen(&v, k_pdf).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(aussen.path().join("geheim.md")).unwrap(),
+            "geheim"
+        );
+        assert_eq!(
+            std::fs::read(aussen.path().join("geheim.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_subfolder_outside_datei_vault_is_rejected() {
+        let (_g, v) = geraet("pc");
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "notiz.md", "geheim");
+        datei(aussen.path(), "skript.pdf", "%PDF-1.4\ngeheim\n");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/notiz.md", "ok");
+        datei(drive.path(), "T3/skript.pdf", "%PDF-1.4\nok\n");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let k_md = nach_pfad(&v, id)["T3/notiz.md"].kennung;
+        let k_pdf = nach_pfad(&v, id)["T3/skript.pdf"].kennung;
+
+        // Replace the whole subfolder with a symlink to a directory outside the Datei-Vault.
+        let ordner = drive.path().join("T3");
+        std::fs::remove_dir_all(&ordner).unwrap();
+        std::os::unix::fs::symlink(aussen.path(), &ordner).unwrap();
+
+        assert!(lies(&v, id, k_md).is_err());
+        assert!(text_lesen(&v, id, k_md).is_err());
+        assert!(text_schreiben(&v, id, k_md, "geheim", "neu").is_err());
+        assert!(tutor::lesen(&v, k_md).is_err());
+
+        assert!(lies(&v, id, k_pdf).is_err());
+        assert!(pdf_schreiben(
+            &v,
+            id,
+            k_pdf,
+            b"%PDF-1.4\nneu\n",
+            &crate::pdf_anmerkungen::stand(b"%PDF-1.4\ngeheim\n"),
+        )
+        .is_err());
+        assert!(tutor::lesen(&v, k_pdf).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(aussen.path().join("notiz.md")).unwrap(),
+            "geheim"
+        );
+        assert_eq!(
+            std::fs::read(aussen.path().join("skript.pdf")).unwrap(),
+            b"%PDF-1.4\ngeheim\n"
+        );
     }
 }
