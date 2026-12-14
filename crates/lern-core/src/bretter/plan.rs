@@ -1374,6 +1374,11 @@ const LEHRE_KOEPFE: &[&str] = &[
 /// Task number, Merkmal, Falle and Feynman points of a [`lehre_zeile`].
 type LehreZeile = (Vec<u32>, Option<String>, Option<String>, Vec<String>);
 
+/// Whether `z` is a [`lehre_zeile`] carrying at least one of `Merkmal`, `Falle` or `Feynman`.
+pub(super) fn ist_lehre_zeile(z: &str) -> bool {
+    lehre_zeile(z).is_some()
+}
+
 /// The line under an exercise plan per task (LK6): `Aufgabe <n>: Angaben …; Merkmal: …;
 /// Falle: …; Feynman: … | … | …`. Any part may be missing (not all), each cut to
 /// [`MAX_SKIZZE_ZEILE`] characters, the Feynman points (NO9b) split at `|`, at most

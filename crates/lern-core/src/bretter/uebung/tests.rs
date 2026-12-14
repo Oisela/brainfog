@@ -1586,6 +1586,31 @@ fn lines_below_the_plan_are_no_parts() {
     assert_eq!(p.titel, "Blatt 5");
 }
 
+#[test]
+fn plan_aus_keeps_merkmal_falle_and_feynman_while_ignoring_trailing_bullets() {
+    let antwort = "Titel: Blatt 5\n\
+        1. Aufgabe 1: Gaußsches Gesetz\n\
+           - a) Feld innen\n\
+           - b) Feld außen\n\n\
+        Aufgabe 1: Angaben Kugel R; Theorie: Kap. 2; Merkmal: Kugelsymmetrie erkennen; \
+        Falle: eingeschlossene Ladung statt Gesamtladung; \
+        Feynman: Symmetrie | Hüllfläche | eingeschlossene Ladung\n\
+        - Notiz nur für mich, darf keine Teilaufgabe werden\n";
+    let p = plan_aus(antwort).unwrap();
+    assert_eq!(p.schritte.len(), 1);
+    let s = &p.schritte[0];
+    assert_eq!(s.teile, ["a) Feld innen", "b) Feld außen"]);
+    assert_eq!(s.merkmal.as_deref(), Some("Kugelsymmetrie erkennen"));
+    assert_eq!(
+        s.falle.as_deref(),
+        Some("eingeschlossene Ladung statt Gesamtladung")
+    );
+    assert_eq!(
+        s.feynman,
+        ["Symmetrie", "Hüllfläche", "eingeschlossene Ladung"]
+    );
+}
+
 /// 0.8 F2, Befund 6: „nur diese: 2“ is task 2 of the sheet, in the order's words and in code:
 /// a plan with more than the chosen tasks loses the others.
 #[test]

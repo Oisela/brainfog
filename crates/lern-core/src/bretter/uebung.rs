@@ -548,7 +548,7 @@ pub fn plan_aus(text: &str) -> Result<LektionPlan> {
             thema = Some(t.trim().to_string()).filter(|t| !t.is_empty());
         } else if let Some(t) = plan::kopf(z, "Titel") {
             kern.push_str(&format!("Titel: {t}\n"));
-        } else if aufgabe || (punkt && offen) {
+        } else if aufgabe || (punkt && offen) || plan::ist_lehre_zeile(z) {
             hat_aufgabe |= aufgabe;
             kern.push_str(z);
             kern.push('\n');
