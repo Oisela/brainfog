@@ -656,6 +656,9 @@ pub(crate) fn merke(
     aufwand: &str,
     messung: Option<&Messung>,
 ) -> Result<(), String> {
+    if stand == KEIN_CHAT {
+        return Ok(());
+    }
     let mut chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
     if tutor.frei_stand.load(Ordering::SeqCst) != stand {
         return Ok(());
@@ -681,6 +684,9 @@ pub(crate) fn merke_mit_aufruf(
     aufwand: &str,
     messung: &Messung,
 ) -> Result<(), String> {
+    if stand == KEIN_CHAT {
+        return Ok(());
+    }
     merke(
         tutor,
         vault,
@@ -1798,7 +1804,7 @@ async fn api_frage<A: Anbieter + Sync>(
         r.map_err(|e| e.to_string())
     })
     .await?;
-    if !bauen && tutor.frei_stand.load(Ordering::SeqCst) == stand {
+    if !bauen && stand != KEIN_CHAT && tutor.frei_stand.load(Ordering::SeqCst) == stand {
         tutor
             .frei
             .lock()

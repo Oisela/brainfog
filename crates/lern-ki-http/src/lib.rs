@@ -337,8 +337,8 @@ impl Client {
             // A turn with tools sends the same tools and rules with every round and every
             // question, and each round the conversation before it again: a read from the cache
             // costs a tenth or less (15. 11.: 28 000 tokens of input per call). The
-            // prefix is tools, then system, then messages. One mark ends the fixed text, where
-            // the learner is comes after it; the mark of the request moves with the last message.
+            // prefix is tools, then system, then messages; where the learner is changes with
+            // every question, so it sits behind the mark on system.
             let ephemeral = json!({"type": "ephemeral"});
             let fest = anfrage
                 .system
@@ -349,7 +349,7 @@ impl Client {
             if !fest.is_empty() {
                 let mut system =
                     vec![json!({"type": "text", "text": fest, "cache_control": ephemeral})];
-                if !ansicht.is_empty() {
+                if !ansicht.trim().is_empty() {
                     system.push(json!({"type": "text", "text": ansicht}));
                 }
                 b["system"] = system.into();

@@ -175,6 +175,18 @@ impl Drop for Offen<'_> {
     }
 }
 
+/// Splits an aborted call's estimated input tokens into a proven warm cached prefix
+/// (`tokens_cache_lesen`) and uncached tail (`tokens_ein`). Without a proven warm prefix
+/// (`warmer_praefix == 0`), books the full conservative uncached estimate (#2028).
+fn abbruch_verbrauch(geschaetzt: u64, warmer_praefix: u64) -> Verbrauch {
+    let gecacht = warmer_praefix.min(geschaetzt);
+    Verbrauch {
+        tokens_ein: geschaetzt.saturating_sub(gecacht),
+        tokens_cache_lesen: (gecacht > 0).then_some(gecacht),
+        ..Verbrauch::default()
+    }
+}
+
 /// One paid call: the same reservation before and the same logs after it as every other call.
 /// `sitzung` goes into `ausgaben/`, so the cost shows up per session.
 #[allow(clippy::too_many_arguments)]
@@ -185,6 +197,26 @@ pub async fn bezahlt<A: Anbieter>(
     version: u32,
     sitzung: Option<Id>,
     bitte: &Bitte,
+    text: &mut (dyn FnMut(&str) + Send),
+    warnungen: &mut Vec<String>,
+) -> Result<(Zug, f64), TutorFehler> {
+    bezahlt_mit_praefix(
+        anbieter, vault, zweck, version, sitzung, bitte, 0, text, warnungen,
+    )
+    .await
+}
+
+/// Like [`bezahlt`], with `warmer_praefix` tokens proven cached by an earlier round of the same
+/// turn so an aborted follow-up round does not book a full uncached phantom charge (#2028).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn bezahlt_mit_praefix<A: Anbieter>(
+    anbieter: &A,
+    vault: &Vault,
+    zweck: &str,
+    version: u32,
+    sitzung: Option<Id>,
+    bitte: &Bitte,
+    warmer_praefix: u64,
     text: &mut (dyn FnMut(&str) + Send),
     warnungen: &mut Vec<String>,
 ) -> Result<(Zug, f64), TutorFehler> {
@@ -216,10 +248,7 @@ pub async fn bezahlt<A: Anbieter>(
         reserviert: Some(reserviert),
         aufruf: aufruf(
             modell.clone(),
-            Verbrauch {
-                tokens_ein: geschaetzt,
-                ..Verbrauch::default()
-            },
+            abbruch_verbrauch(geschaetzt, warmer_praefix),
         ),
         gestreamt: 0,
     };
@@ -463,6 +492,118 @@ mod tests {
         assert!(
             (ausgegeben - erwartet).abs() < 1e-9,
             "{ausgegeben} statt {erwartet}"
+        );
+    }
+
+    /// Streams 40 bytes on a 65k-token prompt with warm cache prefix, then hangs.
+    struct HaengtWarm;
+
+    impl Anbieter for HaengtWarm {
+        fn modell_name(&self) -> &str {
+            "claude-opus-5-5"
+        }
+
+        fn antwort_grenze(&self) -> u32 {
+            4096
+        }
+
+        fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+            65_000
+        }
+
+        fn sende_bitte(
+            &self,
+            _bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            text(&"x".repeat(40));
+            std::future::pending()
+        }
+    }
+
+    /// #2028: aborting with a cold cache (even with tools) books the full conservative uncached
+    /// estimate; aborting with a proven warm cache prefix splits into cached read + uncached tail.
+    #[tokio::test]
+    async fn aborted_stream_only_credits_proven_warm_cache_prefix() {
+        // Cold cache (warmer_praefix == 0, with tools): full 65k uncached estimate.
+        let dir_kalt = tempfile::tempdir().unwrap();
+        let v_kalt = Vault::init(dir_kalt.path()).unwrap();
+        v_kalt.set_device("pc").unwrap();
+        let mut warnungen = Vec::new();
+        let mut out = String::new();
+        let b = bitte(Wahl::Auto);
+        let mut zeigen = |s: &str| out.push_str(s);
+        let lauf = bezahlt(
+            &HaengtWarm,
+            &v_kalt,
+            "frei",
+            1,
+            None,
+            &b,
+            &mut zeigen,
+            &mut warnungen,
+        );
+        tokio::select! {
+            biased;
+            _ = lauf => unreachable!("it never ends"),
+            () = tokio::task::yield_now() => {}
+        }
+        let events_kalt = lern_core::log::read_all(&v_kalt.path("ausgaben"))
+            .unwrap()
+            .events;
+        let fertig_kalt = events_kalt
+            .iter()
+            .rev()
+            .find(|e| e.get("zustand").and_then(Value::as_str) == Some("fertig"))
+            .expect("aborted cold call writes closing expense event");
+        assert_eq!(fertig_kalt["tokens_ein"].as_u64(), Some(65_000));
+        assert!(fertig_kalt.get("tokens_cache_lesen").is_none());
+
+        // Proven warm prefix (e.g. round 2 after provider reported 64k cached in round 1).
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let mut warnungen = Vec::new();
+        let mut out = String::new();
+        let mut zeigen = |s: &str| out.push_str(s);
+        let lauf = bezahlt_mit_praefix(
+            &HaengtWarm,
+            &v,
+            "frei",
+            1,
+            None,
+            &b,
+            64_000,
+            &mut zeigen,
+            &mut warnungen,
+        );
+        tokio::select! {
+            biased;
+            _ = lauf => unreachable!("it never ends"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert_eq!(out.len(), 40);
+        let events = lern_core::log::read_all(&v.path("ausgaben"))
+            .unwrap()
+            .events;
+        let fertig = events
+            .iter()
+            .rev()
+            .find(|e| e.get("zustand").and_then(Value::as_str) == Some("fertig"))
+            .expect("aborted call writes closing expense event");
+        assert_eq!(fertig["tokens_cache_lesen"].as_u64(), Some(64_000));
+        assert_eq!(fertig["tokens_ein"].as_u64(), Some(1_000));
+
+        let voll_uncached = Verbrauch {
+            tokens_ein: 65_000,
+            tokens_aus: 10,
+            ..Verbrauch::default()
+        }
+        .kosten_usd("claude-opus-5-5");
+        let ausgegeben = ki::ausgegeben_usd(&v).unwrap();
+        assert!(
+            ausgegeben < voll_uncached * 0.25,
+            "aborted warm-cache stream cost {ausgegeben} should be far below uncached {voll_uncached}"
         );
     }
 

@@ -551,9 +551,9 @@ fn model_and_effort_reach_the_request() {
     assert_eq!(body["output_config"]["effort"], "high");
 }
 
-/// Decided 15. 11.: every call of a free question sent 28 000 tokens of input at the full price.
-/// The fixed part (tools and rules) and the conversation so far are marked for the cache; where
-/// the learner is changes with every question and stays out of the fixed part.
+/// Decided 15. 11.: every call of a free question sends the fixed part (tools and rules) and the
+/// conversation so far with prompt caching; where the learner is changes with every question and
+/// sits behind the mark on `system`.
 #[test]
 fn a_call_with_tools_marks_the_fixed_part_and_the_conversation_for_the_cache() {
     use lern_core::skills;

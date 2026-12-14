@@ -581,7 +581,11 @@ async fn the_history_goes_along_and_a_question_without_answer_stays_in() {
     assert_eq!(x.messages.len(), 5);
     assert_eq!(x.messages[2]["content"][0]["text"], "Leer");
     assert_eq!(x.messages[3]["content"][0]["text"], "(Keine Antwort.)");
-    assert!(x.system.contains("Ansicht: Heute"));
+    assert!(!x.system.contains("Ansicht: Heute"));
+    assert!(x.messages[4]["content"][1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Ansicht: Heute"));
 }
 
 #[tokio::test]
@@ -820,7 +824,7 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
         "earlier messages stay text only"
     );
     let letzte = anfrage.messages[2]["content"].as_array().unwrap();
-    assert_eq!(letzte.len(), 2);
+    assert_eq!(letzte.len(), 3);
     assert_eq!(letzte[0], json!({"type": "text", "text": "Stimmt das?"}));
     assert_eq!(
         letzte[1],
@@ -829,6 +833,10 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
             "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}
         })
     );
+    assert!(letzte[2]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Stift des Nutzers"));
 }
 
 /// Z4-K, item 2 (Z-E6): `gespraech` omits tool calls from earlier turns; when `verlauf` is
@@ -875,4 +883,56 @@ async fn api_turn_with_history_notes_that_earlier_tool_calls_are_omitted() {
         sys.contains("Hinweis zum Chatverlauf") && sys.contains("widerrufe"),
         "{sys}"
     );
+}
+
+/// #2028: the changing view is attached once to the turn's question message in `frei_zug`, so
+/// across tool rounds (`tool_result`) the sent request bodies keep `tools`, `system` and all
+/// earlier messages — including the question + view — byte-identical.
+#[tokio::test]
+async fn two_tool_rounds_keep_question_and_view_byte_identical_in_sent_bodies() {
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let a = Attrappe::neu(vec![ruf("faecher", json!({})), wort("Fertig.")]);
+    let mut still = |_: &str| {};
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Gauß, Schritt 2",
+        &[],
+        "Was ist ein Fluss?",
+        None,
+        &mut still,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, "Fertig.");
+    let anfragen = a.anfragen();
+    assert_eq!(anfragen.len(), 2);
+
+    let client = lern_ki_http::Client::neu("sk-test", lern_ki_http::Konfig::default()).unwrap();
+    let runde1 = client.body(&anfragen[0]);
+    let runde2 = client.body(&anfragen[1]);
+
+    assert_eq!(runde1["tools"], runde2["tools"]);
+    assert_eq!(runde1["system"], runde2["system"]);
+    assert_eq!(runde1["system"].as_array().unwrap().len(), 1);
+    assert!(!runde1["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Offenes Brett: Gauß"));
+    // Round 2's prefix matches Round 1 byte-for-byte, including the question + view message.
+    assert_eq!(runde1["messages"][0], runde2["messages"][0]);
+    let frage_bloecke = runde1["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(frage_bloecke[0]["text"], "Was ist ein Fluss?");
+    assert!(frage_bloecke[1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Offenes Brett: Gauß, Schritt 2"));
+    // The tool_result message in Round 2 does not carry the view.
+    let ergebnis_json = runde2["messages"][2].to_string();
+    assert!(ergebnis_json.contains("tool_result"));
+    assert!(!ergebnis_json.contains("Offenes Brett: Gauß"));
 }
