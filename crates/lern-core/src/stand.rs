@@ -113,7 +113,7 @@ where
 
 /// One number for the state of every file below `root`; `None` if a file is too young to be
 /// told from a later change by its time, or if the walk fails.
-fn stempel(root: &Path, jetzt: SystemTime) -> Option<u64> {
+pub(crate) fn stempel(root: &Path, jetzt: SystemTime) -> Option<u64> {
     let mut h = DefaultHasher::new();
     let mut besucht = std::collections::HashSet::new();
     if let Ok(kanon) = std::fs::canonicalize(root) {
@@ -129,14 +129,16 @@ fn stempel(root: &Path, jetzt: SystemTime) -> Option<u64> {
         eintraege.sort_by_key(|e| e.file_name());
         for e in eintraege {
             let name = e.file_name();
-            if dir == root && OHNE.iter().any(|o| name == *o) {
+            if name.to_string_lossy().starts_with('.')
+                || (dir == root && OHNE.iter().any(|o| name == *o))
+            {
                 continue;
             }
             let art = e.file_type().ok()?;
             let pfad = e.path();
             // A link says nothing about its target; follow it like the listings do.
             if art.is_dir() || (art.is_symlink() && pfad.is_dir()) {
-                name.hash(&mut h);
+                pfad.hash(&mut h);
                 let Ok(kanon) = std::fs::canonicalize(&pfad) else {
                     return None;
                 };
