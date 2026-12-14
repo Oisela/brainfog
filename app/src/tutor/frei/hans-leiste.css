@@ -26,9 +26,11 @@
   position: relative;
 }
 .hans-status {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--s3);
+  min-height: calc(var(--s2) + var(--knopf-h-klein));
   padding: var(--s2) var(--s4) 0;
   font-size: var(--t-s);
   line-height: var(--lh-s);
@@ -89,6 +91,10 @@
 }
 .hans-status > .hans-schild {
   margin-left: auto;
+  align-self: center;
+}
+.hans-karte-kopf > .hans-schild {
+  align-self: center;
 }
 .hans-status .gefuehrt-budget-knopf,
 .hans-antwort-zeigen {
@@ -292,9 +298,11 @@
   }
 }
 .hans-karte-kopf {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--s3);
+  min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));
   padding: var(--s2) var(--s3) var(--s2) var(--s4);
 }
 .hans-karte-kopf h2 {
@@ -817,7 +825,6 @@
 }
 .hans-feld.hans-feld-denkt {
   border-color: transparent;
-  border-width: 1.5px;
   background:
     linear-gradient(var(--sheet), var(--sheet)) padding-box,
     conic-gradient(

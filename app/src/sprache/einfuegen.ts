@@ -19,7 +19,7 @@ export function fuegeEin(wert: string, von: number, bis: number, text: string): 
 type Feld = HTMLTextAreaElement | HTMLInputElement;
 
 /** Inserts at the cursor of a React-controlled field; without a field, at the end of the text. */
-export function fuegeInFeldEin(feld: RefObject<Feld | null>, wert: string, onWert: (t: string) => void, text: string) {
+export function fuegeInFeldEin(feld: RefObject<Feld | null>, wert: string, onWert: (t: string) => void, text: string): string {
   const f = feld.current;
   const von = f?.selectionStart ?? wert.length;
   const bis = f?.selectionEnd ?? wert.length;
@@ -32,4 +32,5 @@ export function fuegeInFeldEin(feld: RefObject<Feld | null>, wert: string, onWer
     jetzt.focus();
     jetzt.setSelectionRange(neu.cursor, neu.cursor);
   });
+  return neu.wert;
 }
