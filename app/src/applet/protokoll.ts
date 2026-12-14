@@ -134,8 +134,13 @@ export interface ProbeEnde {
   /** Range of each slider, for the core's check of the Drehbuch (`wb_probe`). */
   bereiche?: { name: string; von: number; bis: number }[];
 }
+/** Content height of an explanation tile in px, so inline hosts fit tightly without dead space (#2025). */
+export interface Hoehe {
+  typ: "hoehe";
+  hoehe: number;
+}
 /** Applet -> app. */
-export type AppletNachricht = Bereit | Wert | Ereignis | Stand | Bild | Taste | Puls | Getan | BefehlFehler | ProbeSchritt | ProbeEnde;
+export type AppletNachricht = Bereit | Wert | Ereignis | Stand | Bild | Taste | Puls | Getan | BefehlFehler | ProbeSchritt | ProbeEnde | Hoehe;
 
 export const PNG_DATEN = "data:image/png;base64,";
 /** Base64 of the 8 MiB the core takes at most (`buehne::bild::MAX_BYTES`). */
@@ -279,6 +284,10 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
       if (bereiche !== undefined && !(Array.isArray(bereiche) && bereiche.length <= MAX_LISTE && bereiche.every(bereich))) return null;
       const b = bereiche as { name: string; von: number; bis: number }[] | undefined;
       return { typ: "probe_ende", nr, schritte, teile, regler, ...(b ? { bereiche: b.map(({ name, von, bis }) => ({ name, von, bis })) } : {}) };
+    }
+    case "hoehe": {
+      const { hoehe } = daten;
+      return typeof hoehe === "number" && Number.isFinite(hoehe) && hoehe > 0 && hoehe <= 10_000 ? { typ: "hoehe", hoehe } : null;
     }
     default:
       return null;

@@ -71,39 +71,52 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     if !dateien::tutor_darf(vault)?(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
         return Err(abgelehnt(format!("{name} ist für den Tutor gesperrt.")));
     }
-    let text = if pfad.to_lowercase().ends_with(".pdf") {
-        pdftext::aktuell(vault, &pfad)?.map(|seiten| {
-            seiten
-                .iter()
-                .map(|s| format!("[Seite {}]\n{}\n", s.seite, s.text))
-                .collect::<String>()
-        })
+    let mut bilder = Vec::new();
+    let (blatt, gelesen) = if plan::ist_bild_quelle(&pfad) {
+        let foto = plan::foto_aus_datei(&ort)
+            .map_err(|f| abgelehnt(format!("Bild „{name}“ konnte nicht geladen werden: {f}")))?;
+        bilder.push(foto);
+        (
+            format!(
+                "[Bild-Quelle `{pfad}`: als Bildanhang beigefügt — lies alle Aufgaben direkt aus dem angehängten Bild, nicht über `datei_lesen`.]"
+            ),
+            format!("{name} gelesen"),
+        )
     } else {
-        std::fs::read_to_string(&ort).ok()
-    }
-    .filter(|t| !t.trim().is_empty());
-    let lese_hinweis = if w.blatt.parse::<crate::Id>().is_ok() {
-        format!("`datei_lesen` (`datei` {})", w.blatt)
-    } else {
-        format!("`lies` (`quelle` {pfad})")
-    };
-    let (blatt, gelesen) = match text {
-        Some(t) => {
-            let mut chars = t.chars();
-            let mut inhalt: String = chars.by_ref().take(MAX_KONTEXT_ZEICHEN).collect();
-            if chars.next().is_some() {
-                inhalt.push_str(&format!(
-                    "\n[Abgeschnitten: lies den Rest mit {lese_hinweis}.]"
-                ));
-                (inhalt, format!("{name} gelesen (gekürzt)"))
-            } else {
-                (inhalt, format!("{name} gelesen"))
-            }
+        let text = if pfad.to_lowercase().ends_with(".pdf") {
+            pdftext::aktuell(vault, &pfad)?.map(|seiten| {
+                seiten
+                    .iter()
+                    .map(|s| format!("[Seite {}]\n{}\n", s.seite, s.text))
+                    .collect::<String>()
+            })
+        } else {
+            std::fs::read_to_string(&ort).ok()
         }
-        None => (
-            format!("Der Text ist noch nicht gelesen: lies es mit {lese_hinweis}."),
-            format!("{name}: Text noch nicht gelesen, er liest selbst"),
-        ),
+        .filter(|t| !t.trim().is_empty());
+        let lese_hinweis = if w.blatt.parse::<crate::Id>().is_ok() {
+            format!("`datei_lesen` (`datei` {})", w.blatt)
+        } else {
+            format!("`lies` (`quelle` {pfad})")
+        };
+        match text {
+            Some(t) => {
+                let mut chars = t.chars();
+                let mut inhalt: String = chars.by_ref().take(MAX_KONTEXT_ZEICHEN).collect();
+                if chars.next().is_some() {
+                    inhalt.push_str(&format!(
+                        "\n[Abgeschnitten: lies den Rest mit {lese_hinweis}.]"
+                    ));
+                    (inhalt, format!("{name} gelesen (gekürzt)"))
+                } else {
+                    (inhalt, format!("{name} gelesen"))
+                }
+            }
+            None => (
+                format!("Der Text ist noch nicht gelesen: lies es mit {lese_hinweis}."),
+                format!("{name}: Text noch nicht gelesen, er liest selbst"),
+            ),
+        }
     };
     // Befund 6 (0.8, F2): „Aufgaben: 2.“ was read as a count, so the order says what it is.
     let nummern = || {
@@ -273,6 +286,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         auftrag,
         gelesen: vec![gelesen],
         plan: theorie_plan,
+        bilder,
     })
 }
 
