@@ -694,7 +694,7 @@ pub fn schalter_setzen(
     an: bool,
 ) -> Result<()> {
     pruefe_ordner(ordner)?;
-    let dir = wurzel(v, vault)?.join(ordner);
+    let dir = pruefe_ohne_symlinks(&wurzel(v, vault)?, ordner)?;
     if !dir.is_dir() {
         return Err(abgelehnt(format!("Ordner {ordner:?} gibt es nicht")));
     }
@@ -703,7 +703,7 @@ pub fn schalter_setzen(
     }
     if schalter == Schalter::Cortex && an {
         for name in CORTEX_ORDNER {
-            let unter = dir.join(name);
+            let unter = pruefe_ohne_symlinks(&dir, name)?;
             std::fs::create_dir_all(&unter).map_err(io(&unter))?;
         }
     }
@@ -1428,9 +1428,10 @@ pub fn verschieben_mit_lauf(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
         )));
     };
-    let quelle = wurzel.join(&d.pfad);
-    let ziel = wurzel.join(nach);
-    if !quelle.is_file() {
+    pruefe_pfad(&d.pfad)?;
+    let quelle = pruefe_ohne_symlinks(&wurzel, &d.pfad)?;
+    let ziel = pruefe_ohne_symlinks(&wurzel, nach)?;
+    if !std::fs::symlink_metadata(&quelle).is_ok_and(|m| m.file_type().is_file()) {
         return Err(abgelehnt(
             "die Datei kommt noch, sie liegt hier nicht auf der Platte",
         ));
@@ -1661,10 +1662,29 @@ pub fn text_schreiben(v: &Vault, vault: Id, datei: Id, vorher: &str, text: &str)
     crate::atomic::write_atomic(&pfad, text.as_bytes())
 }
 
+/// Walks `rel` component by component below `basis` and rejects any symlink component.
+fn pruefe_ohne_symlinks(basis: &Path, rel: &str) -> Result<PathBuf> {
+    let mut aktuell = basis.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        aktuell.push(seg);
+        match std::fs::symlink_metadata(&aktuell) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(abgelehnt(format!(
+                    "Symlinks sind im Datei-Vault nicht erlaubt: {rel:?}"
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(&aktuell)(e)),
+        }
+    }
+    Ok(aktuell)
+}
+
 /// Checks a new name in an existing folder of the Datei-Vault and gives its place on disk.
 fn neuer_platz(v: &Vault, vault: Id, pfad: &str) -> Result<PathBuf> {
     pruefe_pfad(pfad)?;
-    let ziel = wurzel(v, vault)?.join(pfad);
+    let ziel = pruefe_ohne_symlinks(&wurzel(v, vault)?, pfad)?;
     if !ziel.parent().is_some_and(Path::is_dir) {
         return Err(abgelehnt(format!("den Ordner von {pfad:?} gibt es nicht")));
     }

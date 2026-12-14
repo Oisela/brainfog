@@ -249,16 +249,17 @@ pub fn vault_id(vault_root: &Path) -> Option<String> {
 
 /// The vault ID inside a bundle, read in a throwaway repository, so no vault is touched.
 fn vault_id_im_bundle(bundle: &Path) -> Option<String> {
+    let bundle = std::path::absolute(bundle).ok()?;
     // In the system temp dir for the reason given at `verify_bundle`.
     let scratch = tempfile::Builder::new().prefix("lern-id-").tempdir().ok()?;
     let git = Git(scratch.path());
     // Not bare, for the reason given at `verify_bundle`.
     git.ok(&["init", "-q"]).ok()?;
-    quellen_im_bundle(&git, bundle)
+    quellen_im_bundle(&git, &bundle)
         .ok()?
         .iter()
         .find_map(|quelle| {
-            git.hole_quelle(bundle, quelle).ok()?;
+            git.hole_quelle(&bundle, quelle).ok()?;
             let text = git
                 .ok(&["show", format!("{QUELLE_REF}:vault.json").as_str()])
                 .ok()?;
@@ -474,7 +475,7 @@ fn mit_quelle(
 /// The refs in the bundle that can hold the state to restore, best first: the saved state, then
 /// the bundle's `HEAD`, without one its only branch.
 fn quellen_im_bundle(git: &Git, bundle: &Path) -> Result<Vec<String>> {
-    let heads = git.ok(&[os("bundle"), os("list-heads"), bundle.as_os_str()])?;
+    let heads = git.ok(&[os("bundle"), os("list-heads"), os("--"), bundle.as_os_str()])?;
     let refs: Vec<&str> = heads
         .lines()
         .filter_map(|l| l.split_once(' ').map(|(_, r)| r.trim()))
@@ -658,6 +659,7 @@ impl Git<'_> {
             os("fetch"),
             os("-q"),
             os("--no-tags"),
+            os("--"),
             bundle.as_os_str(),
             os(&format!("+{quelle}:{QUELLE_REF}")),
         ])

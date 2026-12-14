@@ -97,7 +97,15 @@ fn freigabe_pfad(vault: &Vault) -> std::path::PathBuf {
 /// server. Dropping it lets go.
 #[derive(Debug)]
 pub struct SchreibSperre {
-    _datei: File,
+    datei: File,
+}
+
+impl Drop for SchreibSperre {
+    fn drop(&mut self) {
+        // Explicit unlock releases the flock immediately even if another thread's fork()
+        // inherited the fd before exec() closes it via O_CLOEXEC.
+        let _ = self.datei.unlock();
+    }
 }
 
 /// Waits for the lock. The file stays where it is and means nothing: the lock is held by the
@@ -126,7 +134,7 @@ pub(crate) fn sperre_an(pfad: &std::path::Path, warten: Duration) -> Result<Schr
     let ende = Instant::now() + warten;
     loop {
         match datei.try_lock() {
-            Ok(()) => return Ok(SchreibSperre { _datei: datei }),
+            Ok(()) => return Ok(SchreibSperre { datei }),
             Err(TryLockError::Error(e)) => return Err(io(pfad)(e)),
             Err(TryLockError::WouldBlock) if Instant::now() >= ende => {
                 return Err(Error::Rejected(format!(

@@ -207,7 +207,17 @@ pub fn kategorie_fuer_pfad(pfad: &str) -> DateiKategorie {
     }
 }
 
-/// Validates a relative POSIX vault path against traversal, absolute paths, and Windows prefixes.
+/// Internal directories never synced as user vault files and never writable from a remote manifest.
+pub const IGNORIERTE_ORDNER: &[&str] = &[
+    ".git",
+    crate::vault::LOCAL_DIR,
+    ".brainfog",
+    ".sync-v2",
+    ".obsidian",
+];
+
+/// Validates a relative POSIX vault path against traversal, absolute paths, Windows prefixes,
+/// and internal/ignored directories (e.g. `.git`, `.lern`).
 pub fn pfad_pruefen(pfad: &str) -> Result<String> {
     if pfad.is_empty() {
         return Err(Error::Rejected("sync path must not be empty".into()));
@@ -229,7 +239,13 @@ pub fn pfad_pruefen(pfad: &str) -> Result<String> {
         )));
     }
     for segment in pfad.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || IGNORIERTE_ORDNER
+                .iter()
+                .any(|o| segment.eq_ignore_ascii_case(o))
+        {
             return Err(Error::Rejected(format!(
                 "sync path contains forbidden segment: {pfad:?}"
             )));
@@ -525,5 +541,23 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn pfad_pruefen_lehnt_ignorierte_ordner_ab() {
+        for bad in [
+            ".git/config",
+            ".git/hooks/pre-commit",
+            ".GIT/config",
+            "sub/.git/HEAD",
+            ".lern/sync-v2.lock",
+            ".LERN/state.json",
+            ".brainfog/settings.json",
+            ".sync-v2/manifest.json",
+            ".obsidian/app.json",
+        ] {
+            assert!(pfad_pruefen(bad).is_err(), "{bad:?} must be rejected");
+        }
+        assert!(pfad_pruefen("notizen/quanten.md").is_ok());
     }
 }

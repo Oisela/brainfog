@@ -40,7 +40,7 @@ const ANTWORT_SEITE: &str = "<!doctype html><html lang=\"de\"><meta charset=\"ut
 <p>Du kannst dieses Fenster schließen.</p>\
 </body></html>";
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct Pkce {
     pub verifier: String,
     pub challenge: String,
@@ -94,7 +94,9 @@ fn zufall_uuid_urn() -> String {
     )
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, PartialEq, Eq, Serialize, Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop,
+)]
 pub struct ChatGptToken {
     /// Never stored: the JWT alone can exceed the 1280 UTF-16 units the Windows keychain allows.
     #[serde(skip)]
@@ -128,10 +130,20 @@ impl ChatGptToken {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct CallbackErgebnis {
     pub code: String,
     pub client_id: Option<String>,
+}
+
+/// Never prints the OAuth authorization code.
+impl std::fmt::Debug for CallbackErgebnis {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallbackErgebnis")
+            .field("code", &"<verborgen>")
+            .field("client_id", &self.client_id)
+            .finish()
+    }
 }
 
 /// Builds the authorization URL for the system browser.
@@ -378,9 +390,11 @@ pub async fn token_erneuern(
         Utc::now().timestamp(),
     )
     .await
-    .map(|neu| ChatGptToken {
-        email: neu.email.or_else(|| token.email.clone()),
-        ..neu
+    .map(|mut neu| {
+        if neu.email.is_none() {
+            neu.email = token.email.clone();
+        }
+        neu
     })
 }
 
@@ -686,5 +700,16 @@ mod tests {
             Some("nutzer@example.org")
         );
         assert_eq!(email_aus_id_token("kein-jwt"), None);
+    }
+
+    #[test]
+    fn callback_ergebnis_masks_code_in_debug() {
+        let cb = CallbackErgebnis {
+            code: "SUPER_GEHEIMER_OAUTH_CODE_123".into(),
+            client_id: Some("cid-1".into()),
+        };
+        let dbg = format!("{cb:?}");
+        assert!(!dbg.contains("SUPER_GEHEIMER_OAUTH_CODE_123"), "{dbg}");
+        assert!(dbg.contains("<verborgen>"), "{dbg}");
     }
 }

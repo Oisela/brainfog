@@ -17,21 +17,12 @@ use crate::sync_v2::blob::{
 use crate::sync_v2::krypto::{entschluesseln, verschluesseln, SyncSchluessel};
 use crate::sync_v2::manifest::{
     abgleich_plan, lokalen_pfad_pruefen, pfad_pruefen, Aktion, GeraeteInfo, ManifestEintrag,
-    SelektiverSync, SyncManifest,
+    SelektiverSync, SyncManifest, IGNORIERTE_ORDNER,
 };
 use crate::sync_v2::merge::{
     drei_wege_merge, ist_jsonl_log, ist_text_datei, jsonl_vereinigen, KonfliktBlock, MergeErgebnis,
 };
 use crate::sync_v2::speicher::SyncSpeicher;
-
-/// Internal directories never synced as user vault files.
-const IGNORIERTE_ORDNER: &[&str] = &[
-    ".git",
-    crate::vault::LOCAL_DIR,
-    ".brainfog",
-    ".sync-v2",
-    ".obsidian",
-];
 
 fn sperr_pfad(vault_wurzel: &Path) -> PathBuf {
     vault_wurzel
