@@ -207,8 +207,14 @@ fn lokale_datei(vault: &Vault, o: &Objekt, verdeckt: &BTreeSet<String>) -> Optio
     if !einfach || !pdf || steuerung::pdf_verdeckt(verdeckt, name) {
         return None;
     }
-    let pfad = vault.path("quellen").join("dateien").join(name);
-    pfad.is_file().then_some(pfad)
+    let ordner = vault.path("quellen").join("dateien");
+    let pfad = ordner.join(name);
+    if !std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let basis = ordner.canonicalize().ok()?;
+    let echt = pfad.canonicalize().ok()?;
+    echt.starts_with(&basis).then_some(pfad)
 }
 
 /// What a node can lead to, beyond the brain itself.

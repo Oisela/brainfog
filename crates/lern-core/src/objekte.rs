@@ -347,20 +347,17 @@ fn sammle(dir: &Path, out: &mut Vec<(PathBuf, Option<Stempel>)>) -> Result<()> {
     for entry in entries {
         let entry = entry.map_err(io(dir))?;
         let path = entry.path();
+        // `file_type` does not follow symlinks: prevents vault escape and symlink cycles.
         let art = entry.file_type().map_err(io(&path))?;
-        // Links are followed, as ever; their entry says nothing about the target.
-        if art.is_dir() || (art.is_symlink() && path.is_dir()) {
+        if art.is_dir() {
             sammle(&path, out)?;
-        } else if path.extension().is_some_and(|x| x == "md") {
-            let stempel = (!art.is_symlink())
-                .then(|| entry.metadata().ok())
-                .flatten()
-                .and_then(|m| {
-                    Some(Stempel {
-                        laenge: m.len(),
-                        geaendert: m.modified().ok()?,
-                    })
-                });
+        } else if art.is_file() && path.extension().is_some_and(|x| x == "md") {
+            let stempel = entry.metadata().ok().and_then(|m| {
+                Some(Stempel {
+                    laenge: m.len(),
+                    geaendert: m.modified().ok()?,
+                })
+            });
             out.push((path, stempel));
         }
     }
@@ -504,5 +501,26 @@ mod tests {
             assert_eq!(t.to_string().parse::<Typ>().unwrap(), t);
         }
         assert!("ding".parse::<Typ>().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_and_cycles_are_skipped() {
+        let (_dir, v) = vault();
+        let draussen = tempfile::tempdir().unwrap();
+        std::fs::write(
+            draussen.path().join("fremd.md"),
+            "---\nschema: 1\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\ntyp: notiz\ntitel: Fremd\n---\n",
+        )
+        .unwrap();
+        let notizen = v.path("notizen");
+        std::fs::create_dir_all(&notizen).unwrap();
+        std::os::unix::fs::symlink(&notizen, notizen.join("loop")).unwrap();
+        std::os::unix::fs::symlink(draussen.path(), notizen.join("raus")).unwrap();
+        std::os::unix::fs::symlink(draussen.path().join("fremd.md"), notizen.join("link.md"))
+            .unwrap();
+        let (gefunden, fehler) = list(&v, Typ::Notiz).unwrap();
+        assert!(gefunden.is_empty(), "{gefunden:?}");
+        assert!(fehler.is_empty(), "{fehler:?}");
     }
 }

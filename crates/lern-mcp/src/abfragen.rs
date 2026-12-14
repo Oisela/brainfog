@@ -969,8 +969,10 @@ impl Werkzeuge {
 
     pub fn applets_liste(&self) -> ToolResult {
         let mut applets = Vec::new();
-        for ordner in sortierte_ordner(&self.vault.path("applets"))? {
-            applets.push(applet_json(&self.vault, &ordner));
+        if let Some(basis) = vault_ordner(&self.vault, &["applets"]) {
+            for ordner in sortierte_ordner(&basis)? {
+                applets.push(applet_json(&self.vault, &ordner));
+            }
         }
         pretty(&json!({ "applets": applets }))
     }
@@ -1050,7 +1052,12 @@ pub(crate) fn applet_json(vault: &Vault, ordner: &Path) -> Value {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let code = std::fs::read_to_string(ordner.join("applet.js")).ok();
+    let code_pfad = ordner.join("applet.js");
+    let code = if echte_datei(&code_pfad) {
+        read_capped(&code_pfad, bruecke::MAX_CODE).ok().flatten()
+    } else {
+        None
+    };
     let hat_code = code.is_some();
     let rel = relativ(vault, ordner);
     let meta_datei = format!("{rel}/meta.json");

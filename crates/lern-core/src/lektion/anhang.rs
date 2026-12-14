@@ -161,6 +161,9 @@ pub fn lies(vault: &Vault, pfad: &str) -> Result<Vec<u8>, AnhangFehler> {
     if bytes.len() as u64 > GROESSE_MAX {
         return Err(AnhangFehler::ZuGross(bytes.len() as u64));
     }
+    if mime(pfad) == Some("image/svg+xml") {
+        crate::bruecke::pruefe_svg_inhalt(&bytes, false).map_err(AnhangFehler::Lesen)?;
+    }
     Ok(bytes)
 }
 
@@ -328,5 +331,22 @@ mod tests {
     fn sizes_read_in_megabytes() {
         assert_eq!(mb(GROESSE_WARNUNG), "2,0 MB");
         assert_eq!(mb(3 * 1024 * 1024 / 2), "1,5 MB");
+    }
+
+    #[test]
+    fn unsafe_svg_content_is_refused() {
+        let (dir, v) = vault();
+        for (name, body) in [
+            ("s.svg", "<svg><script>alert(1)</script></svg>"),
+            ("e.svg", "<svg onload=\"alert(1)\"/>"),
+            ("f.svg", "<svg><foreignObject><div/></foreignObject></svg>"),
+        ] {
+            let p = format!("anhang/e4/{name}");
+            std::fs::write(dir.path().join(&p), body).unwrap();
+            assert!(
+                matches!(lies(&v, &p), Err(AnhangFehler::Lesen(_))),
+                "{name}"
+            );
+        }
     }
 }

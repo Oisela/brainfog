@@ -264,9 +264,10 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}{theorie_block}\n\
-         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt}{vorlagen_block}",
+         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt_daten}{vorlagen_block}",
         loesung = loesung::AUFTRAG,
         lernprofil = crate::lehrhinweise::block(vault),
+        blatt_daten = crate::dialog::datenblock("blatt", &blatt),
     );
     Ok(Vorbereitung {
         auftrag,

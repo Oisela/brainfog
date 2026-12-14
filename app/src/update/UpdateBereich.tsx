@@ -12,6 +12,7 @@ import {
   type Wiederherstellbar,
 } from "./sicherheit";
 import { updateSichern } from "./sicherung";
+import { istSignaturFehler } from "./UpdateHinweis";
 import { useReleases } from "./useUpdateCheck";
 import "./UpdateBereich.css";
 
@@ -53,7 +54,7 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
   const [frage, setFrage] = useState(false);
   const [laeuft, setLaeuft] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const [fertig, setFertig] = useState<string | null>(null);
+  const [fertig, setFertig] = useState<{ text: string; signatur: boolean } | null>(null);
 
   const vorige = bericht?.vorige;
   if (!bericht || !vorige || !istAelter(vorige.version, bericht.version)) {
@@ -84,8 +85,13 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
       // Signed like a normal update; on success the app restarts and this never returns.
       await invoke("zurueck_zu", { version: vorige.version });
     } catch (e) {
-      setFertig(String(e));
-      if (url) linkOeffnen(url).catch((l: Error) => setFertig(`${String(e)} ${l.message}`));
+      const text = String(e);
+      const signatur = istSignaturFehler(e);
+      setFertig({ text, signatur });
+      // Never redirect to an unsigned browser download after a signature verification failure.
+      if (!signatur && url) {
+        linkOeffnen(url).catch((l: Error) => setFertig({ text: `${text} ${l.message}`, signatur: false }));
+      }
       setFrage(false);
     } finally {
       setLaeuft(null);
@@ -127,7 +133,7 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
               von <span className="mono">v{bericht.version}</span> und startet neu. Dein Vault und deine Einstellungen
               bleiben.
             </li>
-            <li>Klappt das nicht, öffnet sich der Download im Browser.</li>
+            <li>Klappt das nicht (außer bei Signaturfehler), öffnet sich der Download im Browser.</li>
           </ol>
           {bericht.schema_sprung ? (
             <p className="ub-leise">
@@ -153,12 +159,17 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
           </div>
         </div>
       )}
-      {fertig && (
-        <p className="ub-leise" role="status">
-          Installieren ging nicht ({fertig}). Der Download ist im Browser geöffnet; nach der Installation die App neu
-          starten.
-        </p>
-      )}
+      {fertig &&
+        (fertig.signatur ? (
+          <p className="fehler" role="alert">
+            Signaturprüfung fehlgeschlagen ({fertig.text}). Kein Download im Browser geöffnet.
+          </p>
+        ) : (
+          <p className="ub-leise" role="status">
+            Installieren ging nicht ({fertig.text}). Der Download ist im Browser geöffnet; nach der Installation die App
+            neu starten.
+          </p>
+        ))}
     </div>
   );
 }
