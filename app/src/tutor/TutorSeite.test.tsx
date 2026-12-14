@@ -377,9 +377,8 @@ describe("Seite Tutor (0.6, A1)", () => {
         /Zurück ins Lösungsblatt/.test(b.textContent ?? ""),
       )!;
       await act(async () => schliessenBtn.click());
-      const uebZu = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        /Übung schließen/.test(b.textContent ?? ""),
-      )!;
+      const uebZu = ziel.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
+      expect(uebZu).not.toBeNull();
       await act(async () => uebZu.click());
       expect(tutorBrett.zustand()).toBeNull();
       expect(strukturBus.stand().modus).toBeNull();
