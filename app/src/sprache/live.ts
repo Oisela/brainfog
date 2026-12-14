@@ -242,6 +242,7 @@ export function neuerLive(
 ) {
   let z = AUS;
   let chain = true;
+  let lauf = 0;
   let laeuftFn = laeuft;
   let abonniereZugFn = abonniereZug;
   /** The board was halted by us, so ours to let go when it was only noise. */
@@ -325,7 +326,9 @@ export function neuerLive(
   }
 
   function beende(grund: LiveGrund, fehler: string | null = null) {
+    lauf++;
     keineQuittung();
+    quittung = null;
     wartendeFrage = null;
     zugAbo?.();
     zugAbo = null;
@@ -335,6 +338,8 @@ export function neuerLive(
     meldeSprecher(null);
     chat.setze({ stimme: null });
     setze({ an: false, grund, teil: null, fehler });
+    // Stop any running acknowledgement or speech immediately.
+    void api.still().catch(() => {});
   }
 
   function melde(m: LiveMeldung) {
@@ -415,6 +420,7 @@ export function neuerLive(
     },
     async ein(regeln: Partial<LiveRegeln> | null = null): Promise<void> {
       if (z.an) return;
+      const mein = ++lauf;
       setze({ an: true, grund: null, teil: null, hinweis: null, fehler: null });
       zugAbo = abonniereZugFn(leereWarteschlange);
       chatAbo = chat.abonniere(leereWarteschlange);
@@ -425,9 +431,14 @@ export function neuerLive(
       chat.setze({ stimme: "hoert" });
       try {
         await api.start(regeln, melde, weg);
+        // If aus() ran while api.start() was pending, close the backend stream immediately.
+        if (mein !== lauf || !z.an) {
+          await api.stopp().catch(() => {});
+          return;
+        }
         if (chain && quittungAn()) void api.vorbereiten?.(QUITTUNGEN).catch(() => {});
       } catch (e) {
-        beende("fehler", String(e));
+        if (mein === lauf) beende("fehler", String(e));
       }
     },
     vergissFehler(): void {
