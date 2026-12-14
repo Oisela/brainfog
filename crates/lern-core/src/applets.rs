@@ -62,14 +62,33 @@ struct Meta {
 }
 
 fn lies_meta(ordner: &Path) -> std::result::Result<Meta, String> {
+    use std::io::Read;
     let pfad = ordner.join("meta.json");
-    let text = match std::fs::read_to_string(&pfad) {
-        Ok(t) => t,
+    let meta = match std::fs::symlink_metadata(&pfad) {
+        Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err("meta.json fehlt".to_string())
         }
         Err(e) => return Err(format!("meta.json nicht lesbar: {e}")),
     };
+    if !meta.is_file() {
+        return Err("meta.json ist keine normale Datei".to_string());
+    }
+    let max = crate::bruecke::MAX_META as u64;
+    if meta.len() > max {
+        return Err(format!("meta.json ist größer als {max} Bytes"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&pfad)
+        .map_err(|e| format!("meta.json nicht lesbar: {e}"))?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("meta.json nicht lesbar: {e}"))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("meta.json ist größer als {max} Bytes"));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|e| format!("meta.json ist kein gültiges UTF-8: {e}"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let wert: Value =
         serde_json::from_str(text).map_err(|e| format!("meta.json ist kein gültiges JSON: {e}"))?;
@@ -402,13 +421,13 @@ pub fn applets_liste(vault: &Vault, fach_id: &str) -> Result<Option<Vec<AppletZe
 
     let mut metas: BTreeMap<String, std::result::Result<Meta, String>> = BTreeMap::new();
     let ordner = vault.path("applets");
-    if ordner.is_dir() {
+    if std::fs::symlink_metadata(&ordner).is_ok_and(|m| m.is_dir()) {
         let eintraege = std::fs::read_dir(&ordner).map_err(crate::error::io(&ordner))?;
         for e in eintraege.flatten() {
             let Some(key) = e.file_name().to_str().map(str::to_string) else {
                 continue;
             };
-            if gueltiger_key(&key) && e.path().is_dir() {
+            if gueltiger_key(&key) && e.file_type().is_ok_and(|t| t.is_dir()) {
                 metas.insert(key, lies_meta(&e.path()));
             }
         }

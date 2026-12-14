@@ -326,21 +326,40 @@ impl Stand {
         out
     }
 
-    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+    fn schalter_wert(&self, ordner: &str, s: Schalter, ci: bool) -> Option<bool> {
+        if let Some(an) = self.schalter.get(&(ordner.to_string(), s)) {
+            return Some(*an);
+        }
+        if ci {
+            let ziel = ordner.to_lowercase();
+            return self
+                .schalter
+                .iter()
+                .find(|((k, sc), _)| *sc == s && k.to_lowercase() == ziel)
+                .map(|(_, an)| *an);
+        }
+        None
+    }
+
+    fn gilt_mit(&self, ordner: &str, s: Schalter, ci: bool) -> bool {
         if s == Schalter::Cortex {
-            return self.schalter.get(&(ordner.to_string(), s)).copied() == Some(true);
+            return self.schalter_wert(ordner, s, ci) == Some(true);
         }
         // Walks up to the root `""`, which may carry its own setting too.
         let mut o = ordner;
         loop {
-            if let Some(an) = self.schalter.get(&(o.to_string(), s)) {
-                return *an;
+            if let Some(an) = self.schalter_wert(o, s, ci) {
+                return an;
             }
             if o.is_empty() {
                 return s.standard();
             }
             o = o.rsplit_once('/').map_or("", |(eltern, _)| eltern);
         }
+    }
+
+    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+        self.gilt_mit(ordner, s, cfg!(windows))
     }
 }
 
@@ -643,6 +662,76 @@ pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
     Ok(out)
 }
 
+/// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
+/// match on Windows, and resolves `.`/`..` lexically when a path cannot be canonicalized.
+fn normalisiere_pfad(pfad: &Path) -> PathBuf {
+    let aufgeloest = pfad.canonicalize().unwrap_or_else(|_| {
+        let mut out = PathBuf::new();
+        for c in pfad.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if !out.pop() {
+                        out.push(c);
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    });
+    ohne_verbatim(&aufgeloest)
+}
+
+fn ohne_verbatim(pfad: &Path) -> PathBuf {
+    let Some(s) = pfad.to_str() else {
+        return pfad.to_path_buf();
+    };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        pfad.to_path_buf()
+    }
+}
+
+/// Case-insensitive prefix check for Windows paths (including drive roots like `C:\`).
+#[cfg(any(windows, test))]
+fn unter_wurzel_ci(datei: &str, wurzel: &str) -> Option<String> {
+    let d_norm = datei.replace('\\', "/");
+    let w_norm = wurzel.replace('\\', "/");
+    let w_trim = w_norm.trim_end_matches('/');
+    let d_low = d_norm.to_ascii_lowercase();
+    let w_low = w_trim.to_ascii_lowercase();
+    let rest = d_low.strip_prefix(&w_low)?;
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rel = if d_norm.len() == d_low.len() && d_norm.is_char_boundary(w_low.len() + 1) {
+        &d_norm[w_low.len() + 1..]
+    } else {
+        &rest[1..]
+    };
+    Some(rel.to_string())
+}
+
+fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = datei.strip_prefix(wurzel) {
+        return Some(rel.to_path_buf());
+    }
+    #[cfg(windows)]
+    {
+        return unter_wurzel_ci(&datei.to_string_lossy(), &wurzel.to_string_lossy())
+            .map(PathBuf::from);
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Whether the tutor may read a file, by its resolved path: no only below a folder of a
 /// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
 pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
@@ -650,15 +739,20 @@ pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
     let wurzeln: Vec<(PathBuf, Stand)> = vaults(v)?
         .into_iter()
         .filter_map(|d| {
-            let echt = Path::new(&d.pfad?).canonicalize().ok()?;
-            Some((echt, stand(&events.events, d.id)))
+            let roh = d.pfad?;
+            Some((
+                normalisiere_pfad(Path::new(&roh)),
+                stand(&events.events, d.id),
+            ))
         })
         .collect();
     Ok(move |datei: &Path| {
+        let echt = normalisiere_pfad(datei);
         wurzeln.iter().all(|(w, s)| {
-            let Some(ordner) = datei.strip_prefix(w).ok().and_then(Path::parent) else {
+            let Some(rel) = unter_wurzel(&echt, w) else {
                 return true;
             };
+            let ordner = rel.parent().unwrap_or_else(|| Path::new(""));
             let ordner: Vec<_> = ordner.iter().map(|t| t.to_string_lossy()).collect();
             s.gilt(&ordner.join("/"), Schalter::Lesen)
         })
@@ -3362,5 +3456,57 @@ mod tests {
             Err(Error::NoDevice)
         ));
         assert!(!drive.path().join("b/neu.md").exists());
+    }
+
+    #[test]
+    fn tutor_darf_blocks_non_canonical_paths_and_strips_verbatim_prefix() {
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\C:\Users\a\privat\x.pdf")),
+            PathBuf::from(r"C:\Users\a\privat\x.pdf")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\UNC\server\share\x.pdf")),
+            PathBuf::from(r"\\server\share\x.pdf")
+        );
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "privat/geheim.pdf", "x");
+        datei(drive.path(), "offen/ok.pdf", "y");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "privat", Schalter::Lesen, false).unwrap();
+        let darf = tutor_darf(&v).unwrap();
+        assert!(darf(&drive.path().join("offen/ok.pdf")));
+        assert!(!darf(&drive.path().join("privat/geheim.pdf")));
+        // Non-canonical `..` path and non-existent path inside locked folder must also be denied.
+        assert!(!darf(&drive.path().join("offen/../privat/geheim.pdf")));
+        assert!(!darf(&drive.path().join("offen/../privat/neu.pdf")));
+    }
+
+    #[test]
+    fn windows_case_insensitive_root_and_drive_root_never_fail_open() {
+        assert_eq!(
+            unter_wurzel_ci(r"c:\uni\Privat\geheim.pdf", r"C:\Uni").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        assert_eq!(
+            unter_wurzel_ci(r"C:\Uni\privat\neu.pdf", r"C:\Uni").as_deref(),
+            Some("privat/neu.pdf")
+        );
+        // Drive root `C:\` must match without requiring a doubled backslash.
+        assert_eq!(
+            unter_wurzel_ci(r"c:\Privat\geheim.pdf", r"C:\").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        // Sibling folder `C:\Uni2` must not match `C:\Uni`.
+        assert_eq!(unter_wurzel_ci(r"C:\Uni2\a.pdf", r"C:\Uni"), None);
+
+        // Mixed-case folder switch lookup (`Privat` locked, queried as `privat` or `PRIVAT/Sub`).
+        let mut s = Stand::default();
+        s.schalter
+            .insert(("Privat".to_string(), Schalter::Lesen), false);
+        assert!(!s.gilt_mit("Privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
+        assert!(s.gilt_mit("Offen", Schalter::Lesen, true));
     }
 }

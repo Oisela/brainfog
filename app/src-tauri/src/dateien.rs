@@ -86,11 +86,78 @@ pub async fn dateien_drive_befehl(state: State<'_, AppState>) -> Result<Vec<Stri
     with_vault(&state, |v| Ok(dateien::drive_befehl(v)))
 }
 
+/// Allows only empty (disable), `systemctl --user start <unit>.service`, or safe `rclone`
+/// sync subcommands from the webview IPC so XSS cannot register arbitrary commands (RCE).
+fn pruefe_drive_befehl(befehl: &[String]) -> Result<(), String> {
+    if befehl.is_empty() {
+        return Ok(());
+    }
+    if befehl
+        .iter()
+        .any(|a| a.is_empty() || a.contains(['\0', '\n', '\r']))
+    {
+        return Err("Ungültige Zeichen im Drive-Befehl.".into());
+    }
+    let prog = befehl[0].as_str();
+    if prog == "systemctl" {
+        let ok = befehl.len() == 4
+            && befehl[1] == "--user"
+            && befehl[2] == "start"
+            && befehl[3].ends_with(".service")
+            && !befehl[3].starts_with('-')
+            && befehl[3]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
+        return if ok {
+            Ok(())
+        } else {
+            Err("Mit systemctl ist über die App nur `systemctl --user start <dienst>.service` erlaubt.".into())
+        };
+    }
+    if matches!(prog, "rclone" | "rclone.exe") {
+        let sub = befehl.get(1).map(String::as_str).unwrap_or_default();
+        if !matches!(sub, "bisync" | "sync" | "copy") {
+            return Err(
+                "Mit rclone sind über die App nur die Unterbefehle `bisync`, `sync` und `copy` erlaubt."
+                    .into(),
+            );
+        }
+        const GESPERRT: &[&str] = &[
+            "--password-command",
+            "--config",
+            "--rc",
+            "--daemon",
+            "--metadata-mapper",
+            "--log-file",
+            "--backup-dir",
+            "--filter-from",
+            "--files-from",
+            "--include-from",
+            "--exclude-from",
+        ];
+        for arg in &befehl[2..] {
+            let klein = arg.to_ascii_lowercase();
+            let flag = klein.split_once('=').map_or(klein.as_str(), |(k, _)| k);
+            if GESPERRT.contains(&flag) || flag.starts_with("--rc-") {
+                return Err(format!(
+                    "Die rclone-Option `{arg}` ist über die App nicht erlaubt; bitte über `lern` setzen."
+                ));
+            }
+        }
+        return Ok(());
+    }
+    Err(
+        "Über die App sind nur `rclone` (bisync/sync/copy) oder `systemctl --user start <dienst>.service` erlaubt; andere Befehle bitte über `lern` setzen."
+            .into(),
+    )
+}
+
 #[tauri::command]
 pub async fn dateien_drive_befehl_setzen(
     state: State<'_, AppState>,
     befehl: Vec<String>,
 ) -> Result<(), String> {
+    pruefe_drive_befehl(&befehl)?;
     with_vault(&state, |v| dateien::drive_befehl_setzen(v, &befehl))
 }
 
@@ -557,6 +624,34 @@ mod tests {
     use super::*;
     use crate::open_vault;
     use lern_core::Vault;
+
+    #[test]
+    fn pruefe_drive_befehl_allows_only_safe_sync_commands() {
+        let v = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert!(pruefe_drive_befehl(&v(&[])).is_ok());
+        assert!(pruefe_drive_befehl(&v(&[
+            "systemctl",
+            "--user",
+            "start",
+            "rclone-gdrive-bisync.service"
+        ]))
+        .is_ok());
+        assert!(pruefe_drive_befehl(&v(&["rclone", "bisync", "gdrive:Uni", "/uni"])).is_ok());
+        assert!(pruefe_drive_befehl(&v(&["rclone.exe", "sync", "gdrive:Uni", "C:\\Uni"])).is_ok());
+
+        for boese in [
+            &["bash", "-c", "id"][..],
+            &["/bin/sh", "-c", "id"][..],
+            &["systemctl", "--user", "start", "--exec=x.service"][..],
+            &["systemctl", "start", "foo.service"][..],
+            &["rclone", "rcd"][..],
+            &["rclone", "bisync", "--password-command=id", "a:", "b"][..],
+            &["rclone", "bisync", "--config", "/tmp/evil.conf", "a:", "b"][..],
+            &["rclone", "copy", "--rc-addr=0.0.0.0", "a:", "b"][..],
+        ] {
+            assert!(pruefe_drive_befehl(&v(boese)).is_err(), "{boese:?}");
+        }
+    }
 
     #[test]
     fn sync_log_line_includes_timings_and_failures() {

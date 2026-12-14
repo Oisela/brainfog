@@ -73,9 +73,11 @@ pub fn bilder(ordner: &Path) -> Result<Vec<(PathBuf, SystemTime)>> {
     };
     let mut out = Vec::new();
     for e in eintraege.flatten() {
-        let Ok(meta) = e.metadata() else { continue };
+        let p = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
         if meta.is_file() && e.file_name().to_str().is_some_and(ist_bild) {
-            let p = e.path();
             out.push((
                 p.clone(),
                 meta.modified()
