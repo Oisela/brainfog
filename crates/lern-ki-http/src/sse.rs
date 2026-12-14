@@ -200,7 +200,12 @@ impl Sammler {
                 self.usage(&m["usage"]);
             }
             "content_block_start" => {
-                let i = v["index"].as_u64().unwrap_or(self.bloecke.len() as u64) as usize;
+                /// Upper bound for `content_block_start.index` so a corrupt stream cannot trigger OOM.
+                const MAX_BLOECKE: usize = 1024;
+                let i = v["index"].as_u64().unwrap_or(self.bloecke.len() as u64);
+                let Some(i) = usize::try_from(i).ok().filter(|&idx| idx < MAX_BLOECKE) else {
+                    return Err(self.abbruch("ungültiger Block-Index im Datenstrom"));
+                };
                 let b = &v["content_block"];
                 let block = match b["type"].as_str() {
                     Some("text") => Block::Text(b["text"].as_str().unwrap_or("").to_string()),
@@ -468,5 +473,16 @@ mod vorab_tests {
         }
         assert!(gestreamt.is_empty());
         assert_eq!(zaehler.load(Ordering::SeqCst), 7);
+    }
+
+    #[test]
+    fn huge_block_index_is_rejected_without_oom() {
+        let mut s = Sammler::neu("claude-opus-5-5", 1024);
+        let payload = br#"event: content_block_start
+data: {"type":"content_block_start","index":1000000000,"content_block":{"type":"text","text":""}}
+
+"#;
+        let err = s.stueck(payload, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, HttpFehler::Stream { .. }), "{err:?}");
     }
 }

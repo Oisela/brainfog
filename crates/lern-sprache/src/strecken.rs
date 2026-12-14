@@ -33,6 +33,14 @@ pub struct Strecker {
     im_gang: bool,
 }
 
+fn sauberes_tempo(tempo: f64) -> f64 {
+    if tempo.is_finite() {
+        tempo.clamp(0.25, 4.0)
+    } else {
+        1.0
+    }
+}
+
 impl Strecker {
     pub fn neu(rate: u32) -> Self {
         let korn = ((f64::from(rate) * KORN_S) as usize).max(16) & !1;
@@ -60,7 +68,7 @@ impl Strecker {
     /// Takes the next samples of the sentence, gives the samples that are final by now (more
     /// follow with the next call, the rest with [`beende`](Self::beende)). `tempo` 2 is twice as fast.
     pub fn schiebe(&mut self, pcm: &[f32], tempo: f64) -> Vec<f32> {
-        let tempo = tempo.clamp(0.25, 4.0);
+        let tempo = sauberes_tempo(tempo);
         if !self.im_gang && (tempo - 1.0).abs() < NORMAL {
             return pcm.to_vec();
         }
@@ -74,7 +82,7 @@ impl Strecker {
         if !self.im_gang {
             return Vec::new();
         }
-        let tempo = tempo.clamp(0.25, 4.0);
+        let tempo = sauberes_tempo(tempo);
         // Silence to run the last real samples out of the grain.
         self.ein
             .extend(std::iter::repeat_n(0.0, 2 * self.korn + 2 * self.suche));
@@ -221,5 +229,17 @@ mod tests {
         s.beende(1.5);
         let pcm = ton(220.0, 0.2);
         assert_eq!(s.schiebe(&pcm, 1.0), pcm);
+    }
+
+    #[test]
+    fn non_finite_tempo_falls_back_to_normal_without_hanging() {
+        let pcm = ton(220.0, 0.3);
+        for tempo in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut s = Strecker::neu(RATE);
+            let _ = s.schiebe(&pcm[..4_000], 1.5);
+            let aus = s.schiebe(&pcm[4_000..], tempo);
+            let rest = s.beende(tempo);
+            assert!(aus.len() + rest.len() > 0, "{tempo}");
+        }
     }
 }

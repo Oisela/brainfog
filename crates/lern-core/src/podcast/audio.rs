@@ -42,17 +42,24 @@ impl WavFormat {
     }
 }
 
+/// Upper bound for a single silence block (5 min) so untrusted `pause_nach_s` / `dauer_s`
+/// cannot trigger OOM.
+pub const MAX_STILLE_S: f64 = 300.0;
+/// Upper bound in bytes for a single silence allocation (32 MiB).
+const MAX_STILLE_BYTES: usize = 32 * 1024 * 1024;
+
 /// Generates deterministic PCM-16-LE zero-sample silence of `dauer_s` seconds.
 pub fn stille_pcm16(dauer_s: f64, format: WavFormat) -> Result<Vec<u8>> {
     let frame_bytes = format.validieren()?;
-    if !dauer_s.is_finite() || dauer_s < 0.0 {
+    if !dauer_s.is_finite() || dauer_s < 0.0 || dauer_s > MAX_STILLE_S {
         return Err(Error::Rejected(format!(
-            "Ungültige Stille-Dauer: {dauer_s} s (muss endlich und ≥ 0 sein)."
+            "Ungültige Stille-Dauer: {dauer_s} s (muss zwischen 0 und {MAX_STILLE_S} s liegen)."
         )));
     }
     let frames = (dauer_s * f64::from(format.sample_rate)).round() as usize;
     let total = frames
         .checked_mul(frame_bytes)
+        .filter(|&n| n <= MAX_STILLE_BYTES)
         .ok_or_else(|| Error::Rejected("Stille-Block ist zu groß für den Speicher.".into()))?;
     Ok(vec![0u8; total])
 }
@@ -329,5 +336,25 @@ mod tests {
 
         let out = verkette_mp3(&[&c1, &c2]);
         assert_eq!(out, vec![0xff, 0xfb, 0x90, 0x00, 0xff, 0xfb, 0x90, 0x01]);
+    }
+
+    #[test]
+    fn stille_pcm16_and_stiche_reject_excessive_silence_duration_without_oom() {
+        let fmt = WavFormat::default();
+        assert!(stille_pcm16(1e9, fmt).is_err());
+        assert!(stille_pcm16(MAX_STILLE_S + 1.0, fmt).is_err());
+        let mut kapitel = vec![PodcastKapitel {
+            titel: "K".into(),
+            start_s: 0.0,
+            ende_s: 0.0,
+            turns: vec![SprecherTurn {
+                sprecher: "A".into(),
+                text: "Frage".into(),
+                start_s: 0.0,
+                ende_s: 0.0,
+                pause_nach_s: Some(1e9),
+            }],
+        }];
+        assert!(stiche_pcm_zu_wav(&mut kapitel, &[pcm_ton(10, 0)], fmt).is_err());
     }
 }

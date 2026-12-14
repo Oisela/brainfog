@@ -95,10 +95,16 @@ fn zeichen_zu_byte() -> HashMap<char, u8> {
 /// What the vocabulary holds: the bytes of each ordinary token by ID, the special ones by name.
 type Woerter = (Vec<Vec<u8>>, HashMap<String, u32>);
 
+/// Upper bound against corrupt `tokenizer.json` (Whisper v3 has 51,866 tokens).
+const MAX_VOCAB_ID: usize = 200_000;
+
 fn woerter_lesen(json: &[u8]) -> Result<Woerter, Fehler> {
     let t: Tokenizer = serde_json::from_slice(json).map_err(modell_fehler)?;
     let bytes = zeichen_zu_byte();
     let groesste = t.model.vocab.values().copied().max().unwrap_or(0) as usize;
+    if groesste >= MAX_VOCAB_ID {
+        return Err(Fehler::Modell(format!("Token-ID {groesste} zu groß")));
+    }
     let mut woerter = vec![Vec::new(); groesste + 1];
     for (wort, id) in &t.model.vocab {
         woerter[*id as usize] = wort
@@ -343,8 +349,10 @@ fn pcm_frames(samples: usize) -> usize {
 
 impl Erkenner for Whisper {
     fn erkenne(&mut self, pcm: &[f32]) -> Result<String, Fehler> {
-        let tokens = self.entschluessle(pcm).map_err(rechen_fehler)?;
+        let ergebnis = self.entschluessle(pcm);
+        // Always clear, even after an error mid-decoding.
         self.netz.reset_kv_cache();
+        let tokens = ergebnis.map_err(rechen_fehler)?;
         Ok(tokens.map(|t| self.text(&t)).unwrap_or_default())
     }
 }
@@ -718,5 +726,27 @@ mod tests {
                 println!("Loaded in {load_duration:?}, transcribed in {trans_duration:?}");
             }
         }
+    }
+
+    #[test]
+    fn oversize_vocab_id_is_rejected_without_oom() {
+        let json = json!({
+            "model": {"vocab": {"a": 1_000_000_000u32}},
+            "added_tokens": [],
+        });
+        let err = woerter_lesen(json.to_string().as_bytes()).unwrap_err();
+        assert!(matches!(err, Fehler::Modell(_)));
+    }
+
+    #[test]
+    fn failed_erkenne_still_leaves_model_usable() {
+        let dir = modell_ordner();
+        let mut w = Whisper::laden(dir.path()).unwrap();
+        // Empty slice fails at narrow(2, 0, N_FRAMES).
+        assert!(w.erkenne(&[]).is_err());
+        let pcm: Vec<f32> = (0..sprache_audio::RATE * 2)
+            .map(|i| 0.3 * (i as f32 * 0.1).sin())
+            .collect();
+        assert!(w.erkenne(&pcm).is_ok());
     }
 }

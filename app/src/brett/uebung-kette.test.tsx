@@ -367,4 +367,28 @@ describe("Karten-Kette auf dem Brett (PR #870, Befund 1)", () => {
       document.documentElement.style.removeProperty("--leiste-unten");
     }
   });
+
+  it("schützt gegen Beenden während laufendem ueberspringen und daumenRunter", async () => {
+    const k = beispielKette();
+    k.schritte = [k.schritte[1], k.schritte[2]];
+    befehle.steuerung_kette = () => k;
+    let fertigUrteil!: () => void;
+    befehle.kette_urteil = () => new Promise<void>((r) => (fertigUrteil = r));
+
+    await act(async () => ketteStore.starte("T-LINSEN", "B1"));
+    const p = ketteStore.ueberspringen();
+    ketteStore.schliesse();
+    fertigUrteil();
+    await p;
+    expect(ketteStore.zustand()).toBeNull();
+
+    let fehlerSchlecht!: (e: unknown) => void;
+    befehle.karte_schlecht = () => new Promise<void>((_, rej) => (fehlerSchlecht = rej));
+    await act(async () => ketteStore.starte("T-LINSEN", "B1"));
+    const p2 = ketteStore.daumenRunter("V-1");
+    ketteStore.schliesse();
+    fehlerSchlecht("Netz weg");
+    await p2;
+    expect(ketteStore.zustand()).toBeNull();
+  });
 });

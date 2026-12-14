@@ -103,11 +103,21 @@ where
         if hart {
             // His stop ends the line, not only the one that was running.
             while let Ok(Some(w)) = bau::naechster(vault, brett, jetzt()) {
-                if let Ok(z) = bau::gescheitert(vault, brett, &w, "abgebrochen", jetzt()) {
-                    zeile(&z);
-                }
+                let geschrieben = match bau::gescheitert(vault, brett, &w, "abgebrochen", jetzt()) {
+                    Ok(z) => {
+                        zeile(&z);
+                        true
+                    }
+                    Err(_) => false,
+                };
                 geaendert();
+                let zu = geschrieben
+                    && bau::offene(vault, brett, jetzt())
+                        .is_ok_and(|o| o.iter().all(|x| x.id != w.id));
                 erledigt.push((w, Ausgang::Fehler("abgebrochen".into())));
+                if !zu {
+                    break;
+                }
             }
         }
     }
