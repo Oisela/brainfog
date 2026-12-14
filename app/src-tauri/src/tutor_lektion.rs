@@ -198,6 +198,61 @@ async fn lektion_vorbereitungsrunde<
     Ok((antwort, plan, hinweis))
 }
 
+fn fehlende_lektion_punkte(vault: &Vault, plan_id: &str, schritte: usize) -> Vec<usize> {
+    let gebaut: std::collections::BTreeSet<usize> = lern_core::erklaer::abschnitte(vault, plan_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.punkt)
+        .collect();
+    (0..schritte).filter(|p| !gebaut.contains(p)).collect()
+}
+
+/// Mandatory follow-up round in the same preparation chat (LV2014, analog LV1976): when a lesson
+/// plan was produced but 0 sections (`erklaer::abschnitte`) were built, push one targeted turn
+/// asking for `erklaer_bauen` + `drehbuch_schreiben` for the planned chapters. Fails cleanly if
+/// 0 chapters are still built afterwards so the UI never shows a false green ready state.
+async fn lektion_abschnitte_nachbauen<
+    F: std::future::Future<Output = Result<FreiErgebnis, String>>,
+>(
+    vault: &Vault,
+    plan_id: &str,
+    plan: &LektionPlan,
+    antwort: &mut FreiErgebnis,
+    mut on_schreiben: impl FnMut(),
+    frage: impl Fn(String) -> F,
+) -> Result<(), String> {
+    let anzahl = plan.schritte.len();
+    if anzahl == 0 {
+        return Ok(());
+    }
+    let fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
+    if fehlend.len() < anzahl {
+        return Ok(());
+    }
+    on_schreiben();
+    let punkte: String = fehlend
+        .iter()
+        .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let auftrag = format!(
+        "Die Gliederung ist schon gespeichert – wiederhole sie nicht.\n\
+         Du hast noch kein einziges Kapitel gebaut. Baue jetzt die geplanten Kapitel für `plan` `{plan_id}`:\n\
+         {punkte}\n\
+         Rufe für jedes Kapitel `erklaer_bauen` und danach `drehbuch_schreiben` \
+         mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf."
+    );
+    let nachbau = frage(auftrag).await?;
+    antwort.kosten_usd += nachbau.kosten_usd;
+    antwort.warnungen.extend(nachbau.warnungen);
+    if fehlende_lektion_punkte(vault, plan_id, anzahl).len() >= anzahl {
+        let fehler = "Es wurden keine Kapitel gebaut.";
+        lern_core::applog::schreibe(vault, "Lektion vorbereiten", fehler);
+        return Err(fehler.into());
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -242,19 +297,40 @@ async fn lektion_vorbereiten(
         })
         .ok()
     });
-    let runde =
-        lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, |auftrag| {
-            frage_runde(
-                app.clone(),
-                state.clone(),
-                &tutor,
-                auftrag,
-                kontext.clone(),
-                kanal.clone(),
-                false,
-                Zweck::Vorbereiten,
+    let frage = |auftrag: String| {
+        frage_runde(
+            app.clone(),
+            state.clone(),
+            &tutor,
+            auftrag,
+            kontext.clone(),
+            kanal.clone(),
+            false,
+            Zweck::Vorbereiten,
+        )
+    };
+    let runde = async {
+        let (mut antwort, plan, hinweis) =
+            lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, &frage).await?;
+        if let Some(plan_id) = v.plan.as_deref() {
+            lektion_abschnitte_nachbauen(
+                &vault,
+                plan_id,
+                &plan,
+                &mut antwort,
+                || {
+                    lauf.schreiben(&vault);
+                    let _ = kanal.send(TutorStueck {
+                        aktion: Some("Schritte schreiben".into()),
+                        ..TutorStueck::default()
+                    });
+                },
+                &frage,
             )
-        });
+            .await?;
+        }
+        Ok((antwort, plan, hinweis))
+    };
     let (antwort, plan, hinweis) =
         bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
     if let Some(h) = hinweis {
@@ -1846,5 +1922,158 @@ mod tests {
         assert!(!frei_vorbereitungen_abbrechen(Some(&frei_id)));
         lauf_beenden(&lektion_id);
         lauf_beenden(&frei_id);
+    }
+
+    fn lektion_plan_test() -> LektionPlan {
+        serde_json::from_value(serde_json::json!({
+            "titel": "Elektrodynamik",
+            "schritte": [
+                { "titel": "Maxwell-Gleichungen", "teile": [] },
+                { "titel": "Wellengleichung", "teile": [] }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn lege_lektion_abschnitt(vault: &Vault, plan_id: &str, punkt: usize) {
+        let jetzt = Local::now().fixed_offset();
+        let neu = lern_core::tafeln::neu(
+            vault,
+            &format!("Kapitel {punkt}"),
+            lern_core::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="k">K</div>"#),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(vault, &neu).unwrap().id;
+        let zeile = serde_json::json!({
+            "art": "wb_abschnitt",
+            "plan": plan_id,
+            "punkt": punkt,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Erklärung.", "befehle": [{"schritt": 1}]}],
+            "fragen": [],
+            "formeln": []
+        });
+        lern_core::bretter::protokoll::schreibe(vault, zeile.as_object().unwrap().clone(), jetzt)
+            .unwrap();
+    }
+
+    fn leeres_frei_ergebnis(kosten: f64) -> FreiErgebnis {
+        FreiErgebnis {
+            text: String::new(),
+            abgelehnt: false,
+            kosten_usd: kosten,
+            warnungen: vec![],
+            karten: vec![],
+            vorhaben: vec![],
+            meldung: lern_core::modellmeldung::melde("", "", None),
+            stop_grund: None,
+        }
+    }
+
+    /// LV2014: when 0 chapters were built after the plan turn, run a targeted follow-up round
+    /// and succeed once at least one chapter is built.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_runs_followup_when_zero_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |auftrag| {
+                auftraege.borrow_mut().push(auftrag);
+                lege_lektion_abschnitt(&vault, &plan_id, 0);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.02)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 1);
+        assert_eq!(auftraege.borrow().len(), 1);
+        let prompt = &auftraege.borrow()[0];
+        assert!(prompt.contains(&plan_id), "{prompt}");
+        assert!(prompt.contains("`punkt`: 0"), "{prompt}");
+        assert!(prompt.contains("`punkt`: 1"), "{prompt}");
+        assert!((antwort.kosten_usd - 0.07).abs() < 1e-9);
+    }
+
+    /// LV2014: when 0 chapters are still built after the follow-up round, fail cleanly instead of
+    /// returning a false green ready state.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_fails_when_still_zero_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        let err = lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(aufrufe.get(), 1);
+        assert!(err.contains("keine Kapitel gebaut"), "{err}");
+        let log = lern_core::applog::letzte(&vault, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("Lektion vorbereiten") && z.contains("keine Kapitel gebaut")),
+            "{log:?}"
+        );
+    }
+
+    /// LV2014: skip the follow-up round when at least one chapter was already built.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_skips_when_chapter_already_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        lege_lektion_abschnitt(&vault, &plan_id, 0);
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let mut schreiben_aufrufe = 0usize;
+        let aufrufe = std::cell::Cell::new(0usize);
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || schreiben_aufrufe += 1,
+            |_| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.01)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schreiben_aufrufe, 0);
+        assert_eq!(aufrufe.get(), 0);
     }
 }

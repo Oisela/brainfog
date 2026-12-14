@@ -707,6 +707,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const probeWartet = !!v && hatOffeneProbe && !probeAbgelaufen;
   const abschnitteLaeuft = lauf?.art === "liest" || probeWartet;
   const unfertig = !!v && !!abschnitte && fertigeAbschnitte < abschnitte.geplant;
+  const ohneAbschnitte = !!v && !!abschnitte && abschnitte.geplant > 0 && fertigeAbschnitte === 0;
   // T6f / AT1895: the header counts playable sections; with a section plan whose count has not come
   // yet (or could not be read) none counts as ready.
   useEffect(() => {
@@ -769,30 +770,40 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   );
   const haupt =
     lauf?.art === "bereit"
-      ? {
-          text: unfertig ? `Mit ${fertigeAbschnitte} von ${abschnitte!.geplant} starten` : "Go",
-          aus: false,
-          tu: () =>
-            void go(
-              wunschLos,
-              messenAbgegeben
-                ? {
-                    ...lauf.v,
-                    plan: { ...lauf.v.plan, fragen: [] },
-                  }
-                : weg
+      ? ohneAbschnitte
+        ? {
+            text: "Neu versuchen",
+            aus: false,
+            tu: () => {
+              abbrechen();
+              setWeg(false);
+              void los(wunschLos);
+            },
+          }
+        : {
+            text: unfertig ? `Mit ${fertigeAbschnitte} von ${abschnitte!.geplant} starten` : "Go",
+            aus: false,
+            tu: () =>
+              void go(
+                wunschLos,
+                messenAbgegeben
                   ? {
                       ...lauf.v,
-                      plan: {
-                        ...lauf.v.plan,
-                        fragen: lauf.v.plan.fragen?.map(
-                          ({ gewaehlt: _, weiss_nicht: __, geraten: ___, ...f }) => f,
-                        ),
-                      },
+                      plan: { ...lauf.v.plan, fragen: [] },
                     }
-                  : lauf.v,
-            ),
-        }
+                  : weg
+                    ? {
+                        ...lauf.v,
+                        plan: {
+                          ...lauf.v.plan,
+                          fragen: lauf.v.plan.fragen?.map(
+                            ({ gewaehlt: _, weiss_nicht: __, geraten: ___, ...f }) => f,
+                          ),
+                        },
+                      }
+                    : lauf.v,
+              ),
+          }
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
           { text: "Minimieren", aus: false, tu: ablegen }
@@ -811,12 +822,12 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const messenHinweis = useSyncExternalStore(messen.abonniere, () =>
     schluessel ? messen.zusammenfassung(schluessel) : null,
   );
-  // NO2 / LK8: ready, the header's „Los“ starts directly only once prior-knowledge questions are answered (or skipped).
-  const losImKopf = lauf?.art === "bereit" && !offeneFragen ? haupt.tu : null;
+  // NO2 / LK8 / LV2014: ready, the header's „Los“ starts directly only once prior-knowledge questions are answered (or skipped) and at least 1 chapter exists.
+  const losImKopf = lauf?.art === "bereit" && !ohneAbschnitte && !offeneFragen ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
-  // NO2b: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
+  // NO2b / LV2014: error mark actions („Neu versuchen“, „Anderes Modell“) work from the header without a popup.
   useEffect(() => {
-    const hatFehler = !!fehler || haengt;
+    const hatFehler = !!fehler || haengt || ohneAbschnitte;
     lektionFenster.setzeWiederholen(schluessel, hatFehler ? () => { abbrechen(); void los(wunschLos); } : null);
     lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
   });
@@ -1251,6 +1262,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 </div>
             </>
           )}
+          {ohneAbschnitte && !fehler && (
+            <p className="fehler" role="alert">
+              Es wurden keine Kapitel gebaut. Versuch es neu oder wähle ein anderes Modell.
+            </p>
+          )}
           {fehler && (
             <p className="fehler" role="alert">
               {fehler}
@@ -1276,6 +1292,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             onClick={lauf.art === "liest" ? abbrechen : zu}
           >
             Abbrechen
+          </button>
+        )}
+        {ohneAbschnitte && (
+          <button
+            type="button"
+            onClick={() => {
+              abbrechen();
+              setFehler(null);
+            }}
+          >
+            Anderes Modell
           </button>
         )}
         <button
