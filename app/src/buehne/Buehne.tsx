@@ -565,10 +565,14 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       // reported and the core resends it on every brett_lege; decide when the session shows boards.
       return;
     }
-    // In StrukturArbeitsflaeche (exercise & lesson) `zeige_pdf` always opens in the PdfLeiste sidebar
-    // beside the workspace instead of the legacy center stage window or an invisible board column (#1953).
+    // In StrukturArbeitsflaeche `zeige_pdf` routes into the PdfLeiste sidebar instead of the legacy center stage window (#1953).
+    // During an active lesson, never ambush-open a closed PDF sidebar (LV2023): remember the target page for on-demand opening.
     if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
-      pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      if (strukturBus.stand().modus === "lektion" && !pdfLeiste.zustand().offen) {
+        pdfLeiste.merke(g.datei, g.seite, g.markiere);
+      } else {
+        pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      }
       if (!geteiltRef.current) setStelle(null);
       return;
     }
@@ -599,6 +603,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
       // In a lesson, never ambush-open a closed PDF sidebar (it squishes the whiteboard); only follow if already open.
       if (ablauf === "lektion" && !pdfLeiste.zustand().offen) {
+        pdfLeiste.merke(g.datei, g.seite, g.markiere);
         if (!geteiltRef.current) setStelle(null);
         return;
       }

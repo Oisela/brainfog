@@ -155,6 +155,13 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     };
   }, [brett?.brett, struktur.modus, struktur.brettId, plan]);
 
+  // Entering a lesson must not inherit an open PDF sidebar from a prior view (LV2023).
+  useEffect(() => {
+    if (struktur.modus === "lektion" && pdfLeiste.zustand().offen) {
+      pdfLeiste.schliesse();
+    }
+  }, [struktur.modus, struktur.brettId]);
+
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
   // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
   if (struktur.modus !== null || istStrukturPlan) {

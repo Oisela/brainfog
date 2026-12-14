@@ -1841,6 +1841,8 @@ mod tests {
         assert!(LERNSTUNDE.contains("Orientierung"));
         assert!(LERNSTUNDE.contains("Kapitel-Abschluss (Pflicht)"));
         assert!(LERNSTUNDE.contains("Verständnisfrage"));
+        assert!(LERNSTUNDE
+            .contains("Skript-PDF in aktiven Lektionen nie selbst per `zeige_pdf` öffnen"));
         let lernstunde = waehle(&["lernstunde"]).pop().unwrap();
         assert!(
             lernstunde.text.contains("Kapitel-Start") && lernstunde.text.contains("Orientierung")
