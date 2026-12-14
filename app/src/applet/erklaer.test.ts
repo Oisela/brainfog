@@ -555,8 +555,12 @@ describe("getippte Zeilen", () => {
     // Tip sits 6px below target box (y = 80 + 16 + 6 = 102), never over the letters.
     expect(maus()!.style.transform).toContain("102px");
 
-    // weg: true hides the mouse immediately.
+    // weg: true hides the mouse immediately, and also cancels a queued zeiger before it runs.
     befehl({ weg: true });
+    expect(maus()).toBeNull();
+    befehl({ zeige: { art: "zeiger", teil: "punkt" } });
+    befehl({ weg: true });
+    await tick();
     expect(maus()).toBeNull();
 
     // ende: true hides the mouse immediately.

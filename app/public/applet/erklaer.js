@@ -1113,6 +1113,7 @@
       return setzeRegler(b.regler.name, b.regler.wert);
     }
     if (b.weg === true) {
+      neuerZug();
       wischen(true);
       mausWeg();
       return;
