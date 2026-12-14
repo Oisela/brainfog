@@ -65,10 +65,11 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   useEffect(() => {
     if (!z.offen) setWaehlen(false);
   }, [z.offen]);
-  // #1898: Escape outside text fields closes an open PDF sidebar reliably.
+  // #1898, #2202: Escape outside external text fields closes an open PDF sidebar/overlay reliably.
   useEffect(() => {
     if (!z.offen) return;
     const esc = (e: KeyboardEvent) => {
+      const inPdfSucheOderKopf = e.target instanceof Element && Boolean(e.target.closest(".wb-pdf-liste, .pdf-kopf"));
       if (
         e.key !== "Escape" ||
         e.defaultPrevented ||
@@ -78,7 +79,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
         e.shiftKey ||
         document.fullscreenElement ||
         obersterDialog() ||
-        istTextfeld(e.target)
+        (istTextfeld(e.target) && !inPdfSucheOderKopf)
       ) {
         return;
       }

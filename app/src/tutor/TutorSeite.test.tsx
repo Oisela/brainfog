@@ -618,4 +618,89 @@ describe("Seite Tutor (0.6, A1)", () => {
       });
     }
   });
+
+  it("prefers the lesson chapter source over a stale global PDF, closes on Escape and on column switch (#2202)", async () => {
+    const { pdfLeiste } = await import("../brett/pdf-leiste");
+    const { plan } = await import("../brett/lektion");
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      if (befehl === "tutor_lektion_stand") {
+        return {
+          plan: "P-2202",
+          ablauf: "lektion",
+          fertig: false,
+          schritte: [
+            { titel: "Kapitel 1 · Brewster", stand: "aktuell", teile: [], kacheln: [], weg: { quelle: { pdf: "Optik/Brewster.pdf", seite: 7, abschnitt: "Brewster-Winkel" } } },
+            { titel: "Kapitel 2 · Fresnel", stand: "offen", teile: [], kacheln: [], weg: { quelle: { pdf: "Optik/Brewster.pdf", seite: 11, abschnitt: "Fresnel" } } },
+          ],
+        };
+      }
+      if (befehl === "brett_lesen") {
+        return { id: "B-LEK-2202", titel: "Brewster", elemente: [], fremde: [], verbindungen: [], gemeldet: [], schritte: [] };
+      }
+      if (befehl === "brett_verlauf") return [];
+      if (befehl === "wb_protokoll") return null;
+      return alt ? alt(befehl, args as never) : null;
+    });
+    try {
+      // Stale global PDF left over from a prior lesson.
+      await act(async () => {
+        pdfLeiste.merke("Alt-Mechanik/Fremd.pdf", 99);
+        tutorBrett.setze({ art: "brett", brett: "B-LEK-2202", titel: "Brewster" }, { ablauf: "lektion" });
+        await plan.lies("B-LEK-2202");
+        strukturBus.oeffne("lektion", { brettId: "B-LEK-2202", titel: "Brewster", kapitelIdx: 0 });
+      });
+      await act(() =>
+        vi.waitFor(() => {
+          const btn = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
+            b.textContent?.includes("Skript S. 7"),
+          );
+          expect(btn).toBeTruthy();
+        }),
+      );
+
+      // Clicking Skript opens the current lesson's chapter PDF (page 7), never the stale foreign PDF (page 99).
+      const skriptBtn = () =>
+        [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
+          b.textContent?.includes("Skript"),
+        )!;
+      await act(async () => skriptBtn().click());
+      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
+      expect(pdfLeiste.zustand()).toMatchObject({
+        offen: true,
+        pdf: { datei: "Optik/Brewster.pdf", seite: 7 },
+      });
+
+      // Escape cleanly closes the PDF overlay in lessons.
+      await act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(pdfLeiste.zustand().offen).toBe(false);
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+
+      // Re-open PDF overlay, then switch to column 2 -> overlay closes instead of sticking and button updates to S. 11.
+      await act(async () => skriptBtn().click());
+      expect(pdfLeiste.zustand().offen).toBe(true);
+      const tab2 = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-spalten-leiste button")][1]!;
+      await act(async () => tab2.click());
+      expect(pdfLeiste.zustand().offen).toBe(false);
+      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
+      expect(skriptBtn().textContent).toContain("Skript S. 11");
+
+      // Clicking Skript on column 2 opens page 11 of the current lesson's PDF.
+      await act(async () => skriptBtn().click());
+      expect(pdfLeiste.zustand()).toMatchObject({
+        offen: true,
+        pdf: { datei: "Optik/Brewster.pdf", seite: 11 },
+      });
+    } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      await act(async () => {
+        plan.leere();
+        pdfLeiste.leere();
+        strukturBus.schliesse();
+        tutorBrett.setze(null);
+      });
+    }
+  });
 });

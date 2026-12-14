@@ -273,6 +273,27 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     if (!danebenRef.current || rechts?.art === "tafel" || rechts?.art === "pdf") setStelle(null);
   }
 
+  /** True while a structured lesson is active or starting (even before TutorSeite/PdfLeiste mounts, #2204). */
+  function istLektionAktiv(): boolean {
+    if (strukturBus.stand().modus === "lektion" || tutorBrett.meta()?.ablauf === "lektion") return true;
+    const brett = tutorBrett.zustand()?.brett ?? null;
+    return Boolean(brett && plan.stand(brett)?.ablauf === "lektion");
+  }
+
+  /** Closes any legacy stage PDF panel (Nebeneinander or single), optionally remembering it in PdfLeiste (#2204). */
+  function schliesseBuehnePdf(merke: boolean) {
+    const rechts = stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
+    if (rechts?.art === "pdf") {
+      if (merke) pdfLeiste.merke(rechts.datei, rechts.seite, rechts.markiere);
+      setStelle(null);
+    }
+    const linksEintrag = linksStelleRef.current ? verlaufRef.current[linksStelleRef.current.pos] : null;
+    if (linksEintrag?.art === "pdf") {
+      if (merke) pdfLeiste.merke(linksEintrag.datei, linksEintrag.seite, linksEintrag.markiere);
+      setLinksStelle(null);
+    }
+  }
+
   /** A PDF he sees on either side of the window, the one beside which a tafel stands (0.8.12, L7). */
   function pdfOffen(): boolean {
     return verlaufRef.current[stelleRef.current?.pos ?? -1]?.art === "pdf" || linksSichtbarRef.current?.art === "pdf";
@@ -337,7 +358,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     // it needs no question, however much he clicked in the PDF beside it (0.8.12, Splitscreen).
     const gezeigtHier = seite === "links" ? linksSichtbarRef.current : stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
     const tafelErsetzt = g.art === "tafel" && gezeigtHier?.art === "tafel";
-    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && pdfLeiste.da() && (strukturAktiv || seite !== "links"));
+    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && (istLektionAktiv() || (pdfLeiste.da() && (strukturAktiv || seite !== "links"))));
     // Only the newest of a side waits; the others are in the history.
     if ((!sofort && istBeschaeftigt()) || verliert(g)) {
       const w = { ...wartetRef.current, [seite]: { pos, seit: new Date().toISOString() }, hinweis: undefined };
@@ -393,6 +414,15 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       aus?.();
     };
   }, [api]);
+
+  // Entering a structured lesson must close any legacy stage PDF panel so the lesson keeps full width (#2204).
+  useEffect(() => {
+    const pruefe = () => {
+      if (strukturBus.stand().modus === "lektion") schliesseBuehnePdf(true);
+    };
+    pruefe();
+    return strukturBus.abonniere(pruefe);
+  }, []);
 
   // Chapter switches in StrukturArbeitsflaeche sync the page of an already-open Nebeneinander PDF (#1898).
   useEffect(() => {
@@ -559,20 +589,29 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
       sitzungswahl.setze(null);
       navRef.current.geheZu("tutor");
-      // Already on "Tutor" the view does not change, so the window would stay over the board.
+      // Already on "Tutor" the view does not change, so the window would stay over the board;
+      // a legacy Nebeneinander PDF panel must also close and hand over to PdfLeiste (#2204).
+      schliesseBuehnePdf(true);
       if (!geteiltRef.current) setStelle(null);
       // shortcut: during a guided session the page "Tutor" is not mounted, so the board is not
       // reported and the core resends it on every brett_lege; decide when the session shows boards.
       return;
     }
-    // In StrukturArbeitsflaeche `zeige_pdf` routes into the PdfLeiste sidebar instead of the legacy center stage window (#1953).
-    // During an active lesson, never ambush-open a closed PDF sidebar (LV2023): remember the target page for on-demand opening.
-    if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
-      if (strukturBus.stand().modus === "lektion" && !pdfLeiste.zustand().offen) {
-        pdfLeiste.merke(g.datei, g.seite, g.markiere);
-      } else {
+    // During an active or starting lesson, never open the legacy stage PDF panel (even before PdfLeiste mounts, #2204).
+    if (g.art === "pdf" && istLektionAktiv()) {
+      if (pdfLeiste.da() && pdfLeiste.zustand().offen) {
         pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      } else {
+        pdfLeiste.merke(g.datei, g.seite, g.markiere);
       }
+      schliesseBuehnePdf(false);
+      if (!geteiltRef.current) setStelle(null);
+      return;
+    }
+    // In StrukturArbeitsflaeche `zeige_pdf` routes into the PdfLeiste sidebar instead of the legacy center stage window (#1953).
+    if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
+      pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
+      schliesseBuehnePdf(false);
       if (!geteiltRef.current) setStelle(null);
       return;
     }
