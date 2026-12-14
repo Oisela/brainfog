@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VaultSummary } from "../api";
+import { Dialog } from "../design/Dialog";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { offeneKarte, tauriFreiApi } from "../tutor/frei/api";
 import { VaultContext } from "../vault";
@@ -772,5 +773,36 @@ describe("Offene Karte für den Tutor (#1716)", () => {
     await taste("3");
     await act(async () => {});
     expect(offeneKarte()).toBeNull();
+  });
+});
+
+describe("Spoiler- und Dialog-Schutz (GR4-04)", () => {
+  it("kippt eine Eintippen-Karte nicht per Leertaste ohne Kern-Prüfung auf", async () => {
+    const tippKarte = { ...SCHNELL, id: "K-TIPP", eintippen: true };
+    const a = api(runde([tippKarte]));
+    await zeige(<Wiederholen api={a} />);
+
+    // Fokus aus dem Eingabefeld nehmen, dann Leertaste drücken: Antwort darf nicht aufgehen.
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    await taste(" ");
+    expect(a.eintippen).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('input[aria-label="Deine Antwort"]')).not.toBeNull();
+    expect(wurzel.textContent).not.toContain("Wusste ich nicht");
+  });
+
+  it("ignoriert globale Tasten, solange ein Dialog (obersterDialog) offen ist", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(
+      <>
+        <Wiederholen api={a} />
+        <Dialog label="Test-Dialog" onSchliessen={() => {}}>
+          <p>Offener Dialog</p>
+        </Dialog>
+      </>,
+    );
+
+    await taste(" ");
+    expect(wurzel.textContent).not.toContain("Wusste ich nicht");
+    expect(offeneKarte()?.aufgedeckt).toBe(false);
   });
 });

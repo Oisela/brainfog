@@ -619,3 +619,32 @@ fn the_step_of_the_board_comes_only_beside_that_board() {
     };
     assert_eq!(bei(tafel, beispiel), None);
 }
+
+#[test]
+fn laufend_clears_eingaben_when_lesson_is_withheld() {
+    let (_d, v) = beispiel();
+    let pruefung = Id::new();
+    let p_dir = v.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&p_dir).unwrap();
+    std::fs::write(
+        p_dir.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  lektionen:\n  - {LEKTION}\n---\n"
+        ),
+    )
+    .unwrap();
+    schreibe(
+        &v,
+        &[
+            json!({"art": "start", "lektion": LEKTION, "modus": "lern"}),
+            json!({"art": "versuch", "schritt": "s-eins", "text": "geheimer Ansatz"}),
+        ],
+    );
+    let l = laufend(&v, jetzt()).unwrap().unwrap();
+    assert_eq!(l.lektion.titel, None);
+    assert!(l.thema.is_none());
+    assert!(
+        l.eingaben.is_empty(),
+        "withheld lesson must not leak eingaben"
+    );
+}

@@ -662,9 +662,19 @@ pub fn ziel(vault: &Vault, fach: &str, nr: &str) -> Result<Ziel> {
         .ok_or_else(|| abgelehnt("Dieser Abschnitt hat keinen Link."))?;
     match link_lesen(&link) {
         Some(Link::Web(adresse)) => Ok(Ziel::Web(adresse)),
-        Some(Link::Datei(rel)) => datei_finden(vault, &rel)?
-            .map(Ziel::Datei)
-            .ok_or_else(|| abgelehnt(format!("{rel} liegt nicht auf diesem Gerät."))),
+        Some(Link::Datei(rel)) => {
+            if crate::steuerung::pdf_verdeckt(
+                &crate::steuerung::zurueckgehaltene_pdfs(vault)?,
+                &rel,
+            ) {
+                return Err(abgelehnt(
+                    "Dieses PDF gehört zu einer zurückgehaltenen Prüfung.",
+                ));
+            }
+            datei_finden(vault, &rel)?
+                .map(Ziel::Datei)
+                .ok_or_else(|| abgelehnt(format!("{rel} liegt nicht auf diesem Gerät.")))
+        }
         None => Err(abgelehnt("Dieser Link lässt sich nicht öffnen.")),
     }
 }
