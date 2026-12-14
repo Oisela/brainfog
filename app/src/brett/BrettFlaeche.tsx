@@ -690,7 +690,7 @@ export function BrettFlaeche({
     setHinweis(null);
     // Against the state before it: "Rückgängig" takes back exactly this.
     const zurueck = gegenteil(ev, stand, neueId);
-    aendern(ev).then(
+    Promise.resolve(aendern(ev)).then(
       () => {
         werkzeug.merke(stand.id, zurueck);
         danach?.();
