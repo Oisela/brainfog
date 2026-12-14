@@ -175,31 +175,13 @@ impl Drop for Offen<'_> {
     }
 }
 
-/// Splits an aborted call's estimated input tokens into cached prefix (`tokens_cache_lesen`) and
-/// uncached tail (`tokens_ein`) when prompt caching is active (tool-bearing calls), so aborting a
-/// stream with a warm cache prefix never books a full uncached phantom charge (#2028).
-fn abbruch_verbrauch(bitte: &Bitte, geschaetzt: u64) -> Verbrauch {
-    if bitte.werkzeuge.is_empty() {
-        return Verbrauch {
-            tokens_ein: geschaetzt,
-            ..Verbrauch::default()
-        };
-    }
-    let ansicht = bitte
-        .system
-        .find(lern_core::skills::ANSICHT_KOPF)
-        .map_or("", |i| &bitte.system[i..]);
-    let letzte = bitte.nachrichten.last().cloned().into_iter().collect();
-    let neu = schaetze_anfrage(&anfrage_aus(&Bitte {
-        system: ansicht.to_string(),
-        nachrichten: letzte,
-        werkzeuge: Vec::new(),
-        wahl: Wahl::Keine,
-    }))
-    .min(geschaetzt);
-    let gecacht = geschaetzt.saturating_sub(neu);
+/// Splits an aborted call's estimated input tokens into a proven warm cached prefix
+/// (`tokens_cache_lesen`) and uncached tail (`tokens_ein`). Without a proven warm prefix
+/// (`warmer_praefix == 0`), books the full conservative uncached estimate (#2028).
+fn abbruch_verbrauch(geschaetzt: u64, warmer_praefix: u64) -> Verbrauch {
+    let gecacht = warmer_praefix.min(geschaetzt);
     Verbrauch {
-        tokens_ein: neu,
+        tokens_ein: geschaetzt.saturating_sub(gecacht),
         tokens_cache_lesen: (gecacht > 0).then_some(gecacht),
         ..Verbrauch::default()
     }
@@ -215,6 +197,26 @@ pub async fn bezahlt<A: Anbieter>(
     version: u32,
     sitzung: Option<Id>,
     bitte: &Bitte,
+    text: &mut (dyn FnMut(&str) + Send),
+    warnungen: &mut Vec<String>,
+) -> Result<(Zug, f64), TutorFehler> {
+    bezahlt_mit_praefix(
+        anbieter, vault, zweck, version, sitzung, bitte, 0, text, warnungen,
+    )
+    .await
+}
+
+/// Like [`bezahlt`], with `warmer_praefix` tokens proven cached by an earlier round of the same
+/// turn so an aborted follow-up round does not book a full uncached phantom charge (#2028).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn bezahlt_mit_praefix<A: Anbieter>(
+    anbieter: &A,
+    vault: &Vault,
+    zweck: &str,
+    version: u32,
+    sitzung: Option<Id>,
+    bitte: &Bitte,
+    warmer_praefix: u64,
     text: &mut (dyn FnMut(&str) + Send),
     warnungen: &mut Vec<String>,
 ) -> Result<(Zug, f64), TutorFehler> {
@@ -244,7 +246,10 @@ pub async fn bezahlt<A: Anbieter>(
     let mut offen = Offen {
         vault,
         reserviert: Some(reserviert),
-        aufruf: aufruf(modell.clone(), abbruch_verbrauch(bitte, geschaetzt)),
+        aufruf: aufruf(
+            modell.clone(),
+            abbruch_verbrauch(geschaetzt, warmer_praefix),
+        ),
         gestreamt: 0,
     };
     let mut zaehlen = |t: &str| {
@@ -458,8 +463,7 @@ mod tests {
         v.set_device("pc").unwrap();
         let mut warnungen = Vec::new();
         let mut out = String::new();
-        let mut b = bitte(Wahl::Auto);
-        b.werkzeuge.clear();
+        let b = bitte(Wahl::Auto);
         let mut zeigen = |s: &str| out.push_str(s);
         let lauf = bezahlt(
             &Haengt,
@@ -517,32 +521,59 @@ mod tests {
         }
     }
 
-    /// #2028: aborting a stream with a warm cache prefix must not book a 65k uncached phantom charge.
+    /// #2028: aborting with a cold cache (even with tools) books the full conservative uncached
+    /// estimate; aborting with a proven warm cache prefix splits into cached read + uncached tail.
     #[tokio::test]
-    async fn aborted_stream_with_warm_cache_prefix_does_not_book_full_uncached_estimate() {
+    async fn aborted_stream_only_credits_proven_warm_cache_prefix() {
+        // Cold cache (warmer_praefix == 0, with tools): full 65k uncached estimate.
+        let dir_kalt = tempfile::tempdir().unwrap();
+        let v_kalt = Vault::init(dir_kalt.path()).unwrap();
+        v_kalt.set_device("pc").unwrap();
+        let mut warnungen = Vec::new();
+        let mut out = String::new();
+        let b = bitte(Wahl::Auto);
+        let mut zeigen = |s: &str| out.push_str(s);
+        let lauf = bezahlt(
+            &HaengtWarm,
+            &v_kalt,
+            "frei",
+            1,
+            None,
+            &b,
+            &mut zeigen,
+            &mut warnungen,
+        );
+        tokio::select! {
+            biased;
+            _ = lauf => unreachable!("it never ends"),
+            () = tokio::task::yield_now() => {}
+        }
+        let events_kalt = lern_core::log::read_all(&v_kalt.path("ausgaben"))
+            .unwrap()
+            .events;
+        let fertig_kalt = events_kalt
+            .iter()
+            .rev()
+            .find(|e| e.get("zustand").and_then(Value::as_str) == Some("fertig"))
+            .expect("aborted cold call writes closing expense event");
+        assert_eq!(fertig_kalt["tokens_ein"].as_u64(), Some(65_000));
+        assert!(fertig_kalt.get("tokens_cache_lesen").is_none());
+
+        // Proven warm prefix (e.g. round 2 after provider reported 64k cached in round 1).
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("pc").unwrap();
         let mut warnungen = Vec::new();
         let mut out = String::new();
-        let mut b = bitte(Wahl::Auto);
-        b.system = format!(
-            "Feste Regeln{}Offenes Brett: Gauß, Schritt 3",
-            lern_core::skills::ANSICHT_KOPF
-        );
-        b.nachrichten = vec![
-            Nachricht::nutzer("Alte Frage"),
-            Nachricht::modell("Alte Antwort"),
-            Nachricht::nutzer("Neue kurze Frage"),
-        ];
         let mut zeigen = |s: &str| out.push_str(s);
-        let lauf = bezahlt(
+        let lauf = bezahlt_mit_praefix(
             &HaengtWarm,
             &v,
             "frei",
             1,
             None,
             &b,
+            64_000,
             &mut zeigen,
             &mut warnungen,
         );
@@ -560,14 +591,8 @@ mod tests {
             .rev()
             .find(|e| e.get("zustand").and_then(Value::as_str) == Some("fertig"))
             .expect("aborted call writes closing expense event");
-        let ein = fertig["tokens_ein"].as_u64().unwrap();
-        let cache = fertig
-            .get("tokens_cache_lesen")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        assert!(cache > 60_000, "expected cached prefix > 60k, got {cache}");
-        assert!(ein < 1_000, "expected small uncached tail, got {ein}");
-        assert_eq!(ein + cache, 65_000);
+        assert_eq!(fertig["tokens_cache_lesen"].as_u64(), Some(64_000));
+        assert_eq!(fertig["tokens_ein"].as_u64(), Some(1_000));
 
         let voll_uncached = Verbrauch {
             tokens_ein: 65_000,

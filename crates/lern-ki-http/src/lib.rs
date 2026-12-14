@@ -337,9 +337,8 @@ impl Client {
             // A turn with tools sends the same tools and rules with every round and every
             // question, and each round the conversation before it again: a read from the cache
             // costs a tenth or less (15. 11.: 28 000 tokens of input per call). The
-            // prefix is tools, then system, then messages. Keeping only the fixed part in
-            // `system` and appending the changing view (`ansicht`) to the latest user message
-            // keeps `tools + system + prior messages` byte-identical in the prompt cache (#2028).
+            // prefix is tools, then system, then messages; where the learner is changes with
+            // every question, so it sits behind the mark on system.
             let ephemeral = json!({"type": "ephemeral"});
             let fest = anfrage
                 .system
@@ -351,12 +350,7 @@ impl Client {
                 let mut system =
                     vec![json!({"type": "text", "text": fest, "cache_control": ephemeral})];
                 if !ansicht.trim().is_empty() {
-                    let angehaengt = b["messages"]
-                        .as_array_mut()
-                        .is_some_and(|m| haenge_ansicht_an(m, ansicht));
-                    if !angehaengt {
-                        system.push(json!({"type": "text", "text": ansicht}));
-                    }
+                    system.push(json!({"type": "text", "text": ansicht}));
                 }
                 b["system"] = system.into();
             }
@@ -400,32 +394,6 @@ impl Client {
                 Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
             }
         }
-    }
-}
-
-/// Appends the changing view (`ansicht`) as a text block to the newest `user` message so
-/// `tools + system + prior messages` stay byte-identical in the prompt cache (#2028).
-fn haenge_ansicht_an(messages: &mut [Value], ansicht: &str) -> bool {
-    let Some(letzte) = messages.iter_mut().rev().find(|m| m["role"] == "user") else {
-        return false;
-    };
-    let block = json!({"type": "text", "text": ansicht});
-    match &mut letzte["content"] {
-        Value::Array(bloecke) => {
-            bloecke.push(block);
-            true
-        }
-        Value::String(s) => {
-            let bisher = std::mem::take(s);
-            let mut bloecke = Vec::with_capacity(2);
-            if !bisher.is_empty() {
-                bloecke.push(json!({"type": "text", "text": bisher}));
-            }
-            bloecke.push(block);
-            letzte["content"] = Value::Array(bloecke);
-            true
-        }
-        _ => false,
     }
 }
 

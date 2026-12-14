@@ -14,7 +14,7 @@ use lern_core::Vault;
 use serde::Serialize;
 use std::time::Instant;
 
-use crate::anbieter::{bezahlt, Anbieter};
+use crate::anbieter::{bezahlt_mit_praefix, Anbieter};
 use crate::gefuehrt::budget_stopp;
 use crate::{Austausch, TutorFehler};
 
@@ -300,8 +300,18 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 daten: b.daten.clone(),
             });
         }
+        // #2028: attach the changing view once to this turn's question message instead of
+        // `system`, so `tools + system` stay stable across turns and every message stays
+        // byte-identical across tool rounds within the turn.
+        if !kontext.trim().is_empty() {
+            letzte.teile.push(Teil::Text(format!(
+                "{}{}",
+                skills::ANSICHT_KOPF.trim_start(),
+                datenblock("ansicht", kontext.trim())
+            )));
+        }
     }
-    let mut system = skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault));
+    let mut system = skills::system_text_mit(wahl, "", &skills::gemerkt(vault));
     system.push_str(&redemenge::abschnitt_jetzt(vault));
     if !verlauf.is_empty() {
         system.push_str(VERLAUF_HINWEIS);
@@ -333,9 +343,15 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         .flatten();
     let beginn = Instant::now();
     let mut runden = Vec::new();
+    let mut warmer_praefix: u64 = 0;
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
-        bitte.werkzeuge = kasten.werkzeuge();
+        // Changed tools invalidate the prompt cache prefix.
+        let neue_werkzeuge = kasten.werkzeuge();
+        if neue_werkzeuge != bitte.werkzeuge {
+            warmer_praefix = 0;
+        }
+        bitte.werkzeuge = neue_werkzeuge;
         bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
             Wahl::Keine
         } else {
@@ -357,13 +373,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(&d);
         };
         let start = Instant::now();
-        let antwort = bezahlt(
+        let antwort = bezahlt_mit_praefix(
             anbieter,
             vault,
             "frei",
             version,
             None,
             &bitte,
+            warmer_praefix,
             &mut stueck,
             &mut warnungen,
         )
@@ -381,6 +398,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         };
         kosten_usd += k;
         let v = zug.verbrauch;
+        warmer_praefix = v.tokens_cache_lesen.unwrap_or(0) + v.tokens_cache_schreiben.unwrap_or(0);
         runden.push(Rundenzeit {
             start_ms: ms(beginn, start),
             ende_ms: ms(beginn, Instant::now()),
@@ -489,7 +507,11 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 "Kein Text nach Werkzeugrunden ({vor_grund}); fordere Plan ohne Werkzeuge nach."
             ),
         );
-        bitte.werkzeuge = kasten.werkzeuge();
+        let neue_werkzeuge = kasten.werkzeuge();
+        if neue_werkzeuge != bitte.werkzeuge {
+            warmer_praefix = 0;
+        }
+        bitte.werkzeuge = neue_werkzeuge;
         bitte.wahl = Wahl::Keine;
         plan_nachfrage_anhaengen(&mut bitte.nachrichten);
         let mut stueck = |d: &str| {
@@ -497,13 +519,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(d);
         };
         let start = Instant::now();
-        match bezahlt(
+        match bezahlt_mit_praefix(
             anbieter,
             vault,
             "frei",
             version,
             None,
             &bitte,
+            warmer_praefix,
             &mut stueck,
             &mut warnungen,
         )
