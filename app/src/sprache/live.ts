@@ -431,9 +431,9 @@ export function neuerLive(
       chat.setze({ stimme: "hoert" });
       try {
         await api.start(regeln, melde, weg);
-        // If aus() ran while api.start() was pending, close the backend stream immediately.
+        // If aus() ran while api.start() was pending, close the backend stream unless a newer session is active.
         if (mein !== lauf || !z.an) {
-          await api.stopp().catch(() => {});
+          if (!z.an) await api.stopp().catch(() => {});
           return;
         }
         if (chain && quittungAn()) void api.vorbereiten?.(QUITTUNGEN).catch(() => {});

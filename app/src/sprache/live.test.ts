@@ -242,6 +242,32 @@ describe("the live mode", () => {
     });
   });
 
+  it("does not stop a newer active session when an older pending start() resolves late", async () => {
+    let loeseStart1!: () => void;
+    let aufruf = 0;
+    const api = Object.assign(attrappe(), {
+      start: vi.fn(() => {
+        aufruf++;
+        if (aufruf === 1) return new Promise<void>((r) => (loeseStart1 = r));
+        return Promise.resolve();
+      }),
+    });
+    const live = neuerLive(api, () => true);
+
+    const start1 = live.ein();
+    await live.aus();
+    expect(api.stopp).toHaveBeenCalledTimes(1);
+
+    await live.ein();
+    expect(live.zustand().an).toBe(true);
+
+    loeseStart1();
+    await start1;
+
+    expect(live.zustand().an).toBe(true);
+    expect(api.stopp).toHaveBeenCalledTimes(1);
+  });
+
   it("streams live partial text while speaking and shows a fallback notice", async () => {
     const api = attrappe();
     const live = neuerLive(api, () => true);
