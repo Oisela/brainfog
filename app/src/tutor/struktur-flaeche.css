@@ -372,6 +372,7 @@
 }
 
 .sf-lektion-buehne {
+  position: relative;
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
@@ -399,14 +400,20 @@
 }
 
 .sf-kachel-rail {
-  flex: none;
-  width: 18px;
+  position: absolute;
+  top: 50%;
+  right: var(--s2);
+  transform: translateY(-50%);
+  z-index: var(--z-leiste);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: var(--s1) 0;
-  background: transparent;
+  padding: var(--s2) var(--s1);
+  border-radius: var(--r-rund);
+  border: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+  background: color-mix(in srgb, var(--sheet) 82%, transparent);
+  backdrop-filter: blur(4px);
 }
 
 .sf-kachel-rail-punkte {
