@@ -1,5 +1,5 @@
 import type { Bruecke } from "../applet/bruecke";
-import type { Meta } from "../applet/protokoll";
+import { MAX_WERTE, type Meta } from "../applet/protokoll";
 import type { AppletStand } from "../../../typen/AppletStand";
 
 /**
@@ -21,9 +21,18 @@ export interface LaufendesApplet {
 }
 
 const laufend = new Set<LaufendesApplet>();
+const VERBOTENE_SCHLUESSEL = new Set(["__proto__", "constructor", "prototype"]);
 
 function nurAus<T>(werte: Record<string, number>, erlaubt: Record<string, T>): Record<string, number> {
   return Object.fromEntries(Object.entries(werte).filter(([n]) => Object.hasOwn(erlaubt, n)));
+}
+
+function sichereWerte(werte: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(werte)
+      .filter(([n, w]) => !VERBOTENE_SCHLUESSEL.has(n) && typeof w === "number" && Number.isFinite(w))
+      .slice(0, MAX_WERTE),
+  );
 }
 
 /** Registers a running frame and listens to its bridge; returns the function that removes it. */
@@ -33,7 +42,7 @@ export function anmelden(el: HTMLElement, meta: Meta, bruecke: Bruecke, verdeckt
   // The bridge checked source and shape; only names of the applet's own meta.json count.
   const aus = bruecke.abonniere((n) => {
     // A tafel has no parameters in its meta: its sliders (`Erklaer.regler`) report under their own names (AP1).
-    if (n.typ === "stand") a.werte = tafel ? n.werte : nurAus(n.werte, meta.parameter);
+    if (n.typ === "stand") a.werte = tafel ? sichereWerte(n.werte) : nurAus(n.werte, meta.parameter);
     else if (n.typ === "wert" && Object.hasOwn(meta.messgroessen, n.name)) a.messwerte = { ...a.messwerte, [n.name]: n.wert };
     else return;
     a.t = new Date().toISOString();

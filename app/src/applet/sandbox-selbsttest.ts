@@ -44,6 +44,8 @@ export interface Nachweis {
   rahmen_roh: SondenBericht | null;
   /** The same probe in the hardened tafel frame (`tafel.html`, RG-TAFEL). */
   tafel: SondenBericht | null;
+  /** The same probe in the hardened live HTML tile frame (`kachel.html`, #1918). */
+  kachel: SondenBericht | null;
   /** The same probe in the main window: the counter-check that it detects Tauri at all. */
   hauptfenster: SondenBericht | null;
   /** Real tafeln through the stage and the whiteboard tile into the frame (0.7, Z6-T). */
@@ -196,13 +198,75 @@ export async function sammleNachweis(
   );
   if (tafelHinweis) hinweise.push(`Tafel: ${tafelHinweis}`);
 
+  const { rahmen: kachel, hinweis: kachelHinweis } = await pruefeKachelFrame(fristMs).catch((e: unknown) => ({
+    rahmen: null,
+    hinweis: String(e),
+  }));
+  if (kachelHinweis) hinweise.push(`Kachel: ${kachelHinweis}`);
+
   const tafeln = await pruefeTafelWege().catch((e: unknown) => {
     hinweise.push(`Tafel-Wege: ${String(e)}`);
     return [];
   });
 
   await new Promise((r) => setTimeout(r, nachlaufMs));
-  return { rahmen, rahmen_roh: roh.rahmen, tafel, hauptfenster, tafeln, hinweis: hinweise.length ? hinweise.join("; ") : null };
+  return { rahmen, rahmen_roh: roh.rahmen, tafel, kachel, hauptfenster, tafeln, hinweis: hinweise.length ? hinweise.join("; ") : null };
+}
+
+/** Loads `sonde.js` as inline tile script inside `/applet/kachel.html` to verify hardening & CSP (#1918). */
+async function pruefeKachelFrame(fristMs: number): Promise<Pick<Nachweis, "rahmen" | "hinweis">> {
+  const res = await fetch(new URL(sandboxSonde.codeUrl, document.baseURI).href);
+  if (!res.ok) return { rahmen: null, hinweis: `sonde.js HTTP ${res.status}` };
+  const sondeCode = (await res.text()).replace(/<\/script/gi, "<\\/script");
+
+  return new Promise((resolve) => {
+    const iframe = document.createElement("iframe");
+    iframe.sandbox.add("allow-scripts");
+    iframe.style.display = "none";
+    iframe.src = new URL("applet/kachel.html", document.baseURI).href;
+    let bereit = false;
+    let erledigt = false;
+
+    const fertig = (r: Pick<Nachweis, "rahmen" | "hinweis">) => {
+      if (erledigt) return;
+      erledigt = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", beiNachricht);
+      iframe.remove();
+      resolve(r);
+    };
+
+    const beiNachricht = (e: MessageEvent) => {
+      if (!iframe.contentWindow || e.source !== iframe.contentWindow) return;
+      const d = e.data as Record<string, unknown> | null;
+      if (!d || typeof d !== "object") return;
+      if (d.typ === "kachel-bereit" && !bereit) {
+        bereit = true;
+        iframe.contentWindow.postMessage({ typ: "kachel-html", html: `<script>${sondeCode}</script>`, autoHoehe: false }, "*");
+        setTimeout(() => {
+          iframe.contentWindow?.postMessage({ protokoll: 1, typ: "init", stufe: "C", farbschema: "dunkel", sprache: "de" }, "*");
+        }, 50);
+        return;
+      }
+      if (d.protokoll === 1 && d.typ === "ereignis" && d.name === "sandbox-sonde") {
+        const rahmen = parseSondenBericht(d.daten);
+        fertig(rahmen ? { rahmen, hinweis: null } : { rahmen: null, hinweis: "Bericht der Kachel-Sonde unlesbar" });
+      }
+    };
+
+    const timer = setTimeout(() => {
+      const s = fristMs / 1000;
+      fertig({
+        rahmen: null,
+        hinweis: bereit
+          ? `kachel-bereit kam, aber kein Bericht der Sonde in ${s} s`
+          : `kein kachel-bereit in ${s} s`,
+      });
+    }, fristMs);
+
+    window.addEventListener("message", beiNachricht);
+    document.body.appendChild(iframe);
+  });
 }
 
 /** Collects the evidence and hands it to the shell, which writes the verdict and exits. */
@@ -211,7 +275,7 @@ export async function fuehreSandboxSelbsttestAus(): Promise<void> {
   try {
     nachweis = await sammleNachweis();
   } catch (e) {
-    nachweis = { rahmen: null, rahmen_roh: null, tafel: null, hauptfenster: null, tafeln: [], hinweis: `Fehler im Selbsttest: ${String(e)}` };
+    nachweis = { rahmen: null, rahmen_roh: null, tafel: null, kachel: null, hauptfenster: null, tafeln: [], hinweis: `Fehler im Selbsttest: ${String(e)}` };
   }
   await meldeNachweis(nachweis);
 }
@@ -233,7 +297,7 @@ export async function meldeNachweis(nachweis: Nachweis, sende: Sende = sendeAnHu
       .filter(Boolean)
       .join("; ");
     try {
-      await sende({ rahmen: null, rahmen_roh: null, tafel: null, hauptfenster: null, tafeln: [], hinweis });
+      await sende({ rahmen: null, rahmen_roh: null, tafel: null, kachel: null, hauptfenster: null, tafeln: [], hinweis });
     } catch (e2) {
       // Nothing left to tell the shell; its watchdog ends the run with exit code 2.
       console.error("selbsttest_melden auch ohne Bericht fehlgeschlagen:", e2);

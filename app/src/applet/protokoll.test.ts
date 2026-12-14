@@ -164,5 +164,8 @@ describe("Erklärkachel (0.8.9, H2)", () => {
     expect(p({ typ: "probe", nr: 1, schritt: 1, befunde: Array(201).fill("x") })).toBeNull();
     expect(p({ typ: "probe_ende", nr: 1, schritte: 1, teile: ["__proto__"], regler: [] })).toBeNull();
     expect(p({ typ: "probe_ende", nr: 1, schritte: 1.5, teile: [], regler: [] })).toBeNull();
+    expect(p({ typ: "wert", name: "x".repeat(2001), wert: 1 })).toBeNull();
+    expect(p({ typ: "ereignis", name: "x".repeat(2001) })).toBeNull();
+    expect(p({ typ: "ereignis", name: "gross", daten: { blob: "a".repeat(70_000) } })).toBeNull();
   });
 });

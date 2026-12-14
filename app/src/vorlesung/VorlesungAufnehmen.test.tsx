@@ -35,7 +35,7 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     const start = vi.spyOn(vorlesungAufnahme, "start").mockResolvedValue();
     await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" />));
     await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
-    expect(q('[data-testid="vorlesung-einverstaendnis"]')!.textContent).toBe("Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung Uni Wien, § 6 Abs. 2).");
+    expect(q('[data-testid="vorlesung-einverstaendnis"]')!.textContent).toBe("Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung der Hochschule beachten).");
     expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
     await klick(knopf("Verstanden"));
     expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();

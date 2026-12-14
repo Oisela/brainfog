@@ -118,11 +118,22 @@
     el.textContent = s;
   }
 
+  function findeRegler(name, kind) {
+    var ziel = "regler-" + name;
+    var teile = document.querySelectorAll("[data-teil]");
+    for (var i = 0; i < teile.length; i++) {
+      if (teile[i].getAttribute("data-teil") === ziel) {
+        return teile[i].querySelector(kind);
+      }
+    }
+    return null;
+  }
+
   // Ready-made settings: sets the frame's sliders by name, through their own input event, so the
   // frame reports the new values as if the learner had dragged them.
   function stelle(werte) {
     Object.keys(werte || {}).forEach(function (name) {
-      var input = document.querySelector('[data-teil="regler-' + name + '"] input');
+      var input = findeRegler(name, "input");
       if (!input) return;
       input.value = String(werte[name]);
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -169,7 +180,7 @@
       fn(i);
       // After the frame has written the number.
       Promise.resolve().then(function () {
-        var aus = document.querySelector('[data-teil="regler-' + name + '"] output');
+        var aus = findeRegler(name, "output");
         if (aus) aus.textContent = stufen[i];
       });
     });
