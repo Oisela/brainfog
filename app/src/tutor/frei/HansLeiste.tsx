@@ -360,11 +360,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     proPx: () => (linksRef.current ? -1 : 1),
   });
   useEffect(() => {
-    if (!spalte) return;
+    if (!spalte || belegt) return;
     const ds = document.documentElement;
     ds.style.setProperty("--hans-spalte", `${spaltenBreite}px`);
     return () => void ds.style.removeProperty("--hans-spalte");
-  }, [spalte, spaltenBreite]);
+  }, [spalte, spaltenBreite, belegt]);
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const zahnradId = useId();
   const feld = useRef<HTMLTextAreaElement>(null);
@@ -582,6 +582,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istTextfeld(e.target) && !obersterDialog()) {
         e.preventDefault();
         flushSync(() => {
+          if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
           setEingabe("/");
           setWahl(0);
         });

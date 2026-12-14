@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Frist } from "./api";
 import type { FreiApi } from "../tutor/frei/api";
-import { besondereTage, PlanSeite, wochenName } from "./Plan";
+import { besondereTage, datum, iso, MONATE, MONATE_EN, PlanSeite, wochenName } from "./Plan";
 import { lageText } from "./PlanTutor";
 import type { PlanApi, PlanSeiteDaten, PlanVorschlag, WochenAuslastung } from "./planApi";
 import { FAECHER } from "./testhilfe";
@@ -267,5 +267,17 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(wurzel.textContent).toContain("Noch kein Plan");
     await klick(knopf("Mit dem Tutor planen"));
     expect(wurzel.querySelector('[data-testid="plan-tutor-eingabe"]')).not.toBeNull();
+  });
+
+  it("exposes shared date helpers datum, iso and month names for tag views (#2094)", () => {
+    const d = datum("2026-01-05");
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(0);
+    expect(d.getDate()).toBe(5);
+    expect(iso(d)).toBe("2026-01-05");
+    expect(MONATE).toHaveLength(12);
+    expect(MONATE_EN).toHaveLength(12);
+    expect(MONATE[0]).toBe("Jänner");
+    expect(MONATE_EN[0]).toBe("January");
   });
 });

@@ -10,7 +10,7 @@ import { useNavigation, type Navigation } from "../layout/navigation";
 import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type Frist, type TagApi, type TagesPunkt, type VorschlagPunkt } from "./api";
-import { besondereTage, datum, iso, KURZ, KURZ_EN, plus, wochenName } from "./Plan";
+import { besondereTage, datum, iso, KURZ, KURZ_EN, MONATE, MONATE_EN, plus, wochenName } from "./Plan";
 import { zahl } from "./PlanTutor";
 import { UebungenWiederholen } from "./UebungenWiederholen";
 import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type Woche } from "./planApi";
@@ -21,18 +21,6 @@ import "./home.css";
 // Home, tab "Geplant" (4. 12.): the weeks count more than the day.
 // Left: this week and the weeks after it, per subject every single posten (sheet 2.1, chapter 3 ...);
 // what he picked for today is only marked in it. Right: the deadline calendar and the exams.
-
-const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
-const MONATE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-function isoTag(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function datumAusIso(iso: string): Date {
-  const [j, m, t] = iso.split("-").map(Number);
-  return new Date(j, m - 1, t);
-}
 
 /** "heute", "morgen", "in 3 Tagen"; overdue calmly as "seit gestern", "seit 3 Tagen". */
 export function inTagen(tage: number): string {
@@ -117,7 +105,7 @@ function FristenKalender({
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const monateNamen = sprache === "en" ? MONATE_EN : MONATE;
   const wochentage = sprache === "en" ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-  const start = datumAusIso(lerntag);
+  const start = datum(lerntag);
   const [versatz, setVersatz] = useState(0);
   const radSperre = useRef(0);
   const rahmenRef = useRef<HTMLDivElement>(null);
@@ -125,7 +113,7 @@ function FristenKalender({
   // Jump calendar month when a date in another month is selected (e.g. via "Nächste:" or "+ Frist").
   useEffect(() => {
     if (!auswahlTag) return;
-    const ziel = datumAusIso(auswahlTag);
+    const ziel = datum(auswahlTag);
     const diff = (ziel.getFullYear() - start.getFullYear()) * 12 + (ziel.getMonth() - start.getMonth());
     setVersatz(Math.max(-6, Math.min(24, diff)));
   }, [auswahlTag, lerntag]);
@@ -194,7 +182,7 @@ function FristenKalender({
         ))}
         {Array.from({ length: tageImMonat }, (_, i) => {
           const d = new Date(monat.getFullYear(), monat.getMonth(), i + 1);
-          const tag = isoTag(d);
+          const tag = iso(d);
           const treffer = jeTag.get(tag) ?? [];
           const hatPruefung = treffer.some((f) => f.art === "termin");
           const hatFrist = treffer.some((f) => f.art !== "termin");

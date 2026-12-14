@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -471,5 +472,11 @@ describe("Gehirn", () => {
     expect(ziel.querySelector(".gk text")).toBeNull();
     for (let i = 0; i < 12; i++) await taste("+");
     expect(ziel.querySelector(".gk text")).not.toBeNull();
+  });
+
+  it("uses valid gap token in .gehirn-filter-icon (#2094)", () => {
+    const css = readFileSync("src/gehirn/gehirn.css", "utf8");
+    expect(css).not.toContain("2.var(");
+    expect(css).toMatch(/\.gehirn-filter-icon\s*\{[^}]*gap:\s*var\(--s-fein\);/);
   });
 });
