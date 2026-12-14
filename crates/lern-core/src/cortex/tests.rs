@@ -249,7 +249,7 @@ fn a_held_back_exam_is_neither_proposed_nor_named_to_the_tutor() {
     std::fs::write(
         dir.join("geheim.md"),
         format!(
-            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nart: pruefung\nunberuehrt: true\nquelle: Moodle Klausur 2019.pdf\n---\n",
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nart: pruefung\nunberuehrt: true\nlink: Klausur 2019.pdf\n---\n",
             Id::new()
         ),
     )
@@ -280,6 +280,75 @@ fn a_held_back_exam_is_neither_proposed_nor_named_to_the_tutor() {
         .altpruefungen
         .iter()
         .all(|a| a.datei != geheim));
+}
+
+#[test]
+fn held_back_task_pdf_stays_hidden_and_short_names_do_not_false_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    for rel in [
+        "Optik/geheim_teil.pdf",
+        "Optik/1.pdf",
+        "Optik/kapitel_1.pdf",
+        "Optik/11.pdf",
+        "Optik/a.pdf",
+        "Optik/klausur_a.pdf",
+    ] {
+        let p = drive.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"%PDF").unwrap();
+    }
+    let dv = dateien::einrichten(&v, drive.path()).unwrap().id;
+    dateien::schalter_setzen(&v, dv, "Optik", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v, dv).unwrap();
+
+    let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+    let pr_dir = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&pr_dir).unwrap();
+    let pid = Id::new();
+    std::fs::write(
+        pr_dir.join(format!("{pid}-p.md")),
+        format!(
+            "---\nid: {pid}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2026\nart: pruefung\nunberuehrt: true\nlink: 1.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  link: geheim_teil.pdf#page=2\n- nr: '2'\n  punkte: 10\n  link: klausur_a.pdf\n---\n"
+        ),
+    )
+    .unwrap();
+
+    let d = durchsehen(&v, dv, "Optik").unwrap();
+    let namen: Vec<&str> = d.dateien.iter().map(|f| f.pfad.as_str()).collect();
+    assert!(!namen.contains(&"Optik/geheim_teil.pdf"), "{namen:?}");
+    assert!(!namen.contains(&"Optik/1.pdf"), "{namen:?}");
+    assert!(!namen.contains(&"Optik/klausur_a.pdf"), "{namen:?}");
+    assert!(namen.contains(&"Optik/kapitel_1.pdf"), "{namen:?}");
+    assert!(namen.contains(&"Optik/11.pdf"), "{namen:?}");
+    assert!(namen.contains(&"Optik/a.pdf"), "{namen:?}");
+
+    // Even if stored before the exam was held back, the tutor never sees the task PDF.
+    let geheim_teil = kennung(&v, dv, "Optik/geheim_teil.pdf");
+    let kapitel_1 = kennung(&v, dv, "Optik/kapitel_1.pdf");
+    let mut a = d.angaben;
+    a.altpruefungen.push(Altpruefung {
+        datei: geheim_teil,
+        jahr: Some(2026),
+        von: "gleich".into(),
+        pruefer: None,
+        aufgaben: vec![],
+        anmerkung: None,
+    });
+    a.altpruefungen.push(Altpruefung {
+        datei: kapitel_1,
+        jahr: Some(2025),
+        von: "gleich".into(),
+        pruefer: None,
+        aufgaben: vec![],
+        anmerkung: None,
+    });
+    einrichten(&v, dv, "Optik", a).unwrap();
+    let t = fuer_tutor_nach_name(&v, "Optik").unwrap().unwrap();
+    assert!(!t.contains("geheim_teil.pdf"), "{t}");
+    assert!(t.contains("kapitel_1.pdf"), "{t}");
 }
 
 #[test]
