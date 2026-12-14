@@ -478,6 +478,9 @@ fn sync_jetzt_warten(
         }
     }
     sichere_merge_regel(root)?;
+    if root.join("vault.json").is_file() {
+        crate::feedback::sichere_ignore(&crate::vault::Vault::open(root)?)?;
+    }
     let committet = git.commit_all(nachricht)?;
     let geholt = git.pull()?;
     drop(bruecke);
@@ -1831,6 +1834,92 @@ mod tests {
             ]
         );
         assert!(s.tag_exists("v1.0.0").unwrap());
+    }
+
+    #[test]
+    fn sync_jetzt_enforces_local_bilder_sync_and_size_limits_before_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("remote.git");
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fs::create_dir(&bare).unwrap();
+        git_bare(&bare, &["init", "--bare", "-b", "main"]);
+
+        let va = crate::vault::Vault::init(&a).unwrap();
+        crate::feedback::sichere_ignore(&va).unwrap();
+        git(&a, &["init", "-b", "main"]);
+        git(&a, &["config", "user.name", "a"]);
+        git(&a, &["config", "user.email", "test@example.invalid"]);
+        git(&a, &["config", "commit.gpgsign", "false"]);
+        git(&a, &["config", "core.autocrlf", "false"]);
+        git(&a, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        GitSync::new(&a).commit_all("init").unwrap();
+        git(&a, &["push", "-u", "origin", "main"]);
+
+        git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), b.to_str().unwrap()],
+        );
+        git(&b, &["config", "user.name", "b"]);
+        git(&b, &["config", "user.email", "test@example.invalid"]);
+        git(&b, &["config", "commit.gpgsign", "false"]);
+        git(&b, &["config", "core.autocrlf", "false"]);
+        let vb = crate::vault::Vault::open(&b).unwrap();
+
+        // Device A enables screenshot sync and pushes `.gitignore` without `eingang/feedback/bilder/`.
+        crate::feedback::bilder_sync_setzen(&va, true).unwrap();
+        sync_jetzt(&a, "a enables bilder sync").unwrap();
+
+        // Device B keeps screenshot sync OFF and has a local image.
+        let bilder_b = b.join("eingang/feedback/bilder");
+        fs::create_dir_all(&bilder_b).unwrap();
+        fs::write(bilder_b.join("lokal-b.png"), vec![0u8; 4096]).unwrap();
+
+        // First sync on B pulls A's `.gitignore` (which does not ignore `eingang/feedback/bilder/`).
+        sync_jetzt(&b, "b pull").unwrap();
+        // Second sync on B must enforce B's local OFF switch before `git add -A`.
+        fs::write(b.join("notiz.md"), "hallo\n").unwrap();
+        sync_jetzt(&b, "b sync").unwrap();
+
+        let tracked = GitSync::new(&b)
+            .run(&["ls-files", "eingang/feedback/bilder"])
+            .unwrap()
+            .1;
+        assert!(
+            tracked.trim().is_empty(),
+            "device B with bilder_sync OFF must never commit local images: {tracked}"
+        );
+        assert!(fs::read_to_string(b.join(".gitignore"))
+            .unwrap()
+            .lines()
+            .any(|l| l.trim() == "eingang/feedback/bilder/"));
+
+        // Now both devices enable sync; B has a local >400 KB image and a small image.
+        crate::feedback::bilder_sync_setzen(&vb, true).unwrap();
+        fs::write(
+            bilder_b.join("lokal-gross.png"),
+            vec![0u8; crate::feedback::SCREENSHOT_MAX_BYTES + 1024],
+        )
+        .unwrap();
+        fs::write(bilder_b.join("lokal-klein.png"), vec![0u8; 4096]).unwrap();
+        // Device A pushes `.gitignore` (from A, which does not list B's oversized file).
+        crate::feedback::sichere_ignore(&va).unwrap();
+        sync_jetzt(&a, "a sync").unwrap();
+
+        // B syncs: `sichere_ignore` before commit keeps `lokal-gross.png` out of Git.
+        sync_jetzt(&b, "b sync 2").unwrap();
+        let tracked2 = GitSync::new(&b)
+            .run(&["ls-files", "eingang/feedback/bilder"])
+            .unwrap()
+            .1;
+        assert!(
+            !tracked2.contains("lokal-gross.png"),
+            "oversized >400 KB file on B must not be committed: {tracked2}"
+        );
+        assert!(
+            tracked2.contains("lokal-klein.png"),
+            "small screenshot on B should sync when enabled: {tracked2}"
+        );
     }
 }
 

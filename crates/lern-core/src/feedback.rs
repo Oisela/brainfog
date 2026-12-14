@@ -407,12 +407,21 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     if !hinweise.is_empty() {
         doc.set("screenshot_hinweis", hinweise.join(" "));
     }
-    let (anhaenge, anhang_hinweise) = schreibe_anhaenge(vault, &id, &fb.anhaenge, &mut bilder);
+    let (mut anhaenge, anhang_hinweise) = schreibe_anhaenge(vault, &id, &fb.anhaenge, &mut bilder);
     if !bilder.is_empty() && bilder_sync_an(vault) {
         // Refresh `.gitignore` now that new files are on disk so >400 KB attachments or files
         // exceeding the 10 MB folder cap are excluded before any sync can pick them up.
         if let Err(e) = sichere_ignore(vault) {
-            hinweise.push(format!(".gitignore nicht aktualisiert ({e})."));
+            // Fail closed: remove newly written images so no unignored >400 KB / >10 MB file stays.
+            for bild in bilder.drain(..) {
+                let _ = std::fs::remove_file(bild);
+            }
+            doc.meta.remove("screenshot");
+            doc.meta.remove("screenshot_roh");
+            anhaenge.clear();
+            hinweise.push(format!(
+                "Bilder nicht gespeichert: .gitignore nicht aktualisiert ({e})."
+            ));
             doc.set("screenshot_hinweis", hinweise.join(" "));
         }
     }
@@ -554,6 +563,26 @@ fn entferne_sync_block(alt: &str) -> (String, bool) {
     (text, true)
 }
 
+/// Escapes glob and `.gitignore` metacharacters in a single filename so Git matches it literally.
+fn escape_gitignore_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '\\' | '[' | ']' | '*' | '?' | '#' | '!') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    if out.ends_with(' ') {
+        let trimmed = out.trim_end_matches(' ').len();
+        let spaces = out.len() - trimmed;
+        out.truncate(trimmed);
+        for _ in 0..spaces {
+            out.push_str("\\ ");
+        }
+    }
+    out
+}
+
 /// Lists every file in `eingang/feedback/bilder/` that must stay out of Git even when screenshot
 /// sync is enabled: non-regular entries, files over `SCREENSHOT_MAX_BYTES`, and files that would
 /// push the synced folder total past `BILDER_SYNC_GESAMT_MAX_BYTES`. `*-roh.png` is skipped here
@@ -578,25 +607,30 @@ fn gesperrte_bilder(vault: &Vault) -> Result<Vec<String>> {
     let mut gesamt: u64 = 0;
     let mut gesperrt = Vec::new();
     for (name, pfad) in namen {
+        if name.contains(['\n', '\r']) {
+            // Fail closed: line breaks in a filename could inject arbitrary `.gitignore` rules.
+            return Ok(vec![BILDER_IGNORE.to_string()]);
+        }
         if name.ends_with("-roh.png") {
             continue;
         }
+        let eintrag = || format!("{FOLDER}/{BILDER}/{}", escape_gitignore_name(&name));
         let meta = match std::fs::symlink_metadata(&pfad) {
             Ok(m) => m,
             Err(_) => {
-                gesperrt.push(format!("{FOLDER}/{BILDER}/{name}"));
+                gesperrt.push(eintrag());
                 continue;
             }
         };
         if !meta.file_type().is_file() {
-            gesperrt.push(format!("{FOLDER}/{BILDER}/{name}"));
+            gesperrt.push(eintrag());
             continue;
         }
         let groesse = meta.len();
         if groesse > SCREENSHOT_MAX_BYTES as u64
             || gesamt.saturating_add(groesse) > BILDER_SYNC_GESAMT_MAX_BYTES
         {
-            gesperrt.push(format!("{FOLDER}/{BILDER}/{name}"));
+            gesperrt.push(eintrag());
         } else {
             gesamt += groesse;
         }
@@ -2329,6 +2363,131 @@ mod tests {
         assert!(
             gi.lines().any(|l| l.trim() == ueber),
             "file exceeding 10 MB total limit must be ignored: {gi}"
+        );
+    }
+
+    #[test]
+    fn bilder_sync_escapes_glob_chars_and_git_ignores_them() {
+        assert_eq!(
+            escape_gitignore_name(r"a\b [1]*?#!.png  "),
+            r"a\\b \[1\]\*\?\#\!.png\ \ "
+        );
+
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let glob_name = "bild [1].png";
+        std::fs::write(
+            ordner.join(glob_name),
+            vec![0u8; SCREENSHOT_MAX_BYTES + 1024],
+        )
+        .unwrap();
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        assert!(
+            gi.lines()
+                .any(|l| l == r"eingang/feedback/bilder/bild \[1\].png"),
+            "glob characters must be escaped in .gitignore: {gi}"
+        );
+
+        // Verify with real `git check-ignore` that Git actually ignores the bracketed filename.
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(v.root())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let check = std::process::Command::new("git")
+            .args(["check-ignore", "-q", "eingang/feedback/bilder/bild [1].png"])
+            .current_dir(v.root())
+            .status()
+            .unwrap();
+        assert!(
+            check.success(),
+            "git must ignore oversized file with glob characters in name"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bilder_sync_fails_closed_on_newline_or_cr_in_filename() {
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let inj = ordner.join("foo\n!*-roh.png");
+        std::fs::write(&inj, vec![0u8; SCREENSHOT_MAX_BYTES + 1]).unwrap();
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        assert!(
+            gi.lines().any(|l| l.trim() == BILDER_IGNORE),
+            "newline in filename must fail closed and ignore whole folder: {gi}"
+        );
+        assert!(
+            !gi.lines().any(|l| l.trim() == "!*-roh.png"),
+            "injected rule must never appear in .gitignore: {gi}"
+        );
+
+        std::fs::remove_file(&inj).unwrap();
+        let cr = ordner.join("foo\rbar.png");
+        std::fs::write(&cr, vec![0u8; 1024]).unwrap();
+        sichere_ignore(&v).unwrap();
+        assert!(
+            gitignore(&v).lines().any(|l| l.trim() == BILDER_IGNORE),
+            "CR in filename must also fail closed"
+        );
+
+        std::fs::remove_file(&cr).unwrap();
+        sichere_ignore(&v).unwrap();
+        assert!(
+            !gitignore(&v).lines().any(|l| l.trim() == BILDER_IGNORE),
+            "once offending file is gone, folder ignore is removed again"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn speichere_cleans_up_images_when_gitignore_refresh_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+
+        let mut gross_anhang = png(800);
+        gross_anhang.resize(SCREENSHOT_MAX_BYTES + 1024, 0);
+        let mut f = fb("Text bleibt erhalten");
+        f.screenshot = Some(png(800));
+        f.anhaenge = vec![gross_anhang];
+
+        // Vault root read-only: initial `sichere_ignore` is a no-op (`neu == alt`), images are
+        // written into writable `bilder/`, then the post-write `sichere_ignore` fails on atomic write.
+        std::fs::set_permissions(v.root(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let res = speichere(&v, &f);
+        std::fs::set_permissions(v.root(), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let pfad = res.unwrap();
+        let doc = frontmatter::read(&pfad).unwrap();
+        assert!(doc.get_str("screenshot").is_none());
+        assert!(doc.meta.get("anhaenge").is_none());
+        assert!(
+            doc.get_str("screenshot_hinweis")
+                .is_some_and(|h| h.contains(".gitignore")),
+            "hint must mention .gitignore failure"
+        );
+        let uebrig: Vec<_> = std::fs::read_dir(&ordner)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .collect();
+        assert!(
+            uebrig.is_empty(),
+            "no unignored images may remain on disk after sichere_ignore fails"
         );
     }
 }
