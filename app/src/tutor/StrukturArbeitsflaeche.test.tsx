@@ -2964,6 +2964,101 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(zuLek).not.toBeNull();
     expect(zuLek.classList.contains("sf-icon-btn")).toBe(true);
   });
+
+  it("synchronisiert Scroll-Punkte beim Scrollen, springt ohne Smooth-Animation und legt die Leiste als Overlay an den Rand (#1999)", async () => {
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      // 1) Lektion: Klick auf Punkt springt mit behavior: "auto" (nie "smooth")
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      const punkteLek = [...host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")];
+      expect(punkteLek.length).toBeGreaterThanOrEqual(2);
+      expect(punkteLek[0].getAttribute("aria-current")).toBe("step");
+
+      await act(async () => {
+        punkteLek[1].click();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "center" });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[1].getAttribute("aria-current")).toBe("step");
+
+      // Scroll-Spy in Lektion: Scrollen aktualisiert aktiven Punkt und aktive Kachel
+      const koerperLek = host.querySelector<HTMLElement>(".sf-koerper")!;
+      const kachelnLek = [...host.querySelectorAll<HTMLElement>(".sf-kacheln-vertikal > article.sf-karte")];
+      expect(kachelnLek.length).toBeGreaterThanOrEqual(2);
+
+      Object.defineProperty(koerperLek, "scrollHeight", { configurable: true, value: 1400 });
+      Object.defineProperty(koerperLek, "clientHeight", { configurable: true, value: 500 });
+      Object.defineProperty(koerperLek, "scrollTop", { configurable: true, writable: true, value: 300 });
+      koerperLek.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 500, height: 500, left: 0, right: 800, width: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      kachelnLek.forEach((el, idx) => {
+        // Kachel 0 liegt über dem Viewport, Kachel 1 liegt in der Mitte (ankerY = 200)
+        const top = idx === 0 ? -350 : idx === 1 ? 50 : 600 + idx * 300;
+        el.getBoundingClientRect = () =>
+          ({ top, bottom: top + 300, height: 300, left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+      });
+
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[1].getAttribute("aria-current")).toBe("step");
+      expect(kachelnLek[1].classList.contains("aktuell")).toBe(true);
+
+      // Ganz nach oben -> erster Punkt aktiv
+      koerperLek.scrollTop = 0;
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[0].getAttribute("aria-current")).toBe("step");
+
+      // Ganz nach unten -> letzter Punkt aktiv
+      koerperLek.scrollTop = 900;
+      await act(async () => {
+        koerperLek.dispatchEvent(new Event("scroll"));
+      });
+      const letzterIdx = kachelnLek.length - 1;
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[letzterIdx].getAttribute("aria-current")).toBe(
+        "step",
+      );
+
+      // 2) Übung: Klick auf Punkt springt mit behavior: "auto" und Scroll-Spy folgt auch hier
+      scrollSpy.mockClear();
+      strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      const punkteUeb = [...host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")];
+      expect(punkteUeb.length).toBeGreaterThanOrEqual(2);
+      await act(async () => {
+        punkteUeb[1].click();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "center" });
+
+      const koerperUeb = host.querySelector<HTMLElement>(".sf-koerper")!;
+      Object.defineProperty(koerperUeb, "scrollHeight", { configurable: true, value: 1200 });
+      Object.defineProperty(koerperUeb, "clientHeight", { configurable: true, value: 500 });
+      Object.defineProperty(koerperUeb, "scrollTop", { configurable: true, writable: true, value: 0 });
+      await act(async () => {
+        koerperUeb.dispatchEvent(new Event("scroll"));
+      });
+      expect(host.querySelectorAll<HTMLButtonElement>(".sf-kachel-rail .sf-kachel-dot")[0].getAttribute("aria-current")).toBe("step");
+
+      // 3) CSS: .sf-kachel-rail schwebt als absolutes Overlay über .sf-lektion-buehne statt Kachelbreite zu nehmen
+      const { readFileSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      const css = readFileSync(resolve(process.cwd(), "src/tutor/struktur-flaeche.css"), "utf8");
+      expect(css).toMatch(/\.sf-lektion-buehne\s*\{[^}]*position:\s*relative;/s);
+      expect(css).toMatch(/\.sf-kachel-rail\s*\{[^}]*position:\s*absolute;[^}]*z-index:\s*var\(--z-leiste\);/s);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
 });
 
 
