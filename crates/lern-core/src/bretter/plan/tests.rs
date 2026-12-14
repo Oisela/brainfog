@@ -78,8 +78,8 @@ const PLAN: &str = "Gern, so würde ich es machen:\n\
     2. Das Gesetz\n\
     3) Beispiel Kugel\n   * Feld außen\n\nViel Spaß!";
 
-/// Test point 1: on the script in the Cortex, the window offers the files of its Cortex, the
-/// script already ticked; no image, nothing from another folder.
+/// Test point 1: on the script in the Cortex, the window offers the readable files of its Cortex
+/// (PDF, Markdown, Vision images #2013), the script already ticked; nothing from another folder.
 #[test]
 fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
     let (_d, _dr, v, vid) = vault();
@@ -94,6 +94,7 @@ fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
     assert_eq!(
         pfade,
         [
+            ("T3/Bild.png", false),
             ("T3/Blatt 5.pdf", false),
             ("T3/Notizen.md", false),
             ("T3/Skriptum/Elektrostatik.pdf", true),
@@ -101,7 +102,7 @@ fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
     );
     // On the Cortex alone nothing is ticked; on nothing the window's search fills it.
     let a = angebot(&v, None, Some("T3")).unwrap();
-    assert_eq!(a.quellen.len(), 3);
+    assert_eq!(a.quellen.len(), 4);
     assert!(a.quellen.iter().all(|q| !q.gewaehlt));
     assert!(angebot(&v, None, None).unwrap().quellen.is_empty());
 }
@@ -5417,4 +5418,80 @@ fn lehre_zeile_distinguishes_dot_numbered_tasks() {
         p.schritte[1].falle.as_deref(),
         Some("Minuszeichen vergessen")
     );
+}
+
+/// #2013: image sources (`.png`/`.jpg`/`.webp`) are loaded, downscaled to at most 1568 px,
+/// and attached as real Vision payloads instead of silently reporting read with empty text.
+#[test]
+fn preparing_loads_and_scales_image_source_as_vision_attachment() {
+    let (_d, dr, v, vid) = vault();
+    let gross = image::RgbImage::from_pixel(2000, 1000, image::Rgb([12, 34, 56]));
+    let bytes = crate::blick::als_png(&gross).unwrap();
+    std::fs::write(dr.path().join("T3/Bild.png"), &bytes).unwrap();
+    let bild_id = kennung(&v, vid, "T3/Bild.png");
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![bild_id.clone()],
+        was: "Optik-Applet".into(),
+        stil: stil(),
+    };
+    let mut gemeldet = Vec::new();
+    let vb = vorbereiten(&v, &w, um(), |z| gemeldet.push(z.to_string())).unwrap();
+    assert_eq!(gemeldet, ["Bild.png gelesen"]);
+    assert_eq!(vb.gelesen, ["Bild.png gelesen"]);
+    assert!(vb.auftrag.contains("als Bildanhang beigefügt"));
+    assert_eq!(vb.bilder.len(), 1);
+    assert_eq!(vb.bilder[0].medientyp, "image/png");
+    let dekodiert = crate::bruecke::base64_lesen(&vb.bilder[0].daten).unwrap();
+    let geladen = image::load_from_memory(&dekodiert).unwrap();
+    assert_eq!(geladen.width(), crate::handschrift::MAX_KANTE);
+    assert_eq!(geladen.height(), 784);
+
+    // Same image works as an exercise sheet in `uebung::vorbereiten`.
+    let uw = crate::bretter::uebung::UebungWunsch {
+        cortex: Some("T3".into()),
+        blatt: bild_id,
+        aufgaben: Vec::new(),
+        theorie_zuerst: false,
+        selbst: false,
+        pruefung: None,
+        erzeugen: false,
+    };
+    let uv = crate::bretter::uebung::vorbereiten(&v, &uw).unwrap();
+    assert_eq!(uv.gelesen, ["Bild.png gelesen"]);
+    assert!(uv.auftrag.contains("als Bildanhang beigefügt"));
+    assert_eq!(uv.bilder.len(), 1);
+    assert_eq!(uv.bilder[0].medientyp, "image/png");
+}
+
+/// #2013: a broken/unreadable image source must fail clearly and never log or report `… gelesen`.
+#[test]
+fn preparing_rejects_broken_image_source_without_claiming_read() {
+    let (_d, _dr, v, vid) = vault();
+    // `vault()` writes literal bytes `"png"` to `T3/Bild.png` — not a valid PNG header.
+    let bild_id = kennung(&v, vid, "T3/Bild.png");
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![bild_id.clone()],
+        was: "Optik".into(),
+        stil: stil(),
+    };
+    let mut gemeldet = Vec::new();
+    let err = vorbereiten(&v, &w, um(), |z| gemeldet.push(z.to_string())).unwrap_err();
+    assert!(err.to_string().contains("Bild.png"), "{err}");
+    assert!(gemeldet.is_empty(), "must not report read: {gemeldet:?}");
+    assert!(protokoll::lesen(&v, None).unwrap().is_empty());
+
+    let uw = crate::bretter::uebung::UebungWunsch {
+        cortex: Some("T3".into()),
+        blatt: bild_id,
+        aufgaben: Vec::new(),
+        theorie_zuerst: false,
+        selbst: false,
+        pruefung: None,
+        erzeugen: false,
+    };
+    assert!(crate::bretter::uebung::vorbereiten(&v, &uw).is_err());
 }

@@ -1169,7 +1169,7 @@ pub(crate) async fn runde_bauen(
         false,
         Zweck::Bauen,
         kontext,
-        None,
+        Vec::new(),
         nichts,
         abbruch,
         false,
@@ -1216,10 +1216,38 @@ pub(crate) async fn frage_runde(
     state: State<'_, AppState>,
     tutor: &TutorState,
     frage: String,
+    kontext: FreiKontext,
+    kanal: Channel<TutorStueck>,
+    getippt: bool,
+    zweck: Zweck,
+) -> Result<FreiErgebnis, String> {
+    frage_runde_mit_bildern(
+        app,
+        state,
+        tutor,
+        frage,
+        kontext,
+        kanal,
+        getippt,
+        zweck,
+        Vec::new(),
+    )
+    .await
+}
+
+/// Like [`frage_runde`], with additional Vision image attachments (e.g. image sources of a lesson
+/// or exercise, #2013).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn frage_runde_mit_bildern(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: &TutorState,
+    frage: String,
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     getippt: bool,
     zweck: Zweck,
+    mut bilder: Vec<korrektur::Foto>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
     // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
@@ -1227,11 +1255,14 @@ pub(crate) async fn frage_runde(
     if getippt {
         let _ = lern_core::redemenge::befolge(&vault, &frage);
     }
-    let bild = match stift_foto(&kontext)? {
+    let extra = match stift_foto(&kontext)? {
         Some(b) => Some(b),
         None if getippt => schau_foto(&vault, &kontext, &frage, Local::now().fixed_offset()),
         None => None,
     };
+    if let Some(b) = extra {
+        bilder.push(b);
+    }
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
     let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
@@ -1291,7 +1322,7 @@ pub(crate) async fn frage_runde(
             getippt,
             zweck,
             kontext.clone(),
-            bild.clone(),
+            bilder.clone(),
             kanal.clone(),
             &mut abbruch,
             vorige_abgebrochen,
@@ -1414,7 +1445,7 @@ async fn runde_frei(
     ist_getippt: bool,
     zweck: Zweck,
     kontext: FreiKontext,
-    bild: Option<korrektur::Foto>,
+    bilder: Vec<korrektur::Foto>,
     kanal: Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
@@ -1481,7 +1512,7 @@ async fn runde_frei(
         let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
         return crate::abo_motor::frage(
             app, tutor, abo, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag,
-            text, bild, kanal, beginn, zweck,
+            text, bilder, kanal, beginn, zweck,
         )
         .await;
     }
@@ -1515,7 +1546,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1548,7 +1579,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1580,7 +1611,7 @@ async fn runde_frei(
             &frage,
             &auftrag,
             &kontext,
-            bild.as_ref(),
+            &bilder,
             &kanal,
             abbruch,
             beginn,
@@ -1616,7 +1647,7 @@ async fn runde_frei(
         &frage,
         &auftrag,
         &kontext,
-        bild.as_ref(),
+        &bilder,
         &kanal,
         abbruch,
         beginn,
@@ -1673,7 +1704,7 @@ async fn api_frage<A: Anbieter + Sync>(
     frage: &str,
     auftrag: &str,
     kontext: &FreiKontext,
-    bild: Option<&korrektur::Foto>,
+    bilder: &[korrektur::Foto],
     kanal: &Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     beginn: Instant,
@@ -1738,7 +1769,7 @@ async fn api_frage<A: Anbieter + Sync>(
                 &text,
                 verlauf,
                 frage,
-                bild,
+                bilder,
                 &mut senden,
             )
             .await
@@ -1751,7 +1782,7 @@ async fn api_frage<A: Anbieter + Sync>(
                 &text,
                 verlauf,
                 frage,
-                bild,
+                bilder.first(),
                 &mut senden,
             )
             .await

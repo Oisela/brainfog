@@ -29,7 +29,8 @@ use tauri::{Emitter, State};
 
 use crate::tutor::{TutorState, TutorStueck};
 use crate::tutor_frei::{
-    frage_runde, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext, Zweck,
+    frage_runde, frage_runde_mit_bildern, verlasse, whiteboard_oeffnen, FreiErgebnis, FreiKontext,
+    Zweck,
 };
 use crate::verbindungen;
 use crate::{aktueller_vault, AppState};
@@ -297,8 +298,9 @@ async fn lektion_vorbereiten(
         })
         .ok()
     });
+    let bilder = v.bilder;
     let frage = |auftrag: String| {
-        frage_runde(
+        frage_runde_mit_bildern(
             app.clone(),
             state.clone(),
             &tutor,
@@ -307,6 +309,7 @@ async fn lektion_vorbereiten(
             kanal.clone(),
             false,
             Zweck::Vorbereiten,
+            bilder.clone(),
         )
     };
     let runde = async {

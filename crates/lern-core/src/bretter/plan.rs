@@ -331,6 +331,9 @@ pub struct Vorbereitung {
     /// in the order; the caller reads their state with it (`erklaer::stand`). An exercise builds
     /// none.
     pub plan: Option<String>,
+    /// Vision image attachments loaded from image sources (`.png`/`.jpg`/`.webp`), scaled to at
+    /// most 1568 px, ready to be sent alongside `auftrag` (#2013).
+    pub bilder: Vec<crate::korrektur::Foto>,
 }
 
 /// A dot of the bar: a step (big) or a part of one (small).
@@ -502,14 +505,17 @@ pub fn quellen_im_chat(
             {
                 continue;
             }
-            let seiten = match d.pfad.to_lowercase().ends_with(".pdf") {
+            let seiten = if d.pfad.to_lowercase().ends_with(".pdf") {
                 // An exam kept back refuses its text (`pdftext`): not offered at all.
-                true => match pdftext::aktuell(vault, &d.pfad) {
+                match pdftext::aktuell(vault, &d.pfad) {
                     Err(_) => continue,
                     Ok(s) => s.unwrap_or_default().into_iter().map(|s| s.text).collect(),
-                },
+                }
+            } else if ist_bild_quelle(&d.pfad) {
+                Vec::new()
+            } else {
                 // shortcut: a note counts as one page; split it by headings if long notes win.
-                false => vec![std::fs::read_to_string(&ort).unwrap_or_default()],
+                vec![std::fs::read_to_string(&ort).unwrap_or_default()]
             };
             let name = anteil(&gesucht, &d.pfad) >= MIN_ANTEIL;
             let seite = seiten
@@ -680,9 +686,102 @@ pub fn lektion_im_chat(vault: &Vault) -> Result<Option<LektionImChat>> {
     Ok(None)
 }
 
+/// Maximum encoded image payload sent to the model as a Vision attachment (providers allow ~5 MB).
+const MAX_VISION_BYTES: usize = 4 * 1024 * 1024;
+
+/// True when `pfad` has an image extension supported as a Vision source (`.png`, `.jpg`, `.jpeg`, `.webp`).
+pub fn ist_bild_quelle(pfad: &str) -> bool {
+    let p = pfad.to_lowercase();
+    p.ends_with(".png") || p.ends_with(".jpg") || p.ends_with(".jpeg") || p.ends_with(".webp")
+}
+
 pub(super) fn lesbar(pfad: &str) -> bool {
     let p = pfad.to_lowercase();
-    p.ends_with(".pdf") || p.ends_with(".md")
+    p.ends_with(".pdf") || p.ends_with(".md") || ist_bild_quelle(&p)
+}
+
+/// Standard Base64 encoder (RFC 4648) so `lern-core` needs no extra dependency.
+fn base64_schreiben(daten: &[u8]) -> String {
+    const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(daten.len().div_ceil(3) * 4);
+    for chunk in daten.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TAB[((n >> 18) & 63) as usize] as char);
+        out.push(TAB[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TAB[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TAB[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Reads an image file from disk, verifies its header, downscales PNG/JPEG to at most 1568 px
+/// (`blick::MAX_KANTE`) when needed, and returns a Vision-ready [`crate::korrektur::Foto`] (#2013).
+pub fn foto_aus_datei(
+    pfad: &std::path::Path,
+) -> std::result::Result<crate::korrektur::Foto, String> {
+    use crate::feedback::Bildart;
+
+    let (art, bytes) = crate::feedback::lies_bilddatei(pfad)?;
+    let (medientyp, fertig) = match art {
+        Bildart::Png | Bildart::Jpg => {
+            let img =
+                image::load_from_memory(&bytes).map_err(|_| "Bild ist beschädigt".to_string())?;
+            let lang = img.width().max(img.height());
+            if lang > crate::handschrift::MAX_KANTE || bytes.len() > MAX_VISION_BYTES {
+                let skaliert =
+                    crate::blick::skalieren(img.to_rgb8(), crate::handschrift::MAX_KANTE);
+                if art == Bildart::Png {
+                    let png = crate::blick::als_png(&skaliert).map_err(|e| e.to_string())?;
+                    if png.len() <= MAX_VISION_BYTES {
+                        ("image/png", png)
+                    } else {
+                        let jpg =
+                            crate::blick::als_jpeg(&skaliert, 85).map_err(|e| e.to_string())?;
+                        ("image/jpeg", jpg)
+                    }
+                } else {
+                    let jpg = crate::blick::als_jpeg(&skaliert, 85).map_err(|e| e.to_string())?;
+                    ("image/jpeg", jpg)
+                }
+            } else {
+                (art.mime(), bytes)
+            }
+        }
+        // shortcut: WebP is passed through without decoding/downscaling (up to 4 MB);
+        // enable `image`'s `webp` feature if large WebP sources need server-side resizing.
+        Bildart::Webp => {
+            if bytes.len() > MAX_VISION_BYTES {
+                return Err(format!(
+                    "WebP-Bild ist zu groß ({} KB, höchstens {} KB)",
+                    bytes.len() / 1024,
+                    MAX_VISION_BYTES / 1024
+                ));
+            }
+            (art.mime(), bytes)
+        }
+    };
+    if fertig.len() > MAX_VISION_BYTES {
+        return Err(format!(
+            "Bild bleibt nach Skalierung zu groß ({} KB, höchstens {} KB)",
+            fertig.len() / 1024,
+            MAX_VISION_BYTES / 1024
+        ));
+    }
+    Ok(crate::korrektur::Foto {
+        medientyp: medientyp.to_string(),
+        daten: base64_schreiben(&fertig),
+    })
 }
 
 /// Reads the chosen sources for the tutor: explicit PDF pages in order, otherwise the pages
@@ -715,6 +814,7 @@ pub fn vorbereiten(
     let cortex = cortex_fuer_wunsch(vault, w)?;
     let mut text = String::new();
     let mut gelesen = Vec::new();
+    let mut bilder = Vec::new();
     let darf = dateien::tutor_darf(vault)?;
     for id in &w.quellen {
         let zeile = 'quelle: {
@@ -725,8 +825,22 @@ pub fn vorbereiten(
             if !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
                 break 'quelle format!("{name}: für den Tutor gesperrt");
             }
+            if ist_bild_quelle(&pfad) {
+                let foto = foto_aus_datei(&ort).map_err(|f| {
+                    abgelehnt(format!("Bild „{name}“ konnte nicht geladen werden: {f}"))
+                })?;
+                bilder.push(foto);
+                text.push_str(&format!(
+                    "\n## {pfad}\n[Bild-Quelle: als Bildanhang beigefügt — lies den Inhalt direkt aus dem angehängten Bild, nicht über `datei_lesen`.]\n"
+                ));
+                break 'quelle format!("{name} gelesen");
+            }
             if !pfad.to_lowercase().ends_with(".pdf") {
-                let inhalt = std::fs::read_to_string(&ort).unwrap_or_default();
+                let Ok(inhalt) = std::fs::read_to_string(&ort) else {
+                    return Err(abgelehnt(format!(
+                        "„{name}“ konnte nicht als Text gelesen werden."
+                    )));
+                };
                 let stueck: String = inhalt.chars().take(budget).collect();
                 text.push_str(&format!("\n## {pfad}\n{stueck}\n"));
                 break 'quelle format!("{name} gelesen");
@@ -965,6 +1079,7 @@ pub fn vorbereiten(
         auftrag,
         gelesen,
         plan: Some(plan),
+        bilder,
     })
 }
 
