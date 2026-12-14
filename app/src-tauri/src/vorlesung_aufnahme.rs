@@ -34,8 +34,33 @@ struct Laufend {
 }
 
 #[derive(Default)]
+enum AufnahmeSlot {
+    #[default]
+    Frei,
+    Laeuft(Box<Laufend>),
+    Stoppt(Id),
+}
+
+impl AufnahmeSlot {
+    fn aktiv_id(&self) -> Option<Id> {
+        match self {
+            Self::Frei => None,
+            Self::Laeuft(l) => Some(l.vorlesung.id),
+            Self::Stoppt(id) => Some(*id),
+        }
+    }
+
+    fn laeuft(&self) -> Option<&Laufend> {
+        match self {
+            Self::Laeuft(l) => Some(l),
+            Self::Frei | Self::Stoppt(_) => None,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct VorlesungState {
-    laufend: Mutex<Option<Laufend>>,
+    laufend: Mutex<AufnahmeSlot>,
 }
 
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -98,7 +123,7 @@ pub async fn vorlesung_aufnahme_start(
     let vault = aktueller_vault(&app_state)?;
     let ordner = ton_ordner(&app)?;
     let mut laufend = sperre(&state.laufend);
-    if laufend.is_some() {
+    if !matches!(*laufend, AufnahmeSlot::Frei) {
         return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
     }
     // The microphone first: if it fails, nothing is left in the vault.
@@ -123,7 +148,7 @@ pub async fn vorlesung_aufnahme_start(
         faden,
     };
     let stand = l.stand();
-    *laufend = Some(l);
+    *laufend = AufnahmeSlot::Laeuft(Box::new(l));
     Ok(stand)
 }
 
@@ -135,7 +160,7 @@ pub async fn vorlesung_aufnahme_start(_fach: String) -> Result<AufnahmeStand, St
 
 #[tauri::command]
 pub fn vorlesung_aufnahme_stand(state: State<'_, VorlesungState>) -> Option<AufnahmeStand> {
-    sperre(&state.laufend).as_ref().map(Laufend::stand)
+    sperre(&state.laufend).laeuft().map(Laufend::stand)
 }
 
 /// Pause (`an: true`) or go on. What is said during a pause is not recorded.
@@ -145,7 +170,7 @@ pub fn vorlesung_aufnahme_pause(
     an: bool,
 ) -> Result<AufnahmeStand, String> {
     let laufend = sperre(&state.laufend);
-    let l = laufend.as_ref().ok_or(KEINE)?;
+    let l = laufend.laeuft().ok_or(KEINE)?;
     l.steuerung.pause(an);
     Ok(l.stand())
 }
@@ -161,7 +186,7 @@ pub fn vorlesung_marker_setzen(
 ) -> Result<vorlesung::Marker, String> {
     let (id, sekunde) = {
         let laufend = sperre(&state.laufend);
-        let l = laufend.as_ref().ok_or(KEINE)?;
+        let l = laufend.laeuft().ok_or(KEINE)?;
         (l.vorlesung.id, l.steuerung.sekunden())
     };
     let vault = aktueller_vault(&app_state)?;
@@ -175,7 +200,7 @@ pub fn vorlesung_marker_laufend(
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
 ) -> Result<Vec<vorlesung::Marker>, String> {
-    let Some(id) = sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id) else {
+    let Some(id) = sperre(&state.laufend).laeuft().map(|l| l.vorlesung.id) else {
         return Ok(Vec::new());
     };
     let vault = aktueller_vault(&app_state)?;
@@ -198,7 +223,24 @@ pub async fn vorlesung_aufnahme_stopp(
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
 ) -> Result<Vorlesung, String> {
-    let l = sperre(&state.laufend).take().ok_or(KEINE)?;
+    let l = {
+        let mut slot = sperre(&state.laufend);
+        let id = slot.laeuft().ok_or(KEINE)?.vorlesung.id;
+        match std::mem::replace(&mut *slot, AufnahmeSlot::Stoppt(id)) {
+            AufnahmeSlot::Laeuft(l) => *l,
+            _ => unreachable!(),
+        }
+    };
+    struct StoppWaechter<'a>(&'a Mutex<AufnahmeSlot>);
+    impl Drop for StoppWaechter<'_> {
+        fn drop(&mut self) {
+            let mut slot = sperre(self.0);
+            if matches!(*slot, AufnahmeSlot::Stoppt(_)) {
+                *slot = AufnahmeSlot::Frei;
+            }
+        }
+    }
+    let _waechter = StoppWaechter(&state.laufend);
     l.steuerung.stopp();
     let (_, sekunden) = tauri::async_runtime::spawn_blocking(move || l.faden.join())
         .await
@@ -231,7 +273,7 @@ pub fn vorlesung_angefangene(
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
 ) -> Result<Vec<Angefangen>, String> {
-    let laeuft = sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id);
+    let laeuft = sperre(&state.laufend).aktiv_id();
     let vault = aktueller_vault(&app_state)?;
     let mut out = Vec::new();
     for id in ton::angefangene(&ton_ordner(&app)?).map_err(|e| e.to_string())? {
@@ -258,7 +300,7 @@ pub fn vorlesung_retten(
     id: String,
 ) -> Result<Option<Vorlesung>, String> {
     let id: Id = id.parse().map_err(|_| "Keine gültige ID.".to_string())?;
-    if sperre(&state.laufend).as_ref().map(|l| l.vorlesung.id) == Some(id) {
+    if sperre(&state.laufend).aktiv_id() == Some(id) {
         return Err("Diese Aufnahme läuft noch.".into());
     }
     let vault = aktueller_vault(&app_state)?;

@@ -426,6 +426,20 @@ fn sync_jetzt_warten(
         ));
     }
     let _sperre = sync_sperre(root, warten)?;
+    // Same lock order as backup::wiederherstellen (`sync_sperre` -> `bruecke`) so commit/pull
+    // never interleave with multi-file vault writes; dropped before the network push.
+    let bruecke = if root.join("vault.json").is_file() {
+        Some(
+            crate::bruecke::sperre_an(&crate::bruecke::sperr_pfad(root), warten).map_err(|e| {
+                match e {
+                    Error::Rejected(_) => Error::Git(SYNC_LAEUFT.into()),
+                    other => other,
+                }
+            })?,
+        )
+    } else {
+        None
+    };
     if git.merge_in_progress()? {
         let offen: Vec<String> = git
             .conflicts()?
@@ -450,6 +464,7 @@ fn sync_jetzt_warten(
     sichere_merge_regel(root)?;
     let committet = git.commit_all(nachricht)?;
     let geholt = git.pull()?;
+    drop(bruecke);
     let hochgeladen = !matches!(geholt, PullOutcome::Conflicts(_));
     if hochgeladen {
         git.push()?;

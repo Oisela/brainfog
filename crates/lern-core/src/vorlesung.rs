@@ -791,9 +791,12 @@ pub fn ton_aufraeumen(ordner: &Path, jetzt: DateTime<Utc>) -> Result<Vec<PathBuf
             .and_then(|n| n.split('.').next())
             .and_then(|s| s.parse().ok());
         let alt = id.is_some_and(|id| i64::try_from(id.ms()).is_ok_and(|ms| ms <= grenze));
-        if alt && pfad.is_file() {
-            std::fs::remove_file(&pfad).map_err(io(&pfad))?;
-            weg.push(pfad);
+        if alt && std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file()) {
+            match std::fs::remove_file(&pfad) {
+                Ok(()) => weg.push(pfad),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&pfad)(e)),
+            }
         }
     }
     weg.sort();
