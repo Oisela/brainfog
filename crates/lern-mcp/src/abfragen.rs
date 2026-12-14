@@ -1322,32 +1322,39 @@ mod tests {
     fn a_second_call_without_a_change_comes_from_memory_and_a_change_ends_it() {
         let d = tempfile::tempdir().unwrap();
         let w = Werkzeuge::new(Vault::init(d.path()).unwrap());
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let mut berechnet = 0;
-        let mut rufe = |w: &Werkzeuge| {
-            w.zwischen("test", "a", || {
+        let mut rufe = |w: &Werkzeuge, t: std::time::SystemTime| {
+            w.zwischen_um("test", "a", t, || {
                 berechnet += 1;
                 Ok(format!("antwort {berechnet}"))
             })
             .unwrap()
         };
-        assert_eq!(rufe(&w), "antwort 1");
-        assert_eq!(rufe(&w), "antwort 1");
+        assert_eq!(rufe(&w, spaeter), "antwort 1");
+        assert_eq!(rufe(&w, spaeter), "antwort 1");
         // Another call (other arguments) is its own answer.
         assert_eq!(
-            w.zwischen("test", "b", || Ok("anders".into())).unwrap(),
+            w.zwischen_um("test", "b", spaeter, || Ok("anders".into()))
+                .unwrap(),
             "anders"
         );
         let log = d.path().join("sitzungen");
         std::fs::create_dir_all(&log).unwrap();
         std::fs::write(log.join("pc-2026-12.jsonl"), "{}\n").unwrap();
-        assert_eq!(rufe(&w), "antwort 2");
-        assert_eq!(rufe(&w), "antwort 2");
+        // A freshly written file is younger than UNSICHER and never cached at SystemTime::now().
+        assert_eq!(rufe(&w, std::time::SystemTime::now()), "antwort 2");
+        assert_eq!(rufe(&w, std::time::SystemTime::now()), "antwort 3");
+        // Past the coarse-clock window, the new stand is cached again.
+        assert_eq!(rufe(&w, spaeter), "antwort 4");
+        assert_eq!(rufe(&w, spaeter), "antwort 4");
         // A failed answer is never kept.
         assert!(w
-            .zwischen("fehler", "", || Err("Fehler: x".into()))
+            .zwischen_um("fehler", "", spaeter, || Err("Fehler: x".into()))
             .is_err());
         assert_eq!(
-            w.zwischen("fehler", "", || Ok("jetzt gut".into())).unwrap(),
+            w.zwischen_um("fehler", "", spaeter, || Ok("jetzt gut".into()))
+                .unwrap(),
             "jetzt gut"
         );
     }

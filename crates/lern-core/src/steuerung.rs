@@ -1417,7 +1417,7 @@ pub fn zurueckgehaltene_pdfs(vault: &Vault) -> Result<BTreeSet<String>> {
     {
         return Ok(BTreeSet::new());
     }
-    let gelesen = Gelesen::laden(vault)?;
+    let gelesen = Gelesen::laden_mit(vault, Sicht::Alles)?;
     let abgegeben = abgegeben(&gelesen);
     Ok(gelesen
         .pruefungen
