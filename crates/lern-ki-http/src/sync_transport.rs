@@ -13,8 +13,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
+use lern_core::sync_v2::krypto::FORMAT_MAGIC;
+#[cfg(test)]
 use lern_core::sync_v2::manifest::SyncManifest;
-use lern_core::sync_v2::speicher::{papierkorb_schluessel, ManifestStand, SyncSpeicher};
+use lern_core::sync_v2::speicher::{papierkorb_schluessel, ManifestRohStand, SyncSpeicher};
 use reqwest::header::{
     HeaderName, AUTHORIZATION, CONTENT_TYPE, ETAG, HOST, IF_MATCH, IF_NONE_MATCH,
 };
@@ -538,7 +540,7 @@ impl S3Speicher {
 }
 
 impl SyncSpeicher for S3Speicher {
-    fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
+    fn manifest_roh_laden(&self) -> lern_core::Result<Option<ManifestRohStand>> {
         let pfad = self
             .objekt_pfad(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -546,15 +548,10 @@ impl SyncSpeicher for S3Speicher {
             .senden_mit_bedingung(Method::GET, &pfad, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => {
-                let manifest: SyncManifest = serde_json::from_slice(&bytes)
-                    .map_err(|e| SyncTransportFehler::Format(e.to_string()).als_core_fehler())?;
-                manifest.pruefen()?;
-                Ok(Some(ManifestStand {
-                    manifest,
-                    revision: etag.unwrap_or_default(),
-                }))
-            }
+            s if s.is_success() => Ok(Some(ManifestRohStand {
+                daten: bytes,
+                revision: etag.unwrap_or_default(),
+            })),
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
@@ -566,22 +563,25 @@ impl SyncSpeicher for S3Speicher {
         }
     }
 
-    fn manifest_speichern(
+    fn manifest_roh_speichern(
         &self,
-        manifest: &SyncManifest,
+        daten: &[u8],
         erwartete_revision: Option<&str>,
     ) -> lern_core::Result<String> {
-        manifest.pruefen()?;
-        let bytes = serde_json::to_vec_pretty(manifest)?;
         let pfad = self
             .objekt_pfad(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
+        let content_type = if daten.starts_with(&FORMAT_MAGIC) {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
         let (status, etag, _) = self
             .senden_mit_bedingung(
                 Method::PUT,
                 &pfad,
-                Some(&bytes),
-                Some("application/json"),
+                Some(daten),
+                Some(content_type),
                 cas_header(erwartete_revision),
             )
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -897,7 +897,7 @@ impl WebDavSpeicher {
 }
 
 impl SyncSpeicher for WebDavSpeicher {
-    fn manifest_laden(&self) -> lern_core::Result<Option<ManifestStand>> {
+    fn manifest_roh_laden(&self) -> lern_core::Result<Option<ManifestRohStand>> {
         let url = self
             .url_fuer_schluessel(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
@@ -905,15 +905,10 @@ impl SyncSpeicher for WebDavSpeicher {
             .senden_mit_bedingung(Method::GET, url, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => {
-                let manifest: SyncManifest = serde_json::from_slice(&bytes)
-                    .map_err(|e| SyncTransportFehler::Format(e.to_string()).als_core_fehler())?;
-                manifest.pruefen()?;
-                Ok(Some(ManifestStand {
-                    manifest,
-                    revision: etag.unwrap_or_default(),
-                }))
-            }
+            s if s.is_success() => Ok(Some(ManifestRohStand {
+                daten: bytes,
+                revision: etag.unwrap_or_default(),
+            })),
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
@@ -925,22 +920,25 @@ impl SyncSpeicher for WebDavSpeicher {
         }
     }
 
-    fn manifest_speichern(
+    fn manifest_roh_speichern(
         &self,
-        manifest: &SyncManifest,
+        daten: &[u8],
         erwartete_revision: Option<&str>,
     ) -> lern_core::Result<String> {
-        manifest.pruefen()?;
-        let bytes = serde_json::to_vec_pretty(manifest)?;
         let url = self
             .url_fuer_schluessel(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
+        let content_type = if daten.starts_with(&FORMAT_MAGIC) {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
         let (status, etag, _) = self
             .senden_mit_bedingung(
                 Method::PUT,
                 url,
-                Some(&bytes),
-                Some("application/json"),
+                Some(daten),
+                Some(content_type),
                 cas_header(erwartete_revision),
             )
             .map_err(SyncTransportFehler::als_core_fehler)?;
