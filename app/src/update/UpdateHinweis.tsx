@@ -40,6 +40,12 @@ async function installieren(): Promise<boolean> {
   return true;
 }
 
+/** True when an updater error indicates a signature mismatch; never fall back to an unsigned download. */
+export function istSignaturFehler(e: unknown): boolean {
+  const lower = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  return lower.includes("signature") || lower.includes("minisign") || lower.includes("signatur");
+}
+
 /** Prepends a short German translation to an update error, analogous to the way back. */
 export function fehlerUebersetzen(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
@@ -47,7 +53,7 @@ export function fehlerUebersetzen(e: unknown): string {
   let prefix = "Update fehlgeschlagen";
   if (lower.includes("timeout") || lower.includes("timed out") || lower.includes("zeitüberschreitung")) {
     prefix = "Zeitüberschreitung";
-  } else if (lower.includes("signature") || lower.includes("minisign") || lower.includes("signatur")) {
+  } else if (istSignaturFehler(text)) {
     prefix = "Signatur passt nicht";
   } else if (lower.includes("connect") || lower.includes("network") || lower.includes("verbindung")) {
     prefix = "Keine Verbindung";
@@ -69,11 +75,13 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const [linkFehler, setLinkFehler] = useState<string | null>(null);
   if (!update) return null;
 
+  const signaturFehler = ladeFehler !== null && istSignaturFehler(ladeFehler);
   const oeffnen = () => {
     setLinkFehler(null);
     linkOeffnen(update.url).catch((e: Error) => setLinkFehler(e.message));
   };
   const klick = async () => {
+    if (signaturFehler) return;
     if (ladeFehler !== null) {
       oeffnen();
       return;
@@ -98,8 +106,9 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
     }
   };
 
-  const titel =
-    ladeFehler !== null
+  const titel = signaturFehler
+    ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
+    : ladeFehler !== null
       ? `Update ließ sich nicht installieren: ${ladeFehler}`
       : fehler !== null
         ? `Sicherung unvollständig: ${fehler}`
@@ -110,17 +119,19 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
       ? "Sichere den Vault …"
       : schritt === "laden"
         ? `Lade v${update.version} …`
-        : ladeFehler !== null
-          ? `Update ging nicht – Download-Seite öffnen`
-          : fehler !== null
-            ? `Sicherung unvollständig – trotzdem zu v${update.version}`
-            : (beschriftung ?? `Update verfügbar: v${update.version}`));
+        : signaturFehler
+          ? "Signatur ungültig – Update abgebrochen"
+          : ladeFehler !== null
+            ? "Update ging nicht – Download-Seite öffnen"
+            : fehler !== null
+              ? `Sicherung unvollständig – trotzdem zu v${update.version}`
+              : (beschriftung ?? `Update verfügbar: v${update.version}`));
 
   return (
     <button
       type="button"
       className="update-hinweis"
-      disabled={schritt !== null}
+      disabled={schritt !== null || signaturFehler}
       title={titel}
       onClick={() => void klick()}
     >

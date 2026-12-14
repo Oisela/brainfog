@@ -957,7 +957,7 @@ pub fn vorbereiten(
         quellen = if text.is_empty() {
             " keine Quelle, frei erklären.".to_string()
         } else {
-            text
+            format!("\n{}", crate::dialog::datenblock("quellen", &text))
         },
         vorlagen = crate::erklaer::vorlagen::kontext(),
     );

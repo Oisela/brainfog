@@ -337,6 +337,11 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
         eprintln!("lern-mcp: {HANDSCHRIFT} ist aus (kein LERN_MCP_HANDSCHRIFT_TOKEN)");
     }
 
+    // Bound concurrent TCP connections and /mcp request bodies against DoS (Funnel = internet).
+    const MAX_VERBINDUNGEN: usize = 64;
+    const MAX_MCP_BODY: usize = 4 * 1024 * 1024;
+    let verbindungen = Arc::new(tokio::sync::Semaphore::new(MAX_VERBINDUNGEN));
+
     // A client that never sends its head would hold a file handle forever (Funnel = internet).
     // The env variable only exists so the test does not wait 10 s.
     let kopf_frist = std::env::var("LERN_MCP_KOPF_FRIST_MS")
@@ -363,12 +368,17 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
             },
             _ = tokio::signal::ctrl_c() => break,
         };
+        let Ok(platz) = verbindungen.clone().try_acquire_owned() else {
+            drop(stream);
+            continue;
+        };
         let service = service.clone();
         let token = token.clone();
         let handschrift_token = handschrift_token.clone();
         let hosts = hosts.clone();
         let vault = vault.clone();
         tokio::spawn(async move {
+            let _platz = platz;
             let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
                 let mut service = service.clone();
                 let token = token.clone();
@@ -401,6 +411,29 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
                         );
                         return Ok(r);
                     }
+                    if req
+                        .headers()
+                        .get(http::header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .is_some_and(|n| n > MAX_MCP_BODY)
+                    {
+                        return Ok(einfach(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "Anfrage ist größer als 4 MB",
+                        ));
+                    }
+                    let (parts, body) = req.into_parts();
+                    let bytes = match Limited::new(body, MAX_MCP_BODY).collect().await {
+                        Ok(b) => b.to_bytes(),
+                        Err(_) => {
+                            return Ok(einfach(
+                                StatusCode::PAYLOAD_TOO_LARGE,
+                                "Anfrage ist größer als 4 MB",
+                            ));
+                        }
+                    };
+                    let req = Request::from_parts(parts, Full::new(bytes));
                     service.call(req).await
                 }
             });

@@ -203,8 +203,17 @@ fn lokale_datei(vault: &Vault, o: &Objekt) -> Option<PathBuf> {
     let name = o.doc.get_str("datei")?.trim();
     let einfach = !name.contains(['/', '\\', ':']);
     let pdf = name.to_lowercase().ends_with(".pdf");
-    let pfad = vault.path("quellen").join("dateien").join(name);
-    (einfach && pdf && pfad.is_file()).then_some(pfad)
+    if !(einfach && pdf) {
+        return None;
+    }
+    let ordner = vault.path("quellen").join("dateien");
+    let pfad = ordner.join(name);
+    if !std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let basis = ordner.canonicalize().ok()?;
+    let echt = pfad.canonicalize().ok()?;
+    echt.starts_with(&basis).then_some(pfad)
 }
 
 /// What a node can lead to, beyond the brain itself.

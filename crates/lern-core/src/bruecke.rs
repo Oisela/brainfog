@@ -410,6 +410,13 @@ const BILD_DATEN: &[&str] = &[
 /// Parses the SVG and checks every node. A document type declaration fails in the parser: without
 /// it there are no custom entities, so what is read here is what a viewer reads.
 fn pruefe_svg(bytes: &[u8]) -> std::result::Result<(), String> {
+    pruefe_svg_inhalt(bytes, true)
+}
+
+/// Validates SVG markup against the safe element/attribute allowlist (rejects `<script>`,
+/// `<foreignObject>`, event handlers, `<!DOCTYPE>`, PIs, external `href`/`url()`). When `mit_ns`
+/// is false, elements without an XML namespace are accepted alongside `SVG_NS`.
+pub(crate) fn pruefe_svg_inhalt(bytes: &[u8], mit_ns: bool) -> std::result::Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "das SVG ist kein UTF-8-Text")?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let doc = roxmltree::Document::parse(text).map_err(|e| match e {
@@ -419,7 +426,8 @@ fn pruefe_svg(bytes: &[u8]) -> std::result::Result<(), String> {
         e => format!("die Daten sind kein gültiges SVG ({e})"),
     })?;
     let wurzel = doc.root_element();
-    if wurzel.tag_name().namespace() != Some(SVG_NS) || wurzel.tag_name().name() != "svg" {
+    let ns_ok = |ns: Option<&str>| ns == Some(SVG_NS) || (!mit_ns && ns.is_none());
+    if !ns_ok(wurzel.tag_name().namespace()) || wurzel.tag_name().name() != "svg" {
         return Err(format!(
             "die Daten sind kein SVG: Die Wurzel ist `<svg xmlns=\"{SVG_NS}\">`"
         ));
@@ -429,15 +437,16 @@ fn pruefe_svg(bytes: &[u8]) -> std::result::Result<(), String> {
             return Err("Verarbeitungsanweisungen (`<?…?>`) gehen in einem Bild nicht".into());
         }
         if knoten.is_element() {
-            pruefe_svg_element(&knoten)?;
+            pruefe_svg_element(&knoten, mit_ns)?;
         }
     }
     Ok(())
 }
 
-fn pruefe_svg_element(knoten: &roxmltree::Node) -> std::result::Result<(), String> {
+fn pruefe_svg_element(knoten: &roxmltree::Node, mit_ns: bool) -> std::result::Result<(), String> {
     let tag = knoten.tag_name();
-    if tag.namespace() != Some(SVG_NS) || !SVG_ELEMENTE.contains(&tag.name()) {
+    let ns_ok = tag.namespace() == Some(SVG_NS) || (!mit_ns && tag.namespace().is_none());
+    if !ns_ok || !SVG_ELEMENTE.contains(&tag.name()) {
         return Err(format!(
             "`<{}>` hat in einem Bild nichts verloren; erlaubt sind {}",
             tag.name(),

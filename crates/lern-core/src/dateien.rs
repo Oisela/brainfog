@@ -643,6 +643,57 @@ pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
     Ok(out)
 }
 
+/// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
+/// match on Windows, and resolves `.`/`..` lexically when a path cannot be canonicalized.
+fn normalisiere_pfad(pfad: &Path) -> PathBuf {
+    let aufgeloest = pfad.canonicalize().unwrap_or_else(|_| {
+        let mut out = PathBuf::new();
+        for c in pfad.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if !out.pop() {
+                        out.push(c);
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    });
+    ohne_verbatim(&aufgeloest)
+}
+
+fn ohne_verbatim(pfad: &Path) -> PathBuf {
+    let Some(s) = pfad.to_str() else {
+        return pfad.to_path_buf();
+    };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        pfad.to_path_buf()
+    }
+}
+
+fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = datei.strip_prefix(wurzel) {
+        return Some(rel.to_path_buf());
+    }
+    #[cfg(windows)]
+    {
+        let d = datei.to_string_lossy().to_ascii_lowercase();
+        let w = wurzel.to_string_lossy().to_ascii_lowercase();
+        if let Some(rest) = d.strip_prefix(&w) {
+            if let Some(rel) = rest.strip_prefix('\\').or_else(|| rest.strip_prefix('/')) {
+                return Some(PathBuf::from(rel));
+            }
+        }
+    }
+    None
+}
+
 /// Whether the tutor may read a file, by its resolved path: no only below a folder of a
 /// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
 pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
@@ -650,15 +701,20 @@ pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
     let wurzeln: Vec<(PathBuf, Stand)> = vaults(v)?
         .into_iter()
         .filter_map(|d| {
-            let echt = Path::new(&d.pfad?).canonicalize().ok()?;
-            Some((echt, stand(&events.events, d.id)))
+            let roh = d.pfad?;
+            Some((
+                normalisiere_pfad(Path::new(&roh)),
+                stand(&events.events, d.id),
+            ))
         })
         .collect();
     Ok(move |datei: &Path| {
+        let echt = normalisiere_pfad(datei);
         wurzeln.iter().all(|(w, s)| {
-            let Some(ordner) = datei.strip_prefix(w).ok().and_then(Path::parent) else {
+            let Some(rel) = unter_wurzel(&echt, w) else {
                 return true;
             };
+            let ordner = rel.parent().unwrap_or_else(|| Path::new(""));
             let ordner: Vec<_> = ordner.iter().map(|t| t.to_string_lossy()).collect();
             s.gilt(&ordner.join("/"), Schalter::Lesen)
         })
@@ -3342,5 +3398,29 @@ mod tests {
             Err(Error::NoDevice)
         ));
         assert!(!drive.path().join("b/neu.md").exists());
+    }
+
+    #[test]
+    fn tutor_darf_blocks_non_canonical_paths_and_strips_verbatim_prefix() {
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\C:\Users\a\privat\x.pdf")),
+            PathBuf::from(r"C:\Users\a\privat\x.pdf")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\UNC\server\share\x.pdf")),
+            PathBuf::from(r"\\server\share\x.pdf")
+        );
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "privat/geheim.pdf", "x");
+        datei(drive.path(), "offen/ok.pdf", "y");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "privat", Schalter::Lesen, false).unwrap();
+        let darf = tutor_darf(&v).unwrap();
+        assert!(darf(&drive.path().join("offen/ok.pdf")));
+        assert!(!darf(&drive.path().join("privat/geheim.pdf")));
+        // Non-canonical `..` path and non-existent path inside locked folder must also be denied.
+        assert!(!darf(&drive.path().join("offen/../privat/geheim.pdf")));
+        assert!(!darf(&drive.path().join("offen/../privat/neu.pdf")));
     }
 }

@@ -40,8 +40,9 @@ struct Gespeichert {
     seiten: u32,
 }
 
-fn pfad(vault: &Vault, datei: &str) -> std::path::PathBuf {
-    vault.path(ORDNER).join(format!("{datei}.json"))
+fn pfad(vault: &Vault, datei: &str) -> Option<std::path::PathBuf> {
+    let id: crate::Id = datei.parse().ok()?;
+    Some(vault.path(ORDNER).join(format!("{id}.json")))
 }
 
 fn stand_von(ort: &Path) -> Option<String> {
@@ -55,7 +56,7 @@ pub(super) fn gespeichert(
     quelle: &str,
     ort: &Path,
 ) -> Option<LektionGliederung> {
-    let text = std::fs::read_to_string(pfad(vault, datei)).ok()?;
+    let text = std::fs::read_to_string(pfad(vault, datei)?).ok()?;
     let g: Gespeichert = serde_json::from_str(&text).ok()?;
     let gleich = g.schema == SCHEMA
         && g.datei == datei
@@ -77,6 +78,11 @@ pub(super) fn speichern(
     ort: &Path,
     g: &LektionGliederung,
 ) -> Result<()> {
+    let Some(ziel) = pfad(vault, datei) else {
+        return Err(crate::Error::Rejected(format!(
+            "`datei` „{datei}“ ist keine ULID."
+        )));
+    };
     let bytes = std::fs::read(ort).map_err(crate::error::io(ort))?;
     let wert = serde_json::to_value(Gespeichert {
         datei: datei.to_string(),
@@ -88,7 +94,7 @@ pub(super) fn speichern(
         seiten: g.seiten,
     })?;
     // Through a Value: its map sorts the keys, also those of each chapter (FORMAT.md, rule 8).
-    write_json(&pfad(vault, datei), &wert)
+    write_json(&ziel, &wert)
 }
 
 /// Each mark from its page to the page before the next one of its level or above.
@@ -689,5 +695,23 @@ mod tests {
                 ("7.2 Verschiebungsstrom".to_string(), 2, 16),
             ]
         );
+    }
+
+    #[test]
+    fn nicht_ulid_datei_schreibt_nicht_in_gliederungen() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let pdf = d.path().join("test.pdf");
+        std::fs::write(&pdf, b"%PDF").unwrap();
+        let g = LektionGliederung {
+            quelle: "Optik/Skript.pdf".into(),
+            seiten: 3,
+            kapitel: Vec::new(),
+            herkunft: GliederungHerkunft::Lesezeichen,
+        };
+        assert!(speichern(&v, "../ausbruch", &pdf, &g).is_err());
+        assert!(speichern(&v, "Optik/Skript.pdf", &pdf, &g).is_err());
+        assert!(gespeichert(&v, "../ausbruch", "Optik/Skript.pdf", &pdf).is_none());
+        assert!(!d.path().join("ausbruch.json").exists());
     }
 }

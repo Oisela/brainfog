@@ -20,9 +20,18 @@ export interface Eintrag {
 /** The port in the text for clients over HTTP; any free one works. */
 const MCP_ADRESSE = "127.0.0.1:8765";
 
-/** A path as one word of a command line, on Windows and elsewhere. */
-function wort(pfad: string): string {
-  return /\s/.test(pfad) ? `"${pfad}"` : pfad;
+/** A path as one safe shell word, on Windows and POSIX shells. */
+function wort(pfad: string, os: Platform): string {
+  const sauber = pfad.replace(/[\r\n\0]/g, "");
+  if (os === "windows") {
+    if (/^[A-Za-z0-9_.:\\/-]+$/.test(sauber)) return sauber;
+    // Double-quote for Windows shells; escape `"` and trailing backslashes before `"`.
+    const escaped = sauber.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1");
+    return `"${escaped}"`;
+  }
+  if (/^[A-Za-z0-9_./:=+-]+$/.test(sauber)) return sauber;
+  // POSIX single quotes keep `$()`, backticks, `$VAR`, `"`, `;` and whitespace literal.
+  return `'${sauber.replace(/'/g, "'\\''")}'`;
 }
 
 /** The standard Claude Desktop configuration path per operating system. */
@@ -62,8 +71,8 @@ export function plattformName(os: Platform): string {
 export function eintraege(programm: string | null, vault: string, os: Platform): Eintrag[] {
   const befehl = programmFuerOs(os, programm);
   const desktopPfad = claudeDesktopPfad(os);
-  const httpBefehl = `${wort(befehl)} --vault ${wort(vault)} --http ${MCP_ADRESSE}`;
-  const claudeCodeBefehl = `claude mcp add --scope user lern -- ${wort(befehl)} --vault ${wort(vault)}`;
+  const httpBefehl = `${wort(befehl, os)} --vault ${wort(vault, os)} --http ${MCP_ADRESSE}`;
+  const claudeCodeBefehl = `claude mcp add --scope user lern -- ${wort(befehl, os)} --vault ${wort(vault, os)}`;
   const claudeAiBefehl = "scripts/server-linux.sh ~/vault";
 
   return [
@@ -155,7 +164,7 @@ export function eintraege(programm: string | null, vault: string, os: Platform):
           kopierenLabel: "URL kopieren",
         },
         {
-          text: "Außerhalb dieses Rechners ist ein Token erforderlich (LERN_MCP_TOKEN=… oder --token <wert>), siehe docs/MCP.md.",
+          text: "Außerhalb dieses Rechners ist ein Token über die Umgebungsvariable LERN_MCP_TOKEN erforderlich (nicht als Kommandozeilen-Argument), siehe docs/MCP.md.",
         },
       ],
     },

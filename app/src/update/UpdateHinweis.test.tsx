@@ -87,16 +87,29 @@ describe("UpdateHinweis", () => {
     expect(relaunch).not.toHaveBeenCalled();
   });
 
-  it("offers the download page after a failed install", async () => {
-    install.mockRejectedValueOnce(new Error("Signatur passt nicht"));
+  it("offers the download page after a non-signature failed install", async () => {
+    install.mockRejectedValueOnce(new Error("failed to connect to host"));
     const b = await zeige();
     await klick(b);
     expect(relaunch).not.toHaveBeenCalled();
     expect(b.textContent).toContain("Download-Seite öffnen");
-    expect(b.title).toContain("Signatur passt nicht");
+    expect(b.title).toContain("Keine Verbindung");
     await klick(b);
     expect(linkOeffnen).toHaveBeenCalledOnce();
     expect(install).toHaveBeenCalledOnce();
+  });
+
+  it("blocks the unsigned download fallback after a signature verification failure", async () => {
+    install.mockRejectedValueOnce(new Error("minisign verification failed"));
+    const b = await zeige();
+    await klick(b);
+    expect(relaunch).not.toHaveBeenCalled();
+    expect(linkOeffnen).not.toHaveBeenCalled();
+    expect(b.disabled).toBe(true);
+    expect(b.textContent).toContain("Signatur ungültig");
+    expect(b.title).toContain("Signatur passt nicht");
+    await klick(b);
+    expect(linkOeffnen).not.toHaveBeenCalled();
   });
 
   it("prepends a German explanation to raw updater errors", async () => {
