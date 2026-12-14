@@ -50,6 +50,8 @@ export interface FreiKontext {
   struktur?: string | null;
   /** Whether the temporary Tafel at the top of the Tutor column is open or closed. */
   tafel_offen?: boolean;
+  /** Whether Vorlesen (voice/live mode) is currently active. */
+  vorlesen_an?: boolean;
   /** Active flashcard in "Wiederholen" (`null`/`undefined` outside or when cleared). */
   karte?: OffeneKarte | null;
 }
