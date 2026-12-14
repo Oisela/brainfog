@@ -76,6 +76,61 @@ pub(super) fn pruefe(daten: &Value) -> Vec<String> {
     fehler
 }
 
+/// Decodes numeric HTML entities (`&#106;`, `&#x6a;`) and scheme-relevant named entities
+/// (`&Tab;`, `&NewLine;`, `&colon;`, `&nbsp;`), then strips whitespace/control chars and
+/// lowercases, so obfuscated `javascript:` / `vbscript:` cannot slip past.
+fn normalisiere_schema_check(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let nach = &rest[amp + 1..];
+        if let Some(num) = nach.strip_prefix('#') {
+            let (cp, verbraucht) = if let Some(hex) = num.strip_prefix(['x', 'X']) {
+                let n = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
+                let cp = (n > 0)
+                    .then(|| u32::from_str_radix(hex[..n].trim_start_matches('0'), 16).ok())
+                    .flatten()
+                    .or_else(|| (n > 0 && hex[..n].bytes().all(|b| b == b'0')).then_some(0));
+                (cp, 1 + 1 + n)
+            } else {
+                let n = num.bytes().take_while(u8::is_ascii_digit).count();
+                let cp = (n > 0)
+                    .then(|| num[..n].trim_start_matches('0').parse::<u32>().ok())
+                    .flatten()
+                    .or_else(|| (n > 0 && num[..n].bytes().all(|b| b == b'0')).then_some(0));
+                (cp, 1 + n)
+            };
+            if let Some(c) = cp.and_then(char::from_u32) {
+                out.push(c);
+                let weiter = &nach[verbraucht..];
+                rest = weiter.strip_prefix(';').unwrap_or(weiter);
+                continue;
+            }
+        } else if let Some(semi) = nach.find(';').filter(|&n| n <= 8) {
+            let ersatz = match nach[..semi].to_ascii_lowercase().as_str() {
+                "tab" => Some('\t'),
+                "newline" => Some('\n'),
+                "nbsp" => Some(' '),
+                "colon" => Some(':'),
+                _ => None,
+            };
+            if let Some(c) = ersatz {
+                out.push(c);
+                rest = &nach[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = nach;
+    }
+    out.push_str(rest);
+    out.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Free SVG runs no script and loads nothing: the rules of free tafel markup, plus no
 /// `<script>` (the template inserts it as markup, not as `tafel.js`), no `javascript:` and no
 /// `foreignObject` (HTML inside would escape the rectangle). The CSP of the frame is the real
@@ -89,8 +144,11 @@ fn svg_fehler(markup: &str) -> Vec<String> {
     if super::finde_tag(&klein, "<foreignobject", 0).is_some() {
         fehler.push("`<foreignObject>` geht in freiem SVG nicht; Text und Formeln über `texte` und `formeln`.".into());
     }
-    if klein.contains("javascript:") {
-        fehler.push("`javascript:` geht in freiem SVG nicht.".into());
+    let norm = normalisiere_schema_check(markup);
+    for schema in ["javascript:", "vbscript:"] {
+        if norm.contains(schema) {
+            fehler.push(format!("`{schema}` geht in freiem SVG nicht."));
+        }
     }
     fehler
 }
@@ -166,6 +224,58 @@ mod tests {
                 "<svg><foreignObject><div>a</div></foreignObject></svg>",
                 "foreignObject",
             ),
+        ] {
+            let f = mit(
+                json!({ "satz": "b", "svg": [{ "x": 0, "y": 0, "b": 1, "h": 1, "svg": markup }] }),
+            );
+            assert!(
+                f.iter()
+                    .any(|t| t.starts_with("`daten.schritte[1].svg[0].svg`") && t.contains(grund)),
+                "{markup}: {f:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn entity_and_whitespace_obfuscated_schemes_in_svg_are_refused() {
+        for (markup, grund) in [
+            (
+                "<svg><a href=\"&#x6a;avascript:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"&#106;avascript:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"&#00000000106;avascript:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"java&Tab;script:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"java&NewLine;script:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"javascript&colon;alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"java&#9;script:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"java\t\n script:alert(1)\"><text>x</text></a></svg>",
+                "javascript:",
+            ),
+            (
+                "<svg><a href=\"&#x76;bscript:msgbox(1)\"><text>x</text></a></svg>",
+                "vbscript:",
+            ),
+            ("<svg/onload=alert(1)></svg>", "`onload=`"),
         ] {
             let f = mit(
                 json!({ "satz": "b", "svg": [{ "x": 0, "y": 0, "b": 1, "h": 1, "svg": markup }] }),

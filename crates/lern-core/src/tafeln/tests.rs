@@ -1164,3 +1164,78 @@ fn a_break_while_carrying_on_leaves_the_old_tafel_whole() {
         "no building or backup folder is left: {rest:?}"
     );
 }
+
+#[test]
+fn slash_and_quote_attribute_bypasses_are_refused() {
+    let (_d, v, _t, _k) = vault();
+    for (html, grund) in [
+        ("<svg/onload=alert(1)>", "`onload=`"),
+        ("<img/onerror=alert(1)>", "`onerror=`"),
+        ("<img src=\"#\"onerror=\"alert(1)\">", "`onerror=`"),
+        ("<a href='#'onclick='alert(1)'>x</a>", "`onclick=`"),
+        ("<img/src=\"//evil.example/a.png\">", "`src=`"),
+        ("<a href=\"#\"href=\"//evil.example/x\">x</a>", "`href=`"),
+        ("<script/src=\"kit.js\"></script>", "<script src"),
+    ] {
+        let e = neu_html(&v, html).unwrap_err().to_string();
+        assert!(e.contains(grund), "{html}: {e}");
+    }
+}
+
+#[test]
+fn fortschreiben_schreiben_waits_for_tafel_lock_and_coexists_with_bruecke_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let (dir, v, _t, _k) = vault();
+    let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
+
+    // Holding the vault-wide bruecke lock (as lern-mcp does) must not deadlock tafeln.lock.
+    {
+        let _bruecke = crate::bruecke::sperre_nehmen(&v).unwrap();
+        let f = fortschreiben(
+            &v,
+            &t.id,
+            None,
+            None,
+            None,
+            Aenderung::Anhaengen("<p>zwei</p>"),
+            jetzt(),
+        )
+        .unwrap();
+        let t2 = schreiben(&v, &f).unwrap();
+        assert_eq!(t2.fassung, 2);
+    }
+
+    // Holding tafeln.lock blocks a concurrent fortschreiben_schreiben until released.
+    let f3 = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        None,
+        None,
+        Aenderung::Anhaengen("<p>drei</p>"),
+        jetzt(),
+    )
+    .unwrap();
+    let tafel_sperre = sperre(&v).unwrap();
+    let fertig = Arc::new(AtomicBool::new(false));
+    let fertig_bg = Arc::clone(&fertig);
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let v_bg = Vault::open(&root).unwrap();
+        let t3 = schreiben(&v_bg, &f3).unwrap();
+        fertig_bg.store(true, Ordering::SeqCst);
+        t3
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !fertig.load(Ordering::SeqCst),
+        "fortschreiben_schreiben must wait while tafeln.lock is held"
+    );
+    drop(tafel_sperre);
+    let t3 = handle.join().unwrap();
+    assert_eq!(t3.fassung, 3);
+    assert!(gelesen(&v, &t.id).html.contains("drei"));
+}
