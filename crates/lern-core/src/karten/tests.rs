@@ -351,15 +351,13 @@ fn the_importance_of_its_topic_sets_how_soon_a_card_comes_back() {
         lauf(fern, Wichtigkeit::Behalten),
         lauf(fern, Wichtigkeit::Muss),
     );
-    // S = 39.2: 39 days at 0.90; much longer at 0.80, shorter at 0.95.
+    // S = 39.2: 39 days at 0.90 (both `behalten` and `muss` by default); much longer at 0.80.
     assert_eq!(normal, 39);
-    assert!(
-        selten > normal + 30 && oft < normal - 10,
-        "{selten} {normal} {oft}"
-    );
+    assert_eq!(oft, normal);
+    assert!(selten > normal + 30, "{selten} {normal} {oft}");
     // Exam on 15. 1.: from 25. 12. on the target is 0.92, due after 29 days on 29. 12.
     assert_eq!(lauf("2027-01-15", Wichtigkeit::NichtVergessen), 29);
-    assert_eq!(lauf("2027-01-15", Wichtigkeit::Muss), oft);
+    assert_eq!(lauf("2027-01-15", Wichtigkeit::Muss), 29);
 }
 
 #[test]

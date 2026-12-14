@@ -84,9 +84,9 @@ pub struct Behaltensraten {
     pub nicht_vergessen: f64,
 }
 
-/// Decided 24. 11.
+/// Decided 13. 12. (replaced 0.95 for `muss` from 24. 11.).
 pub const STANDARD: Behaltensraten = Behaltensraten {
-    muss: 0.95,
+    muss: 0.90,
     behalten: 0.90,
     nicht_vergessen: 0.80,
 };

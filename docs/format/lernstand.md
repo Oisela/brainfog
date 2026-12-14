@@ -170,7 +170,7 @@ Je Thema oder Aufgabentyp eine von drei Wichtigkeiten. Im Format heißt sie `wic
 
 | `wert` | Oberfläche | Ziel-Behaltensrate (Standard) | Schlüssel in `lernzeit.json` |
 |---|---|---|---|
-| `muss` | muss ich wirklich können | 0,95 | `behaltensrate_muss` |
+| `muss` | muss ich wirklich können | 0,90 | `behaltensrate_muss` |
 | `behalten` | einfach behalten | 0,90 | `behaltensrate_behalten` |
 | `nicht_vergessen` | nicht ganz vergessen | 0,80 | `behaltensrate_nicht_vergessen` |
 
