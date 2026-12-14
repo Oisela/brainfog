@@ -964,6 +964,65 @@
       var rat = m.art === "kreis" && el && b.el.contains(el) ? " Für einen Teil mitten in einer Formel nimm `farbe` (Markerstrich)." : "";
       befunde.push(vor + was + (m.art === "farbe" ? " liegt über " : " läuft durch ") + nenne(b, m.art === "farbe") + "." + rat);
     });
+    // #2206: a box (legend, „Symbole:“) never lies on a line or a label of the drawing or on another
+    // text, with its padding and border, not just its glyphs; a label outside the SVG on no line.
+    var kaesten = [];
+    var stilVon = typeof window.getComputedStyle === "function" ? window.getComputedStyle : null;
+    document.querySelectorAll("body *").forEach(function (e) {
+      if (!stilVon || e.namespaceURI === NS || !sichtbarImSchritt(e) || e.closest("svg, .katex, .erklaer-zeige, .erklaer-leiste, .erklaer-regler, .erklaer-angehalten, .erklaer-cursor, .erklaer-geist") || !e.textContent.trim()) return;
+      // A frame around a drawing or a slider is the page, not a box on it.
+      if (Array.prototype.some.call(e.querySelectorAll("svg, canvas, img, input"), function (x) { return !x.closest(".katex"); })) return;
+      var st = stilVon(e);
+      var grund = !/^(transparent|rgba\(.*,\s*0\))$/.test(st.backgroundColor || "transparent");
+      var rand = ["Top", "Right", "Bottom", "Left"].some(function (k) {
+        return parseFloat(st["border" + k + "Width"]) > 0 && st["border" + k + "Style"] !== "none";
+      });
+      var r = e.getBoundingClientRect();
+      if ((grund || rand) && r.width >= 1 && r.height >= 1) kaesten.push({ text: kurz(e.textContent), rects: [r], el: e });
+    });
+    var sx = window.scrollX, sy = window.scrollY;
+    function elVon(m) {
+      return m.el.nodeType === 1 ? m.el : m.el.parentElement;
+    }
+    // The first of `B` that lies on `m`, its own content aside; a touch of 2 px is no finding.
+    function liegtAufFremdem(m, B) {
+      var el = elVon(m);
+      var fremd = B.filter(function (b) {
+        return !el.contains(b.el) && !b.el.contains(el);
+      });
+      var rects = m.formel ? [umriss(m.el)] : m.rects;
+      for (var i = 0; i < rects.length; i++) {
+        var r = rects[i];
+        var b = liegtAuf(fremd, r.left + sx + 2, r.top + sy + 2, r.right + sx - 2, r.bottom + sy - 2);
+        if (b) return b;
+      }
+      return null;
+    }
+    var istGitter = function (b) {
+      return b.art === "zeichnung" && b.el && typeof b.el.closest === "function" && !!b.el.closest(".gitter, #gitter");
+    };
+    var nichtRegler = boxe.filter(function (b) {
+      return b.art !== "regler" && !istGitter(b);
+    });
+    var texteBoxen = nichtRegler.filter(function (b) {
+      return b.art === "text";
+    });
+    var linien = nichtRegler.filter(function (b) {
+      return b.art === "zeichnung";
+    });
+    kaesten.forEach(function (k) {
+      // A paper-backed point label (.marke.hinterlegt, e.g. feldlinien.html) sits on purpose over dense lines.
+      var ziel = k.el.matches(".marke.hinterlegt") ? texteBoxen : nichtRegler;
+      var b = liegtAufFremdem(k, ziel);
+      if (b) befunde.push(vor + "„" + k.text + "“ liegt auf " + nenne(b, true) + ".");
+    });
+    texte.forEach(function (m) {
+      var el = elVon(m);
+      // A label in the SVG is placed on purpose; a text in a box is the box's finding.
+      if (el.closest("svg") || kaesten.some(function (k) { return k.el.contains(el); })) return;
+      var b = liegtAufFremdem(m, linien);
+      if (b) befunde.push(vor + "„" + m.text + "“ liegt auf " + nenne(b, true) + ".");
+    });
     var unter = mausBei && liegtAuf(boxe, mausBei.x - 1, mausBei.y - 1, mausBei.x + 18, mausBei.y + 27);
     if (unter) befunde.push(vor + "Die Maus findet keinen freien Platz und steht auf " + nenne(unter, true) + "; lass rechts neben oder unter der Stelle Platz.");
   }

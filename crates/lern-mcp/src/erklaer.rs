@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use lern_core::bretter::protokoll;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::erklaer::{
-    self, bibliothek, vorlagen::VORLAGEN, DrehbuchSchritt, Probe, ProbeStand,
+    self, bibliothek, vorlagen, vorlagen::VORLAGEN, DrehbuchSchritt, Probe, ProbeStand,
 };
 use lern_core::tafeln::{self, Quelle};
 use lern_core::Id;
@@ -33,7 +33,7 @@ impl Werkzeuge {
             .collect();
         let mut aus = json!({
             "vorlagen": liste,
-            "hinweis": "Mit `key` kommt die Seite einer Vorlage oder einer Kachel der Bibliothek. Eine Kachel der Bibliothek schickst du unverändert oder angepasst mit `erklaer_bauen` (1280 × 800). Eine Vorlage änderst du frei (auch Teile herausnehmen); jede eigene Kachel beginnt mit dem Grundgerüst `geruest`.",
+            "hinweis": format!("Mit `key` kommt die Seite einer Vorlage oder einer Kachel der Bibliothek. Eine Kachel der Bibliothek schickst du unverändert oder angepasst mit `erklaer_bauen` (1280 × 800). Eine Vorlage änderst du frei (auch Teile herausnehmen); jede eigene Kachel beginnt mit dem Grundgerüst `geruest`. {}", vorlagen::SVG_Y_ACHSE),
         });
         match e["key"].as_str() {
             Some(key) => {
@@ -381,6 +381,11 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
         assert_eq!(a["vorlagen"].as_array().unwrap().len(), VORLAGEN.len());
         assert_eq!(a["vorlagen"][0]["key"], "geruest");
         assert!(a["vorlagen"][0]["beschreibung"].is_string() && a.get("html").is_none());
+        // #2206: whoever fetches a page is told which way the y of an SVG runs.
+        assert!(a["hinweis"]
+            .as_str()
+            .unwrap()
+            .contains(erklaer::vorlagen::SVG_Y_ACHSE));
         let a = parse(&w.erklaer_vorlagen(&json!({"key": "3d"})).unwrap());
         let seite = VORLAGEN.iter().find(|v| v.key == "3d").unwrap().html;
         assert_eq!(a["html"], seite);

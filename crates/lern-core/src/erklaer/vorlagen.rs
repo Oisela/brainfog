@@ -54,11 +54,15 @@ pub const VORLAGEN: &[Vorlage] = &[
     },
 ];
 
+/// #2206: the y of an SVG runs down, so a minimum drawn by habit came out as a maximum.
+pub const SVG_Y_ACHSE: &str = "**SVG-y-Achse:** y = 0 ist oben, y wächst nach unten. Ein größerer Funktionswert hat ein KLEINERES y (`y = y0 - s * f`). Eine konvexe Parabel mit Minimum (etwa <H>(β) über E_0) öffnet nach oben: ihr Scheitel hat ein GRÖSSERES y als die Enden. Eine Kurve über der unteren Schranke E_0 hat überall ein KLEINERES y als die E_0-Linie. Prüf das vor dem Schicken.";
+
 /// The list for the context of the preparation: each template with key, title, description and
 /// its page, the frame first. After them the guide to the library of finished tiles and its
 /// index; their pages stay with `erklaer_vorlagen`, or the order would grow with every tile.
 pub fn kontext() -> String {
     let mut aus = String::from("# Vorlagen der Erklärkachel\n\nNimm eine, ändere frei (auch Teile herausnehmen) oder schreib neu auf dem Grundgerüst. Schicken als `Quelle::Geruest`.\n");
+    aus.push_str(&format!("\n{SVG_Y_ACHSE}\n"));
     for v in VORLAGEN {
         aus.push_str(&format!(
             "\n## `{}`: {}\n\n{}\n\n```html\n{}```\n",
@@ -143,6 +147,22 @@ mod tests {
                 t.key
             );
         }
+    }
+
+    /// #2206: a parabola with a minimum was drawn opening downwards; the order says which way y runs.
+    #[test]
+    fn the_context_says_which_way_the_y_of_an_svg_runs() {
+        for teil in [
+            "y = 0 ist oben",
+            "KLEINERES y",
+            "öffnet nach oben",
+            "GRÖSSERES y als die Enden",
+            "E_0-Linie",
+        ] {
+            assert!(SVG_Y_ACHSE.contains(teil), "{teil}");
+        }
+        let k = kontext();
+        assert!(k.find(SVG_Y_ACHSE).unwrap() < k.find("`geruest`").unwrap());
     }
 
     #[test]
