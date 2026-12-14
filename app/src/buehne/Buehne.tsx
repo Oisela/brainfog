@@ -590,8 +590,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       sitzungswahl.setze(null);
       navRef.current.geheZu("tutor");
       // Already on "Tutor" the view does not change, so the window would stay over the board;
-      // a legacy Nebeneinander PDF panel must also close and hand over to PdfLeiste (#2204).
-      schliesseBuehnePdf(true);
+      // in an active lesson a legacy Nebeneinander PDF panel must also close and hand over to PdfLeiste (#2204).
+      if (istLektionAktiv()) schliesseBuehnePdf(true);
       if (!geteiltRef.current) setStelle(null);
       // shortcut: during a guided session the page "Tutor" is not mounted, so the board is not
       // reported and the core resends it on every brett_lege; decide when the session shows boards.

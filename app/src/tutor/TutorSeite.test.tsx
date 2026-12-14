@@ -671,16 +671,31 @@ describe("Seite Tutor (0.6, A1)", () => {
         pdf: { datei: "Optik/Brewster.pdf", seite: 7 },
       });
 
-      // Escape cleanly closes the PDF overlay in lessons.
+      // Escape cleanly closes the PDF overlay in lessons (including when focus is inside the PDF search field).
+      const anderesPdfBtn = ziel.querySelector<HTMLButtonElement>('aside.wb-pdf button[aria-label="Anderes PDF"]');
+      expect(anderesPdfBtn).not.toBeNull();
+      await act(async () => anderesPdfBtn!.click());
+      const sucheFeld = ziel.querySelector<HTMLInputElement>("aside.wb-pdf .wb-pdf-suche");
+      expect(sucheFeld).not.toBeNull();
+      sucheFeld!.focus();
       await act(async () => {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        sucheFeld!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       });
       expect(pdfLeiste.zustand().offen).toBe(false);
       expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
 
-      // Re-open PDF overlay, then switch to column 2 -> overlay closes instead of sticking and button updates to S. 11.
+      // Remembering a new page of the SAME lesson PDF updates the Skript button to S. 23 and opens S. 23.
+      await act(async () => {
+        pdfLeiste.merke("Optik/Brewster.pdf", 23);
+      });
+      expect(skriptBtn().textContent).toContain("Skript S. 23");
       await act(async () => skriptBtn().click());
-      expect(pdfLeiste.zustand().offen).toBe(true);
+      expect(pdfLeiste.zustand()).toMatchObject({
+        offen: true,
+        pdf: { datei: "Optik/Brewster.pdf", seite: 23 },
+      });
+
+      // Switch to column 2 -> overlay closes instead of sticking and button updates to S. 11.
       const tab2 = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-spalten-leiste button")][1]!;
       await act(async () => tab2.click());
       expect(pdfLeiste.zustand().offen).toBe(false);

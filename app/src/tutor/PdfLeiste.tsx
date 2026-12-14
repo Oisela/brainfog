@@ -69,7 +69,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   useEffect(() => {
     if (!z.offen) return;
     const esc = (e: KeyboardEvent) => {
-      const inPdfSucheOderKopf = e.target instanceof Element && Boolean(e.target.closest(".wb-pdf-liste, .pdf-kopf"));
+      const inPdfSucheOderKopf = e.target instanceof Element && Boolean(e.target.closest(".wb-pdf-liste, .wb-pdf .pdf-leiste"));
       if (
         e.key !== "Escape" ||
         e.defaultPrevented ||

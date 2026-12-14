@@ -1458,7 +1458,20 @@ describe("Bühne", () => {
 
     it("prevents and closes the legacy Nebeneinander PDF panel when a fresh lesson starts before TutorSeite mounts (#2204)", async () => {
       pdfLeiste.leere();
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") {
+          const brett = (args as { brett?: string } | undefined)?.brett;
+          if (brett === "B-LEK-2204A" || brett === "B-LEK-2204A2") {
+            return { plan: `P-${brett}`, ablauf: "lektion", fertig: false, schritte: [] };
+          }
+          return null;
+        }
+        return alt ? alt(cmd, args as never) : null;
+      });
       try {
+        await plan.lies("B-LEK-2204A");
+        await plan.lies("B-LEK-2204A2");
         // Turn on Nebeneinander (geteiltRef.current === true), then switch to Dateien where TutorSeite/PdfLeiste is unmounted.
         await befehl({ art: "pdf", datei: "alt.pdf", seite: 1 });
         await act(async () => schalter().click());
@@ -1467,7 +1480,7 @@ describe("Bühne", () => {
         expect(pdfLeiste.da()).toBe(false);
         expect(strukturBus.stand().modus).toBeNull();
 
-        // Case A: zeige_pdf arrives while geteilt === true and PdfLeiste is unmounted, then brett arrives on tutor;
+        // Case A: zeige_pdf arrives while geteilt === true and PdfLeiste is unmounted, then a lesson board arrives;
         // brett must close the Nebeneinander panel even with geteilt === true and remember the PDF.
         await befehl({ art: "pdf", datei: "Optik/Skript.pdf", seite: 5 });
         expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
@@ -1476,13 +1489,23 @@ describe("Bühne", () => {
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({ offen: false, pdf: { datei: "Optik/Skript.pdf", seite: 5 } });
 
-        // Case A2: already on tutor with geteilt === true and PdfLeiste unmounted, zeige_pdf followed by brett
+        // Case A2: already on tutor with geteilt === true and PdfLeiste unmounted, zeige_pdf followed by a lesson board
         // must also close the Nebeneinander panel instead of leaving it open.
+        tutorBrett.setze(null);
+        strukturBus.schliesse();
         await befehl({ art: "pdf", datei: "Optik/Skript2.pdf", seite: 6 });
         expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
         await befehl({ art: "brett", brett: "B-LEK-2204A2", titel: "Optik 2" });
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({ offen: false, pdf: { datei: "Optik/Skript2.pdf", seite: 6 } });
+
+        // Counter-case: a free board (no lesson active) must leave the Nebeneinander PDF panel open.
+        tutorBrett.setze(null);
+        strukturBus.schliesse();
+        await befehl({ art: "pdf", datei: "Frei/Skript.pdf", seite: 3 });
+        expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+        await befehl({ art: "brett", brett: "B-FREI-2204", titel: "Freies Brett" });
+        expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
 
         // Case B: zeige_pdf arrives after tutorBrett.setze(..., { ablauf: "lektion" }) while PdfLeiste is still unmounted;
         // must never open the legacy stage panel and instead remember the page for on-demand opening.
@@ -1502,6 +1525,8 @@ describe("Bühne", () => {
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({ offen: false, pdf: { datei: "Optik/Spalt.pdf", seite: 12 } });
       } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        plan.leere();
         pdfLeiste.leere();
         strukturBus.schliesse();
         tutorBrett.setze(null);

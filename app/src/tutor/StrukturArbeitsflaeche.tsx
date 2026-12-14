@@ -2380,14 +2380,18 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     const sicherKachelIdx = Math.max(0, Math.min(alleKacheln.length - 1, aktKachelIdx));
     const istLetztes = kapIdx >= lektionKapitel.length - 1;
     const kapQuelle = quelleFuerKapitel(kapIdx, plan, brettVerlauf, brettStand);
-    const pdfSeite = kapQuelle?.seite ?? pdfZustand.pdf?.seite ?? null;
+    const gemerkt =
+      pdfZustand.pdf && (!kapQuelle?.pdf || pdfZustand.pdf.datei === kapQuelle.pdf) ? pdfZustand.pdf : null;
+    const pdfSeite = gemerkt?.seite ?? kapQuelle?.seite ?? null;
 
     function schalteLektionPdf() {
       if (pdfZustand.offen) {
         pdfLeiste.schliesse();
         return;
       }
-      if (kapQuelle?.pdf) {
+      if (gemerkt) {
+        pdfLeiste.oeffne();
+      } else if (kapQuelle?.pdf) {
         pdfLeiste.zeige(
           kapQuelle.pdf,
           kapQuelle.seite ?? 1,
