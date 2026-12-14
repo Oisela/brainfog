@@ -1950,12 +1950,15 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }
     try {
       const { seitenAlsJpeg } = await import("../brett/kacheln/loesungsblatt-pdf");
-      const basisBlatt = komplettAufgedeckt
-        ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
-        : ziel.blatt;
-      const extraNotizen = komplettAufgedeckt
-        ? Object.values(blattNotizen).flat()
-        : (blattNotizen[ziel.id] ?? []);
+      const gesamt = key === "gesamt";
+      const basisBlatt =
+        gesamt || komplettAufgedeckt
+          ? vaultBlaetter.find((e) => e.blatt.id === ziel.vaultBlattId)?.blatt ?? ziel.blatt
+          : ziel.blatt;
+      const extraNotizen =
+        gesamt || komplettAufgedeckt
+          ? Object.values(blattNotizen).flat()
+          : (blattNotizen[ziel.id] ?? []);
       const druckBlatt: Loesungsblatt = komplettAufgedeckt
         ? alleZeilenAufgedeckt(basisBlatt, extraNotizen)
         : { ...basisBlatt, notizen: [...(basisBlatt.notizen ?? []), ...extraNotizen] };
@@ -2916,7 +2919,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0], true)}
+              onClick={() => void exportierePdf("gesamt", uebungAufgaben[0])}
             >
               {pdfExportiert.gesamt ? "✓ Lösungsblatt-PDF gespeichert" : "↓ Fertiges Lösungsblatt (PDF)"}
             </button>

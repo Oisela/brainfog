@@ -1228,11 +1228,44 @@ impl KartenStand {
     }
 }
 
+/// Indices of typed `AGAIN` reviews that were immediately followed by a `korrektur: true` review
+/// for the same card in the same round (`eintippen_korrigieren`). Skipping them prevents a false
+/// lapse from crashing FSRS stability.
+fn korrigierte_indizes(events: &[Event]) -> BTreeSet<usize> {
+    let mut letzte_falsch: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut ueberspringen = BTreeSet::new();
+    for (i, e) in events.iter().enumerate() {
+        let Some((karte, note, _)) = review_von(e) else {
+            continue;
+        };
+        let Some(sitzung) = e.get("sitzung").and_then(Value::as_str) else {
+            continue;
+        };
+        let key = (karte, sitzung);
+        let eintippen = e.get("form").and_then(Value::as_str) == Some(FORM_EINTIPPEN);
+        let korrektur = e.get("korrektur").and_then(Value::as_bool) == Some(true);
+        if eintippen && korrektur && note >= GOOD {
+            if let Some(alt) = letzte_falsch.remove(&key) {
+                ueberspringen.insert(alt);
+            }
+        } else if eintippen && !korrektur && note == AGAIN {
+            letzte_falsch.insert(key, i);
+        } else {
+            letzte_falsch.remove(&key);
+        }
+    }
+    ueberspringen
+}
+
 /// Replays reviews, expected in time order as [`log::read_all`] gives them. Lines that make no
 /// sense (no card, a grade outside 1 to 4, no valid time) are left out.
 pub fn stand_berechnen(events: &[Event]) -> BTreeMap<String, KartenStand> {
+    let ueberspringen = korrigierte_indizes(events);
     let mut stand: BTreeMap<String, KartenStand> = BTreeMap::new();
-    for e in events {
+    for (i, e) in events.iter().enumerate() {
+        if ueberspringen.contains(&i) {
+            continue;
+        }
         let Some((karte, note, tag)) = review_von(e) else {
             continue;
         };

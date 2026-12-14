@@ -160,9 +160,11 @@ export const ketteStore = {
     setze({ ...z, arbeitet: true, fehler: null });
     try {
       if (s.art === "ansatz") await ketteApi.urteil(z.brett, z.kette.thema, schrittId(s), "uebersprungen");
-      setze({ ...zustand!, uebersprungen: [...z.uebersprungen, schrittId(s)], arbeitet: false });
+      if (zustand?.seit !== z.seit) return;
+      setze({ ...zustand, uebersprungen: [...zustand.uebersprungen, schrittId(s)], arbeitet: false });
     } catch (e) {
-      setze({ ...zustand!, arbeitet: false, fehler: fehlerText(e) });
+      if (zustand?.seit !== z.seit) return;
+      setze({ ...zustand, arbeitet: false, fehler: fehlerText(e) });
       return;
     }
     await ketteStore.frage();
@@ -174,15 +176,17 @@ export const ketteStore = {
     try {
       await ketteApi.schlecht(karte, null, grund ?? null);
       const stand = await aktualisiereStand(z.kette.thema, z.kette.stand);
-      const schritte = z.kette.schritte.filter((s) => s.art === "ansatz" || schrittId(s) !== karte);
+      if (zustand?.seit !== z.seit) return;
+      const schritte = zustand.kette.schritte.filter((s) => s.art === "ansatz" || schrittId(s) !== karte);
       setze({
-        ...zustand!,
-        kette: { ...z.kette, schritte, stand },
+        ...zustand,
+        kette: { ...zustand.kette, schritte, stand },
         hinweis: "Karte entfernt – sie kommt nicht wieder.",
         arbeitet: false,
       });
     } catch (e) {
-      setze({ ...zustand!, arbeitet: false, fehler: fehlerText(e) });
+      if (zustand?.seit !== z.seit) return;
+      setze({ ...zustand, arbeitet: false, fehler: fehlerText(e) });
       return;
     }
     if (!freiSteuerung.laeuft()) await ketteStore.frage();

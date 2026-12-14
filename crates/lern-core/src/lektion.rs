@@ -2772,6 +2772,9 @@ pub fn lesetext(raw: &str) -> String {
     let (l, _) = parse(raw);
     let mut teile: Vec<String> = Vec::new();
     let push_bild = |teile: &mut Vec<String>, b: &Bild| {
+        if b.verdeckt_ab.is_some() {
+            return;
+        }
         let img = format!("![]({})", b.pfad.trim());
         let cap = b.text.trim();
         if cap.is_empty() {

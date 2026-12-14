@@ -635,6 +635,12 @@ impl TutorSitzung {
     }
 
     fn aufgabe_stellen(&mut self, eingabe: &Value) -> Result<Werkzeugwirkung> {
+        if self.phase != TutorPhase::Ueben || self.modus != TutorModus::Ueben {
+            return Ok(Werkzeugwirkung::fehler("Aufgaben gibt es nur beim Üben."));
+        }
+        if self.offene_aufgabe().is_some() {
+            return Ok(Werkzeugwirkung::fehler("Es ist noch eine Aufgabe offen."));
+        }
         let abbruch = "Die Aufgabe kam unvollständig an. Soll ich es noch einmal versuchen?";
         let text = eingabe["aufgabe"].as_str().unwrap_or("").trim();
         let loesung = eingabe["loesung"].as_str().unwrap_or("").trim();

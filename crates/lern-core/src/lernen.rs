@@ -768,6 +768,9 @@ pub fn unsichere_voraussetzungen(
     let Some(o) = objekte::find(vault, lektion)? else {
         return Ok(Vec::new());
     };
+    if crate::steuerung::ist_zurueckgehalten(vault, lektion)? {
+        return Ok(Vec::new());
+    }
     let ids = lektion::voraussetzungen(&o.doc);
     if ids.is_empty() {
         return Ok(Vec::new());

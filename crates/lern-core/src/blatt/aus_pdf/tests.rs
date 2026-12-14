@@ -186,3 +186,14 @@ fn numbers_by_hand_where_the_code_finds_none() {
     };
     assert!(anlegen(&f.v, &doppelt, heute()).is_err());
 }
+
+#[test]
+fn extreme_task_number_and_non_pdf_umlaut_name_do_not_panic() {
+    assert_eq!(
+        nummern_im_text("Aufgabe 4294967295\nAufgabe 1\n"),
+        vec!["4294967295".to_string()]
+    );
+    assert_eq!(titel_aus("Optik/AÜbcd"), "AÜbcd");
+    assert_eq!(titel_aus("Optik/AÜbcd.PDF"), "AÜbcd");
+    assert_eq!(titel_aus("Optik/Üab"), "Üab");
+}

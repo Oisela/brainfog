@@ -1641,12 +1641,14 @@ impl<B: Bewerter, S: Senke> Sitzung<B, S> {
     }
 
     /// `Esc` on an attempted, unsolved step: the step stays open, without grade.
+    /// Once the solution or a covered explanation was uncovered, leaving is just
+    /// moving on and must not erase the `nochmal` grade.
     fn verlassen(&mut self) -> Result<()> {
         let Ort::Schritt(i) = self.ort else {
             return Ok(());
         };
         let z = &self.zustaende[i];
-        if !z.versucht || z.richtig || z.loesung_offen || z.verlassen {
+        if !z.versucht || z.richtig || z.loesung_offen || z.erklaerung_offen || z.verlassen {
             return Ok(());
         }
         let e = self.ereignis("verlassen", Some(i));

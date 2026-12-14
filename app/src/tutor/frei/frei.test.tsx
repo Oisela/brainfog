@@ -782,4 +782,48 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(chat.zustand().satz).toBeNull();
     expect(s2.zustand().stand?.verlauf.at(-1)?.antwort).toBe("Neue Opus-Antwort");
   });
+
+  it("drops stale stand() responses and does not append background answer into a newly cleared chat", async () => {
+    let loeseAlt!: (s: Awaited<ReturnType<FreiApi["stand"]>>) => void;
+    let aufruf = 0;
+    const s = new FreiSteuerung(
+      api({
+        stand: () => {
+          aufruf++;
+          if (aufruf === 1) return new Promise((r) => (loeseAlt = r));
+          return Promise.resolve({ ...STAND, verlauf: [{ frage: "Neu", antwort: "Aktuell" }] });
+        },
+      }),
+    );
+    const alt = s.lade();
+    const neu = s.lade();
+    await neu;
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Neu", antwort: "Aktuell" }]);
+    loeseAlt({ ...STAND, verlauf: [{ frage: "Alt", antwort: "Veraltet" }] });
+    await alt;
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Neu", antwort: "Aktuell" }]);
+
+    // Background preparation started in chat 1 must not append "Fertig: ..." into chat 2 after leeren().
+    let loeseBg!: (a: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+    let geleert = false;
+    const sBg = new FreiSteuerung(
+      api({
+        hintergrundAnsage: async () => "Ich bereite vor …",
+        stand: async () => ({ ...STAND, verlauf: geleert ? [] : [{ frage: "Alt", antwort: "Ich bereite vor …" }] }),
+        leeren: async () => {
+          geleert = true;
+        },
+        vorbereiten: () => new Promise((r) => (loeseBg = r)),
+      }),
+    );
+    await sBg.lade();
+    const bgRun = sBg.frage("Große Aufgabe", KONTEXT);
+    await Promise.resolve();
+    await Promise.resolve();
+    await sBg.leeren();
+    expect(sBg.zustand().stand?.verlauf).toEqual([]);
+    loeseBg({ text: "Fertige Lösung", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await bgRun;
+    expect(sBg.zustand().stand?.verlauf).toEqual([]);
+  });
 });

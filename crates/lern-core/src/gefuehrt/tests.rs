@@ -861,3 +861,84 @@ fn tutor_message_reads_optional_metrics_and_old_lines_without_them() {
     assert_eq!(neu.erstes_wort_ms, Some(420));
     assert_eq!(neu.werkzeug_runden, Some(1));
 }
+
+#[test]
+fn starte_blocks_withheld_exam_lessons_and_pdfs() {
+    let (_d, v) = vault();
+    let fach = Id::new();
+    let lektion = Id::new();
+    let pruefung = Id::new();
+    let quelle = Id::new();
+    let pfad_l = v
+        .path("faecher/test/lektionen")
+        .join(format!("{lektion}-l.md"));
+    std::fs::create_dir_all(pfad_l.parent().unwrap()).unwrap();
+    std::fs::write(
+        &pfad_l,
+        format!("---\nid: {lektion}\ntyp: lektion\nschema: 1\ntitel: Teil 1\nfach: {fach}\n---\n## A {{#s-a}}\nText\n"),
+    )
+    .unwrap();
+    let pfad_q = v.path("quellen").join(format!("{quelle}-q.md"));
+    std::fs::create_dir_all(pfad_q.parent().unwrap()).unwrap();
+    std::fs::write(
+        &pfad_q,
+        format!(
+            "---\nid: {quelle}\ntyp: quelle\nschema: 1\ntitel: Klausur\ndatei: Klausur.pdf\n---\n"
+        ),
+    )
+    .unwrap();
+    let pfad_p = v
+        .path("faecher/test/pruefungen")
+        .join(format!("{pruefung}-p.md"));
+    std::fs::create_dir_all(pfad_p.parent().unwrap()).unwrap();
+    std::fs::write(
+        v.path("faecher/test/fach.md"),
+        format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Test\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        &pfad_p,
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: Klausur.pdf\nteilaufgaben:\n  - nr: \"1\"\n    punkte: 10\n    lektionen:\n      - {lektion}\n---\n"
+        ),
+    )
+    .unwrap();
+
+    let err_l = TutorSitzung::starte(&v, start(TutorModus::Ueben, vec![lektion])).unwrap_err();
+    assert!(err_l.to_string().contains("zurückgehaltenen Prüfung"));
+
+    let mut q_start = start(TutorModus::Lehren, vec![]);
+    q_start.quelle = Some(quelle);
+    let err_q = TutorSitzung::starte(&v, q_start).unwrap_err();
+    assert!(err_q.to_string().contains("zurückgehaltenen Prüfung"));
+}
+
+#[test]
+fn aufgabe_stellen_requires_ueben_phase_mode_and_no_open_task() {
+    let (_d, v) = vault();
+    let payload = json!({
+        "aufgabe": "Berechne F.",
+        "loesung": "F = m a",
+        "hinweise": ["Newton 2"]
+    });
+
+    // Wrong phase/mode (Lehren / Probe): rejected.
+    let mut lehren = TutorSitzung::starte(&v, start(TutorModus::Lehren, vec![])).unwrap();
+    let w = lehren.werkzeug("aufgabe_stellen", &payload).unwrap();
+    assert!(w.fehler);
+    assert!(w.text.contains("Üben"));
+
+    // Begleiten mode (even in Ueben phase): rejected.
+    let mut begleiten = TutorSitzung::starte(&v, start(TutorModus::Begleiten, vec![])).unwrap();
+    let w = begleiten.werkzeug("aufgabe_stellen", &payload).unwrap();
+    assert!(w.fehler);
+    assert!(w.text.contains("Üben"));
+
+    // Ueben mode & phase: accepted once, then rejected while open.
+    let mut ueben = TutorSitzung::starte(&v, start(TutorModus::Ueben, vec![])).unwrap();
+    let w1 = ueben.werkzeug("aufgabe_stellen", &payload).unwrap();
+    assert!(!w1.fehler);
+    let w2 = ueben.werkzeug("aufgabe_stellen", &payload).unwrap();
+    assert!(w2.fehler);
+    assert!(w2.text.contains("noch eine Aufgabe offen"));
+}

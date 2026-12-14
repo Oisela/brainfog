@@ -101,6 +101,7 @@ export function lernpfade(treffer: readonly TutorTreffer[]): TutorTreffer[] {
 export class GefuehrtSteuerung {
   private z: GefuehrtZustand = LEER;
   private lauscher = new Set<() => void>();
+  private zugNr = 0;
 
   constructor(private readonly api: GefuehrtApi) {}
 
@@ -198,7 +199,9 @@ export class GefuehrtSteuerung {
   /** An earlier session as it was left. Calls nothing, even if a turn is due. */
   async oeffne(id: string): Promise<boolean> {
     try {
-      this.setze({ ansicht: await this.api.laden(id), angebot: null, zeile: null, stopp: false });
+      const ansicht = await this.api.laden(id);
+      this.zugNr++;
+      this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
       return true;
     } catch (e) {
       this.setze({ zeile: fehlerText(e) });
@@ -215,7 +218,8 @@ export class GefuehrtSteuerung {
 
   /** Back to the start; the session stays in the log. */
   async schliesse(): Promise<void> {
-    this.setze({ ansicht: null, angebot: null, zeile: null, stopp: false });
+    this.zugNr++;
+    this.setze({ ansicht: null, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
     await this.lade();
   }
 
@@ -265,19 +269,20 @@ export class GefuehrtSteuerung {
     if (!id || this.laeuft()) return;
     // The learner may close the session or open another while the tutor writes: the answer then
     // stays in the log of its own session and must not take over the view.
-    const dabei = () => this.z.ansicht?.id === id;
+    const nr = ++this.zugNr;
+    const dabei = () => this.zugNr === nr && this.z.ansicht?.id === id;
     this.setze({ live: "", zeile: null, stopp: false, meldung: null });
     try {
       const { antwort, ansicht, verbindung, meldung } = await this.api.zug(id, art, (t) => {
         if (this.z.live !== null && dabei()) this.setze({ live: this.z.live + t });
       });
-      if (!dabei()) return this.setze({ live: null });
+      if (!dabei()) return;
       const zeile = antwort.abgelehnt
         ? "Der Tutor hat das abgelehnt. Formuliere es anders oder frag noch einmal."
         : antwort.warnungen[0] ?? null;
       this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null, meldung: meldung ?? null });
     } catch (e) {
-      if (!dabei()) return this.setze({ live: null });
+      if (!dabei()) return;
       const zeile = fehlerText(e);
       this.setze({ live: null, zeile, stopp: zeile.startsWith(BUDGET_STOPP) });
       // The input is in the log: the view shows it with the way to try again.

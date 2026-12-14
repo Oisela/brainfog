@@ -1021,12 +1021,16 @@ pub fn wiederherstellen(vault: &Vault, id: Id) -> Result<NotizSeite> {
 
 /// Everything a link in a note can point to, by title.
 pub fn verweis_ziele(vault: &Vault) -> Result<Vec<VerweisZiel>> {
+    let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
     let mut ziele: Vec<VerweisZiel> = objekte::alle(vault)?
         .into_iter()
         .filter_map(|o| {
             let id = o.id()?;
             let art = o.doc.get_str("typ")?;
             if !["notiz", "lektion", "knoten", "thema"].contains(&art) || ist_auftrag(&o.doc) {
+                return None;
+            }
+            if art == "lektion" && verborgen.contains(&id) {
                 return None;
             }
             Some(VerweisZiel {
@@ -1943,5 +1947,37 @@ mod tests {
             .join(crate::vault::LOCAL_DIR)
             .join("notizen.lock")
             .exists());
+    }
+
+    #[test]
+    fn verweis_ziele_excludes_withheld_exam_lessons() {
+        let w = welt();
+        let lektion = Id::new();
+        let pruefung = Id::new();
+        let l_dir = w.v.path("faecher/test/lektionen");
+        fs::create_dir_all(&l_dir).unwrap();
+        fs::write(
+            l_dir.join(format!("{lektion}.md")),
+            format!("---\nid: {lektion}\ntyp: lektion\nschema: 1\ntitel: Geheime Klausuraufgabe\nfach: {}\n---\n## A {{#s-a}}\nText\n", w.fach),
+        )
+        .unwrap();
+        assert!(verweis_ziele(&w.v).unwrap().iter().any(|z| z.id == lektion));
+
+        let p_dir = w.v.path("faecher/test/pruefungen");
+        fs::create_dir_all(&p_dir).unwrap();
+        fs::write(
+            w.v.path("faecher/test/fach.md"),
+            format!(
+                "---\nid: {}\ntyp: fach\nschema: 1\ntitel: Test\n---\n",
+                w.fach
+            ),
+        )
+        .unwrap();
+        fs::write(
+            p_dir.join(format!("{pruefung}-p.md")),
+            format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n  lektionen:\n  - {lektion}\n---\n", w.fach),
+        )
+        .unwrap();
+        assert!(!verweis_ziele(&w.v).unwrap().iter().any(|z| z.id == lektion));
     }
 }
