@@ -2539,6 +2539,12 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                 </span>
               </div>
 
+              {kapIdx === 0 && plan?.erklaer_auftrag && (
+                <div className="sf-erklaer-auftrag" role="note" data-testid="sf-erklaer-auftrag">
+                  <strong>Erklär-Auftrag für das Ende:</strong> <Text text={plan.erklaer_auftrag} />
+                </div>
+              )}
+
               <div className="sf-kacheln-vertikal">
                 {kap.kacheln.map((k, kIdx) => {
                   const markiert = eingekreist?.kachelId === k.id;
@@ -2588,6 +2594,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 </>
                               )}
                             </p>
+                            {plan?.erklaer_auftrag && (
+                              <p className="sf-antwort" data-testid="sf-feynman-abschluss">
+                                <strong>Feynman-Check:</strong> <Text text={plan.erklaer_auftrag} />
+                              </p>
+                            )}
                             <div className="sf-aktionen">
                               <button
                                 type="button"

@@ -3208,6 +3208,48 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
     }
   });
+
+  it("zeigt den Erklär-Auftrag vor Kachel 1 und im Abschluss-Feynman-Check (FL7a #2119)", async () => {
+    const auftrag = "Am Ende erklärst du mir in 90 Sekunden, warum R_p am Brewster-Winkel verschwindet.";
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-FL7A",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: false,
+          ziel: "Brewster-Winkel herleiten",
+          erklaer_auftrag: auftrag,
+          schritte: [{ titel: "Polarisation an Grenzflächen", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return { id: "B-FL7A", titel: "Brewster-Winkel", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-FL7A", titel: "Brewster-Winkel" });
+    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const vorKachel1 = host.querySelector('[data-testid="sf-erklaer-auftrag"]');
+    expect(vorKachel1).not.toBeNull();
+    expect(vorKachel1?.textContent).toContain(auftrag);
+    const kacheln = host.querySelector(".sf-kacheln-vertikal");
+    expect(vorKachel1 && kacheln && !!(vorKachel1.compareDocumentPosition(kacheln) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const abschluss = host.querySelector('[data-testid="sf-feynman-abschluss"]');
+    expect(abschluss).not.toBeNull();
+    expect(abschluss?.textContent).toContain(auftrag);
+  });
 });
+
 
 

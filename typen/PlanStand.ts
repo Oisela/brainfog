@@ -28,6 +28,10 @@ ziel?: string,
  */
 ziel_stand?: string, 
 /**
+ * FL7a (#2119): the Feynman explanation task announced before tile 1 and revisited at the end.
+ */
+erklaer_auftrag?: string, 
+/**
  * KW3: the ID the sections this lesson plays were built under (newest `wb_abspiel`), so a
  * lesson taken up again, days later too, plays them without the model.
  */

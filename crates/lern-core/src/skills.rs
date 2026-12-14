@@ -1377,7 +1377,7 @@ mod tests {
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
-        assert_eq!(skill.version, 31);
+        assert_eq!(skill.version, 32);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,

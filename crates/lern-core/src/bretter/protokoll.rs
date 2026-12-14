@@ -511,6 +511,7 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("bild", F::Text(160)),
             ("beispiel", F::Text(160)),
             ("probe", F::Text(160)),
+            ("erklaer_auftrag", F::Text(160)),
             ("rollen", F::Eigen),
         ],
     ),

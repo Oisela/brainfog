@@ -479,11 +479,18 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       fertig({
         titel: "Gauß",
         schritte: [{ titel: "Fluss" }],
-        skizze: { ziel: "Er berechnet das Feld einer Linienladung.", rollen: [] },
+        skizze: {
+          ziel: "Er berechnet das Feld einer Linienladung.",
+          erklaer_auftrag: "Am Ende erklärst du mir in 90 Sekunden, warum der Deckelfluss null ist.",
+          rollen: [],
+        },
       }),
     );
     expect(document.querySelector(".lektion-ziel")!.textContent).toBe(
       "Am Ende kannst du: Er berechnet das Feld einer Linienladung.",
+    );
+    expect(document.querySelector('[data-testid="lektion-erklaer-auftrag"]')!.textContent).toBe(
+      "Erklär-Auftrag: Am Ende erklärst du mir in 90 Sekunden, warum der Deckelfluss null ist.",
     );
   });
 

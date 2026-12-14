@@ -5495,3 +5495,87 @@ fn preparing_rejects_broken_image_source_without_claiming_read() {
     };
     assert!(crate::bretter::uebung::vorbereiten(&v, &uw).is_err());
 }
+
+/// FL7a (#2119): preparation asks for `Erklär-Auftrag:`, the plan stores it optionally in
+/// `Lehrskizze`, `beginne` logs it into `wb_skizze`, `stand` exposes it, step 1 announces it
+/// before tile 1, and the closing order revisits the exact same task as a Feynman check.
+#[test]
+fn fl7a_erklaer_auftrag_roundtrip_start_and_feynman_end() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf")],
+        was: "Kapitel 2, Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let auftrag = vorbereiten(&v, &w, um(), |_| {}).unwrap().auftrag;
+    assert!(auftrag.contains("Erklär-Auftrag:"), "{auftrag}");
+
+    let text = "Ziel: Feld einer Linienladung berechnen\n\
+         Start: Fluss einer Punktladung\n\
+         Hürde: Deckelfluss mitrechnen\n\
+         Bild: Zylinder um die Linie\n\
+         Beispiel: Linienladung | Ebene\n\
+         Probe: Feld einer Ebene berechnen\n\
+         Erklär-Auftrag: Am Ende erklärst du mir in 90 Sekunden, warum die Zylinderdeckel beim Gauß-Gesetz nichts beitragen.\n\
+         Titel: Gaußsches Gesetz\n\
+         1. [bild] Symmetrie\n\
+         2. Gesetz anwenden";
+    let plan = plan_aus(text).unwrap();
+    let ea = "Am Ende erklärst du mir in 90 Sekunden, warum die Zylinderdeckel beim Gauß-Gesetz nichts beitragen.";
+    assert_eq!(
+        plan.skizze
+            .as_ref()
+            .and_then(|k| k.erklaer_auftrag.as_deref()),
+        Some(ea)
+    );
+    // ASCII spelling `Erklaer-Auftrag:` is accepted as well.
+    let ascii = plan_aus(
+        "Ziel: Ziel\nErklaer-Auftrag: Am Ende erklärst du in 90 Sekunden das Prinzip.\nTitel: T\n1. Schritt",
+    )
+    .unwrap();
+    assert_eq!(
+        ascii
+            .skizze
+            .as_ref()
+            .and_then(|k| k.erklaer_auftrag.as_deref()),
+        Some("Am Ende erklärst du in 90 Sekunden das Prinzip.")
+    );
+
+    // Backwards compatibility: existing plans without `erklaer_auftrag` deserialize and omit it.
+    let alt: LektionPlan = serde_json::from_value(json!({
+        "titel": "Alt",
+        "schritte": [{"titel": "Eins"}],
+        "skizze": {"ziel": "Etwas können"}
+    }))
+    .unwrap();
+    assert!(alt.skizze.as_ref().unwrap().erklaer_auftrag.is_none());
+    assert!(serde_json::to_value(&alt).unwrap()["skizze"]
+        .get("erklaer_auftrag")
+        .is_none());
+
+    // `beginne` writes `erklaer_auftrag` to `wb_skizze`, `stand` exposes it, step 1 announces it
+    // before tile 1, and closing asks the exact same task as a Feynman check.
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+    let sk = log.iter().find(|e| e["art"] == "wb_skizze").unwrap();
+    assert_eq!(sk["erklaer_auftrag"], ea);
+
+    let st = stand(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(st.erklaer_auftrag.as_deref(), Some(ea));
+
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(a1.contains("vor Kachel 1"), "{a1}");
+    assert!(a1.contains(ea), "{a1}");
+
+    let _a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    let ende = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(ende.contains("Feynman-Check"), "{ende}");
+    assert!(ende.contains("„feynman“"), "{ende}");
+    assert!(ende.contains(ea), "{ende}");
+    assert!(
+        ende.find(ea).unwrap() < ende.find("`abschluss_festhalten`").unwrap(),
+        "{ende}"
+    );
+}

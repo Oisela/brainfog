@@ -288,6 +288,10 @@ pub struct Lehrskizze {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub probe: Option<String>,
+    /// FL7a (#2119): one-sentence Feynman explanation task announced before tile 1 and taken up again at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub erklaer_auftrag: Option<String>,
     /// The role of each step of the plan, one entry per step, `""` for none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
@@ -382,6 +386,10 @@ pub struct PlanStand {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ziel_stand: Option<String>,
+    /// FL7a (#2119): the Feynman explanation task announced before tile 1 and revisited at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub erklaer_auftrag: Option<String>,
     /// KW3: the ID the sections this lesson plays were built under (newest `wb_abspiel`), so a
     /// lesson taken up again, days later too, plays them without the model.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1006,7 +1014,7 @@ pub fn vorbereiten(
          Nutze das vorgegebene Fach. Suche kein Fach nach Namen.\n\
          Steht bei einer Quelle „Weiter gewählt“, lies jedes Stück mit `datei_lesen`, bevor du den Plan schreibst.\n\
          {cortex_hinweis}{vorwissen}{lernprofil}\
-         Zuerst die Lehrskizze (LK1), sechs Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
+         Zuerst die Lehrskizze (LK1), sieben Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\
          Ziel: <was er am Ende tun kann, als Infinitiv ohne „er“: „Energieerhaltung anwenden“; \
          die App setzt „Am Ende kannst du:“ davor>\n\
@@ -1015,6 +1023,8 @@ pub fn vorbereiten(
          Bild: <die eine Darstellung, die trägt, und was er darin sieht>\n\
          Beispiel: <vorgeführtes Beispiel> | <Variante, die er selbst macht>\n\
          Probe: <Aufgabe am Schluss, die das Ziel prüft>\n\
+         Erklär-Auftrag: <ein Satz für den Start vor Kachel 1 und den Feynman-Check am Schluss, \
+         z. B. „Am Ende erklärst du mir in 90 Sekunden, warum …“>\n\
          Dann der Plan. {reihenfolge} Inhalt und Schreibweise kommen immer aus der Quelle. \
          Schritt 1 der Lektion startet immer mit Einstieg/Motivation (Phänomen oder Frage) und \
          führt alle Symbole in einer kurzen Legende ein, bevor die erste Formel erscheint. \
@@ -1408,6 +1418,7 @@ fn gliederung(text: &str) -> LektionPlan {
                 "Huerde" => sk.huerde = Some(text),
                 "Bild" => sk.bild = Some(text),
                 "Beispiel" => sk.beispiel = Some(text),
+                "ErklaerAuftrag" => sk.erklaer_auftrag = Some(text),
                 _ => sk.probe = Some(text),
             }
         } else if let Some(l) = lehre_zeile(z) {
@@ -1460,11 +1471,12 @@ fn gliederung(text: &str) -> LektionPlan {
     }
 }
 
-/// A line of the lesson sketch: `Ziel:`, `Start:`, `Hürde:` (also `Huerde`), `Bild:`, `Beispiel:` or
-/// `Probe:`, with Markdown dress allowed; the key as `Huerde` and the text cut to
+/// A line of the lesson sketch: `Ziel:`, `Start:`, `Hürde:` (also `Huerde`), `Bild:`, `Beispiel:`,
+/// `Probe:` or `Erklär-Auftrag:` (also `Erklaer-Auftrag`, `Erklärauftrag`, `Erklaerauftrag`), with
+/// Markdown dress allowed; the key as `Huerde`/`ErklaerAuftrag` and the text cut to
 /// [`MAX_SKIZZE_ZEILE`] characters. Empty text is no line.
 fn skizzen_zeile(z: &str) -> Option<(&'static str, String)> {
-    const KOEPFE: [(&str, &str); 7] = [
+    const KOEPFE: [(&str, &str); 11] = [
         ("Ziel", "Ziel"),
         ("Start", "Start"),
         ("Hürde", "Huerde"),
@@ -1472,6 +1484,10 @@ fn skizzen_zeile(z: &str) -> Option<(&'static str, String)> {
         ("Bild", "Bild"),
         ("Beispiel", "Beispiel"),
         ("Probe", "Probe"),
+        ("Erklär-Auftrag", "ErklaerAuftrag"),
+        ("Erklaer-Auftrag", "ErklaerAuftrag"),
+        ("Erklärauftrag", "ErklaerAuftrag"),
+        ("Erklaerauftrag", "ErklaerAuftrag"),
     ];
     let z = z.trim_start_matches(['-', '*', '•', ' ']);
     KOEPFE.iter().find_map(|(wort, key)| {
@@ -1946,6 +1962,7 @@ pub fn beginne(
             ("bild", &k.bild),
             ("beispiel", &k.beispiel),
             ("probe", &k.probe),
+            ("erklaer_auftrag", &k.erklaer_auftrag),
         ] {
             if let Some(v) = v {
                 e[key] = v.as_str().into();
@@ -2180,6 +2197,7 @@ fn skizze_aus_log(log: &protokoll::Ereignisse, plan: &Value) -> Option<Lehrskizz
         bild: text("bild"),
         beispiel: text("beispiel"),
         probe: text("probe"),
+        erklaer_auftrag: text("erklaer_auftrag"),
         rollen: e
             .get("rollen")
             .and_then(Value::as_array)
@@ -2324,18 +2342,26 @@ fn schluss(vault: &Vault, brett: &str, l: &Lauf) -> Result<String> {
     if l.ablauf == "frei" {
         return Ok(ENDE_FREI.into());
     }
-    // LK2: the sketch's test comes first, as a question; summed up only after his answer.
-    let probe = l
-        .skizze
-        .as_ref()
-        .and_then(|k| k.probe.as_deref())
-        .map_or(String::new(), |p| {
-            format!(
-                "Stell vorher die Probe der Lehrskizze als eine Frage an ihn (`frage_stellen` mit \
-                 `form` „probe“ oder `frage_offen` mit `probe` true): „{p}“. Zusammengefasst \
-                 wird erst nach seiner Antwort. "
-            )
-        });
+    // FL7a (#2119): take up the exact explanation task announced before tile 1 as Feynman check;
+    // otherwise fall back to the sketch's probe (LK2). Summed up only after his answer.
+    let probe = if let Some(ea) = l.skizze.as_ref().and_then(|k| k.erklaer_auftrag.as_deref()) {
+        format!(
+            "Stell vorher genau den angekündigten Erklär-Auftrag als Feynman-Check an ihn \
+             (`frage_offen` mit `form` „feynman“ und `probe` true): „{ea}“. Zusammengefasst \
+             wird erst nach seiner Erklärung. "
+        )
+    } else {
+        l.skizze
+            .as_ref()
+            .and_then(|k| k.probe.as_deref())
+            .map_or(String::new(), |p| {
+                format!(
+                    "Stell vorher die Probe der Lehrskizze als eine Frage an ihn (`frage_stellen` mit \
+                     `form` „probe“ oder `frage_offen` mit `probe` true): „{p}“. Zusammengefasst \
+                     wird erst nach seiner Antwort. "
+                )
+            })
+    };
     Ok(format!("{probe}{ENDE}{}", haengen_zeile(vault, brett)?))
 }
 
@@ -3525,8 +3551,14 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
             (false, None) => format!("dabei: {}", namen.join(", ")),
         };
         let satz = match &l.skizze {
-            Some(_) => "Sag in einem Satz, was er am Ende kann und womit ihr anfangt.",
-            None => "Sag in einem Satz, wie es heißt und was dabei ist.",
+            Some(k) => match &k.erklaer_auftrag {
+                Some(ea) => format!(
+                    "Sag ganz am Anfang, noch vor Kachel 1, in einem Satz den Erklär-Auftrag an: \
+                     „{ea}“ — und womit ihr anfangt."
+                ),
+                None => "Sag in einem Satz, was er am Ende kann und womit ihr anfangt.".into(),
+            },
+            None => "Sag in einem Satz, wie es heißt und was dabei ist.".into(),
         };
         auftrag = format!(
             "Go: Die Lektion „{titel}“ beginnt (`brett` {brett}), \
@@ -3674,6 +3706,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
     };
     let ziel = l.skizze.as_ref().map(|k| k.ziel.clone());
     let ziel_stand = ziel_stand(vault, brett)?.map(str::to_string);
+    let erklaer_auftrag = l.skizze.as_ref().and_then(|k| k.erklaer_auftrag.clone());
     let abspiel = protokoll::lesen(vault, Some(brett))?
         .into_iter()
         .rev()
@@ -3695,6 +3728,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         selbst: l.selbst,
         ziel,
         ziel_stand,
+        erklaer_auftrag,
         abschnitte,
         abspiel_bis,
         theorie,
