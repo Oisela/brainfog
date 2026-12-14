@@ -359,13 +359,18 @@ impl Werkzeuge {
             .as_str()
             .ok_or("Fehler: `von_brett` fehlt.")?;
         let id = e["kachel"].as_str().ok_or("Fehler: `kachel` fehlt.")?;
-        let stand = bretter::lesen(&self.vault, von).map_err(fehler)?;
+        // Withheld exam/lesson boards must never be copied from.
+        let quelle = bretter::fuer_tutor(&self.vault, von).map_err(fehler)?;
+        let stand = bretter::lesen(&self.vault, &quelle.id).map_err(fehler)?;
         let alt = stand
             .elemente
             .iter()
             .find(|l| l.element.get("id").and_then(Value::as_str) == Some(id))
             .ok_or_else(|| {
-                format!("Fehler: Auf dem Whiteboard `{von}` liegt keine Kachel `{id}`.")
+                format!(
+                    "Fehler: Auf dem Whiteboard `{}` liegt keine Kachel `{id}`.",
+                    quelle.id
+                )
             })?;
         let mut el = alt.element.clone();
         // Place and ties belong to the old board; the core places the copy and gives it an ID.
@@ -383,9 +388,9 @@ impl Werkzeuge {
         let (ereignisse, elemente, verbindungen) = ereignisse(&aufruf)?;
         // Where it comes from and when the old tile was laid, for the label on the new one.
         let mut extra = Map::new();
-        extra.insert("von_brett".into(), von.into());
+        extra.insert("von_brett".into(), quelle.id.clone().into());
         extra.insert("von_kachel".into(), id.into());
-        if let Some(am) = bretter::wirkt::angelegt_am(&self.vault, von, id) {
+        if let Some(am) = bretter::wirkt::angelegt_am(&self.vault, &quelle.id, id) {
             extra.insert("am".into(), am.into());
         }
         self.brett_schreiben_als(
@@ -715,34 +720,32 @@ impl Werkzeuge {
         let modus = bretter::formel::formelsammlung(&self.vault, &wahl).map_err(fehler)?;
         bretter::formel::marken(modus.as_deref(), vorher.as_ref(), &mut ereignisse)
             .map_err(|f| format!("Fehler: {f}"))?;
-        if self.klick {
-            // The core checks kinds and cycles for everyone. The tutor may link only what
-            // he is allowed to read, including when he changes a tile's target.
-            for ev in &ereignisse {
-                let (art, ziel) = match ev["art"].as_str() {
-                    Some("brett_lege") => (
-                        ev["element"]["art"].as_str(),
-                        ev["element"]["ziel"].as_str(),
-                    ),
-                    Some("brett_aendere")
-                        if ev.get("felder").is_some_and(|f| f["ziel"].is_string()) =>
-                    {
-                        (
-                            vorher.as_ref().and_then(|st| {
-                                st.elemente
-                                    .iter()
-                                    .find(|l| l.element.get("id") == ev.get("id"))
-                                    .and_then(|l| l.element.get("art")?.as_str())
-                            }),
-                            ev["felder"]["ziel"].as_str(),
-                        )
-                    }
-                    _ => continue,
-                };
-                if let (Some(art), Some(ziel)) = (art, ziel) {
-                    if kacheln::MIT_ZIEL.contains(&art) {
-                        self.kachel_ziel(art, ziel)?;
-                    }
+        // The core checks kinds and cycles for everyone. Any MCP caller may link only what
+        // the tutor is allowed to read, including when copying or changing a tile's target.
+        for ev in &ereignisse {
+            let (art, ziel) = match ev["art"].as_str() {
+                Some("brett_lege") => (
+                    ev["element"]["art"].as_str(),
+                    ev["element"]["ziel"].as_str(),
+                ),
+                Some("brett_aendere")
+                    if ev.get("felder").is_some_and(|f| f["ziel"].is_string()) =>
+                {
+                    (
+                        vorher.as_ref().and_then(|st| {
+                            st.elemente
+                                .iter()
+                                .find(|l| l.element.get("id") == ev.get("id"))
+                                .and_then(|l| l.element.get("art")?.as_str())
+                        }),
+                        ev["felder"]["ziel"].as_str(),
+                    )
+                }
+                _ => continue,
+            };
+            if let (Some(art), Some(ziel)) = (art, ziel) {
+                if kacheln::MIT_ZIEL.contains(&art) {
+                    self.kachel_ziel(art, ziel)?;
                 }
             }
         }
@@ -1971,5 +1974,81 @@ mod tests {
                     .and_then(Value::as_str)
                     == Some(k_neu.as_str())
         }));
+    }
+
+    #[test]
+    fn kachel_hole_rejects_withheld_source_board() {
+        use crate::testhilfe::{beispiel, schreibe, FACH, FACH_ORDNER, LEKTION};
+
+        const VERDECKT: &str = "01M61H2E0000000000000000P2";
+        let (dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+
+        let geheim = bretter::anlegen(vault, "Geheim", None, None, Some(LEKTION)).unwrap();
+        let kachel_id = Id::new().to_string();
+        let lege = json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"art": "text", "id": kachel_id, "x": 0, "y": 0, "text": "Lösung geheim"}
+        });
+        bretter::anhaengen(vault, &geheim.id, lege.as_object().unwrap().clone(), jetzt).unwrap();
+
+        schreibe(
+            dir.path(),
+            &format!("{FACH_ORDNER}/pruefungen/{VERDECKT}-wise.md"),
+            &format!(
+                "---\nid: {VERDECKT}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{LEKTION}']\n---\n"
+            ),
+        );
+
+        let ziel = whiteboards::anlegen_frei(vault, "Offen", None, jetzt).unwrap();
+        let res = w.kachel_hole(
+            &json!({"von_brett": geheim.id, "kachel": kachel_id, "brett": ziel.id, "runde": true}),
+            &Wunsch::default(),
+        );
+        assert!(res.is_err(), "withheld source board must not be copied");
+        assert!(bretter::lesen(vault, &ziel.id).unwrap().elemente.is_empty());
+    }
+
+    #[test]
+    fn kachel_hole_rejects_withheld_target_tile_via_bridge() {
+        use crate::testhilfe::{beispiel, schreibe, FACH, FACH_ORDNER, LEKTION};
+
+        const VERDECKT: &str = "01M61H2E0000000000000000P2";
+        let (dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+
+        let quelle = whiteboards::anlegen_frei(vault, "Quelle", None, jetzt).unwrap();
+        let geheim = bretter::anlegen(vault, "Geheim", None, None, Some(LEKTION)).unwrap();
+        let kachel_id = Id::new().to_string();
+        let lege = json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"art": "brett", "id": kachel_id, "ziel": geheim.id, "x": 0, "y": 0, "b": 24, "h": 16}
+        });
+        bretter::anhaengen(vault, &quelle.id, lege.as_object().unwrap().clone(), jetzt).unwrap();
+
+        schreibe(
+            dir.path(),
+            &format!("{FACH_ORDNER}/pruefungen/{VERDECKT}-wise.md"),
+            &format!(
+                "---\nid: {VERDECKT}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{LEKTION}']\n---\n"
+            ),
+        );
+
+        let ziel = whiteboards::anlegen_frei(vault, "Offen", None, jetzt).unwrap();
+        let res = w.kachel_hole(
+            &json!({"von_brett": quelle.id, "kachel": kachel_id, "brett": ziel.id, "runde": true}),
+            &Wunsch::default(),
+        );
+        assert!(
+            res.is_err(),
+            "tile linking to a withheld board must not be copied via bridge"
+        );
+        assert!(bretter::lesen(vault, &ziel.id).unwrap().elemente.is_empty());
     }
 }
