@@ -403,12 +403,14 @@ function nenne(id: string, titel: string) {
 export function WhiteboardKopf({
   api = tauriBrettApi,
   mitte,
-  menueOeffnenSignal = 0,
+  menueOeffnen = false,
+  onMenueOeffnenVerbraucht,
 }: {
   api?: BrettApi;
   mitte?: ReactNode;
-  /** Increment to open the "Neu oder öffnen" menu programmatically (e.g. from Tutor start card). */
-  menueOeffnenSignal?: number;
+  /** Opens the "Neu oder öffnen" menu once and resets via `onMenueOeffnenVerbraucht`. */
+  menueOeffnen?: boolean;
+  onMenueOeffnenVerbraucht?: () => void;
 }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [titel, setTitel] = useState(brett?.titel ?? "");
@@ -421,11 +423,11 @@ export function WhiteboardKopf({
   const [fachWahl, setFachWahl] = useState<string[] | null>(null);
   const menueRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (menueOeffnenSignal > 0) {
-      setFachWahl(null);
-      setMenue(true);
-    }
-  }, [menueOeffnenSignal]);
+    if (!menueOeffnen) return;
+    setFachWahl(null);
+    setMenue(true);
+    onMenueOeffnenVerbraucht?.();
+  }, [menueOeffnen, onMenueOeffnenVerbraucht]);
   useEffect(() => {
     if (!menue) return;
     const zu = (e: Event) => {

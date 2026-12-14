@@ -545,7 +545,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     }
   });
 
-  it("opens the WhiteboardKopf menu via state/props when clicking Open whiteboard in English (#2092)", async () => {
+  it("opens the WhiteboardKopf menu via state/props when clicking Open whiteboard in English and does not reopen it after returning from StrukturArbeitsflaeche (#2092)", async () => {
     setzeAppSprache("en");
     try {
       await act(async () => {});
@@ -556,7 +556,21 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(async () => openBtn!.click());
       expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
       expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).not.toBeNull();
+
+      // Switch to StrukturArbeitsflaeche (unmounts WhiteboardKopf) and return: menu must stay closed.
+      await act(async () => {
+        strukturBus.oeffne("lektion", { brettId: "B-2092", titel: "Optik" });
+      });
+      expect(ziel.querySelector(".wb-kopf")).toBeNull();
+      await act(async () => {
+        strukturBus.schliesse();
+      });
+      expect(ziel.querySelector(".wb-kopf")).not.toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
     } finally {
+      await act(async () => {
+        strukturBus.schliesse();
+      });
       setzeAppSprache("de");
     }
   });

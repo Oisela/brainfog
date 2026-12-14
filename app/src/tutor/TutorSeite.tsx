@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
@@ -71,7 +71,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   // Start with calm Tutor start card + suggestion instead of an empty dotted whiteboard;
   // clicking "Whiteboard öffnen" (or opening any board) reveals the full interactive board immediately.
   const [whiteboardManuellOffen, setWhiteboardManuellOffen] = useState(false);
-  const [menueOeffnenSignal, setMenueOeffnenSignal] = useState(0);
+  const [menueOeffnen, setMenueOeffnen] = useState(false);
+  const verbraucheMenueOeffnen = useCallback(() => setMenueOeffnen(false), []);
   // After emptying: how long he can still take it back (WB1), for a few seconds.
   const [leerHinweis, setLeerHinweis] = useState(false);
   useEffect(() => {
@@ -209,7 +210,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
                 className="tutor-start-btn"
                 onClick={() => {
                   setWhiteboardManuellOffen(true);
-                  setMenueOeffnenSignal((n) => n + 1);
+                  setMenueOeffnen(true);
                 }}
               >
                 {t("Whiteboard öffnen", "Open whiteboard")}
@@ -234,7 +235,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       )}
       <WhiteboardKopf
         api={api}
-        menueOeffnenSignal={menueOeffnenSignal}
+        menueOeffnen={menueOeffnen}
+        onMenueOeffnenVerbraucht={verbraucheMenueOeffnen}
         mitte={
       <div className="wb-werkzeuge" role="toolbar" aria-label={t("Werkzeuge", "Tools")} aria-orientation="horizontal">
         {WERKZEUGE.map(({ w, name, nameEn, symbol, tipp, tippEn }) => {
