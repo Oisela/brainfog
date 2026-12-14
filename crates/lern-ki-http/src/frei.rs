@@ -246,8 +246,9 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     bild: Option<&Foto>,
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
+    let bilder = bild.map(std::slice::from_ref).unwrap_or(&[]);
     frei_zug_innen(
-        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bild, text, false,
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text, false,
     )
     .await
 }
@@ -265,11 +266,11 @@ pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     kontext: &str,
     verlauf: &[Austausch],
     frage: &str,
-    bild: Option<&Foto>,
+    bilder: &[Foto],
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
     frei_zug_innen(
-        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bild, text, true,
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text, true,
     )
     .await
 }
@@ -283,7 +284,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     kontext: &str,
     verlauf: &[Austausch],
     frage: &str,
-    bild: Option<&Foto>,
+    bilder: &[Foto],
     text: &mut (dyn FnMut(&str) + Send),
     vorbereiten: bool,
 ) -> Result<FreiAntwort, TutorFehler> {
@@ -292,11 +293,13 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     }
     ki::geraet(vault)?;
     let mut nachrichten = gespraech(verlauf, frage);
-    if let (Some(b), Some(letzte)) = (bild, nachrichten.last_mut()) {
-        letzte.teile.push(Teil::Bild {
-            medientyp: b.medientyp.clone(),
-            daten: b.daten.clone(),
-        });
+    if let Some(letzte) = nachrichten.last_mut() {
+        for b in bilder {
+            letzte.teile.push(Teil::Bild {
+                medientyp: b.medientyp.clone(),
+                daten: b.daten.clone(),
+            });
+        }
     }
     let mut system = skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault));
     system.push_str(&redemenge::abschnitt_jetzt(vault));

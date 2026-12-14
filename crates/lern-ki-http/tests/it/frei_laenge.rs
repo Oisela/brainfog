@@ -329,7 +329,7 @@ async fn vorbereiten_zug_forces_final_text_round_after_empty_tool_turn() {
         "",
         &[],
         "Bereite eine Übung vor.",
-        None,
+        &[],
         &mut |t| live.push_str(t),
     )
     .await
@@ -375,7 +375,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         "",
         &[],
         "Bereite eine Übung vor.",
-        None,
+        &[],
         &mut |_| {},
     )
     .await
@@ -402,7 +402,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         "",
         &[],
         "Bereite eine Übung vor.",
-        None,
+        &[],
         &mut |_| {},
     )
     .await
@@ -412,4 +412,41 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
     assert!(grund.contains("max_tokens"), "{grund}");
     let log = lern_core::applog::letzte(&v2, 10).join("\n");
     assert!(log.contains("max_tokens"), "{log}");
+}
+
+/// #2013: image sources passed to `vorbereiten_zug` arrive as real Vision image blocks in the request.
+#[tokio::test]
+async fn vorbereiten_zug_attaches_vision_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("test").unwrap();
+    let a = Attrappe::neu(vec![antwort_mit_werkzeug(
+        "Titel: Optik\n1. [einstieg] Linse",
+        None,
+        "end_turn",
+    )]);
+    let mut k = ErklaerKasten::default();
+    let bilder = vec![lern_core::korrektur::Foto {
+        medientyp: "image/png".into(),
+        daten: "iVBORw0KGgo=".into(),
+    }];
+    let r = vorbereiten_zug(
+        &a,
+        &v,
+        &mut k,
+        &skills::waehle(FREI),
+        "",
+        &[],
+        "Bereite eine Lektion vor.",
+        &bilder,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(r.text.contains("Titel: Optik"));
+    let anfragen = a.anfragen.into_inner().unwrap();
+    let msg = serde_json::to_string(&anfragen[0].messages).unwrap();
+    assert!(msg.contains("\"type\":\"image\""), "{msg}");
+    assert!(msg.contains("image/png"), "{msg}");
+    assert!(msg.contains("iVBORw0KGgo="), "{msg}");
 }
