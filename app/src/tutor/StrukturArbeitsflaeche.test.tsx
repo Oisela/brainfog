@@ -3161,6 +3161,53 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
     }
   });
+
+  it("scrollt eine neu geöffnete Inline-Tafel in einer Lektion automatisch ins Blickfeld (#2205)", async () => {
+    const { leiste } = await import("../sprache/LeisteKnoepfe");
+    hansKachelBus.zuruecksetzen();
+    localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    const warVorlesen = leiste.zustand().vorlesen;
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    const scrollCalls: string[] = [];
+    HTMLElement.prototype.scrollIntoView = function () {
+      scrollCalls.push(this.getAttribute("data-testid") || this.id || this.className);
+    };
+
+    try {
+      if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
+      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await act(async () => {
+        root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+      });
+
+      await act(async () => {
+        hansKachelBus.setzeKacheln(
+          [
+            {
+              id: "T-2205",
+              kurz: "Dipol-Skizze",
+              titel: "Dipol-Skizze",
+              art: "html",
+              html: "<p>Skizze</p>",
+            },
+          ],
+          0,
+          "tutor",
+        );
+      });
+
+      const inlineTafel = host.querySelector<HTMLElement>('[data-testid="sf-inline-tafel"]');
+      expect(inlineTafel).not.toBeNull();
+      expect(inlineTafel?.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+      expect(scrollCalls).toContain("sf-inline-tafel");
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+      if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
+      hansKachelBus.zuruecksetzen();
+      strukturBus.schliesse();
+      localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    }
+  });
 });
 
 

@@ -48,7 +48,7 @@ Lernstunde, gelten die Regeln.";
 /// system prompt (LV2003) so recency keeps them above long context and older `erfahrungen`.
 pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
 1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
-2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel (`zeige_tafel`) = alles zwischendrin.\n\
+2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
 3. Vorlesen AN → Formeln/Schritte auf `zeige_tafel`; Vorlesen AUS → jede Gleichung als eigene `$$…$$`-Zeile (nie inline quetschen).\n\
 4. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen immer ältere `erfahrungen`.";
 
@@ -1293,7 +1293,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 52);
+        assert_eq!(waehle(&["frei"])[0].version, 53);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1980,5 +1980,55 @@ mod tests {
         // Non-chat sheet extraction does not get the chat end checklist.
         let blatt = system_text(&waehle(BLATT), "");
         assert!(!blatt.contains("# HARTE REGELN — Kurz-Check vor jeder Antwort"));
+    }
+
+    #[test]
+    fn lv2205_direct_zeige_tafel_without_search_or_skill_fetch_rounds() {
+        // zeige_tafel is already available on the Tutor page without any faehigkeit_holen
+        let tutor_skills = waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        }));
+        let tutor_tools: Vec<&str> = werkzeuge_von(&tutor_skills)
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        assert!(
+            tutor_tools.contains(&"zeige_tafel"),
+            "zeige_tafel must be available directly on tutor page: {tutor_tools:?}"
+        );
+
+        // zeige_tafel tool description instructs direct call with titel + inhalt/markdown without tafeln or faehigkeit_holen
+        let zt = werkzeug("zeige_tafel").unwrap().beschreibung;
+        assert!(
+            zt.contains("sofort direkt")
+                && zt.contains("`tafeln`")
+                && zt.contains("`faehigkeit_holen`"),
+            "zeige_tafel must instruct direct call without tafeln/faehigkeit_holen: {zt}"
+        );
+
+        // tafeln tool description steers new sketches away from searching tafeln first
+        let taf = werkzeug("tafeln").unwrap().beschreibung;
+        assert!(
+            taf.contains("zeige_tafel") && taf.contains("direkt"),
+            "tafeln must steer new sketches directly to zeige_tafel: {taf}"
+        );
+
+        // faehigkeit_holen clarifies kachel-vorlagen is not needed for quick Tafel sketches
+        let holen = werkzeug("faehigkeit_holen").unwrap().beschreibung;
+        assert!(
+            holen.contains("zeige_tafel"),
+            "faehigkeit_holen must clarify quick Tafel sketches use zeige_tafel directly: {holen}"
+        );
+
+        // Hard rules / checklist reinforce direct zeige_tafel without search rounds
+        assert!(
+            GRUNDSATZ.contains("direkt `zeige_tafel`") && GRUNDSATZ.contains("ohne `tafeln`"),
+            "{GRUNDSATZ}"
+        );
+        assert!(
+            HARTE_REGELN_CHECKLISTE.contains("direkt `zeige_tafel`"),
+            "{HARTE_REGELN_CHECKLISTE}"
+        );
     }
 }
