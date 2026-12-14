@@ -2578,11 +2578,23 @@ fn frage_auftrag(
         ),
         _ => String::new(),
     };
+    let skript_frage = match blatt::zum_brett(vault, brett)? {
+        Some(b)
+            if loesung::teil_abschnitte(&b, l, s, t, false)
+                .into_iter()
+                .filter(|a| a.art == crate::loesungsblatt::AbschnittArt::Gegeben)
+                .flat_map(|a| &a.zeilen)
+                .any(|z| z.verdeckt && z.fassung.skript.is_some()) =>
+        {
+            " Frag dabei auch: „Weißt du, welche Formeln aus dem Skriptum du dafür brauchst?“"
+        }
+        _ => "",
+    };
     Ok(format!(
         "{beispiel}Bevor die Lösung kommt, fragst du: „Wie fängst du an?“ zu {punkt}, ein Satz \
-         reicht. Die Frage ist der letzte Satz deiner Antwort, so steht sie in seinem Fenster. \
-         Schreib keine Zeile der Lösung, keine Formel und keinen Hinweis, wie man anfängt. Dann \
-         halte an."
+         reicht.{skript_frage} Die Frage ist der letzte Satz deiner Antwort, so steht sie in \
+         seinem Fenster. Schreib keine Zeile der Lösung, keine Formel und keinen Hinweis, wie man \
+         anfängt. Dann halte an."
     ))
 }
 

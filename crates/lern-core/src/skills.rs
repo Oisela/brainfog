@@ -1267,11 +1267,12 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 49);
+        assert_eq!(waehle(&["frei"])[0].version, 50);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
         assert!(UEBUNGSBLATT.contains("ohne Multiple Choice"));
+        assert!(UEBUNGSBLATT.contains("welche Formeln aus dem Skriptum du dafür brauchst"));
         assert!(UEBUNGSBLATT.contains("Lösungszeile erst nach seinem Versuch"));
         assert!(UEBUNGSBLATT.contains("ausführlicher direkt ins Lösungsblatt"));
         assert!(UEBUNGSBLATT.contains("Theorie-Kachel"));
@@ -1547,8 +1548,9 @@ mod tests {
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
     /// 0.8.34 E1–E6 added `einsetzen`, the signs `zeigen` and `regler` (about 60 tokens).
     /// 0.8.35 KT1830 added Kachel-vs-Tafel separation, Struktur-Ansicht wording, no internal tech leaks, and concise default tone (~170 tokens).
+    /// 0.8.36 LV1989 added Vorlesen AN/AUS Tafel-vs-Chat (`zeige_tafel`) and display-math (`$$…$$`) rules (~160 tokens).
     /// 0.8.36 LV2025 added mandatory chapter-end understanding check (~50 tokens).
-    const GRENZE_BRETT: usize = 17_880;
+    const GRENZE_BRETT: usize = 18_060;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1815,5 +1817,27 @@ mod tests {
         let erklaerung = waehle(&["erklaerung"]).pop().unwrap();
         assert!(erklaerung.text.contains(">= 1rem") && erklaerung.text.contains("\\dfrac"));
         assert!(erklaerung.text.chars().count() <= MAX_SKILL_ZEICHEN);
+    }
+
+    #[test]
+    fn prompt_rules_enforce_tafel_for_vorlesen_an_and_display_math_for_vorlesen_aus() {
+        let prompt = system_text(
+            &waehle(&["frei"]),
+            "Vorlesen (Sprach-/Live-Modus): an\nStruktur-Ansicht: Übung · Blatt 1 · Lösungsblatt",
+        );
+        // Vorlesen AN -> formulas, rules and steps go onto the Tafel via zeige_tafel
+        assert!(prompt.contains("Vorlesen AN"), "{prompt}");
+        assert!(prompt.contains("zeige_tafel"), "{prompt}");
+        // Vorlesen AUS -> formulas allowed in chat, but as standalone display math ($$…$$)
+        assert!(prompt.contains("Vorlesen AUS"), "{prompt}");
+        assert!(prompt.contains("$$…$$"), "{prompt}");
+        // Übung skill also reinforces the Tafel / display-math rule
+        let (_, uebung_text) = geholt("uebung").unwrap();
+        assert!(
+            uebung_text.contains("zeige_tafel")
+                && uebung_text.contains("Vorlesen AN")
+                && uebung_text.contains("$$…$$"),
+            "{uebung_text}"
+        );
     }
 }

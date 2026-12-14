@@ -479,24 +479,18 @@ export function BlattInhalt({
         </h3>
         {a.zeilen.map((z) =>
           z.verdeckt ? (
-            // LZ1/#2009: a covered line is a bar, its content never in the page; clicking it uncovers directly.
-            druck ? null : onAufdecken ? (
-              <button
+            // LZ1/#2009/#2000: a covered line is a bar, its content never in the page; clicking it uncovers directly,
+            // while a script dot stays visible and clickable beside the bar so the learner can look it up first.
+            druck ? null : (
+              <VerdeckteZeile
                 key={z.id}
-                type="button"
-                className="lb-zeile lb-verdeckt"
-                data-zeile={z.id}
-                data-schicht={z.schicht}
-                aria-label={w.aufdecken}
-                title={w.aufdecken}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onAufdecken(z);
-                }}
+                z={z}
+                aufdeckenLabel={w.aufdecken}
+                verdecktLabel={w.verdeckt}
+                skriptLabel={w.skript}
+                oeffne={oeffne}
+                onAufdecken={onAufdecken}
               />
-            ) : (
-              <div key={z.id} className="lb-zeile lb-verdeckt" data-zeile={z.id} data-schicht={z.schicht} aria-label={w.verdeckt} title={w.verdeckt} />
             )
           ) : (
           <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id} data-schicht={z.schicht}>
@@ -608,6 +602,69 @@ function beginntMitBeziehung(quelle: string): boolean {
   return LEIT_RELATION.test(roh);
 }
 
+function SkriptPunkt({ skript, skriptLabel, oeffne }: { skript: Skript; skriptLabel: string; oeffne: (s: Skript) => void }) {
+  return (
+    <button
+      type="button"
+      className="lb-punkt"
+      aria-label={`${skriptLabel}: ${skript.quelle}, S. ${skript.seite}`}
+      title={`${skript.quelle}, S. ${skript.seite}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        oeffne(skript);
+      }}
+    />
+  );
+}
+
+function VerdeckteZeile({
+  z,
+  aufdeckenLabel,
+  verdecktLabel,
+  skriptLabel,
+  oeffne,
+  onAufdecken,
+}: {
+  z: BlattZeile;
+  aufdeckenLabel: string;
+  verdecktLabel: string;
+  skriptLabel: string;
+  oeffne: (s: Skript) => void;
+  onAufdecken?: (zeile: BlattZeile) => void;
+}) {
+  const balken = onAufdecken ? (
+    <button
+      type="button"
+      className={z.skript ? "lb-verdeckt" : "lb-zeile lb-verdeckt"}
+      data-zeile={z.skript ? undefined : z.id}
+      data-schicht={z.schicht}
+      aria-label={aufdeckenLabel}
+      title={aufdeckenLabel}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onAufdecken(z);
+      }}
+    />
+  ) : (
+    <div
+      className={z.skript ? "lb-verdeckt" : "lb-zeile lb-verdeckt"}
+      data-zeile={z.skript ? undefined : z.id}
+      data-schicht={z.schicht}
+      aria-label={verdecktLabel}
+      title={verdecktLabel}
+    />
+  );
+  if (!z.skript) return balken;
+  return (
+    <div className="lb-zeile lb-verdeckt-zeile" data-zeile={z.id} data-schicht={z.schicht}>
+      {balken}
+      <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} oeffne={oeffne} />
+    </div>
+  );
+}
+
 function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: string; oeffne: (s: Skript) => void }) {
   if (z.art === "satz") {
     return (
@@ -616,16 +673,7 @@ function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: 
       </p>
     );
   }
-  const punkt = z.skript && (
-    <button
-      type="button"
-      className="lb-punkt"
-      aria-label={`${skriptLabel}: ${z.skript.quelle}, S. ${z.skript.seite}`}
-      title={`${z.skript.quelle}, S. ${z.skript.seite}`}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={() => oeffne(z.skript!)}
-    />
-  );
+  const punkt = z.skript && <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} oeffne={oeffne} />;
   if (z.art === "kette") {
     return (
       <div className="lb-formel lb-kette">

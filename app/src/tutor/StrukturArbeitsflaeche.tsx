@@ -1496,6 +1496,8 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const zeichnetRef = useRef<boolean>(false);
   const [aktKachelIdx, setAktKachelIdx] = useState(0);
   const [zoomPct, setZoomPct] = useState(100);
+  const [kopfMenueOffen, setKopfMenueOffen] = useState(false);
+  const kopfMenueRef = useRef<HTMLDivElement | null>(null);
   const [offeneStufen, setOffeneStufen] = useState<Record<string, number>>({});
   const [hilfeIndex, setHilfeIndex] = useState<Record<string, number>>({});
   const [blattNotizen, setBlattNotizen] = useState<
@@ -1507,6 +1509,79 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [g5Gemerk, setG5Gemerk] = useState(0);
 
   useEffect(() => {
+    if (!kopfMenueOffen) return;
+    const beiKlick = (e: PointerEvent) => {
+      if (kopfMenueRef.current && !kopfMenueRef.current.contains(e.target as Node)) {
+        setKopfMenueOffen(false);
+      }
+    };
+    const beiTaste = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKopfMenueOffen(false);
+    };
+    document.addEventListener("pointerdown", beiKlick);
+    document.addEventListener("keydown", beiTaste);
+    return () => {
+      document.removeEventListener("pointerdown", beiKlick);
+      document.removeEventListener("keydown", beiTaste);
+    };
+  }, [kopfMenueOffen]);
+
+  const beiZoomRad = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    setZoomPct((z) => Math.max(75, Math.min(135, z + (e.deltaY < 0 ? 10 : -10))));
+  };
+
+  const zoomMenue = (
+    <div className="sf-kopf-mehr-wrap" ref={kopfMenueRef}>
+      <button
+        type="button"
+        className="sf-icon-btn"
+        aria-label="Zoom und weitere Aktionen"
+        aria-expanded={kopfMenueOffen}
+        aria-haspopup="menu"
+        title="Zoom (auch Strg + Scroll)"
+        onClick={() => setKopfMenueOffen((v) => !v)}
+      >
+        ⋯
+      </button>
+      {kopfMenueOffen && (
+        <div className="sf-kopf-mehr-menue" role="menu" aria-label="Zoom">
+          <span className="sf-kopf-mehr-label">Zoom</span>
+          <div className="sf-zoom-inline" aria-label="Inhalts-Zoom">
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Verkleinern"
+              disabled={zoomPct <= 75}
+              onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="sf-zoom-wert"
+              title="Auf 100 % zurücksetzen"
+              onClick={() => setZoomPct(100)}
+            >
+              {zoomPct} %
+            </button>
+            <button
+              type="button"
+              className="sf-mini"
+              aria-label="Vergrößern"
+              disabled={zoomPct >= 135}
+              onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  useEffect(() => {
     setOffeneStufen({});
     setHilfeIndex({});
     setBlattNotizen({});
@@ -1516,6 +1591,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     setPdfFehler({});
     setEingekreist(null);
     setZeigenAktiv(false);
+    setKopfMenueOffen(false);
     setAktKachelIdx(0);
     geseheneBefehle.current.clear();
     setBrettStand(null);
@@ -2199,19 +2275,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         {/* Oben NUR die Spalten (1 · 2 · 3 · 4 · 5) + Werkzeuge */}
         <header className="sf-kopf">
           <div className="sf-kopf-links">
-            <span className="sf-pille">Lektion · {lektionKopfTitel}</span>
+            <span className="sf-kopf-titel" title={`Lektion · ${lektionKopfTitel}`}>
+              Lektion · {lektionKopfTitel}
+            </span>
 
             <nav className="sf-spalten-leiste" aria-label="Lektions-Spalten">
-              <button
-                type="button"
-                className="sf-mini"
-                aria-label="Vorherige Spalte"
-                title="Spalte nach links"
-                disabled={kapIdx <= 0}
-                onClick={() => wechsleKapitel(kapIdx - 1)}
-              >
-                ‹
-              </button>
               {lektionKapitel.map((k, idx) => (
                 <button
                   key={k.nr}
@@ -2224,19 +2292,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   {k.nr}
                 </button>
               ))}
-              <button
-                type="button"
-                className="sf-mini"
-                aria-label="Nächste Spalte"
-                title="Spalte nach rechts"
-                disabled={istLetztes}
-                onClick={() => wechsleKapitel(kapIdx + 1)}
-              >
-                ›
-              </button>
-              <strong className="sf-kapitel-name">
-                <Text text={kap.kurz} />
-              </strong>
             </nav>
           </div>
 
@@ -2245,13 +2300,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               type="button"
               className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
               aria-pressed={zeigenAktiv}
-              title="Zeigen-Werkzeug: Ziehe auf einer Kachel einen Kreis um eine Formel oder Stelle"
+              title="Zeigen (Einkreisen): Ziehe auf einer Kachel einen Kreis um eine Formel oder Stelle"
               onClick={() => {
                 setZeigenAktiv((v) => !v);
                 if (zeigenAktiv) setEingekreist(null);
               }}
             >
-              ◎ Zeigen (Einkreisen)
+              ◎ Zeigen
             </button>
 
             {stand.pausiert && (
@@ -2267,52 +2322,25 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
             <button
               type="button"
-              className="sf-btn primaer"
+              className="sf-btn"
               onClick={() => strukturBus.oeffne("mindmap", { kapitelIdx: kapIdx })}
             >
-              Übersichts-Whiteboard →
+              Übersichts-Whiteboard
             </button>
+
+            {zoomMenue}
 
             <button
               type="button"
-              className="sf-btn"
+              className="sf-icon-btn"
+              aria-label="Lektion schließen"
               title="Lektion schließen und zurück zum Tutor-Start"
               onClick={schliesseStruktur}
             >
-              × Lektion schließen
+              ×
             </button>
           </div>
         </header>
-
-        {/* Zentrierte Zoom-Leiste wie beim PDF-Viewer */}
-        <div className="sf-zoom-leiste" aria-label="Kachel-Zoom">
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Verkleinern"
-            disabled={zoomPct <= 75}
-            onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="sf-zoom-wert"
-            title="Auf 100 % zurücksetzen"
-            onClick={() => setZoomPct(100)}
-          >
-            {zoomPct} %
-          </button>
-          <button
-            type="button"
-            className="sf-mini"
-            aria-label="Vergrößern"
-            disabled={zoomPct >= 135}
-            onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
-          >
-            +
-          </button>
-        </div>
 
         {eingekreist && (
           <div className="sf-zeigen-balken" role="status">
@@ -2328,7 +2356,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
         {/* Voller Fokus auf EINE Spalte (links), rechts am Rand vertikale Kachel-Punkte zum Kachel-für-Kachel-Weiterklicken */}
         <div className="sf-lektion-buehne">
-          <div className="sf-koerper">
+          <div className="sf-koerper" onWheel={beiZoomRad}>
             <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
               <div className="sf-kapitel-kopf">
                 <strong>
@@ -2981,31 +3009,21 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
       {/* Oben die Spalten (1 · Theorie nur wenn gewählt/vorhanden + Lösungsblatt) + Werkzeuge wie in der Lektion */}
       <header className="sf-kopf">
         <div className="sf-kopf-links">
-          <span className="sf-pille">Übung · {uebungKopfTitel}</span>
+          <span className="sf-kopf-titel" title={`Übung · ${uebungKopfTitel}`}>
+            Übung · {uebungKopfTitel}
+          </span>
 
           <nav className="sf-spalten-leiste" aria-label="Übungs-Spalten">
             {hatTheorie && (
-              <>
-                <button
-                  type="button"
-                  className="sf-mini"
-                  aria-label="Vorherige Spalte"
-                  title="Spalte nach links (Theorie)"
-                  disabled={istTheorieSpalte}
-                  onClick={() => strukturBus.setzeAufgabe(0)}
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
-                  aria-current={istTheorieSpalte ? "step" : undefined}
-                  title="Spalte 1: Theorie (wie in der Lektion)"
-                  onClick={() => strukturBus.setzeAufgabe(0)}
-                >
-                  1 · Theorie
-                </button>
-              </>
+              <button
+                type="button"
+                className={`sf-tab${istTheorieSpalte ? " aktiv" : " fertig"}`}
+                aria-current={istTheorieSpalte ? "step" : undefined}
+                title="Spalte 1: Theorie (wie in der Lektion)"
+                onClick={() => strukturBus.setzeAufgabe(0)}
+              >
+                1 · Theorie
+              </button>
             )}
             <button
               type="button"
@@ -3016,23 +3034,6 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             >
               {hatTheorie ? "2 · Lösungsblatt" : "Lösungsblatt"}
             </button>
-            {hatTheorie && (
-              <button
-                type="button"
-                className="sf-mini"
-                aria-label="Nächste Spalte"
-                title="Spalte nach rechts (Lösungsblatt)"
-                disabled={!istTheorieSpalte}
-                onClick={() => strukturBus.setzeAufgabe(1)}
-              >
-                ›
-              </button>
-            )}
-            <strong className="sf-kapitel-name">
-              {istTheorieSpalte
-                ? `1 · Theorie (${uebungTheorie.length} ${uebungTheorie.length === 1 ? "Kachel" : "Kacheln"})`
-                : `${hatTheorie ? "2 · " : ""}Lösungsblatt (${aufgabeKurzListe})`}
-            </strong>
           </nav>
         </div>
 
@@ -3041,13 +3042,13 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
             type="button"
             className={`sf-btn${zeigenAktiv ? " aktiv" : ""}`}
             aria-pressed={zeigenAktiv}
-            title="Zeigen-Werkzeug: Ziehe auf einer Kachel oder Lösung einen Kreis um eine Formel"
+            title="Zeigen (Einkreisen): Ziehe auf einer Kachel oder Lösung einen Kreis um eine Formel"
             onClick={() => {
               setZeigenAktiv((v) => !v);
               if (zeigenAktiv) setEingekreist(null);
             }}
           >
-            ◎ Zeigen (Einkreisen)
+            ◎ Zeigen
           </button>
 
           <button
@@ -3061,52 +3062,26 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
           <button
             type="button"
-            className="sf-btn primaer"
+            className="sf-btn"
             title="Öffnet erst das Übungs-Whiteboard (fertige Datei, Übergänge, Merken-Kacheln & Notizen) vor dem Gehirn"
             onClick={() => strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: stand.aufgabeIdx })}
           >
-            Übersichts-Whiteboard →
+            Übersichts-Whiteboard
           </button>
+
+          {zoomMenue}
 
           <button
             type="button"
-            className="sf-btn"
+            className="sf-icon-btn"
+            aria-label="Übung schließen"
+            title="Übung schließen und zurück zum Tutor-Start"
             onClick={schliesseStruktur}
           >
-            × Übung schließen
+            ×
           </button>
         </div>
       </header>
-
-      {/* Zentrierte Zoom-Leiste wie in der Lektion */}
-      <div className="sf-zoom-leiste" aria-label="Übungs-Zoom">
-        <button
-          type="button"
-          className="sf-mini"
-          aria-label="Verkleinern"
-          disabled={zoomPct <= 75}
-          onClick={() => setZoomPct((z) => Math.max(75, z - 10))}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="sf-zoom-wert"
-          title="Auf 100 % zurücksetzen"
-          onClick={() => setZoomPct(100)}
-        >
-          {zoomPct} %
-        </button>
-        <button
-          type="button"
-          className="sf-mini"
-          aria-label="Vergrößern"
-          disabled={zoomPct >= 135}
-          onClick={() => setZoomPct((z) => Math.min(135, z + 10))}
-        >
-          +
-        </button>
-      </div>
 
       {eingekreist && (
         <div className="sf-zeigen-balken" role="status">
@@ -3154,7 +3129,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
 
       {/* Voller Fokus auf die aktive Spalte + vertikale Punkte-Leiste am rechten Rand */}
       <div className="sf-lektion-buehne">
-        <div className="sf-koerper">
+        <div className="sf-koerper" onWheel={beiZoomRad}>
           <div className="sf-kapitel-fokus" style={{ zoom: `${zoomPct}%` }}>
             {istTheorieSpalte ? (
               <>

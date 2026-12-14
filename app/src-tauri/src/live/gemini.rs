@@ -520,6 +520,7 @@ fn live_kontext(
         &FreiKontext {
             ansicht: view.ansicht,
             brett,
+            vorlesen_an: Some(true),
             ..Default::default()
         },
         jetzt,

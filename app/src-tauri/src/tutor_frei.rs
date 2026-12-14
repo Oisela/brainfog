@@ -96,6 +96,8 @@ pub struct FreiKontext {
     pub struktur: Option<String>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
+    /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
+    pub vorlesen_an: Option<bool>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<OffeneKarte>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
@@ -256,6 +258,12 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
         t.push_str(&format!(
             "Tafel (oben in der Tutor-Spalte rechts): {}\n",
             if offen { "offen" } else { "geschlossen" }
+        ));
+    }
+    if let Some(an) = k.vorlesen_an {
+        t.push_str(&format!(
+            "Vorlesen (Sprach-/Live-Modus): {}\n",
+            if an { "an" } else { "aus" }
         ));
     }
     if ansicht == "wiederholen" {
@@ -2141,6 +2149,7 @@ mod tests {
             bezug: None,
             struktur: None,
             tafel_offen: None,
+            vorlesen_an: None,
             karte: None,
             modell: None,
         };
@@ -3358,6 +3367,33 @@ mod tests {
         assert!(
             zu.contains("Tafel (oben in der Tutor-Spalte rechts): geschlossen\n"),
             "{zu}"
+        );
+    }
+
+    #[test]
+    fn kontext_text_reports_vorlesen_an_and_aus_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let an = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                vorlesen_an: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(an.contains("Vorlesen (Sprach-/Live-Modus): an\n"), "{an}");
+        let aus = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                vorlesen_an: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(
+            aus.contains("Vorlesen (Sprach-/Live-Modus): aus\n"),
+            "{aus}"
         );
     }
 
