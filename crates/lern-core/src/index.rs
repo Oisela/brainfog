@@ -140,6 +140,12 @@ impl Index {
         std::fs::create_dir_all(&dir).map_err(io(&dir))?;
         let db = dir.join(DB_FILE);
 
+        // Serialize open/init/replace across threads and processes so one caller never
+        // unlinks the SQLite or WAL/SHM files while another is still opening them.
+        let _lock =
+            crate::bruecke::sperre_an(&dir.join("index.lock"), crate::bruecke::SPERRE_WARTEN)?;
+
+        let mut replaced = false;
         let mut attempt = 0;
         let conn = loop {
             match open_db(&db) {
@@ -152,35 +158,15 @@ impl Index {
                     }
                     std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
                 }
-                Err(DbError::Stale(_)) => {
-                    // Dedicated cross-process lock around rebuild, then re-check in case another
-                    // process already replaced the database while we waited.
-                    let _lock = crate::bruecke::sperre_an(
-                        &dir.join("index.lock"),
-                        crate::bruecke::SPERRE_WARTEN,
-                    )?;
-                    match open_db(&db) {
-                        Ok(conn) => break conn,
-                        Err(DbError::Stale(_)) => {
-                            // Wrong version or damaged file: the cache is worthless, start over.
-                            // `open_db` has dropped its connection by now, which Windows requires
-                            // before the file can be deleted.
-                            remove_db_files(&db);
-                            match open_db(&db) {
-                                Ok(conn) => break conn,
-                                Err(DbError::Fatal(e) | DbError::Busy(e)) => return Err(e),
-                                Err(DbError::Stale(m2)) => return Err(Error::Index(m2)),
-                            }
-                        }
-                        Err(DbError::Busy(e)) => {
-                            attempt += 1;
-                            if attempt >= OPEN_ATTEMPTS {
-                                return Err(e);
-                            }
-                            std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
-                        }
-                        Err(DbError::Fatal(e)) => return Err(e),
+                Err(DbError::Stale(m)) => {
+                    if replaced {
+                        return Err(Error::Index(m));
                     }
+                    // Wrong version or damaged file: the cache is worthless, start over.
+                    // `open_db` has dropped its connection by now, which Windows requires
+                    // before the file can be deleted.
+                    replaced = true;
+                    remove_db_files(&db);
                 }
             }
         };
