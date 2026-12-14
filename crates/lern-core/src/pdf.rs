@@ -413,15 +413,20 @@ fn eigen(vault: &Vault, quelle: &str) -> Option<Option<Fund>> {
     if !gueltige_quelle(quelle) {
         return Some(None);
     }
-    let eigen = vault.path("quellen").join("dateien").join(quelle);
-    std::fs::symlink_metadata(&eigen)
-        .is_ok_and(|m| m.is_file())
-        .then(|| {
-            Some(Fund {
-                quelle: quelle.to_string(),
-                pfad: eigen,
-            })
+    let ordner = vault.path("quellen").join("dateien");
+    let eigen = ordner.join(quelle);
+    let ok = std::fs::symlink_metadata(&eigen).is_ok_and(|m| m.is_file())
+        && ordner
+            .canonicalize()
+            .ok()
+            .zip(eigen.canonicalize().ok())
+            .is_some_and(|(basis, echt)| echt.starts_with(&basis));
+    ok.then(|| {
+        Some(Fund {
+            quelle: quelle.to_string(),
+            pfad: eigen,
         })
+    })
 }
 
 /// [`fund`] in a [`bestand`] already walked.

@@ -1645,7 +1645,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(demoPdfBtn.textContent?.trim()).toBe("↓ PDF");
     expect(demoKarte.querySelector('[role="alert"]')?.textContent).toMatch(/PDF|Lösungsblatt/);
 
-    // Bug 2c: Übersichts-Whiteboard-Export („↓ Fertiges Lösungsblatt (PDF)“) exportiert vollständig aufgedecktes Blatt
+    // GR4-04: Übersichts-Whiteboard-Export („↓ Fertiges Lösungsblatt (PDF)“) deckt verdeckte Zeilen nicht ungefragt auf
     const vaultVerdeckt: Loesungsblatt = {
       id: "LB-WB-1900",
       titel: "Blatt 4",
@@ -1658,7 +1658,7 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
           aufgabe: "1",
           teil: "a",
           titel: "Ansatz",
-          zeilen: [{ id: "z1", art: "formel", formel: "$p = m v$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+          zeilen: [{ id: "z1", art: "formel", formel: "$p = m v$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: false }],
         },
         {
           id: "s-b",
@@ -1709,7 +1709,9 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     });
     expect(vi.mocked(seitenAlsJpeg)).toHaveBeenCalledTimes(1);
     const exportiertesBlatt = vi.mocked(seitenAlsJpeg).mock.calls[0][0];
-    expect(exportiertesBlatt.abschnitte.flatMap((a) => a.zeilen).every((z) => !z.verdeckt)).toBe(true);
+    const exportZeilen = exportiertesBlatt.abschnitte.flatMap((a) => a.zeilen);
+    expect(exportZeilen.find((z) => z.id === "z1")?.verdeckt).toBe(false);
+    expect(exportZeilen.find((z) => z.id === "z2")?.verdeckt).toBe(true);
   });
 
   it("zeigt „Lies die Aufgabe durch, dann Weiter“ nicht in Spalte 1 Theorie, nach Chat-Runden, nach Aufdecken oder im Übersichts-Whiteboard (#1904)", async () => {

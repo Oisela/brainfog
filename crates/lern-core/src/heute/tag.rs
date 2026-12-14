@@ -628,7 +628,7 @@ impl<'a> Kontext<'a> {
         // 3. Sheet.
         let id_str = id.to_string();
         if let Some((fach_titel, b)) = self.blaetter.iter().find(|(_, b)| b.id == id_str) {
-            return Some(self.aus_blatt(fach_titel, b));
+            return self.aus_blatt(fach_titel, b);
         }
         None
     }
@@ -658,9 +658,10 @@ impl<'a> Kontext<'a> {
         }
         for (fach_titel, b) in &self.blaetter {
             if b.frist.as_ref().is_some_and(|f| f.tage >= 0) && !self.ruht(b.fach.parse().ok()) {
-                let p = self.aus_blatt(fach_titel, b);
-                if !p.erledigt && gesehen.insert(p.id) {
-                    out.push(p);
+                if let Some(p) = self.aus_blatt(fach_titel, b) {
+                    if !p.erledigt && gesehen.insert(p.id) {
+                        out.push(p);
+                    }
                 }
             }
         }
@@ -741,13 +742,14 @@ impl<'a> Kontext<'a> {
         }
     }
 
-    fn aus_blatt(&self, fach_titel: &str, b: &Blatt) -> TagesPunkt {
+    fn aus_blatt(&self, fach_titel: &str, b: &Blatt) -> Option<TagesPunkt> {
+        let id = b.id.parse().ok()?;
         let bis = b
             .frist
             .as_ref()
             .map(|f| self.heute_tag + Duration::days(f.tage));
-        TagesPunkt {
-            id: b.id.parse().expect("sheet id is a valid ULID"),
+        Some(TagesPunkt {
+            id,
             art: PunktArt::Blatt,
             titel: b.titel.clone(),
             fach: b.fach.parse().ok(),
@@ -756,7 +758,7 @@ impl<'a> Kontext<'a> {
             bis,
             erledigt: blatt_fertig(b),
             abhakbar: false,
-        }
+        })
     }
 }
 
@@ -831,5 +833,52 @@ impl VorherStand {
             return self.blatt_fertig(id, b);
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aus_blatt_skips_non_ulid_sheet_id_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let heute_tag: NaiveDate = "2026-12-11".parse().unwrap();
+        let k = Kontext {
+            vault: &v,
+            heute_tag,
+            plaene: Vec::new(),
+            abgehakt_posten: HashSet::new(),
+            todos: Vec::new(),
+            erledigt_todos: HashSet::new(),
+            blaetter: vec![(
+                "Optik".into(),
+                Blatt {
+                    id: "keine-ulid".into(),
+                    titel: "Kaputtes Blatt".into(),
+                    fach: String::new(),
+                    frist: Some(crate::blatt::BlattFrist {
+                        bis: "2026-12-13".into(),
+                        ab: None,
+                        tage: 2,
+                    }),
+                    teile: Vec::new(),
+                    allein: 0,
+                    hilfe: 0,
+                    offen: 1,
+                    abgabe: None,
+                    abgabe_ab: None,
+                    link: None,
+                    zweck: crate::fachformat::Zweck::Koennen,
+                    begonnen: false,
+                    weiter: None,
+                },
+            )],
+            fach_namen: HashMap::new(),
+            pausen: Default::default(),
+        };
+        assert_eq!(k.aus_blatt("Optik", &k.blaetter[0].1), None);
+        assert!(k.auswahl_fuer_tag(heute_tag).is_empty());
     }
 }

@@ -498,6 +498,8 @@ pub struct TutorSitzung {
     seite: Option<TutorSeite>,
     schritte_verstanden: u32,
     zuletzt: String,
+    /// Whiteboard a free chat belongs to (`tutor_start.brett` / `tutor_brett`).
+    brett: Option<String>,
     /// A free chat taken out of the list; its lines stay in the log.
     geloescht: bool,
     /// Checks and applies every action, appends nothing (`trocken: true` of the tools).
@@ -544,6 +546,22 @@ impl TutorSitzung {
             return gesperrt("Eine Sitzung außerhalb der App wird nur nachträglich eingetragen.");
         }
         ki::geraet(vault)?;
+        if !start.lektionen.is_empty() {
+            let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
+            if start.lektionen.iter().any(|l| verborgen.contains(l)) {
+                return gesperrt("Diese Lektion gehört zu einer zurückgehaltenen Prüfung.");
+            }
+        }
+        if let Some(q) = start.quelle {
+            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+            if crate::objekte::find(vault, q)?
+                .filter(|o| o.doc.get_str("typ") == Some(crate::objekte::Typ::Quelle.as_str()))
+                .and_then(|o| o.doc.get_str("datei").map(str::to_string))
+                .is_some_and(|d| crate::steuerung::pdf_verdeckt(&verdeckt, &d))
+            {
+                return gesperrt("Diese Quelle gehört zu einer zurückgehaltenen Prüfung.");
+            }
+        }
         let mut s = Self::leer(vault, Id::new());
         s.trocken = trocken;
         if start.modus == TutorModus::Quelle {
@@ -626,6 +644,7 @@ impl TutorSitzung {
             seite: None,
             schritte_verstanden: 0,
             zuletzt: String::new(),
+            brett: None,
             geloescht: false,
             trocken: false,
             werkzeug: false,
@@ -702,6 +721,7 @@ impl TutorSitzung {
                     .get("quelle")
                     .and_then(Value::as_str)
                     .and_then(|q| q.parse().ok());
+                self.brett = e.get("brett").and_then(Value::as_str).map(str::to_string);
                 self.phase = match self.modus {
                     TutorModus::Lehren => TutorPhase::Probe,
                     TutorModus::Ueben | TutorModus::Begleiten => TutorPhase::Ueben,
@@ -914,6 +934,11 @@ impl TutorSitzung {
                     id: text_von(e, "notiz"),
                     titel: text_von(e, "titel"),
                 });
+            }
+            "tutor_brett" => {
+                if let Some(b) = e.get("brett").and_then(Value::as_str) {
+                    self.brett = Some(b.to_string());
+                }
             }
             "tutor_geloescht" => self.geloescht = true,
             // `tutor` (a paid call) and anything a newer version writes.

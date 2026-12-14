@@ -332,7 +332,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   useEffect(() => {
     if (!kachelStand.offen) return;
     let geaendert = false;
-    if (lies(zuKey) === "1") {
+    if (spalteZu) {
       schreib(zuKey, "0");
       geaendert = true;
     }
@@ -344,7 +344,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       zuNeu((n) => n + 1);
       neuLesen((n) => n + 1);
     }
-  }, [kachelStand.offen, platzKey, zuKey]);
+  }, [kachelStand.offen, platzKey, zuKey, spalteZu]);
   const schmal = window.innerWidth <= 1000;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
     key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
@@ -523,8 +523,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();
@@ -532,7 +532,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
   }
   function sendeFrei(text: string, kennung?: string) {
-    if (ref.current.dateienSpalteZu) klappeSpalte(false);
+    if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
     if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
     const k = ref.current.kontext(stift?.daten ?? null);
@@ -549,7 +549,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       void sendeFrei(frageAusAuswahl(a.aktion, a.text));
     });
     const ohneVorlagen = hoereVorlagen((text, kennung) => {
-      if (ref.current.dateienSpalteZu) klappeSpalte(false);
+      if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
       vorlage.current = kennung ? { text, kennung } : null;
       flushSync(() => setEingabe(text));
       feld.current?.focus();
@@ -574,7 +574,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       }
       if (istTutorTaste(e)) {
         e.preventDefault();
-        if (ref.current.dateienSpalteZu) klappeSpalte(false);
+        if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
         feld.current?.focus();
         return;
       }

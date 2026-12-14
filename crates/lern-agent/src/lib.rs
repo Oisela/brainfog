@@ -396,19 +396,34 @@ fn ordne(nachrichten: Vec<Nachricht>) -> Vec<Nachricht> {
             }
             Rolle::Nutzer => {
                 let mut hat_nicht_ergebnis = false;
-                for t in &n.teile {
-                    if let Teil::Ergebnis { id, .. } = t {
-                        offen.retain(|o| o != id);
-                    } else {
-                        hat_nicht_ergebnis = true;
+                let mut teile = Vec::with_capacity(n.teile.len());
+                for t in n.teile {
+                    match &t {
+                        Teil::Ergebnis { id, .. } => {
+                            if let Some(pos) = offen.iter().position(|o| o == id) {
+                                offen.remove(pos);
+                                teile.push(t);
+                            }
+                        }
+                        _ => {
+                            hat_nicht_ergebnis = true;
+                            teile.push(t);
+                        }
                     }
                 }
                 if hat_nicht_ergebnis {
                     schliesse(&mut aus, &mut offen);
                 }
+                if teile.is_empty() {
+                    continue;
+                }
                 match aus.last_mut() {
-                    Some(l) if l.rolle == Rolle::Nutzer => l.teile.extend(n.teile),
-                    _ => aus.push(n),
+                    Some(l) if l.rolle == Rolle::Nutzer => l.teile.extend(teile),
+                    _ => aus.push(Nachricht {
+                        rolle: Rolle::Nutzer,
+                        teile,
+                        roh: n.roh,
+                    }),
                 }
             }
         }
@@ -883,5 +898,29 @@ mod tests {
         ));
         drop(s);
         assert!(belege_im_vault(&v, id).is_ok());
+    }
+
+    #[test]
+    fn orphan_tool_results_and_empty_user_messages_are_dropped() {
+        let verwaist = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: vec![
+                Teil::Ergebnis {
+                    id: "t_weg".into(),
+                    text: "alt".into(),
+                    fehler: false,
+                },
+                Teil::Text("Hallo".into()),
+            ],
+            roh: None,
+        };
+        let leer_nutzer = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: Vec::new(),
+            roh: None,
+        };
+        let n = ordne(vec![leer_nutzer, verwaist]);
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].teile, vec![Teil::Text("Hallo".into())]);
     }
 }

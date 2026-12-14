@@ -2272,12 +2272,51 @@ fn json_text(v: Option<&serde_json::Value>) -> Option<String> {
 }
 
 fn lies_meta(ordner: &Path) -> (Option<AppletMeta>, Vec<Befund>) {
+    use std::io::Read;
     let pfad = ordner.join("meta.json");
     let mut b = Vec::new();
-    let text = match std::fs::read_to_string(&pfad) {
-        Ok(t) => t,
+    let meta = match std::fs::symlink_metadata(&pfad) {
+        Ok(m) => m,
         Err(e) => {
             b.push(Befund::fehler(None, format!("meta.json nicht lesbar: {e}")));
+            return (None, b);
+        }
+    };
+    if !meta.is_file() {
+        b.push(Befund::fehler(
+            None,
+            "meta.json ist keine normale Datei (symbolische Links werden nicht gelesen)",
+        ));
+        return (None, b);
+    }
+    let max = crate::bruecke::MAX_META as u64;
+    if meta.len() > max {
+        b.push(Befund::fehler(
+            None,
+            format!("meta.json ist größer als {max} Bytes"),
+        ));
+        return (None, b);
+    }
+    let mut bytes = Vec::new();
+    if let Err(e) = std::fs::File::open(&pfad).and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
+    {
+        b.push(Befund::fehler(None, format!("meta.json nicht lesbar: {e}")));
+        return (None, b);
+    }
+    if bytes.len() as u64 > max {
+        b.push(Befund::fehler(
+            None,
+            format!("meta.json ist größer als {max} Bytes"),
+        ));
+        return (None, b);
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            b.push(Befund::fehler(
+                None,
+                format!("meta.json ist kein UTF-8: {e}"),
+            ));
             return (None, b);
         }
     };
@@ -2772,6 +2811,9 @@ pub fn lesetext(raw: &str) -> String {
     let (l, _) = parse(raw);
     let mut teile: Vec<String> = Vec::new();
     let push_bild = |teile: &mut Vec<String>, b: &Bild| {
+        if b.verdeckt_ab.is_some() {
+            return;
+        }
         let img = format!("![]({})", b.pfad.trim());
         let cap = b.text.trim();
         if cap.is_empty() {

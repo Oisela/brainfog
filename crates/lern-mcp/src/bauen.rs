@@ -1034,7 +1034,8 @@ impl Werkzeuge {
             }
         }
         let rel = relativ(&self.vault, &ordner);
-        let meta_text = std::fs::read_to_string(ordner.join("meta.json")).unwrap_or_default();
+        let meta_text = read_capped(&ordner.join("meta.json"), lern_core::bruecke::MAX_META)?
+            .unwrap_or_default();
         let code = read_capped(&ordner.join("applet.js"), MAX_CODE)?;
         let m = self.applet_meldungen(&ordner, &rel, &meta_text, code.as_deref());
         let kopf = json!({
