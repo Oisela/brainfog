@@ -46,6 +46,7 @@ pub struct Bau {
     pub laeufer: Vec<BauLaeufer>,
     pub antigravity_laeuft: Option<bool>,
     pub platte_prozent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub platte_voll: Option<String>,
     pub stuecke: Vec<BauStueck>,
@@ -79,8 +80,10 @@ pub struct BauPr {
     pub branch: Option<String>,
     pub entwurf: Option<bool>,
     pub urteil: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub modell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub still_min: Option<u32>,
 }

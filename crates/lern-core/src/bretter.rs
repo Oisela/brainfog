@@ -323,6 +323,7 @@ pub enum Form {
     },
     /// A frame with a title (0.8.9). Which tiles belong to it the app sees from where they lie.
     Gruppe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
         #[serde(flatten)]
