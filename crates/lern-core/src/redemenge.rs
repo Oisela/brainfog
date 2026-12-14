@@ -237,7 +237,6 @@ pub fn ist_aktion(frage: &str) -> bool {
         " mach auf ",
         " mach mal auf ",
         " aufmachen ",
-        " auf ",
         " zeig",
         " lade ",
         " lad ",
@@ -271,7 +270,9 @@ pub fn ist_aktion(frage: &str) -> bool {
         " sheet",
         " page ",
     ];
-    VERB.iter().any(|w| t.contains(w)) && DING.iter().any(|w| t.contains(w))
+    let hat_verb = VERB.iter().any(|w| t.contains(w))
+        || ((t.contains(" mach ") || t.contains(" mache ")) && t.contains(" auf "));
+    hat_verb && DING.iter().any(|w| t.contains(w))
 }
 
 /// The cut for the answer to `frage`: `Some` only for an action asked for with actions short.
@@ -410,5 +411,12 @@ mod tests {
             knapp.contains("knapp") && knapp.contains("Sätze"),
             "{knapp}"
         );
+    }
+
+    #[test]
+    fn preposition_auf_does_not_trigger_action() {
+        assert!(!ist_aktion("Tippfehler auf Seite 3"));
+        assert!(!ist_aktion("Die Aufgabe auf dem Blatt"));
+        assert!(ist_aktion("Mach das PDF auf"));
     }
 }

@@ -72,7 +72,7 @@
       (tokens || "") +
       " --line: var(--rule); --font-sans: var(--sans, system-ui, sans-serif); --font-mono: var(--mono, monospace); }\n" +
       "* { box-sizing: border-box; }\n" +
-      "html, body { margin: 0; padding: 0; height: auto; background: var(--sheet, transparent); color: var(--ink, inherit); font-family: var(--font-sans); font-size: 13px; line-height: 1.4; overflow-x: hidden; }\n" +
+      "html, body { margin: 0; padding: 0; height: auto; background: var(--sheet, transparent); color: var(--ink, inherit); font-family: var(--font-sans); font-size: var(--fs-text, 15px); line-height: 1.4; overflow-x: hidden; }\n" +
       "#kachel-wurzel { padding: 8px; display: flow-root; }\n" +
       "canvas { display: block; max-width: 100%; }\n" +
       "svg { max-width: 100%; height: auto; display: block; }\n" +
@@ -212,21 +212,26 @@
   }
 
   function rendere(html, tokens, autoHoehe) {
-    var schluessel = String(tokens || "") + "\0" + String(html || "");
+    var roh = String(html || "");
+    var tok = String(tokens || "");
+    var schluessel = tok + "\0" + roh;
     autoHoeheAktiv = autoHoehe !== false;
     if (schluessel === letzterSchluessel) {
       if (autoHoeheAktiv) meldeHoehe();
       return;
     }
+    var gleicherHtml = letzterSchluessel !== null && letzterSchluessel.slice(letzterSchluessel.indexOf("\0") + 1) === roh;
     letzterSchluessel = schluessel;
+    setzeBasisStil(tok);
+    if (gleicherHtml) {
+      if (autoHoeheAktiv) meldeHoehe();
+      return;
+    }
     letzteHoehe = 0;
 
-    setzeBasisStil(tokens);
     var alteStile = document.head.querySelectorAll(".kachel-benutzer-stil");
     for (var k = 0; k < alteStile.length; k++) alteStile[k].remove();
     wurzel.innerHTML = "";
-
-    var roh = String(html || "");
     if (/<(?:!doctype|html|head|body)\b/i.test(roh) && typeof DOMParser === "function") {
       var doc = new DOMParser().parseFromString(roh, "text/html");
       var kopfStile = doc.head ? doc.head.querySelectorAll("style") : [];

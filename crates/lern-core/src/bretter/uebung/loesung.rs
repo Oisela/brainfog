@@ -791,11 +791,10 @@ fn normal(f: &str) -> String {
         "\\qquad",
         "\\quad",
         "\\cdot",
-        "\\,",
-        "\\;",
-        "\\!",
-        "\\:",
     ] {
+        s = entferne_makro(&s, weg);
+    }
+    for weg in ["\\,", "\\;", "\\!", "\\:"] {
         s = s.replace(weg, "");
     }
     s.retain(|c| !c.is_whitespace());
@@ -815,6 +814,23 @@ fn normal(f: &str) -> String {
         }
     }
     vereinfache_indizes(mit_punkt.trim_end_matches(['.', ',']))
+}
+
+/// Removes a letter-named LaTeX macro (e.g. `\left`) only when not followed by another ASCII
+/// letter, so `\leftarrow` and `\rightarrow` stay distinct.
+fn entferne_makro(text: &str, makro: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(makro) {
+        out.push_str(&rest[..pos]);
+        let nach = &rest[pos + makro.len()..];
+        if nach.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            out.push_str(makro);
+        }
+        rest = nach;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// His formula matches the line: the same as the line, or as one link of its chain.

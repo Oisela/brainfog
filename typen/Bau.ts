@@ -4,6 +4,7 @@ import type { BauGebaut } from "./BauGebaut";
 import type { BauLaeufer } from "./BauLaeufer";
 import type { BauPr } from "./BauPr";
 import type { BauRelease } from "./BauRelease";
+import type { BauStueck } from "./BauStueck";
 import type { BauWartend } from "./BauWartend";
 
-export type Bau = { stand: string | null, in_arbeit: Array<BauPr>, gebaut: Array<BauGebaut>, warteschlange: Array<BauWartend>, release: BauRelease | null, agenten: Array<BauAgent>, agenten_verlauf: Array<BauAgent>, laeufer: Array<BauLaeufer>, antigravity_laeuft: boolean | null, platte_prozent: number | null, };
+export type Bau = { stand: string | null, in_arbeit: Array<BauPr>, gebaut: Array<BauGebaut>, warteschlange: Array<BauWartend>, release: BauRelease | null, agenten: Array<BauAgent>, agenten_verlauf: Array<BauAgent>, laeufer: Array<BauLaeufer>, antigravity_laeuft: boolean | null, platte_prozent: number | null, platte_voll?: string, stuecke: Array<BauStueck>, alarme: Array<string>, };

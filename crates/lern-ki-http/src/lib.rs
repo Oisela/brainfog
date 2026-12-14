@@ -430,7 +430,9 @@ pub(crate) fn geheime_kopfzeile(wert: &str) -> Result<reqwest::header::HeaderVal
 
 /// A connection error as the panel shows it; the address stays out (it may hold a test port).
 pub(crate) fn netzfehler(e: reqwest::Error) -> HttpFehler {
-    if e.is_connect() {
+    if e.is_builder() {
+        HttpFehler::Einrichtung(e.without_url().to_string())
+    } else if e.is_connect() {
         HttpFehler::KeineVerbindung(e.without_url().to_string())
     } else {
         HttpFehler::Netz(e.without_url().to_string())

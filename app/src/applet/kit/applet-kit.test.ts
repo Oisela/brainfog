@@ -410,15 +410,17 @@ describe("Kit 2: system asks for less motion", () => {
   const kit = () => document.querySelector<HTMLElement>(".kit")!;
   const hinweis = () => document.querySelector<HTMLElement>(".kit-bewegungshinweis")!;
 
-  it("starts paused without bewegung or with dezent, with a hint", () => {
-    expect(kit().dataset.laeuft).toBe("0");
+  it("ignores prefers-reduced-motion and pauses only when init.bewegung requests it", () => {
+    expect(kit().dataset.laeuft).toBe("1");
+    expect(kit().dataset.wenigBewegung).toBe("0");
     vomHost({ typ: "init", farbschema: "hell", bewegung: "dezent" });
     expect(kit().dataset.laeuft).toBe("0");
     expect(kit().dataset.wenigBewegung).toBe("1");
     expect(hinweis().hidden).toBe(false);
   });
 
-  it("bewegung an overrides the system: it runs and the hint goes away", () => {
+  it("bewegung an runs and hides the hint", () => {
+    vomHost({ typ: "init", farbschema: "hell", bewegung: "dezent" });
     vomHost({ typ: "init", farbschema: "hell", bewegung: "an" });
     expect(kit().dataset.laeuft).toBe("1");
     expect(kit().dataset.wenigBewegung).toBe("0");

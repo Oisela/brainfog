@@ -244,15 +244,22 @@ impl Cursor {
         self.chars[self.pos..].iter().collect()
     }
 
-    /// Integer exponent after `^`, already consumed: `2`, `-1`, ` (-1)`, `{-1}`
-    /// is not needed because braces are gone by then.
+    /// Integer exponent after `^`, already consumed: `2`, `-1`, ` (-1)`, `{-1}`.
     pub fn int_exponent(&mut self) -> Option<i64> {
         self.skip_ws();
-        let paren = self.peek() == Some('(');
-        if paren {
-            self.pos += 1;
-            self.skip_ws();
-        }
+        let close = match self.peek() {
+            Some('(') => {
+                self.pos += 1;
+                self.skip_ws();
+                Some(')')
+            }
+            Some('{') => {
+                self.pos += 1;
+                self.skip_ws();
+                Some('}')
+            }
+            _ => None,
+        };
         let mut s = String::new();
         match self.peek() {
             Some('-') => {
@@ -265,8 +272,8 @@ impl Cursor {
         self.skip_ws();
         self.digits(&mut s);
         self.skip_ws();
-        if paren {
-            if self.peek() != Some(')') {
+        if let Some(end) = close {
+            if self.peek() != Some(end) {
                 return None;
             }
             self.pos += 1;
@@ -346,6 +353,9 @@ mod tests {
             ("2", Some(2)),
             ("-1", Some(-1)),
             (" ( -3 )", Some(-3)),
+            ("{-2}", Some(-2)),
+            ("{ -3 }", Some(-3)),
+            ("{-2", None),
             ("x", None),
         ] {
             assert_eq!(Cursor::new(t).int_exponent(), v, "{t}");

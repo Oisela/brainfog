@@ -16,14 +16,19 @@ use crate::log;
 use crate::objekte::{self, Typ};
 use crate::{bruecke, ki, sync, Vault};
 
-/// The folders with logs, in the order of the page.
-const LOGS: [&str; 6] = [
+/// The flat folders with event logs, in the order of the page.
+const LOGS: [&str; 11] = [
     "sitzungen",
     "reviews",
     "fortschritt",
     "journal",
     "bruecke",
     "ausgaben",
+    "notizen-vorschlaege",
+    "handschrift",
+    "erfahrungen",
+    "schreiben",
+    "lernregeln",
 ];
 const LETZTE_AKTIONEN: usize = 5;
 const LETZTE_AUFRUFE: usize = 8;
