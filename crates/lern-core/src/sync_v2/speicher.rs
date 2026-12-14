@@ -15,21 +15,53 @@ pub struct ManifestStand {
     pub revision: String,
 }
 
+/// Raw remote manifest bytes (plaintext JSON or E2E-encrypted packet) with CAS revision token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestRohStand {
+    pub daten: Vec<u8>,
+    pub revision: String,
+}
+
 /// Backend-agnostic storage interface for manifests, content-addressed blobs, and 30-day trash snapshots.
 pub trait SyncSpeicher: Send + Sync {
-    /// Loads the current remote manifest with its revision, or `None` if not initialized yet.
-    fn manifest_laden(&self) -> Result<Option<ManifestStand>>;
+    /// Loads raw (plaintext JSON or E2E-encrypted) remote manifest bytes with its revision,
+    /// or `None` if not initialized yet.
+    fn manifest_roh_laden(&self) -> Result<Option<ManifestRohStand>>;
 
-    /// Persists the updated remote manifest only if the remote revision still matches
+    /// Persists raw remote manifest bytes only if the remote revision still matches
     /// `erwartete_revision` (`None` requires that no remote manifest exists yet).
     /// Returns the new revision token.
+    fn manifest_roh_speichern(
+        &self,
+        daten: &[u8],
+        erwartete_revision: Option<&str>,
+    ) -> Result<String>;
+
+    /// Loads and validates an unencrypted remote manifest with its revision, or `None` if not initialized yet.
+    fn manifest_laden(&self) -> Result<Option<ManifestStand>> {
+        let Some(stand) = self.manifest_roh_laden()? else {
+            return Ok(None);
+        };
+        let manifest: SyncManifest = serde_json::from_slice(&stand.daten)?;
+        manifest.pruefen()?;
+        Ok(Some(ManifestStand {
+            manifest,
+            revision: stand.revision,
+        }))
+    }
+
+    /// Validates and persists an unencrypted remote manifest as pretty JSON with CAS check.
     fn manifest_speichern(
         &self,
         manifest: &SyncManifest,
         erwartete_revision: Option<&str>,
-    ) -> Result<String>;
+    ) -> Result<String> {
+        manifest.pruefen()?;
+        let bytes = serde_json::to_vec_pretty(manifest)?;
+        self.manifest_roh_speichern(&bytes, erwartete_revision)
+    }
 
-    /// Checks whether a content-addressed blob (`blobs/<sha256>`) already exists remotely.
+    /// Checks whether a content-addressed blob (`blobs/<hash>`) already exists remotely.
     fn blob_vorhanden(&self, schluessel: &str) -> Result<bool>;
 
     /// Downloads raw (possibly E2E-encrypted) blob bytes by storage key.
@@ -57,7 +89,7 @@ pub fn papierkorb_schluessel(pfad: &str, zeitstempel: DateTime<Utc>) -> Result<S
 
 #[derive(Default)]
 struct AttrappeZustand {
-    manifest: Option<SyncManifest>,
+    manifest_roh: Option<Vec<u8>>,
     revision: u64,
     blobs: BTreeMap<String, Vec<u8>>,
     papierkorb: BTreeMap<String, Vec<u8>>,
@@ -78,6 +110,16 @@ impl SpeicherAttrappe {
         self.zustand.lock().expect("attrappe lock").blobs.len()
     }
 
+    pub fn blob_schluessel_liste(&self) -> Vec<String> {
+        self.zustand
+            .lock()
+            .expect("attrappe lock")
+            .blobs
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     pub fn papierkorb_eintraege(&self) -> BTreeMap<String, Vec<u8>> {
         self.zustand
             .lock()
@@ -86,35 +128,44 @@ impl SpeicherAttrappe {
             .clone()
     }
 
+    pub fn manifest_roh(&self) -> Option<Vec<u8>> {
+        self.zustand
+            .lock()
+            .expect("attrappe lock")
+            .manifest_roh
+            .clone()
+    }
+
+    /// Parses the stored remote manifest if it is unencrypted JSON; returns `None` if empty or encrypted.
     pub fn manifest_aktuell(&self) -> Option<SyncManifest> {
-        self.zustand.lock().expect("attrappe lock").manifest.clone()
+        let roh = self.manifest_roh()?;
+        serde_json::from_slice(&roh).ok()
     }
 }
 
 impl SyncSpeicher for SpeicherAttrappe {
-    fn manifest_laden(&self) -> Result<Option<ManifestStand>> {
+    fn manifest_roh_laden(&self) -> Result<Option<ManifestRohStand>> {
         let g = self.zustand.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(g.manifest.clone().map(|manifest| ManifestStand {
-            manifest,
+        Ok(g.manifest_roh.clone().map(|daten| ManifestRohStand {
+            daten,
             revision: g.revision.to_string(),
         }))
     }
 
-    fn manifest_speichern(
+    fn manifest_roh_speichern(
         &self,
-        manifest: &SyncManifest,
+        daten: &[u8],
         erwartete_revision: Option<&str>,
     ) -> Result<String> {
-        manifest.pruefen()?;
         let mut g = self.zustand.lock().unwrap_or_else(|e| e.into_inner());
-        let aktuell = g.manifest.as_ref().map(|_| g.revision.to_string());
+        let aktuell = g.manifest_roh.as_ref().map(|_| g.revision.to_string());
         if aktuell.as_deref() != erwartete_revision {
             return Err(Error::Rejected(
                 "remote manifest changed concurrently; retry sync".into(),
             ));
         }
         g.revision += 1;
-        g.manifest = Some(manifest.clone());
+        g.manifest_roh = Some(daten.to_vec());
         Ok(g.revision.to_string())
     }
 

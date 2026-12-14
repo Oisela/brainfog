@@ -10,6 +10,7 @@ use argon2::Argon2;
 use chacha20poly1305::aead::rand_core::RngCore;
 use chacha20poly1305::aead::{Aead, KeyInit, OsRng, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::{Error, Result};
@@ -49,6 +50,23 @@ impl SyncSchluessel {
 
     pub fn aus_bytes(bytes: [u8; SCHLUESSEL_LAENGE]) -> Self {
         Self(bytes)
+    }
+
+    /// Derives a domain-separated keyed SHA-256 digest (`key || plaintext_sha256`) so remote blob
+    /// keys never expose plaintext content hashes to the storage provider.
+    pub fn blob_id(&self, klartext_sha256: &str) -> String {
+        let mut h = Sha256::new();
+        h.update(b"brainfog-sync-v2-blob-key-v1:");
+        h.update(self.0);
+        h.update(b":");
+        h.update(klartext_sha256.as_bytes());
+        let digest = h.finalize();
+        let mut out = String::with_capacity(64);
+        for b in digest {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        out
     }
 
     /// Exports the key as a human-readable recovery key (`XXXX-XXXX-...`, 16 groups of 4 hex chars).
@@ -115,8 +133,20 @@ pub fn schluessel_aus_passwort(passwort: &str, salt: &[u8]) -> Result<SyncSchlue
     Ok(SyncSchluessel(bytes))
 }
 
-/// Encrypts `klartext` into the versioned XChaCha20-Poly1305 binary packet format.
-pub fn verschluesseln(schluessel: &SyncSchluessel, klartext: &[u8]) -> Result<Vec<u8>> {
+fn aead_aad(header: &[u8], kontext: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(header.len() + kontext.len());
+    aad.extend_from_slice(header);
+    aad.extend_from_slice(kontext);
+    aad
+}
+
+/// Encrypts `klartext` into the versioned XChaCha20-Poly1305 binary packet format,
+/// binding `kontext` as additional authenticated data alongside the packet header.
+pub fn verschluesseln_mit_aad(
+    schluessel: &SyncSchluessel,
+    klartext: &[u8],
+    kontext: &[u8],
+) -> Result<Vec<u8>> {
     let cipher = XChaCha20Poly1305::new(Key::from_slice(&schluessel.0));
     let mut nonce_bytes = [0u8; NONCE_LAENGE];
     OsRng.fill_bytes(&mut nonce_bytes);
@@ -125,13 +155,14 @@ pub fn verschluesseln(schluessel: &SyncSchluessel, klartext: &[u8]) -> Result<Ve
     let mut header = [0u8; HEADER_LAENGE];
     header[..4].copy_from_slice(&FORMAT_MAGIC);
     header[4] = FORMAT_VERSION;
+    let aad = aead_aad(&header, kontext);
 
     let ciphertext = cipher
         .encrypt(
             nonce,
             Payload {
                 msg: klartext,
-                aad: &header,
+                aad: &aad,
             },
         )
         .map_err(|_| Error::Rejected("E2E encryption failed".into()))?;
@@ -143,8 +174,12 @@ pub fn verschluesseln(schluessel: &SyncSchluessel, klartext: &[u8]) -> Result<Ve
     Ok(paket)
 }
 
-/// Decrypts and authenticates a versioned XChaCha20-Poly1305 packet.
-pub fn entschluesseln(schluessel: &SyncSchluessel, paket: &[u8]) -> Result<Vec<u8>> {
+/// Decrypts and authenticates a versioned XChaCha20-Poly1305 packet with `kontext` as AAD.
+pub fn entschluesseln_mit_aad(
+    schluessel: &SyncSchluessel,
+    paket: &[u8],
+    kontext: &[u8],
+) -> Result<Vec<u8>> {
     if paket.len() < MIN_PAKET_LAENGE {
         return Err(Error::Rejected("encrypted sync packet is too short".into()));
     }
@@ -162,6 +197,7 @@ pub fn entschluesseln(schluessel: &SyncSchluessel, paket: &[u8]) -> Result<Vec<u
     }
     let nonce = XNonce::from_slice(&paket[HEADER_LAENGE..HEADER_LAENGE + NONCE_LAENGE]);
     let ciphertext = &paket[HEADER_LAENGE + NONCE_LAENGE..];
+    let aad = aead_aad(header, kontext);
 
     let cipher = XChaCha20Poly1305::new(Key::from_slice(&schluessel.0));
     cipher
@@ -169,12 +205,22 @@ pub fn entschluesseln(schluessel: &SyncSchluessel, paket: &[u8]) -> Result<Vec<u
             nonce,
             Payload {
                 msg: ciphertext,
-                aad: header,
+                aad: &aad,
             },
         )
         .map_err(|_| {
             Error::Rejected("E2E decryption failed (wrong key or corrupted/tampered data)".into())
         })
+}
+
+/// Encrypts `klartext` into the versioned XChaCha20-Poly1305 binary packet format.
+pub fn verschluesseln(schluessel: &SyncSchluessel, klartext: &[u8]) -> Result<Vec<u8>> {
+    verschluesseln_mit_aad(schluessel, klartext, &[])
+}
+
+/// Decrypts and authenticates a versioned XChaCha20-Poly1305 packet.
+pub fn entschluesseln(schluessel: &SyncSchluessel, paket: &[u8]) -> Result<Vec<u8>> {
+    entschluesseln_mit_aad(schluessel, paket, &[])
 }
 
 #[cfg(test)]
@@ -255,5 +301,32 @@ mod tests {
 
         assert!(schluessel_aus_passwort("", &salt1).is_err());
         assert!(schluessel_aus_passwort("abc", &[1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn blob_id_is_keyed_deterministic_and_hides_plaintext_hash() {
+        let k1 = SyncSchluessel::neu_zufaellig();
+        let k2 = SyncSchluessel::neu_zufaellig();
+        let plain = "a".repeat(64);
+        let id1 = k1.blob_id(&plain);
+        assert_eq!(id1, k1.blob_id(&plain));
+        assert_eq!(id1.len(), 64);
+        assert!(id1
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert_ne!(id1, plain);
+        assert_ne!(id1, k2.blob_id(&plain));
+    }
+
+    #[test]
+    fn aad_context_prevents_cross_domain_ciphertext_substitution() {
+        let key = SyncSchluessel::neu_zufaellig();
+        let paket = verschluesseln_mit_aad(&key, b"payload", b"manifest").unwrap();
+        assert_eq!(
+            entschluesseln_mit_aad(&key, &paket, b"manifest").unwrap(),
+            b"payload"
+        );
+        assert!(entschluesseln_mit_aad(&key, &paket, b"papierkorb").is_err());
+        assert!(entschluesseln(&key, &paket).is_err());
     }
 }
