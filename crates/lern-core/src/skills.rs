@@ -1838,17 +1838,22 @@ mod tests {
                 "{name}: {desc}"
             );
         }
+        let ka = werkzeug("kachel_auftrag").unwrap();
         assert!(
-            !werkzeug("kachel_auftrag")
-                .unwrap()
-                .beschreibung
-                .contains("neben der Hauptkachel"),
+            !ka.beschreibung.contains("neben der Hauptkachel")
+                && !ka
+                    .def()
+                    .schema
+                    .to_string()
+                    .contains("neben der Hauptkachel"),
             "kachel_auftrag must not use old whiteboard wording"
         );
-        let tafel_desc = werkzeug("zeige_tafel").unwrap().beschreibung;
         assert!(
-            tafel_desc.contains("Nebenrechnungen") && tafel_desc.contains("Kurzfragen"),
-            "{tafel_desc}"
+            werkzeug("zeige_tafel")
+                .unwrap()
+                .beschreibung
+                .contains("Eine neue baut es hier nicht."),
+            "id-only zeige_tafel in zeigen.rs must not claim to build new Tafeln"
         );
 
         // System prompt forbids old whiteboard phrasing and states Kachel vs. Tafel app rule
@@ -1857,7 +1862,7 @@ mod tests {
 
         // Exercise skill and ZWISCHENFRAGE enforce Tafel + Socratic didactics (no pre-solving)
         assert!(UEBUNGSBLATT.contains("Nebenrechnungen/Rückfragen"));
-        assert!(UEBUNGSBLATT.contains("nie `kachel_auftrag`/`brett_block`"));
+        assert!(UEBUNGSBLATT.contains("nie als Theorie-Kachel"));
         assert!(UEBUNGSBLATT.contains("Nie vorkauen"));
         assert!(UEBUNGSBLATT.contains("selbst ansetzen/rechnen lassen"));
 

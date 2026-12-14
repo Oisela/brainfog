@@ -278,7 +278,7 @@ fn schema_kachel_auftrag() -> Value {
         "type": "object",
         "properties": {
             "was": {"type": "string", "description": "was sie zeigen soll, verständlich ohne dein Gespräch"},
-            "kachel": {"type": "string", "description": "Kachel zum Neuzeichnen; ohne: eine neue neben der Hauptkachel"},
+            "kachel": {"type": "string", "description": "Kachel zum Neuzeichnen; ohne: eine neue Theorie-Kachel"},
             "brett": {"type": "string", "description": "ID des Whiteboards"},
             "trocken": trocken(),
         },
