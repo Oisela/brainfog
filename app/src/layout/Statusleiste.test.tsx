@@ -558,4 +558,36 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("LV2014 NB1: while section status is still loading (laedt: true, bereitePunkte: []), shows running instead of error or „Mit 0 von N starten“", async () => {
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-LV2014-LAEDT",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 4, bereitePunkte: [], laedt: true }, key);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("laeuft");
+      expect(marke.querySelector(".dreht")).not.toBeNull();
+      expect(marke.querySelector(".kopf-fehler")).toBeNull();
+      act(() => marke.click());
+      expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).not.toContain("Mit 0 von 4 starten");
+      expect(planText).not.toContain("Es wurden keine Kapitel gebaut");
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });

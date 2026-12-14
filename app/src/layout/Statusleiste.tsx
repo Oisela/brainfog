@@ -109,11 +109,13 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
     <>
       {laeufe.map((lauf, i) => {
         // LV1976 / LV2014: a preparation with a failed step or 0 built chapters must never show green „ist bereit“ or „Mit 0 von N starten“.
-        const nullKapitel = lauf.art === "bereit" && !!lauf.abschnitte && lauf.abschnitte.geplant > 0 && lauf.abschnitte.bereitePunkte.length === 0;
+        // While `erklaer_stand` is still loading (`laedt`), stay in calm running state instead of flashing an error.
+        const laedtAbschnitte = lauf.art === "bereit" && !!lauf.abschnitte?.laedt;
+        const nullKapitel = lauf.art === "bereit" && !!lauf.abschnitte && !lauf.abschnitte.laedt && lauf.abschnitte.geplant > 0 && lauf.abschnitte.bereitePunkte.length === 0;
         const hatSchrittFehler = lauf.art === "bereit" && lauf.schritte.some((s) => s.stand === "fehler");
-        const art = hatSchrittFehler || nullKapitel ? "fehler" : lauf.art;
+        const art = hatSchrittFehler || nullKapitel ? "fehler" : laedtAbschnitte ? "laeuft" : lauf.art;
         const hatWarnung = art === "laeuft" && !!lauf.warnung;
-        const teil = !hatSchrittFehler && !nullKapitel && teilweise(lauf);
+        const teil = !hatSchrittFehler && !nullKapitel && !laedtAbschnitte && teilweise(lauf);
         const titel = `${lauf.was} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil

@@ -714,6 +714,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     const kopf = idDerAbschnitte && zahlGeplant ? {
       geplant: zahlGeplant,
       bereitePunkte: abschnitte?.abschnitte.filter(abschnittFertig).map((abschnitt) => abschnitt.punkt) ?? [],
+      ...(abschnitte ? {} : { laedt: true as const }),
     } : null;
     lektionFenster.meldeAbschnitte(kopf, schluessel);
   }, [abschnitte, idDerAbschnitte, zahlGeplant, schluessel]);

@@ -281,7 +281,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     await warte();
     const chip = () => lektionFenster.laeufe()[0];
     expect(chip().art).toBe("bereit");
-    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
     await act(async () => antworte({ plan: PLAN, geplant: 2, bereit: 1, abschnitte: [{ punkt: 1, bereit: true }] }));
     await warte();
     expect(chip().abschnitte).toEqual({ geplant: 2, bereitePunkte: [1] });
@@ -298,7 +298,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
   });
 
   it("a section count that cannot be read leaves the chip at „0 von 2 bereit“", async () => {
@@ -312,7 +312,7 @@ describe("Der Kopf sagt „fertig“ erst bei allen Abschnitten (T6f)", () => {
     const knopf = (t: RegExp) => [...document.querySelectorAll("button")].find((b) => t.test(b.textContent ?? ""))!;
     await act(async () => knopf(/^Los$/).click());
     await warte();
-    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [] });
+    expect(lektionFenster.laeufe()[0].abschnitte).toEqual({ geplant: 2, bereitePunkte: [], laedt: true });
   });
 
   it("AT1895: never hangs at 93 % or leaks raw probe findings when 1 of 3 sections has an overlap finding", async () => {
