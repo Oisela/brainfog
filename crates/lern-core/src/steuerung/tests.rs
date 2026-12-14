@@ -704,8 +704,8 @@ fn the_importance_of_its_topic_sets_how_soon_a_task_comes_back() {
     // Without a choice a field proposes "behalten".
     assert_eq!(lauf(None), tage(0.90));
     assert_eq!(lauf(Some(Wichtigkeit::NichtVergessen)), tage(0.80));
-    assert_eq!(lauf(Some(Wichtigkeit::Muss)), tage(0.95));
-    assert!(tage(0.80) > tage(0.90) && tage(0.90) > tage(0.95));
+    assert_eq!(lauf(Some(Wichtigkeit::Muss)), tage(0.90));
+    assert!(tage(0.80) > tage(0.90));
 }
 
 #[test]

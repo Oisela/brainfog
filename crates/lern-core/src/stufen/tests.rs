@@ -105,7 +105,7 @@ fn the_three_rates_default_roundtrip_and_fall_back() {
     assert_eq!(behaltensraten(&f.v), STANDARD);
     assert_eq!(
         (STANDARD.muss, STANDARD.behalten, STANDARD.nicht_vergessen),
-        (0.95, 0.90, 0.80)
+        (0.90, 0.90, 0.80)
     );
     lernzeit::setze_tagesgrenze(&f.v, Some(60)).unwrap();
     let neu = Behaltensraten {
@@ -148,7 +148,7 @@ fn the_three_rates_default_roundtrip_and_fall_back() {
     assert_eq!(
         behaltensraten(&f.v),
         Behaltensraten {
-            muss: 0.95,
+            muss: 0.90,
             behalten: 0.75,
             nicht_vergessen: 0.70,
         }
@@ -363,15 +363,15 @@ fn the_target_is_the_highest_of_importance_exam_and_weakness() {
     let z = |w, tage_bis, schwach| ziel_behaltensrate(r.von(w), tage_bis, schwach);
     assert_eq!(z(Wichtigkeit::NichtVergessen, None, false), 0.80);
     assert_eq!(z(Wichtigkeit::Behalten, None, false), 0.90);
-    assert_eq!(z(Wichtigkeit::Muss, None, false), 0.95);
-    // In the last three weeks even "nicht ganz vergessen" rises to 0.92, "muss" stays higher.
+    assert_eq!(z(Wichtigkeit::Muss, None, false), 0.90);
+    // In the last three weeks before the exam every default rate rises to 0.92.
     assert_eq!(
         z(Wichtigkeit::NichtVergessen, Some(21), false),
         ZIEL_PRUEFUNG
     );
     assert_eq!(z(Wichtigkeit::NichtVergessen, Some(22), false), 0.80);
     assert_eq!(z(Wichtigkeit::NichtVergessen, Some(-1), false), 0.80);
-    assert_eq!(z(Wichtigkeit::Muss, Some(3), false), 0.95);
+    assert_eq!(z(Wichtigkeit::Muss, Some(3), false), ZIEL_PRUEFUNG);
     assert_eq!(z(Wichtigkeit::NichtVergessen, None, true), ZIEL_SCHWAECHE);
     assert_eq!(
         z(Wichtigkeit::NichtVergessen, Some(3), true),
