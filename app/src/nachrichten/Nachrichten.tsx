@@ -127,7 +127,7 @@ export function Nachrichten() {
           {meldungen.map((m) => (
             <button key={m.link} type="button" onClick={() => void nachrichtOeffnen(m.link).catch(() => undefined)}>
               <span>
-                <Formeltext text={m.titel} />
+                <Formeltext text={m.titel} vertrauen="keins" />
               </span>
               <small>{m.grund}</small>
             </button>

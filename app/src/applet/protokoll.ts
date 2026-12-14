@@ -150,6 +150,7 @@ export const TEIL_NAME = /^[a-z0-9-]{1,40}$/;
 /** Bounds for what a tile may report: more is no probe's word. */
 const MAX_TEXT = 2000;
 const MAX_LISTE = 200;
+export const MAX_EREIGNIS_ZEICHEN = 64 * 1024;
 
 /** The shape of `meta.json` as far as the host needs it. */
 export interface Meta {
@@ -174,8 +175,21 @@ function istTextListe(x: unknown): x is string[] {
   return Array.isArray(x) && x.every((e) => typeof e === "string");
 }
 
+function istBegrenzteTextListe(x: unknown): x is string[] {
+  return Array.isArray(x) && x.length <= MAX_LISTE && x.every((e) => typeof e === "string" && e.length <= MAX_TEXT);
+}
+
 function istGanzzahl(x: unknown): x is number {
   return typeof x === "number" && Number.isInteger(x);
+}
+
+function ereignisDatenOk(x: unknown): boolean {
+  try {
+    const s = JSON.stringify(x);
+    return s !== undefined && s.length <= MAX_EREIGNIS_ZEICHEN;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -190,10 +204,11 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
       const { key, version, parameter, presets, messgroessen } = daten;
       if (
         typeof key !== "string" ||
+        key.length > MAX_TEXT ||
         !istGanzzahl(version) ||
-        !istTextListe(parameter) ||
-        !istTextListe(presets) ||
-        !istTextListe(messgroessen)
+        !istBegrenzteTextListe(parameter) ||
+        !istBegrenzteTextListe(presets) ||
+        !istBegrenzteTextListe(messgroessen)
       ) {
         return null;
       }
@@ -202,7 +217,7 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
     case "wert": {
       const { name, wert, nr } = daten;
       // NaN and Infinity are no measurements: a wette must time out instead of scoring them.
-      if (typeof name !== "string" || typeof wert !== "number" || !Number.isFinite(wert)) {
+      if (typeof name !== "string" || name.length > MAX_TEXT || typeof wert !== "number" || !Number.isFinite(wert)) {
         return null;
       }
       if (nr === undefined) return { typ: "wert", name, wert };
@@ -226,10 +241,10 @@ export function parseAppletNachricht(daten: unknown): AppletNachricht | null {
     }
     case "ereignis": {
       const { name, daten: nutzdaten } = daten;
-      if (typeof name !== "string") return null;
-      return nutzdaten === undefined
-        ? { typ: "ereignis", name }
-        : { typ: "ereignis", name, daten: nutzdaten };
+      if (typeof name !== "string" || name.length > MAX_TEXT) return null;
+      if (nutzdaten === undefined) return { typ: "ereignis", name };
+      if (!ereignisDatenOk(nutzdaten)) return null;
+      return { typ: "ereignis", name, daten: nutzdaten };
     }
     case "taste": {
       const { taste } = daten;

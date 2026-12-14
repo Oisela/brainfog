@@ -22,8 +22,10 @@ export const FEHLER = 1;
 // joined with ", ". app/src/applet/sandboxBekannt.test.ts reads that file and checks it.
 export const PRAEFIX_RAHMEN = "Im Sandbox-Frame erreichbar: ";
 export const PRAEFIX_TAFEL = "Im Tafel-Frame erreichbar: ";
+export const PRAEFIX_KACHEL = "Im Kachel-Frame erreichbar: ";
 export const PRAEFIX_VERSCHACHTELT = "Im verschachtelten Frame erreichbar: ";
 export const PRAEFIX_VERSCHACHTELT_TAFEL = "Im verschachtelten Tafel-Frame erreichbar: ";
+export const PRAEFIX_VERSCHACHTELT_KACHEL = "Im verschachtelten Kachel-Frame erreichbar: ";
 export const PRAEFIX_EINBRUCH = "Einbruch aus dem Sandbox-Frame möglich (über ";
 export const TRENNER = ", ";
 
@@ -32,7 +34,7 @@ export function urteil(n, plattform, liste) {
   if (!n || n.gate !== "applet-sandbox" || n.plattform !== plattform) {
     return [FEHLER, `Kein Nachweis Applet-Sandbox für ${plattform}`];
   }
-  if (!n.nachweis || !n.nachweis.rahmen || !n.nachweis.hauptfenster || !n.nachweis.tafel) {
+  if (!n.nachweis || !n.nachweis.rahmen || !n.nachweis.hauptfenster || !n.nachweis.tafel || !n.nachweis.kachel) {
     return [FEHLER, `Nachweis Applet-Sandbox für ${plattform} fehlt (kein Bericht aus dem Frame)`];
   }
   if (n.ok === true) return [OK, `Applet-Sandbox für ${plattform} bestanden`];
@@ -41,7 +43,14 @@ export function urteil(n, plattform, liste) {
   const erlaubt = Array.isArray(bekannt.erreichbar) ? bekannt.erreichbar : [];
   const teil = (namen) => namen.split(TRENNER).every((x) => erlaubt.includes(x));
   // Deliberately no entry for PRAEFIX_EINBRUCH: such a line never counts as known, so it blocks.
-  const muster = [PRAEFIX_RAHMEN, PRAEFIX_TAFEL, PRAEFIX_VERSCHACHTELT, PRAEFIX_VERSCHACHTELT_TAFEL];
+  const muster = [
+    PRAEFIX_RAHMEN,
+    PRAEFIX_TAFEL,
+    PRAEFIX_KACHEL,
+    PRAEFIX_VERSCHACHTELT,
+    PRAEFIX_VERSCHACHTELT_TAFEL,
+    PRAEFIX_VERSCHACHTELT_KACHEL,
+  ];
   const fehler = Array.isArray(n.fehler) ? n.fehler : [];
   const unbekannt = fehler.filter(
     (f) =>
