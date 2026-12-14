@@ -1443,14 +1443,14 @@ fn blatt_kachel(vault: &Vault, brett: &str) -> Result<Option<String>> {
 /// What the tutor reads with a question he types in an exercise (FX4 + UE3).
 pub const ZWISCHENFRAGE: &str =
     "Zwischenfrage in der Übung: Antworte sofort in maximal 2 kurzen Sätzen im Chat — keine \
-     Textwand, keine lange Aufzählung und keine Lösungszeile verraten. Bei jeder Verständnis-, \
-     Funktions- oder Symbol-Frage bestell sofort eine echte Erklär-Tafel (`tafel`) mit \
-     `kachel_auftrag` (in `was`: klare Erklärung + vollständige Symbol-Legende mit Bedeutung und \
-     Einheit jedes Symbols): Ein zweiter Aufruf baut sie, das Programm legt sie als eigene \
-     `tafel`-Kachel links neben die Aufgabe, verbunden und mit Nummer, seine Frage steht darüber. \
-     Du wartest nicht darauf. Nur bei einer reinen 1-Satz-Rückfrage ohne Erklärung/Symbole \
-     verzichte auf `kachel_auftrag`. Das Lösungsblatt bleibt, wie es ist, und die Übung geht \
-     danach am selben Punkt weiter.\n";
+     Textwand, keine Lösungszeile verraten und keine Umformung fertig vorrechnen! Geh sokratisch \
+     vor: lass ihn den Rechenschritt selbst ansetzen/rechnen, prüf kurz, und zeig erst bei echtem \
+     Hängen den kleinsten nächsten Hinweis auf der schnellen Tafel oben rechts (`zeige_tafel`). \
+     Spontane Nebenrechnungen, Umformungen, Zwischenschritte oder Kurzfragen gehören IMMER auf \
+     `zeige_tafel` — NIE als `kachel_auftrag` oder `brett_block` in die Theorie-Spalte! \
+     `kachel_auftrag` (`tafel`-Kachel mit Symbol-Legende links neben die Aufgabe) NUR für große, \
+     dauerhafte Theorie-Erklärungen; du wartest nicht darauf. Das Lösungsblatt bleibt, wie es \
+     ist, und die Übung geht danach am selben Punkt weiter.\n";
 
 /// FX4: the sheet a tile for his question lies beside, while an exercise is at a part and its
 /// sheet lies; `None` else. In an exercise a question is one in between at any time, also in the

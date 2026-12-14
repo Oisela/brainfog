@@ -930,7 +930,10 @@ impl Werkzeuge {
         let wahl = self.brett_wahl(e, jetzt)?;
         let Some(id) = wahl.id() else {
             return Err(
-                "Fehler: Es gibt noch kein Whiteboard; leg die Kachel mit `brett_block`.".into(),
+                "Fehler: Kein laufendes Brett für eine Theorie-Kachel. Für kurze Nebenrechnungen, \
+                 Zwischenfragen oder einzelne Formeln nutze `zeige_tafel` (Tafel oben rechts); \
+                 `brett_block` nur für große, dauerhafte Theorie-Blöcke."
+                    .into(),
             );
         };
         self.nur_das_offene(id, w, jetzt)?;
@@ -2050,5 +2053,43 @@ mod tests {
             "tile linking to a withheld board must not be copied via bridge"
         );
         assert!(bretter::lesen(vault, &ziel.id).unwrap().elemente.is_empty());
+    }
+
+    #[test]
+    fn kachel_auftrag_errors_point_to_zeige_tafel_instead_of_steering_into_brett_block() {
+        use crate::testhilfe::beispiel;
+
+        let (_dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+
+        // 1) No board open: must point short calculations/questions to `zeige_tafel`
+        let err_ohne_brett = w
+            .kachel_auftrag(
+                &json!({"was": "Klammer ausmultiplizieren"}),
+                &Wunsch::default(),
+            )
+            .unwrap_err();
+        assert!(
+            err_ohne_brett.contains("`zeige_tafel`")
+                && !err_ohne_brett.contains("leg die Kachel mit `brett_block`"),
+            "{err_ohne_brett}"
+        );
+
+        // 2) Open free board outside an intermediate question: rejection from core must also
+        //    steer to `zeige_tafel` instead of "Sonst leg die Kachel selbst mit `brett_block`."
+        let jetzt = chrono::Local::now().fixed_offset();
+        let brett = whiteboards::anlegen_frei(vault, "Übung", None, jetzt).unwrap();
+        let err_abgelehnt = w
+            .kachel_auftrag(
+                &json!({"brett": brett.id, "was": "Klammer ausmultiplizieren"}),
+                &Wunsch::default(),
+            )
+            .unwrap_err();
+        assert!(
+            err_abgelehnt.contains("`zeige_tafel`")
+                && !err_abgelehnt.contains("Sonst leg die Kachel selbst mit `brett_block`"),
+            "{err_abgelehnt}"
+        );
     }
 }

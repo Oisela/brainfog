@@ -142,7 +142,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "zeige_tafel",
         klasse: Klasse::Zeigen,
-        beschreibung: "Zeigt eine vorhandene Tafel im Tutor-Fenster wieder. Eine neue baut es hier nicht.",
+        beschreibung: "Tafel oben rechts für alles zwischendrin (Kurzfragen, Nebenrechnungen, Zwischenschritte, einzelne Formeln) statt Kachel.",
         schema: schema_zeige_tafel,
     },
     Werkzeug {

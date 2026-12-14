@@ -1827,4 +1827,45 @@ mod tests {
             "{uebung_text}"
         );
     }
+
+    #[test]
+    fn lv1992_routes_spontaneous_calculations_to_tafel_and_enforces_socratic_exercise_didactics() {
+        // Tool descriptions separate Kachel (large permanent theory) from Tafel (everything in between)
+        for name in ["brett_block", "kachel_auftrag", "erklaer_bauen"] {
+            let desc = werkzeug(name).unwrap().beschreibung;
+            assert!(
+                desc.contains("NUR für große, dauerhafte Theorie") && desc.contains("zeige_tafel"),
+                "{name}: {desc}"
+            );
+        }
+        assert!(
+            !werkzeug("kachel_auftrag")
+                .unwrap()
+                .beschreibung
+                .contains("neben der Hauptkachel"),
+            "kachel_auftrag must not use old whiteboard wording"
+        );
+        let tafel_desc = werkzeug("zeige_tafel").unwrap().beschreibung;
+        assert!(
+            tafel_desc.contains("Nebenrechnungen") && tafel_desc.contains("Kurzfragen"),
+            "{tafel_desc}"
+        );
+
+        // System prompt forbids old whiteboard phrasing and states Kachel vs. Tafel app rule
+        assert!(GRUNDSATZ.contains("erklaer_bauen"));
+        assert!(GRUNDSATZ.contains("neben dem Lösungsblatt"));
+
+        // Exercise skill and ZWISCHENFRAGE enforce Tafel + Socratic didactics (no pre-solving)
+        assert!(UEBUNGSBLATT.contains("Nebenrechnungen/Rückfragen"));
+        assert!(UEBUNGSBLATT.contains("nie `kachel_auftrag`/`brett_block`"));
+        assert!(UEBUNGSBLATT.contains("Nie vorkauen"));
+        assert!(UEBUNGSBLATT.contains("selbst ansetzen/rechnen lassen"));
+
+        let zf = crate::bretter::uebung::ZWISCHENFRAGE;
+        assert!(zf.contains("sokratisch") && zf.contains("keine Umformung fertig vorrechnen"));
+        assert!(
+            zf.contains("zeige_tafel")
+                && zf.contains("NIE als `kachel_auftrag` oder `brett_block`")
+        );
+    }
 }
