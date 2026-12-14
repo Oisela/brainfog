@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use lern_core::podcast::GEMINI_TTS_USD_JE_1000_ZEICHEN;
+use lern_core::{ki, Vault};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -17,7 +18,7 @@ use crate::elevenlabs::{
     dienst_fehler, ws_netz, ElevenLabs, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
 };
 use crate::gemini::GEMINI_URL;
-use crate::{geheime_kopfzeile, http_client_mit, netzfehler, nur_ok, HttpFehler};
+use crate::{geheime_kopfzeile, http_client_mit, netzfehler, nur_ok, HttpFehler, TutorFehler};
 
 /// Default Gemini TTS model (multi-speaker podcast synthesis).
 pub const GEMINI_TTS_MODELL: &str = "gemini-3.8-flash-tts";
@@ -159,6 +160,32 @@ impl GeminiTtsClient {
             zeichen,
             kosten_usd,
         })
+    }
+
+    /// [`Self::synthetisiere`] behind the monthly voice budget, booked in `ausgaben/`.
+    /// Refused with `KiFehler::StimmeGrenze` before anything is sent if the script does not fit.
+    pub async fn synthetisiere_bezahlt(
+        &self,
+        vault: &Vault,
+        turns: &[DialogTurn],
+        stimmen: &[SprecherStimme],
+    ) -> Result<TtsAudio, TutorFehler> {
+        ki::geraet(vault)?;
+        let zeichen: u64 = turns
+            .iter()
+            .map(|t| t.text.trim().chars().count() as u64)
+            .sum();
+        let noetig = zeichen as f64 / 1000.0 * GEMINI_TTS_USD_JE_1000_ZEICHEN;
+        ki::pruefe_stimme(vault, ki::ANBIETER_GEMINI_LIVE, noetig)?;
+        let audio = self.synthetisiere(turns, stimmen).await?;
+        ki::buche_stimme(
+            vault,
+            ki::ANBIETER_GEMINI_LIVE,
+            "podcast_tts",
+            &self.konfig.modell,
+            audio.kosten_usd,
+        )?;
+        Ok(audio)
     }
 }
 
@@ -427,6 +454,41 @@ pub async fn elevenlabs_dialogue_synthetisieren(
         meldung: "ElevenLabs Dialogue brach ab, bevor der Abschnitt fertig war.".into(),
         verbrauch: None,
     })
+}
+
+/// [`elevenlabs_dialogue_synthetisieren`] behind the monthly limit of ElevenLabs, booked in
+/// `ausgaben/`. Refused with `KiFehler::StimmeGrenze` before anything is sent if the turns do
+/// not fit.
+pub async fn elevenlabs_dialogue_synthetisieren_bezahlt(
+    client: &ElevenLabs,
+    vault: &Vault,
+    turns: &[ElevenLabsDialogTurn],
+    sprache: &str,
+) -> Result<TtsAudio, TutorFehler> {
+    ki::geraet(vault)?;
+    let mut noetig = 0.0f64;
+    for t in turns {
+        let len = t.text.trim().chars().count() as u64;
+        if len == 0 {
+            continue;
+        }
+        let faktor = if t.faktor.is_finite() && t.faktor > 0.0 {
+            t.faktor
+        } else {
+            1.0
+        };
+        noetig += len as f64 / 1000.0 * STIMME_USD_JE_1000_ZEICHEN * faktor;
+    }
+    ki::pruefe_stimme(vault, ki::ANBIETER_ELEVENLABS, noetig)?;
+    let audio = elevenlabs_dialogue_synthetisieren(client, turns, sprache).await?;
+    ki::buche_stimme(
+        vault,
+        ki::ANBIETER_ELEVENLABS,
+        "podcast_tts",
+        STIMME_MODELL,
+        audio.kosten_usd,
+    )?;
+    Ok(audio)
 }
 
 #[cfg(test)]

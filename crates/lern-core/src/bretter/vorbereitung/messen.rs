@@ -498,15 +498,24 @@ fn lese_datei_auszug(
     Some((name, gekuerzt))
 }
 
-fn yaml_strings(doc: &crate::frontmatter::Document, key: &str) -> Vec<String> {
-    match doc.meta.get(key) {
-        Some(serde_yaml::Value::Sequence(seq)) => seq
-            .iter()
-            .filter_map(|v| v.as_str().map(ToString::to_string))
-            .collect(),
-        Some(serde_yaml::Value::String(s)) => vec![s.clone()],
-        _ => Vec::new(),
+fn sammle_strings(wert: &serde_yaml::Value, out: &mut Vec<String>) {
+    match wert {
+        serde_yaml::Value::Sequence(seq) => {
+            for item in seq {
+                sammle_strings(item, out);
+            }
+        }
+        serde_yaml::Value::String(s) => out.push(s.clone()),
+        _ => {}
     }
+}
+
+fn yaml_strings(doc: &crate::frontmatter::Document, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(wert) = doc.meta.get(key) {
+        sammle_strings(wert, &mut out);
+    }
+    out
 }
 
 /// Collects the nodes of a topic (plus direct `folgt_aus` premises) so the AI sees exact concepts.

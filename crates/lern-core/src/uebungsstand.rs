@@ -203,8 +203,12 @@ fn orte(
                 setze(None, aufgabe.to_string());
             }
             for (j, t) in teile.iter().enumerate() {
-                let b = teil_buchstabe(t).map_or((b'a' + j as u8) as char, |(b, _)| b);
-                setze(Some(j as u64), format!("{aufgabe}{b}"));
+                let b = teil_buchstabe(t)
+                    .map(|(b, _)| b)
+                    .or_else(|| (j < 26).then_some((b'a' + j as u8) as char));
+                if let Some(b) = b {
+                    setze(Some(j as u64), format!("{aufgabe}{b}"));
+                }
             }
         }
     }

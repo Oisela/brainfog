@@ -870,3 +870,49 @@ fn weiss_ich_nicht_records_fehlt_without_guessing_and_rejects_self_assessed_geko
     assert!(prompt.contains("aus sich heraus eindeutig verständlich"));
     assert!(prompt.contains("Symbole/Variablen"));
 }
+
+#[test]
+fn thema_knoten_loads_nested_folgt_aus_prerequisites() {
+    let w = welt();
+    let knoten = thema_knoten(&w.v, &w.thema);
+    let titel: Vec<&str> = knoten.iter().map(|n| n.titel.as_str()).collect();
+    assert!(titel.contains(&"Linsengleichung"), "{titel:?}");
+    assert!(
+        titel.contains(&"Brechungsgesetz"),
+        "nested folgt_aus [[ID]] prerequisite missing: {titel:?}"
+    );
+
+    // Also cover multiple justification groups `[[id1, id2], [id3]]` without duplicates.
+    let fach = objekte::list(&w.v, Typ::Fach).unwrap().0[0].id().unwrap();
+    let thema = objekte::create(&w.v, Typ::Thema, "Interferenz", Some(fach))
+        .unwrap()
+        .id()
+        .unwrap();
+    let (p1, p2, p3, k) = (Id::new(), Id::new(), Id::new(), Id::new());
+    for (id, name, rest) in [
+        (p1, "Superposition", String::new()),
+        (p2, "Phasendifferenz", String::new()),
+        (p3, "Wellenlänge", String::new()),
+        (
+            k,
+            "Doppelspalt",
+            format!("themen: [{thema}]\nfolgt_aus: [[{p1}, {p2}], [{p2}, {p3}]]\n"),
+        ),
+    ] {
+        datei(
+            &w.v.path("knoten").join(format!("{id}.md")),
+            &format!(
+                "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {name}\nfach: {fach}\nart: formel\n{rest}---\n"
+            ),
+        );
+    }
+
+    let ids: Vec<Id> = thema_knoten(&w.v, &thema.to_string())
+        .into_iter()
+        .map(|n| n.id)
+        .collect();
+    assert_eq!(ids.len(), 4, "expected node + 3 unique premises: {ids:?}");
+    for erwartet in [k, p1, p2, p3] {
+        assert!(ids.contains(&erwartet), "missing {erwartet} in {ids:?}");
+    }
+}

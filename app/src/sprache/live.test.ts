@@ -197,6 +197,77 @@ describe("the live mode", () => {
     expect(chat.zustand().stimme).toBe(null);
   });
 
+  it("closes a leaked stream when aus() runs while api.start() is still pending", async () => {
+    let loeseStart!: () => void;
+    const vorbereiten = vi.fn(async (_s: string[]) => {});
+    const api = Object.assign(attrappe(), {
+      start: vi.fn(() => new Promise<void>((r) => (loeseStart = r))),
+      vorbereiten,
+    });
+    const live = neuerLive(api, () => true);
+
+    const startLauf = live.ein();
+    await live.aus();
+    expect(api.stopp).toHaveBeenCalledTimes(1);
+    expect(api.still).toHaveBeenCalledTimes(1);
+
+    loeseStart();
+    await startLauf;
+
+    expect(live.zustand().an).toBe(false);
+    expect(live.zustand().grund).toBe("knopf");
+    expect(api.stopp).toHaveBeenCalledTimes(2);
+    expect(vorbereiten).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stale start() rejection after aus() already stopped the session", async () => {
+    let scheitereStart!: (e: unknown) => void;
+    const api = Object.assign(attrappe(), {
+      start: vi.fn(() => new Promise<void>((_r, reject) => (scheitereStart = reject))),
+    });
+    const live = neuerLive(api, () => true);
+
+    const startLauf = live.ein();
+    await live.aus();
+
+    scheitereStart("Mikrofon getrennt");
+    await startLauf;
+
+    expect(live.zustand()).toEqual({
+      an: false,
+      grund: "knopf",
+      teil: null,
+      hinweis: null,
+      fehler: null,
+    });
+  });
+
+  it("does not stop a newer active session when an older pending start() resolves late", async () => {
+    let loeseStart1!: () => void;
+    let aufruf = 0;
+    const api = Object.assign(attrappe(), {
+      start: vi.fn(() => {
+        aufruf++;
+        if (aufruf === 1) return new Promise<void>((r) => (loeseStart1 = r));
+        return Promise.resolve();
+      }),
+    });
+    const live = neuerLive(api, () => true);
+
+    const start1 = live.ein();
+    await live.aus();
+    expect(api.stopp).toHaveBeenCalledTimes(1);
+
+    await live.ein();
+    expect(live.zustand().an).toBe(true);
+
+    loeseStart1();
+    await start1;
+
+    expect(live.zustand().an).toBe(true);
+    expect(api.stopp).toHaveBeenCalledTimes(1);
+  });
+
   it("streams live partial text while speaking and shows a fallback notice", async () => {
     const api = attrappe();
     const live = neuerLive(api, () => true);

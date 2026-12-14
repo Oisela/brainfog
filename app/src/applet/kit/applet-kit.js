@@ -594,23 +594,21 @@
     var meldeTimer = null;
     var dunkel = true;
     var farben = {};
-    var systemWenig =
-      typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var wenigBewegung = systemWenig;
-    var laeuft = anim && !wenigBewegung;
+    // DESIGN.md: never query prefers-reduced-motion; only the app setting (`init.bewegung`) disables motion.
+    var wenigBewegung = false;
+    var laeuft = anim;
     // Once the learner pressed play or pause, a later `init` (theme switch) keeps that choice.
     var laufGewaehlt = false;
     var bewegungsHinweis = null;
 
-    // `init.bewegung` (app setting): "an" runs even if the system asks for less motion,
-    // "aus" starts paused, "dezent" or missing follows the system.
+    // `init.bewegung` (app setting): "aus" starts paused without hint, "dezent" pauses with hint,
+    // "an" or missing runs.
     function wendeBewegungAn(bewegung) {
       if (laufGewaehlt) return;
-      if (bewegung === "an") wenigBewegung = false;
-      else wenigBewegung = systemWenig;
+      wenigBewegung = bewegung === "aus" || bewegung === "dezent";
       wurzel.dataset.wenigBewegung = wenigBewegung ? "1" : "0";
       if (bewegungsHinweis) bewegungsHinweis.hidden = !wenigBewegung || bewegung === "aus";
-      setzeLauf(bewegung === "aus" ? false : !wenigBewegung);
+      setzeLauf(!wenigBewegung);
     }
     var tempo = 1;
     var simT = 0;

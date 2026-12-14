@@ -389,7 +389,11 @@ fn setze_kapitel(
                 None => Vec::new(),
             },
             platz: platz(i),
-            quelle: None,
+            quelle: if k.teil.is_none() {
+                quellen.remove(&k.schritt)
+            } else {
+                None
+            },
             pruefungsrelevant: relevant && i == 0,
             // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
             gang: None,

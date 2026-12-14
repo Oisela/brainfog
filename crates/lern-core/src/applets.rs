@@ -578,7 +578,8 @@ pub fn token_in(zeile: &str, nadel: &str) -> bool {
                 .trim_start_matches([' ', '\t'])
                 .starts_with('(')
         } else {
-            true
+            let danach = zeile[i + name.len()..].chars().next();
+            !danach.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
         }
     })
 }

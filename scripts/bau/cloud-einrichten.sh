@@ -33,7 +33,7 @@ if [ "$(uname -s):$(uname -m)" != Linux:x86_64 ] ||
 fi
 
 sha=02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678
-cache="${ORT_CACHE_DIR:-${XDG_CACHE_HOME:-$setup_home/.cache/ort.pyke.io}}"
+cache="${ORT_CACHE_DIR:-${XDG_CACHE_HOME:-$setup_home/.cache}/ort.pyke.io}"
 parent="$cache/dfbin/x86_64-unknown-linux-gnu"
 destination="$parent/$sha"
 if [ ! -s "$destination/libonnxruntime.a" ]; then

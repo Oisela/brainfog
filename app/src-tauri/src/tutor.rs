@@ -244,8 +244,13 @@ impl KeyringSession {
                 self.blocked.remove(service);
                 self.unlocked.insert(service);
                 self.known.insert(name.clone(), key.is_some());
-                if let Some(k) = &key {
-                    self.keys.insert(name, k.clone());
+                match &key {
+                    Some(k) => {
+                        self.keys.insert(name, k.clone());
+                    }
+                    None => {
+                        self.keys.remove(&name);
+                    }
                 }
                 Ok(key)
             }
@@ -254,6 +259,7 @@ impl KeyringSession {
                     self.blocked.insert(service);
                 }
                 self.known.remove(&name);
+                self.keys.remove(&name);
                 Err(KEY_UNREADABLE.into())
             }
         }
@@ -289,15 +295,14 @@ impl KeyringSession {
         account: &str,
         entry: impl FnOnce() -> Result<keyring::Entry, String>,
     ) -> Result<(), String> {
-        if self.blocked.contains(service) {
-            return Err(KEY_UNREADABLE.into());
-        }
         let result = entry().and_then(|entry| match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(schluesselbund(error)),
         });
         let name = (service, account.to_owned());
         if result.is_ok() {
+            self.blocked.remove(service);
+            self.unlocked.insert(service);
             self.known.insert(name.clone(), false);
             self.keys.remove(&name);
         } else if !self.unlocked.contains(service) {

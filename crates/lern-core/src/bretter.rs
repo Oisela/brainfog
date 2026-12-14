@@ -174,6 +174,8 @@ pub struct BrettOption {
 
 /// A PDF cut-out of a task statement embedded at the top of its solution sheet tile (NO9c).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AufgabeAusschnitt.ts"))]
 pub struct AufgabeAusschnitt {
     pub quelle: String,
     pub seite: u32,
@@ -278,23 +280,22 @@ pub enum Form {
         #[serde(flatten)]
         rahmen: Rahmen,
     },
-    // The other new forms join the TypeScript union once the app draws them.
     /// A whole PDF of a Datei-Vault in a viewer (0.8.9): `ziel` is its fixed ID.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Pdf {
         ziel: String,
         /// The page it opens at (NO9: the script's place beside the exercise); without, page 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         seite: Option<u32>,
         /// A sentence on that page the app frames (NA1: the paragraph the tutor means).
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         markiere: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
     /// Another board, shown small (0.8.9): `ziel` is its ID. Never the board itself, not even
     /// over other boards.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Brett {
         ziel: String,
         #[serde(flatten)]
@@ -304,14 +305,16 @@ pub enum Form {
     /// `loesungsblaetter/`, the tile only holds the place. NO9c: one tile per task carries its
     /// task number (`aufgabe`), heading (`titel`), statement (`angabe`) and PDF cut-outs
     /// (`ausschnitte`) directly on top of the sheet.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Loesungsblatt {
         ziel: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         aufgabe: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         angabe: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ausschnitte: Vec<AufgabeAusschnitt>,
@@ -319,8 +322,8 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// A frame with a title (0.8.9). Which tiles belong to it the app sees from where they lie.
-    #[cfg_attr(feature = "ts", ts(skip))]
     Gruppe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
         #[serde(flatten)]

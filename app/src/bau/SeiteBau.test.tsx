@@ -86,6 +86,8 @@ const GEFUELLT: Baustand = {
     },
     antigravity_laeuft: true,
     platte_prozent: 61,
+    stuecke: [],
+    alarme: [],
   },
   guthaben_alter_min: 30,
   guthaben: {

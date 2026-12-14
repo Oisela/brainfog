@@ -2391,8 +2391,17 @@ fn wb_wiederholungen(events: &[Event]) -> Vec<Wiederholung> {
                     continue;
                 };
                 let theorie = e.get("theorie").and_then(Value::as_bool) == Some(true);
+                let ansatz_hilfe = text(e, "plan")
+                    .zip(e.get("schritt").and_then(Value::as_u64))
+                    .is_some_and(|(p, s)| {
+                        ctx.ansatz_mit_hilfe.contains(&(
+                            p,
+                            s,
+                            e.get("teil").and_then(Value::as_u64),
+                        ))
+                    });
                 let note = match hilfe {
-                    0 if !theorie => GOOD,
+                    0 if !theorie && !ansatz_hilfe => GOOD,
                     0 | 1 => HARD,
                     _ => AGAIN,
                 };
