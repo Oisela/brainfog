@@ -223,7 +223,7 @@ export const GEDAECHTNISSE: readonly GedaechtnisInfo[] = [
     kurz: "Wie DU persönlich am besten verstehst (alle Fächer)",
     alltagKurz:
       "Hier steht NUR, wie DU persönlich am schnellsten verstehst (über alle Fächer hinweg) — z. B. „bei mir erst konkretes Beispiel, dann allgemeine Formel“ oder „max. 2 Regler“. Bleibt bei App-Updates in deinem Vault erhalten.",
-    woTrainieren: "Gehirn → A/B-Training (Individuell) · automatisch über Reflector/Curator (+ 1-Klick-Undo) · Playbook (Persönlich).",
+    woTrainieren: "Tutor-Werkstatt → Individuelles A/B · automatisch über Reflector/Curator (+ 1-Klick-Undo) · Playbook (Persönlich).",
     ort: "Vault: erfahrungen/*.jsonl (global) + profil/",
     updateVerhalten: "vault_bleibt",
     cxBezug: "CX3 Schicht 2 global (max. 15 aktive Regeln)",

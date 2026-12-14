@@ -624,10 +624,12 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/\.cw-g-oben\s*>\s*\.cw-pille[^{]*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;[^}]*flex-shrink:\s*1;/s);
   });
 
-  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter ohne Flowchart-Versprechen und formatiert Curator-Status deutsch (#1764)", async () => {
+  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter inkl. Flowchart & Individuellem A/B und formatiert Curator-Status deutsch (#1764, #2201)", async () => {
     const werkstattSeite = SEITEN.find((s) => s.id === "werkstatt")!;
-    expect(werkstattSeite.kurz).not.toContain("Flowchart");
-    expect(EINSTELLUNGEN_EN.werkstatt.kurz).not.toContain("Flowchart");
+    expect(werkstattSeite.kurz).toContain("Flowchart");
+    expect(werkstattSeite.kurz).toContain("Individuelles A/B");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("flowchart");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("personal A/B");
 
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
@@ -806,6 +808,13 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     await klickText(/^Flowchart$/);
     expect(reiter("Flowchart")?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')).toBeTruthy();
+
+    // Flowchart → G3 → „A/B-Training öffnen" führt ins Individuelle A/B, nicht ins Admin-A/B
+    await klickText(/G3 Stil & Modell/);
+    await klickText(/^A\/B-Training öffnen →$/);
+    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
+    expect(reiter("Admin-A/B-Training")?.getAttribute("aria-selected")).toBe("false");
+    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeNull();
   });
 });
 

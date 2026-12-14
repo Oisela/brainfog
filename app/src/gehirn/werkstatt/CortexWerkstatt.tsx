@@ -460,7 +460,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
                 oeffneWerkstattInEinstellungen();
                 return;
               }
-              setTab(ziel);
+              setTab(istWerkstatt && ziel === "ab" ? "abIndividuell" : ziel);
             }}
           />
         )}
