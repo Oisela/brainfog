@@ -1856,6 +1856,9 @@ mod tests {
             erklaerung.text.contains("Orientierung")
                 && erklaerung.text.contains("links → Mitte → rechts")
         );
+        // #2206: a parabola with a minimum came out upside down.
+        assert!(erklaerung.text.contains("SVG: y wächst nach unten"));
+        assert!(erklaerung.text.contains("Kästen nie auf Kurven"));
         assert!(erklaerung.text.chars().count() <= MAX_SKILL_ZEICHEN);
     }
 

@@ -192,6 +192,21 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
     expect(darauf[0].befunde).toEqual(["Schritt 0: „Ez = 0“ überdeckt „Feld“."]);
   });
 
+  // #2206: a box of symbols over the dashed parabola, or a label on it, is a finding; beside it none.
+  it("rejects a box or a label on a curve or an SVG label, and passes them beside it", async () => {
+    const bild = (html: string) => `<div style="position:relative;width:400px;height:200px">
+        <svg width="400" height="200" style="position:absolute;left:0;top:0">
+          <path data-teil="parabel" d="M20,20 Q200,360 380,20" fill="none" stroke="black" stroke-dasharray="6 4"/>
+          <text x="170" y="100" font-size="16">m ω² x²</text>
+        </svg>${html}</div>`;
+    const kasten = (oben: number) => `<div style="position:absolute;left:150px;top:${oben}px;padding:6px;border:1px solid #888;background:#fff;white-space:nowrap">Symbole: m Masse</div>`;
+    expect((await probe(bild(kasten(160)), "", { b: 420, h: 300 }))[0].befunde).toEqual(["Schritt 0: „Symbole: m Masse“ liegt auf der Zeichnung „parabel“."]);
+    expect((await probe(bild(kasten(80)), "", { b: 420, h: 300 }))[0].befunde).toContain("Schritt 0: „Symbole: m Masse“ liegt auf „m ω² x²“.");
+    const marke = '<span style="position:absolute;left:190px;top:180px">x</span>';
+    expect((await probe(bild(marke), "", { b: 420, h: 300 }))[0].befunde).toEqual(["Schritt 0: „x“ liegt auf der Zeichnung „parabel“."]);
+    expect((await probe(bild(kasten(10)), "", { b: 420, h: 300 })).flatMap((s) => s.befunde)).toEqual([]);
+  });
+
   it("reports text and parts that stick out of the tile, and a slider without room", async () => {
     const schritte = await probe(
       `<div style="position:relative;height:120px">
