@@ -961,6 +961,17 @@ fn frei_vorbereitung_abschliessen(
     gemerkt
 }
 
+/// #2005: snapshots the open chat history into a free background run's tutor state so the
+/// background model continues seamlessly without writing back into the open chat's log.
+fn frei_verlauf_uebernehmen(offen: &TutorState, tutor: &TutorState) {
+    let snapshot = offen.frei.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;
+    tutor.frei_stand.store(
+        crate::tutor_frei::KEIN_CHAT,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
 /// BG2: a bigger free question, answered in a run of its own (own chat, own slot, as a lesson's
 /// preparation), so the free tutor stays free to talk. The run is logged like any preparation
 /// (`vb_*`), so the header's list shows „bereitet vor“ and it outlives a reload. What he builds
@@ -985,6 +996,9 @@ pub async fn tutor_frei_vorbereiten(
     let eintrag = frei_lauf_registrieren(&lauf_id, &tutor);
     let mut abbruch = eintrag.abbruch.subscribe();
     let mut schutz = FreiLaufGuard::neu(&vault, &lauf_id, id.as_deref());
+    // #2005: snapshot before the announcement is appended so the background run sees the prior
+    // conversation without duplicating the new question.
+    frei_verlauf_uebernehmen(&offen, &tutor);
     // The talk he has open gets the announcement now and the answer later, so both stay in it and
     // the tutor knows them on his next turn (a reload of the chat shows the same).
     let stand = offen.frei_stand.load(std::sync::atomic::Ordering::SeqCst);
@@ -1755,5 +1769,90 @@ mod tests {
                 .any(|z| z.contains("Lektion Probe-Befund") && z.contains(befund)),
             "{log:?}"
         );
+    }
+
+    /// #2005: a free background question snapshots the open chat history into its run-specific
+    /// tutor state before appending the background announcement, and does not write back into the
+    /// open chat's vault log.
+    #[test]
+    fn free_background_run_snapshots_open_chat_history_without_double_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let offen = TutorState::default();
+        let stand = offen.frei_stand.load(Ordering::SeqCst);
+        crate::tutor_frei::merke(
+            &offen,
+            &v,
+            stand,
+            jetzt,
+            "Was ist ein Gauß-Integral?",
+            "Fluss durch eine geschlossene Fläche.",
+            "test",
+            "low",
+            None,
+        )
+        .unwrap();
+        crate::tutor_frei::merke(
+            &offen,
+            &v,
+            stand,
+            jetzt,
+            "Und bei einer Kugel?",
+            "E mal 4 pi r^2.",
+            "test",
+            "low",
+            None,
+        )
+        .unwrap();
+
+        let lauf_id = lern_core::Id::new().to_string();
+        let tutor = lauf_tutor(Some(&lauf_id));
+        frei_verlauf_uebernehmen(&offen, &tutor);
+
+        // Background announcement lands only in `offen`, never in the background snapshot.
+        crate::tutor_frei::merke(
+            &offen,
+            &v,
+            stand,
+            jetzt,
+            "Bau mir dazu eine Erklär-Kachel",
+            vorbereitung::HINTERGRUND_ANSAGE,
+            "kern",
+            "-",
+            None,
+        )
+        .unwrap();
+
+        let verlauf = tutor.frei.lock().unwrap().verlauf().to_vec();
+        assert_eq!(verlauf.len(), 2);
+        assert_eq!(verlauf[0].frage, "Was ist ein Gauß-Integral?");
+        assert_eq!(verlauf[0].antwort, "Fluss durch eine geschlossene Fläche.");
+        assert_eq!(verlauf[1].frage, "Und bei einer Kugel?");
+        assert_eq!(verlauf[1].antwort, "E mal 4 pi r^2.");
+
+        // Saving inside `frage_runde` on the background tutor must not duplicate into `offen`'s chat log.
+        let chat_id = offen.frei.lock().unwrap().id().unwrap();
+        let vor = FreiChat::oeffne(&v, chat_id).unwrap().verlauf().len();
+        let tutor_stand = tutor.frei_stand.load(Ordering::SeqCst);
+        let messung = lern_core::gefuehrt::Messung::default();
+        crate::tutor_frei::merke_mit_aufruf(
+            &tutor,
+            &v,
+            tutor_stand,
+            jetzt,
+            "Bau mir dazu eine Erklär-Kachel",
+            "Hier ist deine Kachel.",
+            "test",
+            "low",
+            &messung,
+        )
+        .unwrap();
+        let nach = FreiChat::oeffne(&v, chat_id).unwrap().verlauf().len();
+        assert_eq!(vor, nach);
+
+        lauf_beenden(&lauf_id);
     }
 }

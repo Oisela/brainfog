@@ -551,9 +551,10 @@ fn model_and_effort_reach_the_request() {
     assert_eq!(body["output_config"]["effort"], "high");
 }
 
-/// Decided 15. 11.: every call of a free question sent 28 000 tokens of input at the full price.
-/// The fixed part (tools and rules) and the conversation so far are marked for the cache; where
-/// the learner is changes with every question and stays out of the fixed part.
+/// Decided 15. 11. / #2028: every call of a free question sends the fixed part (tools and rules)
+/// and the conversation so far with prompt caching; where the learner is (`ansicht`) changes with
+/// every question and is attached to the last user message so `tools + system + prior messages`
+/// stay byte-identical in the cache.
 #[test]
 fn a_call_with_tools_marks_the_fixed_part_and_the_conversation_for_the_cache() {
     use lern_core::skills;
@@ -574,19 +575,26 @@ fn a_call_with_tools_marks_the_fixed_part_and_the_conversation_for_the_cache() {
     );
     let ephemeral = json!({"type": "ephemeral"});
     assert_eq!(a["cache_control"], ephemeral, "the conversation so far");
+    assert_eq!(a["system"].as_array().unwrap().len(), 1);
     assert_eq!(a["system"][0]["cache_control"], ephemeral);
-    assert!(a["system"][1].get("cache_control").is_none());
-    // Byte for byte the same in front of the mark, whatever he looks at.
-    assert_eq!(a["system"][0], b["system"][0]);
+    // Byte for byte the same in `tools` and `system`, whatever he looks at.
+    assert_eq!(a["system"], b["system"]);
     assert_eq!(a["tools"], b["tools"]);
-    assert_ne!(a["system"][1], b["system"][1]);
     let fest = a["system"][0]["text"].as_str().unwrap();
     assert!(fest.contains("Kurven rot") && !fest.contains("Schritt 2"));
-    // Nothing of the text is lost by the split.
-    let ganz = format!("{fest}{}", a["system"][1]["text"].as_str().unwrap());
-    assert_eq!(ganz, system("Offenes Brett: Gauß, gesehen bis Schritt 2"));
-    // Without a view the whole text is fixed.
-    assert_eq!(body("")["system"].as_array().unwrap().len(), 1);
+    // The changing view sits on the last user message and nothing of the text is lost.
+    let ansicht_a = a["messages"][0]["content"][1]["text"].as_str().unwrap();
+    let ansicht_b = b["messages"][0]["content"][1]["text"].as_str().unwrap();
+    assert_ne!(ansicht_a, ansicht_b);
+    assert_eq!(
+        format!("{fest}{ansicht_a}"),
+        system("Offenes Brett: Gauß, gesehen bis Schritt 2")
+    );
+    assert_eq!(a["messages"][0]["content"][0]["text"], "Was ist ein Fluss?");
+    // Without a view the whole text is fixed and the user message stays untouched.
+    let ohne = body("");
+    assert_eq!(ohne["system"].as_array().unwrap().len(), 1);
+    assert_eq!(ohne["messages"][0]["content"], "Was ist ein Fluss?");
 
     // A call without tools is one of a kind: nothing to read back, so nothing is written.
     let einmal = c.body(&Anfrage {
@@ -597,6 +605,47 @@ fn a_call_with_tools_marks_the_fixed_part_and_the_conversation_for_the_cache() {
     });
     assert_eq!(einmal["system"], "s");
     assert!(einmal.get("cache_control").is_none());
+}
+
+/// #2028: two turns with a changed view (`ansicht`) keep `tools`, `system` and all previous
+/// `messages` byte-identical, appending `ansicht` only to the newest user message.
+#[test]
+fn two_turns_with_changed_view_keep_system_and_prior_messages_byte_identical() {
+    use lern_core::skills;
+    let c = Client::neu("sk-test", Konfig::default()).unwrap();
+    let wahl = skills::waehle(skills::FREI);
+    let tools =
+        Some(json!([{"name": "lies", "description": "liest", "input_schema": {"type": "object"}}]));
+    let m0 = json!({"role": "user", "content": [{"type": "text", "text": "Erste Frage"}]});
+    let m1 = json!({"role": "assistant", "content": [{"type": "text", "text": "Erste Antwort"}]});
+    let m2 = json!({"role": "user", "content": [{"type": "text", "text": "Zweite Frage"}]});
+
+    let zug1 = c.body(&Anfrage {
+        system: skills::system_text_mit(&wahl, "Offenes Brett: Gauß, Schritt 1", &[]),
+        messages: vec![m0.clone()],
+        tools: tools.clone(),
+        tool_choice: Some(json!({"type": "auto"})),
+    });
+    let zug2 = c.body(&Anfrage {
+        system: skills::system_text_mit(&wahl, "Offenes Brett: Gauß, Schritt 4", &[]),
+        messages: vec![m0.clone(), m1.clone(), m2.clone()],
+        tools,
+        tool_choice: Some(json!({"type": "auto"})),
+    });
+
+    assert_eq!(zug1["tools"], zug2["tools"]);
+    assert_eq!(zug1["system"], zug2["system"]);
+    assert_eq!(zug2["system"].as_array().unwrap().len(), 1);
+    let sys = zug2["system"][0]["text"].as_str().unwrap();
+    assert!(!sys.contains("Offenes Brett: Gauß") && !sys.contains("Schritt 4"));
+    // Earlier messages stay byte-identical without any view block.
+    assert_eq!(zug2["messages"][0], m0);
+    assert_eq!(zug2["messages"][1], m1);
+    // Only the latest user message carries the current view at the end.
+    let letzte = zug2["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(letzte.len(), 2);
+    assert_eq!(letzte[0]["text"], "Zweite Frage");
+    assert!(letzte[1]["text"].as_str().unwrap().contains("Schritt 4"));
 }
 
 #[test]

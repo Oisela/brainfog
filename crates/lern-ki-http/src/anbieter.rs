@@ -175,6 +175,36 @@ impl Drop for Offen<'_> {
     }
 }
 
+/// Splits an aborted call's estimated input tokens into cached prefix (`tokens_cache_lesen`) and
+/// uncached tail (`tokens_ein`) when prompt caching is active (tool-bearing calls), so aborting a
+/// stream with a warm cache prefix never books a full uncached phantom charge (#2028).
+fn abbruch_verbrauch(bitte: &Bitte, geschaetzt: u64) -> Verbrauch {
+    if bitte.werkzeuge.is_empty() {
+        return Verbrauch {
+            tokens_ein: geschaetzt,
+            ..Verbrauch::default()
+        };
+    }
+    let ansicht = bitte
+        .system
+        .find(lern_core::skills::ANSICHT_KOPF)
+        .map_or("", |i| &bitte.system[i..]);
+    let letzte = bitte.nachrichten.last().cloned().into_iter().collect();
+    let neu = schaetze_anfrage(&anfrage_aus(&Bitte {
+        system: ansicht.to_string(),
+        nachrichten: letzte,
+        werkzeuge: Vec::new(),
+        wahl: Wahl::Keine,
+    }))
+    .min(geschaetzt);
+    let gecacht = geschaetzt.saturating_sub(neu);
+    Verbrauch {
+        tokens_ein: neu,
+        tokens_cache_lesen: (gecacht > 0).then_some(gecacht),
+        ..Verbrauch::default()
+    }
+}
+
 /// One paid call: the same reservation before and the same logs after it as every other call.
 /// `sitzung` goes into `ausgaben/`, so the cost shows up per session.
 #[allow(clippy::too_many_arguments)]
@@ -214,13 +244,7 @@ pub async fn bezahlt<A: Anbieter>(
     let mut offen = Offen {
         vault,
         reserviert: Some(reserviert),
-        aufruf: aufruf(
-            modell.clone(),
-            Verbrauch {
-                tokens_ein: geschaetzt,
-                ..Verbrauch::default()
-            },
-        ),
+        aufruf: aufruf(modell.clone(), abbruch_verbrauch(bitte, geschaetzt)),
         gestreamt: 0,
     };
     let mut zaehlen = |t: &str| {
@@ -434,7 +458,8 @@ mod tests {
         v.set_device("pc").unwrap();
         let mut warnungen = Vec::new();
         let mut out = String::new();
-        let b = bitte(Wahl::Auto);
+        let mut b = bitte(Wahl::Auto);
+        b.werkzeuge.clear();
         let mut zeigen = |s: &str| out.push_str(s);
         let lauf = bezahlt(
             &Haengt,
@@ -463,6 +488,97 @@ mod tests {
         assert!(
             (ausgegeben - erwartet).abs() < 1e-9,
             "{ausgegeben} statt {erwartet}"
+        );
+    }
+
+    /// Streams 40 bytes on a 65k-token prompt with warm cache prefix, then hangs.
+    struct HaengtWarm;
+
+    impl Anbieter for HaengtWarm {
+        fn modell_name(&self) -> &str {
+            "claude-opus-5-5"
+        }
+
+        fn antwort_grenze(&self) -> u32 {
+            4096
+        }
+
+        fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+            65_000
+        }
+
+        fn sende_bitte(
+            &self,
+            _bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            text(&"x".repeat(40));
+            std::future::pending()
+        }
+    }
+
+    /// #2028: aborting a stream with a warm cache prefix must not book a 65k uncached phantom charge.
+    #[tokio::test]
+    async fn aborted_stream_with_warm_cache_prefix_does_not_book_full_uncached_estimate() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let mut warnungen = Vec::new();
+        let mut out = String::new();
+        let mut b = bitte(Wahl::Auto);
+        b.system = format!(
+            "Feste Regeln{}Offenes Brett: Gauß, Schritt 3",
+            lern_core::skills::ANSICHT_KOPF
+        );
+        b.nachrichten = vec![
+            Nachricht::nutzer("Alte Frage"),
+            Nachricht::modell("Alte Antwort"),
+            Nachricht::nutzer("Neue kurze Frage"),
+        ];
+        let mut zeigen = |s: &str| out.push_str(s);
+        let lauf = bezahlt(
+            &HaengtWarm,
+            &v,
+            "frei",
+            1,
+            None,
+            &b,
+            &mut zeigen,
+            &mut warnungen,
+        );
+        tokio::select! {
+            biased;
+            _ = lauf => unreachable!("it never ends"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert_eq!(out.len(), 40);
+        let events = lern_core::log::read_all(&v.path("ausgaben"))
+            .unwrap()
+            .events;
+        let fertig = events
+            .iter()
+            .rev()
+            .find(|e| e.get("zustand").and_then(Value::as_str) == Some("fertig"))
+            .expect("aborted call writes closing expense event");
+        let ein = fertig["tokens_ein"].as_u64().unwrap();
+        let cache = fertig
+            .get("tokens_cache_lesen")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        assert!(cache > 60_000, "expected cached prefix > 60k, got {cache}");
+        assert!(ein < 1_000, "expected small uncached tail, got {ein}");
+        assert_eq!(ein + cache, 65_000);
+
+        let voll_uncached = Verbrauch {
+            tokens_ein: 65_000,
+            tokens_aus: 10,
+            ..Verbrauch::default()
+        }
+        .kosten_usd("claude-opus-5-5");
+        let ausgegeben = ki::ausgegeben_usd(&v).unwrap();
+        assert!(
+            ausgegeben < voll_uncached * 0.25,
+            "aborted warm-cache stream cost {ausgegeben} should be far below uncached {voll_uncached}"
         );
     }
 
