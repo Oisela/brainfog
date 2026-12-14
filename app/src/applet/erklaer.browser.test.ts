@@ -138,8 +138,8 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
       await sende({ typ: "init", tempo: 2 });
       await sende({ typ: "befehl", nr: 1, befehl: { schritt: 1 } });
       await ruht(frame);
-      const da = await maus(frame);
-      expect(da).toMatchObject({ zahl: 1, unter: [] });
+      // #2021: no active zeige command on step 1 -> mouse stays hidden.
+      expect(await maus(frame)).toMatchObject({ zahl: 0 });
       // A strike ends on its word: the mouse travels there, draws, and then leaves the word.
       await sende({ typ: "befehl", nr: 2, befehl: { zeige: { art: "streichen", teil: "wort" } } });
       expect(await frame.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
@@ -150,14 +150,16 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
       // Rule 10: right of or below the place, not left of it.
       const wort = await mitte(frame, "[data-teil=wort]");
       expect(nachStrich.x).toBeGreaterThan(wort.x - wort.b / 2 - 4);
-      // New content under the mouse moves it away; otherwise a step leaves it where it is (rule 2).
+      // #2021: a step without an active zeige command hides the mouse instead of parking it in empty space.
       await sende({ typ: "befehl", nr: 3, befehl: { schritt: 2 } });
       await ruht(frame);
-      expect(await maus(frame)).toMatchObject({ zahl: 1, unter: [] });
-      const vorher = await maus(frame);
-      await sende({ typ: "befehl", nr: 4, befehl: { weg: true } });
+      expect(await maus(frame)).toMatchObject({ zahl: 0 });
+      await sende({ typ: "befehl", nr: 4, befehl: { zeige: { art: "zeiger", teil: "wort" } } });
       await ruht(frame);
-      expect(await maus(frame)).toMatchObject({ x: vorher.x, y: vorher.y });
+      expect(await maus(frame)).toMatchObject({ zahl: 1 });
+      await sende({ typ: "befehl", nr: 5, befehl: { weg: true } });
+      await ruht(frame);
+      expect(await maus(frame)).toMatchObject({ zahl: 0 });
     } finally {
       await page.emulateMedia({ reducedMotion: null });
     }
