@@ -21,7 +21,7 @@ use tauri::Manager;
 use super::{
     beginne, halte_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG, STUMM_NACH,
 };
-use crate::lautsprecher::{aus_pcm16, umrechnen, Wiedergabe};
+use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{frage_kontext, fuer_modell, merke, FreiKontext};
@@ -38,6 +38,9 @@ pub(crate) struct LiveTurn {
 /// the device buffer give the echo back a little later.
 const ECHO_NACHLAUF: Duration = Duration::from_millis(500);
 
+/// Tool calls may run blocking Vault/SQLite I/O or wait up to 20 s (`erklaer_bauen`).
+const WERKZEUG_TIMEOUT: Duration = Duration::from_secs(30);
+
 type LiveFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Sending half of a Gemini Live session, abstracted so the app loop runs against a fake stream.
@@ -45,9 +48,9 @@ trait GeminiSchreiber: Send {
     fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>>;
     fn antworte<'a>(
         &'a mut self,
-        kasten: &'a mut TutorKasten,
+        kasten: TutorKasten,
         aufrufe: &'a [lern_core::dialog::WerkzeugAufruf],
-    ) -> LiveFuture<'a, Result<(), HttpFehler>>;
+    ) -> LiveFuture<'a, Result<TutorKasten, HttpFehler>>;
 }
 
 /// Receiving half of a Gemini Live session.
@@ -62,10 +65,10 @@ impl GeminiSchreiber for LiveSender {
 
     fn antworte<'a>(
         &'a mut self,
-        kasten: &'a mut TutorKasten,
+        kasten: TutorKasten,
         aufrufe: &'a [lern_core::dialog::WerkzeugAufruf],
-    ) -> LiveFuture<'a, Result<(), HttpFehler>> {
-        Box::pin(LiveSender::antworte(self, kasten, aufrufe))
+    ) -> LiveFuture<'a, Result<TutorKasten, HttpFehler>> {
+        Box::pin(LiveSender::antworte_blockierend(self, kasten, aufrufe))
     }
 }
 
@@ -121,7 +124,7 @@ async fn gemini_loop<S, R, F, M, T, K>(
     output: Arc<dyn Ausgabe>,
     sender: &mut S,
     receiver: &mut R,
-    mut tools: TutorKasten,
+    tools: TutorKasten,
     mut neue_werkzeuge: F,
     ende: &AtomicBool,
     regeln: &Regeln,
@@ -151,33 +154,39 @@ where
     let mut zug = LiveZug::default();
     let mut zug_beginn = Instant::now();
     let mut tor = EchoTor::neu(regeln);
+    let mut umrechner = PcmUmrechner::neu(LIVE_AUS_RATE, output.rate());
     let mut stimme_bis = Instant::now();
     let mut spricht_gerade = false;
     let mut warte_auf_ausgabe = false;
+    let mut tools = Some(tools);
 
     let mut abschluss = |question: &mut String,
                          answer: &mut String,
                          first_call: &mut bool,
                          since: &mut DateTime<FixedOffset>,
-                         tools: &mut TutorKasten,
+                         tools: &mut Option<TutorKasten>,
                          zug: &mut LiveZug,
                          zug_beginn: &mut Instant|
      -> Result<(), GeminiEnde> {
+        let Some(kasten) = tools.as_mut() else {
+            return Ok(());
+        };
         if !question.is_empty()
             || !answer.is_empty()
-            || !tools.karten().is_empty()
-            || !tools.vorhaben().is_empty()
+            || !*first_call
+            || !kasten.karten().is_empty()
+            || !kasten.vorhaben().is_empty()
         {
             let dauer = ms_seit(*zug_beginn);
             let messung = std::mem::take(zug).messung(dauer, GEMINI_LIVE_MODELL);
-            runde_fertig(question, answer, *since, tools, messung)
+            runde_fertig(question, answer, *since, kasten, messung)
                 .map_err(|_| GeminiEnde::Ausweichen)?;
             *zug_beginn = Instant::now();
             question.clear();
             answer.clear();
             *first_call = true;
             *since = Local::now().fixed_offset();
-            *tools = neue_werkzeuge(*since).map_err(|_| GeminiEnde::Ausweichen)?;
+            *kasten = neue_werkzeuge(*since).map_err(|_| GeminiEnde::Ausweichen)?;
         }
         Ok(())
     };
@@ -232,9 +241,11 @@ where
                 match item {
                     Live::Ton(bytes) => {
                         activity = Instant::now();
-                        let pcm = umrechnen(&aus_pcm16(&bytes), LIVE_AUS_RATE, output.rate());
-                        stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
-                        output.gib(&pcm);
+                        let pcm = umrechner.verarbeite(&bytes);
+                        if !pcm.is_empty() {
+                            stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
+                            output.gib(&pcm);
+                        }
                         warte_auf_ausgabe = false;
                         if !spricht_gerade {
                             spricht_gerade = true;
@@ -272,18 +283,21 @@ where
                     }
                     Live::Werkzeuge(calls) => {
                         activity = Instant::now();
+                        let Some(mut kasten) = tools.take() else {
+                            break Err(GeminiEnde::Ausweichen);
+                        };
                         if first_call {
-                            tools = tools.mit_auftrag(&question);
+                            kasten = kasten.mit_auftrag(&question);
                             first_call = false;
                         }
                         let von = ms_seit(zug_beginn);
                         match tokio::time::timeout(
-                            Duration::from_secs(10),
-                            sender.antworte(&mut tools, &calls),
+                            WERKZEUG_TIMEOUT,
+                            sender.antworte(kasten, &calls),
                         )
                         .await
                         {
-                            Ok(Ok(())) => {}
+                            Ok(Ok(zurueck)) => tools = Some(zurueck),
                             _ => break Err(GeminiEnde::Ausweichen),
                         }
                         let namen: Vec<String> = calls.iter().map(|c| c.name.clone()).collect();
@@ -294,6 +308,7 @@ where
                     }
                     Live::Unterbrochen => {
                         activity = Instant::now();
+                        umrechner = PcmUmrechner::neu(LIVE_AUS_RATE, output.rate());
                         output.still();
                         let war_aktiv = spricht_gerade || warte_auf_ausgabe || !answer.is_empty();
                         spricht_gerade = false;
@@ -308,6 +323,10 @@ where
                         }
                     }
                     Live::Fertig => {
+                        let rest = umrechner.beende();
+                        if !rest.is_empty() {
+                            output.gib(&rest);
+                        }
                         output.freigeben();
                         if let Err(e) = abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn) {
                             break Err(e);
@@ -434,18 +453,21 @@ async fn conversation(
                     Some(&messung),
                 )?;
             }
+            let jetzt = Local::now().fixed_offset();
+            let brett = aktuelles_brett(&vault, live_brett.as_deref(), jetzt);
             // FW1: a larger formula the voice said stands on the board too; a failure only loses the tile.
-            if let Some(b) = live_brett.as_deref().filter(|_| !answer.is_empty()) {
-                if let Ok(n) = lern_core::bretter::chat_formel::auflegen_gesprochen(
-                    &vault,
-                    b,
-                    answer,
-                    Local::now().fixed_offset(),
-                ) {
+            if let Some(b) = brett.as_deref().filter(|_| !answer.is_empty()) {
+                if let Ok(n) =
+                    lern_core::bretter::chat_formel::auflegen_gesprochen(&vault, b, answer, jetzt)
+                {
                     if n > 0 {
                         let _ = tauri::Emitter::emit(app, crate::brett::VERLAUF_EREIGNIS, ());
                     }
                 }
+            }
+            // KW6: start building any tiles the tutor ordered (`kachel_auftrag`) in this turn.
+            if let Some(b) = brett.as_deref() {
+                crate::bauen::anstossen(app, &vault, b);
             }
             sperre(&tutor.wartend)
                 .extend(tools.vorhaben().iter().map(|v| (v.id.clone(), v.clone())));
@@ -457,6 +479,19 @@ async fn conversation(
         },
     )
     .await
+}
+
+fn aktuelles_brett(
+    vault: &lern_core::Vault,
+    fallback: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Option<String> {
+    let view = lern_core::buehne::zustand_frisch(vault, jetzt).unwrap_or_default();
+    view.brett
+        .as_ref()
+        .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
+        .map(|b| b.id.clone())
+        .or_else(|| fallback.map(str::to_string))
 }
 
 /// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
@@ -647,6 +682,8 @@ mod tests {
         freigegeben: Mutex<usize>,
         /// Queued and not played: a fake device never takes anything.
         rest: Mutex<usize>,
+        /// Device rate; `0` means `24_000` Hz.
+        aus_rate: u32,
     }
 
     impl Ausgabe for FakeAusgabe {
@@ -661,7 +698,11 @@ mod tests {
             *sperre(&self.rest)
         }
         fn rate(&self) -> u32 {
-            24_000
+            if self.aus_rate == 0 {
+                24_000
+            } else {
+                self.aus_rate
+            }
         }
         fn still(&self) {
             *sperre(&self.gestillt) += 1;
@@ -688,19 +729,31 @@ mod tests {
 
         fn antworte<'a>(
             &'a mut self,
-            kasten: &'a mut TutorKasten,
+            mut kasten: TutorKasten,
             aufrufe: &'a [WerkzeugAufruf],
-        ) -> LiveFuture<'a, Result<(), HttpFehler>> {
+        ) -> LiveFuture<'a, Result<TutorKasten, HttpFehler>> {
             use lern_core::dialog::Werkzeugkasten;
+            let mut offen = Vec::new();
             for a in aufrufe {
                 if !a.id.is_empty() && !self.beantwortet.insert(a.id.clone()) {
                     continue;
                 }
-                let res = kasten.ausfuehren(a);
-                assert!(!res.fehler, "{}: {}", a.name, res.text);
-                sperre(&self.ausgefuehrt).push(a.name.clone());
+                offen.push(a.clone());
             }
-            Box::pin(async { Ok(()) })
+            let ausgefuehrt = Arc::clone(&self.ausgefuehrt);
+            Box::pin(async move {
+                let kasten = tokio::task::spawn_blocking(move || {
+                    for a in &offen {
+                        let res = kasten.ausfuehren(a);
+                        assert!(!res.fehler, "{}: {}", a.name, res.text);
+                        sperre(&ausgefuehrt).push(a.name.clone());
+                    }
+                    kasten
+                })
+                .await
+                .unwrap();
+                Ok(kasten)
+            })
         }
     }
 
@@ -1274,5 +1327,181 @@ mod tests {
                 Meldung::Nichts,
             ]
         );
+    }
+
+    #[test]
+    fn odd_pcm_chunk_boundaries_and_resampling_stay_continuous_and_reset_on_interrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+
+        // 4 samples at 24 kHz -> 8 bytes, split at odd byte boundaries (1, 2, 3, 2) onto 48 kHz.
+        let roh: Vec<u8> = [0i16, 16_384, -16_384, 8_192]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let mut erwartung = PcmUmrechner::neu(LIVE_AUS_RATE, 48_000);
+        let mut soll = erwartung.verarbeite(&roh);
+        soll.extend(erwartung.beende());
+
+        // Second turn after an interrupt with a dangling odd byte must not leak that byte.
+        let nach_unterbruch: Vec<u8> = [16_384i16, -16_384]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let mut erwartung2 = PcmUmrechner::neu(LIVE_AUS_RATE, 48_000);
+        let mut soll2 = erwartung2.verarbeite(&nach_unterbruch);
+        soll2.extend(erwartung2.beende());
+
+        let mut receiver = FakeLeser {
+            events: VecDeque::from([
+                Ok(Some(Live::Ton(roh[..1].to_vec()))),
+                Ok(Some(Live::Ton(roh[1..3].to_vec()))),
+                Ok(Some(Live::Ton(roh[3..6].to_vec()))),
+                Ok(Some(Live::Ton(roh[6..].to_vec()))),
+                Ok(Some(Live::Fertig)),
+                // Dangling single byte discarded on interrupt.
+                Ok(Some(Live::Ton(vec![0x7f]))),
+                Ok(Some(Live::Unterbrochen)),
+                Ok(Some(Live::Ton(nach_unterbruch[..3].to_vec()))),
+                Ok(Some(Live::Ton(nach_unterbruch[3..].to_vec()))),
+                Ok(Some(Live::Fertig)),
+                Ok(None),
+            ]),
+        };
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let output = Arc::new(FakeAusgabe {
+            aus_rate: 48_000,
+            ..Default::default()
+        });
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let vault_neu = vault.clone();
+        let skills_neu = skills.clone();
+        let res = warte_auf(gemini_loop(
+            mic,
+            Arc::clone(&output) as Arc<dyn Ausgabe>,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |_| {},
+            |_, _, _, _, _| Ok(()),
+        ));
+        assert_eq!(res, Err(GeminiEnde::Ausweichen));
+
+        let mut gesamt_soll = soll;
+        gesamt_soll.extend(soll2);
+        let gespielt = sperre(&output.gespielt).clone();
+        assert_eq!(gespielt.len(), gesamt_soll.len());
+        for (ist, erwartet) in gespielt.iter().zip(&gesamt_soll) {
+            assert!(
+                (ist - erwartet).abs() < 1e-6,
+                "sample mismatch: got {ist}, expected {erwartet}"
+            );
+        }
+    }
+
+    #[test]
+    fn kachel_auftrag_tool_call_triggers_runde_fertig_with_pending_build() {
+        use lern_core::dialog::Werkzeugkasten;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let brett = lern_core::bretter::anlegen(&vault, "Wellen", None, None, None).unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let mut vorbereiter = TutorKasten::neu(vault.clone(), &skills, jetzt).unwrap();
+        let lege = vorbereiter.ausfuehren(&WerkzeugAufruf {
+            id: "setup-1".into(),
+            name: "brett_lege".into(),
+            eingabe: serde_json::json!({
+                "brett": brett.id,
+                "elemente": [{"art": "text", "text": "Gruppe"}],
+            }),
+        });
+        assert!(!lege.fehler, "{}", lege.text);
+        let st = lern_core::bretter::lesen(&vault, &brett.id).unwrap();
+        let kachel_id = st.elemente[0].element["id"].as_str().unwrap().to_string();
+
+        let tools = TutorKasten::neu(vault.clone(), &skills, jetzt).unwrap();
+        let raw_call = format!(
+            r#"{{"toolCall":{{"functionCalls":[{{"id":"ka-1","name":"kachel_auftrag","args":{{"brett":"{}","kachel":"{}","was":"Die Gruppe als Skizze"}}}}]}}}}"#,
+            brett.id, kachel_id
+        );
+        let parsed = lern_ki_http::live_aus(&raw_call).unwrap();
+        let Live::Werkzeuge(calls) = &parsed[0] else {
+            panic!("expected tool calls");
+        };
+        let mut receiver = FakeLeser {
+            events: VecDeque::from([
+                Ok(Some(Live::Werkzeuge(calls.clone()))),
+                Ok(Some(Live::Fertig)),
+                Ok(None),
+            ]),
+        };
+        let ausgefuehrt = Arc::new(Mutex::new(Vec::new()));
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::clone(&ausgefuehrt),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut angestossen = Vec::new();
+        let vault_neu = vault.clone();
+        let vault_pruef = vault.clone();
+        let brett_id = brett.id.clone();
+        let skills_neu = skills.clone();
+        let res = warte_auf(gemini_loop(
+            mic,
+            output,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |_| {},
+            |_, _, _, _, _| {
+                if let Some(b) =
+                    aktuelles_brett(&vault_pruef, Some(&brett_id), Local::now().fixed_offset())
+                {
+                    let offen = lern_core::bretter::bau::naechster(
+                        &vault_pruef,
+                        &b,
+                        Local::now().fixed_offset(),
+                    )
+                    .unwrap()
+                    .is_some();
+                    angestossen.push((b, offen));
+                }
+                Ok(())
+            },
+        ));
+        assert_eq!(res, Err(GeminiEnde::Ausweichen));
+        assert_eq!(*sperre(&ausgefuehrt), ["kachel_auftrag"]);
+        assert_eq!(angestossen, vec![(brett.id, true)]);
     }
 }

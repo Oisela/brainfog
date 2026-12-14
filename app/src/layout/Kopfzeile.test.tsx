@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { lektionFenster } from "../brett/lektion";
 import { tafelReiter } from "../buehne/tafelReiter";
+import { schlussSignal } from "../tag/schlussSignal";
 import { ORTE, type AnsichtId } from "./ansichten";
 import { Kopfzeile } from "./Kopfzeile";
 
@@ -318,15 +319,14 @@ describe("Kopfzeile", () => {
     expect(knopf("Karten wiederholen").getAttribute("title")).toBe("Wiederholen");
     await act(async () => knopf("Karten wiederholen").click());
     expect(onWaehle).toHaveBeenLastCalledWith("wiederholen");
-    vi.useFakeTimers();
+    schlussSignal.verbrauche();
     const schluss = vi.fn();
-    window.addEventListener("lern-schluss", schluss);
+    const weg = schlussSignal.abonniere(schluss);
     await act(async () => knopf("Schluss für heute").click());
     expect(onWaehle).toHaveBeenLastCalledWith("heute");
-    act(() => vi.runAllTimers());
     expect(schluss).toHaveBeenCalledOnce();
-    window.removeEventListener("lern-schluss", schluss);
-    vi.useRealTimers();
+    expect(schlussSignal.verbrauche()).toBe(true);
+    weg();
   });
 
   it("shows the places to learn as signs, the name on hover (NO1, 8. 12.)", async () => {

@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -116,30 +116,41 @@ fn klassifiziere_netz_fehler(e: &reqwest::Error) -> SyncTransportFehler {
     SyncTransportFehler::Offline(grund.into())
 }
 
-/// Runs an async future synchronously without panicking when called inside an existing tokio runtime.
-fn block_on<F: Future + Send>(future: F) -> F::Output
+fn sync_runtime() -> Result<&'static tokio::runtime::Runtime, SyncTransportFehler> {
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|_| SyncTransportFehler::Offline("Async-Laufzeit nicht verfügbar".into()))
+}
+
+/// Runs an async future synchronously on the shared runtime without panicking when called inside
+/// an existing tokio runtime.
+fn block_on<T, F>(future: F) -> Result<T, SyncTransportFehler>
 where
-    F::Output: Send,
+    F: Future<Output = Result<T, SyncTransportFehler>> + Send,
+    T: Send,
 {
+    let rt = sync_runtime()?;
     if tokio::runtime::Handle::try_current().is_ok() {
         std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .expect("tokio current_thread runtime")
-                        .block_on(future)
-                })
+            let handle = std::thread::Builder::new()
+                .name("brainfog-sync-rt".into())
+                .spawn_scoped(scope, || rt.block_on(future))
+                .map_err(|_| {
+                    SyncTransportFehler::Offline("Sync-Hilfsthread nicht verfügbar".into())
+                })?;
+            handle
                 .join()
-                .expect("sync transport worker thread panicked")
+                .map_err(|_| SyncTransportFehler::Offline("Sync-Ausführung abgebrochen".into()))?
         })
     } else {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio current_thread runtime")
-            .block_on(future)
+        rt.block_on(future)
     }
 }
 
@@ -1519,5 +1530,23 @@ mod tests {
         assert!(prefix_normalisieren("../escape").is_err());
         let h = geheimer_auth_header("Bearer geheim").unwrap();
         assert!(h.is_sensitive());
+    }
+
+    #[test]
+    fn block_on_reuses_runtime_outside_and_inside_tokio() {
+        let rt1 = sync_runtime().unwrap() as *const tokio::runtime::Runtime;
+        let rt2 = sync_runtime().unwrap() as *const tokio::runtime::Runtime;
+        assert_eq!(rt1, rt2);
+
+        let wert = block_on(async { Ok::<_, SyncTransportFehler>(42usize) }).unwrap();
+        assert_eq!(wert, 42);
+
+        let aussen = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let verschachtelt =
+            aussen.block_on(async { block_on(async { Ok::<_, SyncTransportFehler>("ok") }) });
+        assert_eq!(verschachtelt.unwrap(), "ok");
     }
 }

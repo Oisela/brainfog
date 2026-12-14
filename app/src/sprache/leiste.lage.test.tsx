@@ -82,7 +82,7 @@ describe("the input row of the tutor bar keeps its buttons in every state", () =
     expect(sprachAufnahme.zustand().phase).toBe("hoert");
     await act(async () => kanaele.at(-1)!.onmessage!({ art: "teil", text: "Kannst du mir erklären, wie der Brewster-Winkel entsteht?" }));
     expect(meldung().textContent).toContain("Kannst du mir erklären");
-    expect(meldung().textContent).toContain("Enter beendet, Esc verwirft");
+    expect(meldung().textContent).toContain("Enter sendet, Esc verwirft");
     expect(box.querySelector('[data-testid="hans-schild"]')!.textContent).toBe("nimmt auf");
     expect(lage()).toEqual(bereit);
     nurKnoepfe();

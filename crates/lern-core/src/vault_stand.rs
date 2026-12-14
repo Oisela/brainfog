@@ -2,82 +2,94 @@
 //! time" without recomputing what it would compute from them (TE3: the bridge keeps answers of
 //! `lernstand`, `wiederholen` and `heute` in memory per stand).
 //!
-//! Only metadata is read (path, size, modification time in nanoseconds), never a file, so it
-//! costs a directory walk, not the calculation behind an answer. Hidden entries (`.git`,
-//! `.lern`) are left out like in the search index; the logs the answers come from lie in
-//! ordinary folders. Nothing is stored: the number means something only within one process.
+//! Delegates to [`crate::stand::stempel`]: only metadata is read (path, size, modification time,
+//! and on Unix device/inode/ctime), never a file. Hidden entries (`.git`, `.lern`) and `anhang/`
+//! are left out; files younger than the coarse-clock window return `None` so fast writes never
+//! poison a cache. Nothing is stored: the number means something only within one process.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::time::SystemTime;
 
-use crate::{Result, Vault};
+use crate::Vault;
 
 /// A number that changes whenever a file below the vault root is added, removed, resized or
-/// written again.
-pub fn vault_stand(vault: &Vault) -> Result<u64> {
-    let mut h = DefaultHasher::new();
-    // Sorted per folder, so the walk order of the file system cannot change the number.
-    laufe(vault.root(), &mut h)?;
-    Ok(h.finish())
+/// written again; `None` if the walk fails or a file is too young to trust against a coarse clock.
+pub fn vault_stand(vault: &Vault) -> Option<u64> {
+    vault_stand_um(vault, SystemTime::now())
 }
 
-fn laufe(dir: &Path, h: &mut DefaultHasher) -> Result<()> {
-    let Ok(eintraege) = std::fs::read_dir(dir) else {
-        // A folder that vanishes or is off limits while we walk counts as empty (sync tools move
-        // things around); the next walk sees it again.
-        return Ok(());
-    };
-    let mut liste: Vec<_> = eintraege.flatten().collect();
-    liste.sort_by_key(|e| e.file_name());
-    for e in liste {
-        let name = e.file_name();
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let Ok(art) = e.file_type() else { continue };
-        if art.is_dir() {
-            name.hash(h);
-            laufe(&e.path(), h)?;
-        } else if art.is_file() {
-            let Ok(m) = e.metadata() else { continue };
-            let ns = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            (&name, m.len(), ns).hash(h);
-        }
-    }
-    Ok(())
+/// [`vault_stand`] with `jetzt` given, so tests can pass a later clock to trust fresh files.
+pub fn vault_stand_um(vault: &Vault, jetzt: SystemTime) -> Option<u64> {
+    crate::stand::stempel(vault.root(), jetzt)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    fn spaeter() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
 
     #[test]
     fn the_stand_changes_with_a_new_a_rewritten_or_a_removed_file_and_not_without() {
         let d = tempfile::tempdir().unwrap();
         let v = Vault::init(d.path()).unwrap();
-        let a = vault_stand(&v).unwrap();
-        assert_eq!(a, vault_stand(&v).unwrap());
+        let t = spaeter();
+        let a = vault_stand_um(&v, t).unwrap();
+        assert_eq!(a, vault_stand_um(&v, t).unwrap());
         let datei = d.path().join("sitzungen").join("pc-2026-12.jsonl");
         std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
         std::fs::write(&datei, "{\"a\":1}\n").unwrap();
-        let b = vault_stand(&v).unwrap();
+        let b = vault_stand_um(&v, t).unwrap();
         assert_ne!(a, b);
         // Same size, later write: only the time differs.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&datei, "{\"a\":2}\n").unwrap();
-        let c = vault_stand(&v).unwrap();
+        let c = vault_stand_um(&v, t).unwrap();
         assert_ne!(b, c);
         std::fs::remove_file(&datei).unwrap();
-        assert_ne!(c, vault_stand(&v).unwrap());
+        assert_ne!(c, vault_stand_um(&v, t).unwrap());
         // Hidden folders are not part of it.
-        let e = vault_stand(&v).unwrap();
+        let e = vault_stand_um(&v, t).unwrap();
         std::fs::create_dir_all(d.path().join(".lern")).unwrap();
         std::fs::write(d.path().join(".lern").join("x"), "1").unwrap();
-        assert_eq!(e, vault_stand(&v).unwrap());
+        assert_eq!(e, vault_stand_um(&v, t).unwrap());
+    }
+
+    #[test]
+    fn fast_writes_return_none_until_past_unsicher() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let datei = d.path().join("sitzungen").join("pc-2026-12.jsonl");
+        std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        std::fs::write(&datei, "{\"a\":1}\n").unwrap();
+        // Immediately after a write, the file is younger than UNSICHER: never cached.
+        assert_eq!(vault_stand(&v), None);
+        // A second fast write of the same size stays uncacheable too.
+        std::fs::write(&datei, "{\"a\":2}\n").unwrap();
+        assert_eq!(vault_stand(&v), None);
+        // Once past the coarse-clock window, the stamp is trusted.
+        assert!(vault_stand_um(&v, spaeter()).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_replace_of_same_size_changes_stand_via_inode() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let ordner = d.path().join("sitzungen");
+        std::fs::create_dir_all(&ordner).unwrap();
+        let datei = ordner.join("pc-2026-12.jsonl");
+        let neu = ordner.join(".tmp-replace");
+        std::fs::write(&datei, "{\"a\":1}\n").unwrap();
+        let t = spaeter();
+        let vorher = vault_stand_um(&v, t).unwrap();
+        // Atomic replace with the exact same byte length, no sleep: inode changes.
+        std::fs::write(&neu, "{\"a\":2}\n").unwrap();
+        std::fs::rename(&neu, &datei).unwrap();
+        let nachher = vault_stand_um(&v, t).unwrap();
+        assert_ne!(vorher, nachher);
     }
 }

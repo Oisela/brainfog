@@ -35,6 +35,7 @@ import { abschlussBus } from "../gehirn/abschlussBus";
 import { renderVorlagenKachelA, type KachelKontext } from "../gehirn/werkstatt/kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "../gehirn/werkstatt/kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/VorlagenKachelnErweitert";
+import { useNavigation } from "../layout/navigation";
 import { TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
@@ -640,16 +641,6 @@ function pfadAusPunkten(punkte: Array<{ x: number; y: number }>): string {
   const start = `M ${punkte[0].x.toFixed(1)} ${punkte[0].y.toFixed(1)}`;
   const rest = punkte.slice(1).map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
   return `${start} ${rest}`;
-}
-
-function springeInsGehirn() {
-  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="gehirn"]');
-  btn?.click();
-}
-
-function springeZuDateienPdf() {
-  const btn = document.querySelector<HTMLButtonElement>(':is(.reiter-ort, .kopf-orte button)[data-ort="dateien"]');
-  btn?.click();
 }
 
 /** Renders the real cropped PDF exercise sheet cut-out on top of a Lösungsblatt tile (NO9c), falling back cleanly outside Tauri. */
@@ -1442,6 +1433,7 @@ function aufgabenAusVault(
  * - Temporary Tafel above the Tutor handles Multiple Choice, follow-up questions & scratch sketches
  */
 export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
+  const { geheZu } = useNavigation();
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
   const aktBrettMeta = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.meta, tutorBrett.meta);
   const brettId = aktBrett?.brett ?? stand.brettId ?? null;
@@ -2171,7 +2163,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
               >
                 Übung + Kurz-Theorie (Blatt 9)
               </button>
-              <button type="button" className="sf-btn" onClick={springeZuDateienPdf}>
+              <button type="button" className="sf-btn" onClick={() => geheZu("dateien")}>
                 PDF aus Dateien holen →
               </button>
             </div>
@@ -2680,7 +2672,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   zusammenfassung: `${lektionKapitel.length} Kapitel · ins Gehirn übernehmen`,
                 });
                 schliesseStruktur();
-                springeInsGehirn();
+                geheZu("gehirn");
               }}
             >
               ✓ Abschließen → Gehirn
@@ -2944,7 +2936,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                   zusammenfassung: `${uebungAufgaben.length} Aufgaben · ins Gehirn übernehmen`,
                 });
                 schliesseStruktur();
-                springeInsGehirn();
+                geheZu("gehirn");
               }}
             >
               ✓ Abschließen → Gehirn

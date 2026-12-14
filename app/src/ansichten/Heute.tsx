@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   vergessenAnzahl,
   faecherBereit,
@@ -20,6 +20,7 @@ import { BisMorgen, Checkout } from "../tag/Checkout";
 import { Checkin } from "../tag/Checkin";
 import { HomeHeute } from "../tag/Home";
 import { PlanSeite } from "../tag/Plan";
+import { schlussSignal } from "../tag/schlussSignal";
 import { useNachVerlauf } from "./nachVerlauf";
 import { VorlesungHeute } from "./VorlesungHeute";
 import "./heute.css";
@@ -83,9 +84,11 @@ export function Heute() {
   const [abendOffen, setAbendOffen] = useState(false);
   // The moon in the header asks for the evening from anywhere (NO1, 8. 12.).
   useEffect(() => {
-    const auf = () => setAbendOffen(true);
-    window.addEventListener("lern-schluss", auf);
-    return () => window.removeEventListener("lern-schluss", auf);
+    const pruefe = () => {
+      if (schlussSignal.verbrauche()) setAbendOffen(true);
+    };
+    pruefe();
+    return schlussSignal.abonniere(pruefe);
   }, []);
   // Calm "Bis morgen" screen only right after finishing Check-out; restarting the app lets you back in (4. 12.).
   const [inRuhe, setInRuhe] = useState(false);
@@ -120,12 +123,16 @@ export function Heute() {
   }, [vault.test]);
   const uhr = useUhr();
   const uhrStunde = stundeVon(uhr);
+  const vorigesVault = useRef(vault.root);
 
   useEffect(() => {
     let aktuell = true;
     setFehler(null);
-    setAbendOffen(false);
-    setInRuhe(false);
+    if (vorigesVault.current !== vault.root) {
+      vorigesVault.current = vault.root;
+      setAbendOffen(false);
+      setInRuhe(false);
+    }
     faecherUebersicht().then(
       (u) => aktuell && setDaten(u),
       (e) => aktuell && setFehler(String(e)),

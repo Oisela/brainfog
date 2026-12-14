@@ -257,7 +257,7 @@ interface Eintrag {
 /** One step of a preparation as the header lists it (NO2): its text and where it stands. */
 export type KopfSchritt = { text: string; stand: "offen" | "laeuft" | "fertig" | "fehler" };
 
-type Abschnitte = { geplant: number; bereitePunkte: number[] };
+type Abschnitte = { geplant: number; bereitePunkte: number[]; laedt?: true };
 
 /** What the header shows per run (VH2). */
 export interface LaufAnzeige extends FensterLauf {
@@ -415,6 +415,7 @@ export const lektionFenster = {
   meldeAbschnitte(a: Abschnitte | null, key?: string) {
     const e = eintrag(key);
     if (!e || (e.abschnitte?.geplant === a?.geplant &&
+      e.abschnitte?.laedt === a?.laedt &&
       e.abschnitte?.bereitePunkte.join(",") === a?.bereitePunkte.join(","))) return;
     aenderung(key, (x) => (x.abschnitte = a));
   },

@@ -664,14 +664,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     }
   }
 
-  async function schicke() {
-    if (gewaehlt >= 0) {
+  async function schicke(direkt?: string) {
+    if (direkt === undefined && gewaehlt >= 0) {
       if (liste[gewaehlt]?.handlung) fuehreAus(liste[gewaehlt]);
       return;
     }
-    const t = eingabe;
-    // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3).
-    if (!t.trim() && !neueStriche) return chat.zustand().weiter?.los();
+    const t = direkt ?? eingabe;
+    // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3); dictation never triggers Weiter (#2006).
+    if (!t.trim() && !neueStriche) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
     unterbrichWiedergabe();
     setEingabe("");
     window.clearTimeout(antwortTimer.current);
@@ -1059,7 +1059,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             <div className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}`}>
               <BlattKnopf steuerung={freiSteuerung} aus={!bereit || freiSteuerung.laeuft()} />
               {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
-              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={() => feld.current?.form?.requestSubmit()} />
+              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={(text) => void schicke(text)} />
               <Steckplatz platz="links" ansicht={ansicht} />
               <textarea
                 ref={feld}

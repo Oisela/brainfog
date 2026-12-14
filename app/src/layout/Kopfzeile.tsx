@@ -5,6 +5,7 @@ import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
+import { schlussSignal } from "../tag/schlussSignal";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import VersionMarke from "../update/VersionMarke";
 import { ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
@@ -189,8 +190,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           aria-label={t("Schluss für heute", ORTE_EN.schluss)}
           title={t("Schluss für heute", ORTE_EN.schluss)}
           onClick={(e) => {
+            schlussSignal.ausloesen();
             onWaehle("heute");
-            window.setTimeout(() => window.dispatchEvent(new Event("lern-schluss")), 80);
             loseFokus(e);
           }}
         >

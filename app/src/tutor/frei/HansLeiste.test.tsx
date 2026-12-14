@@ -29,6 +29,7 @@ import { plan } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
 import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
+import { tauriAufnahmeApi } from "../../sprache/api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
@@ -1887,5 +1888,66 @@ describe("Hans' bar", () => {
     expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
     expect(feld().value).toBe("/");
     expect(document.activeElement).toBe(feld());
+  });
+
+  it("stops active dictation on Enter, waits for transcription, and sends directly to the tutor without triggering Weiter (#2006)", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const weiterLos = vi.fn();
+    chat.setze({ weiter: { los: weiterLos, frei: true, lauf: false, titel: "Weiter" } });
+
+    let sage: (text: string) => void = () => {};
+    vi.spyOn(tauriAufnahmeApi, "start").mockResolvedValue(undefined);
+    vi.spyOn(tauriAufnahmeApi, "abbruch").mockResolvedValue(undefined);
+    vi.spyOn(tauriAufnahmeApi, "stopp").mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          sage = resolve;
+        }),
+    );
+
+    await zeige(null, "tutor");
+    const diktatKnopf = box.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    await act(async () => diktatKnopf.click());
+    expect(diktatKnopf.getAttribute("data-phase")).toBe("hoert");
+
+    // Pressing Enter while recording stops dictation, does NOT trigger Weiter, and waits for transcription.
+    await taste("Enter", feld());
+    expect(diktatKnopf.getAttribute("data-phase")).toBe("schreibt");
+    expect(weiterLos).not.toHaveBeenCalled();
+    expect(frage).not.toHaveBeenCalled();
+
+    // Once transcription resolves, the text is sent immediately to the tutor.
+    await act(async () => sage("Wie funktioniert das Gaußsche Gesetz?"));
+    expect(frage).toHaveBeenCalledTimes(1);
+    expect(frage.mock.calls[0][0]).toBe("Wie funktioniert das Gaußsche Gesetz?");
+    expect(weiterLos).not.toHaveBeenCalled();
+    expect(feld().value).toBe("");
+
+    // Empty transcription does not trigger Weiter either.
+    frage.mockClear();
+    await act(async () => diktatKnopf.click());
+    await taste("Enter", feld());
+    await act(async () => sage(""));
+    expect(frage).not.toHaveBeenCalled();
+    expect(weiterLos).not.toHaveBeenCalled();
+  });
+
+  it("reserves fixed status, header, and input border heights so thinking causes 0 px vertical reflow (#2006)", () => {
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const regel = (selektor: string) => {
+      const m = new RegExp(`(?:^|\\n)\\s*${selektor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
+      if (!m) throw new Error(`no rule ${selektor}`);
+      return m[1];
+    };
+    const status = regel(".hans-status");
+    expect(status).toContain("box-sizing: border-box;");
+    expect(status).toContain("min-height: calc(var(--s2) + var(--knopf-h-klein));");
+
+    const kopf = regel(".hans-karte-kopf");
+    expect(kopf).toContain("box-sizing: border-box;");
+    expect(kopf).toContain("min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));");
+
+    const denktFeld = regel(".hans-feld.hans-feld-denkt");
+    expect(denktFeld).not.toContain("border-width:");
   });
 });
