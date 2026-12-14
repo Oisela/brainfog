@@ -954,6 +954,9 @@ pub(super) fn anlegen(
         a.id = Id::new();
         for z in &mut a.zeilen {
             z.id = Id::new();
+            if a.art == AbschnittArt::Gegeben && z.fassung.skript.is_none() {
+                z.verdeckt = false;
+            }
         }
     }
     let b = kern::anlegen_vorbereitet(

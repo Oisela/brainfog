@@ -1267,11 +1267,12 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 48);
+        assert_eq!(waehle(&["frei"])[0].version, 49);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
         assert!(UEBUNGSBLATT.contains("ohne Multiple Choice"));
+        assert!(UEBUNGSBLATT.contains("welche Formeln aus dem Skriptum du dafür brauchst"));
         assert!(UEBUNGSBLATT.contains("Lösungszeile erst nach seinem Versuch"));
         assert!(UEBUNGSBLATT.contains("ausführlicher direkt ins Lösungsblatt"));
         assert!(UEBUNGSBLATT.contains("Theorie-Kachel"));

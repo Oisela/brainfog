@@ -270,8 +270,15 @@
   min-width: 12em;
 }
 
-/* LZ1/#2009: a covered line of the prepared solution is a clickable bar as long as a short formula. */
-.lb-zeile.lb-verdeckt {
+/* LZ1/#2009/#2000: a covered line of the prepared solution is a clickable bar as long as a short
+   formula; when it carries a script dot, bar and dot sit side by side in a flex row. */
+.lb-zeile.lb-verdeckt-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--s2) 0;
+}
+.lb-verdeckt {
   display: block;
   width: 70%;
   height: 1.4em;
@@ -282,18 +289,21 @@
   background: var(--rule);
   border-radius: var(--r-xs);
 }
-.lb-zeile.lb-verdeckt[data-schicht="ergebnis"] {
+.lb-verdeckt[data-schicht="ergebnis"] {
   width: 40%;
   margin-inline: 30%;
 }
-button.lb-zeile.lb-verdeckt {
+.lb-verdeckt-zeile > .lb-verdeckt {
+  margin: 0;
+}
+button.lb-verdeckt {
   cursor: pointer;
   transition: background-color 120ms ease;
 }
-button.lb-zeile.lb-verdeckt:hover {
+button.lb-verdeckt:hover {
   background: color-mix(in srgb, var(--accent) 25%, var(--rule));
 }
-button.lb-zeile.lb-verdeckt:focus-visible {
+button.lb-verdeckt:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
