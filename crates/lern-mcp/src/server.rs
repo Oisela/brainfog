@@ -142,6 +142,8 @@ pub struct DateienSortierplanParams {
         description = "Liste geplanter Verschiebungen/Umbenennungen. Wird nur geprüft und als offener Plan gespeichert, niemals direkt ausgeführt."
     )]
     pub zuege: Vec<SortierZugParam>,
+    #[schemars(description = "true: nur prüfen, keinen Plan speichern.")]
+    pub trocken: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1503,7 +1505,7 @@ impl LernServer {
 
     #[tool(
         name = "dateien_sortierplan_vorschlagen",
-        description = "Prüft geplante Verschiebungen/Umbenennungen im Datei-Vault (Ordner-Rechte `verschieben`/`ablegen`, Namenskollisionen, SHA-256-Duplikate) und legt das Ergebnis nur als offenen Sortierplan für die App ab. Verschiebt, benennt um und löscht niemals selbst Dateien auf der Platte — ausgeführt wird erst nach ausdrücklicher Bestätigung des Nutzers in der App.",
+        description = "Prüft geplante Verschiebungen/Umbenennungen im Datei-Vault (Ordner-Rechte `verschieben`/`ablegen`, Namenskollisionen, SHA-256-Duplikate) und legt das Ergebnis nur als offenen Sortierplan für die App ab. Verschiebt, benennt um und löscht niemals selbst Dateien auf der Platte — ausgeführt wird erst nach ausdrücklicher Bestätigung des Nutzers in der App. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         annotations(
             title = "Sortierplan vorschlagen",
             read_only_hint = false,
@@ -1514,8 +1516,10 @@ impl LernServer {
     )]
     async fn dateien_sortierplan_vorschlagen(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<DateienSortierplanParams>,
     ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
         let zuege: Vec<lern_core::sortieren::GeplanterZug> = p
             .zuege
             .into_iter()
@@ -1527,7 +1531,7 @@ impl LernServer {
                 begruendung: z.begruendung,
             })
             .collect();
-        self.run(move |w| w.dateien_sortierplan_vorschlagen(p.vault.as_deref(), &zuege))
+        self.run(move |w| w.dateien_sortierplan_vorschlagen(p.vault.as_deref(), &zuege, &wunsch))
             .await
     }
 
