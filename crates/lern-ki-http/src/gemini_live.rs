@@ -333,6 +333,59 @@ impl LiveSender {
             .await
     }
 
+    /// Like [`Self::antworte`], but runs uncached tool calls on Tokio's blocking pool so blocking
+    /// Vault/SQLite/filesystem I/O never stalls the async runtime.
+    pub async fn antworte_blockierend<K: Werkzeugkasten + Send + 'static>(
+        &mut self,
+        mut kasten: K,
+        aufrufe: &[WerkzeugAufruf],
+    ) -> Result<K, HttpFehler> {
+        let mut offen = Vec::new();
+        let mut geplant = std::collections::HashSet::new();
+        for a in aufrufe {
+            if self.answered.contains_key(&a.id) {
+                continue;
+            }
+            if !a.id.is_empty() && !geplant.insert(a.id.clone()) {
+                continue;
+            }
+            offen.push(a.clone());
+        }
+        let mut neu = VecDeque::new();
+        if !offen.is_empty() {
+            let (zurueck, teile) = tokio::task::spawn_blocking(move || {
+                let teile = ergebnisse(&mut kasten, &offen);
+                (kasten, teile)
+            })
+            .await
+            .map_err(|e| HttpFehler::Netz(e.to_string()))?;
+            kasten = zurueck;
+            neu.extend(teile);
+        }
+        let antworten: Vec<Value> = aufrufe
+            .iter()
+            .map(|a| {
+                if let Some(response) = self.answered.get(&a.id) {
+                    return response.clone();
+                }
+                let Teil::Ergebnis { text, fehler, .. } =
+                    neu.pop_front().expect("one result per uncached call")
+                else {
+                    unreachable!("ergebnisse gives only results");
+                };
+                let schluessel = if fehler { "error" } else { "output" };
+                let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
+                if !a.id.is_empty() {
+                    self.answered.insert(a.id.clone(), response.clone());
+                }
+                response
+            })
+            .collect();
+        self.sende(json!({"toolResponse": {"functionResponses": antworten}}))
+            .await?;
+        Ok(kasten)
+    }
+
     pub async fn schliesse(mut self) -> Result<(), HttpFehler> {
         self.senke.close().await.map_err(ws_netz)
     }
@@ -1040,6 +1093,98 @@ mod tests {
         assert_eq!(
             empfangen["realtimeInput"]["video"]["data"],
             B64.encode(jpeg)
+        );
+    }
+
+    #[tokio::test]
+    async fn antworte_blockierend_runs_tools_off_async_thread_and_caches_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let setup_kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let _setup = json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            let aufruf = json!({"toolCall": {"functionCalls": [
+                {"id": "b1", "name": "wo_bin_ich", "args": {}},
+                {"id": "b1", "name": "wo_bin_ich", "args": {}}
+            ]}});
+            ws.send(Message::text(aufruf.to_string())).await.unwrap();
+            let erste = json_von(&mut ws).await;
+            ws.send(Message::text(aufruf.to_string())).await.unwrap();
+            let zweite = json_von(&mut ws).await;
+            ws.close(None).await.unwrap();
+            (erste, zweite)
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let (mut sender, mut empfaenger) = live
+            .verbinde(&v, &setup_kasten, &wahl, "", &[])
+            .await
+            .unwrap();
+        let Some(Live::Werkzeuge(aufrufe)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("expected tool calls");
+        };
+
+        struct ThreadProbe {
+            aufrufe: usize,
+            threads: Vec<std::thread::ThreadId>,
+        }
+        impl Werkzeugkasten for ThreadProbe {
+            fn werkzeuge(&self) -> Vec<lern_core::dialog::WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> lern_core::dialog::Ergebnis {
+                self.aufrufe += 1;
+                self.threads.push(std::thread::current().id());
+                lern_core::dialog::Ergebnis::gut("ok")
+            }
+        }
+
+        let async_thread = std::thread::current().id();
+        let probe = ThreadProbe {
+            aufrufe: 0,
+            threads: Vec::new(),
+        };
+        let probe = sender.antworte_blockierend(probe, &aufrufe).await.unwrap();
+        assert_eq!(probe.aufrufe, 1, "duplicate id in same batch must run once");
+        assert_ne!(
+            probe.threads[0], async_thread,
+            "tool execution must run on blocking pool"
+        );
+
+        let Some(Live::Werkzeuge(wiederholt)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("expected repeated tool calls");
+        };
+        let probe = sender
+            .antworte_blockierend(probe, &wiederholt)
+            .await
+            .unwrap();
+        assert_eq!(probe.aufrufe, 1, "cached id must not re-run");
+
+        let (erste, zweite) = dienst.await.unwrap();
+        assert_eq!(erste, zweite);
+        assert_eq!(
+            erste["toolResponse"]["functionResponses"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
         );
     }
 }
