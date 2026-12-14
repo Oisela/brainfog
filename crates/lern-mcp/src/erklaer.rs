@@ -215,12 +215,26 @@ impl Werkzeuge {
         }
         let ev = ereignis(&paare);
         self.schreiben_frei(w)?;
+        let plan = e["plan"].as_str().unwrap_or_default();
+        let tafel = e["tafel"].as_str().unwrap_or_default();
+        if let (Ok(Some(p)), Ok(t)) = (
+            erklaer::probe_von(&self.vault, tafel),
+            tafeln::lesen(&self.vault, tafel),
+        ) {
+            if !p.befunde.is_empty() && self.erklaer_runden(plan, &t.tafel.titel)? < MAX_RUNDEN {
+                let erstes = p.befunde[0].text.as_str();
+                return Err(format!(
+                    "Fehler: Die Probe der Kachel „{}“ hat {} Befund(e) (z. B. {erstes}). Berichtige sie erst mit `erklaer_bauen` unter demselben `titel` (Runde 2 von {MAX_RUNDEN}), bevor du `drehbuch_schreiben` aufrufst.",
+                    t.tafel.titel,
+                    p.befunde.len()
+                ));
+            }
+        }
         if w.trocken {
             // The log has no check without writing; dry is the script against the probe.
             let d: Vec<DrehbuchSchritt> = serde_json::from_value(e["drehbuch"].clone())
                 .map_err(|f| format!("Fehler: `drehbuch`: {f}"))?;
-            let probe = erklaer::probe_von(&self.vault, e["tafel"].as_str().unwrap_or_default())
-                .map_err(fehler)?;
+            let probe = erklaer::probe_von(&self.vault, tafel).map_err(fehler)?;
             let f = erklaer::pruefe_drehbuch(&d, probe.as_ref());
             if !f.is_empty() {
                 return Err(format!("Fehler: {}", f.join(" ")));
@@ -232,7 +246,6 @@ impl Werkzeuge {
             protokoll::schreibe(&self.vault, ev, chrono::Local::now().fixed_offset())
                 .map_err(fehler)?;
         }
-        let plan = e["plan"].as_str().unwrap_or_default();
         let punkt = usize::try_from(e["punkt"].as_u64().unwrap_or_default()).unwrap_or_default();
         let stand = erklaer::stand(&self.vault, plan, punkt + 1)
             .map_err(fehler)?
@@ -532,6 +545,15 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
             assert_eq!(a["befunde"], befund);
             assert!(a["hinweis"].as_str().unwrap().contains(wort), "{a}");
             letzte = a["tafel"].as_str().unwrap().to_string();
+            if runde == 1 {
+                let err = w
+                    .drehbuch_schreiben(&drehbuch(&letzte, "zylinder"), &wunsch())
+                    .unwrap_err();
+                assert!(
+                    err.contains("Befund") && err.contains("Runde 2"),
+                    "round-1 tile with probe findings must be rejected: {err}"
+                );
+            }
         }
         let applog = lern_core::applog::letzte(w.vault(), 10);
         assert!(
