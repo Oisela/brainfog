@@ -856,47 +856,104 @@ fn the_mark_on_the_pdf_is_read_as_json_text_too() {
 }
 
 #[test]
-fn a_tafel_is_only_shown_again_never_written() {
-    let (d, w) = beispiel();
-    let neu = crate::tafeln::TafelWunsch {
-        titel: Some("Gitter"),
-        html: Some("<p>Gitter</p>"),
-        ..Default::default()
-    };
-    let id = parse(&w.zeige_tafel(&neu, &Wunsch::default()).unwrap())["tafel"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let vorher = stand(d.path());
-    let gezeigt = buehne::befehle_nach(w.vault(), None).unwrap().len();
+fn schnelle_tafel_schreibt_markdown_und_vorlage_und_zeigt_sie() {
+    let (_d, w) = beispiel();
+    lern_core::bruecke::schreiben_setzen(w.vault(), false).unwrap();
     let mut k = kasten(&w, FREI);
 
-    let liste = parse(&rufe(&mut k, "tafeln", json!({})).text);
-    assert_eq!(liste["tafeln"][0]["id"], id.as_str());
-    assert!(liste.get("vorlagen").is_none());
+    // Directly, before any tafel or template lookup.
+    let start = std::time::Instant::now();
+    let md = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({
+            "titel": "Brechung",
+            "inhalt": "# Ansatz\n\n**$n_1 < n_2$**\n\n- $n_1 \\sin\\alpha = n_2 \\sin\\beta$\n\n$$\nx_1 = x_2\n$$",
+        }),
+    );
+    let dauer = start.elapsed();
+    assert!(!md.fehler, "{}", md.text);
+    assert!(dauer < std::time::Duration::from_secs(1), "{dauer:?}");
+    let out = parse(&md.text);
+    let id = out["tafel"]["id"].as_str().unwrap();
+    assert_eq!(out["gesendet"]["tafel"], id);
+    let html = lern_core::tafeln::lesen(w.vault(), id).unwrap().html;
+    assert!(html.contains("<h1>Ansatz</h1>"), "{html}");
+    assert!(html.contains("<strong>$n_1 &lt; n_2$</strong>"), "{html}");
+    assert!(
+        html.contains("<li>$n_1 \\sin\\alpha = n_2 \\sin\\beta$</li>"),
+        "{html}"
+    );
+    assert!(html.contains("$$\nx_1 = x_2\n$$"), "{html}");
+
+    let vorlage = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({
+            "titel": "Umformung",
+            "vorlage": "herleitung",
+            "daten": { "schritte": [{ "formel": "$F = m \\cdot a$", "erklaerung": "Ansatz" }] }
+        }),
+    );
+    assert!(!vorlage.fehler, "{}", vorlage.text);
+    assert_eq!(parse(&vorlage.text)["tafel"]["vorlage"], "herleitung");
 
     assert!(!rufe(&mut k, "zeige_tafel", json!({ "id": id })).fehler);
-    // A new tafel has no way in: without `id` and beside an `id` it is refused (VERTRAG-1).
-    let html = json!({"titel": "Neu", "html": "<p>Neu</p>"});
-    assert!(rufe(&mut k, "zeige_tafel", html.clone()).fehler);
-    let mut mit_id = html;
-    mit_id["id"] = json!(id);
-    assert!(rufe(&mut k, "zeige_tafel", mit_id).fehler);
+    assert!(rufe(&mut k, "zeige_tafel", json!({ "id": id, "inhalt": "neu" })).fehler);
+    assert!(rufe(&mut k, "zeige_tafel", json!({ "id": "T-GIBT-ES-NICHT" })).fehler);
     assert!(
         rufe(
             &mut k,
             "zeige_tafel",
-            json!({"id": "01M61H2E0000000000000000XX"})
+            json!({
+                "titel": "Doppelt", "inhalt": "eins", "markdown": "zwei"
+            })
         )
         .fehler
     );
-
-    assert_eq!(lern_core::tafeln::liste(w.vault(), None).unwrap().len(), 1);
-    assert_eq!(
-        buehne::befehle_nach(w.vault(), None).unwrap().len(),
-        gezeigt + 1
+    let alias = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({
+            "titel": "Alias", "markdown": "<b>Text</b> und $a = b$"
+        }),
     );
-    assert_eq!(stand(d.path()), vorher);
+    assert!(!alias.fehler, "{}", alias.text);
+    let alias = parse(&alias.text);
+    let alias =
+        lern_core::tafeln::lesen(w.vault(), alias["tafel"]["id"].as_str().unwrap()).unwrap();
+    assert!(alias.html.contains("&lt;b&gt;Text&lt;/b&gt;"));
+    assert_eq!(lern_core::tafeln::liste(w.vault(), None).unwrap().len(), 3);
+    assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 4);
+}
+
+#[test]
+fn tafel_schreibpfad_respektiert_nur_lesen() {
+    let (_d, mut w) = beispiel();
+    let tafel = w
+        .zeige_tafel(
+            &TafelWunsch {
+                titel: Some("Vorhanden"),
+                html: Some("<p>Formel</p>"),
+                ..TafelWunsch::default()
+            },
+            &Wunsch::default(),
+        )
+        .unwrap();
+    let tafel = parse(&tafel);
+    w.nur_lesen = true;
+    let mut k = TutorKasten::mit_werkzeugen(w, &skills::waehle(FREI), jetzt()).unwrap();
+    let neu = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({ "titel": "Skizze", "inhalt": "$a = b$" }),
+    );
+    assert!(
+        neu.fehler && neu.text.contains("--nur-lesen"),
+        "{}",
+        neu.text
+    );
+    assert!(!rufe(&mut k, "zeige_tafel", json!({ "id": tafel["tafel"]["id"] })).fehler);
 }
 
 #[test]

@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strukturBus } from "../strukturBus";
 import { HansKachelBuehne } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
+
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (pfad: string) => pfad }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -228,5 +230,71 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(JSON.stringify(gesendet)).toContain("Psi(x)");
     localStorage.removeItem("lern.hansKachelHoehe");
     localStorage.removeItem("lern.hansKachelHoehe.v2");
+  });
+
+  it("renders full geruest:1 Vault tafeln via AppletRahmen with Erklaer runtime and reveals all steps on ready (#2002)", async () => {
+    const gesendet: Array<Record<string, unknown>> = [];
+    const fakeWin = { postMessage: (msg: Record<string, unknown>) => gesendet.push(msg) } as unknown as Window;
+    const echt = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
+    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => fakeWin });
+    try {
+      strukturBus.oeffne("lektion", { brettId: "B-ECHT-QM", titel: "Quantenmechanik", kapitelIdx: 0 });
+      await act(async () => {
+        hansKachelBus.setzeKacheln(
+          [
+            {
+              id: "T-GERUEST-1",
+              kurz: "Zeitentwicklung",
+              titel: "Zeitentwicklung",
+              art: "html",
+              html: '<div data-schritt="1">$i\\hbar\\partial_t\\psi = \\hat{H}\\psi$</div>',
+              tafelDaten: {
+                tafel: { id: "T-GERUEST-1", titel: "Zeitentwicklung", geruest: 1 },
+                html: '<div data-schritt="1">$i\\hbar\\partial_t\\psi = \\hat{H}\\psi$</div>',
+                skript: "/vault/tafeln/T-GERUEST-1/tafel.js",
+                daten: null,
+              },
+            },
+          ],
+          0,
+          "tutor",
+        );
+      });
+
+      await act(async () => {
+        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
+      });
+
+      const iframe = box.querySelector<HTMLIFrameElement>("iframe")!;
+      expect(iframe).not.toBeNull();
+      const src = iframe.getAttribute("src") ?? "";
+      expect(src).toContain("/applet/tafel.html#");
+      const hashDaten = JSON.parse(decodeURIComponent(src.split("#")[1] ?? "{}")) as {
+        skripte?: string[];
+        stile?: string[];
+      };
+      expect(hashDaten.skripte?.some((u) => u.includes("katex"))).toBe(true);
+      expect(hashDaten.skripte?.some((u) => u.includes("erklaer.js"))).toBe(true);
+      expect(hashDaten.stile?.some((u) => u.includes("erklaer.css"))).toBe(true);
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: fakeWin,
+            origin: "null",
+            data: { protokoll: 1, typ: "bereit", key: "T-GERUEST-1", version: 1, parameter: [], presets: [], messgroessen: [] },
+          }),
+        );
+      });
+
+      expect(
+        gesendet.some(
+          (m) => m.protokoll === 1 && m.typ === "befehl" && (m.befehl as { ende?: boolean })?.ende === true,
+        ),
+      ).toBe(true);
+    } finally {
+      if (echt) Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", echt);
+      else delete (HTMLIFrameElement.prototype as { contentWindow?: unknown }).contentWindow;
+    }
   });
 });

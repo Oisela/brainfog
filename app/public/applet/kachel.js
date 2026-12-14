@@ -59,7 +59,9 @@
   basisStil.id = "kachel-basis";
   document.head.appendChild(basisStil);
 
-  var letzterSchluessel = null;
+  var letztesHtml = null;
+  var assetsLaden = false;
+  var neuesteKachel = null;
   var letzteHoehe = 0;
   var autoHoeheAktiv = false;
   var beobachter = null;
@@ -213,24 +215,8 @@
     }
   }
 
-  function rendere(html, tokens, autoHoehe) {
-    var roh = String(html || "");
-    var tok = String(tokens || "");
-    var schluessel = tok + "\0" + roh;
-    autoHoeheAktiv = autoHoehe !== false;
-    if (schluessel === letzterSchluessel) {
-      if (autoHoeheAktiv) meldeHoehe();
-      return;
-    }
-    var gleicherHtml = letzterSchluessel !== null && letzterSchluessel.slice(letzterSchluessel.indexOf("\0") + 1) === roh;
-    letzterSchluessel = schluessel;
-    setzeBasisStil(tok);
-    if (gleicherHtml) {
-      if (autoHoeheAktiv) meldeHoehe();
-      return;
-    }
+  function rendere(roh, geruest) {
     letzteHoehe = 0;
-
     var alteStile = document.head.querySelectorAll(".kachel-benutzer-stil");
     for (var k = 0; k < alteStile.length; k++) alteStile[k].remove();
     wurzel.innerHTML = "";
@@ -254,17 +240,78 @@
       wurzel.appendChild(tpl.content);
     }
 
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(wurzel, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "\\[", right: "\\]", display: true },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "$", right: "$", display: false },
+        ],
+        throwOnError: false,
+      });
+    }
     sichereCanvas(wurzel);
     fuehreSkripteAus(wurzel);
     pruefeCanvasNachSkript(wurzel);
+    if (geruest && !window.Erklaer) {
+      wurzel.querySelectorAll("[data-schritt]").forEach(function (el) { el.classList.add("erklaer-an"); });
+    }
     beobachteHoehe();
+    if (geruest) window.parent.postMessage({ typ: "kachel-geladen", geruest: true }, "*");
+  }
+
+  function ladeSkripte(urls, fertig) {
+    var i = 0;
+    function weiter() {
+      if (i === urls.length) {
+        fertig();
+        return;
+      }
+      var script = document.createElement("script");
+      script.src = urls[i++];
+      script.onload = script.onerror = weiter;
+      document.head.appendChild(script);
+    }
+    weiter();
   }
 
   origWinAdd("message", function (e) {
     if (e.source !== window.parent) return;
     var d = e.data;
     if (!d || d.typ !== "kachel-html" || typeof d.html !== "string") return;
-    rendere(d.html, typeof d.tokens === "string" ? d.tokens : "", d.autoHoehe);
+    autoHoeheAktiv = d.autoHoehe !== false;
+    document.documentElement.dataset.theme = d.theme === "dunkel" ? "dunkel" : "hell";
+    if (typeof d.farbwelt === "string") document.documentElement.dataset.farbwelt = d.farbwelt;
+    setzeBasisStil(typeof d.tokens === "string" ? d.tokens : "");
+    if (assetsLaden) {
+      neuesteKachel = d;
+      return;
+    }
+    if (letztesHtml === d.html) {
+      if (autoHoeheAktiv) meldeHoehe();
+      return;
+    }
+
+    // The host gives new tiles a fresh frame, so the libraries are loaded once per frame.
+    if (letztesHtml === null) {
+      (d.stile || []).forEach(function (url) {
+        var link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = url;
+        document.head.appendChild(link);
+      });
+      assetsLaden = true;
+      neuesteKachel = d;
+      ladeSkripte(d.skripte || [], function () {
+        assetsLaden = false;
+        letztesHtml = neuesteKachel.html;
+        rendere(letztesHtml, neuesteKachel.geruest === true);
+      });
+    } else {
+      letztesHtml = d.html;
+      rendere(letztesHtml, d.geruest === true);
+    }
   });
 
   window.parent.postMessage({ typ: "kachel-bereit" }, "*");

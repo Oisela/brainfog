@@ -1,3 +1,5 @@
+import type { TafelDaten } from "../../buehne/TafelBuehne";
+
 export type HansKachelArt = "funktion" | "brewster" | "loesung" | "merksatz" | "mc" | "html";
 
 export interface KachelZeigerPunkt {
@@ -19,6 +21,8 @@ export interface HansKachelEintrag {
   hinweis?: string;
   /** Optional raw HTML for future live `erklaer_bauen` tiles rendered directly in this slot. */
   html?: string;
+  /** Full Vault tafel payload (`tafel_quelle`) so geruest:1, KaTeX, scripts and template data render cleanly. */
+  tafelDaten?: TafelDaten;
   /** Guided pointer waypoints so the tutor can point directly onto PDF & tile while explaining. */
   zeiger?: readonly KachelZeigerPunkt[];
 }

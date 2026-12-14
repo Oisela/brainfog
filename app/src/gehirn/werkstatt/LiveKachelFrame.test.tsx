@@ -248,4 +248,89 @@ describe("LiveKachelFrame & /applet/kachel.html (#1918, #1920)", () => {
     expect(gemessen!.w).toBeGreaterThanOrEqual(200);
     expect(gemessen!.h).toBeGreaterThanOrEqual(180);
   });
+
+  it("renders geruest:1 HTML tiles with KaTeX, Erklaer runtime, theme tokens, and visible steps (#2002)", async () => {
+    const geruestHtml = [
+      '<div data-schritt="1" id="s1">Schritt 1: $E = mc^2$</div>',
+      '<div data-schritt="2" id="s2">Schritt 2</div>',
+      '<script>Erklaer.bei(1, function () { document.getElementById("s1").dataset.lief = "1"; });</script>',
+    ].join("");
+
+    await act(async () => {
+      root.render(<LiveKachelFrame html={geruestHtml} titel="Gerüst-Tafel" autoHoehe={false} />);
+    });
+
+    const iframe = box.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(iframe).not.toBeNull();
+    const gesendet: Array<Record<string, unknown>> = [];
+    const fakeWin = { postMessage: (msg: Record<string, unknown>) => gesendet.push(msg) } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWin, configurable: true });
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: fakeWin, origin: "null", data: { typ: "kachel-bereit" } }));
+    });
+
+    const payload = gesendet.find((m) => m.typ === "kachel-html");
+    expect(payload).toBeDefined();
+    expect(payload?.geruest).toBe(true);
+    expect(Array.isArray(payload?.stile)).toBe(true);
+    expect((payload?.stile as string[]).some((u) => u.includes("erklaer.css"))).toBe(true);
+    expect((payload?.skripte as string[]).some((u) => u.includes("katex"))).toBe(true);
+    expect((payload?.skripte as string[]).some((u) => u.includes("erklaer.js"))).toBe(true);
+
+    // Once kachel.js signals kachel-geladen, LiveKachelFrame sends init + ende:true so steps become visible.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", { source: fakeWin, origin: "null", data: { typ: "kachel-geladen", geruest: true } }),
+      );
+    });
+    expect(gesendet.some((m) => m.protokoll === 1 && m.typ === "init")).toBe(true);
+    expect(
+      gesendet.some(
+        (m) => m.protokoll === 1 && m.typ === "befehl" && (m.befehl as { ende?: boolean })?.ende === true,
+      ),
+    ).toBe(true);
+
+    // Verify inside happy-dom that kachel.js + erklaer.js make all data-schritt elements visible and run Erklaer.bei.
+    const win = new HappyWindow({ settings: { enableJavaScriptEvaluation: true } });
+    const vonKind: Record<string, unknown>[] = [];
+    Object.defineProperty(win, "parent", {
+      value: { postMessage: (msg: Record<string, unknown>) => vonKind.push(msg) },
+      configurable: true,
+    });
+    Object.defineProperty(win.document, "compatMode", { value: "CSS1Compat" });
+    for (const datei of ["katex.min.js", "contrib/auto-render.min.js"]) {
+      win.eval(readFileSync(resolve(__dirname, "../../../node_modules/katex/dist", datei), "utf8"));
+    }
+    win.document.body.innerHTML = '<div id="kachel-wurzel"></div>';
+    win.eval(readFileSync(resolve(__dirname, "../../../public/applet/haertung.js"), "utf8"));
+    win.eval(readFileSync(resolve(__dirname, "../../../public/applet/erklaer.js"), "utf8"));
+    win.eval(readFileSync(resolve(__dirname, "../../../public/applet/kachel.js"), "utf8"));
+
+    win.dispatchEvent(
+      new win.MessageEvent("message", {
+        source: win.parent as unknown as HappyWindow,
+        data: { typ: "kachel-html", html: geruestHtml, tokens: "--ink: #111; --sheet: #fff;", autoHoehe: false, geruest: true },
+      }),
+    );
+    expect(vonKind).toContainEqual({ typ: "kachel-geladen", geruest: true });
+    expect(win.document.querySelector("#s1 .katex")).not.toBeNull();
+    expect(win.document.getElementById("kachel-basis")?.textContent).toContain("--ink: #111");
+    win.dispatchEvent(
+      new win.MessageEvent("message", {
+        source: win.parent as unknown as HappyWindow,
+        data: { protokoll: 1, typ: "init", farbschema: "hell", tempo: 1, bewegung: "aus" },
+      }),
+    );
+    win.dispatchEvent(
+      new win.MessageEvent("message", {
+        source: win.parent as unknown as HappyWindow,
+        data: { protokoll: 1, typ: "befehl", nr: 1, befehl: { ende: true } },
+      }),
+    );
+    expect(win.document.getElementById("s1")?.classList.contains("erklaer-an")).toBe(true);
+    expect(win.document.getElementById("s2")?.classList.contains("erklaer-an")).toBe(true);
+    expect(win.document.getElementById("s1")?.getAttribute("data-lief")).toBe("1");
+    await win.happyDOM.close();
+  });
 });

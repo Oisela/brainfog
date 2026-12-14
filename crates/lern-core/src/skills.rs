@@ -1377,7 +1377,7 @@ mod tests {
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
-        assert_eq!(skill.version, 30);
+        assert_eq!(skill.version, 31);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1578,7 +1578,8 @@ mod tests {
     /// 0.8.36 LV2025 added mandatory chapter-end understanding check (~50 tokens).
     /// 0.8.36 LV2021 added mandatory chapter-start orientation (~45 tokens).
     /// 0.8.36 LV2003 separated G1 into HARTE REGELN vs. soft style notes and added the end-of-prompt checklist (~235 tokens).
-    const GRENZE_BRETT: usize = 18_400;
+    /// 0.8.36 LV1996 added Markdown and templates to `zeige_tafel`.
+    const GRENZE_BRETT: usize = 18_520;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1900,13 +1901,13 @@ mod tests {
                     .contains("neben der Hauptkachel"),
             "kachel_auftrag must not use old whiteboard wording"
         );
-        assert!(
-            werkzeug("zeige_tafel")
-                .unwrap()
-                .beschreibung
-                .contains("Eine neue baut es hier nicht."),
-            "id-only zeige_tafel in zeigen.rs must not claim to build new Tafeln"
-        );
+        let tafel = werkzeug("zeige_tafel").unwrap();
+        assert!(tafel.beschreibung.contains("Schnelle Tafelskizze"));
+        assert!(tafel.beschreibung.contains("`rechnen`"));
+        let schema = tafel.def().schema;
+        for feld in ["id", "titel", "inhalt", "markdown", "vorlage", "daten"] {
+            assert!(schema["properties"].get(feld).is_some(), "{feld}");
+        }
 
         // System prompt forbids old whiteboard phrasing and states Kachel vs. Tafel app rule
         assert!(GRUNDSATZ.contains("erklaer_bauen"));

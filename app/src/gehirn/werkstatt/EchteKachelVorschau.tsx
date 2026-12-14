@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import katexUrl from "katex/dist/katex.min.js?url&no-inline";
+import autoRenderUrl from "katex/dist/contrib/auto-render.min.js?url&no-inline";
+import katexStilUrl from "katex/dist/katex.min.css?url&no-inline";
 import { Text } from "../../brett/karten";
+import { useFarbschema } from "../../lernen/farbschema";
 import { mitIndex } from "./kacheln/tief";
 import { de, deTex } from "./kacheln/zahl";
 import "./cortex-werkstatt.css";
@@ -29,7 +33,20 @@ const IFRAME_CSS_TOKENS = [
   "--x4",
   "--x5",
   "--sans",
+  "--serif",
   "--mono",
+  "--s1",
+  "--s2",
+  "--s3",
+  "--s4",
+  "--s5",
+  "--r-sm",
+  "--fs-text",
+  "--t-s",
+  "--t-l",
+  "--t-xl",
+  "--lh-xl",
+  "--tempo-k",
 ];
 
 const MIN_KACHEL_HOEHE = 200;
@@ -92,6 +109,8 @@ export function LiveKachelFrame({
   const bereitRef = useRef(false);
   const [hoehe, setHoehe] = useState<number | null>(null);
   const frameSrc = useMemo(() => kachelFrameUrl(), []);
+  const farbschema = useFarbschema();
+  const mitGeruest = /\bdata-schritt\s*=|\b(?:Erklaer|Bild)\s*\./.test(html);
   // New HTML needs a fresh document: tile scripts share the global scope, so a second tile's
   // top-level `const` of the same name throws and old timers/listeners keep running (#1918).
   const [frame, setFrame] = useState({ html, nr: 0 });
@@ -99,24 +118,41 @@ export function LiveKachelFrame({
 
   useEffect(() => {
     bereitRef.current = false;
+    setHoehe(null);
   }, [frame.nr]);
 
   const sendeHtml = useCallback(() => {
     const ziel = iframeRef.current?.contentWindow;
     if (!ziel) return;
+    const farbwelt = document.documentElement.dataset.farbwelt;
+    const applet = (name: string) => new URL(name, frameSrc).href;
+    const abs = (url: string) => new URL(url, document.baseURI).href;
+    const stile = [
+      abs(katexStilUrl),
+      ...(mitGeruest ? [applet("erklaer.css"), applet("erklaer-bild.css")] : []),
+    ];
+    const skripte = [
+      abs(katexUrl),
+      abs(autoRenderUrl),
+      ...(mitGeruest ? [applet("erklaer.js"), applet("erklaer-bild.js")] : []),
+    ];
     ziel.postMessage(
       {
         typ: "kachel-html",
         html,
         tokens: liesIframeTokens(),
+        theme: farbschema,
+        farbwelt,
         autoHoehe,
+        geruest: mitGeruest,
+        stile,
+        skripte,
       },
       "*",
     );
-  }, [html, autoHoehe]);
+  }, [html, autoHoehe, mitGeruest, frameSrc, farbschema]);
 
   useEffect(() => {
-    setHoehe(null);
     if (bereitRef.current) sendeHtml();
   }, [sendeHtml]);
 
@@ -124,11 +160,14 @@ export function LiveKachelFrame({
     const beiNachricht = (e: MessageEvent) => {
       const iframe = iframeRef.current;
       if (!iframe?.contentWindow || e.source !== iframe.contentWindow || e.origin !== "null") return;
-      const d = e.data as { typ?: unknown; hoehe?: unknown } | null;
+      const d = e.data as { typ?: unknown; hoehe?: unknown; geruest?: unknown } | null;
       if (!d || typeof d !== "object") return;
       if (d.typ === "kachel-bereit") {
         bereitRef.current = true;
         sendeHtml();
+      } else if (d.typ === "kachel-geladen" && d.geruest === true) {
+        iframe.contentWindow.postMessage({ protokoll: 1, typ: "init", farbschema, tempo: 1, bewegung: "aus" }, "*");
+        iframe.contentWindow.postMessage({ protokoll: 1, typ: "befehl", nr: 1, befehl: { ende: true } }, "*");
       } else if (d.typ === "kachel-hoehe" && autoHoehe && typeof d.hoehe === "number" && Number.isFinite(d.hoehe) && d.hoehe > 0) {
         const begrenzt = Math.max(MIN_KACHEL_HOEHE, Math.min(MAX_KACHEL_HOEHE, Math.ceil(d.hoehe)));
         setHoehe(begrenzt);
@@ -136,7 +175,7 @@ export function LiveKachelFrame({
     };
     window.addEventListener("message", beiNachricht);
     return () => window.removeEventListener("message", beiNachricht);
-  }, [sendeHtml, autoHoehe]);
+  }, [sendeHtml, autoHoehe, farbschema]);
 
   return (
     <iframe
