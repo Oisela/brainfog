@@ -12,11 +12,12 @@ use chrono::{Local, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 
-use crate::atomic::write_atomic;
+use crate::atomic::{write_atomic, write_json};
 use crate::error::{Error, Result};
 use crate::frontmatter::{self, Document};
 use crate::ideen::bereinige;
 use crate::slug::file_name;
+use crate::vault::LOCAL_DIR;
 use crate::{Id, Vault};
 
 pub use bild::{
@@ -32,8 +33,16 @@ const UNKNOWN_DEVICE: &str = "unbekannt";
 /// Screenshots live in a subfolder that the vault's `.gitignore` excludes (FORMAT.md rule 9:
 /// no binaries in Git). They stay on the device that took them; the Markdown file syncs.
 const BILDER: &str = "bilder";
-/// The line this module keeps in the vault's `.gitignore`.
+/// The line this module keeps in the vault's `.gitignore` when screenshot sync is off (default).
 pub const BILDER_IGNORE: &str = "eingang/feedback/bilder/";
+/// Always ignored even when screenshot sync is opted in: raw originals never belong in Git.
+pub const BILDER_ROH_IGNORE: &str = "eingang/feedback/bilder/*-roh.png";
+/// Hard total limit for synced feedback images so the private vault repository cannot fill up.
+pub const BILDER_SYNC_GESAMT_MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// Device-local opt-in flag in `.lern/` (never synced).
+const BILDER_SYNC_DATEI: &str = "feedback-sync.json";
+const BILDER_SYNC_BLOCK_START: &str = "# brainfog:feedback-bilder-sync";
+const BILDER_SYNC_BLOCK_ENDE: &str = "# /brainfog:feedback-bilder-sync";
 /// A screenshot is a hint for the reader, not an archive: the app scales it down.
 pub const SCREENSHOT_MAX_BYTES: usize = 400 * 1024;
 pub const SCREENSHOT_MAX_BREITE: u32 = 1280;
@@ -398,7 +407,24 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     if !hinweise.is_empty() {
         doc.set("screenshot_hinweis", hinweise.join(" "));
     }
-    let (anhaenge, anhang_hinweise) = schreibe_anhaenge(vault, &id, &fb.anhaenge, &mut bilder);
+    let (mut anhaenge, anhang_hinweise) = schreibe_anhaenge(vault, &id, &fb.anhaenge, &mut bilder);
+    if !bilder.is_empty() && bilder_sync_an(vault) {
+        // Refresh `.gitignore` now that new files are on disk so >400 KB attachments or files
+        // exceeding the 10 MB folder cap are excluded before any sync can pick them up.
+        if let Err(e) = sichere_ignore(vault) {
+            // Fail closed: remove newly written images so no unignored >400 KB / >10 MB file stays.
+            for bild in bilder.drain(..) {
+                let _ = std::fs::remove_file(bild);
+            }
+            doc.meta.remove("screenshot");
+            doc.meta.remove("screenshot_roh");
+            anhaenge.clear();
+            hinweise.push(format!(
+                "Bilder nicht gespeichert: .gitignore nicht aktualisiert ({e})."
+            ));
+            doc.set("screenshot_hinweis", hinweise.join(" "));
+        }
+    }
     if !anhaenge.is_empty() {
         doc.set(
             "anhaenge",
@@ -476,9 +502,149 @@ fn schreibe_anhaenge(
     (pfade, hinweise)
 }
 
-/// Makes sure the vault's `.gitignore` has the line `BILDER_IGNORE`. Idempotent: an existing
-/// line (with or without leading slash) is left alone, other lines are never changed, a missing
-/// file is created. Written atomically like every vault file.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct BilderSyncDatei {
+    bilder_sync: Option<bool>,
+}
+
+/// Opt-in switch (default `false`): whether compressed feedback screenshots (up to
+/// [`SCREENSHOT_MAX_BYTES`] each, [`BILDER_SYNC_GESAMT_MAX_BYTES`] total) may sync in the
+/// learner's own private vault repository. Stored in `.lern/` (never synced).
+pub fn bilder_sync_an(vault: &Vault) -> bool {
+    std::fs::read_to_string(vault.root().join(LOCAL_DIR).join(BILDER_SYNC_DATEI))
+        .ok()
+        .and_then(|t| serde_json::from_str::<BilderSyncDatei>(&t).ok())
+        .and_then(|d| d.bilder_sync)
+        .unwrap_or(false)
+}
+
+/// Persists the opt-in switch and immediately updates the vault's `.gitignore`.
+pub fn bilder_sync_setzen(vault: &Vault, an: bool) -> Result<()> {
+    write_json(
+        &vault.root().join(LOCAL_DIR).join(BILDER_SYNC_DATEI),
+        &BilderSyncDatei {
+            bilder_sync: Some(an),
+        },
+    )?;
+    sichere_ignore(vault)
+}
+
+fn ist_bilder_ignore_zeile(zeile: &str) -> bool {
+    let gesucht = BILDER_IGNORE.trim_end_matches('/');
+    zeile.trim().trim_start_matches('/').trim_end_matches('/') == gesucht
+}
+
+fn entferne_sync_block(alt: &str) -> (String, bool) {
+    let mut out = Vec::new();
+    let mut im_block = false;
+    let mut geaendert = false;
+    for zeile in alt.lines() {
+        let t = zeile.trim();
+        if t == BILDER_SYNC_BLOCK_START {
+            im_block = true;
+            geaendert = true;
+            continue;
+        }
+        if im_block {
+            if t == BILDER_SYNC_BLOCK_ENDE {
+                im_block = false;
+            }
+            continue;
+        }
+        out.push(zeile);
+    }
+    if !geaendert {
+        return (alt.to_string(), false);
+    }
+    let mut text = out.join("\n");
+    if !text.is_empty() && alt.ends_with('\n') {
+        text.push('\n');
+    }
+    (text, true)
+}
+
+/// Escapes glob and `.gitignore` metacharacters in a single filename so Git matches it literally.
+fn escape_gitignore_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '\\' | '[' | ']' | '*' | '?' | '#' | '!') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    if out.ends_with(' ') {
+        let trimmed = out.trim_end_matches(' ').len();
+        let spaces = out.len() - trimmed;
+        out.truncate(trimmed);
+        for _ in 0..spaces {
+            out.push_str("\\ ");
+        }
+    }
+    out
+}
+
+/// Lists every file in `eingang/feedback/bilder/` that must stay out of Git even when screenshot
+/// sync is enabled: non-regular entries, files over `SCREENSHOT_MAX_BYTES`, and files that would
+/// push the synced folder total past `BILDER_SYNC_GESAMT_MAX_BYTES`. `*-roh.png` is skipped here
+/// because [`BILDER_ROH_IGNORE`] already blocks it unconditionally.
+fn gesperrte_bilder(vault: &Vault) -> Result<Vec<String>> {
+    let ordner = vault.path(FOLDER).join(BILDER);
+    let eintraege = match std::fs::read_dir(&ordner) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(crate::error::io(ordner)(e)),
+    };
+    let mut namen: Vec<(String, PathBuf)> = Vec::new();
+    for entry in eintraege {
+        let entry = entry.map_err(crate::error::io(&ordner))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        namen.push((name, entry.path()));
+    }
+    // Deterministic chronological order (ULID prefixes sort oldest-first) so already-synced files
+    // stay within budget and newer files beyond the cap are ignored.
+    namen.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut gesamt: u64 = 0;
+    let mut gesperrt = Vec::new();
+    for (name, pfad) in namen {
+        if name.contains(['\n', '\r']) {
+            // Fail closed: line breaks in a filename could inject arbitrary `.gitignore` rules.
+            return Ok(vec![BILDER_IGNORE.to_string()]);
+        }
+        if name.ends_with("-roh.png") {
+            continue;
+        }
+        let eintrag = || format!("{FOLDER}/{BILDER}/{}", escape_gitignore_name(&name));
+        let meta = match std::fs::symlink_metadata(&pfad) {
+            Ok(m) => m,
+            Err(_) => {
+                gesperrt.push(eintrag());
+                continue;
+            }
+        };
+        if !meta.file_type().is_file() {
+            gesperrt.push(eintrag());
+            continue;
+        }
+        let groesse = meta.len();
+        if groesse > SCREENSHOT_MAX_BYTES as u64
+            || gesamt.saturating_add(groesse) > BILDER_SYNC_GESAMT_MAX_BYTES
+        {
+            gesperrt.push(eintrag());
+        } else {
+            gesamt += groesse;
+        }
+    }
+    Ok(gesperrt)
+}
+
+/// Keeps the vault's `.gitignore` in line with [`bilder_sync_an`].
+/// - Default (OFF): ensures [`BILDER_IGNORE`] is present, leaving all other lines untouched.
+/// - Opted in (ON): removes [`BILDER_IGNORE`] and maintains a managed block that always ignores
+///   [`BILDER_ROH_IGNORE`], any file over [`SCREENSHOT_MAX_BYTES`], and anything past the
+///   [`BILDER_SYNC_GESAMT_MAX_BYTES`] folder cap.
+///
+/// Idempotent and written atomically like every vault file.
 pub fn sichere_ignore(vault: &Vault) -> Result<()> {
     let pfad = vault.root().join(".gitignore");
     let alt = match std::fs::read_to_string(&pfad) {
@@ -486,20 +652,41 @@ pub fn sichere_ignore(vault: &Vault) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(crate::error::io(pfad.clone())(e)),
     };
-    let gesucht = BILDER_IGNORE.trim_end_matches('/');
-    let da = alt.lines().any(|l| {
-        let l = l.trim();
-        l.trim_start_matches('/').trim_end_matches('/') == gesucht
-    });
-    if da {
+
+    if !bilder_sync_an(vault) {
+        let (ohne_block, geaendert) = entferne_sync_block(&alt);
+        let da = ohne_block.lines().any(ist_bilder_ignore_zeile);
+        if da && !geaendert {
+            return Ok(());
+        }
+        let mut neu = ohne_block;
+        if !da {
+            if !neu.is_empty() && !neu.ends_with('\n') {
+                neu.push('\n');
+            }
+            neu.push_str(BILDER_IGNORE);
+            neu.push('\n');
+        }
+        return write_atomic(&pfad, neu.as_bytes());
+    }
+
+    let (ohne_block, _) = entferne_sync_block(&alt);
+    let mut zeilen: Vec<&str> = ohne_block
+        .lines()
+        .filter(|l| !ist_bilder_ignore_zeile(l))
+        .collect();
+    let gesperrt = gesperrte_bilder(vault)?;
+    zeilen.push(BILDER_SYNC_BLOCK_START);
+    zeilen.push(BILDER_ROH_IGNORE);
+    for eintrag in &gesperrt {
+        zeilen.push(eintrag);
+    }
+    zeilen.push(BILDER_SYNC_BLOCK_ENDE);
+    let mut neu = zeilen.join("\n");
+    neu.push('\n');
+    if neu == alt {
         return Ok(());
     }
-    let mut neu = alt;
-    if !neu.is_empty() && !neu.ends_with('\n') {
-        neu.push('\n');
-    }
-    neu.push_str(BILDER_IGNORE);
-    neu.push('\n');
     write_atomic(&pfad, neu.as_bytes())
 }
 
@@ -2054,5 +2241,253 @@ mod tests {
         eigene.screenshot = mit_shot.screenshot.clone();
         let doc_eigen = frontmatter::read(&speichere(&v, &eigene).unwrap()).unwrap();
         assert_eq!(doc_eigen.get_str("titel"), Some("## Formel fehlt"));
+    }
+
+    #[test]
+    fn bilder_sync_is_off_by_default_and_toggling_updates_gitignore() {
+        let (_d, v) = vault();
+        let basis = gitignore(&v);
+        assert!(!bilder_sync_an(&v));
+
+        // Default (OFF): whole folder is ignored, unchanged behavior.
+        sichere_ignore(&v).unwrap();
+        assert!(gitignore(&v).lines().any(|l| l.trim() == BILDER_IGNORE));
+
+        // Switch ON: folder ignore is removed, *-roh.png is always ignored, existing lines stay.
+        bilder_sync_setzen(&v, true).unwrap();
+        assert!(bilder_sync_an(&v));
+        let an_text = gitignore(&v);
+        assert!(an_text.starts_with(&basis), "existing lines unchanged");
+        assert!(
+            !an_text.lines().any(|l| l.trim() == BILDER_IGNORE),
+            "folder ignore must be removed when sync is ON: {an_text}"
+        );
+        assert!(
+            an_text.lines().any(|l| l.trim() == BILDER_ROH_IGNORE),
+            "*-roh.png must always be ignored: {an_text}"
+        );
+
+        // Idempotent when called again.
+        sichere_ignore(&v).unwrap();
+        assert_eq!(gitignore(&v), an_text);
+
+        // Switch OFF again: restores folder ignore and removes managed sync block.
+        bilder_sync_setzen(&v, false).unwrap();
+        assert!(!bilder_sync_an(&v));
+        let aus_text = gitignore(&v);
+        assert!(aus_text.starts_with(&basis));
+        assert!(aus_text.lines().any(|l| l.trim() == BILDER_IGNORE));
+        assert!(!aus_text.lines().any(|l| l.trim() == BILDER_ROH_IGNORE));
+    }
+
+    #[test]
+    fn bilder_sync_always_ignores_raw_and_oversized_files() {
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        std::fs::write(ordner.join("01a.png"), vec![0u8; 100 * 1024]).unwrap();
+        std::fs::write(ordner.join("01a-roh.png"), vec![0u8; 100 * 1024]).unwrap();
+        std::fs::write(ordner.join("01b.png"), vec![0u8; SCREENSHOT_MAX_BYTES]).unwrap();
+        std::fs::write(
+            ordner.join("01c-anhang-1.png"),
+            vec![0u8; SCREENSHOT_MAX_BYTES + 1],
+        )
+        .unwrap();
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        assert!(gi.lines().any(|l| l.trim() == BILDER_ROH_IGNORE));
+        assert!(!gi.contains("eingang/feedback/bilder/01a.png"));
+        assert!(!gi.contains("eingang/feedback/bilder/01b.png"));
+        assert!(
+            gi.lines()
+                .any(|l| l.trim() == "eingang/feedback/bilder/01c-anhang-1.png"),
+            "file > 400 KB must be ignored: {gi}"
+        );
+
+        // Saving a feedback with screenshot, raw screenshot and an oversized (>400 KB) attachment
+        // immediately keeps the oversized attachment and *-roh.png ignored while allowing the shot.
+        let mut gross_anhang = png(800);
+        gross_anhang.resize(SCREENSHOT_MAX_BYTES + 1024, 0);
+        let mut f = fb("Mit großem Anhang");
+        f.screenshot = Some(png(800));
+        f.screenshot_roh = Some(png(800));
+        f.anhaenge = vec![gross_anhang];
+        let pfad = speichere(&v, &f).unwrap();
+        let doc = frontmatter::read(&pfad).unwrap();
+        let shot = doc.get_str("screenshot").unwrap();
+        let anhang = doc
+            .meta
+            .get("anhaenge")
+            .and_then(|v| v.as_sequence())
+            .and_then(|s| s.first())
+            .and_then(|v| v.as_str())
+            .unwrap();
+        let gi2 = gitignore(&v);
+        assert!(gi2.lines().any(|l| l.trim() == BILDER_ROH_IGNORE));
+        assert!(!gi2.contains(&format!("eingang/feedback/{shot}")));
+        assert!(
+            gi2.lines()
+                .any(|l| l.trim() == format!("eingang/feedback/{anhang}")),
+            "newly saved >400 KB attachment must be ignored: {gi2}"
+        );
+    }
+
+    #[test]
+    fn bilder_sync_enforces_total_folder_size_limit() {
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        // 25 * 400 KB = 10_240_000 <= 10 MB; 26th pushes over BILDER_SYNC_GESAMT_MAX_BYTES.
+        let erlaubt = (BILDER_SYNC_GESAMT_MAX_BYTES / SCREENSHOT_MAX_BYTES as u64) as usize;
+        assert_eq!(erlaubt, 25);
+        for i in 0..=erlaubt {
+            let name = format!("01_{i:02}.png");
+            std::fs::write(ordner.join(name), vec![0u8; SCREENSHOT_MAX_BYTES]).unwrap();
+        }
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        for i in 0..erlaubt {
+            let eintrag = format!("eingang/feedback/bilder/01_{i:02}.png");
+            assert!(
+                !gi.lines().any(|l| l.trim() == eintrag),
+                "within 10 MB limit should sync: {eintrag}"
+            );
+        }
+        let ueber = format!("eingang/feedback/bilder/01_{erlaubt:02}.png");
+        assert!(
+            gi.lines().any(|l| l.trim() == ueber),
+            "file exceeding 10 MB total limit must be ignored: {gi}"
+        );
+    }
+
+    #[test]
+    fn bilder_sync_escapes_glob_chars_and_git_ignores_them() {
+        assert_eq!(
+            escape_gitignore_name(r"a\b [1]*?#!.png  "),
+            r"a\\b \[1\]\*\?\#\!.png\ \ "
+        );
+
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let glob_name = "bild [1].png";
+        std::fs::write(
+            ordner.join(glob_name),
+            vec![0u8; SCREENSHOT_MAX_BYTES + 1024],
+        )
+        .unwrap();
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        assert!(
+            gi.lines()
+                .any(|l| l == r"eingang/feedback/bilder/bild \[1\].png"),
+            "glob characters must be escaped in .gitignore: {gi}"
+        );
+
+        // Verify with real `git check-ignore` that Git actually ignores the bracketed filename.
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(v.root())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let check = std::process::Command::new("git")
+            .args(["check-ignore", "-q", "eingang/feedback/bilder/bild [1].png"])
+            .current_dir(v.root())
+            .status()
+            .unwrap();
+        assert!(
+            check.success(),
+            "git must ignore oversized file with glob characters in name"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bilder_sync_fails_closed_on_newline_or_cr_in_filename() {
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let inj = ordner.join("foo\n!*-roh.png");
+        std::fs::write(&inj, vec![0u8; SCREENSHOT_MAX_BYTES + 1]).unwrap();
+
+        sichere_ignore(&v).unwrap();
+        let gi = gitignore(&v);
+        assert!(
+            gi.lines().any(|l| l.trim() == BILDER_IGNORE),
+            "newline in filename must fail closed and ignore whole folder: {gi}"
+        );
+        assert!(
+            !gi.lines().any(|l| l.trim() == "!*-roh.png"),
+            "injected rule must never appear in .gitignore: {gi}"
+        );
+
+        std::fs::remove_file(&inj).unwrap();
+        let cr = ordner.join("foo\rbar.png");
+        std::fs::write(&cr, vec![0u8; 1024]).unwrap();
+        sichere_ignore(&v).unwrap();
+        assert!(
+            gitignore(&v).lines().any(|l| l.trim() == BILDER_IGNORE),
+            "CR in filename must also fail closed"
+        );
+
+        std::fs::remove_file(&cr).unwrap();
+        sichere_ignore(&v).unwrap();
+        assert!(
+            !gitignore(&v).lines().any(|l| l.trim() == BILDER_IGNORE),
+            "once offending file is gone, folder ignore is removed again"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn speichere_cleans_up_images_when_gitignore_refresh_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_d, v) = vault();
+        bilder_sync_setzen(&v, true).unwrap();
+        let ordner = v.path(FOLDER).join(BILDER);
+        std::fs::create_dir_all(&ordner).unwrap();
+
+        let mut gross_anhang = png(800);
+        gross_anhang.resize(SCREENSHOT_MAX_BYTES + 1024, 0);
+        let mut f = fb("Text bleibt erhalten");
+        f.screenshot = Some(png(800));
+        f.anhaenge = vec![gross_anhang];
+
+        // Vault root read-only: initial `sichere_ignore` is a no-op (`neu == alt`), images are
+        // written into writable `bilder/`, then the post-write `sichere_ignore` fails on atomic write.
+        std::fs::set_permissions(v.root(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let res = speichere(&v, &f);
+        std::fs::set_permissions(v.root(), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let pfad = res.unwrap();
+        let doc = frontmatter::read(&pfad).unwrap();
+        assert!(doc.get_str("screenshot").is_none());
+        assert!(doc.meta.get("anhaenge").is_none());
+        assert!(
+            doc.get_str("screenshot_hinweis")
+                .is_some_and(|h| h.contains(".gitignore")),
+            "hint must mention .gitignore failure"
+        );
+        let uebrig: Vec<_> = std::fs::read_dir(&ordner)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .collect();
+        assert!(
+            uebrig.is_empty(),
+            "no unignored images may remain on disk after sichere_ignore fails"
+        );
     }
 }

@@ -10,6 +10,8 @@ import {
   autoSyncSetzen,
   backupJetzt,
   backupStatus,
+  feedbackBilderSyncAn,
+  feedbackBilderSyncSetzen,
   syncJetzt,
   syncStatus,
   type BackupStatus,
@@ -174,7 +176,12 @@ export function SyncAbschnitt() {
         </Hilfe>
       </h2>
       <Zustand stand={stand} kind={(s) => <SyncAnzeige s={s} />} />
-      {stand.art === "da" && stand.wert.git && stand.wert.remote && <AutoSyncSchalter />}
+      {stand.art === "da" && stand.wert.git && stand.wert.remote && (
+        <>
+          <AutoSyncSchalter />
+          <FeedbackBilderSyncSchalter />
+        </>
+      )}
       <Aktion
         titel="Jetzt abgleichen"
         laeuftTitel="Gleicht ab …"
@@ -223,6 +230,48 @@ function AutoSyncSchalter() {
       <div className="einstellung-wert">
         <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
           Automatisch
+        </Schalter>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Opt-in switch (default off) to sync compressed feedback screenshots (up to 400 KB each, 10 MB
+ * total) in the learner's own private vault repository. Raw originals (`*-roh.png`) stay excluded.
+ */
+function FeedbackBilderSyncSchalter() {
+  const [an, neu] = useLaden(feedbackBilderSyncAn);
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  if (an.art === "laedt") return null;
+  if (an.art === "fehler") return <p className="klein fehler">{an.text}</p>;
+  async function wechsel(wert: boolean) {
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      await feedbackBilderSyncSetzen(wert);
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      setLaeuft(false);
+      neu();
+    }
+  }
+  return (
+    <div className="einstellung">
+      <div className="einstellung-text">
+        <Hilfe
+          name="Feedback-Screenshots mitsyncen"
+          text="Standardmäßig aus. Wenn aktiv, werden komprimierte Feedback-Screenshots (max. 400 KB pro Bild, höchstens 10 MB insgesamt) im eigenen privaten Vault-Repo mitgesynct. Rohbilder (*-roh.png) und größere Anhänge bleiben immer ausgeschlossen."
+        >
+          <span className="einstellung-name">Feedback-Screenshots mitsyncen</span>
+        </Hilfe>
+        {fehler && <p className="klein fehler">{fehler}</p>}
+      </div>
+      <div className="einstellung-wert">
+        <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
+          Mitsyncen
         </Schalter>
       </div>
     </div>

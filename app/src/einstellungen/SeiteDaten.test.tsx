@@ -20,8 +20,10 @@ const MIT_REMOTE: SyncStand = {
 
 let sync = MIT_REMOTE;
 let auto = true;
+let bilderSync = false;
 let uncommitted: number | null = 0;
 let setzenFehler: string | null = null;
+let bilderSyncFehler: string | null = null;
 const befehle: string[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -33,6 +35,12 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (setzenFehler) throw setzenFehler;
       auto = args?.an === true;
       return auto;
+    }
+    if (befehl === "feedback_bilder_sync_an") return bilderSync;
+    if (befehl === "feedback_bilder_sync_setzen") {
+      if (bilderSyncFehler) throw bilderSyncFehler;
+      bilderSync = args?.an === true;
+      return bilderSync;
     }
     if (befehl === "backup_status") return { ordner: "C:/b", letztes: null, anzahl: 0, warnung: false, uncommitted };
     if (befehl === "backups_liste") return [];
@@ -52,7 +60,9 @@ describe("SyncAbschnitt: Automatisch synchronisieren", () => {
   beforeEach(() => {
     sync = MIT_REMOTE;
     auto = true;
+    bilderSync = false;
     setzenFehler = null;
+    bilderSyncFehler = null;
     befehle.length = 0;
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
@@ -91,11 +101,64 @@ describe("SyncAbschnitt: Automatisch synchronisieren", () => {
     await zeige();
     expect(schalter()).toBeNull();
     expect(befehle).not.toContain("auto_sync_an");
+    expect(befehle).not.toContain("feedback_bilder_sync_an");
     act(() => root.unmount());
     root = createRoot(ziel);
     sync = { git: false, remote: false, status: null, konflikte: [] };
     await zeige();
     expect(schalter()).toBeNull();
+  });
+});
+
+describe("SyncAbschnitt: Feedback-Screenshots mitsyncen", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    sync = MIT_REMOTE;
+    auto = true;
+    bilderSync = false;
+    setzenFehler = null;
+    bilderSyncFehler = null;
+    befehle.length = 0;
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+  });
+
+  const zeige = async () => {
+    await act(async () => root.render(<SyncAbschnitt />));
+  };
+  const bilderSchalter = () =>
+    [...ziel.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((b) =>
+      b.textContent?.includes("Mitsyncen"),
+    ) ?? null;
+
+  it("is off by default and toggles on and off through the shell", async () => {
+    await zeige();
+    expect(ziel.textContent).toContain("Feedback-Screenshots mitsyncen");
+    expect(bilderSchalter()?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => bilderSchalter()!.click());
+    expect(befehle).toContain("feedback_bilder_sync_setzen");
+    expect(bilderSync).toBe(true);
+    expect(bilderSchalter()?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => bilderSchalter()!.click());
+    expect(bilderSync).toBe(false);
+    expect(bilderSchalter()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows an error and keeps the stored state when toggling fails", async () => {
+    bilderSyncFehler = ".gitignore nicht schreibbar";
+    await zeige();
+    await act(async () => bilderSchalter()!.click());
+    expect(ziel.textContent).toContain(".gitignore nicht schreibbar");
+    expect(bilderSchalter()?.getAttribute("aria-checked")).toBe("false");
   });
 });
 

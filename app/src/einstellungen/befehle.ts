@@ -154,6 +154,16 @@ export function feedbackListe(): Promise<FeedbackEintrag[]> {
   return invoke<FeedbackEintrag[]>("feedback_liste");
 }
 
+/** Opt-in switch (default off): sync compressed feedback screenshots in the private vault repo. */
+export function feedbackBilderSyncAn(): Promise<boolean> {
+  return invoke<boolean>("feedback_bilder_sync_an");
+}
+
+/** Sets the opt-in switch, updates `.gitignore`, and returns the stored state. */
+export function feedbackBilderSyncSetzen(an: boolean): Promise<boolean> {
+  return invoke<boolean>("feedback_bilder_sync_setzen", { an });
+}
+
 /** False in a test build (debug build, own data folder, self-test): no update channel there. */
 export function updateKanal(): Promise<boolean> {
   return invoke<boolean>("update_kanal");
