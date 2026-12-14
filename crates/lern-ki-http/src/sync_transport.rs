@@ -207,6 +207,17 @@ fn endpoint_parsen(raw: &str) -> Result<(String, String, String), SyncTransportF
     let host_name = url
         .host_str()
         .ok_or_else(|| SyncTransportFehler::Konfiguration("Endpoint hat keinen Host.".into()))?;
+    let ist_loopback = host_name.eq_ignore_ascii_case("localhost")
+        || host_name
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if schema == "http" && !ist_loopback {
+        return Err(SyncTransportFehler::Konfiguration(
+            "Für entfernte Sync-Server ist https:// Pflicht (http:// ist nur lokal für 127.0.0.1/localhost erlaubt).".into(),
+        ));
+    }
     let host_header = match url.port() {
         Some(port) => format!("{host_name}:{port}"),
         None => host_name.to_string(),
@@ -1548,5 +1559,29 @@ mod tests {
         let verschachtelt =
             aussen.block_on(async { block_on(async { Ok::<_, SyncTransportFehler>("ok") }) });
         assert_eq!(verschachtelt.unwrap(), "ok");
+    }
+
+    #[test]
+    fn endpoint_erzwingt_https_ausserhalb_von_loopback() {
+        assert!(endpoint_parsen("https://dav.example.com/files").is_ok());
+        assert!(endpoint_parsen("http://127.0.0.1:8080/dav").is_ok());
+        assert!(endpoint_parsen("http://localhost:9000").is_ok());
+        assert!(endpoint_parsen("http://[::1]:8080/dav").is_ok());
+        for schlecht in [
+            "http://remote.example",
+            "http://dav.example.com/files",
+            "http://localhost.evil.example/dav",
+            "http://192.168.1.10:8080/dav",
+            "http://0.0.0.0:8080/dav",
+            "ftp://dav.example.com/files",
+        ] {
+            assert!(
+                matches!(
+                    endpoint_parsen(schlecht),
+                    Err(SyncTransportFehler::Konfiguration(_))
+                ),
+                "endpoint {schlecht:?} must be rejected"
+            );
+        }
     }
 }
