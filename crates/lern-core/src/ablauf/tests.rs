@@ -2373,3 +2373,26 @@ fn three_clean_steps_release_the_check() {
     s.versuch("richtig", None).unwrap();
     assert_eq!(checks(&aktuell(&s)), ['E']);
 }
+
+#[test]
+fn escape_or_abort_after_opening_hidden_explanation_keeps_nochmal_grade() {
+    // s-periode has verdeckt_ab=C: opening its explanation reveals the answer.
+    let mut s = beispiel(Stufe::C);
+    bis(&mut s, 2);
+    s.versuch("falsch", None).unwrap();
+    s.erklaerung().unwrap();
+    s.ueberspringen().unwrap();
+    assert!(
+        !arten(&s).contains(&"verlassen".to_string()),
+        "verlassen must not erase the grade once the hidden explanation was shown"
+    );
+    assert_eq!(s.note("s-periode"), Some(Note::Nochmal));
+
+    let mut s = beispiel(Stufe::C);
+    bis(&mut s, 2);
+    s.weiss_nicht().unwrap();
+    s.erklaerung().unwrap();
+    s.abbruch().unwrap();
+    assert!(!arten(&s).contains(&"verlassen".to_string()));
+    assert_eq!(s.note("s-periode"), Some(Note::Nochmal));
+}

@@ -62,6 +62,10 @@ export class FreiSteuerung {
   private lauscher = new Set<() => void>();
   /** Counts the questions: one cut off by the next leaves the state to that one. */
   private lauf = 0;
+  /** Monotonic counter so stale stand() responses never overwrite newer state. */
+  private ladeNr = 0;
+  /** Incremented whenever the active chat changes (leeren/oeffnen). */
+  private chatNr = 0;
   /** Running BG2 background preparation IDs in start order. */
   private hintergrundLaeufe = new Set<string>();
   private leseUhr: ReturnType<typeof setTimeout> | undefined;
@@ -88,10 +92,12 @@ export class FreiSteuerung {
   };
 
   async lade(): Promise<void> {
+    const nr = ++this.ladeNr;
     try {
-      this.setze({ stand: await this.api.stand() });
+      const stand = await this.api.stand();
+      if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
-      this.setze({ stand: grau(text(e)) });
+      if (nr === this.ladeNr) this.setze({ stand: grau(text(e)) });
     }
   }
 
@@ -156,6 +162,7 @@ export class FreiSteuerung {
       }
       antwort = a.text;
       const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
+      this.ladeNr++;
       this.setze({
         frage: null,
         live: null,
@@ -206,9 +213,11 @@ export class FreiSteuerung {
    */
   private async hintergrund(frage: string, ansage: string, kontext: FreiKontext): Promise<boolean> {
     const id = neueId();
+    const meinChat = this.chatNr;
     const dazu = (f: string, antwort: string) =>
       this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage: f, antwort }] };
     this.hintergrundLaeufe.add(id);
+    this.ladeNr++;
     this.setze({ hintergrund: id, stand: dazu(frage, ansage), zeile: null, meldung: null });
     halten.hintergrund(id);
     try {
@@ -219,10 +228,10 @@ export class FreiSteuerung {
       const fertigFrage = frage.startsWith("Fertig: ") ? frage : `Fertig: ${frage}`;
       const letzte = this.z.stand?.verlauf.at(-1);
       const schonDa = letzte?.frage === fertigFrage && letzte?.antwort === a.text;
+      const gleicherChat = this.chatNr === meinChat;
       this.setze({
         hintergrund: this.naechsterHintergrund(),
-        stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text),
-        karten: a.karten,
+        ...(gleicherChat ? { stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text), karten: a.karten } : {}),
         vorhaben: [...this.z.vorhaben, ...a.vorhaben],
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
         hinweis: !a.abgelehnt,
@@ -262,6 +271,7 @@ export class FreiSteuerung {
     if (this.laeuft()) return;
     try {
       await this.api.leeren();
+      this.chatNr++;
     } catch (e) {
       this.setze({ zeile: text(e) });
       return;
@@ -274,6 +284,7 @@ export class FreiSteuerung {
     if (this.laeuft()) return false;
     try {
       await this.api.oeffnen(id);
+      this.chatNr++;
     } catch (e) {
       this.setze({ zeile: text(e) });
       return false;

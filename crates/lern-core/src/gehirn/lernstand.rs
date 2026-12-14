@@ -1334,15 +1334,8 @@ impl<'a> Zuordnung<'a> {
                     let Some(tag) = tag(e) else {
                         continue;
                     };
-                    let (wert, was) = match text(e, "ergebnis") {
-                        Some("gekonnt") => (WERT_EINSTUFUNG_GEKONNT, "gekonnt"),
-                        Some("unsicher") => (WERT_EINSTUFUNG_UNSICHER, "unsicher"),
-                        Some("fehlt") => (WERT_EINSTUFUNG_FEHLT, "fehlt"),
-                        _ => match e.get("richtig").and_then(Value::as_bool) {
-                            Some(true) => (WERT_EINSTUFUNG_GEKONNT, "gekonnt"),
-                            Some(false) => (WERT_EINSTUFUNG_FEHLT, "fehlt"),
-                            None => continue,
-                        },
+                    let Some((wert, was, _)) = vb_messung_wert(e) else {
+                        continue;
                     };
                     let mut ziele = Ziele::new();
                     if let Some(ids) = e.get("knoten").and_then(Value::as_array) {
@@ -1922,6 +1915,20 @@ fn tutor_beleg_zurueck(events: &[Event]) -> BTreeSet<&str> {
         .collect()
 }
 
+/// Consistent evaluation of a `vb_messung` event (`ergebnis` takes precedence over `richtig`).
+pub(crate) fn vb_messung_wert(e: &Event) -> Option<(f64, &'static str, bool)> {
+    match text(e, "ergebnis") {
+        Some("gekonnt") => Some((WERT_EINSTUFUNG_GEKONNT, "gekonnt", true)),
+        Some("unsicher") => Some((WERT_EINSTUFUNG_UNSICHER, "unsicher", false)),
+        Some("fehlt") => Some((WERT_EINSTUFUNG_FEHLT, "fehlt", false)),
+        _ => match e.get("richtig").and_then(Value::as_bool) {
+            Some(true) => Some((WERT_EINSTUFUNG_GEKONNT, "gekonnt", true)),
+            Some(false) => Some((WERT_EINSTUFUNG_FEHLT, "fehlt", false)),
+            None => None,
+        },
+    }
+}
+
 fn tutor_beleg_wert(e: &Event) -> Option<(bool, f64)> {
     let ergebnis = text(e, "ergebnis")?;
     let basis = match ergebnis {
@@ -2021,7 +2028,7 @@ pub(crate) fn allein_zeiten(
                 }
             }
             Some("vb_messung") => {
-                if e.get("richtig").and_then(Value::as_bool) == Some(true) {
+                if vb_messung_wert(e).is_some_and(|(_, _, allein)| allein) {
                     if let Some(ts) = zeit_von(e) {
                         out.push(ts);
                     }

@@ -485,7 +485,7 @@ describe("a guided session", () => {
       else await s.oeffne("S2");
       const vorher = s.zustand().ansicht;
       stueck("Was zieht ");
-      expect(s.zustand().live).toBe("");
+      expect(s.zustand().live).toBeNull();
       antworte();
       await zug;
       expect(s.zustand().ansicht).toBe(vorher);
@@ -793,5 +793,37 @@ describe("the result of a session", () => {
     expect(h).not.toContain("schreiben lassen");
     expect(h).toContain("etwa 3 Minuten mehr Wiederholung");
     expect(h).toContain("die Kernaussage schreibst du dort selbst");
+  });
+
+  it("switching sessions clears live immediately and lets S2 run while S1 finishes in the background", async () => {
+    const f = fake(stand(), ansicht());
+    f.api.laden = async (id) => ansicht({ id });
+    const resolveMap: Record<string, () => void> = {};
+    f.api.zug = (id, _art, stueck) =>
+      new Promise((ok) => {
+        stueck(`Antwort ${id}`);
+        resolveMap[id] = () => ok({ antwort: antwort({ text: `Fertig ${id}` }), ansicht: ansicht({ id }) });
+      });
+    const s = new GefuehrtSteuerung(f.api);
+    await s.lade();
+    await s.oeffne("S1");
+    const z1 = s.hole("weiter");
+    expect(s.laeuft()).toBe(true);
+
+    await s.oeffne("S2");
+    expect(s.laeuft()).toBe(false);
+    expect(s.zustand().live).toBeNull();
+
+    const z2 = s.hole("weiter");
+    expect(s.zustand().live).toBe("Antwort S2");
+    resolveMap.S1();
+    await z1;
+    // S1 finishing must not wipe S2's running stream.
+    expect(s.zustand().ansicht?.id).toBe("S2");
+    expect(s.zustand().live).toBe("Antwort S2");
+
+    resolveMap.S2();
+    await z2;
+    expect(s.zustand().live).toBeNull();
   });
 });

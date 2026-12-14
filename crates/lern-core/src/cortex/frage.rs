@@ -156,7 +156,12 @@ pub fn frage(
 
     let grenze = jetzt - Duration::days(KURZZEIT_TAGE);
     let obergrenze = jetzt + Duration::minutes(5);
-    let ereignisse = crate::log::read_shared(&vault.path(protokoll::ORDNER))?;
+    let ereignisse = crate::zuruecksetzen::lesen(
+        vault,
+        protokoll::ORDNER,
+        crate::zuruecksetzen::Sicht::Lernstand,
+    )?;
+    let ctx = crate::gehirn::lernstand::WbKontext::aus(&ereignisse.events);
 
     // Track board -> (topic, ablauf, title) and question -> (topic, text) in one pass.
     let mut brett_info: HashMap<String, (Option<String>, String, String)> = HashMap::new();
@@ -196,7 +201,7 @@ pub fn frage(
                 .unwrap_or_default()
         };
         let passt_zu_thema = || {
-            str_feld(e, "thema") == Some(thema_str.as_str())
+            ctx.thema(e) == Some(thema_id)
                 || brett.is_some_and(|b| {
                     brett_info
                         .get(b)
@@ -207,7 +212,7 @@ pub fn frage(
         match art {
             "wb_plan" => {
                 let Some(b) = brett else { continue };
-                let t = str_feld(e, "thema").map(str::to_string);
+                let t = ctx.thema(e).map(|id| id.to_string());
                 let ablauf = str_feld(e, "ablauf").unwrap_or("lektion").to_string();
                 let plan_titel = str_feld(e, "titel").unwrap_or(&titel).to_string();
                 let passt = t.as_deref() == Some(thema_str.as_str());
@@ -225,7 +230,7 @@ pub fn frage(
                 let Some(fid) = str_feld(e, "frage") else {
                     continue;
                 };
-                let t = str_feld(e, "thema").map(str::to_string).or_else(|| {
+                let t = ctx.thema(e).map(|id| id.to_string()).or_else(|| {
                     brett.and_then(|b| brett_info.get(b).and_then(|info| info.0.clone()))
                 });
                 let ftext = str_feld(e, "text")
@@ -335,9 +340,9 @@ pub fn frage(
                 let Some(fid) = str_feld(e, "frage") else {
                     continue;
                 };
-                let eigen = str_feld(e, "thema");
+                let eigen = ctx.thema(e);
                 let info = frage_info.get(fid);
-                let passt = eigen == Some(thema_str.as_str())
+                let passt = eigen == Some(thema_id)
                     || info.is_some_and(|(t, _)| t.as_deref() == Some(thema_str.as_str()));
                 if !passt || !frisch {
                     continue;
@@ -364,8 +369,10 @@ pub fn frage(
                 if str_feld(e, "thema") != Some(thema_str.as_str()) || !frisch {
                     continue;
                 }
+                let Some((_, _, richtig)) = crate::gehirn::lernstand::vb_messung_wert(e) else {
+                    continue;
+                };
                 let vorb = str_feld(e, "vorbereitung").unwrap_or_default().to_string();
-                let richtig = e.get("richtig").and_then(Value::as_bool).unwrap_or(false);
                 let text = kuerze(
                     str_feld(e, "text").unwrap_or("Vorwissen-Check"),
                     MAX_LABEL_ZEICHEN,
@@ -710,5 +717,52 @@ mod tests {
             "stale vb_messung must not block kuerzen_streichen: {:?}",
             res.kuerzen_streichen
         );
+    }
+
+    #[test]
+    fn wb_thema_override_and_vb_messung_ergebnis_stay_consistent_in_cortex_frage() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+        let fach_id = Id::new();
+        let t1 = Id::new();
+        let t2 = Id::new();
+        let f = Document::new(fach_id, "fach", "T3");
+        frontmatter::write(&v.path("faecher/t3/fach.md"), &f).unwrap();
+        for (id, name, slug) in [(t1, "Alt", "alt"), (t2, "Neu", "neu")] {
+            let mut d = Document::new(id, "thema", name);
+            d.set("fach", fach_id.to_string());
+            frontmatter::write(&v.path(&format!("faecher/t3/themen/{slug}.md")), &d).unwrap();
+        }
+        let log = |e: Value| {
+            crate::log::append(
+                &v.path(protokoll::ORDNER),
+                "pc",
+                e.as_object().unwrap().clone(),
+            )
+            .unwrap();
+        };
+        let plan = Id::new().to_string();
+        let brett = Id::new().to_string();
+        log(
+            json!({"art":"wb_plan","brett":brett,"plan":plan,"ablauf":"uebung","thema":t1.to_string(),"t":"2026-12-08T10:00:00+01:00"}),
+        );
+        log(
+            json!({"art":"wb_ansatz","brett":brett,"plan":plan,"schritt":0,"urteil":"allein","hilfe":0,"thema":t1.to_string(),"t":"2026-12-08T10:05:00+01:00"}),
+        );
+        log(
+            json!({"art":"wb_thema","plan":plan,"thema":t2.to_string(),"t":"2026-12-08T10:10:00+01:00"}),
+        );
+        log(
+            json!({"art":"vb_messung","vorbereitung":"V1","thema":t2.to_string(),"frage":"f1","text":"Ohm","ergebnis":"gekonnt","t":"2026-12-08T10:15:00+01:00"}),
+        );
+
+        let alt = frage(&v, "Alt", None, jetzt).unwrap();
+        assert!(alt.kurzzeit.gerade_geuebt.is_empty());
+        let neu = frage(&v, "Neu", None, jetzt).unwrap();
+        assert!(!neu.kurzzeit.gerade_geuebt.is_empty());
+        assert_eq!(neu.kurzzeit.nachgeprueft_sitzt, vec!["Ohm"]);
+        assert!(neu.kurzzeit.nachgeprueft_fehlt.is_empty());
     }
 }
