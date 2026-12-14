@@ -18,6 +18,32 @@ pub async fn feedback_liste(state: State<'_, AppState>) -> Result<Vec<FeedbackEi
     feedback_liste_von(&state)
 }
 
+pub fn feedback_bilder_sync_an_von(state: &AppState) -> Result<bool, String> {
+    let vault = aktueller_vault(state)?;
+    Ok(feedback::bilder_sync_an(&vault))
+}
+
+pub fn feedback_bilder_sync_setzen_von(state: &AppState, an: bool) -> Result<bool, String> {
+    let vault = aktueller_vault(state)?;
+    feedback::bilder_sync_setzen(&vault, an)
+        .map_err(|e| format!("Die Einstellung konnte nicht gespeichert werden: {e}"))?;
+    Ok(feedback::bilder_sync_an(&vault))
+}
+
+/// Opt-in switch (default off): sync compressed feedback screenshots in the private vault repo.
+#[tauri::command]
+pub async fn feedback_bilder_sync_an(state: State<'_, AppState>) -> Result<bool, String> {
+    feedback_bilder_sync_an_von(&state)
+}
+
+#[tauri::command]
+pub async fn feedback_bilder_sync_setzen(
+    state: State<'_, AppState>,
+    an: bool,
+) -> Result<bool, String> {
+    feedback_bilder_sync_setzen_von(&state, an)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,5 +80,25 @@ mod tests {
         assert_eq!(liste.len(), 1);
         assert_eq!(liste[0].titel, "Schrift zu klein");
         assert_eq!(liste[0].status, FeedbackStatus::Neu);
+    }
+
+    #[test]
+    fn feedback_bilder_sync_defaults_to_off_and_updates_gitignore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let _vault = Vault::init(tmp.path()).unwrap();
+        let state = AppState::default();
+        open_vault(&state, tmp.path()).unwrap();
+
+        assert!(!feedback_bilder_sync_an_von(&state).unwrap());
+        assert!(feedback_bilder_sync_setzen_von(&state, true).unwrap());
+        assert!(feedback_bilder_sync_an_von(&state).unwrap());
+        let gi = std::fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert!(gi.contains(feedback::BILDER_ROH_IGNORE));
+        assert!(!gi.lines().any(|l| l.trim() == feedback::BILDER_IGNORE));
+
+        assert!(!feedback_bilder_sync_setzen_von(&state, false).unwrap());
+        assert!(!feedback_bilder_sync_an_von(&state).unwrap());
+        let gi_aus = std::fs::read_to_string(tmp.path().join(".gitignore")).unwrap();
+        assert!(gi_aus.lines().any(|l| l.trim() == feedback::BILDER_IGNORE));
     }
 }
