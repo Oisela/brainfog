@@ -802,7 +802,8 @@
       try {
         b.fn(t);
       } catch (e) {
-        bilder.splice(bilder.indexOf(b), 1);
+        var idx = bilder.indexOf(b);
+        if (idx >= 0) bilder.splice(idx, 1);
         if (!angehalten) melde(e);
       }
     });
@@ -1084,6 +1085,7 @@
     throw new Error("Befehle: schritt, zeige, regler, weg.");
   }
 
+  var probeKette = Promise.resolve();
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent) return;
     var d = e.data;
@@ -1103,11 +1105,18 @@
         sende({ typ: "befehl_fehler", nr: d.nr, grund: String((err && err.message) || err).slice(0, 1000) });
       }
     } else if (d.typ === "probe" && typeof d.nr === "number") {
-      // After the fonts, so the probe measures what der Nutzer will see.
+      // After the fonts, so the probe measures what der Nutzer will see; serialized so two probes never overlap.
+      var nr = d.nr;
+      var zeichen = Array.isArray(d.zeichen) ? d.zeichen.slice(0, MAX_LISTE) : [];
       var fertig = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-      fertig.then(function () {
-        probe(d.nr, Array.isArray(d.zeichen) ? d.zeichen.slice(0, MAX_LISTE) : []);
-      });
+      probeKette = probeKette
+        .then(function () {
+          return fertig;
+        })
+        .then(function () {
+          probe(nr, zeichen);
+        })
+        .catch(function () {});
     }
   });
 

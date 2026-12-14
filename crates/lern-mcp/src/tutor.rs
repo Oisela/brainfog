@@ -1036,7 +1036,7 @@ impl TutorKasten {
                 s("ansatz"),
                 &wunsch,
             ),
-            _ => {
+            "tutor_sitzung_eintragen" => {
                 let eintrag = Eintrag {
                     thema: s("thema").unwrap_or_default().to_string(),
                     knoten: texte("knoten"),
@@ -1047,6 +1047,7 @@ impl TutorKasten {
                 };
                 w.tutor_sitzung_eintragen(&eintrag, &wunsch)
             }
+            _ => Err(format!("Fehler: unbekanntes Werkzeug `{name}`.")),
         }
     }
 

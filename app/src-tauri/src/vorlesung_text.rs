@@ -41,8 +41,14 @@ struct Lauf {
 }
 
 #[derive(Default)]
+struct TextSlot {
+    lauf: Option<Lauf>,
+    startet: bool,
+}
+
+#[derive(Default)]
 pub struct TextState {
-    lauf: Mutex<Option<Lauf>>,
+    slot: Mutex<TextSlot>,
 }
 
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -166,9 +172,20 @@ pub async fn vorlesung_text_start(
 ) -> Result<TextStand, String> {
     let vault = aktueller_vault(&app_state)?;
     let id: Id = id.parse().map_err(|_| "Keine gültige ID.".to_string())?;
-    if sperre(&state.lauf).as_ref().is_some_and(Lauf::laeuft) {
-        return Err(LAEUFT.into());
+    {
+        let mut slot = sperre(&state.slot);
+        if slot.startet || slot.lauf.as_ref().is_some_and(Lauf::laeuft) {
+            return Err(LAEUFT.into());
+        }
+        slot.startet = true;
     }
+    struct StartWaechter<'a>(&'a Mutex<TextSlot>);
+    impl Drop for StartWaechter<'_> {
+        fn drop(&mut self) {
+            sperre(self.0).startet = false;
+        }
+    }
+    let _waechter = StartWaechter(&state.slot);
     let (_, v) = vorlesung::finden(&vault, id)
         .map_err(|e| e.to_string())?
         .ok_or("Diese Vorlesung gibt es nicht.")?;
@@ -256,7 +273,11 @@ pub async fn vorlesung_text_start(
         aufgabe,
     };
     let stand = lauf.stand();
-    *sperre(&state.lauf) = Some(lauf);
+    {
+        let mut slot = sperre(&state.slot);
+        slot.lauf = Some(lauf);
+        slot.startet = false;
+    }
     Ok(stand)
 }
 
@@ -374,15 +395,15 @@ pub async fn vorlesung_aus_datei(
 
 #[tauri::command]
 pub fn vorlesung_text_stand(state: State<'_, TextState>) -> Option<TextStand> {
-    sperre(&state.lauf).as_ref().map(Lauf::stand)
+    sperre(&state.slot).lauf.as_ref().map(Lauf::stand)
 }
 
 /// Stops the run. What is written stays, the device goes on there next time; a Scribe request is
 /// dropped and costs nothing.
 #[tauri::command]
 pub fn vorlesung_text_abbrechen(state: State<'_, TextState>) -> Option<TextStand> {
-    let lauf = sperre(&state.lauf);
-    let l = lauf.as_ref()?;
+    let slot = sperre(&state.slot);
+    let l = slot.lauf.as_ref()?;
     l.abbruch.store(true, Ordering::Relaxed);
     #[cfg(feature = "sprache")]
     if let Some(a) = &l.aufgabe {
@@ -395,9 +416,9 @@ pub fn vorlesung_text_abbrechen(state: State<'_, TextState>) -> Option<TextStand
 /// Takes a finished run off the status bar.
 #[tauri::command]
 pub fn vorlesung_text_quittieren(state: State<'_, TextState>) {
-    let mut lauf = sperre(&state.lauf);
-    if lauf.as_ref().is_some_and(|l| !l.laeuft()) {
-        *lauf = None;
+    let mut slot = sperre(&state.slot);
+    if slot.lauf.as_ref().is_some_and(|l| !l.laeuft()) {
+        slot.lauf = None;
     }
 }
 
@@ -418,7 +439,8 @@ pub fn vorlesung_text_offen(
 ) -> Result<Vec<TextOffen>, String> {
     let vault = aktueller_vault(&app_state)?;
     let ordner = ordner(&app)?;
-    let laeuft = sperre(&state.lauf)
+    let laeuft = sperre(&state.slot)
+        .lauf
         .as_ref()
         .filter(|l| l.laeuft())
         .map(|l| l.id);

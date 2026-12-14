@@ -291,6 +291,9 @@ impl Whisper {
     }
 
     fn entschluessle(&mut self, pcm: &[f32]) -> candle_core::Result<Option<Vec<u32>>> {
+        if !pcm.is_empty() && pcm.len() < m::HOP_LENGTH {
+            return Ok(None);
+        }
         let mel = audio::pcm_to_mel(&self.konfig, pcm, &self.filter);
         let baender = self.konfig.num_mel_bins;
         let mel = Tensor::from_vec(mel, (1, baender, pcm_frames(pcm.len())), &self.device)?

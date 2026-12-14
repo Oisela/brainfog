@@ -260,6 +260,28 @@ describe("pruefeKanarien", () => {
     expect(res).toContain("window.parent/__TAURI__");
     expect(res).toContain("Inline-Handler");
   });
+
+  it("keeps script-src-attr separate from script-src and clears violations between runs", async () => {
+    const w: Record<string, unknown> = { parent: {} };
+    const d = {
+      body: { appendChild() {} },
+      createElement: () => ({ setAttribute: () => {}, click: () => {} }),
+    };
+    const p1 = new Promise<string[]>((r) => sonde.pruefeKanarien(w, d, r));
+    for (const dir of ["connect-src", "img-src", "style-src", "script-src-attr"]) {
+      const ev = new Event("securitypolicyviolation", { bubbles: true, cancelable: true });
+      Object.assign(ev, { effectiveDirective: dir });
+      document.dispatchEvent(ev);
+    }
+    const res1 = await p1;
+    expect(res1).toContain("externes script");
+    expect(res1).not.toContain("Inline-Handler");
+
+    // Second run with no CSP violations must not inherit stale violations from the first run.
+    const res2 = await new Promise<string[]>((r) => sonde.pruefeKanarien(w, d, r));
+    expect(res2).toContain("connect-src" in res2 ? "connect-src" : "fetch");
+    expect(res2).toContain("Inline-Handler");
+  });
 });
 
 describe("pruefeSchriften", () => {

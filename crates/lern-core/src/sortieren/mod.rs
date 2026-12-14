@@ -529,6 +529,7 @@ pub fn anwenden(
     plan: &Sortierplan,
     auswahl: Option<&[usize]>,
 ) -> Result<AnwendenErgebnis> {
+    let _sperre = crate::bruecke::sperre_nehmen(v)?;
     let indizes: Vec<usize> = match auswahl {
         Some(list) => list.to_vec(),
         None => (0..plan.eintraege.len()).collect(),
@@ -678,6 +679,7 @@ pub fn anwenden(
 /// Undoes all moves of `lauf_id` in reverse order and removes only newly created folders that
 /// are completely empty again. Never overwrites existing files.
 pub fn rueckgaengig(v: &Vault, vault: Id, lauf_id: &str) -> Result<RueckgaengigErgebnis> {
+    let _sperre = crate::bruecke::sperre_nehmen(v)?;
     let wurzel = dateien::wurzel(v, vault)?;
     let log = dateien::ereignisse(v)?;
 

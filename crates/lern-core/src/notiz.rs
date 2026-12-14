@@ -62,6 +62,27 @@ pub fn stand_ohne_notiz() -> String {
 /// the text of one would end up in an orphaned note.
 pub(crate) static SCHREIBEN: Mutex<()> = Mutex::new(());
 
+/// Holds both the in-process mutex and the cross-process vault lock file for notes.
+/// Field order matters: `_datei` drops (unlocks flock) before `_mutex` releases.
+pub(crate) struct NotizSperre {
+    _datei: crate::bruecke::SchreibSperre,
+    _mutex: std::sync::MutexGuard<'static, ()>,
+}
+
+/// Serializes note writes across threads in this process and across processes (app + `lern-mcp`).
+pub(crate) fn sperre(vault: &Vault) -> Result<NotizSperre> {
+    let mutex = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join("notizen.lock");
+    let datei = crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)?;
+    Ok(NotizSperre {
+        _datei: datei,
+        _mutex: mutex,
+    })
+}
+
 /// The note of `thema`, or `None` if it has none yet. Fails if there is no such topic.
 pub fn notiz_lesen(vault: &Vault, thema: Id) -> Result<Option<ThemaNotiz>> {
     thema_titel(vault, thema)?;
@@ -89,7 +110,7 @@ pub fn notiz_schreiben(
     let text = text.replace("\r\n", "\n");
     // Writes are atomic, so a panic in another write leaves nothing half-done; a poisoned
     // lock is safe to take over.
-    let _guard = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = sperre(vault)?;
     let mut gefunden = match finde(vault, thema)? {
         Some(g) => g,
         None if text.trim().is_empty() => return Ok(NotizGeschrieben::Ok(None)),

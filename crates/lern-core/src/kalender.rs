@@ -363,9 +363,12 @@ fn im_muster(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
                 let versatz = (7 + d.weekday().num_days_from_monday()
                     - r.wochenstart.num_days_from_monday())
                     % 7;
-                d - Duration::days(i64::from(versatz))
+                d.checked_sub_signed(Duration::days(i64::from(versatz)))
             };
-            (woche(c) - woche(erster)).num_days() / 7 % r.intervall == 0
+            let (Some(wc), Some(we)) = (woche(c), woche(erster)) else {
+                return false;
+            };
+            (wc - we).num_days() / 7 % r.intervall == 0
                 && if r.tage.is_empty() {
                     c.weekday() == erster.weekday()
                 } else {
@@ -399,14 +402,23 @@ fn findet_statt(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
     let Some(anzahl) = r.anzahl else {
         return true;
     };
-    let tage = (c - erster).num_days();
-    if tage > MAX_TAGE_ZAEHLEN {
+    if anzahl == 0 {
         return false;
     }
+    let tage = (c - erster).num_days();
+    if !(0..=MAX_TAGE_ZAEHLEN).contains(&tage) {
+        return false;
+    }
+    let grenze = anzahl as usize;
     let bis_hier = (0..=tage)
-        .filter(|n| im_muster(r, erster, erster + Duration::days(*n)))
+        .filter(|&n| {
+            erster
+                .checked_add_signed(Duration::days(n))
+                .is_some_and(|d| im_muster(r, erster, d))
+        })
+        .take(grenze.saturating_add(1))
         .count();
-    bis_hier <= anzahl as usize
+    bis_hier <= grenze
 }
 
 /// The appointments of the day of `jetzt`: whole days first, then by time.
@@ -442,7 +454,9 @@ pub fn termine_am(ics: &str, jetzt: DateTime<FixedOffset>) -> Vec<KalenderTermin
         let rueckblick =
             (laenge + Duration::seconds(i64::from(uhrzeit.num_seconds_from_midnight()))).num_days();
         for zurueck in 0..=rueckblick {
-            let c = heute - Duration::days(zurueck);
+            let Some(c) = heute.checked_sub_signed(Duration::days(zurueck)) else {
+                break;
+            };
             let gilt = match &e.regel {
                 _ if e.aus.contains(&c) => false,
                 _ if e.ersetzt.is_none() && ersetzt.contains(&(e.uid.as_str(), c)) => false,
@@ -453,7 +467,9 @@ pub fn termine_am(ics: &str, jetzt: DateTime<FixedOffset>) -> Vec<KalenderTermin
                 continue;
             }
             let beginn = c.and_time(uhrzeit);
-            let ende = beginn + laenge;
+            let Some(ende) = beginn.checked_add_signed(laenge) else {
+                continue;
+            };
             let endet_davor =
                 ende.date() == heute && ende.time() == NaiveTime::MIN && !laenge.is_zero();
             if beginn.date() > heute || ende.date() < heute || endet_davor {
@@ -699,5 +715,27 @@ mod tests {
         assert_eq!(dauer("-PT5M"), None);
         assert_eq!(dauer("PT"), Some(Duration::zero()));
         assert_eq!(dauer("Px"), None);
+    }
+
+    #[test]
+    fn extreme_dates_and_old_count_do_not_panic_or_hang() {
+        let min_dt = NaiveDate::MIN
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_local_timezone(FixedOffset::east_opt(0).unwrap())
+            .unwrap();
+        let max_dt = NaiveDate::MAX
+            .and_hms_opt(23, 0, 0)
+            .unwrap()
+            .and_local_timezone(FixedOffset::east_opt(0).unwrap())
+            .unwrap();
+        let lang = ics(&["UID:m\nSUMMARY:Lang\nDTSTART:20261102T100000\nDURATION:P10D"]);
+        assert!(termine_am(&lang, min_dt).is_empty());
+        assert!(termine_am(&lang, max_dt).is_empty());
+
+        let alt = ics(&[
+            "UID:c\nSUMMARY:Alt\nDTSTART:19800101T100000\nDURATION:P300D\nRRULE:FREQ=DAILY;COUNT=2",
+        ]);
+        assert!(termine_am(&alt, um(MONTAG)).is_empty());
     }
 }

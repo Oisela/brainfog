@@ -101,6 +101,8 @@ fn mit_stand<T>(
 ) -> Result<(T, Option<String>)> {
     pruefe_repo(vault_root)?;
     let git = Git(vault_root);
+    // Clean up an orphaned restore ref left by a previous crash before `bundle --all`.
+    let _ = git.ok(&["update-ref", "-d", wiederherstellen::QUELLE_REF]);
     let head = git.rev("HEAD")?;
     let (stand, ohne_stand) = match git.stand_mit_aenderungen(&head, &[]) {
         Ok(stand) => (stand, None),

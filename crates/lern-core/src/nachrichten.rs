@@ -148,10 +148,34 @@ fn inhalt(vault: &Vault) -> Inhalt {
     read_json_object(&vault.root().join(DATEI))
 }
 
+/// Holds both the in-process mutex and the cross-process vault lock file for news state.
+/// Field order matters: `_datei` drops (unlocks flock) before `_mutex` releases.
+struct NachrichtenSperre {
+    _datei: crate::bruecke::SchreibSperre,
+    _mutex: std::sync::MutexGuard<'static, ()>,
+}
+
+fn sperre(vault: &Vault) -> Result<NachrichtenSperre> {
+    let mutex = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join("nachrichten.lock");
+    let datei = crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)?;
+    Ok(NachrichtenSperre {
+        _datei: datei,
+        _mutex: mutex,
+    })
+}
+
 /// Changes the file. Other keys of a readable file stay, an unreadable one is replaced, and what
 /// changes nothing writes nothing, so it leaves no change for the next sync.
 fn aendere(vault: &Vault, wie: impl FnOnce(&mut Inhalt) -> Result<()>) -> Result<()> {
-    let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _sperre = sperre(vault)?;
+    aendere_gesperrt(vault, wie)
+}
+
+fn aendere_gesperrt(vault: &Vault, wie: impl FnOnce(&mut Inhalt) -> Result<()>) -> Result<()> {
     let vorher = inhalt(vault);
     let mut info = vorher.clone();
     wie(&mut info)?;
@@ -242,7 +266,8 @@ pub fn quelle_pruefen(
 /// The learner's yes or no. Either way the offer is answered and stays away. Switching off also
 /// deletes the entries: what is off leaves nothing behind.
 pub fn an_setzen(vault: &Vault, an: bool) -> Result<()> {
-    aendere(vault, |info| {
+    let _sperre = sperre(vault)?;
+    aendere_gesperrt(vault, |info| {
         info.insert(FELD_AN.into(), Value::Bool(an));
         info.insert(FELD_ANGEBOT.into(), Value::Bool(true));
         Ok(())
@@ -301,7 +326,8 @@ pub fn quelle_hinzufuegen(vault: &Vault, name: &str, adresse: &str, thema: &str)
 
 /// Removes a source and what is known from it.
 pub fn quelle_entfernen(vault: &Vault, adresse: &str) -> Result<()> {
-    aendere(vault, |info| {
+    let _sperre = sperre(vault)?;
+    aendere_gesperrt(vault, |info| {
         let quellen: Vec<Quelle> = quellen_von(info)
             .into_iter()
             .filter(|q| q.adresse != adresse)
@@ -351,6 +377,11 @@ pub fn merken(
     jetzt: DateTime<FixedOffset>,
     antwort: Option<&[u8]>,
 ) -> Result<()> {
+    // Parse the feed outside the lock so concurrent callers do not wait on XML/Atom parsing.
+    let gelesen = antwort
+        .filter(|b| b.len() <= MAX_ANTWORT_BYTES)
+        .and_then(lies);
+    let _sperre = sperre(vault)?;
     let info = inhalt(vault);
     let quellen = quellen_von(&info);
     if !ist_an(&info) || !quellen.iter().any(|q| q.adresse == quelle.adresse) {
@@ -361,9 +392,6 @@ pub fn merken(
         .retain(|adresse, _| quellen.iter().any(|q| q.adresse == *adresse));
     let s = z.quellen.entry(quelle.adresse.clone()).or_default();
     s.versuch = Some(jetzt.to_rfc3339());
-    let gelesen = antwort
-        .filter(|b| b.len() <= MAX_ANTWORT_BYTES)
-        .and_then(lies);
     if let Some(mut eintraege) = gelesen {
         // Newest first before cutting: not every feed sorts itself.
         eintraege.sort_by(|a, b| b.datum.cmp(&a.datum));
@@ -797,5 +825,38 @@ mod tests {
         std::fs::write(stand_pfad(&v), "{kaputt").unwrap();
         assert_eq!(stand(&v, jetzt()).meldungen, []);
         assert_eq!(faellig(&v, jetzt()).len(), 1);
+    }
+
+    #[test]
+    fn concurrent_merken_calls_keep_both_sources() {
+        let (dir, v, q1) = mit_quelle();
+        quelle_hinzufuegen(&v, "B", "https://b.example/rss", "Physik").unwrap();
+        let q2 = Quelle {
+            name: "B".into(),
+            adresse: "https://b.example/rss".into(),
+            thema: "Physik".into(),
+        };
+        let feed_b = r#"<rss><channel><item>
+            <title>Zweite Meldung</title>
+            <link>https://b.example/2</link>
+            <pubDate>Tue, 28 Apr 2026 09:00:00 GMT</pubDate>
+        </item></channel></rss>"#;
+        let root = dir.path().to_path_buf();
+        let t1 = {
+            let root = root.clone();
+            let q1 = q1.clone();
+            std::thread::spawn(move || {
+                let v = Vault::open(&root).unwrap();
+                merken(&v, &q1, jetzt(), Some(FEED.as_bytes())).unwrap();
+            })
+        };
+        let t2 = std::thread::spawn(move || {
+            let v = Vault::open(&root).unwrap();
+            merken(&v, &q2, jetzt(), Some(feed_b.as_bytes())).unwrap();
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+        assert!(link_bekannt(&v, "https://a.example/1"));
+        assert!(link_bekannt(&v, "https://b.example/2"));
     }
 }

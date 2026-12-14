@@ -647,7 +647,7 @@ pub fn umzug(vault: &Vault, optionen: &UmzugOptionen) -> Result<UmzugBericht> {
                 let body = crate::frontmatter::parse(&raw)
                     .map(|d| d.body)
                     .unwrap_or_else(|_| raw.clone());
-                let kopf = &raw[..raw.len() - body.len()];
+                let kopf = raw.strip_suffix(&body).unwrap_or("");
                 let umgeschrieben = verweise_umschreiben(&body, &umgezogene_ziele);
                 if datei.art == "notiz" {
                     umgeschrieben.into_bytes()

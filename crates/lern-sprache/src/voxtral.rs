@@ -84,7 +84,8 @@ impl Voxtral {
         let mut konfig = VoxtralGenerationConfig::new(device);
         konfig.max_new_tokens = MAX_TOKENS;
         let mut tokens = self.netz.generate(&eingabe, Some(&mel), konfig)?;
-        Ok(tokens.split_off(vorspann.len()))
+        let ab = vorspann.len().min(tokens.len());
+        Ok(tokens.split_off(ab))
     }
 }
 

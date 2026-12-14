@@ -17,6 +17,10 @@ pub fn pfad(vault: &Vault) -> PathBuf {
     vault.root().join(crate::vault::LOCAL_DIR).join(DATEI)
 }
 
+use std::sync::Mutex;
+
+static SCHREIB_SPERRE: Mutex<()> = Mutex::new(());
+
 /// One line `<time> <was>: <text>`, also to stderr for a dev build. Never fails: a full disk must
 /// not cost the turn or the sync whose time it notes.
 pub fn schreibe(vault: &Vault, was: &str, text: &str) {
@@ -27,24 +31,43 @@ pub fn schreibe(vault: &Vault, was: &str, text: &str) {
     );
     eprintln!("{zeile}");
     let p = pfad(vault);
+    let _in_proc = SCHREIB_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
     let _ = (|| -> std::io::Result<()> {
         if let Some(d) = p.parent() {
             fs::create_dir_all(d)?;
         }
-        if fs::metadata(&p).is_ok_and(|m| m.len() > MAX_BYTES) {
-            let alt = fs::read_to_string(&p).unwrap_or_default();
+        let sperr_datei = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(p.with_extension("log.lock"))?;
+        let _ = sperr_datei.lock();
+        let ergebnis = if fs::metadata(&p).is_ok_and(|m| m.len() > MAX_BYTES) {
+            let bytes = fs::read(&p).unwrap_or_default();
+            let alt = String::from_utf8_lossy(&bytes);
             let zeilen: Vec<&str> = alt.lines().collect();
-            let rest = zeilen[zeilen.len() / 2..].join("\n") + "\n";
-            atomic::write_atomic(&p, rest.as_bytes()).map_err(std::io::Error::other)?;
-        }
-        let mut f = OpenOptions::new().create(true).append(true).open(&p)?;
-        writeln!(f, "{zeile}")
+            let mut rest = zeilen[zeilen.len() / 2..].join("\n");
+            if !rest.is_empty() {
+                rest.push('\n');
+            }
+            rest.push_str(&zeile);
+            rest.push('\n');
+            atomic::write_atomic(&p, rest.as_bytes()).map_err(std::io::Error::other)
+        } else {
+            let mut f = OpenOptions::new().create(true).append(true).open(&p)?;
+            writeln!(f, "{zeile}")
+        };
+        let _ = sperr_datei.unlock();
+        ergebnis
     })();
 }
 
 /// The newest `n` lines, oldest first; none if there is no file.
 pub fn letzte(vault: &Vault, n: usize) -> Vec<String> {
-    let text = fs::read_to_string(pfad(vault)).unwrap_or_default();
+    let Ok(bytes) = fs::read(pfad(vault)) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
     let zeilen: Vec<&str> = text.lines().collect();
     zeilen[zeilen.len().saturating_sub(n)..]
         .iter()
@@ -83,5 +106,28 @@ mod tests {
         let groesse = fs::metadata(pfad(&v)).unwrap().len();
         assert!(groesse <= MAX_BYTES + 2_000, "{groesse}");
         assert!(letzte(&v, 1)[0].contains(" Probe: 299 "));
+    }
+
+    #[test]
+    fn invalid_utf8_does_not_wipe_log_on_rotation() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let p = pfad(&v);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        for i in 0..300 {
+            bytes.extend_from_slice(
+                format!("2026-12-13T00:00:00+00:00 Alt: {i} {}\n", "x".repeat(1000)).as_bytes(),
+            );
+        }
+        bytes.extend_from_slice(b"2026-12-13T00:00:00+00:00 Kaputt: \xff\xfe\n");
+        fs::write(&p, &bytes).unwrap();
+        schreibe(&v, "Neu", "bleibt");
+        let l = letzte(&v, 5);
+        assert!(
+            l.len() >= 2,
+            "expected kept lines after rotation, got {l:?}"
+        );
+        assert!(l.last().unwrap().ends_with(" Neu: bleibt"));
     }
 }

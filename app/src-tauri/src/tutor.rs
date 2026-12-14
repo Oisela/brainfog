@@ -163,13 +163,14 @@ pub(crate) fn test_vault_offen() {
 pub(crate) fn dienst() -> &'static str {
     dienst_fuer(
         TESTLAUF.load(Ordering::SeqCst),
-        std::env::var_os(crate::sicherung::DATEN_VARIABLE).is_some(),
+        std::env::var_os(crate::sicherung::DATEN_VARIABLE).is_some_and(|v| !v.is_empty()),
+        cfg!(debug_assertions),
     )
 }
 
-/// A test vault or an own app data folder (`LERN_APP_DATEN`) is a test run.
-fn dienst_fuer(test_vault: bool, eigene_daten: bool) -> &'static str {
-    if test_vault || eigene_daten {
+/// A test vault, a non-empty app data folder (`LERN_APP_DATEN`), or a debug build is a test run.
+fn dienst_fuer(test_vault: bool, eigene_daten: bool, debug_build: bool) -> &'static str {
+    if test_vault || eigene_daten || debug_build {
         DIENST_TEST
     } else {
         DIENST
@@ -1154,10 +1155,13 @@ mod tests {
 
     #[test]
     fn only_a_test_run_is_kept_off_the_real_keychain_entry() {
-        assert_eq!(dienst_fuer(false, false), DIENST);
-        assert_eq!(dienst_fuer(true, false), DIENST_TEST);
-        assert_eq!(dienst_fuer(false, true), DIENST_TEST);
-        assert_eq!(dienst_fuer(true, true), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, false, false), DIENST);
+        assert_eq!(dienst_fuer(true, false, false), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, true, false), DIENST_TEST);
+        assert_eq!(dienst_fuer(false, false, true), DIENST_TEST);
+        assert_eq!(dienst_fuer(true, true, true), DIENST_TEST);
+        // Debug builds (including `cargo test` and `cargo tauri dev`) never touch the real keychain.
+        assert_eq!(dienst(), DIENST_TEST);
     }
 
     /// The accident of 11. 11. 2026: a test run replaced the real key with a fake one.

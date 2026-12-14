@@ -5,8 +5,10 @@ export const BEKANNT: 10;
 export const FEHLER: 1;
 export const PRAEFIX_RAHMEN: string;
 export const PRAEFIX_TAFEL: string;
+export const PRAEFIX_KACHEL: string;
 export const PRAEFIX_VERSCHACHTELT: string;
 export const PRAEFIX_VERSCHACHTELT_TAFEL: string;
+export const PRAEFIX_VERSCHACHTELT_KACHEL: string;
 export const PRAEFIX_EINBRUCH: string;
 export const TRENNER: string;
 

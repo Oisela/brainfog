@@ -41,21 +41,26 @@ pub async fn abschluss_feynman_offen(
 }
 
 #[tauri::command]
-pub async fn abschluss_entscheiden(
-    state: State<'_, AppState>,
+pub async fn abschluss_entscheiden<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     brett: String,
     plan: String,
     entscheidung: Entscheidung,
 ) -> Result<Vec<String>, String> {
-    // Keep two confirmations or a vault restore from interleaving the reads and writes.
-    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
-    let vault = aktueller_vault(&state)?;
-    let proposal = merken::vorschlag(&vault, &brett).map_err(|e| e.to_string())?;
-    if !proposal.is_some_and(|p| p.plan == plan) {
-        return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
-    }
-    merken::entscheiden(&vault, &brett, &entscheidung, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = tauri::Manager::state::<AppState>(&app);
+        // Keep two confirmations or a vault restore from interleaving the reads and writes.
+        let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = aktueller_vault(&state)?;
+        let proposal = merken::vorschlag(&vault, &brett).map_err(|e| e.to_string())?;
+        if !proposal.is_some_and(|p| p.plan == plan) {
+            return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
+        }
+        merken::entscheiden(&vault, &brett, &entscheidung, Local::now().fixed_offset())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Recognizes handwritten notes on the configured `Tutor::Frei` connection (fast model, low
@@ -167,6 +172,7 @@ pub async fn brett_aufraeumen(
             }
         }
     };
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     abschluss::aufraeumen_mit_handschrift(&vault, &brett, &erkannt, &ungelesen, jetzt)
         .map_err(|e| e.to_string())
 }
@@ -182,6 +188,7 @@ pub async fn brett_mindmap(state: State<'_, AppState>, brett: String) -> Result<
 /// „Alte Anordnung“: moves back what the last „Aufräumen“ moved.
 #[tauri::command]
 pub async fn brett_alte_anordnung(state: State<'_, AppState>, brett: String) -> Result<(), String> {
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let vault = aktueller_vault(&state)?;
     abschluss::alte_anordnung(&vault, &brett, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
@@ -282,7 +289,7 @@ mod tests {
             let cards = || objekte::list(&vault, Typ::Karte).unwrap().0;
             assert!(cards().is_empty());
             assert!(abschluss_entscheiden(
-                state(),
+                app.handle().clone(),
                 brett.clone(),
                 Id::new().to_string(),
                 decision.clone()
@@ -291,10 +298,15 @@ mod tests {
             .is_err());
             assert!(cards().is_empty());
             assert_eq!(
-                abschluss_entscheiden(state(), brett.clone(), plan.clone(), decision.clone())
-                    .await
-                    .unwrap()
-                    .len(),
+                abschluss_entscheiden(
+                    app.handle().clone(),
+                    brett.clone(),
+                    plan.clone(),
+                    decision.clone()
+                )
+                .await
+                .unwrap()
+                .len(),
                 1
             );
             assert!(
@@ -304,9 +316,11 @@ mod tests {
                     .unwrap()
                     .entschieden
             );
-            assert!(abschluss_entscheiden(state(), brett, plan, decision)
-                .await
-                .is_err());
+            assert!(
+                abschluss_entscheiden(app.handle().clone(), brett, plan, decision)
+                    .await
+                    .is_err()
+            );
             assert_eq!(cards().len(), 1);
         });
     }

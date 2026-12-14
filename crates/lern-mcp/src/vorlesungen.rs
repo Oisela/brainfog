@@ -53,8 +53,11 @@ fn sekunden(s: &str) -> Option<u32> {
         .collect::<Option<_>>()?;
     match teile[..] {
         [s] => Some(s),
-        [m, s] if s < 60 => Some(m * 60 + s),
-        [h, m, s] if m < 60 && s < 60 => Some(h * 3600 + m * 60 + s),
+        [m, s] if s < 60 => m.checked_mul(60)?.checked_add(s),
+        [h, m, s] if m < 60 && s < 60 => h
+            .checked_mul(3600)?
+            .checked_add(m.checked_mul(60)?)?
+            .checked_add(s),
         _ => None,
     }
 }
@@ -590,5 +593,7 @@ mod tests {
         assert_eq!(sekunden("1:02:30"), Some(3750));
         assert_eq!(sekunden("1:75"), None);
         assert_eq!(sekunden("x"), None);
+        assert_eq!(sekunden("99999999:00:00"), None);
+        assert_eq!(sekunden("999999999:00"), None);
     }
 }

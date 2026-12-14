@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Bereich } from "../../../typen/PdfBereich";
 import { pdfLesen, type Teilaufgabe } from "../api";
-import { ladePdf } from "./pdf-laden";
+import { ladePdf, type PdfDokument } from "./pdf-laden";
 
 /** Where a part's link points on this device: the file and its page (`pdf_stand`). */
 export interface TeilOrt {
@@ -13,6 +13,45 @@ export interface TeilOrt {
 const HOECHSTENS_PX = 2400;
 /** The width the cut-out is drawn at, in CSS pixels; the picture scales down to the column. */
 const BREITE = 720;
+
+interface GeteiltesPdf {
+  laden: Promise<PdfDokument>;
+  /** `PdfDokument.zeichne` cancels an in-flight render on the same doc, so cut-outs draw in turn. */
+  kette: Promise<void>;
+  nutzer: number;
+}
+
+const offenePdfs = new Map<string, GeteiltesPdf>();
+
+function leihePdf(datei: string): { eintrag: GeteiltesPdf; freigeben: () => void } {
+  let eintrag = offenePdfs.get(datei);
+  if (!eintrag) {
+    const laden = pdfLesen(datei).then((bytes) => ladePdf(bytes));
+    eintrag = { laden, kette: Promise.resolve(), nutzer: 0 };
+    offenePdfs.set(datei, eintrag);
+    laden.catch(() => {
+      if (offenePdfs.get(datei) === eintrag) offenePdfs.delete(datei);
+    });
+  }
+  eintrag.nutzer++;
+  let frei = false;
+  const aktueller = eintrag;
+  return {
+    eintrag: aktueller,
+    freigeben: () => {
+      if (frei) return;
+      frei = true;
+      aktueller.nutzer--;
+      if (aktueller.nutzer <= 0) {
+        if (offenePdfs.get(datei) === aktueller) offenePdfs.delete(datei);
+        void aktueller.laden.then(
+          (d) => d.schliesse(),
+          () => {},
+        );
+      }
+    },
+  };
+}
 
 /** Whether the mock exam can show at least one part as its cut-out (0.9, PP1). */
 export function mitAusschnitt(teile: Teilaufgabe[] | null, orte: ReadonlyMap<string, TeilOrt>): boolean {
@@ -27,20 +66,22 @@ export function AusschnittBild({ ort, bereich, nr }: { ort: TeilOrt; bereich: Be
 
   useEffect(() => {
     let aktuell = true;
-    let schliesse: (() => void) | undefined;
     setFehler(null);
-    (async () => {
-      const d = await ladePdf(await pdfLesen(ort.datei));
-      schliesse = d.schliesse;
+    const { eintrag, freigeben } = leihePdf(ort.datei);
+    const aufgabe = eintrag.kette.then(async () => {
       if (!aktuell) return;
+      const d = await eintrag.laden;
+      if (!aktuell || !leinwand.current) return;
       if (ort.seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${ort.seite}.`;
-      await d.zeichne(ort.seite, leinwand.current!, Math.min(BREITE / b, HOECHSTENS_PX), { x, y, b, h });
-    })()
+      await d.zeichne(ort.seite, leinwand.current, Math.min(BREITE / b, HOECHSTENS_PX), { x, y, b, h });
+    });
+    eintrag.kette = aufgabe.catch(() => {});
+    aufgabe
       .catch((e) => aktuell && setFehler(String(e)))
-      .finally(() => schliesse?.());
+      .finally(() => freigeben());
     return () => {
       aktuell = false;
-      schliesse?.();
+      freigeben();
     };
   }, [ort.datei, ort.seite, x, y, b, h]);
 

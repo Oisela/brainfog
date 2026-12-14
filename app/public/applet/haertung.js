@@ -55,10 +55,22 @@
 
   function entferneAus(o, n) {
     kette(o).forEach(function (p) {
+      var d = null;
+      try {
+        d = Object.getOwnPropertyDescriptor(p, n);
+      } catch (e) {}
+      if (!d) return;
       try {
         delete p[n];
       } catch (e) {
-        /* non-configurable, see below */
+        /* non-configurable, try neutering in place */
+      }
+      if (Object.prototype.hasOwnProperty.call(p, n)) {
+        try {
+          Object.defineProperty(p, n, { value: undefined, writable: false });
+        } catch (e) {
+          /* stays reachable, reported */
+        }
       }
     });
     if (werte(o, n).length === 0) return;
@@ -69,14 +81,20 @@
     }
   }
 
-  // Every other own global Tauri adds (`__TAURI_*`, `isTauri`), as the probe checks them too.
+  // Every other global Tauri adds on window or its prototype chain (`__TAURI_*`, `isTauri`), as the probe checks them too.
   var MUSTER = /^__TAURI|^isTauri$/;
-  Object.getOwnPropertyNames(window).forEach(function (n) {
-    if (!MUSTER.test(n)) return;
-    var bekannt = ZIELE.some(function (z) {
-      return z[1] === null && z[2] === n;
+  kette(window).forEach(function (p) {
+    var namen = [];
+    try {
+      namen = Object.getOwnPropertyNames(p);
+    } catch (e) {}
+    namen.forEach(function (n) {
+      if (!MUSTER.test(n)) return;
+      var bekannt = ZIELE.some(function (z) {
+        return z[1] === null && z[2] === n;
+      });
+      if (!bekannt) ZIELE.push([n, null, n]);
     });
-    if (!bekannt) ZIELE.push([n, null, n]);
   });
 
   var vorher = [];

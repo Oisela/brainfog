@@ -197,6 +197,7 @@ pub fn verschiebe_thema(
     ziel: KapitelZiel<'_>,
     vor: Option<&str>,
 ) -> Result<()> {
+    let _sperre = crate::bruecke::sperre_nehmen(vault)?;
     let path = thema_datei(vault, thema_id)?;
     let fach_dir = path
         .parent()

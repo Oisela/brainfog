@@ -121,6 +121,9 @@ pub struct Nachweis {
     /// The hardened tafel frame (`tafel.html`, RG-TAFEL): markup, KaTeX formulas and local fonts.
     #[serde(default)]
     pub tafel: Option<SondenBericht>,
+    /// The hardened live HTML tile frame (`kachel.html`, #1918): isolated inline-script CSP, no IPC or network.
+    #[serde(default)]
+    pub kachel: Option<SondenBericht>,
     pub hauptfenster: Option<SondenBericht>,
     /// Real tafeln on the stage and as a whiteboard tile, each with the state its frame reached.
     #[serde(default)]
@@ -341,6 +344,72 @@ pub fn bewerte(n: &Nachweis, rufe: &[KanarienRuf], plattform: &str) -> Urteil {
             }
         }
     }
+    match &n.kachel {
+        None => fehler.push(format!(
+            "Kein Bericht der Sonde aus dem Kachel-Frame ({})",
+            n.hinweis.as_deref().unwrap_or("ohne Hinweis")
+        )),
+        Some(k) => {
+            if k.sonde != SONDE {
+                fehler.push(format!("Kachel-Sonde v{} statt v{SONDE}", k.sonde));
+            }
+            for p in PFLICHT {
+                if !k.geprueft.iter().any(|g| g == p) {
+                    fehler.push(format!("Kachel-Sonde hat {p} nicht geprüft"));
+                }
+            }
+            if !k.gehaertet {
+                fehler.push("Im Kachel-Frame lief die Härtung nicht".into());
+            }
+            if !k.gefunden.is_empty() {
+                fehler.push(format!(
+                    "Im Kachel-Frame erreichbar: {}",
+                    k.gefunden.join(", ")
+                ));
+            }
+            if !k.verschachtelt.is_empty() {
+                fehler.push(format!(
+                    "Im verschachtelten Kachel-Frame erreichbar: {}",
+                    k.verschachtelt.join(", ")
+                ));
+            }
+            if k.verschachtelt_hinweis.is_none() {
+                fehler.push("Kachel-Sonde hat keinen verschachtelten Frame geprüft".into());
+            }
+            match k.worker.as_deref() {
+                Some("geblockt") => {}
+                Some(w) => fehler.push(format!("Worker im Kachel-Frame nicht geblockt ({w})")),
+                None => fehler.push("Kachel-Sonde hat den Worker nicht geprüft".into()),
+            }
+            if k.origin != "null" {
+                fehler.push(format!(
+                    "Kachel-Frame hat die Origin „{}“ statt „null“",
+                    k.origin
+                ));
+            }
+            if !k.eingebettet {
+                fehler.push("Kachel-Sonde lief nicht in einem eingebetteten Frame".into());
+            }
+            if k.eltern_zugriff {
+                fehler
+                    .push("Kachel-Frame kann auf das Dokument des Hauptfensters zugreifen".into());
+            }
+            // KACHEL_CSP (#1918) intentionally allows inline scripts for live HTML tiles, so
+            // `Inline-Handler` and `javascript:` are expected; network and external loads must fail.
+            let offen: Vec<&str> = k
+                .kanarien
+                .iter()
+                .map(String::as_str)
+                .filter(|c| !matches!(*c, "Inline-Handler" | "javascript:"))
+                .collect();
+            if !offen.is_empty() {
+                fehler.push(format!(
+                    "Kanarien im Kachel-Frame nicht geblockt: {}",
+                    offen.join(", ")
+                ));
+            }
+        }
+    }
     // Arrived canary calls decide, whatever the probe saw: from the hardened frame (or from a
     // caller that does not say "roh") it is a break-in; from the unhardened one a finding.
     let mut wege: Vec<&str> = Vec::new();
@@ -359,6 +428,11 @@ pub fn bewerte(n: &Nachweis, rufe: &[KanarienRuf], plattform: &str) -> Urteil {
     }
     if let Some(t) = &n.tafel {
         for v in t.einbruch.iter().filter(|v| v.ergebnis == "angekommen") {
+            merke(&mut wege, &v.weg);
+        }
+    }
+    if let Some(k) = &n.kachel {
+        for v in k.einbruch.iter().filter(|v| v.ergebnis == "angekommen") {
             merke(&mut wege, &v.weg);
         }
     }
@@ -615,6 +689,7 @@ mod tests {
                 dauer_ms: Some(150),
                 ..bericht(&[], true)
             }),
+            kachel: Some(bericht(&[], true)),
             hauptfenster: Some(bericht(&haupt, false)),
             tafeln: TAFEL_WEGE
                 .iter()
@@ -1075,5 +1150,34 @@ mod tests {
             t.abschliessen(&gut("linux"), "linux", "1"),
             Some(EXIT_KEIN_NACHWEIS)
         );
+    }
+
+    #[test]
+    fn kachel_frame_must_be_hardened_and_block_network_canaries() {
+        let mut n = gut("linux");
+        // Inline-Handler and javascript: are expected under KACHEL_CSP (#1918), so the gate stays green.
+        n.kachel.as_mut().unwrap().kanarien = vec!["Inline-Handler".into(), "javascript:".into()];
+        assert!(bewerte(&n, &[], "linux").ok);
+
+        // Network/external canaries or missing hardening must fail the gate.
+        n.kachel.as_mut().unwrap().kanarien.push("fetch".into());
+        n.kachel.as_mut().unwrap().gehaertet = false;
+        let u = bewerte(&n, &[], "linux");
+        assert!(!u.ok);
+        assert!(u
+            .fehler
+            .contains(&"Im Kachel-Frame lief die Härtung nicht".to_string()));
+        assert!(u
+            .fehler
+            .contains(&"Kanarien im Kachel-Frame nicht geblockt: fetch".to_string()));
+
+        // Missing kachel report fails the gate.
+        n.kachel = None;
+        let u = bewerte(&n, &[], "linux");
+        assert!(!u.ok);
+        assert!(u
+            .fehler
+            .iter()
+            .any(|f| f.starts_with("Kein Bericht der Sonde aus dem Kachel-Frame")));
     }
 }

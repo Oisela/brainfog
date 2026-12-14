@@ -164,14 +164,20 @@ static LAUFEND: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
 
 /// Holds the turn of one session; dropping it frees the session.
 #[derive(Debug)]
-pub struct Sperre(Id);
+pub struct Sperre {
+    sitzung: Id,
+    datei: Option<std::fs::File>,
+}
 
 impl Drop for Sperre {
     fn drop(&mut self) {
+        if let Some(d) = self.datei.take() {
+            let _ = d.unlock();
+        }
         LAUFEND
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.0);
+            .remove(&self.sitzung);
     }
 }
 
@@ -181,7 +187,50 @@ pub fn belege(sitzung: Id) -> Result<Sperre> {
     if !laufend.insert(sitzung) {
         return Err(AgentFehler::LaeuftSchon);
     }
-    Ok(Sperre(sitzung))
+    Ok(Sperre {
+        sitzung,
+        datei: None,
+    })
+}
+
+/// Device-wide lock for one session in `vault`: combines the in-process guard with an OS file lock
+/// under `.lern/` so concurrent processes cannot interleave turns on the same session.
+pub fn belege_im_vault(vault: &Vault, sitzung: Id) -> Result<Sperre> {
+    let mut sperre = belege(sitzung)?;
+    let pfad = vault
+        .root()
+        .join(".lern")
+        .join(format!("agent-{sitzung}.lock"));
+    if let Some(ordner) = pfad.parent() {
+        std::fs::create_dir_all(ordner).map_err(|source| {
+            AgentFehler::Kern(lern_core::Error::Io {
+                path: ordner.to_path_buf(),
+                source,
+            })
+        })?;
+    }
+    let datei = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&pfad)
+        .map_err(|source| {
+            AgentFehler::Kern(lern_core::Error::Io {
+                path: pfad.clone(),
+                source,
+            })
+        })?;
+    match datei.try_lock() {
+        Ok(()) => {
+            sperre.datei = Some(datei);
+            Ok(sperre)
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Err(AgentFehler::LaeuftSchon),
+        Err(std::fs::TryLockError::Error(source)) => Err(AgentFehler::Kern(lern_core::Error::Io {
+            path: pfad,
+            source,
+        })),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +359,7 @@ pub fn lade(vault: &Vault, sitzung: Id) -> Result<Sitzung> {
                 nachrichten.push(Nachricht {
                     rolle,
                     teile: teile.into_iter().map(teil).collect(),
-                    roh: e.get("roh").cloned(),
+                    roh: e.get("roh").filter(|v| !v.is_null()).cloned(),
                 });
             }
             _ => {}
@@ -346,6 +395,7 @@ fn ordne(nachrichten: Vec<Nachricht>) -> Vec<Nachricht> {
                 aus.push(n);
             }
             Rolle::Nutzer => {
+                let mut hat_nicht_ergebnis = false;
                 let mut teile = Vec::with_capacity(n.teile.len());
                 for t in n.teile {
                     match &t {
@@ -355,10 +405,15 @@ fn ordne(nachrichten: Vec<Nachricht>) -> Vec<Nachricht> {
                                 teile.push(t);
                             }
                         }
-                        _ => teile.push(t),
+                        _ => {
+                            hat_nicht_ergebnis = true;
+                            teile.push(t);
+                        }
                     }
                 }
-                schliesse(&mut aus, &mut offen);
+                if hat_nicht_ergebnis {
+                    schliesse(&mut aus, &mut offen);
+                }
                 if teile.is_empty() {
                     continue;
                 }
@@ -391,18 +446,22 @@ fn schliesse(aus: &mut Vec<Nachricht>, offen: &mut Vec<String>) {
     if offen.is_empty() {
         return;
     }
-    let ergebnisse = offen.drain(..).map(|id| Teil::Ergebnis {
-        id,
-        text: UNTERBROCHEN.into(),
-        fehler: true,
-    });
-    // `offen` is only set right after a model message, so this is always a new user message;
-    // a following user message merges into it, which keeps the results first.
-    aus.push(Nachricht {
-        rolle: Rolle::Nutzer,
-        teile: ergebnisse.collect(),
-        roh: None,
-    });
+    let ergebnisse: Vec<Teil> = offen
+        .drain(..)
+        .map(|id| Teil::Ergebnis {
+            id,
+            text: UNTERBROCHEN.into(),
+            fehler: true,
+        })
+        .collect();
+    match aus.last_mut() {
+        Some(l) if l.rolle == Rolle::Nutzer => l.teile.extend(ergebnisse),
+        _ => aus.push(Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: ergebnisse,
+            roh: None,
+        }),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -481,14 +540,52 @@ where
     if eingabe.trim().is_empty() {
         return Err(AgentFehler::LeereEingabe);
     }
-    let _sperre = belege(sitzung)?;
+    let _sperre = belege_im_vault(vault, sitzung)?;
     let mut s = lade(vault, sitzung)?;
+    // Build the provider before persisting the user message so a missing key leaves no orphan.
+    let anbieter = anbieter(&s.modell)?;
     let eingabe = Nachricht::nutzer(eingabe.trim());
     // Save first: if this fails, no model runs.
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
     s.nachrichten.push(eingabe);
     let nachrichten = ordne(s.nachrichten);
-    let anbieter = anbieter(&s.modell)?;
+
+    struct TurnLog<'a> {
+        vault: &'a Vault,
+        sitzung: Id,
+        nachricht: Id,
+        modell: &'a str,
+        schritte: Vec<Verbrauch>,
+        geschrieben: bool,
+    }
+
+    impl TurnLog<'_> {
+        fn schreibe(&mut self, warnungen: &mut Vec<String>) {
+            if self.geschrieben {
+                return;
+            }
+            self.geschrieben = true;
+            let turn = json!({
+                "turn": Id::new().to_string(),
+                "nachricht": self.nachricht.to_string(),
+                "modell": self.modell,
+                "schritte": &self.schritte,
+            });
+            // The calls are paid and logged in `ausgaben/`; a lost usage line must not cost the answer.
+            if let Err(e) = schreibe(self.vault, self.sitzung, "agent_turn", turn) {
+                warnungen.push(format!("Verbrauch des Zugs nicht geschrieben: {e}"));
+            }
+        }
+    }
+
+    impl Drop for TurnLog<'_> {
+        fn drop(&mut self) {
+            if !self.geschrieben && !self.schritte.is_empty() {
+                let mut ignoriert = Vec::new();
+                self.schreibe(&mut ignoriert);
+            }
+        }
+    }
 
     let mut bitte = Bitte {
         system: system.to_string(),
@@ -496,7 +593,14 @@ where
         werkzeuge: registry.werkzeuge(),
         wahl: Wahl::Auto,
     };
-    let mut schritte = Vec::new();
+    let mut turn_log = TurnLog {
+        vault,
+        sitzung,
+        nachricht,
+        modell: anbieter.modell_name(),
+        schritte: Vec::new(),
+        geschrieben: false,
+    };
     let mut gesamt = String::new();
     let mut warnungen = Vec::new();
     let mut kosten_usd = 0.0;
@@ -533,7 +637,7 @@ where
             }
         };
         kosten_usd += k;
-        schritte.push(z.verbrauch);
+        turn_log.schritte.push(z.verbrauch);
         let stop = z.stop.clone();
         let aufrufe = z.aufrufe.clone();
         let gesagt = gesagt(z);
@@ -546,39 +650,38 @@ where
             ergebnis = Ok(stop);
             break;
         }
-        let teile = aufrufe
-            .iter()
-            .map(|a| {
-                let e = registry.ausfuehren(a);
-                Teil::Ergebnis {
-                    id: a.id.clone(),
-                    text: e.text,
-                    fehler: e.fehler,
-                }
-            })
-            .collect();
-        let ergebnisse = Nachricht {
-            rolle: Rolle::Nutzer,
-            teile,
-            roh: None,
-        };
-        if let Err(e) = schreibe_nachricht(vault, sitzung, &ergebnisse) {
+        let mut teile = Vec::with_capacity(aufrufe.len());
+        let mut schreib_fehler = None;
+        for a in &aufrufe {
+            let e = registry.ausfuehren(a);
+            let teil = Teil::Ergebnis {
+                id: a.id.clone(),
+                text: e.text,
+                fehler: e.fehler,
+            };
+            let einzel = Nachricht {
+                rolle: Rolle::Nutzer,
+                teile: vec![teil.clone()],
+                roh: None,
+            };
+            if let Err(err) = schreibe_nachricht(vault, sitzung, &einzel) {
+                schreib_fehler = Some(err);
+                break;
+            }
+            teile.push(teil);
+        }
+        if let Some(e) = schreib_fehler {
             ergebnis = Err(e);
             break;
         }
-        bitte.nachrichten.push(ergebnisse);
+        bitte.nachrichten.push(Nachricht {
+            rolle: Rolle::Nutzer,
+            teile,
+            roh: None,
+        });
     }
 
-    let turn = json!({
-        "turn": Id::new().to_string(),
-        "nachricht": nachricht.to_string(),
-        "modell": anbieter.modell_name(),
-        "schritte": schritte,
-    });
-    // The calls are paid and logged in `ausgaben/`; a lost usage line must not cost the answer.
-    if let Err(e) = schreibe(vault, sitzung, "agent_turn", turn) {
-        warnungen.push(format!("Verbrauch des Zugs nicht geschrieben: {e}"));
-    }
+    turn_log.schreibe(&mut warnungen);
     Ok(AgentAntwort {
         text: gesamt,
         stop: ergebnis?,
@@ -741,6 +844,63 @@ mod tests {
     }
 
     #[test]
+    fn sequential_tool_results_merge_without_spurious_interrupted() {
+        let m = Nachricht {
+            rolle: Rolle::Modell,
+            teile: vec![
+                Teil::Aufruf(WerkzeugAufruf {
+                    id: "t1".into(),
+                    name: "a".into(),
+                    eingabe: json!({}),
+                }),
+                Teil::Aufruf(WerkzeugAufruf {
+                    id: "t2".into(),
+                    name: "b".into(),
+                    eingabe: json!({}),
+                }),
+            ],
+            roh: None,
+        };
+        let r1 = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: vec![Teil::Ergebnis {
+                id: "t1".into(),
+                text: "1".into(),
+                fehler: false,
+            }],
+            roh: None,
+        };
+        let r2 = Nachricht {
+            rolle: Rolle::Nutzer,
+            teile: vec![Teil::Ergebnis {
+                id: "t2".into(),
+                text: "2".into(),
+                fehler: false,
+            }],
+            roh: None,
+        };
+        let n = ordne(vec![Nachricht::nutzer("los"), m, r1, r2]);
+        assert_eq!(n.len(), 3);
+        assert_eq!(n[2].teile.len(), 2);
+        assert!(matches!(&n[2].teile[0], Teil::Ergebnis { id, fehler: false, .. } if id == "t1"));
+        assert!(matches!(&n[2].teile[1], Teil::Ergebnis { id, fehler: false, .. } if id == "t2"));
+    }
+
+    #[test]
+    fn vault_lock_blocks_second_holder_and_releases_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let id = Id::new();
+        let s = belege_im_vault(&v, id).unwrap();
+        assert!(matches!(
+            belege_im_vault(&v, id),
+            Err(AgentFehler::LaeuftSchon)
+        ));
+        drop(s);
+        assert!(belege_im_vault(&v, id).is_ok());
+    }
+
+    #[test]
     fn orphan_tool_results_and_empty_user_messages_are_dropped() {
         let verwaist = Nachricht {
             rolle: Rolle::Nutzer,
@@ -762,5 +922,24 @@ mod tests {
         let n = ordne(vec![leer_nutzer, verwaist]);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].teile, vec![Teil::Text("Hallo".into())]);
+    }
+
+    #[test]
+    fn explicit_null_roh_loads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let sitzung = Id::new();
+        schreibe(&v, sitzung, "agent_start", json!({"modell": "test"})).unwrap();
+        schreibe(
+            &v,
+            sitzung,
+            "agent_nachricht",
+            json!({"id": Id::new().to_string(), "rolle": "nutzer", "teile": [{"art": "text", "text": "Hi"}], "roh": null}),
+        )
+        .unwrap();
+        let geladen = lade(&v, sitzung).unwrap();
+        assert_eq!(geladen.nachrichten.len(), 1);
+        assert_eq!(geladen.nachrichten[0].roh, None);
     }
 }

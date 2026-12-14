@@ -332,7 +332,14 @@ pub fn abgleich_plan(
         match (lokal_geaendert, remote_geaendert) {
             (true, false) => match zl {
                 Zustand::Datei(_) => plan.push(Aktion::Hochladen { pfad }),
-                Zustand::Geloescht | Zustand::Fehlt => plan.push(Aktion::RemoteLoeschen { pfad }),
+                Zustand::Geloescht | Zustand::Fehlt => {
+                    let groesse = r.or(b).map(|e| e.groesse).unwrap_or(0);
+                    if selektiv.soll_laden(&pfad, groesse) {
+                        plan.push(Aktion::RemoteLoeschen { pfad });
+                    } else {
+                        plan.push(Aktion::UebersprungenSelektiv { pfad });
+                    }
+                }
             },
             (false, true) => match zr {
                 Zustand::Datei(_) => {
@@ -349,7 +356,16 @@ pub fn abgleich_plan(
                     }
                 }
             },
-            (true, true) => plan.push(Aktion::Zusammenfuehren { pfad }),
+            (true, true) => {
+                if matches!(zl, Zustand::Geloescht | Zustand::Fehlt)
+                    && matches!(zr, Zustand::Datei(_))
+                    && !selektiv.soll_laden(&pfad, r.map(|e| e.groesse).unwrap_or(0))
+                {
+                    plan.push(Aktion::UebersprungenSelektiv { pfad });
+                } else {
+                    plan.push(Aktion::Zusammenfuehren { pfad });
+                }
+            }
             // Unreachable because zl != zr implies at least one differs from zb.
             (false, false) => {}
         }
@@ -559,5 +575,28 @@ mod tests {
             assert!(pfad_pruefen(bad).is_err(), "{bad:?} must be rejected");
         }
         assert!(pfad_pruefen("notizen/quanten.md").is_ok());
+    }
+
+    #[test]
+    fn selective_sync_local_delete_never_triggers_remote_delete() {
+        let mut basis = SyncManifest::neu();
+        basis
+            .eintraege
+            .insert("skript.pdf".into(), eintrag("skript.pdf", "h1", false, 500));
+        let mut remote = SyncManifest::neu();
+        remote
+            .eintraege
+            .insert("skript.pdf".into(), eintrag("skript.pdf", "h1", false, 500));
+        let lokal = SyncManifest::neu();
+        let sel = SelektiverSync {
+            pdfs: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            abgleich_plan(&lokal, &basis, &remote, &sel),
+            vec![Aktion::UebersprungenSelektiv {
+                pfad: "skript.pdf".into()
+            }]
+        );
     }
 }

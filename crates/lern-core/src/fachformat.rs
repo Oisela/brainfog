@@ -671,7 +671,11 @@ pub fn lernmittel_liste(vault: &Vault, fach: Id, heute: NaiveDate) -> Result<Vec
 fn dateinamen(vault: &Vault) -> Result<BTreeMap<Id, String>> {
     let mut aus = BTreeMap::new();
     for dv in crate::dateien::vaults(vault)? {
-        for d in crate::dateien::dateien(vault, dv.id)? {
+        // On a second device a file vault may not be linked locally; keep the others working.
+        let Ok(liste) = crate::dateien::dateien(vault, dv.id) else {
+            continue;
+        };
+        for d in liste {
             let name = d.pfad.rsplit('/').next().unwrap_or(&d.pfad).to_string();
             aus.insert(d.kennung, name);
         }

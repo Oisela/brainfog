@@ -193,9 +193,16 @@ pub fn parse_einheit(text: &str) -> Result<Einheit, String> {
         } else {
             return Err(format!("Das Zeichen „{c}“ gehört nicht in eine Einheit."));
         };
-        let exp = if in_denominator { -exp } else { exp };
+        let exp = if in_denominator {
+            exp.checked_neg().ok_or("Der Exponent ist zu groß.")?
+        } else {
+            exp
+        };
         let exp32 = i32::try_from(exp).map_err(|_| "Der Exponent ist zu groß.".to_string())?;
         result.faktor *= unit.faktor.powi(exp32);
+        if !result.faktor.is_finite() || result.faktor == 0.0 {
+            return Err("Der Exponent ist zu groß.".into());
+        }
         result.dim = unit
             .dim
             .pow(Rat::int(exp))
@@ -396,6 +403,8 @@ mod tests {
         assert!(parse_einheit("m^x").is_err());
         assert!(parse_einheit("sek").is_err());
         assert!(parse_einheit("m^99999999999999999999").is_err());
+        assert!(parse_einheit("eV^1000").is_err());
+        assert!(parse_einheit("Tm^1000").is_err());
         assert!(parse_einheit("m + s").is_err());
         let msg = parse_einheit("sek").unwrap_err();
         assert!(msg.contains("sek"), "{msg}");
