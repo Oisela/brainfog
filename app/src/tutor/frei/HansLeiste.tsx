@@ -454,18 +454,29 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       void tauriTafelApi
         .tafel(neu.tafel)
         .then((d) => {
-          if (!aktiv) return;
+          if (!aktiv || neu !== letzteReiterTafel.current) return;
           const akt = hansKachelBus.standFuer(ansicht);
-          const eintrag = { id: neu.tafel, kurz: neu.titel, titel: neu.titel, art: "html" as const, html: d.html };
+          const eintrag = {
+            id: neu.tafel,
+            kurz: neu.titel,
+            titel: neu.titel,
+            art: "html" as const,
+            html: d.html,
+            tafelDaten: d,
+          };
           const bisher = akt.kacheln.filter((k) => k.art === "html" && k.id !== neu.tafel);
           hansKachelBus.setzeKacheln([...bisher, eintrag], bisher.length, ansicht);
         })
         .catch(() => {
-          if (aktiv) hansKachelBus.oeffne(undefined, { kontext: ansicht });
+          if (aktiv && neu === letzteReiterTafel.current) hansKachelBus.oeffne(undefined, { kontext: ansicht });
         });
     };
     verarbeite();
-    return tafelReiter.abonniere(verarbeite);
+    const weg = tafelReiter.abonniere(verarbeite);
+    return () => {
+      aktiv = false;
+      weg();
+    };
   }, [spalte, lektionVorlesen, ansicht, strukturStand.modus]);
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);

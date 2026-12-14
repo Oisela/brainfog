@@ -364,6 +364,13 @@ impl TutorKasten {
         self
     }
 
+    /// Restricts this kasten to the classes allowed by a profile.
+    pub fn mit_profil(mut self, profil: &lern_core::profil::Profil) -> Self {
+        self.werkzeuge
+            .retain(|w| profil.klassen.contains(&w.klasse));
+        self
+    }
+
     /// Runs without the stage: removes `Klasse::Zeigen` tools and suppresses QP1 auto-open (T6a).
     pub fn ohne_buehne(mut self) -> Self {
         self.runde.ohne_buehne = true;
@@ -777,23 +784,48 @@ impl TutorKasten {
         )
     }
 
-    /// Only an existing tafel: the tutor of the app writes no content at once, so `id` is the one
-    /// field passed on and the write path of `zeige_tafel` cannot be reached.
+    /// Reuse the tafel write and stage command used by the bridge.
     fn zeige_tafel(&self, e: &Value) -> ToolResult {
-        let id = e["id"].as_str().ok_or("Fehler: `id` fehlt.")?;
+        let id = e["id"].as_str();
+        let titel = e["titel"].as_str();
+        let inhalt = e["inhalt"].as_str();
+        let markdown = e["markdown"].as_str();
+        let vorlage = e["vorlage"].as_str();
+        let daten = e.get("daten").filter(|v| !v.is_null());
+
+        if id.is_some()
+            && ["titel", "inhalt", "markdown", "vorlage", "daten"]
+                .iter()
+                .any(|key| e.get(key).is_some_and(|v| !v.is_null()))
+        {
+            return Err("Fehler: `id` zeigt eine vorhandene Tafel. Für eine neue Tafel `titel` mit Inhalt oder Vorlage angeben.".into());
+        }
+        if id.is_none() && !self.werkzeuge.iter().any(|w| w.klasse == Klasse::Stunde) {
+            return Err(
+                "Fehler: Neue Tafeln darf dieses Profil nicht schreiben, nur vorhandene mit `id` zeigen."
+                    .into(),
+            );
+        }
+        if inhalt.is_some() && markdown.is_some() {
+            return Err("Fehler: Nur eines der Felder `inhalt` und `markdown` angeben.".into());
+        }
+        let html = inhalt.or(markdown).map(markdown_zu_html);
         let t = TafelWunsch {
-            id: Some(id),
+            id,
+            titel,
+            html: html.as_deref(),
+            vorlage,
+            daten,
             spalte: spalte(e)?,
             ..TafelWunsch::default()
         };
-        self.w.zeige_tafel(&t, &wunsch(true))
+        let mut w = self.w.clone();
+        w.klick = true;
+        w.zeige_tafel(&t, &wunsch(false))
     }
 
-    /// Without the templates: they only serve a new tafel, which this tutor does not build.
     fn tafeln(&self, e: &Value) -> ToolResult {
-        let tafeln = lern_core::tafeln::liste(self.w.vault(), e["thema"].as_str())
-            .map_err(|e| format!("Fehler: {e}"))?;
-        pretty(&json!({ "tafeln": tafeln }))
+        self.w.tafeln(e["thema"].as_str())
     }
 
     fn wichtigkeiten(&self, e: &Value) -> ToolResult {
@@ -1240,6 +1272,24 @@ fn spalte(e: &Value) -> ToolResult<Option<Spalte>> {
         Some("rechts") => Ok(Some(Spalte::Rechts)),
         Some(_) => Err("Fehler: `spalte` ist `links` oder `rechts`.".into()),
     }
+}
+
+fn markdown_zu_html(text: &str) -> String {
+    use pulldown_cmark::{html, Event, Options, Parser};
+
+    let ereignisse = Parser::new_ext(
+        text,
+        Options::ENABLE_MATH | Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
+    )
+    .map(|event| match event {
+        Event::InlineMath(formel) => Event::Text(format!("${formel}$").into()),
+        Event::DisplayMath(formel) => Event::Text(format!("$${formel}$$").into()),
+        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
+        event => event,
+    });
+    let mut seite = String::new();
+    html::push_html(&mut seite, ereignisse);
+    seite
 }
 
 /// On the stage and the board a field in the wrong place shows the wrong thing without a word

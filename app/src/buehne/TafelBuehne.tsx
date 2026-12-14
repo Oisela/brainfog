@@ -1,12 +1,12 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import { AppletRahmen } from "../applet/AppletRahmen";
+import { useEffect, useRef, useState } from "react";
+import { AppletRahmen, type AppletHandle } from "../applet/AppletRahmen";
 import type { AppletQuelle } from "../applet/rahmen";
 import { useFarbschema } from "../lernen/farbschema";
 
 /** What the shell's `tafel_quelle` gives (`lern_core::tafeln::Inhalt`). */
 export interface TafelDaten {
-  tafel: { id: string; titel: string };
+  tafel: { id: string; titel: string; geruest?: number | null };
   html: string;
   /** Absolute path of `tafel.js`, `null` for a page without script. */
   skript: string | null;
@@ -44,6 +44,7 @@ export function tafelQuelle(d: TafelDaten, api: TafelApi): AppletQuelle {
     codeUrl: d.skript ? api.codeUrl(d.skript) : "",
     html: d.html,
     daten: d.daten,
+    ...(d.tafel.geruest === 1 ? { geruest: true } : {}),
   };
 }
 
@@ -52,8 +53,22 @@ export function tafelQuelle(d: TafelDaten, api: TafelApi): AppletQuelle {
  * no network, no access to the app or the vault (docs/format/tafeln.md). The window gives the
  * header and closing.
  */
-export function TafelFlaeche({ id, api = tauriTafelApi }: { id: string; api?: TafelApi }) {
+export function TafelAnsicht({ quelle }: { quelle: AppletQuelle }) {
   const farbschema = useFarbschema();
+  const rahmen = useRef<AppletHandle>(null);
+  return (
+    <AppletRahmen
+      ref={rahmen}
+      applet={quelle}
+      farbschema={farbschema}
+      onBereit={() => {
+        if (quelle.geruest) rahmen.current?.bruecke()?.befehl({ ende: true });
+      }}
+    />
+  );
+}
+
+export function TafelFlaeche({ id, api = tauriTafelApi }: { id: string; api?: TafelApi }) {
   const [quelle, setQuelle] = useState<AppletQuelle | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -69,7 +84,7 @@ export function TafelFlaeche({ id, api = tauriTafelApi }: { id: string; api?: Ta
   }, [api, id]);
 
   return quelle ? (
-    <AppletRahmen applet={quelle} farbschema={farbschema} />
+    <TafelAnsicht quelle={quelle} />
   ) : fehler ? (
     <p className="fehler">{fehler}</p>
   ) : (

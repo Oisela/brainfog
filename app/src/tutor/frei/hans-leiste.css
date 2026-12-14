@@ -1448,6 +1448,15 @@
   border-radius: var(--r-sm);
   background: var(--sheet);
 }
+.hans-kachel-rahmen,
+.hans-kachel-rahmen .applet-rahmen,
+.hans-kachel-rahmen .applet-rahmen iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  border: 0;
+  border-radius: var(--r-sm);
+}
 
 /* Vertical step dots along the right edge of the HTML tile stage */
 .hans-kachel-punkte {

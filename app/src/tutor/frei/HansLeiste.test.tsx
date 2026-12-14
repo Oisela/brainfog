@@ -31,7 +31,7 @@ import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
 import { tauriAufnahmeApi } from "../../sprache/api";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), convertFileSrc: (pfad: string) => pfad }));
 
 const STUNDE: Stunde = {
   weiter: { lektion: "l1", titel: "Brechungsgesetz", schritt: "s4", nummer: 4, schritte: 6, sicher: false },
@@ -2005,6 +2005,39 @@ describe("Hans' bar", () => {
       hansKachelBus.zuruecksetzen();
       strukturBus.schliesse();
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
+    }
+  });
+
+  it("passes full tafelDaten (geruest:1, skript, daten) from tafelReiter into hansKachelBus (#2002)", async () => {
+    hansKachelBus.zuruecksetzen();
+    tafelReiter.leere();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as { id?: string } | undefined;
+      if (cmd === "tafel_quelle" && args?.id === "T-LIVE-2002") {
+        return {
+          tafel: { id: "T-LIVE-2002", titel: "Potentialtopf", geruest: 1 },
+          html: '<div data-schritt="1">$E_n \\propto n^2$</div>',
+          skript: "/vault/tafeln/T-LIVE-2002/tafel.js",
+          daten: null,
+        };
+      }
+      return null;
+    });
+    try {
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [] } };
+      await zeige(null, "dateien");
+      await act(async () => {
+        tafelReiter.nimm({ art: "tafel", tafel: "T-LIVE-2002", titel: "Potentialtopf" });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const eintrag = hansKachelBus.standFuer("dateien").kacheln.find((k) => k.id === "T-LIVE-2002");
+      expect(eintrag).toBeDefined();
+      expect(eintrag?.tafelDaten?.tafel.geruest).toBe(1);
+      expect(eintrag?.tafelDaten?.skript).toBe("/vault/tafeln/T-LIVE-2002/tafel.js");
+    } finally {
+      hansKachelBus.zuruecksetzen();
+      tafelReiter.leere();
     }
   });
 });

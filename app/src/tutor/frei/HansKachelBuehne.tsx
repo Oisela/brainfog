@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { tutorBrett } from "../../brett/seite";
+import { TafelAnsicht, tafelQuelle, tauriTafelApi, type TafelDaten } from "../../buehne/TafelBuehne";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { EchteKachelVorschau, LiveKachelFrame } from "../../gehirn/werkstatt/EchteKachelVorschau";
 import { strukturBus } from "../strukturBus";
@@ -198,6 +199,11 @@ function ReglerSync({
   );
 }
 
+function TafelRahmenVorschau({ daten }: { daten: TafelDaten }) {
+  const quelle = useMemo(() => tafelQuelle(daten, tauriTafelApi), [daten]);
+  return <div className="hans-kachel-rahmen"><TafelAnsicht quelle={quelle} /></div>;
+}
+
 export function TafelKachelInhalt({
   kachel,
   g5Trigger = 0,
@@ -215,6 +221,9 @@ export function TafelKachelInhalt({
   onRegler?: (werte: readonly number[]) => void;
   zeigTafelHinweis?: boolean;
 }) {
+  if (kachel.art === "html" && kachel.tafelDaten) {
+    return <TafelRahmenVorschau daten={kachel.tafelDaten} />;
+  }
   if (kachel.art === "html" && kachel.html) {
     return (
       <LiveKachelFrame

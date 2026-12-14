@@ -87,10 +87,14 @@ fn schema_zeige_tafel() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "ID einer vorhandenen Tafel aus `tafeln` oder `suche`"},
+            "id": {"type": "string", "description": "vorhandene Tafel-ID"},
+            "titel": {"type": "string"},
+            "inhalt": {"type": "string", "description": "Markdown mit KaTeX (`$…$`, `$$…$$`)"},
+            "markdown": {"type": "string", "description": "Alias für inhalt"},
+            "vorlage": {"type": "string", "description": "z. B. herleitung"},
+            "daten": {"type": "object", "description": "Für herleitung: schritte mit formel (KaTeX) und optional erklaerung"},
             "spalte": spalte(),
         },
-        "required": ["id"],
     })
 }
 
@@ -142,14 +146,13 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "zeige_tafel",
         klasse: Klasse::Zeigen,
-        beschreibung: "Zeigt eine vorhandene Tafel im Tutor-Fenster wieder. Eine neue baut es hier nicht.",
+        beschreibung: "Schnelle Tafelskizze mit `titel` und `inhalt` (Markdown/KaTeX), oder `titel`, `vorlage` und `daten`. Umformungen Schritt für Schritt mit `herleitung` zeigen, Zahlen mit `rechnen` prüfen. Vorhandene Tafel mit `id` zeigen.",
         schema: schema_zeige_tafel,
     },
     Werkzeug {
         name: "tafeln",
         klasse: Klasse::Lesen,
-        beschreibung: "Die Tafeln im Vault, die neueste zuerst, je mit `id`, `titel`, `thema` und \
-                       `knoten`; mit `thema` nur die dazu.",
+        beschreibung: "Tafeln im Vault (neueste zuerst) plus `vorlagen` (`key`, `schema`) für `zeige_tafel`; mit `thema` gefiltert.",
         schema: schema_tafeln,
     },
 ];

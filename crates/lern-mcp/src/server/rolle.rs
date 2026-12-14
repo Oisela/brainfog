@@ -37,11 +37,11 @@ const OHNE_WEG: &[&str] = &["karte_zeigen"];
 
 /// Writes in this run of the server. The motor starts one per answer, so the limits per answer of
 /// [`TutorKasten`] hold here per run.
-#[derive(Default)]
 struct Zaehler {
     vorhaben: usize,
     anmerkungen: usize,
     runde: Runde,
+    profil: Profil,
 }
 
 impl LernServer {
@@ -52,8 +52,10 @@ impl LernServer {
         let mut s = Self::new(werkzeuge);
         let ohne_buehne = runde.ohne_buehne;
         let zaehler = Arc::new(Mutex::new(Zaehler {
+            vorhaben: 0,
+            anmerkungen: 0,
             runde,
-            ..Zaehler::default()
+            profil: *profil,
         }));
         let mut router = ToolRouter::new();
         for w in profil.werkzeuge(&wahl()) {
@@ -135,7 +137,7 @@ fn ausfuehren(werkzeuge: &Werkzeuge, z: &mut Zaehler, a: &WerkzeugAufruf) -> Erg
     }
     let jetzt = chrono::Local::now().fixed_offset();
     let mut k = match TutorKasten::mit_werkzeugen(werkzeuge.clone(), &wahl(), jetzt) {
-        Ok(k) => k.mit_runde(z.runde.clone()),
+        Ok(k) => k.mit_profil(&z.profil).mit_runde(z.runde.clone()),
         Err(e) => return Ergebnis::nein(format!("Fehler: {e}")),
     };
     let mut e = k.ausfuehren(a);
