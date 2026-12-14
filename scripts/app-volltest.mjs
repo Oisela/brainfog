@@ -44,10 +44,12 @@ const EINSTELLUNGEN_SEITEN = [
 ];
 const WERKSTATT_REITER = [
   "Übersicht",
+  "Flowchart",
   "Live-Assembler",
   "Regeln & Playbook",
   "Vorlagen-Katalog",
   "Admin-A/B-Training",
+  "Individuelles A/B",
   "Curator-Test",
   "System-Prüfstand",
 ];
@@ -990,27 +992,25 @@ async function main() {
       });
     }
 
-    // Abfolge D: 3D-Gehirn, Flowchart, Esc & alle 7 Werkstatt-Reiter
+    // Abfolge D: 90°-Flowchart (Tutor-Werkstatt, #2201), Esc & alle Werkstatt-Reiter
     if (soll("D")) {
-      await pruefe("D", "3D-Volumen-Gehirn (Canvas+FPS) → 90°-Flowchart → Esc zurück ins 3D-Gehirn", async () => {
-        await zeige("Gehirn");
-        const c1 = await pruefeCanvas(".cw-c3d-stage canvas", "3D-Gehirn Start");
-        const fps1 = await missFps("D-gehirn-3d", 1200);
-        await bild("D-gehirn-3d", "gehirn");
+      await pruefe("D", "Tutor-Werkstatt → 90°-Flowchart (FPS) → Esc zurück zur Übersicht", async () => {
+        await zeige("Einstellungen");
+        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt Reiter");
 
-        await klickButtonText("Flowchart", ".cw-tabs");
+        await klickButtonText("Flowchart", '[data-testid="tutor-werkstatt"] .cw-tabs');
         await warte(`document.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')`, "90°-Flowchart");
-        await bild("D-gehirn-flowchart", "gehirn-flowchart");
+        const fps = await missFps("D-flowchart", 1200);
+        await bild("D-werkstatt-flowchart", "werkstatt-flowchart");
         await taste("Escape");
 
-        await klickButtonText("Gehirn", ".cw-tabs");
-        await warte(`document.querySelector('.cw-c3d-stage canvas')`, "3D-Gehirn nach Flowchart");
-        const c2 = await pruefeCanvas(".cw-c3d-stage canvas", "3D-Gehirn nach Rückkehr");
-        const fps2 = await missFps("D-gehirn-3d-rueckkehr", 1000);
-        return `3D-Gehirn ok (${c1.farben}→${c2.farben} Farben, FPS ${fps1.fps}→${fps2.fps}, p95=${fps1.p95Ms} ms)`;
+        await klickButtonText("Übersicht", '[data-testid="tutor-werkstatt"] .cw-tabs');
+        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs button[aria-selected="true"]')?.textContent?.includes("Übersicht")`, "Übersicht nach Flowchart");
+        return `90°-Flowchart ok (FPS ${fps.fps}, p95=${fps.p95Ms} ms), Esc → Übersicht`;
       });
 
-      await pruefe("D", "Alle 7 Werkstatt-Reiter echt anklicken & aktivieren", async () => {
+      await pruefe("D", "Alle Werkstatt-Reiter echt anklicken & aktivieren", async () => {
         await zeige("Einstellungen");
         await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
         await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt Reiter");
@@ -1046,8 +1046,12 @@ async function main() {
     // Abfolge E: A/B-Training (Individuell & Admin) + echte Tauri-Persistenz + Reload
     if (soll("E")) {
       await pruefe("E", "Individuelles A/B-Training → g3-ab-praeferenzen.json + Reload", async () => {
-        await zeige("Gehirn");
-        await klickButtonText("A/B-Training", ".cw-tabs");
+        await zeige("Einstellungen");
+        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt");
+        // Weg über den Übersicht-Knopf, damit auch er geprüft ist (#2201)
+        await klickButtonText("Übersicht", '[data-testid="tutor-werkstatt"] .cw-tabs');
+        await klickButtonText("Individuelles A/B öffnen", '[data-testid="tutor-werkstatt"]');
         await warte(`document.querySelector('.cw-ab-karte')`, "Individuelle A/B-Karten");
         await exec(`document.querySelector('.cw-ab-karte')?.click();`);
         await pause(250);

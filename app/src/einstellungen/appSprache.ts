@@ -64,7 +64,7 @@ export const EINSTELLUNGEN_EN: Record<SeiteId, { titel: string; kurz: string }> 
   },
   werkstatt: {
     titel: "Tutor Workshop",
-    kurz: "Overview, Live Assembler, rules & playbook, 21 templates, admin A/B, curator simulator, and system diagnostics.",
+    kurz: "Overview, flowchart, Live Assembler, rules & playbook, 21 templates, admin A/B, personal A/B, curator simulator, and system diagnostics.",
   },
   verbindungen: {
     titel: "Connections & MCP",

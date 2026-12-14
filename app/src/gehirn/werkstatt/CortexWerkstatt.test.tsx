@@ -624,17 +624,20 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/\.cw-g-oben\s*>\s*\.cw-pille[^{]*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;[^}]*flex-shrink:\s*1;/s);
   });
 
-  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter ohne Flowchart-Versprechen und formatiert Curator-Status deutsch (#1764)", async () => {
+  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter inkl. Flowchart & Individuellem A/B und formatiert Curator-Status deutsch (#1764, #2201)", async () => {
     const werkstattSeite = SEITEN.find((s) => s.id === "werkstatt")!;
-    expect(werkstattSeite.kurz).not.toContain("Flowchart");
-    expect(EINSTELLUNGEN_EN.werkstatt.kurz).not.toContain("Flowchart");
+    expect(werkstattSeite.kurz).toContain("Flowchart");
+    expect(werkstattSeite.kurz).toContain("Individuelles A/B");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("flowchart");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("personal A/B");
 
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
     const beschreibung = host.querySelector(".cw-kopfzeile p")?.textContent ?? "";
     expect(beschreibung).not.toContain("Aufklappbarer Schritt-für-Schritt-Flowchart");
-    expect(beschreibung).toContain("Gehirn → Flowchart");
+    expect(beschreibung).not.toContain("Gehirn → Flowchart");
+    expect(beschreibung).toContain("90°-Flowchart");
 
     await klickText(/Curator-Test/);
     await klickText(/^In Cortex übernehmen$/);
@@ -775,11 +778,9 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Quantenmechanik · Potentialtopf");
   });
 
-  it("navigiert aus der Werkstatt per useNavigation().geheZu(\"gehirn\") ins Gehirn auch ohne Kopfzeile im DOM (#2092)", async () => {
+  it("öffnet Individuelles A/B und Flowchart direkt als Reiter der Tutor-Werkstatt statt ins leere Gehirn (#2201)", async () => {
     const geheZu = vi.fn();
     const nav = { geheZu } as unknown as Navigation;
-    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
-
     await act(async () => {
       root.render(
         <NavigationKontext.Provider value={nav}>
@@ -787,11 +788,33 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         </NavigationKontext.Provider>,
       );
     });
+    const reiter = (name: string) =>
+      Array.from(host.querySelectorAll(".cw-tabs button")).find((b) => b.textContent === name);
 
-    await klickText(/Individuelles A\/B \(im Gehirn\)/);
-    expect(geheZu).toHaveBeenCalledWith("gehirn");
-    expect(window.sessionStorage.getItem("brainfog.gehirn.startTab")).toBe("ab");
-    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
+    // Übersicht-Knopf führt in den Reiter, nicht mehr per geheZu ins Gehirn
+    await klickText(/^Individuelles A\/B öffnen →$/);
+    expect(geheZu).not.toHaveBeenCalled();
+    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
+    expect(host.textContent).not.toContain("A · Allgemein (Admin / Standard");
+    await klickText(/Variante A hat mir mehr geholfen/);
+    await klickText(/In meinen Cortex speichern/);
+    expect(host.textContent).toContain("Persönlicher Cortex-Baustein gespeichert");
+
+    // Admin-A/B bleibt Admin
+    await klickText(/^Admin-A\/B-Training$/);
+    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeTruthy();
+
+    // 90°-Flowchart als eigener Reiter
+    await klickText(/^Flowchart$/);
+    expect(reiter("Flowchart")?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')).toBeTruthy();
+
+    // Flowchart → G3 → „A/B-Training öffnen" führt ins Individuelle A/B, nicht ins Admin-A/B
+    await klickText(/G3 Stil & Modell/);
+    await klickText(/^A\/B-Training öffnen →$/);
+    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
+    expect(reiter("Admin-A/B-Training")?.getAttribute("aria-selected")).toBe("false");
+    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeNull();
   });
 });
 
