@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CortexWerkstatt } from "./CortexWerkstatt";
 import { EINSTELLUNGEN_EN } from "../../einstellungen/appSprache";
 import { SEITEN } from "../../einstellungen/seiten";
+import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { EchteKachelVorschau } from "./EchteKachelVorschau";
 import * as kalibrierungStore from "./kalibrierungStore";
 import {
@@ -772,6 +773,25 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(abschlussKarte.textContent).toContain("Fertig ✓");
     expect(abschlussBus.liste()[0].status).toBe("bestaetigt");
     expect(host.textContent).toContain("Quantenmechanik · Potentialtopf");
+  });
+
+  it("navigiert aus der Werkstatt per useNavigation().geheZu(\"gehirn\") ins Gehirn auch ohne Kopfzeile im DOM (#2092)", async () => {
+    const geheZu = vi.fn();
+    const nav = { geheZu } as unknown as Navigation;
+    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
+
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <CortexWerkstatt bereich="einstellungen" />
+        </NavigationKontext.Provider>,
+      );
+    });
+
+    await klickText(/Individuelles A\/B \(im Gehirn\)/);
+    expect(geheZu).toHaveBeenCalledWith("gehirn");
+    expect(window.sessionStorage.getItem("brainfog.gehirn.startTab")).toBe("ab");
+    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
   });
 });
 
