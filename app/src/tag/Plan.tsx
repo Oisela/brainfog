@@ -16,8 +16,8 @@ import "./plan.css";
 
 export const KURZ = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 export const KURZ_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
-const MONATE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+export const MONATE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const TAG_MS = 86_400_000;
 
 /** Local date of an ISO day `JJJJ-MM-TT`. */
