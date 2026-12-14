@@ -744,7 +744,7 @@ function EchteBrettKachel({
 }) {
   const ziel = el?.art === "tafel" ? el.ziel : tafelZiel;
   if (ziel) {
-    return <TafelKarte el={{ id: el?.id ?? ziel, ziel }} style={{ position: "relative", width: "100%", height: TAFEL_KARTE_HOEHE }} />;
+    return <TafelKarte el={{ id: el?.id ?? ziel, ziel }} style={{ position: "relative", width: "100%", height: TAFEL_KARTE_HOEHE }} autoHoehe />;
   }
   if (!el) return null;
   if (el.art === "ausschnitt") {

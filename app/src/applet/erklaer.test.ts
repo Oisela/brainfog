@@ -466,4 +466,39 @@ describe("getippte Zeilen", () => {
     expect(Math.max(...coords)).toBeLessThanOrEqual(397);
     expect(win).toBeTruthy();
   });
+
+  it("reports tight body content height on init/step and skips .bild-seite (#2025)", async () => {
+    const { doc, gesendet, sende, befehl } = kachel('<div data-schritt="1">Inhalt</div>');
+    let h = 340;
+    doc.body.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 600, bottom: h, width: 600, height: h, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    sende({ typ: "init" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(gesendet.some((n) => n.typ === "hoehe" && n.hoehe === 340)).toBe(true);
+    h = 420;
+    befehl({ schritt: 1 });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(gesendet.some((n) => n.typ === "hoehe" && n.hoehe === 420)).toBe(true);
+
+    // `.bild-seite` fills 100% of the frame by design and must not echo iframe height.
+    const bild = kachel('<div class="bild-flaeche"></div>');
+    bild.doc.documentElement.classList.add("bild-seite");
+    bild.doc.body.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 600, bottom: 540, width: 600, height: 540, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    bild.sende({ typ: "init" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(bild.gesendet.some((n) => n.typ === "hoehe")).toBe(false);
+  });
+
+  it("enforces readable >= 1rem formulas and display-math blocks in erklaer.css (#2025)", () => {
+    const css = readFileSync(new URL("../../public/applet/erklaer.css", import.meta.url), "utf8");
+    expect(css).toContain(".katex");
+    expect(css).toContain("max(1rem");
+    expect(css).toContain(".katex-display");
+    expect(css).toContain(".formel-zeile");
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 380 })).toEqual({ typ: "hoehe", hoehe: 380 });
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 0 })).toBeNull();
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: -10 })).toBeNull();
+    expect(parseAppletNachricht({ protokoll: 1, typ: "hoehe", hoehe: 99_999 })).toBeNull();
+  });
 });

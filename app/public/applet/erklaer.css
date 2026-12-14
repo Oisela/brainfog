@@ -137,3 +137,25 @@
   pointer-events: none;
   z-index: 11;
 }
+
+/* Readable formulas in explanation tiles (#2025): at least 1rem, display math on its own line. */
+.katex {
+  font-size: max(1rem, 1.05em);
+}
+.katex-display {
+  display: block;
+  margin: var(--s2) 0;
+  font-size: max(1.05rem, 1.1em);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.formel-zeile {
+  margin: var(--s2) 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  font-size: max(1rem, var(--t-l));
+  text-align: center;
+  overflow-x: auto;
+}
