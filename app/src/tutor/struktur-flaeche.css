@@ -1035,6 +1035,25 @@
   font-family: var(--sans);
 }
 
+.sf-lb-angabe-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.sf-lb-ausschnitt-aktion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  font-family: var(--sans);
+}
+
+.sf-lb-pdf-knopf {
+  font-size: var(--t-xs);
+  padding: var(--s1) var(--s2);
+}
+
 .sf-lb-ausschnitt {
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
@@ -1057,6 +1076,13 @@
 
 .sf-lb-ausschnitt-meta {
   font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.sf-lb-ausschnitt-hinweis {
+  margin: 0;
+  font-family: var(--sans);
   font-size: var(--t-xs);
   color: var(--muted);
 }
