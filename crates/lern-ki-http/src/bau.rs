@@ -3,13 +3,83 @@
 //! build the learner cut off, and tells what came of each order. The call itself is the caller's
 //! (`bauen`), so the app gives it its own connection and model and a test gives it a fake provider.
 
+use std::collections::BTreeSet;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::bretter::bau::{self, Bau};
 use lern_core::bretter::protokoll;
 use lern_core::Vault;
 use tokio::sync::watch;
+
+static LAUFEND: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+struct BauSperre {
+    schluessel: (PathBuf, String),
+    datei: Option<File>,
+}
+
+impl Drop for BauSperre {
+    fn drop(&mut self) {
+        if let Some(d) = self.datei.take() {
+            let _ = d.unlock();
+        }
+        LAUFEND
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.schluessel);
+    }
+}
+
+fn bau_sperren(vault: &Vault, brett: &str) -> Option<BauSperre> {
+    let schluessel = (vault.root().to_path_buf(), brett.to_string());
+    {
+        let mut laufend = LAUFEND.lock().unwrap_or_else(|e| e.into_inner());
+        if !laufend.insert(schluessel.clone()) {
+            return None;
+        }
+    }
+    let sicher: String = brett
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let pfad = vault
+        .root()
+        .join(".lern")
+        .join(format!("bau-{sicher}.lock"));
+    let datei = (|| -> Option<File> {
+        let ordner = pfad.parent()?;
+        std::fs::create_dir_all(ordner).ok()?;
+        let f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&pfad)
+            .ok()?;
+        match f.try_lock() {
+            Ok(()) => Some(f),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Error(_)) => Some(f),
+        }
+    })();
+    if datei.is_none() && pfad.exists() {
+        LAUFEND
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&schluessel);
+        return None;
+    }
+    Some(BauSperre { schluessel, datei })
+}
 
 /// How one order ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +106,9 @@ where
     F: FnMut(Bau, String) -> Fut,
     Fut: Future<Output = Result<(), String>>,
 {
+    let Some(_sperre) = bau_sperren(vault, brett) else {
+        return Vec::new();
+    };
     let jetzt = || -> DateTime<FixedOffset> { Local::now().fixed_offset() };
     let mut erledigt = Vec::new();
     // Before anyone looks: what died with an earlier run gives way.

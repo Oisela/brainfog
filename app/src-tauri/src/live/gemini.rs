@@ -182,11 +182,11 @@ where
         Ok(())
     };
 
-    loop {
+    let ergebnis: Result<(), GeminiEnde> = loop {
         tokio::select! {
             _ = tick.tick() => {
                 if ende.load(Ordering::SeqCst) {
-                    return Ok(());
+                    break Ok(());
                 }
                 if warte_auf_ausgabe && output.uebrig() == 0 {
                     warte_auf_ausgabe = false;
@@ -198,7 +198,7 @@ where
                 }
                 if !stand_ok() || activity.elapsed() >= Duration::from_secs(regeln.aus_nach_s) {
                     melde(Meldung::Aus);
-                    return Ok(());
+                    break Ok(());
                 }
                 let chunk = mic.nimm();
                 if !chunk.mono.is_empty() {
@@ -215,18 +215,20 @@ where
                     if pcm.is_empty() {
                         continue;
                     }
-                    tokio::time::timeout(Duration::from_secs(5), sender.sende_ton(&pcm))
-                        .await
-                        .map_err(|_| GeminiEnde::Ausweichen)?
-                        .map_err(|_| GeminiEnde::Ausweichen)?;
+                    match tokio::time::timeout(Duration::from_secs(5), sender.sende_ton(&pcm)).await
+                    {
+                        Ok(Ok(())) => {}
+                        _ => break Err(GeminiEnde::Ausweichen),
+                    }
                 } else if last_input.elapsed() >= STUMM_NACH {
-                    return Err(GeminiEnde::Geraet(MIKROFON_WEG.into()));
+                    break Err(GeminiEnde::Geraet(MIKROFON_WEG.into()));
                 }
             }
             event = receiver.naechstes() => {
-                let item = event
-                    .map_err(|_| GeminiEnde::Ausweichen)?
-                    .ok_or(GeminiEnde::Ausweichen)?;
+                let item = match event {
+                    Ok(Some(item)) => item,
+                    _ => break Err(GeminiEnde::Ausweichen),
+                };
                 match item {
                     Live::Ton(bytes) => {
                         activity = Instant::now();
@@ -245,7 +247,9 @@ where
                         spricht_gerade = false;
                         // New user speech while a model answer was already in flight closes that turn.
                         if !answer.is_empty() {
-                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
+                            if let Err(e) = abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn) {
+                                break Err(e);
+                            }
                         }
                         if question.is_empty() {
                             zug_beginn = Instant::now();
@@ -273,10 +277,15 @@ where
                             first_call = false;
                         }
                         let von = ms_seit(zug_beginn);
-                        tokio::time::timeout(Duration::from_secs(10), sender.antworte(&mut tools, &calls))
-                            .await
-                            .map_err(|_| GeminiEnde::Ausweichen)?
-                            .map_err(|_| GeminiEnde::Ausweichen)?;
+                        match tokio::time::timeout(
+                            Duration::from_secs(10),
+                            sender.antworte(&mut tools, &calls),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            _ => break Err(GeminiEnde::Ausweichen),
+                        }
                         let namen: Vec<String> = calls.iter().map(|c| c.name.clone()).collect();
                         zug.werkzeuge(&namen, von, ms_seit(zug_beginn), &[]);
                     }
@@ -290,7 +299,9 @@ where
                         spricht_gerade = false;
                         warte_auf_ausgabe = false;
                         if !answer.is_empty() {
-                            abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
+                            if let Err(e) = abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn) {
+                                break Err(e);
+                            }
                         }
                         if war_aktiv {
                             melde(Meldung::Nichts);
@@ -298,7 +309,9 @@ where
                     }
                     Live::Fertig => {
                         output.freigeben();
-                        abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn)?;
+                        if let Err(e) = abschluss(&mut question, &mut answer, &mut first_call, &mut since, &mut tools, &mut zug, &mut zug_beginn) {
+                            break Err(e);
+                        }
                         if spricht_gerade && output.uebrig() > 0 {
                             warte_auf_ausgabe = true;
                         } else {
@@ -311,6 +324,19 @@ where
                 }
             }
         }
+    };
+    let flush = abschluss(
+        &mut question,
+        &mut answer,
+        &mut first_call,
+        &mut since,
+        &mut tools,
+        &mut zug,
+        &mut zug_beginn,
+    );
+    match ergebnis {
+        Ok(()) => flush,
+        Err(e) => Err(e),
     }
 }
 
@@ -1003,7 +1029,8 @@ mod tests {
             fertig: Some(Arc::clone(&ende)),
             nach_stimme: Some(Arc::clone(&ausgabe)),
         });
-        let mut runden = 0;
+        let mut fragen = 0;
+        let mut antworten = Vec::new();
         let vault_neu = vault.clone();
         let res = warte_auf(gemini_loop(
             mic,
@@ -1016,14 +1043,18 @@ mod tests {
             regeln,
             || true,
             |_| {},
-            |_, _, _, _, _| {
-                runden += 1;
+            |frage, antwort, _, _, _| {
+                if !frage.is_empty() {
+                    fragen += 1;
+                }
+                antworten.push(antwort.to_string());
                 Ok(())
             },
         ));
         assert_eq!(res, Ok(()));
-        // No new turn, no question from what Gemini heard of itself.
-        assert_eq!(runden, 0);
+        // No question from what Gemini heard of itself; the in-flight answer is flushed on exit.
+        assert_eq!(fragen, 0);
+        assert_eq!(antworten, vec!["Ich zeige dir eine Matrix."]);
         let spitze = *sperre(&ton_spitze);
         spitze
     }

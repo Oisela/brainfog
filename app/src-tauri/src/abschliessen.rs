@@ -167,6 +167,7 @@ pub async fn brett_aufraeumen(
             }
         }
     };
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     abschluss::aufraeumen_mit_handschrift(&vault, &brett, &erkannt, &ungelesen, jetzt)
         .map_err(|e| e.to_string())
 }
@@ -182,6 +183,7 @@ pub async fn brett_mindmap(state: State<'_, AppState>, brett: String) -> Result<
 /// „Alte Anordnung“: moves back what the last „Aufräumen“ moved.
 #[tauri::command]
 pub async fn brett_alte_anordnung(state: State<'_, AppState>, brett: String) -> Result<(), String> {
+    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let vault = aktueller_vault(&state)?;
     abschluss::alte_anordnung(&vault, &brett, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
