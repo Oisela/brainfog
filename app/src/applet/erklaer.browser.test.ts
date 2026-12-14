@@ -196,14 +196,28 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
   it("rejects a box or a label on a curve or an SVG label, and passes them beside it", async () => {
     const bild = (html: string) => `<div style="position:relative;width:400px;height:200px">
         <svg width="400" height="200" style="position:absolute;left:0;top:0">
+          <line class="gitter" x1="200" y1="0" x2="200" y2="200" stroke="#ddd"/>
           <path data-teil="parabel" d="M20,20 Q200,360 380,20" fill="none" stroke="black" stroke-dasharray="6 4"/>
           <text x="170" y="100" font-size="16">m ω² x²</text>
         </svg>${html}</div>`;
-    const kasten = (oben: number) => `<div style="position:absolute;left:150px;top:${oben}px;padding:6px;border:1px solid #888;background:#fff;white-space:nowrap">Symbole: m Masse</div>`;
+    const kasten = (oben: number, attr = "") => `<div${attr} style="position:absolute;left:150px;top:${oben}px;padding:6px;border:1px solid #888;background:#fff;white-space:nowrap">Symbole: m Masse</div>`;
     expect((await probe(bild(kasten(160)), "", { b: 420, h: 300 }))[0].befunde).toEqual(["Schritt 0: „Symbole: m Masse“ liegt auf der Zeichnung „parabel“."]);
     expect((await probe(bild(kasten(80)), "", { b: 420, h: 300 }))[0].befunde).toContain("Schritt 0: „Symbole: m Masse“ liegt auf „m ω² x²“.");
+    // A box shown via data-schritt="1" (directly or on its parent) carries erklaer-an and must still be checked.
+    expect((await probe(bild(kasten(160, ' data-schritt="1"')), "", { b: 420, h: 300 }))[0].befunde).toEqual([
+      "Schritt 1: „Symbole: m Masse“ liegt auf der Zeichnung „parabel“.",
+    ]);
+    expect((await probe(bild(`<div data-schritt="1">${kasten(160)}</div>`), "", { b: 420, h: 300 }))[0].befunde).toEqual([
+      "Schritt 1: „Symbole: m Masse“ liegt auf der Zeichnung „parabel“.",
+    ]);
+    // Pure padding/border overlap: the glyphs sit above the curve, only padding/border covers it.
+    const nurRand = '<div data-schritt="1" style="position:absolute;left:150px;top:145px;padding:4px 6px 50px;border:2px solid #888;background:#fff;white-space:nowrap">Nur Rand</div>';
+    expect((await probe(bild(nurRand), "", { b: 420, h: 300 }))[0].befunde).toEqual([
+      "Schritt 1: „Nur Rand“ liegt auf der Zeichnung „parabel“.",
+    ]);
     const marke = '<span style="position:absolute;left:190px;top:180px">x</span>';
     expect((await probe(bild(marke), "", { b: 420, h: 300 }))[0].befunde).toEqual(["Schritt 0: „x“ liegt auf der Zeichnung „parabel“."]);
+    // Beside the curve (even over a decorative .gitter line): no finding.
     expect((await probe(bild(kasten(10)), "", { b: 420, h: 300 })).flatMap((s) => s.befunde)).toEqual([]);
   });
 
@@ -304,4 +318,22 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
     );
     expect(schritte.flatMap((s) => s.befunde)).toEqual([]);
   });
+
+  // H3 / #2206: every shipped template in crates/lern-core/src/erklaer/vorlagen/ must pass the probe cleanly.
+  it("passes all 6 shipped erklaer templates without probe findings", async () => {
+    const tokensCss = readFileSync(new URL("../design/tokens.css", import.meta.url), "utf8");
+    const tafelRahmenCss = readFileSync(new URL("./tafel-rahmen.css", import.meta.url), "utf8");
+    const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
+    const renderMath =
+      'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
+    for (const name of ["geruest", "funktion", "strahlengang", "feldlinien", "vektoren", "3d"]) {
+      const raw = readFileSync(new URL(`../../../crates/lern-core/src/erklaer/vorlagen/${name}.html`, import.meta.url), "utf8");
+      const match = raw.match(/<script>([\s\S]*?)<\/script>/);
+      const markup = match ? raw.replace(match[0], "") : raw;
+      const skript = match ? match[1] : "";
+      const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>${markup}`;
+      const schritte = await probe(html, `${renderMath}\n${skript}`, { b: 960, h: 540 });
+      expect(schritte.flatMap((s) => s.befunde), `Vorlage ${name}`).toEqual([]);
+    }
+  }, 30_000);
 });

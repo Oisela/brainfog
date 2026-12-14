@@ -579,4 +579,48 @@ describe("getippte Zeilen", () => {
     await new Promise((r) => setTimeout(r, 70));
     expect(maus()).toBeNull();
   });
+
+  it("checks boxes with data-schritt>=1 (erklaer-an) and exempts .gitter and .marke.hinterlegt (#2206)", async () => {
+    const rect = (l: number, t: number, w: number, h: number) =>
+      ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h, x: l, y: t, toJSON() {} }) as DOMRect;
+    const { doc, gesendet, sende } = kachel(`
+      <svg id="s" width="400" height="200">
+        <line id="g" class="gitter" x1="50" y1="0" x2="50" y2="200"/>
+        <path id="p" data-teil="parabel" d="M100,150 L300,150"/>
+      </svg>
+      <div id="direkt" data-schritt="1" style="background-color:#fff;border:1px solid #888">Direkt</div>
+      <div data-schritt="1"><div id="kind" style="background-color:#fff;border:1px solid #888">Im Eltern</div></div>
+      <span id="auf-gitter" data-schritt="1">-2</span>
+      <span id="hinterlegt" class="marke hinterlegt" data-schritt="1" style="background-color:#f2f3f3">q1</span>
+    `);
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 420, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 300, configurable: true });
+    doc.body.getBoundingClientRect = () => rect(0, 0, 420, 300);
+    doc.getElementById("s")!.getBoundingClientRect = () => rect(0, 0, 400, 200);
+    const mockLine = (id: string, x1: number, y1: number, x2: number, y2: number) => {
+      const el = doc.getElementById(id) as unknown as SVGGeometryElement & { getScreenCTM: () => unknown };
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      el.getBoundingClientRect = () => rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1) || 1, Math.abs(y2 - y1) || 1);
+      el.getTotalLength = () => len;
+      el.getPointAtLength = (t: number) => ({ x: x1 + ((x2 - x1) * t) / len, y: y1 + ((y2 - y1) * t) / len }) as DOMPoint;
+      el.getScreenCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) as DOMMatrix;
+    };
+    mockLine("g", 50, 0, 50, 200);
+    mockLine("p", 100, 150, 300, 150);
+    // Directly on step 1 and inside a step-1 parent: both overlap parabel at y=150.
+    doc.getElementById("direkt")!.getBoundingClientRect = () => rect(110, 130, 60, 30);
+    doc.getElementById("kind")!.getBoundingClientRect = () => rect(200, 130, 60, 30);
+    // Label on decorative .gitter line at x=50 and .marke.hinterlegt on parabel at x=280: no finding.
+    doc.getElementById("auf-gitter")!.getBoundingClientRect = () => rect(42, 40, 16, 16);
+    doc.getElementById("hinterlegt")!.getBoundingClientRect = () => rect(270, 140, 20, 20);
+
+    sende({ typ: "probe", nr: 11 });
+    await new Promise((r) => setTimeout(r, 30));
+    const schritt1 = gesendet.find((n) => n.typ === "probe" && n.nr === 11 && n.schritt === 1);
+    const befunde = schritt1 && schritt1.typ === "probe" ? schritt1.befunde : [];
+    expect(befunde).toContain("Schritt 1: „Direkt“ liegt auf der Zeichnung „parabel“.");
+    expect(befunde).toContain("Schritt 1: „Im Eltern“ liegt auf der Zeichnung „parabel“.");
+    expect(befunde.join("\n")).not.toContain("-2");
+    expect(befunde.join("\n")).not.toContain("q1");
+  });
 });

@@ -969,7 +969,7 @@
     var kaesten = [];
     var stilVon = typeof window.getComputedStyle === "function" ? window.getComputedStyle : null;
     document.querySelectorAll("body *").forEach(function (e) {
-      if (!stilVon || e.namespaceURI === NS || !sichtbarImSchritt(e) || e.closest('svg, .katex, [class*="erklaer-"]') || !e.textContent.trim()) return;
+      if (!stilVon || e.namespaceURI === NS || !sichtbarImSchritt(e) || e.closest("svg, .katex, .erklaer-zeige, .erklaer-leiste, .erklaer-regler, .erklaer-angehalten, .erklaer-cursor, .erklaer-geist") || !e.textContent.trim()) return;
       // A frame around a drawing or a slider is the page, not a box on it.
       if (Array.prototype.some.call(e.querySelectorAll("svg, canvas, img, input"), function (x) { return !x.closest(".katex"); })) return;
       var st = stilVon(e);
@@ -998,14 +998,22 @@
       }
       return null;
     }
+    var istGitter = function (b) {
+      return b.art === "zeichnung" && b.el && typeof b.el.closest === "function" && !!b.el.closest(".gitter, #gitter");
+    };
     var nichtRegler = boxe.filter(function (b) {
-      return b.art !== "regler";
+      return b.art !== "regler" && !istGitter(b);
     });
-    var linien = boxe.filter(function (b) {
+    var texteBoxen = nichtRegler.filter(function (b) {
+      return b.art === "text";
+    });
+    var linien = nichtRegler.filter(function (b) {
       return b.art === "zeichnung";
     });
     kaesten.forEach(function (k) {
-      var b = liegtAufFremdem(k, nichtRegler);
+      // A paper-backed point label (.marke.hinterlegt, e.g. feldlinien.html) sits on purpose over dense lines.
+      var ziel = k.el.matches(".marke.hinterlegt") ? texteBoxen : nichtRegler;
+      var b = liegtAufFremdem(k, ziel);
       if (b) befunde.push(vor + "„" + k.text + "“ liegt auf " + nenne(b, true) + ".");
     });
     texte.forEach(function (m) {
