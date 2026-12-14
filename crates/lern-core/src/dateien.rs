@@ -326,21 +326,40 @@ impl Stand {
         out
     }
 
-    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+    fn schalter_wert(&self, ordner: &str, s: Schalter, ci: bool) -> Option<bool> {
+        if let Some(an) = self.schalter.get(&(ordner.to_string(), s)) {
+            return Some(*an);
+        }
+        if ci {
+            let ziel = ordner.to_lowercase();
+            return self
+                .schalter
+                .iter()
+                .find(|((k, sc), _)| *sc == s && k.to_lowercase() == ziel)
+                .map(|(_, an)| *an);
+        }
+        None
+    }
+
+    fn gilt_mit(&self, ordner: &str, s: Schalter, ci: bool) -> bool {
         if s == Schalter::Cortex {
-            return self.schalter.get(&(ordner.to_string(), s)).copied() == Some(true);
+            return self.schalter_wert(ordner, s, ci) == Some(true);
         }
         // Walks up to the root `""`, which may carry its own setting too.
         let mut o = ordner;
         loop {
-            if let Some(an) = self.schalter.get(&(o.to_string(), s)) {
-                return *an;
+            if let Some(an) = self.schalter_wert(o, s, ci) {
+                return an;
             }
             if o.is_empty() {
                 return s.standard();
             }
             o = o.rsplit_once('/').map_or("", |(eltern, _)| eltern);
         }
+    }
+
+    fn gilt(&self, ordner: &str, s: Schalter) -> bool {
+        self.gilt_mit(ordner, s, cfg!(windows))
     }
 }
 
@@ -677,20 +696,39 @@ fn ohne_verbatim(pfad: &Path) -> PathBuf {
     }
 }
 
+/// Case-insensitive prefix check for Windows paths (including drive roots like `C:\`).
+#[cfg(any(windows, test))]
+fn unter_wurzel_ci(datei: &str, wurzel: &str) -> Option<String> {
+    let d_norm = datei.replace('\\', "/");
+    let w_norm = wurzel.replace('\\', "/");
+    let w_trim = w_norm.trim_end_matches('/');
+    let d_low = d_norm.to_ascii_lowercase();
+    let w_low = w_trim.to_ascii_lowercase();
+    let rest = d_low.strip_prefix(&w_low)?;
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rel = if d_norm.len() == d_low.len() && d_norm.is_char_boundary(w_low.len() + 1) {
+        &d_norm[w_low.len() + 1..]
+    } else {
+        &rest[1..]
+    };
+    Some(rel.to_string())
+}
+
 fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
     if let Ok(rel) = datei.strip_prefix(wurzel) {
         return Some(rel.to_path_buf());
     }
     #[cfg(windows)]
     {
-        let d = datei.to_string_lossy().to_ascii_lowercase();
-        let w = wurzel.to_string_lossy().to_ascii_lowercase();
-        if let Some(rest) = d.strip_prefix(&w) {
-            if let Some(rel) = rest.strip_prefix('\\').or_else(|| rest.strip_prefix('/')) {
-                return Some(PathBuf::from(rel));
-            }
-        }
+        return unter_wurzel_ci(&datei.to_string_lossy(), &wurzel.to_string_lossy())
+            .map(PathBuf::from);
     }
+    #[cfg(not(windows))]
     None
 }
 
@@ -3422,5 +3460,33 @@ mod tests {
         // Non-canonical `..` path and non-existent path inside locked folder must also be denied.
         assert!(!darf(&drive.path().join("offen/../privat/geheim.pdf")));
         assert!(!darf(&drive.path().join("offen/../privat/neu.pdf")));
+    }
+
+    #[test]
+    fn windows_case_insensitive_root_and_drive_root_never_fail_open() {
+        assert_eq!(
+            unter_wurzel_ci(r"c:\uni\Privat\geheim.pdf", r"C:\Uni").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        assert_eq!(
+            unter_wurzel_ci(r"C:\Uni\privat\neu.pdf", r"C:\Uni").as_deref(),
+            Some("privat/neu.pdf")
+        );
+        // Drive root `C:\` must match without requiring a doubled backslash.
+        assert_eq!(
+            unter_wurzel_ci(r"c:\Privat\geheim.pdf", r"C:\").as_deref(),
+            Some("Privat/geheim.pdf")
+        );
+        // Sibling folder `C:\Uni2` must not match `C:\Uni`.
+        assert_eq!(unter_wurzel_ci(r"C:\Uni2\a.pdf", r"C:\Uni"), None);
+
+        // Mixed-case folder switch lookup (`Privat` locked, queried as `privat` or `PRIVAT/Sub`).
+        let mut s = Stand::default();
+        s.schalter
+            .insert(("Privat".to_string(), Schalter::Lesen), false);
+        assert!(!s.gilt_mit("Privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("privat", Schalter::Lesen, true));
+        assert!(!s.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
+        assert!(s.gilt_mit("Offen", Schalter::Lesen, true));
     }
 }

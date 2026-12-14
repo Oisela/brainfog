@@ -43,7 +43,15 @@ async function installieren(): Promise<boolean> {
 /** True when an updater error indicates a signature mismatch; never fall back to an unsigned download. */
 export function istSignaturFehler(e: unknown): boolean {
   const lower = (e instanceof Error ? e.message : String(e)).toLowerCase();
-  return lower.includes("signature") || lower.includes("minisign") || lower.includes("signatur");
+  return (
+    lower.includes("signature") ||
+    lower.includes("minisign") ||
+    lower.includes("signatur") ||
+    lower.includes("signed version") ||
+    lower.includes("pubkey") ||
+    lower.includes("public key") ||
+    lower.includes("key id")
+  );
 }
 
 /** Prepends a short German translation to an update error, analogous to the way back. */

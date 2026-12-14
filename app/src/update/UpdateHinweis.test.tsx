@@ -126,6 +126,17 @@ describe("fehlerUebersetzen", () => {
     expect(fehlerUebersetzen(new Error("signature verification failed"))).toBe(
       "Signatur passt nicht: signature verification failed",
     );
+    expect(fehlerUebersetzen(new Error("signed version mismatch"))).toBe(
+      "Signatur passt nicht: signed version mismatch",
+    );
+    expect(fehlerUebersetzen(new Error("missing signed version"))).toBe(
+      "Signatur passt nicht: missing signed version",
+    );
+    expect(fehlerUebersetzen(new Error("invalid pubkey"))).toBe("Signatur passt nicht: invalid pubkey");
+    expect(fehlerUebersetzen(new Error("public key does not match"))).toBe(
+      "Signatur passt nicht: public key does not match",
+    );
+    expect(fehlerUebersetzen(new Error("key id mismatch"))).toBe("Signatur passt nicht: key id mismatch");
     expect(fehlerUebersetzen(new Error("failed to connect to host"))).toBe(
       "Keine Verbindung: failed to connect to host",
     );
