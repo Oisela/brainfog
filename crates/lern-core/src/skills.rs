@@ -1267,7 +1267,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 48);
+        assert_eq!(waehle(&["frei"])[0].version, 49);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1350,7 +1350,7 @@ mod tests {
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
-        assert_eq!(skill.version, 28);
+        assert_eq!(skill.version, 29);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1547,7 +1547,8 @@ mod tests {
     /// CX3 added optional `cortex` to `tutor_anleitung`, `anleitung_aendern`, `anleitung_zurueck` (~65 tokens).
     /// 0.8.34 E1–E6 added `einsetzen`, the signs `zeigen` and `regler` (about 60 tokens).
     /// 0.8.35 KT1830 added Kachel-vs-Tafel separation, Struktur-Ansicht wording, no internal tech leaks, and concise default tone (~170 tokens).
-    const GRENZE_BRETT: usize = 17_820;
+    /// 0.8.36 LV2025 added mandatory chapter-end understanding check (~50 tokens).
+    const GRENZE_BRETT: usize = 17_880;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1802,5 +1803,17 @@ mod tests {
             prompt.contains("knapp") && prompt.contains("Absätze"),
             "{prompt}"
         );
+    }
+
+    #[test]
+    fn lernstunde_and_erklaerung_enforce_chapter_check_and_readable_formulas() {
+        assert!(LERNSTUNDE.contains("Kapitel-Abschluss (Pflicht)"));
+        assert!(LERNSTUNDE.contains("Verständnisfrage"));
+        let lernstunde = waehle(&["lernstunde"]).pop().unwrap();
+        assert!(lernstunde.text.contains("Pflicht-Verständnischeck"));
+        assert!(lernstunde.text.chars().count() <= MAX_SKILL_ZEICHEN);
+        let erklaerung = waehle(&["erklaerung"]).pop().unwrap();
+        assert!(erklaerung.text.contains(">= 1rem") && erklaerung.text.contains("\\dfrac"));
+        assert!(erklaerung.text.chars().count() <= MAX_SKILL_ZEICHEN);
     }
 }

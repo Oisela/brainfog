@@ -27,8 +27,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 // The frame runs no scripts in happy-dom: a stand-in tile answers the probe as erklaer.js does.
 const gesendet: Record<string, unknown>[] = [];
+let letzteNachricht: ((n: unknown) => void) | undefined;
 vi.mock("../../applet/AppletRahmen", () => ({
-  AppletRahmen: forwardRef<AppletHandle, { applet: { geruest?: boolean }; onBereit?: () => void }>(function Rahmen({ applet, onBereit }, ref) {
+  AppletRahmen: forwardRef<AppletHandle, { applet: { geruest?: boolean }; onBereit?: () => void; onNachricht?: (n: unknown) => void }>(function Rahmen({ applet, onBereit, onNachricht }, ref) {
+    letzteNachricht = onNachricht;
     const ziel = {
       postMessage: (n: Record<string, unknown>) => {
         gesendet.push({ ...n, geruest: applet.geruest });
@@ -697,5 +699,29 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("fits inline explanation tile height tightly when autoHoehe is enabled and ignores hoehe otherwise (#2025)", async () => {
+    await act(async () =>
+      root.render(<TafelKarte el={{ id: "k-auto", ziel: TAFEL }} style={{ width: "100%", height: "542px" }} autoHoehe />),
+    );
+    await warte();
+    const karte = ziel.querySelector<HTMLElement>('.brett-erklaer[data-id="k-auto"]')!;
+    expect(karte.style.height).toBe("542px");
+    await act(async () => {
+      letzteNachricht?.({ typ: "hoehe", hoehe: 360 });
+    });
+    expect(karte.style.height).toBe("362px");
+
+    // Without autoHoehe (board mode), fixed height stays unchanged.
+    await act(async () =>
+      root.render(<TafelKarte el={{ id: "k-fest", ziel: TAFEL }} style={{ width: "100%", height: "542px" }} />),
+    );
+    await warte();
+    const fest = ziel.querySelector<HTMLElement>('.brett-erklaer[data-id="k-fest"]')!;
+    await act(async () => {
+      letzteNachricht?.({ typ: "hoehe", hoehe: 300 });
+    });
+    expect(fest.style.height).toBe("542px");
   });
 });
