@@ -634,7 +634,8 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     });
     const beschreibung = host.querySelector(".cw-kopfzeile p")?.textContent ?? "";
     expect(beschreibung).not.toContain("Aufklappbarer Schritt-für-Schritt-Flowchart");
-    expect(beschreibung).toContain("Gehirn → Flowchart");
+    expect(beschreibung).not.toContain("Gehirn → Flowchart");
+    expect(beschreibung).toContain("90°-Flowchart");
 
     await klickText(/Curator-Test/);
     await klickText(/^In Cortex übernehmen$/);
@@ -775,11 +776,9 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Quantenmechanik · Potentialtopf");
   });
 
-  it("navigiert aus der Werkstatt per useNavigation().geheZu(\"gehirn\") ins Gehirn auch ohne Kopfzeile im DOM (#2092)", async () => {
+  it("öffnet Individuelles A/B und Flowchart direkt als Reiter der Tutor-Werkstatt statt ins leere Gehirn (#2201)", async () => {
     const geheZu = vi.fn();
     const nav = { geheZu } as unknown as Navigation;
-    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
-
     await act(async () => {
       root.render(
         <NavigationKontext.Provider value={nav}>
@@ -787,11 +786,26 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         </NavigationKontext.Provider>,
       );
     });
+    const reiter = (name: string) =>
+      Array.from(host.querySelectorAll(".cw-tabs button")).find((b) => b.textContent === name);
 
-    await klickText(/Individuelles A\/B \(im Gehirn\)/);
-    expect(geheZu).toHaveBeenCalledWith("gehirn");
-    expect(window.sessionStorage.getItem("brainfog.gehirn.startTab")).toBe("ab");
-    window.sessionStorage.removeItem("brainfog.gehirn.startTab");
+    // Übersicht-Knopf führt in den Reiter, nicht mehr per geheZu ins Gehirn
+    await klickText(/^Individuelles A\/B öffnen →$/);
+    expect(geheZu).not.toHaveBeenCalled();
+    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
+    expect(host.textContent).not.toContain("A · Allgemein (Admin / Standard");
+    await klickText(/Variante A hat mir mehr geholfen/);
+    await klickText(/In meinen Cortex speichern/);
+    expect(host.textContent).toContain("Persönlicher Cortex-Baustein gespeichert");
+
+    // Admin-A/B bleibt Admin
+    await klickText(/^Admin-A\/B-Training$/);
+    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeTruthy();
+
+    // 90°-Flowchart als eigener Reiter
+    await klickText(/^Flowchart$/);
+    expect(reiter("Flowchart")?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')).toBeTruthy();
   });
 });
 
