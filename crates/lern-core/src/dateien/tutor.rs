@@ -157,9 +157,12 @@ fn gefunden(v: &Vault, datei: Id) -> Result<(super::DateiVault, Datei)> {
     let mut fund = None;
     for d in vaults(v)?.into_iter().filter(|d| d.pfad.is_some()) {
         if let Some(f) = dateien(v, d.id)?.into_iter().find(|f| f.kennung == datei) {
-            if lesen_erlaubt(v, d.id)?(eltern(&f.pfad))
-                && !crate::steuerung::pdf_verdeckt(&verdeckt, &f.pfad)
-            {
+            if lesen_erlaubt(v, d.id)?(eltern(&f.pfad)) {
+                if crate::steuerung::pdf_verdeckt(&verdeckt, &f.pfad) {
+                    return Err(abgelehnt(
+                        "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.",
+                    ));
+                }
                 fund = Some((d, f));
             }
             break;
