@@ -500,3 +500,30 @@ fn missing_device_refuses_before_writing_sheet_file() {
     .is_err());
     assert_eq!(lesen(&v, b.id).unwrap(), Some(b));
 }
+
+#[test]
+fn ersetzen_succeeds_after_user_note_anchors_on_old_formula() {
+    let (_d, v) = vault();
+    let (b, n, _) = blatt(&v);
+    notiz(
+        &v,
+        b.id,
+        Wer::Nutzer,
+        Anker {
+            zeile: n,
+            ausschnitt: Some("1{,}5".into()),
+        },
+        "Brechungsindex prüfen",
+    )
+    .unwrap();
+    let neu = ersetzen(
+        &v,
+        b.id,
+        n,
+        formel("$n = 1{,}33$", Herkunft::Angesagt),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(neu.notizen.len(), 1);
+    assert_eq!(neu.zeile(n).unwrap().vorher.len(), 1);
+}

@@ -74,8 +74,9 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
     let geraet = vault.device()?;
     let alle = log::read_shared(&vault.path(ORDNER))?;
     let grenze = jetzt - Duration::hours(HOECHSTENS_ALT_STUNDEN);
-    let mut halt: Option<(Halt, String, bool)> = None;
-    for e in &alle.events {
+    let mut offene: std::collections::HashMap<String, (Halt, String, bool, usize)> =
+        std::collections::HashMap::new();
+    for (seq, e) in alle.events.iter().enumerate() {
         if geraet.is_some() && s(e, "geraet") != geraet.as_deref() {
             continue;
         }
@@ -85,41 +86,51 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
         match art {
             START => {
                 let t = s(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok());
-                halt = Some((
-                    Halt {
-                        id: id.into(),
-                        brett: s(e, "brett").unwrap_or_default().into(),
-                        seit: s(e, "seit").unwrap_or_default().into(),
-                        art: Art::Laeuft,
-                        fehler: None,
-                    },
-                    s(e, "prozess").unwrap_or_default().into(),
-                    t.is_some_and(|t| t >= grenze),
-                ));
+                let brett: String = s(e, "brett").unwrap_or_default().into();
+                offene.insert(
+                    brett.clone(),
+                    (
+                        Halt {
+                            id: id.into(),
+                            brett,
+                            seit: s(e, "seit").unwrap_or_default().into(),
+                            art: Art::Laeuft,
+                            fehler: None,
+                        },
+                        s(e, "prozess").unwrap_or_default().into(),
+                        t.is_some_and(|t| t >= grenze),
+                        seq,
+                    ),
+                );
             }
-            ENDE | WEG => {
-                let Some((h, _, _)) = halt.as_mut().filter(|(h, _, _)| h.id == id) else {
+            ENDE => {
+                let Some((h, _, _, _)) = offene.values_mut().find(|(h, _, _, _)| h.id == id) else {
                     continue;
                 };
-                if art == WEG {
-                    halt = None;
-                } else if let Some(f) = e.get("fehler").and_then(Value::as_str) {
+                if let Some(f) = e.get("fehler").and_then(Value::as_str) {
                     h.art = Art::Fehler;
                     h.fehler = Some(f.into());
                 } else {
                     h.art = Art::Bereit;
                 }
             }
+            WEG => {
+                offene.retain(|_, (h, _, _, _)| h.id != id);
+            }
             _ => {}
         }
     }
-    Ok(halt.filter(|(_, _, jung)| *jung).map(|(mut h, p, _)| {
-        if h.art == Art::Laeuft && p != prozess {
-            h.art = Art::Unterbrochen;
-            h.fehler = Some("Die App wurde beendet, bevor die Vorbereitung fertig war.".into());
-        }
-        h
-    }))
+    Ok(offene
+        .into_values()
+        .filter(|(_, _, jung, _)| *jung)
+        .max_by_key(|(_, _, _, seq)| *seq)
+        .map(|(mut h, p, _, _)| {
+            if h.art == Art::Laeuft && p != prozess {
+                h.art = Art::Unterbrochen;
+                h.fehler = Some("Die App wurde beendet, bevor die Vorbereitung fertig war.".into());
+            }
+            h
+        }))
 }
 
 #[cfg(test)]
@@ -180,5 +191,21 @@ mod tests {
         ende(&v, &a, None, um(4)).unwrap();
         let h = offen(&v, "p1", um(5)).unwrap().unwrap();
         assert_eq!((h.id.as_str(), h.art), (b.as_str(), Art::Laeuft));
+    }
+
+    #[test]
+    fn halt_on_board_b_does_not_drop_ready_halt_on_board_a() {
+        let (_d, v) = vault();
+        let a = Id::new().to_string();
+        let b = Id::new().to_string();
+        beginne(&v, &a, "B1", "p1", um(0), um(0)).unwrap();
+        ende(&v, &a, None, um(1)).unwrap();
+        beginne(&v, &b, "B2", "p1", um(2), um(2)).unwrap();
+        weg(&v, &b, um(3)).unwrap();
+        let h = offen(&v, "p1", um(4)).unwrap().unwrap();
+        assert_eq!(
+            (h.id.as_str(), h.brett.as_str(), h.art),
+            (a.as_str(), "B1", Art::Bereit)
+        );
     }
 }

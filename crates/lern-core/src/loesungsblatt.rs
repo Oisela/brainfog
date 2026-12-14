@@ -424,13 +424,10 @@ impl Loesungsblatt {
             .ok_or_else(|| format!("`anker.zeile` {} gibt es auf dem Blatt nicht.", a.zeile))?;
         if let Some(aus) = &a.ausschnitt {
             laenge("anker.ausschnitt", aus, 1, MAX_AUSSCHNITT)?;
-            if !z
-                .fassung
-                .inhalt
-                .formeln()
-                .iter()
-                .any(|f| f.contains(aus.as_str()))
-            {
+            let gefunden = std::iter::once(&z.fassung)
+                .chain(&z.vorher)
+                .any(|v| v.inhalt.formeln().iter().any(|f| f.contains(aus.as_str())));
+            if !gefunden {
                 return Err(format!(
                     "`anker.ausschnitt` „{aus}“ steht in keiner Formel der Zeile {}.",
                     a.zeile

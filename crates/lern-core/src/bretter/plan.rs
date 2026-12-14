@@ -1318,7 +1318,7 @@ fn gliederung(text: &str) -> LektionPlan {
     for (nr, merkmal, falle, feynman) in lehren {
         for s in schritte
             .iter_mut()
-            .filter(|s| erste_zahl(&s.titel) == Some(nr))
+            .filter(|s| erste_zahl(&s.titel).as_deref() == Some(nr.as_slice()))
         {
             s.merkmal = merkmal.clone().or(s.merkmal.take());
             s.falle = falle.clone().or(s.falle.take());
@@ -1372,7 +1372,7 @@ const LEHRE_KOEPFE: &[&str] = &[
 ];
 
 /// Task number, Merkmal, Falle and Feynman points of a [`lehre_zeile`].
-type LehreZeile = (u32, Option<String>, Option<String>, Vec<String>);
+type LehreZeile = (Vec<u32>, Option<String>, Option<String>, Vec<String>);
 
 /// The line under an exercise plan per task (LK6): `Aufgabe <n>: Angaben …; Merkmal: …;
 /// Falle: …; Feynman: … | … | …`. Any part may be missing (not all), each cut to
@@ -1434,12 +1434,27 @@ fn lehre_zeile(z: &str) -> Option<LehreZeile> {
         .then_some((nr, merkmal, falle, feynman))
 }
 
-/// The first number in `t` (`Aufgabe 3: …` → 3).
-fn erste_zahl(t: &str) -> Option<u32> {
-    t.split(|c: char| !c.is_ascii_digit())
-        .find(|z| !z.is_empty())?
-        .parse()
-        .ok()
+/// The first task number in `t` (`Aufgabe 3: …` → `[3]`, `Aufgabe 9.1: …` → `[9, 1]`,
+/// `3. Kinematik` → `[3]`). Keeps dot-separated sub-numbers so `9.1` and `9.2` do not collide.
+fn erste_zahl(t: &str) -> Option<Vec<u32>> {
+    let start = t.find(|c: char| c.is_ascii_digit())?;
+    let mut rest = &t[start..];
+    let mut teile = Vec::new();
+    loop {
+        let ende = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        teile.push(rest[..ende].parse().ok()?);
+        rest = &rest[ende..];
+        let Some(nach_punkt) = rest.strip_prefix('.') else {
+            break;
+        };
+        if !nach_punkt.starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        rest = nach_punkt;
+    }
+    Some(teile)
 }
 
 /// `[bild] Titel` → (`bild`, `Titel`); a bracket that is no role stays in the title.
@@ -1721,6 +1736,24 @@ pub(super) fn oeffne_plan(
     Ok(Begonnen { kopf, plan: id })
 }
 
+/// Validates every prior-knowledge check question and answer before a board is created, so a
+/// refused line cannot leave an orphaned board without its entry questions.
+pub(crate) fn pruefe_fragen(plan: &LektionPlan) -> Result<()> {
+    let x = Id::new().to_string();
+    if plan.fragen.iter().any(|f| {
+        f.gewaehlt
+            .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
+            || (f.geraten && f.gewaehlt != Some(f.richtig))
+            || f.schritt >= plan.schritte.len()
+            || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
+    }) {
+        return Err(abgelehnt(
+            "Eine Antwort am Anfang passt nicht zu ihrer Frage. Bitte noch einmal vorbereiten.",
+        ));
+    }
+    Ok(())
+}
+
 /// Go: always a new whiteboard under the plan's title, named for good (`wb_umbenannt`, so the
 /// first block's topic does not rename it), and `wb_plan`. The first „Weiter“ starts step one.
 /// With questions at the start (K7b) the plan reacts to his answers: a step whose every question
@@ -1740,19 +1773,7 @@ pub fn beginne(
         .fragen
         .iter()
         .all(|f| f.gewaehlt.is_none() && !f.weiss_nicht);
-    // Checked before the board is made, so a refused line cannot leave a board without them.
-    let x = Id::new().to_string();
-    if plan.fragen.iter().any(|f| {
-        f.gewaehlt
-            .is_some_and(|g| g >= f.optionen.len() || f.weiss_nicht)
-            || (f.geraten && f.gewaehlt != Some(f.richtig))
-            || f.schritt >= plan.schritte.len()
-            || super::pruefe_element(&protokoll::als_frage(&frage(&x, &x, &x, f))).is_err()
-    }) {
-        return Err(abgelehnt(
-            "Eine Antwort am Anfang passt nicht zu ihrer Frage. Bitte noch einmal vorbereiten.",
-        ));
-    }
+    pruefe_fragen(plan)?;
     // N1 (code before AI): his „Welcher Teil?“ first, then the tutor's `Thema:` (an ID or a
     // title of the Cortex's list, or `neu`), then the plan's title; same resolver as MCP
     // `lernstand`. Anything else stays „ohne Thema“.

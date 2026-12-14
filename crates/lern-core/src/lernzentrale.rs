@@ -1014,8 +1014,12 @@ fn themen_map_lesen(
                 .join(", ")
         )));
     };
+    let wert = json_lesen(pfad)?;
+    let eintraege = wert.as_array().ok_or_else(|| {
+        Error::InvalidObject(format!("{}: erwartet ein JSON-Array", pfad.display()))
+    })?;
     let mut map = BTreeMap::new();
-    for e in json_lesen(pfad)?.as_array().into_iter().flatten() {
+    for e in eintraege {
         let lz = e.get("lz").and_then(Value::as_str);
         let id = e
             .get("ausgabe")
@@ -3465,5 +3469,18 @@ Nachtrag
         );
         // Imported images are never taken for the user's.
         assert!(nutzerbilder(":::bild anhang/e4/lz/a.png\n:::\n", lz).is_empty());
+    }
+
+    #[test]
+    fn themen_map_rejects_non_array_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let map_path = dir.path().join("themen-map.json");
+        std::fs::write(&map_path, r#"{"lz": "01J00000000000000000000000"}"#).unwrap();
+        let mut b = Bericht::default();
+        let err = themen_map_lesen(dir.path(), Some(&map_path), &mut b).unwrap_err();
+        assert!(
+            matches!(err, Error::InvalidObject(ref m) if m.contains("JSON-Array")),
+            "expected InvalidObject for non-array JSON, got {err:?}"
+        );
     }
 }
