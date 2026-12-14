@@ -557,7 +557,9 @@ async function main() {
     const ok = await exec(
       `const root = arguments[1] === "document" ? document : document.querySelector(arguments[1]);
        if (!root) return false;
-       const b = [...root.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(arguments[0]));
+       const b = [...root.querySelectorAll("button")].find(
+         (el) => !el.disabled && (el.textContent?.includes(arguments[0]) || el.getAttribute("aria-label")?.includes(arguments[0])),
+       );
        if (!b) return false;
        b.scrollIntoView({ block: "center" });
        b.click();
@@ -591,8 +593,10 @@ async function main() {
 
   async function schliesseStrukturFallsOffen() {
     await exec(
-      `for (const label of ["× Lektion schließen", "× Übung schließen", "× Schließen"]) {
-         const b = [...document.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(label));
+      `for (const label of ["Lektion schließen", "Übung schließen", "× Schließen"]) {
+         const b = [...document.querySelectorAll("button")].find(
+           (el) => !el.disabled && (el.getAttribute("aria-label")?.includes(label) || el.textContent?.includes(label)),
+         );
          if (b) { b.click(); break; }
        }`,
     );
@@ -798,7 +802,7 @@ async function main() {
         );
 
         // Ziehbares Messen- bzw. Lektion-Fenster gezielt öffnen, Sichtbarkeit + Größe-Ziehen prüfen
-        await klickButtonText("× Lektion schließen");
+        await klickButtonText("Lektion schließen");
         const fenster = await pruefeZiehbaresFenster(exec, pause);
         await bild("B1-messen-fenster", "messen-fenster");
         await taste("Escape");
@@ -835,7 +839,7 @@ async function main() {
         await schliesseStrukturFallsOffen();
         await klickEinenButton(["Diesen Punkt starten →", "Lektion öffnen (Optik)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "Lektion");
-        await klickButtonText("Übersichts-Whiteboard →");
+        await klickButtonText("Übersichts-Whiteboard");
         await warte(`document.querySelector('[data-testid="wb-unendlich-flaeche"]')`, "Lektions-Whiteboard");
 
         // Zoom & Pan
@@ -886,7 +890,7 @@ async function main() {
         await schliesseStrukturFallsOffen();
         await klickEinenButton(["Übung + Theorie", "Übung + Kurz-Theorie (Blatt 9)"]);
         await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Übung");
-        await klickButtonText("Übersichts-Whiteboard →");
+        await klickButtonText("Übersichts-Whiteboard");
         await warte(`document.querySelector('[data-testid="wb-spalte-mitte"]')`, "Übungs-Whiteboard");
         const uebungSpalten = await exec(
           `return Boolean(document.querySelector('[data-testid="wb-spalte-links"]') && document.querySelector('[data-testid="wb-spalte-mitte"]') && document.querySelector('[data-testid="wb-spalte-rechts"]'));`,
