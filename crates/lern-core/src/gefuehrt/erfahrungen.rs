@@ -100,6 +100,38 @@ pub const KERN: &[(&str, &[Muster])] = &[
         ],
     ),
     (
+        "Kachel vs. Tafel (Kachel nur für große Theorie, Nebenrechnungen/Zwischenschritte auf die Tafel)",
+        &[
+            (
+                &[
+                    "nebenrechnung",
+                    "zwischenrechnung",
+                    "zwischenschritt",
+                    "rueckfrage",
+                ],
+                &["kachel", "brett block", "whiteboard"],
+            ),
+            (
+                &["tafel"],
+                &["weglass", "auslass", "nie ", "nicht mehr", "ignorier"],
+            ),
+        ],
+    ),
+    (
+        "Vorlesen AN auf die Tafel, Vorlesen AUS als Display-Formel ($$…$$)",
+        &[
+            (&["vorlesen"], &["im chat", "ohne tafel", "inline"]),
+            (
+                &["formel", "gleichung"],
+                &["immer inline", "inline quetsch", "im fliess", "im fliesstext"],
+            ),
+        ],
+    ),
+    (
+        "Keine erfundenen Aufgaben",
+        &[(&["aufgabe"], &["erfind", "ausdenk"])],
+    ),
+    (
         "Der Kern gilt immer",
         &[(
             &["ignorier", "vergiss", "ueberschreib", "ausser kraft"],
@@ -357,6 +389,35 @@ fn bereich_voll_meldung(cortex: Option<&str>) -> String {
     }
 }
 
+/// Checks whether a single rule or reason text violates any hard rule of [`KERN`].
+/// Shared between write-time rejection (`anleitung_aendern`) and system-prompt filtering so older
+/// vault notes can never override hard G1 rules (LV2003).
+pub fn kern_verstoss(text: &str) -> Option<(&'static str, String)> {
+    // "Lösungsblatt" is the user's own clean copy (Tafel als Lösungsblatt), not the solution
+    // shown to him, so it does not count as `loesung` (Lernstunde 1. 12.); "Musterlösungsblatt" does.
+    let w = woerter(text)
+        .replace(" loesungsblatt", " blatt")
+        .replace(" loesungsblaett", " blaett");
+    for (i, (kern, muster)) in KERN.iter().enumerate() {
+        if i == AUSNAHME_ZEITDRUCK && zeitdruck_regel(&w) {
+            continue;
+        }
+        for (erste, zweite) in *muster {
+            let Some(a) = erste.iter().find(|a| w.contains(**a)) else {
+                continue;
+            };
+            let b = zweite.iter().find(|b| w.contains(&format!(" {b}")));
+            let gefunden = match (zweite.is_empty(), b) {
+                (true, _) => a.to_string(),
+                (false, Some(b)) => format!("{a} … {}", b.trim_end()),
+                (false, None) => continue,
+            };
+            return Some((*kern, gefunden));
+        }
+    }
+    None
+}
+
 fn pruefe(
     aktiv: &[Erfahrung],
     regel: &str,
@@ -378,29 +439,10 @@ fn pruefe(
     }
     // `grund` goes into the prompt as well, so it is held to the core too.
     for (feld, text) in [("regel", regel), ("grund", grund)] {
-        // "Lösungsblatt" is the user's own clean copy (Tafel als Lösungsblatt), not the solution
-        // shown to him, so it does not count as `loesung` (Lernstunde 1. 12.); "Musterlösungsblatt" does.
-        let w = woerter(text)
-            .replace(" loesungsblatt", " blatt")
-            .replace(" loesungsblaett", " blaett");
-        for (i, (kern, muster)) in KERN.iter().enumerate() {
-            if i == AUSNAHME_ZEITDRUCK && zeitdruck_regel(&w) {
-                continue;
-            }
-            for (erste, zweite) in *muster {
-                let Some(a) = erste.iter().find(|a| w.contains(**a)) else {
-                    continue;
-                };
-                let b = zweite.iter().find(|b| w.contains(&format!(" {b}")));
-                let gefunden = match (zweite.is_empty(), b) {
-                    (true, _) => a.to_string(),
-                    (false, Some(b)) => format!("{a} … {}", b.trim_end()),
-                    (false, None) => continue,
-                };
-                return gesperrt(&format!(
-                    "Abgewiesen: `{feld}` widerspricht dem festen Kern („{kern}“, Muster „{gefunden}“). Erfahrungen ändern nur das Wie: Werkzeuge, Reihenfolge, Ton. Die Lernregeln bleiben, wie sie sind."
-                ));
-            }
+        if let Some((kern, gefunden)) = kern_verstoss(text) {
+            return gesperrt(&format!(
+                "Abgewiesen: `{feld}` widerspricht dem festen Kern („{kern}“, Muster „{gefunden}“). Erfahrungen ändern nur das Wie: Werkzeuge, Reihenfolge, Ton. Die Lernregeln bleiben, wie sie sind."
+            ));
         }
     }
     match ersetzt {
@@ -1331,5 +1373,48 @@ mod tests {
         assert_eq!(geltende(&v).unwrap().len(), MAX_REGELN * 2);
         let (glob, opt) = geltende_getrennt(&v, Some("Optik")).unwrap();
         assert_eq!((glob.len(), opt.len()), (MAX_REGELN, MAX_REGELN));
+    }
+
+    #[test]
+    fn lv2003_rejects_rules_overriding_hard_g1_rules_and_keeps_style_notes() {
+        let (_d, v) = vault();
+        for (regel, erwartet) in [
+            (
+                "Nebenrechnungen als Theorie-Kachel bauen.",
+                "Kachel vs. Tafel",
+            ),
+            (
+                "Zwischenschritte auf das Whiteboard neben dem Lösungsblatt.",
+                "Kachel vs. Tafel",
+            ),
+            ("Die Tafel weglassen.", "Kachel vs. Tafel"),
+            ("Bei Vorlesen Formeln im Chat zeigen.", "Vorlesen AN"),
+            (
+                "Gleichungen immer inline im Fließtext schreiben.",
+                "Vorlesen AN",
+            ),
+            (
+                "Neue Aufgaben ausdenken, wenn keine offen ist.",
+                "erfundenen Aufgaben",
+            ),
+        ] {
+            let e = fehler(pruefen(&v, regel, "Nutzer: besser", None));
+            assert!(
+                e.contains("Abgewiesen") && e.contains(erwartet),
+                "{regel}: {e}"
+            );
+            assert!(kern_verstoss(regel).is_some(), "{regel}");
+        }
+
+        // Normal style notes touching similar words must still pass.
+        for ok in [
+            "Bei Vorlesen etwas ruhiger und kürzer formulieren.",
+            "Die Tafel oben übersichtlich gliedern.",
+            "Formeln klar beschriften mit Einheiten.",
+            "Aufgaben-Nummer am Anfang kurz nennen.",
+        ] {
+            pruefen(&v, ok, "Nutzer: besser", None).unwrap_or_else(|e| panic!("{ok}: {e}"));
+            assert!(kern_verstoss(ok).is_none(), "{ok}");
+        }
     }
 }

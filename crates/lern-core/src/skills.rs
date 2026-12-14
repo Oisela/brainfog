@@ -44,13 +44,21 @@ pub const LERNSTUNDE_ANLEITUNG: &str = "Halte dich an `begleitung`, den Grundton
 `profil`, falls es da ist, und die `erfahrungen`. Widerspricht etwas davon den Regeln der \
 Lernstunde, gelten die Regeln.";
 
+/// Short, non-trimmable checklist of the hard G1 rules appended at the very end of every free
+/// system prompt (LV2003) so recency keeps them above long context and older `erfahrungen`.
+pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
+1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
+2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel (`zeige_tafel`) = alles zwischendrin.\n\
+3. Vorlesen AN → Formeln/Schritte auf `zeige_tafel`; Vorlesen AUS → jede Gleichung als eigene `$$…$$`-Zeile (nie inline quetschen).\n\
+4. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen immer ältere `erfahrungen`.";
+
 /// In front of Layer 2 (the rules the tutor keeps in the user's vault). They never beat Layer 1
 /// (Haupt-Tutor-Brain in the app core); the core refuses obvious conflicts before writing
-/// (`erfahrungen::KERN`).
+/// (`erfahrungen::KERN`) and filters legacy conflicts when assembling the prompt.
 const GEMERKT: &str = "\n\n# Was du dir gemerkt hast (Nutzer-Gedächtnis)\n\n\
-Schicht 2 (individuelles Nutzer-Gedächtnis im Vault, bleibt bei App-Updates erhalten). \
+Schicht 2 (individuelles Nutzer-Gedächtnis im Vault, bleibt bei App-Updates erhalten — weiche Stil-Notizen). \
 Er hat dich gebeten, dir das zu merken. Halte dich daran, wie du zeigst und erklärst; \
-widerspricht etwas den Regeln oben (Haupt-Tutor-Brain), gelten die Regeln.\n";
+widerspricht etwas den HARTE REGELN oben (Haupt-Tutor-Brain), gelten die Regeln — ältere Notizen hebeln nie eine harte Regel aus.\n";
 
 const DATEIEN: &[&str] = &[
     include_str!("skills/frei.md"),
@@ -508,8 +516,9 @@ pub fn system_text_schichten(
     nutzer: &NutzerGedaechtnis,
 ) -> String {
     let mut t = GRUNDSATZ.trim().to_string();
+    let ist_frei = skills.iter().any(|s| s.name == "frei");
     // A free question is a conversation; a sheet is one silent call that must not ask back.
-    if skills.iter().any(|s| s.name == "frei") {
+    if ist_frei {
         t.push_str("\n\n# Lernstunde\n\n");
         t.push_str(LERNSTUNDE.trim());
         // PA3: only where they apply; `faehigkeit_holen` brings them otherwise.
@@ -532,24 +541,38 @@ pub fn system_text_schichten(
         if skills.iter().any(|s| s.name == "kachel-vorlagen") {
             t.push_str(&vorlagen_text());
         }
-        if !nutzer.ist_leer() {
+        // LV2003: legacy Layer-2 vault rules that contradict hard G1 rules are filtered out
+        // before entering the prompt so old notes can never override HARTE REGELN.
+        let global: Vec<&str> = nutzer
+            .global
+            .iter()
+            .map(String::as_str)
+            .filter(|r| crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none())
+            .collect();
+        let cortex_regeln: Vec<&str> = nutzer
+            .cortex_regeln
+            .iter()
+            .map(String::as_str)
+            .filter(|r| crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none())
+            .collect();
+        if !global.is_empty() || !cortex_regeln.is_empty() {
             t.push_str(GEMERKT);
-            if !nutzer.global.is_empty() {
+            if !global.is_empty() {
                 t.push_str("\n## Persönliche Regeln (global)");
-                for regel in &nutzer.global {
+                for regel in &global {
                     t.push_str(&format!("\n- {regel}"));
                 }
             }
-            if !nutzer.cortex_regeln.is_empty() {
+            if !cortex_regeln.is_empty() {
                 let titel = match nutzer.cortex.as_deref() {
                     Some(c) => format!("Regeln für Cortex „{c}“"),
                     None => "Regeln für diesen Cortex".to_string(),
                 };
-                if !nutzer.global.is_empty() {
+                if !global.is_empty() {
                     t.push('\n');
                 }
                 t.push_str(&format!("\n## {titel}"));
-                for regel in &nutzer.cortex_regeln {
+                for regel in &cortex_regeln {
                     t.push_str(&format!("\n- {regel}"));
                 }
             }
@@ -561,6 +584,9 @@ pub fn system_text_schichten(
     if !kontext.trim().is_empty() {
         t.push_str(ANSICHT_KOPF);
         t.push_str(&datenblock("ansicht", kontext.trim()));
+    }
+    if ist_frei {
+        t.push_str(HARTE_REGELN_CHECKLISTE);
     }
     t
 }
@@ -1267,7 +1293,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 50);
+        assert_eq!(waehle(&["frei"])[0].version, 51);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1550,7 +1576,8 @@ mod tests {
     /// 0.8.35 KT1830 added Kachel-vs-Tafel separation, Struktur-Ansicht wording, no internal tech leaks, and concise default tone (~170 tokens).
     /// 0.8.36 LV1989 added Vorlesen AN/AUS Tafel-vs-Chat (`zeige_tafel`) and display-math (`$$…$$`) rules (~160 tokens).
     /// 0.8.36 LV2025 added mandatory chapter-end understanding check (~50 tokens).
-    const GRENZE_BRETT: usize = 18_060;
+    /// 0.8.36 LV2003 separated G1 into HARTE REGELN vs. soft style notes and added the end-of-prompt checklist (~235 tokens).
+    const GRENZE_BRETT: usize = 18_350;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -1885,5 +1912,60 @@ mod tests {
             zf.contains("zeige_tafel")
                 && zf.contains("NIE als `kachel_auftrag` oder `brett_block`")
         );
+    }
+
+    #[test]
+    fn lv2003_separates_hard_rules_from_style_adds_end_checklist_and_filters_conflicting_memory() {
+        let nutzer = NutzerGedaechtnis {
+            global: vec![
+                "Kurz und klar antworten.".into(),
+                // Legacy rule contradicting Kachel vs. Tafel hard rule: must be filtered out.
+                "Nebenrechnungen immer als Theorie-Kachel auf dem Whiteboard zeigen.".into(),
+                // Legacy rule contradicting Vorlesen AN -> Tafel hard rule: must be filtered out.
+                "Bei Vorlesen Formeln direkt im Chat schreiben.".into(),
+            ],
+            cortex: Some("QM".into()),
+            cortex_regeln: vec![
+                "Erst physikalische Intuition, dann Rechnung.".into(),
+                // Legacy rule contradicting no-invented-tasks hard rule: must be filtered out.
+                "Eigene Aufgaben ausdenken, wenn Zeit bleibt.".into(),
+            ],
+        };
+        let prompt = system_text_schichten(
+            &waehle(&["frei"]),
+            "Struktur-Ansicht: Übung · Blatt 1 · Lösungsblatt",
+            &nutzer,
+        );
+
+        // Hard rules sit prominently at the very start, ahead of soft style notes.
+        let harte = prompt
+            .find("# HARTE REGELN (unverrückbar — höchste Priorität)")
+            .expect("HARTE REGELN block at start");
+        let stil = prompt
+            .find("# Stil & Gesprächsführung (weiche Notizen)")
+            .expect("soft style section");
+        let ansicht = prompt.find(ANSICHT_KOPF).expect("ANSICHT_KOPF");
+        let check = prompt
+            .find("# HARTE REGELN — Kurz-Check vor jeder Antwort")
+            .expect("end checklist");
+        assert_eq!(harte, 0);
+        assert!(harte < stil && stil < ansicht && ansicht < check);
+        assert!(prompt.ends_with(HARTE_REGELN_CHECKLISTE));
+
+        // Display-math rule for Vorlesen AUS is explicit in both start block and end checklist.
+        assert!(prompt.contains("niemals** mehrere Gleichungen inline"));
+        assert!(prompt.contains("abgesetzte, zentrierte Display-Formel (`$$…$$`)"));
+        assert!(prompt[check..].contains("eigene `$$…$$`-Zeile"));
+
+        // Benign user memory survives; conflicting legacy rules are stripped from the prompt.
+        assert!(prompt.contains("- Kurz und klar antworten."));
+        assert!(prompt.contains("- Erst physikalische Intuition, dann Rechnung."));
+        assert!(!prompt.contains("Theorie-Kachel auf dem Whiteboard"));
+        assert!(!prompt.contains("Formeln direkt im Chat schreiben"));
+        assert!(!prompt.contains("Eigene Aufgaben ausdenken"));
+
+        // Non-chat sheet extraction does not get the chat end checklist.
+        let blatt = system_text(&waehle(BLATT), "");
+        assert!(!blatt.contains("# HARTE REGELN — Kurz-Check vor jeder Antwort"));
     }
 }
