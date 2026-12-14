@@ -412,6 +412,9 @@ pub(crate) fn http_client_mit(lesen: Duration) -> Result<reqwest::Client, HttpFe
         .connect_timeout(Duration::from_secs(10))
         // A stalled stream must end instead of hanging the panel.
         .read_timeout(lesen)
+        .referer(false)
+        // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| HttpFehler::Einrichtung(e.to_string()))
 }

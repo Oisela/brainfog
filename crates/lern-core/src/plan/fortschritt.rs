@@ -1169,8 +1169,10 @@ fn verschiebe_rest_in(
             tage = runde_halbe(fw.lerntage * anteil).min(fw.lerntage);
             fw.lerntage = (fw.lerntage - tage).max(0.0);
             let mut behalten = Vec::new();
-            for p in fw.posten.drain(..) {
+            for mut p in fw.posten.drain(..) {
                 if zu_schieben.contains(&p.id) {
+                    // The previous calendar date belongs to the source week; pruefe_plan rejects dates outside the target week.
+                    p.tag = None;
                     verschobene.push(p);
                 } else {
                     behalten.push(p);

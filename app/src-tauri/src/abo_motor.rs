@@ -686,10 +686,6 @@ fn lauf_innen(
                 .last()
         })
     });
-    if let Some(mut ein) = ein {
-        // A child that is already gone says why on stdout or stderr.
-        let _ = ein.write_all(eingabe.as_bytes());
-    }
     let (senden, zeilen) = mpsc::channel();
     if let Some(aus) = aus {
         std::thread::spawn(move || {
@@ -700,6 +696,13 @@ fn lauf_innen(
             }
         });
     }
+    let schreiber = ein.map(|mut ein| {
+        let daten = eingabe.as_bytes().to_vec();
+        std::thread::spawn(move || {
+            // A child that is already gone says why on stdout or stderr.
+            let _ = ein.write_all(&daten);
+        })
+    });
     let mut strom = Strom {
         ansage,
         ..Strom::default()
@@ -751,6 +754,9 @@ fn lauf_innen(
         beenden(&mut k);
         k.wait().ok()
     });
+    if let Some(t) = schreiber {
+        let _ = t.join();
+    }
     let fehlerzeile = fehler.join().ok().flatten();
     if let Some(z) = strom.ansage.take() {
         let (_, rest) = z.ende();
@@ -2336,5 +2342,36 @@ mod tests {
         assert_eq!(a.text, "fertig");
         assert!(gestreamt.is_empty());
         assert_eq!(pulse, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grosse_eingabe_mit_paralleler_stdout_ausgabe_deadlockt_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        // Script writes >128 KB to stdout before reading stdin to EOF.
+        let skript = format!(
+            "head -c 131072 /dev/zero | tr '\\0' 'x'; echo; cat > '{d}/eingabe'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}}'\n",
+            d = dir.path().display()
+        );
+        let pfad = dir.path().join("claude.sh");
+        std::fs::write(&pfad, skript).unwrap();
+        let mut cmd = Command::new("sh");
+        cmd.arg(&pfad);
+        let gross = "A".repeat(256 * 1024);
+        let a = lauf(
+            cmd,
+            &gross,
+            &AboState::default(),
+            Duration::from_secs(10),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(a.text, "ok");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("eingabe"))
+                .unwrap()
+                .len(),
+            gross.len()
+        );
     }
 }

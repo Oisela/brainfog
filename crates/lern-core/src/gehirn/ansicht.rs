@@ -194,16 +194,17 @@ struct QuelleKurz {
 /// counts: `datei` comes from a file that syncs, and the result is handed to the system to
 /// open, so it must not name a path or a program.
 pub fn quelle_datei(vault: &Vault, id: Id) -> Result<Option<PathBuf>> {
+    let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
     Ok(objekte::find(vault, id)?
         .filter(|o| o.doc.get_str("typ") == Some(Typ::Quelle.as_str()))
-        .and_then(|o| lokale_datei(vault, &o)))
+        .and_then(|o| lokale_datei(vault, &o, &verdeckt)))
 }
 
-fn lokale_datei(vault: &Vault, o: &Objekt) -> Option<PathBuf> {
+fn lokale_datei(vault: &Vault, o: &Objekt, verdeckt: &BTreeSet<String>) -> Option<PathBuf> {
     let name = o.doc.get_str("datei")?.trim();
     let einfach = !name.contains(['/', '\\', ':']);
     let pdf = name.to_lowercase().ends_with(".pdf");
-    if !(einfach && pdf) {
+    if !einfach || !pdf || steuerung::pdf_verdeckt(verdeckt, name) {
         return None;
     }
     let ordner = vault.path("quellen").join("dateien");
@@ -246,12 +247,13 @@ pub fn ansicht(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<GehirnAnsi
     let lernstand = g.lernstand_laden(vault, jetzt)?;
     let faecher = uebersicht::faecher(vault, jetzt.date_naive())?.faecher;
     let (quellen, _) = objekte::list(vault, Typ::Quelle)?;
+    let verdeckte_pdfs = steuerung::zurueckgehaltene_pdfs(vault)?;
     let quellen: BTreeMap<Id, QuelleKurz> = quellen
         .iter()
         .filter_map(|o| {
             let kurz = QuelleKurz {
                 titel: Some(o.titel().to_string()).filter(|t| !t.is_empty()),
-                datei: lokale_datei(vault, o).is_some(),
+                datei: lokale_datei(vault, o, &verdeckte_pdfs).is_some(),
             };
             Some((o.id()?, kurz))
         })
@@ -1188,5 +1190,35 @@ mod tests {
             thema_aendern(&v_ohne, plan, None, heute()),
             Err(Error::NoDevice)
         ));
+    }
+
+    #[test]
+    fn quelle_datei_hides_withheld_exam_pdfs() {
+        let (_dir, v) = vault();
+        let q = Id::new();
+        let pdf_dir = v.path("quellen").join("dateien");
+        fs::create_dir_all(&pdf_dir).unwrap();
+        fs::write(pdf_dir.join("Klausur_2025.pdf"), b"%PDF-1.4").unwrap();
+        schreibe(
+            &v,
+            &format!("quellen/{q}-q.md"),
+            &format!("---\nid: {q}\ntyp: quelle\nschema: 1\ntitel: Klausur\ndatei: Klausur_2025.pdf\n---\n"),
+        );
+        assert!(quelle_datei(&v, q).unwrap().is_some());
+
+        let pruefung = Id::new();
+        schreibe(
+            &v,
+            "faecher/test/fach.md",
+            &format!("---\nid: {FACH}\ntyp: fach\nschema: 1\ntitel: Test\n---\n"),
+        );
+        schreibe(
+            &v,
+            &format!("faecher/test/pruefungen/{pruefung}-p.md"),
+            &format!(
+                "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2025\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: Klausur_2025.pdf\nteilaufgaben:\n  - nr: \"1\"\n    punkte: 10\n---\n"
+            ),
+        );
+        assert_eq!(quelle_datei(&v, q).unwrap(), None);
     }
 }

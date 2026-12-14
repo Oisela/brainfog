@@ -110,7 +110,8 @@ pub fn render_striche(striche: &[&Map<String, Value>]) -> Result<Vec<u8>> {
             .get("breite")
             .and_then(Value::as_f64)
             .filter(|b| b.is_finite() && *b > 0.0)
-            .unwrap_or(STANDARD_BREITE);
+            .unwrap_or(STANDARD_BREITE)
+            .min(64.0);
         zuege.push((b, p));
     }
     if zuege.is_empty() {
@@ -124,7 +125,7 @@ pub fn render_striche(striche: &[&Map<String, Value>]) -> Result<Vec<u8>> {
     let sx = |x: f64| (x - x0) * skala + RAND;
     let sy = |y: f64| (y - y0) * skala + RAND;
     for (b, p) in &zuege {
-        let r = ((b * skala) / 2.0).max(1.5);
+        let r = ((b * skala) / 2.0).clamp(1.5, 64.0);
         if p.len() == 1 {
             stempel(&mut img, sx(p[0][0]), sy(p[0][1]), r);
             continue;
@@ -149,6 +150,7 @@ pub fn render_striche(striche: &[&Map<String, Value>]) -> Result<Vec<u8>> {
 
 fn stempel(img: &mut GrayImage, cx: f64, cy: f64, r: f64) {
     let (w, h) = (img.width() as i32, img.height() as i32);
+    let r = r.min(w.max(h) as f64);
     let ri = r.ceil() as i32;
     let r2 = r * r;
     let (ix0, iy0) = (cx.round() as i32, cy.round() as i32);
@@ -362,5 +364,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn render_striche_clamps_huge_breite() {
+        let el = json!({
+            "art": "strich",
+            "id": "S1",
+            "breite": 1e9,
+            "punkte": [[0.0, 0.0], [20.0, 20.0]]
+        });
+        let map = el.as_object().unwrap();
+        let png = render_striche(&[map]).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
     }
 }

@@ -1831,4 +1831,29 @@ describe("Hans' bar", () => {
       setzeBreite(vorher);
     }
   });
+
+  it("unfolds the collapsed faecher column via Alt+T, legeVor and sendeAnTutor after switching from heute", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige(null, "heute");
+    // Navigate in-place without unmounting HansLeiste (as Shell does).
+    await zeige(null, "faecher");
+    const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+
+    await taste("t", document.body, { altKey: true });
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(localStorage.getItem("lern.dateienTutorZu.faecher")).toBe("0");
+    expect(localStorage.getItem("lern.dateienTutorZu.heute")).toBeNull();
+
+    // Fold again and test legeVor + sendeAnTutor.
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!.click());
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+    await act(async () => legeVor("Frage dazu: "));
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!.click());
+    await act(async () => void sendeAnTutor({ aktion: "erklaeren", text: "Entropie" }));
+    expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+    expect(frage).toHaveBeenCalled();
+  });
 });

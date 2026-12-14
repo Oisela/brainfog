@@ -85,4 +85,29 @@ describe("Kachel überarbeiten (KU1)", () => {
     expect(invoke).toHaveBeenCalledWith("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: "B", kachel: "K" } });
     vi.restoreAllMocks();
   });
+
+  it("frees veils on turn end even when the initial read was still pending", async () => {
+    let laeuft = true;
+    const hoerer = new Set<() => void>();
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => (hoerer.add(l), () => hoerer.delete(l)));
+    let ersterRead!: (u: Ueberarbeitung) => void;
+    let calls = 0;
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl === "wb_ueberarbeitung") {
+        if (++calls === 1) return new Promise<Ueberarbeitung>((r) => (ersterRead = r));
+        return { in_arbeit: ["K"], im_bau: [] };
+      }
+      return null;
+    });
+    await act(async () => root.render(<Ueberarbeiten stand={STAND} kisten={KISTEN} />));
+    laeuft = false;
+    await act(async () => hoerer.forEach((l) => l()));
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith("wb_protokoll", {
+      ereignis: { art: "wb_ueberarbeite_ende", brett: "B", kachel: "K" },
+    });
+    ersterRead({ in_arbeit: [], im_bau: [] });
+    vi.restoreAllMocks();
+  });
 });

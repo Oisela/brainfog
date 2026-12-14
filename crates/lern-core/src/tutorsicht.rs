@@ -23,7 +23,7 @@ pub const MAX_ZEICHEN: usize = 20_000;
 const NACH_VERSUCH: &str = "_Lösung und Hinweise öffnen sich nach deinem eigenen Versuch._";
 
 /// Typ that goes out as it is: nothing in these waits for an attempt.
-const OFFEN: &[&str] = &["fach", "thema", "notiz", "quelle"];
+const OFFEN: &[&str] = &["fach", "thema", "notiz"];
 /// What a part of an exam says before the first attempt.
 const KOPF_PRUEFUNG: &[&str] = &[
     "id",
@@ -54,6 +54,8 @@ pub struct Lage {
     laufend: BTreeSet<Id>,
     /// Lessons of exams kept back.
     verborgen: BTreeSet<Id>,
+    /// PDF file names (lower case) of exams kept back.
+    verdeckte_pdfs: BTreeSet<String>,
     /// Cards that are not free yet, nodes among them.
     gesperrt: BTreeSet<String>,
 }
@@ -118,6 +120,7 @@ impl Lage {
             abgegeben,
             laufend,
             verborgen: steuerung::zurueckgehaltene_lektionen(vault)?,
+            verdeckte_pdfs: steuerung::zurueckgehaltene_pdfs(vault)?,
             gesperrt: karten::gesperrte(vault, heute)?,
         })
     }
@@ -134,6 +137,7 @@ impl Lage {
             // Notes from Obsidian may come without frontmatter.
             (None, _) if pfad.starts_with("notizen/") => inhalt.to_string(),
             (Some(t), Ok(_)) if OFFEN.contains(&t) => inhalt.to_string(),
+            (Some("quelle"), Ok(d)) => self.quelle(d, inhalt)?,
             (Some("lektion"), Ok(d)) => self.lektion(d, inhalt)?,
             (Some("pruefung"), Ok(d)) => self.pruefung(d)?,
             (Some("karte" | "knoten"), Ok(d)) => self.karte(d, inhalt)?,
@@ -150,6 +154,15 @@ impl Lage {
     /// A snippet of this type cannot give anything away.
     pub fn offen(typ: Option<&str>) -> bool {
         typ.is_some_and(|t| OFFEN.contains(&t))
+    }
+
+    fn quelle(&self, d: &Document, inhalt: &str) -> std::result::Result<String, String> {
+        if d.get_str("datei")
+            .is_some_and(|datei| steuerung::pdf_verdeckt(&self.verdeckte_pdfs, datei))
+        {
+            return Err("Diese Quelle gehört zu einer zurückgehaltenen Prüfung.".into());
+        }
+        Ok(inhalt.to_string())
     }
 
     fn karte(&self, d: &Document, inhalt: &str) -> std::result::Result<String, String> {
@@ -216,13 +229,13 @@ impl Lage {
 
     fn pruefung(&self, d: &Document) -> std::result::Result<String, String> {
         let p = Pruefung::from_document(d).map_err(|_| "Diese Prüfung lässt sich nicht lesen.")?;
-        if p.unberuehrt {
-            return Err("Diese Prüfung ist für die Probeprüfung zurückgehalten.".into());
-        }
         if self.laufend.contains(&p.id) {
             return Err("Zu dieser Prüfung läuft gerade eine Probeprüfung.".into());
         }
         let abgegeben = self.abgegeben.contains(&p.id);
+        if p.unberuehrt && !abgegeben {
+            return Err("Diese Prüfung ist für die Probeprüfung zurückgehalten.".into());
+        }
         let beantwortet = |nr: &str| {
             abgegeben
                 || self
@@ -621,5 +634,33 @@ mod tests {
             .sicht("notizen/a.md", &"x".repeat(MAX_ZEICHEN + 10))
             .unwrap();
         assert!(s.ends_with("[gekürzt]"));
+    }
+
+    #[test]
+    fn quelle_with_withheld_pdf_is_blocked_and_not_offen() {
+        assert!(!Lage::offen(Some("quelle")));
+        let mut lage = Lage::default();
+        lage.verdeckte_pdfs.insert("klausur_2025.pdf".into());
+        let geheim = "---\ntyp: quelle\ntitel: Klausur\ndatei: Klausur_2025.pdf\n---\nInhalt";
+        let frei = "---\ntyp: quelle\ntitel: Skript\ndatei: Skript.pdf\n---\nInhalt";
+        assert!(lage
+            .sicht("quellen/k.md", geheim)
+            .unwrap_err()
+            .contains("zurückgehaltenen Prüfung"));
+        assert!(lage.sicht("quellen/s.md", frei).is_ok());
+    }
+
+    #[test]
+    fn untouched_exam_opens_after_abgegeben() {
+        let id = Id::new();
+        let zurueck = pruefung(&id.to_string(), "unberuehrt: true\n");
+        let mut lage = Lage::default();
+        assert!(lage
+            .sicht("x/p.md", &zurueck)
+            .unwrap_err()
+            .contains("zurückgehalten"));
+        lage.abgegeben.insert(id);
+        let s = lage.sicht("x/p.md", &zurueck).unwrap();
+        assert!(s.contains("Themen: Geheimthema"), "{s}");
     }
 }

@@ -7,8 +7,7 @@ use lern_core::log;
 use lern_core::skills::{self, FREI};
 use lern_core::Vault;
 use lern_ki_http::{
-    code_tauschen, frei_zug, gueltiges_token, token_erneuern, ChatGptToken, OpenAi, OpenAiKonfig,
-    FREI_MAX_TOKENS,
+    code_tauschen, frei_zug, gueltiges_token, token_erneuern, OpenAi, OpenAiKonfig, FREI_MAX_TOKENS,
 };
 use lern_mcp::tutor::TutorKasten;
 use serde_json::{json, Value};
@@ -122,10 +121,8 @@ async fn oauth_exchange_checks_scope_and_refresh_updates_token() {
     assert!(!err.to_string().contains("at_ohne_scope"));
 
     // Not expiring soon: returned as-is without calling the server.
-    let noch_gut = ChatGptToken {
-        expires_at: 2_000_000_000,
-        ..tok.clone()
-    };
+    let mut noch_gut = tok.clone();
+    noch_gut.expires_at = 2_000_000_000;
     let (gleiches, erneuert) = gueltiges_token(&url, &noch_gut, 2_000_000_000 - 120)
         .await
         .unwrap();

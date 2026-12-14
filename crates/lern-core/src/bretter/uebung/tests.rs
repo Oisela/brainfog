@@ -5032,3 +5032,63 @@ fn missing_keys_in_log_events_do_not_panic() {
     // weiter exercises geloest on the incomplete wb_blatt_geaendert.
     let _ = weiter(&v, brett, um());
 }
+
+#[test]
+fn linke_spalte_oeffnen_laesst_nutzer_elemente_unangetastet() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let p = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    // Learner puts an own note to the right of the solution sheet.
+    let eigen_id = Id::new().to_string();
+    super::super::anhaengen(
+        &v,
+        brett,
+        json!({
+            "art": "brett_lege",
+            "wer": "ich",
+            "element": {"art": "text", "id": eigen_id, "x": 80, "y": 5, "text": "Meine Notiz"}
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+
+    weiter(&v, brett, um()).unwrap();
+    weiter(&v, brett, um()).unwrap();
+    let mut ev = vec![json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {"art": "text", "id": Id::new().to_string(), "text": "Idee"}
+    })
+    .as_object()
+    .unwrap()
+    .clone()];
+    let (_neben, anker) = nebenkacheln_mit_platz(&v, brett, &mut ev).unwrap();
+    assert!(anker.is_some());
+    assert!(!ev
+        .iter()
+        .any(|e| e.get("id").and_then(Value::as_str) == Some(eigen_id.as_str())));
+
+    let st = super::super::lesen(&v, brett).unwrap();
+    let liegt = super::super::platz::liegt(&st, &Default::default());
+    let neue = ev
+        .iter_mut()
+        .filter(|e| e["art"] == "brett_lege")
+        .filter_map(|e| e.get_mut("element").and_then(Value::as_object_mut))
+        .collect();
+    super::super::platz::lege_am(liegt, neue, anker.unwrap()).unwrap();
+    super::super::anhaengen_alle(&v, brett, ev, um()).unwrap();
+
+    let nach = super::super::lesen(&v, brett).unwrap();
+    let eigen = nach
+        .elemente
+        .iter()
+        .find(|e| e.element["id"] == eigen_id)
+        .unwrap();
+    assert_eq!(eigen.element["x"].as_f64(), Some(80.0));
+}

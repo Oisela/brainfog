@@ -255,11 +255,17 @@ impl BlattPlan {
         if !self.vorschau.faecher.iter().any(|f| f.id == fach) {
             return Err("Dieses Fach gibt es nicht.".into());
         }
+        let titel = wahl.titel.trim();
+        let gleicher_titel = self
+            .vorschau
+            .titel
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case(titel));
         let id = self
             .vorschau
             .bestehend
             .clone()
-            .filter(|_| self.vorschau.fach.as_deref() == Some(fach));
+            .filter(|_| self.vorschau.fach.as_deref() == Some(fach) && gleicher_titel);
         let teile: Vec<TeilEingabe> = self
             .vorschau
             .teile
@@ -492,5 +498,35 @@ mod tests {
         ]});
         let p = plan(&v, &e, None, heute()).unwrap();
         assert_eq!(p.vorschau.teile.len(), 1);
+    }
+
+    #[test]
+    fn changing_the_title_in_preview_creates_a_new_sheet_instead_of_overwriting_existing() {
+        let (_d, v, fach, _) = vault();
+        let alt_id = blatt_schreiben(
+            &v,
+            &BlattEingabe {
+                fach: fach.clone(),
+                titel: Some("Blatt 3".into()),
+                ..BlattEingabe::default()
+            },
+        )
+        .unwrap();
+        let p = plan(
+            &v,
+            &json!({"fach": fach, "titel": "Blatt 3"}),
+            None,
+            heute(),
+        )
+        .unwrap();
+        assert_eq!(p.vorschau.bestehend.as_deref(), Some(alt_id.as_str()));
+        let wahl = BlattWahl {
+            fach: fach.clone(),
+            titel: "Blatt 4".into(),
+            ..BlattWahl::default()
+        };
+        let neu_id = blatt_schreiben(&v, &p.eingabe(&wahl).unwrap()).unwrap();
+        assert_ne!(neu_id, alt_id);
+        assert_eq!(blaetter(&v, &fach, heute()).unwrap().len(), 2);
     }
 }

@@ -447,3 +447,35 @@ fn notation_of_the_best_ranked_source_wins() {
     assert_eq!(b.nicht, ["H"]);
     assert!(n.iter().any(|x| x.symbol == "E"));
 }
+
+#[test]
+fn ziel_blocks_withheld_exam_pdf() {
+    let f = fix();
+    let pdf_dir = f.v.path("quellen").join("dateien");
+    std::fs::create_dir_all(&pdf_dir).unwrap();
+    std::fs::write(pdf_dir.join("Klausur_2025.pdf"), b"%PDF-1.4").unwrap();
+    f.plan("- nr: '1'\n  titel: Klausur\n  link: Klausur_2025.pdf\n");
+
+    let pruefung = Id::new();
+    let p_dir = f.v.path("faecher/test/pruefungen");
+    std::fs::create_dir_all(&p_dir).unwrap();
+    std::fs::write(
+        f.v.path("faecher/test/fach.md"),
+        format!(
+            "---\nid: {}\ntyp: fach\nschema: 1\ntitel: Test\n---\n",
+            f.fach
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        p_dir.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {}\nart: pruefung\nunberuehrt: true\nlink: Klausur_2025.pdf\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n---\n",
+            f.fach
+        ),
+    )
+    .unwrap();
+
+    let err = ziel(&f.v, &f.fach, "1").unwrap_err().to_string();
+    assert!(err.contains("zurückgehaltenen Prüfung"), "{err}");
+}

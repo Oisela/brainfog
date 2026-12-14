@@ -681,4 +681,21 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     expect(chat.zustand().satz).toBe("Der Zylinder.");
     expect(aufrufe("tutor_lektion_weiter")).toHaveLength(2);
   });
+
+  it("resumes an explainer tile script after pause and unpause", async () => {
+    vi.useFakeTimers();
+    try {
+      abspiel.beginne("B", abschnitte);
+      await act(async () => planWeiter("B"));
+      expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+      await act(async () => chat.setze({ angehalten: true }));
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+      await act(async () => chat.setze({ angehalten: false }));
+      await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Eine Linie mit Ladung.", tempo.wert())));
+      expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

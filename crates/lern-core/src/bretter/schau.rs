@@ -46,8 +46,13 @@ pub fn bild(
     else {
         return Ok(None);
     };
-    let datei = vault.root().join(pfad);
-    if !datei.is_file() {
+    let Ok(datei) = crate::sync_v2::manifest::lokalen_pfad_pruefen(vault.root(), pfad) else {
+        return Ok(None);
+    };
+    let Ok(meta) = std::fs::symlink_metadata(&datei) else {
+        return Ok(None);
+    };
+    if !meta.file_type().is_file() || meta.len() > crate::bruecke::MAX_BILD as u64 {
         return Ok(None);
     }
     let e = json!({"art": "wb_schau", "brett": stand.id, "bild": pfad});
@@ -110,5 +115,39 @@ mod tests {
         let zeilen: Vec<_> = log.iter().filter(|e| e["art"] == "wb_schau").collect();
         assert_eq!(zeilen.len(), 1, "only the question that looked");
         assert_eq!(zeilen[0]["bild"], json!(neu));
+    }
+
+    #[test]
+    fn schau_ignores_symlink_and_oversized() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-03T10:00:00+01:00").unwrap();
+        let b = super::super::anlegen(&v, "Blatt 9", None, None, None).unwrap();
+        let lege = |pfad: &str| {
+            let el = json!({"art": "bild", "id": crate::Id::new().to_string(), "x": 0, "y": 0,
+                "b": 30, "h": 20, "pfad": pfad});
+            let e = json!({"art": "brett_lege", "wer": "ich", "element": el});
+            super::super::anhaengen(&v, &b.id, e.as_object().cloned().unwrap(), jetzt).unwrap();
+        };
+
+        // Oversized image (> MAX_BILD) must be ignored.
+        let gross = v.root().join("anhang/wb/gross.png");
+        std::fs::create_dir_all(gross.parent().unwrap()).unwrap();
+        std::fs::write(&gross, vec![0u8; crate::bruecke::MAX_BILD + 1]).unwrap();
+        lege("anhang/wb/gross.png");
+        assert_eq!(bild(&v, &b.id, "schau", jetzt).unwrap(), None);
+
+        // Symlinked image must be ignored.
+        #[cfg(unix)]
+        {
+            let aussen = tempfile::tempdir().unwrap();
+            let ziel = aussen.path().join("secret.png");
+            std::fs::write(&ziel, b"secret").unwrap();
+            let link = v.root().join("anhang/wb/link.png");
+            std::os::unix::fs::symlink(&ziel, &link).unwrap();
+            lege("anhang/wb/link.png");
+            assert_eq!(bild(&v, &b.id, "schau", jetzt).unwrap(), None);
+        }
     }
 }

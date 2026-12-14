@@ -30,7 +30,7 @@ import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGr
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
-import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
 import { BRETT_GELEERT } from "./leeren";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -690,7 +690,7 @@ export function BrettFlaeche({
     setHinweis(null);
     // Against the state before it: "Rückgängig" takes back exactly this.
     const zurueck = gegenteil(ev, stand, neueId);
-    aendern(ev).then(
+    Promise.resolve(aendern(ev)).then(
       () => {
         werkzeug.merke(stand.id, zurueck);
         danach?.();
@@ -704,18 +704,19 @@ export function BrettFlaeche({
   };
   // Several events as one thing he did (a group moved with its tiles): one "Rückgängig" takes all back.
   const schreibeAlle = (evs: BrettEreignis[]) => {
-    if (!aendern) return setVersatz(null);
+    if (!aendern || !evs.length) return setVersatz(null);
     setFehler(null);
     setHinweis(null);
-    const zurueck = evs.map((ev) => gegenteil(ev, stand, neueId));
-    const alle = { zurueck: zurueck.flatMap((g) => g?.zurueck ?? []), ersetzt: zurueck.flatMap((g) => g?.ersetzt ?? []) };
+    const durch: BrettEreignis[] = [];
     (async () => {
-      for (const ev of evs) await aendern(ev);
+      for (const ev of evs) {
+        await aendern(ev);
+        durch.push(ev);
+      }
     })().then(
-      () => werkzeug.merke(stand.id, alle),
+      () => werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId)),
       (f) => {
-        // What went through stays, so taking it back must stay possible; moving back an unmoved one does nothing.
-        werkzeug.merke(stand.id, alle);
+        if (durch.length) werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId));
         setVersatz(null);
         setFehler(String(f));
       },
