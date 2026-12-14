@@ -358,3 +358,47 @@ async fn an_order_of_an_earlier_dot_is_not_built() {
         "no call was paid"
     );
 }
+
+/// If the log cannot be written while cancelling queued orders, `arbeite_ab` stops instead of
+/// looping forever on the same order.
+#[tokio::test]
+async fn a_write_error_during_cut_off_does_not_loop_forever() {
+    let (_d, v, kopf, _haupt) = lektion();
+    lege_frage(&v, &kopf, "Erste Frage?", "Skizze 1");
+    lege_frage(&v, &kopf, "Zweite Frage?", "Skizze 2");
+    let mut modell = Attrappe::neu(Vec::new());
+    modell.hang = true;
+    let (tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let mut hoere = |z: &str| zeilen.push(z.to_string());
+    let mut keine = || {};
+    let lauf = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |_b, text| {
+            let (modell, v) = (&modell, &v);
+            async move { rufe(modell, v, &text).await }
+        },
+        &mut hoere,
+        &mut keine,
+    );
+    let abbrechen = async {
+        while !bau::offene(&v, &kopf.id, jetzt())
+            .unwrap()
+            .first()
+            .is_some_and(|b| b.laeuft)
+        {
+            tokio::task::yield_now().await;
+        }
+        // Remove the device name so writing the next `wb_bau_fehler` fails cleanly.
+        let _ = std::fs::remove_file(v.root().join(".lern/geraet"));
+        tx.send(()).unwrap();
+    };
+    let (ergebnis, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(lauf, abbrechen)
+    })
+    .await
+    .expect("arbeite_ab must not loop forever");
+    assert!(!ergebnis.is_empty() && ergebnis.len() <= 2);
+}

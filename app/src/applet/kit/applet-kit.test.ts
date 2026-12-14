@@ -460,6 +460,12 @@ describe("Kit 2: formulas without KaTeX", () => {
     const s = setze("\\foo x");
     expect(s.querySelector("[data-unbekannt]")!.textContent).toBe("foo");
   });
+
+  it("terminates cleanly on an unclosed \\sqrt[ bracket instead of looping forever", () => {
+    const s = setze("\\sqrt[3{x}");
+    expect(s.querySelector(".kx-wurzel")).not.toBeNull();
+    expect(s.textContent).toContain("√");
+  });
 });
 
 describe("Kit 2: time", () => {

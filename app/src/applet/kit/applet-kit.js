@@ -307,9 +307,11 @@
       ueberspringeLeer(p);
       var w = el("span", "kx-wurzel");
       if (p.s.charAt(p.i) === "[") {
-        var e = p.s.indexOf("]", p.i);
-        w.appendChild(kx("index", p.s.slice(p.i + 1, e)));
-        p.i = e + 1;
+        var e = p.s.indexOf("]", p.i + 1);
+        if (e >= 0) {
+          w.appendChild(kx("index", p.s.slice(p.i + 1, e)));
+          p.i = e + 1;
+        }
       }
       w.appendChild(kx("radix", "√"));
       w.appendChild(mitKlasse("radikand", liesArgument(p)));
