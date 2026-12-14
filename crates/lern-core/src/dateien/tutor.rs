@@ -46,9 +46,14 @@ fn je_vault(
     v: &Vault,
     mut f: impl FnMut(&str, &[Datei], &[String], &dyn Fn(&str) -> bool),
 ) -> Result<()> {
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(v)?;
     for d in vaults(v)?.into_iter().filter(|d| d.pfad.is_some()) {
         let darf = lesen_erlaubt(v, d.id)?;
-        f(&d.name, &dateien(v, d.id)?, &ordner_liste(v, d.id)?, &darf);
+        let alle: Vec<Datei> = dateien(v, d.id)?
+            .into_iter()
+            .filter(|datei| !crate::steuerung::pdf_verdeckt(&verdeckt, &datei.pfad))
+            .collect();
+        f(&d.name, &alle, &ordner_liste(v, d.id)?, &darf);
     }
     Ok(())
 }
@@ -148,10 +153,13 @@ pub fn finde(v: &Vault, datei: Id) -> Result<Fund> {
 }
 
 fn gefunden(v: &Vault, datei: Id) -> Result<(super::DateiVault, Datei)> {
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(v)?;
     let mut fund = None;
     for d in vaults(v)?.into_iter().filter(|d| d.pfad.is_some()) {
         if let Some(f) = dateien(v, d.id)?.into_iter().find(|f| f.kennung == datei) {
-            if lesen_erlaubt(v, d.id)?(eltern(&f.pfad)) {
+            if lesen_erlaubt(v, d.id)?(eltern(&f.pfad))
+                && !crate::steuerung::pdf_verdeckt(&verdeckt, &f.pfad)
+            {
                 fund = Some((d, f));
             }
             break;
@@ -337,5 +345,34 @@ mod tests {
             "T3/Protokoll.tex"
         );
         assert!(finde(&v, kennung(&v, "Geheim/geheim.tex")).is_err());
+    }
+
+    #[test]
+    fn withheld_exam_pdfs_are_hidden_from_tutor_file_tools() {
+        let (_d, _drive, v) = aufbau();
+        let fach = Id::new();
+        let pruefung = Id::new();
+        let pruef_dir = v.path("faecher/t3/pruefungen");
+        std::fs::create_dir_all(&pruef_dir).unwrap();
+        std::fs::write(
+            v.path("faecher/t3/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            pruef_dir.join(format!("{pruefung}-p.md")),
+            format!(
+                "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: \"Blatt 5.pdf\"\nteilaufgaben:\n  - nr: \"1\"\n    punkte: 10\n---\n"
+            ),
+        )
+        .unwrap();
+
+        let t3 = ordner(&v, "T3").unwrap();
+        let namen: Vec<_> = t3[0].dateien.iter().map(|d| d.pfad.as_str()).collect();
+        assert_eq!(namen, ["T3/Übung.md"], "withheld exam PDF not listed");
+        assert!(finden(&v, "blatt 5").unwrap().is_empty());
+        let id = kennung(&v, "T3/Blatt 5.pdf");
+        assert!(finde(&v, id).is_err());
+        assert!(lesen(&v, id).is_err());
     }
 }

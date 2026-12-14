@@ -2989,6 +2989,83 @@ fn a_solution_sheet_tile_lies_only_on_a_sheet_that_is_there_and_pruefe_warns_if_
 }
 
 #[test]
+fn loesungsblatt_validates_ausschnitte_lengths_and_withheld_pdfs() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Blatt", None, None, None).unwrap();
+    let blatt = crate::loesungsblatt::kern::anlegen(
+        &v,
+        "Blatt 8",
+        b.id.parse().unwrap(),
+        crate::loesungsblatt::Sprache::De,
+        None,
+        None,
+    )
+    .unwrap();
+    let mit = |extra: Value| {
+        let mut el = kachel("loesungsblatt", &blatt.id.to_string());
+        for (k, val) in extra.as_object().unwrap() {
+            el[k] = val.clone();
+        }
+        el
+    };
+
+    // Path traversal in ausschnitte[].quelle is rejected.
+    let trav = mit(json!({
+        "ausschnitte": [{"quelle": "../geheim.pdf", "seite": 1, "bereich": {"x": 0.1, "y": 0.1, "b": 0.5, "h": 0.2}}]
+    }));
+    assert!(lege_ich(&v, &b.id, &trav).unwrap_err().contains("quelle"));
+
+    // Out-of-bounds bereich is rejected.
+    let bad_bereich = mit(json!({
+        "ausschnitte": [{"quelle": "Optik/Skript.pdf", "seite": 1, "bereich": {"x": 0.8, "y": 0.1, "b": 0.5, "h": 0.2}}]
+    }));
+    assert!(lege_ich(&v, &b.id, &bad_bereich)
+        .unwrap_err()
+        .contains("bereich"));
+
+    // Overly long text fields are rejected.
+    let lang = mit(json!({"aufgabe": "x".repeat(MAX_KASTEN_TITEL + 1)}));
+    assert!(lege_ich(&v, &b.id, &lang).unwrap_err().contains("aufgabe"));
+    let lang_titel = mit(json!({"titel": "x".repeat(MAX_TITEL + 1)}));
+    assert!(lege_ich(&v, &b.id, &lang_titel)
+        .unwrap_err()
+        .contains("titel"));
+    let lang_angabe = mit(json!({"angabe": "x".repeat(MAX_TEXT + 1)}));
+    assert!(lege_ich(&v, &b.id, &lang_angabe)
+        .unwrap_err()
+        .contains("angabe"));
+
+    // Valid ausschnitt is written, then hidden once its PDF belongs to a withheld exam.
+    let ok = mit(json!({
+        "ausschnitte": [{"quelle": "Klausur_2025.pdf", "seite": 1, "bereich": {"x": 0.1, "y": 0.1, "b": 0.5, "h": 0.2}}]
+    }));
+    lege_ich(&v, &b.id, &ok).unwrap();
+    assert_eq!(lesen(&v, &b.id).unwrap().elemente.len(), 1);
+
+    let fach = Id::new();
+    let pruefung = Id::new();
+    let pruef_dir = v.path("faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik/pruefungen");
+    std::fs::create_dir_all(&pruef_dir).unwrap();
+    std::fs::write(
+        pruef_dir.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: Klausur_2025.pdf\nteilaufgaben:\n  - nr: \"1\"\n    punkte: 10\n---\n"
+        ),
+    )
+    .unwrap();
+
+    // Reading hides the tile and writing another one is rejected.
+    let st = lesen(&v, &b.id).unwrap();
+    assert!(st.elemente.is_empty());
+    assert!(!st.gemeldet.is_empty());
+    let mut ok2 = ok;
+    ok2["id"] = json!("L2");
+    assert!(lege_ich(&v, &b.id, &ok2)
+        .unwrap_err()
+        .contains("zurückgehaltenen Prüfung"));
+}
+
+#[test]
 fn soft_colors_are_known_words_and_old_ones_stay() {
     let alt = ["accent", "gruen", "orange", "pink", "rot", "ink", "muted"];
     let neu = [

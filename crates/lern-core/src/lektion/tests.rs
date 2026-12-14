@@ -1837,7 +1837,7 @@ fn lesen_returns_title_and_body_and_refuses_missing_or_kept_back() {
 #[test]
 fn lesetext_hides_solution_and_author_blocks_and_keeps_core_message_and_images() {
     let raw = format!(
-        "{KOPF}Einleitung mit Bild.\n\n:::bild anhang/einl.svg\n:::\n\n## Kugel {{#s-flaeche}}\n\n### Detail {{#u-detail}}\n\nText zum Lesen.\n\n```szene\npreset: grundzustand\n```\n\n:::bild anhang/gauss-kugel.svg\nFeldlinien\n:::\n\n:::frage\nWas gilt für den Fluss?\n\n- [ ] Viermal kleiner\n- [x] Bleibt gleich\n:::\n\n:::frage\nBerechne $\\omega$.\n\n```antwort\nart: zahl\nwert: 2\n```\n:::\n\n:::fehlbilder\n- `4` (faktor): Prüfe\n:::\n\n:::hinweise\n1. Schritt 1\n:::\n\n:::loesung\nGEHEIME LOESUNG\n:::\n\n:::kontrolle\n- E: Dimension prüfen\n:::\n\n:::kernaussage\nDer Fluss hängt nur von der Ladung ab.\n:::\n"
+        "{KOPF}Einleitung mit Bild.\n\n:::bild anhang/einl.svg\n:::\n\n## Kugel {{#s-flaeche}}\n\n### Detail {{#u-detail}}\n\nText zum Lesen.\n\n```szene\npreset: grundzustand\n```\n\n:::bild anhang/gauss-kugel.svg\nFeldlinien\n:::\n\n:::bild anhang/loesung-skizze.svg verdeckt_ab=C\nGeheime Skizze\n:::\n\n:::frage\nWas gilt für den Fluss?\n\n- [ ] Viermal kleiner\n- [x] Bleibt gleich\n:::\n\n:::frage\nBerechne $\\omega$.\n\n```antwort\nart: zahl\nwert: 2\n```\n:::\n\n:::fehlbilder\n- `4` (faktor): Prüfe\n:::\n\n:::hinweise\n1. Schritt 1\n:::\n\n:::loesung\nGEHEIME LOESUNG\n:::\n\n:::kontrolle\n- E: Dimension prüfen\n:::\n\n:::kernaussage\nDer Fluss hängt nur von der Ladung ab.\n:::\n"
     );
 
     let out = lesetext(&raw);
@@ -1847,6 +1847,8 @@ fn lesetext_hides_solution_and_author_blocks_and_keeps_core_message_and_images()
     assert!(!out.contains("{#u-detail}"), "{out}");
     assert!(out.contains("![](anhang/einl.svg)"), "{out}");
     assert!(out.contains("![](anhang/gauss-kugel.svg)"), "{out}");
+    assert!(!out.contains("loesung-skizze.svg"), "{out}");
+    assert!(!out.contains("Geheime Skizze"), "{out}");
     assert!(out.contains("Was gilt für den Fluss?"), "{out}");
     assert!(out.contains("- Viermal kleiner"), "{out}");
     assert!(out.contains("- Bleibt gleich"), "{out}");
