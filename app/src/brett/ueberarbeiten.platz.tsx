@@ -28,16 +28,35 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
   // was: its veil goes, only for the tiles still in work here.
   const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
   const lief = useRef(laeuft);
+  const brettRef = useRef(stand.id);
   useEffect(() => {
-    const vorbei = lief.current && !laeuft;
+    const gleichesBrett = brettRef.current === stand.id;
+    brettRef.current = stand.id;
+    const vorbei = gleichesBrett && lief.current && !laeuft;
     lief.current = laeuft;
-    if (!vorbei || !u?.in_arbeit.filter((k) => !u.im_bau?.includes(k)).length) return;
+    if (!vorbei) return;
+    let aus = false;
+    const brett = stand.id;
     // After the round its block is in the log: the core frees only what is still in work.
     // KW6: a tile a build draws is freed by the build, not by the end of the tutor's words.
-    void Promise.all(u.in_arbeit.filter((kachel) => !u.im_bau?.includes(kachel)).map((kachel) => invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett: stand.id, kachel } }).catch(() => {}))).then(() =>
-      invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett: stand.id }).then(setU, () => {}),
-    );
-  }, [laeuft]);
+    void invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett })
+      .then(async (aktuell) => {
+        const offen = aktuell?.in_arbeit.filter((k) => !aktuell.im_bau?.includes(k)) ?? [];
+        if (aus || !offen.length) return;
+        await Promise.all(
+          offen.map((kachel) =>
+            invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite_ende", brett, kachel } }).catch(() => {}),
+          ),
+        );
+        if (aus) return;
+        const neu = await invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett });
+        if (!aus) setU(neu);
+      })
+      .catch(() => {});
+    return () => {
+      aus = true;
+    };
+  }, [laeuft, stand.id]);
   const plan = usePlanStand(stand.id);
   const lektion = plan?.ablauf === "lektion" && !plan.fertig;
   const [fehler, setFehler] = useState<string | null>(null);

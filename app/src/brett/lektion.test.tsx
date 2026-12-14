@@ -1883,4 +1883,41 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     ).toBe("auto");
     stil.remove();
   });
+
+  it("uses edited sources/topic after a failed Los instead of re-sending the stale wish", async () => {
+    const klick = (text: string) => act(async () => knopf(text).click());
+    const tippe = async (el: HTMLInputElement, wert: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(el, wert);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true },
+        { datei: "D2", pfad: "T3/Notizen.md", gewaehlt: false },
+      ],
+    });
+    let versuch = 0;
+    befehle.tutor_lektion_vorbereiten = () => {
+      if (++versuch === 1) throw "context_length_exceeded";
+      return new Promise(() => {});
+    };
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    await klick("Los");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("zu lang");
+
+    // Unchecking D1 leaves no sources and no topic -> primary button must be disabled.
+    const boxen = () => [...document.querySelectorAll<HTMLInputElement>('.lektion-quellen input[type="checkbox"]')];
+    await act(async () => boxen()[0].click());
+    expect(knopf("Neu versuchen").disabled).toBe(true);
+
+    // Typing a new topic -> second attempt sends the updated wish (without D1).
+    await tippe(document.querySelector<HTMLInputElement>("#lektion-was")!, "Nur Gauß");
+    expect(knopf("Neu versuchen").disabled).toBe(false);
+    await klick("Neu versuchen");
+    expect(aufrufe("tutor_lektion_vorbereiten")[1].wunsch).toMatchObject({ quellen: [], was: "Nur Gauß" });
+  });
 });

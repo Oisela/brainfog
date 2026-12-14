@@ -752,6 +752,9 @@ impl Werkzeuge {
 
     pub fn eingang_liste(&self, ordner: Option<&str>) -> ToolResult {
         let basis = self.vault.path(lern_core::eingang::FOLDER);
+        if std::fs::symlink_metadata(&basis).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Fehler (Eingang): Symlinks im Eingang sind nicht erlaubt.".into());
+        }
         let start = match ordner.map(str::trim).filter(|o| !o.is_empty() && *o != ".") {
             None => basis.clone(),
             Some(o) => {
@@ -763,7 +766,13 @@ impl Werkzeuge {
                         "Fehler: ordner `{o}` muss ein Unterordner von eingang/ sein (a-z, 0-9, -)."
                     ));
                 }
-                basis.join(o)
+                let unter = basis.join(o);
+                if std::fs::symlink_metadata(&unter).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(format!(
+                        "Fehler (Eingang): Symlink `{o}` im Eingang ist nicht erlaubt."
+                    ));
+                }
+                unter
             }
         };
         let mut eintraege = Vec::new();
@@ -1108,7 +1117,10 @@ fn sammle_eingang(
         Err(e) => return Err(e),
     };
     entries.sort_by_key(|e| e.file_name());
-    if entries.iter().any(|e| e.file_name() == "meta.json") {
+    if entries
+        .iter()
+        .any(|e| e.file_name() == "meta.json" && e.file_type().is_ok_and(|t| t.is_file()))
+    {
         let mut v = applet_json(vault, dir);
         v["typ"] = json!("applet");
         v["pfad"] = json!(format!("{}/", relativ(vault, dir)));

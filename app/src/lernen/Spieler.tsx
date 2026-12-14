@@ -119,7 +119,7 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
 
   useEffect(() => {
     if (applet.art === "fehlt" && stand?.ansicht.applet) steuerung.appletFehlt();
-  }, [applet.art, stand?.sitzung]);
+  }, [applet.art, stand?.sitzung, stand?.ansicht.applet, steuerung]);
 
   if (!stand) return null;
   const a = stand.ansicht;

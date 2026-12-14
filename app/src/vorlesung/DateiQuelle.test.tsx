@@ -58,7 +58,7 @@ const knopf = (w: HTMLElement) => w.querySelector<HTMLButtonElement>("button")!;
 describe("Vorlesung aus Datei (VL8)", () => {
   it("knows the files it can read by their ending, upper case too", () => {
     expect(
-      ["a.mp3", "b.M4A", "c.mp4", "d.wav", "e.ogg"].every(istTonDatei),
+      ["a.mp3", "b.M4A", "c.mp4", "d.wav", "e.ogg", "f.FLAC"].every(istTonDatei),
     ).toBe(true);
     expect(["a.png", "b.pdf", "mp3"].some(istTonDatei)).toBe(false);
   });

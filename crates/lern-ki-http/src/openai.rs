@@ -424,7 +424,7 @@ impl OpenAiSammler {
                 if !item.is_null() {
                     self.roh.push(item.clone());
                     if item["type"].as_str() == Some("function_call") {
-                        self.merke_aufruf(item);
+                        self.merke_aufruf(item)?;
                     }
                 }
             }
@@ -491,18 +491,22 @@ impl OpenAiSammler {
         }
     }
 
-    fn merke_aufruf(&mut self, item: &Value) {
+    fn merke_aufruf(&mut self, item: &Value) -> Result<(), HttpFehler> {
         let id = item["call_id"]
             .as_str()
             .or_else(|| item["id"].as_str())
             .unwrap_or("")
             .to_string();
         let name = item["name"].as_str().unwrap_or("").to_string();
-        let eingabe = item["arguments"]
-            .as_str()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_else(|| json!({}));
+        let eingabe = match item["arguments"].as_str().map(str::trim) {
+            None | Some("") => json!({}),
+            Some(s) => serde_json::from_str(s).map_err(|e| HttpFehler::Stream {
+                meldung: format!("Ungültiges Werkzeug-JSON für `{name}`: {e}"),
+                verbrauch: Some(self.z.verbrauch),
+            })?,
+        };
         self.aufrufe.push(WerkzeugAufruf { id, name, eingabe });
+        Ok(())
     }
 
     pub fn abbruch(&self, meldung: &str) -> HttpFehler {
@@ -673,7 +677,7 @@ mod tests {
 
     #[test]
     fn stream_collector_handles_chunks_tools_cache_and_failures() {
-        // Complete answer with text deltas, tool call (and malformed JSON fallback), and cached usage.
+        // Complete answer with text deltas, tool calls (including empty arguments), and cached usage.
         let mut strom = Vec::new();
         strom.extend_from_slice(&sse_event(
             "response.created",
@@ -697,7 +701,7 @@ mod tests {
         ));
         strom.extend_from_slice(&sse_event(
             "response.output_item.done",
-            json!({"item": {"type": "function_call", "call_id": "call_bad", "name": "frage_stellen", "arguments": "{kaputt"}}),
+            json!({"item": {"type": "function_call", "call_id": "call_empty", "name": "frage_stellen", "arguments": ""}}),
         ));
         strom.extend_from_slice(&sse_event(
             "response.completed",
@@ -914,5 +918,13 @@ mod tests {
         }
         assert!(gestreamt.is_empty());
         assert_eq!(zaehler.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn invalid_tool_call_json_fails_instead_of_empty_object() {
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
+        let chunk = b"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"loesche\",\"arguments\":\"{kaputt\"}}\n\n";
+        let err = s.stueck(chunk, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, HttpFehler::Stream { .. }), "{err:?}");
     }
 }

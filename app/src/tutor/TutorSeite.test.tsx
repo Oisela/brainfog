@@ -49,6 +49,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     strukturBus.schliesse();
     tutorBrett.setze(null);
     lektionFenster.leere();
+    werkzeug.leere();
     freiSteuerung.gestoppt = null;
   });
 
@@ -140,8 +141,8 @@ describe("Seite Tutor (0.6, A1)", () => {
     expect(zurueck.disabled).toBe(false);
     await act(async () => zurueck.click());
     expect(invoke).toHaveBeenCalledWith("brett_anhaengen", { id: "B1", ereignis: { art: "brett_weg", wer: "ich", id: "S" } });
-    expect(zurueck.disabled).toBe(true);
-    // The mock knows no such command: what the core refuses is said.
+    // The mock knows no such command: what the core refuses is said, and the undo entry stays on the stack.
+    expect(zurueck.disabled).toBe(false);
     expect(ziel.querySelector('.tutor-whiteboard > [role="alert"]')?.textContent).toContain("brett_anhaengen");
   });
 

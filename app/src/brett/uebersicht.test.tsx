@@ -729,4 +729,33 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(gruppe.querySelector(".wb-kachel-datum")?.textContent).toBe("14. 11. 2026");
     expect(gruppe.querySelector(".wb-loeschen")?.textContent).toContain("Whiteboard „Gauß Gesetz“ löschen?");
   });
+
+  it("reloads whiteboard previews when an earlier in-flight read was canceled by switching Cortex", async () => {
+    let loeseB1!: (s: BrettStand) => void;
+    let ersterB1 = true;
+    lesenSpy.mockImplementation((id: string) => {
+      if (id === "B1" && ersterB1) {
+        ersterB1 = false;
+        return new Promise<BrettStand>((r) => {
+          loeseB1 = r;
+        });
+      }
+      return Promise.resolve(staende[id]);
+    });
+
+    await oeffneUebersicht();
+    await klappeAuf("T3");
+    // Switch away before the first B1 read settles, triggering effect cleanup (`aus = true`).
+    await klappeAuf("Mechanik");
+    await act(async () => loeseB1(staende.B1));
+
+    // Returning to T3 must retry B1 and render its SVG preview.
+    await klappeAuf("T3");
+    await act(() =>
+      vi.waitFor(() => {
+        const b1 = [...dialog()!.querySelectorAll(".wb-kachel")].find((k) => k.textContent?.includes("Gauß Gesetz"));
+        expect(b1?.querySelectorAll(".wb-vorschau rect").length).toBe(1);
+      }),
+    );
+  });
 });

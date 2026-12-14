@@ -4,6 +4,7 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
+import { strukturBus } from "../../tutor/strukturBus";
 import { gesetzt, innen } from "../formel/umformung";
 import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
@@ -153,6 +154,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [stufe, setStufe] = useState<string[] | null>(null);
   const brett = useContext(BrettKontext)?.id ?? null;
 
+  const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
+    setLage((alt) =>
+      !erzwingen && alt.art === "da" && alt.blatt.id === blatt.id && blatt.fassung < alt.blatt.fassung
+        ? alt
+        : { art: "da", blatt },
+    );
+
   useEffect(() => {
     let nr = 0;
     let aus: (() => void) | undefined;
@@ -160,7 +168,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     const laden = () => {
       const meins = ++nr;
       loesungsblattLesen(el.ziel).then(
-        (blatt) => meins === nr && setLage({ art: "da", blatt }),
+        (blatt) => meins === nr && uebernehme(blatt),
         // A read that fails once the sheet stood (sync, lock) keeps it: the app shows nothing wrong (0.8.21, A2a).
         (e) => meins === nr && setLage((alt) => (alt.art === "da" ? alt : { art: "fehlt", grund: String(e) })),
       );
@@ -281,8 +289,9 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     try {
       const datei = await invoke<string>("brett_ausschnitt_pdf", { quelle: skript.quelle });
-      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar.
-      if (brett && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
+      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar,
+      // unless Struktur-Modus is active (where the whiteboard is hidden).
+      if (brett && strukturBus.stand().modus === null && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
       if (pdfLeiste.da()) pdfLeiste.zeige(datei, skript.seite, "ich");
       else setPdf({ datei, seite: skript.seite });
     } catch (e) {
@@ -305,7 +314,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     loesungsblattAufdecken(blatt.id, el.aufgabe)
       .then(
-        (b) => setLage({ art: "da", blatt: b }),
+        (b) => uebernehme(b, true),
         (e) => setPdfFehler(String(e)),
       )
       .finally(() => setDeckt(false));
@@ -359,8 +368,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         oeffne={oeffne}
         onAufdecken={aufdecken}
         notiz={{
-          neu: (zeile, text) => loesungsblattNotiz(blatt.id, zeile, text).then((b) => setLage({ art: "da", blatt: b })),
-          aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => setLage({ art: "da", blatt: b })),
+          neu: (zeile, text) => loesungsblattNotiz(blatt.id, zeile, text).then((b) => uebernehme(b, true)),
+          aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => uebernehme(b, true)),
         }}
       />
       {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the active task's solution sheet. */}
@@ -550,7 +559,19 @@ export function BlattInhalt({
 function NotizFeld({ start, speichern, ende }: { start: string; speichern: (text: string) => Promise<void>; ende: () => void }) {
   const [text, setText] = useState(start);
   const [fehler, setFehler] = useState<string | null>(null);
-  const fertig = () => speichern(text.trim()).then(ende, (e) => setFehler(String(e)));
+  const speichert = useRef(false);
+  const fertig = () => {
+    if (speichert.current) return;
+    speichert.current = true;
+    setFehler(null);
+    void speichern(text.trim()).then(
+      ende,
+      (e) => {
+        speichert.current = false;
+        setFehler(String(e));
+      },
+    );
+  };
   return (
     <span className="lb-notiz-feld" onPointerDown={(e) => e.stopPropagation()}>
       <textarea

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 #[cfg(feature = "sprache")]
 use std::path::PathBuf;
 #[cfg(feature = "sprache")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "sprache")]
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "sprache")]
@@ -142,8 +142,42 @@ pub fn verstumme(satz: &Satz) {
 
 #[cfg(feature = "sprache")]
 enum VorlaufEintrag {
-    Laeuft(tokio::sync::watch::Receiver<Option<Result<Pcm16, String>>>),
+    Laeuft {
+        id: u64,
+        rx: tokio::sync::watch::Receiver<Option<Result<Pcm16, String>>>,
+    },
     Fertig(Pcm16),
+}
+
+#[cfg(feature = "sprache")]
+static VORLAUF_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Transitions a pre-synthesis entry to `Fertig` (or removes it on error) only if the exact same
+/// `Laeuft` run is still present, so consumed or cleared runs cannot leak stale PCM and stall the
+/// 3-entry cap.
+#[cfg(feature = "sprache")]
+fn vorlauf_abschliessen(
+    vorlauf: &Mutex<HashMap<(String, String), VorlaufEintrag>>,
+    schluessel: &(String, String),
+    lauf_id: u64,
+    ergebnis: &Result<Pcm16, String>,
+) {
+    let mut v = sperre(vorlauf);
+    let noch_meiner = matches!(
+        v.get(schluessel),
+        Some(VorlaufEintrag::Laeuft { id, .. }) if *id == lauf_id
+    );
+    if !noch_meiner {
+        return;
+    }
+    match ergebnis {
+        Ok(pcm) => {
+            v.insert(schluessel.clone(), VorlaufEintrag::Fertig(Arc::clone(pcm)));
+        }
+        Err(_) => {
+            v.remove(schluessel);
+        }
+    }
 }
 
 #[cfg(feature = "sprache")]
@@ -413,7 +447,10 @@ where
     if lokal.is_some() {
         return true;
     }
-    let lade = lade_lokal.take().expect("called once");
+    let Some(lade) = lade_lokal.take() else {
+        ende.store(true, Ordering::SeqCst);
+        return false;
+    };
     let geladen = tauri::async_runtime::spawn_blocking(lade)
         .await
         .map_err(|e| e.to_string())
@@ -685,7 +722,7 @@ async fn hoere_scribe_mit<F, L>(
                                     )
                                     .await
                                     {
-                                        break;
+                                        break 'hoeren;
                                     }
                                 }
                             }
@@ -703,7 +740,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -751,7 +788,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -797,7 +834,7 @@ async fn hoere_scribe_mit<F, L>(
                                 )
                                 .await
                                 {
-                                    break;
+                                    break 'hoeren;
                                 }
                             }
                         }
@@ -807,7 +844,7 @@ async fn hoere_scribe_mit<F, L>(
                         Some(t) => (t, "scribe"),
                         None => {
                             if lokal.is_none() {
-                                break;
+                                break 'hoeren;
                             }
                             match erkenne_lokal(&mut lokal, ohr.rede()).await {
                                 Ok(t) => (t, "lokal"),
@@ -849,13 +886,13 @@ async fn hoere_scribe_mit<F, L>(
                         )
                         .await
                     {
-                        break;
+                        break 'hoeren;
                     }
                 }
                 OhrSchritt::Aus => {
                     melde(Meldung::Aus);
                     ende.store(true, Ordering::SeqCst);
-                    break;
+                    break 'hoeren;
                 }
                 OhrSchritt::Still => {}
             }
@@ -1188,7 +1225,7 @@ pub async fn stimme_sprich(
         let eintrag = sperre(&state.vorlauf).remove(&(name.clone(), satz.clone()));
         match eintrag {
             Some(VorlaufEintrag::Fertig(pcm)) => gemacht = Some(pcm),
-            Some(VorlaufEintrag::Laeuft(mut rx)) => {
+            Some(VorlaufEintrag::Laeuft { mut rx, .. }) => {
                 if let Ok(wert) = rx.wait_for(|v| v.is_some()).await {
                     if let Some(Ok(pcm)) = wert.as_ref() {
                         gemacht = Some(Arc::clone(pcm));
@@ -1269,7 +1306,7 @@ pub async fn stimme_vorladen(
     if sperre(&state.vorrat).contains_key(&schluessel) {
         return Ok(());
     }
-    let tx = {
+    let (lauf_id, tx) = {
         let mut v = sperre(&state.vorlauf);
         if v.contains_key(&schluessel) {
             return Ok(());
@@ -1279,9 +1316,10 @@ pub async fn stimme_vorladen(
         if v.len() >= 3 {
             return Ok(());
         }
+        let id = VORLAUF_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = tokio::sync::watch::channel(None);
-        v.insert(schluessel.clone(), VorlaufEintrag::Laeuft(rx));
-        tx
+        v.insert(schluessel.clone(), VorlaufEintrag::Laeuft { id, rx });
+        (id, tx)
     };
     let ergebnis: Result<Pcm16, String> = async {
         let vault = crate::aktueller_vault(&app_state)?;
@@ -1297,14 +1335,13 @@ pub async fn stimme_vorladen(
         Ok(Arc::new(pcm))
     }
     .await;
+    vorlauf_abschliessen(&state.vorlauf, &schluessel, lauf_id, &ergebnis);
     match ergebnis {
         Ok(pcm) => {
-            sperre(&state.vorlauf).insert(schluessel, VorlaufEintrag::Fertig(Arc::clone(&pcm)));
             let _ = tx.send(Some(Ok(pcm)));
             Ok(())
         }
         Err(e) => {
-            sperre(&state.vorlauf).remove(&schluessel);
             let _ = tx.send(Some(Err(e.clone())));
             Err(e)
         }
@@ -2672,6 +2709,50 @@ mod tests {
         );
     }
 
+    #[test]
+    fn scribe_fallback_failure_with_multiple_chunks_ends_cleanly_without_panic() {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let aufnahme = Box::new(Stuecke {
+            stuecke: vec![laut(600), laut(600), vec![0.0; 16 * 1100]].into(),
+            ende: Arc::clone(&ende),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let erste: ScribePaar = (
+            Box::new(LiveMockSchreiber {
+                samples: 0,
+                gebucht: 0,
+                fehler_beim_senden: true,
+                tx,
+                teil: None,
+                fertig: String::new(),
+            }),
+            Box::new(LiveMockLeser { rx }),
+        );
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            ende.clone(),
+            Satz::default(),
+            vault,
+            Some(erste),
+            || Box::pin(async { Err(HttpFehler::KeineVerbindung("offline".into())) }),
+            || Err(LIVE_OHNE_MODELL.into()),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        assert!(ende.load(Ordering::SeqCst));
+        let m = sperre(&meldungen);
+        assert!(
+            m.iter()
+                .any(|x| matches!(x, Meldung::Fehler { text } if text == LIVE_OHNE_MODELL)),
+            "{m:?}"
+        );
+    }
+
     #[cfg(feature = "sprache")]
     #[test]
     fn wait_extends_deadline_when_tempo_slows_mid_sentence() {
@@ -2720,5 +2801,60 @@ mod tests {
             frames >= 380,
             "slowdown should play out the extended duration without cutting off at the initial 2x deadline: {frames}"
         );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn vorlauf_abschliessen_ignores_consumed_cleared_and_stale_runs() {
+        let vorlauf: Mutex<HashMap<(String, String), VorlaufEintrag>> = Mutex::default();
+        let key = ("stimme".to_string(), "Hallo Welt.".to_string());
+        let pcm = Arc::new(vec![1u8, 2, 3, 4]);
+
+        // 1. stimme_sprich consumes the in-flight entry via remove().
+        let (_tx1, rx1) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 1, rx: rx1 });
+        assert!(sperre(&vorlauf).remove(&key).is_some());
+        vorlauf_abschliessen(&vorlauf, &key, 1, &Ok(Arc::clone(&pcm)));
+        assert!(
+            sperre(&vorlauf).is_empty(),
+            "consumed entry must not be written back as Fertig"
+        );
+
+        // 2. stimme_still / stop_session clears the map while synthesis is in flight.
+        let (_tx2, rx2) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 2, rx: rx2 });
+        sperre(&vorlauf).clear();
+        vorlauf_abschliessen(&vorlauf, &key, 2, &Ok(Arc::clone(&pcm)));
+        assert!(
+            sperre(&vorlauf).is_empty(),
+            "cleared entry must not be written back as Fertig"
+        );
+
+        // 3. A newer run for the same key is in flight; stale Ok or Err must not touch it.
+        let (_tx3, rx3) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 3, rx: rx3 });
+        vorlauf_abschliessen(&vorlauf, &key, 2, &Ok(Arc::clone(&pcm)));
+        assert!(matches!(
+            sperre(&vorlauf).get(&key),
+            Some(VorlaufEintrag::Laeuft { id: 3, .. })
+        ));
+        vorlauf_abschliessen(&vorlauf, &key, 2, &Err("stale error".into()));
+        assert!(matches!(
+            sperre(&vorlauf).get(&key),
+            Some(VorlaufEintrag::Laeuft { id: 3, .. })
+        ));
+
+        // 4. Matching active run transitions to Fertig on Ok and is removed on Err.
+        vorlauf_abschliessen(&vorlauf, &key, 3, &Ok(Arc::clone(&pcm)));
+        assert!(matches!(
+            sperre(&vorlauf).get(&key),
+            Some(VorlaufEintrag::Fertig(stored)) if Arc::ptr_eq(stored, &pcm)
+        ));
+
+        let key_err = ("stimme".to_string(), "Fehler.".to_string());
+        let (_tx4, rx4) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key_err.clone(), VorlaufEintrag::Laeuft { id: 4, rx: rx4 });
+        vorlauf_abschliessen(&vorlauf, &key_err, 4, &Err("tts failed".into()));
+        assert!(!sperre(&vorlauf).contains_key(&key_err));
     }
 }

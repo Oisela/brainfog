@@ -445,6 +445,19 @@ describe("Kachel loesungsblatt", () => {
     await zeige();
     expect(q('[data-id="k1"]').textContent).toContain("gibt es auf diesem Gerät nicht");
   });
+
+  it("prevents duplicate notes on rapid double Enter", async () => {
+    await zeige();
+    const zeile = alle(".lb-zeile")[0];
+    await act(async () => zeile.querySelector<HTMLButtonElement>(".lb-notiz-neu")!.click());
+    const feld = q<HTMLTextAreaElement>(".lb-notiz-feld textarea");
+    await schreibe(feld, "einmal");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_notiz")).toHaveLength(1);
+  });
 });
 
 describe("Lösungsblatt als PDF (A1b)", () => {

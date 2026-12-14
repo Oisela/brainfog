@@ -1478,17 +1478,19 @@ fn linke_spalte_oeffnen(
     let versatz = max_b + SPALTEN_ABSTAND;
     let mut schieben = Vec::new();
     for el in &st.elemente {
+        if el.wer != super::Wer::Tutor {
+            continue;
+        }
         let Some(id) = el.element.get("id").and_then(Value::as_str) else {
             continue;
         };
-        let Some(x) = el.element.get("x").and_then(Value::as_f64) else {
-            continue;
-        };
+        let [x, ..] = super::stunde::rahmen(&el.element);
         if x >= bx - 0.1 {
+            let felder = super::abschluss::verschoben(&el.element, [versatz, 0.0]);
             let aendere = json!({
                 "art": "brett_aendere",
                 "id": id,
-                "felder": {"x": x + versatz},
+                "felder": felder,
                 "wer": "tutor"
             });
             schieben.extend(aendere.as_object().cloned());
@@ -1673,9 +1675,6 @@ pub fn vorbereitete_theorie(
                 .fold(0.0_f64, f64::max);
             (rechts, 0.0)
         });
-        for ev in schieben {
-            super::anhaengen(vault, brett, ev, jetzt)?;
-        }
         let kachel_id = crate::Id::new().to_string();
         let lege = json!({
             "art": "brett_lege",
@@ -1690,12 +1689,9 @@ pub fn vorbereitete_theorie(
                 "h": THEORIE_KACHEL[1]
             }
         });
-        super::anhaengen(
-            vault,
-            brett,
-            lege.as_object().cloned().unwrap_or_default(),
-            jetzt,
-        )?;
+        let mut ereignisse = schieben;
+        ereignisse.push(lege.as_object().cloned().unwrap_or_default());
+        super::anhaengen_alle(vault, brett, ereignisse, jetzt)?;
         if let Some(b) = blatt {
             let n = json!({
                 "art": "wb_nebenkachel",

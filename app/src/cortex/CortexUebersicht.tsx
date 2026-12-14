@@ -192,7 +192,7 @@ export function CortexUebersicht({
     return () => {
       lebt = false;
     };
-  }, [ids, faecher]);
+  }, [ids]);
 
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
   return (

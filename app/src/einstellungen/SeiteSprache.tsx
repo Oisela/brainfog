@@ -197,18 +197,30 @@ export function SeiteSprache({
 
   useEffect(() => {
     let lebt = true;
-    const liesStand = () =>
+    api.stand().then(
+      (s) => lebt && setStand(s),
+      (e) => lebt && setFehler(fehlerText(e)),
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [api]);
+
+  const laedtImHintergrund = !!stand?.laedt && fortschritt === null;
+  useEffect(() => {
+    if (!laedtImHintergrund) return;
+    let lebt = true;
+    const uhr = setInterval(() => {
       api.stand().then(
         (s) => lebt && setStand(s),
         (e) => lebt && setFehler(fehlerText(e)),
       );
-    void liesStand();
-    const uhr = setInterval(() => void liesStand(), NACHSEHEN_MS);
+    }, NACHSEHEN_MS);
     return () => {
       lebt = false;
       clearInterval(uhr);
     };
-  }, [api]);
+  }, [api, laedtImHintergrund]);
 
   useEffect(() => {
     let lebt = true;
@@ -845,8 +857,13 @@ export function SeiteSprache({
       <section id="e-sprache-daten" aria-labelledby="h-sprache-daten">
         <h2 id="h-sprache-daten">Deine Stimme</h2>
         <p className="klein gedaempft">
-          {weg === "elevenlabs"
-            ? "Mit Scribe geht deine Sprache übers Netz an ElevenLabs und wird dort erkannt."
+          {weg === "elevenlabs" || gespraech === "gemini_live" || textWeg === "scribe"
+            ? `Je nach Wahl geht deine Sprache übers Netz an ${[
+                weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
+                gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
+              ]
+                .filter(Boolean)
+                .join(" und ")}; lokale Erkennung bleibt auf diesem Gerät.`
             : "Die Erkennung läuft auf diesem Gerät, es geht keine Sprache ins Netz."}{" "}
           Die Aufnahme liegt hier nur im Arbeitsspeicher und ist weg, sobald der Text da ist. Gespeichert wird nur der
           Text.

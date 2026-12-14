@@ -73,7 +73,7 @@ export function FeedbackSymbol() {
   }, []);
 
   useEffect(() => {
-    if (!unter) return;
+    if (!unter || !bereit || offen) return;
     const onTaste = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -90,7 +90,7 @@ export function FeedbackSymbol() {
       window.removeEventListener("keydown", onTaste, true);
       document.removeEventListener("pointerdown", onKlick);
     };
-  }, [unter]);
+  }, [unter, bereit, offen]);
 
   if (!bereit || offen) return null;
 

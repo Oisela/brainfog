@@ -27,7 +27,7 @@ export type Sprung = "uebung" | "lektion";
  * `null` if a part has no number like `2` or `1a`.
  */
 export function planAusBlatt(b: Pick<Blatt, "titel" | "teile">): { plan: LektionPlan; aufgaben: number[] } | null {
-  const teile = b.teile.map((t) => ({ t, m: /^\s*(\d+)\s*([a-z])?\s*$/i.exec(t.nr) }));
+  const teile = b.teile.map((t) => ({ t, m: /^\s*(?:\d+\.)?(\d+)\s*([a-z])?\s*$/i.exec(t.nr) }));
   if (!teile.length || teile.some(({ m }) => !m)) return null;
   const ab = Math.max(0, teile.findIndex(({ t }) => t.stand === "offen" || t.wieder));
   const aufgaben = new Map<number, string[]>();
