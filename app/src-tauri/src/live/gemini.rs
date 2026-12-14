@@ -325,20 +325,15 @@ where
             }
         }
     };
-    let flush =
-        if !question.is_empty() || !tools.karten().is_empty() || !tools.vorhaben().is_empty() {
-            abschluss(
-                &mut question,
-                &mut answer,
-                &mut first_call,
-                &mut since,
-                &mut tools,
-                &mut zug,
-                &mut zug_beginn,
-            )
-        } else {
-            Ok(())
-        };
+    let flush = abschluss(
+        &mut question,
+        &mut answer,
+        &mut first_call,
+        &mut since,
+        &mut tools,
+        &mut zug,
+        &mut zug_beginn,
+    );
     match ergebnis {
         Ok(()) => flush,
         Err(e) => Err(e),
@@ -1034,7 +1029,8 @@ mod tests {
             fertig: Some(Arc::clone(&ende)),
             nach_stimme: Some(Arc::clone(&ausgabe)),
         });
-        let mut runden = 0;
+        let mut fragen = 0;
+        let mut antworten = Vec::new();
         let vault_neu = vault.clone();
         let res = warte_auf(gemini_loop(
             mic,
@@ -1047,14 +1043,18 @@ mod tests {
             regeln,
             || true,
             |_| {},
-            |_, _, _, _, _| {
-                runden += 1;
+            |frage, antwort, _, _, _| {
+                if !frage.is_empty() {
+                    fragen += 1;
+                }
+                antworten.push(antwort.to_string());
                 Ok(())
             },
         ));
         assert_eq!(res, Ok(()));
-        // No new turn, no question from what Gemini heard of itself.
-        assert_eq!(runden, 0);
+        // No question from what Gemini heard of itself; the in-flight answer is flushed on exit.
+        assert_eq!(fragen, 0);
+        assert_eq!(antworten, vec!["Ich zeige dir eine Matrix."]);
         let spitze = *sperre(&ton_spitze);
         spitze
     }

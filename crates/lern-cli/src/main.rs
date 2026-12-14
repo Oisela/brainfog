@@ -899,6 +899,10 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
     for (datei, b) in &knoten_befunde {
         melde(datei, b, &mut fehler, &mut warnungen);
     }
+    let lektion_pfade: std::collections::BTreeSet<PathBuf> = dateien
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
     if let Some(v) = vault.as_ref().filter(|_| ordner) {
         let (dateien, befunde) = karten::pruefe(v)?;
         let basis = pfad.canonicalize().map_err(io)?;
@@ -969,10 +973,6 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
             }
         }
         // Rule 1 across all objects; skip only pure lesson-vs-lesson duplicates already reported above.
-        let lektion_pfade: std::collections::BTreeSet<PathBuf> = dateien
-            .iter()
-            .filter_map(|p| p.canonicalize().ok())
-            .collect();
         for d in objekte::doppelte_ids(v)? {
             if ids.contains_key(&d.id)
                 && d.pfade.iter().all(|p| {
