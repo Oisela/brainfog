@@ -343,9 +343,15 @@ fn diverging_replacements_from_two_devices_never_go_back_to_an_older_version() {
 
 /// 7. 12.: what is given is open from the start, even if the preparation covered it.
 #[test]
-fn given_lines_are_never_covered() {
+fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
     let (_d, v) = vault();
     let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap();
+    let mut mit_skript = formel("$H = \\hbar\\omega(n + 1/2)$", Herkunft::Vorbereitet);
+    mit_skript.skript = Some(Skript {
+        quelle: "Optik/Skript.pdf".into(),
+        seite: 12,
+    });
+    let skript_id = Id::new();
     let b = anlegen_vorbereitet(
         &v,
         "Blatt 5",
@@ -359,17 +365,31 @@ fn given_lines_are_never_covered() {
             aufgabe: Some("1".into()),
             teil: None,
             titel: None,
-            zeilen: vec![Zeile {
-                id: Id::new(),
-                fassung: formel("$d = 1$", Herkunft::Vorbereitet),
-                vorher: Vec::new(),
-                schicht: Some(Schicht::Ansatz),
-                verdeckt: true,
-            }],
+            zeilen: vec![
+                Zeile {
+                    id: Id::new(),
+                    fassung: formel("$d = 1$", Herkunft::Vorbereitet),
+                    vorher: Vec::new(),
+                    schicht: Some(Schicht::Ansatz),
+                    verdeckt: true,
+                },
+                Zeile {
+                    id: skript_id,
+                    fassung: mit_skript,
+                    vorher: Vec::new(),
+                    schicht: Some(Schicht::Ansatz),
+                    verdeckt: true,
+                },
+            ],
         }],
     )
     .unwrap();
-    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[0].verdeckt);
+    let s = stand(&v, b.id).unwrap().unwrap();
+    assert!(!s.abschnitte[0].zeilen[0].verdeckt);
+    assert!(s.abschnitte[0].zeilen[1].verdeckt);
+    let (_, offen) = aufdecken(&v, b.id, &[skript_id], Wie::Klick, jetzt()).unwrap();
+    assert_eq!(offen, vec![skript_id]);
+    assert!(!stand(&v, b.id).unwrap().unwrap().abschnitte[0].zeilen[1].verdeckt);
 }
 
 /// LZ1: a prepared sheet is uncovered line by line, logged, and a lost file version still has

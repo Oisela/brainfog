@@ -464,15 +464,17 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
             }
         }
     }
-    // What the sheet gives is never covered (7. 12.): he has it already, so it shows from the start
-    // and no click on „aufdecken“ is spent on it.
+    // What the exercise sheet itself gives is open from the start (7. 12.); formulas pulled from
+    // the script (`skript.is_some()`) stay covered until clicked or answered (#2000).
     for a in b
         .abschnitte
         .iter_mut()
         .filter(|a| a.art == AbschnittArt::Gegeben)
     {
         for z in &mut a.zeilen {
-            z.verdeckt = false;
+            if z.fassung.skript.is_none() {
+                z.verdeckt = false;
+            }
         }
     }
     Ok(b)

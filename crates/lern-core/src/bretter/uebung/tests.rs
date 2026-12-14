@@ -5232,3 +5232,36 @@ fn zeitdruck_uncovers_prepared_sheet_before_logging_next_step() {
         "solution must be uncovered before advancing to next step"
     );
 }
+
+#[test]
+fn given_script_formulas_stay_covered_and_tutor_asks_for_them() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan_mit_skript = format!(
+        "{PLAN}\n\
+         ```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"gegeben\",\"aufgabe\":\"1\",\"teil\":\"a\",\"zeilen\":[\
+           {{\"art\":\"formel\",\"formel\":\"$n = 1\\\\,\\\\mathrm{{mol}}$\",\"schicht\":\"ansatz\"}},\
+           {{\"art\":\"formel\",\"formel\":\"$H = \\\\hbar\\\\omega(n + 1/2)$\",\"schicht\":\"ansatz\",\"skript\":{{\"quelle\":\"Skript.pdf\",\"seite\":12}}}}]}},\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_skript).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let gegeben = &sheet.abschnitte[0].zeilen;
+    assert!(!gegeben[0].verdeckt, "sheet-given line must be open");
+    assert!(gegeben[1].verdeckt, "script-given line must stay covered");
+
+    weiter(&v, brett, um()).unwrap();
+    let frage = weiter(&v, brett, um()).unwrap();
+    assert!(
+        frage.contains("welche Formeln aus dem Skriptum du dafür brauchst"),
+        "{frage}"
+    );
+
+    let nach = aufdecken(&v, sheet.id, um()).unwrap();
+    assert!(!nach.abschnitte[0].zeilen[1].verdeckt);
+    assert!(nach.abschnitte[1].zeilen[0].verdeckt);
+}
