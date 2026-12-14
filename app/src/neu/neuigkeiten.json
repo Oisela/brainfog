@@ -1,4 +1,31 @@
 {
+  "0.8.36": [
+    {
+      "id": "struktur-arbeitsflaeche-0836",
+      "titel": "Struktur-Arbeitsfläche, Lektionen & Übungen",
+      "satz": "Aufgabenstellungen erscheinen primär als nativer Text mit Original-PDF-Knopf, Skript-PDFs öffnen nur noch per Klick als Overlay und die Arbeitsfläche erhält eine ruhige einzeilige Kopfzeile, Scroll-Spy, Sofort-Sprung sowie Vollbreite mit Inline-Tafel beim Vorlesen."
+    },
+    {
+      "id": "tutor-vorlesen-bilder-0836",
+      "titel": "Tutor, Vorlesen-Modus & Bilder im Explorer",
+      "satz": "Bilder lassen sich direkt im Explorer ansehen und als Vision-Anhang an den Tutor senden; der Vorlesen-Modus steuert Tafel statt Display-Formeln, Nebenrechnungen landen auf der schnellen Tafel, Diktat sendet mit Enter ohne Layout-Sprung und der Chat-Verlauf bleibt auch im Hintergrund erhalten."
+    },
+    {
+      "id": "messen-formeln-0836",
+      "titel": "Messen, Formeln & Verständnischeck",
+      "satz": "Beim Messen gibt es jetzt „Weiß ich nicht“ neben einem klareren „War geschätzt / Bauchgefühl“ und eine aufgeräumte Statusübersicht; Erklär-Kacheln nutzen lesbare Formeln, automatische Höhe, sauberes SVG-Clipping und einen Pflicht-Verständnischeck."
+    },
+    {
+      "id": "sprache-audio-stabilitaet-0836",
+      "titel": "Behoben: Live-Sprache, Audio & Leistung",
+      "satz": "TTS-Hänger nach wenigen Sätzen, Gemini-Live-Blockaden, Mikrofon-Lecks und Stille-Fehlalarme sind behoben; die echte Gehirn-Ansicht läuft wieder ohne dauerhaften 16-FPS-Render-Loop und Vorlesungs-Audio prüft Eingaben und I/O-Fehler sauber."
+    },
+    {
+      "id": "sicherheit-datenintegritaet-0836",
+      "titel": "Behoben: Sicherheit, Spoiler-Schutz & Datenintegrität",
+      "satz": "Ein großer Audit härtet Sync v2 (verschlüsseltes Manifest, CAS-Sperren), Sandbox, Updater, Pfad- und Symlink-Prüfungen sowie Secret-Schwärzung in Logs, schließt Spoiler-Lücken bei Prüfungs-PDFs und behebt Abstürze, Hänger und Datenverlust-Risiken in Kern, Brettern, Notizen und Vault-Wechsel."
+    }
+  ],
   "0.8.35": [
     {
       "id": "struktur-live-kacheln-0835",
