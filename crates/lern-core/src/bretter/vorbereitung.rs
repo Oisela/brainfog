@@ -396,6 +396,9 @@ fn text(
             format!("Theorie vorbereiten: {gebaut} fertig")
         }
         (Schritt::Schreiben, Was::Uebung) => "Theorie vorbereiten".into(),
+        (Schritt::Schreiben, Was::Lektion) if stand == SchrittStand::Fehler => {
+            "Schritte fehlgeschlagen (kein Kapitel gebaut)".into()
+        }
         (Schritt::Schreiben, _) if fertig => "Schritte geschrieben".into(),
         (Schritt::Schreiben, _) if gebaut > 0 => format!("Schritte schreiben: {gebaut} fertig"),
         (Schritt::Schreiben, _) => "Schritte schreiben".into(),
@@ -422,12 +425,13 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
     let zeilen = schritte
         .iter()
         .map(|&sch| {
-            // #1852 / LV1976: never report „✓ Theorie geschrieben“ when Erst-Theorie built zero sections.
-            let theorie_fehlt = l.was == Was::Uebung
-                && sch == Schritt::Schreiben
+            // #1852 / LV1976 / LV2014: never report „✓ Theorie geschrieben“ or „✓ Schritte geschrieben“
+            // when a run with planned sections built zero sections.
+            let abschnitte_fehlen = sch == Schritt::Schreiben
+                && (l.was == Was::Uebung || (l.was == Was::Lektion && l.abschnitte.is_some()))
                 && (art == Art::Bereit || (art == Art::Fehler && erreicht == Schritt::Schreiben))
                 && l.gebaut.is_empty();
-            let stand = if theorie_fehlt {
+            let stand = if abschnitte_fehlen {
                 SchrittStand::Fehler
             } else if art == Art::Bereit || sch < erreicht {
                 SchrittStand::Fertig
@@ -679,6 +683,27 @@ mod tests {
         assert_eq!(st.art, Art::Fehler);
         assert_eq!(st.zeilen[2].stand, SchrittStand::Fehler);
         assert!(st.zeilen[2].text.contains("keine Kachel gebaut"));
+    }
+
+    #[test]
+    fn lesson_with_plan_and_zero_chapters_marks_writing_step_as_failure() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Lektion, json!({"was": "Optik"}), "p1");
+        planen(&v, &id, Some("PLAN_LV2014"), um(1)).unwrap();
+        schreiben(&v, &id, um(2)).unwrap();
+        ende(
+            &v,
+            &id,
+            Err("Es wurden keine Kapitel gebaut.".into()),
+            um(3),
+        )
+        .unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.art, Art::Fehler);
+        assert_eq!(st.zeilen[2].schritt, Schritt::Schreiben);
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Fehler);
+        assert_ne!(st.zeilen[2].text, "Schritte geschrieben");
+        assert!(st.zeilen[2].text.contains("kein Kapitel gebaut"));
     }
 
     #[test]
