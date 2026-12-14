@@ -3382,10 +3382,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(
-            an.contains("Vorlesen (Sprach-/Live-Modus): an\n"),
-            "{an}"
-        );
+        assert!(an.contains("Vorlesen (Sprach-/Live-Modus): an\n"), "{an}");
         let aus = kontext_text(
             &vault,
             &FreiKontext {
