@@ -957,6 +957,50 @@ fn tafel_schreibpfad_respektiert_nur_lesen() {
 }
 
 #[test]
+fn tafel_schreibpfad_braucht_klasse_stunde_im_profil() {
+    let (_d, w) = beispiel();
+    let tafel = w
+        .zeige_tafel(
+            &TafelWunsch {
+                titel: Some("Vorhanden"),
+                html: Some("<p>Formel</p>"),
+                ..TafelWunsch::default()
+            },
+            &Wunsch::default(),
+        )
+        .unwrap();
+    let tafel = parse(&tafel);
+    let nur_zeigen = lern_core::profil::Profil {
+        name: "nur-zeigen",
+        klassen: &[Klasse::Lesen, Klasse::Zeigen],
+    };
+    let mut k = kasten(&w, FREI).mit_profil(&nur_zeigen);
+
+    let neu = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({ "titel": "Skizze", "inhalt": "$a = b$" }),
+    );
+    assert!(neu.fehler && neu.text.contains("Profil"), "{}", neu.text);
+    let vorlage = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({
+            "titel": "Umformung",
+            "vorlage": "herleitung",
+            "daten": { "schritte": [{ "formel": "$F = m \\cdot a$", "erklaerung": "Ansatz" }] }
+        }),
+    );
+    assert!(
+        vorlage.fehler && vorlage.text.contains("Profil"),
+        "{}",
+        vorlage.text
+    );
+    assert_eq!(lern_core::tafeln::liste(w.vault(), None).unwrap().len(), 1);
+    assert!(!rufe(&mut k, "zeige_tafel", json!({ "id": tafel["tafel"]["id"] })).fehler);
+}
+
+#[test]
 fn where_and_how_are_the_ones_of_the_bridge_with_the_vault_text() {
     let (d, w) = beispiel();
     schreibe(

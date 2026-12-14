@@ -364,6 +364,13 @@ impl TutorKasten {
         self
     }
 
+    /// Restricts this kasten to the classes allowed by a profile.
+    pub fn mit_profil(mut self, profil: &lern_core::profil::Profil) -> Self {
+        self.werkzeuge
+            .retain(|w| profil.klassen.contains(&w.klasse));
+        self
+    }
+
     /// Runs without the stage: removes `Klasse::Zeigen` tools and suppresses QP1 auto-open (T6a).
     pub fn ohne_buehne(mut self) -> Self {
         self.runde.ohne_buehne = true;
@@ -792,6 +799,12 @@ impl TutorKasten {
                 .any(|key| e.get(key).is_some_and(|v| !v.is_null()))
         {
             return Err("Fehler: `id` zeigt eine vorhandene Tafel. Für eine neue Tafel `titel` mit Inhalt oder Vorlage angeben.".into());
+        }
+        if id.is_none() && !self.werkzeuge.iter().any(|w| w.klasse == Klasse::Stunde) {
+            return Err(
+                "Fehler: Neue Tafeln darf dieses Profil nicht schreiben, nur vorhandene mit `id` zeigen."
+                    .into(),
+            );
         }
         if inhalt.is_some() && markdown.is_some() {
             return Err("Fehler: Nur eines der Felder `inhalt` und `markdown` angeben.".into());
