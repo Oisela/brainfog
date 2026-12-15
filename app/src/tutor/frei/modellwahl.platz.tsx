@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
-import { lies, loesche, schreib } from "../../einstellungen/speicher";
 import { AUFWAND_TEXT } from "../gefuehrt/aufwand";
 import { freiSteuerung } from "./steuerung";
 
@@ -71,30 +70,9 @@ export interface LektionModell {
   aufwand: string;
 }
 
-const VORBEREITUNG_MODELL_KEY = "lern.lektion.vorbereitungsmodell";
-
-function liesVorbereitungsmodell(): LektionModell | null {
-  const roh = lies(VORBEREITUNG_MODELL_KEY);
-  if (!roh) return null;
-  try {
-    const x = JSON.parse(roh) as Partial<LektionModell> | null;
-    if (x && typeof x.verbindung === "string" && typeof x.modell === "string" && typeof x.aufwand === "string") {
-      return { verbindung: x.verbindung, modell: x.modell, aufwand: x.aufwand };
-    }
-  } catch {
-    // Ignore corrupt local setting and fall back to the gear default.
-  }
-  return null;
-}
-
-function merkeVorbereitungsmodell(m: LektionModell): void {
-  schreib(VORBEREITUNG_MODELL_KEY, JSON.stringify(m));
-}
-
 /**
- * The choice of model and thinking level for one lesson (0.8.22, MW1; UI2017): remembers the
- * chosen preparation model locally and restores it on next open while still available, falling
- * back to the preparation default of the gear.
+ * The choice of model and thinking level for one lesson or exercise (0.8.22, MW1; UI2017):
+ * presets from the shared preparation default and persists changes back to it.
  */
 export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: LektionModell | null; onWahl: (w: LektionModell) => void; was?: "Lektion" | "Übung" }) {
   const [wahl, setWahl] = useState<FreiWahl | null>(null);
@@ -105,15 +83,8 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
       (w) => {
         if (aus) return;
         setWahl(w);
-        if (!wert && w) {
-          const gemerkt = liesVorbereitungsmodell();
-          const gueltig = gemerkt && w.modelle?.find((m) => m.verbindung === gemerkt.verbindung && m.modell === gemerkt.modell);
-          if (gueltig) {
-            const aufwand = w.aufwaende?.includes(gemerkt.aufwand) ? gemerkt.aufwand : w.vorbereiten_aufwand;
-            onWahl({ verbindung: gueltig.verbindung, modell: gueltig.modell, aufwand });
-          } else if (w.vorbereiten) {
-            onWahl({ verbindung: w.vorbereiten.verbindung, modell: w.vorbereiten.modell, aufwand: w.vorbereiten_aufwand });
-          }
+        if (!wert && w?.vorbereiten) {
+          onWahl({ verbindung: w.vorbereiten.verbindung, modell: w.vorbereiten.modell, aufwand: w.vorbereiten_aufwand });
         }
       },
       (e) => aus || setFehler(String(e)),
@@ -126,9 +97,12 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
   const modell = (wert && wahl.modelle.find((m) => m.verbindung === wert.verbindung && m.modell === wert.modell)) ?? null;
   const aufwand = wert?.aufwand ?? wahl.vorbereiten_aufwand;
   const hilfe = "Wird als Standard für die Vorbereitung gemerkt. Denkstufe: stärker = gründlicher, langsamer.";
-  const waehle = (neu: LektionModell) => {
-    merkeVorbereitungsmodell(neu);
-    onWahl(neu);
+  const waehle = (m: FreiModell, a: string) => {
+    onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand: a });
+    void modellwahlApi.setzeVorbereiten(m, a).then(
+      () => setFehler(null),
+      (e) => setFehler(String(e)),
+    );
   };
   return (
     <>
@@ -142,16 +116,21 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
         <ModellListe
           wahl={wahl}
           wert={modell}
-          onWahl={(m) => m && waehle({ verbindung: m.verbindung, modell: m.modell, aufwand })}
+          onWahl={(m) => m && waehle(m, aufwand)}
           name={`Modell für diese ${was}`}
         />
         <Stufen
           wahl={wahl}
           wert={aufwand}
-          onWahl={modell ? (a) => waehle({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
+          onWahl={modell ? (a) => waehle(modell, a) : null}
           name={`Denkstufe für diese ${was}`}
         />
       </div>
+      {fehler && (
+        <p className="klein gedaempft" role="alert">
+          {fehler}
+        </p>
+      )}
     </>
   );
 }
@@ -193,7 +172,6 @@ export function Modellwahl({ onGeaendert }: { onGeaendert?: () => void } = {}) {
     if (!m) return;
     try {
       await modellwahlApi.setzeVorbereiten(m, aufwand);
-      loesche(VORBEREITUNG_MODELL_KEY);
       setWahl({ ...wahl, vorbereiten: m, vorbereiten_aufwand: aufwand });
       setFehler(null);
       onGeaendert?.();

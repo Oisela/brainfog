@@ -95,7 +95,6 @@ const planStand = (ablauf = "lektion", fertig = false): PlanStand => ({
 });
 
 beforeEach(() => {
-  localStorage.clear();
   ruf.mockReset();
   befehle = {
     tutor_frei_stand: () => freiStand(),
@@ -460,8 +459,11 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       modell: "claude-sonnet-5-5",
       aufwand: "low",
     });
-    // The default of "Lektion vorbereiten" stays as it was.
-    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+    // The pick is persisted as the preparation default (UI2017).
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([
+      { verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" },
+      { verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "low" },
+    ]);
   });
 
   it("shows the goal of the lesson sketch above the dots, and nothing without a sketch (LK7)", async () => {

@@ -76,7 +76,6 @@ const uebungStand = (bei: boolean, fertig = false, selbst = true): PlanStand => 
 let ziel: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
-  localStorage.clear();
   ruf.mockReset();
   befehle = { tutor_frei_stand: () => freiStand(), verbindungen_einrichten: () => undefined, wb_verlauf: () => [] };
   ruf.mockImplementation(async (cmd: string, args?: unknown) => {
@@ -116,7 +115,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
-    // Preset with the preparation default; the pick goes only with this Los.
+    // Preset with the preparation default; a new pick persists as the preparation default (UI2017).
     expect(feld("Modell für diese Übung").value).toBe("abo\nclaude-opus-5-5");
     await act(async () => {
       const s = feld("Modell für diese Übung");
@@ -125,7 +124,9 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     });
     await klick("Los");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].modell).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" });
-    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([
+      { verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" },
+    ]);
   });
 
   it("started at a sheet: single-sheet window with Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
