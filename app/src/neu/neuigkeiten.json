@@ -1,4 +1,26 @@
 {
+  "0.8.38": [
+    {
+      "id": "gehirnbild-prioritaeten-0838",
+      "titel": "Gehirnbild-Prioritäten, Verwechslungen & Live-Gedächtnis",
+      "satz": "Das Gehirnbild ordnet Inhalte nach festen Prioritäts-Budgets (P0–P6) mit Kontrast-Warnung bei verwechselbaren Themen, Live-Tutor-Wege nutzen das geschichtete Gedächtnis mit Zeichen-Deckel und neue Lernregeln prüfen den G1-Kernschutz."
+    },
+    {
+      "id": "feedback-ringpuffer-kontext-0838",
+      "titel": "Automatischer Kontext-Schnappschuss im Feedback",
+      "satz": "Ein datensparsamer Ringpuffer merkt sich laufend die letzten Klicks, Ortswechsel und Fehler und hängt beim Abschicken von Feedback automatisch einen bereinigten Bühnen- und Tutor-Kontext (<= 2,5 KB) an."
+    },
+    {
+      "id": "sprach-feedback-marke-0838",
+      "titel": "Marke-Knopf & echte Tutor-Spur im Sprach-Feedback",
+      "satz": "Während einer Sprach-Feedback-Aufnahme setzt du per Marke-Knopf oder Alt+Umschalt+M eine kompakte Zustandsmarke ohne Extra-Screenshot, während echte Tutor-Antworten, Tool-Calls und Whiteboard-Sätze live in der Spur landen."
+    },
+    {
+      "id": "uebungsblatt-pdf-zentriert-0838",
+      "titel": "Behoben: Original-PDF-Ausschnitt im Übungsblatt",
+      "satz": "Der Original-PDF-Ausschnitt im Übungsblatt wird jetzt sauber horizontal zentriert dargestellt."
+    }
+  ],
   "0.8.37": [
     {
       "id": "feynman-zielquote-0837",
