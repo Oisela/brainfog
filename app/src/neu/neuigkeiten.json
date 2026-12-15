@@ -1,4 +1,26 @@
 {
+  "0.8.37": [
+    {
+      "id": "feynman-zielquote-0837",
+      "titel": "Feynman-Aufgabe vorab & 90-%-Zielquote",
+      "satz": "Lektionen kündigen die Erkläraufgabe schon vor Kachel 1 an und greifen sie im abschließenden Feynman-Check exakt wieder auf; für Muss-Themen liegt die voreingestellte Ziel-Erinnerungsquote bei 90 %."
+    },
+    {
+      "id": "feedback-screenshots-sync-0837",
+      "titel": "Optionaler Abgleich für Feedback-Screenshots",
+      "satz": "Komprimierte Feedback-Screenshots lassen sich auf Wunsch per Opt-in über den Vault-Abgleich mitnehmen, während lokale Opt-out-Regeln und Größenlimits vor jedem Abgleich durchgesetzt werden."
+    },
+    {
+      "id": "tutor-tafel-werkstatt-0837",
+      "titel": "Behoben: Tutor-Tafel, Vollbreite & Tutor-Werkstatt",
+      "satz": "Inline-Tafeln öffnen auf zeige_tafel sofort sichtbar im Blickfeld, Lektionen bleiben beim Start in voller Breite und bevorzugen das Kapitel-Skript-PDF, und die Tutor-Werkstatt enthält wieder die Reiter „Flowchart“ und „Individuelles A/B“."
+    },
+    {
+      "id": "erklaer-index-stabilitaet-0837",
+      "titel": "Behoben: Erklär-Kacheln & Index-Sperre",
+      "satz": "Erklär-Kacheln prüfen Text- und Kurven-Überlappungen strenger mit klarem SVG-y-Achsen-Hinweis, und das Öffnen des Suchindex serialisiert über index.lock gegen konkurrierende Datenbank-Neubauten."
+    }
+  ],
   "0.8.36": [
     {
       "id": "struktur-arbeitsflaeche-0836",
