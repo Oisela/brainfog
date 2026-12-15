@@ -307,8 +307,11 @@
   max-height: 100%;
   overflow: hidden;
 }
-.pdf-blatt canvas {
+/* Scales the drawn canvas smoothly with the page box during pinch/zoom until the sharp re-render finishes. */
+.pdf-blatt > canvas {
   display: block;
+  width: 100% !important;
+  height: auto;
 }
 /* What lies on a page in view (marks, notes, the frame), over its canvas. */
 .pdf-auflage {

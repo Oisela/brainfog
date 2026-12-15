@@ -26,6 +26,11 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
       expect(stilVon(ebene).overflow).toBe("hidden");
       expect(stilVon(ebene).maxWidth).toBe("100%");
     }
+    // Canvas scales smoothly with the page box during pinch/zoom, overriding inline pixel width.
+    const canvas = document.querySelector<HTMLCanvasElement>(".pdf-blatt > canvas")!;
+    canvas.style.width = "600px";
+    expect(getComputedStyle(canvas).width).toBe("100%");
+    expect(getComputedStyle(canvas).height).toBe("auto");
   });
 
   it("applies the unified Brainfog PDF bar style in Tafel/Bühne, Explorer, Tutor and standalone (#2056)", () => {

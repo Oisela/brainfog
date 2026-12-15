@@ -105,24 +105,29 @@ function auswahlImBlatt(flaeche: HTMLElement | null, sel: Selection | null, form
 const ZOOM_SCHRITT = 25;
 const ZOOM_MIN = 50;
 const ZOOM_MAX = 300;
-/** Wheel units per zoom step: one notch of a mouse wheel is 100, a pinch adds up small ones. */
-const RAD_RASTE = 100;
+/** Max exponential zoom factor per wheel event (1.25×, matches a button step from 100 %). */
+const RAD_MAX_FAKTOR = Math.log(1.25);
+/** Pixel sensitivity for pinch/wheel deltas (matches BrettFlaeche). */
+const RAD_EMPFINDLICHKEIT = 0.01;
 
 /**
- * Ctrl+wheel and pinch (Chromium sends a pinch as Ctrl+wheel) as zoom steps (PZ1): a step is
- * `ZOOM_SCHRITT` like the buttons. What does not make a step yet stays in `rest`.
+ * Smooth proportional zoom for touchpad pinch (small `deltaY` with `ctrlKey`) and Ctrl/Cmd+wheel
+ * (large `deltaY`, capped per event), clamped to `[ZOOM_MIN, ZOOM_MAX]`.
  */
-export function radSchritte(rest: number, deltaY: number, deltaMode = 0): { schritte: number; rest: number } {
+export function radZoom(zoom: number, deltaY: number, deltaMode = 0): number {
+  if (!deltaY) return zoom;
   // Lines and pages instead of pixels: a notch is about three lines.
-  const summe = rest + deltaY * (deltaMode === 1 ? 33 : deltaMode === 2 ? 300 : 1);
-  const schritte = Math.trunc(summe / RAD_RASTE);
-  return { schritte: -schritte, rest: summe - schritte * RAD_RASTE };
+  const px = deltaY * (deltaMode === 1 ? 33 : deltaMode === 2 ? 300 : 1);
+  const schritt = Math.max(-RAD_MAX_FAKTOR, Math.min(RAD_MAX_FAKTOR, -px * RAD_EMPFINDLICHKEIT));
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * Math.exp(schritt)));
 }
 
 /** A page at 100 % is at most this wide: on a wide screen it would show only a strip. */
 const BLATT_MAX = 900;
 /** Debounce delay before persisting freehand pen / highlight strokes after drawing stops. */
 const AUTO_SPEICHER_MS = 600;
+/** Debounce delay before re-rendering canvases sharply after a zoom/resize settles. */
+const ZOOM_RUHE_MS = 150;
 
 function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
@@ -608,18 +613,15 @@ export function PdfFenster({
     };
   }
 
-  // Ctrl+wheel and pinch zoom the page, the plain wheel scrolls. A listener of its own: React's
-  // wheel handlers are passive and could not keep the window from zooming itself (PZ1).
+  // Ctrl/Cmd+wheel and touchpad pinch zoom the page smoothly, plain wheel scrolls. A listener of
+  // its own: React's wheel handlers are passive and could not keep the window from zooming itself.
   useEffect(() => {
     const el = flaeche.current;
     if (!el) return;
-    let rest = 0;
     const beimRad = (e: WheelEvent) => {
-      if (!e.ctrlKey || el.closest(".brett-pdf:not(.aktiv)")) return;
+      if ((!e.ctrlKey && !e.metaKey) || el.closest(".brett-pdf:not(.aktiv)")) return;
       e.preventDefault();
-      const r = radSchritte(rest, e.deltaY, e.deltaMode);
-      rest = r.rest;
-      if (r.schritte) setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + r.schritte * ZOOM_SCHRITT)));
+      setZoom((z) => radZoom(z, e.deltaY, e.deltaMode));
     };
     el.addEventListener("wheel", beimRad, { passive: false });
     return () => el.removeEventListener("wheel", beimRad);
@@ -751,22 +753,29 @@ export function PdfFenster({
       fertig.delete(s);
     }
     let aktuell = true;
-    // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
-    (async () => {
-      for (const s of [...nahe].sort((a, b) => a - b)) {
-        const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
-        if (!c || fertig.get(s) === w) continue;
-        await dokument.zeichne(s, c, w);
-        if (!aktuell) return;
-        fertig.set(s, w);
-        setGezeichnet(s);
-        const f = c.height / c.width;
-        // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
-        if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
-      }
-    })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+    // While zooming/resizing, keep already-drawn canvases scaled via CSS and re-render sharply once input settles.
+    const warten = [...fertig.values()].some((alt) => alt !== w);
+    const male = () => {
+      // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
+      (async () => {
+        for (const s of [...nahe].sort((a, b) => a - b)) {
+          const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
+          if (!c || fertig.get(s) === w) continue;
+          await dokument.zeichne(s, c, w);
+          if (!aktuell) return;
+          fertig.set(s, w);
+          setGezeichnet(s);
+          const f = c.height / c.width;
+          // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
+          if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+        }
+      })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+    };
+    const uhr = warten ? window.setTimeout(male, ZOOM_RUHE_MS) : undefined;
+    if (!warten) male();
     return () => {
       aktuell = false;
+      if (uhr !== undefined) window.clearTimeout(uhr);
     };
   }, [dokument, nahe, w]);
 
@@ -883,14 +892,14 @@ export function PdfFenster({
           />
         )}
         <span className="pdf-zoom">
-          <button aria-label="Kleiner" title="Kleiner" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_SCHRITT))}>
+          <button aria-label="Kleiner" title="Kleiner" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom((z) => Math.max(ZOOM_MIN, Math.round(z) - ZOOM_SCHRITT))}>
             −
           </button>
           {/* The quick way back: a click on the number sets 100 %, the whole page width. */}
           <button className="pdf-zoom-wert" aria-label="Zurück auf 100 %" title="Zurück auf 100 %" onClick={() => setZoom(100)}>
-            {zoom} %
+            {Math.round(zoom)} %
           </button>
-          <button aria-label="Größer" title="Größer" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_SCHRITT))}>
+          <button aria-label="Größer" title="Größer" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((z) => Math.min(ZOOM_MAX, Math.round(z) + ZOOM_SCHRITT))}>
             +
           </button>
         </span>
