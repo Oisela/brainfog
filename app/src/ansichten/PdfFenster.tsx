@@ -21,6 +21,7 @@ const PDF_MARKER_FARBEN = [
 ] as const;
 import { finde } from "./pdf-markierung";
 import { PdfNotizen, useNotizen } from "./PdfNotizen";
+import "./probepruefung.css";
 
 /** A jump to a page; `nr` makes the same page twice a new jump. `markiere` points at a place on it (BUEHNE-9). */
 export interface PdfSprung {
