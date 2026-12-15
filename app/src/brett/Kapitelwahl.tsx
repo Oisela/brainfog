@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { pdfLesen } from "../api";
 import { ladePdf, type PdfDokument } from "../ansichten/pdf-laden";
+import { Dialog } from "../design/Dialog";
 import { lektionApi } from "./lektion";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 import type { LektionKapitel } from "../../../typen/LektionKapitel";
@@ -158,10 +159,13 @@ export function kapitelMitNummern(kapitel: LektionKapitel[]): LektionKapitel[] {
 }
 
 const oeffnePdf = async (quelle: string) => ladePdf(await pdfLesen(quelle));
+const VORSCHAU_KLEIN = 220;
+const VORSCHAU_GROSS = 720;
 
 /**
- * QE1: one page of the PDF, small, to see what the ticked pages hold; it starts on the first
- * ticked page, ‹ › flip. Opened once per PDF and closed when the step goes.
+ * QE1 / UI2017: one page of the PDF, small, to see what the ticked pages hold; it starts on the
+ * first ticked page, ‹ › flip, and can be enlarged in a dialog to read formulas clearly. Opened
+ * once per PDF and closed when the step goes.
  */
 export function Vorschau({
   quelle,
@@ -175,8 +179,10 @@ export function Vorschau({
   oeffnen?: (quelle: string) => Promise<PdfDokument>;
 }) {
   const [seite, setSeite] = useState(ab);
+  const [gross, setGross] = useState(false);
   const [fehlt, setFehlt] = useState(false);
   const leinwand = useRef<HTMLCanvasElement>(null);
+  const grossLeinwand = useRef<HTMLCanvasElement>(null);
   const dok = useRef<Promise<PdfDokument> | null>(null);
   useEffect(() => setSeite(ab), [ab]);
   useEffect(
@@ -191,19 +197,28 @@ export function Vorschau({
   );
   useEffect(() => {
     let aus = false;
+    const ziel = gross ? grossLeinwand.current : leinwand.current;
+    const breite = gross ? VORSCHAU_GROSS : VORSCHAU_KLEIN;
     dok.current ??= oeffnen(quelle);
     dok.current
-      .then((d) => (aus || !leinwand.current ? undefined : d.zeichne(seite, leinwand.current, 220)))
+      .then((d) => (aus || !ziel ? undefined : d.zeichne(seite, ziel, breite)))
       // No preview is no reason to stop: the pages can still be ticked.
       .catch(() => aus || setFehlt(true));
     return () => {
       aus = true;
     };
-  }, [quelle, seite]);
+  }, [quelle, seite, gross]);
   if (fehlt) return null;
   return (
     <figure className="lektion-vorschau">
-      <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
+      <button
+        type="button"
+        className="lektion-vorschau-bild"
+        aria-label={`Vorschau Seite ${seite} vergrößern`}
+        onClick={() => setGross(true)}
+      >
+        <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
+      </button>
       <figcaption>
         <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
           ‹
@@ -214,7 +229,36 @@ export function Vorschau({
         <button type="button" aria-label="Seite vor" disabled={seite >= seiten} onClick={() => setSeite(seite + 1)}>
           ›
         </button>
+        <button type="button" aria-label="Vorschau vergrößern" onClick={() => setGross(true)}>
+          +
+        </button>
       </figcaption>
+      {gross && (
+        <Dialog
+          portal
+          className="lektion-vorschau-dialog"
+          label={`Vorschau Seite ${seite} von ${seiten}`}
+          onSchliessen={() => setGross(false)}
+        >
+          <div className="lektion-vorschau-kopf">
+            <div className="lektion-vorschau-nav">
+              <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
+                ‹
+              </button>
+              <span>
+                Seite {seite} von {seiten}
+              </span>
+              <button type="button" aria-label="Seite vor" disabled={seite >= seiten} onClick={() => setSeite(seite + 1)}>
+                ›
+              </button>
+            </div>
+            <button type="button" aria-label="Vorschau schließen" onClick={() => setGross(false)}>
+              Schließen
+            </button>
+          </div>
+          <canvas ref={grossLeinwand} aria-label={`Vergrößerte Vorschau Seite ${seite}`} />
+        </Dialog>
+      )}
     </figure>
   );
 }

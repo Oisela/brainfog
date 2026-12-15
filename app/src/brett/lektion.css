@@ -664,6 +664,17 @@ button.plan-schritt:hover {
 .lektion-vorschau {
   margin: var(--s2) 0 0;
 }
+.lektion-vorschau-bild {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  min-height: 0;
+}
+.lektion-vorschau-bild:hover canvas {
+  border-color: var(--rule-stark);
+}
 .lektion-vorschau canvas {
   display: block;
   max-width: 100%;
@@ -674,8 +685,37 @@ button.plan-schritt:hover {
   display: flex;
   align-items: center;
   gap: var(--s2);
+  margin-top: var(--s1);
   font-size: var(--t-xs);
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dialog.lektion-vorschau-dialog {
+  width: min(760px, calc(100vw - 2 * var(--s4)));
+  max-width: min(760px, calc(100vw - 2 * var(--s4)));
+  scrollbar-gutter: stable;
+}
+.lektion-vorschau-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.lektion-vorschau-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-s);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lektion-vorschau-dialog canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--s2) auto 0;
+  border: 1px solid var(--rule);
 }
 /* LP1: the whole run and the step now, each a word, a bar and a number. */
 .lektion-balken-zeile {
