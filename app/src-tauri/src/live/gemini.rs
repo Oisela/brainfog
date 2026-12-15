@@ -525,10 +525,13 @@ fn live_kontext(
         },
         jetzt,
     );
-    // Only a board the tutor may read, as `frage_kontext` names it.
-    if let Some(id) = id.filter(|b| lern_core::bretter::fuer_tutor(vault, b).is_ok()) {
-        if let Ok(Some(z)) = lern_core::bretter::plan::stand_zeile(vault, &id) {
-            text.push_str(&z);
+    // Only a board the tutor may read, as `frage_kontext` names it (avoid duplicating `stand_zeile`
+    // when `frage_kontext` already appended it for the same board).
+    if !text.contains("Laufende Lektion auf diesem Brett,") {
+        if let Some(id) = id.filter(|b| lern_core::bretter::fuer_tutor(vault, b).is_ok()) {
+            if let Ok(Some(z)) = lern_core::bretter::plan::stand_zeile(vault, &id) {
+                text.push_str(&z);
+            }
         }
     }
     text
@@ -802,6 +805,32 @@ mod tests {
         let text = live_kontext(&v, view, Some(&kopf.id), jetzt);
         assert!(text.contains("Offenes Brett: Optik"), "{text}");
         assert!(!text.contains("Laufende Lektion"), "{text}");
+    }
+
+    /// SL2239 (#2239): resuming a lesson on the next day in Gemini Live includes the exact step,
+    /// names completed chapters, forbids fast-forwarding them, and does not duplicate `stand_zeile`.
+    #[test]
+    fn live_context_forbids_fast_forward_on_resumed_lesson_and_does_not_duplicate_stand() {
+        use lern_core::bretter::{plan, whiteboards};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let tag1 = Local::now().fixed_offset();
+        let kopf = whiteboards::anlegen_frei(&v, "Optik", None, tag1).unwrap();
+        plan::plan_frei(&v, &kopf.id, "1. Reflexion\n2. Brechung\n3. Beugung", tag1).unwrap();
+        plan::weiter(&v, &kopf.id, tag1).unwrap();
+        plan::weiter(&v, &kopf.id, tag1 + chrono::Duration::minutes(10)).unwrap();
+
+        let tag2 = tag1 + chrono::Duration::days(1);
+        let text = live_kontext(&v, Default::default(), Some(&kopf.id), tag2);
+        assert!(text.contains("jetzt Schritt 2 von 3: „Brechung“"), "{text}");
+        assert!(text.contains("Schon erklärt: „Reflexion“"), "{text}");
+        assert!(text.contains("Schnellvorlauf"), "{text}");
+        assert_eq!(
+            text.matches("Laufende Lektion auf diesem Brett,").count(),
+            1,
+            "stand_zeile must not be duplicated in live_kontext: {text}"
+        );
     }
 
     #[test]

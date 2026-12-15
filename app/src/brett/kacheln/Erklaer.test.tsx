@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { Bruecke } from "../../applet/bruecke";
 import type { AppletHandle } from "../../applet/AppletRahmen";
-import { abKachel, abspiel, befehleFuer, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
+import { abKachel, abspiel, befehleFuer, ladeAbspiel, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
 import { chat } from "../chat";
 import { lesezeit } from "../block";
 import { tempo } from "../tempo";
@@ -724,5 +724,31 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       letzteNachricht?.({ typ: "hoehe", hoehe: 300 });
     });
     expect(fest.style.height).toBe("542px");
+  });
+
+  it("SL2239: resuming a prepared lesson after restart restores the current tile and continues at the next open step without replaying completed chapters", async () => {
+    abspiel.leere();
+    befehle.tutor_lektion_stand = () => ({
+      plan: "P",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: PLAN,
+      schritte: [
+        { titel: "Linie", stand: "besucht", teile: [] },
+        { titel: "Zylinder", stand: "aktuell", teile: [] },
+      ],
+    });
+    befehle.erklaer_abschnitte = () => abschnitte;
+    befehle.erklaer_stand = () => ({
+      plan: PLAN,
+      geplant: 2,
+      bereit: 2,
+      abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true, spielbar: true })),
+    });
+    await plan.lies("B");
+    await ladeAbspiel("B", PLAN, 2);
+    // Active tile is immediately restored to chapter 2 (Zylinder), never back at chapter 1 (Linie).
+    expect(abspiel.tafel("B")).toBe(TAFEL2);
   });
 });

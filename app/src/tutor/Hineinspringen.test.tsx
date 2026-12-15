@@ -20,6 +20,9 @@ const m = vi.hoisted(() => ({
   blattDatei: vi.fn(),
   blattWhiteboard: vi.fn(),
   halteBrett: vi.fn(),
+  starteBrett: vi.fn(),
+  ladeAbspiel: vi.fn(),
+  abKachel: vi.fn(),
   setze: vi.fn(),
   zustand: vi.fn(),
   frisch: vi.fn(),
@@ -27,11 +30,14 @@ const m = vi.hoisted(() => ({
 vi.mock("../api", () => ({ alleBlaetter: m.alleBlaetter }));
 vi.mock("../brett/api", () => ({ whiteboardsListe: m.whiteboardsListe, whiteboardOeffnen: m.whiteboardOeffnen }));
 vi.mock("../brett/lektion", () => ({
+  abKachel: m.abKachel,
   halteBrett: m.halteBrett,
+  ladeAbspiel: m.ladeAbspiel,
   lektionApi: { stand: m.stand },
   lektionFenster: { oeffne: m.oeffne },
   plan: { lies: m.lies },
   planWeiter: m.planWeiter,
+  starteBrett: m.starteBrett,
 }));
 vi.mock("../brett/uebung", () => ({ uebungApi: { go: m.go } }));
 vi.mock("../brett/seite", () => ({ tutorBrett: { setze: m.setze, zustand: m.zustand } }));
@@ -235,5 +241,48 @@ describe("Gleich hineinspringen", () => {
     await act(async () => neu.click());
     expect(m.oeffne).toHaveBeenCalledWith({ cortex: null });
     expect(nav.geheZu).toHaveBeenCalledWith("tutor");
+  });
+
+  it("SL2239: shows exact progress on paused lessons and lets the learner jump directly into a chosen chapter", async () => {
+    const stand = {
+      plan: "P-ED",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      abschnitte: "A-ED",
+      schritte: [
+        { titel: "Elektrostatik", stand: "besucht", teile: [] },
+        { titel: "Magnetostatik", stand: "aktuell", teile: [] },
+        { titel: "Induktion", stand: "kommend", teile: [] },
+      ],
+    };
+    m.whiteboardsListe.mockResolvedValue([{ id: "l-ed", titel: "Elektrodynamik", cortex: "T3", zuletzt: "" }]);
+    m.stand.mockResolvedValue(stand);
+    m.whiteboardOeffnen.mockResolvedValue({ id: "l-ed", titel: "Elektrodynamik", cortex: "T3" });
+
+    await zeige("lektion");
+    const zeile = document.querySelector<HTMLButtonElement>('[data-testid="sprung-liste"] .sprung-ziel');
+    expect(zeile?.textContent).toContain("Elektrodynamik");
+    expect(zeile?.textContent).toContain("Schritt 2/3: Magnetostatik");
+
+    // Expand chapter picker and jump directly to chapter 3 ("Induktion").
+    const kapitelKnopf = document.querySelector<HTMLButtonElement>('[data-testid="sprung-kapitel-toggle-l-ed"]');
+    expect(kapitelKnopf).not.toBeNull();
+    await act(async () => kapitelKnopf!.click());
+
+    const kapitelBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="sprung-kapitel-liste-l-ed"] button')];
+    expect(kapitelBtns.map((b) => b.textContent)).toEqual([
+      expect.stringContaining("Elektrostatik"),
+      expect.stringContaining("Magnetostatik"),
+      expect.stringContaining("Induktion"),
+    ]);
+
+    await act(async () => kapitelBtns[2].click());
+    expect(m.starteBrett).toHaveBeenCalledWith("l-ed");
+    expect(m.whiteboardOeffnen).toHaveBeenCalledWith("l-ed");
+    expect(m.abKachel).toHaveBeenCalledWith("l-ed", 3, true);
+    expect(strukturBus.stand()).toMatchObject({ modus: "lektion", brettId: "l-ed", kapitelIdx: 2 });
+    expect(nav.geheZu).toHaveBeenCalledWith("tutor");
+    expect(onZu).toHaveBeenCalled();
   });
 });
