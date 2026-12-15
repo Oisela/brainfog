@@ -73,8 +73,8 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   const src = useMemo(() => appletUrl(applet, undefined, undefined, false, einpassen), [applet, einpassen]);
   // A new start of a stopped tile: a new iframe for the same source.
   const [lauf, setLauf] = useState(0);
-  // When the last `puls` (or any live message after pulsing started) came; 0 while none came.
-  const letzterPuls = useRef(0);
+  // When the last `puls` (or any live message after pulsing started) came (monotonic ms); null while none came.
+  const letzterPuls = useRef<number | null>(null);
   // False while IntersectionObserver reports the tile out of view (throttled iframe timers).
   const imBlick = useRef(true);
   const schluessel = `${lauf} ${src}`;
@@ -90,7 +90,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     setZustand("laedt");
     setSichtbar(false);
     initGesendet.current = false;
-    letzterPuls.current = 0;
+    letzterPuls.current = null;
     imBlick.current = true;
   }
   const aktiverZustand: Zustand = letzterSchluessel === schluessel ? zustand : "laedt";
@@ -120,7 +120,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     const el = rahmenRef.current;
     const abmelden = el ? anmelden(el, applet.meta, bruecke, () => verdeckt.current, applet.html !== undefined) : () => {};
     const abbestellen = bruecke.abonniere((n) => {
-      if (n.typ === "puls" || letzterPuls.current > 0) letzterPuls.current = Date.now();
+      if (n.typ === "puls" || letzterPuls.current !== null) letzterPuls.current = performance.now();
       if (n.typ === "bereit") {
         // Without a `bereit` in time the lesson runs without the applet for good: a late one
         // is ignored. Repeated ones (from a repeated `init`) do not fire `onBereit` again.
@@ -189,26 +189,20 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   }, [src, lauf, webgl]);
 
   // The watch over a hung explanation tile: its loops are cut by the takt, this catches the rest.
-  // Pauses while the page is hidden, the tile is out of view, or the host's own timer stalled
-  // (sleep, tab switch, heavy host work), so throttled iframe timers never trigger a false alarm.
+  // Uses monotonic performance.now() (pauses during OS sleep) and pauses while the page is hidden
+  // or the tile is out of view, while still catching a tile that blocks the shared main thread.
   useEffect(() => {
-    let letzterTick = Date.now();
     const beiSichtbarkeit = () => {
-      if (document.hidden) return;
-      const jetzt = Date.now();
-      letzterTick = jetzt;
-      if (letzterPuls.current) letzterPuls.current = jetzt;
+      if (!document.hidden && letzterPuls.current !== null) letzterPuls.current = performance.now();
     };
     document.addEventListener("visibilitychange", beiSichtbarkeit);
     const wache = setInterval(() => {
-      const jetzt = Date.now();
-      const schritt = jetzt - letzterTick;
-      letzterTick = jetzt;
-      if (!letzterPuls.current) return;
-      if (document.hidden || !imBlick.current || schritt > 1500) {
+      if (letzterPuls.current === null) return;
+      const jetzt = performance.now();
+      if (document.hidden || !imBlick.current) {
         letzterPuls.current = jetzt;
       } else if (jetzt - letzterPuls.current > PULS_FRIST_MS) {
-        letzterPuls.current = 0;
+        letzterPuls.current = null;
         // At once, as for bereit: the bereit timer may run before the next render.
         zustandRef.current = "angehalten";
         setZustand("angehalten");
@@ -229,7 +223,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
       const letzter = e[e.length - 1];
       if (!letzter) return;
       imBlick.current = letzter.isIntersecting;
-      if (letzter.isIntersecting && letzterPuls.current) letzterPuls.current = Date.now();
+      if (letzter.isIntersecting && letzterPuls.current !== null) letzterPuls.current = performance.now();
       brueckeRef.current?.sichtbar(letzter.isIntersecting);
     });
     beobachter.observe(el);

@@ -350,34 +350,34 @@ describe("AppletRahmen mit einer Tafel", () => {
     }
   });
 
-  it("hält eine Kachel nach Rückkehr aus verstecktem Tab oder Host-Pause nicht fälschlich an (#2243)", async () => {
+  it("pausiert die Wache bei verstecktem Tab, fängt aber einen langen Haupt-Thread-Block ab (#2243)", async () => {
     vi.useFakeTimers();
     const verstecktAlt = Object.getOwnPropertyDescriptor(document, "hidden");
     let hidden = false;
     Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    let extraMs = 0;
+    const echtNow = performance.now.bind(performance);
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => echtNow() + extraMs);
     try {
       await act(async () => root.render(<AppletRahmen applet={{ ...tafel, meta: { ...tafel.meta, key: "T-FB2243-3" }, geruest: true }} farbschema="hell" />));
       bereit();
       vomRahmen({ typ: "puls" });
       const rahmen = () => ziel.querySelector(".applet-rahmen")!;
 
-      // Tab hidden, time jumps (e.g. OS sleep), tab becomes visible right before the next watchdog tick.
+      // Tab hidden and timers throttled, then tab becomes visible right before the next watchdog tick.
       hidden = true;
-      vi.setSystemTime(Date.now() + PULS_FRIST_MS * 2);
+      extraMs += PULS_FRIST_MS * 2;
       hidden = false;
       act(() => void document.dispatchEvent(new Event("visibilitychange")));
       act(() => void vi.advanceTimersByTime(500));
       expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
 
-      // Host timer stall / clock jump without visibilitychange: does not blame the tile on the wake-up tick.
-      vi.setSystemTime(Date.now() + PULS_FRIST_MS * 2);
+      // A blocking tile on the shared main thread delays the watchdog interval itself by > PULS_FRIST_MS: must still stop.
+      extraMs += PULS_FRIST_MS + 1000;
       act(() => void vi.advanceTimersByTime(500));
-      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
-
-      // Real hang afterwards is still caught.
-      act(() => void vi.advanceTimersByTime(PULS_FRIST_MS + 600));
       expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
     } finally {
+      nowSpy.mockRestore();
       if (verstecktAlt) Object.defineProperty(document, "hidden", verstecktAlt);
       else delete (document as { hidden?: unknown }).hidden;
       vi.useRealTimers();
