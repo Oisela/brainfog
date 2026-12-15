@@ -1,4 +1,31 @@
 {
+  "0.8.39": [
+    {
+      "id": "lektion-fortsetzen-kapitelwahl-0839",
+      "titel": "Lektion nach Pause sauber fortsetzen",
+      "satz": "Dein exakter Kachel- und Kapitelstand bleibt über Pausen hinweg erhalten, erledigte Kapitel laufen nicht mehr im Schnellvorlauf durch und beim Wiedereinstieg kannst du gezielt ein Kapitel wählen."
+    },
+    {
+      "id": "pdf-design-lektion-dialog-0839",
+      "titel": "Einheitliche PDF-Ansicht & Lektion-Dialog",
+      "satz": "Die PDF-Ansicht trägt jetzt das einheitliche Brainfog-Design, im Lektion-Dialog lässt sich die Seitenvorschau vergrößern und dein gewähltes Vorbereitungsmodell bleibt gemerkt."
+    },
+    {
+      "id": "pdf-pinch-zoom-0839",
+      "titel": "Sanfter Touchpad-Pinch-Zoom im PDF-Betrachter",
+      "satz": "Im einheitlichen PDF-Betrachter zoomst du jetzt sanft per Zwei-Finger-Zoom oder Strg/Cmd + Mausrad."
+    },
+    {
+      "id": "ansatz-sagen-fokus-0839",
+      "titel": "Behoben: Knopf „Ansatz sagen“",
+      "satz": "Der Knopf „Ansatz sagen“ öffnet bei Bedarf die Tutor-Leiste und setzt den Fokus zuverlässig ins Eingabefeld."
+    },
+    {
+      "id": "applet-watchdog-0839",
+      "titel": "Behoben: Applet-Watchdog ohne Fehlalarme",
+      "satz": "Aktive und gedrosselte Kacheln werden nicht mehr fälschlich als „rechnet zu lange“ angehalten."
+    }
+  ],
   "0.8.38": [
     {
       "id": "gehirnbild-prioritaeten-0838",
