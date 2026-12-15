@@ -941,9 +941,40 @@ async fn two_tool_rounds_keep_question_and_view_byte_identical_in_sent_bodies() 
 async fn frei_zug_loads_cortex_layer2_rules_and_switches_on_cortex_change() {
     let (_d, v) = beispiel();
     let t = jetzt();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir(drive.path().join("19-Optik")).unwrap();
+    std::fs::create_dir(drive.path().join("Mechanik")).unwrap();
+    let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+    lern_core::dateien::schalter_setzen(
+        &v,
+        vid,
+        "19-Optik",
+        lern_core::dateien::Schalter::Cortex,
+        true,
+    )
+    .unwrap();
+    lern_core::dateien::schalter_setzen(
+        &v,
+        vid,
+        "Mechanik",
+        lern_core::dateien::Schalter::Cortex,
+        true,
+    )
+    .unwrap();
+
+    let fach = lern_core::Id::new();
+    let fach_ordner = v.root().join(format!("faecher/{fach}-optik"));
+    std::fs::create_dir_all(&fach_ordner).unwrap();
+    std::fs::write(
+        fach_ordner.join("fach.md"),
+        format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+    )
+    .unwrap();
+    let mechanik_brett = lern_core::bretter::whiteboards::anlegen(&v, "Mechanik", t).unwrap();
+
     lern_core::lehrhinweise::regel_speichern(
         &v,
-        "Optik",
+        "19-Optik",
         "Erst ein Strahlendiagramm skizzieren.",
         Some("chat"),
         t,
@@ -961,12 +992,17 @@ async fn frei_zug_loads_cortex_layer2_rules_and_switches_on_cortex_change() {
     let mut k = TutorKasten::neu(v.clone(), &wahl, t).unwrap();
     let a = Attrappe::neu(vec![wort("Ok Optik."), wort("Ok Mechanik.")]);
     let mut still = |_: &str| {};
+    let optik_kontext = format!("Ansicht: tutor\nOffenes Fach: Optik ({fach})\n");
+    let mechanik_kontext = format!(
+        "Ansicht: tutor\nOffenes Brett: Impuls, Stoß ({}), gesehen bis Schritt 1, 2 Schritte liegen\n",
+        mechanik_brett.id
+    );
     frei_zug(
         &a,
         &v,
         &mut k,
         &wahl,
-        "Ansicht: tutor\nCortex: Optik\n",
+        &optik_kontext,
         &[],
         "Was ist Brechung?",
         None,
@@ -979,7 +1015,7 @@ async fn frei_zug_loads_cortex_layer2_rules_and_switches_on_cortex_change() {
         &v,
         &mut k,
         &wahl,
-        "Ansicht: tutor\nCortex: Mechanik\n",
+        &mechanik_kontext,
         &[],
         "Was ist Impuls?",
         None,

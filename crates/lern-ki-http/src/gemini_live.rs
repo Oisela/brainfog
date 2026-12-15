@@ -1194,6 +1194,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "Optik",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        let brett = lern_core::bretter::whiteboards::anlegen(&v, "Optik", jetzt()).unwrap();
+        let kontext = format!(
+            "Ansicht: tutor\nOffenes Brett: Fresnel, Brewster ({}), gesehen bis Schritt 1, 2 Schritte liegen\n",
+            brett.id
+        );
+
         lern_core::lehrhinweise::regel_speichern(
             &v,
             "Optik",
@@ -1227,7 +1244,7 @@ mod tests {
             },
         );
         let _ = live
-            .verbinde(&v, &kasten, &wahl, "Ansicht: tutor\nCortex: Optik\n", &[])
+            .verbinde(&v, &kasten, &wahl, &kontext, &[])
             .await
             .unwrap();
         let setup = dienst.await.unwrap();

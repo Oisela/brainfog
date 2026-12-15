@@ -483,26 +483,26 @@ pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGe
     }
 }
 
-fn klammer_id(zeile: &str) -> Option<&str> {
-    let vor_komma = zeile.split(',').next().unwrap_or(zeile).trim();
-    let innen = vor_komma.rsplit_once('(')?.1.strip_suffix(')')?.trim();
-    (!innen.is_empty()).then_some(innen)
+fn klammer_id(zeile: &str) -> Option<crate::Id> {
+    for (i, _) in zeile.match_indices('(') {
+        if let Some((innen, _)) = zeile[i + 1..].split_once(')') {
+            if let Ok(id) = innen.trim().parse::<crate::Id>() {
+                return Some(id);
+            }
+        }
+    }
+    None
 }
 
-/// Resolves the active Cortex name from a live tutor context string (`Offenes Brett`,
-/// `Offenes Fach`, or explicit `Cortex:`), so live paths load Cortex-scoped Layer 2 rules only
-/// when the active Cortex changes without changing public call signatures.
+/// Resolves the active Cortex name from a live tutor context string (`Offenes Brett` or
+/// `Offenes Fach`), so live paths load Cortex-scoped Layer 2 rules only when the active Cortex
+/// changes without changing public call signatures.
 pub fn cortex_aus_kontext(vault: &crate::Vault, kontext: &str) -> Option<String> {
     let mut fach_id = None;
     for zeile in kontext.lines().map(str::trim) {
-        if let Some(rest) = zeile.strip_prefix("Cortex:") {
-            let c = rest.trim();
-            if !c.is_empty() {
-                return Some(c.to_string());
-            }
-        } else if let Some(rest) = zeile.strip_prefix("Offenes Brett:") {
+        if let Some(rest) = zeile.strip_prefix("Offenes Brett:") {
             if let Some(id) = klammer_id(rest) {
-                if let Ok(kopf) = crate::bretter::fuer_tutor(vault, id) {
+                if let Ok(kopf) = crate::bretter::fuer_tutor(vault, &id.to_string()) {
                     if let Some(c) = kopf.cortex.filter(|c| !c.trim().is_empty()) {
                         return Some(c);
                     }
@@ -512,13 +512,10 @@ pub fn cortex_aus_kontext(vault: &crate::Vault, kontext: &str) -> Option<String>
             fach_id = klammer_id(rest);
         }
     }
-    let id: crate::Id = fach_id?.parse().ok()?;
-    let o = crate::objekte::find(vault, id).ok()??;
-    o.doc
-        .get_str("cortex")
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(str::to_string)
+    let o = crate::objekte::find(vault, fach_id?).ok()??;
+    crate::bretter::whiteboards::cortex_des_fachs(vault, &o)
+        .ok()
+        .flatten()
 }
 
 /// Loads Layer 2 (`NutzerGedaechtnis`) for the Cortex referenced in `kontext`, if any.
@@ -2151,14 +2148,27 @@ mod tests {
         let v = crate::Vault::init(d.path()).unwrap();
         v.set_device("pc").unwrap();
         let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-10T12:00:00+01:00").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("19-Optik")).unwrap();
+        let vid = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::schalter_setzen(
+            &v,
+            vid,
+            "19-Optik",
+            crate::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+
         let fach = crate::Id::new();
         let ordner = v.root().join(format!("faecher/{fach}-optik"));
         std::fs::create_dir_all(&ordner).unwrap();
         std::fs::write(
             ordner.join("fach.md"),
-            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\ncortex: 19-Optik\n---\n"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
         )
         .unwrap();
+        let brett = crate::bretter::whiteboards::anlegen(&v, "19-Optik", jetzt).unwrap();
 
         crate::gefuehrt::erfahrungen::anlegen(
             &v,
@@ -2187,9 +2197,18 @@ mod tests {
         )
         .unwrap();
 
-        let kontext = format!("Ansicht: tutor\nOffenes Fach: Optik ({fach})\n");
+        let kontext = format!("Ansicht: tutor\nOffenes Fach: Optik, Wellen ({fach})\n");
         assert_eq!(
             cortex_aus_kontext(&v, &kontext).as_deref(),
+            Some("19-Optik")
+        );
+        // Titles with commas or parentheses must still resolve the board ID.
+        let brett_kontext = format!(
+            "Ansicht: tutor\nOffenes Brett: Fresnel, Brewster (14. 11.) ({}), gesehen bis Schritt 3, 4 Schritte liegen\n",
+            brett.id
+        );
+        assert_eq!(
+            cortex_aus_kontext(&v, &brett_kontext).as_deref(),
             Some("19-Optik")
         );
         let n = gemerkt_fuer_kontext(&v, &kontext);

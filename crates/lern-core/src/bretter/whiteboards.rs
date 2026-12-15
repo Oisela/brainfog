@@ -216,21 +216,9 @@ pub fn loeschen(vault: &Vault, id: &str) -> Result<()> {
     dateien::einlesen(vault, vid).map(|_| ())
 }
 
-/// The Cortex of a topic: the one of its Fach on this device, found by name as in the move
-/// (`umzug`). `None` for a topic without a Fach or a Fach with no or two fitting Cortexe.
-pub fn cortex_des_themas(vault: &Vault, thema: &str) -> Result<Option<String>> {
-    let feld = |id: &str, k: &str| -> Result<Option<String>> {
-        let Ok(id) = id.parse::<Id>() else {
-            return Ok(None);
-        };
-        Ok(objekte::find(vault, id)?.and_then(|o| frontmatter::text(&o.doc, k)))
-    };
-    let Some(fach) = feld(thema, "fach")?.and_then(|f| f.parse::<Id>().ok()) else {
-        return Ok(None);
-    };
-    let Some(fach) = objekte::find(vault, fach)? else {
-        return Ok(None);
-    };
+/// The Cortex of a Fach on this device, found by name as in the move (`umzug`).
+/// `None` if no or more than one Cortex fits.
+pub fn cortex_des_fachs(vault: &Vault, fach: &objekte::Objekt) -> Result<Option<String>> {
     let mut alle = Vec::new();
     for d in dateien::vaults(vault)? {
         if d.pfad.is_some() {
@@ -247,13 +235,31 @@ pub fn cortex_des_themas(vault: &Vault, thema: &str) -> Result<Option<String>> {
         .iter()
         .filter(|c| {
             let namen = [c.to_string(), ohne_nummer(c)];
-            !crate::umzug::cortexe_des_fachs(&fach, &namen).is_empty()
+            !crate::umzug::cortexe_des_fachs(fach, &namen).is_empty()
         })
         .collect();
     Ok(match passend[..] {
         [c] => Some(c.clone()),
         _ => None,
     })
+}
+
+/// The Cortex of a topic: the one of its Fach on this device, found by name as in the move
+/// (`umzug`). `None` for a topic without a Fach or a Fach with no or two fitting Cortexe.
+pub fn cortex_des_themas(vault: &Vault, thema: &str) -> Result<Option<String>> {
+    let feld = |id: &str, k: &str| -> Result<Option<String>> {
+        let Ok(id) = id.parse::<Id>() else {
+            return Ok(None);
+        };
+        Ok(objekte::find(vault, id)?.and_then(|o| frontmatter::text(&o.doc, k)))
+    };
+    let Some(fach) = feld(thema, "fach")?.and_then(|f| f.parse::<Id>().ok()) else {
+        return Ok(None);
+    };
+    let Some(fach) = objekte::find(vault, fach)? else {
+        return Ok(None);
+    };
+    cortex_des_fachs(vault, &fach)
 }
 
 /// A whiteboard the tutor starts (he just writes, without „+“), on a `thema` if he names it: in
