@@ -17,12 +17,14 @@ Wie sicher der Lernende eine Aussage oder Verbindung hält.
 Jedes Ereignis, das etwas über einen Knoten sagt, wird ein **Beleg** mit einem Wert `w` (0 bis 1: wie gut es lief) und einem Gewicht `g` (wie direkt es diesen Knoten betrifft). Belege eines Kalendertags (im Versatz des Ereignisses) werden zusammengezogen: Der Wert ist ihr nach `g` gewichtetes Mittel, das Gewicht das größte `g` des Tags. Für die Tage `d`, die nicht nach `heute` liegen, gilt dann:
 
 ```
-S = Σ a·g·w / (1 + Σ a·g)      a = fsrs::abrufbarkeit(Alter in Tagen, 45)
+w̄ = Σ a·g·w / Σ a·g        a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)
+V = (M₀ / (1 + M₀)) · R    M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(heute)
+S = V · w̄
 ```
 
-- **Mittelwert:** Die Reihenfolge der Logs spielt keine Rolle, ein Sync zweier Geräte ändert nichts außer durch neue Belege.
-- **Die 1 im Nenner ist Vorsicht:** Ein sauberer Beleg ergibt 0,5, drei Tage ergeben 0,75. Zehn Antworten an einem Abend sind ein Tag.
-- **`a` ist das Vergessen nach FSRS-6 (ab 0.8.39, FL4b), ohne dass ein Zustand nötig wäre:** Alte Belege verblassen nach derselben Potenzgesetz-Kurve (`lern_core::fsrs::abrufbarkeit`, Referenzstabilität 45 Tage: 90 % nach 45 Tagen, rund 84,6 % nach 90 Tagen) wie Themen, Aufgaben und Karten. Mehr Üben hält länger.
+- **Mittelwert `w̄`:** Die Reihenfolge der Logs spielt keine Rolle, ein Sync zweier Geräte ändert nichts außer durch neue Belege.
+- **Die 1 im Nenner von `V` ist Vorsicht:** Ein sauberer Beleg ergibt 0,5, drei Tage ergeben 0,75. Zehn Antworten an einem Abend sind ein Tag.
+- **`S_fsrs` und `R` sind das Vergessen nach FSRS-6 (ab 0.8.39, FL4b):** Für jeden Knoten wird aus seinen Tagen (bei vorhandenen echten Belegen mit `g` ab 0,5 nur aus diesen, sonst aus allen) ein `fsrs::Stand` nachgespielt (Tageswert `w` ab 0,7 = Good, ab 0,55 = Hard, darunter = Again) — dieselbe Potenzgesetz-Kurve wie Themen, Aufgaben und Karten. Verteiltes Üben baut höhere Stabilität auf und hält länger; ein einzelner alter Fehlversuch verblasst binnen weniger Wochen.
 
 | Können | Stärke | Bedeutet |
 |---|---|---|
@@ -34,10 +36,10 @@ S = Σ a·g·w / (1 + Σ a·g)      a = fsrs::abrufbarkeit(Alter in Tagen, 45)
 Wie viel hinter einer Stärke steht. Die Stärke allein unterscheidet „unbekannt“ nicht von „schlecht“: Beides ist unter 0,2. Das Vertrauen ist der Anteil des Nenners von `S`, der aus Belegen statt aus Vorsicht besteht:
 
 ```
-V = M / (1 + M)      M = Σ a·g   (dieselben Tage, dasselbe a wie bei S)
+V = (M₀ / (1 + M₀)) · R      M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(heute)
 ```
 
-Damit gilt `S = V · w̄`, mit `w̄ = Σ a·g·w / M` dem Mittel der Werte. Weil `a` mit dem Alter sinkt, fällt `V` mit der Zeit seit dem letzten Beleg, auch wenn sonst nichts passiert. `M` ist dieselbe Menge, die die [Steuerung](steuerung.md) als „Σ a·G“ zählt; beide lesen sie aus einer Funktion (`evidenz`).
+Damit gilt `S = V · w̄`, mit `w̄ = Σ a·g·w / M` dem Mittel der Werte und `M = Σ a·g` (`a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)`). Weil `R` mit dem Alter sinkt, fällt `V` mit der Zeit seit dem letzten Beleg nach derselben FSRS-6-Kurve wie Themen, Aufgaben und Karten, auch wenn sonst nichts passiert. `M` ist dieselbe Menge, die die [Steuerung](steuerung.md) als „Σ a·G“ zählt; beide lesen sie aus einer Funktion (`evidenz`).
 
 | Gewissheit | Vertrauen | Bedeutet |
 |---|---|---|
@@ -45,7 +47,7 @@ Damit gilt `S = V · w̄`, mit `w̄ = Σ a·g·w / M` dem Mittel der Werte. Weil
 | `unsicher` | 0,2 bis unter 0,6 | ein frischer direkter Tag (0,5) oder ein gelesener Schritt (0,2) |
 | `belegt` | ab 0,6 | rund zwei frische direkte Tage oder mehr |
 
-**Rechenbeispiel:** Ein Knoten wurde am 10., 11. und 12. direkt geprüft (`g` = 1). Am 12. ist `M` = 1 + 0,997 + 0,993 = 2,990 und `V` = 2,990 / 3,990 = 0,749, also `belegt`. Waren alle drei Antworten sauber (`w` = 1), ist `S` = 0,749 und der Knoten `sitzt`. Waren alle drei falsch (`w` = 0,1), ist `S` = 0,075 und der Knoten `kaum`, aber mit demselben Vertrauen: schlecht, nicht unbekannt. Ein Knoten ohne Beleg hat `S` = 0 und `V` = 0. Neunzig Tage später ist `M` = 2,534 und `V` = 0,717, der gut gefestigte Knoten bleibt `belegt`; ein einzelner direkter Tag fällt nach 90 Tagen auf `M` = 0,846 und `V` = 0,458 (`unsicher`).
+**Rechenbeispiel:** Ein Knoten wurde am 10., 11. und 12. direkt geprüft (`g` = 1). Am 12. ist `M₀` = 3, `R` = 1 und `V` = 3 / 4 = 0,750, also `belegt`. Waren alle drei Antworten sauber (`w` = 1), ist `S` = 0,750 und der Knoten `sitzt`. Waren alle drei falsch (`w` = 0,1), ist `S` = 0,075 und der Knoten `kaum`, aber mit demselben Vertrauen: schlecht, nicht unbekannt. Ein Knoten ohne Beleg hat `S` = 0 und `V` = 0. Nach 60 Tagen ohne Wiederholung sinkt `R` bei den drei aufeinanderfolgenden Tagen (`S_fsrs` ≈ 12 Tage) auf 0,760 und `V` auf 0,570 (`unsicher`); drei über 15 Tage verteilte Tage erreichen `S_fsrs` ≈ 52 Tage und bleiben nach 60 Tagen bei `V` = 0,668 (`belegt`).
 
 Ein Thema trägt den Mittelwert des Vertrauens seiner Aussagen. Wie die Stärke wird das Vertrauen nie gespeichert, sondern bei jedem Lesen aus den Logs gerechnet.
 
@@ -77,7 +79,7 @@ Vorrang = R · z · w̄ · (1 − V)      z = 1 ab 28 Tagen vor dem Datum, sonst
 
 Vor jeder Aussage stehen ihre Prämissen, die selbst auf der Liste sind (Fehler werden nach oben verfolgt). Höchstens 5 Einträge, ein Block am Tag. Jeder Eintrag trägt `grund`: `voraussetzung`, `relevant` oder `praemisse`. Gespeichert wird davon nichts.
 
-**Rechenbeispiel** (Prüfung in 21 Tagen, `z` = 1): A im Thema „oft“ mit `w̄` = 1 und `V` = 0,54 hat `Vorrang` 1 · 1 · 1 · 0,46 = 0,46. B im Thema „selten“ mit `w̄` = 0,8 und `V` = 0,3 ist nur als Voraussetzung von heute relevant: 0,4 · 1 · 0,8 · 0,7 = 0,224. C im Thema „oft“ mit `w̄` = 0,9 und `V` = 0,65 ist `belegt` und hoch, also `in_ruhe`. Die Liste ist A, B. Folgte A aus B, stünde B vorn. Drei saubere Tage am 10., 11. und 12. 11. geben 60 Tage später nach FSRS-6 `M` = 2,633 und `V` = 0,725 (`belegt`, also `in_ruhe`); ein einzelner sauberer Tag gibt 60 Tage später `M` = 0,879 und `V` = 0,468 (`unsicher`, also `nachpruefen`).
+**Rechenbeispiel** (Prüfung in 21 Tagen, `z` = 1): A im Thema „oft“ mit `w̄` = 1 und `V` = 0,54 hat `Vorrang` 1 · 1 · 1 · 0,46 = 0,46. B im Thema „selten“ mit `w̄` = 0,8 und `V` = 0,3 ist nur als Voraussetzung von heute relevant: 0,4 · 1 · 0,8 · 0,7 = 0,224. C im Thema „oft“ mit `w̄` = 0,9 und `V` = 0,65 ist `belegt` und hoch, also `in_ruhe`. Die Liste ist A, B. Folgte A aus B, stünde B vorn. Drei saubere Tage am 10., 11. und 12. 11. geben 60 Tage später nach FSRS-6 `M` = 2,277 und `V` = 0,570: Der Stand ist noch 1, das Vertrauen `unsicher`, also `nachpruefen`.
 
 ### Wert `w`
 | Ereignis | `w` |
@@ -140,7 +142,7 @@ Eine Verbindung hält höchstens so stark wie ihr schwächeres Ende. Die Hälfte
 `gehirn::tabelle` liefert für ein gewünschtes Thema eine Tabelle aus höchstens 8 Zeilen (`kann_er` / `nachfragen` / `weiss_er_nicht`, aus `gehirn::handlung::handlung` mit `relevant = true`, `schonfrist = false`), bestehend aus den Aussagen des Themas und ihren Voraussetzungen (`folgt_aus`; bei unsicheren Voraussetzungen auch deren Prämissen). Bei mehr als 8 Kandidaten bleiben zuerst `nachfragen`, dann `weiss_er_nicht`, dann `kann_er`; angezeigt wird nach Begründungstiefe (Voraussetzungen zuerst). Dazu kommen `anfang_text` („Anfang allein x von y“) und `was_wirkt` (erst das Thema, sonst über alle Themen als Hinweis). Das Werkzeug `lernstand` nimmt dafür `thema` als ID oder Titel; der Tutor liest dafür keine Logs und keine Dateien.
 
 ### Bewusst nicht eingerechnet
-Wetten (eine Vorhersage vor dem Lernen ist kein Beleg), `frage_*`-Ereignisse, `wb_block` (Erklärt-bekommen ist kein Beleg; nur Abruf zählt) und die Fehlerliste in `journal/`. Der FSRS-Stand der Karten wird nicht übernommen: Er plant Karten, der Lernstand fasst alle Quellen zusammen. Seit 0.8.39 (FL4b) nutzen auch Stärke `S` und Vertrauen `V` einer Aussage dieselbe FSRS-6-Abrufwahrscheinlichkeit (`fsrs::abrufbarkeit`, Referenzstabilität 45 Tage) wie Themen, Aufgaben und Karten.
+Wetten (eine Vorhersage vor dem Lernen ist kein Beleg), `frage_*`-Ereignisse, `wb_block` (Erklärt-bekommen ist kein Beleg; nur Abruf zählt) und die Fehlerliste in `journal/`. Der FSRS-Stand der Karten wird nicht übernommen: Er plant Karten, der Lernstand fasst alle Quellen zusammen. Seit 0.8.39 (FL4b) nutzen auch Stärke `S` und Vertrauen `V` einer Aussage einen aus ihren Tagen nachgespielten FSRS-6-Stand (`fsrs::Stand`, dieselbe Abrufwahrscheinlichkeit wie Themen, Aufgaben und Karten).
 
 ## FSRS für Themen und Aufgaben (0.8.5)
 Format aus 0.8.5, G1, gerechnet ab K1 (Themen, Aufgaben) und K2 (Wichtigkeit). Decided 23. 11.: Karten, Ansatz-Fragen und Themen verblassen nach demselben Verfahren. Regel 7 gilt streng: Der FSRS-Stand eines Themas oder einer Aufgabe steht in keiner Datei, er wird bei jedem Lesen aus den Logs neu gerechnet, mit FSRS-6 und den Standardparametern wie bei den Karten (`lern_core::fsrs`, `erste`, `weiter`, `abrufbarkeit`, `intervall_tage`). Keine eigenen Parameter aus seinen Daten, solange zu wenig Wiederholungen da sind.

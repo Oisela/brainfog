@@ -185,14 +185,14 @@ fn one_clean_day_is_shaky_three_days_sit() {
 fn the_formula_as_documented() {
     let tag = |d: u32| NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
     assert_eq!(staerke(&BTreeMap::new(), tag(10)), 0.0);
-    // Value 1 and weight 1, nine days old: a / (1 + a).
+    // Value 1 and weight 1, nine days old: V = (1 / 2) * R(9, S_good), S = V * 1.
     let mut tage = BTreeMap::new();
     tage.entry(tag(1))
         .or_insert_with(Tag::default)
         .dazu(1.0, 1.0);
-    let a = fsrs::abrufbarkeit(9, HALBWERTSZEIT_TAGE);
-    nah(staerke(&tage, tag(10)), a / (1.0 + a));
-    nah(vertrauen(&tage, tag(10)), a / (1.0 + a));
+    let r = fsrs::abrufbarkeit(9, fsrs::erste(fsrs::GOOD).stabilitaet);
+    nah(staerke(&tage, tag(10)), 0.5 * r);
+    nah(vertrauen(&tage, tag(10)), 0.5 * r);
     assert_eq!(vertrauen(&BTreeMap::new(), tag(10)), 0.0);
     // On one day the closest piece gives the weight, all pieces give the value.
     let t = tage.get_mut(&tag(1)).unwrap();
@@ -215,19 +215,29 @@ fn node_fading_matches_fsrs_curve_at_0_30_45_and_90_days() {
         .or_insert_with(Tag::default)
         .dazu(1.0, 0.6);
 
+    let s_good = fsrs::erste(fsrs::GOOD).stabilitaet;
+    let s_hard = fsrs::erste(fsrs::HARD).stabilitaet;
+
     let g = gehirn();
     let e = sitzung("S1", 1, "A", L1, "s-eins");
     let offset = FixedOffset::east_opt(3600).unwrap();
 
     for alter in [0_i64, 30, 45, 90] {
         let heute = start + Duration::days(alter);
-        let r = fsrs::abrufbarkeit(alter, HALBWERTSZEIT_TAGE);
+        let r_good = fsrs::abrufbarkeit(alter, s_good);
+        let r_hard = fsrs::abrufbarkeit(alter, s_hard);
 
         let (z, m) = evidenz(&sauber, heute);
-        assert!((z - r).abs() < 1e-12, "tag {alter}: z={z} != r={r}");
-        assert!((m - r).abs() < 1e-12, "tag {alter}: m={m} != r={r}");
+        assert!(
+            (z - r_good).abs() < 1e-12,
+            "tag {alter}: z={z} != r={r_good}"
+        );
+        assert!(
+            (m - r_good).abs() < 1e-12,
+            "tag {alter}: m={m} != r={r_good}"
+        );
 
-        let erwartet = r / (VORSICHT + r);
+        let erwartet = 0.5 * r_good;
         assert!(
             (staerke(&sauber, heute) - erwartet).abs() < 1e-12,
             "tag {alter}"
@@ -237,14 +247,15 @@ fn node_fading_matches_fsrs_curve_at_0_30_45_and_90_days() {
             "tag {alter}"
         );
 
-        // Partial value: confidence follows FSRS, strength scales by w, stand stays constant.
-        let erwartet_teil_s = (r * 0.6) / (VORSICHT + r);
+        // Partial value (0.6 -> HARD): confidence follows FSRS for HARD, strength scales by w.
+        let erwartet_teil_v = 0.5 * r_hard;
+        let erwartet_teil_s = erwartet_teil_v * 0.6;
         assert!(
             (staerke(&teilweise, heute) - erwartet_teil_s).abs() < 1e-12,
             "tag {alter}"
         );
         assert!(
-            (vertrauen(&teilweise, heute) - erwartet).abs() < 1e-12,
+            (vertrauen(&teilweise, heute) - erwartet_teil_v).abs() < 1e-12,
             "tag {alter}"
         );
         assert!(
@@ -277,6 +288,57 @@ fn node_fading_matches_fsrs_curve_at_0_30_45_and_90_days() {
             "tag {alter} end-to-end vertrauen"
         );
     }
+
+    // Spacing pays off: 3 spaced days hold longer than 3 consecutive days.
+    let mut eng = BTreeMap::new();
+    for d in [0, 1, 2] {
+        eng.entry(start + Duration::days(d))
+            .or_insert_with(Tag::default)
+            .dazu(1.0, 1.0);
+    }
+    let mut verteilt = BTreeMap::new();
+    for d in [0, 5, 15] {
+        verteilt
+            .entry(start + Duration::days(d))
+            .or_insert_with(Tag::default)
+            .dazu(1.0, 1.0);
+    }
+    let eng_nach_60 = vertrauen(&eng, start + Duration::days(62));
+    let verteilt_nach_60 = vertrauen(&verteilt, start + Duration::days(75));
+    assert!(
+        eng_nach_60 < BELEGT_AB,
+        "crammed 3 days fade after 60d: {eng_nach_60}"
+    );
+    assert!(
+        verteilt_nach_60 >= BELEGT_AB,
+        "spaced 3 days still hold after 60d: {verteilt_nach_60}"
+    );
+
+    // Merely reading a step (g = 0.25 < ECHTER_BELEG_AB) must not crash a proven node's stability.
+    let s_vorher = fsrs_stand(&verteilt, start + Duration::days(15))
+        .unwrap()
+        .gedaechtnis
+        .stabilitaet;
+    verteilt
+        .entry(start + Duration::days(16))
+        .or_insert_with(Tag::default)
+        .dazu(0.25, 0.3);
+    let s_nachher = fsrs_stand(&verteilt, start + Duration::days(16))
+        .unwrap()
+        .gedaechtnis
+        .stabilitaet;
+    assert_eq!(s_vorher, s_nachher);
+
+    // Six consecutive clean days fade below "sitzt" (0.7) within ~3 months, not decades.
+    let mut sechs = BTreeMap::new();
+    for d in 0..6 {
+        sechs
+            .entry(start + Duration::days(d))
+            .or_insert_with(Tag::default)
+            .dazu(1.0, 1.0);
+    }
+    assert!(staerke(&sechs, start + Duration::days(5)) >= SITZT_AB);
+    assert!(staerke(&sechs, start + Duration::days(95)) < SITZT_AB);
 }
 
 #[test]
@@ -292,11 +354,11 @@ fn state_is_the_mean_and_one_bad_day_is_marked() {
     // Proven (V = 0.66) and high (0.8), no bad day yet.
     nah(mittel(&tage, tag(2)).0, 0.8);
     assert!(!gekippt(&tage, tag(2)));
-    // One bad day drops the mean to 0.53: low, but marked as a single day.
+    // One bad day drops the mean to 0.51: low, but marked as a single day.
     tage.entry(tag(3))
         .or_insert_with(Tag::default)
         .dazu(1.0, 0.0);
-    nah(mittel(&tage, tag(3)).0, 0.531);
+    nah(mittel(&tage, tag(3)).0, 0.51);
     assert!(gekippt(&tage, tag(3)));
     // The second bad day counts.
     tage.entry(tag(4))
@@ -335,14 +397,14 @@ fn confidence_counts_evidence_and_fades_with_it() {
     // One fresh direct day: M = 1, V = 1/2.
     let mut e = sitzung("S1", 10, "A", L1, "s-eins");
     assert_eq!(v(&stand(&e, 10), 1), (0.5, Gewissheit::Unsicher));
-    // Three days on one day each: V = 3/4 if all were today, a little less as they are not.
+    // Three days on one day each: on the latest day R = 1, so V = 3/4.
     e.extend(sitzung("S2", 11, "A", L1, "s-eins"));
     e.extend(sitzung("S3", 12, "A", L1, "s-eins"));
-    assert_eq!(v(&stand(&e, 12), 1), (0.749, Gewissheit::Belegt));
-    // The single day, 21 days later: a = fsrs::abrufbarkeit(21, 45), V = a / (1 + a).
-    let a = fsrs::abrufbarkeit(21, HALBWERTSZEIT_TAGE);
+    assert_eq!(v(&stand(&e, 12), 1), (0.75, Gewissheit::Belegt));
+    // The single day, 21 days later: V = 0.5 * R(21, S_good).
+    let r = fsrs::abrufbarkeit(21, fsrs::erste(fsrs::GOOD).stabilitaet);
     let (alt, g) = v(&stand(&e[..3], 31), 1);
-    nah(alt, a / (1.0 + a));
+    nah(alt, 0.5 * r);
     assert_eq!(g, Gewissheit::Unsicher);
     // Reading a step touches: the read weight alone reaches "unsicher".
     let mut gelesen = sitzung("S", 10, "A", L1, "s-eins");
@@ -364,9 +426,9 @@ fn bad_and_unknown_differ_in_confidence_not_in_strength() {
         assert!(s(l, 1) < WACKELIG_AB, "{}", s(l, 1));
         assert_eq!(l.knoten(kid(1)).unwrap().koennen, Koennen::Kaum);
     }
-    assert_eq!(v(&schlecht, 1), (0.749, Gewissheit::Belegt));
+    assert_eq!(v(&schlecht, 1), (0.75, Gewissheit::Belegt));
     assert_eq!(v(&unbekannt, 1), (0.0, Gewissheit::Unbekannt));
-    // A topic carries the mean: node 2 has nothing, so (0.749 + 0) / 2.
+    // A topic carries the mean: node 2 has nothing, so (0.75 + 0) / 2.
     let t = schlecht.thema(THEMA.parse().unwrap()).unwrap();
     nah(t.vertrauen, 0.375);
 }
