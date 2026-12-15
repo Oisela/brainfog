@@ -1309,7 +1309,7 @@ impl<'a> Zuordnung<'a> {
                         ziele,
                     });
                 }
-                Some("wb_blatt_geaendert") => {
+                Some("wb_blatt_geaendert") if text(e, "tat") == Some("angehaengt") => {
                     let (Some(tag), Some(herkunft)) = (tag(e), text(e, "herkunft")) else {
                         continue;
                     };
@@ -2013,7 +2013,7 @@ pub(crate) fn allein_zeiten(
                     }
                 }
             }
-            Some("wb_blatt_geaendert") => {
+            Some("wb_blatt_geaendert") if text(e, "tat") == Some("angehaengt") => {
                 if let (Some(ts), Some(herkunft)) = (zeit_von(e), text(e, "herkunft")) {
                     if wb_zeilen_herkunft_wert(herkunft).is_some_and(|(allein, _)| allein) {
                         out.push(ts);

@@ -278,7 +278,7 @@ fn themen_finden(
 }
 
 /// The nodes of the topics and lessons, plus direct hits (BM25/trigram + aliases) expanded 1-2 hops
-/// along the knowledge graph. Tasks are no statements about the world, they stay out as in the brain.
+/// backwards along `folgt_aus` premises. Tasks are no statements about the world, they stay out as in the brain.
 fn knoten_finden(
     gehirn: &Gehirn,
     themen: &BTreeSet<Id>,
@@ -333,28 +333,33 @@ fn knoten_finden(
             direkt.insert(id);
         }
     }
-    // 1-2 hop graph expansion from directly matched seed nodes.
+    // 1-2 hop backward expansion along `folgt_aus` premises from directly matched seed nodes,
+    // capped so neighbors never crowd out the direct hits.
     if !direkt.is_empty() {
-        let mut nachbarn: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
-        for (von, nach, _) in gehirn.wissen().kanten {
-            nachbarn.entry(von).or_default().push(nach);
-            nachbarn.entry(nach).or_default().push(von);
+        let mut praemissen: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for (von, nach, art) in gehirn.wissen().kanten {
+            if art == KantenArt::Folgt {
+                praemissen.entry(nach).or_default().push(von);
+            }
         }
         let mut hop1: BTreeSet<Id> = BTreeSet::new();
         for id in &direkt {
-            if let Some(ns) = nachbarn.get(id) {
-                hop1.extend(ns.iter().copied());
+            if let Some(ps) = praemissen.get(id) {
+                hop1.extend(ps.iter().copied().filter(|p| !direkt.contains(p)));
             }
         }
         let mut hop2: BTreeSet<Id> = BTreeSet::new();
         for id in &hop1 {
-            if let Some(ns) = nachbarn.get(id) {
-                hop2.extend(ns.iter().copied());
+            if let Some(ps) = praemissen.get(id) {
+                hop2.extend(
+                    ps.iter()
+                        .copied()
+                        .filter(|p| !direkt.contains(p) && !hop1.contains(p)),
+                );
             }
         }
         ids.extend(direkt);
-        ids.extend(hop1);
-        ids.extend(hop2);
+        ids.extend(hop1.into_iter().chain(hop2).take(MAX_SUCH_KNOTEN));
     }
     ids.retain(|id| {
         gehirn
@@ -393,12 +398,12 @@ fn wurzelluecke_finden(
             .flat_map(|k| k.folgt_aus.iter().flatten().copied())
             .collect();
         for p1 in hop1 {
-            if !ids.contains(&p1) && unsicher(p1) {
+            if p1 != s && unsicher(p1) {
                 erreichbar.insert(p1);
             }
             if let Some(k1) = gehirn.knoten.get(&p1) {
                 for p2 in k1.folgt_aus.iter().flatten().copied() {
-                    if !ids.contains(&p2) && unsicher(p2) {
+                    if p2 != s && unsicher(p2) {
                         erreichbar.insert(p2);
                     }
                 }
@@ -1039,7 +1044,7 @@ mod tests {
         assert_eq!(wurzel.titel, "Skalarprodukt");
 
         let bild = TutorGehirnbild {
-            hakt: hakt_verstaendnis,
+            hakt: hakt_verstaendnis.clone(),
             wurzelluecke: Some(wurzel),
             ..TutorGehirnbild::default()
         };
@@ -1048,15 +1053,29 @@ mod tests {
             text.contains("Vermutete Wurzellücke: Skalarprodukt"),
             "{text}"
         );
+
+        // Realistic flow: ids come from `knoten_finden`, which already includes 1-2 hop premises.
+        let leer = BTreeSet::new();
+        let wunsch = inhalte::woerter("Gauss-Satz");
+        let gefunden = knoten_finden(&g, &leer, &[], &wunsch);
+        assert!(
+            gefunden.contains(&id_a) && gefunden.contains(&id_mid),
+            "knoten_finden must include seed and premise: {gefunden:?}"
+        );
+        let wurzel_echt = wurzelluecke_finden(&g, &stand, &gefunden, &hakt_verstaendnis)
+            .expect("must still find root gap when premises are already in ids");
+        assert_eq!(wurzel_echt.titel, "Skalarprodukt");
     }
 
     #[test]
     fn knoten_search_hits_by_alias_trigram_and_graph_expansion() {
+        let id_ursprung: Id = "01M61H2D000000000000000C00".parse().unwrap();
         let id_coulomb: Id = "01M61H2D000000000000000C01".parse().unwrap();
         let id_feld: Id = "01M61H2D000000000000000C02".parse().unwrap();
         let id_pot: Id = "01M61H2D000000000000000C03".parse().unwrap();
-        let id_fern: Id = "01M61H2D000000000000000C04".parse().unwrap();
+        let id_folge: Id = "01M61H2D000000000000000C04".parse().unwrap();
         let id_hooke: Id = "01M61H2D000000000000000C05".parse().unwrap();
+        let id_verw: Id = "01M61H2D000000000000000C06".parse().unwrap();
         let objekt = |id: Id, titel: &str, extra: &str| Objekt {
             path: PathBuf::from(format!("{id}.md")),
             doc: frontmatter::parse(&format!(
@@ -1066,10 +1085,13 @@ mod tests {
         };
         let g = Gehirn::aus_objekten(
             &[
+                objekt(id_ursprung, "Punktladung", "aussage: Grundbegriff."),
                 objekt(
                     id_coulomb,
                     "Coulomb-Gesetz",
-                    "aussage: Kraft zwischen Punktladungen.",
+                    &format!(
+                        "aussage: Kraft zwischen Punktladungen.\nfolgt_aus: [[{id_ursprung}]]"
+                    ),
                 ),
                 objekt(
                     id_feld,
@@ -1079,14 +1101,15 @@ mod tests {
                 objekt(
                     id_pot,
                     "Elektrisches Potential",
-                    &format!("folgt_aus: [[{id_feld}]]"),
+                    &format!("folgt_aus: [[{id_feld}]]\nverwechselbar: [{id_verw}]"),
                 ),
-                objekt(id_fern, "Kapazität", &format!("folgt_aus: [[{id_pot}]]")),
+                objekt(id_folge, "Kapazität", &format!("folgt_aus: [[{id_pot}]]")),
                 objekt(
                     id_hooke,
                     "Rückstellkraft einer Feder",
                     "aliase: [Hookesches Gesetz, Federgesetz]",
                 ),
+                objekt(id_verw, "Elektrische Spannung", ""),
             ],
             &[],
         );
@@ -1100,24 +1123,54 @@ mod tests {
             "alias must hit: {alias_ids:?}"
         );
 
-        // 2. Trigram match (typo "Koulomb") + 1-2 hop graph expansion (id_feld, id_pot), not 3-hop (id_fern)
-        let typo_wunsch = inhalte::woerter("Koulomb");
+        // 2. Trigram match (typo "Potenzial") + 1-2 hop backward Folgt expansion (id_feld, id_coulomb),
+        //    not 3-hop (id_ursprung), not forward consequence (id_folge), not Verwechselbar (id_verw).
+        let typo_wunsch = inhalte::woerter("Potenzial");
         let typo_ids = knoten_finden(&g, &leer, &[], &typo_wunsch);
-        assert!(
-            typo_ids.contains(&id_coulomb),
-            "trigram must hit: {typo_ids:?}"
-        );
+        assert!(typo_ids.contains(&id_pot), "trigram must hit: {typo_ids:?}");
         assert!(
             typo_ids.contains(&id_feld),
-            "1-hop neighbor must expand: {typo_ids:?}"
+            "1-hop premise must expand: {typo_ids:?}"
         );
         assert!(
-            typo_ids.contains(&id_pot),
-            "2-hop neighbor must expand: {typo_ids:?}"
+            typo_ids.contains(&id_coulomb),
+            "2-hop premise must expand: {typo_ids:?}"
         );
         assert!(
-            !typo_ids.contains(&id_fern),
-            "3-hop node must stay out: {typo_ids:?}"
+            !typo_ids.contains(&id_ursprung),
+            "3-hop premise must stay out: {typo_ids:?}"
+        );
+        assert!(
+            !typo_ids.contains(&id_folge),
+            "forward consequence must stay out: {typo_ids:?}"
+        );
+        assert!(
+            !typo_ids.contains(&id_verw),
+            "verwechselbar neighbor must stay out: {typo_ids:?}"
+        );
+
+        // 3. Neighbor expansion is capped at MAX_SUCH_KNOTEN so it never crowds out direct hits.
+        let mut viele = Vec::new();
+        let mut p_ids = Vec::new();
+        for i in 0..10 {
+            let pid: Id = format!("01M61H2D000000000000000P{i:02}").parse().unwrap();
+            p_ids.push(pid.to_string());
+            viele.push(objekt(pid, &format!("Voraussetzung {i}"), ""));
+        }
+        let id_ziel: Id = "01M61H2D000000000000000Z01".parse().unwrap();
+        viele.push(objekt(
+            id_ziel,
+            "Hauptgesetz",
+            &format!("folgt_aus: [[{}]]", p_ids.join(", ")),
+        ));
+        let g_viel = Gehirn::aus_objekten(&viele, &[]);
+        let wunsch_ziel = inhalte::woerter("Hauptgesetz");
+        let ziel_ids = knoten_finden(&g_viel, &leer, &[], &wunsch_ziel);
+        assert!(ziel_ids.contains(&id_ziel));
+        assert!(
+            ziel_ids.len() <= 1 + MAX_SUCH_KNOTEN,
+            "neighbor expansion must be capped: {}",
+            ziel_ids.len()
         );
     }
 

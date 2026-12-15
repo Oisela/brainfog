@@ -1848,4 +1848,44 @@ fn partial_credit_for_hint_ladder_line_origins_covers_all_four_stages() {
     let k1: Id = id(1).parse().unwrap();
     assert_eq!(zeile("vorbereitet").knoten(k1).unwrap().belege, 0);
     assert_eq!(zeile("hilfe:4").knoten(k1).unwrap().belege, 1);
+
+    // Replacing/correcting an existing line (`tat: "ersetzt"`) must not count as new evidence.
+    let ersetzt = [
+        wb(
+            10,
+            json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "tat": "angehaengt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:05:00+01:00"
+            }),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "tat": "ersetzt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:06:00+01:00"
+            }),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "tat": "ersetzt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:07:00+01:00"
+            }),
+        ),
+    ];
+    let st_ersetzt = stand(&ersetzt, 10);
+    assert_eq!(st_ersetzt.knoten(k1).unwrap().belege, 1);
 }
