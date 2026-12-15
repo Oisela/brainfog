@@ -770,6 +770,25 @@ pub fn zustand_frisch(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Option<Zus
         .then_some(z)
 }
 
+/// Strips step and applet state from `z` when its open lesson is held back for an untouched exam.
+pub(crate) fn verdecke_zurueckgehaltene_lektion(vault: &Vault, z: &mut Zustand) -> Result<()> {
+    let Some(l) = z.lektion.as_mut() else {
+        return Ok(());
+    };
+    if l.id
+        .parse()
+        .map(|id| steuerung::ist_zurueckgehalten(vault, id))
+        .unwrap_or(Ok(false))?
+    {
+        l.schritt = None;
+        z.applet = None;
+        if let Some(links) = z.links.as_mut() {
+            links.applet = None;
+        }
+    }
+    Ok(())
+}
+
 /// Calls `bei_befehl` when a command may have arrived. Dropping it stops the watch.
 pub struct Wache {
     _watcher: RecommendedWatcher,

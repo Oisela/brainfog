@@ -1264,6 +1264,13 @@ impl<'a> Zuordnung<'a> {
                     ziele,
                 })
             };
+        struct BlattGruppe {
+            summe: f64,
+            anzahl: usize,
+            titel: String,
+            ziele: Ziele,
+        }
+        let mut blatt_gruppen: BTreeMap<(NaiveDate, String, String), BlattGruppe> = BTreeMap::new();
         for (i, e) in events.iter().enumerate() {
             match text(e, "art") {
                 Some("wb_ansatz") => {
@@ -1313,22 +1320,36 @@ impl<'a> Zuordnung<'a> {
                     let (Some(tag), Some(herkunft)) = (tag(e), text(e, "herkunft")) else {
                         continue;
                     };
-                    let Some((_, wert)) = wb_zeilen_herkunft_wert(herkunft) else {
+                    let Some(wert) = wb_zeilen_herkunft_wert(herkunft) else {
                         continue;
                     };
                     let ziele = ziele_fuer(ctx.thema(e));
                     if ziele.is_empty() {
                         continue;
                     }
-                    out.push(Vorfall {
-                        gruppe: wb_gruppe(e, "zeile", i),
-                        tag,
-                        art: BelegArt::Aufgabe,
-                        titel: format!("{}: Lösungszeile", ctx.titel(e)),
-                        wert,
-                        gewicht: 1.0,
-                        ziele,
-                    });
+                    let quelle = text(e, "plan")
+                        .or_else(|| text(e, "loesungsblatt"))
+                        .or_else(|| text(e, "brett"))
+                        .unwrap_or("")
+                        .to_string();
+                    let abschnitt = e
+                        .get("abschnitt")
+                        .and_then(|v| {
+                            v.as_str()
+                                .map(str::to_string)
+                                .or_else(|| v.as_u64().map(|n| n.to_string()))
+                        })
+                        .unwrap_or_default();
+                    let eintrag = blatt_gruppen
+                        .entry((tag, quelle, abschnitt))
+                        .or_insert_with(|| BlattGruppe {
+                            summe: 0.0,
+                            anzahl: 0,
+                            titel: ctx.titel(e).to_string(),
+                            ziele,
+                        });
+                    eintrag.summe += wert;
+                    eintrag.anzahl += 1;
                 }
                 Some("wb_frage_bewertet") => {
                     let (Some(tag), Some(frage)) = (tag(e), text(e, "frage")) else {
@@ -1396,6 +1417,17 @@ impl<'a> Zuordnung<'a> {
                 }
                 _ => {}
             }
+        }
+        for ((tag, quelle, abschnitt), g) in blatt_gruppen {
+            out.push(Vorfall {
+                gruppe: format!("wb:{quelle}:blatt:{abschnitt}"),
+                tag,
+                art: BelegArt::Aufgabe,
+                titel: format!("{}: Lösungszeilen", g.titel),
+                wert: g.summe / g.anzahl as f64,
+                gewicht: 1.0,
+                ziele: g.ziele,
+            });
         }
         for (frage, mut antworten) in mc_antworten {
             antworten.sort_by_key(|(ts, _)| *ts);
@@ -2013,13 +2045,6 @@ pub(crate) fn allein_zeiten(
                     }
                 }
             }
-            Some("wb_blatt_geaendert") if text(e, "tat") == Some("angehaengt") => {
-                if let (Some(ts), Some(herkunft)) = (zeit_von(e), text(e, "herkunft")) {
-                    if wb_zeilen_herkunft_wert(herkunft).is_some_and(|(allein, _)| allein) {
-                        out.push(ts);
-                    }
-                }
-            }
             Some("wb_frage_bewertet") => {
                 if text(e, "urteil") == Some("allein") {
                     if let Some(ts) = zeit_von(e) {
@@ -2160,12 +2185,12 @@ pub(crate) fn wb_ansatz_wert(urteil: &str, hilfe: u64) -> Option<(bool, f64)> {
 }
 
 /// Partial credit for a solution-sheet line (`wb_blatt_geaendert`) by its hint-ladder origin.
-pub(crate) fn wb_zeilen_herkunft_wert(herkunft: &str) -> Option<(bool, f64)> {
+pub(crate) fn wb_zeilen_herkunft_wert(herkunft: &str) -> Option<f64> {
     match herkunft {
-        "angesagt" => Some((true, WERT_GUT)),
-        "hilfe:1" | "hilfe:2" => Some((false, WERT_WB_ZEILE_SKRIPT)),
-        "hilfe:3" => Some((false, WERT_WB_ZEILE_LEITFRAGE)),
-        "hilfe:4" | "zeitdruck" => Some((false, WERT_WB_ZEILE_VORGEGEBEN)),
+        "angesagt" => Some(WERT_GUT),
+        "hilfe:1" | "hilfe:2" => Some(WERT_WB_ZEILE_SKRIPT),
+        "hilfe:3" => Some(WERT_WB_ZEILE_LEITFRAGE),
+        "hilfe:4" | "zeitdruck" => Some(WERT_WB_ZEILE_VORGEGEBEN),
         _ => None,
     }
 }

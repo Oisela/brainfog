@@ -35,7 +35,11 @@ function merkeDelta(liste: AppletDelta[], name: string, von: number, nach: numbe
     return;
   }
   liste.push({ name, von, nach, messung });
-  if (liste.length > MAX_DELTAS) liste.shift();
+  // Cap slider and measured deltas separately so hidden measured values never evict slider deltas.
+  let anzahl = 0;
+  for (let i = liste.length - 1; i >= 0; i--) {
+    if (liste[i].messung === messung && ++anzahl > MAX_DELTAS) liste.splice(i, 1);
+  }
 }
 
 function nurAus<T>(werte: Record<string, number>, erlaubt: Record<string, T>): Record<string, number> {
@@ -102,7 +106,7 @@ export function appletStand(links = false): AppletStand | null {
   // A tafel has a picture, and values only when it has sliders (AP1).
   if (!a || (a.tafel && !Object.keys(a.werte).length)) return null;
   const zu = a.verdeckt();
-  const deltas = zu ? a.deltas.filter((d) => !d.messung) : a.deltas;
+  const deltas = (zu ? a.deltas.filter((d) => !d.messung) : a.deltas).slice(-MAX_DELTAS);
   return {
     key: a.meta.key,
     preset: passendesPreset(a.meta, a.werte),

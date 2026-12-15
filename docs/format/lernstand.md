@@ -95,6 +95,7 @@ Vor jeder Aussage stehen ihre Prämissen, die selbst auf der Liste sind (Fehler 
 | `stufe`-Ereignis | C 0,4, H 0,7, A? und A 0,9 |
 | Whiteboard-Ansatz (`wb_ansatz`, 0.8) | `allein` (mit `hilfe: 0`) 1, `nach_hilfe` Stufe 1: 0,6, ab Stufe 2: 0,4, `gezeigt`/`uebersprungen`: 0,2 |
 | Whiteboard-Teilaufgabe (`wb_teilaufgabe`, 0.7/0.8) | allein (`hilfe: 0`, ohne `theorie`, `selbst` nicht aus, und ohne `wb_ansatz` mit Hilfe/übersprungen) 1; bei `selbst: false` 0,2; ab `hilfe: 2` 0,4; sonst 0,6 |
+| Whiteboard-Lösungszeilen (`wb_blatt_geaendert`, `tat: "angehaengt"`) | je Tag, Plan (sonst Lösungsblatt) und `abschnitt` ein Beleg (Gewicht 1) als Mittelwert der Zeilen-Herkünfte: `angesagt` 1, `hilfe:1`/`hilfe:2` 0,7, `hilfe:3` 0,4, `hilfe:4`/`zeitdruck` 0; `vorbereitet` und `tutor_hinweis` zählen nicht |
 | Whiteboard-Frage (`wb_frage_beantwortet`, `wb_frage_uebergangen` mit `weiss_nicht`) | erster Versuch richtig 1, später richtig 0,6, falsch 0,2, `weiss_nicht` 0,1 |
 | Whiteboard offene Frage (`wb_frage_bewertet`) | `allein` 0,9, `nachfrage` 0,5, `korrigiert` 0,2 (mit Tutor-Gewicht × 0,5) |
 

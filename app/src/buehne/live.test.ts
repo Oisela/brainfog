@@ -136,4 +136,16 @@ describe("live experimentation deltas and verdeckt protection", () => {
       { name: "T", von: 3.14, nach: 6.28, messung: true },
     ]);
   });
+
+  it("keeps slider deltas when many measured deltas arrive while verdeckt is true", () => {
+    const { sende } = rahmen(() => true);
+    sende({ typ: "stand", werte: { m: 1 } });
+    sende({ typ: "stand", werte: { m: 4 } });
+    sende({ typ: "wert", name: "T", wert: 1 });
+    sende({ typ: "wert", name: "f", wert: 1 });
+    for (let i = 2; i <= 7; i++) {
+      sende({ typ: "wert", name: i % 2 === 0 ? "T" : "f", wert: i });
+    }
+    expect(appletStand()?.deltas).toEqual([{ name: "m", von: 1, nach: 4, messung: false }]);
+  });
 });

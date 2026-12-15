@@ -186,6 +186,17 @@ fn wort_treffer(frage: &str, wort: &str) -> f64 {
     }
 }
 
+fn fuzzy_anteil(wunsch: &[String], doc: &[String]) -> f64 {
+    if wunsch.is_empty() || doc.is_empty() {
+        return 0.0;
+    }
+    let getroffen = wunsch
+        .iter()
+        .filter(|q| doc.iter().any(|w| wort_treffer(q, w) > 0.0))
+        .count();
+    getroffen as f64 / wunsch.len() as f64
+}
+
 /// BM25 with trigram-backed token matching so typos and inflections still score cleanly.
 fn bm25_scores(wunsch: &[String], docs: &[Vec<String>]) -> Vec<f64> {
     if wunsch.is_empty() || docs.is_empty() {
@@ -246,17 +257,14 @@ fn themen_finden(
     let scores = bm25_scores(wunsch, &docs);
     let mut treffer: Vec<(f64, Id)> = alle
         .iter()
+        .zip(&docs)
         .zip(scores)
-        .filter_map(|(o, bm25)| {
-            let anteil = inhalte::anteil(wunsch, o.titel());
-            let punkte = if anteil >= MIN_ANTEIL_THEMA {
-                anteil + bm25
-            } else if bm25 > 0.0 {
-                bm25
-            } else {
+        .filter_map(|((o, doc), bm25)| {
+            let anteil = inhalte::anteil(wunsch, o.titel()).max(fuzzy_anteil(wunsch, doc));
+            if anteil < MIN_ANTEIL_THEMA {
                 return None;
-            };
-            Some((punkte, o.id()?))
+            }
+            Some((anteil + bm25, o.id()?))
         })
         .collect();
     treffer.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -324,9 +332,10 @@ fn knoten_finden(
             .collect();
         let mut bewertet: Vec<(f64, Id)> = wissen_knoten
             .iter()
+            .zip(&docs)
             .zip(bm25_scores(wunsch, &docs))
-            .filter(|(_, s)| *s > 0.0)
-            .map(|(k, s)| (s, k.id))
+            .filter(|((_, doc), s)| *s > 0.0 && fuzzy_anteil(wunsch, doc) >= MIN_ANTEIL_KNOTEN)
+            .map(|((k, _), s)| (s, k.id))
             .collect();
         bewertet.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         for (_, id) in bewertet.into_iter().take(MAX_SUCH_KNOTEN) {
@@ -431,10 +440,11 @@ fn zahl_kurz(x: f64) -> String {
     }
 }
 
-fn buehne_deltas_lesen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Vec<String> {
-    let Some(z) = buehne::zustand_frisch(vault, jetzt) else {
-        return Vec::new();
+fn buehne_deltas_lesen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<String>> {
+    let Some(mut z) = buehne::zustand_frisch(vault, jetzt) else {
+        return Ok(Vec::new());
     };
+    buehne::verdecke_zurueckgehaltene_lektion(vault, &mut z)?;
     let applets = z.applet.into_iter().chain(z.links.and_then(|l| l.applet));
     let mut out = Vec::new();
     for a in applets {
@@ -449,7 +459,7 @@ fn buehne_deltas_lesen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Vec<Strin
             .collect();
         out.push(format!("{}: {}", a.key, teile.join(", ")));
     }
-    out
+    Ok(out)
 }
 
 fn zeile(gehirn: &Gehirn, id: Id) -> Option<TutorKnotenZeile> {
@@ -669,7 +679,7 @@ pub fn gehirnbild(
     bild.voraussetzungen = voraus;
     steuerung_lesen(&mut bild, vault, jetzt, &themen)?;
     bild.wurzelluecke = wurzelluecke_finden(&gehirn, &stand, &knoten, &bild.hakt);
-    bild.buehne_deltas = buehne_deltas_lesen(vault, jetzt);
+    bild.buehne_deltas = buehne_deltas_lesen(vault, jetzt)?;
     bild.material = material_finden(vault, &alle_themen, &lektionen, gewaehlt, &themen);
     Ok(bild)
 }
@@ -1215,5 +1225,84 @@ mod tests {
         let text = als_text(&bild);
         assert!(text.contains("Live-Bühne"), "{text}");
         assert!(text.contains("m 1 → 4"), "{text}");
+
+        // When the open lesson is held back for an untouched exam, deltas must stay hidden.
+        let fach_id: Id = "01M61H2CE45YKR6N0PCTWSMM3C".parse().unwrap();
+        let lektion_id: Id = "01M61H2CE45YKR6N0PCTWSMM3D".parse().unwrap();
+        let pruefung_id: Id = "01M61H2CE45YKR6N0PCTWSMM3E".parse().unwrap();
+        let fach_dir = dir.path().join("faecher").join("physik");
+        let pruefung_dir = fach_dir.join("pruefungen");
+        std::fs::create_dir_all(&pruefung_dir).unwrap();
+        std::fs::write(
+            fach_dir.join("fach.md"),
+            format!("---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Physik\n---\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            pruefung_dir.join("p.md"),
+            format!(
+                "---\nid: {pruefung_id}\ntyp: pruefung\nschema: 1\ntitel: SoSe\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 4\n  lektionen: ['{lektion_id}']\n---\n"
+            ),
+        )
+        .unwrap();
+        let z_verdeckt = crate::buehne::Zustand {
+            lektion: Some(crate::buehne::LektionStelle {
+                id: lektion_id.to_string(),
+                schritt: Some("s-1".into()),
+            }),
+            ..z
+        };
+        crate::buehne::zustand_schreiben(&v, &z_verdeckt, jetzt).unwrap();
+        let bild_verdeckt = gehirnbild(&v, "Federpendel", &[], jetzt).unwrap();
+        assert!(
+            bild_verdeckt.buehne_deltas.is_empty(),
+            "held-back lesson must hide live deltas: {:?}",
+            bild_verdeckt.buehne_deltas
+        );
+        assert!(!als_text(&bild_verdeckt).contains("m 1 → 4"));
+    }
+
+    #[test]
+    fn single_shared_word_does_not_match_unrelated_topic_or_node() {
+        let id_t_fehler: Id = "01M61H2D000000000000000T01".parse().unwrap();
+        let id_t_pendel: Id = "01M61H2D000000000000000T02".parse().unwrap();
+        let id_k_fehler: Id = "01M61H2D000000000000000K01".parse().unwrap();
+        let id_k_pendel: Id = "01M61H2D000000000000000K02".parse().unwrap();
+        let objekt = |id: Id, typ: &str, titel: &str| Objekt {
+            path: PathBuf::from(format!("{id}.md")),
+            doc: frontmatter::parse(&format!(
+                "---\nid: {id}\ntyp: {typ}\nschema: 1\ntitel: {titel}\n---\n"
+            ))
+            .unwrap(),
+        };
+        let themen_alle = vec![
+            objekt(id_t_fehler, "thema", "Fehlerrechnung"),
+            objekt(id_t_pendel, "thema", "Fadenpendel Herleitung"),
+        ];
+        let wunsch = inhalte::woerter("Fehler in der Fadenpendel-Herleitung");
+        let treffer = themen_finden(&themen_alle, &[], &[], &wunsch);
+        assert!(
+            treffer.iter().any(|t| t.id == id_t_pendel.to_string()),
+            "matching topic must hit: {treffer:?}"
+        );
+        assert!(
+            !treffer.iter().any(|t| t.id == id_t_fehler.to_string()),
+            "topic with only 1/3 shared word must stay out: {treffer:?}"
+        );
+
+        let g = Gehirn::aus_objekten(
+            &[
+                objekt(id_k_fehler, "knoten", "Fehlerrechnung Grundlagen"),
+                objekt(id_k_pendel, "knoten", "Fadenpendel Herleitung"),
+            ],
+            &[],
+        );
+        let leer = BTreeSet::new();
+        let k_ids = knoten_finden(&g, &leer, &[], &wunsch);
+        assert!(k_ids.contains(&id_k_pendel), "{k_ids:?}");
+        assert!(
+            !k_ids.contains(&id_k_fehler),
+            "node with only 1/3 shared word must stay out: {k_ids:?}"
+        );
     }
 }
