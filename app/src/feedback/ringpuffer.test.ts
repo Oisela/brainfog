@@ -129,6 +129,33 @@ describe("Zentraler Fehler-Hook und 10er-Ringpuffer", () => {
     weg();
   });
 
+  it("wraps non-writable, non-configurable invoke defined via Object.defineProperty like Tauri 2", async () => {
+    const rohFehler = "Ablage nicht lesbar";
+    const internals: { invoke?: (cmd: string, args?: unknown) => Promise<unknown>; marker: string } = {
+      marker: "erhalten",
+    };
+    Object.defineProperty(internals, "invoke", {
+      value: vi.fn(async (_cmd: string, _args?: unknown) => {
+        throw rohFehler;
+      }),
+    });
+    const ziel: { __TAURI_INTERNALS__?: typeof internals } = { __TAURI_INTERNALS__: internals };
+    const weg = fangeInvokeFehler(ziel, () => MITTAG);
+
+    expect(ziel.__TAURI_INTERNALS__?.marker).toBe("erhalten");
+    await expect(ziel.__TAURI_INTERNALS__?.invoke?.("feedback_bild_lesen", { pfad: "x" })).rejects.toBe(rohFehler);
+
+    const fehler = leseFehler();
+    expect(fehler).toHaveLength(1);
+    expect(fehler[0]).toBe("12:03:04 [invoke:feedback_bild_lesen] Ablage nicht lesbar");
+
+    weg();
+    expect(ziel.__TAURI_INTERNALS__).toBe(internals);
+    setzeFehlerZurueck();
+    await expect(ziel.__TAURI_INTERNALS__?.invoke?.("feedback_bild_lesen")).rejects.toBe(rohFehler);
+    expect(leseFehler()).toHaveLength(0);
+  });
+
   it("deduplicates the exact same rejected error reported by invoke and a controller in the same turn", async () => {
     const grund = "Budget-Stopp erreicht";
     const internals = {
@@ -166,9 +193,8 @@ describe("## Kontext-Schnappschuss", () => {
   };
 
   it("formats appZustand, tutor messages, tool calls, recent clicks and errors cleanly", () => {
-    merkeTutorNachricht("nutzer", "Warum gibt es Nebenmaxima?");
-    merkeTutorNachricht("tutor", "Weil die Gangunterschiede nicht nur bei ganzen Wellenlängen konstruktiv interferieren.");
-    merkeTutorNachricht("tutor", "Schau dir das Applet gitter-sim an.");
+    merkeTutorNachricht("Weil die Gangunterschiede nicht nur bei ganzen Wellenlängen konstruktiv interferieren.");
+    merkeTutorNachricht("Schau dir das Applet gitter-sim an.");
     merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: false, modell: "claude-sonnet" }, MITTAG);
     merkeTutorAufruf({ name: "vorhaben:notiz_schreiben", abgelehnt: true, modell: "claude-sonnet" }, MITTAG);
     merkeSpur('Klick: button „Weiter“', MITTAG);
@@ -195,7 +221,7 @@ describe("## Kontext-Schnappschuss", () => {
 
   it("keeps at most 3 recent tutor messages and filters secrets via konsole.bereinige()", () => {
     for (let i = 1; i <= 5; i++) {
-      merkeTutorNachricht("tutor", `Nachricht ${i} von alice@example.org mit sk-ant-1234567890 und /home/alice/geheim`);
+      merkeTutorNachricht(`Nachricht ${i} von alice@example.org mit sk-ant-1234567890 und /home/alice/geheim`);
     }
     expect(leseTutorNachrichten()).toHaveLength(3);
     merkeTutorAufruf({ name: "tool", abgelehnt: false, modell: "https://geheim.example/api" }, MITTAG);
@@ -225,7 +251,7 @@ describe("## Kontext-Schnappschuss", () => {
       meldeAppFehler("invoke:test", `Ärgerlicher Fehler äöüß 🔥 ${i} ${"y".repeat(250)}`, MITTAG);
     }
     for (let i = 0; i < 3; i++) {
-      merkeTutorNachricht("tutor", `Lange Erklärung äöüß 📐 ${i} ${"z".repeat(250)}`);
+      merkeTutorNachricht(`Lange Erklärung äöüß 📐 ${i} ${"z".repeat(250)}`);
     }
     for (let i = 0; i < 6; i++) {
       merkeTutorAufruf({ name: `werkzeug_${i}_${"w".repeat(60)}`, abgelehnt: i % 2 === 0, modell: "claude-opus" }, MITTAG);

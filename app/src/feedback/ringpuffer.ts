@@ -20,11 +20,6 @@ const SPUR_ZEILE_MAX = 140;
 const NACHRICHT_MAX = 120;
 const ENCODER = new TextEncoder();
 
-export interface TutorNachrichtKurz {
-  rolle: "tutor" | "nutzer";
-  text: string;
-}
-
 export interface TutorToolCall {
   name: string;
   abgelehnt: boolean;
@@ -34,14 +29,14 @@ export interface TutorToolCall {
 
 export interface KontextDaten {
   zustand?: BuehnenZustand;
-  nachrichten?: readonly TutorNachrichtKurz[];
+  nachrichten?: readonly string[];
   aufrufe?: readonly TutorToolCall[];
   spur?: readonly string[];
   fehler?: readonly string[];
 }
 
 let spurPuffer: string[] = [];
-let nachrichtenPuffer: TutorNachrichtKurz[] = [];
+let nachrichtenPuffer: string[] = [];
 let aufrufePuffer: TutorToolCall[] = [];
 let spurAbbauen: (() => void) | null = null;
 
@@ -115,13 +110,13 @@ export function starteSpur(doc: Document = document, uhr: () => Date = () => new
   return spurAbbauen;
 }
 
-export function merkeTutorNachricht(rolle: "tutor" | "nutzer", text: string): void {
+export function merkeTutorNachricht(text: string): void {
   const sauber = einzeilig(text, NACHRICHT_MAX);
   if (!sauber) return;
-  nachrichtenPuffer = [...nachrichtenPuffer, { rolle, text: sauber }].slice(-TUTOR_NACHRICHTEN_MAX);
+  nachrichtenPuffer = [...nachrichtenPuffer, sauber].slice(-TUTOR_NACHRICHTEN_MAX);
 }
 
-export function leseTutorNachrichten(): TutorNachrichtKurz[] {
+export function leseTutorNachrichten(): string[] {
   return [...nachrichtenPuffer];
 }
 
@@ -199,7 +194,7 @@ export function baueKontextAbschnitt(daten: KontextDaten = {}): string {
   if (z.applet) zeilen.push(`- Applet: ${z.applet.key}`);
 
   if (nachrichten.length > 0) {
-    const teile = nachrichten.slice(-TUTOR_NACHRICHTEN_MAX).map((n) => `${n.rolle}: ${einzeilig(n.text, NACHRICHT_MAX)}`);
+    const teile = nachrichten.slice(-TUTOR_NACHRICHTEN_MAX).map((n) => einzeilig(n, NACHRICHT_MAX));
     zeilen.push(`- Tutor: ${teile.join(" | ")}`);
   }
 

@@ -165,7 +165,7 @@ export class FreiSteuerung {
       }
       antwort = a.text;
       const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
-      merkeTutorNachricht("tutor", a.text);
+      merkeTutorNachricht(a.text);
       merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: a.abgelehnt, modell });
       for (const v of a.vorhaben) merkeTutorAufruf({ name: `vorhaben:${v.art}`, abgelehnt: false, modell });
       const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
@@ -233,7 +233,7 @@ export class FreiSteuerung {
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
       const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
-      merkeTutorNachricht("tutor", a.text);
+      merkeTutorNachricht(a.text);
       merkeTutorAufruf({ name: "tutor_frei_vorbereiten", abgelehnt: a.abgelehnt, modell });
       // #1925: avoid duplicate "Fertig:" bubble if lade() already pulled the finished turn from the backend.
       const fertigFrage = frage.startsWith("Fertig: ") ? frage : `Fertig: ${frage}`;

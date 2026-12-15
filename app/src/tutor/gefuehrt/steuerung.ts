@@ -283,7 +283,7 @@ export class GefuehrtSteuerung {
         if (this.z.live !== null && dabei()) this.setze({ live: this.z.live + t });
       });
       if (!dabei()) return;
-      merkeTutorNachricht("tutor", antwort.text);
+      merkeTutorNachricht(antwort.text);
       merkeTutorAufruf({
         name: `gefuehrt:${art}`,
         abgelehnt: antwort.abgelehnt,

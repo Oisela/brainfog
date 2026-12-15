@@ -137,19 +137,27 @@ export function fangeInvokeFehler(
   const internals = ziel.__TAURI_INTERNALS__;
   const original = internals?.invoke;
   if (!internals || typeof original !== "function") return () => {};
+  const wrapped = function wrappedInvoke(cmd: string, args?: unknown, options?: unknown) {
+    return Promise.resolve(original.call(internals, cmd, args, options)).catch((e) => {
+      meldeAppFehler(`invoke:${cmd}`, e, uhr());
+      throw e;
+    });
+  };
+  // Tauri defines `internals.invoke` non-writable/non-configurable, so shadow it on a prototype
+  // wrapper assigned to the writable `__TAURI_INTERNALS__` property instead of mutating in place.
+  const ersatz = Object.create(internals, {
+    invoke: { value: wrapped, configurable: true, enumerable: true },
+  }) as TauriInternals;
   try {
-    internals.invoke = function wrappedInvoke(cmd: string, args?: unknown, options?: unknown) {
-      return Promise.resolve(original.call(this, cmd, args, options)).catch((e) => {
-        meldeAppFehler(`invoke:${cmd}`, e, uhr());
-        throw e;
-      });
-    };
+    ziel.__TAURI_INTERNALS__ = ersatz;
   } catch {
     return () => {};
   }
   return () => {
     try {
-      internals.invoke = original;
+      if (ziel.__TAURI_INTERNALS__ === ersatz) {
+        ziel.__TAURI_INTERNALS__ = internals;
+      }
     } catch {
       // ignore if frozen
     }

@@ -76,7 +76,7 @@ export class TutorSteuerung {
       const a = await this.api.frage(frage, (t) => {
         if (this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
       });
-      merkeTutorNachricht("tutor", a.text);
+      merkeTutorNachricht(a.text);
       merkeTutorAufruf({
         name: "tutor_frage",
         abgelehnt: a.abgelehnt,
