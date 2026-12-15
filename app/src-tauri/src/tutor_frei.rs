@@ -1933,8 +1933,7 @@ pub async fn whiteboard_anlegen(
     verlasse(&tutor, &vault)?;
     let kopf = bretter::whiteboards::anlegen(&vault, &cortex, Local::now().fixed_offset())
         .map_err(|e| e.to_string())?;
-    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) =
-        FreiChat::zum_brett(&vault, &kopf.id).map_err(|e| e.to_string())?;
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&kopf.id);
     Ok(kopf)
 }
 

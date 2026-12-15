@@ -98,13 +98,10 @@ fn ablegen(vault: &Vault, kopf: &BrettKopf) -> Result<Option<Id>> {
         return Ok(None);
     };
     let ordner = format!("{cortex}/{WHITEBOARDS}");
-    dateien::einlesen(vault, vid)?;
-    let alle = dateien::dateien(vault, vid)?;
-    let alt = alle.iter().find(|d| {
-        d.da && d.pfad.starts_with(&format!("{ordner}/"))
-            && d.pfad.ends_with(ENDUNG)
-            && zeigt_auf(&wurzel.join(&d.pfad), &kopf.id)
-    });
+    let alle = dateien::dateien_im_ordner(vault, vid, &ordner)?;
+    let alt = alle
+        .iter()
+        .find(|d| d.da && d.pfad.ends_with(ENDUNG) && zeigt_auf(&wurzel.join(&d.pfad), &kopf.id));
     let name = dateiname(&kopf.titel);
     let pfad = (1..)
         .map(|n| match n {
@@ -125,12 +122,7 @@ fn ablegen(vault: &Vault, kopf: &BrettKopf) -> Result<Option<Id>> {
         }
         None => {
             write_atomic(&wurzel.join(&pfad), zeiger_inhalt(&kopf.id).as_bytes())?;
-            dateien::einlesen(vault, vid)?;
-            dateien::dateien(vault, vid)?
-                .into_iter()
-                .find(|d| d.pfad == pfad)
-                .map(|d| d.kennung)
-                .ok_or_else(|| abgelehnt(format!("{pfad} wurde nicht eingelesen")))?
+            dateien::registriere_datei(vault, vid, &pfad)?
         }
     };
     if alle
@@ -879,5 +871,40 @@ mod tests {
             .path()
             .join("T3/Whiteboards/Gauß und Coulomb.whiteboard")
             .is_file());
+    }
+
+    #[test]
+    fn creating_an_empty_whiteboard_does_not_scan_the_whole_datei_vault() {
+        let (_d, v) = vault();
+        let (drive, vid) = drive(&v);
+        // Unrelated files outside `Whiteboards/` that have never been scanned.
+        std::fs::create_dir_all(drive.path().join("T3/Skriptum")).unwrap();
+        std::fs::write(drive.path().join("T3/Skriptum/neu.pdf"), "%PDF").unwrap();
+        std::fs::create_dir_all(drive.path().join("AnderesFach")).unwrap();
+        std::fs::write(drive.path().join("AnderesFach/gross.pdf"), "%PDF").unwrap();
+
+        let t = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "T3", t).unwrap();
+        let pfad = "T3/Whiteboards/Whiteboard vom 15. 12. 2026.whiteboard";
+        assert!(zeigt_auf(&drive.path().join(pfad), &kopf.id));
+
+        let bekannt = dateien::dateien(&v, vid).unwrap();
+        let wb = bekannt.iter().find(|d| d.pfad == pfad).unwrap();
+        assert_eq!(wb.art.as_deref(), Some("whiteboard"));
+        assert_eq!(wb.cortex.as_deref(), Some("T3"));
+        // Neither unrelated file was ingested, proving no full-vault scan happened.
+        assert!(!bekannt.iter().any(|d| d.pfad == "T3/Skriptum/neu.pdf"));
+        assert!(!bekannt.iter().any(|d| d.pfad == "AnderesFach/gross.pdf"));
+
+        // Renaming keeps the file ID and also avoids scanning unrelated folders.
+        let t2 = um("2026-12-15T10:05:00+01:00");
+        umbenennen(&v, &kopf.id, "Elektrodynamik", Wer::Ich, t2).unwrap();
+        let bekannt2 = dateien::dateien(&v, vid).unwrap();
+        let wb2 = bekannt2
+            .iter()
+            .find(|d| d.pfad == "T3/Whiteboards/Elektrodynamik.whiteboard")
+            .unwrap();
+        assert_eq!(wb2.kennung, wb.kennung);
+        assert!(!bekannt2.iter().any(|d| d.pfad == "T3/Skriptum/neu.pdf"));
     }
 }

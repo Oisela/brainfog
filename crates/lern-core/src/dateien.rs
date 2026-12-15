@@ -641,11 +641,22 @@ pub fn einlesen_mit(v: &Vault, vault: Id, melde: &mut dyn FnMut(usize, usize)) -
 
 /// Every file the memory knows, sorted by path, with `da: false` for "kommt noch".
 pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
+    dateien_gefiltert(v, vault, None)
+}
+
+/// Like [`dateien`], limited to one folder (`ordner/…`) so callers avoid `stat`ing the whole vault.
+pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Vec<Datei>> {
+    dateien_gefiltert(v, vault, Some(ordner))
+}
+
+fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
+    let praefix = ordner.map(|o| format!("{o}/"));
     let mut out: Vec<Datei> = s
         .nach_pfad()
         .into_iter()
+        .filter(|(pfad, _)| praefix.as_deref().is_none_or(|p| pfad.starts_with(p)))
         .map(|(pfad, id)| {
             let d = &s.dateien[&id];
             Datei {
@@ -660,6 +671,57 @@ pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
         .collect();
     out.sort_by(|a, b| a.pfad.cmp(&b.pfad));
     Ok(out)
+}
+
+/// Registers one file already written at `pfad` inside `vault` without scanning the whole folder.
+pub(crate) fn registriere_datei(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
+    let wurzel = wurzel(v, vault)?;
+    let ort = wurzel.join(pfad);
+    let m = std::fs::symlink_metadata(&ort).map_err(io(&ort))?;
+    let groesse = m.len();
+    let geaendert = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    let s = stand(&ereignisse(v)?.events, vault);
+    if let Some(&id) = s.nach_pfad().get(pfad) {
+        let d = &s.dateien[&id];
+        if (d.groesse, d.geaendert) != (groesse, geaendert) {
+            anhaengen(
+                v,
+                vec![ereignis(json!({
+                    "art": "datei_geaendert",
+                    "vault": vault.to_string(),
+                    "datei": id.to_string(),
+                    "groesse": groesse,
+                    "geaendert": geaendert,
+                }))],
+            )?;
+        }
+        return Ok(id);
+    }
+    let abgeleitet = Id::from_parts(
+        0,
+        crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
+    );
+    let id = if s.dateien.contains_key(&abgeleitet) {
+        Id::new()
+    } else {
+        abgeleitet
+    };
+    anhaengen(
+        v,
+        vec![ereignis(json!({
+            "art": "datei_neu",
+            "vault": vault.to_string(),
+            "datei": id.to_string(),
+            "pfad": pfad,
+            "groesse": groesse,
+            "geaendert": geaendert,
+        }))],
+    )?;
+    Ok(id)
 }
 
 /// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
