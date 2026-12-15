@@ -99,3 +99,53 @@ describe("a tafel in the frame (BUEHNE-6)", () => {
     el.remove();
   });
 });
+
+describe("live experimentation deltas and verdeckt protection", () => {
+  afterEach(() => {
+    for (const f of aufraeumen.splice(0)) f();
+  });
+
+  it("tracks compact recent deltas and coalesces consecutive slider moves", () => {
+    const { sende } = rahmen();
+    sende({ typ: "stand", werte: { A: 0.1, D: 4, m: 1 } });
+    // First stand sets baseline; no delta yet.
+    expect(appletStand()?.deltas).toBeUndefined();
+    sende({ typ: "stand", werte: { A: 0.1, D: 4, m: 2 } });
+    sende({ typ: "stand", werte: { A: 0.1, D: 4, m: 4 } });
+    sende({ typ: "stand", werte: { A: 0.1, D: 8, m: 4 } });
+    expect(appletStand()?.deltas).toEqual([
+      { name: "m", von: 1, nach: 4, messung: false },
+      { name: "D", von: 4, nach: 8, messung: false },
+    ]);
+  });
+
+  it("hides measured-value deltas while verdeckt is true and shows them once uncovered", () => {
+    let zu = true;
+    const { sende } = rahmen(() => zu);
+    sende({ typ: "stand", werte: { m: 1 } });
+    sende({ typ: "wert", name: "T", wert: 3.14 });
+    sende({ typ: "stand", werte: { m: 4 } });
+    sende({ typ: "wert", name: "T", wert: 6.28 });
+
+    // While hidden, only slider deltas are exposed; measured deltas stay out.
+    expect(appletStand()?.deltas).toEqual([{ name: "m", von: 1, nach: 4, messung: false }]);
+
+    zu = false;
+    expect(appletStand()?.deltas).toEqual([
+      { name: "m", von: 1, nach: 4, messung: false },
+      { name: "T", von: 3.14, nach: 6.28, messung: true },
+    ]);
+  });
+
+  it("keeps slider deltas when many measured deltas arrive while verdeckt is true", () => {
+    const { sende } = rahmen(() => true);
+    sende({ typ: "stand", werte: { m: 1 } });
+    sende({ typ: "stand", werte: { m: 4 } });
+    sende({ typ: "wert", name: "T", wert: 1 });
+    sende({ typ: "wert", name: "f", wert: 1 });
+    for (let i = 2; i <= 7; i++) {
+      sende({ typ: "wert", name: i % 2 === 0 ? "T" : "f", wert: i });
+    }
+    expect(appletStand()?.deltas).toEqual([{ name: "m", von: 1, nach: 4, messung: false }]);
+  });
+});

@@ -254,18 +254,9 @@ pub fn wo_bin_ich(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<WoBinIc
         if let Some(l) = z.links.as_mut() {
             zum_brett(&mut l.brett, &l.buehne);
         }
-        if let Some(l) = z.lektion.as_mut() {
-            // Like `laufend`: of a lesson kept back nothing beyond its ID, not even the step
-            // or the values of its applet.
-            if l.id
-                .parse()
-                .map(|id| steuerung::ist_zurueckgehalten(vault, id))
-                .unwrap_or(Ok(false))?
-            {
-                l.schritt = None;
-                z.applet = None;
-            }
-        }
+        // Like `laufend`: of a lesson kept back nothing beyond its ID, not even the step
+        // or the values of its applet.
+        buehne::verdecke_zurueckgehaltene_lektion(vault, z)?;
     }
     let weiter = match laufend {
         Some(_) => None,

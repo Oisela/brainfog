@@ -1799,3 +1799,157 @@ fn a_follow_up_after_the_exam_counts_as_new_evidence_for_the_same_nodes() {
     e2.push(nach("super", "2026-10-10T13:01:00+01:00"));
     nah(s(&mit_probe(std::slice::from_ref(&p), &e2), 3), vorher);
 }
+
+#[test]
+fn partial_credit_for_hint_ladder_line_origins_covers_all_four_stages() {
+    assert_eq!(wb_zeilen_herkunft_wert("angesagt"), Some(1.0));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:1"), Some(0.7));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:2"), Some(0.7));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:3"), Some(0.4));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:4"), Some(0.0));
+    assert_eq!(wb_zeilen_herkunft_wert("zeitdruck"), Some(0.0));
+    assert_eq!(wb_zeilen_herkunft_wert("vorbereitet"), None);
+    assert_eq!(wb_zeilen_herkunft_wert("tutor_hinweis"), None);
+
+    let zeile = |herkunft: &str| {
+        let e = [
+            wb(
+                10,
+                json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+            ),
+            wb(
+                10,
+                json!({
+                    "art": "wb_blatt_geaendert",
+                    "plan": PLAN1,
+                    "abschnitt": "a",
+                    "tat": "angehaengt",
+                    "herkunft": herkunft,
+                    "t": "2026-10-10T12:05:00+01:00"
+                }),
+            ),
+        ];
+        stand(&e, 10)
+    };
+
+    let s_selbst = s(&zeile("angesagt"), 1);
+    let s_skript = s(&zeile("hilfe:1"), 1);
+    let s_theorie = s(&zeile("hilfe:2"), 1);
+    let s_leitfrage = s(&zeile("hilfe:3"), 1);
+    let s_vorgegeben = s(&zeile("hilfe:4"), 1);
+    let s_vorbereitet = s(&zeile("vorbereitet"), 1);
+
+    assert!(s_selbst > s_skript, "{s_selbst} > {s_skript}");
+    nah(s_skript, s_theorie);
+    assert!(s_skript > s_leitfrage, "{s_skript} > {s_leitfrage}");
+    assert!(s_leitfrage > s_vorgegeben, "{s_leitfrage} > {s_vorgegeben}");
+    nah(s_vorgegeben, 0.0);
+    // Prepared lines are not learner evidence, so confidence stays zero.
+    nah(s_vorbereitet, 0.0);
+    let k1: Id = id(1).parse().unwrap();
+    assert_eq!(zeile("vorbereitet").knoten(k1).unwrap().belege, 0);
+    assert_eq!(zeile("hilfe:4").knoten(k1).unwrap().belege, 1);
+
+    // Replacing/correcting an existing line (`tat: "ersetzt"`) must not count as new evidence.
+    let ersetzt = [
+        wb(
+            10,
+            json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "tat": "angehaengt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:05:00+01:00"
+            }),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "tat": "ersetzt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:06:00+01:00"
+            }),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "tat": "ersetzt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:07:00+01:00"
+            }),
+        ),
+    ];
+    let st_ersetzt = stand(&ersetzt, 10);
+    assert_eq!(st_ersetzt.knoten(k1).unwrap().belege, 1);
+    // A dictated line alone must not mark the day as "allein geschafft" on Home.
+    assert!(allein_zeiten(&ersetzt, &[], &[]).is_empty());
+
+    // Multiple lines in the same `(plan, abschnitt)` collapse to one evidence with their mean value,
+    // so e.g. 8 `zeitdruck` lines never outweigh `wb_ansatz`/`wb_teilaufgabe` 8-to-1.
+    let mut zeitdruck = vec![wb(
+        10,
+        json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+    )];
+    for z in 0..8 {
+        zeitdruck.push(wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "zeile": z,
+                "tat": "angehaengt",
+                "herkunft": "zeitdruck",
+                "t": "2026-10-10T12:05:00+01:00"
+            }),
+        ));
+    }
+    let st_zeitdruck = stand(&zeitdruck, 10);
+    assert_eq!(st_zeitdruck.knoten(k1).unwrap().belege, 1);
+    nah(s(&st_zeitdruck, 1), 0.0);
+
+    // Mixed origins in one section average cleanly into one evidence.
+    let gemischt = [
+        wb(
+            10,
+            json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "tat": "angehaengt",
+                "herkunft": "angesagt",
+                "t": "2026-10-10T12:05:00+01:00"
+            }),
+        ),
+        wb(
+            10,
+            json!({
+                "art": "wb_blatt_geaendert",
+                "plan": PLAN1,
+                "abschnitt": "a",
+                "tat": "angehaengt",
+                "herkunft": "hilfe:3",
+                "t": "2026-10-10T12:06:00+01:00"
+            }),
+        ),
+    ];
+    let st_gemischt = stand(&gemischt, 10);
+    assert_eq!(st_gemischt.knoten(k1).unwrap().belege, 1);
+    // Mean of 1.0 and 0.4 is 0.7 -> equals a single hilfe:1 line (0.7).
+    nah(s(&st_gemischt, 1), s_skript);
+}

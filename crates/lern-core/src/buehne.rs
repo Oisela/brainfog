@@ -208,6 +208,18 @@ pub struct Wartet {
     pub seit: String,
 }
 
+/// One recent experimentation change of a slider or measured quantity in a live applet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AppletDelta.ts"))]
+pub struct AppletDelta {
+    pub name: String,
+    pub von: f64,
+    pub nach: f64,
+    #[serde(default)]
+    pub messung: bool,
+}
+
 /// The live values of the applet the learner sees. Volatile: only in the state, never logged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -220,6 +232,14 @@ pub struct AppletStand {
     pub werte: BTreeMap<String, f64>,
     /// Measured quantities; empty while the learner cannot see them (wette, hidden values).
     pub messwerte: BTreeMap<String, f64>,
+    /// Compact recent experimentation deltas; measured deltas stay out while hidden (`verdeckt`).
+    #[serde(
+        default,
+        deserialize_with = "oder_leer",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AppletDelta>>", optional))]
+    pub deltas: Vec<AppletDelta>,
     /// When the values last changed, as the app says.
     pub t: Option<String>,
 }
@@ -748,6 +768,25 @@ pub fn zustand_frisch(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Option<Zus
     (-FRISCH_MINUTEN..=FRISCH_MINUTEN)
         .contains(&alter)
         .then_some(z)
+}
+
+/// Strips step and applet state from `z` when its open lesson is held back for an untouched exam.
+pub(crate) fn verdecke_zurueckgehaltene_lektion(vault: &Vault, z: &mut Zustand) -> Result<()> {
+    let Some(l) = z.lektion.as_mut() else {
+        return Ok(());
+    };
+    if l.id
+        .parse()
+        .map(|id| steuerung::ist_zurueckgehalten(vault, id))
+        .unwrap_or(Ok(false))?
+    {
+        l.schritt = None;
+        z.applet = None;
+        if let Some(links) = z.links.as_mut() {
+            links.applet = None;
+        }
+    }
+    Ok(())
 }
 
 /// Calls `bei_befehl` when a command may have arrived. Dropping it stops the watch.
