@@ -348,7 +348,7 @@ export class FreiSteuerung {
   }
 
   async vorhabenVerwerfen(id: string): Promise<void> {
-    merkeTutorAufruf({ name: "vorhaben_verwerfen", abgelehnt: true });
+    merkeTutorAufruf({ name: "vorhaben_verwerfen", abgelehnt: false });
     this.setze({ vorhaben: this.z.vorhaben.filter((v) => v.id !== id) });
     await this.api.vorhabenVerwerfen(id).catch(() => {});
   }

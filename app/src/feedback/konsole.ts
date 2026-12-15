@@ -119,54 +119,12 @@ export interface Fenster {
   console: { error: (...daten: unknown[]) => void };
   addEventListener(typ: string, f: (e: Event) => void): void;
   removeEventListener(typ: string, f: (e: Event) => void): void;
-  __TAURI_INTERNALS__?: TauriInternals;
-}
-
-export interface TauriInternals {
-  invoke?: (cmd: string, args?: unknown, options?: unknown) => Promise<unknown>;
 }
 
 /**
- * Wraps Tauri's global `invoke` bridge so caught IPC rejections still land in the error ring
- * buffer. Never logs `args` (may contain typed input or secrets); rethrows every error unchanged.
- */
-export function fangeInvokeFehler(
-  ziel: { __TAURI_INTERNALS__?: TauriInternals } = window as { __TAURI_INTERNALS__?: TauriInternals },
-  uhr: () => Date = () => new Date(),
-): () => void {
-  const internals = ziel.__TAURI_INTERNALS__;
-  const original = internals?.invoke;
-  if (!internals || typeof original !== "function") return () => {};
-  const wrapped = function wrappedInvoke(cmd: string, args?: unknown, options?: unknown) {
-    return Promise.resolve(original.call(internals, cmd, args, options)).catch((e) => {
-      meldeAppFehler(`invoke:${cmd}`, e, uhr());
-      throw e;
-    });
-  };
-  // Tauri defines `internals.invoke` non-writable/non-configurable, so shadow it on a prototype
-  // wrapper assigned to the writable `__TAURI_INTERNALS__` property instead of mutating in place.
-  const ersatz = Object.create(internals, {
-    invoke: { value: wrapped, configurable: true, enumerable: true },
-  }) as TauriInternals;
-  try {
-    ziel.__TAURI_INTERNALS__ = ersatz;
-  } catch {
-    return () => {};
-  }
-  return () => {
-    try {
-      if (ziel.__TAURI_INTERNALS__ === ersatz) {
-        ziel.__TAURI_INTERNALS__ = internals;
-      }
-    } catch {
-      // ignore if frozen
-    }
-  };
-}
-
-/**
- * Starts recording: `console.error`, uncaught errors, unhandled rejections and Tauri `invoke`
- * rejections. Call once at start-up; a second call does nothing. Returns a restore function.
+ * Starts recording: `console.error`, uncaught errors and unhandled rejections (Tauri `invoke`
+ * rejections are intercepted at the `@tauri-apps/api/core` module boundary via `tauriCore.ts`).
+ * Call once at start-up; a second call does nothing. Returns a restore function.
  */
 export function fangeKonsolenfehler(fenster: Fenster = window, uhr: () => Date = () => new Date()): () => void {
   if (abbauen) return () => {};
@@ -185,12 +143,10 @@ export function fangeKonsolenfehler(fenster: Fenster = window, uhr: () => Date =
   };
   fenster.addEventListener("error", beiFehler);
   fenster.addEventListener("unhandledrejection", beiAblehnung);
-  const ohneInvoke = fangeInvokeFehler(fenster, uhr);
   abbauen = () => {
     fenster.console.error = original;
     fenster.removeEventListener("error", beiFehler);
     fenster.removeEventListener("unhandledrejection", beiAblehnung);
-    ohneInvoke();
     abbauen = null;
   };
   return abbauen;

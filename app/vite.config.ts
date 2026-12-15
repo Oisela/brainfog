@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -57,9 +58,27 @@ function devFrameCsp() {
   };
 }
 
+/**
+ * Routes `@tauri-apps/api/core` imports through `src/feedback/tauriCore.ts` so caught IPC
+ * rejections are recorded in the error ring buffer without mutating Tauri 2's read-only globals.
+ */
+function tauriInvokeHook() {
+  const huelle = resolve(fileURLToPath(new URL("src/feedback/tauriCore.ts", import.meta.url)));
+  return {
+    name: "tauri-invoke-hook",
+    enforce: "pre" as const,
+    resolveId(quelle: string, importeur?: string) {
+      if (quelle !== "@tauri-apps/api/core" || !importeur) return null;
+      const sauber = resolve(importeur.split("?")[0]);
+      if (sauber === huelle) return null;
+      return huelle;
+    },
+  };
+}
+
 // Tauri expects a fixed port in dev and serves `dist/` in release builds.
 export default defineConfig({
-  plugins: [react(), pdfWasm(), devFrameCsp()],
+  plugins: [react(), pdfWasm(), devFrameCsp(), tauriInvokeHook()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   build: {

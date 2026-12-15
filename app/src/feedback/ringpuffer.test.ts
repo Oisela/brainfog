@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
+import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BuehnenZustand } from "../buehne/api";
 import {
   KONSOLE_MAX,
-  fangeInvokeFehler,
   leseFehler,
   meldeAppFehler,
   setzeFehlerZurueck,
@@ -92,6 +92,17 @@ describe("Ringpuffer: Klicks und Ortswechsel", () => {
 });
 
 describe("Zentraler Fehler-Hook und 10er-Ringpuffer", () => {
+  // Mirror Tauri 2's webview init script: both `window.__TAURI_INTERNALS__` and its `invoke`
+  // property are defined non-writable and non-configurable via `Object.defineProperty`.
+  let invokeHandler: (cmd: string, args?: unknown) => Promise<unknown> = async () => null;
+  const internals: Record<string, unknown> = {
+    convertFileSrc: (pfad: string, protokoll = "asset") => `${protokoll}://${pfad}`,
+  };
+  Object.defineProperty(internals, "invoke", {
+    value: (cmd: string, args?: unknown) => invokeHandler(cmd, args),
+  });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: internals });
+
   it("keeps at most 10 errors (KONSOLE_MAX)", () => {
     expect(KONSOLE_MAX).toBe(10);
     for (let i = 0; i < 14; i++) {
@@ -103,19 +114,22 @@ describe("Zentraler Fehler-Hook und 10er-Ringpuffer", () => {
     expect(fehler[9]).toBe("12:03:04 [sync] Sync-Fehler 13");
   });
 
-  it("records Tauri invoke rejections without leaking command args and rethrows unchanged", async () => {
-    const rohFehler = "Vault gesperrt bei /home/bob/vault mit Bearer geheim123";
-    const internals = {
-      invoke: vi.fn(async (_cmd: string, _args?: unknown) => {
-        throw rohFehler;
-      }),
-    };
-    const ziel = { __TAURI_INTERNALS__: internals };
-    const weg = fangeInvokeFehler(ziel, () => MITTAG);
+  it("intercepts @tauri-apps/api/core invoke rejections even with Tauri 2 read-only globals", async () => {
+    expect(Object.getOwnPropertyDescriptor(window, "__TAURI_INTERNALS__")).toMatchObject({
+      writable: false,
+      configurable: false,
+    });
+    expect(Object.getOwnPropertyDescriptor(internals, "invoke")).toMatchObject({
+      writable: false,
+      configurable: false,
+    });
 
-    await expect(
-      ziel.__TAURI_INTERNALS__.invoke("sync_jetzt", { token: "sk-ant-supersecret999" }),
-    ).rejects.toBe(rohFehler);
+    const rohFehler = "Vault gesperrt bei /home/bob/vault mit Bearer geheim123";
+    invokeHandler = vi.fn(async () => {
+      throw rohFehler;
+    });
+
+    await expect(invoke("sync_jetzt", { token: "sk-ant-supersecret999" })).rejects.toBe(rohFehler);
 
     const fehler = leseFehler();
     expect(fehler).toHaveLength(1);
@@ -126,55 +140,26 @@ describe("Zentraler Fehler-Hook und 10er-Ringpuffer", () => {
     expect(fehler[0]).not.toContain("geheim123");
     expect(fehler[0]).not.toContain("sk-ant-supersecret999");
 
-    weg();
-  });
-
-  it("wraps non-writable, non-configurable invoke defined via Object.defineProperty like Tauri 2", async () => {
-    const rohFehler = "Ablage nicht lesbar";
-    const internals: { invoke?: (cmd: string, args?: unknown) => Promise<unknown>; marker: string } = {
-      marker: "erhalten",
-    };
-    Object.defineProperty(internals, "invoke", {
-      value: vi.fn(async (_cmd: string, _args?: unknown) => {
-        throw rohFehler;
-      }),
-    });
-    const ziel: { __TAURI_INTERNALS__?: typeof internals } = { __TAURI_INTERNALS__: internals };
-    const weg = fangeInvokeFehler(ziel, () => MITTAG);
-
-    expect(ziel.__TAURI_INTERNALS__?.marker).toBe("erhalten");
-    await expect(ziel.__TAURI_INTERNALS__?.invoke?.("feedback_bild_lesen", { pfad: "x" })).rejects.toBe(rohFehler);
-
-    const fehler = leseFehler();
-    expect(fehler).toHaveLength(1);
-    expect(fehler[0]).toBe("12:03:04 [invoke:feedback_bild_lesen] Ablage nicht lesbar");
-
-    weg();
-    expect(ziel.__TAURI_INTERNALS__).toBe(internals);
-    setzeFehlerZurueck();
-    await expect(ziel.__TAURI_INTERNALS__?.invoke?.("feedback_bild_lesen")).rejects.toBe(rohFehler);
-    expect(leseFehler()).toHaveLength(0);
+    // Re-exports from `@tauri-apps/api/core` remain intact through the Vite hook.
+    expect(typeof Channel).toBe("function");
+    expect(typeof isTauri).toBe("function");
+    expect(convertFileSrc("bild.png")).toBe("asset://bild.png");
   });
 
   it("deduplicates the exact same rejected error reported by invoke and a controller in the same turn", async () => {
     const grund = "Budget-Stopp erreicht";
-    const internals = {
-      invoke: vi.fn(async (_cmd: string) => {
-        throw grund;
-      }),
-    };
-    const ziel = { __TAURI_INTERNALS__: internals };
-    const weg = fangeInvokeFehler(ziel, () => MITTAG);
+    invokeHandler = vi.fn(async () => {
+      throw grund;
+    });
 
     try {
-      await ziel.__TAURI_INTERNALS__.invoke("tutor_frei_frage");
+      await invoke("tutor_frei_frage");
     } catch (e) {
       meldeAppFehler("tutor", e, MITTAG);
     }
 
     expect(leseFehler()).toHaveLength(1);
     expect(leseFehler()[0]).toContain("[invoke:tutor_frei_frage]");
-    weg();
   });
 });
 
