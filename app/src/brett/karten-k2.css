@@ -102,6 +102,11 @@
   flex-direction: column;
   gap: var(--s2);
 }
+.brett-ausschnitt-pdf > .pdf-fenster {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
 
 .brett-el.brett-frage {
   gap: var(--brett-abstand);

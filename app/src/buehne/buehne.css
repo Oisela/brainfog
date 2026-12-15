@@ -52,6 +52,11 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
+.applet-buehne-flaeche > .pdf-fenster {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
 .tutor-verlauf {
   flex: 0 1 11rem;
   min-width: 0;
