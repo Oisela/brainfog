@@ -7,11 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { Bruecke } from "../../applet/bruecke";
 import type { AppletHandle } from "../../applet/AppletRahmen";
-import { abKachel, abspiel, befehleFuer, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
+import { abKachel, abspiel, befehleFuer, ladeAbspiel, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
 import { chat } from "../chat";
 import { lesezeit } from "../block";
 import { tempo } from "../tempo";
 import { LektionFenster } from "../LektionFenster";
+import { oeffneBrett } from "../../tutor/Hineinspringen";
 import { ProbeLaeufer, TafelKarte } from "./Erklaer";
 import type { ErklaerAbschnitt } from "../../../../typen/ErklaerAbschnitt";
 import type { ErklaerDrehbuchSchritt } from "../../../../typen/ErklaerDrehbuchSchritt";
@@ -724,5 +725,70 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       letzteNachricht?.({ typ: "hoehe", hoehe: 300 });
     });
     expect(fest.style.height).toBe("542px");
+  });
+
+  it("SL2239: resuming a prepared lesson after restart restores the current tile and continues at the next open step without replaying completed chapters", async () => {
+    abspiel.leere();
+    befehle.tutor_lektion_stand = () => ({
+      plan: "P",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: PLAN,
+      schritte: [
+        { titel: "Linie", stand: "besucht", teile: [] },
+        { titel: "Zylinder", stand: "aktuell", teile: [] },
+      ],
+    });
+    befehle.erklaer_abschnitte = () => abschnitte;
+    befehle.erklaer_stand = () => ({
+      plan: PLAN,
+      geplant: 2,
+      bereit: 2,
+      abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true, spielbar: true })),
+    });
+    await plan.lies("B");
+    await ladeAbspiel("B", PLAN, 2);
+    // Active tile is immediately restored to chapter 2 (Zylinder), never back at chapter 1 (Linie).
+    expect(abspiel.tafel("B")).toBe(TAFEL2);
+  });
+
+  it("SL2239: switching away from a mid-section lesson and reopening it via oeffneBrett resumes at the next line instead of skipping the section", async () => {
+    const standB = {
+      plan: "P",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: PLAN,
+      schritte: [
+        { titel: "Linie", stand: "aktuell", teile: [] },
+        { titel: "Zylinder", stand: "kommend", teile: [] },
+      ],
+    };
+    befehle.tutor_lektion_stand = (a) => (a.brett === "B" ? standB : null);
+    befehle.whiteboard_oeffnen = (a) => ({ id: a.id, titel: a.id === "B" ? "Gauß" : "Andere" });
+    befehle.erklaer_abschnitte = () => abschnitte;
+    befehle.erklaer_stand = () => ({
+      plan: PLAN,
+      geplant: 2,
+      bereit: 2,
+      abschnitte: [0, 1].map((punkt) => ({ punkt, bereit: true, spielbar: true })),
+    });
+
+    await act(async () => oeffneBrett("B"));
+    abspiel.beginne("B", abschnitte);
+    await act(async () => planWeiter("B"));
+    expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+
+    // Switch to another board (which calls halteBrett("B")) and come back to B via oeffneBrett.
+    await act(async () => oeffneBrett("B2"));
+    await act(async () => oeffneBrett("B"));
+
+    // Continuing must play sentence 2 of the current section, not skip ahead to section 2.
+    await act(async () => planWeiter("B"));
+    expect(chat.zustand().satz).toBe("Das setzen wir ein.");
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+    expect(abspiel.tafel("B")).toBe(TAFEL);
   });
 });
