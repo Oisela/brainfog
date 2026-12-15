@@ -23,6 +23,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.37 (15. Dezember 2026)
+
+Feynman-Erkläraufgabe vor Kachel 1, optionaler Feedback-Screenshot-Sync, 90-%-Zielquote für Muss-Themen sowie Korrekturen an Tutor-Tafel, Lektions-Layout, Tutor-Werkstatt, Erklär-Kacheln und Index-Sperre (Linux und Windows, `#491`–`#498`).
+
+### Neu
+- **Feynman-Erkläraufgabe vor Kachel 1 (`#498`):** Lektionen speichern eine optionale Erkläraufgabe, kündigen sie bereits vor Kachel 1 an und greifen denselben Wortlaut im abschließenden Feynman-Check wieder auf.
+- **Optionaler Feedback-Screenshot-Sync (`#496`):** Komprimierte Feedback-Screenshots können per Opt-in über den Vault-Abgleich mitgenommen werden; lokale Ignore-Regeln und Größenlimits greifen vor jedem Abgleich.
+- **Ziel-Erinnerungsquote für Muss-Themen (`#497`):** Standard-Zielquote für `muss`-Themen von `0.95` auf `0.90` gesenkt (bestehende Nutzerwerte und temporärer Schwäche-Boost bei `0.95` bleiben erhalten).
+
+### Behoben
+- **Tutor, Inline-Tafel & Lektions-PDF (`#492`, `#495`):** Inline-Tafel öffnet auf `zeige_tafel` sofort sichtbar und scrollt ins Blickfeld, Tutor-Prompts nutzen den direkten Tafel-Pfad; frische Lektionen bleiben in voller Breite, bevorzugen das aktuelle Kapitel-Skript-PDF und schließen das PDF-Overlay sauber per `Esc` oder Spaltenwechsel.
+- **Tutor-Werkstatt (`#493`):** „Flowchart“ und „Individuelles A/B“ sind wieder als Reiter direkt in der Tutor-Werkstatt erreichbar.
+- **Erklär-Kacheln (`#494`):** SVG-y-Achsen-Hinweis in Vorlagen und Skills ergänzt sowie Überlappungsprobe für Kasten- und Kurven-Elemente geschärft.
+- **Suchindex (`#491`):** `Index::open` serialisiert vollständig über `.lern/index.lock` und verhindert `SQLITE_IOERR`-Rennen bei konkurrierendem Neuaufbau.
+
 ## v0.8.36 (14. Dezember 2026)
 
 Überarbeitete Struktur-Arbeitsfläche, Tutor-Vorlesen & Vision-Bilder im Explorer, geschärftes Messen sowie großer Sicherheits-, Spoiler- und Stabilitäts-Audit (Linux und Windows, `#408`–`#489`).
