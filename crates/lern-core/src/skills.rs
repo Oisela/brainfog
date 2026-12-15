@@ -1686,7 +1686,8 @@ mod tests {
     /// 0.8.36 LV2021 added mandatory chapter-start orientation (~45 tokens).
     /// 0.8.36 LV2003 separated G1 into HARTE REGELN vs. soft style notes and added the end-of-prompt checklist (~235 tokens).
     /// 0.8.36 LV1996 added Markdown and templates to `zeige_tafel`.
-    const GRENZE_BRETT: usize = 18_520;
+    /// 0.8.40 FB2254 added anti-filler opening rule to `grundsatz.md` (~60 tokens).
+    const GRENZE_BRETT: usize = 18_580;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -2242,5 +2243,26 @@ mod tests {
         );
         assert!(schicht2.contains("## Persönliche Regeln (global)"));
         assert!(schicht2.contains("## Regeln für Cortex „19-Optik“"));
+    }
+
+    #[test]
+    fn fb2254_tutor_prompt_forbids_filler_openings() {
+        let prompt = system_text_schichten(
+            &waehle(FREI),
+            "Ansicht: tutor",
+            &NutzerGedaechtnis::default(),
+        );
+        assert!(
+            prompt.contains("Füllfloskeln")
+                && prompt.contains("Ja, stimmt")
+                && prompt.contains("Stimmt genau")
+                && prompt.contains("Genau")
+                && prompt.contains("Richtig"),
+            "anti-filler rule missing from tutor system prompt"
+        );
+        assert!(
+            prompt.contains("konkret statt floskelhaft"),
+            "concrete confirmation nuance missing from tutor system prompt"
+        );
     }
 }
