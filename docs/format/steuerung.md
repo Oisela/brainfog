@@ -17,7 +17,7 @@ Schwächen gehören zu einem **Thema**. Zwei Dinge machen ein Thema schwach.
 Gelesen werden dieselben Ereignisse wie beim Lernstand (`lernstand.md`), aber anders gewichtet. Die Stärke dort fragt „ist es bewiesen?“, hier zählt „wie lief es?“:
 
 ```
-Wert = Σ a·G·w / Σ a·G      a = 0,5^(Alter in Tagen / 45)
+Wert = Σ a·G·w / Σ a·G      a = fsrs::abrufbarkeit(Alter in Tagen, 45)
 ```
 
 - Die Vorsicht aus dem Nenner der Stärke fehlt: Noch nicht bewiesen ist keine Schwäche.
@@ -30,7 +30,7 @@ Wert = Σ a·G·w / Σ a·G      a = 0,5^(Alter in Tagen / 45)
 | Thema | Wert unter 0,55 bei mindestens 0,5 Σ a·G: ein echter Versuch reicht, eine alte Zeile nicht |
 | einzelner Knoten | Wert unter 0,55 an mindestens 2 Tagen. Eine einzelne falsche Karte ist Sache von FSRS |
 
-Weil `a` im Zähler und im Nenner steht, ändert das Alter den Wert nicht, aber die Menge: Nach rund 45 Tagen ohne neue Belege fällt ein einzelner Versuch unter die Grenze.
+Weil `a` im Zähler und im Nenner steht, ändert das Alter den Wert nicht, aber die Menge: Alte Belege verblassen nach derselben FSRS-6-Kurve (`lernstand::evidenz`) wie im Lernstand, bis ein einzelner Versuch unter die Grenze fällt.
 
 ### Aus einer Probeprüfung
 Eine korrigierte Teilaufgabe ist schwach bei weniger als 60 % der Punkte, mit einem Verständnisfehler (`modell`, `gueltigkeit`, `konzept`) bei weniger als 80 %. Für jede Teilaufgabe zählt die letzte korrigierte Probe.

@@ -190,7 +190,7 @@ fn the_formula_as_documented() {
     tage.entry(tag(1))
         .or_insert_with(Tag::default)
         .dazu(1.0, 1.0);
-    let a = 0.5_f64.powf(9.0 / 45.0);
+    let a = fsrs::abrufbarkeit(9, HALBWERTSZEIT_TAGE);
     nah(staerke(&tage, tag(10)), a / (1.0 + a));
     nah(vertrauen(&tage, tag(10)), a / (1.0 + a));
     assert_eq!(vertrauen(&BTreeMap::new(), tag(10)), 0.0);
@@ -199,6 +199,84 @@ fn the_formula_as_documented() {
     t.dazu(0.25, 0.2);
     nah(t.gewicht, 1.0);
     nah(t.wert(), (1.0 + 0.25 * 0.2) / 1.25);
+}
+
+#[test]
+fn node_fading_matches_fsrs_curve_at_0_30_45_and_90_days() {
+    let start = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let mut sauber = BTreeMap::new();
+    sauber
+        .entry(start)
+        .or_insert_with(Tag::default)
+        .dazu(1.0, 1.0);
+    let mut teilweise = BTreeMap::new();
+    teilweise
+        .entry(start)
+        .or_insert_with(Tag::default)
+        .dazu(1.0, 0.6);
+
+    let g = gehirn();
+    let e = sitzung("S1", 1, "A", L1, "s-eins");
+    let offset = FixedOffset::east_opt(3600).unwrap();
+
+    for alter in [0_i64, 30, 45, 90] {
+        let heute = start + Duration::days(alter);
+        let r = fsrs::abrufbarkeit(alter, HALBWERTSZEIT_TAGE);
+
+        let (z, m) = evidenz(&sauber, heute);
+        assert!((z - r).abs() < 1e-12, "tag {alter}: z={z} != r={r}");
+        assert!((m - r).abs() < 1e-12, "tag {alter}: m={m} != r={r}");
+
+        let erwartet = r / (VORSICHT + r);
+        assert!(
+            (staerke(&sauber, heute) - erwartet).abs() < 1e-12,
+            "tag {alter}"
+        );
+        assert!(
+            (vertrauen(&sauber, heute) - erwartet).abs() < 1e-12,
+            "tag {alter}"
+        );
+
+        // Partial value: confidence follows FSRS, strength scales by w, stand stays constant.
+        let erwartet_teil_s = (r * 0.6) / (VORSICHT + r);
+        assert!(
+            (staerke(&teilweise, heute) - erwartet_teil_s).abs() < 1e-12,
+            "tag {alter}"
+        );
+        assert!(
+            (vertrauen(&teilweise, heute) - erwartet).abs() < 1e-12,
+            "tag {alter}"
+        );
+        assert!(
+            (mittel(&teilweise, heute).0 - 0.6).abs() < 1e-12,
+            "tag {alter}"
+        );
+
+        // End-to-end replay from append-only session logs matches the same FSRS curve.
+        let dt = heute
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(offset)
+            .unwrap();
+        let l = g.lernstand_aus(
+            &Eingaben {
+                reviews: &[],
+                sitzungen: &e,
+                fortschritt: &[],
+                pruefungen: &[],
+                karten: &BTreeMap::new(),
+                bestaetigt: &BTreeMap::new(),
+            },
+            dt,
+        );
+        let k = l.knoten(kid(1)).unwrap();
+        assert_eq!(k.staerke, rund(erwartet), "tag {alter} end-to-end staerke");
+        assert_eq!(
+            k.vertrauen,
+            rund(erwartet),
+            "tag {alter} end-to-end vertrauen"
+        );
+    }
 }
 
 #[test]
@@ -260,9 +338,9 @@ fn confidence_counts_evidence_and_fades_with_it() {
     // Three days on one day each: V = 3/4 if all were today, a little less as they are not.
     e.extend(sitzung("S2", 11, "A", L1, "s-eins"));
     e.extend(sitzung("S3", 12, "A", L1, "s-eins"));
-    assert_eq!(v(&stand(&e, 12), 1), (0.747, Gewissheit::Belegt));
-    // The single day, 21 days later: a = 0.5^(21/45), V = a / (1 + a).
-    let a = 0.5_f64.powf(21.0 / 45.0);
+    assert_eq!(v(&stand(&e, 12), 1), (0.749, Gewissheit::Belegt));
+    // The single day, 21 days later: a = fsrs::abrufbarkeit(21, 45), V = a / (1 + a).
+    let a = fsrs::abrufbarkeit(21, HALBWERTSZEIT_TAGE);
     let (alt, g) = v(&stand(&e[..3], 31), 1);
     nah(alt, a / (1.0 + a));
     assert_eq!(g, Gewissheit::Unsicher);
@@ -286,11 +364,11 @@ fn bad_and_unknown_differ_in_confidence_not_in_strength() {
         assert!(s(l, 1) < WACKELIG_AB, "{}", s(l, 1));
         assert_eq!(l.knoten(kid(1)).unwrap().koennen, Koennen::Kaum);
     }
-    assert_eq!(v(&schlecht, 1), (0.747, Gewissheit::Belegt));
+    assert_eq!(v(&schlecht, 1), (0.749, Gewissheit::Belegt));
     assert_eq!(v(&unbekannt, 1), (0.0, Gewissheit::Unbekannt));
-    // A topic carries the mean: node 2 has nothing, so (0.747 + 0) / 2.
+    // A topic carries the mean: node 2 has nothing, so (0.749 + 0) / 2.
     let t = schlecht.thema(THEMA.parse().unwrap()).unwrap();
-    nah(t.vertrauen, 0.374);
+    nah(t.vertrauen, 0.375);
 }
 
 #[test]

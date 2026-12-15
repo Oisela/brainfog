@@ -362,7 +362,10 @@ fn old_evidence_fades_away() {
     f.knoten("Dur", f.thema);
     f.versuch("S1", a, "2026-08-01", "falsch", None);
     assert_eq!(f.lage("2026-08-02").schwaechen.len(), 1);
-    assert!(f.lage("2026-11-02").schwaechen.is_empty());
+    // FSRS-6 power-law (S = 45) decays more slowly than the old 45-day half-life;
+    // a single direct attempt (g = 1.0) drops below BELEG_MINDESTENS (0.5) once
+    // fsrs::abrufbarkeit(alter, 45.0) < 0.5.
+    assert!(f.lage("2038-01-01").schwaechen.is_empty());
 }
 
 #[test]

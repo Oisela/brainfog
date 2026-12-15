@@ -9,14 +9,14 @@
 //! one calendar day is merged, then
 //!
 //! ```text
-//! S = Σ a·g·w / (1 + Σ a·g)        a = 0.5^(age in days / 45)
+//! S = Σ a·g·w / (1 + Σ a·g)        a = fsrs::abrufbarkeit(age in days, 45)
 //! ```
 //!
 //! - A weighted mean, so the result does not depend on the order of the logs.
 //! - The 1 in the denominator is caution: one good answer gives 0.5, three days give 0.75. So
 //!   "it sits" takes several days, and cramming ten answers into one evening counts as one.
-//! - `a` makes old evidence fade against that 1, which models forgetting without a state, and
-//!   more evidence fades later: three clean days hold about 16 days, six about 61.
+//! - `a` uses the same FSRS-6 power-law forgetting curve as topics, tasks and cards, so node
+//!   strength and confidence do not contradict FSRS recall, and more evidence fades later.
 //!
 //! A connection is at most as strong as its weaker end. Half of that it has for free, the other
 //! half comes from evidence that both ends were used together (`K = min(Sa, Sb)·(½ + ½·B)`,
@@ -47,8 +47,9 @@ use crate::probepruefung::{self, Fehlertyp};
 use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
-/// After this many days a piece of evidence counts half. An exam is usually weeks away, and
-/// this is about what a term keeps without review: three clean days hold just over two weeks.
+/// Reference stability in days for the FSRS-6 forgetting curve of node evidence (`abrufbarkeit`
+/// reaches 90 % after 45 days). Kept under its established name for API compatibility and the
+/// 45-day reference window in `steuerung` and `pruefpunkt_aus`.
 pub const HALBWERTSZEIT_TAGE: f64 = 45.0;
 /// Weight of "not proven yet" in the denominator.
 pub const VORSICHT: f64 = 1.0;
@@ -1557,8 +1558,8 @@ impl Tag {
 pub(crate) fn evidenz(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> (f64, f64) {
     let (mut zaehler, mut menge) = (0.0, 0.0);
     for (t, d) in tage.range(..=heute) {
-        let alter = (heute - *t).num_days() as f64;
-        let a = 0.5_f64.powf(alter / HALBWERTSZEIT_TAGE) * d.gewicht;
+        let alter = (heute - *t).num_days();
+        let a = fsrs::abrufbarkeit(alter, HALBWERTSZEIT_TAGE) * d.gewicht;
         zaehler += a * d.wert();
         menge += a;
     }

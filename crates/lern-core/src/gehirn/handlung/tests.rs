@@ -81,12 +81,25 @@ fn the_example_of_the_plan_sixty_days_later() {
     let spaeter = NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
     let (w, m) = mittel(&tage, spaeter);
     let v = vertrauen(&tage, spaeter);
-    assert_eq!((rund(w), rund(m), rund(v)), (1.0, 1.172, 0.54));
+    // With FSRS-6 (S = 45), three clean days still hold after 60 days: no false alarm.
+    assert_eq!((rund(w), rund(m), rund(v)), (1.0, 2.633, 0.725));
     assert_eq!(
         handlung(&ks(w, v, true), true, false, false),
+        Handlung::InRuhe
+    );
+    // A single clean day 60 days ago has lower confidence and gets checked again.
+    let mut ein_tag = BTreeMap::new();
+    ein_tag
+        .entry(tag(12))
+        .or_insert_with(Tag::default)
+        .dazu(1.0, 1.0);
+    let (w1, _) = mittel(&ein_tag, spaeter);
+    let v1 = vertrauen(&ein_tag, spaeter);
+    assert_eq!(
+        handlung(&ks(w1, v1, true), true, false, false),
         Handlung::Nachpruefen
     );
-    // On the 12th the same node is proven and left alone.
+    // On the 12th the three-day node is proven and left alone.
     let k = ks(mittel(&tage, tag(12)).0, vertrauen(&tage, tag(12)), true);
     assert_eq!(handlung(&k, true, false, false), Handlung::InRuhe);
 }
