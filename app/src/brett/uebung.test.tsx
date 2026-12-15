@@ -15,6 +15,7 @@ import { Bruecke } from "../applet/bruecke";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
+import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
 import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
@@ -1092,6 +1093,26 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     ziel.append(feld);
     await klick("Ansatz sagen");
     expect(document.activeElement).toBe(feld);
+  });
+
+  it("„Ansatz sagen“ unfolds the tutor bar before focusing frei-feld when the field only appears after opening (#2246)", async () => {
+    await zeige([schritt(), gelesen]);
+    let feld: HTMLTextAreaElement | null = null;
+    const weg = hoereTutorOeffnen(() => {
+      if (!feld) {
+        feld = document.createElement("textarea");
+        feld.dataset.testid = "frei-feld";
+        ziel.append(feld);
+      }
+    });
+    try {
+      await klick("Ansatz sagen");
+      expect(feld).not.toBeNull();
+      expect(document.activeElement).toBe(feld);
+    } finally {
+      weg();
+      setzeTutorAnfragenZurueck();
+    }
   });
 
   it("his start goes to the core and stands in the chat as „Du: …“ (F1, finding 2)", async () => {

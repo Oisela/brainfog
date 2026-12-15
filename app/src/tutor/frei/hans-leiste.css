@@ -165,6 +165,22 @@
   /* No soft ring: in the dark it read as a grey frame that made the field grow (8. 12.). */
   border-color: var(--accent);
 }
+.hans-feld.hans-feld-impuls {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: hans-feld-impuls 1.2s ease-out;
+}
+@keyframes hans-feld-impuls {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent);
+  }
+  35% {
+    box-shadow: 0 0 0 5px var(--accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
 /* The frame shows the focus; the text's own ring stood as a dark box over the frame (8. 12.). */
 .hans-feld > textarea:focus-visible {
   box-shadow: none;

@@ -12,6 +12,7 @@ import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
+import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus } from "../tutor/strukturBus";
 import "./uebung.css";
@@ -219,7 +220,14 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   if (!brett || !verdeckt || !a?.offen || a.lesen || erklaeren) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
+      <button
+        type="button"
+        className="primaer"
+        disabled={laeuft}
+        onClick={() => {
+          fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" });
+        }}
+      >
         Ansatz sagen
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />

@@ -39,6 +39,7 @@ import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/Vorla
 import { useNavigation } from "../layout/navigation";
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
+import { fokussiereTutorFeld } from "./anfrage";
 import { HansKachelBuehne, TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
@@ -1510,6 +1511,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     () => hansKachelBus.standFuer("tutor"),
   );
   const [, setTutorPlatzTick] = useState(0);
+  const [ansatzHinweis, setAnsatzHinweis] = useState<string | null>(null);
+  const ansatzHinweisTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(ansatzHinweisTimer.current), []);
   useEffect(() => {
     const sync = () => setTutorPlatzTick((n) => n + 1);
     window.addEventListener("brainfog:tutor-platz", sync);
@@ -3562,7 +3566,17 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 if (brettId && ansatz?.lesen) {
                                   void planWeiter(brettId).catch(() => {});
                                 }
-                                document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus();
+                                window.clearTimeout(ansatzHinweisTimer.current);
+                                if (fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" })) {
+                                  setAnsatzHinweis(null);
+                                } else {
+                                  const meldung = "Tutor-Eingabefeld gerade nicht sichtbar – öffne den Tutor mit Alt+T.";
+                                  setAnsatzHinweis(meldung);
+                                  ansatzHinweisTimer.current = window.setTimeout(
+                                    () => setAnsatzHinweis((jetzt) => (jetzt === meldung ? null : jetzt)),
+                                    4000,
+                                  );
+                                }
                               }}
                             >
                               Ansatz sagen
@@ -3626,6 +3640,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               </button>
                             )}
                           </div>
+                          {ansatzHinweis && (
+                            <p className="sf-text gedaempft" role="status" data-testid="ansatz-hinweis">
+                              {ansatzHinweis}
+                            </p>
+                          )}
 
                           {naechste ? (
                             <button
