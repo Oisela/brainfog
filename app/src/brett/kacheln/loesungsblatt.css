@@ -334,6 +334,7 @@ button.lb-verdeckt:focus-visible {
   width: auto;
   max-width: 100%;
   height: auto;
+  margin: 0 auto;
   object-fit: contain;
 }
 .lb-angabe-text p {

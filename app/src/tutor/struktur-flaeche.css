@@ -1077,6 +1077,7 @@
   padding: var(--s3);
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--s2);
   overflow: visible;
 }
@@ -1086,6 +1087,7 @@
   width: auto;
   max-width: 100%;
   height: auto;
+  margin: 0 auto;
   object-fit: contain;
   border-radius: var(--r-xs);
 }
