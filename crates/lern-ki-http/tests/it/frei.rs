@@ -936,3 +936,70 @@ async fn two_tool_rounds_keep_question_and_view_byte_identical_in_sent_bodies() 
     assert!(ergebnis_json.contains("tool_result"));
     assert!(!ergebnis_json.contains("Offenes Brett: Gauß"));
 }
+
+#[tokio::test]
+async fn frei_zug_loads_cortex_layer2_rules_and_switches_on_cortex_change() {
+    let (_d, v) = beispiel();
+    let t = jetzt();
+    lern_core::lehrhinweise::regel_speichern(
+        &v,
+        "Optik",
+        "Erst ein Strahlendiagramm skizzieren.",
+        Some("chat"),
+        t,
+    )
+    .unwrap();
+    lern_core::lehrhinweise::regel_speichern(
+        &v,
+        "Mechanik",
+        "Kräftepfeile immer mit Achsen zeichnen.",
+        Some("chat"),
+        t,
+    )
+    .unwrap();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, t).unwrap();
+    let a = Attrappe::neu(vec![wort("Ok Optik."), wort("Ok Mechanik.")]);
+    let mut still = |_: &str| {};
+    frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "Ansicht: tutor\nCortex: Optik\n",
+        &[],
+        "Was ist Brechung?",
+        None,
+        &mut still,
+    )
+    .await
+    .unwrap();
+    frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "Ansicht: tutor\nCortex: Mechanik\n",
+        &[],
+        "Was ist Impuls?",
+        None,
+        &mut still,
+    )
+    .await
+    .unwrap();
+
+    let anfragen = a.anfragen();
+    assert_eq!(anfragen.len(), 2);
+    assert!(anfragen[0]
+        .system
+        .contains("Erst ein Strahlendiagramm skizzieren."));
+    assert!(!anfragen[0]
+        .system
+        .contains("Kräftepfeile immer mit Achsen zeichnen."));
+    assert!(anfragen[1]
+        .system
+        .contains("Kräftepfeile immer mit Achsen zeichnen."));
+    assert!(!anfragen[1]
+        .system
+        .contains("Erst ein Strahlendiagramm skizzieren."));
+}

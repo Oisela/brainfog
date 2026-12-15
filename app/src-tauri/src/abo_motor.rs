@@ -243,14 +243,14 @@ pub fn vorbereitet(
     mcp: &str,
     wahl: &[skills::Skill],
     kontext: &str,
-    gemerkt: &[String],
+    nutzer: &skills::NutzerGedaechtnis,
     redemenge: &str,
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
 ) -> (Vec<String>, String) {
     let anfrage = anfrage_aus(&Bitte {
-        system: skills::system_text_mit(wahl, kontext, gemerkt) + redemenge,
+        system: skills::system_text_schichten(wahl, kontext, nutzer) + redemenge,
         nachrichten: gespraech(verlauf, frage),
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
@@ -897,7 +897,7 @@ pub async fn frage(
         ),
         wahl,
         &kontext,
-        &skills::gemerkt(&vault),
+        &skills::gemerkt_fuer_kontext(&vault, &kontext),
         &lern_core::redemenge::abschnitt_jetzt(&vault),
         &verlauf,
         &frage,
@@ -1792,23 +1792,30 @@ mod tests {
             },
         ];
         let wahl = skills::waehle(skills::FREI);
+        let nutzer = skills::NutzerGedaechtnis {
+            global: vec!["Achsen größer.".into()],
+            cortex: Some("Optik".into()),
+            cortex_regeln: vec!["Erst ein Strahlendiagramm skizzieren.".into()],
+        };
         let (a, eingabe) = vorbereitet(
             "opus",
             "medium",
             "MCP",
             &wahl,
             "Ansicht: faecher",
-            &["Achsen größer.".into()],
+            &nutzer,
             "",
             &verlauf,
             "  Und der Abstand?  ",
             &[],
         );
-        // What he asked to remember goes along, as on the API key (0.6, K5).
+        // What he asked to remember (Layer 2: global + Cortex) goes along, as on the API key.
+        let system = &a[a.iter().position(|x| x == "--system-prompt").unwrap() + 1];
         assert_eq!(
-            a[a.iter().position(|x| x == "--system-prompt").unwrap() + 1],
-            skills::system_text_mit(&wahl, "Ansicht: faecher", &["Achsen größer.".into()])
+            *system,
+            skills::system_text_schichten(&wahl, "Ansicht: faecher", &nutzer)
         );
+        assert!(system.contains("Erst ein Strahlendiagramm skizzieren."));
         assert_eq!(
             eingabe,
             "### Lernender\nWas ist ein Gitter?\n\n### Tutor\nViele Spalte.\n\n\
@@ -1817,13 +1824,14 @@ mod tests {
         );
         assert!(!a.contains(&"--input-format".into()));
         // A first question has no history, and nothing of it reads as a switch.
+        let leer = skills::NutzerGedaechtnis::default();
         let (a, eingabe) = vorbereitet(
             "opus",
             "medium",
             "MCP",
             &wahl,
             "",
-            &[],
+            &leer,
             "",
             &[],
             "--resume x",
@@ -1840,13 +1848,14 @@ mod tests {
             daten: "AAAA".into(),
         };
         let wahl = skills::waehle(skills::FREI);
+        let leer = skills::NutzerGedaechtnis::default();
         let (ohne_args, ohne_ein) = vorbereitet(
             "opus",
             "medium",
             "MCP",
             &wahl,
             "K",
-            &[],
+            &leer,
             "",
             &[],
             "Stimmt das?",
@@ -1858,7 +1867,7 @@ mod tests {
             "MCP",
             &wahl,
             "K",
-            &[],
+            &leer,
             "",
             &[],
             "Stimmt das?",

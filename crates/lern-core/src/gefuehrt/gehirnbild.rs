@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 
+use crate::gehirn::wissen::KantenArt;
 use crate::gehirn::{Gehirn, Koennen, Lernstand};
 use crate::ki;
 use crate::lektion::{self, Bild};
@@ -26,14 +27,34 @@ const MAX_THEMEN: usize = 3;
 const MAX_LISTE: usize = 6;
 const MAX_HAKEN: usize = 3;
 const MAX_UEBUNGEN: usize = 3;
+const MAX_VERWECHSLUNGEN: usize = 4;
 const MAX_APPLETS: usize = 4;
 const MAX_BILDER: usize = 6;
 /// A title fits when half of the words of the wish are found in it.
 const MIN_ANTEIL_THEMA: f64 = 0.5;
 /// A node is one sentence, so more of the wish has to be in it.
 const MIN_ANTEIL_KNOTEN: f64 = 0.6;
-/// The section as a whole. The weakest stand first in every list, so a cut costs what sits best.
+/// The section as a whole. Priority slots P0..=P6 sum to this cap with one-way overflow downward.
 const MAX_ZEICHEN: usize = 3000;
+const SLOT_BUDGETS: [usize; 7] = [
+    600, // P0: Hakt
+    450, // P1: Fehlermuster
+    400, // P2: Aufgaben, die jetzt dran sind
+    350, // P3: Verwechslungsgefahr
+    450, // P4: Voraussetzungen, die nicht sitzen
+    550, // P5: Wackelt & Fehlt noch
+    200, // P6: Sitzt (kompakte Titelliste)
+];
+const _: () = assert!(
+    SLOT_BUDGETS[0]
+        + SLOT_BUDGETS[1]
+        + SLOT_BUDGETS[2]
+        + SLOT_BUDGETS[3]
+        + SLOT_BUDGETS[4]
+        + SLOT_BUDGETS[5]
+        + SLOT_BUDGETS[6]
+        == MAX_ZEICHEN
+);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -104,6 +125,9 @@ pub struct TutorGehirnbild {
     /// Errors that keep coming back, with the advice that fits.
     pub muster: Vec<String>,
     pub uebungen: Vec<TutorUebungZeile>,
+    /// Confusable pairs from `wissen::KantenArt::Verwechselbar` where both sides are shaky or new.
+    #[serde(default)]
+    pub verwechslungen: Vec<String>,
     pub material: Vec<TutorMaterial>,
 }
 
@@ -224,6 +248,24 @@ fn einordnen(bild: &mut TutorGehirnbild, gehirn: &Gehirn, stand: &Lernstand, ids
         .schwaechste(praemissen, MAX_LISTE)
         .into_iter()
         .filter_map(|id| zeile(gehirn, id))
+        .collect();
+    let unsicher = |id: Id| stand.knoten(id).map_or(Koennen::Kaum, |k| k.koennen) != Koennen::Sitzt;
+    bild.verwechslungen = gehirn
+        .wissen()
+        .kanten
+        .into_iter()
+        .filter(|(a, b, art)| {
+            *art == KantenArt::Verwechselbar
+                && (ids.contains(a) || ids.contains(b))
+                && unsicher(*a)
+                && unsicher(*b)
+        })
+        .filter_map(|(a, b, _)| {
+            let ka = gehirn.knoten.get(&a)?;
+            let kb = gehirn.knoten.get(&b)?;
+            Some(format!("{} ↔ {} (beide noch unsicher)", ka.titel, kb.titel))
+        })
+        .take(MAX_VERWECHSLUNGEN)
         .collect();
 }
 
@@ -406,45 +448,259 @@ fn liste_text(titel: &str, liste: &[TutorKnotenZeile]) -> String {
     format!("{titel}:\n{}\n", zeilen.join("\n"))
 }
 
+fn sitzt_text(liste: &[TutorKnotenZeile]) -> String {
+    if liste.is_empty() {
+        return String::new();
+    }
+    let titel: Vec<&str> = liste.iter().map(|k| k.titel.as_str()).collect();
+    format!("Sitzt: {}\n", titel.join(", "))
+}
+
+fn kuerze_slot(text: &str, max: usize) -> String {
+    if max == 0 || text.is_empty() {
+        return String::new();
+    }
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut aus = String::new();
+    let mut zeichen = 0usize;
+    for zeile in text.lines() {
+        let n = zeile.chars().count() + 1;
+        if zeichen + n > max {
+            break;
+        }
+        aus.push_str(zeile);
+        aus.push('\n');
+        zeichen += n;
+    }
+    if !aus.is_empty() {
+        return aus;
+    }
+    // Single line longer than the slot (e.g. compact `Sitzt:` list): cut at char boundary.
+    if max >= 2 {
+        let mut s: String = text.chars().take(max - 2).collect();
+        s.push('…');
+        s.push('\n');
+        s
+    } else {
+        text.chars().take(max).collect()
+    }
+}
+
 /// The section of the context. Empty if the brain knows nothing about this, so a session on
 /// something new starts as it always did.
 pub(super) fn als_text(b: &TutorGehirnbild) -> String {
-    let mut t = String::new();
-    t.push_str(&liste_text("Wackelt", &b.wackelig));
-    t.push_str(&liste_text("Fehlt noch", &b.fehlt));
-    t.push_str(&liste_text(
-        "Voraussetzungen, die nicht sitzen",
-        &b.voraussetzungen,
-    ));
-    t.push_str(&liste_text("Sitzt", &b.sitzt));
+    let mut hakt = String::new();
     if !b.hakt.is_empty() {
-        t.push_str("Hakt:\n");
+        hakt.push_str("Hakt:\n");
         for h in &b.hakt {
             let art = match h.art {
                 Hakt::Verstaendnis => "Verständnis",
                 Hakt::Fluechtigkeit => "Flüchtigkeit",
                 Hakt::Offen => "unklar",
             };
-            t.push_str(&format!("- {} ({art}): {}\n", h.titel, h.gruende.join(" ")));
+            hakt.push_str(&format!("- {} ({art}): {}\n", h.titel, h.gruende.join(" ")));
         }
     }
-    if !b.muster.is_empty() {
-        t.push_str(&format!("Fehlermuster:\n- {}\n", b.muster.join("\n- ")));
-    }
+    let muster = if b.muster.is_empty() {
+        String::new()
+    } else {
+        format!("Fehlermuster:\n- {}\n", b.muster.join("\n- "))
+    };
+    let mut uebungen = String::new();
     if !b.uebungen.is_empty() {
-        t.push_str("Aufgaben, die jetzt dran sind:\n");
+        uebungen.push_str("Aufgaben, die jetzt dran sind:\n");
         for u in &b.uebungen {
             match &u.warum {
-                Some(w) => t.push_str(&format!("- {} ({w})\n", u.titel)),
-                None => t.push_str(&format!("- {}\n", u.titel)),
+                Some(w) => uebungen.push_str(&format!("- {} ({w})\n", u.titel)),
+                None => uebungen.push_str(&format!("- {}\n", u.titel)),
             }
         }
+    }
+    let verwechslungen = if b.verwechslungen.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Verwechslungsgefahr:\n- {}\n",
+            b.verwechslungen.join("\n- ")
+        )
+    };
+    let voraussetzungen = liste_text("Voraussetzungen, die nicht sitzen", &b.voraussetzungen);
+    let unsicher = format!(
+        "{}{}",
+        liste_text("Wackelt", &b.wackelig),
+        liste_text("Fehlt noch", &b.fehlt)
+    );
+    let sitzt = sitzt_text(&b.sitzt);
+
+    let slots = [
+        hakt,
+        muster,
+        uebungen,
+        verwechslungen,
+        voraussetzungen,
+        unsicher,
+        sitzt,
+    ];
+    let mut t = String::new();
+    let mut ueberlauf = 0usize;
+    for (basis, abschnitt) in SLOT_BUDGETS.into_iter().zip(slots) {
+        let verfuegbar = basis + ueberlauf;
+        if abschnitt.is_empty() {
+            ueberlauf = verfuegbar;
+            continue;
+        }
+        let gepasst = kuerze_slot(&abschnitt, verfuegbar);
+        let genutzt = gepasst.chars().count();
+        t.push_str(&gepasst);
+        ueberlauf = verfuegbar.saturating_sub(genutzt);
     }
     if t.is_empty() {
         return t;
     }
-    if let Some((bis, _)) = t.char_indices().nth(MAX_ZEICHEN) {
-        t.truncate(bis);
-    }
     format!("## Sein Stand aus dem Gehirn (vom Programm berechnet)\n\n{t}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontmatter;
+    use std::path::PathBuf;
+
+    fn knoten_zeile(nr: usize, lang: &str) -> TutorKnotenZeile {
+        TutorKnotenZeile {
+            id: format!("K{nr}"),
+            titel: format!("Knoten {nr}"),
+            aussage: Some(lang.to_string()),
+        }
+    }
+
+    #[test]
+    fn full_gehirnbild_keeps_hakt_muster_uebungen_verwechslungen_and_compacts_sitzt() {
+        let lang = "Sehr ausführliche Volltext-Aussage ".repeat(14);
+        let bild = TutorGehirnbild {
+            wackelig: (1..=6).map(|i| knoten_zeile(i, &lang)).collect(),
+            fehlt: (7..=12).map(|i| knoten_zeile(i, &lang)).collect(),
+            voraussetzungen: (13..=18).map(|i| knoten_zeile(i, &lang)).collect(),
+            sitzt: (19..=24)
+                .map(|i| TutorKnotenZeile {
+                    id: format!("S{i}"),
+                    titel: format!("Sicherer Knoten {i}"),
+                    aussage: Some(format!("VOLLTEXT_SITZT_{i} {lang}")),
+                })
+                .collect(),
+            hakt: vec![TutorHaken {
+                titel: "Gauß-Satz".into(),
+                art: Hakt::Verstaendnis,
+                gruende: vec!["Flächennormalenrichtung unklar.".into()],
+            }],
+            muster: vec!["Vorzeichenfehler bei der Integration.".into()],
+            uebungen: vec![TutorUebungZeile {
+                lektion: "L1".into(),
+                titel: "Blatt 3 Aufgabe 2".into(),
+                warum: Some("gestern mit Hilfe".into()),
+            }],
+            verwechslungen: vec!["Federpendel ↔ Fadenpendel (beide noch unsicher)".into()],
+            ..TutorGehirnbild::default()
+        };
+
+        let text = als_text(&bild);
+        let body = text
+            .strip_prefix("## Sein Stand aus dem Gehirn (vom Programm berechnet)\n\n")
+            .expect("heading");
+        assert!(
+            body.chars().count() <= MAX_ZEICHEN,
+            "body exceeded MAX_ZEICHEN: {}",
+            body.chars().count()
+        );
+
+        let pos_hakt = body.find("Hakt:").expect("Hakt must survive");
+        let pos_muster = body
+            .find("Fehlermuster:")
+            .expect("Fehlermuster must survive");
+        let pos_aufgaben = body
+            .find("Aufgaben, die jetzt dran sind:")
+            .expect("Aufgaben must survive");
+        let pos_verw = body
+            .find("Verwechslungsgefahr:")
+            .expect("Verwechslungsgefahr must survive");
+        assert!(body.contains("Gauß-Satz"));
+        assert!(body.contains("Vorzeichenfehler bei der Integration."));
+        assert!(body.contains("Blatt 3 Aufgabe 2"));
+        assert!(body.contains("Federpendel ↔ Fadenpendel"));
+        assert!(pos_hakt < pos_muster && pos_muster < pos_aufgaben && pos_aufgaben < pos_verw);
+        // Sitzt must never carry full-text statements and comes after higher priorities.
+        assert!(!body.contains("VOLLTEXT_SITZT_"), "{body}");
+        if let Some(pos_sitzt) = body.find("Sitzt:") {
+            assert!(pos_verw < pos_sitzt, "Sitzt must come after P0-P5");
+        }
+    }
+
+    #[test]
+    fn verwechselbar_mit_emits_contrast_warning_only_when_both_sides_are_unsure() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id_a: Id = "01M61H2D000000000000000K01".parse().unwrap();
+        let id_b: Id = "01M61H2D000000000000000K02".parse().unwrap();
+        let id_c: Id = "01M61H2D000000000000000K03".parse().unwrap();
+        let objekt = |id: Id, titel: &str, extra: &str| Objekt {
+            path: PathBuf::from(format!("{id}.md")),
+            doc: frontmatter::parse(&format!(
+                "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\n{extra}\n---\n"
+            ))
+            .unwrap(),
+        };
+        let g = Gehirn::aus_objekten(
+            &[
+                objekt(
+                    id_a,
+                    "Federpendel",
+                    &format!("verwechselbar_mit: [{id_b}, {id_c}]"),
+                ),
+                objekt(id_b, "Fadenpendel", ""),
+                objekt(id_c, "Harmonischer Oszillator", ""),
+            ],
+            &[],
+        );
+        // Give id_c enough strong independent evidence so it sits; id_a and id_b remain new/unsure.
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-15T12:00:00+01:00").unwrap();
+        for tag in 1..=12u32 {
+            let mut ev = crate::log::Event::new();
+            ev.insert("art".into(), "tutor_beleg".into());
+            ev.insert(
+                "id".into(),
+                format!("01M61H2D00000000000000B{tag:03}").into(),
+            );
+            ev.insert(
+                "sitzung".into(),
+                format!("01M61H2D00000000000000S{tag:03}").into(),
+            );
+            ev.insert(
+                "t".into(),
+                format!("2026-12-{tag:02}T10:00:00+01:00").into(),
+            );
+            ev.insert("knoten".into(), serde_json::json!([id_c.to_string()]));
+            ev.insert("ergebnis".into(), "richtig".into());
+            crate::log::append(&v.path("sitzungen"), "pc", ev).unwrap();
+        }
+        let stand = g.lernstand_laden(&v, jetzt).unwrap();
+        assert_eq!(
+            stand.knoten(id_c).map(|k| k.koennen),
+            Some(Koennen::Sitzt),
+            "id_c should sit"
+        );
+        let mut bild = TutorGehirnbild::default();
+        let ids: BTreeSet<Id> = [id_a].into_iter().collect();
+        einordnen(&mut bild, &g, &stand, &ids);
+
+        assert_eq!(bild.verwechslungen.len(), 1, "{:?}", bild.verwechslungen);
+        assert!(bild.verwechslungen[0].contains("Federpendel"));
+        assert!(bild.verwechslungen[0].contains("Fadenpendel"));
+        assert!(!bild.verwechslungen[0].contains("Harmonischer Oszillator"));
+        let text = als_text(&bild);
+        assert!(text.contains("Verwechslungsgefahr:"), "{text}");
+        assert!(text.contains("Federpendel") && text.contains("Fadenpendel"));
+    }
 }

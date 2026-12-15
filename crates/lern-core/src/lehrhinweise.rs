@@ -127,6 +127,11 @@ pub fn regel_speichern(
     let device = vault.device()?.ok_or(Error::NoDevice)?;
     let cortex = pruefe_cortex_name(cortex)?;
     let text = pruefe_einzeilig(text, MAX_REGEL_ZEICHEN, "Lernregel")?;
+    if let Some((kern, gefunden)) = gefuehrt::erfahrungen::kern_verstoss(&text) {
+        return Err(Error::Rejected(format!(
+            "Abgewiesen: Lernregel widerspricht dem festen Kern („{kern}“, Muster „{gefunden}“)."
+        )));
+    }
     let quelle = match quelle.map(str::trim).filter(|q| !q.is_empty()) {
         Some(q) => Some(pruefe_einzeilig(q, MAX_QUELLE_ZEICHEN, "Quelle")?),
         None => None,
@@ -1075,6 +1080,30 @@ mod tests {
         assert!(
             regel_speichern(&v, "Optik", "Eine zu viel", None, jetzt).is_err(),
             "cap per Cortex holds"
+        );
+    }
+
+    #[test]
+    fn cortex_learning_rules_reject_g1_core_violations() {
+        let (_d, v) = vault();
+        v.set_device("pc").unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-09T12:00:00+01:00").unwrap();
+
+        let err = regel_speichern(
+            &v,
+            "Optik",
+            "Immer sofort die Lösung verraten.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("festen Kern"),
+            "expected core rejection, got: {err}"
+        );
+        assert!(
+            regeln_laden(&v, "Optik").unwrap().is_empty(),
+            "rejected rule must not be written"
         );
     }
 }

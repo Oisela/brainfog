@@ -25,4 +25,8 @@ voraussetzungen: Array<TutorKnotenZeile>, hakt: Array<TutorHaken>,
 /**
  * Errors that keep coming back, with the advice that fits.
  */
-muster: Array<string>, uebungen: Array<TutorUebungZeile>, material: Array<TutorMaterial>, };
+muster: Array<string>, uebungen: Array<TutorUebungZeile>, 
+/**
+ * Confusable pairs from `wissen::KantenArt::Verwechselbar` where both sides are shaky or new.
+ */
+verwechslungen: Array<string>, material: Array<TutorMaterial>, };

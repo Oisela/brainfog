@@ -242,6 +242,9 @@ pub const BLATT: &[&str] = &["blatt-einlesen"];
 
 /// More text is money on every turn.
 pub const MAX_SKILL_ZEICHEN: usize = 900;
+/// Hard character cap for Layer 2 (`NutzerGedaechtnis`) in [`system_text_schichten`] so live
+/// prompts stay bounded even with many global and per-Cortex rules.
+pub const MAX_SCHICHT2_ZEICHEN: usize = 2500;
 
 /// What a tool does to the vault. Decides what needs a click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -439,14 +442,34 @@ pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGe
     let (global_e, cortex_e) =
         crate::gefuehrt::erfahrungen::geltende_getrennt(vault, cortex.as_deref())
             .unwrap_or_default();
-    let global: Vec<String> = global_e.into_iter().map(|e| e.regel).collect();
-    let mut cortex_regeln: Vec<String> = cortex_e.into_iter().map(|e| e.regel).collect();
+    let mut global: Vec<String> = Vec::new();
+    for e in global_e {
+        if !global
+            .iter()
+            .any(|v| v.trim().eq_ignore_ascii_case(e.regel.trim()))
+        {
+            global.push(e.regel);
+        }
+    }
+    let mut cortex_regeln: Vec<String> = Vec::new();
+    for e in cortex_e {
+        let t = e.regel.trim();
+        if !global.iter().any(|v| v.trim().eq_ignore_ascii_case(t))
+            && !cortex_regeln
+                .iter()
+                .any(|v| v.trim().eq_ignore_ascii_case(t))
+        {
+            cortex_regeln.push(e.regel);
+        }
+    }
     if let Some(ref c) = cortex {
         if let Ok(cx1) = crate::lehrhinweise::regeln_laden(vault, c) {
             for r in cx1 {
-                if !cortex_regeln
-                    .iter()
-                    .any(|vorhanden| vorhanden.eq_ignore_ascii_case(&r.text))
+                let t = r.text.trim();
+                if !global.iter().any(|v| v.trim().eq_ignore_ascii_case(t))
+                    && !cortex_regeln
+                        .iter()
+                        .any(|vorhanden| vorhanden.trim().eq_ignore_ascii_case(t))
                 {
                     cortex_regeln.push(r.text);
                 }
@@ -458,6 +481,71 @@ pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGe
         cortex,
         cortex_regeln,
     }
+}
+
+fn klammer_id(zeile: &str) -> Option<&str> {
+    let vor_komma = zeile.split(',').next().unwrap_or(zeile).trim();
+    let innen = vor_komma.rsplit_once('(')?.1.strip_suffix(')')?.trim();
+    (!innen.is_empty()).then_some(innen)
+}
+
+/// Resolves the active Cortex name from a live tutor context string (`Offenes Brett`,
+/// `Offenes Fach`, or explicit `Cortex:`), so live paths load Cortex-scoped Layer 2 rules only
+/// when the active Cortex changes without changing public call signatures.
+pub fn cortex_aus_kontext(vault: &crate::Vault, kontext: &str) -> Option<String> {
+    let mut fach_id = None;
+    for zeile in kontext.lines().map(str::trim) {
+        if let Some(rest) = zeile.strip_prefix("Cortex:") {
+            let c = rest.trim();
+            if !c.is_empty() {
+                return Some(c.to_string());
+            }
+        } else if let Some(rest) = zeile.strip_prefix("Offenes Brett:") {
+            if let Some(id) = klammer_id(rest) {
+                if let Ok(kopf) = crate::bretter::fuer_tutor(vault, id) {
+                    if let Some(c) = kopf.cortex.filter(|c| !c.trim().is_empty()) {
+                        return Some(c);
+                    }
+                }
+            }
+        } else if let Some(rest) = zeile.strip_prefix("Offenes Fach:") {
+            fach_id = klammer_id(rest);
+        }
+    }
+    let id: crate::Id = fach_id?.parse().ok()?;
+    let o = crate::objekte::find(vault, id).ok()??;
+    o.doc
+        .get_str("cortex")
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+}
+
+/// Loads Layer 2 (`NutzerGedaechtnis`) for the Cortex referenced in `kontext`, if any.
+pub fn gemerkt_fuer_kontext(vault: &crate::Vault, kontext: &str) -> NutzerGedaechtnis {
+    let cortex = cortex_aus_kontext(vault, kontext);
+    gemerkt_schichten(vault, cortex.as_deref())
+}
+
+fn abschnitt_kuerzen(kopf: &str, regeln: &[&str], budget: usize) -> String {
+    if regeln.is_empty() || budget < kopf.chars().count() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut zeichen = kopf.chars().count();
+    for regel in regeln {
+        let zeile = format!("\n- {regel}");
+        let n = zeile.chars().count();
+        if zeichen + n > budget {
+            break;
+        }
+        if out.is_empty() {
+            out.push_str(kopf);
+        }
+        out.push_str(&zeile);
+        zeichen += n;
+    }
+    out
 }
 
 /// The skills of a turn, in the order asked for. An unknown name is simply not there.
@@ -543,38 +631,60 @@ pub fn system_text_schichten(
         }
         // LV2003: legacy Layer-2 vault rules that contradict hard G1 rules are filtered out
         // before entering the prompt so old notes can never override HARTE REGELN.
-        let global: Vec<&str> = nutzer
-            .global
-            .iter()
-            .map(String::as_str)
-            .filter(|r| crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none())
-            .collect();
-        let cortex_regeln: Vec<&str> = nutzer
-            .cortex_regeln
-            .iter()
-            .map(String::as_str)
-            .filter(|r| crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none())
-            .collect();
-        if !global.is_empty() || !cortex_regeln.is_empty() {
-            t.push_str(GEMERKT);
-            if !global.is_empty() {
-                t.push_str("\n## Persönliche Regeln (global)");
-                for regel in &global {
-                    t.push_str(&format!("\n- {regel}"));
-                }
+        let mut global: Vec<&str> = Vec::new();
+        for r in
+            nutzer.global.iter().map(|s| s.trim()).filter(|r| {
+                !r.is_empty() && crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none()
+            })
+        {
+            if !global.iter().any(|v| v.eq_ignore_ascii_case(r)) {
+                global.push(r);
             }
-            if !cortex_regeln.is_empty() {
-                let titel = match nutzer.cortex.as_deref() {
-                    Some(c) => format!("Regeln für Cortex „{c}“"),
-                    None => "Regeln für diesen Cortex".to_string(),
-                };
-                if !global.is_empty() {
+        }
+        let mut cortex_regeln: Vec<&str> = Vec::new();
+        for r in
+            nutzer.cortex_regeln.iter().map(|s| s.trim()).filter(|r| {
+                !r.is_empty() && crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none()
+            })
+        {
+            if !global.iter().any(|v| v.eq_ignore_ascii_case(r))
+                && !cortex_regeln.iter().any(|v| v.eq_ignore_ascii_case(r))
+            {
+                cortex_regeln.push(r);
+            }
+        }
+        if !global.is_empty() || !cortex_regeln.is_empty() {
+            let kopf_len = GEMERKT.chars().count();
+            let rest = MAX_SCHICHT2_ZEICHEN.saturating_sub(kopf_len);
+            let cortex_kopf = match nutzer.cortex.as_deref() {
+                Some(c) => format!("\n## Regeln für Cortex „{c}“"),
+                None => "\n## Regeln für diesen Cortex".to_string(),
+            };
+            let global_kopf = "\n## Persönliche Regeln (global)";
+            let (global_budget, cortex_budget) = if !global.is_empty() && !cortex_regeln.is_empty()
+            {
+                let halb = rest.saturating_sub(1) / 2;
+                let g_voll = abschnitt_kuerzen(global_kopf, &global, rest)
+                    .chars()
+                    .count();
+                let c_voll = abschnitt_kuerzen(&cortex_kopf, &cortex_regeln, rest)
+                    .chars()
+                    .count();
+                let g_b = g_voll.min(halb + halb.saturating_sub(c_voll));
+                let c_b = rest.saturating_sub(1 + g_b);
+                (g_b, c_b)
+            } else {
+                (rest, rest)
+            };
+            let g_text = abschnitt_kuerzen(global_kopf, &global, global_budget);
+            let c_text = abschnitt_kuerzen(&cortex_kopf, &cortex_regeln, cortex_budget);
+            if !g_text.is_empty() || !c_text.is_empty() {
+                t.push_str(GEMERKT);
+                t.push_str(&g_text);
+                if !g_text.is_empty() && !c_text.is_empty() {
                     t.push('\n');
                 }
-                t.push_str(&format!("\n## {titel}"));
-                for regel in &cortex_regeln {
-                    t.push_str(&format!("\n- {regel}"));
-                }
+                t.push_str(&c_text);
             }
         }
     }
@@ -2033,5 +2143,85 @@ mod tests {
             HARTE_REGELN_CHECKLISTE.contains("direkt `zeige_tafel`"),
             "{HARTE_REGELN_CHECKLISTE}"
         );
+    }
+
+    #[test]
+    fn cortex_aus_kontext_and_gemerkt_fuer_kontext_dedup_and_cap_layer2() {
+        let d = tempfile::tempdir().unwrap();
+        let v = crate::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-10T12:00:00+01:00").unwrap();
+        let fach = crate::Id::new();
+        let ordner = v.root().join(format!("faecher/{fach}-optik"));
+        std::fs::create_dir_all(&ordner).unwrap();
+        std::fs::write(
+            ordner.join("fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: Optik\ncortex: 19-Optik\n---\n"),
+        )
+        .unwrap();
+
+        crate::gefuehrt::erfahrungen::anlegen(
+            &v,
+            crate::Id::new(),
+            "Kurz und klar antworten.",
+            "Nutzer: besser",
+            None,
+            jetzt,
+        )
+        .unwrap();
+        // Same rule in Cortex must be deduplicated against global.
+        crate::lehrhinweise::regel_speichern(
+            &v,
+            "19-Optik",
+            "kurz und klar antworten.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap();
+        crate::lehrhinweise::regel_speichern(
+            &v,
+            "19-Optik",
+            "Erst ein Strahlendiagramm zeigen.",
+            Some("chat"),
+            jetzt,
+        )
+        .unwrap();
+
+        let kontext = format!("Ansicht: tutor\nOffenes Fach: Optik ({fach})\n");
+        assert_eq!(
+            cortex_aus_kontext(&v, &kontext).as_deref(),
+            Some("19-Optik")
+        );
+        let n = gemerkt_fuer_kontext(&v, &kontext);
+        assert_eq!(n.cortex.as_deref(), Some("19-Optik"));
+        assert_eq!(n.global, vec!["Kurz und klar antworten."]);
+        assert_eq!(n.cortex_regeln, vec!["Erst ein Strahlendiagramm zeigen."]);
+
+        // Hard character cap keeps Layer 2 bounded even with many long rules.
+        let viele = NutzerGedaechtnis {
+            global: (0..20)
+                .map(|i| format!("Globale Regel {i}: {}", "a".repeat(160)))
+                .collect(),
+            cortex: Some("19-Optik".into()),
+            cortex_regeln: (0..20)
+                .map(|i| format!("Cortex Regel {i}: {}", "b".repeat(160)))
+                .collect(),
+        };
+        let prompt = system_text_schichten(&waehle(FREI), "", &viele);
+        let start = prompt
+            .find(GEMERKT)
+            .expect("Layer 2 section must be present");
+        let rest = &prompt[start..];
+        let ende = rest[GEMERKT.len()..]
+            .find("\n\n# ")
+            .map_or(rest.len(), |i| GEMERKT.len() + i);
+        let schicht2 = &rest[..ende];
+        assert!(
+            schicht2.chars().count() <= MAX_SCHICHT2_ZEICHEN,
+            "Layer 2 exceeded cap: {}",
+            schicht2.chars().count()
+        );
+        assert!(schicht2.contains("## Persönliche Regeln (global)"));
+        assert!(schicht2.contains("## Regeln für Cortex „19-Optik“"));
     }
 }
