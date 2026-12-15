@@ -889,6 +889,10 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("brett_block"));
+        assert!(
+            system.contains("Füllfloskeln") && system.contains("Ja, stimmt"),
+            "live tutor systemInstruction must include anti-filler rule"
+        );
         assert_eq!(verlauf["clientContent"]["turnComplete"], false);
         assert_eq!(
             verlauf["clientContent"]["turns"][0]["parts"][0]["text"],
