@@ -21,7 +21,6 @@ const m = vi.hoisted(() => ({
   blattWhiteboard: vi.fn(),
   halteBrett: vi.fn(),
   starteBrett: vi.fn(),
-  ladeAbspiel: vi.fn(),
   abKachel: vi.fn(),
   setze: vi.fn(),
   zustand: vi.fn(),
@@ -32,7 +31,6 @@ vi.mock("../brett/api", () => ({ whiteboardsListe: m.whiteboardsListe, whiteboar
 vi.mock("../brett/lektion", () => ({
   abKachel: m.abKachel,
   halteBrett: m.halteBrett,
-  ladeAbspiel: m.ladeAbspiel,
   lektionApi: { stand: m.stand },
   lektionFenster: { oeffne: m.oeffne },
   plan: { lies: m.lies },

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { alleBlaetter, type Blatt } from "../api";
 import { fristWort } from "../ansichten/blatt-darstellung";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
-import { abKachel, halteBrett, ladeAbspiel, lektionApi, lektionFenster, plan, planWeiter, starteBrett } from "../brett/lektion";
+import { abKachel, halteBrett, lektionApi, lektionFenster, plan, planWeiter, starteBrett } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { uebungApi } from "../brett/uebung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
@@ -53,7 +53,7 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
 }
 
 /** Opens a board on the page Tutor as it was left: lesson/exercise boards open in StrukturArbeitsflaeche, free boards in BrettFenster. */
-export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie" | "abschnitte" | "abspiel_bis"> | null) {
+export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null) {
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== id) halteBrett(vorher);
   if (typeof starteBrett === "function") starteBrett(id);
@@ -67,9 +67,6 @@ export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "a
       : typeof plan.stand === "function"
         ? plan.stand(s.id)
         : await lektionApi.stand(s.id).catch(() => null);
-  if (p?.abschnitte && typeof ladeAbspiel === "function") {
-    await ladeAbspiel(s.id, p.abschnitte, p.schritte?.length ?? 0, p.abspiel_bis).catch(() => false);
-  }
   if (!oeffneStrukturFuerPlan(s.id, s.titel, p, s.cortex ?? null)) {
     strukturBus.schliesse();
   }

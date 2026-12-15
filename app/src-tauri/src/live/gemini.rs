@@ -514,8 +514,7 @@ fn live_kontext(
                 kisten: Default::default(),
             })
         });
-    let id = brett.as_ref().map(|b| b.id.clone());
-    let mut text = frage_kontext(
+    frage_kontext(
         vault,
         &FreiKontext {
             ansicht: view.ansicht,
@@ -524,17 +523,7 @@ fn live_kontext(
             ..Default::default()
         },
         jetzt,
-    );
-    // Only a board the tutor may read, as `frage_kontext` names it (avoid duplicating `stand_zeile`
-    // when `frage_kontext` already appended it for the same board).
-    if !text.contains("Laufende Lektion auf diesem Brett,") {
-        if let Some(id) = id.filter(|b| lern_core::bretter::fuer_tutor(vault, b).is_ok()) {
-            if let Ok(Some(z)) = lern_core::bretter::plan::stand_zeile(vault, &id) {
-                text.push_str(&z);
-            }
-        }
-    }
-    text
+    )
 }
 
 /// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
