@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gefuellt } from "../../design/steckplatz";
-import { Modellwahl, modellwahlApi, type FreiWahl } from "./modellwahl.platz";
+import { LektionModellwahl, Modellwahl, modellwahlApi, type FreiWahl, type LektionModell } from "./modellwahl.platz";
 import { freiSteuerung } from "./steuerung";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +24,7 @@ describe("model choice in the gear", () => {
   let root: Root;
   let box: HTMLDivElement;
   beforeEach(() => {
+    localStorage.clear();
     box = document.createElement("div");
     document.body.append(box);
     root = createRoot(box);
@@ -99,5 +100,116 @@ describe("model choice in the gear", () => {
     expect(vorbereiten().value).toBe("");
     expect(stufe().disabled).toBe(true);
     expect(stufeVorbereiten().disabled).toBe(true);
+  });
+});
+
+describe("LektionModellwahl remembered preparation model (UI2017)", () => {
+  let root: Root;
+  let box: HTMLDivElement;
+
+  beforeEach(() => {
+    localStorage.clear();
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+    vi.spyOn(freiSteuerung, "lade").mockResolvedValue();
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    box.remove();
+    vi.restoreAllMocks();
+  });
+
+  function Wirt({ onLetzte }: { onLetzte?: (m: LektionModell | null) => void }) {
+    const [wert, setWert] = useState<LektionModell | null>(null);
+    return (
+      <LektionModellwahl
+        wert={wert}
+        onWahl={(m) => {
+          setWert(m);
+          onLetzte?.(m);
+        }}
+      />
+    );
+  }
+
+  const feld = (name: string) => box.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+  const waehle = async (s: HTMLSelectElement, wert: string) => {
+    await act(async () => {
+      s.value = wert;
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+
+  it("remembers the chosen preparation model and effort across dialog reopenings", async () => {
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue(WAHL);
+    let letzte: LektionModell | null = null;
+    await act(async () => root.render(<Wirt onLetzte={(m) => (letzte = m)} />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
+    expect(feld("Denkstufe für diese Lektion").value).toBe("high");
+
+    await waehle(feld("Modell für diese Lektion"), `${GEMINI.verbindung}\n${GEMINI.modell}`);
+    await waehle(feld("Denkstufe für diese Lektion"), "low");
+    expect(letzte).toEqual({ verbindung: GEMINI.verbindung, modell: GEMINI.modell, aufwand: "low" });
+
+    // Reopen dialog (unmount and remount fresh): remembered model and effort are pre-selected.
+    act(() => root.unmount());
+    root = createRoot(box);
+    letzte = null;
+    await act(async () => root.render(<Wirt onLetzte={(m) => (letzte = m)} />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${GEMINI.verbindung}\n${GEMINI.modell}`);
+    expect(feld("Denkstufe für diese Lektion").value).toBe("low");
+    expect(letzte).toEqual({ verbindung: GEMINI.verbindung, modell: GEMINI.modell, aufwand: "low" });
+  });
+
+  it("falls back to the gear default when the remembered model is no longer available", async () => {
+    vi.spyOn(modellwahlApi, "lies")
+      .mockResolvedValueOnce(WAHL)
+      .mockResolvedValueOnce({ ...WAHL, modelle: [OPUS_ABO, SONNET_ABO] });
+    await act(async () => root.render(<Wirt />));
+    await waehle(feld("Modell für diese Lektion"), `${GEMINI.verbindung}\n${GEMINI.modell}`);
+
+    act(() => root.unmount());
+    root = createRoot(box);
+    await act(async () => root.render(<Wirt />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
+    expect(feld("Denkstufe für diese Lektion").value).toBe("high");
+  });
+
+  it("falls back to default effort if the remembered effort is not available, and ignores corrupt storage", async () => {
+    localStorage.setItem(
+      "lern.lektion.vorbereitungsmodell",
+      JSON.stringify({ verbindung: SONNET_ABO.verbindung, modell: SONNET_ABO.modell, aufwand: "ultra" }),
+    );
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue(WAHL);
+    await act(async () => root.render(<Wirt />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
+    expect(feld("Denkstufe für diese Lektion").value).toBe("high");
+
+    act(() => root.unmount());
+    root = createRoot(box);
+    localStorage.setItem("lern.lektion.vorbereitungsmodell", "{kaputt");
+    await act(async () => root.render(<Wirt />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
+  });
+
+  it("updates the remembered model when changed in Settings (Modellwahl)", async () => {
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue(WAHL);
+    vi.spyOn(modellwahlApi, "setzeVorbereiten").mockResolvedValue();
+    await act(async () => root.render(<Wirt />));
+    await waehle(feld("Modell für diese Lektion"), `${GEMINI.verbindung}\n${GEMINI.modell}`);
+
+    // Now user changes preparation model in Settings to Sonnet.
+    act(() => root.unmount());
+    root = createRoot(box);
+    await act(async () => root.render(<Modellwahl />));
+    await waehle(feld("Modell für die Vorbereitung"), `${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
+
+    // Reopening LektionModellwahl with updated gear default uses Sonnet (override was cleared).
+    act(() => root.unmount());
+    root = createRoot(box);
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue({ ...WAHL, vorbereiten: SONNET_ABO });
+    await act(async () => root.render(<Wirt />));
+    expect(feld("Modell für diese Lektion").value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
   });
 });

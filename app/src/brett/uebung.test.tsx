@@ -76,6 +76,7 @@ const uebungStand = (bei: boolean, fertig = false, selbst = true): PlanStand => 
 let ziel: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  localStorage.clear();
   ruf.mockReset();
   befehle = { tutor_frei_stand: () => freiStand(), verbindungen_einrichten: () => undefined, wb_verlauf: () => [] };
   ruf.mockImplementation(async (cmd: string, args?: unknown) => {

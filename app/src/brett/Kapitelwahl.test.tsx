@@ -193,6 +193,51 @@ it("QE1: the preview starts on the first ticked page and flips", async () => {
   expect(oeffnen).toHaveBeenCalledWith("T3/Skript.pdf");
 });
 
+it("UI2017: preview can be enlarged into a dialog, flips pages at larger width, and syncs back on close", async () => {
+  const gezeichnet: Array<{ seite: number; breite: number }> = [];
+  const oeffnen = vi.fn(async () => ({
+    seiten: 6,
+    zeichne: async (s: number, _c: HTMLCanvasElement, breite: number) => void gezeichnet.push({ seite: s, breite }),
+    stuecke: async () => [],
+    schliesse: () => {},
+  }));
+  const wahl: KapitelWahl = { haken: [2], titel: ["Kapitel 2"], von: "", bis: "", bereiche: [{ von: 4, bis: 5 }] };
+  await act(async () =>
+    root.render(<Kapitelwahl datei="D" wahl={wahl} onWahl={() => {}} laden={async () => G} oeffnen={oeffnen} />),
+  );
+  expect(gezeichnet).toEqual([{ seite: 4, breite: 220 }]);
+
+  // Open enlarged preview via the zoom button.
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau vergrößern"]')!.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vorschau Seite 4 von 6"]');
+  expect(dialog).not.toBeNull();
+  expect(gezeichnet[gezeichnet.length - 1].seite).toBe(4);
+  expect(gezeichnet[gezeichnet.length - 1].breite).toBeGreaterThan(220);
+
+  // Flip to the next page inside the enlarged preview.
+  await act(async () => dialog!.querySelector<HTMLButtonElement>('[aria-label="Seite vor"]')!.click());
+  expect(document.querySelector('[role="dialog"][aria-label="Vorschau Seite 5 von 6"]')).not.toBeNull();
+  expect(gezeichnet[gezeichnet.length - 1].seite).toBe(5);
+  expect(gezeichnet[gezeichnet.length - 1].breite).toBeGreaterThan(220);
+
+  // Close the enlarged preview: small preview shows page 5 and redraws at 220.
+  await act(async () => dialog!.querySelector<HTMLButtonElement>('[aria-label="Vorschau schließen"]')!.click());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.textContent).toContain("Seite 5 von 6");
+  expect(gezeichnet[gezeichnet.length - 1]).toEqual({ seite: 5, breite: 220 });
+
+  // Clicking the small preview image itself also opens the enlarged preview; Escape closes it.
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau Seite 5 vergrößern"]')!.click());
+  expect(document.querySelector('[role="dialog"][aria-label="Vorschau Seite 5 von 6"]')).not.toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  // Still only opened the PDF once across all zoom toggles and page flips.
+  expect(oeffnen).toHaveBeenCalledTimes(1);
+});
+
 it("QE2: without any outline a click lets the model read it, a failure shows its words", async () => {
   const leer: LektionGliederung = { quelle: "a.pdf", herkunft: "keine", seiten: 6, kapitel: [] };
   const erkennen = vi

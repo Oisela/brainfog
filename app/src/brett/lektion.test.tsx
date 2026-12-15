@@ -95,6 +95,7 @@ const planStand = (ablauf = "lektion", fertig = false): PlanStand => ({
 });
 
 beforeEach(() => {
+  localStorage.clear();
   ruf.mockReset();
   befehle = {
     tutor_frei_stand: () => freiStand(),
