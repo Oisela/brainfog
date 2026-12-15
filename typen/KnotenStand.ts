@@ -15,7 +15,7 @@ staerke: number, koennen: Koennen,
 vertrauen: number, gewissheit: Gewissheit, 
 /**
  * `w̄ = Z / M`, how well it went when it was checked, 0 to 1 (0 without evidence). Time does
- * not lower it, only new evidence changes it: `staerke = vertrauen · stand`.
+ * not lower it, only new evidence changes it.
  */
 stand: number, 
 /**

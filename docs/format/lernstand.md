@@ -17,14 +17,14 @@ Wie sicher der Lernende eine Aussage oder Verbindung hält.
 Jedes Ereignis, das etwas über einen Knoten sagt, wird ein **Beleg** mit einem Wert `w` (0 bis 1: wie gut es lief) und einem Gewicht `g` (wie direkt es diesen Knoten betrifft). Belege eines Kalendertags (im Versatz des Ereignisses) werden zusammengezogen: Der Wert ist ihr nach `g` gewichtetes Mittel, das Gewicht das größte `g` des Tags. Für die Tage `d`, die nicht nach `heute` liegen, gilt dann:
 
 ```
-w̄ = Σ a·g·w / Σ a·g        a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)
-V = (M₀ / (1 + M₀)) · R    M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(heute)
-S = V · w̄
+w̄ = Σ a·g·w / Σ a·g               a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)
+S = (M₀ / (1 + M₀)) · R · w̄        M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(heute)
+V = (M₀ / (1 + M₀)) · R_geprueft   R_geprueft = Abrufbarkeit derselben Tage mit Note Good
 ```
 
 - **Mittelwert `w̄`:** Die Reihenfolge der Logs spielt keine Rolle, ein Sync zweier Geräte ändert nichts außer durch neue Belege.
-- **Die 1 im Nenner von `V` ist Vorsicht:** Ein sauberer Beleg ergibt 0,5, drei Tage ergeben 0,75. Zehn Antworten an einem Abend sind ein Tag.
-- **`S_fsrs` und `R` sind das Vergessen nach FSRS-6 (ab 0.8.39, FL4b):** Für jeden Knoten wird aus seinen Tagen (bei vorhandenen echten Belegen mit `g` ab 0,5 nur aus diesen, sonst aus allen) ein `fsrs::Stand` nachgespielt (Tageswert `w` ab 0,7 = Good, ab 0,55 = Hard, darunter = Again) — dieselbe Potenzgesetz-Kurve wie Themen, Aufgaben und Karten. Verteiltes Üben baut höhere Stabilität auf und hält länger; ein einzelner alter Fehlversuch verblasst binnen weniger Wochen.
+- **Die 1 im Nenner ist Vorsicht:** Ein sauberer Beleg ergibt 0,5, drei Tage ergeben 0,75. Zehn Antworten an einem Abend sind ein Tag.
+- **`S_fsrs` und `R` sind das Vergessen nach FSRS-6 (ab 0.8.39, FL4b):** Für jeden Knoten wird aus seinen Tagen (bei vorhandenen echten Belegen mit `g` ab 0,5 nur aus diesen, sonst aus allen) ein `fsrs::Stand` nachgespielt (Tageswert `w` ab 0,7 = Good, ab 0,55 = Hard, darunter = Again) — dieselbe Potenzgesetz-Kurve wie Themen, Aufgaben und Karten. Verteiltes Üben baut höhere Stabilität auf und hält länger; ein einzelner alter Fehlversuch verblasst binnen weniger Wochen. Für das Vertrauen `V` werden dieselben Prüftage mit fester Note Good nachgespielt (`R_geprueft`), damit das Urteil „schlecht“ nicht schon am nächsten Tag zu „unsicher“ zerfällt, sondern über Wochen `belegt` bleibt.
 
 | Können | Stärke | Bedeutet |
 |---|---|---|
@@ -33,13 +33,13 @@ S = V · w̄
 | `sitzt` | ab 0,7 | mehrere Tage ohne Hilfe. Mit Stufe C allein nie erreichbar, denn dort steht die Erklärung da |
 
 ### Vertrauen
-Wie viel hinter einer Stärke steht. Die Stärke allein unterscheidet „unbekannt“ nicht von „schlecht“: Beides ist unter 0,2. Das Vertrauen ist der Anteil des Nenners von `S`, der aus Belegen statt aus Vorsicht besteht:
+Wie viel hinter einer Stärke steht. Die Stärke allein unterscheidet „unbekannt“ nicht von „schlecht“: Beides ist unter 0,2. Das Vertrauen misst, wie viele frische Prüftage hinter dem Urteil stehen — unabhängig davon, ob die Antworten richtig oder falsch waren:
 
 ```
-V = (M₀ / (1 + M₀)) · R      M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(heute)
+V = (M₀ / (1 + M₀)) · R_geprueft      M₀ = Σ g,  R_geprueft = Abrufbarkeit der Prüftage (Good)
 ```
 
-Damit gilt `S = V · w̄`, mit `w̄ = Σ a·g·w / M` dem Mittel der Werte und `M = Σ a·g` (`a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)`). Weil `R` mit dem Alter sinkt, fällt `V` mit der Zeit seit dem letzten Beleg nach derselben FSRS-6-Kurve wie Themen, Aufgaben und Karten, auch wenn sonst nichts passiert. `M` ist dieselbe Menge, die die [Steuerung](steuerung.md) als „Σ a·G“ zählt; beide lesen sie aus einer Funktion (`evidenz`).
+Für saubere Antworten gilt `R_geprueft = R` und damit `S = V · w̄`; für falsche Antworten bleibt `V` über Wochen `belegt`, während `S` und `M = Σ a·g` (`a = fsrs::abrufbarkeit(Alter in Tagen, S_fsrs)`) dem echten FSRS-6-Stand folgen. Weil `R_geprueft` mit dem Alter sinkt, fällt `V` mit der Zeit seit dem letzten Beleg nach derselben FSRS-6-Kurve wie Themen, Aufgaben und Karten, auch wenn sonst nichts passiert. `M` ist dieselbe Menge, die die [Steuerung](steuerung.md) als „Σ a·G“ zählt; beide lesen sie aus einer Funktion (`evidenz`).
 
 | Gewissheit | Vertrauen | Bedeutet |
 |---|---|---|

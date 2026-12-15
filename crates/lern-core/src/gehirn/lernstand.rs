@@ -225,7 +225,7 @@ pub struct KnotenStand {
     pub vertrauen: f64,
     pub gewissheit: Gewissheit,
     /// `w̄ = Z / M`, how well it went when it was checked, 0 to 1 (0 without evidence). Time does
-    /// not lower it, only new evidence changes it: `staerke = vertrauen · stand`.
+    /// not lower it, only new evidence changes it.
     pub stand: f64,
     /// It has a day of real evidence (`g` ≥ 0.5), not only reading. For [`super::handlung`].
     #[serde(skip)]
@@ -1568,10 +1568,14 @@ fn tag_note(wert: f64) -> u8 {
     }
 }
 
-/// Replays the FSRS-6 memory state of a node (or topic evidence) up to `heute`.
-/// Real evidence (`gewicht >= ECHTER_BELEG_AB`) drives the memory state when present, so merely
+/// Replays an FSRS-6 state over the node's days up to `heute` using `note_fuer` for each day's
+/// grade. Real evidence (`gewicht >= ECHTER_BELEG_AB`) drives the replay when present, so merely
 /// reading a step cannot reset a proven node's stability; indirect-only nodes replay all days.
-pub(crate) fn fsrs_stand(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> Option<fsrs::Stand> {
+fn fsrs_stand_mit(
+    tage: &BTreeMap<NaiveDate, Tag>,
+    heute: NaiveDate,
+    note_fuer: impl Fn(&Tag) -> u8,
+) -> Option<fsrs::Stand> {
     let hat_echt = tage
         .range(..=heute)
         .any(|(_, d)| d.gewicht >= super::handlung::ECHTER_BELEG_AB);
@@ -1580,7 +1584,7 @@ pub(crate) fn fsrs_stand(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> O
         if hat_echt && d.gewicht < super::handlung::ECHTER_BELEG_AB {
             continue;
         }
-        let note = tag_note(d.wert());
+        let note = note_fuer(d);
         stand = Some(match stand {
             Some(s) => s.weiter(t, note),
             None => fsrs::Stand::neu(t, note),
@@ -1589,9 +1593,19 @@ pub(crate) fn fsrs_stand(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> O
     stand
 }
 
+/// Replays the FSRS-6 memory state of a node (or topic evidence) up to `heute`.
+pub(crate) fn fsrs_stand(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> Option<fsrs::Stand> {
+    fsrs_stand_mit(tage, heute, |d| tag_note(d.wert()))
+}
+
+fn vorsicht_anteil(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
+    let menge_roh: f64 = tage.range(..=heute).map(|(_, d)| d.gewicht).sum();
+    menge_roh / (VORSICHT + menge_roh)
+}
+
 /// `(Σ a·g·w, Σ a·g)` as of the day `heute`, later days not yet counted.
 /// Each day's weight fades with `fsrs::abrufbarkeit(age, S)` using the replayed FSRS-6 stability
-/// `S`; strength, confidence and the steering (`crate::steuerung`) all read from this FSRS state.
+/// `S`; strength and the steering (`crate::steuerung`) read from this FSRS state.
 pub(crate) fn evidenz(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> (f64, f64) {
     let Some(stand) = fsrs_stand(tage, heute) else {
         return (0.0, 0.0);
@@ -1607,10 +1621,14 @@ pub(crate) fn evidenz(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> (f64
     (zaehler, menge)
 }
 
-/// Strength `S = V · w̄` as of the day `heute`. Later days do not count yet.
+/// Strength `S = (M₀ / (1 + M₀)) · R · w̄` as of the day `heute`, with `R` from the node's real
+/// FSRS-6 memory state. Later days do not count yet.
 pub(crate) fn staerke(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
+    let Some(stand) = fsrs_stand(tage, heute) else {
+        return 0.0;
+    };
     let (w, _) = mittel(tage, heute);
-    vertrauen(tage, heute) * w
+    vorsicht_anteil(tage, heute) * stand.abrufbarkeit(heute) * w
 }
 
 /// `(w̄, M)`: the mean value `Z / M` (0 without evidence) and how much stands behind it. The
@@ -1636,15 +1654,14 @@ fn gekippt(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> bool {
         && mittel(tage, heute).0 < super::handlung::STAND_TIEF_UNTER
 }
 
-/// `V = (M₀ / (1 + M₀)) · R` with `M₀ = Σ g` (caution against few days) and `R` the replayed
-/// FSRS-6 retrievability on `heute`. So `S = V · w̄`, and a low `S` with a high `V` is "bad",
-/// with a low `V` "unknown".
+/// `V = (M₀ / (1 + M₀)) · R_geprueft` with `M₀ = Σ g` (caution against few days) and `R_geprueft`
+/// replayed with `GOOD` per checked day. Wrong answers must not collapse confidence in the
+/// judgement "bad": a low `S` with a high `V` stays "bad" (`belegt`), not "unknown".
 pub(crate) fn vertrauen(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
-    let Some(stand) = fsrs_stand(tage, heute) else {
+    let Some(stand) = fsrs_stand_mit(tage, heute, |_| fsrs::GOOD) else {
         return 0.0;
     };
-    let menge_roh: f64 = tage.range(..=heute).map(|(_, d)| d.gewicht).sum();
-    (menge_roh / (VORSICHT + menge_roh)) * stand.abrufbarkeit(heute)
+    vorsicht_anteil(tage, heute) * stand.abrufbarkeit(heute)
 }
 
 /// Numbers end up in JSON and in tests: three places are plenty and keep the output stable.

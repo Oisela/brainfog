@@ -247,9 +247,10 @@ fn node_fading_matches_fsrs_curve_at_0_30_45_and_90_days() {
             "tag {alter}"
         );
 
-        // Partial value (0.6 -> HARD): confidence follows FSRS for HARD, strength scales by w.
-        let erwartet_teil_v = 0.5 * r_hard;
-        let erwartet_teil_s = erwartet_teil_v * 0.6;
+        // Partial value (0.6 -> HARD): strength follows FSRS for HARD, confidence fades with
+        // GOOD per checked day so weak/partial answers keep observation confidence.
+        let erwartet_teil_v = 0.5 * r_good;
+        let erwartet_teil_s = 0.5 * r_hard * 0.6;
         assert!(
             (staerke(&teilweise, heute) - erwartet_teil_s).abs() < 1e-12,
             "tag {alter}"
@@ -431,6 +432,35 @@ fn bad_and_unknown_differ_in_confidence_not_in_strength() {
     // A topic carries the mean: node 2 has nothing, so (0.75 + 0) / 2.
     let t = schlecht.thema(THEMA.parse().unwrap()).unwrap();
     nah(t.vertrauen, 0.375);
+
+    // 1 and 7 days later, three bad days stay "belegt" and trigger "ueben", not "unsicher"/
+    // "erklaeren" (and stay "ueben" in Schonfrist and off-exam).
+    for tag in [13, 19] {
+        let spaeter = stand(&falsch, tag);
+        let k = spaeter.knoten(kid(1)).unwrap();
+        assert_eq!(
+            k.gewissheit,
+            Gewissheit::Belegt,
+            "tag {tag}: v={}",
+            k.vertrauen
+        );
+        assert_eq!(k.koennen, Koennen::Kaum, "tag {tag}: s={}", k.staerke);
+        assert_eq!(
+            super::super::handlung::handlung(k, true, false, false),
+            super::super::handlung::Handlung::Ueben,
+            "tag {tag} relevant"
+        );
+        assert_eq!(
+            super::super::handlung::handlung(k, true, false, true),
+            super::super::handlung::Handlung::Ueben,
+            "tag {tag} schonfrist"
+        );
+        assert_eq!(
+            super::super::handlung::handlung(k, false, false, false),
+            super::super::handlung::Handlung::Ueben,
+            "tag {tag} off-exam"
+        );
+    }
 }
 
 #[test]
