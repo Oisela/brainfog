@@ -8,6 +8,7 @@ import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, holeAnhaenge, tau
 import { mitDebug, sammleDebug, type DebugInfo } from "./debug";
 import { feedbackTaste, kannSenden } from "./eingabe";
 import { leseFehler, mitKonsolenfehlern, vergissFehler } from "./konsole";
+import { baueKontextAbschnitt, mitKontext } from "./ringpuffer";
 import { sprachFeedback } from "./sprachFeedback";
 import { entwurfKontext, leseKontext, type FeedbackKontext } from "./kontext";
 import { MarkierEbene } from "./MarkierEbene";
@@ -44,12 +45,13 @@ export function bildText(mitStellen: boolean): string {
   return mitStellen ? "Screenshot mit den Stellen mitschicken" : "Screenshot dieser Ansicht mitschicken";
 }
 
-/** The text as stored: sentence (or the mark comments), console errors, then debug details. */
+/** The text as stored: sentence (or the mark comments), console errors, debug details, then context. */
 export function feedbackText(
   text: string,
   markierungen: readonly Markierung[],
   fehler: readonly string[],
   debug: Pick<DebugInfo, "zeilen"> | null,
+  kontextAbschnitt?: string | null,
 ): string {
   const kopf =
     text.trim() ||
@@ -58,7 +60,8 @@ export function feedbackText(
       .map((m) => `${m.nr}. ${m.text.trim()}`)
       .join("\n");
   const mitFehlern = mitKonsolenfehlern(kopf, fehler);
-  return debug ? mitDebug(mitFehlern, debug) : mitFehlern;
+  const mitInfos = debug ? mitDebug(mitFehlern, debug) : mitFehlern;
+  return kontextAbschnitt ? mitKontext(mitInfos, kontextAbschnitt) : mitInfos;
 }
 
 /** A sentence, at least one mark with a comment, or a picture (attached or screenshot; #1807). */
@@ -318,6 +321,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     };
     const fehlerListe = leseFehler();
     const info = debug.current ?? sammleDebug();
+    // Errors already go into ## Konsolenfehler above; omit them here to keep ## Kontext compact.
+    const kontextAbschnitt = baueKontextAbschnitt({ fehler: [] });
     const ort = {
       ...(kontext.current ?? leseKontext()),
       fenster: info.fenster,
@@ -349,7 +354,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
         }
         await feedbackSenden(
-          feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info),
+          feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info, kontextAbschnitt),
           entwurf.sperrt,
           ort,
           anhang,

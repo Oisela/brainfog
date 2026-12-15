@@ -10,6 +10,8 @@ import type {
   Wunsch,
   Zugart,
 } from "./api";
+import { meldeAppFehler } from "../../feedback/konsole";
+import { merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung } from "../typen";
 
 /** The core's message on the hard limit starts with this. */
@@ -120,6 +122,7 @@ export class GefuehrtSteuerung {
     try {
       this.setze({ stand: await this.api.stand() });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
     }
   }
@@ -141,6 +144,7 @@ export class GefuehrtSteuerung {
       }
       this.setze({ angebot: { wunsch, treffer } });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
     }
   }
@@ -180,6 +184,7 @@ export class GefuehrtSteuerung {
       this.setze({ ansicht, angebot: null, zeile: null, stopp: false });
       return true;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
       return false;
     }
@@ -249,6 +254,7 @@ export class GefuehrtSteuerung {
       this.setze({ ansicht: await this.api.aktion(id, aktion), zeile: null });
       return true;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
       return false;
     }
@@ -277,12 +283,19 @@ export class GefuehrtSteuerung {
         if (this.z.live !== null && dabei()) this.setze({ live: this.z.live + t });
       });
       if (!dabei()) return;
+      merkeTutorNachricht("tutor", antwort.text);
+      merkeTutorAufruf({
+        name: `gefuehrt:${art}`,
+        abgelehnt: antwort.abgelehnt,
+        modell: meldung?.gemeldet ?? meldung?.gewaehlt ?? ansicht.modell,
+      });
       const zeile = antwort.abgelehnt
         ? "Der Tutor hat das abgelehnt. Formuliere es anders oder frag noch einmal."
         : antwort.warnungen[0] ?? null;
       this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null, meldung: meldung ?? null });
     } catch (e) {
       if (!dabei()) return;
+      meldeAppFehler("tutor", e);
       const zeile = fehlerText(e);
       this.setze({ live: null, zeile, stopp: zeile.startsWith(BUDGET_STOPP) });
       // The input is in the log: the view shows it with the way to try again.
