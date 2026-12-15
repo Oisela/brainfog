@@ -5,6 +5,7 @@ import { Markdown } from "../markdown/Markdown";
 import { KettenZeichen } from "./KettenZeichen";
 import { aenderungLabel, aktuellerSchritt, ketteStore, schrittId, useKette } from "./uebung-kette";
 import type { Plaetze } from "../design/steckplatz";
+import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { KettenSchritt } from "../../../typen/KettenSchritt";
 import "./uebung-kette.css";
@@ -194,7 +195,12 @@ export function UebungKetteKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
         type="button"
         className="primaer"
         disabled={aus}
-        onClick={(e) => e.currentTarget.closest(".hans-leiste")?.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}
+        onClick={(e) => {
+          fokussiereTutorFeld({
+            wurzel: e.currentTarget.closest(".hans-leiste"),
+            hinweis: "Sprich oder schreib deinen Ansatz …",
+          });
+        }}
       >
         {schritt.art === "formel" ? "🎙 Sagen" : "🎙 Ansatz sagen"}
       </button>

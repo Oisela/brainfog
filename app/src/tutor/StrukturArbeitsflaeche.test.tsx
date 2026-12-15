@@ -21,6 +21,7 @@ import { Statusleiste } from "../layout/Statusleiste";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { BlattInhalt, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { seitenAlsJpeg } from "../brett/kacheln/loesungsblatt-pdf";
+import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "./anfrage";
 import { freiSteuerung } from "./frei/steuerung";
 import { HansKachelBuehne } from "./frei/HansKachelBuehne";
 import { hansKachelBus } from "./frei/hansKachelBus";
@@ -3277,6 +3278,100 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     const abschluss = host.querySelector('[data-testid="sf-feynman-abschluss"]');
     expect(abschluss).not.toBeNull();
     expect(abschluss?.textContent).toContain(auftrag);
+  });
+
+  it("Ansatz sagen öffnet eingeklappten Tutor, fokussiert frei-feld und zeigt Fallback-Hinweis wenn kein Feld erreichbar ist (#2246)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-2246",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "wb_verlauf") return [{ art: "wb_schritt", plan: "P-2246", schritt: 0, teil: 0 }];
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-2246",
+          titel: "Blatt 2246",
+          elemente: [{ art: "loesungsblatt", id: "K-2246", ziel: "LB-2246", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") {
+        return {
+          id: "LB-2246",
+          titel: "Aufgabe 1",
+          sprache: "de",
+          fassung: 1,
+          abschnitte: [
+            {
+              id: "s1",
+              art: "schritt",
+              aufgabe: "1",
+              titel: "Ansatz",
+              zeilen: [{ id: "z1", art: "formel", formel: "$F = m a$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+            },
+          ],
+        } satisfies Loesungsblatt;
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-2246", titel: "Blatt 2246" });
+    await brettPlan.lies("B-2246");
+    strukturBus.oeffne("uebung", { brettId: "B-2246", titel: "Blatt 2246", aufgabeIdx: 1 });
+
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const ansatzSagen = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Ansatz sagen")!;
+    expect(ansatzSagen).toBeTruthy();
+
+    // 1) Kein frei-feld im DOM -> Klick darf nicht still verpuffen, zeigt Fallback-Hinweis.
+    const oeffneSpy = vi.fn();
+    const weg1 = hoereTutorOeffnen(oeffneSpy);
+    try {
+      await act(async () => {
+        ansatzSagen.click();
+      });
+      expect(oeffneSpy).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-testid="ansatz-hinweis"]')?.textContent).toContain("Alt+T");
+    } finally {
+      weg1();
+    }
+
+    // 2) Tutor-Leiste öffnet erst beim Klick und stellt frei-feld bereit -> wird fokussiert, Hinweis verschwindet.
+    let feld: HTMLTextAreaElement | null = null;
+    const weg2 = hoereTutorOeffnen(() => {
+      if (!feld) {
+        feld = document.createElement("textarea");
+        feld.dataset.testid = "frei-feld";
+        host.append(feld);
+      }
+    });
+    try {
+      await act(async () => {
+        ansatzSagen.click();
+      });
+      expect(feld).not.toBeNull();
+      expect(document.activeElement).toBe(feld);
+      expect(host.querySelector('[data-testid="ansatz-hinweis"]')).toBeNull();
+    } finally {
+      weg2();
+      setzeTutorAnfragenZurueck();
+    }
   });
 });
 
