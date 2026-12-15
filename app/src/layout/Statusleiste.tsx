@@ -545,6 +545,9 @@ function Aufnahme() {
       <button type="button" className="kopf-aufnahme-stopp" onClick={() => void sprachFeedback.stoppe()}>
         Stopp
       </button>
+      <button type="button" className="kopf-aufnahme-stopp" onClick={() => sprachFeedback.marke()}>
+        Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+⇧+M</kbd>
+      </button>
     </span>
   );
 }

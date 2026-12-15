@@ -1,13 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { aktionFuer, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
+import { aktionFuer, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
 
 function taste(key: string, mods: Partial<Taste> = {}): Taste {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods };
 }
 
 describe("aktionFuer", () => {
+  it("recognizes Alt+Shift+M as the voice-feedback mark shortcut without conflicting with Alt+M or Ctrl+Shift+M", () => {
+    expect(istMarkeTaste(taste("M", { altKey: true, shiftKey: true }))).toBe(true);
+    expect(istMarkeTaste(taste("m", { altKey: true, shiftKey: true }))).toBe(true);
+    expect(istMarkeTaste({ ...taste("Â", { altKey: true, shiftKey: true }), code: "KeyM" })).toBe(true);
+    expect(istMarkeTaste(taste("m", { altKey: true }))).toBe(false);
+    expect(istMarkeTaste(taste("M", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(istMarkeTaste(taste("M", { altKey: true, shiftKey: true, ctrlKey: true }))).toBe(false);
+    expect(istMarkeTaste(taste("m"))).toBe(false);
+  });
   it("recognizes Alt+T as the tutor shortcut", () => {
     expect(istTutorTaste(taste("t", { altKey: true }))).toBe(true);
     expect(istTutorTaste(taste("T", { altKey: true }))).toBe(true);
