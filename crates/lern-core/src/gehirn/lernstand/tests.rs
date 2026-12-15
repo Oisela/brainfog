@@ -1799,3 +1799,53 @@ fn a_follow_up_after_the_exam_counts_as_new_evidence_for_the_same_nodes() {
     e2.push(nach("super", "2026-10-10T13:01:00+01:00"));
     nah(s(&mit_probe(std::slice::from_ref(&p), &e2), 3), vorher);
 }
+
+#[test]
+fn partial_credit_for_hint_ladder_line_origins_covers_all_four_stages() {
+    assert_eq!(wb_zeilen_herkunft_wert("angesagt"), Some((true, 1.0)));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:1"), Some((false, 0.7)));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:2"), Some((false, 0.7)));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:3"), Some((false, 0.4)));
+    assert_eq!(wb_zeilen_herkunft_wert("hilfe:4"), Some((false, 0.0)));
+    assert_eq!(wb_zeilen_herkunft_wert("zeitdruck"), Some((false, 0.0)));
+    assert_eq!(wb_zeilen_herkunft_wert("vorbereitet"), None);
+    assert_eq!(wb_zeilen_herkunft_wert("tutor_hinweis"), None);
+
+    let zeile = |herkunft: &str| {
+        let e = [
+            wb(
+                10,
+                json!({"art": "wb_plan", "plan": PLAN1, "ablauf": "uebung", "thema": THEMA, "schritte": [{"titel": "A1"}]}),
+            ),
+            wb(
+                10,
+                json!({
+                    "art": "wb_blatt_geaendert",
+                    "plan": PLAN1,
+                    "tat": "angehaengt",
+                    "herkunft": herkunft,
+                    "t": "2026-10-10T12:05:00+01:00"
+                }),
+            ),
+        ];
+        stand(&e, 10)
+    };
+
+    let s_selbst = s(&zeile("angesagt"), 1);
+    let s_skript = s(&zeile("hilfe:1"), 1);
+    let s_theorie = s(&zeile("hilfe:2"), 1);
+    let s_leitfrage = s(&zeile("hilfe:3"), 1);
+    let s_vorgegeben = s(&zeile("hilfe:4"), 1);
+    let s_vorbereitet = s(&zeile("vorbereitet"), 1);
+
+    assert!(s_selbst > s_skript, "{s_selbst} > {s_skript}");
+    nah(s_skript, s_theorie);
+    assert!(s_skript > s_leitfrage, "{s_skript} > {s_leitfrage}");
+    assert!(s_leitfrage > s_vorgegeben, "{s_leitfrage} > {s_vorgegeben}");
+    nah(s_vorgegeben, 0.0);
+    // Prepared lines are not learner evidence, so confidence stays zero.
+    nah(s_vorbereitet, 0.0);
+    let k1: Id = id(1).parse().unwrap();
+    assert_eq!(zeile("vorbereitet").knoten(k1).unwrap().belege, 0);
+    assert_eq!(zeile("hilfe:4").knoten(k1).unwrap().belege, 1);
+}

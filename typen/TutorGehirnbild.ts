@@ -23,6 +23,14 @@ fehlt: Array<TutorKnotenZeile>,
  */
 voraussetzungen: Array<TutorKnotenZeile>, hakt: Array<TutorHaken>, 
 /**
+ * Suspected root-cause premise (1-2 hops back via `folgt_aus`) on repeated understanding gaps.
+ */
+wurzelluecke?: TutorKnotenZeile, 
+/**
+ * Compact recent experimentation deltas from the live stage (`buehne::zustand_frisch`).
+ */
+buehne_deltas?: Array<string>, 
+/**
  * Errors that keep coming back, with the advice that fits.
  */
 muster: Array<string>, uebungen: Array<TutorUebungZeile>, 

@@ -82,6 +82,10 @@ const WERT_SCHWER: f64 = 0.6;
 const WERT_NOCHMAL: f64 = 0.2;
 /// Whiteboard approach or exercise part solved only after help stage 2 or higher.
 const WERT_WB_HILFE_HOCH: f64 = 0.4;
+/// Partial credit for solution-sheet lines (`wb_blatt_geaendert`) by hint-ladder origin.
+const WERT_WB_ZEILE_SKRIPT: f64 = 0.7;
+const WERT_WB_ZEILE_LEITFRAGE: f64 = 0.4;
+const WERT_WB_ZEILE_VORGEGEBEN: f64 = 0.0;
 
 /// FSRS grades 1 to 4. "Again" says nothing was there; "hard" is a recall that took effort.
 const WERT_KARTE: [f64; 4] = [0.0, 0.6, 0.9, 1.0];
@@ -1305,6 +1309,27 @@ impl<'a> Zuordnung<'a> {
                         ziele,
                     });
                 }
+                Some("wb_blatt_geaendert") => {
+                    let (Some(tag), Some(herkunft)) = (tag(e), text(e, "herkunft")) else {
+                        continue;
+                    };
+                    let Some((_, wert)) = wb_zeilen_herkunft_wert(herkunft) else {
+                        continue;
+                    };
+                    let ziele = ziele_fuer(ctx.thema(e));
+                    if ziele.is_empty() {
+                        continue;
+                    }
+                    out.push(Vorfall {
+                        gruppe: wb_gruppe(e, "zeile", i),
+                        tag,
+                        art: BelegArt::Aufgabe,
+                        titel: format!("{}: Lösungszeile", ctx.titel(e)),
+                        wert,
+                        gewicht: 1.0,
+                        ziele,
+                    });
+                }
                 Some("wb_frage_bewertet") => {
                     let (Some(tag), Some(frage)) = (tag(e), text(e, "frage")) else {
                         continue;
@@ -1988,6 +2013,13 @@ pub(crate) fn allein_zeiten(
                     }
                 }
             }
+            Some("wb_blatt_geaendert") => {
+                if let (Some(ts), Some(herkunft)) = (zeit_von(e), text(e, "herkunft")) {
+                    if wb_zeilen_herkunft_wert(herkunft).is_some_and(|(allein, _)| allein) {
+                        out.push(ts);
+                    }
+                }
+            }
             Some("wb_frage_bewertet") => {
                 if text(e, "urteil") == Some("allein") {
                     if let Some(ts) = zeit_von(e) {
@@ -2123,6 +2155,17 @@ pub(crate) fn wb_ansatz_wert(urteil: &str, hilfe: u64) -> Option<(bool, f64)> {
             },
         )),
         "gezeigt" | "uebersprungen" => Some((false, WERT_NOCHMAL)),
+        _ => None,
+    }
+}
+
+/// Partial credit for a solution-sheet line (`wb_blatt_geaendert`) by its hint-ladder origin.
+pub(crate) fn wb_zeilen_herkunft_wert(herkunft: &str) -> Option<(bool, f64)> {
+    match herkunft {
+        "angesagt" => Some((true, WERT_GUT)),
+        "hilfe:1" | "hilfe:2" => Some((false, WERT_WB_ZEILE_SKRIPT)),
+        "hilfe:3" => Some((false, WERT_WB_ZEILE_LEITFRAGE)),
+        "hilfe:4" | "zeitdruck" => Some((false, WERT_WB_ZEILE_VORGEGEBEN)),
         _ => None,
     }
 }

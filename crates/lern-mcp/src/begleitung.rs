@@ -693,6 +693,7 @@ mod tests {
                 preset: None,
                 werte: Default::default(),
                 messwerte: Default::default(),
+                deltas: Vec::new(),
                 t: None,
             }),
             ..Default::default()

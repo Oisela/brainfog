@@ -536,6 +536,7 @@ fn the_live_values_of_the_applet_come_through_but_not_in_a_lesson_kept_back() {
         preset: Some("masse-x4".into()),
         werte: [("m".to_string(), 4.0)].into(),
         messwerte: [("T".to_string(), 12.57)].into(),
+        deltas: Vec::new(),
         t: Some("2026-11-06T10:29:58+01:00".into()),
     };
     let im_spieler = buehne::Zustand {
