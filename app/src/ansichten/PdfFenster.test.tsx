@@ -156,6 +156,41 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     expect(zoomWert()).toBe("50 %");
   });
 
+  it("debounces canvas redraws during rapid pinch/wheel zoom so pages do not flash white", async () => {
+    vi.useFakeTimers();
+    try {
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () => root.render(<PdfFenster datei="lang.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />));
+      await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+      dokument.zeichne.mockClear();
+
+      const rad = (deltaY: number) => {
+        const e = new WheelEvent("wheel", { deltaY, cancelable: true, bubbles: true });
+        Object.defineProperty(e, "ctrlKey", { value: true });
+        act(() => void flaeche().dispatchEvent(e));
+      };
+
+      // Rapid touchpad pinch events update the page box immediately without clearing/redrawing the canvas yet.
+      rad(-10);
+      await act(async () => void vi.advanceTimersByTime(50));
+      rad(-10);
+      await act(async () => void vi.advanceTimersByTime(50));
+      rad(-10);
+      expect(dokument.zeichne).not.toHaveBeenCalled();
+
+      // Once pinching settles, the page is redrawn sharply a single time at the final width.
+      await act(async () => void vi.advanceTimersByTime(150));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+      expect(dokument.zeichne.mock.calls[0][0]).toBe(1);
+      expect(dokument.zeichne.mock.calls[0][2]).toBeCloseTo(600 * Math.exp(0.3), 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a page readable on a wide panel instead of stretching it across", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
     wurzel = document.createElement("div");

@@ -126,6 +126,8 @@ export function radZoom(zoom: number, deltaY: number, deltaMode = 0): number {
 const BLATT_MAX = 900;
 /** Debounce delay before persisting freehand pen / highlight strokes after drawing stops. */
 const AUTO_SPEICHER_MS = 600;
+/** Debounce delay before re-rendering canvases sharply after a zoom/resize settles. */
+const ZOOM_RUHE_MS = 150;
 
 function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
@@ -751,22 +753,29 @@ export function PdfFenster({
       fertig.delete(s);
     }
     let aktuell = true;
-    // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
-    (async () => {
-      for (const s of [...nahe].sort((a, b) => a - b)) {
-        const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
-        if (!c || fertig.get(s) === w) continue;
-        await dokument.zeichne(s, c, w);
-        if (!aktuell) return;
-        fertig.set(s, w);
-        setGezeichnet(s);
-        const f = c.height / c.width;
-        // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
-        if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
-      }
-    })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+    // While zooming/resizing, keep already-drawn canvases scaled via CSS and re-render sharply once input settles.
+    const warten = [...fertig.values()].some((alt) => alt !== w);
+    const male = () => {
+      // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
+      (async () => {
+        for (const s of [...nahe].sort((a, b) => a - b)) {
+          const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
+          if (!c || fertig.get(s) === w) continue;
+          await dokument.zeichne(s, c, w);
+          if (!aktuell) return;
+          fertig.set(s, w);
+          setGezeichnet(s);
+          const f = c.height / c.width;
+          // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
+          if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+        }
+      })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+    };
+    const uhr = warten ? window.setTimeout(male, ZOOM_RUHE_MS) : undefined;
+    if (!warten) male();
     return () => {
       aktuell = false;
+      if (uhr !== undefined) window.clearTimeout(uhr);
     };
   }, [dokument, nahe, w]);
 
