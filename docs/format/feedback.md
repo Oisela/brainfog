@@ -87,13 +87,14 @@ markierungen:
 
 ## Body
 Unter dem Text des Lernenden, in dieser Reihenfolge:
-1. `## Konsolenfehler` wie bisher (nur wenn es welche gab).
+1. `## Konsolenfehler` wie bisher (nur wenn es welche gab; seit 0.8.38 höchstens die letzten 10 Fehler statt 5, einschließlich abgefangener App- und Tauri-`invoke`-Fehler).
 2. `## Debug`: eine Liste `- Name: Wert` mit Zeit (ISO, UTC, mit Zeitzone des Geräts), Fenster und Pixeldichte, Bildschirm, allen Darstellungs-Einstellungen (`theme`, `dichte`, `schrift`, `lesemodus`, `anim`, `leiste`, `applet`, `denkfeld`, `lesetext`), Fokusmodus, Sprache und Webview (User-Agent). Ansicht, Lektion, Schritt, Stufe, letzte Eingabe und App-Version stehen wie bisher im Frontmatter.
+3. `## Kontext` (seit 0.8.38 additiv, optional): kompakter Schnappschuss als Liste `- Name: Wert` mit aktuellem App-Zustand (Ansicht, Split, Bühne, PDF, Lektion, Brett, Applet), den letzten bis zu 3 Tutor-Nachrichten, bis zu 6 Tool-Calls, bis zu 15 Klicks/Ortswechseln (ohne eingetippten Text) und Fehlern. Vollständig bereinigt (ohne Geheimnisse, Adressen, E-Mails oder Benutzerpfade) und hart auf höchstens 2560 Bytes UTF-8 (codepoint-sicher) gedeckelt.
 
 ## Sprach-Feedback (seit 0.8.18)
 Der Lernende schaltet im Feedback-Dialog „Sprach-Feedback“ ein, benutzt die App und redet frei, bis er „Stopp“ drückt (höchstens 30 Minuten, dann stoppt die App selbst und speichert). Daraus wird **ein** Feedback mit `quelle: sprache`. Die App enthält dafür **keine KI**: Sie speichert nur Rohtext und Spur. Das Zerlegen in einzelne Punkte macht die Leitung beim Abholen.
 
-Der Body hat dann unter dem Kopfsatz (`Sprach-Feedback, mm:ss min.`) und dem Abschnitt „Debug“ zwei Abschnitte mehr:
+Der Body hat dann unter dem Kopfsatz (`Sprach-Feedback, mm:ss min.`), dem Abschnitt `## Debug` und (seit 0.8.38 additiv) `## Kontext` zwei Abschnitte mehr:
 ```markdown
 ## Transkript
 

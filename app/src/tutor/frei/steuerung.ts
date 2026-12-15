@@ -3,6 +3,8 @@ import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
+import { meldeAppFehler } from "../../feedback/konsole";
+import { merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
@@ -97,6 +99,7 @@ export class FreiSteuerung {
       const stand = await this.api.stand();
       if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       if (nr === this.ladeNr) this.setze({ stand: grau(text(e)) });
     }
   }
@@ -161,6 +164,10 @@ export class FreiSteuerung {
         return true;
       }
       antwort = a.text;
+      const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
+      merkeTutorNachricht(a.text);
+      merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: a.abgelehnt, modell });
+      for (const v of a.vorhaben) merkeTutorAufruf({ name: `vorhaben:${v.art}`, abgelehnt: false, modell });
       const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
       this.ladeNr++;
       this.setze({
@@ -178,6 +185,7 @@ export class FreiSteuerung {
     } catch (e) {
       // The one cut off says nothing: its successor is on screen.
       if (this.lauf !== lauf) return true;
+      meldeAppFehler("tutor", e);
       fehler = text(e);
       this.setze({ frage: null, live: null, zeile: fehler });
       await this.lade();
@@ -224,6 +232,9 @@ export class FreiSteuerung {
       const a = await this.api.vorbereiten(id, frage, kontext);
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
+      const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
+      merkeTutorNachricht(a.text);
+      merkeTutorAufruf({ name: "tutor_frei_vorbereiten", abgelehnt: a.abgelehnt, modell });
       // #1925: avoid duplicate "Fertig:" bubble if lade() already pulled the finished turn from the backend.
       const fertigFrage = frage.startsWith("Fertig: ") ? frage : `Fertig: ${frage}`;
       const letzte = this.z.stand?.verlauf.at(-1);
@@ -240,6 +251,7 @@ export class FreiSteuerung {
       await this.lade();
       return true;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
       this.setze({ hintergrund: this.naechsterHintergrund(), zeile: text(e) });
@@ -273,6 +285,7 @@ export class FreiSteuerung {
       await this.api.leeren();
       this.chatNr++;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: text(e) });
       return;
     }
@@ -286,6 +299,7 @@ export class FreiSteuerung {
       await this.api.oeffnen(id);
       this.chatNr++;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: text(e) });
       return false;
     }
@@ -325,13 +339,16 @@ export class FreiSteuerung {
   async vorhabenAusfuehren(id: string): Promise<void> {
     try {
       await this.api.vorhabenAusfuehren(id);
+      merkeTutorAufruf({ name: "vorhaben_ausfuehren", abgelehnt: false });
       this.setze({ vorhaben: this.z.vorhaben.filter((v) => v.id !== id), zeile: "Liegt im Eingang.", hinweis: true });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ zeile: text(e) });
     }
   }
 
   async vorhabenVerwerfen(id: string): Promise<void> {
+    merkeTutorAufruf({ name: "vorhaben_verwerfen", abgelehnt: false });
     this.setze({ vorhaben: this.z.vorhaben.filter((v) => v.id !== id) });
     await this.api.vorhabenVerwerfen(id).catch(() => {});
   }
@@ -344,6 +361,7 @@ export class FreiSteuerung {
       const gelesen = await this.api.blattLesen(await lesen());
       this.setze({ blatt: { art: "vorschau", gelesen }, zeile: gelesen.warnungen[0] ?? null, hinweis: true });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ blatt: null, zeile: text(e) });
     }
     await this.lade();

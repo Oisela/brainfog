@@ -1,3 +1,5 @@
+import { meldeAppFehler } from "../feedback/konsole";
+import { merkeTutorAufruf, merkeTutorNachricht } from "../feedback/ringpuffer";
 import type { TutorApi } from "./api";
 import type { AppletEintrag, Modellmeldung, PanelStand } from "./typen";
 
@@ -50,6 +52,7 @@ export class TutorSteuerung {
       const stand = await this.api.stand();
       if (nr === this.nr) this.setze({ stand });
     } catch (e) {
+      meldeAppFehler("tutor", e);
       if (nr === this.nr) this.setze({ stand: grau(text(e)) });
     }
   }
@@ -73,6 +76,12 @@ export class TutorSteuerung {
       const a = await this.api.frage(frage, (t) => {
         if (this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
       });
+      merkeTutorNachricht(a.text);
+      merkeTutorAufruf({
+        name: "tutor_frage",
+        abgelehnt: a.abgelehnt,
+        modell: a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null,
+      });
       const angebot =
         a.hinweis_angeboten !== null || a.applet_angeboten !== null
           ? { hinweis: a.hinweis_angeboten, applet: a.applet_angeboten }
@@ -86,6 +95,7 @@ export class TutorSteuerung {
       await this.lade();
       return true;
     } catch (e) {
+      meldeAppFehler("tutor", e);
       this.setze({ frage: null, live: null, zeile: text(e) });
       // Budget or key may be gone now; the state then turns the panel grey.
       await this.lade();

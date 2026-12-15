@@ -5,7 +5,7 @@
  */
 
 /** Errors kept; older ones are dropped. */
-export const KONSOLE_MAX = 5;
+export const KONSOLE_MAX = 10;
 /** Characters per error. A React stack can be kilobytes long; its head says enough. */
 export const ZEILE_MAX = 300;
 
@@ -42,11 +42,26 @@ function kuerze(text: string): string {
 }
 
 const fehlerHoerer = new Set<(zeile: string) => void>();
+let letzterFehlerRoh: unknown;
+let letzterFehlerMs = 0;
 
 export function merkeFehler(text: string, jetzt: Date = new Date()): void {
   const zeile = kuerze(bereinige(text));
   puffer = [...puffer, `${uhrzeit(jetzt)} ${zeile}`].slice(-KONSOLE_MAX);
   fehlerHoerer.forEach((h) => h(zeile));
+}
+
+/**
+ * Central error hook for caught app errors (Tauri invoke, sync, tutor controllers).
+ * Deduplicates the exact same rejected value within 50ms so an invoke rejection re-caught
+ * by a controller across an `await` boundary is recorded only once.
+ */
+export function meldeAppFehler(quelle: string, fehler: unknown, jetzt: Date = new Date()): void {
+  const ms = Date.now();
+  if (fehler !== undefined && fehler === letzterFehlerRoh && ms - letzterFehlerMs < 50) return;
+  letzterFehlerRoh = fehler;
+  letzterFehlerMs = ms;
+  merkeFehler(`[${quelle}] ${formatiere([fehler])}`, jetzt);
 }
 
 /** Hears every error as it is recorded, cut like the section (the voice feedback traces them). */
@@ -107,8 +122,9 @@ export interface Fenster {
 }
 
 /**
- * Starts recording: `console.error`, uncaught errors and unhandled rejections. Call once at
- * start-up; a second call does nothing. Returns a function that restores everything.
+ * Starts recording: `console.error`, uncaught errors and unhandled rejections (Tauri `invoke`
+ * rejections are intercepted at the `@tauri-apps/api/core` module boundary via `tauriCore.ts`).
+ * Call once at start-up; a second call does nothing. Returns a restore function.
  */
 export function fangeKonsolenfehler(fenster: Fenster = window, uhr: () => Date = () => new Date()): () => void {
   if (abbauen) return () => {};
@@ -139,4 +155,6 @@ export function fangeKonsolenfehler(fenster: Fenster = window, uhr: () => Date =
 /** For tests only. */
 export function setzeFehlerZurueck(): void {
   puffer = [];
+  letzterFehlerRoh = undefined;
+  letzterFehlerMs = 0;
 }

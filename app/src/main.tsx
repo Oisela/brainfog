@@ -5,6 +5,7 @@ import App from "./App";
 import { wendeAppSpracheAn } from "./einstellungen/appSprache";
 import { folgeSystemThema, ladeDarstellung, wendeDarstellungAn } from "./einstellungen/darstellung";
 import { fangeKonsolenfehler } from "./feedback/konsole";
+import { starteSpur } from "./feedback/ringpuffer";
 import { geraeteAnwenden } from "./sprache/api";
 import { startOk } from "./update/sicherheit";
 import { LiveMarke } from "./layout/LiveMarke";
@@ -19,8 +20,9 @@ import "./feedback/einhaengen";
 // The slots of the shell (design/steckplatz.tsx): every piece fills them from a file of its own.
 import.meta.glob("./**/*.platz.tsx", { eager: true });
 
-// Before anything else runs, so feedback can carry errors from the very start.
+// Before anything else runs, so feedback can carry errors and recent steps from the very start.
 fangeKonsolenfehler();
+starteSpur();
 
 // Apply the look and UI language before the first render so nothing flashes.
 wendeDarstellungAn(ladeDarstellung());

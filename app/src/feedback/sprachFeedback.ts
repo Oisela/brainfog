@@ -6,9 +6,11 @@ import { chat } from "../brett/chat";
 import { loesche, lies, schreib } from "../einstellungen/speicher";
 import { mitDebug, sammleDebug } from "./debug";
 import { beobachteFehler } from "./konsole";
-import { beobachteOrt, leseKontext, type FeedbackKontext } from "./kontext";
-import { beschriftungFuer, FEEDBACK_UI, selektorFuer } from "./markierung";
+import { beobachteOrt, leseKontext } from "./kontext";
+import { baueKontextAbschnitt, klickZeile, mitKontext, ortZeile } from "./ringpuffer";
 import { nimmBildschirm, ohnePrefix } from "./screenshot";
+
+export { klickZeile, ortZeile };
 
 /**
  * Voice feedback (SF1): one button, the learner uses the app and talks freely, one button again.
@@ -249,37 +251,6 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   };
 }
 
-/** Elements whose own label names the action; a click elsewhere keeps only its selector. */
-const KLICKBAR =
-  "button, a, summary, label, select, input, textarea, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='checkbox'], [role='switch'], [role='radio']";
-const EDITIERBAR = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
-
-/**
- * One trace line for a click: selector and visible label, never typed text. In a field only its
- * label or placeholder counts; outside clickable things no label at all, because a plain block
- * can show what the learner wrote before.
- */
-export function klickZeile(start: Element): string | null {
-  if (start.closest(`[${FEEDBACK_UI}]`)) return null;
-  const editierbar = start.closest(EDITIERBAR);
-  const el = editierbar ?? start.closest(KLICKBAR) ?? start;
-  let beschriftung: string | null = null;
-  if (editierbar) {
-    const t = el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.getAttribute("placeholder");
-    beschriftung = t?.trim() ? t.trim().slice(0, 80) : null;
-  } else if (el !== start || start.matches(KLICKBAR)) {
-    beschriftung = beschriftungFuer(el);
-  }
-  return `Klick: ${selektorFuer(el)}${beschriftung ? ` „${beschriftung}“` : ""}`;
-}
-
-export function ortZeile(k: FeedbackKontext): string {
-  const teile = [`Ansicht: ${k.ansicht || "unbekannt"}`];
-  if (k.lektion) teile.push(`Lektion: ${k.lektion}`);
-  if (k.schritt) teile.push(`Schritt: ${k.schritt}`);
-  return teile.join(", ");
-}
-
 /** The trace sources of the real app: place, clicks, tutor voice, console errors. */
 export function beobachteApp(melde: (zeile: string) => void): () => void {
   melde(`Start, ${ortZeile(leseKontext())}`);
@@ -323,7 +294,7 @@ export async function sendeSprachFeedback(aufnahme: FeedbackSprache, gerettet: b
     ? `Sprach-Feedback, ${mmss(aufnahme.dauer_sek)} min, nach einem Absturz gerettet.`
     : `Sprach-Feedback, ${mmss(aufnahme.dauer_sek)} min.`;
   await feedbackSenden(
-    mitDebug(kopf, info),
+    mitKontext(mitDebug(kopf, info), baueKontextAbschnitt()),
     false,
     { ...leseKontext(), fenster: info.fenster, darstellung: info.darstellung || null },
     anhang,

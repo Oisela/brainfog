@@ -221,6 +221,7 @@ describe("dialog and round button", () => {
     expect(aufnahme).toHaveBeenCalledTimes(1);
     const [text, sperrt, kontext, anhang] = vi.mocked(feedbackSenden).mock.calls[0];
     expect(text.startsWith("Knöpfe ungleich hoch\n\n## Debug\n\n- Zeit: ")).toBe(true);
+    expect(text).toContain("\n\n## Kontext\n\n- Ansicht: ");
     expect(sperrt).toBe(false);
     expect(kontext.fenster).toMatch(/^\d+x\d+$/);
     expect(anhang).toMatchObject({ art: "aussehen", screenshot: "QUJD", markierungen: [] });

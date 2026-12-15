@@ -1,18 +1,23 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackSprache } from "../../../typen/FeedbackSprache";
+import { feedbackSenden } from "../api";
 import { chat } from "../brett/chat";
 import { merkeFehler } from "./konsole";
 import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { FEEDBACK_UI } from "./markierung";
+import { merkeSpur, setzeRingpufferZurueck } from "./ringpuffer";
 import {
   MAX_MS,
   SCHNITT_MS,
   beobachteApp,
   klickZeile,
   neuesSprachFeedback,
+  sendeSprachFeedback,
   type SprachFeedbackApi,
 } from "./sprachFeedback";
+
+vi.mock("../api", () => ({ feedbackSenden: vi.fn(async () => "eingang/feedback/s.md") }));
 
 function aufbau(woerter: string[] = ["eins", "zwei", "drei"]) {
   const liste = [...woerter];
@@ -261,5 +266,19 @@ describe("trace of the app", () => {
       "Tutor still",
       "Fehler: TypeError: x is undefined",
     ]);
+  });
+
+  it("attaches ## Kontext snapshot when sending voice feedback", async () => {
+    setzeKontextZurueck();
+    setzeRingpufferZurueck();
+    vi.mocked(feedbackSenden).mockClear();
+    setzeKontext({ ansicht: "tutor" });
+    merkeSpur('Klick: button „Weiter“');
+    await sendeSprachFeedback({ dauer_sek: 12, transkript: [{ sek: 0, text: "Test" }], spur: [] }, true);
+    expect(feedbackSenden).toHaveBeenCalledTimes(1);
+    const [text] = vi.mocked(feedbackSenden).mock.calls[0];
+    expect(text).toContain("## Debug\n\n");
+    expect(text).toContain("## Kontext\n\n- Ansicht: tutor-seite");
+    expect(text).toContain('Klick: button „Weiter“');
   });
 });
