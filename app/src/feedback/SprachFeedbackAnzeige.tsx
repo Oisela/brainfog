@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useStatusPlatz } from "../layout/statusPlatz";
+import { istMarkeTaste, istTextfeld } from "../layout/tastatur";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
@@ -26,6 +27,18 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
     return () => window.clearInterval(uhr);
   }, [z.phase]);
 
+  useEffect(() => {
+    if (z.phase !== "laeuft") return;
+    const onTaste = (e: KeyboardEvent) => {
+      if (e.repeat || e.defaultPrevented || istTextfeld(e.target)) return;
+      if (!istMarkeTaste(e)) return;
+      e.preventDefault();
+      sf.marke();
+    };
+    window.addEventListener("keydown", onTaste);
+    return () => window.removeEventListener("keydown", onTaste);
+  }, [z.phase, sf]);
+
   if (z.phase === "ruhe" && !z.meldung) return null;
   // The header bar shows the running recording (SL1); the corner keeps it only without a header.
   if (z.phase === "laeuft" && imKopf) return null;
@@ -43,6 +56,9 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
             <span className="gedaempft"> / {mmss(MAX_MS / 1000)}</span>
           </span>
           <MikrofonPegel />
+          <button type="button" onClick={() => sf.marke()}>
+            Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+⇧+M</kbd>
+          </button>
           <button type="button" className="primaer" onClick={() => void sf.stoppe()}>
             Stopp
           </button>

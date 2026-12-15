@@ -7,7 +7,15 @@ import { loesche, lies, schreib } from "../einstellungen/speicher";
 import { mitDebug, sammleDebug } from "./debug";
 import { beobachteFehler } from "./konsole";
 import { beobachteOrt, leseKontext } from "./kontext";
-import { baueKontextAbschnitt, klickZeile, mitKontext, ortZeile } from "./ringpuffer";
+import {
+  baueKontextAbschnitt,
+  beobachteTutor,
+  klickZeile,
+  markeZeile,
+  mitKontext,
+  ortZeile,
+  tutorSatzZeile,
+} from "./ringpuffer";
 import { nimmBildschirm, ohnePrefix } from "./screenshot";
 
 export { klickZeile, ortZeile };
@@ -52,6 +60,8 @@ export interface SprachFeedbackTeile {
   /** Saves the finished recording; `gerettet` for a draft left by a crash. */
   sende: (aufnahme: FeedbackSprache, gerettet: boolean) => Promise<void>;
   entwurf: { lies(): string | null; schreib(wert: string): void; loesche(): void };
+  /** Builds one lightweight `MARKE` trace line (defaults to `markeZeile`). */
+  markeText?: () => string;
 }
 
 export type SprachPhase = "ruhe" | "startet" | "laeuft" | "speichert";
@@ -62,6 +72,8 @@ export interface SprachFeedbackZustand {
   seit: number | null;
   /** One sentence after the end: saved, or why not. */
   meldung: { art: "ok" | "fehler"; text: string } | null;
+  /** How many manual marks were dropped in the current recording (#2251). */
+  marken?: number;
 }
 
 const RUHE: SprachFeedbackZustand = { phase: "ruhe", seit: null, meldung: null };
@@ -73,7 +85,7 @@ export function mmss(sek: number): string {
 }
 
 export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
-  const { api, jetzt, beobachte, sende, entwurf } = teile;
+  const { api, jetzt, beobachte, sende, entwurf, markeText = markeZeile } = teile;
   let z = RUHE;
   const hoerer = new Set<() => void>();
   let stuecke: FeedbackZeitstueck[] = [];
@@ -151,7 +163,7 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
     spur = [];
     offen = [];
     letzterSchnitt = 0;
-    setze({ phase: "laeuft", seit: jetzt() });
+    setze({ phase: "laeuft", seit: jetzt(), marken: 0 });
     abmelden = beobachte((zeile) => spur.push({ sek: sekunde(), text: zeile }));
     schnittUhr = setInterval(schneide, SCHNITT_MS);
     endUhr = setTimeout(() => {
@@ -161,6 +173,15 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   }
 
   let abbruchLaeuft = false;
+
+  /** Drops a lightweight timestamped `MARKE` line with compact `appZustand()`, no extra screenshot (#2251). */
+  function marke(): boolean {
+    if (z.phase !== "laeuft" || abbruchLaeuft) return false;
+    spur.push({ sek: sekunde(), text: markeText() });
+    entwurf.schreib(JSON.stringify(stand()));
+    setze({ marken: (z.marken ?? 0) + 1 });
+    return true;
+  }
 
   async function stoppe() {
     if (z.phase !== "laeuft" || abbruchLaeuft) return;
@@ -245,13 +266,14 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
       };
     },
     starte,
+    marke,
     stoppe,
     breche,
     rette,
   };
 }
 
-/** The trace sources of the real app: place, clicks, tutor voice, console errors. */
+/** The trace sources of the real app: place, clicks, tutor voice/replies/tool calls, console errors. */
 export function beobachteApp(melde: (zeile: string) => void): () => void {
   melde(`Start, ${ortZeile(leseKontext())}`);
   const onKlick = (e: MouseEvent) => {
@@ -261,17 +283,27 @@ export function beobachteApp(melde: (zeile: string) => void): () => void {
   };
   document.addEventListener("click", onKlick, true);
   let sprach = chat.zustand().stimme === "spricht";
+  let letzterSatz = chat.zustand().satz?.trim() || null;
   if (sprach) melde("Tutor spricht");
   const ohneChat = chat.abonniere(() => {
-    const jetzt = chat.zustand().stimme === "spricht";
+    const stand = chat.zustand();
+    const jetzt = stand.stimme === "spricht";
     if (jetzt !== sprach) melde(jetzt ? "Tutor spricht" : "Tutor still");
     sprach = jetzt;
+    const satz = stand.satz?.trim() || null;
+    if (satz && satz !== letzterSatz) {
+      const zeile = tutorSatzZeile(satz);
+      if (zeile) melde(zeile);
+    }
+    letzterSatz = satz;
   });
+  const ohneTutor = beobachteTutor(melde);
   const ohneOrt = beobachteOrt((k) => melde(ortZeile(k)));
   const ohneFehler = beobachteFehler((zeile) => melde(`Fehler: ${zeile}`));
   return () => {
     document.removeEventListener("click", onKlick, true);
     ohneChat();
+    ohneTutor();
     ohneOrt();
     ohneFehler();
   };

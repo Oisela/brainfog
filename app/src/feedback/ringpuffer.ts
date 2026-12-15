@@ -39,6 +39,7 @@ let spurPuffer: string[] = [];
 let nachrichtenPuffer: string[] = [];
 let aufrufePuffer: TutorToolCall[] = [];
 let spurAbbauen: (() => void) | null = null;
+const tutorHoerer = new Set<(zeile: string) => void>();
 
 function uhrzeit(d: Date): string {
   const zwei = (n: number) => String(n).padStart(2, "0");
@@ -114,6 +115,7 @@ export function merkeTutorNachricht(text: string): void {
   const sauber = einzeilig(text, NACHRICHT_MAX);
   if (!sauber) return;
   nachrichtenPuffer = [...nachrichtenPuffer, sauber].slice(-TUTOR_NACHRICHTEN_MAX);
+  for (const h of tutorHoerer) h(`Tutor: ${sauber}`);
 }
 
 export function leseTutorNachrichten(): string[] {
@@ -128,10 +130,43 @@ export function merkeTutorAufruf(aufruf: Omit<TutorToolCall, "zeit">, jetzt: Dat
     zeit: uhrzeit(jetzt),
   };
   aufrufePuffer = [...aufrufePuffer, eintrag].slice(-TUTOR_AUFRUFE_MAX);
+  const status = eintrag.abgelehnt ? "abgelehnt" : "ok";
+  const detail = eintrag.modell ? `${status}, ${eintrag.modell}` : status;
+  for (const h of tutorHoerer) h(`Tool-Call: ${eintrag.name} (${detail})`);
 }
 
 export function leseTutorAufrufe(): TutorToolCall[] {
   return [...aufrufePuffer];
+}
+
+/** Subscribes to live tutor replies and tool calls for voice-feedback traces (#2251). */
+export function beobachteTutor(fn: (zeile: string) => void): () => void {
+  tutorHoerer.add(fn);
+  return () => {
+    tutorHoerer.delete(fn);
+  };
+}
+
+/** Sanitizes and caps a spoken whiteboard sentence for `## Spur` (#2251). */
+export function tutorSatzZeile(satz: string): string | null {
+  const sauber = einzeilig(satz, NACHRICHT_MAX);
+  return sauber ? `Tutor-Satz: ${sauber}` : null;
+}
+
+/** Formats a lightweight `MARKE` trace line with compact `appZustand()`, without taking a screenshot (#2251). */
+export function markeZeile(z: BuehnenZustand = appZustand()): string {
+  const teile = [`Ansicht: ${z.ansicht || "unbekannt"}${z.split ? " (Split)" : ""}`];
+  const buehneText = beschreibeBuehne(z.buehne);
+  if (buehneText) teile.push(`Bühne: ${buehneText}`);
+  if (z.links?.buehne) {
+    const linksText = beschreibeBuehne(z.links.buehne);
+    if (linksText) teile.push(`Links: ${linksText}`);
+  }
+  if (z.pdf) teile.push(`PDF: ${z.pdf.datei} S. ${z.pdf.seite}`);
+  if (z.lektion) teile.push(`Lektion: ${z.lektion.id}${z.lektion.schritt ? ` (${z.lektion.schritt})` : ""}`);
+  if (z.brett) teile.push(`Brett: ${z.brett.id} (${z.brett.schritt}/${z.brett.schritte})`);
+  if (z.applet) teile.push(`Applet: ${z.applet.key}`);
+  return `MARKE | ${einzeilig(teile.join(", "), 240)}`;
 }
 
 function beschreibeBuehne(b: BuehnenBefehl | null): string | null {
@@ -231,5 +266,6 @@ export function setzeRingpufferZurueck(): void {
   spurPuffer = [];
   nachrichtenPuffer = [];
   aufrufePuffer = [];
+  tutorHoerer.clear();
   spurAbbauen?.();
 }

@@ -63,17 +63,23 @@ describe("Statusleiste", () => {
     aus.mockRestore();
   });
 
-  it("shows the running recording with its level and stops it", async () => {
+  it("shows the running recording with its level, Marke button and stops it", async () => {
     const stoppe = vi.spyOn(sprachFeedback, "stoppe").mockResolvedValue(undefined as never);
-    const zustand = vi.spyOn(sprachFeedback, "zustand").mockReturnValue({ phase: "laeuft", seit: Date.now(), meldung: null });
+    const marke = vi.spyOn(sprachFeedback, "marke").mockReturnValue(true);
+    const zustand = vi.spyOn(sprachFeedback, "zustand").mockReturnValue({ phase: "laeuft", seit: Date.now(), meldung: null, marken: 0 });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
     const chip = el.querySelector('[data-testid="status-aufnahme"]')!;
     expect(chip.textContent).toContain("Aufnahme läuft");
     expect(chip.querySelector('[data-testid="pegel"]')).not.toBeNull();
     act(() => chip.querySelector<HTMLButtonElement>("button")!.click());
     expect(stoppe).toHaveBeenCalled();
+    const markeKnopf = [...chip.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith("Marke"));
+    expect(markeKnopf).toBeDefined();
+    act(() => markeKnopf!.click());
+    expect(marke).toHaveBeenCalled();
     zustand.mockRestore();
     stoppe.mockRestore();
+    marke.mockRestore();
   });
 
   it("shows a lecture that records with its clock, pause and stop; else what a crash left (VL3)", async () => {

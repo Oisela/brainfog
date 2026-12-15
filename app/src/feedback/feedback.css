@@ -594,3 +594,10 @@
 .sprach-feedback-fehler {
   color: var(--due);
 }
+.sprach-feedback button {
+  white-space: nowrap;
+}
+.sprach-feedback kbd {
+  font-size: var(--t-xs);
+  opacity: 0.7;
+}

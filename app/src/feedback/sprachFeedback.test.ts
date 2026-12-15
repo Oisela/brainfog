@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackSprache } from "../../../typen/FeedbackSprache";
 import { feedbackSenden } from "../api";
 import { chat } from "../brett/chat";
+import { meldeBuehne, meldePdf } from "../buehne/zustand";
 import { merkeFehler } from "./konsole";
 import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { FEEDBACK_UI } from "./markierung";
-import { merkeSpur, setzeRingpufferZurueck } from "./ringpuffer";
+import { markeZeile, merkeSpur, merkeTutorAufruf, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
+import * as screenshot from "./screenshot";
 import {
   MAX_MS,
   SCHNITT_MS,
@@ -218,6 +220,37 @@ describe("voice feedback", () => {
     expect(gespeichert).toBeNull();
     expect(gesendet).toHaveLength(1);
   });
+
+  it("writes a timestamped MARKE entry with compact appZustand() and takes no extra screenshot (#2251)", async () => {
+    setzeKontextZurueck();
+    setzeKontext({ ansicht: "tutor" });
+    meldeBuehne({ art: "pdf", datei: "skript.pdf", seite: 14 });
+    meldePdf({ datei: "skript.pdf", seite: 14 }, true);
+    const bildSpy = vi.spyOn(screenshot, "nimmBildschirm");
+    const t = aufbau(["erster satz"]);
+    try {
+      expect(t.sf.marke()).toBe(false);
+      await t.sf.starte();
+      await t.vergeht(12_000);
+      expect(t.sf.marke()).toBe(true);
+      expect(t.sf.zustand().marken).toBe(1);
+      expect(bildSpy).not.toHaveBeenCalled();
+      expect(JSON.parse(t.entwurf()!).spur).toEqual([
+        { sek: 12, text: "MARKE | Ansicht: tutor, Bühne: pdf (skript.pdf, S. 14), PDF: skript.pdf S. 14" },
+      ]);
+      await t.vergeht(8_000);
+      await t.sf.stoppe();
+      expect(t.gesendet[0].aufnahme.spur).toEqual([
+        { sek: 12, text: "MARKE | Ansicht: tutor, Bühne: pdf (skript.pdf, S. 14), PDF: skript.pdf S. 14" },
+        { sek: 20, text: "Stopp" },
+      ]);
+      expect(bildSpy).not.toHaveBeenCalled();
+    } finally {
+      meldeBuehne(null);
+      meldePdf(null, true);
+      bildSpy.mockRestore();
+    }
+  });
 });
 
 describe("trace of the app", () => {
@@ -280,5 +313,54 @@ describe("trace of the app", () => {
     expect(text).toContain("## Debug\n\n");
     expect(text).toContain("## Kontext\n\n- Ansicht: tutor-seite");
     expect(text).toContain('Klick: button „Weiter“');
+  });
+
+  it("formats MARKE line with Ansicht, Bühne, PDF+Seite, Applet and redacts sensitive data (#2251)", () => {
+    const zeile = markeZeile({
+      ansicht: "tutor",
+      split: true,
+      buehne: { art: "applet", key: "gitter-sim", titel: "Gitter" },
+      pdf: { datei: "/home/alice/skript.pdf", seite: 7 },
+      lektion: null,
+      applet: { key: "gitter-sim", preset: null, werte: {}, messwerte: {}, t: null },
+      buehne_wartet: null,
+      links: null,
+      brett: null,
+      t: null,
+    });
+    expect(zeile).toContain("MARKE | Ansicht: tutor (Split)");
+    expect(zeile).toContain("Bühne: applet (gitter-sim)");
+    expect(zeile).toContain("PDF: ~/skript.pdf S. 7");
+    expect(zeile).toContain("Applet: gitter-sim");
+    expect(zeile).not.toContain("/home/alice");
+  });
+
+  it("records sanitized tutor replies, tool calls, and spoken sentences in ## Spur while running (#2251)", () => {
+    setzeRingpufferZurueck();
+    chat.setze({ satz: null, stimme: null });
+    const zeilen: string[] = [];
+    const stopp = beobachteApp((z) => zeilen.push(z));
+    try {
+      merkeTutorNachricht("Schau dir sk-ant-12345678901234567890 und alice@example.org bei /home/alice/skript.pdf an.");
+      merkeTutorAufruf({ name: "zeige_pdf", abgelehnt: false, modell: "claude-sonnet" });
+      merkeTutorAufruf({ name: "notiz_schreiben", abgelehnt: true });
+      chat.setze({ satz: "Die Wellenfronten überlagern sich konstruktiv." });
+    } finally {
+      stopp();
+      chat.setze({ satz: null, stimme: null });
+    }
+    // After stopp(), no more tutor events may reach this trace.
+    merkeTutorNachricht("Nach dem Stopp");
+    merkeTutorAufruf({ name: "nach_stopp", abgelehnt: false });
+
+    const tutorZeile = zeilen.find((z) => z.startsWith("Tutor: "));
+    expect(tutorZeile).toBeDefined();
+    expect(tutorZeile).not.toContain("sk-ant-");
+    expect(tutorZeile).not.toContain("alice@example.org");
+    expect(tutorZeile).not.toContain("/home/alice");
+    expect(zeilen).toContain("Tool-Call: zeige_pdf (ok, claude-sonnet)");
+    expect(zeilen).toContain("Tool-Call: notiz_schreiben (abgelehnt)");
+    expect(zeilen).toContain("Tutor-Satz: Die Wellenfronten überlagern sich konstruktiv.");
+    expect(zeilen.some((z) => z.includes("Nach dem Stopp") || z.includes("nach_stopp"))).toBe(false);
   });
 });

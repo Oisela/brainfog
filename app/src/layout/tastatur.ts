@@ -52,6 +52,11 @@ export function istTutorTaste(e: Pick<Taste, "key" | "altKey" | "ctrlKey" | "met
   return e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "t";
 }
 
+/** Alt+Shift+M drops a timestamped mark during voice feedback (#2251). */
+export function istMarkeTaste(e: Taste & { code?: string }): boolean {
+  return e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === "m" || e.code === "KeyM");
+}
+
 /**
  * Global shortcuts. Cmd counts as Ctrl so the app behaves the same on a Mac later.
  * `fokusEnde` is only a fallback: views that use Esc themselves call preventDefault first.
