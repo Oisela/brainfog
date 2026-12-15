@@ -23,6 +23,18 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.38 (15. Dezember 2026)
+
+Gehirnbild-Prioritäten mit Verwechslungs-Warnung und Live-Gedächtnis, automatischer Feedback-Kontext-Schnappschuss, Marke-Knopf und echte Tutor-Spur im Sprach-Feedback sowie zentrierter Original-PDF-Ausschnitt im Übungsblatt (Linux und Windows, `#500`–`#502`, `#504`).
+
+### Neu
+- **Gehirnbild-Prioritäten, Verwechslungen & Live-Schicht-2 (`#500`):** Feste Prioritäts-Slot-Budgets (`P0`–`P6`) mit Einbahn-Überlauf nach unten und kompakter Sitzt-Titelliste im Gehirnbild, Kontrast-Warnungen bei verwechselbaren Themen, geschichtetes Gedächtnis mit Zeichen-Deckel und Deduplizierung in allen Live-Tutor-Wegen sowie G1-Kernschutz beim Speichern neuer Lernregeln.
+- **Feedback-Ringpuffer & Kontext-Schnappschuss (`#502`):** Immer-an In-Memory-Ringpuffer für die letzten 15 Klicks/Ortswechsel (ohne getippten Lerninhalt) und 10 App-/Konsolen-/Tauri-Fehler; beim Abschicken von Feedback wird automatisch ein bereinigter `## Kontext`-Schnappschuss (<= 2,5 KB) aus aktuellem Bühnenzustand, Tutor-Nachrichten und Tool-Calls angehängt.
+- **Marke-Knopf & echte Tutor-Spur im Sprach-Feedback (`#504`):** Leichter Marke-Knopf (samt Hotkey `Alt+Umschalt+M`, ignoriert Textfelder) setzt `[mm:ss] MARKE` mit kompaktem App-Zustand ohne Extra-Screenshot in `## Spur`; echte Tutor-Antworten, Tool-Calls und gesprochene Whiteboard-Sätze werden bereinigt live in der Spur mitgeschrieben.
+
+### Behoben
+- **Übungsblatt Original-PDF-Ausschnitt (`#501`):** Original-PDF-Ausschnitt im Übungsblatt wird horizontal zentriert.
+
 ## v0.8.37 (15. Dezember 2026)
 
 Feynman-Erkläraufgabe vor Kachel 1, optionaler Feedback-Screenshot-Sync, 90-%-Zielquote für Muss-Themen sowie Korrekturen an Tutor-Tafel, Lektions-Layout, Tutor-Werkstatt, Erklär-Kacheln und Index-Sperre (Linux und Windows, `#491`–`#498`).
