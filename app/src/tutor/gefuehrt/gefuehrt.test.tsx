@@ -144,6 +144,7 @@ function fake(start: GefuehrtStand = stand(), a: SitzungsAnsicht = ansicht({ zug
       hakt: [],
       muster: [],
       uebungen: [],
+      verwechslungen: [],
       material: [],
     }),
     quelleLesen: async (datei) => {

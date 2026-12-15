@@ -311,7 +311,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             )));
         }
     }
-    let mut system = skills::system_text_mit(wahl, "", &skills::gemerkt(vault));
+    let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
+    let mut system = skills::system_text_schichten(wahl, "", &nutzer);
     system.push_str(&redemenge::abschnitt_jetzt(vault));
     if !verlauf.is_empty() {
         system.push_str(VERLAUF_HINWEIS);

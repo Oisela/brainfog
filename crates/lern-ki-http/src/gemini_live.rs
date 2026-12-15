@@ -193,9 +193,10 @@ impl GeminiLive {
         let mut nachrichten = gespraech(verlauf, "");
         nachrichten.pop();
         // The same translation as the Gemini brain: one list of tools, one schema.
+        let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
         let body = bitte_aus(
             &Bitte {
-                system: skills::system_text_mit(wahl, kontext, &skills::gemerkt(vault))
+                system: skills::system_text_schichten(wahl, kontext, &nutzer)
                     + &lern_core::redemenge::abschnitt_jetzt(vault),
                 nachrichten,
                 werkzeuge: kasten.werkzeuge(),
@@ -1185,6 +1186,75 @@ mod tests {
                 .unwrap()
                 .len(),
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn gemini_live_includes_cortex_layer2_rules_in_setup_instruction() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "Optik",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        let brett = lern_core::bretter::whiteboards::anlegen(&v, "Optik", jetzt()).unwrap();
+        let kontext = format!(
+            "Ansicht: tutor\nOffenes Brett: Fresnel, Brewster ({}), gesehen bis Schritt 1, 2 Schritte liegen\n",
+            brett.id
+        );
+
+        lern_core::lehrhinweise::regel_speichern(
+            &v,
+            "Optik",
+            "Erst ein Strahlendiagramm skizzieren.",
+            Some("chat"),
+            jetzt(),
+        )
+        .unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = hoerer.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let setup = json_von(&mut ws).await["setup"].clone();
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            ws.close(None).await.unwrap();
+            setup
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let _ = live
+            .verbinde(&v, &kasten, &wahl, &kontext, &[])
+            .await
+            .unwrap();
+        let setup = dienst.await.unwrap();
+        let sys = setup["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            sys.contains("## Regeln für Cortex „Optik“")
+                && sys.contains("Erst ein Strahlendiagramm skizzieren."),
+            "{sys}"
         );
     }
 }
