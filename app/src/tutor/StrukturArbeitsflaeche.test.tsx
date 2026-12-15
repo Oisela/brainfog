@@ -445,6 +445,35 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     }
   });
 
+  it("zentriert den Original-PDF-Ausschnitt horizontal im Container (#2252)", () => {
+    const strukturCss = readFileSync(resolve(__dirname, "./struktur-flaeche.css"), "utf8");
+    const loesungsblattCss = readFileSync(resolve(__dirname, "../brett/kacheln/loesungsblatt.css"), "utf8");
+    const style = document.createElement("style");
+    style.textContent = `${loesungsblattCss} ${strukturCss}`;
+    document.head.appendChild(style);
+    try {
+      const box = document.createElement("div");
+      box.className = "lb-angabe-bild sf-lb-ausschnitt";
+      const canvas = document.createElement("canvas");
+      box.append(canvas);
+
+      const brettBox = document.createElement("div");
+      brettBox.className = "lb-angabe-bild";
+      const brettCanvas = document.createElement("canvas");
+      brettBox.append(brettCanvas);
+
+      host.append(box, brettBox);
+
+      expect(getComputedStyle(box).alignItems).toBe("center");
+      expect(getComputedStyle(canvas).marginLeft).toBe("auto");
+      expect(getComputedStyle(canvas).marginRight).toBe("auto");
+      expect(getComputedStyle(brettCanvas).marginLeft).toBe("auto");
+      expect(getComputedStyle(brettCanvas).marginRight).toBe("auto");
+    } finally {
+      style.remove();
+    }
+  });
+
   it("spoilert das Ergebnis von Aufgabe 1a nicht in der sichtbaren Schritt-3-Überschrift (#1695)", async () => {
     await act(async () => {
       root.render(
