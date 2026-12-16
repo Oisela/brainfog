@@ -1694,7 +1694,8 @@ mod tests {
     /// 0.8.36 LV1996 added Markdown and templates to `zeige_tafel`.
     /// 0.8.40 FB2254 added anti-filler opening rule to `grundsatz.md` (~60 tokens).
     /// 0.8.40 FB2269 added `schritte` to `rechnen` and the rule to use it for A→B (~110 tokens).
-    const GRENZE_BRETT: usize = 18_690;
+    /// #2352 added optional `fehlkonzept` and `fehlkonzept_zeile` to `beleg_melden` (~65 tokens).
+    const GRENZE_BRETT: usize = 18_750;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
