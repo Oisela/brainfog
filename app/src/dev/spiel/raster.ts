@@ -34,18 +34,18 @@ export interface Kasten {
 }
 
 const LUECKE = 2;
-const KOPF = 4;
+const KOPF = 6;
 
 /**
  * Places of a raster with `spalten` columns for these start sizes, in order: each column as wide as its
  * widest tile, each row as high as its highest. The raster's own size follows from them.
  */
-export function plaetze(x: number, y: number, spalten: number, groessen: readonly { b: number; h: number }[]) {
+export function plaetze(x: number, y: number, spalten: number, groessen: readonly { b: number; h: number }[], luecke = LUECKE) {
   const zeilen = Math.ceil(groessen.length / spalten);
   const breite = Array.from({ length: spalten }, (_, s) => Math.max(0, ...groessen.filter((_, i) => i % spalten === s).map((g) => g.b)));
   const hoehe = Array.from({ length: zeilen }, (_, z) => Math.max(0, ...groessen.filter((_, i) => Math.floor(i / spalten) === z).map((g) => g.h)));
-  const links = (s: number) => x + LUECKE + breite.slice(0, s).reduce((a, v) => a + v + LUECKE, 0);
-  const oben = (z: number) => y + KOPF + hoehe.slice(0, z).reduce((a, v) => a + v + LUECKE, 0);
+  const links = (s: number) => x + luecke + breite.slice(0, s).reduce((a, v) => a + v + luecke, 0);
+  const oben = (z: number) => y + KOPF + hoehe.slice(0, z).reduce((a, v) => a + v + luecke, 0);
   const zellen = Array.from({ length: spalten * zeilen }, (_, i) => ({
     x: links(i % spalten),
     y: oben(Math.floor(i / spalten)),

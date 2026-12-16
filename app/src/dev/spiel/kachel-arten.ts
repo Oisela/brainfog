@@ -9,27 +9,27 @@ import { plaetze } from "./raster";
 
 const TITEL = "Kachel-Arten (Dev)";
 
-/** Order and start size (board units) per kind; PDF in 2:3. */
-const TUTOR: [BrettLiegend["art"], number, number][] = [
-  ["tafel", 48, 32],
-  ["applet", 48, 32],
-  ["rechnung", 48, 32],
-  ["frage", 48, 32],
-  ["formel", 48, 12],
-  ["tabelle", 48, 24],
-  ["graph", 48, 32],
-  ["lektion", 48, 24],
-  ["ausschnitt", 48, 32],
-  ["pdf", 48, 72],
-  ["brett", 48, 32],
+// Every place of a raster has the same size, so the raster reads as a grid; each place is a frame
+// (a `kasten` named after the kind and who lays it) and the tile fills it.
+const PLATZ = { b: 52, h: 36 };
+const TUTOR: BrettLiegend["art"][] = ["tafel", "applet", "rechnung", "frage", "formel", "tabelle", "graph", "lektion", "ausschnitt", "brett"];
+const ICH: BrettLiegend["art"][] = ["notiz", "text", "bild"];
+// PDF in 2:3 beside the sheet; the sheet grows with its tasks, so its place is tall.
+const UEBUNG: [BrettLiegend["art"], number, number][] = [
+  ["pdf", 52, 78],
+  ["loesungsblatt", 64, 120],
 ];
-// The sheet grows with its tasks (height auto), so it gets the last raster and room below.
-const BLATT: [BrettLiegend["art"], number, number][] = [["loesungsblatt", 64, 40]];
-const ICH: [BrettLiegend["art"], number, number][] = [
-  ["notiz", 40, 24],
-  ["text", 40, 8],
-  ["bild", 40, 30],
-];
+
+const NAME: Record<string, string> = {
+  tafel: "Tafel", applet: "Simulation", rechnung: "Rechnung", frage: "Multiple Choice", formel: "Formel", tabelle: "Tabelle",
+  graph: "Graph", lektion: "Lektion", ausschnitt: "Ausschnitt", brett: "Whiteboard-Vorschau", notiz: "Notiz", text: "Text", bild: "Bild",
+  pdf: "PDF", loesungsblatt: "Lösungsblatt",
+};
+
+/** Frame around a tile inside its place, room for the name of the place, gap between places. */
+const RAND = 1;
+const KOPF_PLATZ = 6;
+const LUECKE = 4;
 
 const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
 
@@ -39,6 +39,9 @@ export const kaputt: string[] = [];
 export async function legeKachelArtenBrett(): Promise<string> {
   const api = tauriBrettApi;
   const koepfe = await api.liste();
+  const id = koepfe.find((k) => k.titel === TITEL)?.id ?? (await api.anlegen(TITEL)).id;
+  // Open at once and fill it live: collecting the samples takes a few seconds.
+  tutorBrett.setze({ art: "brett", brett: id, titel: TITEL });
   // One sample per kind from the test vault's boards, so tiles show real tables, sheets and PDFs.
   const muster = new Map<string, BrettLiegend>();
   let anderesBrett: string | null = null;
@@ -54,29 +57,28 @@ export async function legeKachelArtenBrett(): Promise<string> {
     brett: anderesBrett ? { art: "brett", id: "", wer: "tutor", ziel: anderesBrett, x: 0, y: 0, b: 0, h: 0 } : undefined,
   };
 
-  const id = koepfe.find((k) => k.titel === TITEL)?.id ?? (await api.anlegen(TITEL)).id;
   for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
 
   let y = 2;
-  for (const [name, farbe, wer, liste] of [
-    ["Vom Tutor · Kachel-Arten", "blau", "tutor", TUTOR],
-    ["Von dir", "gruen", "ich", ICH],
-    ["Übung · Lösungsblatt (wächst nach unten)", "orange", "tutor", BLATT],
+  const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, PLATZ.h] as [BrettLiegend["art"], number, number]);
+  for (const [name, farbe, wer, liste, spalten] of [
+    ["Vom Tutor", "blau", "tutor", groessen(TUTOR), 5],
+    ["Von dir", "gruen", "ich", groessen(ICH), 5],
+    ["Übung: PDF und Lösungsblatt", "orange", "tutor", UEBUNG, 2],
   ] as const) {
     const da = liste.map(([art, b, h]) => [muster.get(art) ?? ersatz[art], b, h] as const).filter((x): x is readonly [BrettLiegend, number, number] => !!x[0]);
-    const p = plaetze(2, y, 4, da.map(([, b, h]) => ({ b, h })));
-    const gid = neueId();
-    await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "gruppe", id: gid, farbe, titel: name, ...p.rahmen } });
+    const p = plaetze(2, y, spalten, da.map(([, b, h]) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
+    await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "gruppe", id: neueId(), farbe, titel: name, ...p.rahmen } });
     for (const [i, [el, b, h]] of da.entries()) {
       const z = p.zellen[i];
+      const wem = wer === "tutor" ? "Tutor" : "du";
+      await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "kasten", id: neueId(), titel: `${NAME[el.art] ?? el.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
       // The author goes with the event, not the element; the sample's own step stays behind.
       const { schritt: _s, wer: _w, ...rein } = el;
-      const element = { ...rein, id: neueId(), x: z.x, y: z.y, ...(OHNE_GROESSE.has(el.art) ? ("b" in el ? { b } : {}) : { b, h }) };
+      const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? ("b" in el ? { b } : {}) : { b, h }) };
       await api.anhaengen(id, { art: "brett_lege", wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
     }
-    y = p.rahmen.y + p.rahmen.h + 6;
+    y = p.rahmen.y + p.rahmen.h + 8;
   }
-  tutorBrett.setze({ art: "brett", brett: id, titel: TITEL });
   return id;
 }
-
