@@ -233,7 +233,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                             lektionFenster.vonVorn(lauf.key);
                           }}
                         >
-                          {teilGrund ? "Weiterbauen" : "Neu starten"}
+                          Neu starten
                         </button>
                         <button
                           type="button"

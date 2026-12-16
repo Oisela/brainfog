@@ -251,7 +251,11 @@ async fn lektion_abschnitte_nachbauen<
                 }
             }
             Err(e) => {
-                if fehlende_lektion_punkte(vault, plan_id, anzahl).len() >= anzahl {
+                fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
+                if fehlend.is_empty() {
+                    return Ok(());
+                }
+                if fehlend.len() >= anzahl {
                     return Err(e);
                 }
                 letzter_grund = Some(e);
@@ -2220,6 +2224,48 @@ mod tests {
                 .warnungen
                 .iter()
                 .any(|w| w == "3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen"),
+            "{:?}",
+            antwort.warnungen
+        );
+    }
+
+    /// FB2367: when 0 chapters exist initially and a failing follow-up still writes 2 of 5
+    /// chapters before returning Err, keep those 2 chapters and report the updated count.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_preserves_chapters_written_before_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let mut plan = lektion_plan_test();
+        for nr in 3..=5 {
+            let mut schritt = plan.schritte[0].clone();
+            schritt.titel = format!("Kapitel {nr}");
+            plan.schritte.push(schritt);
+        }
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| {
+                lege_lektion_abschnitt(&vault, &plan_id, 0);
+                lege_lektion_abschnitt(&vault, &plan_id, 1);
+                std::future::ready(Err("Verbindung unterbrochen".into()))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(fehlende_lektion_punkte(&vault, &plan_id, 5), vec![2, 3, 4]);
+        assert!(
+            antwort
+                .warnungen
+                .iter()
+                .any(|w| w == "2 von 5 bereit · 3 fehlgeschlagen: Verbindung unterbrochen"),
             "{:?}",
             antwort.warnungen
         );

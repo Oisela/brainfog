@@ -597,7 +597,7 @@ describe("Statusleiste", () => {
     }
   });
 
-  it("FB2367: partial chapters with a failure reason show why chapters are missing and offer Weiterbauen", async () => {
+  it("FB2367: partial chapters with a failure reason show why chapters are missing and keep Neu starten", async () => {
     let key = "";
     act(() => {
       key = lektionFenster.oeffne({ datei: "D6" });
@@ -626,9 +626,9 @@ describe("Statusleiste", () => {
       expect(planText).toContain("3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen");
       const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];
       expect(knoepfe.some((b) => b.textContent?.trim() === "Mit 3 von 5 starten")).toBe(true);
-      const weiter = knoepfe.find((b) => b.textContent?.trim() === "Weiterbauen");
-      expect(weiter).not.toBeUndefined();
-      act(() => weiter!.click());
+      const neuStarten = knoepfe.find((b) => b.textContent?.trim() === "Neu starten");
+      expect(neuStarten).not.toBeUndefined();
+      act(() => neuStarten!.click());
       expect(vonVorn).toHaveBeenCalledWith(key);
     } finally {
       vonVorn.mockRestore();
