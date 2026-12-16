@@ -129,13 +129,13 @@ fn aufraeumen(
     verdeckt: &std::collections::BTreeSet<String>,
     abgeschnitten: bool,
 ) -> Result<()> {
-    if abgeschnitten {
-        return Ok(());
-    }
     // A mount that is not there is often an empty folder: only one with something in it counts.
-    let alle_da = pdf::alle_ordner(vault)?
-        .iter()
-        .all(|o| std::fs::read_dir(o).is_ok_and(|mut e| e.next().is_some()));
+    // A truncated scan also leaves `bestand` incomplete, so vanished files are skipped while
+    // held-back exams (`pdf_verdeckt`) are still removed.
+    let alle_da = !abgeschnitten
+        && pdf::alle_ordner(vault)?
+            .iter()
+            .all(|o| std::fs::read_dir(o).is_ok_and(|mut e| e.next().is_some()));
     let da: std::collections::HashSet<&str> = bestand.iter().map(|f| f.quelle.as_str()).collect();
     let Ok(liste) = std::fs::read_dir(ordner(vault)) else {
         return Ok(());

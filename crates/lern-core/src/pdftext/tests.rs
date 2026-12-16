@@ -179,6 +179,7 @@ fn truncated_scan_keeps_cached_pdf_texts() {
     let (_d, v, uni) = vault_mit_uni();
     ablegen(&v, "Optik/Skript.pdf", &[seite(1, "Fresnel")]).unwrap();
     ablegen(&v, "Altklausuren/SoSe.pdf", &[seite(1, "Gitter")]).unwrap();
+    zurueckhalten(&v, "sose.pdf#page=2");
     for i in 0..6 {
         std::fs::write(uni.join(format!("extra-{i}.txt")), "x").unwrap();
     }
@@ -191,7 +192,7 @@ fn truncated_scan_keeps_cached_pdf_texts() {
         "cached text must survive a truncated scan"
     );
     assert!(
-        datei(&v, "Altklausuren/SoSe.pdf").is_file(),
-        "cached text must survive a truncated scan"
+        !datei(&v, "Altklausuren/SoSe.pdf").exists(),
+        "held-back exam text must still be removed even on a truncated scan"
     );
 }
