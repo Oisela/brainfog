@@ -156,6 +156,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
           {pdf && (
             <button
               type="button"
+              className="wb-pdf-wechseln"
               aria-label="PDF-Board öffnen"
               title={`Begleit-Board für ${name} öffnen (alle Erklärungen zu diesem PDF)`}
               onClick={() =>
@@ -167,6 +168,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
               }
             >
               <SymbolBild name="uebersicht" />
+              <span className="wb-pdf-wechseln-text">Board</span>
             </button>
           )}
         </>

@@ -21,8 +21,8 @@ export type Spiel =
   /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
   | { art: "info"; kind: string; titel: string; text: string; knopf?: string; popup?: "einstieg" | "gehirn" }
   /** A calculation step by step over the formula engine. */
-  /** The exam's answer sheet and the tutor's margin beside it (Pruefung). */
-  | { art: "pruefblatt" }
+  /** The exam's or in-app exercise's answer sheet (`uebung: true` hides the mock-exam head bar). */
+  | { art: "pruefblatt"; uebung?: boolean }
   | { art: "pruefrand" };
 
 const KEY = "dev.spielkacheln";
@@ -73,9 +73,8 @@ export function SpielKacheln() {
     const ort = document.querySelector(`.brett-el.brett-kasten[data-id="${platz}"]`);
     return ort ? [{ platz, s, ort }] : [];
   });
-  // The exam's head shows while its sheet is on screen.
-  // Its own bar on top of the board (16. 12.), not in the zoom bar, where it ran under the dev strip.
-  const kopf = offen.some(({ s }) => s.art === "pruefblatt") && document.querySelector(".brett-steuerung")?.closest(".brett");
+  // The exam's head shows ONLY on a mock exam sheet, never on an exercise's in-app A4 sheet.
+  const kopf = offen.some(({ s }) => s.art === "pruefblatt" && !s.uebung) && document.querySelector(".brett-steuerung")?.closest(".brett");
   const markiert = Object.entries(m).flatMap(([id, mk]) => {
     const ort = document.querySelector(`.brett-el[data-id="${id}"]`);
     return ort ? [{ id, mk, ort }] : [];

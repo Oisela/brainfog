@@ -309,7 +309,7 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
     });
   const loesungKachel: Kachel =
     modus === "app"
-      ? { spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }
+      ? { spiel: { art: "pruefblatt", uebung: true }, b: A4.b, h: 2 * A4.h }
       : { el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h };
   const loesungName = modus === "app" ? "Lösungsblatt · In der App schreiben (A4)" : "Lösungsblatt · Auf Papier / Extern (aufklappbar)";
   const uebung: Schritt[] = [
