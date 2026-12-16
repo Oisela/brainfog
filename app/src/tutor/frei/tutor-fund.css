@@ -1,0 +1,159 @@
+/* Compact, calm check-off & direct-reply strip inside HansLeiste (`inhalt` slot). */
+
+.tutor-fund {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  font-size: var(--t-s);
+  color: var(--ink);
+}
+
+.tutor-fund-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.tutor-fund-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.tutor-fund-titel {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: var(--s1);
+  white-space: nowrap;
+}
+
+.tutor-fund.fertig .tutor-fund-titel {
+  color: var(--ok);
+}
+
+.tutor-fund-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-fein);
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  transition: background-color 0.2s ease-out, border-color 0.2s ease-out, color 0.2s ease-out, transform 0.2s ease-out;
+}
+
+.tutor-fund-chip.aktiv {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.tutor-fund-chip.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+  color: var(--ink);
+  animation: tutor-fund-pop 0.26s ease-out;
+}
+
+.tutor-fund-chip.ok .tutor-fund-haken {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.tutor-fund-chip.aktiv .tutor-fund-haken {
+  color: var(--accent);
+}
+
+.tutor-fund-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+}
+
+.tutor-fund-klein,
+.tutor-fund-zu {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.tutor-fund-klein:hover,
+.tutor-fund-zu:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.tutor-fund-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.tutor-fund-zeile {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  line-height: var(--lh-s);
+  color: var(--ink);
+}
+
+.tutor-fund-zeile.offen {
+  color: var(--muted);
+}
+
+.tutor-fund-zeile.ok .tutor-fund-haken {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.tutor-fund-zeile.aktiv .tutor-fund-haken {
+  color: var(--accent);
+}
+
+.tutor-fund-frage {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tutor-fund-text {
+  margin: 0;
+  line-height: var(--lh-s);
+}
+
+.tutor-fund-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+@keyframes tutor-fund-pop {
+  0% {
+    transform: scale(0.92);
+  }
+  65% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}

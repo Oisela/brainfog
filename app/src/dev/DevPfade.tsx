@@ -4,15 +4,20 @@ import { lektionFenster } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
 import { explorerApi } from "../explorer/api";
+import { tutorFund, type FundPunkt } from "../tutor/frei/tutorFund";
 import { ablauf } from "./spiel/ablauf";
 import { devSeite } from "./spiel/DevSeiten";
 import { leeresBrett, legeRaster } from "./spiel/kachel-arten";
 import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
 import { legeLektionBrett, legeUebungBrett, lektionWahl } from "./spiel/lektion-uebung";
 import { legePruefungBrett } from "./spiel/wiederholen-pruefung";
-import { TutorDenkBalken, type TutorDenken } from "./TutorDenkBalken";
-import { WorkflowBuehne, workflowBuehne, type DenkZeile } from "./WorkflowBuehne";
 import "./dev-pfade.css";
+
+export interface VariantenKnopf {
+  label: string;
+  aktiv?: boolean;
+  onClick: () => void;
+}
 
 export interface PfadUnterstufe {
   id: string;
@@ -21,9 +26,8 @@ export interface PfadUnterstufe {
   beschreibung: string;
   fixMarker?: string;
   zielSelektor?: string;
-  /** When true, the step is shown on WorkflowBuehne directly, so TutorDenkBalken stays hidden to avoid duplication. */
-  aufBuehne?: boolean;
-  denken?: TutorDenken;
+  /** Optional quick variant switches rendered strictly inside the right-hand Dev Dashboard (never floating inside the app). */
+  varianten?: VariantenKnopf[];
   ausfuehren: () => (() => void) | void;
 }
 
@@ -110,10 +114,34 @@ function messeZiel(selektor?: string): HighlightBox | null {
   };
 }
 
+const LEKTION_FUND: readonly FundPunkt[] = [
+  { id: "thema", kurz: "Thema", detail: "Cortex Elektrostatik → Gaußsches Gesetz · Vollkugel (innen/außen)." },
+  { id: "vorwissen", kurz: "Vorwissen", detail: "Punktladung & 4πr² sitzen ✓ · Ladungsdichte ρ war zuletzt wackelig." },
+  { id: "wiederholen", kurz: "2 Wiederholungen", detail: "Fluss-Vorzeichen & ρ = Q/V sind heute fällig → kommen vorn in den Kurz-Check." },
+  { id: "notation", kurz: "Notation", detail: "1:1 aus Hauptskript T3 (S. 42): E(r), Q_ein, φ(r), ε₀." },
+];
+
+const UEBUNG_FUND: readonly FundPunkt[] = [
+  { id: "blatt", kurz: "Blatt 1", detail: "3 Aufgaben erkannt (Vollkugel/Schale, Kondensator, Ring)." },
+  { id: "luecken", kurz: "Cortex-Lücken", detail: "Außenfeld sitzt ✓ · Q_ein innen hakte → Theorie-Raster links vorbereitet." },
+  { id: "notation", kurz: "Notation & Layout", detail: "Theorie links · A4-Blatt + Lösungsblatt Mitte · Tutor-Rand rechts." },
+];
+
+const PRUEFUNG_FUND: readonly FundPunkt[] = [
+  { id: "klausur", kurz: "Altklausur (aufgespart)", detail: "Elektrostatik (eigener Prof, 90 min, 30 P) — bisher ungesehen." },
+  { id: "hilfsmittel", kurz: "Hilfsmittel", detail: "Laut Cortex erlaubt: Formelsammlung + 1 A4-Merkblatt (Taschenrechner/Skript nein)." },
+  { id: "stumm", kurz: "Tutor stumm", detail: "Kein Chat und keine Tipps bis zur Abgabe." },
+];
+
+const PDF_LERNEN_FUND: readonly FundPunkt[] = [
+  { id: "stelle", kurz: "PDF-Stelle", detail: "Markierte Stelle auf Seite 1 im offenen PDF gelesen." },
+  { id: "vorwissen", kurz: "Vorwissen", detail: "Nur die fehlende Zwischenstufe (Q_ein ∝ r³) erklärt — keine ganze Vorlesung." },
+  { id: "kachel", kurz: "Erklär-Kachel", detail: "Rechts aufs Whiteboard gelegt — PDF bleibt links die ganze Zeit offen." },
+];
+
 /** Ensures the dev lesson board is actually the active open board and jumps to step `n`. */
 async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: number; ende?: number }) {
   lektionFenster.leere();
-  workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const neu = { ...lektionWahl, ...wahl };
@@ -131,7 +159,6 @@ async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: numbe
 /** Ensures the dev exercise board is actually the active open board and jumps to step `n`. */
 async function uebungSchritt(n: number) {
   lektionFenster.leere();
-  workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const aktuell = ablauf.jetzt();
@@ -140,10 +167,19 @@ async function uebungSchritt(n: number) {
   if (n > 1 || !anderesBrett) await ablauf.gehe(n);
 }
 
+/** Starts the mock exam with the real in-app check-off strip inside HansLeiste. */
+async function starteProbepruefungMitFund() {
+  lektionFenster.leere();
+  geheZuOrt("Tutor");
+  pdfLeiste.schliesse();
+  tutorFund.zeigeFund("Probeprüfung vorbereitet", PRUEFUNG_FUND, { autoKompakt: true });
+  await legePruefungBrett();
+}
+
 /** Lays 2 compact explanation tiles on a clean whiteboard when he picks "Kurz hier erklären". */
 async function kurzAufWhiteboardErklaeren() {
   lektionFenster.leere();
-  workflowBuehne.setze(null);
+  tutorFund.leere();
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const { id } = await leeresBrett("Kurze Erklärung (Dev)");
@@ -178,219 +214,250 @@ async function kurzAufWhiteboardErklaeren() {
   });
 }
 
-const LEKTION_PREP_SCHRITTE: DenkZeile[] = [
-  {
-    id: "einordnen",
-    titel: "1. Thema einordnen",
-    text: "Cortex Elektrostatik → Gaußsches Gesetz · Vollkugel (innen/außen).",
-    quelle: "Router → Cortex Elektrostatik",
-  },
-  {
-    id: "vorwissen",
-    titel: "2. Vorwissen aus Cortex prüfen",
-    text: "Punktladung & Kugelfläche 4πr² sitzen ✓ · Ladungsdichte ρ war zuletzt wackelig.",
-    quelle: "Assembler → Wissensstand",
-  },
-  {
-    id: "wiederholen",
-    titel: "3. Fällige Wiederholungen einbauen",
-    text: "2 Karten heute fällig (Fluss-Vorzeichen, ρ = Q/V) → landen im Kurz-Check vorn.",
-    quelle: "Assembler → FSRS-Fälligkeiten",
-  },
-  {
-    id: "notation",
-    titel: "4. Notation & Hauptskriptum laden",
-    text: "Notation 1:1 aus Hauptskript T3 (S. 42): E(r), Q_ein, φ(r), ε₀.",
-    quelle: "Cortex-Steckbrief (Prio 1)",
-  },
-  {
-    id: "paket",
-    titel: "5. Paket & mehrspaltiges Raster bereit",
-    text: "Nur sinnvolle Kacheln gewählt: Raster 1 (Einstieg) · Raster 2 (Tafel + Simulation + Rechnung) · Abschluss.",
-    quelle: "Fertig — klick auf „▶ Lektion öffnen →“",
-  },
-];
+// Stable board state for Workflow 4 ("PDF lernen") so the PDF sidebar stays open across every step.
+let pdfLernenBrettId: string | null = null;
+let pdfLernenPhase = 0;
 
-const UEBUNG_PREP_SCHRITTE: DenkZeile[] = [
-  {
-    id: "blatt",
-    titel: "1. Übungsblatt & Aufgaben erkennen",
-    text: "Blatt 1 geladen (3 Aufgaben: Vollkugel/Schale, Kondensator, Ring).",
-    quelle: "Übungsblatt 1 (A4-Seiten)",
-  },
-  {
-    id: "luecken",
-    titel: "2. Cortex-Lücken prüfen",
-    text: "Außenfeld sitzt ✓ · Q_ein innen hakte letzte Woche → Theorie-Raster links vorbereitet.",
-    quelle: "Assembler → Cortex Elektrostatik",
-  },
-  {
-    id: "layout",
-    titel: "3. 4-Bereiche-Whiteboard & Notation bereit",
-    text: "Theorie links · A4-Blatt + Lösungsblatt Mitte · Tutor-Rand rechts (Notation E, Q_ein, ε₀).",
-    quelle: "Fertig — klick auf „▶ Übung öffnen →“",
-  },
-];
-
-/** Opens the first available PDF from local vaults inside the right/left PDF sidebar. */
-async function zeigeErstesPdfInLeiste() {
-  workflowBuehne.setze(null);
-  geheZuOrt("Tutor");
+/** Finds the first real PDF in local vaults so Workflow 4 opens an actual file. */
+async function findeErstesVaultPdf(): Promise<{ pfad: string; kennung?: string; cortex?: string } | null> {
   try {
     const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
     for (const v of vaults) {
       const baum = await explorerApi.baum(v.id);
       const pdf = baum.dateien.find((d) => d.da && /\.pdf$/i.test(d.pfad));
-      if (pdf) {
-        pdfLeiste.zeige(pdf.pfad, 1, "ich", undefined, { kennung: pdf.kennung, cortex: pdf.cortex ?? undefined });
-        return;
-      }
+      if (pdf) return { pfad: pdf.pfad, kennung: pdf.kennung, cortex: pdf.cortex ?? undefined };
     }
   } catch {
-    // Fallback outside Tauri: open the sidebar picker directly.
+    // Ignore outside Tauri; fallback opens the sidebar picker cleanly.
   }
-  pdfLeiste.oeffne();
+  return null;
 }
 
-const PRUEFUNG_DENKEN: DenkZeile[] = [
-  {
-    id: "klausur",
-    titel: "1. Altklausur & Aufgespart-Status prüfen",
-    text: "Ich habe die Altklausur Elektrostatik (vom eigenen Prof, 90 min, 30 Punkte) geladen — sie war noch als „aufgespart“ markiert.",
-    quelle: "Cortex → Altprüfungen",
-  },
-  {
-    id: "regeln",
-    titel: "2. Prüfungsregeln & erlaubte Hilfsmittel aus Cortex holen",
-    text: "Ich habe herausgefunden: In dieser Prüfung sind Formelsammlung + 1 eigenes A4-Merkblatt erlaubt (Taschenrechner & Skript nein). Tutor wird bis zur Abgabe stumm geschaltet.",
-    quelle: "Cortex-Steckbrief → Prüfungsregeln",
-  },
-];
+/**
+ * Ensures the dedicated "PDF lernen" board is active beside an open PDF sidebar (default left:
+ * PDF left, whiteboard right, tutor below — user can still switch left/right anytime!).
+ * NEVER closes the PDF sidebar and NEVER replaces it with a lesson!
+ */
+async function oeffnePdfLernen(phase: "picker" | "lesen" | "erklaeren" | "merken") {
+  lektionFenster.leere();
+  geheZuOrt("Tutor");
+  const aktiv = tutorBrett.zustand();
+  const brauchtBrett = !pdfLernenBrettId || aktiv?.brett !== pdfLernenBrettId;
+  if (brauchtBrett) {
+    const { id } = await leeresBrett("PDF lernen (Dev)");
+    pdfLernenBrettId = id;
+    pdfLernenPhase = 0;
+  }
+
+  // Default PDF on the left on initial entry so PDF sits left, whiteboard right, tutor below.
+  if (phase === "picker" && pdfLeiste.zustand().rand !== "links") {
+    pdfLeiste.wechsle();
+  }
+
+  if (phase === "picker") {
+    tutorFund.leere();
+    pdfLeiste.leere();
+    if (pdfLeiste.zustand().rand !== "links") pdfLeiste.wechsle();
+    pdfLeiste.oeffne();
+    return;
+  }
+
+  // Keep existing open PDF if one is already open; otherwise open the first real PDF from local vaults.
+  const aktuellPdf = pdfLeiste.zustand().pdf;
+  const pdf = aktuellPdf
+    ? { pfad: aktuellPdf.datei, kennung: aktuellPdf.kennung, cortex: aktuellPdf.cortex }
+    : await findeErstesVaultPdf();
+
+  if (phase === "lesen") {
+    tutorFund.leere();
+    if (pdf) {
+      pdfLeiste.zeige(pdf.pfad, 1, "ich", undefined, { kennung: pdf.kennung, cortex: pdf.cortex });
+    } else {
+      pdfLeiste.oeffne();
+    }
+    return;
+  }
+
+  // Keep the PDF open AND highlight/jump to the passage while explaining on the whiteboard beside it!
+  if (pdf) {
+    pdfLeiste.zeige(pdf.pfad, 1, "tutor", { text: "Aufgabe 1" }, { kennung: pdf.kennung, cortex: pdf.cortex });
+  } else if (!pdfLeiste.zustand().offen) {
+    pdfLeiste.oeffne();
+  }
+
+  if (phase === "erklaeren" && pdfLernenBrettId) {
+    if (pdfLernenPhase < 1) {
+      await legeRaster(pdfLernenBrettId, 2, 2, {
+        name: "Kurze Erklärung zur PDF-Stelle · S. 1",
+        farbe: "blau",
+        wer: "tutor",
+        spalten: 2,
+        kacheln: [
+          {
+            spiel: {
+              art: "info",
+              kind: "Stelle im PDF (S. 1)",
+              titel: "Warum hier Q_ein proportional zu r³ ist",
+              text: "Im offenen PDF links steckt der Sprung: Die Kugel ist **homogen geladen** ($\\rho = \\text{konst.}$).\n\nDarum wächst die eingeschlossene Ladung mit dem Kugelvolumen $V(r) = \\tfrac{4}{3}\\pi r^3$, also $Q_{ein} = Q\\,(r/R)^3$.",
+            },
+            b: 50,
+            h: 34,
+          },
+          {
+            spiel: {
+              art: "info",
+              kind: "Weiter im PDF",
+              titel: "Nächster Schritt im Dokument",
+              text: "Mit $A(r) = 4\\pi r^2$ kürzt sich $r^2$ weg — übrig bleibt genau das lineare Feld $E(r) \\propto r$.\n\nLies links im PDF weiter oder markiere die nächste unklare Zeile.",
+            },
+            b: 50,
+            h: 34,
+          },
+        ],
+      });
+      pdfLernenPhase = 1;
+    }
+    tutorFund.zeigeFund("PDF-Stelle erklärt", PDF_LERNEN_FUND, { autoKompakt: true });
+    return;
+  }
+
+  if (phase === "merken" && pdfLernenBrettId) {
+    if (pdfLernenPhase < 2) {
+      await legeRaster(pdfLernenBrettId, 2, 42, {
+        name: "Gemerkt · Herkunft S. 1",
+        farbe: "gruen",
+        wer: "tutor",
+        spalten: 1,
+        kacheln: [
+          {
+            spiel: {
+              art: "info",
+              kind: "Herkunft: PDF · Seite 1",
+              titel: "Formel fürs Merkblatt & Gehirn",
+              text: "$$E(r) = \\frac{Q\\,r}{4\\pi\\varepsilon_0 R^3} \\quad (r < R)$$\n\n- Gespeichert mit festem Anker auf **Seite 1** (Klick springt genau dorthin zurück)\n- Das PDF bleibt links weiter offen zum Weiterlesen.",
+            },
+            b: 60,
+            h: 32,
+          },
+        ],
+      });
+      pdfLernenPhase = 2;
+    }
+    tutorFund.zeigeFund(
+      "Mit Herkunft gemerkt",
+      [
+        { id: "formel", kurz: "Formel gemerkt", detail: "E(r) = Q·r / (4πε₀R³) fürs Merkblatt Elektrostatik." },
+        { id: "anker", kurz: "Seiten-Anker S. 1", detail: "Direkter Rücksprung zur exakten Stelle im PDF gespeichert." },
+      ],
+      { autoKompakt: true },
+    );
+  }
+}
 
 /**
- * The 6 authoritative A→B workflows (16. 12. 2026, docs/workflows/01..06-*.md),
- * broken down into fine-grained Phase & sub-steps (1.1, 1.2, 2.1, 2.2, ...) so every step
- * from initial input through tutor reasoning to whiteboard and brain-finish is visibly clickable.
+ * The 6 authoritative A→B workflows (16. 12. 2026, docs/workflows/01..06-*.md):
+ * - Every workflow starts by showing ALL real entry paths (Dateien, Cortex, Woche, Startkarte, Dialog, Chat).
+ * - Zero Dev-Dashboard chrome floats inside the app viewport — all workflow controls & variant buttons live
+ *   strictly in the right-hand orange Dev Dashboard.
+ * - Real in-app tutor preparation check-off animations render cleanly inside `HansLeiste` (`tutorFund`).
  */
 export const STANDARD_PFADE: readonly DevPfad[] = [
   {
     id: "wf-1-lektion",
     bereich: "workflow",
     titel: "1 · Lektion & Frage (A → B)",
-    kurz: "11 Schritte: Echter Dialog / Tutor-Frage → Tutor denkt am Tutor → Mehrspaltiges Raster → Enden + Gehirn",
+    kurz: "12 Schritte: Alle Einstiege → Check-off am Tutor → Mehrspaltiges Raster → Enden & Gehirn",
     stufen: [
       {
-        id: "wf1-1-1-dialog",
-        phase: "Phase 1 · A: Echter Einstieg",
-        titel: "1.1 Echter Dialog: „Lektion erstellen“ (Skript & Kapitel wählen)",
-        beschreibung: "Öffnet den echten Lektion-erstellen-Dialog der App — kein nachgebautes Fake-Fenster. Alle Einstiege (Startkarte, Dateien, Home, Cortex) führen hierher.",
-        zielSelektor: ".lektion-fenster",
-        denken: {
-          phase: "Phase 1 · Lektion erstellen",
-          kurz: "Echter App-Dialog: Quellen & Kapitel auswählen, dann „Los“.",
-          dahinter: "Aus Dateien bleibt die App ruhig in Dateien, bis die Lektion bereit ist.",
-        },
+        id: "wf1-1-1-dateien",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.1 Einstieg A: Dateien (Rechtsklick oder PDF-Kopf → „Lektion erstellen“)",
+        beschreibung: "In Dateien per Rechtsklick auf eine Datei (oder über das Buch-Symbol oben am offenen PDF) startest du eine Lektion — die App bleibt dabei ruhig in Dateien.",
+        zielSelektor: "[data-testid='explorer-baum']",
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          lektionFenster.leere();
+          tutorFund.leere();
+          geheZuOrt("Dateien");
+        },
+      },
+      {
+        id: "wf1-1-2-dialog",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.2 Einstieg B: Echter Dialog „Lektion erstellen“ (Liste · Ordnerbaum)",
+        beschreibung: "Echter App-Dialog mit neuem „Ordnerbaum“-Umschalter neben „Quellen suchen“, Kapitelwahl und Modell.",
+        zielSelektor: ".lektion-fenster",
+        ausfuehren: () => {
+          tutorFund.leere();
           geheZuOrt("Tutor");
           lektionFenster.oeffne({});
         },
       },
       {
-        id: "wf1-1-2-frage",
-        phase: "Phase 1 · A: Echter Einstieg",
-        titel: "1.2 Alternative: Einfach fragen → kurz erklären ODER Lektion erstellen",
-        beschreibung: "Du fragst einfach im Tutor-Chat. Bei einem größeren Thema bietet der Tutor zwei Knöpfe: kurz hier auf dem Whiteboard erklären (2 Kacheln) ODER richtige Lektion erstellen.",
-        aufBuehne: true,
-        denken: {
-          phase: "Phase 1 · Direkt fragen",
-          kurz: "Wähle: kurz auf dem Whiteboard erklären (2 Kacheln) oder richtige Lektion erstellen.",
-        },
+        id: "wf1-1-3-frage",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.3 Einstieg C: Einfach am Tutor fragen (2 Knöpfe direkt in der Tutor-Leiste)",
+        beschreibung: "Kein blockierendes Fenster: Der Tutor antwortet direkt unten in der Tutor-Leiste mit zwei echten Knöpfen — kurz auf dem Whiteboard erklären (2 Kacheln) ODER richtige Lektion erstellen.",
+        zielSelektor: "[data-testid='tutor-fund']",
         ausfuehren: () => {
           lektionFenster.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          workflowBuehne.setze({
-            art: "tutor-frage-antwort",
-            frage: "Warum wächst das elektrische Feld innen in einer Vollkugel linear mit r?",
-            antwort: "Das ist ein etwas größeres Thema (Gaußsches Gesetz + Ladungsdichte). Soll ich es dir kurz in 2 Kacheln hier auf dem Whiteboard erklären oder direkt eine richtige Lektion daraus machen?",
-            onKurzErklaeren: () => void kurzAufWhiteboardErklaeren(),
-            onLektionErstellen: () =>
-              workflowBuehne.setze({
-                art: "tutor-denkt",
-                titel: "Tutor bereitet Lektion vor …",
-                untertitel: "Live-Simulation: jeder Prüfpunkt hakt sich der Reihe nach ab (später auch unter ⓘ sichtbar).",
-                animiert: true,
-                schritte: LEKTION_PREP_SCHRITTE,
-                plan: [
-                  "Raster 1 (2 Spalten): Kurz-Check (Lücke als Flashcard) + Ziel",
-                  "Raster 2 (3 Spalten): Tafel · Simulation · Rechnung Vollkugel-ABC",
-                  "Raster 3 & 4: Prüfen (Feynman/Check) + Gehirn-Abschluss (2×2)",
-                ],
-                weiterLabel: "▶ Lektion öffnen →",
-              }),
-          });
+          tutorFund.zeigeFrage(
+            "Warum wächst das elektrische Feld innen in einer Vollkugel linear mit r?",
+            "Das ist ein größeres Thema (Gaußsches Gesetz + Ladungsdichte). Kurz hier in 2 Kacheln erklären oder gleich eine richtige Lektion daraus machen?",
+            [
+              { label: "Kurz hier erklären (2 Kacheln)", onClick: () => void kurzAufWhiteboardErklaeren() },
+              {
+                label: "Richtige Lektion erstellen",
+                primaer: true,
+                onClick: () =>
+                  tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, {
+                    autoKompakt: false,
+                    aktion: { label: "▶ Auf Whiteboard öffnen", primaer: true, onClick: () => void lektionSchritt(1) },
+                  }),
+              },
+            ],
+          );
         },
       },
       {
-        id: "wf1-2-1-denken",
-        phase: "Phase 2 · Tutor denkt & prüft Paket (live animiert)",
-        titel: "2.1 Live-Simulation: Einordnen → Cortex → Wiederholung → Notation",
-        beschreibung: "Spielt live ab, was der Tutor während der Vorbereitung prüft (5 Schritte haken sich der Reihe nach grün ab). Klick auf „▶ Lektion öffnen →“ startet direkt die Lektion.",
-        aufBuehne: true,
-        denken: {
-          phase: "Phase 2 · Vorbereitung (live)",
-          kurz: "Live-Simulation der 5 Prüfschritte des Tutors/Assemblers.",
-        },
+        id: "wf1-2-1-fund",
+        phase: "Phase 2 · Tutor prüft Paket (live abgehakt in der Tutor-Leiste)",
+        titel: "2.1 Check-off-Animation in der Tutor-Leiste (gefunden: Thema, Vorwissen, Wiederholungen, Notation)",
+        beschreibung: "Unten in der Tutor-Leiste haken sich die 4 Prüfpunkte der Reihe nach grün ab und klappen danach ruhig in eine kompakte Chip-Zeile ein (mit „Details ▾“ & „↻“ — direkt durch /auto-test prüfbar).",
+        zielSelektor: "[data-testid='tutor-fund']",
         ausfuehren: () => {
           lektionFenster.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet Lektion vor …",
-            untertitel: "Live-Simulation: jeder Prüfpunkt hakt sich der Reihe nach ab (später auch unter ⓘ oben rechts sichtbar).",
-            animiert: true,
-            schritte: LEKTION_PREP_SCHRITTE,
-            plan: [
-              "Raster 1 (2 Spalten): Kurz-Check (Lücke als Flashcard) + Ziel",
-              "Raster 2 (3 Spalten): Tafel · Simulation · Rechnung Vollkugel-ABC",
-              "Raster 3 & 4: Prüfen (Feynman/Check) + Gehirn-Abschluss (2×2)",
-            ],
-            weiterLabel: "▶ Lektion öffnen →",
+          tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, {
+            autoKompakt: false,
+            aktion: { label: "▶ Lektion auf Whiteboard öffnen", primaer: true, onClick: () => void lektionSchritt(1) },
           });
         },
       },
       {
         id: "wf1-3-1-anfang",
-        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten nebeneinander)",
+        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten, Titel außen)",
         titel: "3.1 Raster 1A: Kurz-Check (Lücke als Flashcard + Auto-Weiter)",
-        beschreibung: "Echtes 2-Spalten-Raster (A links, B verschwommen rechts). Lücke lässt sich wie eine Karteikarte direkt aufdecken; nach „Fertig“ im Kurz-Check geht es automatisch weiter zu B!",
+        beschreibung: "Titel sitzt außen über dem engen Rahmen. Lücke direkt aufdeckbar; „Fertig“ im Kurz-Check springt automatisch weiter zu Kachel B!",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Raster 1 (A · Einstieg)",
-          kurz: "Kamera zoomt auf Kachel A. Klick im Kurz-Check bis „Fertig“ → springt automatisch weiter zu B!",
-          vorwissen: "Tutor wählt nur sinnvolle Abfrage-Arten (nicht immer dieselben 3).",
-          aktionen: [
-            { label: "Anfang 1: Kurz-Check", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
-            { label: "Anfang 2: Vorhersage", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
-            { label: "Anfang 3: Alltagsbeispiel", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
-          ],
-        },
+        varianten: [
+          { label: "Anfang 1: Kurz-Check", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Anfang 2: Vorhersage", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
+          { label: "Anfang 3: Alltagsbeispiel", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
+        ],
         ausfuehren: () => {
+          tutorFund.zeigeFund("Lektion bereit", LEKTION_FUND, { autoKompakt: true });
           void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
         id: "wf1-3-2-ziel",
-        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten nebeneinander)",
-        titel: "3.2 Raster 1B: Tutor nennt das Ziel (Kamera fährt nach rechts)",
-        beschreibung: "Kachel B rechts neben dem Kurz-Check deckt sich auf; die Kamera gleitet hin (und „Zum Tutor“ oben findet sie immer wieder).",
+        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten, Titel außen)",
+        titel: "3.2 Raster 1B: Ziel rechts neben dem Kurz-Check (Kamera zoomt mit)",
+        beschreibung: "Kachel B deckt sich rechts auf; die Kamera gleitet hin und „Zum Schritt Z“ oben findet sie immer wieder.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Raster 1 (B · Ziel)",
-          kurz: "Kachel B im selben Raster aufgedeckt; „Zum Tutor“ zoomt immer exakt auf die aktive Kachel.",
-        },
         ausfuehren: () => {
           void lektionSchritt(2, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -398,14 +465,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-4-1-tafel",
         phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.1 Raster 2A: Tafel (Fluss & Gauß) — B noch verschwommen",
-        beschreibung: "Raster 2 legt Tafel (A) und Simulation (B) nebeneinander; nur A ist scharf, die Kamera zoomt auf A.",
+        titel: "4.1 Raster 2A: Tafel (Fluss & Gauß) — Simulation rechts noch verschwommen",
+        beschreibung: "Tafel links aufgedeckt, Simulation rechts wartet noch verschwommen.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Raster 2 (A · Tafel)",
-          kurz: "Tafel links aufgedeckt, Simulation rechts wartet noch verschwommen.",
-          quellen: "Hauptskript Elektrostatik Kap. 3.2 (S. 42).",
-        },
         ausfuehren: () => {
           void lektionSchritt(3, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -414,12 +476,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf1-4-2-simulation",
         phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
         titel: "4.2 Raster 2B: Simulation rechts neben der Tafel",
-        beschreibung: "Kachel B (Simulation mit „Zurück auf Anfang“) deckt sich rechts neben der Tafel auf; Kamera fährt hinüber.",
+        beschreibung: "Kamera fährt waagerecht zur Simulation (mit „Zurück auf Anfang“).",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Raster 2 (B · Simulation)",
-          kurz: "Waagerecht im Raster weiter: Simulation neben der Tafel aufgedeckt.",
-        },
         ausfuehren: () => {
           void lektionSchritt(4, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -427,14 +485,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-4-3-rechnung",
         phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.3 Spalte C: Rechnung Vollkugel-ABC (echte Engine + Zeiger)",
-        beschreibung: "Rechts neben der Simulation auf derselben Höhe erscheint die echte Rechnungs-Kachel mit Nebenformeln & Geist-Zeiger; Kamera fährt rüber.",
+        titel: "4.3 Spalte C: Rechnung Vollkugel-ABC (echte Engine + Geist-Zeiger)",
+        beschreibung: "Rechts auf derselben Höhe: Gleichzeichen untereinander, Nebenformeln oben, Geist-Zeiger zieht beim Einsetzen rein.",
         zielSelektor: ".brett-rechnung",
-        denken: {
-          phase: "Phase 4 · Raster 2 (C · Rechnung)",
-          kurz: "Echte Mathe-Engine rechts auf derselben Höhe: Gleichzeichen untereinander, Zeiger zieht Nebenformel rein.",
-          notation: "Q_ein = Q · (r³/R³), A = 4πr².",
-        },
         ausfuehren: () => {
           void lektionSchritt(5, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -442,52 +495,39 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-4-4-varianten",
         phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.4 Seiten-Raster rechts: Zwischenfrage (2a) oder Falsch-Abzweig",
-        beschreibung: "Zwischenfragen oder Fehler-Rückfragen landen rechts daneben, ohne das Haupt-Raster zu zerreißen.",
+        titel: "4.4 Seiten-Abzweig rechts: Zwischenfrage (2a) oder Falsch-Gegenfrage",
+        beschreibung: "Schalte hier im Dev-Dashboard zwischen deiner Zwischenfrage (2a) und „Falsch geantwortet → Gegenfrage“ um.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Seiten-Abzweig",
-          kurz: "Schalte zwischen deiner Zwischenfrage (2a) und „Falsch geantwortet → Gegenfrage“ um.",
-          aktionen: [
-            { label: "Deine Zwischenfrage (2a)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
-            { label: "Falsch: Frage statt Lösung", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 3, ende: 0 }) },
-          ],
-        },
+        varianten: [
+          { label: "Zwischenfrage (2a)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
+          { label: "Falsch → Gegenfrage", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 3, ende: 0 }) },
+        ],
         ausfuehren: () => {
           void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 });
         },
       },
       {
         id: "wf1-5-1-ende-varianten",
-        phase: "Phase 5 · Raster 3 & 4: Enden testen & Gehirn (B)",
-        titel: "5.1 Raster 3: Alle 4 Enden durchspielen (mit Rücksprung)",
-        beschreibung: "Spiele Feynman, „Kurz-Check sitzt“, „Sitzt nicht → kleiner“ oder direkt den Abschluss nebeneinander im 2-Spalten-Raster durch.",
+        phase: "Phase 5 · Raster 3 & 4: Enden & Gehirn (B)",
+        titel: "5.1 Raster 3: Alle 4 Enden durchspielen (Umschalter hier rechts)",
+        beschreibung: "Teste alle 4 Enden direkt über die Knöpfe hier im Dashboard — nichts schwebt über dem Board.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 5 · Enden & Rücksprung",
-          kurz: "Klick zwischen den 4 Enden hin und her, um jedes Szenario zu prüfen.",
-          aktionen: [
-            { label: "Ende 1: Feynman", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
-            { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 1 }) },
-            { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 2 }) },
-            { label: "Ende 4: Direkt Gehirn", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 3 }) },
-          ],
-        },
+        varianten: [
+          { label: "Ende 1: Feynman", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 1 }) },
+          { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 2 }) },
+          { label: "Ende 4: Direkt Gehirn", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 3 }) },
+        ],
         ausfuehren: () => {
           void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
         id: "wf1-5-2-gehirn",
-        phase: "Phase 5 · Raster 3 & 4: Enden testen & Gehirn (B)",
+        phase: "Phase 5 · Raster 3 & 4: Enden & Gehirn (B)",
         titel: "5.2 Raster 4 (2×2): Abschluss & Gehirn",
-        beschreibung: "Auswendig (Merkblatt), Verstehen, Neu verknüpft und Wiederholung als 2×2-Raster rechts neben dem Abschluss.",
+        beschreibung: "Auswendig (Merkblatt), Verstehen, Neu verknüpft und Wiederholung als 2×2-Raster.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 5 · Gehirn-Abschluss (B)",
-          kurz: "1 Formel fürs Merkblatt, 2 neue Verknüpfungen, Wiederholung für morgen & in 3 Tagen geplant.",
-          wiederholen: "Morgen: 1 Karte (Gauß). In 3 Tagen: Vollkugel nachrechnen.",
-        },
         ausfuehren: () => {
           void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -498,45 +538,45 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-2-uebung",
     bereich: "workflow",
     titel: "2 · Übung & Blatt (A → B)",
-    kurz: "7 Schritte: Echter Dialog „Übung starten“ → Tutor denkt → 4-Bereiche-Board → Abschluss",
+    kurz: "8 Schritte: Alle Einstiege → Check-off am Tutor → 4-Bereiche-Board → Abschluss",
     stufen: [
       {
-        id: "wf2-1-1-dialog",
-        phase: "Phase 1 · A: Echter Einstieg",
-        titel: "1.1 Echter Dialog: „Übung starten“ (Blatt, Aufgaben, Theorie)",
-        beschreibung: "Öffnet den echten „Übung starten“-Dialog der App (Blatt wählen, Aufgaben, „Direkt zur Aufgabe“ vs. „Erst kurz die Theorie dazu“, Wer rechnet).",
-        zielSelektor: ".lektion-fenster",
-        denken: {
-          phase: "Phase 1 · Übung starten",
-          kurz: "Echter App-Dialog — bei „Erst kurz die Theorie dazu“ gibt es kein trockenes MC vorab.",
-        },
+        id: "wf2-1-1-dateien",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.1 Einstieg A: Dateien (Rechtsklick auf Übungsblatt → „Übung erstellen“)",
+        beschreibung: "In Dateien per Rechtsklick auf ein Übungsblatt-PDF (oder Aufgaben-Symbol im PDF-Kopf) startest du direkt „Übung erstellen“.",
+        zielSelektor: "[data-testid='explorer-baum']",
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          lektionFenster.leere();
+          tutorFund.leere();
+          geheZuOrt("Dateien");
+        },
+      },
+      {
+        id: "wf2-1-2-dialog",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.2 Einstieg B: Echter Dialog „Übung starten“ (Blatt, Aufgaben, Theorie)",
+        beschreibung: "Echter App-Dialog: Blatt wählen (Liste oder Ordnerbaum), Aufgaben eingrenzen, „Direkt zur Aufgabe“ vs. „Erst kurz die Theorie dazu“.",
+        zielSelektor: ".lektion-fenster",
+        ausfuehren: () => {
+          tutorFund.leere();
           geheZuOrt("Tutor");
           lektionFenster.oeffne({ uebung: true, theorie: true });
         },
       },
       {
-        id: "wf2-2-1-denken",
-        phase: "Phase 2 · Tutor denkt & prüft Blatt (live animiert)",
-        titel: "2.1 Live-Simulation: Blatt erkannt → Cortex-Lücken → 4-Bereiche-Board",
-        beschreibung: "Spielt live ab, wie der Tutor Blatt 1 erkennt, deine Lücken im Cortex abgleicht und nur die fehlenden Theorie-Kacheln auswählt.",
-        aufBuehne: true,
-        denken: {
-          phase: "Phase 2 · Übung vorbereitet (live)",
-          kurz: "Blatt 1 (3 Aufgaben) erkannt; Theorie links vorbereitet.",
-        },
+        id: "wf2-2-1-fund",
+        phase: "Phase 2 · Tutor prüft Blatt (live abgehakt in der Tutor-Leiste)",
+        titel: "2.1 Check-off in der Tutor-Leiste (Blatt erkannt · Cortex-Lücken · Layout)",
+        beschreibung: "Animierte Häkchen direkt unten in der Tutor-Leiste — kein Pop-up über dem Board.",
+        zielSelektor: "[data-testid='tutor-fund']",
         ausfuehren: () => {
           lektionFenster.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet Übungsblatt 1 vor …",
-            untertitel: "Live-Simulation: Blatt, Lücken & Notation werden der Reihe nach geprüft.",
-            animiert: true,
-            schritte: UEBUNG_PREP_SCHRITTE,
-            weiterLabel: "▶ Übung öffnen →",
+          tutorFund.zeigeFund("Übung vorbereitet", UEBUNG_FUND, {
+            autoKompakt: false,
+            aktion: { label: "▶ Übung auf Whiteboard öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
           });
         },
       },
@@ -544,13 +584,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-3-1-board",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
         titel: "3.1 4-Bereiche-Board: Theorie · A4-Blatt · Lösungsblatt · Rand",
-        beschreibung: "Saubere Grenzen ohne Überlappung: oben schlanker Blatt-Stand, darunter links Theorie-Raster, Mitte A4-Blatt + Lösungsblatt, rechts Tutor-Rand.",
+        beschreibung: "Saubere Rahmen mit Titel außen: oben schlanker Blatt-Stand, links Theorie, Mitte A4-Blatt + Lösungsblatt, rechts Tutor-Rand.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Rechnen",
-          kurz: "Theorie liegt links neben dem Blatt; Korrigieren/Lösung erst nach eigenem Versuch aktiv.",
-        },
         ausfuehren: () => {
+          tutorFund.zeigeFund("Übung bereit", UEBUNG_FUND, { autoKompakt: true });
           void uebungSchritt(1);
         },
       },
@@ -558,12 +595,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-3-2-hilfe",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
         titel: "3.2 Gestufte Hilfe (Skript-Stelle → Leitfrage → erster Schritt)",
-        beschreibung: "Steckst du fest, liefert der Tutor-Rand erst die Skript-Stelle, dann eine Leitfrage, dann den ersten Schritt — Kamera zoomt direkt hin.",
+        beschreibung: "Kamera fährt direkt zum Tutor-Rand mit der gestuften Hilfe.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Hilfestufen",
-          kurz: "Stufe 1 Skript-Ausschnitt · Stufe 2 Leitfrage · Stufe 3 erster Ansatz.",
-        },
         ausfuehren: () => {
           void uebungSchritt(2);
         },
@@ -571,13 +604,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf2-3-3-korrektur",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.3 Korrigieren lassen (#2120) → Fehler-Hinweis im Rand",
-        beschreibung: "Richtige Zeilen werden grün abgehakt; bei Zeile 2 (r < R) erscheint eine gezielte Gegenfrage statt der Musterlösung.",
+        titel: "3.3 Korrigieren lassen → Fehler-Hinweis im Rand",
+        beschreibung: "Richtige Zeilen grün abgehakt; bei Zeile 2 (r < R) gezielte Gegenfrage statt Musterlösung.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Schrittprüfung",
-          kurz: "Zeilen 1 & 3 stimmen ✓; in Zeile 2 fehlt die reduzierte Ladung Q_ein.",
-        },
         ausfuehren: () => {
           void uebungSchritt(3);
         },
@@ -586,12 +615,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-3-4-loesung",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
         titel: "3.4 Musterlösung: echte Mathe-Engine rechts daneben",
-        beschreibung: "Erst auf Wunsch spielt die echte Formel-Engine die Herleitung Zeile für Zeile rechts neben dem Rand ab.",
+        beschreibung: "Auf Wunsch spielt die echte Formel-Engine die Herleitung Zeile für Zeile rechts neben dem Rand ab.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 3 · Musterlösung",
-          kurz: "Dieselbe Formel-Engine wie in Lektion und Probeprüfung.",
-        },
         ausfuehren: () => {
           void uebungSchritt(4);
         },
@@ -600,13 +625,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-4-1-abschluss",
         phase: "Phase 4 · B: Abschluss & Belege",
         titel: "4.1 Blatt-Stand „a ✓“ & Abschluss ins Gehirn",
-        beschreibung: "Teilaufgabe 1a ist oben im Blatt-Stand abgehakt, das Fehlermuster für morgen als Lücke eingeplant, Lösungsblatt als PDF exportierbar.",
+        beschreibung: "Aufgabe 1a ist oben im Blatt-Stand abgehakt, Fehlermuster für morgen eingeplant, Lösungsblatt als PDF exportierbar.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Abschluss (B)",
-          kurz: "Aufgabe 1a verbucht (3/4 P); Lücke „Q_ein innen“ kommt morgen als Kurz-Abfrage.",
-          wiederholen: "Morgen: Lücken-Abfrage zu Q_ein.",
-        },
         ausfuehren: () => {
           void uebungSchritt(6);
         },
@@ -617,59 +637,77 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-3-probepruefung",
     bereich: "workflow",
     titel: "3 · Probeprüfung (A → B)",
-    kurz: "6 Schritte: Cortex-Regeln → Schriftlich (A4 + Hilfsmittel + Abgabe) → Abzweig Mündlich",
+    kurz: "9 Schritte: Alle 4 Einstiege (Dateien · Cortex · Woche · Startkarte) → Prüfung → Abgabe → Mündlich",
     stufen: [
       {
-        id: "wf3-1-1-regeln",
-        phase: "Phase 1 · A: Regeln aus Cortex laden",
-        titel: "1.1 Altklausur & erlaubte Hilfsmittel aus Cortex holen",
-        beschreibung: "Vor dem Start prüft die App, ob die Klausur noch „aufgespart“ ist und welche Hilfsmittel in diesem Fach erlaubt sind.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Prüfungsregeln", kurz: "Aufgespart-Status und erlaubte Hilfsmittel aus Cortex geladen." },
+        id: "wf3-1-1-dateien",
+        phase: "Phase 1 · A: Alle 4 Einstiege",
+        titel: "1.1 Einstieg A: Dateien (Rechtsklick auf Altklausur-PDF → „Probeprüfung starten“)",
+        beschreibung: "Mach in Dateien einen Rechtsklick auf ein PDF — dort steht jetzt direkt „Probeprüfung starten“ unter „Übung erstellen“.",
+        zielSelektor: "[data-testid='explorer-baum']",
         ausfuehren: () => {
-          geheZuOrt("Tutor");
+          lektionFenster.leere();
+          tutorFund.leere();
+          geheZuOrt("Dateien");
+        },
+      },
+      {
+        id: "wf3-1-2-cortex",
+        phase: "Phase 1 · A: Alle 4 Einstiege",
+        titel: "1.2 Einstieg B: Cortex-Übersicht (Altprüfungen → „▶ Probeprüfung starten“)",
+        beschreibung: "Im Steckbrief siehst du deine Altprüfungen (3 vom Prof · 2 aufgespart) und startest direkt per „▶ Probeprüfung starten“.",
+        zielSelektor: "[data-testid='cortex-probepruefung-btn']",
+        ausfuehren: () => {
+          lektionFenster.leere();
+          tutorFund.leere();
           pdfLeiste.schliesse();
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Probeprüfung wird vorbereitet …",
-            untertitel: "Die Prüfungsregeln kommen direkt aus deinem Cortex-Steckbrief (Workflow 6).",
-            bis: 2,
-            schritte: PRUEFUNG_DENKEN,
-          });
+          devSeite.zeige("cortex", "el", null);
+        },
+      },
+      {
+        id: "wf3-1-3-woche",
+        phase: "Phase 1 · A: Alle 4 Einstiege",
+        titel: "1.3 Einstieg C: Wochenplan (Klick auf „Erste Probe 16. 1.“)",
+        beschreibung: "Auch direkt aus den nächsten 8 Wochen startet ein Klick auf „Erste Probe 16. 1.“ die Probeprüfung.",
+        zielSelektor: ".ds-acht",
+        ausfuehren: () => {
+          lektionFenster.leere();
+          tutorFund.leere();
+          pdfLeiste.schliesse();
+          devSeite.zeige("woche", undefined, null);
+        },
+      },
+      {
+        id: "wf3-1-4-startkarte",
+        phase: "Phase 1 · A: Alle 4 Einstiege",
+        titel: "1.4 Einstieg D: Tutor-Startkarte (Knopf „Probeprüfung“)",
+        beschreibung: "Auf der ruhigen Tutor-Startkarte steht jetzt neben „Lektion erstellen“ und „Übung + Theorie“ auch „Probeprüfung“.",
+        zielSelektor: "[data-testid='tutor-start-karte']",
+        ausfuehren: () => {
+          lektionFenster.leere();
+          tutorFund.leere();
+          pdfLeiste.schliesse();
+          tutorBrett.setze(null);
+          geheZuOrt("Tutor");
         },
       },
       {
         id: "wf3-2-1-start",
         phase: "Phase 2 · Schriftliche Prüfung (Tutor stumm)",
-        titel: "2.1 Prüfung startet: eigene Kopf-Leiste, A4-Seiten, Tutor stumm",
-        beschreibung: "Die Prüfungs-Kopfzeile sitzt sauber unter dem Board-Kopf (bricht um, „Abgeben“ immer sichtbar rechts). Der Tutor-Chat unten ist stumm.",
+        titel: "2.1 Prüfung startet: Check-off am Tutor + A4-Seiten + eigene Kopf-Leiste",
+        beschreibung: "Unten in der Tutor-Leiste haken sich Altklausur, erlaubte Hilfsmittel aus dem Cortex und Tutor-Stummschaltung ab; oben läuft die Prüfungs-Leiste mit A4-Seiten.",
         zielSelektor: ".spiel-pruefkopf",
-        denken: {
-          phase: "Phase 2 · Prüfung läuft",
-          kurz: "90-min-Timer läuft, A4-Seiten nebeneinander (umschaltbar auf Scrollen), Tutor stumm.",
-          quellen: "Altklausur (vom Prof) · Hilfsmittel per 1 Klick dazulegbar.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
-          geheZuOrt("Tutor");
-          pdfLeiste.schliesse();
-          void legePruefungBrett();
+          void starteProbepruefungMitFund();
         },
       },
       {
         id: "wf3-2-2-hilfsmittel",
         phase: "Phase 2 · Schriftliche Prüfung (Tutor stumm)",
         titel: "2.2 Erlaubte „Hilfsmittel“ dazulegen (Formelsammlung + Merkblatt)",
-        beschreibung: "Klickt auf „Hilfsmittel“ in der Prüfungs-Leiste — legt exakt die laut Cortex erlaubten Hilfsmittel lesend links neben die Prüfung.",
+        beschreibung: "Legt genau die laut Cortex erlaubten Hilfsmittel lesend links neben die Prüfung.",
         zielSelektor: ".spiel-pruefkopf",
-        denken: {
-          phase: "Phase 2 · Hilfsmittel",
-          kurz: "Formelsammlung + dein eigenes A4-Merkblatt links dazugelegt (nur lesend).",
-        },
-        ausfuehren: () => {
-          workflowBuehne.setze(null);
-          return klickeKnopf(/^Hilfsmittel$/, ".spiel-pruefkopf", 20);
-        },
+        ausfuehren: () => klickeKnopf(/^Hilfsmittel$/, ".spiel-pruefkopf", 20),
       },
       {
         id: "wf3-2-3-korrektur",
@@ -677,41 +715,26 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         titel: "2.3 Korrektur an Aufgabe 1 → rote Welle + Hinweis-Rand",
         beschreibung: "Fehlerzeile auf dem A4-Lösungsblatt bekommt rote Wellenlinie + Verbindung in den Tutor-Rand.",
         zielSelektor: ".pb-blatt",
-        denken: {
-          phase: "Phase 2 · Korrektur",
-          kurz: "Zeile 4 (Schale vs. Vollkugel) markiert; Zeilen 1–3 & 5 grün abgehakt.",
-        },
-        ausfuehren: () => {
-          workflowBuehne.setze(null);
-          return klickeKnopf(/^Korrigieren$/, ".pb-blatt", 20);
-        },
+        ausfuehren: () => klickeKnopf(/^Korrigieren$/, ".pb-blatt", 20),
       },
       {
         id: "wf3-3-1-abgabe",
         phase: "Phase 3 · B: Abgabe & Nachbereitung",
         titel: "3.1 Abgeben → Bilanz (18/30 P) & „Aufgabe 1 zerlegen“",
-        beschreibung: "Zeigt Punkte je Aufgabe, Bilanz-Balken und den direkten Rücksprung „Aufgabe 1 zerlegen“ in Workflow 2 (Übung).",
+        beschreibung: "Zeigt Punkte je Aufgabe, Bilanz und den direkten Rücksprung „Aufgabe 1 zerlegen“ in Workflow 2 (Übung).",
         zielSelektor: ".spiel-pruefkopf",
-        denken: {
-          phase: "Phase 3 · Auswertung (B)",
-          kurz: "18/30 Punkte · Altklausur wechselt von „aufgespart“ auf „bearbeitet“.",
-          wiederholen: "Schwache Aufgaben direkt mit 1 Klick als Übung zerlegbar.",
-        },
-        ausfuehren: () => {
-          workflowBuehne.setze(null);
-          return klickeKnopf(/^Abgeben$/, ".spiel-pruefkopf", 20);
-        },
+        ausfuehren: () => klickeKnopf(/^Abgeben$/, ".spiel-pruefkopf", 20),
       },
       {
         id: "wf3-4-1-muendlich",
         phase: "Phase 4 · Abzweig: Mündliche Prüfung",
-        titel: "4.1 Mündliche Prüfung: Abschluss-Protokoll vor Gehirn korrigieren",
-        beschreibung: "Bei mündlichen Prüfungen kannst du jede Bewertung („Sitzt / Wacklig / Sitzt nicht“) im Protokoll vor dem Übernehmen selbst anpassen.",
-        aufBuehne: true,
-        denken: { phase: "Phase 4 · Mündliches Protokoll", kurz: "Bewertungen direkt korrigierbar vor Übernahme ins Gehirn." },
+        titel: "4.1 Mündliche Prüfung: Abschluss-Protokoll (eigene Seite, korrigierbar)",
+        beschreibung: "Eigene ruhige Seite statt Pop-up: Jede Bewertung („Sitzt / Wacklig / Sitzt nicht“) lässt sich vor dem Übernehmen ins Gehirn korrigieren.",
+        zielSelektor: ".dev-seite",
         ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({ art: "muendlich-protokoll" });
+          tutorFund.leere();
+          pdfLeiste.schliesse();
+          devSeite.zeige("muendlich");
         },
       },
     ],
@@ -720,67 +743,46 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-4-pdf-lernen",
     bereich: "workflow",
     titel: "4 · PDF, Paper & MD lernen (A → B)",
-    kurz: "4 Schritte: Explorer-Baum → zentriertes PDF → Erklär-Kachel → Herkunft",
+    kurz: "4 Schritte: PDF links offen, Whiteboard rechts, Tutor unten — PDF bleibt immer offen!",
     stufen: [
       {
         id: "wf4-1-picker",
         phase: "Phase 1 · A: PDF wählen",
-        titel: "1.1 Ordner-Knopf → Explorer-Baum gefiltert nach PDFs",
-        beschreibung: "Neben dem neuen Verlauf-Knopf ganz links im Board-Kopf öffnet der Ordner-Knopf die PDF-Seitenleiste mit klappbarem Explorer-Ordnerbaum (`Dieses Fach · Alle PDFs`).",
+        titel: "1.1 Ordner-Knopf → PDF-Explorer links neben dem Whiteboard",
+        beschreibung: "Öffnet den Explorer-Baum gefiltert nach PDFs (`Dieses Fach · Alle PDFs`) links neben dem Whiteboard — links/rechts jederzeit umschaltbar.",
         zielSelektor: ".wb-pdf-explorer",
-        denken: {
-          phase: "Phase 1 · PDF-Explorer",
-          kurz: "Alle Ordner nach PDFs gefiltert — du kannst jedes PDF direkt im Baum wählen.",
-          dahinter: "Verlauf-Knopf sitzt jetzt ganz links im Whiteboard-Kopf statt einer eigenen Verlauf-Spalte.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
-          geheZuOrt("Tutor");
-          pdfLeiste.leere();
-          pdfLeiste.oeffne();
+          void oeffnePdfLernen("picker");
         },
       },
       {
-        id: "wf4-2-pdf-mittig",
-        phase: "Phase 2 · Lesen & Stelle markieren",
-        titel: "2.1 Offenes PDF: zentrierte Leiste + klares „Anderes PDF“",
-        beschreibung: "Auch beim Breiterziehen bleiben Zoom und Seite mittig; „Anderes PDF“ steht klar beschriftet links oben.",
+        id: "wf4-2-pdf-offen",
+        phase: "Phase 2 · Lesen (PDF bleibt offen!)",
+        titel: "2.1 PDF links offen + Whiteboard rechts + Tutor unten",
+        beschreibung: "Zentriertes PDF + klares „Anderes PDF“ links, leeres Whiteboard rechts daneben, Tutor unten — bereit zum Durchgehen.",
         zielSelektor: ".wb-pdf",
-        denken: {
-          phase: "Phase 2 · Dokument im Blick",
-          kurz: "Heptabase-Prinzip: PDF in der Seitenleiste (links/rechts) oder als A4-Raster aufs Board ziehen.",
-        },
         ausfuehren: () => {
-          void zeigeErstesPdfInLeiste();
+          void oeffnePdfLernen("lesen");
         },
       },
       {
         id: "wf4-3-erklaerung",
-        phase: "Phase 3 · „Das verstehe ich nicht“",
-        titel: "3.1 Kurze Erklär-Kachel neben PDF (statt voller Vorlesung)",
-        beschreibung: "Du fragst zu einer konkreten Stelle → Tutor legt gezielt eine Erklär-Kachel daneben (oder verzweigt bei tiefen Lücken in Workflow 1).",
-        zielSelektor: ".wb-kopf",
-        denken: {
-          phase: "Phase 3 · Gezielte Begleitung",
-          kurz: "Markierte Seite gelesen → 1 gezielte Erklär-Kachel im freien Platz neben dem PDF.",
-          vorwissen: "Cortex geprüft: nur die fehlende Zwischenstufe wird erklärt.",
-        },
+        phase: "Phase 3 · „Das verstehe ich nicht“ (PDF bleibt offen!)",
+        titel: "3.1 Tutor zeigt im PDF & legt kurze Erklär-Kachel rechts aufs Whiteboard",
+        beschreibung: "Das PDF bleibt die ganze Zeit links offen! Der Tutor markiert die Stelle im PDF, hakt seine Prüfung unten ab und legt rechts nur eine kurze Erklärung daneben — keine ganze Lektion.",
+        zielSelektor: ".brett",
         ausfuehren: () => {
-          void lektionSchritt(2, { anfang: 2, mitte: 0, ende: 0 });
+          void oeffnePdfLernen("erklaeren");
         },
       },
       {
         id: "wf4-4-merken",
-        phase: "Phase 4 · B: Herkunft & Merken",
-        titel: "4.1 Formel mit exakter Seiten-Herkunft ins Merkblatt/Gehirn",
-        beschreibung: "Der Herkunfts-Punkt an der Formel springt später wieder exakt auf diese Seite und Stelle im Hauptskript.",
+        phase: "Phase 4 · B: Merken mit Herkunft (PDF bleibt weiter offen)",
+        titel: "4.1 Formel mit exakter Seiten-Herkunft (S. 1) merken",
+        beschreibung: "Rechts landet die gemerkte Formel mit festem Anker auf Seite 1; links bleibt das PDF offen zum Weiterlesen.",
         zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Gespeichert (B)",
-          kurz: "Formel + exakter Skript-Anker gemerkt, Whiteboard automatisch im Verlauf.",
-        },
         ausfuehren: () => {
-          void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 3 });
+          void oeffnePdfLernen("merken");
         },
       },
     ],
@@ -789,27 +791,23 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-5-latex",
     bereich: "workflow",
     titel: "5 · LaTeX schreiben (A → B)",
-    kurz: "4 Schritte: Einstieg an PDF-Kachel → Weg 1 (Zoom ran) → Weg 2 (neben Kachel)",
+    kurz: "3 Schritte: Sichtbarer Knopf „LaTeX öffnen“ → Weg 1 (Zoom ran) → Weg 2 (neben Kachel)",
     stufen: [
       {
         id: "wf5-1-einstieg",
         phase: "Phase 1 · A: Klarer Einstieg",
         titel: "1.1 Sichtbarer Knopf „LaTeX öffnen“ über der PDF-Kachel",
-        beschreibung: "Über jeder PDF-Kachel mit `.tex`-Quelle steht klar sichtbar „LaTeX öffnen“ + Weg-Umschalter `1 · 2` (alternativ direkt aus Dateien).",
+        beschreibung: "Über jeder PDF-Kachel mit `.tex`-Quelle steht klar sichtbar „LaTeX öffnen“ + Weg-Umschalter `1 · 2`.",
         zielSelektor: ".latex-oeffnen",
-        denken: {
-          phase: "Phase 1 · Einstieg",
-          kurz: "`blatt-1.tex` zur PDF-Kachel erkannt — Knopf liegt sauber über der Kachel-Kante.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
           latexVariante.setze(1);
-          void import("./spiel/kachel-arten").then(async ({ leeresBrett, legeRaster, paketDateien, A4 }) => {
-            const { id } = await leeresBrett("LaTeX (Dev)");
+          void import("./spiel/kachel-arten").then(async ({ leeresBrett: neuBrett, legeRaster: neuRaster, paketDateien, A4 }) => {
+            const { id } = await neuBrett("LaTeX (Dev)");
             const datei = await paketDateien();
-            await legeRaster(id, 2, 2, {
+            await neuRaster(id, 2, 2, {
               name: "Übungsblatt 1",
               farbe: "orange",
               wer: "ich",
@@ -823,15 +821,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf5-2-weg1",
         phase: "Phase 2 · Schreiben & Live-Rendern",
         titel: "2.1 Weg 1: Overleaf-Arbeitsplatz über Board + „Zoom ran“",
-        beschreibung: "Links Editor + Schreib-Coach (markiert nur Fließtext) + Kompilier-Konsole; rechts normaler App-PDF-Viewer mit Auto-Rendern AN.",
+        beschreibung: "Links Editor + Schreib-Coach + Konsole; rechts normaler App-PDF-Viewer mit Auto-Rendern AN.",
         zielSelektor: ".latex-platz",
-        denken: {
-          phase: "Phase 2 · Arbeitsplatz (Weg 1)",
-          kurz: "Auto-Rendern AN · Schreib-Coach findet 2 Stil-Hinweise · Warnung in Zeile 21.",
-          dahinter: "Schreib-Coach filtert LaTeX-Befehle über `latex_filter.rs`; Kopfzeile lässt sich wegschieben.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           geheZuOrt("Tutor");
           latexVariante.setze(1);
           void legeLatexBrett();
@@ -841,14 +834,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf5-3-weg2",
         phase: "Phase 2 · Alternative direkt im Board",
         titel: "2.2 Weg 2: LaTeX direkt links neben PDF-Kachel aufklappen",
-        beschreibung: "Die PDF-Kachel bleibt im Whiteboard; links daneben klappt der Quelltext direkt in der Board-Welt auf und zoomt mit.",
+        beschreibung: "Die PDF-Kachel bleibt im Whiteboard; links daneben klappt der Quelltext direkt in der Board-Welt auf.",
         zielSelektor: ".latex-aufgeklappt",
-        denken: {
-          phase: "Phase 2 · Neben der Kachel (Weg 2)",
-          kurz: "Vergleich Weg 1 vs. Weg 2 — du entscheidest, welcher Standard wird.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           geheZuOrt("Tutor");
           latexVariante.setze(2);
           void oeffneLatexEcht();
@@ -860,84 +849,75 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-6-cortex",
     bereich: "workflow",
     titel: "6 · Cortex einrichten (A → B)",
-    kurz: "5 Schritte: Steckbrief → Quellen (Haupt/Zweit/Prof/Aufgespart) → Notation → Hilfsmittel → Woche",
+    kurz: "6 Schritte: Einstieg Dateien/Cortex → Quellen (Haupt/Zweit/Prof/Aufgespart) → Notation → Hilfsmittel → Woche",
     stufen: [
       {
-        id: "wf6-1-uebersicht",
-        phase: "Phase 1 · A: Cortex-Übersicht",
-        titel: "1.1 Fach-Übersicht (Elektrostatik, ohne Whiteboard-Leiste)",
-        beschreibung: "Eigene ruhige Seite je Fach: Steckbrief (Hauptskript, Zweitskript, Notation, Altprüfungen vom Prof vs. fremd + aufgespart, Hilfsmittel), To-dos, zuklappbare Whiteboard-Listen.",
-        zielSelektor: ".dev-seite",
-        denken: {
-          phase: "Phase 1 · Steckbrief",
-          kurz: "Elektrostatik vollständig eingerichtet — dient als Referenz für Quantenoptik gleich.",
-        },
+        id: "wf6-1-dateien",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.1 Einstieg A: Dateien (Rechtsklick auf Fach-Ordner → „Zum Cortex machen“)",
+        beschreibung: "Jeder oberste Fach-Ordner in Dateien lässt sich per Rechtsklick sofort als Cortex einrichten.",
+        zielSelektor: "[data-testid='explorer-baum']",
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
+          geheZuOrt("Dateien");
+        },
+      },
+      {
+        id: "wf6-2-uebersicht",
+        phase: "Phase 1 · A: Alle Einstiege",
+        titel: "1.2 Einstieg B: Fach-Übersicht (Elektrostatik, mit Steckbrief & To-dos)",
+        beschreibung: "Eigene ruhige Seite je Fach: Steckbrief (Hauptskript, Zweitskript, Notation, Altprüfungen vom Prof vs. fremd + aufgespart, Hilfsmittel), To-dos, Whiteboards.",
+        zielSelektor: ".dev-seite",
+        ausfuehren: () => {
+          tutorFund.leere();
           pdfLeiste.schliesse();
           devSeite.zeige("cortex", "el", null);
         },
       },
       {
-        id: "wf6-2-quellen",
+        id: "wf6-3-quellen",
         phase: "Phase 2 · Onboarding: Quellen & Regeln",
         titel: "2.1 Quellen einordnen: Hauptskript, Zweitskript, Altprüfungen (Prof/fremd + aufgespart)",
-        beschreibung: "Ordner-Scan listet alle 6 PDFs: per Dropdown pro Datei wählst du Rolle + „aufgespart“-Schalter bei Altprüfungen.",
+        beschreibung: "Ordner-Scan listet alle 6 PDFs: pro Datei Rolle wählen + „aufgespart“-Schalter bei Altprüfungen.",
         zielSelektor: ".ds-onboarding",
-        denken: {
-          phase: "Phase 2 · Quellen klassifizieren",
-          kurz: "Ordner gescannt: wähle Hauptskript, Zweitskript, Übungen & Prof- vs. Fremd-Altprüfungen.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           pdfLeiste.schliesse();
           devSeite.zeige("cortex", "qo", 0);
         },
       },
       {
-        id: "wf6-3-notation",
+        id: "wf6-4-notation",
         phase: "Phase 2 · Onboarding: Quellen & Regeln",
         titel: "2.2 Notation aus Hauptskript prüfen & 1-Klick anpassen",
-        beschreibung: "Die gezogenen Formelzeichen aus dem Hauptskriptum prüfen — ab sofort nutzt der Tutor genau diese Schreibweise.",
+        beschreibung: "Die gezogenen Formelzeichen prüfen — ab sofort nutzt der Tutor genau diese Schreibweise.",
         zielSelektor: ".ds-onboarding",
-        denken: {
-          phase: "Phase 2 · Notation",
-          kurz: "Symbole direkt aus dem Hauptskriptum gezogen; 1 Klick ändert jede Bedeutung.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           pdfLeiste.schliesse();
           devSeite.zeige("cortex", "qo", 1);
         },
       },
       {
-        id: "wf6-4-hilfsmittel",
+        id: "wf6-5-hilfsmittel",
         phase: "Phase 2 · Onboarding: Quellen & Regeln",
         titel: "2.3 Prüfungsform & erlaubte Hilfsmittel festlegen",
-        beschreibung: "Schriftlich/mündlich, Dauer, Termin + was in der Prüfung erlaubt ist (Formelsammlung, A4-Merkblatt, Taschenrechner, Open-Book) — steuert direkt Workflow 3.",
+        beschreibung: "Schriftlich/mündlich, Dauer, Termin + erlaubte Hilfsmittel — steuert direkt Workflow 3 (Probeprüfung).",
         zielSelektor: ".ds-onboarding",
-        denken: {
-          phase: "Phase 2 · Hilfsmittel",
-          kurz: "Alles hier Angehakte liegt später unter „Hilfsmittel“ in der Probeprüfung bereit.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           pdfLeiste.schliesse();
           devSeite.zeige("cortex", "qo", 2);
         },
       },
       {
-        id: "wf6-5-woche",
-        phase: "Phase 3 · B: Wochenplanung & Gehirn",
+        id: "wf6-6-woche",
+        phase: "Phase 3 · B: Wochenplanung",
         titel: "3.1 Wochenplanung (Aufgaben, To-dos, Termine)",
-        beschreibung: "Alle Cortexe laufen in einer ruhigen Wochenansicht zusammen — jeder Klick springt direkt ins zugehörige Whiteboard.",
+        beschreibung: "Alle Cortexe in einer ruhigen Wochenansicht — Klick auf „Erste Probe 16. 1.“ startet direkt die Probeprüfung.",
         zielSelektor: ".dev-seite",
-        denken: {
-          phase: "Phase 3 · Überblick (B)",
-          kurz: "Alle Fach-Termine, Abgaben und Wiederholungen auf einen Blick.",
-        },
         ausfuehren: () => {
-          workflowBuehne.setze(null);
+          tutorFund.leere();
           pdfLeiste.schliesse();
           devSeite.zeige("woche", undefined, null);
         },
@@ -947,9 +927,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
 ];
 
 /**
- * Unified DEV workflow dashboard embedded cleanly inside the right-side orange Dev bar.
- * Shows the 6 authoritative A→B workflows (16. 12. 2026) with fine-grained steps,
- * interactive `WorkflowBuehne` for pre-whiteboard steps and `TutorDenkBalken` during board steps.
+ * Unified DEV workflow dashboard embedded strictly inside the right-side orange Dev bar.
+ * Zero dev controls or phase banners float inside the app viewport.
  */
 export function DevPfade() {
   if (!import.meta.env.DEV) return null;
@@ -962,9 +941,23 @@ export function DevPfade() {
   const [laufNr, setLaufNr] = useState<number>(0);
   const [autoPlay, setAutoPlay] = useState<boolean>(false);
   const [tempo, setTempo] = useState<0.5 | 1 | 2>(1);
+  const [aktivVariante, setAktivVariante] = useState<string | null>(null);
 
   const aktiverPfad = STANDARD_PFADE.find((p) => p.id === aktiverPfadId) ?? null;
   const aktuelleStufe = aktiverPfad?.stufen[stufenIndex] ?? null;
+
+  // Listen to real in-app mock-exam triggers from Dateien right-click, Cortex, Woche & Tutor Startkarte.
+  useEffect(() => {
+    const onPruefung = () => {
+      void starteProbepruefungMitFund();
+    };
+    window.addEventListener("brainfog:probepruefung-starten", onPruefung);
+    return () => window.removeEventListener("brainfog:probepruefung-starten", onPruefung);
+  }, []);
+
+  useEffect(() => {
+    setAktivVariante(aktuelleStufe?.varianten?.find((v) => v.aktiv)?.label ?? null);
+  }, [aktuelleStufe?.id]);
 
   useEffect(() => {
     if (!autoPlay || !aktiverPfad) return;
@@ -1008,7 +1001,7 @@ export function DevPfade() {
   }, [aktuelleStufe, laufNr]);
 
   function stoppe() {
-    workflowBuehne.setze(null);
+    tutorFund.leere();
     setAutoPlay(false);
     setAktiverPfadId(null);
     setHighlight(null);
@@ -1102,6 +1095,24 @@ export function DevPfade() {
           </div>
           <strong>{aktuelleStufe.titel}</strong>
           <p>{aktuelleStufe.beschreibung}</p>
+          {aktuelleStufe.varianten && aktuelleStufe.varianten.length > 0 && (
+            <div className="dev-pfad-varianten" role="group" aria-label="Varianten dieses Schritts">
+              {aktuelleStufe.varianten.map((v) => (
+                <button
+                  key={v.label}
+                  type="button"
+                  className={`dev-pfad-btn${aktivVariante === v.label ? " primaer" : ""}`}
+                  aria-pressed={aktivVariante === v.label}
+                  onClick={() => {
+                    setAktivVariante(v.label);
+                    v.onClick();
+                  }}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="dev-pfad-aktionen">
             <button
               type="button"
@@ -1157,38 +1168,6 @@ export function DevPfade() {
             </div>
           </div>
         </div>
-      )}
-
-      <WorkflowBuehne
-        onWeiter={
-          aktiverPfad
-            ? () => {
-                setAutoPlay(false);
-                weiter(false);
-              }
-            : undefined
-        }
-      />
-
-      {aktiverPfad && aktuelleStufe?.denken && !aktuelleStufe.aufBuehne && (
-        <TutorDenkBalken
-          workflowTitel={aktiverPfad.titel}
-          schrittId={aktuelleStufe.id}
-          schrittNr={stufenIndex + 1}
-          schrittGesamt={aktiverPfad.stufen.length}
-          schrittTitel={aktuelleStufe.titel}
-          denken={aktuelleStufe.denken}
-          kannZurueck={stufenIndex > 0}
-          onZurueck={() => {
-            setAutoPlay(false);
-            zurueck();
-          }}
-          onWeiter={() => {
-            setAutoPlay(false);
-            weiter(false);
-          }}
-          onSchliessen={stoppe}
-        />
       )}
 
       {highlight &&

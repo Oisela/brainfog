@@ -698,6 +698,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
+        {endung(d.pfad) === "pdf" && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!d.da}
+            title={fehlt}
+            onClick={tu(() => {
+              geheZu("tutor");
+              window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: { datei: d.kennung, pfad: d.pfad, cortex } }));
+            })}
+          >
+            <SymbolBild name="uhr" /> {t("Probeprüfung starten", "Start mock exam")}
+          </button>
+        )}
         {d.art && d.art in ARTEN && (
           <>
             <hr />

@@ -11,7 +11,7 @@ import "./dev-seiten.css";
 // the tidy brain page. Leaving with a tab of the app closes them, like any other page.
 // shortcut: everything here is fake data except the brain itself and its Sternbild/Liste/Chronik below.
 
-export type DevSeite = "cortex" | "woche";
+export type DevSeite = "cortex" | "woche" | "muendlich";
 let offen: DevSeite | null = null;
 let cortexWahl = "el";
 let cortexOnboarding: number | null = null;
@@ -60,7 +60,7 @@ export function DevSeiten() {
   if (!s || !ziel) return null;
   return createPortal(
     <div className="dev-seite">
-      {s === "cortex" ? <CortexUebersicht /> : <Woche />}
+      {s === "cortex" ? <CortexUebersicht /> : s === "muendlich" ? <MuendlichProtokoll /> : <Woche />}
     </div>,
     ziel,
   );
@@ -256,19 +256,37 @@ function CortexUebersicht() {
               )}
             </dd>
             <dt>Altprüfungen</dt>
-            <dd>
-              {s.altpruefungen ? (
+            <dd className="ds-zeile">
+              <span>
+                {s.altpruefungen ? (
+                  <>
+                    {s.altpruefungen} vorhanden
+                    {s.altpruefungenProf !== undefined && (
+                      <span className="gedaempft klein">
+                        {" "}
+                        ({s.altpruefungenProf} vom Prof · {s.altpruefungenFremd ?? 0} fremd · {s.aufgespart ?? 0} aufgespart)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="gedaempft">keine</span>
+                )}
+              </span>
+              {s.altpruefungen > 0 && (
                 <>
-                  {s.altpruefungen} vorhanden
-                  {s.altpruefungenProf !== undefined && (
-                    <span className="gedaempft klein">
-                      {" "}
-                      ({s.altpruefungenProf} vom Prof · {s.altpruefungenFremd ?? 0} fremd · {s.aufgespart ?? 0} aufgespart)
-                    </span>
-                  )}
+                  <span className="ds-platz" />
+                  <button
+                    type="button"
+                    data-testid="cortex-probepruefung-btn"
+                    onClick={() => {
+                      devSeite.zeige(null);
+                      document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="tutor"]`)?.click();
+                      window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: { cortex: FAECHER[fach].n } }));
+                    }}
+                  >
+                    ▶ Probeprüfung starten
+                  </button>
                 </>
-              ) : (
-                <span className="gedaempft">keine</span>
               )}
             </dd>
             <dt>Vorlesung</dt>
@@ -745,11 +763,25 @@ function Woche() {
             {ACHT.map(([kw, t, f], i) => (
               <div key={kw} className="ds-kw" data-jetzt={i === 0 || undefined}>
                 <span className="gedaempft klein">{kw}</span>
-                {t && (
-                  <span className="ds-ding" data-pruefung={f === "pruefung" || undefined} style={f && FAECHER[f] ? { ["--fc" as string]: FAECHER[f].farbe } : undefined}>
-                    {t}
-                  </span>
-                )}
+                {t &&
+                  (t.includes("Probe") ? (
+                    <button
+                      type="button"
+                      className="ds-ding"
+                      data-pruefung="true"
+                      onClick={() => {
+                        devSeite.zeige(null);
+                        document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="tutor"]`)?.click();
+                        window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: { cortex: "Elektrostatik" } }));
+                      }}
+                    >
+                      {t}
+                    </button>
+                  ) : (
+                    <span className="ds-ding" data-pruefung={f === "pruefung" || undefined} style={f && FAECHER[f] ? { ["--fc" as string]: FAECHER[f].farbe } : undefined}>
+                      {t}
+                    </span>
+                  ))}
               </div>
             ))}
           </div>
@@ -810,6 +842,75 @@ function Woche() {
             <p className="gedaempft klein">Farbe = Fach · gestrichelt = fester Termin aus TickTick · rot = Prüfung oder hakt · • = liegt schon Tage · 2/3 = Sachen am Tag, höchstens 3</p>
           </div>
         </aside>
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ oral exam protocol */
+
+function MuendlichProtokoll() {
+  const [noten, setNoten] = useState<Record<string, "sitzt" | "wacklig" | "nicht">>({
+    "Gaußsches Gesetz (Integralform)": "sitzt",
+    "Vollkugel innen (Q_ein ∝ r³)": "wacklig",
+    "Potential stetig bei r = R": "nicht",
+  });
+  const [uebernommen, setUebernommen] = useState(false);
+
+  return (
+    <div className="ds-seite">
+      <Kopf titel="Mündliche Probeprüfung · Protokoll" />
+      <section className="karte stapel">
+        <p className="gedaempft">
+          Nach dem 30-min-Gespräch schlägt der Prüfer Bewertungen vor. Du kannst jede Zeile selbst korrigieren, bevor sie ins Gehirn übernommen wird.
+        </p>
+        <table className="ds-tabelle">
+          <thead>
+            <tr>
+              <th>Thema / Konzept</th>
+              <th>Bewertung (korrigierbar)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(noten).map(([thema, wert]) => (
+              <tr key={thema}>
+                <td>{thema}</td>
+                <td>
+                  <span className="auswahl" role="group" aria-label={`Bewertung für ${thema}`}>
+                    {(
+                      [
+                        ["sitzt", "Sitzt"],
+                        ["wacklig", "Wacklig"],
+                        ["nicht", "Sitzt nicht"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={wert === id}
+                        onClick={() => {
+                          setUebernommen(false);
+                          setNoten((alt) => ({ ...alt, [thema]: id }));
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="ds-zeile">
+          <span className="gedaempft klein">
+            {uebernommen ? "✓ Ins Gehirn übernommen (Wiederholungen geplant)." : "Erst nach deinem Klick gehen die Belege ins Gehirn."}
+          </span>
+          <span className="ds-platz" />
+          <button type="button" className="primaer" onClick={() => setUebernommen(true)}>
+            {uebernommen ? "Übernommen ✓" : "Ins Gehirn übernehmen"}
+          </button>
+        </div>
       </section>
     </div>
   );
