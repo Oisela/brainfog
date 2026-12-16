@@ -13,6 +13,13 @@ use std::collections::BTreeMap;
 
 use chrono::{Days, NaiveDate};
 
+pub mod last;
+
+pub use last::{
+    last_vergleich, simuliere_last, LastEingabe, LastErgebnis, MAX_TAGE,
+    STANDARD_SEKUNDEN_PRO_REVIEW, STANDARD_ZIELE, ZIEL_MAX, ZIEL_MIN, ZIEL_STANDARD,
+};
+
 /// FSRS-6 default parameters `w0` to `w20`.
 pub const W: [f64; 21] = [
     0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
