@@ -92,6 +92,9 @@ pub struct Angaben {
     pub relevant: Vec<Id>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub altpruefungen: Vec<Altpruefung>,
+    /// Subject-specific math/physics context for deterministic step checking (#2348).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mathe_kontext: Option<MatheKontext>,
 }
 
 impl Default for Angaben {
@@ -108,11 +111,12 @@ impl Default for Angaben {
             verknuepft: Vec::new(),
             relevant: Vec::new(),
             altpruefungen: Vec::new(),
+            mathe_kontext: None,
         }
     }
 }
 
-const FELDER: [&str; 11] = [
+const FELDER: [&str; 12] = [
     "art",
     "hauptskriptum",
     "pruefer",
@@ -124,6 +128,7 @@ const FELDER: [&str; 11] = [
     "verknuepft",
     "relevant",
     "altpruefungen",
+    "mathe_kontext",
 ];
 
 /// A stored Cortex: its file's ID, where it is and what he said.
@@ -796,6 +801,9 @@ pub use frage::{
     frage, CortexFrage, KnotenKurz, KurzzeitStand, LangzeitStand, KURZZEIT_TAGE, MAX_GERADE_GEUEBT,
     MAX_HAENGER,
 };
+
+pub mod mathe;
+pub use mathe::{Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
 
 #[cfg(test)]
 mod tests;

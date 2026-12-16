@@ -95,6 +95,7 @@ pub mod quellenrang;
 pub mod quelltext;
 pub mod redemenge;
 pub mod schreiben;
+pub mod schrittpruefung;
 pub mod skills;
 pub mod slug;
 pub mod sortieren;

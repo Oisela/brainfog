@@ -1,0 +1,1576 @@
+//! Deterministic Level-1 step checker for math/physics derivations (#2346, FL1).
+//!
+//! Pure Rust (no CAS, no extra crates, Android-compatible). Normalises LaTeX/text expressions,
+//! checks physical dimensions using the subject Cortex's [`MatheKontext`], and verifies algebraic
+//! equivalence via deterministic multi-point evaluation. Reports only the first erroneous step
+//! and its error class without leaking the corrected solution.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::cortex::mathe::einzel_einheit;
+pub use crate::cortex::{Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
+
+/// Maximum AST recursion depth to guard against malicious or deeply nested input.
+const MAX_TIEFE: usize = 64;
+/// Relative/absolute tolerance for multi-point floating-point comparisons.
+const EPS: f64 = 1e-7;
+/// Minimum number of finite evaluation points required to judge numeric equivalence.
+const MIN_PUNKTE: usize = 4;
+
+/// Error class reported for the first failing step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum Fehlerklasse {
+    Einheit,
+    Vorzeichen,
+    Faktor,
+    Aequivalenz,
+    Syntax,
+}
+
+/// Finding for the first erroneous step in a derivation (never reveals the solution).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export))]
+pub struct SchrittBefund {
+    /// 0-based index of the first wrong step.
+    pub schritt_index: usize,
+    pub fehlerklasse: Fehlerklasse,
+    /// Short, factual German hint without revealing the corrected expression.
+    pub hinweis: String,
+}
+
+/// Outcome of a Level-1 step check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export))]
+#[serde(tag = "urteil", rename_all = "snake_case")]
+pub enum PruefUrteil {
+    Korrekt,
+    Fehler(SchrittBefund),
+    Unentscheidbar { schritt_index: usize, grund: String },
+}
+
+fn befund(schritt_index: usize, fehlerklasse: Fehlerklasse) -> PruefUrteil {
+    let hinweis = match fehlerklasse {
+        Fehlerklasse::Einheit => {
+            "Einheiten bzw. Dimensionen passen in diesem Schritt nicht zusammen."
+        }
+        Fehlerklasse::Vorzeichen => "In diesem Schritt stimmt das Vorzeichen nicht.",
+        Fehlerklasse::Faktor => "In diesem Schritt weicht ein konstanter Faktor ab.",
+        Fehlerklasse::Aequivalenz => "Dieser Schritt ist nicht äquivalent zum vorherigen.",
+        Fehlerklasse::Syntax => {
+            "Der Ausdruck in diesem Schritt ist syntaktisch unvollständig oder ungültig."
+        }
+    };
+    PruefUrteil::Fehler(SchrittBefund {
+        schritt_index,
+        fehlerklasse,
+        hinweis: hinweis.into(),
+    })
+}
+
+/// Checks a sequence of derivation steps (equations `lhs = rhs`, expressions, or continuation
+/// lines starting with `=`). Stops at the first failing or undecidable step.
+pub fn pruefe_kette(schritte: &[&str], kontext: Option<&MatheKontext>) -> PruefUrteil {
+    let mut vorher: Option<Schritt> = None;
+
+    for (idx, roh) in schritte.iter().enumerate() {
+        let getrimmt = roh.trim();
+        if getrimmt.is_empty() {
+            continue;
+        }
+        if let Some(grund) = ist_unentscheidbar(getrimmt, kontext) {
+            return PruefUrteil::Unentscheidbar {
+                schritt_index: idx,
+                grund,
+            };
+        }
+
+        let fortsetzung = getrimmt.starts_with('=');
+        let inhalt = if fortsetzung {
+            getrimmt.trim_start_matches('=').trim()
+        } else {
+            getrimmt
+        };
+
+        let schritt = match parse_schritt(inhalt, kontext) {
+            Ok(s) => s,
+            Err(ParseFehler::Unentscheidbar(grund)) => {
+                return PruefUrteil::Unentscheidbar {
+                    schritt_index: idx,
+                    grund,
+                };
+            }
+            Err(ParseFehler::Syntax) => return befund(idx, Fehlerklasse::Syntax),
+        };
+
+        // 1. Dimension check within the current step (always before numerics).
+        if !pruefe_schritt_dimension(&schritt, kontext) {
+            return befund(idx, Fehlerklasse::Einheit);
+        }
+
+        // 2. If a step is a pure-numeric equation (no free variables), check it immediately.
+        if let Schritt::Gleichung(ref l, ref r) = schritt {
+            if freie_variablen(l, kontext).is_empty() && freie_variablen(r, kontext).is_empty() {
+                match vergleiche_ausdruecke(l, r, kontext) {
+                    NumerikUrteil::Gleich => {}
+                    NumerikUrteil::Vorzeichen => return befund(idx, Fehlerklasse::Vorzeichen),
+                    NumerikUrteil::Faktor => return befund(idx, Fehlerklasse::Faktor),
+                    NumerikUrteil::Ungleich => return befund(idx, Fehlerklasse::Aequivalenz),
+                    NumerikUrteil::Unentscheidbar => {
+                        return PruefUrteil::Unentscheidbar {
+                            schritt_index: idx,
+                            grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden."
+                                .into(),
+                        };
+                    }
+                }
+            }
+        }
+
+        // 3. Transition check against the previous step.
+        if let Some(ref prev) = vorher {
+            match pruefe_uebergang(prev, &schritt, kontext) {
+                PruefUrteil::Korrekt => {}
+                PruefUrteil::Fehler(mut b) => {
+                    b.schritt_index = idx;
+                    return PruefUrteil::Fehler(b);
+                }
+                PruefUrteil::Unentscheidbar { grund, .. } => {
+                    return PruefUrteil::Unentscheidbar {
+                        schritt_index: idx,
+                        grund,
+                    };
+                }
+            }
+        }
+
+        vorher = Some(schritt);
+    }
+
+    PruefUrteil::Korrekt
+}
+
+/// Checks whether two expressions `links` and `rechts` are dimensionally and numerically
+/// equivalent under `kontext`.
+pub fn pruefe_ausdruecke(links: &str, rechts: &str, kontext: Option<&MatheKontext>) -> PruefUrteil {
+    pruefe_kette(&[links, rechts], kontext)
+}
+
+#[derive(Debug, Clone)]
+enum Schritt {
+    Ausdruck(Expr),
+    Gleichung(Expr, Expr),
+}
+
+fn pruefe_schritt_dimension(schritt: &Schritt, kontext: Option<&MatheKontext>) -> bool {
+    let sys = kontext.map_or(Einheitensystem::Si, |k| k.einheitensystem);
+    match schritt {
+        Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).is_ok(),
+        Schritt::Gleichung(l, r) => {
+            let Ok(dl) = dimension_ausdruck(l, kontext, sys) else {
+                return false;
+            };
+            let Ok(dr) = dimension_ausdruck(r, kontext, sys) else {
+                return false;
+            };
+            match (dl, dr) {
+                (Some(a), Some(b)) => a.aequivalent_in(b, sys),
+                _ => true,
+            }
+        }
+    }
+}
+
+fn pruefe_uebergang(prev: &Schritt, curr: &Schritt, kontext: Option<&MatheKontext>) -> PruefUrteil {
+    let sys = kontext.map_or(Einheitensystem::Si, |k| k.einheitensystem);
+    match (prev, curr) {
+        (Schritt::Ausdruck(a), Schritt::Ausdruck(b)) => vergleiche_paar(a, b, kontext, sys),
+        (Schritt::Gleichung(_, rhs_a), Schritt::Ausdruck(b)) => {
+            vergleiche_paar(rhs_a, b, kontext, sys)
+        }
+        (Schritt::Ausdruck(a), Schritt::Gleichung(_, rhs_b)) => {
+            vergleiche_paar(a, rhs_b, kontext, sys)
+        }
+        (Schritt::Gleichung(l1, r1), Schritt::Gleichung(l2, r2)) => {
+            // Same LHS -> user transformed RHS (common case; yields precise sign/factor class).
+            if matches!(
+                vergleiche_ausdruecke(l1, l2, kontext),
+                NumerikUrteil::Gleich
+            ) {
+                return vergleiche_paar(r1, r2, kontext, sys);
+            }
+            // Same RHS -> user transformed LHS.
+            if matches!(
+                vergleiche_ausdruecke(r1, r2, kontext),
+                NumerikUrteil::Gleich
+            ) {
+                return vergleiche_paar(l1, l2, kontext, sys);
+            }
+            // General equation transformation: compare residuals D1 = l1 - r1 and D2 = l2 - r2.
+            let d1 = Expr::Sub(Box::new(l1.clone()), Box::new(r1.clone()));
+            let d2 = Expr::Sub(Box::new(l2.clone()), Box::new(r2.clone()));
+            // Scaling/reordering both sides keeps D1/D2 constant (nonzero).
+            match vergleiche_ausdruecke(&d1, &d2, kontext) {
+                NumerikUrteil::Gleich | NumerikUrteil::Vorzeichen | NumerikUrteil::Faktor => {
+                    return PruefUrteil::Korrekt;
+                }
+                _ => {}
+            }
+            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`).
+            if let Some(u) = pruefe_isolierte_variable(&d1, l2, r2, kontext) {
+                return u;
+            }
+            if let Some(u) = pruefe_isolierte_variable(&d1, r2, l2, kontext) {
+                return u;
+            }
+            befund(0, Fehlerklasse::Aequivalenz)
+        }
+    }
+}
+
+fn pruefe_isolierte_variable(
+    d1: &Expr,
+    seite_var: &Expr,
+    seite_ausdruck: &Expr,
+    kontext: Option<&MatheKontext>,
+) -> Option<PruefUrteil> {
+    let Expr::Var(name) = seite_var else {
+        return None;
+    };
+    if enthaelt_variable(seite_ausdruck, name) {
+        return None;
+    }
+    let eingesetzt = ersetze_variable(d1, name, seite_ausdruck);
+    if ist_identisch_null(&eingesetzt, kontext) {
+        return Some(PruefUrteil::Korrekt);
+    }
+    let negiert = ersetze_variable(d1, name, &Expr::Neg(Box::new(seite_ausdruck.clone())));
+    if ist_identisch_null(&negiert, kontext) {
+        return Some(befund(0, Fehlerklasse::Vorzeichen));
+    }
+    None
+}
+
+fn vergleiche_paar(
+    a: &Expr,
+    b: &Expr,
+    kontext: Option<&MatheKontext>,
+    sys: Einheitensystem,
+) -> PruefUrteil {
+    let da = dimension_ausdruck(a, kontext, sys).ok().flatten();
+    let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
+    if let (Some(x), Some(y)) = (da, db) {
+        if !x.aequivalent_in(y, sys) {
+            return befund(0, Fehlerklasse::Einheit);
+        }
+    }
+    match vergleiche_ausdruecke(a, b, kontext) {
+        NumerikUrteil::Gleich => PruefUrteil::Korrekt,
+        NumerikUrteil::Vorzeichen => befund(0, Fehlerklasse::Vorzeichen),
+        NumerikUrteil::Faktor => befund(0, Fehlerklasse::Faktor),
+        NumerikUrteil::Ungleich => befund(0, Fehlerklasse::Aequivalenz),
+        NumerikUrteil::Unentscheidbar => PruefUrteil::Unentscheidbar {
+            schritt_index: 0,
+            grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden.".into(),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Non-Level-1 detection & LaTeX normalisation
+// ---------------------------------------------------------------------------
+
+const UNENTSCHEIDBAR_BEFEHLE: &[&str] = &[
+    "\\int",
+    "\\iint",
+    "\\iiint",
+    "\\oint",
+    "\\sum",
+    "\\prod",
+    "\\lim",
+    "\\begin",
+    "\\end",
+    "\\partial",
+    "\\nabla",
+    "\\vec",
+    "\\hat",
+    "\\bra",
+    "\\ket",
+    "\\to",
+    "\\rightarrow",
+    "\\Rightarrow",
+    "\\iff",
+    "\\leq",
+    "\\le",
+    "\\geq",
+    "\\ge",
+    "\\neq",
+    "\\ne",
+    "\\approx",
+    "\\propto",
+    "\\infty",
+];
+
+const UNENTSCHEIDBAR_ZEICHEN: &[&str] = &[
+    "d/d",
+    "\\frac{d}",
+    "\\frac{\\mathrm{d}}",
+    "<",
+    ">",
+    "≤",
+    "≥",
+    "≠",
+    "≈",
+    "→",
+    "⇒",
+    "∫",
+    "∑",
+    "∏",
+    "∂",
+    "∇",
+    "∞",
+];
+
+fn enthaelt_latex_befehl(text: &str, befehl: &str) -> bool {
+    let mut start = 0;
+    while let Some(pos) = text[start..].find(befehl) {
+        let ende = start + pos + befehl.len();
+        let danach_buchstabe = text[ende..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+        if !danach_buchstabe {
+            return true;
+        }
+        start = ende;
+    }
+    false
+}
+
+fn ist_unentscheidbar(roh: &str, kontext: Option<&MatheKontext>) -> Option<String> {
+    for cmd in UNENTSCHEIDBAR_BEFEHLE {
+        if enthaelt_latex_befehl(roh, cmd) {
+            return Some(format!("Konstrukt `{cmd}` gehört nicht zu Stufe 1."));
+        }
+    }
+    for tok in UNENTSCHEIDBAR_ZEICHEN {
+        if roh.contains(tok) {
+            return Some(format!("Konstrukt `{tok}` gehört nicht zu Stufe 1."));
+        }
+    }
+    if let Some(k) = kontext {
+        for op in k.operatoren.keys() {
+            let treffer =
+                if op.starts_with('\\') && op[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+                    enthaelt_latex_befehl(roh, op)
+                } else {
+                    roh.contains(op.as_str())
+                };
+            if treffer {
+                return Some(format!("Operator `{op}` gehört nicht zu Stufe 1."));
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug)]
+enum ParseFehler {
+    Syntax,
+    Unentscheidbar(String),
+}
+
+fn normalisiere(roh: &str) -> Result<String, ParseFehler> {
+    let mut s = roh
+        .replace("$$", " ")
+        .replace('$', " ")
+        .replace(['−', '–'], "-")
+        .replace(['·', '×', '∗'], "*")
+        .replace('÷', "/")
+        .replace('²', "^2")
+        .replace('³', "^3");
+
+    // Strip sizing/spacing commands using command boundaries so `\left` doesn't eat letters.
+    for cmd in [
+        "\\left", "\\right", "\\Bigg", "\\bigg", "\\Big", "\\big", "\\qquad", "\\quad",
+    ] {
+        s = entferne_befehl(&s, cmd);
+    }
+    for sp in ["\\,", "\\;", "\\:", "\\!", "\\ "] {
+        s = s.replace(sp, " ");
+    }
+
+    // Replace binary LaTeX operators.
+    s = ersetze_befehl(&s, "\\cdot", " * ");
+    s = ersetze_befehl(&s, "\\times", " * ");
+    s = ersetze_befehl(&s, "\\div", " / ");
+
+    // Unwrap formatting wrappers like `\mathrm{m}`, `\text{kg}`.
+    for wrapper in [
+        "\\mathrm",
+        "\\text",
+        "\\operatorname",
+        "\\mathbf",
+        "\\mathit",
+    ] {
+        s = entpacke_ein_arg(&s, wrapper)?;
+    }
+
+    // Expand `\frac`, `\dfrac`, `\tfrac` and `\sqrt`.
+    s = erweitere_brueche(&s)?;
+    s = erweitere_wurzeln(&s)?;
+
+    // Flatten simple subscripts `_{abc}` -> `_abc` before turning `{}` into `()`.
+    s = glatte_indizes(&s);
+
+    Ok(s.replace('{', "(").replace('}', ")"))
+}
+
+fn entferne_befehl(text: &str, befehl: &str) -> String {
+    ersetze_befehl(text, befehl, " ")
+}
+
+fn ersetze_befehl(text: &str, befehl: &str, ersatz: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if text[i..].starts_with(befehl) {
+            let ende = i + befehl.len();
+            let danach_buchstabe = text[ende..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic());
+            if !danach_buchstabe {
+                out.push_str(ersatz);
+                i = ende;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn lese_klammer_gruppe(s: &str, mut pos: usize) -> Result<Option<(String, usize)>, ParseFehler> {
+    while s[pos..].starts_with(' ') {
+        pos += 1;
+    }
+    if !s[pos..].starts_with('{') {
+        return Ok(None);
+    }
+    let mut tiefe = 0usize;
+    let start = pos + 1;
+    let mut i = pos;
+    while i < s.len() {
+        let ch = s[i..].chars().next().unwrap();
+        match ch {
+            '{' => tiefe += 1,
+            '}' => {
+                tiefe -= 1;
+                if tiefe == 0 {
+                    return Ok(Some((s[start..i].to_string(), i + 1)));
+                }
+            }
+            _ => {}
+        }
+        i += ch.len_utf8();
+    }
+    Err(ParseFehler::Syntax)
+}
+
+fn entpacke_ein_arg(text: &str, befehl: &str) -> Result<String, ParseFehler> {
+    let mut s = text.to_string();
+    let mut runden = 0;
+    while let Some(pos) = finde_befehl(&s, befehl) {
+        runden += 1;
+        if runden > MAX_TIEFE {
+            return Err(ParseFehler::Syntax);
+        }
+        let nach = pos + befehl.len();
+        let Some((inhalt, ende)) = lese_klammer_gruppe(&s, nach)? else {
+            return Err(ParseFehler::Syntax);
+        };
+        let mut neu = String::with_capacity(s.len());
+        neu.push_str(&s[..pos]);
+        neu.push(' ');
+        neu.push_str(&inhalt);
+        neu.push(' ');
+        neu.push_str(&s[ende..]);
+        s = neu;
+    }
+    Ok(s)
+}
+
+fn finde_befehl(text: &str, befehl: &str) -> Option<usize> {
+    let mut start = 0;
+    while let Some(pos) = text[start..].find(befehl) {
+        let abs = start + pos;
+        let ende = abs + befehl.len();
+        let danach_buchstabe = text[ende..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+        if !danach_buchstabe {
+            return Some(abs);
+        }
+        start = ende;
+    }
+    None
+}
+
+fn erweitere_brueche(text: &str) -> Result<String, ParseFehler> {
+    let mut s = text.to_string();
+    let mut runden = 0;
+    loop {
+        let treffer = ["\\frac", "\\dfrac", "\\tfrac"]
+            .iter()
+            .filter_map(|cmd| finde_befehl(&s, cmd).map(|p| (p, *cmd)))
+            .min_by_key(|(p, _)| *p);
+        let Some((pos, cmd)) = treffer else {
+            break;
+        };
+        runden += 1;
+        if runden > MAX_TIEFE {
+            return Err(ParseFehler::Syntax);
+        }
+        let nach = pos + cmd.len();
+        let Some((zaehler, nach_z)) = lese_klammer_gruppe(&s, nach)? else {
+            return Err(ParseFehler::Syntax);
+        };
+        let Some((nenner, ende)) = lese_klammer_gruppe(&s, nach_z)? else {
+            return Err(ParseFehler::Syntax);
+        };
+        let mut neu = String::with_capacity(s.len() + 8);
+        neu.push_str(&s[..pos]);
+        neu.push_str("((");
+        neu.push_str(&zaehler);
+        neu.push_str(")/(");
+        neu.push_str(&nenner);
+        neu.push_str("))");
+        neu.push_str(&s[ende..]);
+        s = neu;
+    }
+    Ok(s)
+}
+
+fn erweitere_wurzeln(text: &str) -> Result<String, ParseFehler> {
+    let mut s = text.to_string();
+    let mut runden = 0;
+    while let Some(pos) = finde_befehl(&s, "\\sqrt") {
+        runden += 1;
+        if runden > MAX_TIEFE {
+            return Err(ParseFehler::Syntax);
+        }
+        let mut nach = pos + "\\sqrt".len();
+        while s[nach..].starts_with(' ') {
+            nach += 1;
+        }
+        let mut wurzel_grad: Option<String> = None;
+        if s[nach..].starts_with('[') {
+            let Some(rel_ende) = s[nach + 1..].find(']') else {
+                return Err(ParseFehler::Syntax);
+            };
+            wurzel_grad = Some(s[nach + 1..nach + 1 + rel_ende].to_string());
+            nach = nach + 2 + rel_ende;
+        }
+        let Some((inhalt, ende)) = lese_klammer_gruppe(&s, nach)? else {
+            return Err(ParseFehler::Syntax);
+        };
+        let mut neu = String::with_capacity(s.len() + 16);
+        neu.push_str(&s[..pos]);
+        if let Some(n) = wurzel_grad {
+            neu.push_str("((");
+            neu.push_str(&inhalt);
+            neu.push_str(")^(1/(");
+            neu.push_str(&n);
+            neu.push_str(")))");
+        } else {
+            neu.push_str("sqrt(");
+            neu.push_str(&inhalt);
+            neu.push(')');
+        }
+        neu.push_str(&s[ende..]);
+        s = neu;
+    }
+    Ok(s)
+}
+
+fn glatte_indizes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'_' && bytes[i + 1] == b'{' {
+            if let Some(rel) = text[i + 2..].find('}') {
+                let inner = &text[i + 2..i + 2 + rel];
+                if !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    out.push('_');
+                    out.push_str(inner);
+                    i = i + 3 + rel;
+                    continue;
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Lexer & recursive-descent parser
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Zahl(f64),
+    Name(String),
+    Plus,
+    Minus,
+    Mal,
+    Durch,
+    Hoch,
+    Auf,
+    Zu,
+    Gleich,
+}
+
+fn ist_funktion(name: &str) -> bool {
+    matches!(
+        name,
+        "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
+    )
+}
+
+fn griechisch_zu_name(ch: char) -> Option<&'static str> {
+    match ch {
+        'π' => Some("pi"),
+        'ℏ' => Some("hbar"),
+        'α' => Some("alpha"),
+        'β' => Some("beta"),
+        'γ' => Some("gamma"),
+        'δ' => Some("delta"),
+        'ε' | 'ϵ' => Some("epsilon"),
+        'θ' | 'ϑ' => Some("theta"),
+        'λ' => Some("lambda"),
+        'μ' => Some("mu"),
+        'ν' => Some("nu"),
+        'ρ' => Some("rho"),
+        'σ' => Some("sigma"),
+        'τ' => Some("tau"),
+        'φ' | 'ϕ' => Some("phi"),
+        'ψ' => Some("psi"),
+        'ω' => Some("omega"),
+        'Δ' => Some("Delta"),
+        'Ω' => Some("Omega"),
+        _ => None,
+    }
+}
+
+fn ist_bekannter_latex_name(name: &str) -> bool {
+    ist_funktion(name)
+        || matches!(
+            name,
+            "pi" | "hbar"
+                | "alpha"
+                | "beta"
+                | "gamma"
+                | "delta"
+                | "epsilon"
+                | "varepsilon"
+                | "theta"
+                | "lambda"
+                | "mu"
+                | "nu"
+                | "rho"
+                | "sigma"
+                | "tau"
+                | "phi"
+                | "varphi"
+                | "psi"
+                | "omega"
+                | "Delta"
+                | "Omega"
+                | "Gamma"
+                | "Lambda"
+                | "Phi"
+                | "Psi"
+                | "Sigma"
+                | "Theta"
+        )
+}
+
+fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>, ParseFehler> {
+    let mut roh = Vec::new();
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '\\' {
+            i += 1;
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            if i == start {
+                return Err(ParseFehler::Syntax);
+            }
+            let name: String = chars[start..i].iter().collect();
+            let kanonisch = match name.as_str() {
+                "varepsilon" => "epsilon".to_string(),
+                "varphi" => "phi".to_string(),
+                _ => name,
+            };
+            let bekannt = ist_bekannter_latex_name(&kanonisch)
+                || kontext.is_some_and(|k| k.symbole.contains_key(&kanonisch));
+            if !bekannt {
+                return Err(ParseFehler::Unentscheidbar(format!(
+                    "Unbekannter LaTeX-Befehl `\\{kanonisch}`."
+                )));
+            }
+            roh.push(Token::Name(kanonisch));
+            continue;
+        }
+        if let Some(name) = griechisch_zu_name(c) {
+            roh.push(Token::Name(name.into()));
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
+        {
+            let start = i;
+            let mut hatte_punkt = false;
+            while i < chars.len() {
+                if chars[i].is_ascii_digit() {
+                    i += 1;
+                } else if chars[i] == '.' && !hatte_punkt {
+                    hatte_punkt = true;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            // Scientific notation only when `e`/`E` is followed by optional sign + digit.
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                let mut j = i + 1;
+                if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j].is_ascii_digit() {
+                    i = j;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            let txt: String = chars[start..i].iter().collect();
+            let val: f64 = txt.parse().map_err(|_| ParseFehler::Syntax)?;
+            if !val.is_finite() {
+                return Err(ParseFehler::Syntax);
+            }
+            roh.push(Token::Zahl(val));
+            continue;
+        }
+        if c.is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphabetic() || chars[i] == '_') {
+                if chars[i] == '_' {
+                    i += 1;
+                    while i < chars.len() && chars[i].is_ascii_alphanumeric() {
+                        i += 1;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            let wort: String = chars[start..i].iter().collect();
+            // Split juxtaposed known context symbols like `mc` -> `m`, `c` only when every single
+            // letter is a known symbol and the combined word is not a function/symbol/unit itself.
+            let nicht_aufteilen = wort.len() == 1
+                || wort.contains('_')
+                || ist_bekannter_latex_name(&wort)
+                || einzel_einheit(&wort).is_some()
+                || kontext.is_some_and(|k| k.symbole.contains_key(&wort));
+            if !nicht_aufteilen
+                && kontext.is_some_and(|k| {
+                    wort.chars().all(|ch| {
+                        let mut buf = [0u8; 4];
+                        k.symbole.contains_key(ch.encode_utf8(&mut buf))
+                    })
+                })
+            {
+                for ch in wort.chars() {
+                    roh.push(Token::Name(ch.to_string()));
+                }
+            } else {
+                roh.push(Token::Name(wort));
+            }
+            continue;
+        }
+        match c {
+            '+' => roh.push(Token::Plus),
+            '-' => roh.push(Token::Minus),
+            '*' => roh.push(Token::Mal),
+            '/' => roh.push(Token::Durch),
+            '^' => roh.push(Token::Hoch),
+            '(' => roh.push(Token::Auf),
+            ')' => roh.push(Token::Zu),
+            '=' => roh.push(Token::Gleich),
+            _ => return Err(ParseFehler::Syntax),
+        }
+        i += 1;
+    }
+
+    // Insert implicit multiplication tokens (`2x`, `m v^2`, `(a+b)(c+d)`).
+    let mut out = Vec::with_capacity(roh.len() * 2);
+    for tok in roh {
+        if let Some(prev) = out.last() {
+            let implizit = match (prev, &tok) {
+                (Token::Zahl(_) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(_)) => true,
+                (Token::Name(n), Token::Name(_) | Token::Auf) => !ist_funktion(n),
+                _ => false,
+            };
+            if implizit {
+                out.push(Token::Mal);
+            }
+        }
+        out.push(tok);
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone)]
+enum Expr {
+    Zahl(f64),
+    Var(String),
+    Neg(Box<Expr>),
+    Add(Box<Expr>, Box<Expr>),
+    Sub(Box<Expr>, Box<Expr>),
+    Mul(Box<Expr>, Box<Expr>),
+    Div(Box<Expr>, Box<Expr>),
+    Pow(Box<Expr>, Box<Expr>),
+    Aufruf(String, Box<Expr>),
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+    tiefe: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn neu(tokens: &'a [Token]) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            tiefe: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn next(&mut self) -> Option<&Token> {
+        let t = self.tokens.get(self.pos)?;
+        self.pos += 1;
+        Some(t)
+    }
+
+    fn rein(&mut self) -> Result<(), ParseFehler> {
+        self.tiefe += 1;
+        if self.tiefe > MAX_TIEFE {
+            return Err(ParseFehler::Syntax);
+        }
+        Ok(())
+    }
+
+    fn raus(&mut self) {
+        self.tiefe -= 1;
+    }
+
+    fn parse_add(&mut self) -> Result<Expr, ParseFehler> {
+        self.rein()?;
+        let mut links = self.parse_mul()?;
+        while let Some(tok) = self.peek() {
+            match tok {
+                Token::Plus => {
+                    self.next();
+                    let rechts = self.parse_mul()?;
+                    links = Expr::Add(Box::new(links), Box::new(rechts));
+                }
+                Token::Minus => {
+                    self.next();
+                    let rechts = self.parse_mul()?;
+                    links = Expr::Sub(Box::new(links), Box::new(rechts));
+                }
+                _ => break,
+            }
+        }
+        self.raus();
+        Ok(links)
+    }
+
+    fn parse_mul(&mut self) -> Result<Expr, ParseFehler> {
+        self.rein()?;
+        let mut links = self.parse_unary()?;
+        while let Some(tok) = self.peek() {
+            match tok {
+                Token::Mal => {
+                    self.next();
+                    let rechts = self.parse_unary()?;
+                    links = Expr::Mul(Box::new(links), Box::new(rechts));
+                }
+                Token::Durch => {
+                    self.next();
+                    let rechts = self.parse_unary()?;
+                    links = Expr::Div(Box::new(links), Box::new(rechts));
+                }
+                _ => break,
+            }
+        }
+        self.raus();
+        Ok(links)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, ParseFehler> {
+        self.rein()?;
+        let erg = match self.peek() {
+            Some(Token::Plus) => {
+                self.next();
+                self.parse_unary()?
+            }
+            Some(Token::Minus) => {
+                self.next();
+                let inner = self.parse_unary()?;
+                Expr::Neg(Box::new(inner))
+            }
+            _ => self.parse_pow()?,
+        };
+        self.raus();
+        Ok(erg)
+    }
+
+    fn parse_pow(&mut self) -> Result<Expr, ParseFehler> {
+        self.rein()?;
+        let basis = self.parse_primary()?;
+        let erg = if matches!(self.peek(), Some(Token::Hoch)) {
+            self.next();
+            let exp = self.parse_unary()?;
+            Expr::Pow(Box::new(basis), Box::new(exp))
+        } else {
+            basis
+        };
+        self.raus();
+        Ok(erg)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, ParseFehler> {
+        self.rein()?;
+        let erg = match self.next().cloned() {
+            Some(Token::Zahl(v)) => Expr::Zahl(v),
+            Some(Token::Name(name)) if ist_funktion(&name) => {
+                let arg = if matches!(self.peek(), Some(Token::Auf)) {
+                    self.next();
+                    let inner = self.parse_add()?;
+                    if !matches!(self.next(), Some(Token::Zu)) {
+                        self.raus();
+                        return Err(ParseFehler::Syntax);
+                    }
+                    inner
+                } else {
+                    self.parse_pow()?
+                };
+                Expr::Aufruf(name, Box::new(arg))
+            }
+            Some(Token::Name(name)) => Expr::Var(name),
+            Some(Token::Auf) => {
+                let inner = self.parse_add()?;
+                if !matches!(self.next(), Some(Token::Zu)) {
+                    self.raus();
+                    return Err(ParseFehler::Syntax);
+                }
+                inner
+            }
+            _ => {
+                self.raus();
+                return Err(ParseFehler::Syntax);
+            }
+        };
+        self.raus();
+        Ok(erg)
+    }
+}
+
+fn parse_ausdruck_tokens(tokens: &[Token]) -> Result<Expr, ParseFehler> {
+    if tokens.is_empty() {
+        return Err(ParseFehler::Syntax);
+    }
+    let mut p = Parser::neu(tokens);
+    let expr = p.parse_add()?;
+    if p.pos != tokens.len() {
+        return Err(ParseFehler::Syntax);
+    }
+    Ok(expr)
+}
+
+fn parse_schritt(roh: &str, kontext: Option<&MatheKontext>) -> Result<Schritt, ParseFehler> {
+    let norm = normalisiere(roh)?;
+    let tokens = tokenisiere(&norm, kontext)?;
+    let gleich_pos: Vec<usize> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| matches!(t, Token::Gleich).then_some(i))
+        .collect();
+    match gleich_pos.as_slice() {
+        [] => Ok(Schritt::Ausdruck(parse_ausdruck_tokens(&tokens)?)),
+        [pos] => {
+            let l = parse_ausdruck_tokens(&tokens[..*pos])?;
+            let r = parse_ausdruck_tokens(&tokens[*pos + 1..])?;
+            Ok(Schritt::Gleichung(l, r))
+        }
+        _ => Err(ParseFehler::Syntax),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dimension checking
+// ---------------------------------------------------------------------------
+
+fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimension> {
+    if name == "pi" || name == "e" {
+        return Some(Dimension::DIMENSIONSLOS);
+    }
+    if let Some(k) = kontext {
+        if let Some(d) = k.dimension_fuer(name) {
+            return Some(d);
+        }
+    }
+    einzel_einheit(name)
+}
+
+fn konstanter_exponent(expr: &Expr) -> Option<i8> {
+    let val = eval_konstant(expr)?;
+    let gerundet = val.round();
+    if (val - gerundet).abs() < 1e-9 && (-16.0..=16.0).contains(&gerundet) {
+        Some(gerundet as i8)
+    } else {
+        None
+    }
+}
+
+fn eval_konstant(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::Zahl(v) => Some(*v),
+        Expr::Neg(a) => Some(-eval_konstant(a)?),
+        Expr::Add(a, b) => Some(eval_konstant(a)? + eval_konstant(b)?),
+        Expr::Sub(a, b) => Some(eval_konstant(a)? - eval_konstant(b)?),
+        Expr::Mul(a, b) => Some(eval_konstant(a)? * eval_konstant(b)?),
+        Expr::Div(a, b) => {
+            let d = eval_konstant(b)?;
+            (d.abs() > EPS).then(|| eval_konstant(a).map(|n| n / d))?
+        }
+        _ => None,
+    }
+}
+
+fn dimension_ausdruck(
+    expr: &Expr,
+    kontext: Option<&MatheKontext>,
+    sys: Einheitensystem,
+) -> Result<Option<Dimension>, ()> {
+    match expr {
+        Expr::Zahl(_) => Ok(Some(Dimension::DIMENSIONSLOS)),
+        Expr::Var(name) => Ok(dimension_symbol(name, kontext)),
+        Expr::Neg(a) => dimension_ausdruck(a, kontext, sys),
+        Expr::Add(a, b) | Expr::Sub(a, b) => {
+            let da = dimension_ausdruck(a, kontext, sys)?;
+            let db = dimension_ausdruck(b, kontext, sys)?;
+            match (da, db) {
+                (Some(x), Some(y)) => {
+                    if x.aequivalent_in(y, sys) {
+                        Ok(Some(x))
+                    } else {
+                        Err(())
+                    }
+                }
+                _ => Ok(None),
+            }
+        }
+        Expr::Mul(a, b) => {
+            let da = dimension_ausdruck(a, kontext, sys)?;
+            let db = dimension_ausdruck(b, kontext, sys)?;
+            Ok(match (da, db) {
+                (Some(x), Some(y)) => x.checked_mul(y),
+                _ => None,
+            })
+        }
+        Expr::Div(a, b) => {
+            let da = dimension_ausdruck(a, kontext, sys)?;
+            let db = dimension_ausdruck(b, kontext, sys)?;
+            Ok(match (da, db) {
+                (Some(x), Some(y)) => x.checked_div(y),
+                _ => None,
+            })
+        }
+        Expr::Pow(a, b) => {
+            let da = dimension_ausdruck(a, kontext, sys)?;
+            let db = dimension_ausdruck(b, kontext, sys)?;
+            if let Some(y) = db {
+                if !y.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
+                    return Err(());
+                }
+            }
+            let Some(x) = da else {
+                return Ok(None);
+            };
+            if x.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
+                return Ok(Some(Dimension::DIMENSIONSLOS));
+            }
+            Ok(konstanter_exponent(b).and_then(|n| x.checked_pow(n)))
+        }
+        Expr::Aufruf(name, arg) => {
+            let da = dimension_ausdruck(arg, kontext, sys)?;
+            match name.as_str() {
+                "abs" => Ok(da),
+                "sqrt" => Ok(da.and_then(|d| {
+                    if d.m % 2 == 0
+                        && d.l % 2 == 0
+                        && d.t % 2 == 0
+                        && d.i % 2 == 0
+                        && d.theta % 2 == 0
+                    {
+                        Some(Dimension::neu(
+                            d.m / 2,
+                            d.l / 2,
+                            d.t / 2,
+                            d.i / 2,
+                            d.theta / 2,
+                        ))
+                    } else {
+                        None
+                    }
+                })),
+                _ => {
+                    if let Some(d) = da {
+                        if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
+                            return Err(());
+                        }
+                    }
+                    Ok(Some(Dimension::DIMENSIONSLOS))
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic multi-point numeric evaluation
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumerikUrteil {
+    Gleich,
+    Vorzeichen,
+    Faktor,
+    Ungleich,
+    Unentscheidbar,
+}
+
+fn konstanten_wert(name: &str, kontext: Option<&MatheKontext>) -> Option<f64> {
+    if let Some(k) = kontext {
+        if let Some(sym) = k.symbole.get(name) {
+            if sym.ist_konstante {
+                if let Some(w) = sym.wert {
+                    return Some(w);
+                }
+            } else {
+                return None;
+            }
+        }
+    }
+    match name {
+        "pi" => Some(std::f64::consts::PI),
+        "e" => Some(std::f64::consts::E),
+        _ => None,
+    }
+}
+
+fn sammle_variablen(expr: &Expr, kontext: Option<&MatheKontext>, out: &mut BTreeSet<String>) {
+    match expr {
+        Expr::Zahl(_) => {}
+        Expr::Var(n) => {
+            if konstanten_wert(n, kontext).is_none() {
+                out.insert(n.clone());
+            }
+        }
+        Expr::Neg(a) | Expr::Aufruf(_, a) => sammle_variablen(a, kontext, out),
+        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
+            sammle_variablen(a, kontext, out);
+            sammle_variablen(b, kontext, out);
+        }
+    }
+}
+
+fn freie_variablen(expr: &Expr, kontext: Option<&MatheKontext>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    sammle_variablen(expr, kontext, &mut out);
+    out
+}
+
+fn enthaelt_variable(expr: &Expr, ziel: &str) -> bool {
+    match expr {
+        Expr::Zahl(_) => false,
+        Expr::Var(n) => n == ziel,
+        Expr::Neg(a) | Expr::Aufruf(_, a) => enthaelt_variable(a, ziel),
+        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
+            enthaelt_variable(a, ziel) || enthaelt_variable(b, ziel)
+        }
+    }
+}
+
+fn ersetze_variable(expr: &Expr, ziel: &str, ersatz: &Expr) -> Expr {
+    match expr {
+        Expr::Zahl(v) => Expr::Zahl(*v),
+        Expr::Var(n) if n == ziel => ersatz.clone(),
+        Expr::Var(n) => Expr::Var(n.clone()),
+        Expr::Neg(a) => Expr::Neg(Box::new(ersetze_variable(a, ziel, ersatz))),
+        Expr::Aufruf(f, a) => Expr::Aufruf(f.clone(), Box::new(ersetze_variable(a, ziel, ersatz))),
+        Expr::Add(a, b) => Expr::Add(
+            Box::new(ersetze_variable(a, ziel, ersatz)),
+            Box::new(ersetze_variable(b, ziel, ersatz)),
+        ),
+        Expr::Sub(a, b) => Expr::Sub(
+            Box::new(ersetze_variable(a, ziel, ersatz)),
+            Box::new(ersetze_variable(b, ziel, ersatz)),
+        ),
+        Expr::Mul(a, b) => Expr::Mul(
+            Box::new(ersetze_variable(a, ziel, ersatz)),
+            Box::new(ersetze_variable(b, ziel, ersatz)),
+        ),
+        Expr::Div(a, b) => Expr::Div(
+            Box::new(ersetze_variable(a, ziel, ersatz)),
+            Box::new(ersetze_variable(b, ziel, ersatz)),
+        ),
+        Expr::Pow(a, b) => Expr::Pow(
+            Box::new(ersetze_variable(a, ziel, ersatz)),
+            Box::new(ersetze_variable(b, ziel, ersatz)),
+        ),
+    }
+}
+
+fn eval(expr: &Expr, env: &BTreeMap<String, f64>, kontext: Option<&MatheKontext>) -> Option<f64> {
+    let v = match expr {
+        Expr::Zahl(x) => *x,
+        Expr::Var(n) => konstanten_wert(n, kontext).or_else(|| env.get(n).copied())?,
+        Expr::Neg(a) => -eval(a, env, kontext)?,
+        Expr::Add(a, b) => eval(a, env, kontext)? + eval(b, env, kontext)?,
+        Expr::Sub(a, b) => eval(a, env, kontext)? - eval(b, env, kontext)?,
+        Expr::Mul(a, b) => eval(a, env, kontext)? * eval(b, env, kontext)?,
+        Expr::Div(a, b) => {
+            let d = eval(b, env, kontext)?;
+            if d.abs() < 1e-12 {
+                return None;
+            }
+            eval(a, env, kontext)? / d
+        }
+        Expr::Pow(a, b) => eval(a, env, kontext)?.powf(eval(b, env, kontext)?),
+        Expr::Aufruf(f, a) => {
+            let x = eval(a, env, kontext)?;
+            match f.as_str() {
+                "sin" => x.sin(),
+                "cos" => x.cos(),
+                "tan" => x.tan(),
+                "exp" => x.exp(),
+                "ln" => x.ln(),
+                "log" => x.log10(),
+                "sqrt" => x.sqrt(),
+                "abs" => x.abs(),
+                _ => return None,
+            }
+        }
+    };
+    v.is_finite().then_some(v)
+}
+
+/// Deterministic SplitMix64 PRNG so every run uses the exact same test points.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64)
+    }
+}
+
+fn testpunkte(vars: &BTreeSet<String>) -> Vec<BTreeMap<String, f64>> {
+    let mut rng = SplitMix64(0x5EED_2346_u64);
+    let mut punkte = Vec::with_capacity(16);
+    for idx in 0..16 {
+        let mut env = BTreeMap::new();
+        for name in vars {
+            let mag = 0.6 + 4.1 * rng.unit();
+            // First 8 points strictly positive (for `sqrt`/`ln`), next 8 mixed sign.
+            let val = if idx < 8 || (rng.next_u64() & 1) == 0 {
+                mag
+            } else {
+                -mag
+            };
+            env.insert(name.clone(), val);
+        }
+        punkte.push(env);
+    }
+    punkte
+}
+
+fn nah(a: f64, b: f64) -> bool {
+    (a - b).abs() <= EPS * (1.0 + a.abs().max(b.abs()))
+}
+
+fn ist_identisch_null(expr: &Expr, kontext: Option<&MatheKontext>) -> bool {
+    let vars = freie_variablen(expr, kontext);
+    if vars.is_empty() {
+        return eval(expr, &BTreeMap::new(), kontext).is_some_and(|v| nah(v, 0.0));
+    }
+    let mut gueltig = 0usize;
+    for env in testpunkte(&vars) {
+        if let Some(v) = eval(expr, &env, kontext) {
+            gueltig += 1;
+            if !nah(v, 0.0) {
+                return false;
+            }
+        }
+    }
+    gueltig >= MIN_PUNKTE
+}
+
+fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> NumerikUrteil {
+    let mut vars = BTreeSet::new();
+    sammle_variablen(a, kontext, &mut vars);
+    sammle_variablen(b, kontext, &mut vars);
+
+    let paare: Vec<(f64, f64)> = if vars.is_empty() {
+        let empty = BTreeMap::new();
+        match (eval(a, &empty, kontext), eval(b, &empty, kontext)) {
+            (Some(va), Some(vb)) => vec![(va, vb)],
+            _ => return NumerikUrteil::Unentscheidbar,
+        }
+    } else {
+        testpunkte(&vars)
+            .into_iter()
+            .filter_map(|env| Some((eval(a, &env, kontext)?, eval(b, &env, kontext)?)))
+            .collect()
+    };
+
+    let min_noetig = if vars.is_empty() { 1 } else { MIN_PUNKTE };
+    if paare.len() < min_noetig {
+        return NumerikUrteil::Unentscheidbar;
+    }
+
+    if paare.iter().all(|&(va, vb)| nah(va, vb)) {
+        return NumerikUrteil::Gleich;
+    }
+
+    if paare.iter().all(|&(va, vb)| nah(va, -vb)) && paare.iter().any(|&(va, _)| va.abs() > EPS) {
+        return NumerikUrteil::Vorzeichen;
+    }
+
+    let nicht_null: Vec<(f64, f64)> = paare
+        .iter()
+        .copied()
+        .filter(|&(_, vb)| vb.abs() > EPS)
+        .collect();
+    if nicht_null.len() >= min_noetig {
+        let verhaeltnis = nicht_null[0].0 / nicht_null[0].1;
+        if verhaeltnis.is_finite()
+            && verhaeltnis.abs() > EPS
+            && !nah(verhaeltnis, 1.0)
+            && !nah(verhaeltnis, -1.0)
+            && nicht_null.iter().all(|&(va, vb)| nah(va, verhaeltnis * vb))
+        {
+            return NumerikUrteil::Faktor;
+        }
+    }
+
+    NumerikUrteil::Ungleich
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cortex::{Angaben, Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
+
+    #[test]
+    fn correct_derivation_chain_with_latex_and_implicit_mul() {
+        let ctx = MatheKontext::standard_si();
+        let schritte = [
+            r"E = \frac{1}{2} m v^2",
+            r"E = 0.5 \cdot m \cdot v \cdot v",
+            r"E = \frac{m v^2}{2}",
+        ];
+        assert_eq!(pruefe_kette(&schritte, Some(&ctx)), PruefUrteil::Korrekt);
+    }
+
+    #[test]
+    fn sign_error_in_step_two_is_found_without_spoiler() {
+        let schritte = [r"(a - b)^2", r"a^2 - 2 a b + b^2", r"-(a^2 - 2 a b + b^2)"];
+        match pruefe_kette(&schritte, None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 2);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Vorzeichen);
+                assert!(!b.hinweis.contains("2 a b"));
+            }
+            other => panic!("expected Vorzeichen error at step 2, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn factor_error_missing_half_in_kinetic_energy() {
+        let ctx = MatheKontext::standard_si();
+        let schritte = [r"E = \frac{1}{2} m v^2", r"E = m v^2"];
+        match pruefe_kette(&schritte, Some(&ctx)) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 1);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Faktor);
+                assert!(!b.hinweis.contains("0.5"));
+                assert!(!b.hinweis.contains("1/2"));
+            }
+            other => panic!("expected Faktor error at step 1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unit_mismatch_in_si_detected_before_numerics() {
+        let ctx = MatheKontext::standard_si();
+        // F has [N] = kg*m/s^2, while m*v has [kg*m/s].
+        let schritte = ["F = m * v"];
+        match pruefe_kette(&schritte, Some(&ctx)) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 0);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+            }
+            other => panic!("expected Einheit error, got {other:?}"),
+        }
+        // Adding incompatible units directly also triggers Einheit.
+        match pruefe_kette(&["5 m + 3 s"], None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 0);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+            }
+            other => panic!("expected Einheit error for m + s, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn natural_units_hbar_c_allows_e_equals_m() {
+        let ctx = MatheKontext::natuerlich_hbar_c();
+        assert_eq!(pruefe_kette(&["E = m"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(pruefe_kette(&["p = E"], Some(&ctx)), PruefUrteil::Korrekt);
+        // Same equation in SI must flag a unit mismatch.
+        let si = MatheKontext::standard_si();
+        assert!(matches!(
+            pruefe_kette(&["E = m"], Some(&si)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn non_level1_integral_returns_unentscheidbar_without_false_alarm() {
+        let urteil = pruefe_kette(&[r"\int_0^1 x^2 dx"], None);
+        assert!(
+            matches!(
+                urteil,
+                PruefUrteil::Unentscheidbar {
+                    schritt_index: 0,
+                    ..
+                }
+            ),
+            "expected Unentscheidbar, got {urteil:?}"
+        );
+        // `\left( ... \right)` must NOT be confused with `\le`.
+        assert_eq!(
+            pruefe_ausdruecke(r"\left(x + 1\right)^2", r"x^2 + 2x + 1", None),
+            PruefUrteil::Korrekt
+        );
+    }
+
+    #[test]
+    fn syntax_error_on_unclosed_parenthesis() {
+        match pruefe_kette(&["2 * (x + 1"], None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 0);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Syntax);
+            }
+            other => panic!("expected Syntax error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn solving_equation_for_variable_is_accepted() {
+        let ctx = MatheKontext::standard_si();
+        assert_eq!(
+            pruefe_kette(&["F = m * a", "a = F / m"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+    }
+
+    #[test]
+    fn cortex_angaben_serde_roundtrip_with_and_without_mathe_kontext() {
+        // Legacy YAML without `mathe_kontext` loads identically.
+        let alt_yaml = "art: fach\npruefer: Prof. Weber\n";
+        let alt: Angaben = serde_yaml::from_str(alt_yaml).unwrap();
+        assert_eq!(alt.art, "fach");
+        assert_eq!(alt.pruefer.as_deref(), Some("Prof. Weber"));
+        assert!(alt.mathe_kontext.is_none());
+        let alt_out = serde_yaml::to_string(&alt).unwrap();
+        assert!(!alt_out.contains("mathe_kontext"));
+
+        // New `Angaben` with `mathe_kontext` round-trips cleanly via YAML and JSON.
+        let mut ctx = MatheKontext::natuerlich_hbar_c();
+        ctx.symbole.insert(
+            "L".into(),
+            SymbolBedeutung {
+                name: Some("Lagrange-Dichte".into()),
+                einheit: Some("GeV^4".into()),
+                dimension: Some(Dimension::ENERGIE.checked_pow(4).unwrap()),
+                ist_konstante: false,
+                wert: None,
+            },
+        );
+        let neu = Angaben {
+            mathe_kontext: Some(ctx.clone()),
+            ..Angaben::default()
+        };
+        let yaml = serde_yaml::to_string(&neu).unwrap();
+        let geladen: Angaben = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(geladen.mathe_kontext.as_ref(), Some(&ctx));
+        assert_eq!(
+            geladen.mathe_kontext.as_ref().unwrap().einheitensystem,
+            Einheitensystem::NatuerlichHbarC
+        );
+    }
+}

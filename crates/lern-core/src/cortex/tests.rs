@@ -803,3 +803,16 @@ fn cortex_frage_combines_long_term_short_term_hangs_and_what_works() {
         nachher.text
     );
 }
+
+#[test]
+fn mathe_kontext_roundtrips_through_cortex_file() {
+    let (_d, _dr, v, vault) = geraet();
+    let ctx = MatheKontext::natuerlich_hbar_c();
+    let angaben = Angaben {
+        mathe_kontext: Some(ctx.clone()),
+        ..Angaben::default()
+    };
+    einrichten(&v, vault, "T3", angaben).unwrap();
+    let geladen = lesen(&v, vault, "T3").unwrap().unwrap();
+    assert_eq!(geladen.angaben.mathe_kontext.as_ref(), Some(&ctx));
+}
