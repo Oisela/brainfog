@@ -5,6 +5,9 @@
 //!
 //! Values are given as text like `9.81 m/s^2` and computed in SI. The result is
 //! in SI base units, or in the unit asked for (`kJ`), which must fit.
+//!
+//! [`schritte`] checks a chain of rearrangements step by step (#2269), so the tutor
+//! shows how A becomes B with every step checked by the code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +16,7 @@ use serde::Serialize;
 use super::ausdruck::{self, DimModus, Expr, Lesart};
 use super::dim::Dim;
 use super::einheit::{parse_einheit, Einheit};
-use super::{zahl, MAX_EINGABE, MEHRDEUTIG};
+use super::{zahl, Ausdruck, Bewertung, MAX_EINGABE, MEHRDEUTIG};
 
 /// A computed value with its unit.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -76,6 +79,32 @@ pub fn integral(
         .mul(&dx)
         .ok_or("Die Einheit des Integrals ist zu verschachtelt.")?;
     ausgabe(wert, dim, ziel)
+}
+
+/// Checks a chain of rearrangements (#2269): every step against the one before, at random
+/// points with all `symbole` dimensionless. Entry `i` judges `schritte[i]` → `schritte[i + 1]`.
+/// shortcut: expressions or `x = …` only, no rearranged equations (`F = m a` → `a = F/m`);
+/// upgrade with a solver when the tutor needs them.
+pub fn schritte(schritte: &[String], symbole: &[String]) -> Result<Vec<Bewertung>, String> {
+    if schritte.len() < 2 || schritte.len() > 50 {
+        return Err("`schritte` sind 2 bis 50 Ausdrücke, von A bis B.".into());
+    }
+    if schritte.iter().any(|s| s.chars().count() > MAX_EINGABE) {
+        return Err("Ein Schritt ist zu lang.".into());
+    }
+    let einheiten = symbole
+        .iter()
+        .map(|s| (s.clone(), "1".to_string()))
+        .collect();
+    let paar = |a: &str, b: &str| {
+        let a = super::rechte_seite(a)?;
+        let a = Ausdruck::vorbereiten(&a, &einheiten, None, ausdruck::DimModus::Eingabe)?;
+        Ok::<_, String>(super::vergleiche_ausdruck(&a, b))
+    };
+    Ok(schritte
+        .windows(2)
+        .map(|p| paar(&p[0], &p[1]).unwrap_or_else(Bewertung::unlesbar))
+        .collect())
 }
 
 /// The given symbols as SI values and dimensions.
@@ -283,6 +312,7 @@ impl Simpson<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pruefen::Ergebnis;
 
     fn w(paare: &[(&str, &str)]) -> BTreeMap<String, String> {
         paare
@@ -387,5 +417,30 @@ mod tests {
         assert!(integral("x", "x", "0", "1", &w(&[("x", "1")]), None).is_err());
         assert!(integral("x", "pi", "0", "1", &leer, None).is_err());
         assert!(einsetzen("x", &w(&[("x", "1e300 m")]), Some("fm")).is_err());
+    }
+
+    #[test]
+    fn schritte_prueft_jede_umformung() {
+        let sym = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let k = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // A → B in three steps; the second drops a factor 2, the third is right again from there.
+        let r = schritte(
+            &k(&["(x+1)^2", "x^2 + 2x + 1", "x^2 + x + 1", "x^2+x+1"]),
+            &sym(&["x"]),
+        )
+        .unwrap();
+        let e: Vec<Ergebnis> = r.iter().map(|b| b.ergebnis).collect();
+        assert_eq!(e, [Ergebnis::Richtig, Ergebnis::Falsch, Ergebnis::Richtig]);
+        // `x = …` on the left is cut off; a sign slip is named as such.
+        let r = schritte(
+            &k(&["E = m v^2/2", "-\\frac{1}{2} m v^2"]),
+            &sym(&["m", "v"]),
+        )
+        .unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::FaktorVorzeichen);
+        // An unreadable step is unreadable, not an error of the whole chain.
+        let r = schritte(&k(&["a b", "a +* b"]), &sym(&["a", "b"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Unlesbar);
+        assert!(schritte(&k(&["x"]), &sym(&["x"])).is_err());
     }
 }

@@ -1077,6 +1077,8 @@ mod tests {
             "keine Standardausgabe: höchstens drei",
             // Paket 6: worked steps go onto the board as lines of one calculation.
             "jede Umformung eine `zeile` derselben `rechnung`",
+            // #2269: asked twice how A becomes B, the code checks every step.
+            "`rechnen` mit `schritte`",
             // Without it the tutor may pose tasks as prose: no `sitzung`, help goes unrecorded.
             "stellst du jede Aufgabe damit",
         ] {
@@ -1400,7 +1402,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 53);
+        assert_eq!(waehle(&["frei"])[0].version, 54);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1687,7 +1689,8 @@ mod tests {
     /// 0.8.36 LV2003 separated G1 into HARTE REGELN vs. soft style notes and added the end-of-prompt checklist (~235 tokens).
     /// 0.8.36 LV1996 added Markdown and templates to `zeige_tafel`.
     /// 0.8.40 FB2254 added anti-filler opening rule to `grundsatz.md` (~60 tokens).
-    const GRENZE_BRETT: usize = 18_580;
+    /// 0.8.40 FB2269 added `schritte` to `rechnen` and the rule to use it for A→B (~110 tokens).
+    const GRENZE_BRETT: usize = 18_690;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -2091,6 +2094,24 @@ mod tests {
         // Non-chat sheet extraction does not get the chat end checklist.
         let blatt = system_text(&waehle(BLATT), "");
         assert!(!blatt.contains("# HARTE REGELN — Kurz-Check vor jeder Antwort"));
+    }
+
+    /// #2269: asked twice how A becomes B, the tutor has the math engine at hand and must use it.
+    #[test]
+    fn fb2269_rechnen_zeigt_umformungen_schritt_fuer_schritt() {
+        let tutor = waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        }));
+        assert!(werkzeuge_von(&tutor).iter().any(|w| w.name == "rechnen"));
+        let r = werkzeug("rechnen").unwrap();
+        assert!(r.beschreibung.contains("`schritte`") && r.beschreibung.contains("zweiten"));
+        assert!(r.def().schema["properties"]["schritte"].is_object());
+        assert!(
+            LERNSTUNDE.contains("spätestens beim zweiten Nachfragen")
+                && LERNSTUNDE.contains("`rechnen` mit `schritte`")
+        );
+        assert!(system_text(&tutor, "").contains("`rechnen` mit `schritte`"));
     }
 
     #[test]
