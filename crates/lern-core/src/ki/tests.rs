@@ -461,6 +461,8 @@ fn context_shows_only_what_is_open() {
     }
     assert!(k.contains("Für welches $\\omega$"));
     assert!(k.contains("erst nach einem eigenen Versuch"));
+    // FB2268: the open question is marked, so a back-question does not get its answer.
+    assert!(k.contains(crate::bretter::protokoll::OFFEN_NICHT_VERRATEN));
 
     s.versuch("2 sqrt(D)", None).unwrap();
     let k = TutorKern::kontext(&s);
@@ -482,6 +484,7 @@ fn context_shows_only_what_is_open() {
     let k = TutorKern::kontext(&s);
     assert!(k.contains(LOESUNG_ANSATZ) && k.contains(ERKLAERUNG_ANSATZ));
     kein_leck(&k);
+    assert!(!k.contains(crate::bretter::protokoll::OFFEN_NICHT_VERRATEN));
 
     // Through all remaining steps: the number key and the ticked option
     // never show up, the lesson's key statement only after the own one.

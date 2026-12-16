@@ -1974,6 +1974,12 @@ pub fn offene_frage(vault: &Vault, brett: &str) -> Result<Option<(Event, Leer)>>
     Ok(offen.then(|| (f.clone(), leer)))
 }
 
+/// FB2268: asks he back about the open question instead of answering, the tutor explains only
+/// that and does not give away its own answer.
+pub const OFFEN_NICHT_VERRATEN: &str = " Fragt er stattdessen nach (Begriff, Rechenschritt), \
+    erklär nur genau das, verrat nie die Antwort auf diese offene Frage und gib sie ihm danach \
+    wieder.";
+
 /// [`offene_frage`] as the line of the tutor's context, `None` without one.
 pub fn offene_frage_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
     let Some((f, leer)) = offene_frage(vault, brett)? else {
@@ -1998,6 +2004,7 @@ pub fn offene_frage_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> 
         "feynman" => z.push_str("; die nächste Frage stellst du wieder mit `frage_offen`."),
         _ => z.push_str("; dann zeig die Folge mit `brett_block`."),
     }
+    z.push_str(OFFEN_NICHT_VERRATEN);
     z.push('\n');
     Ok(Some(z))
 }
@@ -2643,6 +2650,7 @@ mod tests {
         )
         .unwrap();
         let z = offene_frage_zeile(&v, &brett).unwrap().unwrap();
+        assert!(z.contains(OFFEN_NICHT_VERRATEN), "{z}");
         assert!(
             z.contains(&worte) && z.contains("0 „Fluss“, 1 „Ladung“"),
             "{z}"
