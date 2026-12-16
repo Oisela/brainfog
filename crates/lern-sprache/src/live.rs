@@ -626,7 +626,8 @@ fn woerter(text: &str) -> Vec<String> {
     liste
 }
 
-fn hat_eigenes_wort(text: &str, echo: &str) -> bool {
+/// Whether `text` holds a word the tutor did not say in `echo`: what only repeats him is his echo.
+pub fn hat_eigenes_wort(text: &str, echo: &str) -> bool {
     let erkannt = woerter(text);
     if erkannt.is_empty() {
         return false;
