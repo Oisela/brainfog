@@ -503,12 +503,21 @@ pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
 
 type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
 
-/// Path, size and modification time (s) of every file below `wurzel`, and every folder; contents
-/// are never read. Lists first and stats after, so `melde(done, files)` knows the total.
-fn gefundene(wurzel: &Path, melde: &mut dyn FnMut(usize, usize)) -> Result<Gefunden> {
+/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`), and
+/// every folder; contents are never read. Lists first and stats after, so `melde(done, files)`
+/// knows the total.
+fn gefundene(
+    wurzel: &Path,
+    unter: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+) -> Result<Gefunden> {
     let mut dateien = Vec::new();
     let mut ordner = Vec::new();
-    let mut offen = vec![(wurzel.to_path_buf(), String::new())];
+    let start = match unter {
+        Some(o) => (wurzel.join(o), o.to_string()),
+        None => (wurzel.to_path_buf(), String::new()),
+    };
+    let mut offen = vec![start];
     while let Some((dir, rel)) = offen.pop() {
         let liste = match std::fs::read_dir(&dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rel.is_empty() => continue,
@@ -574,13 +583,34 @@ pub fn einlesen(v: &Vault, vault: Id) -> Result<Einlesen> {
 
 /// [`einlesen`] that reports `(files read, files on disk)` while it reads, for the band of the app.
 pub fn einlesen_mit(v: &Vault, vault: Id, melde: &mut dyn FnMut(usize, usize)) -> Result<Einlesen> {
+    einlesen_gefiltert(v, vault, None, melde)
+}
+
+/// Like [`einlesen`], limited to one folder (`ordner/…`) so callers avoid scanning the whole vault.
+pub(crate) fn einlesen_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Einlesen> {
+    einlesen_gefiltert(v, vault, Some(ordner), &mut |_, _| {})
+}
+
+fn einlesen_gefiltert(
+    v: &Vault,
+    vault: Id,
+    ordner: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+) -> Result<Einlesen> {
     let wurzel = wurzel(v, vault)?;
+    let unter = ordner
+        .map(|o| o.trim_matches('/'))
+        .filter(|o| !o.is_empty());
     let s = stand(&ereignisse(v)?.events, vault);
-    let (gefunden, _) = gefundene(&wurzel, melde)?;
+    let (gefunden, _) = gefundene(&wurzel, unter, melde)?;
     let bekannt = s.nach_pfad();
+    let praefix = unter.map(|o| format!("{o}/"));
     let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
     let mut fehlend: HashMap<(u64, i64), Vec<Id>> = HashMap::new();
     for (id, d) in &s.dateien {
+        if praefix.as_deref().is_some_and(|p| !d.pfad.starts_with(p)) {
+            continue;
+        }
         if !da.contains(d.pfad.as_str()) {
             fehlend
                 .entry((d.groesse, d.geaendert))
@@ -652,7 +682,10 @@ pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Ve
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
-    let praefix = ordner.map(|o| format!("{o}/"));
+    let praefix = ordner
+        .map(|o| o.trim_matches('/'))
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("{o}/"));
     let mut out: Vec<Datei> = s
         .nach_pfad()
         .into_iter()
@@ -671,57 +704,6 @@ fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<D
         .collect();
     out.sort_by(|a, b| a.pfad.cmp(&b.pfad));
     Ok(out)
-}
-
-/// Registers one file already written at `pfad` inside `vault` without scanning the whole folder.
-pub(crate) fn registriere_datei(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
-    let wurzel = wurzel(v, vault)?;
-    let ort = wurzel.join(pfad);
-    let m = std::fs::symlink_metadata(&ort).map_err(io(&ort))?;
-    let groesse = m.len();
-    let geaendert = m
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs() as i64);
-    let s = stand(&ereignisse(v)?.events, vault);
-    if let Some(&id) = s.nach_pfad().get(pfad) {
-        let d = &s.dateien[&id];
-        if (d.groesse, d.geaendert) != (groesse, geaendert) {
-            anhaengen(
-                v,
-                vec![ereignis(json!({
-                    "art": "datei_geaendert",
-                    "vault": vault.to_string(),
-                    "datei": id.to_string(),
-                    "groesse": groesse,
-                    "geaendert": geaendert,
-                }))],
-            )?;
-        }
-        return Ok(id);
-    }
-    let abgeleitet = Id::from_parts(
-        0,
-        crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
-    );
-    let id = if s.dateien.contains_key(&abgeleitet) {
-        Id::new()
-    } else {
-        abgeleitet
-    };
-    anhaengen(
-        v,
-        vec![ereignis(json!({
-            "art": "datei_neu",
-            "vault": vault.to_string(),
-            "datei": id.to_string(),
-            "pfad": pfad,
-            "groesse": groesse,
-            "geaendert": geaendert,
-        }))],
-    )?;
-    Ok(id)
 }
 
 /// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
@@ -1667,7 +1649,7 @@ pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
 /// Every folder below the Datei-Vault on this device, sorted, also the empty ones the memory
 /// cannot know (it only holds files). Hidden names and symlinks are left out, as in [`einlesen`].
 pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
-    Ok(gefundene(&wurzel(v, vault)?, &mut |_, _| {})?.1)
+    Ok(gefundene(&wurzel(v, vault)?, None, &mut |_, _| {})?.1)
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
