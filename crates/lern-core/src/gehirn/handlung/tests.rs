@@ -269,3 +269,85 @@ fn a_topic_is_explained_until_seen_practised_until_done_alone_then_at_rest() {
         Handlung::InRuhe
     );
 }
+
+#[test]
+fn backward_fading_fades_out_last_steps_for_unknown_or_low_mastery() {
+    use AusblendStufe::*;
+    let niedrig = [
+        ("never proven", ks(0.0, 0.0, false)),
+        ("read only", ks(0.8, 0.7, false)),
+        ("unknown, old evidence", ks(0.9, 0.1, true)),
+        ("unsure, low", ks(0.3, 0.4, true)),
+        ("proven, low", ks(0.54, 0.7, true)),
+    ];
+    for (name, k) in niedrig {
+        assert_eq!(ausblend_stufe(&k, 0), VollBeispiel, "{name} attempt 0");
+        assert_eq!(
+            ausblend_stufe(&k, 1),
+            LetzterSchrittFehlt,
+            "{name} attempt 1"
+        );
+        assert_eq!(ausblend_stufe(&k, 2), LetzteZweiFehlen, "{name} attempt 2");
+        assert_eq!(ausblend_stufe(&k, 3), FreieAufgabe, "{name} attempt 3");
+        assert_eq!(ausblend_stufe(&k, 10), FreieAufgabe, "{name} attempt 10");
+    }
+    assert_eq!(VollBeispiel.offene_schritte(), Some(0));
+    assert_eq!(LetzterSchrittFehlt.offene_schritte(), Some(1));
+    assert_eq!(LetzteZweiFehlen.offene_schritte(), Some(2));
+    assert_eq!(FreieAufgabe.offene_schritte(), None);
+}
+
+#[test]
+fn backward_fading_skips_worked_examples_for_practised_or_solid_nodes() {
+    use AusblendStufe::*;
+    let geuebt = [
+        ("boundary medium, unsure", ks(STAND_TIEF_UNTER, 0.4, true)),
+        ("medium, proven", ks(0.6, 0.7, true)),
+        ("high, unsure", ks(STAND_HOCH_AB, 0.4, true)),
+        ("high, proven", ks(0.9, 0.8, true)),
+    ];
+    for (name, k) in geuebt {
+        for versuche in [0, 1, 2, 5] {
+            assert_eq!(
+                ausblend_stufe(&k, versuche),
+                FreieAufgabe,
+                "{name} attempt {versuche}"
+            );
+        }
+    }
+}
+
+#[test]
+fn topic_backward_fading_follows_worked_attempts_until_done_alone() {
+    use super::super::lernstand::{ThemaStand, ThemaWert};
+    use AusblendStufe::*;
+    let stand = |allein: u32, mit_hilfe: u32| ThemaStand {
+        thema: kid(1),
+        staerke: 0.0,
+        vertrauen: 0.0,
+        knoten: 0,
+        kaum: 0,
+        wackelig: 0,
+        sitzt: 0,
+        schwaechste: vec![],
+        anfang: Default::default(),
+        durchgerechnet: ThemaWert {
+            allein,
+            mit_hilfe,
+            gesamt: allein + mit_hilfe,
+            ..Default::default()
+        },
+        wirkt: Default::default(),
+        wiederholung: None,
+    };
+    assert_eq!(thema_ausblend_stufe(None), VollBeispiel);
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 0))), VollBeispiel);
+    assert_eq!(
+        thema_ausblend_stufe(Some(&stand(0, 1))),
+        LetzterSchrittFehlt
+    );
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 2))), LetzteZweiFehlen);
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 3))), FreieAufgabe);
+    // Done alone once skips fading immediately.
+    assert_eq!(thema_ausblend_stufe(Some(&stand(1, 0))), FreieAufgabe);
+}

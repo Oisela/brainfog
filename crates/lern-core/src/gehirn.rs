@@ -34,7 +34,10 @@ pub use ansicht::{
     GehirnKnoten, GehirnNotiz, GehirnThema, GehirnVerweis, GehirnVoraussetzung,
 };
 pub use chronik::{chronik, ChronikArt, ChronikEintrag, ChronikZiel};
-pub use handlung::{nachpruefen, Handlung, Handlungen, NachpruefEintrag};
+pub use handlung::{
+    ausblend_stufe, nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen,
+    NachpruefEintrag,
+};
 pub use lernstand::{
     lernstand, Beleg, BelegArt, Gewissheit, KantenStand, KettenStand, KnotenStand, Koennen,
     Lernstand, ThemaStand, ThemaWert, ThemaWerte,

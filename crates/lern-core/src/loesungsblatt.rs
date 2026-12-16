@@ -647,6 +647,28 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
     Ok((dateien, befunde))
 }
 
+/// Marks the lines of the last `letzte` `Schritt` sections as covered (`None` = all step sections
+/// covered, `Some(0)` = none covered), for backward fading of a prepared sheet before writing.
+/// Lines without a `schicht` stay uncovered so [`Loesungsblatt::pruefe`] stays valid.
+pub fn verdecke_letzte_schritte(abschnitte: &mut [Abschnitt], letzte: Option<usize>) {
+    let schritte: Vec<usize> = abschnitte
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.art == AbschnittArt::Schritt)
+        .map(|(i, _)| i)
+        .collect();
+    let ab = match letzte {
+        None => 0,
+        Some(n) => schritte.len().saturating_sub(n),
+    };
+    for (pos, idx) in schritte.into_iter().enumerate() {
+        let verdeckt = pos >= ab;
+        for z in &mut abschnitte[idx].zeilen {
+            z.verdeckt = verdeckt && z.schicht.is_some();
+        }
+    }
+}
+
 pub mod kern;
 
 /// Saves the sheet as a PDF (0.8.21, A1b) beside its exercise sheet in the Datei-Vault, as
