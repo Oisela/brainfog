@@ -166,17 +166,30 @@ pub fn sichere_adresse(text: &str) -> Option<String> {
     Some(format!("https://{rest}"))
 }
 
+fn ist_numerisches_label(label: &str) -> bool {
+    if label.is_empty() {
+        return false;
+    }
+    if let Some(hex) = label
+        .strip_prefix("0x")
+        .or_else(|| label.strip_prefix("0X"))
+    {
+        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    label.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn oeffentlicher_host(host_port: &str) -> bool {
-    let host = if let Some(rest) = host_port.strip_prefix('[') {
+    let (host, in_klammern) = if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ip, _)) = rest.split_once(']') else {
             return false;
         };
-        ip
+        (ip, true)
     } else {
-        host_port.split(':').next().unwrap_or("")
+        (host_port.split(':').next().unwrap_or(""), false)
     };
     let host = host.trim_end_matches('.');
-    if host.is_empty() {
+    if host.is_empty() || host.contains('%') {
         return false;
     }
     let lower = host.to_ascii_lowercase();
@@ -189,6 +202,17 @@ fn oeffentlicher_host(host_port: &str) -> bool {
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return oeffentliche_ip(ip);
+    }
+    if in_klammern {
+        return false;
+    }
+    if host.split('.').any(str::is_empty) {
+        return false;
+    }
+    // Reject non-canonical IPv4 forms (`2130706433`, `0177.0.0.1`, `127.1`, `0x7f000001`,
+    // `0x7f.0.0.1`) that OS resolvers accept as IPv4 addresses even though `IpAddr` rejects them.
+    if host.split('.').all(ist_numerisches_label) {
+        return false;
     }
     true
 }
@@ -599,6 +623,16 @@ Abstract: Something long.</description>
             sichere_adresse(" HTTPS://a.example/x?y=1&z=%5B#t "),
             Some("https://a.example/x?y=1&z=%5B#t".into())
         );
+        for gut in [
+            "https://example.com/feed.xml",
+            "https://arxiv.org/rss/cond-mat",
+            "https://news.ycombinator.com/rss",
+            "https://123.example.com/feed.xml",
+            "https://0xdeadbeef.example.com/feed.xml",
+            "https://1.1.1.1/feed.xml",
+        ] {
+            assert_eq!(sichere_adresse(gut).as_deref(), Some(gut), "{gut}");
+        }
         for falsch in [
             "",
             "https://",
@@ -625,6 +659,21 @@ Abstract: Something long.</description>
             "https://[::1]/feed.xml",
             "https://[fe80::1]/feed.xml",
             "https://[fc00::1]/feed.xml",
+            // Non-canonical IPv4 notations and zone-ID / percent-encoded hosts
+            "https://2130706433/feed.xml",
+            "https://0177.0.0.1/feed.xml",
+            "https://0177.0.0.1./feed.xml",
+            "https://127.1/feed.xml",
+            "https://127.0.1/feed.xml",
+            "https://0x7f000001/feed.xml",
+            "https://0x7f000001:8443/feed.xml",
+            "https://0X7F.0.0.1/feed.xml",
+            "https://0x7f.0.0.1/feed.xml",
+            "https://0177.0x0.1/feed.xml",
+            "https://[::1%25lo]/feed.xml",
+            "https://[fe80::1%eth0]/feed.xml",
+            "https://127.0.0.1%25lo/feed.xml",
+            "https://a%2eexample.com/feed.xml",
         ] {
             assert_eq!(sichere_adresse(falsch), None, "{falsch}");
         }
