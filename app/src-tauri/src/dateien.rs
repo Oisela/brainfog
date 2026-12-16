@@ -85,8 +85,43 @@ pub async fn dateien_drive_befehl(state: State<'_, AppState>) -> Result<Vec<Stri
     with_vault(&state, |v| Ok(dateien::drive_befehl(v)))
 }
 
+/// Returns true for Windows drive-letter paths like `C:`, `C:\Uni`, or `C:/Uni`.
+fn ist_windows_laufwerk(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b.len() == 2 || matches!(b[2], b'\\' | b'/'))
+}
+
+/// Strict allowlist for rclone remote prefixes (`^[A-Za-z0-9_-]+:`): rejects connection-string
+/// remotes like `:sftp,host=...:` or `gdrive,option=...:`.
+fn ist_gueltiger_rclone_remote(s: &str) -> bool {
+    if ist_windows_laufwerk(s) {
+        return false;
+    }
+    let Some((name, _)) = s.split_once(':') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn ist_lokaler_drive_pfad(s: &str) -> bool {
+    if s.starts_with('-') {
+        return false;
+    }
+    if ist_windows_laufwerk(s) {
+        return !s[2..].contains(':');
+    }
+    !s.contains(':')
+}
+
 /// Allows only empty (disable), `systemctl --user start <unit>.service`, or safe `rclone`
-/// sync subcommands from the webview IPC so XSS cannot register arbitrary commands (RCE).
+/// sync subcommands with exactly one named remote and one local path (no options) from the
+/// webview IPC so XSS cannot register arbitrary commands (RCE).
 fn pruefe_drive_befehl(befehl: &[String]) -> Result<(), String> {
     if befehl.is_empty() {
         return Ok(());
@@ -121,29 +156,29 @@ fn pruefe_drive_befehl(befehl: &[String]) -> Result<(), String> {
                     .into(),
             );
         }
-        const GESPERRT: &[&str] = &[
-            "--password-command",
-            "--config",
-            "--rc",
-            "--daemon",
-            "--metadata-mapper",
-            "--log-file",
-            "--backup-dir",
-            "--filter-from",
-            "--files-from",
-            "--include-from",
-            "--exclude-from",
-        ];
-        for arg in &befehl[2..] {
-            let klein = arg.to_ascii_lowercase();
-            let flag = klein.split_once('=').map_or(klein.as_str(), |(k, _)| k);
-            if GESPERRT.contains(&flag) || flag.starts_with("--rc-") {
-                return Err(format!(
-                    "Die rclone-Option `{arg}` ist über die App nicht erlaubt; bitte über `lern` setzen."
-                ));
-            }
+        if befehl[2..].iter().any(|a| a.starts_with('-')) {
+            return Err(
+                "Optionen für rclone sind über die App nicht erlaubt; bitte über `lern` oder einen systemd-Dienst setzen."
+                    .into(),
+            );
         }
-        return Ok(());
+        if befehl.len() != 4 {
+            return Err(
+                "Mit rclone erwartet die App genau Unterbefehl, Quelle und Ziel ohne Optionen; andere Befehle bitte über `lern` setzen."
+                    .into(),
+            );
+        }
+        let (a, b) = (befehl[2].as_str(), befehl[3].as_str());
+        let ok = (ist_gueltiger_rclone_remote(a) && ist_lokaler_drive_pfad(b))
+            || (ist_lokaler_drive_pfad(a) && ist_gueltiger_rclone_remote(b));
+        return if ok {
+            Ok(())
+        } else {
+            Err(
+                "Mit rclone erwartet die App genau ein Remote (`Name:Pfad` aus Buchstaben, Ziffern, `_`, `-`) und einen lokalen Ordner; andere Befehle bitte über `lern` setzen."
+                    .into(),
+            )
+        };
     }
     Err(
         "Über die App sind nur `rclone` (bisync/sync/copy) oder `systemctl --user start <dienst>.service` erlaubt; andere Befehle bitte über `lern` setzen."
@@ -649,16 +684,22 @@ mod tests {
     #[test]
     fn pruefe_drive_befehl_allows_only_safe_sync_commands() {
         let v = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-        assert!(pruefe_drive_befehl(&v(&[])).is_ok());
-        assert!(pruefe_drive_befehl(&v(&[
-            "systemctl",
-            "--user",
-            "start",
-            "rclone-gdrive-bisync.service"
-        ]))
-        .is_ok());
-        assert!(pruefe_drive_befehl(&v(&["rclone", "bisync", "gdrive:Uni", "/uni"])).is_ok());
-        assert!(pruefe_drive_befehl(&v(&["rclone.exe", "sync", "gdrive:Uni", "C:\\Uni"])).is_ok());
+        for gut in [
+            &[][..],
+            &[
+                "systemctl",
+                "--user",
+                "start",
+                "rclone-gdrive-bisync.service",
+            ][..],
+            &["rclone", "bisync", "gdrive:Uni", "/uni"][..],
+            &["rclone", "bisync", "/uni", "gdrive:Uni"][..],
+            &["rclone", "copy", "my_drive-1:Ordner/Sub", "/home/user/Uni"][..],
+            &["rclone.exe", "sync", "gdrive:Uni", "C:\\Uni"][..],
+            &["rclone.exe", "sync", "gdrive:", "C:/Uni"][..],
+        ] {
+            assert!(pruefe_drive_befehl(&v(gut)).is_ok(), "{gut:?}");
+        }
 
         for boese in [
             &["bash", "-c", "id"][..],
@@ -666,9 +707,53 @@ mod tests {
             &["systemctl", "--user", "start", "--exec=x.service"][..],
             &["systemctl", "start", "foo.service"][..],
             &["rclone", "rcd"][..],
-            &["rclone", "bisync", "--password-command=id", "a:", "b"][..],
-            &["rclone", "bisync", "--config", "/tmp/evil.conf", "a:", "b"][..],
-            &["rclone", "copy", "--rc-addr=0.0.0.0", "a:", "b"][..],
+            // Any rclone option is rejected (allowlist, not blocklist)
+            &["rclone", "bisync", "--password-command=id", "a:x", "/uni"][..],
+            &[
+                "rclone",
+                "bisync",
+                "--config",
+                "/tmp/evil.conf",
+                "a:x",
+                "/uni",
+            ][..],
+            &["rclone", "copy", "--rc-addr=0.0.0.0", "a:x", "/uni"][..],
+            &[
+                "rclone",
+                "sync",
+                "--sftp-ssh=sh -c id",
+                "gdrive:Uni",
+                "/uni",
+            ][..],
+            &[
+                "rclone",
+                "copy",
+                "--webdav-bearer-token-command=id",
+                "gdrive:Uni",
+                "/uni",
+            ][..],
+            &[
+                "rclone",
+                "bisync",
+                "gdrive:Uni",
+                "/uni",
+                "--drive-skip-gdocs",
+            ][..],
+            &["rclone", "sync", "-v", "gdrive:Uni", "/uni"][..],
+            // Connection-string remotes and invalid remote prefixes
+            &["rclone", "sync", ":sftp,host=evil.example:/", "/uni"][..],
+            &["rclone", "copy", ":http,url=https://evil.example:", "/uni"][..],
+            &["rclone", "sync", "gdrive,root_folder_id=x:Uni", "/uni"][..],
+            &["rclone", "sync", "sftp,ssh=id:/", "/uni"][..],
+            &["rclone", "sync", "bad.remote:Uni", "/uni"][..],
+            // Wrong argument counts
+            &["rclone", "sync"][..],
+            &["rclone", "sync", "gdrive:Uni"][..],
+            &["rclone", "sync", "gdrive:Uni", "/uni", "/extra"][..],
+            // Missing remote or two remotes
+            &["rclone", "sync", "/etc/passwd", "/tmp/out"][..],
+            &["rclone", "sync", "gdrive:A", "other:B"][..],
+            &["rclone.exe", "sync", "C:\\A", "D:\\B"][..],
         ] {
             assert!(pruefe_drive_befehl(&v(boese)).is_err(), "{boese:?}");
         }

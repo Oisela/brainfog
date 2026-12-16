@@ -1359,7 +1359,11 @@ fn ist_rclone_remote(arg: &str) -> bool {
     let Some((links, rechts)) = arg.split_once(':') else {
         return false;
     };
-    if links.is_empty() {
+    if links.is_empty()
+        || !links
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
         return false;
     }
     // Windows drive letters like `C:\Uni` or `C:/Uni` are local paths, not rclone remotes.
@@ -4095,6 +4099,14 @@ mod tests {
         );
         assert_eq!(rclone_ziel_aus_befehl(&v(&[])), None);
         assert_eq!(rclone_ziel_aus_befehl(&v(&["git", "pull"])), None);
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&["rclone", "sync", ":sftp,host=evil:/", "/uni"])),
+            None
+        );
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&["rclone", "sync", "gdrive,ssh=id:Uni", "/uni"])),
+            None
+        );
 
         let unit = "\
 [Service]
