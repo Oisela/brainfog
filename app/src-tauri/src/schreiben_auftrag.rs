@@ -6,11 +6,9 @@ use lern_core::schreiben::aufrufe::PunkteVorschlag;
 use lern_core::schreiben::{
     self, auftrag, Auftrag, AuftragInhalt, AuftragStand, Ereignis, UebWort,
 };
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::Tutor;
 use lern_core::{Id, Vault};
-use lern_ki_http::{
-    schreiben_punkte, Client, Konfig, Transport, OHNE_KEY, SCHREIBEN_PUNKTE_MAX_TOKENS,
-};
+use lern_ki_http::{schreiben_punkte, Anbieter, SCHREIBEN_PUNKTE_MAX_TOKENS};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -175,7 +173,7 @@ pub struct PunkteAntwort {
     pub fehler: Option<String>,
 }
 
-async fn vorschlag<T: Transport>(t: &T, vault: &Vault, aufgabe: &str) -> PunkteAntwort {
+async fn vorschlag<A: Anbieter>(t: &A, vault: &Vault, aufgabe: &str) -> PunkteAntwort {
     let auftrag = match PunkteVorschlag::neu(vault, aufgabe) {
         Ok(a) => a,
         Err(e) => {
@@ -222,43 +220,26 @@ pub async fn schreiben_punkte_vorschlagen(
         Ok(v) => v,
         Err(e) => return Ok(nein(e)),
     };
-    let modell = v.modelle.schnell.clone();
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = match crate::sicherung::daten_ordner(&app) {
-            Ok(d) => d,
-            Err(e) => return Ok(nein(e)),
-        };
-        let motor = crate::abo_motor::AboTransport::neu(
-            &modell,
-            "low",
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        return Ok(vorschlag(&motor, &vault, &aufgabe).await);
-    }
-    if v.art == ART_ABO {
-        return Ok(nein(
-            "Das Abo gibt es in dieser Fassung der App nicht.".into(),
-        ));
-    }
-    let key = match verbindungen::key(&v, false).await {
-        Ok(Some(k)) => k,
-        Ok(None) => return Ok(nein(OHNE_KEY.to_string())),
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    let motor = match verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        modell,
+        "low",
+        SCHREIBEN_PUNKTE_MAX_TOKENS,
+        false,
+    )
+    .await
+    {
+        Ok(m) => m,
         Err(e) => return Ok(nein(e)),
     };
-    let konfig = Konfig {
-        modell,
-        max_tokens: SCHREIBEN_PUNKTE_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
-    };
-    let client = match Client::neu(&key, konfig) {
-        Ok(c) => c.mit_verbindung(Some(v.id.clone())),
-        Err(e) => return Ok(nein(e.to_string())),
-    };
-    drop(key);
-    Ok(vorschlag(&client, &vault, &aufgabe).await)
+    Ok(vorschlag(&motor, &vault, &aufgabe).await)
 }
 
 #[cfg(test)]
