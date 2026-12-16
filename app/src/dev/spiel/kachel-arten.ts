@@ -1,4 +1,5 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import type { Farbe } from "../../../../typen/Farbe";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
@@ -39,11 +40,7 @@ const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
 export const kaputt: string[] = [];
 
 export async function legeKachelArtenBrett(): Promise<string> {
-  const api = tauriBrettApi;
-  const koepfe = await api.liste();
-  const id = koepfe.find((k) => k.titel === TITEL)?.id ?? (await api.anlegen(TITEL)).id;
-  // Open at once and fill it live: collecting the samples takes a few seconds.
-  tutorBrett.setze({ art: "brett", brett: id, titel: TITEL });
+  const { id, koepfe } = await leeresBrett(TITEL);
   // Files of the test packages (the PDFs and the note lie in the file vault, the core knows them by id).
   await explorerApi.abgleichen(false).catch(() => undefined);
   const dateien = new Map<string, string>();
@@ -53,8 +50,6 @@ export async function legeKachelArtenBrett(): Promise<string> {
   const anderesBrett = (koepfe.find((k) => k.titel === "Gauß und Coulomb") ?? koepfe.find((k) => k.titel !== TITEL))?.id ?? "";
   const muster = inhalte(datei, anderesBrett);
 
-  for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
-
   let y = 2;
   const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, HOEHER[a] ?? PLATZ.h] as [BrettLiegend["art"], number, number]);
   for (const [name, farbe, wer, liste, spalten] of [
@@ -62,23 +57,46 @@ export async function legeKachelArtenBrett(): Promise<string> {
     ["Von dir", "gruen", "ich", groessen(ICH), 5],
     ["Übung: PDF und Lösungsblatt", "orange", "tutor", UEBUNG, 2],
   ] as const) {
-    const da = liste.map(([art, b, h]) => [muster[art], b, h] as const).filter((x): x is readonly [BrettLiegend, number, number] => !!x[0]);
-    const p = plaetze(2, y, spalten, da.map(([, b, h]) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
-    await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "gruppe", id: neueId(), farbe, titel: name, ...p.rahmen } });
-    for (const [i, [el, b, h]] of da.entries()) {
-      const z = p.zellen[i];
-      const wem = wer === "tutor" ? "Tutor" : "du";
-      await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "kasten", id: neueId(), titel: `${NAME[el.art] ?? el.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
-      // The author goes with the event, not the element; the sample's own step stays behind.
-      // Formula, calculation and text take their height from their lines: they carry no `h`.
-      const { schritt: _s, wer: _w, ...rein } = el;
-      if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
-      const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? { b } : { b, h }) };
-      await api.anhaengen(id, { art: "brett_lege", wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
-    }
-    y = p.rahmen.y + p.rahmen.h + 8;
+    const kacheln = liste.flatMap(([art, b, h]) => (muster[art] ? [{ el: muster[art], b, h }] : []));
+    y = await legeRaster(id, 2, y, { name, farbe, wer, spalten, kacheln });
   }
   return id;
+}
+
+export type Kachel = { el: BrettLiegend; b: number; h: number; titel?: string };
+
+/** Creates or reuses the board `titel`, opens it at once (it fills live) and clears it. */
+export async function leeresBrett(titel: string) {
+  const api = tauriBrettApi;
+  const koepfe = await api.liste();
+  const id = koepfe.find((k) => k.titel === titel)?.id ?? (await api.anlegen(titel)).id;
+  tutorBrett.setze({ art: "brett", brett: id, titel });
+  for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
+  return { id, koepfe };
+}
+
+/** Lays one raster at (x, y): a coloured group, a named frame per place, the tile inside. Returns the y below it. */
+export async function legeRaster(
+  id: string,
+  x: number,
+  y: number,
+  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[] },
+): Promise<number> {
+  const api = tauriBrettApi;
+  const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
+  await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: r.name, ...p.rahmen } });
+  const wem = r.wer === "tutor" ? "Tutor" : "du";
+  for (const [i, { el, b, h, titel }] of r.kacheln.entries()) {
+    const z = p.zellen[i];
+    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: neueId(), titel: titel ?? `${NAME[el.art] ?? el.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
+    // The author goes with the event, not the element; the sample's own step stays behind.
+    // Formula, calculation and text take their height from their lines: they carry no `h`.
+    const { schritt: _s, wer: _w, ...rein } = el;
+    if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
+    const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? { b } : { b, h }) };
+    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
+  }
+  return p.rahmen.y + p.rahmen.h + 8;
 }
 
 /** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */

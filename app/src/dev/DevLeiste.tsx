@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { legeKachelArtenBrett } from "./spiel/kachel-arten";
+import { legePlanungBrett, legeUebersichtBrett } from "./spiel/uebersicht-planung";
 import { lektionFenster } from "../brett/lektion";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
@@ -113,6 +114,24 @@ export function DevLeiste() {
             void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e));
           }}>
           ▶ Kachel-Arten (echt)
+        </button>
+        <button
+          type="button"
+          className="varianten-knopf"
+          onClick={() => {
+            gehe("tutor");
+            void legeUebersichtBrett().catch((e) => console.warn("Übersicht:", e));
+          }}>
+          ▶ Übersicht (echt)
+        </button>
+        <button
+          type="button"
+          className="varianten-knopf"
+          onClick={() => {
+            gehe("tutor");
+            void legePlanungBrett().catch((e) => console.warn("Planung:", e));
+          }}>
+          ▶ Planung (echt)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
