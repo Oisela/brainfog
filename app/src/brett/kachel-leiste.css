@@ -69,8 +69,8 @@
   outline-offset: 2px;
 }
 
-/* In the layer above the tiles, in world pixels: his color as frame and tint, the choice as a bold
-   accent frame. Never in the way of a click. */
+/* In the layer above the tiles, in world pixels: his color as frame, the choice as a bold accent
+   frame. Never in the way of a click, and never a tint: it would lie over the tile (16. 12.). */
 .kachel-rahmen {
   position: absolute;
   pointer-events: none;
@@ -78,7 +78,6 @@
 }
 .kachel-rahmen.gefaerbt {
   border: 1px solid color-mix(in srgb, currentColor 55%, var(--sheet));
-  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .kachel-rahmen.gewaehlt {
   outline: 1.5px solid var(--accent);
@@ -102,5 +101,4 @@
   position: absolute;
   pointer-events: none;
   border: 1px dashed var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
