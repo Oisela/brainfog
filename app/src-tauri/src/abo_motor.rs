@@ -319,6 +319,10 @@ pub struct Antwort {
     pub aufrufe: Vec<Aufruf>,
     /// The model the CLI reported for the run (MA1); `None` when it named none.
     pub modell: Option<String>,
+    /// Prompt-cache read tokens reported in the CLI `result` usage (#2342).
+    pub cache_treffer: Option<u64>,
+    /// Thinking/reasoning tokens reported in the CLI `result` usage (#2342).
+    pub thinking_tokens: Option<u64>,
 }
 
 /// One tool call of a run as it came (0.8, N3).
@@ -373,6 +377,8 @@ struct Strom {
     aufrufe: Vec<(String, u64, Aufruf)>,
     /// What the CLI said it runs on, from `init` and each `message_start` (MA1).
     modell: Option<String>,
+    cache_treffer: Option<u64>,
+    thinking_tokens: Option<u64>,
 }
 
 impl Strom {
@@ -532,6 +538,16 @@ impl Strom {
                 // The CLI resumes a cut answer a few times by itself; this is what it says when
                 // that did not help either. As an error the text until then would be lost.
                 self.zu_lang = v["api_error"] == "max_output_tokens";
+                let u = &v["usage"];
+                if let Some(n) = u["cache_read_input_tokens"].as_u64() {
+                    self.cache_treffer = Some(n);
+                }
+                if let Some(n) = u["thinking_tokens"]
+                    .as_u64()
+                    .or_else(|| u["reasoning_tokens"].as_u64())
+                {
+                    self.thinking_tokens = Some(n);
+                }
             }
             _ => {}
         }
@@ -790,6 +806,8 @@ fn lauf_innen(
             werkzeug_runden: strom.werkzeug_runden,
             aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
             modell: strom.modell,
+            cache_treffer: strom.cache_treffer,
+            thinking_tokens: strom.thinking_tokens,
         }),
         _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
         Some((_, r)) => Err(einordnen(&r)),
@@ -903,6 +921,10 @@ pub async fn frage(
         &frage,
         &bilder,
     );
+    let kontext_ms = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
+    if let Some(live) = app.try_state::<crate::live::LiveState>() {
+        live.merke_kontext();
+    }
     let mut befehl = frei_befehl();
     befehl.args(argumente).current_dir(&ordner);
     let zustand = Arc::clone(abo);
@@ -959,14 +981,18 @@ pub async fn frage(
             });
             live.merke_werkzeug(aufruf.werkzeug.clone(), dauer_ms);
         }
+        live.merke_verbrauch(a.cache_treffer, a.thinking_tokens);
     }
     let mut warnungen = Vec::new();
     let name = format!("abo:{modell}");
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.
     let mut messung = gemessen(beginn, a.erstes_wort, a.werkzeug_runden);
+    messung.kontext_ms = Some(kontext_ms);
     messung.aufrufe = aufrufzeiten(beginn, &a.aufrufe);
     messung.erste_kachel_ms = lern_core::gefuehrt::erste_kachel(&messung.aufrufe);
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
+    messung.cache_treffer = a.cache_treffer;
+    messung.thinking_tokens = a.thinking_tokens;
     let gesichert = merke_mit_aufruf(
         tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,
     );
@@ -2255,6 +2281,8 @@ mod tests {
             werkzeug_runden: 0,
             aufrufe: Vec::new(),
             modell: Some("claude-opus-5-5".into()),
+            cache_treffer: None,
+            thinking_tokens: None,
         });
         // What the CLI named goes on to the answer, none stays none (MA1).
         assert_eq!(ohne.modell, "claude-opus-5-5");
@@ -2431,5 +2459,26 @@ mod tests {
         assert!(los.elapsed() < Duration::from_secs(1));
         // Still unreaped (WNOWAIT), so `try_wait` can still reap it cleanly.
         assert!(kind.try_wait().unwrap().is_some_and(|s| s.success()));
+    }
+
+    #[test]
+    fn result_event_extracts_cache_and_thinking_tokens() {
+        let mut s = Strom::default();
+        let zeile = json!({
+            "type": "result",
+            "is_error": false,
+            "result": "Antwort",
+            "usage": {
+                "input_tokens": 120,
+                "cache_read_input_tokens": 18_500,
+                "output_tokens": 90,
+                "thinking_tokens": 210
+            }
+        })
+        .to_string();
+        let mut stueck = |_: &str| {};
+        s.zeile(&zeile, &mut stueck).unwrap();
+        assert_eq!(s.cache_treffer, Some(18_500));
+        assert_eq!(s.thinking_tokens, Some(210));
     }
 }

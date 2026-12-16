@@ -82,6 +82,25 @@ impl LiveMessung {
         }
     }
 
+    pub fn kontext_fertig(&self) {
+        if let Some(r) = self.sperre().as_mut() {
+            let ms = r.seit_ms();
+            r.runde.kontext_fertig_ms.get_or_insert(ms);
+        }
+    }
+
+    pub fn verbrauch(&self, cache_treffer: Option<u64>, thinking_tokens: Option<u64>) {
+        if let Some(r) = self.sperre().as_mut() {
+            if let Some(c) = cache_treffer {
+                r.runde.cache_treffer = Some(r.runde.cache_treffer.unwrap_or(0).saturating_add(c));
+            }
+            if let Some(t) = thinking_tokens {
+                r.runde.thinking_tokens =
+                    Some(r.runde.thinking_tokens.unwrap_or(0).saturating_add(t));
+            }
+        }
+    }
+
     pub fn erstes_token(&self) {
         if let Some(r) = self.sperre().as_mut() {
             let ms = r.seit_ms();
@@ -163,10 +182,13 @@ mod tests {
         m.sprachende(pfad.clone(), (0, 0));
         m.erkennung_fertig();
         m.anfrage_modell("api", false);
+        m.kontext_fertig();
         m.werkzeug("brett_block".into(), 420);
         m.erstes_token();
         m.stimme_start(false);
         m.ton_hoerbar(false);
+        m.verbrauch(Some(8_000), Some(120));
+        m.verbrauch(Some(2_000), None);
         m.gefiltert_leer();
 
         // A follow-up round arrives before the first was explicitly closed.
@@ -181,9 +203,12 @@ mod tests {
         assert_eq!(runden[0].sprachende_ms, Some(0));
         assert!(runden[0].erkennung_fertig_ms.is_some());
         assert!(runden[0].anfrage_modell_ms.is_some());
+        assert!(runden[0].kontext_fertig_ms.is_some());
         assert!(runden[0].erstes_token_ms.is_some());
         assert!(runden[0].stimme_start_ms.is_some());
         assert!(runden[0].ton_hoerbar_ms.is_some());
+        assert_eq!(runden[0].cache_treffer, Some(10_000));
+        assert_eq!(runden[0].thinking_tokens, Some(120));
         assert_eq!(runden[0].werkzeuge.len(), 1);
         assert!(runden[0].werkzeug_vor_satz);
         assert_eq!(runden[0].unterlaeufe, 1);
@@ -194,5 +219,8 @@ mod tests {
         assert!(runden[1].folgesatz);
         assert!(runden[1].vorige_abgebrochen);
         assert_eq!(runden[1].abgebrochen_durch.as_deref(), Some("unterbrechen"));
+        assert_eq!(runden[1].kontext_fertig_ms, None);
+        assert_eq!(runden[1].cache_treffer, None);
+        assert_eq!(runden[1].thinking_tokens, None);
     }
 }

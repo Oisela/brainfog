@@ -323,6 +323,9 @@ pub struct Verbrauch {
     pub tokens_cache_lesen: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_cache_schreiben: Option<u64>,
+    /// Thinking/reasoning tokens reported separately by the provider (included in `tokens_aus`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_denken: Option<u64>,
 }
 
 impl Verbrauch {
@@ -425,6 +428,7 @@ pub(crate) fn kosten_aus_ereignis(e: &Event) -> f64 {
         tokens_aus: zahl("tokens_aus").unwrap_or(0),
         tokens_cache_lesen: zahl("tokens_cache_lesen"),
         tokens_cache_schreiben: zahl("tokens_cache_schreiben"),
+        tokens_denken: zahl("tokens_denken"),
     };
     verbrauch.kosten_usd(e.get("modell").and_then(Value::as_str).unwrap_or(""))
 }

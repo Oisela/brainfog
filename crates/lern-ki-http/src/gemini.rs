@@ -505,8 +505,9 @@ impl GeminiSammler {
             self.z.verbrauch.tokens_ein = prompt.saturating_sub(cached.unwrap_or(0));
             self.z.verbrauch.tokens_cache_lesen = cached;
             let candidates = u["candidatesTokenCount"].as_u64().unwrap_or(0);
-            let thoughts = u["thoughtsTokenCount"].as_u64().unwrap_or(0);
-            self.z.verbrauch.tokens_aus = candidates.saturating_add(thoughts);
+            let thoughts = u["thoughtsTokenCount"].as_u64();
+            self.z.verbrauch.tokens_denken = thoughts;
+            self.z.verbrauch.tokens_aus = candidates.saturating_add(thoughts.unwrap_or(0));
             if self.fertig {
                 self.z.ausgabe_gemeldet = true;
             }
@@ -834,6 +835,7 @@ mod tests {
         assert_eq!(zug.verbrauch.tokens_ein, 700);
         assert_eq!(zug.verbrauch.tokens_cache_lesen, Some(300));
         assert_eq!(zug.verbrauch.tokens_aus, 60);
+        assert_eq!(zug.verbrauch.tokens_denken, Some(18));
         // Raw parts preserved verbatim without merging text chunks and keeping thought parts.
         let roh = zug.roh.as_ref().unwrap().as_array().unwrap();
         assert_eq!(roh.len(), 5);

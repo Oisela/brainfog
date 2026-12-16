@@ -166,6 +166,8 @@ pub enum Live {
     Verbrauch {
         kontext_tokens: u64,
         aus_tokens: u64,
+        cache_treffer: Option<u64>,
+        thinking_tokens: Option<u64>,
     },
 }
 
@@ -503,6 +505,8 @@ pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
             aus_tokens: v["usageMetadata"]["responseTokenCount"]
                 .as_u64()
                 .unwrap_or(0),
+            cache_treffer: v["usageMetadata"]["cachedContentTokenCount"].as_u64(),
+            thinking_tokens: v["usageMetadata"]["thoughtsTokenCount"].as_u64(),
         });
     }
     if inhalt["turnComplete"] == true {
@@ -631,7 +635,9 @@ mod tests {
                 Live::Kosten(0.0),
                 Live::Verbrauch {
                     kontext_tokens: 0,
-                    aus_tokens: 0
+                    aus_tokens: 0,
+                    cache_treffer: None,
+                    thinking_tokens: None,
                 },
                 Live::Fertig
             ]
@@ -850,7 +856,9 @@ mod tests {
                 Live::Kosten(0.0225),
                 Live::Verbrauch {
                     kontext_tokens: 1500,
-                    aus_tokens: 1500
+                    aus_tokens: 1500,
+                    cache_treffer: None,
+                    thinking_tokens: None,
                 },
                 Live::Fertig
             ]

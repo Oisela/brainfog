@@ -42,12 +42,21 @@ impl LiveZug {
 
     /// The server reported what the model read and wrote: one round of the model, from the end of
     /// the one before (or the start of the turn) to now.
-    pub fn verbrauch(&mut self, ms: u32, kontext_tokens: u64, aus_tokens: u64) {
+    pub fn verbrauch(
+        &mut self,
+        ms: u32,
+        kontext_tokens: u64,
+        aus_tokens: u64,
+        cache_treffer: Option<u64>,
+        thinking_tokens: Option<u64>,
+    ) {
         self.runden.push(Rundenzeit {
             start_ms: self.letzte_ende,
             ende_ms: ms.max(self.letzte_ende),
             kontext_tokens,
             aus_tokens,
+            cache_treffer,
+            thinking_tokens,
             werkzeuge: Vec::new(),
         });
         self.letzte_ende = ms.max(self.letzte_ende);
@@ -57,6 +66,8 @@ impl LiveZug {
     /// session ran on as reported.
     pub fn messung(self, dauer_ms: u32, gemeldet: &str) -> Messung {
         let erste_kachel_ms = super::frei::erste_kachel(&self.aufrufe);
+        let cache_treffer = super::frei::summe_opt(self.runden.iter().map(|r| r.cache_treffer));
+        let thinking_tokens = super::frei::summe_opt(self.runden.iter().map(|r| r.thinking_tokens));
         Messung {
             zeiten: true,
             gemeldet: Some(gemeldet.to_string()),
@@ -66,6 +77,9 @@ impl LiveZug {
             aufrufe: self.aufrufe,
             runden: self.runden,
             erste_kachel_ms,
+            kontext_ms: None,
+            cache_treffer,
+            thinking_tokens,
         }
     }
 }
@@ -85,10 +99,10 @@ mod tests {
             1_100,
             &[false, true],
         );
-        z.verbrauch(1_200, 41_000, 80);
+        z.verbrauch(1_200, 41_000, 80, Some(30_000), Some(40));
         z.gesagt(1_500);
         z.gesagt(1_900);
-        z.verbrauch(3_000, 41_500, 260);
+        z.verbrauch(3_000, 41_500, 260, Some(35_000), None);
         let m = z.messung(3_200, "gemini-live");
         assert!(m.zeiten);
         assert_eq!(m.gemeldet.as_deref(), Some("gemini-live"));
@@ -96,6 +110,8 @@ mod tests {
             (m.dauer_ms, m.erstes_wort_ms, m.werkzeug_runden),
             (3_200, Some(1_500), 1)
         );
+        assert_eq!(m.cache_treffer, Some(65_000));
+        assert_eq!(m.thinking_tokens, Some(40));
         assert_eq!(m.aufrufe.len(), 2);
         assert_eq!(m.aufrufe[0].werkzeug, "wo_bin_ich");
         assert_eq!(
@@ -106,8 +122,8 @@ mod tests {
         assert_eq!(
             json!(m.runden),
             json!([
-                {"start_ms": 0, "ende_ms": 1_200, "kontext_tokens": 41_000, "aus_tokens": 80},
-                {"start_ms": 1_200, "ende_ms": 3_000, "kontext_tokens": 41_500, "aus_tokens": 260},
+                {"start_ms": 0, "ende_ms": 1_200, "kontext_tokens": 41_000, "aus_tokens": 80, "cache_treffer": 30_000, "thinking_tokens": 40},
+                {"start_ms": 1_200, "ende_ms": 3_000, "kontext_tokens": 41_500, "aus_tokens": 260, "cache_treffer": 35_000},
             ])
         );
     }
@@ -119,8 +135,14 @@ mod tests {
         let m = z.messung(800, "");
         assert!(m.zeiten && m.aufrufe.is_empty() && m.runden.is_empty());
         assert_eq!(
-            (m.werkzeug_runden, m.erstes_wort_ms, m.erste_kachel_ms),
-            (0, None, None)
+            (
+                m.werkzeug_runden,
+                m.erstes_wort_ms,
+                m.erste_kachel_ms,
+                m.cache_treffer,
+                m.thinking_tokens
+            ),
+            (0, None, None, None, None)
         );
     }
 }

@@ -324,8 +324,19 @@ where
                         let namen: Vec<String> = calls.iter().map(|c| c.name.clone()).collect();
                         zug.werkzeuge(&namen, von, ms_seit(zug_beginn), &[]);
                     }
-                    Live::Verbrauch { kontext_tokens, aus_tokens } => {
-                        zug.verbrauch(ms_seit(zug_beginn), kontext_tokens, aus_tokens);
+                    Live::Verbrauch {
+                        kontext_tokens,
+                        aus_tokens,
+                        cache_treffer,
+                        thinking_tokens,
+                    } => {
+                        zug.verbrauch(
+                            ms_seit(zug_beginn),
+                            kontext_tokens,
+                            aus_tokens,
+                            cache_treffer,
+                            thinking_tokens,
+                        );
                     }
                     Live::Unterbrochen => {
                         activity = Instant::now();
@@ -935,6 +946,8 @@ mod tests {
                 Ok(Some(Live::Verbrauch {
                     kontext_tokens: 52_000,
                     aus_tokens: 90,
+                    cache_treffer: None,
+                    thinking_tokens: None,
                 })),
                 Ok(Some(Live::Unterbrochen)),
                 Ok(Some(Live::Fertig)),

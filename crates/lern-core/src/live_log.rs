@@ -38,6 +38,9 @@ pub struct LiveRunde {
     pub erkennung_fertig_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anfrage_modell_ms: Option<u64>,
+    /// Context and prompt assembly completed, in ms since speech end (#2342).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kontext_fertig_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erstes_token_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +52,12 @@ pub struct LiveRunde {
     /// When a short acknowledgement played while waiting for tools/model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quittung_ms: Option<u64>,
+    /// Prompt-cache read tokens reported by the provider across this round's model calls (#2342).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_treffer: Option<u64>,
+    /// Thinking/reasoning tokens reported by the provider across this round's model calls (#2342).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub werkzeuge: Vec<WerkzeugZeit>,
     #[serde(default)]
@@ -101,6 +110,10 @@ pub struct LiveAuswertung {
     pub folgesaetze: usize,
     pub vorige_abgebrochen: usize,
     pub gefiltert_leer: usize,
+    pub cache_treffer_runden: usize,
+    pub cache_treffer_median: Option<u64>,
+    pub thinking_tokens_runden: usize,
+    pub thinking_tokens_median: Option<u64>,
 }
 
 /// Default device-local log path matching Tauri's `app_data_dir()` and `LERN_APP_DATEN`.
@@ -230,6 +243,14 @@ pub fn auswerten(runden: &[LiveRunde]) -> LiveAuswertung {
             "Gesamt (Sprachende → Ton)",
             sammle(|r| diff(r.sprachende_ms, r.ton_hoerbar_ms)),
         ),
+        abschnitt(
+            "Anfrage → Kontext",
+            sammle(|r| diff(r.anfrage_modell_ms, r.kontext_fertig_ms)),
+        ),
+        abschnitt(
+            "Kontext → 1. Token",
+            sammle(|r| diff(r.kontext_fertig_ms, r.erstes_token_ms)),
+        ),
     ];
 
     let werkzeug_summen: Vec<u64> = runden
@@ -256,6 +277,14 @@ pub fn auswerten(runden: &[LiveRunde]) -> LiveAuswertung {
     let vorige_abgebrochen = runden.iter().filter(|r| r.vorige_abgebrochen).count();
     let gefiltert_leer = runden.iter().filter(|r| r.gefiltert_leer).count();
 
+    let cache_werte = sammle(|r| r.cache_treffer);
+    let cache_treffer_runden = cache_werte.len();
+    let (cache_treffer_median, _) = median(cache_werte);
+
+    let thinking_werte = sammle(|r| r.thinking_tokens);
+    let thinking_tokens_runden = thinking_werte.len();
+    let (thinking_tokens_median, _) = median(thinking_werte);
+
     LiveAuswertung {
         runden: runden.len(),
         abschnitte,
@@ -270,6 +299,10 @@ pub fn auswerten(runden: &[LiveRunde]) -> LiveAuswertung {
         folgesaetze,
         vorige_abgebrochen,
         gefiltert_leer,
+        cache_treffer_runden,
+        cache_treffer_median,
+        thinking_tokens_runden,
+        thinking_tokens_median,
     }
 }
 
@@ -309,6 +342,20 @@ pub fn tabelle(a: &LiveAuswertung) -> String {
         fmt_ms(a.werkzeug_median_ms),
         fmt_ms(a.werkzeug_max_ms),
     ));
+    if a.cache_treffer_runden > 0 {
+        out.push_str(&format!(
+            "Cache-Treffer: {} Runden, Median {} Tokens\n",
+            a.cache_treffer_runden,
+            a.cache_treffer_median.unwrap_or(0),
+        ));
+    }
+    if a.thinking_tokens_runden > 0 {
+        out.push_str(&format!(
+            "Thinking-Tokens: {} Runden, Median {} Tokens\n",
+            a.thinking_tokens_runden,
+            a.thinking_tokens_median.unwrap_or(0),
+        ));
+    }
     out.push_str(&format!(
         "Audio-Unterläufe: {} gesamt (max {} je Runde, {} ms Lücken)\n",
         a.unterlaeufe_gesamt, a.unterlaeufe_max, a.unterlauf_ms_gesamt
@@ -441,5 +488,64 @@ mod tests {
         assert!(text.contains("4000 ms"), "{text}");
         assert!(text.contains("Audio-Unterläufe: 2 gesamt"), "{text}");
         assert!(text.contains("unterbrechen=1"), "{text}");
+    }
+
+    #[test]
+    fn phase_times_cache_and_thinking_roundtrip_and_backwards_compat() {
+        let dir = tempdir().unwrap();
+        let pfad = dir.path().join("live-latenz.jsonl");
+
+        // Legacy log line written before #2342 (no kontext_fertig_ms, cache_treffer, thinking_tokens).
+        let alt = r#"{"anfrage_modell_ms":250,"erkennung_fertig_ms":200,"erster_satz_ms":900,"erstes_token_ms":600,"sprachende_ms":0,"stimme_start_ms":920,"ton_hoerbar_ms":1300,"weg":"api","zeit":"2026-12-10T10:00:00+01:00"}"#;
+        fs::write(&pfad, format!("{alt}\n")).unwrap();
+
+        // Round with all new phase and usage fields.
+        let mut neu = beispiel(180, 220, 700, 950, 960, 1350);
+        neu.kontext_fertig_ms = Some(290);
+        neu.cache_treffer = Some(12_400);
+        neu.thinking_tokens = Some(320);
+        schreibe_runde(&pfad, &neu).unwrap();
+
+        // Round without optional new fields must omit them on serialization.
+        let minimal = LiveRunde {
+            zeit: "2026-12-16T12:00:00+01:00".into(),
+            ..LiveRunde::default()
+        };
+        let min_json = serde_json::to_string(&minimal).unwrap();
+        assert!(!min_json.contains("kontext_fertig_ms"), "{min_json}");
+        assert!(!min_json.contains("cache_treffer"), "{min_json}");
+        assert!(!min_json.contains("thinking_tokens"), "{min_json}");
+
+        let runden = lese_runden(&pfad, 10).unwrap();
+        assert_eq!(runden.len(), 2);
+        assert_eq!(runden[0].kontext_fertig_ms, None);
+        assert_eq!(runden[0].cache_treffer, None);
+        assert_eq!(runden[0].thinking_tokens, None);
+        assert_eq!(runden[1].kontext_fertig_ms, Some(290));
+        assert_eq!(runden[1].cache_treffer, Some(12_400));
+        assert_eq!(runden[1].thinking_tokens, Some(320));
+
+        let a = auswerten(&runden);
+        assert_eq!(a.abschnitte[7].name, "Anfrage → Kontext");
+        assert_eq!(a.abschnitte[7].anzahl, 1);
+        assert_eq!(a.abschnitte[7].median_ms, Some(70));
+        assert_eq!(a.abschnitte[8].name, "Kontext → 1. Token");
+        assert_eq!(a.abschnitte[8].anzahl, 1);
+        assert_eq!(a.abschnitte[8].median_ms, Some(410));
+        assert_eq!(a.cache_treffer_runden, 1);
+        assert_eq!(a.cache_treffer_median, Some(12_400));
+        assert_eq!(a.thinking_tokens_runden, 1);
+        assert_eq!(a.thinking_tokens_median, Some(320));
+
+        let text = tabelle(&a);
+        assert!(text.contains("Anfrage → Kontext"), "{text}");
+        assert!(
+            text.contains("Cache-Treffer: 1 Runden, Median 12400 Tokens"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Thinking-Tokens: 1 Runden, Median 320 Tokens"),
+            "{text}"
+        );
     }
 }
