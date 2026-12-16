@@ -54,7 +54,8 @@
 }
 
 /* A group (0.8.9, A6): a frame under the tiles that lets clicks through to the plane; only its title
-   takes them, to choose, move and rename it. His color is its frame and a light tint. */
+   takes them, to choose, move and rename it. His color is its frame only: a tint would shine through
+   tiles without their own background (16. 12.). */
 .brett-gruppe {
   position: absolute;
   pointer-events: none;
@@ -63,7 +64,6 @@
 }
 .brett-gruppe.gefaerbt {
   border-color: currentColor;
-  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .brett-gruppe-titel {
   position: absolute;

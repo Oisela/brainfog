@@ -1,5 +1,5 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
-import { type Kachel, leeresBrett, legeRaster, PAKET, paketDateien } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeRaster, PAKET, paketDateien } from "./kachel-arten";
 import { spielKacheln } from "./SpielKacheln";
 
 // DEV: repeating and an exam run as real whiteboards in the test vault, with the test packages.
@@ -29,11 +29,11 @@ export async function legeWiederholenBrett(): Promise<string> {
     ],
   });
   // Mixed on purpose, with look-alikes (coefficient vs. Parseval), the answer only after one's own try.
-  await legeRaster(id, 2, y, {
+  const y2 = await legeRaster(id, 2, y, {
     name: "Gemischt aus dem Gedächtnis",
     farbe: "blau",
     wer: "tutor",
-    spalten: 3,
+    spalten: 2,
     kacheln: [
       mc(
         "Welche Formel gibt den Fourier-Koeffizienten $b_n$?",
@@ -53,6 +53,10 @@ export async function legeWiederholenBrett(): Promise<string> {
         ],
         "Multiple Choice · Elektrostatik",
       ),
+    ],
+  });
+  // A calculation sets its own height: its own raster, so no row stretches it.
+  await legeRaster(id, 2, y2, { name: "Selbst rechnen", farbe: "blau", wer: "tutor", spalten: 1, kacheln: [
       {
         el: {
           ...o,
@@ -63,11 +67,10 @@ export async function legeWiederholenBrett(): Promise<string> {
             { links: "$\\eta$", zeichen: "=", rechts: "$0{,}5$" },
           ],
         } as BrettLiegend,
-        ...PLATZ,
+        b: PLATZ.b, h: 22,
         titel: "Rechnung · Carnot",
       },
-    ],
-  });
+  ] });
   return id;
 }
 
@@ -79,7 +82,7 @@ export async function legePruefungBrett(): Promise<string> {
     farbe: "rot",
     wer: "tutor",
     spalten: 1,
-    kacheln: [{ spiel: { art: "uhr", minuten: 90, brett: id }, b: 106, h: 14, titel: "Uhr · Tutor" }],
+    kacheln: [{ spiel: { art: "uhr", minuten: 90, brett: id }, b: 2 * A4.b + 4, h: 18, titel: "Uhr · Tutor" }],
   });
   const pdf = datei("probeklausur.pdf");
   y = await legeRaster(id, 2, y, {
@@ -88,18 +91,17 @@ export async function legePruefungBrett(): Promise<string> {
     wer: "tutor",
     spalten: 2,
     kacheln: [
-      ...(pdf ? [{ el: { ...o, art: "pdf", ziel: pdf, seite: 1 } as BrettLiegend, b: 52, h: 74, titel: "PDF · Tutor" }] : []),
+      ...(pdf ? [{ el: { ...o, art: "pdf", ziel: pdf, seite: 1 } as BrettLiegend, ...A4, titel: "PDF · Tutor" }] : []),
       {
         el: {
           ...o,
           art: "loesungsblatt",
           ziel: BLATT,
           aufgabe: "1",
-          titel: "Aufgabe 1: Kugelschale",
           ausschnitte: [{ quelle: `${PAKET}/probeklausur.pdf`, seite: 1, bereich: { x: 0.12, y: 0.13, b: 0.78, h: 0.08 } }],
         } as BrettLiegend,
-        b: 52,
-        h: 148,
+        b: A4.b,
+        h: 2 * A4.h,
         titel: "Lösungsblatt · du",
       },
     ],

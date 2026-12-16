@@ -66,8 +66,8 @@ export function SpielKacheln() {
   );
 }
 
-// Where a tile sits in its place, as the builder lays real tiles (frame 1 unit, room for the name 6).
-const IM_PLATZ = { inset: `${6 * EINHEIT}px ${EINHEIT}px ${EINHEIT}px` };
+// The played tile fills its frame below the frame's name: one frame, the name is its header.
+const IM_PLATZ = { inset: `${4 * EINHEIT}px 0 0` };
 
 function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "karte") return <Karte vorne={s.vorne} hinten={s.hinten} />;

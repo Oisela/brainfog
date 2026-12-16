@@ -34,7 +34,8 @@ export interface Kasten {
 }
 
 const LUECKE = 2;
-const KOPF = 6;
+// Room for the raster's name and, below it, a PDF tile's file name.
+const KOPF = 8;
 
 /**
  * Places of a raster with `spalten` columns for these start sizes, in order: each column as wide as its

@@ -14,25 +14,22 @@ const TITEL = "Kachel-Arten (Dev)";
 // Every place of a raster has the same size, so the raster reads as a grid; each place is a frame
 // (a `kasten` named after the kind and who lays it) and the tile fills it.
 const PLATZ = { b: 52, h: 36 };
-const TUTOR: BrettLiegend["art"][] = ["tafel", "applet", "rechnung", "frage", "formel", "tabelle", "graph", "lektion", "ausschnitt", "brett"];
-const ICH: BrettLiegend["art"][] = ["notiz", "text", "bild"];
-// Both A4 (1 : √2): the PDF one page, the sheet two pages (it grows by whole pages).
+// Tiles that take their height from their content share rasters of their own, so no row stretches
+// them into an empty place.
+const TUTOR: BrettLiegend["art"][] = ["tafel", "applet", "frage", "tabelle", "graph", "lektion", "ausschnitt", "brett"];
+const TUTOR_ZEILEN: BrettLiegend["art"][] = ["formel", "rechnung"];
+const ICH: BrettLiegend["art"][] = ["notiz", "bild", "text"];
+// Both A4 (1 : √2) and wide enough that the PDF's text is as big as the tiles' text (11 pt on
+// 21 cm at 18 px needs about 110 units); the sheet shows two pages and grows by whole pages.
+export const A4 = { b: 110, h: 156 };
 const UEBUNG: [BrettLiegend["art"], number, number][] = [
-  ["pdf", 52, 74],
-  ["loesungsblatt", 52, 148],
+  ["pdf", A4.b, A4.h],
+  ["loesungsblatt", A4.b, 2 * A4.h],
 ];
 /** Kinds whose content needs more height than the standard place (controls below the picture). */
-const HOEHER: Partial<Record<string, number>> = { applet: 46, lektion: 46 };
+const HOEHER: Partial<Record<string, number>> = { applet: 66, lektion: 46, formel: 8, rechnung: 22, text: 8 };
 
-const NAME: Record<string, string> = {
-  tafel: "Tafel", applet: "Simulation", rechnung: "Rechnung", frage: "Multiple Choice", formel: "Formel", tabelle: "Tabelle",
-  graph: "Graph", lektion: "Lektion", ausschnitt: "Ausschnitt", brett: "Whiteboard-Vorschau", notiz: "Notiz", text: "Text", bild: "Bild",
-  pdf: "PDF", loesungsblatt: "Lösungsblatt",
-};
-
-/** Frame around a tile inside its place, room for the name of the place, gap between places. */
-const RAND = 1;
-const KOPF_PLATZ = 6;
+/** Gap between places. */
 const LUECKE = 4;
 
 const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
@@ -51,8 +48,9 @@ export async function legeKachelArtenBrett(): Promise<string> {
   let y = 2;
   const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, HOEHER[a] ?? PLATZ.h] as [BrettLiegend["art"], number, number]);
   for (const [name, farbe, wer, liste, spalten] of [
-    ["Vom Tutor", "blau", "tutor", groessen(TUTOR), 5],
-    ["Von dir", "gruen", "ich", groessen(ICH), 5],
+    ["Kacheln", "blau", "tutor", groessen(TUTOR), 4],
+    ["Formel und Rechnung", "blau", "tutor", groessen(TUTOR_ZEILEN), 4],
+    ["Eigenes", "gruen", "ich", groessen(ICH), 3],
     ["Übung: PDF und Lösungsblatt", "orange", "tutor", UEBUNG, 2],
   ] as const) {
     const kacheln = liste.flatMap(([art, b, h]) => (muster[art] ? [{ el: muster[art], b, h }] : []));
@@ -82,7 +80,12 @@ export async function leeresBrett(titel: string) {
   return { id, koepfe };
 }
 
-/** Lays one raster at (x, y): a coloured group, a named frame per place, the tile inside. Returns the y below it. */
+/**
+ * Lays one raster at (x, y): a coloured group named after its content and who lays it, and each tile
+ * filling its whole place (one frame, one header: the tile's own). A row is as tall as its tallest tile
+ * and the others stretch to it; formula, calculation and text set their own height and keep it.
+ * A played tile (`spiel`) gets an empty frame to play in. Returns the y below the raster.
+ */
 export async function legeRaster(
   id: string,
   x: number,
@@ -90,20 +93,21 @@ export async function legeRaster(
   r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[] },
 ): Promise<number> {
   const api = tauriBrettApi;
-  const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
-  await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: r.name, ...p.rahmen } });
+  const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b, h })), LUECKE);
   const wem = r.wer === "tutor" ? "Tutor" : "du";
-  for (const [i, { el, spiel, b, h, titel }] of r.kacheln.entries()) {
+  await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: `${r.name} · ${wem}`, ...p.rahmen } });
+  for (const [i, { el, spiel, titel }] of r.kacheln.entries()) {
     const z = p.zellen[i];
-    const platz = neueId();
-    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: titel ?? `${NAME[el?.art ?? ""] ?? el?.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
-    if (spiel) spielKacheln.setze(platz, spiel);
+    if (spiel) {
+      const platz = neueId();
+      await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: titel ?? "", x: z.x, y: z.y, b: z.b, h: z.h } });
+      spielKacheln.setze(platz, spiel);
+    }
     if (!el) continue;
     // The author goes with the event, not the element; the sample's own step stays behind.
-    // Formula, calculation and text take their height from their lines: they carry no `h`.
     const { schritt: _s, wer: _w, ...rein } = el;
     if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
-    const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? { b } : { b, h }) };
+    const element = { ...rein, id: neueId(), x: z.x, y: z.y, ...(OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
     await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
   }
   return p.rahmen.y + p.rahmen.h + 8;
@@ -167,8 +171,7 @@ function inhalte(datei: (pfad: string) => string, anderesBrett: string): Partial
     pdf: datei("blatt-1.pdf") ? { ...o, art: "pdf", ziel: datei("blatt-1.pdf"), seite: 1 } : undefined,
     loesungsblatt: {
       ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1",
-      titel: "Aufgabe 1: Homogen geladene Kugel",
-      ausschnitte: [{ quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0.12, y: 0.145, b: 0.78, h: 0.17 } }],
+      ausschnitte: [{ quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0.12, y: 0.145, b: 0.78, h: 0.145 } }],
       angabe: "a) $E(r)$ innen und außen mit Gauß\nb) Skizze von $E(r)$\nc) Potential $\\varphi(r)$ mit $\\varphi(\\infty)=0$",
     },
   } as Partial<Record<string, BrettLiegend>>;
