@@ -784,6 +784,16 @@ pub struct BelegParams {
     )]
     pub fehler: Option<String>,
     #[schemars(
+        description = "Nur bei `teilweise` oder `falsch`: Fach-Tag (`vorzeichen`, `einheit`, `unzulaessige_naeherung`, `bezugssystem`, `faktor`, `grenzen`, `konzept`)."
+    )]
+    #[serde(default)]
+    pub fehlkonzept: Option<String>,
+    #[schemars(
+        description = "Nur bei `teilweise` oder `falsch`: kurze fehlerhafte Zeile (höchstens 200 Zeichen)."
+    )]
+    #[serde(default)]
+    pub fehlkonzept_zeile: Option<String>,
+    #[schemars(
         description = "`sitzung` aus der Antwort des ersten `beleg_melden` dieses Gesprächs; beim ersten weglassen."
     )]
     pub sitzung: Option<String>,
@@ -3379,6 +3389,8 @@ impl LernServer {
                 hilfe: p.hilfe,
                 form: p.form,
                 fehler: p.fehler,
+                fehlkonzept: p.fehlkonzept,
+                fehlkonzept_zeile: p.fehlkonzept_zeile,
                 aufgabe: p.aufgabe,
             };
             w.beleg_melden(&b, &wunsch)

@@ -1050,6 +1050,8 @@ impl TutorKasten {
                     hilfe: feld("hilfe"),
                     form: s("form").map(str::to_string),
                     fehler: s("fehler").map(str::to_string),
+                    fehlkonzept: s("fehlkonzept").map(str::to_string),
+                    fehlkonzept_zeile: s("fehlkonzept_zeile").map(str::to_string),
                     aufgabe: aufgabe_id(e)?,
                 };
                 w.beleg_melden(&b, &wunsch)

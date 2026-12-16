@@ -13,6 +13,8 @@ fn schema_beleg() -> Value {
             "hilfe": {"description": "0 bis 3 (Stufe des Hinweises) oder \"vorgerechnet\""},
             "form": {"type": "string", "enum": ["frage", "schritt", "erklaeren"]},
             "fehler": {"type": "string", "enum": ["verstaendnis", "fluechtig"]},
+            "fehlkonzept": {"type": "string", "enum": ["vorzeichen", "einheit", "unzulaessige_naeherung", "bezugssystem", "faktor", "grenzen", "konzept"]},
+            "fehlkonzept_zeile": {"type": "string", "description": "fehlerhafte Zeile (≤200 Z.)"},
             "sitzung": {"type": "string", "description": "aus dem ersten `beleg_melden`; beim ersten weglassen"},
             "aufgabe": {"type": "string", "description": "`aufgabe.id` aus `aufgabe_stellen`, wenn es um sie ging"},
             "trocken": trocken(),

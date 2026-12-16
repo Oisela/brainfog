@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 
+use crate::gehirn::diagnostik::{FehlkonzeptTag, MAX_FEHLKONZEPT_ZEILE};
 use crate::ki;
 use crate::log;
 use crate::{Id, Vault};
@@ -34,6 +35,10 @@ pub struct Beleg {
     pub hilfe: Option<Value>,
     pub form: Option<String>,
     pub fehler: Option<String>,
+    /// Optional domain misconception tag (`FehlkonzeptTag`), only on `teilweise` or `falsch`.
+    pub fehlkonzept: Option<String>,
+    /// Optional short single-line note for the wrong step, only on `teilweise` or `falsch`.
+    pub fehlkonzept_zeile: Option<String>,
     /// A task from `aufgabe_stellen`: its session, and `hilfe` at least what the task got.
     pub aufgabe: Option<String>,
 }
@@ -127,6 +132,37 @@ pub fn pruefe(vault: &Vault, b: &Beleg) -> Result<(Id, Value)> {
             return gesperrt("`fehler` nur bei `teilweise` oder `falsch`.");
         }
         ev["fehler"] = eins_von(f, FEHLER, "fehler")?.into();
+    }
+    if let Some(raw) = b
+        .fehlkonzept
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if ergebnis == "richtig" {
+            return gesperrt("`fehlkonzept` nur bei `teilweise` oder `falsch`.");
+        }
+        let tag: FehlkonzeptTag = raw.parse().or_else(|_| {
+            gesperrt(&format!(
+                "`fehlkonzept` ist {}.",
+                FehlkonzeptTag::NAMEN.join(", ")
+            ))
+        })?;
+        ev["fehlkonzept"] = tag.as_str().into();
+    }
+    if let Some(raw) = b.fehlkonzept_zeile.as_deref() {
+        let zeile: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !zeile.is_empty() {
+            if ergebnis == "richtig" {
+                return gesperrt("`fehlkonzept_zeile` nur bei `teilweise` oder `falsch`.");
+            }
+            if zeile.chars().count() > MAX_FEHLKONZEPT_ZEILE {
+                return gesperrt(&format!(
+                    "`fehlkonzept_zeile` hat höchstens {MAX_FEHLKONZEPT_ZEILE} Zeichen."
+                ));
+            }
+            ev["fehlkonzept_zeile"] = zeile.into();
+        }
     }
     Ok((sitzung, ev))
 }
@@ -331,7 +367,33 @@ mod tests {
         assert!(mit(&|b| b.hilfe = Some(json!("loesung"))).contains("hilfe"));
         assert!(mit(&|b| b.form = Some("dialog".into())).contains("form"));
         assert!(mit(&|b| b.fehler = Some("fluechtig".into())).contains("fehler"));
+        assert!(mit(&|b| b.fehlkonzept = Some("vorzeichen".into())).contains("fehlkonzept"));
+        assert!(mit(&|b| b.fehlkonzept_zeile = Some("a = -b".into())).contains("fehlkonzept_zeile"));
+        assert!(mit(&|b| {
+            b.ergebnis = "falsch".into();
+            b.fehlkonzept = Some("irgendwas".into());
+        })
+        .contains("fehlkonzept"));
+        assert!(mit(&|b| {
+            b.ergebnis = "falsch".into();
+            b.fehlkonzept_zeile = Some("x".repeat(MAX_FEHLKONZEPT_ZEILE + 1));
+        })
+        .contains("fehlkonzept_zeile"));
         assert!(mit(&|b| b.sitzung = Some("x".into())).contains("sitzung"));
         assert!(zeilen(&v).is_empty());
+    }
+
+    #[test]
+    fn fehlkonzept_tag_and_line_are_logged_on_wrong_step() {
+        let (_d, v) = vault();
+        let mut b = beleg();
+        b.ergebnis = "falsch".into();
+        b.fehlkonzept = Some("unzulaessige_naeherung".into());
+        b.fehlkonzept_zeile = Some("  sin(x) ≈ x\n  bei x = 1.5  ".into());
+        melden(&v, &b).unwrap();
+        let z = zeilen(&v);
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0]["fehlkonzept"], "unzulaessige_naeherung");
+        assert_eq!(z[0]["fehlkonzept_zeile"], "sin(x) ≈ x bei x = 1.5");
     }
 }
