@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { BrettStand } from "../../../../typen/BrettStand";
 import { PdfFenster } from "../../ansichten/PdfFenster";
@@ -62,8 +62,8 @@ async function ladeProjekt(): Promise<Projekt | null> {
 }
 
 const MARKEN: LatexMarke[] = [
-  { text: "gleichmäßig über ihr Volumen verteilt", hinweis: "Schreib-Coach: „homogen“ sagt dasselbe kürzer." },
-  { text: "Wo ist das Feld am größten?", hinweis: "Schreib-Coach: zwei Fragen in einem Punkt, lieber trennen." },
+  { text: "gleichmäßig über ihr Volumen verteilt", hinweis: "Schreib-Coach: „homogen“ sagt dasselbe kürzer.", art: "grammatik" },
+  { text: "Wo ist das Feld am größten?", hinweis: "Schreib-Coach: zwei Fragen in einem Punkt, lieber trennen.", art: "grammatik" },
 ];
 
 /** The fake compiler: auto render on, one warning; compiling takes a moment. */
@@ -141,14 +141,26 @@ function Viewer({ projekt }: { projekt: Projekt }) {
 function Arbeitsplatz({ projekt, von, stand }: { projekt: Projekt; von: DOMRect; stand: BrettStand | null }) {
   const [quelle, setQuelle] = useState(projekt.tex);
   const [ran, setRan] = useState(false);
+  // Pushed aside by its head, so the board below shows; "Zoom ran" brings it back to the middle.
+  const [weg, setWeg] = useState({ x: 0, y: 0 });
   const u = useUebersetzer();
+  const schiebe = (e: ReactPointerEvent) => {
+    const ziel = e.target as Element;
+    if (!ziel.closest(".latex-platz-kopf") || ziel.closest("button")) return;
+    const start = { x: e.clientX - weg.x, y: e.clientY - weg.y };
+    const zieh = (m: PointerEvent) => setWeg({ x: m.clientX - start.x, y: m.clientY - start.y });
+    const los = () => (window.removeEventListener("pointermove", zieh), window.removeEventListener("pointerup", los));
+    window.addEventListener("pointermove", zieh);
+    window.addEventListener("pointerup", los);
+  };
   const brett = document.querySelector(".brett")?.getBoundingClientRect();
   if (!brett) return null;
   const rand = ran ? 0 : 48;
   const platz = ran ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : brett;
   return createPortal(
     <div
-      style={{ position: "fixed", left: platz.left + rand, top: platz.top + rand, width: platz.width - 2 * rand, height: platz.height - 2 * rand, zIndex: "var(--z-vollbild)" }}>
+      onPointerDown={schiebe}
+      style={{ position: "fixed", left: platz.left + rand + weg.x, top: platz.top + rand + weg.y, width: platz.width - 2 * rand, height: platz.height - 2 * rand, zIndex: "var(--z-vollbild)" }}>
       <LatexArbeitsplatz
         titel="blatt-1.tex · Elektrostatik, Übungsblatt 1"
         quelle={quelle}
@@ -161,7 +173,7 @@ function Arbeitsplatz({ projekt, von, stand }: { projekt: Projekt; von: DOMRect;
         einstellungen={
           <>
             {u.knoepfe}
-            <button type="button" aria-pressed={ran} onClick={() => setRan((r) => !r)}>
+            <button type="button" aria-pressed={ran} onClick={() => (setRan((r) => !r), setWeg({ x: 0, y: 0 }))}>
               {ran ? "Zoom weg" : "Zoom ran"}
             </button>
           </>

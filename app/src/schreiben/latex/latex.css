@@ -151,12 +151,6 @@
   height: auto;
 }
 
-/* The writing coach's mark: a wavy line under the words, its hint on hover. */
-.latex-marke {
-  text-decoration: underline wavy var(--accent);
-  text-underline-offset: 3px;
-}
-
 .latex-fehler {
   margin: 0;
   padding: var(--s2) var(--s3);
@@ -190,4 +184,9 @@
   position: absolute;
   top: var(--s2);
   left: var(--s2);
+}
+
+/* The head is the handle to push the workplace aside. */
+.latex-platz-kopf {
+  cursor: grab;
 }

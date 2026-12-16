@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { Decoration, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { SymbolBild } from "../../design/SymbolBild";
+import "../schreiben.css";
 import "./latex.css";
 
 /** How long the zoom between card and workplace takes; short, so it never feels slow. */
@@ -52,8 +53,8 @@ export interface LatexArbeitsplatzProps {
   marken?: LatexMarke[];
 }
 
-/** A writing-coach mark: the first place of `text` in the source, with its hint on hover. */
-export type LatexMarke = { text: string; hinweis: string };
+/** A writing-coach mark: the first place of `text` in the source, with its hint on hover, drawn like the coach's in notes. */
+export type LatexMarke = { text: string; hinweis: string; art: "falsch" | "grammatik" | "zeichen" };
 
 /** The LaTeX source in CodeMirror, with the writing coach's marks. */
 export function LatexQuelle({ quelle, aendern, marken = [] }: { quelle: string; aendern: (text: string) => void; marken?: LatexMarke[] }) {
@@ -66,7 +67,7 @@ export function LatexQuelle({ quelle, aendern, marken = [] }: { quelle: string; 
       .map((m) => ({ m, von: quelle.indexOf(m.text) }))
       .filter(({ von }) => von >= 0)
       .sort((a, b) => a.von - b.von)
-      .map(({ m, von }) => Decoration.mark({ class: "latex-marke", attributes: { title: m.hinweis } }).range(von, von + m.text.length));
+      .map(({ m, von }) => Decoration.mark({ class: `schreib-${m.art}`, attributes: { title: m.hinweis } }).range(von, von + m.text.length));
     const view = new EditorView({
       parent: editor.current!,
       state: EditorState.create({
