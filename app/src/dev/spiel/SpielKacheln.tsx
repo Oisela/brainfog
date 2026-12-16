@@ -20,7 +20,8 @@ export type Spiel =
   | { art: "abfrage"; was: AbfrageArt }
   /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
   | { art: "info"; kind: string; titel: string; text: string; knopf?: string; popup?: "einstieg" | "gehirn" }
-  /** A calculation step by step over the formula engine. */
+  /** Unified outer tile frame for a real calculation + side formulas inside a fixed Matrix cell. */
+  | { art: "rechenrahmen"; titel: string }
   /** The exam's or in-app exercise's answer sheet (`uebung: true` hides the mock-exam head bar). */
   | { art: "pruefblatt"; uebung?: boolean }
   | { art: "pruefrand" };
@@ -124,6 +125,12 @@ function SpielKachel({ s }: { s: Spiel }) {
         }
       >
         <Markdown text={s.text} />
+      </Rahmen>
+    );
+  if (s.art === "rechenrahmen")
+    return (
+      <Rahmen art="Rechnung" titel={s.titel}>
+        <span />
       </Rahmen>
     );
   if (s.art === "pruefblatt") return <PruefBlatt />;

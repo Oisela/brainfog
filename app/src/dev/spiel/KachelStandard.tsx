@@ -85,7 +85,8 @@ const MC: McDaten = {
 
 export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten; titel?: string; beantwortet?: number }) {
   const [wahl, setWahl] = useState<number | null>(beantwortet ?? null);
-  const [gesendet, setGesendet] = useState(beantwortet !== undefined);
+  const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
+  const gesendet = wahl !== null;
   const weissNicht = d.antworten.length;
   const zeile = (i: number) => (gesendet ? (i === d.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined);
   return (
@@ -95,16 +96,32 @@ export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten
       fuss={
         gesendet ? (
           <>
+            <button type="button" onClick={() => setWahl(null)}>
+              Nochmal
+            </button>
             <button type="button">Frag nach</button>
-            <button type="button">Ähnliche Frage</button>
+            <button type="button">Ähnliche</button>
           </>
-        ) : (
-          <button type="button" className="primaer" disabled={wahl === null} onClick={() => setGesendet(true)}>
-            Antwort senden
-          </button>
-        )
-      }>
+        ) : undefined
+      }
+    >
       <Markdown text={d.frage} />
+      <div className="abf-confidence" role="group" aria-label="Wie sicher bist du?">
+        <span className="gedaempft klein">Wie sicher?</span>
+        <span className="auswahl">
+          {(
+            [
+              ["sicher", "Sicher"],
+              ["unsicher", "Unsicher"],
+              ["geraten", "Geraten"],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} type="button" disabled={gesendet} aria-pressed={sicher === id} onClick={() => setSicher(id)}>
+              {label}
+            </button>
+          ))}
+        </span>
+      </div>
       <div className="brett-frage-optionen std-optionen">
         {[...d.antworten.map((a) => a.text), "Weiß ich nicht"].map((t, i) => (
           <button key={i} type="button" aria-pressed={wahl === i} data-urteil={zeile(i)} disabled={gesendet} onClick={() => setWahl(i)}>
@@ -112,11 +129,17 @@ export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten
           </button>
         ))}
       </div>
-      {gesendet && wahl !== null && wahl !== d.richtig && (
+      {gesendet && wahl !== null && (
         <div className="std-erklaerung">
-          {wahl !== weissNicht && <Markdown text={`**Warum deine nicht stimmt:** ${d.antworten[wahl].warum}`} />}
-          <Markdown text={`**Warum die richtige stimmt:** ${d.antworten[d.richtig].warum}`} />
-          {wahl === weissNicht && <Markdown text="Kein Problem: Die Frage kommt bald wieder, zählt aber nicht als falsch." />}
+          {wahl === d.richtig ? (
+            <Markdown text={`**Richtig${sicher === "geraten" ? " (geraten)" : ""}:** ${d.antworten[d.richtig].warum}`} />
+          ) : (
+            <>
+              {wahl !== weissNicht && <Markdown text={`**Warum deine nicht stimmt:** ${d.antworten[wahl].warum}`} />}
+              <Markdown text={`**Warum die richtige stimmt:** ${d.antworten[d.richtig].warum}`} />
+              {wahl === weissNicht && <Markdown text="Kein Problem: Die Frage kommt bald wieder, zählt aber nicht als falsch." />}
+            </>
+          )}
         </div>
       )}
     </Rahmen>
@@ -237,7 +260,84 @@ function Simulation() {
   );
 }
 
-export type StandardArt = "mc" | "mc-falsch" | "formel" | "tafel" | "simulation" | "laedt" | "fehler";
+/** Interactive 3D perspective Gauss sphere simulation with rotation + radius sliders and "Zurück auf Anfang". */
+function Simulation3D() {
+  const [winkel, setWinkel] = useState(28);
+  const [radius, setRadius] = useState(65);
+  const innen = radius < 70;
+  const rad = (winkel * Math.PI) / 180;
+  const rx = Math.max(12, Math.abs(Math.cos(rad) * radius * 0.72));
+  const ry = Math.max(10, Math.abs(Math.sin(rad) * radius * 0.42));
+  return (
+    <Rahmen
+      art="3D-Simulation"
+      titel="Gaußkugel im Raum"
+      zurueck={() => {
+        setWinkel(28);
+        setRadius(65);
+      }}
+    >
+      <svg className="std-3d-svg" viewBox="0 0 240 160" role="img" aria-label="3D-Gaußkugel mit Feldlinien">
+        <defs>
+          <radialGradient id="kugel3d" cx="38%" cy="35%" r="65%">
+            <stop offset="0%" stopColor="var(--x1)" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="var(--x1)" stopOpacity="0.06" />
+          </radialGradient>
+        </defs>
+        {/* Outer charged solid sphere (R = 70) */}
+        <circle cx="120" cy="80" r="56" fill="url(#kugel3d)" stroke="var(--x1)" strokeWidth="1.2" />
+        <ellipse cx="120" cy="80" rx="56" ry={Math.max(12, 22 * Math.sin(rad) + 12)} fill="none" stroke="var(--x1)" strokeOpacity="0.35" strokeDasharray="3 3" />
+        {/* Movable 3D Gauss surface */}
+        <circle cx="120" cy="80" r={radius * 0.8} fill="none" stroke="var(--accent)" strokeWidth="1.6" strokeDasharray="5 3" />
+        <ellipse cx="120" cy="80" rx={radius * 0.8} ry={ry} fill="none" stroke="var(--accent)" strokeOpacity="0.65" />
+        <ellipse cx="120" cy="80" rx={rx} ry={radius * 0.8} fill="none" stroke="var(--accent)" strokeOpacity="0.45" />
+        {/* Radial 3D field vectors */}
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+          const a = ((deg + winkel) * Math.PI) / 180;
+          const x1 = 120 + Math.cos(a) * 16;
+          const y1 = 80 + Math.sin(a) * 16;
+          const len = innen ? 28 + (radius / 70) * 32 : 66;
+          const x2 = 120 + Math.cos(a) * len;
+          const y2 = 80 + Math.sin(a) * len;
+          return <line key={deg} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--ink)" strokeOpacity="0.55" strokeWidth="1.3" />;
+        })}
+        <circle cx="120" cy="80" r="4" fill="var(--accent)" />
+      </svg>
+      <label className="std-regler">
+        <span>Drehwinkel: {winkel}°</span>
+        <input type="range" min={0} max={180} value={winkel} onChange={(e) => setWinkel(Number(e.target.value))} onPointerDown={(e) => e.stopPropagation()} />
+      </label>
+      <label className="std-regler">
+        <span>Gaußfläche r: {(radius / 70).toFixed(2)} R ({innen ? "innen: E ∝ r" : "außen: E ∝ 1/r²"})</span>
+        <input type="range" min={20} max={92} value={radius} onChange={(e) => setRadius(Number(e.target.value))} onPointerDown={(e) => e.stopPropagation()} />
+      </label>
+    </Rahmen>
+  );
+}
+
+/** Real-world application tile connecting theory to concrete engineering/physics systems. */
+function Anwendung() {
+  const [wahl, setWahl] = useState<"faraday" | "koax">("faraday");
+  return (
+    <Rahmen art="Anwendung" titel={wahl === "faraday" ? "Faraday-Käfig (Auto im Gewitter)" : "Koaxialkabel (Abschirmung)"}>
+      <span className="auswahl" role="group" aria-label="Anwendungsbeispiel">
+        <button type="button" aria-pressed={wahl === "faraday"} onClick={() => setWahl("faraday")}>
+          Faraday-Käfig
+        </button>
+        <button type="button" aria-pressed={wahl === "koax"} onClick={() => setWahl("koax")}>
+          Koaxialkabel
+        </button>
+      </span>
+      {wahl === "faraday" ? (
+        <Markdown text={"**Warum bist du im Auto beim Blitz sicher?**\n\nDie Karosserie ist ein Leiter: Alle Ladung sitzt **außen** auf der Hülle. Für jede Gaußfläche **innen** gilt $Q_{\\text{ein}} = 0 \\Rightarrow \\vec E_{\\text{innen}} = 0$."} />
+      ) : (
+        <Markdown text={"**Warum stört dein WLAN-Kabel nicht?**\n\nInnenleiter $+\\lambda$, Außenmantel $-\\lambda$. Für jede Gaußfläche außerhalb des Mantels gilt $Q_{\\text{ein}} = 0 \\Rightarrow \\vec E_{\\text{außen}} = 0$."} />
+      )}
+    </Rahmen>
+  );
+}
+
+export type StandardArt = "mc" | "mc-falsch" | "formel" | "tafel" | "simulation" | "sim3d" | "anwendung" | "laedt" | "fehler";
 
 export function StandardKachel({ was }: { was: StandardArt }) {
   if (was === "mc") return <Mc />;
@@ -245,6 +345,8 @@ export function StandardKachel({ was }: { was: StandardArt }) {
   if (was === "formel") return <Formel />;
   if (was === "tafel") return <Tafel />;
   if (was === "simulation") return <Simulation />;
+  if (was === "sim3d") return <Simulation3D />;
+  if (was === "anwendung") return <Anwendung />;
   if (was === "laedt")
     return (
       <Rahmen art="Graph" titel="Fourier-Reihe" laedt>

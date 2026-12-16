@@ -38,7 +38,7 @@ const LUECKE = 3;
 const KOPF = 3;
 
 /** Standard 1×1 matrix cell size in board units (10 px); tiles span clean multiples (1×1, 2×1, 1×2, 2×2, 2×3). */
-export const MATRIX_ZELLE = { b: 52, h: 38 } as const;
+export const MATRIX_ZELLE = { b: 56, h: 44 } as const;
 
 export interface MatrixZelle {
   col: number;
@@ -132,7 +132,7 @@ export const kastenVon = (el: BrettLiegend, gemessen?: { b: number; h: number })
   const p = plaetze(0, 0, 2, [{ b: 10, h: 5 }, { b: 20, h: 8 }, { b: 12, h: 4 }]);
   console.assert(p.zeilen === 2 && p.zellen[1].x === 18 && p.zellen[2].b === 12 && p.rahmen.b === 41, "plaetze", p);
   const m = matrixPlaetze(0, 0, [{ col: 0, row: 0, spanB: 2, spanH: 2 }, { col: 2, row: 0, spanB: 1, spanH: 2 }]);
-  console.assert(m.spalten === 3 && m.zeilen === 2 && m.kisten[0].b === 107 && m.kisten[1].x === 113, "matrixPlaetze", m);
+  console.assert(m.spalten === 3 && m.zeilen === 2 && m.kisten[0].b === 115 && m.kisten[1].x === 121, "matrixPlaetze", m);
   const f = naechsterFreierPlatz([{ x: 0, y: 0, b: 10, h: 10 }], 5, 5, 3, 3);
   console.assert(f.x === 12 || f.y === 12, "naechsterFreierPlatz", f);
 }

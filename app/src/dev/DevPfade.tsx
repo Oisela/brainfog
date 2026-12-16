@@ -386,7 +386,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     stufen: [
       {
         id: "wf1-1-1-dateien",
-        phase: "Phase 1 · A: Alle Einstiege",
+        phase: "Phase 1 · A: Alle Einstiege → Gemeinsamer Dialog",
         titel: "1.1 Einstieg A: Dateien (Rechtsklick oder PDF-Kopf → „Lektion erstellen“)",
         beschreibung: "In Dateien per Rechtsklick auf eine Datei (oder über das Buch-Symbol oben am offenen PDF) startest du eine Lektion — die App bleibt dabei ruhig in Dateien.",
         zielSelektor: "[data-testid='explorer-baum']",
@@ -397,22 +397,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         },
       },
       {
-        id: "wf1-1-2-dialog",
-        phase: "Phase 1 · A: Alle Einstiege",
-        titel: "1.2 Einstieg B: Echter Dialog „Lektion erstellen“ (Liste · Ordnerbaum)",
-        beschreibung: "Echter App-Dialog mit neuem „Ordnerbaum“-Umschalter neben „Quellen suchen“, Kapitelwahl und Modell.",
-        zielSelektor: ".lektion-fenster",
-        ausfuehren: () => {
-          tutorFund.leere();
-          geheZuOrt("Tutor");
-          lektionFenster.oeffne({});
-        },
-      },
-      {
-        id: "wf1-1-3-frage",
-        phase: "Phase 1 · A: Alle Einstiege",
-        titel: "1.3 Einstieg C: Einfach am Tutor fragen (2 Knöpfe direkt in der Tutor-Leiste)",
-        beschreibung: "Kein blockierendes Fenster: Der Tutor antwortet direkt unten in der Tutor-Leiste mit zwei echten Knöpfen — kurz auf dem Whiteboard erklären (2 Kacheln) ODER richtige Lektion erstellen.",
+        id: "wf1-1-2-frage",
+        phase: "Phase 1 · A: Alle Einstiege → Gemeinsamer Dialog",
+        titel: "1.2 Einstieg B: Direkt am Tutor fragen (2 Knöpfe in der Tutor-Leiste)",
+        beschreibung: "Kein blockierendes Fenster: Der Tutor antwortet direkt unten in der Tutor-Leiste — kurz auf dem Whiteboard erklären (2 Kacheln) ODER in den gemeinsamen Lektions-Dialog wechseln.",
         zielSelektor: "[data-testid='tutor-fund-frage']",
         ausfuehren: () => {
           lektionFenster.leere();
@@ -428,8 +416,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
                 label: "Richtige Lektion erstellen",
                 primaer: true,
                 onClick: () => {
-                  tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, { autoKompakt: true });
-                  void lektionSchritt(1).then(() => kachelPopup.oeffne("einstieg"));
+                  tutorFund.leere();
+                  lektionFenster.oeffne({});
                 },
               },
             ],
@@ -437,13 +425,26 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         },
       },
       {
+        id: "wf1-1-3-dialog",
+        phase: "Phase 1 · A: Alle Einstiege → Gemeinsamer Dialog",
+        titel: "1.3 Gemeinsamer Treffpunkt: Echter Dialog „Lektion erstellen“ (Liste · Ordnerbaum)",
+        beschreibung: "Hier landen alle Einstiege (Dateien, Tutor-Startkarte, Tutor-Frage): Quelle per Liste oder Ordnerbaum wählen, Kapitel eingrenzen, Modell wählen → „Weiter“.",
+        zielSelektor: ".lektion-fenster",
+        ausfuehren: () => {
+          tutorFund.leere();
+          geheZuOrt("Tutor");
+          lektionFenster.oeffne({});
+        },
+      },
+      {
         id: "wf1-2-1-fund",
-        phase: "Phase 2 · Schneller Cortex-Abgleich → Los / Minimieren → Statusbar oben",
-        titel: "2.1 Nach „Weiter“: Blitzschneller Cortex-Abgleich → „Los“ oder „Minimieren“ (Statusbar oben + Einstieg-Pop-up)",
-        beschreibung: "Im Einstiegsfenster hakt der schnelle Cortex-Abgleich (~0,8 s) alles ab; erst danach klickst du „Los“ (startet Statusbar + Einstieg-Pop-up) oder „Minimieren“ (rendert oben in der Statusbar weiter).",
+        phase: "Phase 2 · Schneller G1–G6 Abgleich → Los / Minimieren",
+        titel: "2.1 Nach „Weiter“: Schneller G1–G6 Abgleich → „Los“ oder „Minimieren“ (nur dann oben in der Statusbar)",
+        beschreibung: "Alle 6 Gedächtnisse (G1–G6) haken blitzschnell ab. Klickst du „Minimieren“, wandert die Statusbar-Anzeige nach oben; bei „Los“ öffnet sich direkt der Kurz-Check — nichts doppelt!",
         zielSelektor: "[data-testid='cortex-abgleich-liste']",
         ausfuehren: () => {
           lektionFenster.leere();
+          tutorFund.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
           kachelPopup.oeffne("cortex-lektion", {
@@ -451,14 +452,17 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
               tutorFund.zeigeFund("Lektion", LEKTION_FUND, {
                 autoKompakt: false,
                 aktion: {
-                  label: "▶ Einstieg öffnen",
+                  label: "▶ Kurz-Check öffnen",
                   primaer: true,
-                  onClick: () => void lektionSchritt(1).then(() => kachelPopup.oeffne("einstieg")),
+                  onClick: () => {
+                    tutorFund.leere();
+                    void lektionSchritt(1).then(() => kachelPopup.oeffne("einstieg"));
+                  },
                 },
               });
             },
             onLos: () => {
-              tutorFund.zeigeFund("Lektion", LEKTION_FUND, { autoKompakt: true });
+              tutorFund.leere();
               void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }).then(() => kachelPopup.oeffne("einstieg"));
             },
           });
@@ -468,7 +472,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf1-3-1-anfang",
         phase: "Phase 3 · Matrix-Raster 1 (2×1): Kopie-Kachel & Ziel",
         titel: "3.1 Raster 1A: Kurz-Check bleibt als 1×1-Kachel-Kopie (Klick öffnet Pop-up wieder)",
-        beschreibung: "Festes Matrix-Raster mit 1×1-Grundgrößen und sauberem Innenrand (nichts stößt an den Rahmen). Klick auf „Kurz-Check nochmal öffnen“ holt das Pop-up jederzeit zurück.",
+        beschreibung: "Festes Matrix-Raster mit sauberen Grundgrößen und null Scrollbalken. Klick auf „Kurz-Check nochmal öffnen“ holt das Pop-up jederzeit zurück.",
         zielSelektor: ".brett",
         varianten: [
           { label: "Einstieg 1: Kurz-Check-Kopie", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
@@ -476,7 +480,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
           { label: "Einstieg 3: Alltagsbeispiel", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
         ],
         ausfuehren: () => {
-          tutorFund.zeigeFund("Lektion bereit", LEKTION_FUND, { autoKompakt: true });
+          tutorFund.leere();
           void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
@@ -522,12 +526,12 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-4-karten",
-        phase: "Phase 5 · Matrix-Raster 3 (3×2): Alle Abfrage-Karten & Abzweige",
-        titel: "5.1 Raster 3 (3×2): Alle Abfrage-Karten zum Durchklicken (oder Seiten-Abzweig)",
-        beschreibung: "Alle 6 Karten-Arten (Vorhersage, Lücke/Erinnern, Fehler finden, Reihenfolge, Einsortieren, Beschriften) als saubere 3×2-Matrix — oder rechts daneben Zwischenfrage / Falsch-Abzweig.",
+        phase: "Phase 5 · Matrix-Raster 3 (4×2): Alle Abfragen, 3D-Simulation & Anwendung",
+        titel: "5.1 Raster 3 (4×2): Alle 6 Abfragen + 3D-Simulation + Anwendung (oder Abzweige)",
+        beschreibung: "Alle Kachel-Arten ohne Scrollbalken: Vorhersage (Sofort-Check + Sicher?), Lücke (blaue Punkte in LaTeX), Fehler, Reihenfolge, Einsortieren, Beschriften, 3D-Simulation & Anwendung.",
         zielSelektor: ".brett",
         varianten: [
-          { label: "Alle 6 Abfrage-Karten (3×2)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Alle Kacheln (4×2)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
           { label: "Zwischenfrage (2a)", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
           { label: "Falsch → Gegenfrage", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 3, ende: 0 }) },
         ],
@@ -538,8 +542,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-5-1-ende-varianten",
         phase: "Phase 6 · Matrix-Raster 4 (3×2): Feynman (2×2) & Gehirn-Pop-up (B)",
-        titel: "6.1 Raster 4: Feynman als 2×2-Kachel (3 Fragen + Live-Transkript) & Enden",
-        beschreibung: "Feynman hat jetzt die volle 2×2-Größe mit 3 geführten Fragen + Live-Transkript („Frage einsprechen“). Daneben sitzt die 1×2-Kopie-Kachel fürs Gehirn.",
+        titel: "6.1 Raster 4: Feynman als 2×2-Kachel (2 Spalten: Fragen + 1.1 | Transkript) & Enden",
+        beschreibung: "Feynman in 2 Spalten: links nummerierte Fragen mit runden grünen Häkchen rechts + aufklappbarer Zwischenfrage 1.1; rechts das Live-Transkript.",
         zielSelektor: ".brett",
         varianten: [
           { label: "Ende 1: Feynman (2×2)", aktiv: true, onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 0 }) },
@@ -554,9 +558,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-5-2-gehirn",
         phase: "Phase 6 · Matrix-Raster 4 (3×2): Feynman (2×2) & Gehirn-Pop-up (B)",
-        titel: "6.2 Abschluss & Gehirn-Pop-up (Live-Update-Animation → bleibt als Kachel)",
-        beschreibung: "Zeigt live, was im Gehirn aktualisiert wird (Merkblatt, Verstanden, Neu verknüpft, Wiederholung) — nach dem Schließen bleibt die Kachel auf dem Board zum Wieder-Öffnen.",
-        zielSelektor: "[data-testid='gehirn-update-liste']",
+        titel: "6.2 Abschluss: „Was willst du lernen?“ → Gehirn-Update (bleibt als Kachel)",
+        beschreibung: "Zuerst wählst du pro Punkt „Auswendig · Nur verstehen · Weglassen“, dann animiert „Ins Gehirn übernehmen“ das Update — danach bleibt die Übersicht-Kachel auf dem Board.",
+        zielSelektor: ".spiel-popup",
         ausfuehren: () => {
           void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 });
         },
@@ -595,23 +599,31 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-2-1-fund",
-        phase: "Phase 2 · Schneller Cortex-Abgleich → Los / Minimieren → Statusbar oben",
-        titel: "2.1 Nach „Weiter“: Schneller Cortex-Abgleich (Blatt · Lücken · Notation) → „Los“ oder „Minimieren“",
-        beschreibung: "Direkt im Einstiegsfenster hakt der schnelle Cortex-Abgleich Blatt 1 & deine Lücken ab — danach „Los“ (öffnet das 4-Bereiche-Board) oder „Minimieren“ (läuft oben in der Statusbar weiter).",
+        phase: "Phase 2 · Schneller G1–G6 Abgleich → Los / Minimieren",
+        titel: "2.1 Nach „Weiter“: Schneller G1–G6 Abgleich & Schreibmodus → „Los“ oder „Minimieren“",
+        beschreibung: "Direkt im Einstiegsfenster hakt der schnelle G1–G6 Abgleich Blatt 1 & Lücken ab und lässt dich „In der App“ vs. „Auf Papier / Extern“ wählen — „Minimieren“ schiebt den Fortschritt nach oben in die Statusbar.",
         zielSelektor: "[data-testid='cortex-abgleich-liste']",
         ausfuehren: () => {
           lektionFenster.leere();
+          tutorFund.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
           kachelPopup.oeffne("cortex-uebung", {
             onMinimieren: () => {
               tutorFund.zeigeFund("Übung", UEBUNG_FUND, {
                 autoKompakt: false,
-                aktion: { label: "▶ Übung öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
+                aktion: {
+                  label: "▶ Übung öffnen",
+                  primaer: true,
+                  onClick: () => {
+                    tutorFund.leere();
+                    void uebungSchritt(1);
+                  },
+                },
               });
             },
             onLos: (modus) => {
-              tutorFund.zeigeFund("Übung", UEBUNG_FUND, { autoKompakt: true });
+              tutorFund.leere();
               void uebungSchritt(1, modus);
             },
           });
@@ -628,7 +640,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
           { label: "Auf Papier / Extern (aufklappbar)", onClick: () => void uebungSchritt(1, "papier") },
         ],
         ausfuehren: () => {
-          tutorFund.zeigeFund("Übung · G1–G6", UEBUNG_FUND, { autoKompakt: true });
+          tutorFund.leere();
           void uebungSchritt(1, "app");
         },
       },

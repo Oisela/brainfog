@@ -10,6 +10,7 @@ export type Schritt = { name: string; lege: (zuletzt: boolean, ziel: number) => 
 type Lauf = { brett: string; titel: string; schritte: Schritt[]; n: number };
 
 let lauf: Lauf | null = null;
+let rundeZaehler = 0;
 const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
@@ -44,14 +45,20 @@ export const ablauf = {
   },
   async gehe(n: number) {
     if (!lauf) return;
+    const meineRunde = ++rundeZaehler;
     const l = lauf;
     const ziel = Math.max(1, Math.min(l.schritte.length, n));
-    for (const e of (await tauriBrettApi.lesen(l.brett)).elemente) await tauriBrettApi.anhaengen(l.brett, { art: "brett_weg", wer: "ich", id: e.id });
+    for (const e of (await tauriBrettApi.lesen(l.brett)).elemente) {
+      if (meineRunde !== rundeZaehler) return;
+      await tauriBrettApi.anhaengen(l.brett, { art: "brett_weg", wer: "ich", id: e.id });
+    }
     let fokusId: string | undefined;
     for (let i = 0; i < ziel; i++) {
+      if (meineRunde !== rundeZaehler) return;
       const id = await l.schritte[i].lege(i === ziel - 1, ziel);
       if (i === ziel - 1 && id) fokusId = id;
     }
+    if (meineRunde !== rundeZaehler) return;
     lauf = { ...l, n: ziel };
     melde();
     fahreAufKachel(fokusId);

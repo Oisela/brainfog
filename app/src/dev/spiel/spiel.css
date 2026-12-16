@@ -175,7 +175,7 @@
 .spiel-kachel-inhalt {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -413,12 +413,46 @@
 }
 .abf-luecke {
   display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.abf-luecke-formel {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
+  font-size: var(--t-m);
 }
-.abf-luecke b[data-ok] {
+.abf-luecke-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--x1);
+  background: color-mix(in srgb, var(--x1) 14%, transparent);
+  cursor: pointer;
+}
+.abf-luecke-punkt i {
+  display: block;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 50%;
+  background: var(--x1);
+}
+.abf-luecke-antwort {
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
   color: var(--ok);
+}
+.abf-confidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
 }
 .abf-paare {
   display: flex;
@@ -430,7 +464,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
+  justify-content: space-between;
+  gap: var(--s1);
 }
 .abf-paare > label > :first-child {
   min-width: calc(8 * var(--s1));
@@ -466,10 +501,16 @@
   margin-left: var(--s2);
 }
 .abf-skizze {
-  width: 60%;
+  height: 4.5rem;
+  width: auto;
   align-self: center;
   color: var(--ink);
   font-size: var(--t-s);
+}
+.std-3d-svg {
+  width: 100%;
+  max-height: 10rem;
+  align-self: center;
 }
 .abf-skizze text {
   fill: var(--accent);
@@ -570,18 +611,19 @@
   white-space: nowrap;
 }
 
-/* Uncovering (16. 12.): a tile's letter at its top left, and the blur over what is not on yet. */
+/* Uncovering (16. 12.): clean inside bottom-right corner badge (never clipped at the top-left border). */
 .spiel-buchstabe {
   position: absolute;
-  top: calc(-1 * var(--s2));
-  left: calc(-1 * var(--s2));
+  bottom: var(--s1);
+  right: var(--s1);
   display: grid;
   place-items: center;
-  width: calc(5 * var(--s1));
-  height: calc(5 * var(--s1));
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--sheet);
+  width: calc(4.5 * var(--s1));
+  height: calc(4.5 * var(--s1));
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--faint);
+  color: var(--muted);
   font-family: var(--sans);
   font-size: var(--t-xs);
   font-weight: 700;
@@ -665,11 +707,38 @@
   color: var(--ok);
 }
 
-/* 2×2 Feynman tile: multiple guiding questions + live transcript. */
-.abf-feynman {
+.spiel-gehirn-wahl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.spiel-gehirn-wahl-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  flex: 1;
+  min-width: 12rem;
+}
+
+/* 2×2 Feynman tile: 2 columns (left: numbered Tutor questions + green checkmarks + 1.1 follow-up; right: live transcript). */
+.abf-feynman-spalten {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--s3);
+  flex: 1;
+  min-height: 0;
+}
+.abf-feynman-links {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
+  min-width: 0;
 }
 .abf-feynman-fragen {
   margin: 0;
@@ -683,11 +752,14 @@
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+.abf-feynman-fragen li[data-ok="ja"] .abf-feynman-frage {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+}
 .abf-feynman-frage {
   width: 100%;
   display: flex;
-  align-items: baseline;
-  gap: var(--s1);
+  align-items: center;
+  gap: var(--s2);
   padding: var(--s1) var(--s2);
   border-radius: var(--r-sm);
   border: 1px solid var(--rule);
@@ -697,16 +769,75 @@
   font-size: var(--t-xs);
   cursor: pointer;
 }
+.abf-feynman-nr {
+  flex: none;
+  font-weight: 700;
+  color: var(--muted);
+}
+.abf-feynman-ftext {
+  flex: 1;
+  min-width: 0;
+}
+.abf-feynman-haken {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  margin-left: auto;
+}
+.abf-feynman-haken.ok {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--sheet);
+}
+.abf-feynman-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  margin-left: var(--s4);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--paper));
+  font-size: var(--t-xs);
+}
+.abf-feynman-sub.ok {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.abf-sub-toggle {
+  align-self: flex-start;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
 .abf-transkript {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
+  min-width: 0;
 }
 .abf-transkript-kopf {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+}
+.abf-transkript-feld {
+  flex: 1;
+  min-height: 8rem;
+  resize: none;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
 }
 .abf-transkript-text {
   margin: 0;

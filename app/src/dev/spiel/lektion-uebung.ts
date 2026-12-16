@@ -25,6 +25,13 @@ const mAbfrage = (col: number, row: number, was: AbfrageArt, spanB = 1, spanH = 
   spanH,
   spiel: { art: "abfrage", was },
 });
+const mStd = (col: number, row: number, was: StandardArt, spanB = 1, spanH = 1): MatrixKachel => ({
+  col,
+  row,
+  spanB,
+  spanH,
+  spiel: { art: "standard", was },
+});
 const mInfo = (
   col: number,
   row: number,
@@ -130,21 +137,23 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
     lege: async () => hauptIds[2] ?? hauptIds[0],
   };
 
-  // Raster 3 (3×2 Matrix): ALL interactive card/query kinds cleanly side-by-side so Alessio sees every type!
+  // Raster 3 (4×2 Matrix): ALL interactive query cards + 3D-Simulation + Anwendung cleanly side-by-side!
   const schrittAlleKarten: Schritt = {
-    name: "3 · Alle Abfrage-Karten (3×2 Matrix)",
+    name: "3 · Alle Abfragen, 3D-Simulation & Anwendung (4×2 Matrix)",
     lege: async () => {
       const r3 = await legeMatrixRaster(id, 2, yReihe3, {
-        name: "3 · Alle Abfrage-Arten (3×2 Matrix)",
+        name: "3 · Alle Abfragen, 3D-Simulation & Anwendung (4×2 Matrix)",
         farbe: "gelb",
         wer: "tutor",
         kacheln: [
           mAbfrage(0, 0, "vorhersage"),
           mAbfrage(1, 0, "luecke"),
           mAbfrage(2, 0, "fehler"),
+          mStd(3, 0, "sim3d"),
           mAbfrage(0, 1, "reihenfolge"),
           mAbfrage(1, 1, "einsortieren"),
           mAbfrage(2, 1, "beschriften"),
+          mStd(3, 1, "anwendung"),
         ],
       });
       xRechtsReihe2 = Math.max(xRechtsReihe2, r3.rechts);

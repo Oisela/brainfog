@@ -57,7 +57,7 @@ export async function legeKachelArtenBrett(): Promise<string> {
   const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: PLATZ.b, h });
   y = await legeRaster(id, 2, y, {
     name: "NEU: Kachel-Standard", farbe: "blau", wer: "tutor", spalten: 4,
-    kacheln: [std("mc", 40), std("mc-falsch", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
+    kacheln: [std("mc", 40), std("mc-falsch", 40), std("formel", 40), std("tafel"), std("simulation"), std("sim3d", 44), std("anwendung", 40), std("laedt"), std("fehler")],
   });
   // The calculation is no played stand-in: the real tile, played by the board's own player.
   y = await legeRechnung(id, 2, y + 4, PUNKTLADUNG);
@@ -214,27 +214,30 @@ export async function legeMatrixRaster(
       const { bsp, spielen = true } = k.rechnung;
       const neben = (bsp.neben ?? []).map((n) => ({ ...n, id: neueId() }));
       const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((zz, idx) => ({ herkunft: idx === 0 ? SKRIPT_GAUSS : ("hergeleitet" as const), ...zz }));
+      const rahmenId = neueId();
       const rechnungId = neueId();
-      const oben = neben.length ? 12 : 0;
-      // Place the side formulas and real engine tile neatly inside the exact matrix cell (no floating separate group!).
+      const oben = neben.length ? 13 : 0;
+      // ONE unified tile frame filling the exact 2×2 matrix cell, with side formulas + real engine cleanly inside!
+      await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: rahmenId, titel: "", x: z.x, y: z.y, b: z.b, h: z.h } });
+      spielKacheln.setze(rahmenId, { art: "rechenrahmen", titel: bsp.titel });
       for (const [ni, n] of neben.entries()) {
         await api.anhaengen(id, {
           art: "brett_lege",
           wer: r.wer,
-          element: { art: "formel", id: n.id, x: z.x + 2 + ni * 28, y: z.y + 1, formel: n.formel, herkunft: n.herkunft } as BrettLiegend,
+          element: { art: "formel", id: n.id, x: z.x + 3 + ni * 32, y: z.y + 6, formel: n.formel, herkunft: n.herkunft } as BrettLiegend,
         });
       }
       await api.anhaengen(id, {
         art: "brett_lege",
         wer: r.wer,
-        element: { art: "rechnung", id: rechnungId, x: z.x + 2, y: z.y + 2 + oben, titel: bsp.titel, zeilen } as BrettLiegend,
+        element: { art: "rechnung", id: rechnungId, x: z.x + 3, y: z.y + 6 + oben, titel: bsp.titel, zeilen } as BrettLiegend,
       });
       const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
       const block = neueId();
       await spieleRechnung(id, block, rechnungId, zeilen, bsp, neben, sim);
       if (!spielen) await protokolliere({ art: "wb_weiter", brett: id, block });
-      marke(rechnungId, i);
-      gelegt.push(rechnungId);
+      marke(rahmenId, i);
+      gelegt.push(rahmenId);
       continue;
     }
     if (k.spiel) {

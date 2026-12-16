@@ -128,14 +128,18 @@ describe("6 A→B Workflows, Statusleiste check-off, Matrix-Raster, Pop-up Kache
         </>,
       );
     });
-    // Feynman shows 3 guiding questions + live transcript button.
+    // Feynman shows 3 guiding questions + expandable 1.1 follow-up + live transcript button in 2 columns.
     expect(host.querySelectorAll(".abf-feynman-frage").length).toBe(3);
+    expect(host.querySelector(".abf-feynman-sub")?.textContent).toContain("1.1");
     const sprechBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Frage 1 einsprechen"))!;
     await act(async () => sprechBtn.click());
     expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toContain("geschlossene Fläche");
 
-    // Gehirn pop-up animates all 4 brain updates to "fertig".
+    // Gehirn pop-up asks "Was willst du lernen?" first, then animates all 4 brain updates to "fertig".
     await act(async () => kachelPopup.oeffne("gehirn"));
+    expect(document.querySelector('[data-testid="gehirn-lernwahl"]')).not.toBeNull();
+    const uebernehmen = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Ins Gehirn übernehmen"))!;
+    await act(async () => uebernehmen.click());
     const liste = () => document.querySelector<HTMLElement>('[data-testid="gehirn-update-liste"]')!;
     expect(liste()).not.toBeNull();
     expect(liste().getAttribute("data-stand")).toBe("laeuft");
@@ -163,6 +167,7 @@ describe("6 A→B Workflows, Statusleiste check-off, Matrix-Raster, Pop-up Kache
     const pfadeCss = readFileSync("src/dev/dev-pfade.css", "utf8");
 
     expect(spielCss).toMatch(/\.spiel-pruefkopf\s*\{[^}]*top:\s*calc\(var\(--s3\)\s*\+\s*var\(--wb-kopf-h/s);
+    expect(spielCss).toMatch(/\.spiel-kachel-inhalt\s*\{[^}]*overflow:\s*hidden;/s);
     expect(latexCss).toMatch(/\.latex-oeffnen\s*\{[^}]*z-index:\s*var\(--z-schwebend\)/s);
     expect(pfadeCss).not.toContain(".dev-denk-huelle");
     expect(pfadeCss).not.toContain(".wf-buehne-schleier");

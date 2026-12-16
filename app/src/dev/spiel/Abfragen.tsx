@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import { Markdown } from "../../markdown/Markdown";
 import { Rahmen } from "./KachelStandard";
@@ -110,23 +110,17 @@ export function Abfrage({ d }: { d: AbfrageDaten }) {
 }
 
 /**
- * A gap works like a quick flashcard first ("Aufdecken" right away, Alessio 16. 12.), with optional
- * pen (Beta) or voice input for anyone who wants to write or speak before revealing.
+ * A gap renders inline LaTeX with a glowing blue dotted placeholder (`• • •`, Alessio 16. 12.):
+ * clicking the blue dots or "Aufdecken" reveals the exact formula right in place; voice stays optional.
  */
 function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
-  const [weg, setWeg] = useState<string[]>([]);
   const [spricht, setSpricht] = useState(false);
   const [aufgedeckt, setAufgedeckt] = useState(false);
   const [selbst, setSelbst] = useState<"wusste" | "nicht" | null>(null);
-  const leinwand = useRef<SVGSVGElement>(null);
-  const punkt = (e: React.PointerEvent) => {
-    const r = leinwand.current!.getBoundingClientRect();
-    return `${Math.round(e.clientX - r.left)} ${Math.round(e.clientY - r.top)}`;
-  };
   return (
     <Schale
       d={d}
-      bereit={weg.length > 0 || spricht || aufgedeckt}
+      bereit={aufgedeckt || spricht}
       knopf={aufgedeckt ? "Weiter" : "Aufdecken"}
       pruefe={() => {
         setAufgedeckt(true);
@@ -134,33 +128,33 @@ function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
           stand: selbst === "wusste" ? "richtig" : selbst === "nicht" ? "falsch" : "teils",
           text: `Lösung: $${d.loesungen[0]}$. ${d.warum}`,
         };
-      }}>
+      }}
+    >
       {(gezeigt) => {
         const offen = gezeigt || aufgedeckt;
         return (
           <div className="abf-luecke">
-            <Markdown text={d.vor} />
-            {offen ? (
-              <b data-ok="">
-                <Markdown text={`$${d.loesungen[0]}$`} />
-              </b>
-            ) : (
-              <svg
-                ref={leinwand}
-                className="abf-stift"
-                aria-label="Optional mit dem Stift schreiben"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  setWeg((w) => [...w, `M ${punkt(e)}`]);
-                }}
-                onPointerMove={(e) => e.buttons && setWeg((w) => [...w.slice(0, -1), `${w.at(-1)} L ${punkt(e)}`])}>
-                {weg.map((p, i) => (
-                  <path key={i} d={p} />
-                ))}
-              </svg>
-            )}
-            {d.nach && <Markdown text={d.nach} />}
+            <div className="abf-luecke-formel">
+              <Markdown text={d.vor} />
+              {offen ? (
+                <span className="abf-luecke-antwort" data-ok="">
+                  <Markdown text={`$${d.loesungen[0]}$`} />
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="abf-luecke-punkt"
+                  title="Klicken zum Aufdecken"
+                  aria-label="Lücke aufdecken"
+                  onClick={() => setAufgedeckt(true)}
+                >
+                  <i />
+                  <i />
+                  <i />
+                </button>
+              )}
+              {d.nach && <Markdown text={d.nach} />}
+            </div>
             {!offen ? (
               <span className="abf-wege">
                 <button type="button" className="primaer" onClick={() => setAufgedeckt(true)}>
@@ -169,12 +163,7 @@ function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
                 <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={() => setSpricht((x) => !x)}>
                   <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : "Sagen"}
                 </button>
-                {weg.length > 0 && (
-                  <button type="button" onClick={() => setWeg([])}>
-                    Löschen
-                  </button>
-                )}
-                <span className="gedaempft klein">wie Karteikarte aufdecken, oder kurz skizzieren (Stift Beta)</span>
+                <span className="gedaempft klein">Was gehört an die blauen Punkte?</span>
               </span>
             ) : !gezeigt ? (
               <span className="abf-wege">
@@ -318,46 +307,107 @@ function Fehler({ d }: { d: Extract<AbfrageDaten, { art: "fehler" }> }) {
   );
 }
 
+/**
+ * Multiple Choice / Vorhersage (Alessio 16. 12.): pick your confidence (`Sicher · Unsicher · Geraten`),
+ * then clicking an option checks immediately (no extra button).
+ */
 function Vorhersage({ d }: { d: Extract<AbfrageDaten, { art: "vorhersage" }> }) {
   const [wahl, setWahl] = useState<number | null>(null);
+  const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
+  const [weissNicht, setWeissNicht] = useState(false);
+  const geprueft = wahl !== null || weissNicht;
+  const stimmt = wahl === d.richtig;
+  const reset = () => {
+    setWahl(null);
+    setWeissNicht(false);
+  };
   return (
-    <Schale d={d} bereit={wahl !== null} knopf="Simulation starten" pruefe={() => ({ stand: wahl === d.richtig ? "richtig" : "falsch", text: `Simulation: ${d.ergebnis} ${d.warum}` })}>
-      {(gezeigt) => (
-        <>
-          <Markdown text={d.frage} />
-          <div className="brett-frage-optionen std-optionen">
-            {d.optionen.map((o, i) => (
-              <button key={o} type="button" disabled={gezeigt} aria-pressed={wahl === i} data-urteil={gezeigt ? (i === d.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined} onClick={() => setWahl(i)}>
-                <Markdown text={o} />
+    <Rahmen
+      art={NAME[d.art]}
+      titel={d.titel}
+      fuss={
+        geprueft ? (
+          <>
+            <button type="button" onClick={reset}>
+              Nochmal
+            </button>
+            <button type="button">Ähnliche</button>
+            <button type="button">
+              <SymbolBild name="tutor" /> Frag nach
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setWeissNicht(true)}>
+            Weiß ich nicht
+          </button>
+        )
+      }
+    >
+      <div className="abf-inhalt">
+        <Markdown text={d.frage} />
+        <div className="abf-confidence" role="group" aria-label="Wie sicher bist du?">
+          <span className="gedaempft klein">Wie sicher?</span>
+          <span className="auswahl">
+            {(
+              [
+                ["sicher", "Sicher"],
+                ["unsicher", "Unsicher"],
+                ["geraten", "Geraten"],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" disabled={geprueft} aria-pressed={sicher === id} onClick={() => setSicher(id)}>
+                {label}
               </button>
             ))}
-          </div>
-        </>
+          </span>
+        </div>
+        <div className="brett-frage-optionen std-optionen">
+          {d.optionen.map((o, i) => (
+            <button
+              key={o}
+              type="button"
+              disabled={geprueft}
+              aria-pressed={wahl === i}
+              data-urteil={geprueft ? (i === d.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined}
+              onClick={() => setWahl(i)}
+            >
+              <Markdown text={o} />
+            </button>
+          ))}
+        </div>
+      </div>
+      {geprueft && (
+        <div className="std-erklaerung abf-urteil" data-stand={weissNicht ? "weiss-nicht" : stimmt ? "richtig" : "falsch"} role="status">
+          <b>{weissNicht ? "Kein Problem." : stimmt ? (sicher === "geraten" ? "Richtig (geraten)." : "Richtig.") : "Noch nicht."}</b>{" "}
+          <Markdown text={weissNicht ? `Richtig ist: ${d.ergebnis} ${d.warum}` : `${d.ergebnis} ${d.warum}`} />
+        </div>
       )}
-    </Schale>
+    </Rahmen>
   );
 }
 
 const FEYNMAN_DEMO_SAETZE = [
   "Der Fluss zählt alle Feldlinien durch eine geschlossene Fläche und hängt nur von der Ladung innen ab.",
-  "In der Vollkugel wächst die Ladung innen mit dem Volumen, also mit r hoch 3, geteilt durch Epsilon null.",
-  "Da die Kugelfläche mit r Quadrat wächst, kürzt sich r Quadrat weg — innen wächst E also linear mit r.",
+  "Weil die Ladung gleichmäßig verteilt ist, wächst Q_ein mit dem Kugelvolumen, also proportional zu r hoch 3.",
+  "Die Kugelfläche wächst mit r Quadrat, r Quadrat kürzt sich weg — innen wächst E linear mit r.",
 ];
 
 /**
- * 2×2 Feynman tile (Alessio 16. 12.): multiple guiding questions from the tutor + live speech
- * transcript showing what he said and which key ideas are already covered.
+ * 2×2 Feynman tile (Alessio 16. 12.): 2 columns (left: numbered Tutor questions with round green
+ * checkmarks on the right + expandable 1.1 follow-up when too vague; right: live speech transcript).
  */
 function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
   const [text, setText] = useState("");
   const [spricht, setSpricht] = useState(false);
   const [aktFrage, setAktFrage] = useState(0);
+  const [nachfrageOffen, setNachfrageOffen] = useState(true);
+  const [nachfrageOk, setNachfrageOk] = useState(false);
   const fragen = d.fragen ?? [
     `Erklär ${d.thema} in eigenen Worten.`,
     "Was steckt in der eingeschlossenen Ladung innen?",
     "Was bedeutet das fürs Ergebnis?",
   ];
-  // shortcut: a point counts as said when one of its words is in the transcript; the real tutor judges semantically.
+  // shortcut: a question counts as covered when a key word appears in the transcript; real tutor judges semantically.
   const drin = d.kernpunkte.map((k) => k.toLowerCase().split(/\W+/).some((w) => w.length > 4 && text.toLowerCase().includes(w)));
 
   const starteSprechen = () => {
@@ -368,8 +418,10 @@ function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
     setSpricht(true);
     const satz = FEYNMAN_DEMO_SAETZE[aktFrage] ?? FEYNMAN_DEMO_SAETZE[0];
     setText((alt) => (alt.trim() ? `${alt.trim()}\n${satz}` : satz));
+    if (aktFrage === 0) setNachfrageOffen(true);
+    if (aktFrage === 1) setNachfrageOk(true);
     setAktFrage((f) => Math.min(fragen.length - 1, f + 1));
-    window.setTimeout(() => setSpricht(false), 900);
+    window.setTimeout(() => setSpricht(false), 600);
   };
 
   return (
@@ -377,22 +429,47 @@ function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
       d={d}
       bereit={text.trim().length > 10}
       knopf="Fertig"
-      pruefe={() => zaehle(drin, "Das sind die Kernpunkte; was fehlt, kommt beim nächsten Mal zuerst.", "")}
+      pruefe={() => zaehle(drin, "Alle Kernpunkte erklärt — der Rest kommt beim nächsten Mal zuerst.", "")}
     >
       {(gezeigt) => (
-        <div className="abf-feynman">
-          <ol className="abf-feynman-fragen">
-            {fragen.map((f, i) => (
-              <li key={f} data-aktiv={i === aktFrage && !gezeigt ? "ja" : undefined}>
-                <button type="button" className="abf-feynman-frage" onClick={() => setAktFrage(i)}>
-                  <span>{i + 1}.</span> <Markdown text={f} />
-                </button>
-              </li>
-            ))}
-          </ol>
+        <div className="abf-feynman-spalten">
+          <div className="abf-feynman-links">
+            <ol className="abf-feynman-fragen">
+              {fragen.map((f, i) => {
+                const ok = Boolean(drin[i]);
+                return (
+                  <li key={f} data-aktiv={i === aktFrage && !gezeigt ? "ja" : undefined} data-ok={ok ? "ja" : undefined}>
+                    <button type="button" className="abf-feynman-frage" onClick={() => setAktFrage(i)}>
+                      <span className="abf-feynman-nr">{i + 1}.</span>
+                      <span className="abf-feynman-ftext">
+                        <Markdown text={f} />
+                      </span>
+                      <span className={`abf-feynman-haken${ok ? " ok" : ""}`} aria-label={ok ? "erklärt" : "offen"}>
+                        {ok ? "✓" : ""}
+                      </span>
+                    </button>
+                    {i === 0 && nachfrageOffen && (
+                      <div className={`abf-feynman-sub${nachfrageOk ? " ok" : ""}`}>
+                        <span className="abf-feynman-nr">1.1</span>
+                        <span className="abf-feynman-ftext">
+                          <Markdown text="Genauer: Warum hängt $Q_{ein}$ von $r^3$ ab?" />
+                        </span>
+                        <span className={`abf-feynman-haken${nachfrageOk ? " ok" : ""}`}>{nachfrageOk ? "✓" : ""}</span>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            {!gezeigt && (
+              <button type="button" className="abf-sub-toggle" onClick={() => setNachfrageOffen((v) => !v)}>
+                {nachfrageOffen ? "Zwischenfrage 1.1 ausblenden" : "+ Zwischenfrage 1.1 zeigen"}
+              </button>
+            )}
+          </div>
           <div className="abf-transkript">
             <div className="abf-transkript-kopf">
-              <span className="gedaempft klein">Dein Transkript {spricht ? "· hört zu …" : ""}</span>
+              <span className="gedaempft klein">Transkript {spricht ? "· hört zu …" : ""}</span>
               {!gezeigt && (
                 <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={starteSprechen}>
                   <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : `Frage ${aktFrage + 1} einsprechen`}
@@ -403,22 +480,15 @@ function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
               <p className="abf-transkript-text">{text}</p>
             ) : (
               <textarea
-                className="std-eingabe"
-                rows={4}
+                className="std-eingabe abf-transkript-feld"
+                rows={7}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Sprich auf die Fragen oben — dein Transkript erscheint hier live …"
+                placeholder="Sprich auf die Fragen links — dein Transkript erscheint hier live …"
                 onPointerDown={(e) => e.stopPropagation()}
               />
             )}
           </div>
-          <ul className="liste-schlicht abf-kern">
-            {d.kernpunkte.map((k, i) => (
-              <li key={k} data-ok={drin[i] || undefined}>
-                {drin[i] ? "✓" : gezeigt ? "✗ fehlt:" : "○"} <Markdown text={k} />
-              </li>
-            ))}
-          </ul>
         </div>
       )}
     </Schale>

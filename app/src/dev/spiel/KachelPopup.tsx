@@ -37,12 +37,32 @@ interface GehirnPunkt {
   detail: string;
 }
 
-const GEHIRN_UPDATES: readonly GehirnPunkt[] = [
-  { id: "merkblatt", titel: "Auswendig (Merkblatt)", detail: "Gaußsches Gesetz $\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$ aufs Merkblatt gelegt." },
-  { id: "verstehen", titel: "Verstanden (nicht auswendig)", detail: "Vollkugel innen ($Q_{ein} \\propto r^3$, $A \\propto r^2 \\Rightarrow E \\propto r$) als verstanden verbucht." },
-  { id: "verknuepft", titel: "Neu verknüpft im Gehirn", detail: "Punktladung ↔ Vollkugel · Kugelfläche ↔ Gaußfläche." },
-  { id: "wiederholen", titel: "Wiederholung geplant", detail: "Morgen: 1 Lücke (Gauß) · In 3 Tagen: Vollkugel kurz nachrechnen." },
+type MerkWahl = "auswendig" | "verstehen" | "weg";
+
+const LERN_POSTEN: readonly { id: string; titel: string; formel: string; standard: MerkWahl }[] = [
+  { id: "gauss", titel: "Gaußsches Gesetz", formel: "$\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$", standard: "auswendig" },
+  { id: "vollkugel", titel: "Vollkugel innen ($Q_{ein}\\propto r^3 \\Rightarrow E\\propto r$)", formel: "Herleitung über Volumenanteil", standard: "verstehen" },
+  { id: "vergleich", titel: "Punktladung ↔ Vollkugel (innen vs. außen)", formel: "Grenzfall $r = R$ stetig", standard: "verstehen" },
 ];
+
+function baueGehirnUpdates(wahl: Record<string, MerkWahl>): GehirnPunkt[] {
+  const auswendig = LERN_POSTEN.filter((p) => wahl[p.id] === "auswendig").map((p) => p.titel);
+  const verstehen = LERN_POSTEN.filter((p) => wahl[p.id] === "verstehen").map((p) => p.titel);
+  return [
+    {
+      id: "merkblatt",
+      titel: "Auswendig (Merkblatt + Karten)",
+      detail: auswendig.length ? `${auswendig.join(" · ")} aufs Merkblatt & als Abfrage-Karte gelegt.` : "Nichts als auswendig markiert.",
+    },
+    {
+      id: "verstehen",
+      titel: "Verstanden (nicht auswendig)",
+      detail: verstehen.length ? `${verstehen.join(" · ")} als verstanden verbucht.` : "Keine reinen Verstehens-Knoten gewählt.",
+    },
+    { id: "verknuepft", titel: "Neu verknüpft im Gehirn", detail: "Punktladung ↔ Vollkugel · Kugelfläche ↔ Gaußfläche." },
+    { id: "wiederholen", titel: "Wiederholung geplant", detail: "Morgen: 1 Lücke (Gauß) · In 3 Tagen: Vollkugel kurz nachrechnen." },
+  ];
+}
 
 let aktiv: KachelPopupArt = null;
 let aktionCallbacks: { onLos?: (schreibModus: "app" | "papier") => void; onMinimieren?: () => void } = {};
@@ -90,19 +110,28 @@ export function KachelPopup() {
   const [fertigBis, setFertigBis] = useState(0);
   const [runde, setRunde] = useState(0);
   const [schreibModus, setSchreibModus] = useState<"app" | "papier">("app");
+  const [gehirnPhase, setGehirnPhase] = useState<"wahl" | "update">("wahl");
+  const [merkWahl, setMerkWahl] = useState<Record<string, MerkWahl>>(() =>
+    Object.fromEntries(LERN_POSTEN.map((p) => [p.id, p.standard])),
+  );
 
   useEffect(() => {
-    if (art !== "gehirn" && art !== "cortex-lektion" && art !== "cortex-uebung") return;
-    const gesamt = art === "gehirn" ? GEHIRN_UPDATES.length : CORTEX_CHECK_DATEN[art].punkte.length;
+    if (art === "gehirn") setGehirnPhase("wahl");
+  }, [art]);
+
+  useEffect(() => {
+    const laeuftGehirn = art === "gehirn" && gehirnPhase === "update";
+    if (!laeuftGehirn && art !== "cortex-lektion" && art !== "cortex-uebung") return;
+    const gesamt = laeuftGehirn ? 4 : CORTEX_CHECK_DATEN[art as "cortex-lektion" | "cortex-uebung"].punkte.length;
     // G1–G6 Assembler lookup runs fast (~160 ms per memory = ~1 s total).
-    const schrittMs = art === "gehirn" ? 520 : 160;
+    const schrittMs = laeuftGehirn ? 480 : 160;
     setFertigBis(0);
     const timers: number[] = [];
     for (let i = 1; i <= gesamt; i++) {
       timers.push(window.setTimeout(() => setFertigBis(i), i * schrittMs));
     }
     return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [art, runde]);
+  }, [art, gehirnPhase, runde]);
 
   // Close Einstieg pop-up cleanly once the learner clicks "Fertig" on the last Kurz-Check question.
   useEffect(() => {
@@ -229,44 +258,96 @@ export function KachelPopup() {
     );
   }
 
-  const alleFertig = fertigBis >= GEHIRN_UPDATES.length;
+  const updates = baueGehirnUpdates(merkWahl);
+  const alleFertig = fertigBis >= updates.length;
   return (
     <Dialog className="spiel-popup" label="Abschluss & Gehirn aktualisieren" onSchliessen={kachelPopup.schliesse}>
       <div className="spiel-popup-kopf">
         <div>
-          <h2>Abschluss · Gehirn wird aktualisiert</h2>
+          <h2>{gehirnPhase === "wahl" ? "Abschluss · Was willst du lernen?" : "Abschluss · Gehirn wird aktualisiert"}</h2>
           <p className="gedaempft klein">
-            Was du auswendig lernst, was du nur verstehst, was neu verknüpft wurde und wann es wiederkommt — bleibt danach als Übersicht-Kachel auf dem Whiteboard.
+            {gehirnPhase === "wahl"
+              ? "Entscheide kurz pro Punkt: auswendig lernen (Merkblatt + Karten), nur verstehen oder weglassen."
+              : "Wird genau nach deiner Auswahl ins Gehirn übernommen — bleibt danach als Übersicht-Kachel auf dem Board."}
           </p>
         </div>
         <button type="button" aria-label="Schließen" onClick={kachelPopup.schliesse}>
           ✕
         </button>
       </div>
-      <ul className="spiel-gehirn-liste" data-testid="gehirn-update-liste" data-stand={alleFertig ? "fertig" : "laeuft"}>
-        {GEHIRN_UPDATES.map((p, idx) => {
-          const ok = idx < fertigBis;
-          const laeuft = idx === fertigBis;
-          return (
-            <li key={p.id} className={`spiel-gehirn-zeile${ok ? " ok" : laeuft ? " laeuft" : " offen"}`}>
-              <span className="spiel-gehirn-zeichen" aria-hidden="true">
-                {ok ? <Haken /> : laeuft ? <span className="dreht" /> : <span className="kopf-plan-offen" />}
-              </span>
-              <div>
-                <strong>{p.titel}</strong>
-                <Markdown text={ok || laeuft ? p.detail : "wartet …"} />
+      {gehirnPhase === "wahl" ? (
+        <ul className="spiel-gehirn-liste" data-testid="gehirn-lernwahl">
+          {LERN_POSTEN.map((p) => (
+            <li key={p.id} className="spiel-gehirn-wahl">
+              <div className="spiel-gehirn-wahl-text">
+                <strong>
+                  <Markdown text={p.titel} />
+                </strong>
+                <span className="gedaempft klein">
+                  <Markdown text={p.formel} />
+                </span>
               </div>
+              <span className="auswahl" role="group" aria-label={`Lernziel für ${p.titel}`}>
+                {(
+                  [
+                    ["auswendig", "Auswendig"],
+                    ["verstehen", "Nur verstehen"],
+                    ["weg", "Weglassen"],
+                  ] as const
+                ).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={merkWahl[p.id] === v}
+                    onClick={() => setMerkWahl((alt) => ({ ...alt, [p.id]: v }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      ) : (
+        <ul className="spiel-gehirn-liste" data-testid="gehirn-update-liste" data-stand={alleFertig ? "fertig" : "laeuft"}>
+          {updates.map((p, idx) => {
+            const ok = idx < fertigBis;
+            const laeuft = idx === fertigBis;
+            return (
+              <li key={p.id} className={`spiel-gehirn-zeile${ok ? " ok" : laeuft ? " laeuft" : " offen"}`}>
+                <span className="spiel-gehirn-zeichen" aria-hidden="true">
+                  {ok ? <Haken /> : laeuft ? <span className="dreht" /> : <span className="kopf-plan-offen" />}
+                </span>
+                <div>
+                  <strong>{p.titel}</strong>
+                  <Markdown text={ok || laeuft ? p.detail : "wartet …"} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <footer className="spiel-popup-fuss">
-        <button type="button" onClick={() => setRunde((r) => r + 1)}>
-          ↻ Animation nochmal
-        </button>
-        <button type="button" className="primaer" onClick={kachelPopup.schliesse}>
-          {alleFertig ? "Fertig (bleibt als Kachel) ✓" : "Schließen"}
-        </button>
+        {gehirnPhase === "wahl" ? (
+          <>
+            <span className="gedaempft klein">Bleibt danach als Kachel-Kopie auf dem Whiteboard.</span>
+            <button type="button" className="primaer" onClick={() => setGehirnPhase("update")}>
+              Ins Gehirn übernehmen →
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => setGehirnPhase("wahl")}>
+              ← Auswahl ändern
+            </button>
+            <button type="button" onClick={() => setRunde((r) => r + 1)}>
+              ↻ Animation nochmal
+            </button>
+            <button type="button" className="primaer" onClick={kachelPopup.schliesse}>
+              {alleFertig ? "Fertig (bleibt als Kachel) ✓" : "Schließen"}
+            </button>
+          </>
+        )}
       </footer>
     </Dialog>
   );
