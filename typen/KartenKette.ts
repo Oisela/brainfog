@@ -4,10 +4,18 @@ import type { KartenKettenStand } from "./KartenKettenStand";
 import type { KettenSchritt } from "./KettenSchritt";
 
 /**
- * A round of the chain on one topic.
+ * A round of the chain on one topic, or mixed across 2–4 confusable topics (#2124).
  */
 export type KartenKette = { thema: Id, titel: string, 
 /**
  * In this order. Empty when nothing is due.
  */
-schritte: Array<KettenSchritt>, stand: KartenKettenStand, };
+schritte: Array<KettenSchritt>, stand: KartenKettenStand, 
+/**
+ * Interleaved round across confusable topics: chapter names stay hidden.
+ */
+gemischt?: boolean, 
+/**
+ * The 2–4 topics mixed in this round; empty for a single-topic chain.
+ */
+themen?: Array<Id>, };
