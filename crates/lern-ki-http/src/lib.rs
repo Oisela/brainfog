@@ -416,6 +416,9 @@ type ClientCache = Mutex<HashMap<(Duration, bool), reqwest::Client>>;
 
 static HTTP_CLIENTS: OnceLock<ClientCache> = OnceLock::new();
 
+const HTTP_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+const HTTP2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
+
 fn build_http_client(lesen: Duration, ohne_proxy: bool) -> Result<reqwest::Client, HttpFehler> {
     // reqwest is built without a crypto provider, so aws-lc stays out of
     // the tree; ring is installed once per process. A second install
@@ -425,6 +428,10 @@ fn build_http_client(lesen: Duration, ohne_proxy: bool) -> Result<reqwest::Clien
         .connect_timeout(Duration::from_secs(10))
         // A stalled stream must end instead of hanging the panel.
         .read_timeout(lesen)
+        // Keep pooled HTTP/2 connections warm across turns so follow-ups skip TCP/TLS setup.
+        .pool_idle_timeout(HTTP_POOL_IDLE_TIMEOUT)
+        .http2_keep_alive_interval(Some(HTTP2_KEEP_ALIVE_INTERVAL))
+        .http2_keep_alive_while_idle(true)
         .referer(false)
         // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
         .redirect(reqwest::redirect::Policy::none());
@@ -1016,7 +1023,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{build_http_client, cached_http_client, http_client_mit, ist_loopback, HttpFehler};
+    use super::{
+        build_http_client, cached_http_client, http_client_mit, ist_loopback, HttpFehler,
+        HTTP2_KEEP_ALIVE_INTERVAL, HTTP_POOL_IDLE_TIMEOUT,
+    };
 
     #[test]
     fn loopback_hosts_are_detected_without_matching_remote_urls() {
@@ -1097,5 +1107,13 @@ mod tests {
     fn http_client_mit_builds_for_remote_and_loopback_urls() {
         http_client_mit("https://api.anthropic.com", Duration::from_secs(60)).unwrap();
         http_client_mit("http://127.0.0.1:8080", Duration::from_secs(60)).unwrap();
+    }
+
+    #[test]
+    fn http_client_uses_keep_alive_and_pool_idle_settings() {
+        assert_eq!(HTTP_POOL_IDLE_TIMEOUT, Duration::from_secs(300));
+        assert_eq!(HTTP2_KEEP_ALIVE_INTERVAL, Duration::from_secs(20));
+        build_http_client(Duration::from_secs(60), false).unwrap();
+        build_http_client(Duration::from_secs(60), true).unwrap();
     }
 }
