@@ -22,6 +22,7 @@ use crate::{Id, Vault};
 
 mod ansicht;
 pub mod chronik;
+pub mod fire;
 pub mod handlung;
 pub mod lernstand;
 mod pruefung;
@@ -34,6 +35,10 @@ pub use ansicht::{
     GehirnKnoten, GehirnNotiz, GehirnThema, GehirnVerweis, GehirnVoraussetzung,
 };
 pub use chronik::{chronik, ChronikArt, ChronikEintrag, ChronikZiel};
+pub use fire::{
+    fire_gutschriften, fire_gutschriften_mit, fire_stabilitaet, ist_teilfaehigkeit, FireGutschrift,
+    STANDARD_DAEMPFUNG, STANDARD_MAX_TIEFE, TEILFAEHIGKEIT_ARTEN,
+};
 pub use handlung::{
     nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen, NachpruefEintrag,
 };
