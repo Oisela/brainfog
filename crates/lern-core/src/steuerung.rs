@@ -36,7 +36,6 @@ use crate::fehlertypen;
 use crate::fsrs;
 use crate::gehirn::lernstand::{
     fsrs_note, mittel, versuche, wert_note, BelegArt, Bezug, Gelesen, Tag, Versuch, Vorfall,
-    HALBWERTSZEIT_TAGE,
 };
 use crate::gehirn::Gehirn;
 use crate::karten;
@@ -85,8 +84,8 @@ const WERT_SICHER: f64 = 0.7;
 /// So many good days after a mock exam close what it found.
 const TAGE_SICHER: usize = 2;
 
-/// Errors of this age are history, as the half-life of the evidence says.
-const FEHLER_FENSTER_TAGE: i64 = HALBWERTSZEIT_TAGE as i64;
+/// Errors older than 45 days are history and no longer count as a current pattern.
+const FEHLER_FENSTER_TAGE: i64 = 45;
 /// One error is no pattern.
 const MUSTER_AB: usize = 2;
 

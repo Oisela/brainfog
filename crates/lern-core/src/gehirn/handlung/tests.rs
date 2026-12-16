@@ -81,7 +81,7 @@ fn the_example_of_the_plan_sixty_days_later() {
     let spaeter = NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
     let (w, m) = mittel(&tage, spaeter);
     let v = vertrauen(&tage, spaeter);
-    assert_eq!((rund(w), rund(m), rund(v)), (1.0, 1.172, 0.54));
+    assert_eq!((rund(w), rund(m), rund(v)), (1.0, 2.277, 0.57));
     assert_eq!(
         handlung(&ks(w, v, true), true, false, false),
         Handlung::Nachpruefen
