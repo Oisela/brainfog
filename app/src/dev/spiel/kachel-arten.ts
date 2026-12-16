@@ -4,6 +4,7 @@ import { neueId, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
 import { plaetze } from "./raster";
+import { type Spiel, spielKacheln } from "./SpielKacheln";
 
 // DEV: one real whiteboard in the test vault with every tile kind, as it really is (its own buttons,
 // its own frame), filled with the test packages (Elektrostatik big; Fourier and Carnot small).
@@ -42,10 +43,7 @@ export const kaputt: string[] = [];
 export async function legeKachelArtenBrett(): Promise<string> {
   const { id, koepfe } = await leeresBrett(TITEL);
   // Files of the test packages (the PDFs and the note lie in the file vault, the core knows them by id).
-  await explorerApi.abgleichen(false).catch(() => undefined);
-  const dateien = new Map<string, string>();
-  for (const v of await explorerApi.vaults().catch(() => [])) for (const d of (await explorerApi.baum(v.id).catch(() => null))?.dateien ?? []) dateien.set(d.pfad, d.kennung);
-  const datei = (pfad: string) => dateien.get(`${PAKET}/${pfad}`) ?? "";
+  const datei = await paketDateien();
   // The preview shows the package's own board where the test vault has one.
   const anderesBrett = (koepfe.find((k) => k.titel === "Gauß und Coulomb") ?? koepfe.find((k) => k.titel !== TITEL))?.id ?? "";
   const muster = inhalte(datei, anderesBrett);
@@ -63,7 +61,16 @@ export async function legeKachelArtenBrett(): Promise<string> {
   return id;
 }
 
-export type Kachel = { el: BrettLiegend; b: number; h: number; titel?: string };
+/** Fixed ids of the package files in the test file vault, by their name in the package folder ("" if missing). */
+export async function paketDateien(): Promise<(pfad: string) => string> {
+  await explorerApi.abgleichen(false).catch(() => undefined);
+  const dateien = new Map<string, string>();
+  for (const v of await explorerApi.vaults().catch(() => [])) for (const d of (await explorerApi.baum(v.id).catch(() => null))?.dateien ?? []) dateien.set(d.pfad, d.kennung);
+  return (pfad) => dateien.get(`${PAKET}/${pfad}`) ?? "";
+}
+
+/** A tile for a place; without `el` the place stays empty and `spiel` plays in it (SpielKacheln). */
+export type Kachel = { el?: BrettLiegend; spiel?: Spiel; b: number; h: number; titel?: string };
 
 /** Creates or reuses the board `titel`, opens it at once (it fills live) and clears it. */
 export async function leeresBrett(titel: string) {
@@ -86,9 +93,12 @@ export async function legeRaster(
   const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
   await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: r.name, ...p.rahmen } });
   const wem = r.wer === "tutor" ? "Tutor" : "du";
-  for (const [i, { el, b, h, titel }] of r.kacheln.entries()) {
+  for (const [i, { el, spiel, b, h, titel }] of r.kacheln.entries()) {
     const z = p.zellen[i];
-    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: neueId(), titel: titel ?? `${NAME[el.art] ?? el.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
+    const platz = neueId();
+    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: titel ?? `${NAME[el?.art ?? ""] ?? el?.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
+    if (spiel) spielKacheln.setze(platz, spiel);
+    if (!el) continue;
     // The author goes with the event, not the element; the sample's own step stays behind.
     // Formula, calculation and text take their height from their lines: they carry no `h`.
     const { schritt: _s, wer: _w, ...rein } = el;
@@ -100,7 +110,7 @@ export async function legeRaster(
 }
 
 /** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */
-const PAKET = "10-Testpaket Elektrostatik";
+export const PAKET = "10-Testpaket Elektrostatik";
 /** Objects of the test vault the package uses (tafel, applet, lesson, sheet of Aufgabe 1). */
 const VAULT = {
   tafel: "01M8YDRN0KXP0VGSXBBJRR8QNA",

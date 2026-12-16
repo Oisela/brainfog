@@ -12,6 +12,8 @@ const WhiteboardRaster = /* @__PURE__ */ lazy(() =>
 
 const LatexEcht = /* @__PURE__ */ lazy(() => import("./spiel/LatexEcht").then((m) => ({ default: m.LatexEcht })));
 
+const SpielKacheln = /* @__PURE__ */ lazy(() => import("./spiel/SpielKacheln").then((m) => ({ default: m.SpielKacheln })));
+
 function DevDesignSchicht({ children }: { children: ReactNode }) {
   const { offen } = useDesignVergleich();
   const raster = useRasterSpiel().offen;
@@ -22,6 +24,7 @@ function DevDesignSchicht({ children }: { children: ReactNode }) {
         {children}
         <Suspense fallback={null}>
           <LatexEcht />
+          <SpielKacheln />
         </Suspense>
       </>
     );

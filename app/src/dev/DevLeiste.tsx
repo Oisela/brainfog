@@ -136,6 +136,12 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" title="Zoomt aus der PDF-Kachel des offenen Whiteboards" onClick={() => void import("./spiel/LatexEcht").then((m) => m.oeffneLatexEcht())}>
           ▶ LaTeX (echt)
         </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legeWiederholenBrett()))}>
+          ▶ Wiederholen (echt)
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legePruefungBrett()))}>
+          ▶ Probeprüfung (echt)
+        </button>
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
         </button>

@@ -156,3 +156,50 @@
   border: 1px dashed var(--rule);
   border-radius: var(--r-xs);
 }
+
+/* Played tiles inside a real place (SpielKacheln): framed like the MC tile, same font. */
+.spiel-kachel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-abstand);
+  padding: var(--brett-abstand);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--brett-schrift-klein);
+  white-space: normal;
+  pointer-events: auto;
+}
+.spiel-kachel-inhalt {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.spiel-karte-hinten {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+.spiel-kachel-knoepfe {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.spiel-uhr .spiel-kachel-inhalt {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s4);
+}
+.spiel-uhr-zeit {
+  font-size: var(--brett-schrift-gross);
+  font-variant-numeric: tabular-nums;
+}
+/* Exam running: the tutor is visibly off until hand-in. */
+.dev-pruefung-laeuft .hans-unten {
+  opacity: 0.4;
+  pointer-events: none;
+  filter: grayscale(1);
+}
