@@ -1,159 +1,121 @@
-import { useRef, type DragEvent, type MouseEvent } from "react";
-import { FlaechenMenue } from "../../brett/FlaechenMenue";
-import { PDF_ZUG_TYP, PdfSpalte, type PdfSeite } from "../../brett/raster/PdfSpalte";
-import { QuellKarte, Raster, type RasterFeld } from "../../brett/raster/Raster";
-import { SymbolBild } from "../../design/SymbolBild";
-import { VerlaufKnopf } from "../../tutor/VerlaufKnopf";
-import { rasterSpiel, useRasterSpiel } from "./raster-stand";
+import { useEffect, useMemo, useState } from "react";
+import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import { BrettFlaeche } from "../../brett/BrettFlaeche";
+import type { Kiste } from "../../brett/geometrie";
+import { explorerApi } from "../../explorer/api";
+import { HansLeiste } from "../../tutor/frei/HansLeiste";
+import { brettStand, rasterSpiel, STARTGROESSE, useRasterSpiel } from "./raster-stand";
 import "./spiel.css";
 
-// Played data only: the sketch shows look and flow, nothing here reads or writes the vault.
+const EINHEIT = 10;
 
-const THEORIE: readonly RasterFeld[] = [
-  { platz: "A1", titel: "Brechung", inhalt: "n₁ sin α = n₂ sin β" },
-  { platz: "B1", titel: "Skizze", inhalt: "Strahl trifft Grenzfläche, Lot gestrichelt" },
-  { platz: "C1", titel: "Applet", inhalt: "Winkel ziehen → β folgt" },
-  { platz: "D1", titel: "Merksatz", inhalt: "Ins dichtere Medium: zum Lot hin" },
-  { platz: "A2", titel: "Brewster-Winkel", breite: 2, inhalt: "tan θ_B = n₂ / n₁, reflektiertes Licht ganz polarisiert" },
-  { platz: "C2", titel: "Multiple Choice", breite: 2, inhalt: "Welcher Winkel liegt zwischen reflektiertem und gebrochenem Strahl? ○ 45° ○ 90° ○ 180°" },
-];
+/**
+ * Free place for a new tile of size b×h (units) next to the tiles already there: tried row by row on a
+ * 2-unit raster, first spot where it overlaps nothing (with a gap). shortcut: linear scan, fine for a
+ * sketch; the real one belongs in lern-core so tutor and MCP place alike.
+ */
+export function freierPlatz(belegt: readonly { x: number; y: number; b: number; h: number }[], b: number, h: number, abstand = 3) {
+  const frei = (x: number, y: number) =>
+    belegt.every((k) => x + b + abstand <= k.x || k.x + k.b + abstand <= x || y + h + abstand <= k.y || k.y + k.h + abstand <= y);
+  for (let y = 2; y < 400; y += 2) for (let x = 2; x <= 140 - b; x += 2) if (frei(x, y)) return { x, y };
+  return { x: 2, y: 400 };
+}
 
-const UEBUNG: readonly RasterFeld[] = [
-  { platz: "A1", titel: "Aufgabe 3", inhalt: "Licht von Luft in Glas (n = 1,5), α = 40°. Wie groß ist β?" },
-  { platz: "B1", titel: "Dein Lösungsblatt", breite: 2, inhalt: <span className="spiel-hand">sin β = sin 40° / 1,5 = 0,43 → β ≈ 25°</span> },
-  { platz: "D1", titel: "Tutor", inhalt: "Stimmt. Prüf noch: wird β kleiner als α?" },
-];
+const kisteVon = (el: BrettLiegend) => ("b" in el && "h" in el && typeof el.h === "number" ? { x: el.x, y: el.y, b: el.b ?? 0, h: el.h } : null);
 
-const SEITEN: readonly PdfSeite[] = [
-  {
-    nr: 14,
-    absaetze: [
-      { text: "3.2 Brechung an einer ebenen Grenzfläche" },
-      { text: "Trifft Licht schräg auf die Grenzfläche zweier Medien, ändert es seine Richtung." },
-      { text: "Es gilt das Brechungsgesetz n₁ sin α = n₂ sin β.", markiert: true },
-      { text: "Für den Übergang ins optisch dichtere Medium wird der Strahl zum Lot hin gebrochen." },
-    ],
-  },
-  {
-    nr: 15,
-    absaetze: [
-      { text: "3.3 Polarisation durch Reflexion" },
-      { text: "Beim Brewster-Winkel stehen reflektierter und gebrochener Strahl senkrecht aufeinander.", markiert: true },
-    ],
-  },
-];
-
-const VERLAUF = [
-  { id: "v1", titel: "T4 Optik: Brechung", wann: "heute 07:10" },
-  { id: "v2", titel: "Übungsblatt 7, Aufgabe 2", wann: "gestern" },
-  { id: "v3", titel: "Probeprüfung Mechanik", wann: "Mo" },
-];
-
-const hinweis = (text: string) => () => rasterSpiel.setze({ hinweis: text });
-
-/** DEV sketch: one whiteboard with grids, PDF beside or on it, history on demand (16. 12.). */
+/** DEV sketch v2: the real board with two coloured grids, the real floating tutor on top (16. 12.). */
 export function WhiteboardRaster() {
   const s = useRasterSpiel();
-  const brett = useRef<HTMLDivElement>(null);
+  const stand = useMemo(() => brettStand(s.elemente, s.zeilen), [s.elemente, s.zeilen]);
 
-  const pdf = (ort: "seite" | "brett") => (
-    <PdfSpalte
-      titel="Skript Optik"
-      seiten={SEITEN}
-      seitenGesamt={131}
-      ort={ort}
-      umschalten={() => rasterSpiel.setze({ pdfOrt: ort === "seite" ? "brett" : "seite" })}
-      zuklappen={() => rasterSpiel.setze({ pdfOrt: "zu" })}
-    />
-  );
+  // The test vault's optics PDF, so the PDF tile shows a real page beside the exercise grid.
+  useEffect(() => {
+    let aktuell = true;
+    (async () => {
+      for (const v of (await explorerApi.vaults()).filter((v) => v.pfad)) {
+        const d = (await explorerApi.baum(v.id)).dateien.find((x) => x.pfad.toLowerCase().endsWith(".pdf"));
+        if (d && aktuell) {
+          rasterSpiel.setze({ elemente: rasterSpiel.stand().elemente.map((e) => (e.art === "pdf" ? { ...e, ziel: d.kennung } : e)) });
+          return;
+        }
+      }
+    })().catch(() => {});
+    return () => {
+      aktuell = false;
+    };
+  }, []);
 
-  const rechtsklick = (e: MouseEvent) => {
-    e.preventDefault();
-    const r = brett.current!.getBoundingClientRect();
-    rasterSpiel.setze({ menue: { links: e.clientX - r.left + brett.current!.scrollLeft, oben: e.clientY - r.top + brett.current!.scrollTop } });
-  };
-
-  const ablegen = (e: DragEvent) => {
-    const roh = e.dataTransfer.getData(PDF_ZUG_TYP);
-    if (!roh) return;
-    e.preventDefault();
-    const { text, seite } = JSON.parse(roh) as { text: string; seite: number };
-    const r = brett.current!.getBoundingClientRect();
-    const k = { id: Date.now(), text, seite, x: e.clientX - r.left + brett.current!.scrollLeft, y: e.clientY - r.top + brett.current!.scrollTop };
-    rasterSpiel.setze({ karten: [...s.karten, k] });
+  const neueKachel = () => {
+    const belegt = s.elemente.filter((e) => e.art !== "gruppe").map(kisteVon).filter((k) => k !== null);
+    const { x, y } = freierPlatz(belegt, STARTGROESSE.tafel.b, 20);
+    const el: BrettLiegend = { art: "text", id: `neu-${Date.now()}`, wer: "tutor", text: "Neue Kachel: die App hat diesen freien Platz gerechnet.", b: 40, x, y };
+    rasterSpiel.setze({ elemente: [...s.elemente, el], zeiger: el.id, blase: "Hier ist Platz, nichts überlappt." });
   };
 
   return (
     <div className="spiel-seite" aria-label="Skizze Whiteboard-Raster">
       <header className="spiel-kopf">
-        <strong>Skizze: Whiteboard mit Rastern</strong>
-        <span className="gedaempft">gespielte Daten · Rechtsklick aufs Whiteboard · Markierung aus dem PDF ziehen</span>
+        <strong>Skizze v2: echtes Whiteboard mit Rastern</strong>
+        <span className="gedaempft">gespielte Daten · Kacheln ziehen und an der Ecke größer ziehen · nichts wird gespeichert</span>
+        <button type="button" onClick={neueKachel}>
+          Neue Kachel legen
+        </button>
         <button type="button" onClick={rasterSpiel.schliesse}>
           Zurück zur App
         </button>
       </header>
-      <div className="spiel-haupt">
-        <div className="spiel-links">
-          <div
-            ref={brett}
-            className="spiel-brett"
-            onContextMenu={rechtsklick}
-            onDragOver={(e) => e.dataTransfer.types.includes(PDF_ZUG_TYP) && e.preventDefault()}
-            onDrop={ablegen}
-          >
-            <Raster titel="T4 Optik · Theorie" farbe="x1" felder={THEORIE} aktiv="A2" />
-            <div className="spiel-frei" aria-label="Freie Notiz">
-              <span className="spiel-hand">Frage: warum genau 90°? ↘</span>
-            </div>
-            <Raster titel="Übungsblatt 7 · Aufgabe 3" farbe="x2" felder={UEBUNG} aktiv="B1" />
-            {s.pdfOrt === "brett" && <Raster titel="Skript Optik (PDF)" farbe="x3" felder={[]} ganz={pdf("brett")} />}
-            {Array.from({ length: s.extraRaster }, (_, i) => (
-              <Raster key={i} titel={`Neues Raster ${i + 1}`} farbe="x4" felder={[{ platz: "A1", titel: "leer", inhalt: "Der Tutor oder du füllt das." }]} />
-            ))}
-            {s.karten.map((k) => (
-              <div key={k.id} className="spiel-karte" style={{ left: k.x, top: k.y }}>
-                <QuellKarte text={k.text} quelle="Skript Optik" seite={k.seite} oeffneSeite={() => rasterSpiel.setze({ pdfOrt: "seite" })} />
-              </div>
-            ))}
-            {s.menue && (
-              <FlaechenMenue
-                links={s.menue.links}
-                oben={s.menue.oben}
-                zu={() => rasterSpiel.setze({ menue: null })}
-                inhalt={{
-                  art: "zeilen",
-                  gruppen: [
-                    {
-                      name: "Einfügen",
-                      zeilen: [
-                        { name: "Datei einfügen …", symbol: "anhang", tu: () => rasterSpiel.setze({ menue: null, pdfOrt: "brett" }) },
-                        { name: "Neues Raster", symbol: "uebersicht", tu: () => rasterSpiel.setze({ menue: null, extraRaster: s.extraRaster + 1 }) },
-                        { name: "Whiteboard verlinken", symbol: "verbinden", tu: () => rasterSpiel.setze({ menue: null, hinweis: "Hier käme eine kleine Live-Vorschau eines anderen Whiteboards; Klick führt hinein." }) },
-                      ],
-                    },
-                  ],
-                }}
-              />
-            )}
-          </div>
-          <div className="spiel-tutor" aria-label="Tutor">
-            <VerlaufKnopf eintraege={VERLAUF} waehle={(id) => rasterSpiel.setze({ hinweis: `Hier öffnete sich die Sitzung „${VERLAUF.find((v) => v.id === id)?.titel}“ auf ihrem Whiteboard.` })} />
-            <input type="text" className="spiel-eingabe" placeholder="Frag den Tutor …" aria-label="Nachricht an den Tutor" />
-            <button type="button" className="raster-symbol" aria-label="Sprechen" onClick={hinweis("Beim Sprechen bleibt nur diese Zeile mit Pegel, kein Chat.")}>
-              <SymbolBild name="mikrofon" />
-            </button>
-          </div>
-        </div>
-        {s.pdfOrt === "seite" && <aside className="spiel-rechts">{pdf("seite")}</aside>}
+      <div className="spiel-brett">
+        <BrettFlaeche stand={stand} aendern={rasterSpiel.aendern} dazu={(kisten) => <SpielEbene kisten={kisten} />} />
       </div>
-      {s.hinweis && (
-        <div className="spiel-hinweis" role="status">
-          {s.hinweis}
-          <button type="button" className="raster-symbol" aria-label="Hinweis schließen" onClick={() => rasterSpiel.setze({ hinweis: null })}>
-            <SymbolBild name="schliessen" />
-          </button>
+      <HansLeiste ansicht="tutor" fach={null} blatt={null} />
+    </div>
+  );
+}
+
+// Tiles without a fixed size (formula, calculation) have no box until measured: read the drawn one.
+function kiste(kisten: Map<string, Kiste>, id: string | null): Kiste | undefined {
+  if (!id) return undefined;
+  const k = kisten.get(id);
+  if (k) return k;
+  const el = document.querySelector<HTMLElement>(`.spiel-brett [data-id="${id}"]`);
+  return el ? { x: el.offsetLeft, y: el.offsetTop, b: el.offsetWidth, h: el.offsetHeight } : undefined;
+}
+
+/** Pointer, veil and note on the board; subscribes itself, since the board keeps its layer as drawn. */
+function SpielEbene({ kisten }: { kisten: Map<string, Kiste> }) {
+  const s = useRasterSpiel();
+  const [, neuZeichnen] = useState(0);
+  const z = kiste(kisten, s.zeiger);
+  const l = kiste(kisten, s.laedt);
+  const n = kiste(kisten, s.zettel?.an ?? null);
+  const fehlt = (s.zeiger && !z) || (s.laedt && !l) || (s.zettel && !n);
+  // Measure again until the board has drawn the tiles the overlays point at.
+  useEffect(() => {
+    if (!fehlt) return;
+    const t = window.setTimeout(() => neuZeichnen((x) => x + 1), 150);
+    return () => window.clearTimeout(t);
+  });
+  return (
+    <>
+      {l && (
+        <div className="spiel-schleier" style={{ left: l.x, top: l.y, width: l.b, height: l.h }} role="status">
+          <span>Tutor baut die Kachel neu …</span>
+          <i aria-hidden="true" />
         </div>
       )}
-    </div>
+      {n && s.zettel && (
+        <div className="spiel-zettel" style={{ left: n.x + n.b + EINHEIT, top: n.y }}>
+          {s.zettel.text}
+        </div>
+      )}
+      {z && (
+        <div className="spiel-zeiger" style={{ left: z.x + z.b - 2 * EINHEIT, top: z.y + EINHEIT }}>
+          <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true">
+            <path d="M2 2 L2 16 L6 12 L9 18 L11 17 L8 11 L14 11 Z" />
+          </svg>
+          {s.blase && <span className="spiel-blase">{s.blase}</span>}
+        </div>
+      )}
+    </>
   );
 }
