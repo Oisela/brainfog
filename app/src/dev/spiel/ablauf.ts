@@ -11,6 +11,7 @@ type Lauf = { brett: string; titel: string; schritte: Schritt[]; n: number };
 
 let lauf: Lauf | null = null;
 let rundeZaehler = 0;
+let fahrTimer: number[] = [];
 const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
@@ -18,10 +19,11 @@ const melde = () => {
 
 /** Glides & zooms BrettFlaeche onto the active tile(s) and sets the target for "Zum Tutor". */
 export function fahreAufKachel(id: string | string[] | null | undefined) {
+  for (const t of fahrTimer) window.clearTimeout(t);
+  fahrTimer = [];
   if (!id || (Array.isArray(id) && id.length === 0) || typeof document === "undefined") return;
   const senden = () => document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: id }));
-  window.setTimeout(senden, 180);
-  window.setTimeout(senden, 520);
+  fahrTimer = [window.setTimeout(senden, 180), window.setTimeout(senden, 520)];
 }
 
 // When he finishes a Kurz-Check ("Fertig"), advance the running lesson automatically (Alessio 16. 12.).
@@ -39,9 +41,9 @@ export const ablauf = {
     return () => void hoerer.delete(h);
   },
   jetzt: () => lauf,
-  async starte(brett: string, titel: string, schritte: Schritt[]) {
+  async starte(brett: string, titel: string, schritte: Schritt[], startSchritt = 1) {
     lauf = { brett, titel, schritte, n: 0 };
-    await ablauf.gehe(1);
+    await ablauf.gehe(startSchritt);
   },
   async gehe(n: number) {
     if (!lauf) return;

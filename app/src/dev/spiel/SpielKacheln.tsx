@@ -2,6 +2,7 @@ import "./spiel.css";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { EINHEIT } from "../../brett/geometrie";
+import { BlattInhalt, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
 import { Markdown } from "../../markdown/Markdown";
 import { type AbfrageArt, AbfrageKachel, Mc, type McDaten, Rahmen, type StandardArt, StandardKachel } from "./KachelStandard";
 import { KachelPopup, kachelPopup } from "./KachelPopup";
@@ -22,6 +23,8 @@ export type Spiel =
   | { art: "info"; kind: string; titel: string; text: string; knopf?: string; popup?: "einstieg" | "gehirn" }
   /** Unified outer tile frame for a real calculation + side formulas inside a fixed Matrix cell. */
   | { art: "rechenrahmen"; titel: string }
+  /** Real HTML Lösungsblatt (BlattInhalt) for exercise paper/external mode — works in every vault without a hardcoded ULID. */
+  | { art: "htmlblatt"; korrigiert?: boolean }
   /** The exam's or in-app exercise's answer sheet (`uebung: true` hides the mock-exam head bar). */
   | { art: "pruefblatt"; uebung?: boolean }
   | { art: "pruefrand" };
@@ -133,8 +136,133 @@ function SpielKachel({ s }: { s: Spiel }) {
         <span className="spiel-rechenrahmen-kopf">Rechnung · {s.titel}</span>
       </div>
     );
+  if (s.art === "htmlblatt") return <HtmlLoesungsblatt korrigiert={s.korrigiert} />;
   if (s.art === "pruefblatt") return <PruefBlatt uebung={s.uebung} />;
   return <PruefRand />;
+}
+
+function baueElektrostatikBlatt(korrigiert = false): Loesungsblatt {
+  return {
+    id: "dev-blatt-1",
+    titel: "Aufgabe 1 · Homogen geladene Vollkugel",
+    sprache: "de",
+    fassung: 1,
+    abschnitte: [
+      {
+        id: "a-geg",
+        art: "gegeben",
+        aufgabe: "1",
+        teil: "a",
+        zeilen: [
+          { id: "z1", art: "satz", text: "Kugel mit Radius $R$ und Gesamtladung $Q$ homogen im Volumen verteilt:", herkunft: "angesagt" },
+          { id: "z2", art: "formel", formel: "$\\rho = \\dfrac{Q}{\\tfrac{4}{3}\\pi R^3}$", nr: "1", herkunft: "angesagt", skript: { quelle: "10-Testpaket Elektrostatik/skript.pdf", seite: 1 } },
+        ],
+      },
+      {
+        id: "a-ges",
+        art: "gesucht",
+        aufgabe: "1",
+        teil: "a",
+        zeilen: [{ id: "z3", art: "satz", text: "Elektrisches Feld $E(r)$ innen ($r < R$) und außen ($r > R$).", herkunft: "angesagt" }],
+      },
+      {
+        id: "a-s1",
+        art: "schritt",
+        aufgabe: "1",
+        teil: "a",
+        titel: "Gaußfläche & Symmetrie ($r < R$)",
+        zeilen: [
+          { id: "z4", art: "formel", formel: "$\\oint_{\\partial V} \\vec E \\cdot \\mathrm d\\vec A = \\dfrac{Q_{\\text{ein}}}{\\varepsilon_0}$", nr: "2", herkunft: "angesagt", skript: { quelle: "10-Testpaket Elektrostatik/skript.pdf", seite: 1 } },
+          { id: "z5", art: "formel", formel: "$E(r)\\cdot 4\\pi r^2 = \\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", herkunft: "angesagt", schicht: "ansatz", verdeckt: !korrigiert },
+          { id: "z6", art: "ergebnis", formel: "$E(r) = \\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3} \\quad (r < R)$", stufe: "schluss", herkunft: "angesagt", schicht: "ergebnis", verdeckt: true },
+        ],
+      },
+    ],
+    notizen: [{ id: "n1", anker: { zeile: "z2" }, text: "konstant wegen homogener Verteilung" }],
+    hinweise: korrigiert
+      ? [{ id: "h1", anker: { zeile: "z5" }, text: "Prüfe: bei $r < R$ liegt nur der Volumenanteil $(r/R)^3$ innen — nicht die ganze Ladung $Q$." }]
+      : [],
+    symbole: [
+      { zeichen: "$\\rho$", bedeutung: "Raumladungsdichte", einheit: "C/m³" },
+      { zeichen: "$\\varepsilon_0$", bedeutung: "elektrische Feldkonstante", einheit: "As/(Vm)" },
+    ],
+  };
+}
+
+/** Real HTML Lösungsblatt (uses the app's real `BlattInhalt` + `loesungsblatt.css`): uncover steps, notes & tutor hints right ON the sheet. */
+function HtmlLoesungsblatt({ korrigiert = false }: { korrigiert?: boolean }) {
+  const [blatt, setBlatt] = useState<Loesungsblatt>(() => baueElektrostatikBlatt(korrigiert));
+  const [pdfStatus, setPdfStatus] = useState(false);
+
+  useEffect(() => {
+    setBlatt((alt) => ({
+      ...alt,
+      hinweise: korrigiert
+        ? [{ id: "h1", anker: { zeile: "z5" }, text: "Korrektur direkt am Blatt: Bei $r < R$ liegt nur $(r/R)^3\\,Q$ innen — nicht die ganze Ladung $Q$." }]
+        : alt.hinweise,
+      abschnitte: alt.abschnitte.map((a) => ({
+        ...a,
+        zeilen: a.zeilen.map((z) => (korrigiert && z.id === "z5" ? { ...z, verdeckt: false } : z)),
+      })),
+    }));
+  }, [korrigiert]);
+
+  const deckeAuf = (zeileId?: string) => {
+    setBlatt((alt) => {
+      let schon = false;
+      return {
+        ...alt,
+        abschnitte: alt.abschnitte.map((a) => ({
+          ...a,
+          zeilen: a.zeilen.map((z) => {
+            if (!z.verdeckt) return z;
+            if (zeileId ? z.id === zeileId : !schon) {
+              schon = true;
+              return { ...z, verdeckt: false };
+            }
+            return z;
+          }),
+        })),
+      };
+    });
+  };
+
+  const naechste = blatt.abschnitte.flatMap((a) => a.zeilen).find((z) => z.verdeckt);
+
+  return (
+    <div className="spiel-kachel ganz brett-el brett-loesungsblatt" data-testid="html-loesungsblatt">
+      <button
+        type="button"
+        className="lb-pdf"
+        title="Als PDF (A4) neben das Übungsblatt speichern"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => setPdfStatus(true)}
+      >
+        {pdfStatus ? "PDF ✓" : "↓ PDF"}
+      </button>
+      <BlattInhalt
+        blatt={blatt}
+        oeffne={() => undefined}
+        onAufdecken={(z) => deckeAuf(z.id)}
+        notiz={{
+          neu: async (zeile, text) =>
+            setBlatt((alt) => ({ ...alt, notizen: [...(alt.notizen ?? []), { id: `n-${Date.now()}`, anker: { zeile }, text }] })),
+          aendern: async (notizId, text) =>
+            setBlatt((alt) => ({
+              ...alt,
+              notizen: text ? (alt.notizen ?? []).map((n) => (n.id === notizId ? { ...n, text } : n)) : (alt.notizen ?? []).filter((n) => n.id !== notizId),
+            })),
+        }}
+      />
+      <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
+        {naechste && (
+          <button type="button" className="lb-aufdecken" onClick={() => deckeAuf()}>
+            Nächste Stufe aufdecken ({naechste.schicht === "ergebnis" ? "Ergebnis" : "Ansatz / Zwischenschritt"})
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function Karte({ vorne, hinten }: { vorne: string; hinten: string }) {

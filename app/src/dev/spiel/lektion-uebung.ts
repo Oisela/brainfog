@@ -60,7 +60,7 @@ export const LEKTION_WAHL = {
 export type LektionWahl = { anfang: number; mitte: number; ende: number };
 export const lektionWahl: LektionWahl = { anfang: 0, mitte: 0, ende: 0 };
 
-export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
+export async function legeLektionBrett(wahl: LektionWahl = lektionWahl, startSchritt = 1) {
   Object.assign(lektionWahl, wahl);
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
   const tafelEl = { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend;
@@ -289,13 +289,13 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
   ];
 
   const schritte = [schrittEinstiegA, schrittEinstiegB, ...mitte[w.mitte], ...ende[w.ende]];
-  await ablauf.starte(id, "Lektion", schritte);
+  await ablauf.starte(id, "Lektion", schritte, startSchritt);
 }
 
 export type UebungSchreibModus = "app" | "papier";
 export let uebungSchreibModus: UebungSchreibModus = "papier";
 
-export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibModus) {
+export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibModus, startSchritt = 1) {
   uebungSchreibModus = modus;
   const { id } = await leeresBrett("Übung Blatt 1 (Dev)");
   // Layout: optional theory left · A4 sheet pages · real HTML Lösungsblatt OR lined A4 writing sheet.
@@ -303,8 +303,9 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
   const spalte = A4.b + 14;
   const randX = 2 + 2 * spalte;
   let randY = 24;
+  let blattId: string | undefined;
   let loesungId: string | undefined;
-  const theorieB = 2 * B + 4;
+  const theorieB = 2 * B + 12;
   const rand = async (name: string, farbe: "blau" | "gelb" | "gruen" | "rot", kacheln: Kachel[]) => {
     randY = await legeRaster(id, randX, randY, { name, farbe, wer: "tutor", spalten: 1, kacheln });
   };
@@ -317,10 +318,6 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
       spalten: 1,
       kacheln: [{ spiel: { art: "info", kind: "Blatt 1", titel: "Stand", text }, b: standB, h: 10 }],
     });
-  const loesungKachel: Kachel =
-    modus === "app"
-      ? { spiel: { art: "pruefblatt", uebung: true }, b: A4.b, h: 2 * A4.h }
-      : { el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h };
   const loesungName =
     modus === "app"
       ? "Lösungsblatt · In der App schreiben (Korrektur direkt am Blatt)"
@@ -342,12 +339,17 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
           ],
         });
         await legeRaster(id, 2, startY, { name: "Blatt 1 · Seiten", farbe: "orange", wer: "tutor", spalten: 1, kacheln: [{ el: { ...o, art: "ausschnitt", quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: "Blatt 1, Seite 1" } as BrettLiegend, ...A4 }] });
+        blattId = letzteRasterIds[0];
+        const loesungKachel: Kachel =
+          modus === "app"
+            ? { spiel: { art: "pruefblatt", uebung: true }, ...A4 }
+            : { spiel: { art: "htmlblatt", korrigiert: ziel >= 2 }, ...A4 };
         await legeRaster(id, 2 + spalte, startY, {
           name: loesungName, farbe: "blau", wer: "ich", spalten: 1,
           kacheln: [loesungKachel],
         });
         loesungId = letzteRasterIds[0];
-        return loesungId;
+        return [blattId, loesungId].filter((x): x is string => !!x);
       },
     },
     {
@@ -364,7 +366,7 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
           { el: { ...o, art: "ausschnitt", quelle: `${PAKET}/skript.pdf`, seite: 1, bereich: { x: 0.12, y: 0.53, b: 0.76, h: 0.19 }, text: "Skriptum-Stelle: Gauß" } as BrettLiegend, b: B, h: 28 },
           { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 46 },
         ]);
-        return letzteRasterIds[0];
+        return [loesungId, ...letzteRasterIds].filter((x): x is string => !!x);
       },
     },
     {
@@ -383,5 +385,5 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
       },
     },
   ];
-  await ablauf.starte(id, "Übung", uebung);
+  await ablauf.starte(id, "Übung", uebung, startSchritt);
 }

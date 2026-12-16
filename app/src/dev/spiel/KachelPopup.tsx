@@ -109,7 +109,6 @@ export function KachelPopup() {
   const art = useSyncExternalStore(kachelPopup.abonniere, kachelPopup.zustand, kachelPopup.zustand);
   const [fertigBis, setFertigBis] = useState(0);
   const [runde, setRunde] = useState(0);
-  const [schreibModus, setSchreibModus] = useState<"app" | "papier">("app");
   const [gehirnPhase, setGehirnPhase] = useState<"wahl" | "update">("wahl");
   const [merkWahl, setMerkWahl] = useState<Record<string, MerkWahl>>(() =>
     Object.fromEntries(LERN_POSTEN.map((p) => [p.id, p.standard])),
@@ -179,19 +178,6 @@ export function KachelPopup() {
             );
           })}
         </ul>
-        {art === "cortex-uebung" && (
-          <div className="ds-zeile" role="group" aria-label="Wo schreibst du?">
-            <span className="gedaempft klein">Wo schreibst du?</span>
-            <span className="auswahl">
-              <button type="button" aria-pressed={schreibModus === "app"} onClick={() => setSchreibModus("app")}>
-                In der App (A4-Schreibblatt)
-              </button>
-              <button type="button" aria-pressed={schreibModus === "papier"} onClick={() => setSchreibModus("papier")}>
-                Auf Papier / Extern (aufklappbar)
-              </button>
-            </span>
-          </div>
-        )}
         <footer className="spiel-popup-fuss">
           <button type="button" onClick={() => setRunde((r) => r + 1)}>
             ↻ Nochmal
@@ -213,8 +199,9 @@ export function KachelPopup() {
             disabled={!alleFertig}
             onClick={() => {
               const cb = aktionCallbacks.onLos;
+              const modus = localStorage.getItem("uebung.schreibort") === "app" ? "app" : "papier";
               kachelPopup.schliesse();
-              cb?.(schreibModus);
+              cb?.(modus);
             }}
           >
             Los →

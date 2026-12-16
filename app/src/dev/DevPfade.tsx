@@ -160,8 +160,8 @@ async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: numbe
     neu.anfang !== lektionWahl.anfang ||
     neu.mitte !== lektionWahl.mitte ||
     neu.ende !== lektionWahl.ende;
-  if (wechsel) await legeLektionBrett(neu);
-  if (n > 1 || !wechsel) await ablauf.gehe(n);
+  if (wechsel) await legeLektionBrett(neu, n);
+  else await ablauf.gehe(n);
 }
 
 /** Ensures the dev exercise board is actually the active open board and jumps to step `n`. */
@@ -171,16 +171,18 @@ async function uebungSchritt(n: number, modus?: UebungSchreibModus) {
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const aktuell = ablauf.jetzt();
+  const zielModus = modus ?? uebungSchreibModus;
   const anderesBrett =
     !aktuell ||
     aktuell.titel !== "Übung" ||
     tutorBrett.zustand()?.brett !== aktuell.brett ||
     (modus !== undefined && modus !== uebungSchreibModus);
   if (anderesBrett) {
-    pruefung.setzeModus(modus ?? uebungSchreibModus);
-    await legeUebungBrett(modus ?? uebungSchreibModus);
+    pruefung.setzeModus(zielModus);
+    await legeUebungBrett(zielModus, n);
+  } else {
+    await ablauf.gehe(n);
   }
-  if (n > 1 || !anderesBrett) await ablauf.gehe(n);
 }
 
 /** Starts the mock exam with the real in-app check-off strip inside HansLeiste. */
@@ -675,8 +677,12 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-3-2-korrektur",
         phase: "Phase 3 · Arbeiten auf dem Blatt (HTML-Lösungsblatt oder A4-Schreibblatt)",
         titel: "3.2 Hilfe & Korrektur direkt AUF dem Blatt (nicht nebendran!)",
-        beschreibung: "Im A4-Schreibblatt erscheinen rote Welle, grüne Haken, Gegenfrage und „Hinweis“ direkt an der Zeile AUF dem Blatt — nicht in einer Nebenbox.",
-        zielSelektor: ".pb-blatt",
+        beschreibung: "Im HTML-Lösungsblatt stehen Tutor-Hinweise direkt im Blatt-Rand, im A4-Schreibblatt direkt an der Zeile (rote Welle, grüne Haken, Gegenfrage) — umschaltbar rechts!",
+        zielSelektor: ".brett",
+        varianten: [
+          { label: "In der App (A4 + rote Welle)", aktiv: true, onClick: () => void uebungSchritt(2, "app") },
+          { label: "HTML-Lösungsblatt (Hinweis am Blatt)", onClick: () => void uebungSchritt(2, "papier") },
+        ],
         ausfuehren: () => {
           void uebungSchritt(2, "app");
         },
