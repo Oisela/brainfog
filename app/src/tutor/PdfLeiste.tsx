@@ -153,7 +153,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
             <SymbolBild name="ordner" />
             <span className="wb-pdf-wechseln-text">Anderes PDF</span>
           </button>
-          {pdf && (
+          {import.meta.env.DEV && pdf && (
             <button
               type="button"
               className="wb-pdf-wechseln"

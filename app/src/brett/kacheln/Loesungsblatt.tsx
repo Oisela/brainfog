@@ -152,22 +152,6 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const flaeche = useRef<HTMLDivElement>(null);
   // A4 like the PDF beside it: the sheet is as many whole pages (1 : √2 of its width) as its lines need.
   const [seite, setSeite] = useState<{ hoehe: number; zahl: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = flaeche.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const miss = () => {
-      const hoehe = Math.round(el.offsetWidth * Math.SQRT2);
-      if (!hoehe) return;
-      const inhalt = [...el.children].reduce((h, c) => Math.max(h, (c as HTMLElement).offsetTop + (c as HTMLElement).offsetHeight), 0);
-      const zahl = Math.max(1, Math.ceil(inhalt / hoehe));
-      setSeite((alt) => (alt?.hoehe === hoehe && alt.zahl === zahl ? alt : { hoehe, zahl }));
-    };
-    const ro = new ResizeObserver(miss);
-    ro.observe(el);
-    for (const c of el.children) ro.observe(c);
-    miss();
-    return () => ro.disconnect();
-  });
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const brett = useContext(BrettKontext)?.id ?? null;
@@ -244,6 +228,24 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     }
     vorherSichtbar.current = sichtbareZeilen;
   }, [sichtbareZeilen, el.id]);
+
+  // Measure A4 page count whenever sheet content or extra blocks change; ResizeObserver handles width/child resizes.
+  useLayoutEffect(() => {
+    const wurzel = flaeche.current;
+    if (!wurzel || !blatt || typeof ResizeObserver === "undefined") return;
+    const miss = () => {
+      const hoehe = Math.round(wurzel.offsetWidth * Math.SQRT2);
+      if (!hoehe) return;
+      const inhalt = [...wurzel.children].reduce((h, c) => Math.max(h, (c as HTMLElement).offsetTop + (c as HTMLElement).offsetHeight), 0);
+      const zahl = Math.max(1, Math.ceil(inhalt / hoehe));
+      setSeite((alt) => (alt?.hoehe === hoehe && alt.zahl === zahl ? alt : { hoehe, zahl }));
+    };
+    const ro = new ResizeObserver(miss);
+    ro.observe(wurzel);
+    for (const c of wurzel.children) ro.observe(c);
+    miss();
+    return () => ro.disconnect();
+  }, [blatt, el.aufgabe, el.angabe, el.ausschnitte?.length, gespeichert?.art, pdfFehler]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {

@@ -628,6 +628,10 @@ export function BrettFlaeche({
     setUeberlappenRoh(an);
   };
   const [weicht, setWeicht] = useState(false);
+  const weichtTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
+  }, []);
   const [randKachel, setRandKachel] = useState<string | null>(null);
   const [verbindungsEntwurf, setVerbindungsEntwurf] = useState<{ id: string; text: string } | null>(null);
   const [notizEdit, setNotizEdit] = useState<string | null>(null);
@@ -645,6 +649,9 @@ export function BrettFlaeche({
     setVerbindungsEntwurf(null);
     setMenue(null);
     setFehler(null);
+    letztesFahrZiel.current = null;
+    setHatFahrZiel(false);
+    setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
   }, [stand.id]);
   useEffect(() => {
     const geleert = (e: Event) => {
@@ -1086,7 +1093,11 @@ export function BrettFlaeche({
         if (ax || ay) {
           [dx, dy] = [dx + ax, dy + ay];
           setWeicht(true);
-          window.setTimeout(() => setWeicht(false), 400);
+          if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
+          weichtTimer.current = window.setTimeout(() => {
+            weichtTimer.current = null;
+            setWeicht(false);
+          }, 400);
         }
       }
       const ev = e.type !== "pointerup" ? null

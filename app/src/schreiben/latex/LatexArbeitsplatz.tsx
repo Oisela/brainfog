@@ -224,6 +224,8 @@ export function LatexArbeitsplatz({
     if (a) a.onfinish = zu;
     else zu();
   };
+  const schliesseRef = useRef(schliesse);
+  schliesseRef.current = schliesse;
 
   // Never close accidentally while typing, adding a file, or while CodeMirror's autocomplete popup is open!
   useEffect(() => {
@@ -239,7 +241,7 @@ export function LatexArbeitsplatz({
       const cm = wurzel.current?.querySelector<HTMLElement>(".cm-editor");
       const view = cm ? EditorView.findFromDOM(cm) : null;
       if (view && completionStatus(view.state)) return;
-      schliesse();
+      schliesseRef.current();
     };
     document.addEventListener("keydown", taste);
     return () => document.removeEventListener("keydown", taste);

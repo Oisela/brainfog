@@ -753,7 +753,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
-        {endung(d.pfad) === "pdf" && (
+        {import.meta.env.DEV && endung(d.pfad) === "pdf" && (
           <button
             type="button"
             role="menuitem"
@@ -880,7 +880,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && t("Übung", "Exercise")}
       </button>
     );
-    const pdfBoard = kurz && (
+    const pdfBoard = import.meta.env.DEV && kurz && (
       <button
         type="button"
         className="mit-symbol"

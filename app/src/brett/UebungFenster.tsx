@@ -504,15 +504,17 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               )}
               <Wahl titel="Theorie davor?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
-              <Wahl
-                titel="Wo schreibst du?"
-                werte={SCHREIBORT}
-                wert={schreibort}
-                onWahl={(w) => {
-                  setSchreibort(w);
-                  localStorage.setItem("uebung.schreibort", w);
-                }}
-              />
+              {import.meta.env.DEV && (
+                <Wahl
+                  titel="Wo schreibst du?"
+                  werte={SCHREIBORT}
+                  wert={schreibort}
+                  onWahl={(w) => {
+                    setSchreibort(w);
+                    localStorage.setItem("uebung.schreibort", w);
+                  }}
+                />
+              )}
               <fieldset className="lektion-wahl">
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>

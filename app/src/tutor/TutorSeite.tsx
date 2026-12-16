@@ -236,13 +236,15 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
               >
                 {t("Übung + Theorie", "Exercise + theory")}
               </button>
-              <button
-                type="button"
-                className="tutor-start-btn"
-                onClick={() => window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: {} }))}
-              >
-                {t("Probeprüfung", "Mock exam")}
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  className="tutor-start-btn"
+                  onClick={() => window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: {} }))}
+                >
+                  {t("Probeprüfung", "Mock exam")}
+                </button>
+              )}
             </div>
           </div>
         </div>
