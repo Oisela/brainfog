@@ -36,6 +36,36 @@ fn sperr_pfad(vault_wurzel: &Path) -> PathBuf {
         .join("sync-v2.lock")
 }
 
+/// Acquires the shared vault write lock (`bruecke::sperr_pfad`), always after `sync-v2.lock`
+/// (same order as Git sync and restore) and only around local filesystem read/write phases.
+fn vault_sperre(vault_wurzel: &Path) -> Result<crate::bruecke::SchreibSperre> {
+    crate::bruecke::sperre_an(
+        &crate::bruecke::sperr_pfad(vault_wurzel),
+        crate::bruecke::SPERRE_WARTEN,
+    )
+}
+
+/// Verifies under the vault lock that `vollpfad` still matches what the initial scan saw,
+/// so a concurrent app write during network I/O is never overwritten or deleted.
+fn pruefe_lokal_unveraendert(
+    vollpfad: &Path,
+    pfad: &str,
+    erwartet: Option<&ManifestEintrag>,
+) -> Result<()> {
+    let erwartet_hash = erwartet.filter(|e| !e.geloescht).map(|e| e.sha256.as_str());
+    match (std::fs::read(vollpfad), erwartet_hash) {
+        (Ok(bytes), Some(hash)) if sha256_hex(&bytes) == hash => Ok(()),
+        (Err(e), None) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        (Err(e), Some(_)) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Rejected(
+            format!("local file changed during sync: {pfad:?}"),
+        )),
+        (Ok(_), _) => Err(Error::Rejected(format!(
+            "local file changed during sync: {pfad:?}"
+        ))),
+        (Err(e), _) => Err(io(vollpfad)(e)),
+    }
+}
+
 /// Configuration for a single `abgleichen` run.
 #[derive(Debug, Clone)]
 pub struct AbgleichOptionen {
@@ -102,7 +132,10 @@ pub fn abgleichen(
     let (remote, erwartete_revision) =
         remote_manifest_laden(speicher, optionen.schluessel.as_ref())?;
 
-    let lokal = lokalen_stand_scannen(vault_wurzel, basis_manifest_pfad, &basis, &optionen.geraet)?;
+    let lokal = {
+        let _vault = vault_sperre(vault_wurzel)?;
+        lokalen_stand_scannen(vault_wurzel, basis_manifest_pfad, &basis, &optionen.geraet)?
+    };
     let plan = abgleich_plan(&lokal, &basis, &remote, &optionen.selektiv);
 
     let mut neues_remote = remote.clone();
@@ -119,7 +152,10 @@ pub fn abgleichen(
             match aktion {
                 Aktion::Hochladen { pfad } => {
                     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                    let daten = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                    let daten = {
+                        let _vault = vault_sperre(vault_wurzel)?;
+                        std::fs::read(&vollpfad).map_err(io(&vollpfad))?
+                    };
                     // Save previous remote revision to trash before overwriting it.
                     if let Some(alt_remote) = remote.eintraege.get(&pfad) {
                         if !alt_remote.geloescht {
@@ -155,9 +191,16 @@ pub fn abgleichen(
                         continue;
                     };
                     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
+                    let alt_lokal = {
+                        let _vault = vault_sperre(vault_wurzel)?;
+                        if vollpfad.is_file() {
+                            Some(std::fs::read(&vollpfad).map_err(io(&vollpfad))?)
+                        } else {
+                            None
+                        }
+                    };
                     // Save existing local file to trash before overwriting.
-                    if vollpfad.is_file() {
-                        let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                    if let Some(alt_lokal) = alt_lokal {
                         let snap = papierkorb_mit_krypto(
                             speicher,
                             &pfad,
@@ -169,7 +212,11 @@ pub fn abgleichen(
                     }
                     let daten =
                         eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
-                    write_atomic(&vollpfad, &daten)?;
+                    {
+                        let _vault = vault_sperre(vault_wurzel)?;
+                        pruefe_lokal_unveraendert(&vollpfad, &pfad, lokal.eintraege.get(&pfad))?;
+                        write_atomic(&vollpfad, &daten)?;
+                    }
                     let mut basis_eintrag = rem_eintrag.clone();
                     basis_eintrag.basis_hash = Some(rem_eintrag.sha256.clone());
                     abgesicherte_basis
@@ -181,8 +228,15 @@ pub fn abgleichen(
                 }
                 Aktion::LokalLoeschen { pfad } => {
                     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                    if vollpfad.is_file() {
-                        let alt_lokal = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                    let alt_lokal = {
+                        let _vault = vault_sperre(vault_wurzel)?;
+                        if vollpfad.is_file() {
+                            Some(std::fs::read(&vollpfad).map_err(io(&vollpfad))?)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(alt_lokal) = alt_lokal {
                         let snap = papierkorb_mit_krypto(
                             speicher,
                             &pfad,
@@ -191,7 +245,15 @@ pub fn abgleichen(
                             optionen.schluessel.as_ref(),
                         )?;
                         bericht.papierkorb_snapshots.push(snap);
-                        std::fs::remove_file(&vollpfad).map_err(io(&vollpfad))?;
+                        {
+                            let _vault = vault_sperre(vault_wurzel)?;
+                            pruefe_lokal_unveraendert(
+                                &vollpfad,
+                                &pfad,
+                                lokal.eintraege.get(&pfad),
+                            )?;
+                            std::fs::remove_file(&vollpfad).map_err(io(&vollpfad))?;
+                        }
                     }
                     if let Some(rem_tomb) = remote.eintraege.get(&pfad) {
                         abgesicherte_basis
@@ -361,7 +423,10 @@ fn zusammenfuehren_ausfuehren(
     match (lokal_aktiv, remote_aktiv) {
         (true, false) => {
             let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
-            let daten = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+            let daten = {
+                let _vault = vault_sperre(vault_wurzel)?;
+                std::fs::read(&vollpfad).map_err(io(&vollpfad))?
+            };
             let eintrag = datei_hochladen(
                 speicher,
                 pfad,
@@ -381,7 +446,11 @@ fn zusammenfuehren_ausfuehren(
             let rem_eintrag = r.expect("remote active");
             let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
             let daten = eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
-            write_atomic(&vollpfad, &daten)?;
+            {
+                let _vault = vault_sperre(vault_wurzel)?;
+                pruefe_lokal_unveraendert(&vollpfad, pfad, l)?;
+                write_atomic(&vollpfad, &daten)?;
+            }
             let mut basis_eintrag = rem_eintrag.clone();
             basis_eintrag.basis_hash = Some(rem_eintrag.sha256.clone());
             abgesicherte_basis
@@ -398,42 +467,65 @@ fn zusammenfuehren_ausfuehren(
 
     let rem_eintrag = r.expect("remote active");
     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
-    let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
     let remote_bytes = eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
 
     if ist_jsonl_log(pfad) {
-        if let (Ok(lokal_text), Ok(remote_text)) = (
-            String::from_utf8(lokal_bytes.clone()),
-            String::from_utf8(remote_bytes.clone()),
-        ) {
+        if let Ok(remote_text) = String::from_utf8(remote_bytes.clone()) {
             let basis_text = basis_text_laden(speicher, basis, pfad, optionen.schluessel.as_ref())?;
-            let vereinigt = jsonl_vereinigen(&basis_text, &lokal_text, &remote_text);
-            write_atomic(&vollpfad, vereinigt.as_bytes())?;
-            let eintrag = datei_hochladen(
-                speicher,
-                pfad,
-                vereinigt.as_bytes(),
-                l.map(|e| e.id.as_str()),
-                optionen,
-                jetzt,
-            )?;
-            neues_remote
-                .eintraege
-                .insert(pfad.to_string(), eintrag.clone());
-            neue_basis.eintraege.insert(pfad.to_string(), eintrag);
-            bericht.zusammengefuehrt.push(pfad.to_string());
-            return Ok(());
+            // Re-read local file, merge, and write atomically under one vault lock so concurrent
+            // log appends cannot be lost between read and write_atomic.
+            let vereinigt = {
+                let _vault = vault_sperre(vault_wurzel)?;
+                let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                if let Ok(lokal_text) = String::from_utf8(lokal_bytes) {
+                    let vereinigt = jsonl_vereinigen(&basis_text, &lokal_text, &remote_text);
+                    write_atomic(&vollpfad, vereinigt.as_bytes())?;
+                    Some(vereinigt)
+                } else {
+                    None
+                }
+            };
+            if let Some(vereinigt) = vereinigt {
+                let eintrag = datei_hochladen(
+                    speicher,
+                    pfad,
+                    vereinigt.as_bytes(),
+                    l.map(|e| e.id.as_str()),
+                    optionen,
+                    jetzt,
+                )?;
+                neues_remote
+                    .eintraege
+                    .insert(pfad.to_string(), eintrag.clone());
+                neue_basis.eintraege.insert(pfad.to_string(), eintrag);
+                bericht.zusammengefuehrt.push(pfad.to_string());
+                return Ok(());
+            }
         }
     }
 
     if ist_text_datei(pfad) {
-        if let (Ok(lokal_text), Ok(remote_text)) = (
-            String::from_utf8(lokal_bytes),
-            String::from_utf8(remote_bytes.clone()),
-        ) {
+        if let Ok(remote_text) = String::from_utf8(remote_bytes.clone()) {
             let basis_text = basis_text_laden(speicher, basis, pfad, optionen.schluessel.as_ref())?;
-            match drei_wege_merge(&basis_text, &lokal_text, &remote_text) {
-                MergeErgebnis::Sauber(merged) => {
+            let ergebnis = {
+                let _vault = vault_sperre(vault_wurzel)?;
+                let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
+                match String::from_utf8(lokal_bytes) {
+                    Ok(lokal_text) => match drei_wege_merge(&basis_text, &lokal_text, &remote_text)
+                    {
+                        MergeErgebnis::Sauber(merged) => {
+                            write_atomic(&vollpfad, merged.as_bytes())?;
+                            Some(Ok(merged))
+                        }
+                        MergeErgebnis::Konflikt { markiert, bloecke } => {
+                            Some(Err((lokal_text, markiert, bloecke)))
+                        }
+                    },
+                    Err(_) => None,
+                }
+            };
+            match ergebnis {
+                Some(Ok(merged)) => {
                     let snap = papierkorb_mit_krypto(
                         speicher,
                         pfad,
@@ -442,7 +534,6 @@ fn zusammenfuehren_ausfuehren(
                         optionen.schluessel.as_ref(),
                     )?;
                     bericht.papierkorb_snapshots.push(snap);
-                    write_atomic(&vollpfad, merged.as_bytes())?;
                     let eintrag = datei_hochladen(
                         speicher,
                         pfad,
@@ -456,8 +547,9 @@ fn zusammenfuehren_ausfuehren(
                         .insert(pfad.to_string(), eintrag.clone());
                     neue_basis.eintraege.insert(pfad.to_string(), eintrag);
                     bericht.zusammengefuehrt.push(pfad.to_string());
+                    return Ok(());
                 }
-                MergeErgebnis::Konflikt { markiert, bloecke } => {
+                Some(Err((lokal_text, markiert, bloecke))) => {
                     // Isolate conflict: keep local file and remote manifest untouched so
                     // all other files continue syncing cleanly.
                     bericht.konflikte.push(Dateikonflikt {
@@ -468,9 +560,10 @@ fn zusammenfuehren_ausfuehren(
                         bloecke,
                         ist_binaer: false,
                     });
+                    return Ok(());
                 }
+                None => {}
             }
-            return Ok(());
         }
     }
 
@@ -1412,5 +1505,212 @@ mod tests {
         let basis_d = dir_d.path().join(".sync-v2/basis.json");
         let err_enc = abgleichen(dir_d.path(), &basis_d, &plain_speicher, &opt_enc).unwrap_err();
         assert!(err_enc.to_string().contains("not encrypted"));
+    }
+
+    #[test]
+    fn empty_remote_store_uploads_existing_vault_instead_of_deleting_it() {
+        let speicher_alt = SpeicherAttrappe::neu();
+        let speicher_neu = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+
+        write_atomic(&pc_dir.path().join("notizen/wichtig.md"), b"mein vault").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher_alt, &pc_opt).unwrap();
+
+        // Pointing the same vault (with existing basis) at a fresh empty store must upload,
+        // never delete local files.
+        let bericht = abgleichen(pc_dir.path(), &pc_basis, &speicher_neu, &pc_opt).unwrap();
+        assert_eq!(bericht.hochgeladen, vec!["notizen/wichtig.md"]);
+        assert!(bericht.lokal_geloescht.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(pc_dir.path().join("notizen/wichtig.md")).unwrap(),
+            "mein vault"
+        );
+    }
+
+    #[test]
+    fn quellen_text_jsonl_stays_conflict_while_device_log_merges() {
+        let speicher = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let laptop_basis = laptop_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+        let laptop_opt = AbgleichOptionen::neu("laptop", "Laptop");
+
+        write_atomic(
+            &pc_dir.path().join("quellen/abc.text.jsonl"),
+            b"{\"seite\":1,\"text\":\"alt\"}\n",
+        )
+        .unwrap();
+        write_atomic(
+            &pc_dir.path().join("reviews/pc-2026-12.jsonl"),
+            b"{\"id\":1}\n",
+        )
+        .unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+
+        // Concurrent edits on both files.
+        write_atomic(
+            &pc_dir.path().join("quellen/abc.text.jsonl"),
+            b"{\"seite\":1,\"text\":\"pc\"}\n",
+        )
+        .unwrap();
+        write_atomic(
+            &pc_dir.path().join("reviews/pc-2026-12.jsonl"),
+            b"{\"id\":1}\n{\"id\":2}\n",
+        )
+        .unwrap();
+        write_atomic(
+            &laptop_dir.path().join("quellen/abc.text.jsonl"),
+            b"{\"seite\":1,\"text\":\"laptop\"}\n",
+        )
+        .unwrap();
+        write_atomic(
+            &laptop_dir.path().join("reviews/pc-2026-12.jsonl"),
+            b"{\"id\":1}\n{\"id\":3}\n",
+        )
+        .unwrap();
+
+        abgleichen(pc_dir.path(), &pc_basis, &speicher, &pc_opt).unwrap();
+        let b = abgleichen(laptop_dir.path(), &laptop_basis, &speicher, &laptop_opt).unwrap();
+
+        assert_eq!(b.zusammengefuehrt, vec!["reviews/pc-2026-12.jsonl"]);
+        assert_eq!(b.konflikte.len(), 1);
+        assert_eq!(b.konflikte[0].pfad, "quellen/abc.text.jsonl");
+        // Local `.text.jsonl` must remain untouched (not line-unioned).
+        assert_eq!(
+            std::fs::read_to_string(laptop_dir.path().join("quellen/abc.text.jsonl")).unwrap(),
+            "{\"seite\":1,\"text\":\"laptop\"}\n"
+        );
+    }
+
+    #[test]
+    fn vault_lock_serializes_local_writes_and_is_not_held_during_network_io() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct NetzPruefSpeicher {
+            innen: SpeicherAttrappe,
+            vault_wurzel: PathBuf,
+            pruefen_aktiv: AtomicBool,
+            sperre_frei_bei_transfer: AtomicBool,
+            transfer_gesehen: AtomicBool,
+        }
+
+        impl NetzPruefSpeicher {
+            fn pruefe_sperre_frei(&self) {
+                if !self.pruefen_aktiv.load(Ordering::SeqCst) {
+                    return;
+                }
+                self.transfer_gesehen.store(true, Ordering::SeqCst);
+                let frei = crate::bruecke::sperre_an(
+                    &crate::bruecke::sperr_pfad(&self.vault_wurzel),
+                    Duration::ZERO,
+                )
+                .is_ok();
+                if !frei {
+                    self.sperre_frei_bei_transfer.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+
+        impl SyncSpeicher for NetzPruefSpeicher {
+            fn manifest_roh_laden(
+                &self,
+            ) -> Result<Option<crate::sync_v2::speicher::ManifestRohStand>> {
+                self.pruefe_sperre_frei();
+                self.innen.manifest_roh_laden()
+            }
+            fn manifest_roh_speichern(
+                &self,
+                daten: &[u8],
+                erwartete_revision: Option<&str>,
+            ) -> Result<String> {
+                self.pruefe_sperre_frei();
+                self.innen.manifest_roh_speichern(daten, erwartete_revision)
+            }
+            fn blob_vorhanden(&self, schluessel: &str) -> Result<bool> {
+                self.pruefe_sperre_frei();
+                self.innen.blob_vorhanden(schluessel)
+            }
+            fn blob_laden(&self, schluessel: &str) -> Result<Vec<u8>> {
+                self.pruefe_sperre_frei();
+                self.innen.blob_laden(schluessel)
+            }
+            fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> Result<()> {
+                self.pruefe_sperre_frei();
+                self.innen.blob_speichern(schluessel, daten)
+            }
+            fn papierkorb_sichern(
+                &self,
+                pfad: &str,
+                zeitstempel: chrono::DateTime<Utc>,
+                daten: &[u8],
+            ) -> Result<String> {
+                self.pruefe_sperre_frei();
+                self.innen.papierkorb_sichern(pfad, zeitstempel, daten)
+            }
+        }
+
+        let innen = SpeicherAttrappe::neu();
+        let pc_dir = tempfile::tempdir().unwrap();
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let pc_basis = pc_dir.path().join(".sync-v2/basis.json");
+        let laptop_basis = laptop_dir.path().join(".sync-v2/basis.json");
+        let pc_opt = AbgleichOptionen::neu("pc", "Desktop");
+        let laptop_opt = AbgleichOptionen::neu("laptop", "Laptop");
+
+        write_atomic(&pc_dir.path().join("notizen/a.md"), b"vom pc").unwrap();
+        abgleichen(pc_dir.path(), &pc_basis, &innen, &pc_opt).unwrap();
+
+        let wrapper = NetzPruefSpeicher {
+            innen,
+            vault_wurzel: laptop_dir.path().to_path_buf(),
+            pruefen_aktiv: AtomicBool::new(false),
+            sperre_frei_bei_transfer: AtomicBool::new(true),
+            transfer_gesehen: AtomicBool::new(false),
+        };
+
+        // 1. Holding the shared vault lock must block abgleichen until released.
+        let gestartet = AtomicBool::new(false);
+        let fertig = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let sperre = crate::bruecke::sperre_an(
+                &crate::bruecke::sperr_pfad(laptop_dir.path()),
+                Duration::ZERO,
+            )
+            .unwrap();
+            s.spawn(|| {
+                gestartet.store(true, Ordering::SeqCst);
+                abgleichen(laptop_dir.path(), &laptop_basis, &wrapper, &laptop_opt).unwrap();
+                fertig.store(true, Ordering::SeqCst);
+            });
+
+            while !gestartet.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            assert!(
+                !fertig.load(Ordering::SeqCst),
+                "abgleichen ran past a held vault lock"
+            );
+            assert!(!laptop_dir.path().join("notizen/a.md").exists());
+            drop(sperre);
+            wrapper.pruefen_aktiv.store(true, Ordering::SeqCst);
+        });
+
+        assert!(fertig.load(Ordering::SeqCst));
+        assert_eq!(
+            std::fs::read_to_string(laptop_dir.path().join("notizen/a.md")).unwrap(),
+            "vom pc"
+        );
+        // 2. The vault lock must never be held during remote storage calls.
+        assert!(wrapper.transfer_gesehen.load(Ordering::SeqCst));
+        assert!(
+            wrapper.sperre_frei_bei_transfer.load(Ordering::SeqCst),
+            "vault lock was held during network I/O"
+        );
     }
 }

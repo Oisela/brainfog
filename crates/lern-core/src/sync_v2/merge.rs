@@ -48,9 +48,12 @@ pub enum LoesungsErgebnis {
     ZweiDateien { haupt: String, kopie: String },
 }
 
-/// Returns `true` for append-only JSONL log files.
+/// Returns `true` for append-only JSONL log files matching `<device>-<YYYY-MM>.jsonl`
+/// (consistent with `vault::REGEL_LOGS`). Other `.jsonl` files such as `quellen/<id>.text.jsonl`
+/// are rewritten in full and must stay conflicts.
 pub fn ist_jsonl_log(pfad: &str) -> bool {
-    pfad.to_ascii_lowercase().ends_with(".jsonl")
+    let name = pfad.rsplit('/').next().unwrap_or(pfad).to_ascii_lowercase();
+    crate::log::device_from_log_filename(&name).is_some()
 }
 
 /// Returns `true` for UTF-8 text files eligible for 3-way line merging.
@@ -338,5 +341,31 @@ mod tests {
         assert!(ist_jsonl_log("logs/pc-2026-12.jsonl"));
         assert!(ist_text_datei("notizen/kapitel.tex"));
         assert!(!ist_text_datei("skript/buch.pdf"));
+    }
+
+    #[test]
+    fn ist_jsonl_log_matches_only_device_month_logs_not_text_jsonl() {
+        for echt in [
+            "reviews/pc-2026-12.jsonl",
+            "sitzungen/mein-laptop-2026-01.jsonl",
+            "bretter/01ABC/tablet-2026-12.jsonl",
+            "pc-2026-12.jsonl",
+        ] {
+            assert!(ist_jsonl_log(echt), "{echt:?} must be recognized as log");
+        }
+
+        for kein_log in [
+            "quellen/abc.text.jsonl",
+            "quellen/01JXYZ1234567890ABCDEFGHJK.text.jsonl",
+            "sitzungen/-2026-12.jsonl",
+            "logs/not-a-log.jsonl",
+            "notizen/2026-12.jsonl",
+            "notizen/a.md",
+        ] {
+            assert!(
+                !ist_jsonl_log(kein_log),
+                "{kein_log:?} must not be line-merged as append-only log"
+            );
+        }
     }
 }

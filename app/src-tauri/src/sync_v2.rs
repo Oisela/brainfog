@@ -590,14 +590,31 @@ pub async fn sync_v2_abgleichen(
     .await
 }
 
+fn schluessel_erstellen_mit(
+    lesen: impl FnOnce() -> Result<Option<String>, String>,
+    setzen: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<String, String> {
+    if lesen()?.is_some() {
+        return Err(
+            "Im Schlüsselbund ist bereits ein E2E-Schlüssel gespeichert. Entferne ihn zuerst, bevor ein neuer erzeugt wird."
+                .into(),
+        );
+    }
+    let schluessel = SyncSchluessel::neu_zufaellig();
+    let wiederherstellung = schluessel.als_wiederherstellungs_schluessel();
+    setzen(&wiederherstellung)?;
+    Ok(wiederherstellung)
+}
+
 /// Generates a new random 256-bit E2E key, stores it in the OS keychain, and returns its recovery key once.
+/// Refuses to overwrite an existing key so a second click cannot render encrypted remotes unreadable.
 #[tauri::command]
 pub async fn sync_v2_schluessel_erstellen() -> Result<String, String> {
     blockierend(|| {
-        let schluessel = SyncSchluessel::neu_zufaellig();
-        let wiederherstellung = schluessel.als_wiederherstellungs_schluessel();
-        geheimnis_setzen_in(KONTO_E2E, &wiederherstellung, true)?;
-        Ok(wiederherstellung)
+        schluessel_erstellen_mit(
+            || key_lesen_aus(KONTO_E2E, true),
+            |wert| geheimnis_setzen_in(KONTO_E2E, wert, true),
+        )
     })
     .await
 }
@@ -901,5 +918,48 @@ mod tests {
         );
         assert!(state.git_lauf.try_lock().is_ok());
         assert!(SYNC_V2_LAUF.try_lock().is_ok());
+    }
+
+    #[test]
+    fn schluessel_erstellen_ueberschreibt_bestehenden_schluessel_nicht() {
+        let mut gespeichert: Option<String> = None;
+
+        // 1. No existing key -> creates and stores one.
+        let neu = schluessel_erstellen_mit(
+            || Ok(None),
+            |wert| {
+                gespeichert = Some(wert.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(gespeichert.as_deref(), Some(neu.as_str()));
+
+        // 2. Existing key -> refuses to overwrite and leaves stored key untouched.
+        let mut gesetzt = false;
+        let err = schluessel_erstellen_mit(
+            || Ok(gespeichert.clone()),
+            |_| {
+                gesetzt = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("bereits"), "unexpected error: {err}");
+        assert!(!gesetzt, "existing key must not be overwritten");
+        assert_eq!(gespeichert.as_deref(), Some(neu.as_str()));
+
+        // 3. Keychain read error -> refuses to overwrite.
+        let mut gesetzt_bei_fehler = false;
+        let err_lesen = schluessel_erstellen_mit(
+            || Err("Schlüsselbund gesperrt".into()),
+            |_| {
+                gesetzt_bei_fehler = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(err_lesen.contains("gesperrt"));
+        assert!(!gesetzt_bei_fehler);
     }
 }
