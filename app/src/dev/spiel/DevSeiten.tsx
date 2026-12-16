@@ -1,10 +1,9 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { Dialog } from "../../design/Dialog";
 import { Balken } from "../../design/Tinte";
-import { GehirnBild } from "./GehirnBild";
 import "./dev-seiten.css";
 
 // DEV: three normal pages (not whiteboards) built as they should look later, with fake data, laid over
@@ -12,7 +11,7 @@ import "./dev-seiten.css";
 // the tidy brain page. Leaving with a tab of the app closes them, like any other page.
 // shortcut: everything here is fake data except the brain itself and its Sternbild/Liste/Chronik below.
 
-export type DevSeite = "cortex" | "woche" | "gehirn";
+export type DevSeite = "cortex" | "woche";
 let offen: DevSeite | null = null;
 let cortexWahl = "el";
 const hoerer = new Set<() => void>();
@@ -31,7 +30,6 @@ const useOffen = () =>
     () => offen,
   );
 
-const Gehirn = lazy(() => import("../../gehirn/Gehirn").then((m) => ({ default: m.Gehirn })));
 
 /** Opens a dev board by its title on the tutor page, if it was laid before. */
 async function oeffneBrett(titel: string) {
@@ -59,7 +57,7 @@ export function DevSeiten() {
   if (!s || !ziel) return null;
   return createPortal(
     <div className="dev-seite">
-      {s === "cortex" ? <CortexUebersicht /> : s === "woche" ? <Woche /> : <GehirnNeu />}
+      {s === "cortex" ? <CortexUebersicht /> : <Woche />}
     </div>,
     ziel,
   );
@@ -607,51 +605,6 @@ function Woche() {
             <p className="gedaempft klein">Farbe = Fach · gestrichelt = fester Termin aus TickTick · rot = Prüfung oder hakt · • = liegt schon Tage · 2/3 = Sachen am Tag, höchstens 3</p>
           </div>
         </aside>
-      </section>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ brain */
-
-function GehirnNeu() {
-  return (
-    <div className="ds-seite">
-      <Kopf titel="Gehirn" />
-      <section className="ds-gehirn">
-        <div className="ds-hirn">
-          <GehirnBild onWahl={(id) => devSeite.zeige("cortex", id in CORTEX ? id : "qo")} />
-        </div>
-        <aside className="stapel ds-rechts">
-          <div className="karte">
-            <h2>Heute fällig</h2>
-            <p className="ds-zahl">12</p>
-            <button type="button" className="primaer" onClick={() => document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="wiederholen"]`)?.click()}>
-              Wiederholen
-            </button>
-          </div>
-          <div className="karte">
-            <h2>Hakt</h2>
-            <ul className="liste-schlicht">
-              {CORTEX.el.hakt.map((h) => (
-                <li key={h}>{h}</li>
-              ))}
-            </ul>
-          </div>
-          <div className="karte">
-            <h2>Neu verknüpft</h2>
-            <ul className="liste-schlicht">
-              <li>Gauß → Feld der Hohlkugel</li>
-              <li>Kondensator → Feldenergie</li>
-              <li>Brewster → Fresnel</li>
-            </ul>
-          </div>
-        </aside>
-      </section>
-      <section className="ds-unten" aria-label="Sternbild, Liste und Chronik">
-        <Suspense fallback={<p className="gedaempft">Lädt …</p>}>
-          <Gehirn />
-        </Suspense>
       </section>
     </div>
   );

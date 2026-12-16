@@ -91,6 +91,7 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeLektionBrett()))}>
           ▶ Lektion (Schritte)
         </button>
+        <LektionWahlKnopf />
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeUebungBrett()))}>
           ▶ Übung (Schritte)
         </button>
@@ -103,9 +104,6 @@ export function DevLeiste() {
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
           ▶ Woche
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("gehirn"))}>
-          ▶ Gehirn (neu)
         </button>
       </div>
       <details className="dev-gruppe dev-aelter">
@@ -158,6 +156,34 @@ export function DevLeiste() {
       <DevPfade />
       <DevRekorder />
     </div>
+  );
+}
+
+/** Which course the dev lesson takes: start 1·2·3, middle 1·2·3·4, end 1·2·3·4, freely combined. */
+function LektionWahlKnopf() {
+  const [m, setM] = useState<typeof import("./spiel/lektion-uebung") | null>(null);
+  const [, neu] = useState(0);
+  useEffect(() => void import("./spiel/lektion-uebung").then(setM), []);
+  if (!m) return null;
+  const teile = ["anfang", "mitte", "ende"] as const;
+  return (
+    <span className="varianten-knopf dev-lektion-wahl" role="group" aria-label="Lektion: Verlauf">
+      {teile.map((t) => (
+        <span key={t}>
+          {{ anfang: "Anfang", mitte: "Mitte", ende: "Ende" }[t]}{" "}
+          {m.LEKTION_WAHL[t].map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              title={name}
+              aria-pressed={m.lektionWahl[t] === i}
+              onClick={() => (gehe("tutor"), void m.legeLektionBrett({ ...m.lektionWahl, [t]: i }).then(() => neu((x) => x + 1)))}>
+              {i + 1}
+            </button>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }
 

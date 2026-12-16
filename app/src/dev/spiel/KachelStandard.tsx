@@ -10,8 +10,11 @@ import { Abfrage, BEISPIEL } from "./Abfragen";
 // Alessio sees every tile kind as it is meant to be. The tutor would only deliver the data below;
 // layout, fixed buttons and checking are the app's. Nothing here is logged or checked for real.
 
-/** The head every tile has: kind · title on the left, reload · big · ⋯ on the right. */
-export function Rahmen({ art, titel, children, fuss, laedt, hoch }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean; hoch?: boolean }) {
+/**
+ * The head every tile has: kind · title on the left, reload · big · ⋯ on the right. A tile that moves
+ * (simulation, animation) also has "Zurück auf Anfang" there, always at the same place (16. 12.).
+ */
+export function Rahmen({ art, titel, children, fuss, laedt, hoch, zurueck }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean; hoch?: boolean; zurueck?: () => void }) {
   const [menue, setMenue] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     if (!menue) return;
@@ -25,6 +28,11 @@ export function Rahmen({ art, titel, children, fuss, laedt, hoch }: { art: strin
         <span className="std-titel">
           {art} · {titel}
         </span>
+        {zurueck && (
+          <button type="button" className="std-anfang" onClick={zurueck}>
+            Zurück auf Anfang
+          </button>
+        )}
         <button type="button" title="Neu laden" aria-label="Neu laden">
           <SymbolBild name="wiederholen" />
         </button>
@@ -115,7 +123,14 @@ export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten
   );
 }
 
-const KUGELFLAECHE = { formel: "$A = 4\\pi r^2$", satz: "Die Kugelfläche brauchen wir gleich, sie liegt hier daneben." };
+// Where the side formulas come from: the sphere's area stands in the script's Gauß section (with
+// spherical symmetry, E · 4πr²); the enclosed charge follows from the even distribution.
+const KUGELFLAECHE = {
+  formel: "$A = 4\\pi r^2$",
+  nennt: "Das Integral ist nur die Oberfläche der Kugel. Hier oben steht sie: A gleich vier Pi r Quadrat.",
+  // The package path literally: kachel-arten imports this file, so its PAKET is not set yet here.
+  herkunft: { pdf: "10-Testpaket Elektrostatik/skript.pdf", seite: 1, abschnitt: "3 Gaußsches Gesetz, Kugelsymmetrie" },
+};
 
 /** The good standard example (Gauß for a point charge): what the tutor sends, nothing else. */
 export const PUNKTLADUNG: Beispiel = {
@@ -128,33 +143,42 @@ export const PUNKTLADUNG: Beispiel = {
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2}$", warum: "durch $4\\pi r^2$ teilen" },
   ],
   saetze: [
-    "Wir legen eine Kugel um die Ladung und schreiben Gauß hin.",
-    "Auf der Kugel ist E überall gleich groß, E kommt vor das Integral.",
-    "Das Integral über die Kugel ist ihre Fläche. Die holen wir aus der Nebenformel.",
-    "Jetzt nur noch durch die Fläche teilen. Das ist das Coulomb-Feld.",
+    "Wir fangen beim Gaußschen Gesetz an: der Fluss durch eine Kugel um die Ladung ist Q durch Epsilon null.",
+    "Auf der Kugel ist E überall gleich groß, also ziehen wir E vor das Integral.",
+    "Die Fläche ziehen wir hinein.",
+    "Jetzt nur noch durch vier Pi r Quadrat teilen.",
   ],
+  schluss: "Das ist das Coulomb-Feld: es fällt mit eins durch r Quadrat ab.",
 };
 
-/** The full sphere inside: the sphere's area and the enclosed charge both put in from side formulas. */
+/** The full sphere inside, in Alessio's order (16. 12.): law, simulation, area, charge, solve, meaning. */
 export const VOLLKUGEL: Beispiel = {
   titel: "Vollkugel innen",
-  neben: [KUGELFLAECHE, { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", satz: "Und so viel Ladung liegt innerhalb vom Radius r." }],
+  neben: [
+    KUGELFLAECHE,
+    {
+      formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$",
+      nennt: "Jetzt setzen wir die Ladung innen ein. Die Formel hier oben: die Ladung ist gleichmäßig verteilt, also wächst sie mit dem Volumen, mit r hoch drei.",
+      herkunft: "hergeleitet" as const,
+    },
+  ],
   zeilen: ([a, q]) => [
     { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß mit $r<R$" },
-    { links: "$E \\oint \\mathrm dA$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Symmetrie" },
+    { links: "$E \\oint \\mathrm dA$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "$E$ konstant" },
     { links: "$E \\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
     { links: "$E \\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", einsetzen: q },
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$", warum: "durch $4\\pi r^2$ teilen" },
   ],
   saetze: [
-    "Gauß wie immer, aber jetzt liegt die Gaußfläche innen.",
-    "E ist auf der Kugel überall gleich und kommt vor das Integral.",
-    "Das Integral ist die Kugelfläche, aus der Nebenformel.",
-    "Wie viel Ladung ist innen? Die holen wir aus der Nebenformel.",
-    "Durch die Fläche teilen: innen wächst E linear mit r.",
+    "Wir fangen beim Gaußschen Gesetz an: der Fluss durch die Kugel ist die Ladung innen durch Epsilon null.",
+    "Darum dürfen wir E vor das Integral ziehen.",
+    "Die ziehen wir hinein.",
+    "Q ein kommt hinein.",
+    "Jetzt nur noch durch vier Pi r Quadrat teilen, dann steht E allein.",
   ],
+  simulation: { vor: 1, satz: "Schau in die Simulation: das Feld zeigt überall nach außen und ist auf der Kugel überall gleich groß, also konstant." },
+  schluss: "Das heißt: innen wächst E linear mit r, am Rand ist es am größten.",
 };
-
 
 function Formel() {
   const [drauf, setDrauf] = useState(false);
@@ -199,7 +223,7 @@ function Simulation() {
   const e = q * 0.9; // kV/m at r = 1 m, rounded: Q in 0.1 µC
   const erreicht = Math.abs(e - 2.7) < 0.05;
   return (
-    <Rahmen art="Simulation" titel="Feld einer Punktladung">
+    <Rahmen art="Simulation" titel="Feld einer Punktladung" zurueck={() => setQ(1)}>
       <span className={erreicht ? "std-ziel erreicht" : "std-ziel"}>
         <SymbolBild name={erreicht ? "haken" : "ziel"} />
         <Markdown text={`Ziel: erreiche $E = 2{,}7$ kV/m bei $r = 1$ m${erreicht ? " · **erreicht**" : ""}`} />
@@ -209,11 +233,6 @@ function Simulation() {
         <input type="range" min={0} max={50} value={q} onChange={(ev) => setQ(Number(ev.target.value))} onPointerDown={(ev) => ev.stopPropagation()} />
       </label>
       <Markdown text={`Messwert: $E$ = ${e.toFixed(1).replace(".", ",")} kV/m`} />
-      <span className="brett-frage-optionen spiel-kachel-knoepfe">
-        <button type="button" onClick={() => setQ(1)}>
-          Grundzustand
-        </button>
-      </span>
     </Rahmen>
   );
 }

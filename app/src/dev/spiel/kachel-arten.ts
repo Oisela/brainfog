@@ -1,15 +1,19 @@
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import type { BlockSchritt } from "../../../../typen/BlockSchritt";
 import type { Farbe } from "../../../../typen/Farbe";
 import { neueId, protokolliere, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
 import { plaetze } from "./raster";
 import { type AbfrageArt, PUNKTLADUNG, type StandardArt } from "./KachelStandard";
-import { type Spiel, spielKacheln } from "./SpielKacheln";
+import { aufdecken, type Spiel, spielKacheln } from "./SpielKacheln";
 
 // DEV: one real whiteboard in the test vault with every tile kind, as it really is (its own buttons,
 // its own frame), filled with the test packages (Elektrostatik big; Fourier and Carnot small).
+
+/** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */
+export const PAKET = "10-Testpaket Elektrostatik";
 
 const TITEL = "Kachel-Arten (Dev)";
 
@@ -99,54 +103,66 @@ export async function leeresBrett(titel: string) {
 /**
  * A worked calculation as the tutor sends it: the lines, one spoken sentence per line (no LaTeX,
  * it is said), and the side formulas the lines put in (`einsetzen` names them by their index).
+ * Alessio's order (16. 12.): name the law, look at the simulation, then each side formula is named
+ * (`nennt`) right before it is dragged in, and at the end what the result means (`schluss`).
  */
 export type Beispiel = {
   titel: string;
-  neben?: { formel: string; satz: string }[];
+  neben?: { formel: string; nennt: string; herkunft: BrettHerkunft }[];
   zeilen: (neben: string[]) => BrettRechenzeile[];
   saetze: string[];
+  /** Before line `vor` the pointer goes to the simulation on this board and says `satz` there. */
+  simulation?: { vor: number; satz: string };
+  schluss?: string;
 };
+type BrettHerkunft = NonNullable<BrettRechenzeile["herkunft"]>;
+
+/** The package's script, section 3 (Gauß); the side formulas name their own place or "hergeleitet". */
+export const SKRIPT_GAUSS: BrettHerkunft = { pdf: `${PAKET}/skript.pdf`, seite: 1, abschnitt: "3 Gaußsches Gesetz, Formel (4)" };
 
 /**
  * A calculation exactly as the tutor lays it (Alessio 16. 12.: "die Kachel soll die Engine nicht
- * verändern"): the real `rechnung` tile at its own natural width, the side formulas as real formula
- * tiles to its right, and a real block (`wb_block`) with one step per line, so the board's own player
- * types it, carries a side formula over with its one pointer and says each sentence. Returns the y below.
+ * verändern"): the real `rechnung` tile at its natural width and its side formulas as one unit, a
+ * frame with the side formulas in a row on top, and a real block (`wb_block`) the board's own player
+ * types. `spielen: false` lays it played already (a confirmed block), so stepping through a dev lesson
+ * does not say the whole calculation again at every step. Returns the y below.
  */
-export async function legeRechnung(id: string, x: number, y: number, bsp: Beispiel): Promise<number> {
+export async function legeRechnung(id: string, x: number, y: number, bsp: Beispiel, spielen = true): Promise<number> {
   const api = tauriBrettApi;
   const neben = (bsp.neben ?? []).map((n) => ({ ...n, id: neueId() }));
-  // Every formula says where it comes from (the core refuses it otherwise): Gauß and the side formulas
-  // from the package's script, each further line from the ones before.
-  const skript = { pdf: `${PAKET}/skript.pdf`, seite: 1, abschnitt: "Gaußsches Gesetz" };
-  const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((z, i) => ({ herkunft: i === 0 ? skript : ("hergeleitet" as const), ...z }));
+  const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((z, i) => ({ herkunft: i === 0 ? SKRIPT_GAUSS : ("hergeleitet" as const), ...z }));
   const rechnung = neueId();
-  // The side formulas first: the core takes `einsetzen` only of a formula already on the board. Room for
-  // the widest line is not known before it is drawn; the board pushes what lies too close apart.
-  // They lie in a row right above the calculation, so the pointer's way from them stays in the picture.
-  for (const [i, n] of neben.entries()) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + i * 44, y, formel: n.formel, herkunft: skript } as BrettLiegend });
-  if (neben.length) y += 16;
-  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x, y, titel: bsp.titel, zeilen } as BrettLiegend });
-  await spieleRechnung(id, rechnung, zeilen, bsp.saetze, neben);
-  return y + 12 + 8 * zeilen.length;
+  // shortcut: the frame's size is estimated (a line about 6.5 units, the widest about 46); the real tile
+  // would measure itself, core work for the Main.
+  const oben = neben.length ? 14 : 0;
+  const rahmen = { x, y, b: 52, h: 8 + oben + 6 + Math.ceil(6.5 * zeilen.length) };
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "gruppe", id: neueId(), farbe: "blau", titel: `Rechnung: ${bsp.titel} · Tutor`, ...rahmen } });
+  // The side formulas first: the core takes `einsetzen` only of a formula already on the board.
+  for (const [i, n] of neben.entries())
+    await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + 2 + i * 24, y: y + 8, formel: n.formel, herkunft: n.herkunft } as BrettLiegend });
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x: x + 2, y: y + 8 + oben, titel: bsp.titel, zeilen } as BrettLiegend });
+  const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
+  const block = neueId();
+  await spieleRechnung(id, block, rechnung, zeilen, bsp, neben, sim);
+  if (!spielen) await protokolliere({ art: "wb_weiter", brett: id, block });
+  return rahmen.y + rahmen.h + 8;
 }
 
 /**
- * Plays a calculation through the board's own block player: the side formulas first, then each line its
- * own step with its sentence. A line that puts a side formula in also points at it: the player draws
- * its one pointer only for a step with `zeiger`, and the engine's carrying needs that pointer.
+ * One step per line, each with its sentence. A side formula is first named with the pointer on it,
+ * then the line drags it in (the player draws its one pointer only for a step with `zeiger`).
  */
-export function spieleRechnung(brett: string, rechnung: string, zeilen: BrettRechenzeile[], saetze: string[], neben: { id: string; satz: string }[] = []) {
-  return protokolliere({
-    art: "wb_block",
-    brett,
-    block: neueId(),
-    kacheln: [rechnung, ...neben.map((n) => n.id)],
-    schritte: [
-      ...neben.map((n) => ({ kachel: n.id, satz: n.satz })),
-      ...saetze.map((satz, zeile) => ({ kachel: rechnung, zeile, satz, ...(zeilen[zeile]?.einsetzen ? { zeiger: [{ art: "zeigen", stelle: { kachel: zeilen[zeile].einsetzen } }] } : {}) })),
-    ],
+function spieleRechnung(brett: string, block: string, rechnung: string, zeilen: BrettRechenzeile[], bsp: Beispiel, neben: { id: string; nennt: string }[], sim?: string) {
+  const zeigt = (kachel: string) => ({ zeiger: [{ art: "zeigen" as const, stelle: { kachel } }] });
+  const schritte: BlockSchritt[] = zeilen.flatMap((z, zeile) => {
+    const vor: BlockSchritt[] = [];
+    if (sim && bsp.simulation?.vor === zeile) vor.push({ kachel: sim, satz: bsp.simulation.satz, ...zeigt(sim) });
+    const n = neben.find((x) => x.id === z.einsetzen);
+    if (n) vor.push({ kachel: n.id, satz: n.nennt, ...zeigt(n.id) });
+    return [...vor, { kachel: rechnung, zeile, satz: bsp.saetze[zeile], ...(n ? zeigt(n.id) : {}) }];
   });
+  if (bsp.schluss) schritte.push({ kachel: rechnung, satz: bsp.schluss });
+  return protokolliere({ art: "wb_block", brett, block, kacheln: [rechnung], schritte });
 }
 
 /**
@@ -159,18 +175,21 @@ export async function legeRaster(
   id: string,
   x: number,
   y: number,
-  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[] },
+  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[]; aufdecken?: boolean },
 ): Promise<number> {
   const api = tauriBrettApi;
   const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b, h })), LUECKE);
   const wem = r.wer === "tutor" ? "Tutor" : "du";
   await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: `${r.name} · ${wem}`, ...p.rahmen } });
+  // Letters only where there is more than one tile to tell apart; the first is on, the rest wait blurred.
+  const marke = (el: string, i: number) => r.kacheln.length > 1 && aufdecken.setze(el, String.fromCharCode(65 + i), !!r.aufdecken && i > 0);
   for (const [i, { el, spiel, titel }] of r.kacheln.entries()) {
     const z = p.zellen[i];
     if (spiel) {
       const platz = neueId();
       await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: titel ?? "", x: z.x, y: z.y, b: z.b, h: z.h } });
       spielKacheln.setze(platz, spiel);
+      marke(platz, i);
     }
     if (!el) continue;
     // The author goes with the event, not the element; the sample's own step stays behind.
@@ -179,12 +198,11 @@ export async function legeRaster(
     if (el.art === "rechnung") delete (rein as { b?: number }).b;
     const element = { ...rein, id: rein.id || neueId(), x: z.x, y: z.y, ...(el.art === "rechnung" ? {} : OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
     await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
+    marke(element.id, i);
   }
   return p.rahmen.y + p.rahmen.h + 8;
 }
 
-/** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */
-export const PAKET = "10-Testpaket Elektrostatik";
 /** Objects of the test vault the package uses (tafel, applet, lesson, sheet of Aufgabe 1). */
 export const VAULT = {
   tafel: "01M8YDRN0KXP0VGSXBBJRR8QNA",

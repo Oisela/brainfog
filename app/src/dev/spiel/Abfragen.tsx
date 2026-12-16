@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import { Markdown } from "../../markdown/Markdown";
 import { Rahmen } from "./KachelStandard";
@@ -32,7 +32,6 @@ const NAME: Record<AbfrageDaten["art"], string> = {
 };
 
 type Urteil = { stand: "richtig" | "teils" | "falsch" | "weiss-nicht"; text: string };
-const norm = (s: string) => s.replace(/[\s$\\{}]/g, "").toLowerCase();
 /** Deterministic shuffle (rotate by one), so a reload keeps the order and no item starts in its place. */
 const mische = <T,>(a: T[]): T[] => (a.length < 2 ? a : [...a.slice(1), a[0]]);
 
@@ -110,16 +109,54 @@ export function Abfrage({ d }: { d: AbfrageDaten }) {
   }
 }
 
+/**
+ * A gap is not typed (Alessio 16. 12.: formulas on the keyboard are hard): written by hand with the pen
+ * or said into the microphone. Reading handwritten formulas is not there yet (Beta, maybe a local
+ * model), so after "Prüfen" he compares with the solution himself.
+ */
 function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
-  const [text, setText] = useState("");
-  const ok = d.loesungen.some((l) => norm(l) === norm(text));
+  const [weg, setWeg] = useState<string[]>([]);
+  const [spricht, setSpricht] = useState(false);
+  const leinwand = useRef<SVGSVGElement>(null);
+  const punkt = (e: React.PointerEvent) => {
+    const r = leinwand.current!.getBoundingClientRect();
+    return `${Math.round(e.clientX - r.left)} ${Math.round(e.clientY - r.top)}`;
+  };
   return (
-    <Schale d={d} bereit={!!text.trim()} pruefe={() => (ok ? { stand: "richtig", text: d.warum } : { stand: "falsch", text: `Gesucht war $${d.loesungen[0]}$. ${d.warum}` })}>
+    <Schale
+      d={d}
+      bereit={weg.length > 0 || spricht}
+      pruefe={() => ({ stand: "teils", text: `Vergleich selbst: gesucht war $${d.loesungen[0]}$. ${d.warum}` })}>
       {(gezeigt) => (
         <div className="abf-luecke">
           <Markdown text={d.vor} />
-          {gezeigt ? <b data-ok={ok || undefined}>{text || "…"}</b> : <input className="std-eingabe" value={text} onChange={(e) => setText(e.target.value)} placeholder="Formel …" aria-label="Lücke" onPointerDown={(e) => e.stopPropagation()} />}
+          <svg
+            ref={leinwand}
+            className="abf-stift"
+            aria-label="Hier mit dem Stift schreiben"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (gezeigt) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setWeg((w) => [...w, `M ${punkt(e)}`]);
+            }}
+            onPointerMove={(e) => e.buttons && !gezeigt && setWeg((w) => [...w.slice(0, -1), `${w.at(-1)} L ${punkt(e)}`])}>
+            {weg.map((p, i) => (
+              <path key={i} d={p} />
+            ))}
+          </svg>
           {d.nach && <Markdown text={d.nach} />}
+          {!gezeigt && (
+            <span className="abf-wege">
+              <span className="gedaempft klein">Stift · Beta, die Formel-Erkennung kommt noch</span>
+              <button type="button" onClick={() => setWeg([])}>
+                Löschen
+              </button>
+              <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={() => setSpricht((x) => !x)}>
+                <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : "Sagen"}
+              </button>
+            </span>
+          )}
           {gezeigt && <Markdown text={`Lösung: $${d.loesungen[0]}$`} />}
         </div>
       )}
@@ -301,27 +338,33 @@ function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
   );
 }
 
+/**
+ * Quick check (16. 12.): jump in, answer, go on. The status bar on top shows where he is and moves on;
+ * nothing else to find.
+ */
 function KurzCheck({ d }: { d: Extract<AbfrageDaten, { art: "kurzcheck" }> }) {
   const [n, setN] = useState(0);
-  if (n >= d.fragen.length)
-    return (
-      <Rahmen
-        art="Kurz-Check"
-        titel={d.titel}
-        fuss={
-          <button type="button" onClick={() => setN(0)}>
-            Nochmal
-          </button>
-        }>
-        <Markdown text={"**Fertig.** Was noch nicht sitzt, kommt morgen zuerst wieder."} />
-      </Rahmen>
-    );
+  const fertig = n >= d.fragen.length;
   return (
     <div className="abf-kurz">
-      <Abfrage key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
-      <button type="button" className="abf-weiter" onClick={() => setN(n + 1)}>
-        Weiter →
-      </button>
+      <div className="abf-status" role="group" aria-label="Kurz-Check">
+        {d.fragen.map((_, i) => (
+          <button key={i} type="button" aria-current={i === n || undefined} data-fertig={i < n || undefined} onClick={() => setN(i)}>
+            {i + 1}
+          </button>
+        ))}
+        <span className="abf-status-luft" />
+        <button type="button" className="primaer" onClick={() => setN(fertig ? 0 : n + 1)}>
+          {fertig ? "Nochmal" : n + 1 < d.fragen.length ? "Weiter →" : "Fertig"}
+        </button>
+      </div>
+      {fertig ? (
+        <Rahmen art="Kurz-Check" titel={d.titel}>
+          <Markdown text={"**Fertig.** Was noch nicht sitzt, kommt morgen zuerst wieder."} />
+        </Rahmen>
+      ) : (
+        <Abfrage key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
+      )}
     </div>
   );
 }

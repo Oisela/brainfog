@@ -190,10 +190,22 @@
 }
 /* The exam in the board's head: clock (pause on click), whole sheet, hand-in as the one main action. */
 .spiel-pruefkopf {
-  display: inline-flex;
+  position: absolute;
+  top: var(--s2);
+  left: var(--s2);
+  right: var(--s2);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  margin-left: var(--s3);
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+/* "Abgeben" always seen: last, pushed to the right, never cut. */
+.spiel-pruefkopf > .primaer {
+  margin-left: auto;
 }
 .spiel-uhr-zeit {
   font-variant-numeric: tabular-nums;
@@ -239,6 +251,10 @@
   border: 0;
   background: transparent;
   color: inherit;
+}
+.std-kopf > .std-anfang {
+  font-size: var(--t-xs);
+  text-decoration: underline;
 }
 .std-optionen button[data-urteil="richtig"] {
   border-color: var(--ok);
@@ -477,12 +493,50 @@
   height: 100%;
   gap: var(--s1);
 }
-.abf-kurz > :first-child {
+/* The status bar on top: where he is, and on. The question fills the rest. */
+.abf-kurz > .spiel-kachel {
+  position: relative;
+  inset: auto;
   flex: 1;
   min-height: 0;
 }
-.abf-weiter {
-  align-self: flex-end;
+.abf-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  pointer-events: auto;
+}
+.abf-status-luft {
+  flex: 1;
+}
+.abf-status > button[aria-current] {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.abf-status > button[data-fertig] {
+  color: var(--ok);
+}
+.abf-stift {
+  width: 100%;
+  height: calc(16 * var(--s1));
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  touch-action: none;
+  cursor: crosshair;
+}
+.abf-stift path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.abf-wege {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
 }
 
 /* A tile as high as its content (the calculation): its own frame, the place around it invisible. */
@@ -512,4 +566,34 @@
   gap: var(--s1);
   min-height: 28px;
   white-space: nowrap;
+}
+
+/* Uncovering (16. 12.): a tile's letter at its top left, and the blur over what is not on yet. */
+.spiel-buchstabe {
+  position: absolute;
+  top: calc(-1 * var(--s2));
+  left: calc(-1 * var(--s2));
+  display: grid;
+  place-items: center;
+  width: calc(5 * var(--s1));
+  height: calc(5 * var(--s1));
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--sheet);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  pointer-events: none;
+}
+.spiel-verdeckt {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--sheet) 40%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  pointer-events: auto;
 }

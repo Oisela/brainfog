@@ -39,11 +39,24 @@ export const spielKacheln = {
   },
 };
 
+// Uncovering (Alessio 16. 12.): the tiles of a raster carry letters A, B, C, so the tutor can say
+// "schau dir B an"; what is not on yet is blurred until he takes it or Alessio clicks it.
+// shortcut: kept in memory only, a dev board is laid anew when opened; the real rule is core work.
+let marken: Record<string, { buchstabe: string; verdeckt: boolean }> = {};
+export const aufdecken = {
+  setze(id: string, buchstabe: string, verdeckt: boolean) {
+    marken = { ...marken, [id]: { buchstabe, verdeckt } };
+    for (const h of hoerer) h();
+  },
+  auf(id: string) {
+    if (marken[id]?.verdeckt) aufdecken.setze(id, marken[id].buchstabe, false);
+  },
+};
+
 export function SpielKacheln() {
-  const alle = useSyncExternalStore(
-    (h) => (hoerer.add(h), () => hoerer.delete(h)),
-    () => spiele,
-  );
+  const abo = (h: () => void) => (hoerer.add(h), () => void hoerer.delete(h));
+  const alle = useSyncExternalStore(abo, () => spiele);
+  const m = useSyncExternalStore(abo, () => marken);
   // The places come and go with the board's drawing: look again whenever the DOM changes.
   const [, neu] = useState(0);
   useEffect(() => {
@@ -60,10 +73,29 @@ export function SpielKacheln() {
     return ort ? [{ platz, s, ort }] : [];
   });
   // The exam's head shows while its sheet is on screen.
-  const kopf = offen.some(({ s }) => s.art === "pruefblatt") && document.querySelector(".brett-steuerung");
+  // Its own bar on top of the board (16. 12.), not in the zoom bar, where it ran under the dev strip.
+  const kopf = offen.some(({ s }) => s.art === "pruefblatt") && document.querySelector(".brett-steuerung")?.closest(".brett");
+  const markiert = Object.entries(m).flatMap(([id, mk]) => {
+    const ort = document.querySelector(`.brett-el[data-id="${id}"]`);
+    return ort ? [{ id, mk, ort }] : [];
+  });
   return (
     <>
       {offen.map(({ platz, s, ort }) => createPortal(<SpielKachel s={s} />, ort, platz))}
+      {markiert.map(({ id, mk, ort }) =>
+        createPortal(
+          <>
+            {mk.verdeckt && (
+              <button type="button" className="spiel-verdeckt" onClick={() => aufdecken.auf(id)}>
+                Klick zum Aufdecken
+              </button>
+            )}
+            <span className="spiel-buchstabe">{mk.buchstabe}</span>
+          </>,
+          ort,
+          `mk-${id}`,
+        ),
+      )}
       {kopf && createPortal(<PruefKopf />, kopf, "pruefkopf")}
     </>
   );
