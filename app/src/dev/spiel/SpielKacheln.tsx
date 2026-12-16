@@ -62,16 +62,30 @@ export function SpielKacheln() {
   const abo = (h: () => void) => (hoerer.add(h), () => void hoerer.delete(h));
   const alle = useSyncExternalStore(abo, () => spiele);
   const m = useSyncExternalStore(abo, () => marken);
-  // The places come and go with the board's drawing: look again whenever the DOM changes.
+  // The places come and go with the board's drawing: ONLY trigger a re-render when the actual mounted board tile IDs change (prevents MutationObserver feedback storms!).
   const [, neu] = useState(0);
   useEffect(() => {
     let t = 0;
+    let letzteSignatur = "";
+    const pruefe = () => {
+      const ids = [...document.querySelectorAll<HTMLElement>(".brett-el[data-id]")].map((e) => e.dataset.id ?? "").join(",");
+      const hatSteuerung = document.querySelector(".brett-steuerung") ? "1" : "0";
+      const sig = `${hatSteuerung}:${ids}`;
+      if (sig !== letzteSignatur) {
+        letzteSignatur = sig;
+        neu((x) => x + 1);
+      }
+    };
+    pruefe();
     const mo = new MutationObserver(() => {
       window.clearTimeout(t);
-      t = window.setTimeout(() => neu((x) => x + 1), 100);
+      t = window.setTimeout(pruefe, 120);
     });
     mo.observe(document.body, { childList: true, subtree: true });
-    return () => mo.disconnect();
+    return () => {
+      window.clearTimeout(t);
+      mo.disconnect();
+    };
   }, []);
   const offen = Object.entries(alle).flatMap(([platz, s]) => {
     const ort = document.querySelector(`.brett-el.brett-kasten[data-id="${platz}"]`);

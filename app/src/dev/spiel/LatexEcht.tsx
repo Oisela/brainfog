@@ -195,16 +195,31 @@ export function LatexEcht() {
   useEffect(() => {
     if (l && !projekt) void ladeProjekt().then(setProjekt);
   }, [l, projekt]);
-  // The PDF tile offers "LaTeX öffnen" and the switch 1·2; the tile comes and goes with the board.
+  // The PDF tile offers "LaTeX öffnen" and the switch 1·2; ONLY re-render when the target DOM node actually changes (prevents MutationObserver storms!).
+  const [pdf, setPdf] = useState<Element | null>(null);
   const [, neu] = useState(0);
   useEffect(() => {
-    if (l) return;
-    const mo = new MutationObserver(() => neu((x) => x + 1));
+    if (l) {
+      setPdf(null);
+      return;
+    }
+    let t = 0;
+    const pruefe = () => {
+      const gefunden = document.querySelector(".brett .brett-pdf");
+      setPdf((alt) => (alt === gefunden ? alt : gefunden));
+    };
+    pruefe();
+    const mo = new MutationObserver(() => {
+      window.clearTimeout(t);
+      t = window.setTimeout(pruefe, 120);
+    });
     mo.observe(document.body, { childList: true, subtree: true });
-    return () => mo.disconnect();
+    return () => {
+      window.clearTimeout(t);
+      mo.disconnect();
+    };
   }, [l]);
-  const pdf = !l ? document.querySelector(".brett .brett-pdf") : null;
-  if (pdf)
+  if (!l && pdf && pdf.isConnected)
     return createPortal(
       <span className="latex-oeffnen" onPointerDown={(e) => e.stopPropagation()}>
         <button type="button" onClick={() => void oeffneLatexEcht()}>

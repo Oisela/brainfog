@@ -211,6 +211,17 @@
 }
 .spiel-uhr-zeit {
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.spiel-zeit-kachel {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
 }
 /* A task's bar: hint on the left, its two buttons on the right, one line. */
 .spiel-kachel.spiel-leiste {

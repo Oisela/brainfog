@@ -101,12 +101,14 @@ async function lege(brett: string, els: BrettLiegend[]): Promise<() => void> {
   return () => ids.forEach((id) => void tauriBrettApi.anhaengen(brett, { art: "brett_weg", wer: "tutor", id }));
 }
 
-/** Clock, pause, whole sheet, aids and hand-in in the board's head; hand-in is the one main action. */
+/** Clock with toggleable time-management (On/Off, Start/Pause/Stop, duration & per-task budget), whole sheet, aids and hand-in in the board's head. */
 export function PruefKopf() {
   const s = useStand();
   const modus = useSchreibModus();
-  const [rest, setRest] = useState((daten?.minuten ?? 90) * 60 - 1050);
-  const [pause, setPause] = useState(false);
+  const [zeitAn, setZeitAn] = useState(true);
+  const [dauerMin, setDauerMin] = useState(daten?.minuten ?? 90);
+  const [rest, setRest] = useState((daten?.minuten ?? 90) * 60);
+  const [laeuft, setLaeuft] = useState(false);
   const [hilfe, setHilfe] = useState<null | (() => void)>(null);
   const ab = s === "abgegeben";
   useEffect(() => {
@@ -114,19 +116,50 @@ export function PruefKopf() {
     return () => document.body.classList.remove("dev-pruefung-laeuft");
   }, [ab]);
   useEffect(() => {
-    if (pause || ab) return;
+    if (!zeitAn || !laeuft || ab) return;
     const t = window.setInterval(() => setRest((r) => Math.max(0, r - 1)), 1000);
     return () => window.clearInterval(t);
-  }, [pause, ab]);
+  }, [zeitAn, laeuft, ab]);
+  const waehleDauer = (min: number) => {
+    setDauerMin(min);
+    setRest(min * 60);
+    setLaeuft(false);
+  };
   const h = Math.floor(rest / 3600);
   const zeit = `${h}:${String(Math.floor((rest % 3600) / 60)).padStart(2, "0")}:${String(rest % 60).padStart(2, "0")}`;
+  const proAufgabe = Math.round(dauerMin / 3);
   return (
-    <span className="spiel-pruefkopf">
+    <span className="spiel-pruefkopf" data-testid="pruef-kopf">
       <strong>Probeprüfung · Elektrostatik</strong>
-      <span className="spiel-uhr-zeit gedaempft">{ab ? "abgegeben" : zeit}</span>
-      <button type="button" disabled={ab} onClick={() => setPause((p) => !p)}>
-        {pause ? "Weiter" : "Pause"}
+      <button type="button" aria-pressed={zeitAn} onClick={() => setZeitAn((v) => !v)}>
+        {zeitAn ? "Zeit: AN" : "Zeit: AUS"}
       </button>
+      {zeitAn && (
+        <span className="spiel-zeit-kachel" role="group" aria-label="Zeitmanagement">
+          <span className="spiel-uhr-zeit">{ab ? "abgegeben" : zeit}</span>
+          <button type="button" disabled={ab} className={!laeuft ? "primaer" : undefined} onClick={() => setLaeuft((v) => !v)}>
+            {laeuft ? "Pause" : "Start"}
+          </button>
+          <button
+            type="button"
+            disabled={ab || (!laeuft && rest === dauerMin * 60)}
+            onClick={() => {
+              setLaeuft(false);
+              setRest(dauerMin * 60);
+            }}
+          >
+            Stopp
+          </button>
+          <span className="auswahl" role="group" aria-label="Prüfungsdauer">
+            {([60, 90, 120] as const).map((m) => (
+              <button key={m} type="button" disabled={laeuft || ab} aria-pressed={dauerMin === m} onClick={() => waehleDauer(m)}>
+                {m}m
+              </button>
+            ))}
+          </span>
+          <span className="gedaempft klein">~{proAufgabe} min/Aufg.</span>
+        </span>
+      )}
       <span className="auswahl" role="group" aria-label="Prüfungsblatt">
         {(["seiten", "scrollen"] as const).map((a) => (
           <button key={a} type="button" aria-pressed={blattArt === a} onClick={() => void zeigeBlatt(a)}>
@@ -161,7 +194,7 @@ export function PruefKopf() {
         }}>
         Hilfsmittel
       </button>
-      <button type="button" className="primaer" disabled={ab} onClick={() => setzeStand("abgegeben")}>
+      <button type="button" className="primaer" disabled={ab} onClick={() => (setLaeuft(false), setzeStand("abgegeben"))}>
         Abgeben
       </button>
     </span>
