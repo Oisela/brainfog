@@ -71,8 +71,8 @@ export interface LektionModell {
 }
 
 /**
- * The choice of model and thinking level for one lesson (0.8.22, MW1): starts on the preparation
- * default of the gear and changes nothing there, the pick goes only with this lesson's Los.
+ * The choice of model and thinking level for one lesson or exercise (0.8.22, MW1; UI2017):
+ * presets from the shared preparation default and persists changes back to it.
  */
 export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: LektionModell | null; onWahl: (w: LektionModell) => void; was?: "Lektion" | "Übung" }) {
   const [wahl, setWahl] = useState<FreiWahl | null>(null);
@@ -83,7 +83,9 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
       (w) => {
         if (aus) return;
         setWahl(w);
-        if (!wert && w?.vorbereiten) onWahl({ verbindung: w.vorbereiten.verbindung, modell: w.vorbereiten.modell, aufwand: w.vorbereiten_aufwand });
+        if (!wert && w?.vorbereiten) {
+          onWahl({ verbindung: w.vorbereiten.verbindung, modell: w.vorbereiten.modell, aufwand: w.vorbereiten_aufwand });
+        }
       },
       (e) => aus || setFehler(String(e)),
     );
@@ -94,7 +96,14 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
   if (!wahl?.modelle) return fehler ? <p className="klein gedaempft" role="alert">{fehler}</p> : null;
   const modell = (wert && wahl.modelle.find((m) => m.verbindung === wert.verbindung && m.modell === wert.modell)) ?? null;
   const aufwand = wert?.aufwand ?? wahl.vorbereiten_aufwand;
-  const hilfe = `Gilt nur für diese ${was}. Denkstufe: stärker = gründlicher, langsamer.`;
+  const hilfe = "Wird als Standard für die Vorbereitung gemerkt. Denkstufe: stärker = gründlicher, langsamer.";
+  const waehle = (m: FreiModell, a: string) => {
+    onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand: a });
+    void modellwahlApi.setzeVorbereiten(m, a).then(
+      () => setFehler(null),
+      (e) => setFehler(String(e)),
+    );
+  };
   return (
     <>
       <legend>
@@ -107,16 +116,21 @@ export function LektionModellwahl({ wert, onWahl, was = "Lektion" }: { wert: Lek
         <ModellListe
           wahl={wahl}
           wert={modell}
-          onWahl={(m) => m && onWahl({ verbindung: m.verbindung, modell: m.modell, aufwand })}
+          onWahl={(m) => m && waehle(m, aufwand)}
           name={`Modell für diese ${was}`}
         />
         <Stufen
           wahl={wahl}
           wert={aufwand}
-          onWahl={modell ? (a) => onWahl({ verbindung: modell.verbindung, modell: modell.modell, aufwand: a }) : null}
+          onWahl={modell ? (a) => waehle(modell, a) : null}
           name={`Denkstufe für diese ${was}`}
         />
       </div>
+      {fehler && (
+        <p className="klein gedaempft" role="alert">
+          {fehler}
+        </p>
+      )}
     </>
   );
 }

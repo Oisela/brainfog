@@ -95,12 +95,12 @@ pub fn git_command() -> Command {
 /// console window for every console program it starts (git, claude, rclone …).
 pub fn ohne_konsole(cmd: &mut Command) -> &mut Command {
     #[cfg(target_os = "linux")]
-    if let (Some(appdir), Some(pfade)) = (
-        std::env::var_os("APPDIR"),
-        std::env::var_os("LD_LIBRARY_PATH"),
-    ) {
-        host_bibliotheken(cmd, Path::new(&appdir), &pfade);
-    }
+    host_bibliotheken(
+        cmd,
+        std::env::var_os("APPDIR").as_deref().map(Path::new),
+        std::env::var_os("LD_LIBRARY_PATH").as_deref(),
+        std::env::var_os("LD_PRELOAD").as_deref(),
+    );
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -110,22 +110,74 @@ pub fn ohne_konsole(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-// Host programs need their own ABI even when started from the mounted AppImage.
+// Host programs need their own ABI even when started from a mounted AppImage or after an
+// updater restart (where APPDIR may be missing or point to a different `/tmp/.mount_*`).
 #[cfg(target_os = "linux")]
-fn host_bibliotheken(cmd: &mut Command, appdir: &Path, pfade: &std::ffi::OsStr) {
-    if !appdir.is_absolute() {
-        return;
+fn ist_appimage_pfad(pfad: &Path, appdir: Option<&Path>) -> bool {
+    if appdir.is_some_and(|a| a.is_absolute() && pfad.starts_with(a)) {
+        return true;
     }
-    let host: Vec<_> = std::env::split_paths(pfade)
-        .filter(|p| !p.starts_with(appdir))
-        .collect();
-    if host.is_empty() {
-        cmd.env_remove("LD_LIBRARY_PATH");
-    } else {
-        cmd.env(
-            "LD_LIBRARY_PATH",
-            std::env::join_paths(host).expect("split Linux library paths"),
-        );
+    let mut c = pfad.components();
+    matches!(
+        (c.next(), c.next(), c.next()),
+        (
+            Some(std::path::Component::RootDir),
+            Some(std::path::Component::Normal(tmp)),
+            Some(std::path::Component::Normal(mount)),
+        ) if tmp == "tmp" && mount.as_encoded_bytes().starts_with(b".mount_")
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn host_bibliotheken(
+    cmd: &mut Command,
+    appdir: Option<&Path>,
+    ld_library_path: Option<&std::ffi::OsStr>,
+    ld_preload: Option<&std::ffi::OsStr>,
+) {
+    if let Some(pfade) = ld_library_path {
+        let alle: Vec<_> = std::env::split_paths(pfade).collect();
+        if alle.iter().any(|p| ist_appimage_pfad(p, appdir)) {
+            let host: Vec<_> = alle
+                .into_iter()
+                .filter(|p| !p.as_os_str().is_empty() && !ist_appimage_pfad(p, appdir))
+                .collect();
+            if host.is_empty() {
+                cmd.env_remove("LD_LIBRARY_PATH");
+            } else {
+                cmd.env(
+                    "LD_LIBRARY_PATH",
+                    std::env::join_paths(host).expect("split Linux library paths"),
+                );
+            }
+        }
+    }
+    if let Some(preload) = ld_preload {
+        use std::os::unix::ffi::OsStrExt;
+        // ld.so(8) separates LD_PRELOAD entries by colons or ASCII whitespace.
+        let teile: Vec<_> = preload
+            .as_bytes()
+            .split(|b| *b == b':' || b.is_ascii_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(std::ffi::OsStr::from_bytes)
+            .collect();
+        if teile
+            .iter()
+            .any(|p| ist_appimage_pfad(Path::new(p), appdir))
+        {
+            let host: Vec<_> = teile
+                .into_iter()
+                .filter(|p| !ist_appimage_pfad(Path::new(p), appdir))
+                .collect();
+            if host.is_empty() {
+                cmd.env_remove("LD_PRELOAD");
+            } else {
+                cmd.env(
+                    "LD_PRELOAD",
+                    std::env::join_paths(host).expect("split Linux preload paths"),
+                );
+            }
+        }
     }
 }
 
@@ -1944,6 +1996,102 @@ mod serialize_tests {
         assert_eq!(
             json(&conflicts),
             serde_json::json!({"art": "conflicts", "konflikte": [{"path": "a.md"}]})
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_bibliotheken_filters_appimage_paths_and_preload() {
+        use std::ffi::OsStr;
+
+        let env_of = |appdir: Option<&str>, lib: Option<&str>, preload: Option<&str>| {
+            let mut cmd = Command::new("true");
+            host_bibliotheken(
+                &mut cmd,
+                appdir.map(Path::new),
+                lib.map(OsStr::new),
+                preload.map(OsStr::new),
+            );
+            let mut lib_out = None;
+            let mut preload_out = None;
+            for (k, v) in cmd.get_envs() {
+                if k == "LD_LIBRARY_PATH" {
+                    lib_out = Some(v.map(|s| s.to_string_lossy().into_owned()));
+                } else if k == "LD_PRELOAD" {
+                    preload_out = Some(v.map(|s| s.to_string_lossy().into_owned()));
+                }
+            }
+            (lib_out, preload_out)
+        };
+
+        // APPDIR with and without trailing slash, plus trailing slash and colon in LD_LIBRARY_PATH.
+        assert_eq!(
+            env_of(
+                Some("/tmp/.mount_brainfjjcdbA"),
+                Some("/tmp/.mount_brainfjjcdbA/usr/lib/:"),
+                None,
+            ),
+            (Some(None), None),
+        );
+        assert_eq!(
+            env_of(
+                Some("/tmp/.mount_brainfjjcdbA/"),
+                Some("/tmp/.mount_brainfjjcdbA/usr/lib/:/opt/lib:"),
+                None,
+            ),
+            (Some(Some("/opt/lib".into())), None),
+        );
+
+        // Missing APPDIR or different APPDIR after updater restart still drops `/tmp/.mount_*`.
+        assert_eq!(
+            env_of(
+                None,
+                Some("/tmp/.mount_brainfjjcdbA/usr/lib:/opt/lib"),
+                None,
+            ),
+            (Some(Some("/opt/lib".into())), None),
+        );
+        assert_eq!(
+            env_of(
+                Some("/tmp/.mount_brainfNEW"),
+                Some("/tmp/.mount_brainfNEW/usr/lib:/tmp/.mount_brainfOLD/usr/lib"),
+                None,
+            ),
+            (Some(None), None),
+        );
+
+        // Non-`/tmp/.mount_*` APPDIR (e.g. extracted AppImage) uses component-wise prefix match.
+        assert_eq!(
+            env_of(
+                Some("/opt/app"),
+                Some("/opt/app/usr/lib:/opt/app2/lib:/opt/app/"),
+                None,
+            ),
+            (Some(Some("/opt/app2/lib".into())), None),
+        );
+
+        // Outside an AppImage, host LD_LIBRARY_PATH and LD_PRELOAD are left untouched.
+        assert_eq!(
+            env_of(None, Some("/opt/lib"), Some("/usr/lib/libhost.so")),
+            (None, None),
+        );
+
+        // LD_PRELOAD entries inside APPDIR or `/tmp/.mount_*` are removed, host entries kept.
+        assert_eq!(
+            env_of(
+                Some("/tmp/.mount_brainfNEW"),
+                None,
+                Some("/tmp/.mount_brainfOLD/usr/lib/libhook.so /usr/lib/libhost.so"),
+            ),
+            (None, Some(Some("/usr/lib/libhost.so".into()))),
+        );
+        assert_eq!(
+            env_of(
+                None,
+                None,
+                Some("/tmp/.mount_brainfjjcdbA/usr/lib/libhook.so"),
+            ),
+            (None, Some(None)),
         );
     }
 }

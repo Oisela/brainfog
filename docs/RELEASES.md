@@ -23,6 +23,52 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.41 (16. Dezember 2026)
+
+Schnellerer Start leerer Whiteboards, Mathematik-Engine für Schritt-für-Schritt-Umformungen, automatischer Aufgabenwechsel im Tutor, geschützte offene Tutor-Fragen sowie vollständiger Kontext im Feedback-Schnappschuss (Linux und Windows, `#515`, `#518`–`#521`).
+
+### Neu
+- **Mathematik-Engine für Umformungen A→B (`#518`):** Der Tutor nutzt bei Verständnis-Nachfragen zu Rechenschritten gezielt die Mathematik-Engine (`rechnen`), um jeden Zwischenschritt sauber zu prüfen und zu zeigen.
+- **Vollständiger Kontext im Feedback-Schnappschuss (`#521`):** Feedback-Meldungen enthalten jetzt auch die letzten drei eigenen Eingaben (getippt und gesprochen) neben den Tutor-Antworten.
+
+### Behoben
+- **Leeres Whiteboard startet sofort (`#515`):** Beim Anlegen/Umbenennen eines Whiteboards wird nur noch der Whiteboard-Ordner geprüft statt des gesamten Datei-Vaults.
+- **Automatischer Aufgabenwechsel im Tutor (`#519`):** Wenn der Tutor im Gespräch zur Aufgabe wechselt, springt die Ansicht automatisch mit — ohne beim Neustart alte Anfragen erneut zu öffnen.
+- **Tutor verrät offene eigene Fragen nicht mehr (`#520`):** Bei Verständnis-Nachfragen erklärt der Tutor nur den gefragten Schritt, ohne die Antwort auf seine eigene noch offene Frage vorwegzunehmen.
+
+## v0.8.40 (16. Dezember 2026)
+
+Echo-Schutz im Gemini-Live-Sprachmodus und Tutor-Antworten ohne leere Füllfloskeln (Linux und Windows, `#514`, `#516`).
+
+### Behoben
+- **Gemini Live Echo-Schutz (`#516`):** Im Gemini-Live-Sprachmodus filtert die App jetzt die eigenen Worte des Tutors analog zur Kette heraus, sodass Rückkopplung über Lautsprecher keinen falschen Zug startet und das Whiteboard nicht anhält.
+- **Keine „Ja, stimmt“-Füllfloskeln mehr (`#514`):** Der Tutor verzichtet am Antwortanfang auf leere Bestätigungsfloskeln und steigt direkt inhaltlich ein.
+
+## v0.8.39 (15. Dezember 2026)
+
+Sauberes Fortsetzen von Lektionen mit Kapitelwahl nach Pausen, einheitliche PDF-Ansicht samt sanftem Touchpad-Pinch-Zoom und erweitertem Lektion-Dialog sowie Korrekturen am „Ansatz sagen“-Knopf und am Applet-Watchdog (Linux und Windows, `#506`, `#507`, `#509`–`#512`).
+
+### Neu
+- **Lektion nach Pause/nächstem Tag sauber fortsetzen (`#512`):** Exakter Kachel-/Kapitelstand bleibt erhalten, erledigte Kapitel werden nicht mehr im Schnellvorlauf wiederholt, und beim Wiedereinstieg lässt sich gezielt ein Kapitel wählen.
+- **Touchpad-Pinch-Zoom im PDF-Betrachter (`#511`):** Sanfter Trackpad-Zoom (`Strg`/`Cmd` + Mausrad / Zwei-Finger-Zoom) im einheitlichen PDF-Betrachter.
+- **Einheitliche PDF-Ansicht & Lektion-Dialog (`#506`, `#507`):** PDF-Ansicht im Brain-Fog-Design, vergrößerbare Seitenvorschau und gemerktes Vorbereitungsmodell im Lektion-Dialog.
+
+### Behoben
+- **Knopf „Ansatz sagen“ repariert (`#509`):** Öffnet bei Bedarf die Tutor-Leiste und fokussiert zuverlässig das Eingabefeld.
+- **Applet-Watchdog ohne Fehlalarme (`#510`):** Aktive und gedrosselte Kacheln werden nicht mehr fälschlich als „rechnet zu lange“ angehalten.
+
+## v0.8.38 (15. Dezember 2026)
+
+Gehirnbild-Prioritäten mit Verwechslungs-Warnung und Live-Gedächtnis, automatischer Feedback-Kontext-Schnappschuss, Marke-Knopf und echte Tutor-Spur im Sprach-Feedback sowie zentrierter Original-PDF-Ausschnitt im Übungsblatt (Linux und Windows, `#500`–`#502`, `#504`).
+
+### Neu
+- **Gehirnbild-Prioritäten, Verwechslungen & Live-Schicht-2 (`#500`):** Feste Prioritäts-Slot-Budgets (`P0`–`P6`) mit Einbahn-Überlauf nach unten und kompakter Sitzt-Titelliste im Gehirnbild, Kontrast-Warnungen bei verwechselbaren Themen, geschichtetes Gedächtnis mit Zeichen-Deckel und Deduplizierung in allen Live-Tutor-Wegen sowie G1-Kernschutz beim Speichern neuer Lernregeln.
+- **Feedback-Ringpuffer & Kontext-Schnappschuss (`#502`):** Immer-an In-Memory-Ringpuffer für die letzten 15 Klicks/Ortswechsel (ohne getippten Lerninhalt) und 10 App-/Konsolen-/Tauri-Fehler; beim Abschicken von Feedback wird automatisch ein bereinigter `## Kontext`-Schnappschuss (<= 2,5 KB) aus aktuellem Bühnenzustand, Tutor-Nachrichten und Tool-Calls angehängt.
+- **Marke-Knopf & echte Tutor-Spur im Sprach-Feedback (`#504`):** Leichter Marke-Knopf (samt Hotkey `Alt+Umschalt+M`, ignoriert Textfelder) setzt `[mm:ss] MARKE` mit kompaktem App-Zustand ohne Extra-Screenshot in `## Spur`; echte Tutor-Antworten, Tool-Calls und gesprochene Whiteboard-Sätze werden bereinigt live in der Spur mitgeschrieben.
+
+### Behoben
+- **Übungsblatt Original-PDF-Ausschnitt (`#501`):** Original-PDF-Ausschnitt im Übungsblatt wird horizontal zentriert.
+
 ## v0.8.37 (15. Dezember 2026)
 
 Feynman-Erkläraufgabe vor Kachel 1, optionaler Feedback-Screenshot-Sync, 90-%-Zielquote für Muss-Themen sowie Korrekturen an Tutor-Tafel, Lektions-Layout, Tutor-Werkstatt, Erklär-Kacheln und Index-Sperre (Linux und Windows, `#491`–`#498`).

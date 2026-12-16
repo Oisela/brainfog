@@ -4,14 +4,13 @@
 use std::path::Path;
 
 use lern_core::dateien::{
-    self, Abgleich, Datei, DateiVault, Eingerichtet, Einlesen, OrdnerSchalter, Schalter, Vorschlag,
+    self, Abgleich, AbgleichFehler, Datei, DateiVault, Eingerichtet, Einlesen, OrdnerSchalter,
+    Schalter, Vorschlag,
 };
 use lern_core::einordnen;
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::Tutor;
 use lern_core::{Id, Vault};
-use lern_ki_http::{
-    einordnen_vorschlagen, Client, Eingeordnet, Konfig, EINORDNEN_MAX_TOKENS, OHNE_KEY,
-};
+use lern_ki_http::{einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
@@ -314,6 +313,23 @@ pub async fn dateien_abgleichen(
     Ok(a)
 }
 
+/// Downloads one missing ("kommt noch") file from Google Drive via `rclone copy`; Google Docs
+/// (`.gdoc`/`.gsheet`/`.gslides`) are exported as a sibling `.pdf`. Returns the downloaded file's ID.
+#[tauri::command]
+pub async fn dateien_herunterladen(
+    app: tauri::AppHandle,
+    vault: Id,
+    datei: Id,
+) -> Result<Id, AbgleichFehler> {
+    let h = app.clone();
+    crate::tutor::blockierend(move || {
+        let v = aktueller_vault(&h.state::<AppState>())?;
+        Ok(dateien::datei_herunterladen(&v, vault, datei))
+    })
+    .await
+    .map_err(|e| dateien::fehler_einordnen("drive", &e))?
+}
+
 #[tauri::command]
 pub async fn dateien_vorschlaege(
     state: State<'_, AppState>,
@@ -537,8 +553,9 @@ pub async fn dateien_schalter(
 }
 
 /// "Ordner einordnen lassen": one call for one folder, only on a click, on the connection of the
-/// guided tutor (subscription or API) with its fast model. Shares the tutor's slot, so two folders
-/// never run at once. Returns proposals only; each file is filed by `dateien_einordnen_bestaetigen`.
+/// guided tutor's configured provider with its fast model (falling back to normal). Shares the
+/// tutor's slot, so two folders never run at once. Returns proposals only; each file is filed by
+/// `dateien_einordnen_bestaetigen`.
 #[tauri::command]
 pub async fn dateien_einordnen_vorschlagen(
     app: tauri::AppHandle,
@@ -551,37 +568,21 @@ pub async fn dateien_einordnen_vorschlagen(
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = einordnen::auftrag(&gedaechtnis, vault, &ordner).map_err(|e| e.to_string())?;
     let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = v.modelle.schnell.clone();
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = crate::sicherung::daten_ordner(&app)?;
-        let motor = crate::abo_motor::AboTransport::neu(
-            &modell,
-            "low",
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        return einordnen_vorschlagen(&motor, &gedaechtnis, &auftrag)
-            .await
-            .map_err(|e| e.to_string());
-    }
-    if v.art == ART_ABO {
-        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
-    }
-    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-    let konfig = Konfig {
-        modell,
-        max_tokens: EINORDNEN_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
-    drop(key);
-    einordnen_vorschlagen(&client, &gedaechtnis, &auftrag)
+    let modell = einordnen_modell(&v);
+    let motor =
+        verbindungen::motor_fuer(&app, &tutor, &v, modell, "low", EINORDNEN_MAX_TOKENS, false)
+            .await?;
+    einordnen_vorschlagen(&motor, &gedaechtnis, &auftrag)
         .await
         .map_err(|e| e.to_string())
+}
+
+fn einordnen_modell(v: &lern_core::verbindungen::Verbindung) -> String {
+    if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    }
 }
 
 /// The user's yes to one proposal of Claude; `geaendert` if they changed it first.
@@ -623,7 +624,27 @@ pub async fn dateien_rueckverweise(
 mod tests {
     use super::*;
     use crate::open_vault;
+    use lern_core::verbindungen::{Modelle, Verbindung, ART_GOOGLE_API};
     use lern_core::Vault;
+
+    #[test]
+    fn einordnen_modell_faellt_auf_normal_zurueck_wenn_schnell_leer() {
+        let mut v = Verbindung {
+            id: "g".into(),
+            name: "Gemini".into(),
+            art: ART_GOOGLE_API.into(),
+            schluessel: None,
+            modelle: Modelle {
+                normal: "gemini-3.5-pro".into(),
+                schnell: "   ".into(),
+                rest: Default::default(),
+            },
+            rest: Default::default(),
+        };
+        assert_eq!(einordnen_modell(&v), "gemini-3.5-pro");
+        v.modelle.schnell = "gemini-3.5-flash".into();
+        assert_eq!(einordnen_modell(&v), "gemini-3.5-flash");
+    }
 
     #[test]
     fn pruefe_drive_befehl_allows_only_safe_sync_commands() {

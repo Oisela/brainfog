@@ -26,5 +26,55 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
       expect(stilVon(ebene).overflow).toBe("hidden");
       expect(stilVon(ebene).maxWidth).toBe("100%");
     }
+    // Canvas scales smoothly with the page box during pinch/zoom, overriding inline pixel width.
+    const canvas = document.querySelector<HTMLCanvasElement>(".pdf-blatt > canvas")!;
+    canvas.style.width = "600px";
+    expect(getComputedStyle(canvas).width).toBe("100%");
+    expect(getComputedStyle(canvas).height).toBe("auto");
+  });
+
+  it("applies the unified Brainfog PDF bar style in Tafel/Bühne, Explorer, Tutor and standalone (#2056)", () => {
+    const tokens = readFileSync("src/design/tokens.css", "utf8");
+    const base = readFileSync("src/design/base.css", "utf8");
+    const probe = readFileSync("src/ansichten/probepruefung.css", "utf8");
+    const buehne = readFileSync("src/buehne/buehne.css", "utf8");
+    const explorer = readFileSync("src/explorer/explorer.css", "utf8");
+    const tutor = readFileSync("src/tutor/tutor-seite.css", "utf8");
+    const pdfFensterTsx = readFileSync("src/ansichten/PdfFenster.tsx", "utf8");
+
+    // PdfFenster imports its own stylesheet so Tafel/Bühne and all other callers get the same look.
+    expect(pdfFensterTsx).toMatch(/import\s+["']\.\/probepruefung\.css["'];/);
+    // No duplicated .pdf-leiste overrides in explorer.css or tutor-seite.css.
+    expect(explorer).not.toContain(".pdf-leiste");
+    expect(tutor).not.toContain(".pdf-leiste");
+
+    const stil = document.createElement("style");
+    stil.textContent = [tokens, base, probe, buehne].join("\n");
+    document.head.appendChild(stil);
+    document.body.innerHTML = `
+      <div class="buehne"><div class="applet-buehne-flaeche">
+        <section class="pdf-fenster">
+          <div class="pdf-leiste">
+            <button type="button" aria-label="Vorherige Seite">‹</button>
+            <button type="button" aria-label="Textmarker" aria-pressed="true"></button>
+            <span class="pdf-zoom"><button type="button">100 %</button></span>
+          </div>
+          <div class="pdf-flaeche"></div>
+        </section>
+      </div></div>`;
+
+    const root = getComputedStyle(document.documentElement);
+    const leiste = getComputedStyle(document.querySelector(".pdf-leiste")!);
+    const knopf = getComputedStyle(document.querySelector('.pdf-leiste button[aria-label="Vorherige Seite"]')!);
+    const aktiv = getComputedStyle(document.querySelector('.pdf-leiste button[aria-pressed="true"]')!);
+    const zoom = getComputedStyle(document.querySelector(".pdf-leiste .pdf-zoom")!);
+    const fenster = getComputedStyle(document.querySelector(".applet-buehne-flaeche > .pdf-fenster")!);
+
+    expect(leiste.backgroundColor).toBe(root.getPropertyValue("--faint").trim());
+    expect(knopf.borderColor).toBe("transparent");
+    expect(aktiv.backgroundColor).toBe(root.getPropertyValue("--accent-soft").trim());
+    expect(aktiv.boxShadow).toBe("none");
+    expect(zoom.order).toBe("1");
+    expect(fenster.minHeight).toMatch(/^0(px)?$/);
   });
 });

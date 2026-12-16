@@ -38,7 +38,7 @@ import { liveModus } from "../../sprache/live";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
-import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
+import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorFokus, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
 import { befehlText, KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
@@ -268,6 +268,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [eingabe, setEingabe] = useState("");
   const [wahl, setWahl] = useState(0);
   const [hinweis, setHinweis] = useState<string | null>(null);
+  const [feldImpuls, setFeldImpuls] = useState(false);
   const [karteAuf, setKarteAuf] = useState(false);
   const [gross, setGross] = useState(false);
   const [zahnradAuf, setZahnradAuf] = useState(false);
@@ -391,6 +392,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const verlaufListe = useRef<HTMLOListElement>(null);
   const antwortTimer = useRef<number | undefined>(undefined);
   const weiterTimer = useRef<number | undefined>(undefined);
+  const impulsTimer = useRef<number | undefined>(undefined);
   // What "Frage dazu" put into the field, and the ID that goes with it unseen (finding 6).
   const vorlage = useRef<{ text: string; kennung: string } | null>(null);
   const listeId = useId();
@@ -548,6 +550,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     () => () => {
       window.clearTimeout(antwortTimer.current);
       window.clearTimeout(weiterTimer.current);
+      window.clearTimeout(impulsTimer.current);
     },
     [],
   );
@@ -562,8 +565,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();
@@ -595,9 +598,38 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       // The question follows what was put in ("Frage dazu" on the board).
       feld.current?.setSelectionRange(text.length, text.length);
     });
+    const ohneFokus = hoereTutorFokus((opts) => {
+      if (ref.current.dateienSpalteZu) {
+        flushSync(() => ref.current.klappeSpalte(false));
+      }
+      const el = feld.current;
+      if (!el) return false;
+      el.scrollIntoView?.({ block: "nearest" });
+      el.focus();
+      window.clearTimeout(impulsTimer.current);
+      setFeldImpuls(true);
+      impulsTimer.current = window.setTimeout(() => setFeldImpuls(false), 1200);
+      const text = liveModus.zustand().an
+        ? uebersetze(
+            ref.current.sprache,
+            "Live-Modus aktiv – sprich deinen Ansatz ein oder schreib hier …",
+            "Live mode active — speak your approach or type here …",
+          )
+        : opts?.hinweis;
+      if (text) {
+        window.clearTimeout(antwortTimer.current);
+        setHinweis(text);
+        antwortTimer.current = window.setTimeout(
+          () => setHinweis((jetzt) => (jetzt === text ? null : jetzt)),
+          4000,
+        );
+      }
+      return true;
+    });
     return () => {
       ohneAnfragen();
       ohneVorlagen();
+      ohneFokus();
     };
   }, [belegt]);
 
@@ -1099,7 +1131,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               void schicke();
             }}
           >
-            <div className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}`}>
+            <div
+              className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}${feldImpuls ? " hans-feld-impuls" : ""}`}
+              data-impuls={feldImpuls ? "1" : undefined}
+            >
               <BlattKnopf steuerung={freiSteuerung} aus={!bereit || freiSteuerung.laeuft()} />
               {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
               <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={(text) => void schicke(text)} />

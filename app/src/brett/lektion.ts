@@ -808,7 +808,18 @@ export const abspiel = {
 export async function ladeAbspiel(brett: string, abschnitte: string, geplant: number, bis?: number | null): Promise<boolean> {
   const [alle, stand] = await Promise.all([lektionApi.abschnitte(abschnitte), lektionApi.vorbereitung(abschnitte, geplant)]);
   const bereit = alle.filter((a) => (bis == null || a.punkt < bis) && stand.abschnitte.some((s) => s.punkt === a.punkt && s.spielbar));
-  if (bereit.length) abspiel.beginne(brett, bereit);
+  if (bereit.length) {
+    abspiel.beginne(brett, bereit);
+    // SL2239 (#2239): after a restart / next day, restore the current step & tile from the core plan
+    // so playback never loses its exact position or rewinds to completed chapters.
+    const st = plan.stand(brett);
+    const aktIdx = st && !st.fertig ? st.schritte.findIndex((s) => s.stand === "aktuell") : -1;
+    const a = abspiele.get(brett);
+    if (a && aktIdx >= 0) {
+      const ab = bereit.find((x) => x.punkt === aktIdx);
+      Object.assign(a, { punkt: aktIdx, tafel: ab?.tafel ?? null, zeile: ab?.drehbuch.length ?? 0 });
+    }
+  }
   return bereit.length > 0;
 }
 

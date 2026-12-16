@@ -4,7 +4,7 @@ import { chat } from "../../brett/chat";
 import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
 import { meldeAppFehler } from "../../feedback/konsole";
-import { merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
+import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
@@ -118,6 +118,8 @@ export class FreiSteuerung {
     const ruf: FreiApi["frage"] = eigenerRuf ?? ((f, k, s) => this.api.frage(f, k, s));
     const frage = eingabe.trim();
     if (!frage || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
+    // Typed and spoken (live transcript via `sendeAnTutor`) both arrive here (#2332).
+    merkeNutzerEingabe(frage);
     // Sent into a running round (0.6, K3): the shell ends that round, the tutor answers and goes on
     // from there by himself. What plays on the whiteboard stands still until he has answered.
     // A block still plays after its round is over, with the Abo for a long time (test finding 4):

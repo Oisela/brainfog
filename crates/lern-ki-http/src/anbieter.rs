@@ -7,8 +7,10 @@
 
 use std::future::Future;
 
-use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Zug};
-use lern_core::ki::{self, Aufruf, OhneLektion, Verbrauch};
+use lern_core::dialog::{
+    Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef, Zug,
+};
+use lern_core::ki::{self, Aufruf, OhneLektion, TutorKern, Verbrauch};
 use lern_core::{Id, Vault};
 use serde_json::{json, Value};
 
@@ -98,9 +100,25 @@ fn stop_aus(s: &StopGrund) -> Stop {
     }
 }
 
+/// Converts Messages-API-shaped tool definitions (`[{name, description, input_schema}]`) into
+/// provider-agnostic [`WerkzeugDef`] entries for [`Bitte`].
+pub(crate) fn werkzeuge_aus(v: Option<Value>) -> Vec<WerkzeugDef> {
+    v.and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|w| {
+            Some(WerkzeugDef {
+                name: w["name"].as_str()?.to_string(),
+                beschreibung: w["description"].as_str().unwrap_or_default().to_string(),
+                schema: w["input_schema"].clone(),
+            })
+        })
+        .collect()
+}
+
 /// Every `tool_use` of the answer, in order; the raw blocks go back unchanged with the next call.
 pub fn zug_aus(a: Antwort) -> Zug {
-    let aufrufe = a
+    let mut aufrufe: Vec<WerkzeugAufruf> = a
         .inhalt
         .iter()
         .filter(|b| b["type"] == "tool_use")
@@ -110,6 +128,15 @@ pub fn zug_aus(a: Antwort) -> Zug {
             eingabe: b["input"].clone(),
         })
         .collect();
+    if aufrufe.is_empty() {
+        if let Some(w) = a.werkzeug {
+            aufrufe.push(WerkzeugAufruf {
+                id: w.id,
+                name: w.name,
+                eingabe: w.eingabe,
+            });
+        }
+    }
     Zug {
         modell: a.modell,
         text: a.text,
@@ -220,6 +247,35 @@ pub(crate) async fn bezahlt_mit_praefix<A: Anbieter>(
     text: &mut (dyn FnMut(&str) + Send),
     warnungen: &mut Vec<String>,
 ) -> Result<(Zug, f64), TutorFehler> {
+    bezahlt_mit_kern(
+        anbieter,
+        vault,
+        &mut OhneLektion::default(),
+        zweck,
+        version,
+        sitzung,
+        bitte,
+        warmer_praefix,
+        text,
+        warnungen,
+    )
+    .await
+}
+
+/// Like [`bezahlt_mit_praefix`], also logging the call into `kern` (e.g. a guided session log).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn bezahlt_mit_kern<A: Anbieter, K: TutorKern>(
+    anbieter: &A,
+    vault: &Vault,
+    kern: &mut K,
+    zweck: &str,
+    version: u32,
+    sitzung: Option<Id>,
+    bitte: &Bitte,
+    warmer_praefix: u64,
+    text: &mut (dyn FnMut(&str) + Send),
+    warnungen: &mut Vec<String>,
+) -> Result<(Zug, f64), TutorFehler> {
     if !anbieter.kostet() {
         return Ok((anbieter.sende_bitte(bitte, text).await?, 0.0));
     }
@@ -268,13 +324,7 @@ pub(crate) async fn bezahlt_mit_praefix<A: Anbieter>(
         (m.clone(), z.verbrauch)
     });
     let kosten = abrechnen(
-        vault,
-        &mut OhneLektion::default(),
-        &modell,
-        reserviert,
-        gemeldet,
-        &aufruf,
-        warnungen,
+        vault, kern, &modell, reserviert, gemeldet, &aufruf, warnungen,
     );
     Ok((ergebnis?, kosten))
 }

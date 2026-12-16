@@ -17,6 +17,9 @@ import {
   leseSpur,
   leseTutorAufrufe,
   leseTutorNachrichten,
+  beobachteTutor,
+  leseNutzerEingaben,
+  merkeNutzerEingabe,
   merkeSpur,
   merkeTutorAufruf,
   merkeTutorNachricht,
@@ -249,6 +252,35 @@ describe("## Kontext-Schnappschuss", () => {
     expect(abschnitt.endsWith("…\n")).toBe(true);
     // Must not contain replacement character from broken UTF-8/surrogate slicing.
     expect(abschnitt).not.toContain("\uFFFD");
+  });
+
+  it("keeps both sides of a tutor exchange, typed and spoken, sanitized in ## Kontext and live in ## Spur (#2332)", () => {
+    const live: string[] = [];
+    const ohne = beobachteTutor((z) => live.push(z));
+    merkeNutzerEingabe("Alte Frage, die rausfällt");
+    merkeNutzerEingabe("Warum ist das Maximum bei alice@example.org\n so breit?");
+    merkeNutzerEingabe("gesprochen: zeig mir /home/alice/geheim/skript.pdf");
+    merkeNutzerEingabe("   ");
+    merkeTutorNachricht("Weil der Spalt schmal ist.");
+    merkeNutzerEingabe(`Und mit sk-ant-1234567890 ${"x".repeat(300)}`);
+    ohne();
+
+    expect(leseNutzerEingaben()).toHaveLength(3);
+    const abschnitt = baueKontextAbschnitt({ zustand: musterZustand });
+    const ich = abschnitt.split("\n").find((z) => z.startsWith("- Ich: "));
+    expect(ich).toBeDefined();
+    expect(ich).not.toContain("Alte Frage");
+    expect(ich).toContain("Warum ist das Maximum bei [E-Mail] so breit?");
+    expect(ich).toContain("gesprochen: zeig mir");
+    expect(ich).toContain("[Schlüssel]");
+    expect(ich).toContain("…");
+    expect(abschnitt).toContain("- Tutor: Weil der Spalt schmal ist.");
+    expect(abschnitt).not.toContain("alice");
+    expect(abschnitt).not.toContain("sk-ant-");
+
+    expect(live.map((z) => z.slice(0, 5))).toEqual(["Ich: ", "Ich: ", "Ich: ", "Tutor", "Ich: "]);
+    expect(live.join("\n")).not.toContain("alice");
+    expect(live.join("\n")).not.toContain("sk-ant-");
   });
 
   it("appends ## Kontext via mitKontext without altering empty input", () => {

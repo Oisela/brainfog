@@ -55,9 +55,9 @@ mod kette;
 pub use jetzt::{jetzt, FachJetzt, JetztSchritt};
 pub use karte::{karte, KlickKarte};
 pub use kette::{
-    aufgaben_wiederholen, kette, kette_auftrag, kette_beurteilt, kette_bewerten, kette_urteil,
-    AlteAufgabe, KartenKette, KartenKettenStand, KettenBeurteilt, KettenGlied, KettenSchritt,
-    KettenVariante,
+    aufgaben_wiederholen, kette, kette_auftrag, kette_auftrag_gemischt, kette_beurteilt,
+    kette_bewerten, kette_gemischt, kette_urteil, AlteAufgabe, KartenKette, KartenKettenStand,
+    KettenBeurteilt, KettenGlied, KettenSchritt, KettenVariante,
 };
 
 /// Below this mean value something counts as weak. "Gut" with the explanation on screen is 0.7,

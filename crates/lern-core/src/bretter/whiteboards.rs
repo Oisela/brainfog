@@ -98,13 +98,11 @@ fn ablegen(vault: &Vault, kopf: &BrettKopf) -> Result<Option<Id>> {
         return Ok(None);
     };
     let ordner = format!("{cortex}/{WHITEBOARDS}");
-    dateien::einlesen(vault, vid)?;
-    let alle = dateien::dateien(vault, vid)?;
-    let alt = alle.iter().find(|d| {
-        d.da && d.pfad.starts_with(&format!("{ordner}/"))
-            && d.pfad.ends_with(ENDUNG)
-            && zeigt_auf(&wurzel.join(&d.pfad), &kopf.id)
-    });
+    dateien::einlesen_im_ordner(vault, vid, &ordner)?;
+    let alle = dateien::dateien_im_ordner(vault, vid, &ordner)?;
+    let alt = alle
+        .iter()
+        .find(|d| d.da && d.pfad.ends_with(ENDUNG) && zeigt_auf(&wurzel.join(&d.pfad), &kopf.id));
     let name = dateiname(&kopf.titel);
     let pfad = (1..)
         .map(|n| match n {
@@ -125,8 +123,8 @@ fn ablegen(vault: &Vault, kopf: &BrettKopf) -> Result<Option<Id>> {
         }
         None => {
             write_atomic(&wurzel.join(&pfad), zeiger_inhalt(&kopf.id).as_bytes())?;
-            dateien::einlesen(vault, vid)?;
-            dateien::dateien(vault, vid)?
+            dateien::einlesen_im_ordner(vault, vid, &ordner)?;
+            dateien::dateien_im_ordner(vault, vid, &ordner)?
                 .into_iter()
                 .find(|d| d.pfad == pfad)
                 .map(|d| d.kennung)
@@ -879,5 +877,86 @@ mod tests {
             .path()
             .join("T3/Whiteboards/Gauß und Coulomb.whiteboard")
             .is_file());
+    }
+
+    #[test]
+    fn creating_an_empty_whiteboard_does_not_scan_the_whole_datei_vault() {
+        let (_d, v) = vault();
+        let (drive, vid) = drive(&v);
+        // Unrelated files outside `Whiteboards/` that have never been scanned.
+        std::fs::create_dir_all(drive.path().join("T3/Skriptum")).unwrap();
+        std::fs::write(drive.path().join("T3/Skriptum/neu.pdf"), "%PDF").unwrap();
+        std::fs::create_dir_all(drive.path().join("AnderesFach")).unwrap();
+        std::fs::write(drive.path().join("AnderesFach/gross.pdf"), "%PDF").unwrap();
+
+        let t = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "T3", t).unwrap();
+        let pfad = "T3/Whiteboards/Whiteboard vom 15. 12. 2026.whiteboard";
+        assert!(zeigt_auf(&drive.path().join(pfad), &kopf.id));
+
+        let bekannt = dateien::dateien(&v, vid).unwrap();
+        let wb = bekannt.iter().find(|d| d.pfad == pfad).unwrap();
+        assert_eq!(wb.art.as_deref(), Some("whiteboard"));
+        assert_eq!(wb.cortex.as_deref(), Some("T3"));
+        // Neither unrelated file was ingested, proving no full-vault scan happened.
+        assert!(!bekannt.iter().any(|d| d.pfad == "T3/Skriptum/neu.pdf"));
+        assert!(!bekannt.iter().any(|d| d.pfad == "AnderesFach/gross.pdf"));
+
+        // Renaming keeps the file ID and also avoids scanning unrelated folders.
+        let t2 = um("2026-12-15T10:05:00+01:00");
+        umbenennen(&v, &kopf.id, "Elektrodynamik", Wer::Ich, t2).unwrap();
+        let bekannt2 = dateien::dateien(&v, vid).unwrap();
+        let wb2 = bekannt2
+            .iter()
+            .find(|d| d.pfad == "T3/Whiteboards/Elektrodynamik.whiteboard")
+            .unwrap();
+        assert_eq!(wb2.kennung, wb.kennung);
+        assert!(!bekannt2.iter().any(|d| d.pfad == "T3/Skriptum/neu.pdf"));
+    }
+
+    #[test]
+    fn renaming_after_manual_pointer_rename_keeps_one_file_and_same_id() {
+        let (_d, v) = vault();
+        let (drive, vid) = drive(&v);
+        std::fs::create_dir_all(drive.path().join("T3/Skriptum")).unwrap();
+        std::fs::write(drive.path().join("T3/Skriptum/neu.pdf"), "%PDF").unwrap();
+
+        let t1 = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "T3", t1).unwrap();
+        let ursprung = "T3/Whiteboards/Whiteboard vom 15. 12. 2026.whiteboard";
+        let vorher = dateien::dateien(&v, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == ursprung)
+            .unwrap();
+
+        // Learner renames the pointer file in the file manager outside the app.
+        let von_hand = drive.path().join("T3/Whiteboards/Mechanik.whiteboard");
+        std::fs::rename(drive.path().join(ursprung), &von_hand).unwrap();
+
+        let t2 = um("2026-12-15T10:05:00+01:00");
+        umbenennen(&v, &kopf.id, "Elektrodynamik", Wer::Ich, t2).unwrap();
+
+        let wb_dateien: Vec<String> = std::fs::read_dir(drive.path().join("T3/Whiteboards"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(ENDUNG))
+            .collect();
+        assert_eq!(wb_dateien, vec!["Elektrodynamik.whiteboard"]);
+
+        let bekannt = dateien::dateien(&v, vid).unwrap();
+        let nachher = bekannt
+            .iter()
+            .find(|d| d.pfad == "T3/Whiteboards/Elektrodynamik.whiteboard")
+            .unwrap();
+        assert_eq!(nachher.kennung, vorher.kennung);
+        assert!(nachher.da);
+        assert!(!bekannt.iter().any(|d| d.pfad == "T3/Skriptum/neu.pdf"));
+
+        let log = super::super::protokoll::lesen(&v, Some(&kopf.id)).unwrap();
+        assert_eq!(
+            log.last().unwrap()["datei"].as_str(),
+            Some(vorher.kennung.to_string().as_str())
+        );
     }
 }

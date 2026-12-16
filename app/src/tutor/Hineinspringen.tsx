@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { alleBlaetter, type Blatt } from "../api";
 import { fristWort } from "../ansichten/blatt-darstellung";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
-import { halteBrett, lektionApi, lektionFenster, plan, planWeiter } from "../brett/lektion";
+import { abKachel, halteBrett, lektionApi, lektionFenster, plan, planWeiter, starteBrett } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { uebungApi } from "../brett/uebung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
@@ -56,6 +56,7 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
 export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null) {
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== id) halteBrett(vorher);
+  if (typeof starteBrett === "function") starteBrett(id);
   const s = await whiteboardOeffnen(id);
   tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
   await freiSteuerung.frisch();
@@ -69,6 +70,22 @@ export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "a
   if (!oeffneStrukturFuerPlan(s.id, s.titel, p, s.cortex ?? null)) {
     strukturBus.schliesse();
   }
+}
+
+/** SL2239 (#2239): opens a lesson board and jumps directly to chapter `nummer` (1-based). */
+async function oeffneBrettAbKapitel(id: string, stand: PlanStand, nummer: number) {
+  await oeffneBrett(id, stand);
+  await abKachel(id, nummer, true);
+  strukturBus.oeffne("lektion", { brettId: id, kapitelIdx: nummer - 1 });
+}
+
+/** Short status line for a lesson row in „Gleich hineinspringen“: exact step if paused, else done/new. */
+function lektionStandKurz(stand: PlanStand, fertig: boolean): string {
+  if (fertig) return "fertig";
+  const schritte = stand.schritte ?? [];
+  const akt = schritte.findIndex((s) => s.stand === "aktuell");
+  if (akt >= 0) return `Schritt ${akt + 1}/${schritte.length}: ${schritte[akt].titel} · weitermachen`;
+  return "weitermachen";
 }
 
 /**
@@ -115,6 +132,7 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
   const [lektionen, setLektionen] = useState<{ w: Whiteboard; fertig: boolean; stand: PlanStand }[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [wartet, setWartet] = useState<string | null>(null);
+  const [kapitelOffen, setKapitelOffen] = useState<string | null>(null);
   const anfrage = useRef<AbortController | null>(null);
   useEffect(() => () => anfrage.current?.abort(), []);
 
@@ -190,17 +208,56 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
               </li>
             ))}
           {art === "lektion" &&
-            lektionen?.map(({ w, fertig, stand }) => (
-              <li key={w.id}>
-                <button type="button" className="lektion-quelle sprung-ziel" disabled={!!wartet} onClick={() => void springe(w.id, () => oeffneBrett(w.id, stand))}>
-                  <span>{w.titel}</span>
-                  <small>
-                    {fertig ? "fertig" : "weitermachen"}
-                    {wartet === w.id && " · öffnet …"}
-                  </small>
-                </button>
-              </li>
-            ))}
+            lektionen?.map(({ w, fertig, stand }) => {
+              const schritte = stand.schritte ?? [];
+              const offen = kapitelOffen === w.id;
+              return (
+                <li key={w.id} className="sprung-eintrag">
+                  <div className="sprung-zeile">
+                    <button type="button" className="lektion-quelle sprung-ziel" disabled={!!wartet} onClick={() => void springe(w.id, () => oeffneBrett(w.id, stand))}>
+                      <span>{w.titel}</span>
+                      <small>
+                        {lektionStandKurz(stand, fertig)}
+                        {wartet === w.id && " · öffnet …"}
+                      </small>
+                    </button>
+                    {schritte.length > 0 && (
+                      <button
+                        type="button"
+                        className="sprung-kapitel-toggle"
+                        data-testid={`sprung-kapitel-toggle-${w.id}`}
+                        aria-expanded={offen}
+                        disabled={!!wartet}
+                        onClick={() => setKapitelOffen(offen ? null : w.id)}
+                      >
+                        {offen ? "Kapitel ausblenden" : "Kapitel wählen"}
+                      </button>
+                    )}
+                  </div>
+                  {offen && schritte.length > 0 && (
+                    <ul className="sprung-kapitel-liste" data-testid={`sprung-kapitel-liste-${w.id}`}>
+                      {schritte.map((s, idx) => {
+                        const zeichen = s.stand === "besucht" ? "✓" : s.stand === "aktuell" ? "●" : "○";
+                        const kapId = `${w.id}:${idx + 1}`;
+                        return (
+                          <li key={idx}>
+                            <button
+                              type="button"
+                              className={`sprung-kapitel-btn ${s.stand}`}
+                              disabled={!!wartet}
+                              onClick={() => void springe(kapId, () => oeffneBrettAbKapitel(w.id, stand, idx + 1))}
+                            >
+                              {zeichen} {idx + 1}. {s.titel}
+                              {wartet === kapId && " · öffnet …"}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
         </ul>
         {art === "lektion" && (
           <p>

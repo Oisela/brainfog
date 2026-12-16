@@ -5,20 +5,20 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
+import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus } from "../tutor/strukturBus";
 import "./uebung.css";
 
 /** The chain of the exercise, mounted in the head slot; its window stands in the shell (`StartFenster`). */
 export function UebungKopf(_: Plaetze["kopf"]) {
-  useUebungImChat();
   return <UebungKette />;
 }
 
@@ -219,7 +219,14 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   if (!brett || !verdeckt || !a?.offen || a.lesen || erklaeren) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus()}>
+      <button
+        type="button"
+        className="primaer"
+        disabled={laeuft}
+        onClick={() => {
+          fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" });
+        }}
+      >
         Ansatz sagen
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />

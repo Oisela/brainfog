@@ -1047,6 +1047,12 @@ pub fn kontext(ansicht: &Ansicht, ereignisse: &[Event]) -> String {
             for (i, o) in f.optionen.iter().enumerate() {
                 t.push_str(&format!("{i}. {o}\n"));
             }
+            if aktuell && !s.geloest {
+                t.push_str(&format!(
+                    "_Diese Frage ist noch offen.{}_\n",
+                    crate::bretter::protokoll::OFFEN_NICHT_VERRATEN
+                ));
+            }
             t.push('\n');
         }
         let versuche: Vec<String> = ereignisse

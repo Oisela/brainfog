@@ -5579,3 +5579,100 @@ fn fl7a_erklaer_auftrag_roundtrip_start_and_feynman_end() {
         "{ende}"
     );
 }
+
+/// SL2239 (#2239): stopping a lesson and resuming the next day preserves the exact chapter/section
+/// position and explicitly tells the tutor (both in `stand_zeile` and in `weiter`/`nochmal` orders)
+/// not to repeat or fast-forward already completed chapters.
+#[test]
+fn fortsetzen_am_naechsten_tag_bewahrt_stand_und_verbietet_schnellvorlauf() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: Elektrodynamik\n\
+         1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n\
+         2. [kapitel] Magnetostatik\n   - Lorentz\n   - Ampère\n\
+         3. [kapitel] Induktion\n   - Faraday",
+    );
+    // Day 1: finish chapter 1 (1.1, 1.2) and begin chapter 2 section 1 (2.1).
+    let a1 = weiter(&l.v, &l.brett, um()).unwrap();
+    assert!(!a1.contains("Bereits erledigt:"), "{a1}");
+    let _a2 = weiter(&l.v, &l.brett, um() + chrono::Duration::minutes(5)).unwrap();
+    let _a3 = weiter(&l.v, &l.brett, um() + chrono::Duration::minutes(10)).unwrap();
+
+    // Day 2: reopen and check exact state + context line + next order.
+    let naechster_tag = um() + chrono::Duration::days(1);
+    let st = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert!(!st.fertig);
+    assert_eq!(st.schritte[0].stand, TutorPlanStand::Besucht);
+    assert_eq!(st.schritte[1].stand, TutorPlanStand::Aktuell);
+    assert_eq!(st.schritte[1].teile[0].stand, TutorPlanStand::Aktuell);
+    assert_eq!(st.schritte[1].teile[1].stand, TutorPlanStand::Kommend);
+    assert_eq!(st.schritte[2].stand, TutorPlanStand::Kommend);
+
+    let zeile = stand_zeile(&l.v, &l.brett).unwrap().unwrap();
+    assert!(
+        zeile.contains("jetzt Schritt 2 von 3: „Magnetostatik“"),
+        "{zeile}"
+    );
+    assert!(zeile.contains("Abschnitt „Lorentz“"), "{zeile}");
+    assert!(zeile.contains("an Kachel 2.1"), "{zeile}");
+    assert!(zeile.contains("Schon erklärt: „Elektrostatik“"), "{zeile}");
+    assert!(zeile.contains("Schnellvorlauf"), "{zeile}");
+    assert!(zeile.contains("NICHT"), "{zeile}");
+
+    let a4 = weiter(&l.v, &l.brett, naechster_tag).unwrap();
+    assert!(
+        a4.contains("Schritt 2 von 3: „Magnetostatik“, Teil 2 von 2: „Ampère“"),
+        "{a4}"
+    );
+    assert!(
+        a4.contains("Bereits erledigt: „Elektrostatik“, „Magnetostatik – Lorentz“."),
+        "{a4}"
+    );
+    assert!(a4.contains("Schnellvorlauf"), "{a4}");
+    assert!(a4.contains("NICHT"), "{a4}");
+}
+
+/// SL2239 (#2239): jumping to a chosen chapter via `ab_punkt` (even from a finished lesson or
+/// next day) starts directly at that chapter and forbids fast-forwarding earlier chapters.
+#[test]
+fn gezielter_wiedereinstieg_ab_kapitel_ueberspringt_erledigte_ohne_schnellvorlauf() {
+    use super::ab::{ab_punkt, WegBefehl};
+
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: Quantenmechanik\n\
+         1. Wellenfunktion\n\
+         2. Operatoren\n\
+         3. Eigenwerte",
+    );
+    // Finish the whole lesson on Day 1.
+    for m in 0..4 {
+        weiter(&l.v, &l.brett, um() + chrono::Duration::minutes(m)).unwrap();
+    }
+    assert!(stand(&l.v, &l.brett).unwrap().unwrap().fertig);
+
+    // Day 2: jump directly to chapter 3.
+    let naechster_tag = um() + chrono::Duration::days(1);
+    ab_punkt(
+        &l.v,
+        &l.brett,
+        WegBefehl {
+            nummer: 3,
+            nochmal: true,
+            abschnitt: None,
+        },
+        naechster_tag,
+    )
+    .unwrap();
+    let st = stand(&l.v, &l.brett).unwrap().unwrap();
+    assert!(!st.fertig);
+    assert_eq!(st.schritte[0].stand, TutorPlanStand::Besucht);
+    assert_eq!(st.schritte[1].stand, TutorPlanStand::Besucht);
+    assert_eq!(st.schritte[2].stand, TutorPlanStand::Aktuell);
+
+    let a = nochmal(&l.v, &l.brett).unwrap();
+    assert!(a.contains("Schritt 3 von 3: „Eigenwerte“"), "{a}");
+    assert!(
+        a.contains("Bereits erledigt: „Wellenfunktion“, „Operatoren“."),
+        "{a}"
+    );
+    assert!(a.contains("Schnellvorlauf"), "{a}");
+}

@@ -7,12 +7,14 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Mutex;
 
+use lern_core::dialog::{Bitte, Stop, WerkzeugAufruf, Zug};
 use lern_core::gefuehrt::{Start, TutorAktion, TutorModus, TutorPhase, TutorSitzung, Zugart};
 use lern_core::ki::{self, Verbrauch};
 use lern_core::Vault;
 use lern_ki_http::{
-    gefuehrter_zug, wahl_gueltig, Anfrage, Antwort, Client, HttpFehler, Konfig, Sammler, StopGrund,
-    Transport, TutorFehler, TutorPanel, Werkzeugaufruf, LEHR_MODELL, MODELLE,
+    gefuehrter_zug, wahl_gueltig, Anbieter, Anfrage, Antwort, Client, HttpFehler, Konfig, Sammler,
+    StopGrund, Transport, TutorFehler, TutorPanel, Werkzeugaufruf, GEMINI_MODELLE, LEHR_MODELL,
+    MODELLE, OPENAI_MODELLE,
 };
 use serde_json::{json, Value};
 
@@ -187,7 +189,10 @@ async fn a_turn_streams_a_short_answer_and_is_accounted() {
 
     let sent = f.anfrage(0);
     assert!(sent.system.contains("Jetzt misst du"));
-    assert_eq!(sent.messages[0]["content"], "Mein Thema: Federpendel");
+    assert_eq!(
+        sent.messages[0]["content"][0]["text"],
+        "Mein Thema: Federpendel"
+    );
     assert_eq!(sent.tools.unwrap()[0]["name"], "plan_setzen");
 
     let neu = TutorSitzung::lade(&v, s.id()).unwrap().ansicht().unwrap();
@@ -377,7 +382,7 @@ async fn an_attempt_is_judged_with_the_solution_in_the_context() {
     assert!(f.anfrage(1).system.contains("GEHEIM"));
     let sent = f.anfrage(1);
     let letzte = sent.messages.last().unwrap();
-    assert!(letzte["content"]
+    assert!(letzte["content"][0]["text"]
         .as_str()
         .unwrap()
         .contains("Sicherheit: 80 %"));
@@ -523,11 +528,106 @@ fn one_turn_at_a_time_across_panel_and_session() {
 #[test]
 fn only_offered_models_and_efforts_pass() {
     assert!(wahl_gueltig(LEHR_MODELL, "medium"));
+    for liste in [MODELLE, OPENAI_MODELLE, GEMINI_MODELLE] {
+        assert!(liste.iter().all(|m| wahl_gueltig(m.id, "low")));
+    }
     assert!(MODELLE
         .iter()
         .all(|m| ki::preis(m.id) != ki::preis("unbekannt") || m.id == LEHR_MODELL));
     assert!(!wahl_gueltig("gpt", "low"));
     assert!(!wahl_gueltig(LEHR_MODELL, "max"));
+}
+
+struct FakeAnbieter {
+    modell: &'static str,
+    zuege: Mutex<VecDeque<Result<Zug, HttpFehler>>>,
+    bitten: Mutex<Vec<Bitte>>,
+}
+
+impl Anbieter for FakeAnbieter {
+    fn modell_name(&self) -> &str {
+        self.modell
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        100
+    }
+
+    fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+        50
+    }
+
+    fn sende_bitte(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        self.bitten.lock().unwrap().push(bitte.clone());
+        let z = self
+            .zuege
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unplanned call");
+        if let Ok(z) = &z {
+            text(&z.text);
+        }
+        async move { z }
+    }
+}
+
+#[tokio::test]
+async fn guided_turn_runs_over_anbieter_with_tool_round() {
+    let (_d, v) = vault();
+    let mut s = TutorSitzung::starte(
+        &v,
+        Start {
+            thema: "Federpendel".into(),
+            modus: TutorModus::Lehren,
+            modell: "gemini-4-argon".into(),
+            aufwand: "medium".into(),
+            lektionen: vec![],
+            quelle: None,
+        },
+    )
+    .unwrap();
+    let anbieter = FakeAnbieter {
+        modell: "gemini-4-argon",
+        zuege: Mutex::new(VecDeque::from([
+            Ok(Zug {
+                modell: "gemini-4-argon".into(),
+                text: String::new(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "call-1".into(),
+                    name: "plan_setzen".into(),
+                    eingabe: plan(),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: verbrauch(),
+                roh: Some(json!([{"functionCall": {"name": "plan_setzen"}}])),
+            }),
+            Ok(Zug {
+                modell: "gemini-4-argon".into(),
+                text: "Wir starten bei der Rückstellkraft. Passt das?".into(),
+                aufrufe: vec![],
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            }),
+        ])),
+        bitten: Mutex::new(Vec::new()),
+    };
+    let mut live = String::new();
+    let antwort = gefuehrter_zug(&anbieter, &mut s, Zugart::Weiter, &mut |t| live.push_str(t))
+        .await
+        .unwrap();
+    assert_eq!(
+        antwort.text,
+        "Wir starten bei der Rückstellkraft. Passt das?"
+    );
+    assert_eq!(live, antwort.text);
+    assert_eq!(s.ansicht().unwrap().phase, TutorPhase::Plan);
+    assert_eq!(anbieter.bitten.lock().unwrap().len(), 2);
 }
 
 #[test]

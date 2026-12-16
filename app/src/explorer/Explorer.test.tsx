@@ -137,6 +137,17 @@ function api(texte: Record<string, string> = {}) {
       baum.dateien = [...baum.dateien, datei(pfad)];
       return `id-${pfad}`;
     }),
+    herunterladen: vi.fn(async (_v: string, kennung: string) => {
+      const gefunden = baum.dateien.find((d) => d.kennung === kennung);
+      if (gefunden && /\.(gdoc|gsheet|gslides)$/i.test(gefunden.pfad)) {
+        const pdfPfad = gefunden.pfad.replace(/\.(gdoc|gsheet|gslides)$/i, ".pdf");
+        const pdf = datei(pdfPfad);
+        baum.dateien = [...baum.dateien.filter((d) => d.pfad !== pdfPfad), pdf];
+        return pdf.kennung;
+      }
+      baum.dateien = baum.dateien.map((d) => (d.kennung === kennung ? { ...d, da: true } : d));
+      return kennung;
+    }),
     // Tauri's drop of files from outside, with the point in CSS pixels.
     abwurf: vi.fn((melde: (pfade: string[], x: number, y: number) => void) => {
       fang.abwurf = melde;
@@ -305,6 +316,61 @@ describe("Explorer", () => {
 
     await klick(knopf("T3"));
     expect(wurzel.querySelector("[data-testid=explorer-baum]")?.textContent).not.toContain("Blatt 5.pdf");
+  });
+
+  it("downloads a pending normal file on clicking Jetzt laden and opens it", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("fehlt.pdf"));
+
+    const ladenKnopf = knopf("Jetzt laden");
+    expect(ladenKnopf).toBeTruthy();
+    await klick(ladenKnopf);
+
+    expect(a.herunterladen).toHaveBeenCalledWith("a", "id-T3/fehlt.pdf");
+    expect(wurzel.querySelector("[data-testid=pdf]")?.textContent).toBe("T3/fehlt.pdf");
+    expect(a.lesen).toHaveBeenCalledWith("a", "id-T3/fehlt.pdf");
+  });
+
+  it("shows Google-Dokument · Jetzt laden als PDF for .gdoc/.gsheet/.gslides and opens the exported PDF on click", async () => {
+    const a = api();
+    const altBaum = await a.baum("a");
+    altBaum.dateien.push(
+      datei("T3/Protokoll.gdoc", false),
+      datei("T3/Tabelle.gsheet", false),
+      datei("T3/Vortrag.gslides", false),
+    );
+    await render(a);
+    await klick(knopf("T3"));
+
+    expect(knopf("Protokoll.gdoc").textContent).toContain("Google-Dokument · Jetzt laden als PDF");
+    expect(knopf("Protokoll.gdoc").textContent).not.toContain("kommt noch");
+    expect(knopf("Tabelle.gsheet").textContent).toContain("Google-Dokument · Jetzt laden als PDF");
+    expect(knopf("Vortrag.gslides").textContent).toContain("Google-Dokument · Jetzt laden als PDF");
+
+    await klick(knopf("Protokoll.gdoc"));
+    expect(a.herunterladen).toHaveBeenCalledWith("a", "id-T3/Protokoll.gdoc");
+    expect(wurzel.querySelector("[data-testid=pdf]")?.textContent).toBe("T3/Protokoll.pdf");
+  });
+
+  it("shows a classified error when downloading a pending file fails", async () => {
+    const a = api();
+    a.herunterladen.mockRejectedValueOnce({
+      schritt: "drive",
+      text: "dial tcp: no such host",
+      ursache: "kein_netz",
+      grund: "Keine Verbindung zum Internet.",
+      schritt_danach: "Verbindung prüfen und erneut versuchen.",
+    });
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("fehlt.pdf"));
+    await klick(knopf("Jetzt laden"));
+
+    const inhalt = wurzel.querySelector(".explorer-inhalt")?.textContent ?? "";
+    expect(inhalt).toContain("Keine Verbindung zum Internet.");
+    expect(inhalt).toContain("Verbindung prüfen und erneut versuchen.");
   });
 
   it("opens a plain Markdown file in the editor and saves exactly what was typed", async () => {

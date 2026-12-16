@@ -2,12 +2,13 @@
 //! the turn may happen and what it sees; here the bytes move and the money is
 //! accounted, through the same [`aufruf`] as the panel next to a lesson.
 
+use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl};
 use lern_core::gefuehrt::{Ablage, Runde2, TutorSitzung, Zugart, Zugplan};
-use lern_core::ki::{KiFehler, Zuschnitt};
+use lern_core::ki::{KiFehler, TutorKern, Zuschnitt};
 use serde::Serialize;
-use serde_json::{json, Value};
 
-use crate::{aufruf, Anfrage, Ausgabe, StopGrund, Transport, TutorFehler};
+use crate::anbieter::{bezahlt_mit_kern, werkzeuge_aus, Anbieter};
+use crate::{Ausgabe, TutorFehler};
 
 /// `max_tokens` of a guided call. Higher than the panel's: the reasoning of the
 /// model counts against it too, and a plan or a task arrives as one tool input.
@@ -50,7 +51,12 @@ pub const MODELLE: &[Modellwahl] = &[
 
 /// Only what the app offers reaches the API and the price table.
 pub fn wahl_gueltig(modell: &str, aufwand: &str) -> bool {
-    MODELLE.iter().any(|m| m.id == modell) && AUFWAENDE.contains(&aufwand)
+    MODELLE
+        .iter()
+        .chain(crate::OPENAI_MODELLE)
+        .chain(crate::GEMINI_MODELLE)
+        .any(|m| m.id == modell)
+        && AUFWAENDE.contains(&aufwand)
 }
 
 /// A finished guided turn. The new state of the session is read from the log.
@@ -80,48 +86,55 @@ pub fn budget_stopp(e: TutorFehler) -> TutorFehler {
 ///
 /// The learner's input is already in the log before this starts, so a failed
 /// turn loses nothing and can be repeated with the same click.
-pub async fn gefuehrter_zug<T: Transport>(
-    transport: &T,
+pub async fn gefuehrter_zug<A: Anbieter>(
+    anbieter: &A,
     sitzung: &mut TutorSitzung,
     art: Zugart,
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<GefuehrtAntwort, TutorFehler> {
     let plan = sitzung.zugplan(art)?;
     if plan.streamen {
-        return zug(transport, sitzung, plan, text).await;
+        return zug(anbieter, sitzung, plan, text).await;
     }
     let mut still = |_: &str| {};
-    let antwort = zug(transport, sitzung, plan, &mut still).await?;
+    let antwort = zug(anbieter, sitzung, plan, &mut still).await?;
     text(&antwort.text);
     Ok(antwort)
 }
 
-async fn zug<T: Transport>(
-    transport: &T,
+async fn zug<A: Anbieter>(
+    anbieter: &A,
     sitzung: &mut TutorSitzung,
     plan: Zugplan,
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<GefuehrtAntwort, TutorFehler> {
     let vault = sitzung.vault().clone();
     let prompt = plan.prompt.clone();
+    let sitzung_id = sitzung.sitzung();
     let mut warnungen = Vec::new();
-    let messages: Vec<Value> = plan
+    let nachrichten: Vec<Nachricht> = plan
         .nachrichten
         .iter()
         .map(|(lernender, t)| {
-            json!({"role": if *lernender { "user" } else { "assistant" }, "content": t})
+            if *lernender {
+                Nachricht::nutzer(t.as_str())
+            } else {
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text(t.clone())],
+                    roh: None,
+                }
+            }
         })
         .collect();
-    let mit_werkzeug = plan.werkzeuge.is_some();
     let ablage = plan.ablage;
-    let mut anfrage = Anfrage {
+    let mut bitte = Bitte {
         system: lern_core::ki::system_text(&prompt, &plan.kontext)
             + &lern_core::gedaechtnis::abschnitt(&vault, chrono::Local::now().date_naive())
             + &lern_core::redemenge::abschnitt_jetzt(&vault),
-        messages,
-        tools: plan.werkzeuge,
-        tool_choice: mit_werkzeug
-            .then(|| json!({"type": "auto", "disable_parallel_tool_use": true})),
+        nachrichten,
+        werkzeuge: werkzeuge_aus(plan.werkzeuge),
+        wahl: Wahl::Auto,
     };
     let mut ausgabe = Ausgabe {
         zuschnitt: Zuschnitt::mit(plan.max_saetze, plan.max_zeichen),
@@ -129,13 +142,15 @@ async fn zug<T: Transport>(
         trenner: false,
     };
 
-    let (erste, mut kosten) = aufruf(
-        transport,
+    let (erste, mut kosten) = bezahlt_mit_kern(
+        anbieter,
         &vault,
         sitzung,
         "gefuehrt",
-        &prompt,
-        &anfrage,
+        prompt.version,
+        sitzung_id,
+        &bitte,
+        0,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,
     )
@@ -144,11 +159,11 @@ async fn zug<T: Transport>(
     let modell = crate::gemeldet(&erste.modell);
 
     let Some(w) = erste
-        .werkzeug
-        .as_ref()
-        .filter(|_| erste.stop == StopGrund::ToolUse)
+        .aufrufe
+        .first()
+        .filter(|_| erste.stop == Stop::Werkzeug)
     else {
-        let abgelehnt = erste.stop == StopGrund::Refusal;
+        let abgelehnt = erste.stop == Stop::Ablehnung;
         if plan.plan_pflicht && !abgelehnt {
             let ersatz = sitzung.plan_ersatz()?;
             return fertig(sitzung, ablage, ersatz, false, kosten, warnungen, modell);
@@ -177,27 +192,39 @@ async fn zug<T: Transport>(
         return fertig(sitzung, ablage, antwort, false, kosten, warnungen, modell);
     }
 
-    // Every tool_use needs its result; only the first one is answered.
-    let ergebnisse: Vec<Value> = erste
-        .inhalt
+    // Every tool call needs its result; only the first one is answered.
+    let ergebnisse: Vec<Teil> = erste
+        .aufrufe
         .iter()
-        .filter(|b| b["type"] == "tool_use")
-        .map(|b| {
-            let (inhalt, fehler) = if b["id"] == w.id.as_str() {
+        .map(|a| {
+            let (inhalt, fehler) = if a.id == w.id {
                 (wirkung.text.clone(), wirkung.fehler)
             } else {
                 ("Nur ein Werkzeug pro Zug.".to_string(), true)
             };
-            json!({"type": "tool_result", "tool_use_id": b["id"], "content": inhalt, "is_error": fehler})
+            Teil::Ergebnis {
+                id: a.id.clone(),
+                text: inhalt,
+                fehler,
+            }
         })
         .collect();
-    anfrage
-        .messages
-        .push(json!({"role": "assistant", "content": erste.inhalt}));
-    anfrage
-        .messages
-        .push(json!({"role": "user", "content": ergebnisse}));
-    anfrage.tool_choice = Some(json!({"type": "none"}));
+    let mut modell_teile = Vec::new();
+    if !erste.text.is_empty() {
+        modell_teile.push(Teil::Text(erste.text.clone()));
+    }
+    modell_teile.extend(erste.aufrufe.iter().cloned().map(Teil::Aufruf));
+    bitte.nachrichten.push(Nachricht {
+        rolle: Rolle::Modell,
+        teile: modell_teile,
+        roh: erste.roh.clone(),
+    });
+    bitte.nachrichten.push(Nachricht {
+        rolle: Rolle::Nutzer,
+        teile: ergebnisse,
+        roh: None,
+    });
+    bitte.wahl = Wahl::Keine;
 
     // A new step gets its own limit: the feedback on the old step must not eat
     // the question of the new one.
@@ -210,13 +237,15 @@ async fn zug<T: Transport>(
     if !bisher.is_empty() {
         ausgabe.vorspann("\n\n");
     }
-    let (zweite, stop) = match aufruf(
-        transport,
+    let (zweite, stop) = match bezahlt_mit_kern(
+        anbieter,
         &vault,
         sitzung,
         "gefuehrt",
-        &prompt,
-        &anfrage,
+        prompt.version,
+        sitzung_id,
+        &bitte,
+        0,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,
     )
@@ -243,7 +272,7 @@ async fn zug<T: Transport>(
         sitzung,
         ablage,
         antwort,
-        stop == StopGrund::Refusal,
+        stop == Stop::Ablehnung,
         kosten,
         warnungen,
         modell,

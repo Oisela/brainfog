@@ -1,4 +1,92 @@
 {
+  "0.8.41": [
+    {
+      "id": "mathe-engine-umformungen-0841",
+      "titel": "Mathematik-Engine für Umformungen A→B",
+      "satz": "Bei Verständnis-Nachfragen zu Rechenschritten nutzt der Tutor gezielt die Mathematik-Engine, um jeden Zwischenschritt sauber zu prüfen und zu zeigen."
+    },
+    {
+      "id": "feedback-kontext-eingaben-0841",
+      "titel": "Vollständiger Kontext im Feedback-Schnappschuss",
+      "satz": "Feedback-Meldungen enthalten neben den Tutor-Antworten jetzt auch deine letzten drei eigenen Eingaben (getippt und gesprochen)."
+    },
+    {
+      "id": "whiteboard-sofort-0841",
+      "titel": "Behoben: Leeres Whiteboard startet sofort",
+      "satz": "Beim Anlegen und Umbenennen eines Whiteboards wird nur noch der Whiteboard-Ordner geprüft statt des gesamten Datei-Vaults."
+    },
+    {
+      "id": "tutor-aufgabenwechsel-0841",
+      "titel": "Behoben: Automatischer Aufgabenwechsel im Tutor",
+      "satz": "Wenn der Tutor im Gespräch zur Aufgabe wechselt, springt deine Ansicht automatisch mit — ohne beim Neustart alte Anfragen erneut zu öffnen."
+    },
+    {
+      "id": "tutor-offene-frage-0841",
+      "titel": "Behoben: Tutor verrät offene eigene Fragen nicht mehr",
+      "satz": "Bei Verständnis-Nachfragen erklärt der Tutor nur den gefragten Schritt, ohne die Antwort auf seine eigene noch offene Frage vorwegzunehmen."
+    }
+  ],
+  "0.8.40": [
+    {
+      "id": "gemini-live-echo-0840",
+      "titel": "Behoben: Gemini Live hört sich nicht mehr selbst",
+      "satz": "Im Gemini-Live-Sprachmodus filtert die App die eigenen Worte des Tutors heraus, sodass Rückkopplung über Lautsprecher keinen falschen Zug startet und das Whiteboard nicht anhält."
+    },
+    {
+      "id": "keine-fuellfloskeln-0840",
+      "titel": "Behoben: Keine „Ja, stimmt“-Floskeln mehr",
+      "satz": "Der Tutor verzichtet am Antwortanfang auf leere Bestätigungsfloskeln und steigt direkt inhaltlich ein."
+    }
+  ],
+  "0.8.39": [
+    {
+      "id": "lektion-fortsetzen-kapitelwahl-0839",
+      "titel": "Lektion nach Pause sauber fortsetzen",
+      "satz": "Dein exakter Kachel- und Kapitelstand bleibt über Pausen hinweg erhalten, erledigte Kapitel laufen nicht mehr im Schnellvorlauf durch und beim Wiedereinstieg kannst du gezielt ein Kapitel wählen."
+    },
+    {
+      "id": "pdf-design-lektion-dialog-0839",
+      "titel": "Einheitliche PDF-Ansicht & Lektion-Dialog",
+      "satz": "Die PDF-Ansicht trägt jetzt das einheitliche Brainfog-Design, im Lektion-Dialog lässt sich die Seitenvorschau vergrößern und dein gewähltes Vorbereitungsmodell bleibt gemerkt."
+    },
+    {
+      "id": "pdf-pinch-zoom-0839",
+      "titel": "Sanfter Touchpad-Pinch-Zoom im PDF-Betrachter",
+      "satz": "Im einheitlichen PDF-Betrachter zoomst du jetzt sanft per Zwei-Finger-Zoom oder Strg/Cmd + Mausrad."
+    },
+    {
+      "id": "ansatz-sagen-fokus-0839",
+      "titel": "Behoben: Knopf „Ansatz sagen“",
+      "satz": "Der Knopf „Ansatz sagen“ öffnet bei Bedarf die Tutor-Leiste und setzt den Fokus zuverlässig ins Eingabefeld."
+    },
+    {
+      "id": "applet-watchdog-0839",
+      "titel": "Behoben: Applet-Watchdog ohne Fehlalarme",
+      "satz": "Aktive und gedrosselte Kacheln werden nicht mehr fälschlich als „rechnet zu lange“ angehalten."
+    }
+  ],
+  "0.8.38": [
+    {
+      "id": "gehirnbild-prioritaeten-0838",
+      "titel": "Gehirnbild-Prioritäten, Verwechslungen & Live-Gedächtnis",
+      "satz": "Das Gehirnbild ordnet Inhalte nach festen Prioritäts-Budgets (P0–P6) mit Kontrast-Warnung bei verwechselbaren Themen, Live-Tutor-Wege nutzen das geschichtete Gedächtnis mit Zeichen-Deckel und neue Lernregeln prüfen den G1-Kernschutz."
+    },
+    {
+      "id": "feedback-ringpuffer-kontext-0838",
+      "titel": "Automatischer Kontext-Schnappschuss im Feedback",
+      "satz": "Ein datensparsamer Ringpuffer merkt sich laufend die letzten Klicks, Ortswechsel und Fehler und hängt beim Abschicken von Feedback automatisch einen bereinigten Bühnen- und Tutor-Kontext (<= 2,5 KB) an."
+    },
+    {
+      "id": "sprach-feedback-marke-0838",
+      "titel": "Marke-Knopf & echte Tutor-Spur im Sprach-Feedback",
+      "satz": "Während einer Sprach-Feedback-Aufnahme setzt du per Marke-Knopf oder Alt+Umschalt+M eine kompakte Zustandsmarke ohne Extra-Screenshot, während echte Tutor-Antworten, Tool-Calls und Whiteboard-Sätze live in der Spur landen."
+    },
+    {
+      "id": "uebungsblatt-pdf-zentriert-0838",
+      "titel": "Behoben: Original-PDF-Ausschnitt im Übungsblatt",
+      "satz": "Der Original-PDF-Ausschnitt im Übungsblatt wird jetzt sauber horizontal zentriert dargestellt."
+    }
+  ],
   "0.8.37": [
     {
       "id": "feynman-zielquote-0837",

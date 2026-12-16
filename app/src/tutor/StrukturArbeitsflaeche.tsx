@@ -39,6 +39,7 @@ import { renderVorlagenKachelErweitert } from "../gehirn/werkstatt/kacheln/Vorla
 import { useNavigation } from "../layout/navigation";
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
+import { fokussiereTutorFeld } from "./anfrage";
 import { HansKachelBuehne, TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
@@ -1510,6 +1511,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     () => hansKachelBus.standFuer("tutor"),
   );
   const [, setTutorPlatzTick] = useState(0);
+  const [ansatzHinweis, setAnsatzHinweis] = useState<string | null>(null);
+  const ansatzHinweisTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(ansatzHinweisTimer.current), []);
   useEffect(() => {
     const sync = () => setTutorPlatzTick((n) => n + 1);
     window.addEventListener("brainfog:tutor-platz", sync);
@@ -1532,6 +1536,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [brettStand, setBrettStand] = useState<BrettStand | null>(null);
   const [vaultBlaetter, setVaultBlaetter] = useState<VaultLoesungsblattEintrag[]>([]);
   const [brettVerlauf, setBrettVerlauf] = useState<Record<string, unknown>[]>([]);
+  const [verlaufBrettId, setVerlaufBrettId] = useState<string | null>(null);
   const [erklaerAbschnitte, setErklaerAbschnitte] = useState<ErklaerAbschnitt[]>([]);
   const [tafelTitel, setTafelTitel] = useState<Record<string, string>>({});
   const geseheneBefehle = useRef(new Set<string>());
@@ -1580,6 +1585,44 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     }
     vorherPlanIdx.current = { brettId, idx: aktPlanIdx };
   }, [stand.modus, brettId, aktPlanIdx]);
+
+  // #2242: mirror lesson step-following for exercises — switch from Theorie (0) back to the active task
+  // when theory ends or task work resumes, and follow plan step advances to the next task without breaking manual browsing.
+  const aktUebungIdx = plan?.ablauf === "uebung" ? plan.schritte.findIndex((s) => s.stand === "aktuell") : -1;
+  const aufgabeWechselAnzahl = useMemo(() => {
+    if (plan?.ablauf !== "uebung") return 0;
+    let n = 0;
+    for (const ev of brettVerlauf) {
+      if (plan.plan && typeof ev.plan === "string" && ev.plan !== plan.plan) continue;
+      if (
+        ev.art === "wb_ansatz" ||
+        ev.art === "wb_blatt_aufgedeckt" ||
+        ev.art === "wb_blatt_geaendert" ||
+        ev.art === "wb_schritt" ||
+        (ev.art === "wb_uebung" &&
+          (ev.tat === "theorie_ende" || ev.tat === "weiter" || ev.tat === "zeitdruck" || ev.tat === "angesagt"))
+      ) {
+        n++;
+      }
+    }
+    return n;
+  }, [plan?.ablauf, plan?.plan, brettVerlauf]);
+  const vorherUebungStand = useRef<{ brettId: string | null; idx: number; anzahl: number } | null>(null);
+  useEffect(() => {
+    if (stand.modus !== "uebung" || !brettId || verlaufBrettId !== brettId || plan?.ablauf !== "uebung") return;
+    const zielAufgabeIdx = aktUebungIdx >= 0 ? aktUebungIdx + 1 : 1;
+    const prev = vorherUebungStand.current;
+    if (!prev || prev.brettId !== brettId) {
+      vorherUebungStand.current = { brettId, idx: aktUebungIdx, anzahl: aufgabeWechselAnzahl };
+      return;
+    }
+    const schrittGewechselt = aktUebungIdx >= 0 && prev.idx !== aktUebungIdx;
+    const aufgabeAktiviert = aufgabeWechselAnzahl > prev.anzahl && stand.aufgabeIdx === 0;
+    vorherUebungStand.current = { brettId, idx: aktUebungIdx, anzahl: aufgabeWechselAnzahl };
+    if (schrittGewechselt || aufgabeAktiviert) {
+      strukturBus.setzeAufgabe(zielAufgabeIdx);
+    }
+  }, [stand.modus, stand.aufgabeIdx, brettId, verlaufBrettId, plan?.ablauf, aktUebungIdx, aufgabeWechselAnzahl]);
 
   const [zeigenAktiv, setZeigenAktiv] = useState(false);
   const [eingekreist, setEingekreist] = useState<EinkreisMarkierung | null>(null);
@@ -1710,6 +1753,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     setBrettStand(null);
     setVaultBlaetter([]);
     setBrettVerlauf([]);
+    setVerlaufBrettId(null);
     setTafelTitel({});
     if (!brettId) {
       ladeRef.current = null;
@@ -1765,6 +1809,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
         .then((v) => {
           if (!aktiv || meinsVerlauf !== verlaufNr || !Array.isArray(v)) return;
           setBrettVerlauf(v);
+          setVerlaufBrettId(brettId);
           for (const ev of v) {
             if (ev.art !== "wb_befehl" || typeof ev.tafel !== "string" || !Array.isArray(ev.befehle)) continue;
             const key = `${ev.tafel}:${String(ev.t ?? "")}:${JSON.stringify(ev.befehle)}`;
@@ -3562,7 +3607,17 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                                 if (brettId && ansatz?.lesen) {
                                   void planWeiter(brettId).catch(() => {});
                                 }
-                                document.querySelector<HTMLInputElement>('[data-testid="frei-feld"]')?.focus();
+                                window.clearTimeout(ansatzHinweisTimer.current);
+                                if (fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" })) {
+                                  setAnsatzHinweis(null);
+                                } else {
+                                  const meldung = "Tutor-Eingabefeld gerade nicht sichtbar – öffne den Tutor mit Alt+T.";
+                                  setAnsatzHinweis(meldung);
+                                  ansatzHinweisTimer.current = window.setTimeout(
+                                    () => setAnsatzHinweis((jetzt) => (jetzt === meldung ? null : jetzt)),
+                                    4000,
+                                  );
+                                }
                               }}
                             >
                               Ansatz sagen
@@ -3626,6 +3681,11 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                               </button>
                             )}
                           </div>
+                          {ansatzHinweis && (
+                            <p className="sf-text gedaempft" role="status" data-testid="ansatz-hinweis">
+                              {ansatzHinweis}
+                            </p>
+                          )}
 
                           {naechste ? (
                             <button

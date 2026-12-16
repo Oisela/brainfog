@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -21,6 +21,7 @@ import { Statusleiste } from "../layout/Statusleiste";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { BlattInhalt, type Loesungsblatt } from "../brett/kacheln/Loesungsblatt";
 import { seitenAlsJpeg } from "../brett/kacheln/loesungsblatt-pdf";
+import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "./anfrage";
 import { freiSteuerung } from "./frei/steuerung";
 import { HansKachelBuehne } from "./frei/HansKachelBuehne";
 import { hansKachelBus } from "./frei/hansKachelBus";
@@ -3277,6 +3278,203 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     const abschluss = host.querySelector('[data-testid="sf-feynman-abschluss"]');
     expect(abschluss).not.toBeNull();
     expect(abschluss?.textContent).toContain(auftrag);
+  });
+
+  it("Ansatz sagen öffnet eingeklappten Tutor, fokussiert frei-feld und zeigt Fallback-Hinweis wenn kein Feld erreichbar ist (#2246)", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-2246",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (cmd === "wb_verlauf") return [{ art: "wb_schritt", plan: "P-2246", schritt: 0, teil: 0 }];
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-2246",
+          titel: "Blatt 2246",
+          elemente: [{ art: "loesungsblatt", id: "K-2246", ziel: "LB-2246", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") {
+        return {
+          id: "LB-2246",
+          titel: "Aufgabe 1",
+          sprache: "de",
+          fassung: 1,
+          abschnitte: [
+            {
+              id: "s1",
+              art: "schritt",
+              aufgabe: "1",
+              titel: "Ansatz",
+              zeilen: [{ id: "z1", art: "formel", formel: "$F = m a$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+            },
+          ],
+        } satisfies Loesungsblatt;
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-2246", titel: "Blatt 2246" });
+    await brettPlan.lies("B-2246");
+    strukturBus.oeffne("uebung", { brettId: "B-2246", titel: "Blatt 2246", aufgabeIdx: 1 });
+
+    await act(async () => {
+      root.render(<StrukturArbeitsflaeche stand={strukturBus.stand()} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const ansatzSagen = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Ansatz sagen")!;
+    expect(ansatzSagen).toBeTruthy();
+
+    // 1) Kein frei-feld im DOM -> Klick darf nicht still verpuffen, zeigt Fallback-Hinweis.
+    const oeffneSpy = vi.fn();
+    const weg1 = hoereTutorOeffnen(oeffneSpy);
+    try {
+      await act(async () => {
+        ansatzSagen.click();
+      });
+      expect(oeffneSpy).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-testid="ansatz-hinweis"]')?.textContent).toContain("Alt+T");
+    } finally {
+      weg1();
+    }
+
+    // 2) Tutor-Leiste öffnet erst beim Klick und stellt frei-feld bereit -> wird fokussiert, Hinweis verschwindet.
+    let feld: HTMLTextAreaElement | null = null;
+    const weg2 = hoereTutorOeffnen(() => {
+      if (!feld) {
+        feld = document.createElement("textarea");
+        feld.dataset.testid = "frei-feld";
+        host.append(feld);
+      }
+    });
+    try {
+      await act(async () => {
+        ansatzSagen.click();
+      });
+      expect(feld).not.toBeNull();
+      expect(document.activeElement).toBe(feld);
+      expect(host.querySelector('[data-testid="ansatz-hinweis"]')).toBeNull();
+    } finally {
+      weg2();
+      setzeTutorAnfragenZurueck();
+    }
+  });
+
+  it("wechselt nach Theorie-Ende (theorie_ende) und beim nächsten Aufgabenschritt automatisch zum Lösungsblatt (#2242)", async () => {
+    let aktuellerSchritt = 0;
+    let verlauf: Array<Record<string, unknown>> = [
+      { art: "wb_plan", plan: "P-2242", theorie_zuerst: true },
+      { art: "wb_schritt", plan: "P-2242", schritt: 0, teil: 0 },
+      { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "gelesen" },
+      { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "theorie_lektion" },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-2242",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [
+            { titel: "Aufgabe 1", stand: aktuellerSchritt === 0 ? "aktuell" : "fertig", teile: [] },
+            { titel: "Aufgabe 2", stand: aktuellerSchritt === 1 ? "aktuell" : "offen", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "wb_verlauf") return verlauf;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-2242",
+          titel: "Blatt 2242",
+          elemente: [
+            { art: "tafel", id: "TH-1", ziel: "T-2242", titel: "Theorie 1", wer: "tutor", x: 0, y: 0, b: 40, h: 30 },
+            { art: "loesungsblatt", id: "K-1", ziel: "LB-1", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 50, y: 0, b: 40, h: 40 },
+            { art: "loesungsblatt", id: "K-2", ziel: "LB-2", aufgabe: "2", titel: "Aufgabe 2", wer: "tutor", x: 100, y: 0, b: 40, h: 40 },
+          ],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") {
+        return {
+          id: "LB-1",
+          titel: "Aufgabe",
+          sprache: "de",
+          fassung: 1,
+          abschnitte: [
+            {
+              id: "s1",
+              art: "schritt",
+              titel: "Ansatz",
+              zeilen: [{ id: "z1", art: "formel", formel: "$F = m a$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+            },
+          ],
+        } satisfies Loesungsblatt;
+      }
+      return null;
+    });
+
+    function LiveStruktur() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    tutorBrett.setze({ art: "brett", brett: "B-2242", titel: "Blatt 2242" });
+    await brettPlan.lies("B-2242");
+    strukturBus.oeffne("uebung", { brettId: "B-2242", titel: "Blatt 2242", aufgabeIdx: 0 });
+
+    await act(async () => {
+      root.render(<LiveStruktur />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Initial load on Theorie stays on Theorie (baseline does not override view).
+    expect(strukturBus.stand().aufgabeIdx).toBe(0);
+
+    // 1) Tutor finishes theory (`theorie_ende`): switches automatically from Theorie (0) to Aufgabe 1 (1).
+    verlauf = [...verlauf, { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "theorie_ende" }];
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+    // 2) Manual switch back to Theorie is preserved while no new task event arrives.
+    await act(async () => {
+      strukturBus.setzeAufgabe(0);
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(0);
+
+    // 3) Advancing the exercise plan to Aufgabe 2 switches automatically to aufgabeIdx = 2.
+    aktuellerSchritt = 1;
+    verlauf = [...verlauf, { art: "wb_schritt", plan: "P-2242", schritt: 1, teil: 0 }];
+    await act(async () => {
+      await brettPlan.lies("B-2242");
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(2);
   });
 });
 

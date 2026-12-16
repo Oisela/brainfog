@@ -14,7 +14,7 @@ use lern_ki_http::{
 };
 use lern_mcp::tutor::TutorKasten;
 use lern_sprache::audio;
-use lern_sprache::live::{EchoTor, Meldung, Regeln};
+use lern_sprache::live::{hat_eigenes_wort, EchoTor, Meldung, Regeln};
 use tauri::ipc::Channel;
 use tauri::Manager;
 
@@ -156,6 +156,8 @@ where
     let mut tor = EchoTor::neu(regeln);
     let mut umrechner = PcmUmrechner::neu(LIVE_AUS_RATE, output.rate());
     let mut stimme_bis = Instant::now();
+    // What it said while its voice is audible, so its echo never starts his turn (as `Ohr::tutor_echo`).
+    let mut echo = String::new();
     let mut spricht_gerade = false;
     let mut warte_auf_ausgabe = false;
     let mut tools = Some(tools);
@@ -241,6 +243,9 @@ where
                 match item {
                     Live::Ton(bytes) => {
                         activity = Instant::now();
+                        if !spricht_gerade && Instant::now() >= stimme_bis {
+                            echo.clear();
+                        }
                         let pcm = umrechner.verarbeite(&bytes);
                         if !pcm.is_empty() {
                             stimme_bis = stimme_bis.max(Instant::now() + ECHO_NACHLAUF);
@@ -253,6 +258,15 @@ where
                         }
                     }
                     Live::Gehoert(fragment) => {
+                        // #2255: Google transcribes its own voice from loud speakers; like the chain,
+                        // only a word it did not say starts his turn while it is audible.
+                        // Until his own word comes through, his question still stands and only the answer grows.
+                        if (question.is_empty() || !answer.is_empty())
+                            && Instant::now() < stimme_bis
+                            && !hat_eigenes_wort(&fragment, &echo)
+                        {
+                            continue;
+                        }
                         activity = Instant::now();
                         warte_auf_ausgabe = false;
                         spricht_gerade = false;
@@ -276,6 +290,13 @@ where
                     Live::Gesagt(fragment) => {
                         activity = Instant::now();
                         zug.gesagt(ms_seit(zug_beginn));
+                        // Its transcription comes in deltas that may split a word; only a new turn gets a space.
+                        if !spricht_gerade && Instant::now() >= stimme_bis {
+                            echo.clear();
+                        } else if answer.is_empty() && !echo.is_empty() {
+                            echo.push(' ');
+                        }
+                        echo.push_str(&fragment);
                         answer.push_str(&fragment);
                         warte_auf_ausgabe = false;
                         spricht_gerade = true;
@@ -514,8 +535,7 @@ fn live_kontext(
                 kisten: Default::default(),
             })
         });
-    let id = brett.as_ref().map(|b| b.id.clone());
-    let mut text = frage_kontext(
+    frage_kontext(
         vault,
         &FreiKontext {
             ansicht: view.ansicht,
@@ -524,14 +544,7 @@ fn live_kontext(
             ..Default::default()
         },
         jetzt,
-    );
-    // Only a board the tutor may read, as `frage_kontext` names it.
-    if let Some(id) = id.filter(|b| lern_core::bretter::fuer_tutor(vault, b).is_ok()) {
-        if let Ok(Some(z)) = lern_core::bretter::plan::stand_zeile(vault, &id) {
-            text.push_str(&z);
-        }
-    }
-    text
+    )
 }
 
 /// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
@@ -802,6 +815,32 @@ mod tests {
         let text = live_kontext(&v, view, Some(&kopf.id), jetzt);
         assert!(text.contains("Offenes Brett: Optik"), "{text}");
         assert!(!text.contains("Laufende Lektion"), "{text}");
+    }
+
+    /// SL2239 (#2239): resuming a lesson on the next day in Gemini Live includes the exact step,
+    /// names completed chapters, forbids fast-forwarding them, and does not duplicate `stand_zeile`.
+    #[test]
+    fn live_context_forbids_fast_forward_on_resumed_lesson_and_does_not_duplicate_stand() {
+        use lern_core::bretter::{plan, whiteboards};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let tag1 = Local::now().fixed_offset();
+        let kopf = whiteboards::anlegen_frei(&v, "Optik", None, tag1).unwrap();
+        plan::plan_frei(&v, &kopf.id, "1. Reflexion\n2. Brechung\n3. Beugung", tag1).unwrap();
+        plan::weiter(&v, &kopf.id, tag1).unwrap();
+        plan::weiter(&v, &kopf.id, tag1 + chrono::Duration::minutes(10)).unwrap();
+
+        let tag2 = tag1 + chrono::Duration::days(1);
+        let text = live_kontext(&v, Default::default(), Some(&kopf.id), tag2);
+        assert!(text.contains("jetzt Schritt 2 von 3: „Brechung“"), "{text}");
+        assert!(text.contains("Schon erklärt: „Reflexion“"), "{text}");
+        assert!(text.contains("Schnellvorlauf"), "{text}");
+        assert_eq!(
+            text.matches("Laufende Lektion auf diesem Brett,").count(),
+            1,
+            "stand_zeile must not be duplicated in live_kontext: {text}"
+        );
     }
 
     #[test]
@@ -1125,6 +1164,99 @@ mod tests {
         assert_eq!(echo_lauf(&Regeln::default(), 0.05), 0.0);
         // A loud voice into the answer still gets through.
         assert!(echo_lauf(&Regeln::default(), 0.5) > 0.0);
+    }
+
+    /// #2255: what Google transcribes of its own voice while it is still audible is no question,
+    /// as in the chain (`Ohr::bestaetige`); a word of his own still starts his turn.
+    #[test]
+    fn its_own_words_heard_back_while_it_speaks_start_no_turn() {
+        let ton = || Live::Ton([0x00, 0x40].repeat(LIVE_AUS_RATE as usize));
+        let warte = || Live::Gehoert(" Warte, wieso?".into());
+        let (beginnt, fragen) = beginnt_nach([
+            ton(),
+            Live::Gesagt("Ich zeige dir eine Matrix.".into()),
+            Live::Gehoert("Eine Matrix.".into()),
+            warte(),
+        ]);
+        assert_eq!(beginnt, [" Warte, wieso?"]);
+        assert!(fragen.iter().all(|f| !f.contains("Matrix")), "{fragen:?}");
+        assert!(fragen.iter().any(|f| f == " Warte, wieso?"), "{fragen:?}");
+        // After his question, while its answer is under way.
+        let (beginnt, _) = beginnt_nach([
+            Live::Gehoert("Was ist Spin?".into()),
+            ton(),
+            Live::Gesagt("Eigendrehimpuls.".into()),
+            Live::Gehoert("Eigendrehimpuls.".into()),
+            warte(),
+        ]);
+        assert_eq!(beginnt, ["Was ist Spin?", " Warte, wieso?"]);
+        // A word streamed in two deltas.
+        let (beginnt, _) = beginnt_nach([
+            ton(),
+            Live::Gesagt("Eigen".into()),
+            Live::Gesagt("drehimpuls.".into()),
+            Live::Gehoert("Eigendrehimpuls.".into()),
+            warte(),
+        ]);
+        assert_eq!(beginnt, [" Warte, wieso?"]);
+        // Its words before the first voice packet.
+        let (beginnt, _) = beginnt_nach([
+            Live::Gesagt("Eine Matrix.".into()),
+            ton(),
+            Live::Gehoert("Eine Matrix.".into()),
+            warte(),
+        ]);
+        assert_eq!(beginnt, [" Warte, wieso?"]);
+    }
+
+    /// Runs the loop over `items`; gives the texts that began a turn and the questions answered.
+    fn beginnt_nach<const N: usize>(items: [Live; N]) -> (Vec<String>, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let mut receiver = EinmalLeser(VecDeque::from(items));
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let ende = Arc::new(AtomicBool::new(false));
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::from(vec![vec![0.0; 640]; 10]),
+            fertig: Some(Arc::clone(&ende)),
+            nach_stimme: None,
+        });
+        let mut meldungen = Vec::new();
+        let mut fragen = Vec::new();
+        let vault_neu = vault.clone();
+        let res = warte_auf(gemini_loop(
+            mic,
+            Arc::new(FakeAusgabe::default()) as Arc<dyn Ausgabe>,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |m| meldungen.push(m),
+            |frage, _, _, _, _| {
+                fragen.push(frage.to_string());
+                Ok(())
+            },
+        ));
+        assert_eq!(res, Ok(()));
+        let beginnt: Vec<_> = meldungen
+            .iter()
+            .filter_map(|m| match m {
+                Meldung::Beginnt { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        (beginnt, fragen)
     }
 
     fn sinus_pcm16(anzahl: usize) -> Vec<u8> {

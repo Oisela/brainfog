@@ -48,8 +48,14 @@ export function hoereTutorAnfragen(h: TutorHoerer): () => void {
 
 /** `kennung`: what goes unseen with the question begun by `text` ("Frage dazu" on the board, finding 6). */
 type VorlageHoerer = (text: string, kennung?: string) => void;
+export interface TutorFokusOptionen {
+  wurzel?: ParentNode | null;
+  hinweis?: string;
+}
+type FokusHoerer = (opts?: TutorFokusOptionen) => boolean;
 const vorlagen = new Set<VorlageHoerer>();
 const oeffner = new Set<() => void>();
+const fokusHoerer = new Set<FokusHoerer>();
 
 /** Puts a question into the field of Hans' bar without sending it (the suggestions on the page). */
 export function legeVor(text: string, kennung?: string): void {
@@ -75,6 +81,31 @@ export function hoereTutorOeffnen(h: () => void): () => void {
   };
 }
 
+/**
+ * Opens the tutor bar if collapsed and focuses `[data-testid="frei-feld"]`.
+ * Returns true if the input field was reached and focused, false otherwise.
+ */
+export function fokussiereTutorFeld(opts?: TutorFokusOptionen): boolean {
+  oeffneTutorLeiste();
+  for (const h of fokusHoerer) {
+    if (h(opts)) return true;
+  }
+  const feld =
+    opts?.wurzel?.querySelector<HTMLElement>('[data-testid="frei-feld"]') ??
+    (typeof document !== "undefined" ? document.querySelector<HTMLElement>('[data-testid="frei-feld"]') : null);
+  if (!feld || feld.closest(".hans-spalte-zu")) return false;
+  feld.scrollIntoView?.({ block: "nearest" });
+  feld.focus();
+  return true;
+}
+
+export function hoereTutorFokus(h: FokusHoerer): () => void {
+  fokusHoerer.add(h);
+  return () => {
+    fokusHoerer.delete(h);
+  };
+}
+
 /** Formats the question for the tutor. */
 export function frageAusAuswahl(aktion: TutorAktion, text: string): string {
   const zitat = text.trim();
@@ -90,4 +121,5 @@ export function setzeTutorAnfragenZurueck(): void {
   beobachter.clear();
   vorlagen.clear();
   oeffner.clear();
+  fokusHoerer.clear();
 }

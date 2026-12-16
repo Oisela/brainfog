@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { chat } from "../../brett/chat";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfrage";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
-import { legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
+import { fokussiereTutorFeld, legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
 import { BEFEHLE } from "../befehle";
 import * as befehle from "../befehle";
 import type { AnsichtId } from "../../layout/ansichten";
@@ -2122,6 +2122,28 @@ describe("Hans' bar", () => {
       strukturBus.schliesse();
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
       localStorage.removeItem("lern.tutorSeite.tutor");
+      localStorage.removeItem("lern.dateienTutorZu.tutor");
+    }
+  });
+
+  it("unfolds a collapsed column, focuses frei-feld with visual pulse and hint via fokussiereTutorFeld (#2246)", async () => {
+    localStorage.setItem("lern.dateienTutorZu.tutor", "1");
+    try {
+      await zeige(null, "tutor");
+      const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten().classList.contains("hans-spalte-zu")).toBe(true);
+
+      let ok = false;
+      await act(async () => {
+        ok = fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" });
+      });
+
+      expect(ok).toBe(true);
+      expect(unten().classList.contains("hans-spalte-zu")).toBe(false);
+      expect(document.activeElement).toBe(feld());
+      expect(box.querySelector(".hans-feld")?.getAttribute("data-impuls")).toBe("1");
+      expect(box.querySelector(".hans-status-text")?.textContent).toContain("Sprich oder schreib deinen Ansatz");
+    } finally {
       localStorage.removeItem("lern.dateienTutorZu.tutor");
     }
   });

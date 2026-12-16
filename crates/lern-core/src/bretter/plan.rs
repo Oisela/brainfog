@@ -3413,6 +3413,9 @@ fn zeige_pdf(pfad: &str) -> String {
     format!("; zeigen nur, wo eine Stelle oder Abbildung hilft: `zeige_pdf` mit `quelle` `{pfad}`")
 }
 
+/// SL2239 (#2239): explicit instruction against recapping or fast-forwarding completed chapters.
+const NICHT_WIEDERHOLEN: &str = "Wiederhole bereits erledigte Kapitel/Abschnitte NICHT und spule sie NICHT im Schnellvorlauf durch — knüpfe exakt am aktuellen Punkt an.";
+
 /// The order for one dot: what to explain, in which style, and each source with how to read it
 /// (`datei_lesen`) and show a PDF on the right (`zeige_pdf`). The first dot also names the board.
 fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
@@ -3496,6 +3499,21 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         l.schritte.len(),
         schritt.titel,
     );
+    let mut erledigt: Vec<String> = l.schritte[..s]
+        .iter()
+        .map(|p| format!("„{}“", p.titel))
+        .collect();
+    if let Some(j) = t {
+        for u in &schritt.teile[..j] {
+            erledigt.push(format!("„{} – {u}“", schritt.titel));
+        }
+    }
+    if !erledigt.is_empty() {
+        auftrag.push_str(&format!(
+            "\nBereits erledigt: {}. {NICHT_WIEDERHOLEN}",
+            erledigt.join(", ")
+        ));
+    }
     if let Some(k) = &l.skizze {
         let mut zeilen = vec![format!("Ziel der Lektion: {}", k.ziel)];
         if !rolle.is_empty() {
@@ -3757,36 +3775,64 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
         true => "nichts".to_string(),
         false => l.join(", "),
     };
-    let jetzt = match st
+    let aktuell_idx = st
         .schritte
         .iter()
-        .position(|p| p.stand == TutorPlanStand::Aktuell)
-    {
+        .position(|p| p.stand == TutorPlanStand::Aktuell);
+    let mut erledigt = titel(TutorPlanStand::Besucht);
+    if let Some(i) = aktuell_idx {
+        for teil in st.schritte[i]
+            .teile
+            .iter()
+            .filter(|t| t.stand == TutorPlanStand::Besucht)
+        {
+            erledigt.push(format!("„{} – {}“", st.schritte[i].titel, teil.titel));
+        }
+    }
+    let jetzt = match aktuell_idx {
         // KW3: in a lesson every step is a big tile with this number; he names them so.
-        Some(i) if st.ablauf == "lektion" => format!(
-            "jetzt Schritt {} von {}: „{}“, an Kachel {}",
-            i + 1,
-            st.schritte.len(),
-            st.schritte[i].titel,
-            // In a chapter the tile is the section's („2.1“), not the chapter's.
-            st.schritte[i]
+        Some(i) if st.ablauf == "lektion" => {
+            let teil = st.schritte[i]
+                .teile
+                .iter()
+                .find(|t| t.stand == TutorPlanStand::Aktuell);
+            let abschnitt = teil
+                .map(|t| format!(" (Abschnitt „{}“)", t.titel))
+                .unwrap_or_default();
+            let kachel = teil
+                .and_then(|t| t.weg.as_ref())
+                .map_or_else(|| (i + 1).to_string(), |w| w.nummer.clone());
+            format!(
+                "jetzt Schritt {} von {}: „{}“{abschnitt}, an Kachel {kachel}",
+                i + 1,
+                st.schritte.len(),
+                st.schritte[i].titel,
+            )
+        }
+        Some(i) => {
+            let abschnitt = st.schritte[i]
                 .teile
                 .iter()
                 .find(|t| t.stand == TutorPlanStand::Aktuell)
-                .and_then(|t| t.weg.as_ref())
-                .map_or_else(|| (i + 1).to_string(), |w| w.nummer.clone())
-        ),
-        Some(i) => format!(
-            "jetzt Schritt {} von {}: „{}“",
-            i + 1,
-            st.schritte.len(),
-            st.schritte[i].titel
-        ),
+                .map(|t| format!(" (Abschnitt „{}“)", t.titel))
+                .unwrap_or_default();
+            format!(
+                "jetzt Schritt {} von {}: „{}“{abschnitt}",
+                i + 1,
+                st.schritte.len(),
+                st.schritte[i].titel
+            )
+        }
         None => format!("noch nicht begonnen, {} Schritte", st.schritte.len()),
     };
+    let regel = if erledigt.is_empty() {
+        String::new()
+    } else {
+        format!(" {NICHT_WIEDERHOLEN}")
+    };
     Ok(Some(format!(
-        "Laufende Lektion auf diesem Brett, {jetzt}. Schon erklärt: {}. Danach: {}.\n",
-        liste(titel(TutorPlanStand::Besucht)),
+        "Laufende Lektion auf diesem Brett, {jetzt}. Schon erklärt: {}. Danach: {}.{regel}\n",
+        liste(erledigt),
         liste(titel(TutorPlanStand::Kommend)),
     )))
 }

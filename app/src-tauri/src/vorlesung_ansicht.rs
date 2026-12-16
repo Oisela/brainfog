@@ -3,14 +3,12 @@
 
 use std::path::PathBuf;
 
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::Tutor;
 use lern_core::vorlesung::abschnitte;
 use lern_core::vorlesung::ansicht::{self, VorlesungAnsicht, VorlesungTreffer, VorlesungZeile};
 use lern_core::vorlesung::{self, datei, ton};
 use lern_core::Id;
-use lern_ki_http::{
-    abschnitte_erstellen, Client, Gegliedert, Konfig, ABSCHNITTE_MAX_TOKENS, OHNE_KEY,
-};
+use lern_ki_http::{abschnitte_erstellen, Gegliedert, ABSCHNITTE_MAX_TOKENS};
 use serde::Serialize;
 use tauri::State;
 
@@ -145,35 +143,22 @@ pub async fn vorlesung_gliedern(
     let heute = chrono::Local::now().date_naive();
     let auftrag = abschnitte::auftrag(&vault, id, heute).map_err(|e| e.to_string())?;
     let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = v.modelle.schnell.clone();
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = daten_ordner(&app)?;
-        let motor = crate::abo_motor::AboTransport::neu(
-            &modell,
-            "low",
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        return abschnitte_erstellen(&motor, &vault, &auftrag)
-            .await
-            .map_err(|e| e.to_string());
-    }
-    if v.art == ART_ABO {
-        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
-    }
-    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-    let konfig = Konfig {
-        modell,
-        max_tokens: ABSCHNITTE_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
     };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
-    drop(key);
-    abschnitte_erstellen(&client, &vault, &auftrag)
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        modell,
+        "low",
+        ABSCHNITTE_MAX_TOKENS,
+        false,
+    )
+    .await?;
+    abschnitte_erstellen(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())
 }

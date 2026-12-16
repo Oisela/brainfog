@@ -15,9 +15,10 @@ import { Bruecke } from "../applet/bruecke";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
+import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -115,7 +116,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.tutor_uebung_vorbereiten = () => new Promise(() => {});
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
     const feld = (name: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
-    // Preset with the preparation default; the pick goes only with this Los.
+    // Preset with the preparation default; a new pick persists as the preparation default (UI2017).
     expect(feld("Modell für diese Übung").value).toBe("abo\nclaude-opus-5-5");
     await act(async () => {
       const s = feld("Modell für diese Übung");
@@ -124,7 +125,9 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     });
     await klick("Los");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].modell).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" });
-    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([]);
+    expect(aufrufe("tutor_vorbereiten_waehlen")).toEqual([
+      { verbindung: "abo", modell: "claude-sonnet-5-5", aufwand: "high" },
+    ]);
   });
 
   it("started at a sheet: single-sheet window with Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
@@ -596,11 +599,19 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
     });
   });
   afterEach(() => vi.mocked(listen).mockImplementation(async () => () => {}));
+  function ShellHoerer({ beiOeffnen }: { beiOeffnen?: () => void }) {
+    useUebungImChat(beiOeffnen);
+    return <StartFenster />;
+  }
+  const einhaengen = async (beiOeffnen?: () => void) => {
+    befehle.tutor_uebung_im_chat = () => null;
+    await act(async () => root.render(<ShellHoerer beiOeffnen={beiOeffnen} />));
+  };
   const zeile = () => act(async () => wb.forEach((f) => f()));
 
   it("„ich will Blatt 5 rechnen“: the line opens the exercise's window with that sheet, once", async () => {
+    await einhaengen();
     befehle.tutor_uebung_im_chat = () => ({ datei: "D5", blatt: "Übungsblatt 5.pdf", cortex: "T3" });
-    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true });
@@ -616,17 +627,17 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
   });
 
   it("„zuerst Theorie“ said in the chat (UE5): the window opens with „Erst die Theorie“ chosen", async () => {
+    await einhaengen();
     befehle.tutor_uebung_im_chat = () => ({ datei: "D5", blatt: "Übungsblatt 5.pdf", cortex: "T3", theorie_zuerst: true });
-    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ datei: "D5", cortex: "T3", uebung: true, theorie: true });
     await act(async () => knopf("×").click());
   });
 
   it("a window open: the line waits and opens the exercise's window after it closes", async () => {
+    await einhaengen();
     // Another line than above: the module keeps the last one seen.
     befehle.tutor_uebung_im_chat = () => ({ datei: "D1", blatt: "Skriptum.pdf", cortex: "T3" });
-    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
     act(() => lektionFenster.oeffne({ cortex: "T3" }));
     await zeile();
     expect(lektionFenster.zustand()).toEqual({ cortex: "T3" });
@@ -636,11 +647,35 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
   });
 
   it("no line, nothing opens", async () => {
-    befehle.tutor_uebung_im_chat = () => null;
-    await act(async () => root.render(<><WhiteboardKopf /><StartFenster /></>));
+    await einhaengen();
     await zeile();
     expect(lektionFenster.zustand()).toBeNull();
-    expect(aufrufe("tutor_uebung_im_chat")).toHaveLength(1);
+    expect(aufrufe("tutor_uebung_im_chat")).toHaveLength(2);
+  });
+
+  it("useUebungImChat calls beiOeffnen when wb_uebung_start opens the exercise window (#2242)", async () => {
+    const beiOeffnen = vi.fn();
+    await einhaengen(beiOeffnen);
+    befehle.tutor_uebung_im_chat = () => ({ datei: "D9", blatt: "Übungsblatt 9.pdf", cortex: "T3" });
+    await zeile();
+    expect(lektionFenster.zustand()).toEqual({ datei: "D9", cortex: "T3", uebung: true });
+    expect(beiOeffnen).toHaveBeenCalledTimes(1);
+    await act(async () => knopf("×").click());
+  });
+
+  it("an already open line before mount opens nothing, a new line after opens the window (#2242)", async () => {
+    const beiOeffnen = vi.fn();
+    befehle.tutor_uebung_im_chat = () => ({ datei: "D5", blatt: "Übungsblatt 5.pdf", cortex: "T3" });
+    await act(async () => root.render(<ShellHoerer beiOeffnen={beiOeffnen} />));
+    await zeile();
+    expect(lektionFenster.zustand()).toBeNull();
+    expect(beiOeffnen).not.toHaveBeenCalled();
+
+    befehle.tutor_uebung_im_chat = () => ({ datei: "D6", blatt: "Übungsblatt 6.pdf", cortex: "T3" });
+    await zeile();
+    expect(lektionFenster.zustand()).toEqual({ datei: "D6", cortex: "T3", uebung: true });
+    expect(beiOeffnen).toHaveBeenCalledTimes(1);
+    await act(async () => knopf("×").click());
   });
 });
 
@@ -1090,6 +1125,26 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     ziel.append(feld);
     await klick("Ansatz sagen");
     expect(document.activeElement).toBe(feld);
+  });
+
+  it("„Ansatz sagen“ unfolds the tutor bar before focusing frei-feld when the field only appears after opening (#2246)", async () => {
+    await zeige([schritt(), gelesen]);
+    let feld: HTMLTextAreaElement | null = null;
+    const weg = hoereTutorOeffnen(() => {
+      if (!feld) {
+        feld = document.createElement("textarea");
+        feld.dataset.testid = "frei-feld";
+        ziel.append(feld);
+      }
+    });
+    try {
+      await klick("Ansatz sagen");
+      expect(feld).not.toBeNull();
+      expect(document.activeElement).toBe(feld);
+    } finally {
+      weg();
+      setzeTutorAnfragenZurueck();
+    }
   });
 
   it("his start goes to the core and stands in the chat as „Du: …“ (F1, finding 2)", async () => {

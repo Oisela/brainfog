@@ -280,4 +280,107 @@ describe("AppletRahmen mit einer Tafel", () => {
       post.mockRestore();
     }
   });
+
+  it("hält eine laufende, interaktive Kachel auch nach Neu starten nicht fälschlich an (#2243)", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(<AppletRahmen applet={{ ...tafel, meta: { ...tafel.meta, key: "T-FB2243-1" }, geruest: true }} farbschema="hell" />));
+      bereit();
+      vomRahmen({ typ: "puls" });
+      const rahmen = () => ziel.querySelector(".applet-rahmen")!;
+
+      // Active interaction messages (e.g. slider/height updates) prove the tile is alive even if puls is delayed.
+      for (let i = 0; i < 8; i++) {
+        act(() => void vi.advanceTimersByTime(1000));
+        vomRahmen({ typ: "hoehe", hoehe: 300 + i });
+      }
+      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
+
+      // A real hang (no messages at all) is still caught.
+      act(() => void vi.advanceTimersByTime(PULS_FRIST_MS + 600));
+      expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
+
+      // After "Neu starten", ongoing interaction and pulses keep the tile running.
+      const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Neu starten")!;
+      act(() => knopf.click());
+      bereit();
+      vomRahmen({ typ: "puls" });
+      for (let i = 0; i < 8; i++) {
+        act(() => void vi.advanceTimersByTime(1000));
+        vomRahmen({ typ: "hoehe", hoehe: 320 + i });
+      }
+      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hält eine außerhalb des Sichtfelds pausierte Kachel nicht fälschlich an, fängt aber echte Hänger nach Rückkehr (#2243)", async () => {
+    vi.useFakeTimers();
+    let melde: (e: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: typeof melde) {
+          melde = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      await act(async () => root.render(<AppletRahmen applet={{ ...tafel, meta: { ...tafel.meta, key: "T-FB2243-2" }, geruest: true }} farbschema="hell" />));
+      bereit();
+      vomRahmen({ typ: "puls" });
+      const rahmen = () => ziel.querySelector(".applet-rahmen")!;
+
+      act(() => melde([{ isIntersecting: false }]));
+      act(() => void vi.advanceTimersByTime(PULS_FRIST_MS * 3));
+      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
+
+      // Back in view: gets a fresh grace period, then still catches a real hang.
+      act(() => melde([{ isIntersecting: true }]));
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
+      act(() => void vi.advanceTimersByTime(PULS_FRIST_MS));
+      expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("pausiert die Wache bei verstecktem Tab, fängt aber einen langen Haupt-Thread-Block ab (#2243)", async () => {
+    vi.useFakeTimers();
+    const verstecktAlt = Object.getOwnPropertyDescriptor(document, "hidden");
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    let extraMs = 0;
+    const echtNow = performance.now.bind(performance);
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => echtNow() + extraMs);
+    try {
+      await act(async () => root.render(<AppletRahmen applet={{ ...tafel, meta: { ...tafel.meta, key: "T-FB2243-3" }, geruest: true }} farbschema="hell" />));
+      bereit();
+      vomRahmen({ typ: "puls" });
+      const rahmen = () => ziel.querySelector(".applet-rahmen")!;
+
+      // Tab hidden and timers throttled, then tab becomes visible right before the next watchdog tick.
+      hidden = true;
+      extraMs += PULS_FRIST_MS * 2;
+      hidden = false;
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+      act(() => void vi.advanceTimersByTime(500));
+      expect(rahmen().getAttribute("data-zustand")).toBe("bereit");
+
+      // A blocking tile on the shared main thread delays the watchdog interval itself by > PULS_FRIST_MS: must still stop.
+      extraMs += PULS_FRIST_MS + 1000;
+      act(() => void vi.advanceTimersByTime(500));
+      expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
+    } finally {
+      nowSpy.mockRestore();
+      if (verstecktAlt) Object.defineProperty(document, "hidden", verstecktAlt);
+      else delete (document as { hidden?: unknown }).hidden;
+      vi.useRealTimers();
+    }
+  });
 });

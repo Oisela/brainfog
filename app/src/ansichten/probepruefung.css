@@ -168,45 +168,100 @@
   border-radius: var(--r-md);
   overflow: hidden;
 }
-/* One slim row of symbols (0.6, T2, F46); the name of each is its tooltip. */
+/* One slim row of symbols (0.6, T2, F46; #2056), plain like a browser's PDF view: the name of each
+   is its tooltip. Narrow, the symbols wrap instead of running out of the PDF (UI4: cut at 388 px). */
 .pdf-leiste {
   flex: none;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: calc(var(--s1) / 2);
+  gap: var(--s-fein);
   padding: var(--s1) var(--s2);
+  background: var(--faint);
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
   font-size: var(--t-s);
 }
 /* base.css comes later and would make it as tall as a big button. */
 .pdf-fenster .pdf-leiste input {
-  width: 3em;
+  width: 2.6em;
   min-height: 0;
-  height: var(--knopf-h-klein);
+  height: 24px;
   padding-block: 0;
-  text-align: right;
+  padding-inline: var(--s-fein);
+  font-size: var(--t-s);
+  text-align: center;
 }
+/* The order of a browser's PDF bar: pages left, zoom in the middle, tools right, then extra switches. */
 .pdf-leiste .pdf-zoom {
-  margin-left: auto;
+  order: 1;
+  margin-inline: auto;
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--s1) / 2);
+  gap: var(--s-fein);
   white-space: nowrap;
 }
-/* Narrow symbols, so the row fits a sidebar of 540 px. */
+.pdf-leiste > button[aria-pressed] {
+  order: 2;
+}
+.pdf-leiste > .pdf-zoom ~ button {
+  order: 3;
+}
+/* Frameless compact symbol buttons in the Brainfog style; the active tool is tinted with --accent-soft. */
 .pdf-leiste button {
-  min-width: 28px;
-  min-height: var(--knopf-h-klein);
-  padding: 0;
+  flex: none;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 var(--s1);
+  border-color: transparent;
+  border-radius: var(--r-xs);
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--t-s);
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
+.pdf-leiste button .symbol {
+  width: 16px;
+  height: 16px;
+}
+.pdf-leiste button:hover:not(:disabled) {
+  background: var(--rule);
+  border-color: transparent;
+  color: var(--ink);
+}
 .pdf-leiste button[aria-pressed="true"] {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink);
+}
+/* What a symbol is, right when the pointer is on it (the native tooltip comes late or not at all
+   in the app's web view): its name below the bar. */
+.pdf-leiste button[aria-label]:hover::after {
+  content: attr(aria-label);
+  position: absolute;
+  top: 100%;
+  left: var(--s2);
+  right: var(--s2);
+  z-index: var(--z-leiste);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--s2));
+  margin-top: var(--s-fein);
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
 }
 /* The PDF's outline (F45), above the pages, folding open level by level. */
 .pdf-inhalt {
@@ -252,8 +307,11 @@
   max-height: 100%;
   overflow: hidden;
 }
-.pdf-blatt canvas {
+/* Scales the drawn canvas smoothly with the page box during pinch/zoom until the sharp re-render finishes. */
+.pdf-blatt > canvas {
   display: block;
+  width: 100% !important;
+  height: auto;
 }
 /* What lies on a page in view (marks, notes, the frame), over its canvas. */
 .pdf-auflage {
@@ -811,6 +869,12 @@ button.pdf-notiz-marke:focus-visible {
   align-items: center;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s1);
+}
+/* "Speichern" and "Abbrechen" of a note in the PDF: compact, they sit on the page. */
+.pdf-notiz-kasten button:not(.verweis) {
+  min-height: var(--knopf-h-klein);
+  padding: var(--s-fein) var(--s2);
+  font-size: var(--t-s);
 }
 /* pdf.js's own editor pieces under our base styles: the bar of a chosen stroke stays small and its
    color a round dot (base.css would stretch them to full button height). */
