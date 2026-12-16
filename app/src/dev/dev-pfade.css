@@ -503,16 +503,31 @@
   }
 }
 
-/* Visible tutor-thinking info bar (16. 12. 2026): anchored cleanly inside .hauptbereich, never overlaps the dev bar. */
+/* Visible tutor-thinking info bar (16. 12. 2026): anchored cleanly above HansLeiste inside .hauptbereich, never overlaps top headers or the dev bar. */
 .dev-denk-huelle {
   position: absolute;
-  top: var(--s2);
+  bottom: calc(var(--leiste-unten, 76px) + var(--s3));
   left: var(--s4);
   right: var(--s4);
   z-index: var(--z-schwebend);
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+
+.dev-denk-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.dev-denk-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .dev-denk-balken {

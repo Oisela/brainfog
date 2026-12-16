@@ -29,7 +29,7 @@ describe("dev pages", () => {
     const h = zeige("cortex", "qo");
     expect(h.textContent).toContain("Notation noch nicht aus dem Skriptum gezogen");
     act(() => knopf(h, "Jetzt klären").click());
-    expect(document.querySelector(".ds-schritte [data-stand=jetzt]")?.textContent).toBe("Skriptum wählen");
+    expect(document.querySelector(".ds-schritte [data-stand=jetzt]")?.textContent).toBe("Quellen einordnen");
     act(() => knopf(document.body, "Weiter").click());
     expect(document.querySelector(".ds-schritte [data-stand=jetzt]")?.textContent).toBe("Notation prüfen");
   });

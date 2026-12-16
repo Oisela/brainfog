@@ -14,13 +14,16 @@ import "./dev-seiten.css";
 export type DevSeite = "cortex" | "woche";
 let offen: DevSeite | null = null;
 let cortexWahl = "el";
+let cortexOnboarding: number | null = null;
 const hoerer = new Set<() => void>();
 export const devSeite = {
-  zeige(s: DevSeite | null, fach?: string) {
+  zeige(s: DevSeite | null, fach?: string, onboardingSchritt?: number | null) {
     // Opened from a quiet page, so nothing of the whiteboard (its toolbar, its head) shows around it.
     if (s && !offen) document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="heute"]`)?.click();
     offen = s;
     if (fach) cortexWahl = fach;
+    if (onboardingSchritt !== undefined) cortexOnboarding = onboardingSchritt;
+    else if (!s) cortexOnboarding = null;
     for (const h of hoerer) h();
   },
 };
@@ -76,10 +79,14 @@ type Liste = { n: string; anteil: number; boards: [titel: string, art: string, s
 type Cortex = {
   steckbrief: {
     skriptum?: string;
+    zweitskript?: string;
     notation: [string, string][];
     pruefung?: { form: string; dauer: string; termin: string };
-    hilfsmittel?: { formelsammlung: boolean; merkblatt: boolean };
+    hilfsmittel?: { formelsammlung: boolean; merkblatt: boolean; taschenrechner?: boolean; skript?: boolean };
     altpruefungen: number;
+    altpruefungenProf?: number;
+    altpruefungenFremd?: number;
+    aufgespart?: number;
     vorlesung?: string;
   };
   kann: string[];
@@ -92,6 +99,7 @@ const CORTEX: Record<string, Cortex> = {
   el: {
     steckbrief: {
       skriptum: "Skriptum Elektrostatik (WS 26), 142 Seiten",
+      zweitskript: "Jackson, Klassische Elektrodynamik (Kap. 1–4)",
       notation: [
         ["$\\vec E$", "elektrisches Feld"],
         ["$\\varphi$", "Potential"],
@@ -99,8 +107,11 @@ const CORTEX: Record<string, Cortex> = {
         ["$\\varepsilon_0$", "Feldkonstante"],
       ],
       pruefung: { form: "schriftlich", dauer: "90 min", termin: "Do 4. 2." },
-      hilfsmittel: { formelsammlung: true, merkblatt: true },
+      hilfsmittel: { formelsammlung: true, merkblatt: true, taschenrechner: false, skript: false },
       altpruefungen: 4,
+      altpruefungenProf: 3,
+      altpruefungenFremd: 1,
+      aufgespart: 2,
       vorlesung: "Mo 10:00 und Mi 12:00, HS 1",
     },
     kann: ["Gaußfläche wählen", "Feld der Punktladung", "Kondensator: C = ε₀A/d"],
@@ -167,10 +178,18 @@ function Kopf({ titel, children }: { titel: string; children?: ReactNode }) {
 function CortexUebersicht() {
   const [fach, setFach] = useState(cortexWahl);
   const [ansicht, setAnsicht] = useState<"liste" | "kacheln">("liste");
-  const [onboarding, setOnboarding] = useState<number | null>(null);
+  const [onboarding, setOnboarding] = useState<number | null>(cortexOnboarding);
   const [todos, setTodos] = useState(() => structuredClone(CORTEX));
   const [neu, setNeu] = useState("");
   const [frisch, setFrisch] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      setFach(cortexWahl);
+      setOnboarding(cortexOnboarding);
+    };
+    hoerer.add(sync);
+    return () => void hoerer.delete(sync);
+  }, []);
   const c = todos[fach];
   const s = c.steckbrief;
   const fehlt = luecken(c);
@@ -202,6 +221,8 @@ function CortexUebersicht() {
           <dl className="ds-dl">
             <dt>Hauptskriptum</dt>
             <dd>{s.skriptum ?? <span className="gedaempft">noch keins</span>} <span className="gedaempft klein">daraus zieht der Tutor die Notation</span></dd>
+            <dt>Zweitskript</dt>
+            <dd>{s.zweitskript ?? <span className="gedaempft">keins hinterlegt</span>}</dd>
             <dt>Notation</dt>
             <dd>
               {s.notation.length ? (
@@ -226,14 +247,30 @@ function CortexUebersicht() {
             <dd>
               {s.hilfsmittel ? (
                 <>
-                  Formelsammlung {s.hilfsmittel.formelsammlung ? "ja" : "nein"} · eigenes A4-Merkblatt {s.hilfsmittel.merkblatt ? "ja" : "nein"}
+                  Formelsammlung {s.hilfsmittel.formelsammlung ? "ja" : "nein"} · A4-Merkblatt {s.hilfsmittel.merkblatt ? "ja" : "nein"}
+                  {s.hilfsmittel.taschenrechner ? " · Taschenrechner ja" : ""}
+                  {s.hilfsmittel.skript ? " · Skript (Open-Book)" : ""}
                 </>
               ) : (
                 <span className="gedaempft">unklar</span>
               )}
             </dd>
             <dt>Altprüfungen</dt>
-            <dd>{s.altpruefungen ? `${s.altpruefungen} vorhanden` : <span className="gedaempft">keine</span>}</dd>
+            <dd>
+              {s.altpruefungen ? (
+                <>
+                  {s.altpruefungen} vorhanden
+                  {s.altpruefungenProf !== undefined && (
+                    <span className="gedaempft klein">
+                      {" "}
+                      ({s.altpruefungenProf} vom Prof · {s.altpruefungenFremd ?? 0} fremd · {s.aufgespart ?? 0} aufgespart)
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="gedaempft">keine</span>
+              )}
+            </dd>
             <dt>Vorlesung</dt>
             <dd>{s.vorlesung ?? <span className="gedaempft">fehlt</span>}</dd>
           </dl>
@@ -361,7 +398,36 @@ function CortexUebersicht() {
           ))}
         </div>
       </section>
-      {onboarding !== null && <Onboarding start={onboarding} fach={FAECHER[fach].n} onEnde={() => setOnboarding(null)} />}
+      {onboarding !== null && (
+        <Onboarding
+          start={onboarding}
+          fach={FAECHER[fach].n}
+          onUebernehmen={(daten) => {
+            setze((cx) => {
+              cx.steckbrief.skriptum = daten.hauptskript || cx.steckbrief.skriptum;
+              cx.steckbrief.zweitskript = daten.zweitskript || undefined;
+              cx.steckbrief.pruefung = { form: daten.form, dauer: daten.dauer, termin: daten.termin };
+              cx.steckbrief.hilfsmittel = {
+                formelsammlung: daten.fs,
+                merkblatt: daten.mb,
+                taschenrechner: daten.tr,
+                skript: daten.openBook,
+              };
+              cx.steckbrief.altpruefungen = daten.altProf + daten.altFremd;
+              cx.steckbrief.altpruefungenProf = daten.altProf;
+              cx.steckbrief.altpruefungenFremd = daten.altFremd;
+              cx.steckbrief.aufgespart = daten.aufgespart;
+              if (!cx.steckbrief.notation.length) cx.steckbrief.notation = [...CORTEX.el.steckbrief.notation];
+            });
+            cortexOnboarding = null;
+            setOnboarding(null);
+          }}
+          onEnde={() => {
+            cortexOnboarding = null;
+            setOnboarding(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -378,14 +444,64 @@ function Vorschau() {
 
 /* ------------------------------------------------------------------ onboarding */
 
-const SCHRITTE = ["Skriptum wählen", "Notation prüfen", "Prüfung und Hilfsmittel", "Termine", "Fertig"];
+type QuellenRolle = "hauptskript" | "zweitskript" | "uebung" | "alt_prof" | "alt_fremd" | "ignorieren";
+interface QuellenZeile {
+  datei: string;
+  rolle: QuellenRolle;
+  aufgespart: boolean;
+}
+const START_QUELLEN: QuellenZeile[] = [
+  { datei: "skript-ws26.pdf", rolle: "hauptskript", aufgespart: false },
+  { datei: "jackson-kap1-4.pdf", rolle: "zweitskript", aufgespart: false },
+  { datei: "blatt-1-bis-4.pdf", rolle: "uebung", aufgespart: false },
+  { datei: "klausur-2025-prof.pdf", rolle: "alt_prof", aufgespart: true },
+  { datei: "klausur-2024-prof.pdf", rolle: "alt_prof", aufgespart: true },
+  { datei: "klausur-eth-fremd.pdf", rolle: "alt_fremd", aufgespart: false },
+];
 
-function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEnde: () => void }) {
+const SCHRITTE = ["Quellen einordnen", "Notation prüfen", "Prüfung & Hilfsmittel", "Termine", "Fertig"];
+
+function Onboarding({
+  start,
+  fach,
+  onUebernehmen,
+  onEnde,
+}: {
+  start: number;
+  fach: string;
+  onUebernehmen: (daten: {
+    hauptskript: string;
+    zweitskript: string;
+    form: string;
+    dauer: string;
+    termin: string;
+    fs: boolean;
+    mb: boolean;
+    tr: boolean;
+    openBook: boolean;
+    altProf: number;
+    altFremd: number;
+    aufgespart: number;
+  }) => void;
+  onEnde: () => void;
+}) {
   const [n, setN] = useState(start);
-  const [skript, setSkript] = useState("skript.pdf");
+  useEffect(() => setN(start), [start]);
+  const [quellen, setQuellen] = useState<QuellenZeile[]>(() => START_QUELLEN.map((q) => ({ ...q })));
   const [form, setForm] = useState("schriftlich");
+  const [dauer, setDauer] = useState("90 min");
+  const [termin, setTermin] = useState("Do 4. 2.");
   const [fs, setFs] = useState(true);
   const [mb, setMb] = useState(true);
+  const [tr, setTr] = useState(false);
+  const [openBook, setOpenBook] = useState(false);
+
+  const hauptskript = quellen.find((q) => q.rolle === "hauptskript")?.datei ?? "";
+  const zweitskript = quellen.find((q) => q.rolle === "zweitskript")?.datei ?? "";
+  const altProf = quellen.filter((q) => q.rolle === "alt_prof").length;
+  const altFremd = quellen.filter((q) => q.rolle === "alt_fremd").length;
+  const aufgespart = quellen.filter((q) => (q.rolle === "alt_prof" || q.rolle === "alt_fremd") && q.aufgespart).length;
+
   return (
     <Dialog className="ds-onboarding" label={`Cortex einrichten: ${fach}`} onSchliessen={onEnde}>
       <header className="ds-zeile">
@@ -404,19 +520,75 @@ function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEn
       </ol>
       <div className="ds-schritt">
         {n === 0 && (
-          <fieldset>
-            <legend>Welches Skriptum ist das Hauptskriptum? Daraus zieht der Tutor die Notation.</legend>
-            {["skript.pdf", "vorlesung-folien.pdf", "formelsammlung.pdf"].map((d) => (
-              <label key={d} className="ds-todo">
-                <input type="radio" name="skript" checked={skript === d} onChange={() => setSkript(d)} />
-                <span>{d}</span>
-              </label>
-            ))}
-          </fieldset>
+          <div className="stapel">
+            <p className="gedaempft klein">
+              Ordner gescannt: 6 PDFs gefunden. Sag kurz, was Hauptskriptum, Zweitskript und Altprüfung (vom eigenen Prof vs. fremd) ist.
+            </p>
+            <table className="ds-tabelle">
+              <thead>
+                <tr>
+                  <th>Datei</th>
+                  <th>Rolle im Cortex</th>
+                  <th>Aufgespart?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {quellen.map((q, idx) => {
+                  const istAlt = q.rolle === "alt_prof" || q.rolle === "alt_fremd";
+                  return (
+                    <tr key={q.datei}>
+                      <td className="mono">{q.datei}</td>
+                      <td>
+                        <select
+                          aria-label={`Rolle für ${q.datei}`}
+                          value={q.rolle}
+                          onChange={(e) => {
+                            const neuRolle = e.target.value as QuellenRolle;
+                            setQuellen((alt) =>
+                              alt.map((z, i) =>
+                                i === idx
+                                  ? { ...z, rolle: neuRolle, aufgespart: neuRolle === "alt_prof" ? true : neuRolle === "alt_fremd" ? z.aufgespart : false }
+                                  : neuRolle === "hauptskript" && z.rolle === "hauptskript"
+                                    ? { ...z, rolle: "zweitskript" }
+                                    : z,
+                              ),
+                            );
+                          }}
+                        >
+                          <option value="hauptskript">Hauptskriptum (Notation)</option>
+                          <option value="zweitskript">Zweitskript / Buch</option>
+                          <option value="uebung">Übungsblatt</option>
+                          <option value="alt_prof">Altprüfung · eigener Prof</option>
+                          <option value="alt_fremd">Altprüfung · fremd / andere Uni</option>
+                          <option value="ignorieren">Ignorieren</option>
+                        </select>
+                      </td>
+                      <td>
+                        {istAlt ? (
+                          <label className="ds-todo">
+                            <input
+                              type="checkbox"
+                              checked={q.aufgespart}
+                              onChange={(e) =>
+                                setQuellen((alt) => alt.map((z, i) => (i === idx ? { ...z, aufgespart: e.target.checked } : z)))
+                              }
+                            />
+                            <span>aufgespart</span>
+                          </label>
+                        ) : (
+                          <span className="gedaempft klein">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
         {n === 1 && (
           <>
-            <p>Aus {skript} gezogen. Stimmt das so? Ändern geht mit einem Klick.</p>
+            <p>Aus {hauptskript || "Hauptskriptum"} gezogen. Stimmt das so? Ändern geht mit einem Klick.</p>
             <table className="ds-tabelle">
               <thead>
                 <tr>
@@ -441,17 +613,26 @@ function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEn
           <div className="stapel">
             <span className="auswahl" role="group" aria-label="Form der Prüfung">
               {["schriftlich", "mündlich"].map((f) => (
-                <button key={f} type="button" aria-pressed={form === f} onClick={() => setForm(f)}>
+                <button
+                  key={f}
+                  type="button"
+                  aria-pressed={form === f}
+                  onClick={() => {
+                    setForm(f);
+                    setDauer(f === "mündlich" ? "30 min" : "90 min");
+                  }}
+                >
                   {f}
                 </button>
               ))}
             </span>
             <label className="ds-zeile">
-              Dauer <input defaultValue={form === "mündlich" ? "30 min" : "90 min"} aria-label="Dauer" />
+              Dauer <input value={dauer} onChange={(e) => setDauer(e.target.value)} aria-label="Dauer" />
             </label>
             <label className="ds-zeile">
-              Termin <input defaultValue="Do 4. 2." aria-label="Termin" />
+              Termin <input value={termin} onChange={(e) => setTermin(e.target.value)} aria-label="Termin" />
             </label>
+            <p className="gedaempft klein">Was darfst du in der Prüfung benutzen? (Steuert direkt „Hilfsmittel“ in der Probeprüfung)</p>
             <label className="ds-todo">
               <input type="checkbox" checked={fs} onChange={(e) => setFs(e.target.checked)} />
               <span>Formelsammlung erlaubt</span>
@@ -460,7 +641,17 @@ function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEn
               <input type="checkbox" checked={mb} onChange={(e) => setMb(e.target.checked)} />
               <span>eigenes A4-Merkblatt erlaubt</span>
             </label>
-            <p className="gedaempft klein">4 Altprüfungen gefunden. Sie bleiben aufgespart, bis du sie brauchst.</p>
+            <label className="ds-todo">
+              <input type="checkbox" checked={tr} onChange={(e) => setTr(e.target.checked)} />
+              <span>Taschenrechner erlaubt</span>
+            </label>
+            <label className="ds-todo">
+              <input type="checkbox" checked={openBook} onChange={(e) => setOpenBook(e.target.checked)} />
+              <span>Skript / Open-Book erlaubt</span>
+            </label>
+            <p className="gedaempft klein">
+              Altprüfungen: {altProf} vom eigenen Prof · {altFremd} fremd ({aufgespart} aufgespart — der Tutor spoilert sie nicht).
+            </p>
           </div>
         )}
         {n === 3 && (
@@ -477,9 +668,15 @@ function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEn
         {n === 4 && (
           <div className="stapel">
             <p>
-              <b>{fach}</b> ist eingerichtet: Skriptum {skript}, Prüfung {form}, Formelsammlung {fs ? "ja" : "nein"}, Merkblatt {mb ? "ja" : "nein"}.
+              <b>{fach}</b> ist eingerichtet: Hauptskript <b>{hauptskript || "keins"}</b>
+              {zweitskript ? `, Zweitskript ${zweitskript}` : ""}, Prüfung {form} ({dauer}, {termin}), Formelsammlung {fs ? "ja" : "nein"},
+              Merkblatt {mb ? "ja" : "nein"}
+              {tr ? ", Taschenrechner ja" : ""}
+              {openBook ? ", Open-Book" : ""}.
             </p>
-            <p className="gedaempft">Als Nächstes schlage ich ein Planungs-Whiteboard für die Wochen bis zur Prüfung vor.</p>
+            <p className="gedaempft">
+              {altProf} Altprüfungen vom Prof ({aufgespart} aufgespart) + {altFremd} fremde sind hinterlegt. Tutor &amp; Probeprüfung übernehmen diese Regeln sofort.
+            </p>
           </div>
         )}
       </div>
@@ -491,8 +688,16 @@ function Onboarding({ start, fach, onEnde }: { start: number; fach: string; onEn
         <button type="button" onClick={onEnde}>
           Später
         </button>
-        <button type="button" className="primaer" onClick={() => (n === SCHRITTE.length - 1 ? onEnde() : setN(n + 1))}>
-          {n === SCHRITTE.length - 1 ? "Fertig" : "Weiter"}
+        <button
+          type="button"
+          className="primaer"
+          onClick={() =>
+            n === SCHRITTE.length - 1
+              ? onUebernehmen({ hauptskript, zweitskript, form, dauer, termin, fs, mb, tr, openBook, altProf, altFremd, aufgespart })
+              : setN(n + 1)
+          }
+        >
+          {n === SCHRITTE.length - 1 ? "Fertig & übernehmen" : "Weiter"}
         </button>
       </footer>
     </Dialog>

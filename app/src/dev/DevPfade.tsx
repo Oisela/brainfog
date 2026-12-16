@@ -155,31 +155,54 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-1-lektion",
     bereich: "workflow",
     titel: "1 · Lektion & Frage (A → B)",
-    kurz: "Input → Tutor denkt → Vollkugel-ABC → Varianten → Gehirn",
+    kurz: "Input-Wahl → Tutor denkt → Vollkugel-ABC → Enden + Rücksprung",
     stufen: [
       {
-        id: "wf1-1-vorbereitung",
-        phase: "A · Input & Tutor denkt",
-        titel: "1. Einordnen + Cortex-Abruf (Info-Balken)",
-        beschreibung: "Ob freie Frage, Skript-Kapitel oder Startkarte: alle Einstiege führen hierher. Der Tutor zeigt live im Info-Balken, was er im Cortex gefunden hat, und startet mit dem Kurz-Check.",
+        id: "wf1-0-input",
+        phase: "A · Input & Einstieg",
+        titel: "1. Input wählen (PDF + Kapitel vs. einfache Frage)",
+        beschreibung: "Egal ob Startkarte, Chat-Frage, Dateien oder Cortex: zuerst steht fest, was dein Input ist (PDF-Kapitel oder freie Frage) und wie tief erklärt wird.",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase A · Vorbereitung",
-          kurz: "Ich habe dein Thema eingeordnet (Elektrostatik · Vollkugel) und deinen Cortex abgefragt.",
-          vorwissen: "Du kennst das Gaußsche Gesetz (Punktladung sitzt) und die Kugelfläche 4πr².",
-          wiederholen: "2 Karten fällig: Fluss-Vorzeichen und Ladungsdichte ρ = Q/V.",
-          notation: "Hauptskript T3: E(r), Q_ein, φ(r), ε₀ (SI-Einheiten).",
-          quellen: "Hauptskript Kap. 3.2 (S. 42) + Übungsblatt 1.",
-          dahinter: "Code lädt Cortex-Steckbrief + FSRS-Fälligkeiten; Tutor wählt nur noch den Einstieg.",
+          phase: "Phase A · Input-Wahl",
+          kurz: "Was ist dein Einstieg? Wähle PDF + Kapitel oder eine einfache Frage (und die Tiefe).",
+          defaultOffen: true,
+          quellen: "Alle Einstiege (Startkarte, Dateien, Home, Cortex, Chat) führen in genau diesen Ablauf.",
+          dahinter: "Bei PDF öffnet die Kapitel-Auswahl; bei einfacher Frage startet der Tutor ohne Umweg.",
+          aktionen: [
+            { label: "PDF · Kap. 3.2 Vollkugel", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
+            { label: "Einfache Frage (Vorhersage)", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
+            { label: "Alltagsbeispiel (Knapp)", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
+          ],
         },
         ausfuehren: () => {
           void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
+        id: "wf1-1-vorbereitung",
+        phase: "A · Tutor denkt (Cortex & Assembler)",
+        titel: "2. Assembler & Cortex abfragen (alles sichtbar)",
+        beschreibung: "Während der Tutor vorbereitet, zeigt der Info-Balken live jeden Denkschritt: was du schon kennst, was du wiederholen solltest, deine Notation und die genutzte Skriptstelle.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase A · Tutor denkt",
+          kurz: "Ich habe im Cortex nachgesehen: Vorwissen, fällige Wiederholungen, Notation & Skript geladen.",
+          defaultOffen: true,
+          vorwissen: "Ich habe herausgefunden: Du kennst das Gaußsche Gesetz (Punktladung sitzt) und die Kugelfläche 4πr².",
+          wiederholen: "Ich habe herausgefunden: 2 Karten sind fällig (Fluss-Vorzeichen, Ladungsdichte ρ = Q/V).",
+          notation: "Ich habe herausgefunden: Deine Notation im Hauptskript T3 ist E(r), Q_ein, φ(r), ε₀.",
+          quellen: "Hauptskript Kap. 3.2 (S. 42) + Übungsblatt 1.",
+          dahinter: "Code lädt Cortex-Steckbrief + FSRS-Fälligkeiten; Tutor legt erst danach die Kacheln.",
+        },
+        ausfuehren: () => {
+          void lektionSchritt(2, { anfang: 0, mitte: 0, ende: 0 });
+        },
+      },
+      {
         id: "wf1-2-tafel-sim",
         phase: "B · Erklären (Aufdecken A, B, C)",
-        titel: "2. Tafel & Simulation (ein Schritt nach dem anderen)",
+        titel: "3. Tafel & Simulation (ein Schritt nach dem anderen)",
         beschreibung: "Kacheln sind verschwommen bis dran (A, B, C). Der Tutor-Pfeil liegt immer oben und zeigt zuerst in der Simulation, warum E auf der Gaußkugel konstant ist.",
         zielSelektor: ".brett",
         denken: {
@@ -197,7 +220,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-3-rechnung",
         phase: "B · Erklären (Aufdecken A, B, C)",
-        titel: "3. Rechnung Vollkugel-ABC (echte Mathe-Engine)",
+        titel: "4. Rechnung Vollkugel-ABC (echte Mathe-Engine)",
         beschreibung: "Rechnung + Nebenformeln in einer Einheit: Gauß nennen → Nebenformel nennen → Geist-Zeiger zieht sie an die leuchtende Stelle → umformen → Ergebnis deuten.",
         zielSelektor: ".brett-rechnung",
         denken: {
@@ -214,14 +237,18 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-4-falsch",
         phase: "B · Schlechter Fall & Variante",
-        titel: "4. Variante: Falsch geantwortet → Frage statt Lösung",
-        beschreibung: "Antwortet Alessio falsch, verrät der Tutor nicht die Lösung, sondern legt eine gezielte Gegenfrage mit Verweis auf Zeile 4. Alle Anfang/Mitte/Ende-Varianten lassen sich unten kombinieren.",
+        titel: "5. Varianten: Zwischenfrage (2a) oder Falsch geantwortet",
+        beschreibung: "Wähle direkt im Balken zwischen deiner Zwischenfrage (2a neben der Rechnung) oder dem Fehler-Abzweig („Frage statt Lösung“).",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase B · Fehler-Abzweig",
-          kurz: "Falsche Antwort (1/r² statt linear) erkannt → ich stelle eine gezielte Rückfrage.",
+          phase: "Phase B · Mitte-Varianten",
+          kurz: "Probiere beide typischen Abzweige aus: Fehler-Rückfrage oder eigene Zwischenfrage 2a.",
           vorwissen: "Typischer Verwechsler: Außenfeld (1/r²) auf das Innere übertragen.",
-          dahinter: "Fehler wird automatisch als Beleg geloggt; Tutor-Kachel bietet „Nochmal versuchen“.",
+          dahinter: "Fehler wird automatisch als Beleg geloggt; Zwischenfrage landet im eigenen Seiten-Raster 2a.",
+          aktionen: [
+            { label: "Falsch: Frage statt Lösung", aktiv: true, onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 3, ende: 0 }) },
+            { label: "Deine Zwischenfrage (2a)", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
+          ],
         },
         ausfuehren: () => {
           void lektionSchritt(7, { anfang: 0, mitte: 3, ende: 0 });
@@ -229,15 +256,21 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-5-abschluss",
-        phase: "C · Abschluss & Gehirn",
-        titel: "5. Feynman + Gehirn-Abschluss (B)",
-        beschreibung: "Am Ende trennt die App klar: Was lernst du auswendig (Merkblatt), was reicht zu verstehen, was wurde im Gehirn neu verknüpft und wann kommt die nächste Wiederholung.",
+        phase: "C · Enden testen & Gehirn-Abschluss",
+        titel: "6. Alle 4 Enden durchspielen + Rücksprung & Gehirn (B)",
+        beschreibung: "Teste ein Ende, spring direkt auf ein anderes Ende zurück: Feynman, Kurz-Check sitzt, Kurz-Check sitzt nicht (kleinere Schritte) und Gehirn-Abschluss.",
         zielSelektor: ".brett",
         denken: {
           phase: "Phase C · Abschluss (B)",
-          kurz: "Lektion abgeschlossen: 1 Formel fürs Merkblatt, 2 neue Verknüpfungen, Wiederholung geplant.",
+          kurz: "Wähle ein Ende zum Durchspielen — du kannst jederzeit zwischen allen 4 Enden hin- und herspringen.",
           wiederholen: "Morgen: 1 Karte (Gauß). In 3 Tagen: Vollkugel ohne Hilfe nachrechnen.",
-          dahinter: "Code schreibt Belege + FSRS-Termine automatisch in den Cortex; Rücksprung jederzeit möglich.",
+          dahinter: "Auswendig (Merkblatt) vs. nur verstehen, neue G5-Verknüpfungen und FSRS-Termin gehen automatisch ins Gehirn.",
+          aktionen: [
+            { label: "Ende 1: Feynman + Gehirn", aktiv: true, onClick: () => void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 }) },
+            { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 1 }) },
+            { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 2 }) },
+            { label: "Ende 4: Direkt Gehirn-Abschluss", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 3 }) },
+          ],
         },
         ausfuehren: () => {
           void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 });
@@ -513,41 +546,62 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf6-1-uebersicht",
         phase: "A · Steckbrief & Quellen",
         titel: "1. Cortex-Übersicht (Elektrostatik, ohne Whiteboard-Leiste)",
-        beschreibung: "Eigene ruhige Seite je Fach: Steckbrief (Hauptskript, Notation, Prüfungstermin, erlaubte Hilfsmittel), To-dos mit Unteraufgaben, zuklappbare Whiteboard-Listen.",
+        beschreibung: "Eigene ruhige Seite je Fach: Steckbrief (Hauptskript, Zweitskript, Notation, Altprüfungen vom Prof vs. fremd + aufgespart, erlaubte Hilfsmittel), To-dos und zuklappbare Whiteboard-Listen.",
         zielSelektor: ".dev-seite",
         denken: {
           phase: "Phase A · Fach-Steckbrief",
-          kurz: "Cortex „Elektrostatik“ geladen: Hauptskript, Notation, 4 Altprüfungen und Hilfsmittel sind aktiv.",
+          kurz: "Cortex „Elektrostatik“ geladen: Hauptskript, Zweitskript, 4 Altprüfungen (3 Prof, 1 fremd, 2 aufgespart) & Hilfsmittel.",
           notation: "E, φ, Q_ein, ε₀ aus dem Hauptskriptum übernommen.",
-          quellen: "Hauptskript WS 26 (142 S.), 4 Altprüfungen (vom Prof, teils aufgespart).",
+          quellen: "Hauptskript WS 26 + Zweitskript Jackson + 4 Altprüfungen.",
           dahinter: "Die hier eingetragenen Hilfsmittel steuern direkt den „Hilfsmittel“-Knopf in Workflow 3.",
         },
         ausfuehren: () => {
           pdfLeiste.schliesse();
-          devSeite.zeige("cortex", "el");
+          devSeite.zeige("cortex", "el", null);
         },
       },
       {
-        id: "wf6-2-luecken",
-        phase: "B · Einrichten & „Was fehlt noch“",
-        titel: "2. Lücken schließen & Onboarding (Beispiel Quantenoptik)",
-        beschreibung: "Bei Quantenoptik fehlen absichtlich Hauptskript, Notation, Prüfungstermin und Hilfsmittel: „Was fehlt noch“ führt dich per 1 Klick in den passenden Onboarding-Schritt.",
-        zielSelektor: ".dev-seite",
+        id: "wf6-2-quellen",
+        phase: "B · Quellen & Altprüfungen einordnen",
+        titel: "2. Onboarding: Hauptskript, Zweitskript, Altprüfungen (Prof vs. fremd)",
+        beschreibung: "Ordner-Scan schlägt Rollen vor: du stellst per 1 Klick ein, was Hauptskriptum, Zweitskript, Übungsblatt oder Altprüfung (vom eigenen Prof vs. fremd) ist — inklusive „aufgespart“-Schalter.",
+        zielSelektor: ".ds-onboarding",
         denken: {
-          phase: "Phase B · Onboarding & Klassifizieren",
-          kurz: "4 Lücken in Quantenoptik erkannt: Hauptskriptum, Notation, Prüfung & erlaubte Hilfsmittel.",
-          quellen: "Quellen-Klassen: Hauptskript · Zweitskript · Übungen · Altprüfung (vom Prof vs. fremd, aufgespart).",
-          dahinter: "„Auffrischen“ scannt den Ordner später nach neuen PDFs und schlägt ihre Rolle vor.",
+          phase: "Phase B · Quellen klassifizieren",
+          kurz: "6 PDFs im Ordner erkannt. Wähle pro Datei die Rolle und markiere aufgesparte Altprüfungen.",
+          defaultOffen: true,
+          quellen: "Altprüfungen vom eigenen Prof wiegen höher; „aufgespart“ schützt sie vor Spoilern.",
+          dahinter: "„Auffrischen“ erkennt neue Dateien später automatisch und schlägt ihre Rolle vor.",
+          aktionen: [
+            { label: "Schritt 1: Quellen & Altprüfungen", aktiv: true, onClick: () => devSeite.zeige("cortex", "qo", 0) },
+            { label: "Schritt 3: Prüfung & Hilfsmittel", onClick: () => devSeite.zeige("cortex", "qo", 2) },
+          ],
         },
         ausfuehren: () => {
           pdfLeiste.schliesse();
-          devSeite.zeige("cortex", "qo");
+          devSeite.zeige("cortex", "qo", 0);
         },
       },
       {
-        id: "wf6-3-woche",
+        id: "wf6-3-hilfsmittel",
+        phase: "B · Prüfungsregeln & „Was fehlt noch“",
+        titel: "3. Erlaubte Prüfungshilfsmittel festlegen",
+        beschreibung: "Formelsammlung, eigenes A4-Merkblatt, Taschenrechner, Open-Book/Skript: alles, was du hier anhakst, legt Workflow 3 (Probeprüfung) später über „Hilfsmittel“ bereit.",
+        zielSelektor: ".ds-onboarding",
+        denken: {
+          phase: "Phase B · Prüfungsregeln",
+          kurz: "Lege fest, was in der Prüfung erlaubt ist — die Probeprüfung übernimmt diese Regeln 1:1.",
+          dahinter: "Klick auf „Fertig & übernehmen“ schreibt alles live in den Steckbrief.",
+        },
+        ausfuehren: () => {
+          pdfLeiste.schliesse();
+          devSeite.zeige("cortex", "qo", 2);
+        },
+      },
+      {
+        id: "wf6-4-woche",
         phase: "C · Planung & Gehirn",
-        titel: "3. Wochenplanung (To-dos, Aufgaben, Termine)",
+        titel: "4. Wochenplanung (To-dos, Aufgaben, Termine)",
         beschreibung: "Alle Cortexe laufen in der Wochenplanung zusammen: Aufgabenliste, To-dos, Abgaben und Prüfungstermine — jeder Eintrag springt direkt ins passende Whiteboard.",
         zielSelektor: ".dev-seite",
         denken: {
@@ -557,7 +611,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         },
         ausfuehren: () => {
           pdfLeiste.schliesse();
-          devSeite.zeige("woche");
+          devSeite.zeige("woche", undefined, null);
         },
       },
     ],
@@ -778,6 +832,7 @@ export function DevPfade() {
       {aktiverPfad && aktuelleStufe?.denken && (
         <TutorDenkBalken
           workflowTitel={aktiverPfad.titel}
+          schrittId={aktuelleStufe.id}
           schrittNr={stufenIndex + 1}
           schrittGesamt={aktiverPfad.stufen.length}
           schrittTitel={aktuelleStufe.titel}
