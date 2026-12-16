@@ -82,6 +82,9 @@ export const pruefung = {
     schreibModus = m;
     meldePruefung();
   },
+  setzeStand(s: Stand) {
+    setzeStand(s);
+  },
   modus: () => schreibModus,
 };
 
@@ -174,11 +177,15 @@ const SCHRIFT: [string, boolean][] = [
   ["φ außen = Q / (4πε₀ r)", true],
 ];
 
-/** The answer sheet: either lined A4 in-app writing OR compact expandable task sheet for paper/external writing. */
-export function PruefBlatt() {
+/** The answer sheet: either lined A4 in-app writing OR compact expandable task sheet for paper/external writing.
+ * In exercise mode (`uebung`), hints & corrections appear directly ON the sheet beside the relevant line
+ * rather than being pushed out to a separate side column (Alessio 16. 12.).
+ */
+export function PruefBlatt({ uebung = false }: { uebung?: boolean }) {
   const s = useStand();
   const modus = useSchreibModus();
   const [papierFertig, setPapierFertig] = useState<Record<number, boolean>>({ 1: true, 2: true, 3: false });
+  const [hinweisStufe, setHinweisStufe] = useState(0);
   const zeigt = s === "korrigiert" || s === "abgegeben";
 
   if (modus === "papier") {
@@ -236,7 +243,9 @@ export function PruefBlatt() {
         <span className="pb-punkte">{punkte}</span>
       ) : (
         <>
-          <button type="button">Hinweis</button>
+          <button type="button" onClick={() => n === 1 && setHinweisStufe((v) => (v + 1) % 3)}>
+            {n === 1 && hinweisStufe > 0 ? `Hinweis (${hinweisStufe}/2)` : "Hinweis"}
+          </button>
           <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("korrigiert")}>
             Korrigieren
           </button>
@@ -251,11 +260,37 @@ export function PruefBlatt() {
     <div className="spiel-kachel ganz pb-blatt">
       <section className="pb-abschnitt">
         {kopf(1, "6 / 10 P", true)}
+        {uebung && hinweisStufe > 0 && (
+          <div className="pb-inline-notiz" data-art="hinweis" role="status">
+            <b>{hinweisStufe === 1 ? "Hinweis 1 · Leitfrage" : "Hinweis 2 · Erster Schritt"}</b>
+            <span>
+              {hinweisStufe === 1
+                ? "Welche geschlossene Fläche hat überall denselben Abstand zur Kugelmitte?"
+                : "Nimm eine Kugel vom Radius r als Gaußfläche — für r < R liegt nur der Volumenanteil (r/R)³ innen."}
+            </span>
+          </div>
+        )}
         {SCHRIFT.map(([t, ok], i) => (
-          <div key={i} className="pb-hand" data-falsch={s === "korrigiert" && !ok ? "" : undefined}>
-            <span>{t}</span>
-            {zeigt && <span className={ok ? "pb-ok" : "pb-no"}>{ok ? "✓" : "✗"}</span>}
-            {s === "korrigiert" && !ok && <span className="pb-linie" />}
+          <div key={i}>
+            <div className="pb-hand" data-falsch={s === "korrigiert" && !ok ? "" : undefined}>
+              <span>{t}</span>
+              {zeigt && <span className={ok ? "pb-ok" : "pb-no"}>{ok ? "✓" : "✗"}</span>}
+              {!uebung && s === "korrigiert" && !ok && <span className="pb-linie" />}
+            </div>
+            {uebung && s === "korrigiert" && !ok && (
+              <div className="pb-inline-notiz" data-art="korrektur" data-testid="blatt-inline-korrektur" role="status">
+                <b>Korrektur direkt am Blatt · Zeile {i + 1}</b>
+                <span>Welche Ladung liegt innerhalb deiner Fläche, wenn r &lt; R? Prüfe Vollkugel vs. Schale.</span>
+                <span className="pb-inline-aktionen">
+                  <button type="button" onClick={() => setHinweisStufe(2)}>
+                    Noch ein Hinweis
+                  </button>
+                  <button type="button" onClick={zeigeLoesung}>
+                    Schritt zeigen →
+                  </button>
+                </span>
+              </div>
+            )}
           </div>
         ))}
       </section>

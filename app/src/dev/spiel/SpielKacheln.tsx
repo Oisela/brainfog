@@ -133,7 +133,7 @@ function SpielKachel({ s }: { s: Spiel }) {
         <span />
       </Rahmen>
     );
-  if (s.art === "pruefblatt") return <PruefBlatt />;
+  if (s.art === "pruefblatt") return <PruefBlatt uebung={s.uebung} />;
   return <PruefRand />;
 }
 

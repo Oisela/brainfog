@@ -452,7 +452,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
               tutorFund.zeigeFund("Lektion", LEKTION_FUND, {
                 autoKompakt: false,
                 aktion: {
-                  label: "▶ Kurz-Check öffnen",
+                  label: "Los",
                   primaer: true,
                   onClick: () => {
                     tutorFund.leere();
@@ -571,11 +571,11 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-2-uebung",
     bereich: "workflow",
     titel: "2 · Übung & Blatt (A → B)",
-    kurz: "8 Schritte: Alle Einstiege → Check-off am Tutor → 4-Bereiche-Board → Abschluss",
+    kurz: "8 Schritte: Alle Einstiege → Echter Dialog + Status „Los“ → HTML-Lösungsblatt / A4-Korrektur am Blatt → Abschluss",
     stufen: [
       {
         id: "wf2-1-1-dateien",
-        phase: "Phase 1 · A: Alle Einstiege",
+        phase: "Phase 1 · A: Alle Einstiege → Echter Dialog „Übung starten“",
         titel: "1.1 Einstieg A: Dateien (Rechtsklick auf Übungsblatt → „Übung erstellen“)",
         beschreibung: "In Dateien per Rechtsklick auf ein Übungsblatt-PDF (oder Aufgaben-Symbol im PDF-Kopf) startest du direkt „Übung erstellen“.",
         zielSelektor: "[data-testid='explorer-baum']",
@@ -586,10 +586,37 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         },
       },
       {
-        id: "wf2-1-2-dialog",
-        phase: "Phase 1 · A: Alle Einstiege",
-        titel: "1.2 Einstieg B: Echter Dialog „Übung starten“ (Blatt, Aufgaben, Theorie)",
-        beschreibung: "Echter App-Dialog: Blatt wählen (Liste oder Ordnerbaum), Aufgaben eingrenzen, „Direkt zur Aufgabe“ vs. „Erst kurz die Theorie dazu“.",
+        id: "wf2-1-2-tutor",
+        phase: "Phase 1 · A: Alle Einstiege → Echter Dialog „Übung starten“",
+        titel: "1.2 Einstieg B: Direkt am Tutor sagen („Ich will Blatt 1 üben“)",
+        beschreibung: "Auch direkt über den Tutor-Chat/Sprache kannst du jederzeit eine Übung starten — landet im selben echten Dialog „Übung starten“.",
+        zielSelektor: "[data-testid='tutor-fund-frage']",
+        ausfuehren: () => {
+          lektionFenster.leere();
+          kachelPopup.schliesse();
+          geheZuOrt("Tutor");
+          pdfLeiste.schliesse();
+          tutorFund.zeigeFrage(
+            "Ich will Übungsblatt 1 rechnen — erst kurz Theorie zu Aufgabe 1.",
+            "Alles klar! Ich öffne dir den echten „Übung starten“-Dialog mit Blatt 1, Theorie davor und deiner Schreib-Wahl.",
+            [
+              {
+                label: "Übung starten öffnen",
+                primaer: true,
+                onClick: () => {
+                  tutorFund.leere();
+                  lektionFenster.oeffne({ uebung: true, theorie: true });
+                },
+              },
+            ],
+          );
+        },
+      },
+      {
+        id: "wf2-1-3-dialog",
+        phase: "Phase 1 · A: Alle Einstiege → Echter Dialog „Übung starten“",
+        titel: "1.3 Gemeinsamer Treffpunkt: Echter Dialog „Übung starten“ (alle echten Optionen + Wo schreibst du?)",
+        beschreibung: "Der echte App-Dialog behält alles: Blatt/Ordnerbaum, „Welche Aufgaben?“, „Theorie davor?“, „Wer rechnet?“, neu „Wo schreibst du?“ (HTML-Lösungsblatt vs. In der App) und Modell.",
         zielSelektor: ".lektion-fenster",
         ausfuehren: () => {
           tutorFund.leere();
@@ -599,9 +626,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-2-1-fund",
-        phase: "Phase 2 · Schneller G1–G6 Abgleich → Los / Minimieren",
-        titel: "2.1 Nach „Weiter“: Schneller G1–G6 Abgleich & Schreibmodus → „Los“ oder „Minimieren“",
-        beschreibung: "Direkt im Einstiegsfenster hakt der schnelle G1–G6 Abgleich Blatt 1 & Lücken ab und lässt dich „In der App“ vs. „Auf Papier / Extern“ wählen — „Minimieren“ schiebt den Fortschritt nach oben in die Statusbar.",
+        phase: "Phase 2 · Schneller G1–G6 Abgleich → Echte Statusleiste („Übung 1 · Los“)",
+        titel: "2.1 Nach „Los“: G1–G6 Abgleich → „Los“ oder „Minimieren“ (echte Statusleiste oben mit „Los“)",
+        beschreibung: "Hakt alle 6 Gedächtnisse ab; klickst du „Minimieren“, erscheint oben die echte Status-Marke „Übung 1 · ist bereit“ mit „Los“ (genau wie im echten Vorbereitungs-Status).",
         zielSelektor: "[data-testid='cortex-abgleich-liste']",
         ausfuehren: () => {
           lektionFenster.leere();
@@ -613,7 +640,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
               tutorFund.zeigeFund("Übung", UEBUNG_FUND, {
                 autoKompakt: false,
                 aktion: {
-                  label: "▶ Übung öffnen",
+                  label: "Los",
                   primaer: true,
                   onClick: () => {
                     tutorFund.leere();
@@ -631,54 +658,48 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-3-1-board",
-        phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.1 4-Bereiche-Board: Theorie · A4-Blatt · Lösungsblatt (In der App vs. Auf Papier) · Rand",
-        beschreibung: "Schalte hier rechts um zwischen „In der App“ (liniertes A4 zum Reinschreiben wie in der Probeprüfung) und „Auf Papier / Extern“ (aufklappbares Lösungsblatt).",
+        phase: "Phase 3 · Arbeiten auf dem Blatt (HTML-Lösungsblatt oder A4-Schreibblatt)",
+        titel: "3.1 Theorie · Blatt 1 · Lösungsblatt (echtes HTML-Lösungsblatt oder A4-Schreibblatt)",
+        beschreibung: "Das echte HTML-Lösungsblatt (Auf Papier / Extern: ↓ PDF, Aufdecken, Skript-Punkte, Notizen & Hinweise direkt am Blatt) bleibt erhalten — umschaltbar auf „In der App“ (liniertes A4).",
         zielSelektor: ".brett",
         varianten: [
-          { label: "In der App (A4-Schreibblatt)", aktiv: true, onClick: () => void uebungSchritt(1, "app") },
-          { label: "Auf Papier / Extern (aufklappbar)", onClick: () => void uebungSchritt(1, "papier") },
+          { label: "HTML-Lösungsblatt (Auf Papier)", aktiv: true, onClick: () => void uebungSchritt(1, "papier") },
+          { label: "In der App (A4-Schreibblatt)", onClick: () => void uebungSchritt(1, "app") },
         ],
         ausfuehren: () => {
           tutorFund.leere();
-          void uebungSchritt(1, "app");
+          void uebungSchritt(1, "papier");
         },
       },
       {
-        id: "wf2-3-2-hilfe",
-        phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.2 Gestufte Hilfe (Skript-Stelle → Leitfrage → erster Schritt)",
-        beschreibung: "Kamera fährt direkt zum Tutor-Rand mit der gestuften Hilfe.",
-        zielSelektor: ".brett",
+        id: "wf2-3-2-korrektur",
+        phase: "Phase 3 · Arbeiten auf dem Blatt (HTML-Lösungsblatt oder A4-Schreibblatt)",
+        titel: "3.2 Hilfe & Korrektur direkt AUF dem Blatt (nicht nebendran!)",
+        beschreibung: "Im A4-Schreibblatt erscheinen rote Welle, grüne Haken, Gegenfrage und „Hinweis“ direkt an der Zeile AUF dem Blatt — nicht in einer Nebenbox.",
+        zielSelektor: ".pb-blatt",
         ausfuehren: () => {
-          void uebungSchritt(2);
+          void uebungSchritt(2, "app");
         },
       },
       {
-        id: "wf2-3-3-korrektur",
-        phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.3 Korrigieren lassen → Fehler-Hinweis im Rand",
-        beschreibung: "Richtige Zeilen grün abgehakt; bei Zeile 2 (r < R) gezielte Gegenfrage statt Musterlösung.",
+        id: "wf2-3-3-theorie-rechts",
+        phase: "Phase 3 · Arbeiten auf dem Blatt (HTML-Lösungsblatt oder A4-Schreibblatt)",
+        titel: "3.3 Rechts daneben: nur optionale Zwischentheorie & Musterlösung (Mathe-Engine)",
+        beschreibung: "Rechts neben dem Blatt kommen nur optionale Zwischentheorie-Kacheln (Skriptum/Tafel) und auf Wunsch die echte Mathe-Engine für einen einzelnen Schritt.",
         zielSelektor: ".brett",
+        varianten: [
+          { label: "Zwischentheorie (Skript + Tafel)", aktiv: true, onClick: () => void uebungSchritt(3) },
+          { label: "Schritt zeigen (Mathe-Engine)", onClick: () => void uebungSchritt(4) },
+        ],
         ausfuehren: () => {
           void uebungSchritt(3);
-        },
-      },
-      {
-        id: "wf2-3-4-loesung",
-        phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.4 Musterlösung: echte Mathe-Engine rechts daneben",
-        beschreibung: "Auf Wunsch spielt die echte Formel-Engine die Herleitung Zeile für Zeile rechts neben dem Rand ab.",
-        zielSelektor: ".brett",
-        ausfuehren: () => {
-          void uebungSchritt(4);
         },
       },
       {
         id: "wf2-4-1-abschluss",
         phase: "Phase 4 · B: Abschluss & Belege",
         titel: "4.1 Blatt-Stand „a ✓“ & Abschluss ins Gehirn",
-        beschreibung: "Aufgabe 1a ist oben im Blatt-Stand abgehakt, Fehlermuster für morgen eingeplant, Lösungsblatt als PDF exportierbar.",
+        beschreibung: "Aufgabe 1a ist oben im Blatt-Stand abgehakt, Fehlermuster für morgen eingeplant, Lösungsblatt per „↓ PDF“ exportierbar.",
         zielSelektor: ".brett",
         ausfuehren: () => {
           void uebungSchritt(6);

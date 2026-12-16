@@ -24,6 +24,10 @@ const RECHNEN: ["ja" | "nein", string][] = [
   ["ja", "✍ Ich rechne, der Tutor hilft"],
   ["nein", "👁 Der Tutor rechnet vor"],
 ];
+const SCHREIBORT: ["papier" | "app", string][] = [
+  ["papier", "📄 Auf Papier / Extern (HTML-Lösungsblatt)"],
+  ["app", "✍ In der App (A4-Schreibblatt)"],
+];
 
 /** What the two kinds of exercise are, in a line under the head. */
 const ERKLAERT = {
@@ -99,9 +103,13 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     setSkriptWahl(null);
   };
   const [suche, setSuche] = useState("");
+  const [ordnerBaum, setOrdnerBaum] = useState(false);
   const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : (wo.aufgabe ?? ""));
   const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
+  const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
+    localStorage.getItem("uebung.schreibort") === "app" ? "app" : "papier",
+  );
   const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
@@ -166,6 +174,18 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
 
   const anfrage = suche.trim().toLowerCase();
   const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
+  const blaetterNachOrdner = useMemo(() => {
+    const gruppen = new Map<string, LektionQuelle[]>();
+    for (const q of sichtbar) {
+      if (q.datei === blatt) continue;
+      const i = q.pfad.lastIndexOf("/");
+      const ordner = i > 0 ? q.pfad.slice(0, i) : "Hauptordner";
+      const arr = gruppen.get(ordner) ?? [];
+      arr.push(q);
+      gruppen.set(ordner, arr);
+    }
+    return [...gruppen.entries()];
+  }, [sichtbar, blatt]);
   const blattName = liste?.find((q) => q.datei === blatt);
   const keinBlatt = istKeinBlatt(blattName);
   const erzeugen = keinBlatt && skriptWahl === "erzeugen";
@@ -417,30 +437,63 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               <p className="lektion-titel">
                 {blatt ? "Anderes Blatt wählen (optional)" : cortex ? `Blatt wählen, in diesem Cortex: ${cortex}` : "Blatt wählen"}
               </p>
-              <input
-                type="search"
-                className="lektion-suche"
-                placeholder="⌕  Blatt suchen"
-                aria-label="Blatt suchen"
-                autoFocus={!blatt}
-                value={suche}
-                onChange={(e) => setSuche(e.target.value)}
-              />
+              <div className="lektion-suche-zeile">
+                <input
+                  type="search"
+                  className="lektion-suche"
+                  placeholder="⌕  Blatt suchen"
+                  aria-label="Blatt suchen"
+                  autoFocus={!blatt}
+                  value={suche}
+                  onChange={(e) => setSuche(e.target.value)}
+                />
+                <span className="auswahl" role="group" aria-label="Blatt-Ansicht">
+                  <button type="button" aria-pressed={!ordnerBaum} onClick={() => setOrdnerBaum(false)}>
+                    Liste
+                  </button>
+                  <button type="button" aria-pressed={ordnerBaum} onClick={() => setOrdnerBaum(true)}>
+                    Ordnerbaum
+                  </button>
+                </span>
+              </div>
               {liste === null && !fehler && <p className="gedaempft">Blätter werden gesucht …</p>}
               {liste !== null && sichtbar.length === 0 && <p className="gedaempft">{anfrage ? "Keine passende Datei." : "Kein Blatt gefunden."}</p>}
-              <ul className="lektion-quellen">
-                {sichtbar
-                  .filter((q) => q.datei !== blatt)
-                  .map((q) => (
-                    <li key={q.datei}>
-                      <label className="lektion-quelle">
-                        <input type="radio" name="Blatt" checked={false} onChange={() => waehleBlatt(q.datei)} />
-                        <span title={q.pfad}>{name(q.pfad)}</span>
-                        <small>{art(q.pfad)}</small>
-                      </label>
-                    </li>
+              {ordnerBaum ? (
+                <div className="lektion-baum" role="tree" aria-label="Blatt-Ordnerbaum">
+                  {blaetterNachOrdner.map(([ordner, dateien]) => (
+                    <details key={ordner} className="lektion-ordner" open>
+                      <summary>
+                        <SymbolBild name="ordner" /> {ordner}
+                      </summary>
+                      <ul className="lektion-quellen">
+                        {dateien.map((q) => (
+                          <li key={q.datei}>
+                            <label className="lektion-quelle">
+                              <input type="radio" name="Blatt" checked={false} onChange={() => waehleBlatt(q.datei)} />
+                              <span title={q.pfad}>{name(q.pfad)}</span>
+                              <small>{art(q.pfad)}</small>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   ))}
-              </ul>
+                </div>
+              ) : (
+                <ul className="lektion-quellen">
+                  {sichtbar
+                    .filter((q) => q.datei !== blatt)
+                    .map((q) => (
+                      <li key={q.datei}>
+                        <label className="lektion-quelle">
+                          <input type="radio" name="Blatt" checked={false} onChange={() => waehleBlatt(q.datei)} />
+                          <span title={q.pfad}>{name(q.pfad)}</span>
+                          <small>{art(q.pfad)}</small>
+                        </label>
+                      </li>
+                    ))}
+                </ul>
+              )}
               {!erzeugen && (
                 <>
                   <label className="lektion-titel" htmlFor="uebung-diese">
@@ -451,6 +504,15 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               )}
               <Wahl titel="Theorie davor?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+              <Wahl
+                titel="Wo schreibst du?"
+                werte={SCHREIBORT}
+                wert={schreibort}
+                onWahl={(w) => {
+                  setSchreibort(w);
+                  localStorage.setItem("uebung.schreibort", w);
+                }}
+              />
               <fieldset className="lektion-wahl">
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>

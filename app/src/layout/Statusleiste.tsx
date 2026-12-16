@@ -762,7 +762,7 @@ function TutorFundStatus() {
 
   if (!s || s.art !== "fund") return null;
   const alleFertig = fertigBis >= s.punkte.length;
-  const aktuellPunkt = !alleFertig ? s.punkte[fertigBis] : null;
+  const name = /\d$/.test(s.titel) ? s.titel : `${s.titel} 1`;
 
   return (
     <span className="kopf-marke-platz" data-testid="status-tutor-fund" data-stand={alleFertig ? "fertig" : "laeuft"} data-gefunden={String(fertigBis)}>
@@ -771,6 +771,7 @@ function TutorFundStatus() {
         type="button"
         className="kopf-marke"
         data-art={alleFertig ? "bereit" : "laeuft"}
+        aria-label={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
         aria-expanded={offen}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -780,13 +781,14 @@ function TutorFundStatus() {
         }}
       >
         {alleFertig ? <Haken /> : <span className="dreht" aria-hidden="true" />}
-        <span>{alleFertig ? `${s.titel} (${s.punkte.length}/${s.punkte.length})` : `${s.titel}: ${aktuellPunkt?.kurz ?? "…"}`}</span>
+        {name}
       </button>
       {offen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div className="kopf-plan" role="status" aria-label={s.titel} style={{ left: ort.x, top: ort.y }}>
-            <strong>{alleFertig ? `${s.titel} ✓` : `${s.titel} …`}</strong>
+          <div className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }}>
+            <strong>{name}</strong>
+            <p className="gedaempft">{alleFertig ? "ist bereit" : "wird vorbereitet"}</p>
             <ul>
               {s.punkte.map((p, idx) => {
                 const stand = idx < fertigBis ? "fertig" : idx === fertigBis ? "laeuft" : "offen";
@@ -820,10 +822,10 @@ function TutorFundStatus() {
             )}
             <div className="kopf-plan-fuss">
               <button type="button" className="kopf-plan-ab" onClick={() => setRunde((x) => x + 1)}>
-                ↻ Nochmal
+                Neu starten
               </button>
-              <button type="button" className="kopf-plan-ab" onClick={() => setOffen(false)}>
-                Einklappen
+              <button type="button" className="kopf-plan-ab" onClick={() => tutorFund.leere()}>
+                Abbrechen
               </button>
             </div>
           </div>,

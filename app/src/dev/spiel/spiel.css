@@ -357,6 +357,36 @@
   color: var(--bad);
   font-weight: 700;
 }
+/* In-sheet correction & hint notes for exercises: directly ON the A4 sheet right below the line (Alessio 16. 12.). */
+.pb-inline-notiz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: var(--s1) 0 var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, white);
+  border-left: 3px solid var(--bad);
+  background: color-mix(in srgb, var(--bad) 7%, white);
+  color: black;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.pb-inline-notiz[data-art="hinweis"] {
+  border-color: color-mix(in srgb, var(--accent) 50%, white);
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, white);
+}
+.pb-inline-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.pb-inline-aktionen button {
+  color: black;
+  background: white;
+  border-color: color-mix(in srgb, slategray 45%, white);
+}
 /* From the wrong line out to the note in the margin, across the gap between the rasters. */
 .pb-linie {
   position: absolute;

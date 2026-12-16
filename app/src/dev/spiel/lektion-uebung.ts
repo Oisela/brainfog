@@ -2,6 +2,7 @@ import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { ablauf, type Schritt } from "./ablauf";
 import { A4, type Kachel, leeresBrett, legeMatrixRaster, legeRaster, legeRechnung, letzteRasterIds, type MatrixKachel, PAKET, VAULT } from "./kachel-arten";
 import { kachelPopup } from "./KachelPopup";
+import { pruefung } from "./Pruefung";
 import { VOLLKUGEL } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
@@ -292,21 +293,21 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
 }
 
 export type UebungSchreibModus = "app" | "papier";
-export let uebungSchreibModus: UebungSchreibModus = "app";
+export let uebungSchreibModus: UebungSchreibModus = "papier";
 
 export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibModus) {
   uebungSchreibModus = modus;
   const { id } = await leeresBrett("Übung Blatt 1 (Dev)");
-  // The same layout as the exam: sheet pages · answer sheet · tutor's margin; the lesson's theory to
-  // the left of them, since the whiteboard has room in every direction.
+  // Layout: optional theory left · A4 sheet pages · real HTML Lösungsblatt OR lined A4 writing sheet.
+  // Corrections & hints belong DIRECTLY ON THE SHEET; right side is strictly for optional side theory / worked steps!
   const spalte = A4.b + 14;
   const randX = 2 + 2 * spalte;
   let randY = 24;
+  let loesungId: string | undefined;
   const theorieB = 2 * B + 4;
   const rand = async (name: string, farbe: "blau" | "gelb" | "gruen" | "rot", kacheln: Kachel[]) => {
     randY = await legeRaster(id, randX, randY, { name, farbe, wer: "tutor", spalten: 1, kacheln });
   };
-  // Width matches Blatt 1 + gap + Lösungsblatt cleanly; height stays slim for a single progress line.
   const standB = 2 * A4.b + 14;
   const stand = (text: string) =>
     legeRaster(id, 2, 2, {
@@ -320,12 +321,15 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
     modus === "app"
       ? { spiel: { art: "pruefblatt", uebung: true }, b: A4.b, h: 2 * A4.h }
       : { el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h };
-  const loesungName = modus === "app" ? "Lösungsblatt · In der App schreiben (A4)" : "Lösungsblatt · Auf Papier / Extern (aufklappbar)";
+  const loesungName =
+    modus === "app"
+      ? "Lösungsblatt · In der App schreiben (Korrektur direkt am Blatt)"
+      : "Lösungsblatt · HTML-Blatt (Auf Papier / Extern · Aufdecken & Notizen am Blatt)";
   const uebung: Schritt[] = [
     {
-      name: "Aufgabe, Lösungsblatt, Rand",
+      name: "Theorie · Blatt 1 · Lösungsblatt",
       lege: async (_z, ziel) => {
-        // Use the actual bottom y returned by legeRaster so Blatt-Stand never overlaps the row below.
+        pruefung.setzeStand(ziel >= 2 && modus === "app" ? "korrigiert" : "schreiben");
         const startY = await stand(ziel >= 5 ? "Aufgabe 1: **a ✓** · b … · c …" : "Aufgabe 1: a … · b … · c …");
         randY = startY;
         await legeRaster(id, -(theorieB + 18), startY, {
@@ -342,34 +346,29 @@ export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibM
           name: loesungName, farbe: "blau", wer: "ich", spalten: 1,
           kacheln: [loesungKachel],
         });
-        await rand("Rand · Tutor", "blau", [info("Tutor", "Hilfe an", "Schreib links. Hilfe gibt es an der Aufgabe, Stufe für Stufe.", 16)]);
-        return letzteRasterIds[0];
+        loesungId = letzteRasterIds[0];
+        return loesungId;
       },
     },
     {
-      name: "Hilfestufen",
+      name: "Korrektur & Hilfe direkt AUF dem Blatt",
       lege: async () => {
-        await rand("Hilfe zu Aufgabe 1a", "gelb", [
-          { el: { ...o, art: "ausschnitt", quelle: `${PAKET}/skript.pdf`, seite: 1, bereich: { x: 0.12, y: 0.53, b: 0.76, h: 0.19 }, text: "1 · Skriptum-Stelle" } as BrettLiegend, b: B, h: 28 },
+        if (modus === "app") pruefung.setzeStand("korrigiert");
+        return loesungId;
+      },
+    },
+    {
+      name: "Zwischentheorie rechts (optional, wenn du nachfragst)",
+      lege: async () => {
+        await rand("Zwischentheorie · Aufgabe 1a", "gelb", [
+          { el: { ...o, art: "ausschnitt", quelle: `${PAKET}/skript.pdf`, seite: 1, bereich: { x: 0.12, y: 0.53, b: 0.76, h: 0.19 }, text: "Skriptum-Stelle: Gauß" } as BrettLiegend, b: B, h: 28 },
           { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 46 },
-          info("Leitfrage", "2 · Hilfe", "Welche Fläche hat überall denselben Abstand zur Mitte?", 18, "Noch ein Hinweis"),
-          info("Erster Schritt", "3 · Hilfe", "Nimm eine Kugel vom Radius $r$ als Gaußfläche.", 18),
         ]);
         return letzteRasterIds[0];
       },
     },
     {
-      name: "Korrigieren lassen",
-      lege: async () => {
-        await rand("Korrektur", "rot", [
-          info("Korrektur", "Zeile 2", "✗ Welche Ladung liegt **innerhalb** deiner Fläche, wenn $r < R$? Nicht die ganze $Q$.", 22, "Schritt zeigen"),
-          info("Korrektur", "Zeilen 1, 3", "✓ Gaußfläche und Symmetrie stimmen.", 14),
-        ]);
-        return letzteRasterIds[0];
-      },
-    },
-    {
-      name: "Schritt zeigen",
+      name: "Schritt zeigen rechts (echte Mathe-Engine)",
       lege: async (zuletzt) => {
         randY = await legeRechnung(id, randX, randY, { ...VOLLKUGEL, titel: "Aufgabe 1a" }, zuletzt);
         return letzteRasterIds[0];
