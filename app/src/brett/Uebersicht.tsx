@@ -642,6 +642,18 @@ export function WhiteboardKopf({
                   <SymbolBild name="uebersicht" />
                   Meine Whiteboards
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wb-kopf-menue-breit"
+                  onClick={() => {
+                    setMenue(false);
+                    setOffen(true);
+                  }}
+                >
+                  <SymbolBild name="uhr" />
+                  Verlauf
+                </button>
                 {(
                   [
                     ["plus", "Leeres Whiteboard", () => void neuKlick()],

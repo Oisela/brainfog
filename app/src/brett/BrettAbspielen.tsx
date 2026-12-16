@@ -461,12 +461,15 @@ export function BrettAbspielen({
   // A step's circle and arrow stand on through the next step at the same tile ("circle, arrow,
   // insert, then gone", test point 6), unless that one circles there too (UZ1).
   const bleibt = (j: number) => !!akt && zeichenBleiben(akt.schritte, j);
-  // Only show the board pointer while a step actively points at something (#2021).
-  const mausZiel = akt && !spiel.ruht && akt.schritte[spiel.n - 1]?.zeiger?.length ? mausStelle(akt.schritte, spiel.n) : null;
-  const mausAb = spiel.ruht ? 0 : zeitVon(spiel.n).zeile;
+  // Alessio 16. 12. (replaces #2021): the drawn pointer is always there while a block is on the board.
+  // It goes where something happens (a step's signs, the line it writes) and rests beside the tile otherwise.
+  const zeigtJetzt = !!akt && !spiel.ruht && !!akt.schritte[spiel.n - 1]?.zeiger?.length;
+  const schreibtJetzt = !!akt && !spiel.ruht && akt.schritte[spiel.n - 1]?.zeile !== undefined;
+  const mausZiel = akt ? mausStelle(akt.schritte, spiel.n) : null;
+  const mausAb = zeigtJetzt ? zeitVon(spiel.n).zeile : 0;
   const zeichen = !akt || spiel.ruht ? [] : [spiel.n - 1, spiel.n].filter((j) => j >= 1 && akt.schritte[j - 1].zeiger?.length && (j === spiel.n || bleibt(j)));
   const fragen = (k: Map<string, Kiste>) => [
-    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} ruht={false} />] : []),
+    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} ruht={!zeigtJetzt && !schreibtJetzt} />] : []),
     // Keyed by the step, so each step's signs fade in anew.
     ...zeichen.map((j) => {
       const { vorlauf, dauer: d } = zeitVon(j);

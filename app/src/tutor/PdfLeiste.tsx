@@ -65,7 +65,12 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   useEffect(() => {
     if (!z.offen) setWaehlen(false);
   }, [z.offen]);
-  // #1898, #2202: Escape outside external text fields closes an open PDF sidebar/overlay reliably.
+  // #1898, #2202 & Alessio 16. 12.: Escape inside "Anderes PDF" returns to the still-open PDF first;
+  // only a second Escape (outside the picker) closes the PDF sidebar.
+  const waehlenRef = useRef(waehlen);
+  waehlenRef.current = waehlen;
+  const hatOffenesRef = useRef(Boolean(z.pdf || z.notiz));
+  hatOffenesRef.current = Boolean(z.pdf || z.notiz);
   useEffect(() => {
     if (!z.offen) return;
     const esc = (e: KeyboardEvent) => {
@@ -85,6 +90,10 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
       }
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (waehlenRef.current && hatOffenesRef.current) {
+        setWaehlen(false);
+        return;
+      }
       pdfLeiste.schliesse();
     };
     window.addEventListener("keydown", esc, true);
@@ -128,13 +137,41 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   const offen = md ? md.datei.pfad : pdf?.datei;
   const name = offen ? offen.split("/").pop()! : "PDF";
   const seitenwechsel = z.rand === "rechts" ? "Nach links" : "Nach rechts";
-  // The sidebar's own switches, as symbols; with a PDF they end its bar, so all is one row (F46).
+  // The sidebar's own switches; "Anderes PDF" is clearly labeled and sits prominently at the left of the PDF bar.
   const knoepfe = (
     <>
       {(pdf || md) && (
-        <button type="button" aria-label="Anderes PDF" title={`Anderes PDF (offen: ${name})`} aria-pressed={waehlen} onClick={() => setWaehlen(!waehlen)}>
-          <SymbolBild name="ordner" />
-        </button>
+        <>
+          <button
+            type="button"
+            className="wb-pdf-wechseln"
+            aria-label="Anderes PDF"
+            title={`Anderes PDF (offen: ${name})`}
+            aria-pressed={waehlen}
+            onClick={() => setWaehlen(!waehlen)}
+          >
+            <SymbolBild name="ordner" />
+            <span className="wb-pdf-wechseln-text">Anderes PDF</span>
+          </button>
+          {import.meta.env.DEV && pdf && (
+            <button
+              type="button"
+              className="wb-pdf-wechseln"
+              aria-label="PDF-Board öffnen"
+              title={`Begleit-Board für ${name} öffnen (alle Erklärungen zu diesem PDF)`}
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("brainfog:pdf-board-oeffnen", {
+                    detail: { pfad: pdf.datei, name, kennung: pdf.kennung, cortex: pdf.cortex },
+                  }),
+                )
+              }
+            >
+              <SymbolBild name="uebersicht" />
+              <span className="wb-pdf-wechseln-text">Board</span>
+            </button>
+          )}
+        </>
       )}
       <button type="button" aria-label={seitenwechsel} title={`${seitenwechsel}: Seitenleiste auf die andere Seite stellen`} onClick={pdfLeiste.wechsle}>
         <SymbolBild name="seitenwechsel" />

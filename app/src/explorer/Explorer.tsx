@@ -753,6 +753,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
+        {import.meta.env.DEV && endung(d.pfad) === "pdf" && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!d.da}
+            title={fehlt}
+            onClick={tu(() => {
+              geheZu("tutor");
+              window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: { datei: d.kennung, pfad: d.pfad, cortex } }));
+            })}
+          >
+            <SymbolBild name="uhr" /> {t("Probeprüfung starten", "Start mock exam")}
+          </button>
+        )}
         {d.art && d.art in ARTEN && (
           <>
             <hr />
@@ -866,6 +880,24 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && t("Übung", "Exercise")}
       </button>
     );
+    const pdfBoard = import.meta.env.DEV && kurz && (
+      <button
+        type="button"
+        className="mit-symbol"
+        aria-label={t("PDF-Board öffnen", "Open PDF board")}
+        title={t("Festes Begleit-Board für dieses PDF öffnen", "Open dedicated companion board for this PDF")}
+        onClick={() => {
+          geheZu("tutor");
+          window.dispatchEvent(
+            new CustomEvent("brainfog:pdf-board-oeffnen", {
+              detail: { pfad: datei.pfad, name: nameVon(datei.pfad), kennung: datei.kennung, cortex: cortex ?? undefined },
+            }),
+          );
+        }}
+      >
+        <SymbolBild name="uebersicht" />
+      </button>
+    );
     // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing on non-PDF files.
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
     const warum = neuOffen
@@ -875,6 +907,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <>
         {lektion}
         {uebung}
+        {pdfBoard}
       </>
     ) : (
       <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>

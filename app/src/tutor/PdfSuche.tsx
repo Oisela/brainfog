@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { whiteboardsListe } from "../brett/api";
+import { SymbolBild } from "../design/SymbolBild";
 import { explorerApi, type Baum } from "../explorer/api";
 import { Markdown } from "../markdown/Markdown";
 import type { Datei } from "../../../typen/Datei";
@@ -46,10 +47,28 @@ export function waehleDateien(eintraege: readonly SuchDatei[], suche: string, co
   return [...eigene, ...andere].slice(0, MAX_TREFFER);
 }
 
+interface PdfOrdnerGruppe {
+  ordner: string;
+  eintraege: SuchDatei[];
+}
+
+/** Groups matching PDF/MD files by folder path for an Explorer-like tree view (Alessio 16. 12.). */
+function gruppiereNachOrdner(treffer: readonly SuchDatei[]): PdfOrdnerGruppe[] {
+  const gruppen = new Map<string, SuchDatei[]>();
+  for (const e of treffer) {
+    const i = e.datei.pfad.lastIndexOf("/");
+    const ordner = i > 0 ? e.datei.pfad.slice(0, i) : "";
+    const liste = gruppen.get(ordner) ?? [];
+    liste.push(e);
+    gruppen.set(ordner, liste);
+  }
+  return [...gruppen.entries()].map(([ordner, eintraege]) => ({ ordner, eintraege }));
+}
+
 /**
- * Searchable picker for PDFs and Markdown notes across all local Datei-Vaults. Reads the file
- * lists once per open; without search text keeps the previous behavior (single cortex PDF opens at
- * once from the tab).
+ * Searchable Explorer-style tree picker for PDFs (and Markdown notes on search) across local
+ * Datei-Vaults. Reads the file lists once per open; without search text keeps the previous behavior
+ * (single cortex PDF opens at once from the tab) and offers a one-click switch to browse every folder.
  */
 export function PdfSuche({
   brett,
@@ -68,6 +87,7 @@ export function PdfSuche({
 }) {
   const [alle, setAlle] = useState<SuchDatei[] | null>(null);
   const [cortex, setCortex] = useState<string>();
+  const [alleOrdner, setAlleOrdner] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [suche, setSuche] = useState("");
   const feld = useRef<HTMLInputElement>(null);
@@ -104,25 +124,41 @@ export function PdfSuche({
     };
   }, [brett]);
 
-  const treffer = useMemo(() => (alle ? waehleDateien(alle, suche, cortex) : null), [alle, suche, cortex]);
+  const treffer = useMemo(
+    () => (alle ? waehleDateien(alle, suche, alleOrdner ? null : cortex) : null),
+    [alle, suche, cortex, alleOrdner],
+  );
+  const ordner = useMemo(() => (treffer ? gruppiereNachOrdner(treffer) : []), [treffer]);
 
   return (
-    <>
-      <input
-        ref={feld}
-        type="search"
-        className="wb-pdf-suche"
-        aria-label="PDF oder Notiz suchen"
-        placeholder="Name eines PDFs oder einer Notiz"
-        value={suche}
-        onChange={(e) => setSuche(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && treffer?.length) {
-            e.preventDefault();
-            onWaehle(treffer[0]);
-          }
-        }}
-      />
+    <div className="wb-pdf-explorer">
+      <div className="wb-pdf-filterzeile">
+        <input
+          ref={feld}
+          type="search"
+          className="wb-pdf-suche"
+          aria-label="PDF oder Notiz suchen"
+          placeholder="Name eines PDFs oder einer Notiz"
+          value={suche}
+          onChange={(e) => setSuche(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && treffer?.length) {
+              e.preventDefault();
+              onWaehle(treffer[0]);
+            }
+          }}
+        />
+        {cortex && !suche.trim() && (
+          <div className="auswahl wb-pdf-umfang" role="group" aria-label="PDF-Ordner-Filter">
+            <button type="button" aria-pressed={!alleOrdner} onClick={() => setAlleOrdner(false)}>
+              Dieses Fach
+            </button>
+            <button type="button" aria-pressed={alleOrdner} onClick={() => setAlleOrdner(true)}>
+              Alle PDFs
+            </button>
+          </div>
+        )}
+      </div>
       {fehler ? (
         <p className="fehler">{fehler}</p>
       ) : !treffer ? (
@@ -134,17 +170,35 @@ export function PdfSuche({
             : "Kein PDF in deinen Dateien. Der Tutor kann dir eines zeigen: „zeig mir Seite 42 im Skriptum“."}
         </p>
       ) : (
-        <ul className="wb-pdf-wahl" aria-label="PDF oder Notiz wählen">
-          {treffer.map((e) => (
-            <li key={`${e.vault}:${e.datei.kennung}`}>
-              <button type="button" className="verweis" onClick={() => onWaehle(e)}>
-                {e.datei.pfad}
-              </button>
-            </li>
+        <div className="wb-pdf-baum" role="tree" aria-label="PDF-Explorer">
+          {ordner.map((g) => (
+            <details key={g.ordner || "__root__"} className="wb-pdf-ordner" open>
+              {g.ordner && (
+                <summary className="wb-pdf-ordner-kopf">
+                  <SymbolBild name="ordner" />
+                  <span>{g.ordner}</span>
+                </summary>
+              )}
+              <ul className="wb-pdf-wahl" aria-label={g.ordner ? `PDFs in ${g.ordner}` : "PDF oder Notiz wählen"}>
+                {g.eintraege.map((e) => {
+                  const idx = e.datei.pfad.lastIndexOf("/");
+                  const praefix = idx >= 0 ? e.datei.pfad.slice(0, idx + 1) : "";
+                  const dateiName = idx >= 0 ? e.datei.pfad.slice(idx + 1) : e.datei.pfad;
+                  return (
+                    <li key={`${e.vault}:${e.datei.kennung}`}>
+                      <button type="button" className="verweis wb-pdf-datei" title={e.datei.pfad} onClick={() => onWaehle(e)}>
+                        {praefix && <span className="wb-pdf-pfad-versteckt">{praefix}</span>}
+                        <span className="wb-pdf-dateiname">{dateiName}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
           ))}
-        </ul>
+        </div>
       )}
-    </>
+    </div>
   );
 }
 

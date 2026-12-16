@@ -13,6 +13,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { tutorFund } from "../tutor/frei/tutorFund";
 import { strukturBus } from "../tutor/strukturBus";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
@@ -731,6 +732,111 @@ function Live() {
 }
 
 /**
+ * Animated preparation check-off chip right inside the top Statusleiste (Alessio 16. 12.):
+ * spins while ticking off each found item (Thema, Vorwissen, Wiederholungen, Notation) in the
+ * dropdown directly under the top bar, then settles into a calm green chip you can click anytime.
+ * Testable via `data-testid="status-tutor-fund"` and `data-stand="laeuft" | "fertig"`.
+ */
+function TutorFundStatus() {
+  const s = useSyncExternalStore(tutorFund.abonniere, tutorFund.zustand, tutorFund.zustand);
+  const [fertigBis, setFertigBis] = useState(0);
+  const [offen, setOffen] = useState(false);
+  const [runde, setRunde] = useState(0);
+  const [ort, setOrt] = useState({ x: 180, y: 46 });
+  const knopfRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (s?.art !== "fund") return;
+    setFertigBis(0);
+    setOffen(true);
+    const r = knopfRef.current?.getBoundingClientRect();
+    if (r && r.width > 0) setOrt({ x: Math.max(8, Math.min(r.left, window.innerWidth - 320)), y: r.bottom + 6 });
+    const timers: number[] = [];
+    for (let i = 1; i <= s.punkte.length; i++) {
+      timers.push(window.setTimeout(() => setFertigBis(i), i * 480));
+    }
+    if (s.autoKompakt) {
+      timers.push(window.setTimeout(() => setOffen(false), s.punkte.length * 480 + 1100));
+    }
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [s?.art === "fund" ? s.lauf : 0, runde]);
+
+  if (!s || s.art !== "fund") return null;
+  const alleFertig = fertigBis >= s.punkte.length;
+  const name = /\d$/.test(s.titel) ? s.titel : `${s.titel} 1`;
+
+  return (
+    <span className="kopf-marke-platz" data-testid="status-tutor-fund" data-stand={alleFertig ? "fertig" : "laeuft"} data-gefunden={String(fertigBis)}>
+      <button
+        ref={knopfRef}
+        type="button"
+        className="kopf-marke"
+        data-art={alleFertig ? "bereit" : "laeuft"}
+        aria-label={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
+        aria-expanded={offen}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setOrt({ x: Math.max(8, Math.min(r.left, window.innerWidth - 320)), y: r.bottom + 6 });
+          setOffen((v) => !v);
+          loseFokus(e);
+        }}
+      >
+        {alleFertig ? <Haken /> : <span className="dreht" aria-hidden="true" />}
+        {name}
+      </button>
+      {offen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }}>
+            <strong>{name}</strong>
+            <p className="gedaempft">{alleFertig ? "ist bereit" : "wird vorbereitet"}</p>
+            <ul>
+              {s.punkte.map((p, idx) => {
+                const stand = idx < fertigBis ? "fertig" : idx === fertigBis ? "laeuft" : "offen";
+                return (
+                  <li key={p.id} data-stand={stand} data-fund-id={p.id}>
+                    {stand === "laeuft" ? (
+                      <span className="dreht" aria-hidden="true" />
+                    ) : stand === "fertig" ? (
+                      <Haken />
+                    ) : (
+                      <span className="kopf-plan-offen" aria-hidden="true" />
+                    )}
+                    <span className="kopf-plan-text">
+                      <b>{p.kurz}:</b> {stand === "offen" ? "wartet …" : p.detail}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            {s.aktion && alleFertig && (
+              <button
+                type="button"
+                className="primaer kopf-plan-los"
+                onClick={() => {
+                  setOffen(false);
+                  s.aktion!.onClick();
+                }}
+              >
+                {s.aktion.label}
+              </button>
+            )}
+            <div className="kopf-plan-fuss">
+              <button type="button" className="kopf-plan-ab" onClick={() => setRunde((x) => x + 1)}>
+                Neu starten
+              </button>
+              <button type="button" className="kopf-plan-ab" onClick={() => tutorFund.leere()}>
+                Abbrechen
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </span>
+  );
+}
+
+/**
  * The status bar in the middle of the main header (SL1), between the places and the version: what
  * runs or waits now, each as a chip you can click. Preparations of lessons and exercises, the
  * chip of the open exercise (it comes from the page Tutor through `statusPlatz`), a running voice
@@ -740,6 +846,7 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
   return (
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
+      <TutorFundStatus />
       <MessenFenster />
       <Halten onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />

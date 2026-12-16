@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { legeKachelArtenBrett } from "./spiel/kachel-arten";
 import { lektionFenster } from "../brett/lektion";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
@@ -47,8 +48,8 @@ const oeffneAdminAb = () => {
 const KACHEL_RAHMEN_KEY = "dev.kachelRahmen";
 
 /**
- * DEV-only quick-start, saved workflows (`DevPfade`), Design-Vergleich, and session-recorder controls
- * inside the right-side Test-Vault sidebar.
+ * Unified DEV sidebar (16. 12. 2026): the 6 A→B App-Workflows (`DevPfade`) right at the top,
+ * compact controls for lesson variants / step boards & single boards below, legacy tools folded away.
  */
 export function DevLeiste() {
   const [kachelRahmen, setKachelRahmen] = useState<boolean>(() => {
@@ -78,9 +79,24 @@ export function DevLeiste() {
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
       <DevFixStatus />
-      <div className="dev-gruppe">
-        <h4>Schnellstart</h4>
-        <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
+      <DevPfade />
+      <div className="dev-gruppe dev-neu">
+        <h4>Einzel-Boards &amp; Varianten</h4>
+        <LektionWahlKnopf />
+        <SchrittKnopf />
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/raster-stand").then((m) => m.rasterSpiel.oeffne())}>
+          ▶ Raster-Skizze v4
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e)))}>
+          ▶ Kachel-Arten
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
+          ▶ Woche
+        </button>
+      </div>
+      <details className="dev-gruppe dev-aelter">
+        <summary>Älter &amp; Werkzeuge</summary>
+        <button type="button" className="varianten-knopf" onClick={oeffneAdminAb}>
           ★ Admin-A/B-Test
         </button>
         <button
@@ -92,22 +108,13 @@ export function DevLeiste() {
           {kachelRahmen ? "■ Kachel-Rand (Rot): AN" : "□ Kachel-Rand (Rot): AUS"}
         </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({ uebung: true, theorie: true })}>
-          ▶ Übung + Theorie
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({ uebung: true, theorie: false })}>
-          ▶ Übung direkt
+          ▶ Übung + Theorie (Dialog)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({})}>
-          ▶ Lektion
+          ▶ Lektion (Dialog)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.setzeZeiger(hansKachelBus.stand().zeigerSchritt === null ? 0 : null)}>
-          ▶ Tutor-Maus
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.verbindeG5()}>
-          ▶ G5-Synapse
         </button>
         <button type="button" className="varianten-knopf" onClick={() => gehe("dateien")}>
           Dateien
@@ -124,9 +131,67 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => { window.location.hash = hashFuer("verbindungen"); }}>
           Verbindungen
         </button>
-      </div>
-      <DevPfade />
+      </details>
       <DevRekorder />
     </div>
+  );
+}
+
+/** Which course the dev lesson takes: start 1·2·3, middle 1·2·3·4, end 1·2·3·4, freely combined. */
+function LektionWahlKnopf() {
+  const [m, setM] = useState<typeof import("./spiel/lektion-uebung") | null>(null);
+  const [, neu] = useState(0);
+  useEffect(() => void import("./spiel/lektion-uebung").then(setM), []);
+  if (!m) return null;
+  const teile = ["anfang", "mitte", "ende"] as const;
+  return (
+    <span className="varianten-knopf dev-lektion-wahl" role="group" aria-label="Lektion: Verlauf">
+      {teile.map((t) => (
+        <span key={t}>
+          {{ anfang: "Anfang", mitte: "Mitte", ende: "Ende" }[t]}{" "}
+          {m.LEKTION_WAHL[t].map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              title={name}
+              aria-pressed={m.lektionWahl[t] === i}
+              onClick={() => (gehe("tutor"), void m.legeLektionBrett({ ...m.lektionWahl, [t]: i }).then(() => neu((x) => x + 1)))}>
+              {i + 1}
+            </button>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** "◀ n/m ▶" for the lesson or exercise being played step by step (spiel/ablauf). */
+function SchrittKnopf() {
+  const [l, setL] = useState<null | { titel: string; n: number; m: number; name: string; gehe: (n: number) => void }>(null);
+  useEffect(() => {
+    let weg = () => {};
+    void import("./spiel/ablauf").then(({ ablauf }) => {
+      const lies = () => {
+        const j = ablauf.jetzt();
+        setL(j && { titel: j.titel, n: j.n, m: j.schritte.length, name: j.schritte[j.n - 1]?.name ?? "", gehe: (n) => void ablauf.gehe(n) });
+      };
+      lies();
+      weg = ablauf.abonniere(lies);
+    });
+    return () => weg();
+  }, []);
+  if (!l) return null;
+  return (
+    <span className="varianten-knopf" role="group" aria-label={`${l.titel}: Schritt`}>
+      <button type="button" aria-label="Schritt zurück" disabled={l.n <= 1} onClick={() => l.gehe(l.n - 1)}>
+        ◀
+      </button>{" "}
+      {l.titel} {l.n}/{l.m}{" "}
+      <button type="button" aria-label="Schritt weiter" disabled={l.n >= l.m} onClick={() => l.gehe(l.n + 1)}>
+        ▶
+      </button>
+      <br />
+      <small>{l.name}</small>
+    </span>
   );
 }

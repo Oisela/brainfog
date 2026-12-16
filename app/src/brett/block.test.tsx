@@ -383,21 +383,13 @@ describe("Block abspielen", () => {
     expect(da()).toEqual(["ALT", "R1", "R2"]);
   });
 
-  it("shows the tutor's mouse only during steps with signs and hides it without signs or at the end of the block (#2021)", async () => {
+  it("always shows the tutor's one pointer while a block is on the board, also resting at its end (Alessio 16. 12., replaces #2021)", async () => {
     await zeige();
     const maus = () => box.querySelector(".brett-mausbahn .brett-maus");
-    // Steps 0..2 have no `zeiger`: pointer stays hidden.
-    expect(maus()).toBeNull();
-    await vor(s(0));
-    expect(maus()).toBeNull();
-    await vor(s(1));
-    expect(maus()).toBeNull();
-    // Step 3 has `zeiger`: pointer appears while the step plays.
-    await vor(s(2));
-    expect(maus()).not.toBeNull();
-    // End of block (resting): pointer and signs are gone.
-    await vor(s(3));
-    expect(maus()).toBeNull();
+    for (const t of [0, s(0), s(1), s(2), s(3)]) {
+      if (t) await vor(t);
+      expect(maus()).not.toBeNull();
+    }
     expect(box.querySelector(".brett-zeichen")).toBeNull();
   });
 

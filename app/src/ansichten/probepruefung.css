@@ -193,7 +193,20 @@
   font-size: var(--t-s);
   text-align: center;
 }
-/* The order of a browser's PDF bar: pages left, zoom in the middle, tools right, then extra switches. */
+/* The order of a browser's PDF bar: "Anderes PDF" + pages left, zoom centered, tools right, then extra switches. */
+.pdf-leiste > .wb-pdf-wechseln {
+  order: -1;
+  gap: var(--s-fein);
+  padding-inline: var(--s2);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 500;
+}
+.pdf-leiste > .wb-pdf-wechseln:hover:not(:disabled) {
+  background: var(--faint);
+  border-color: var(--accent);
+}
 .pdf-leiste .pdf-zoom {
   order: 1;
   margin-inline: auto;
@@ -202,10 +215,10 @@
   gap: var(--s-fein);
   white-space: nowrap;
 }
-.pdf-leiste > button[aria-pressed] {
+.pdf-leiste > button[aria-pressed]:not(.wb-pdf-wechseln) {
   order: 2;
 }
-.pdf-leiste > .pdf-zoom ~ button {
+.pdf-leiste > .pdf-zoom ~ button:not(.wb-pdf-wechseln) {
   order: 3;
 }
 /* Frameless compact symbol buttons in the Brainfog style; the active tool is tinted with --accent-soft. */
@@ -290,13 +303,16 @@
   overflow: auto;
   position: relative;
   z-index: var(--z-grund);
-  padding-bottom: var(--s2);
+  display: flex;
+  flex-direction: column;
+  padding-inline: var(--s3);
+  padding-bottom: var(--s3);
   background: var(--faint);
 }
-/* Every page below the other, each keeps its box while it is not drawn; a page stays white in the
-   dark theme too. */
+/* Every page below the other, always centered horizontally even when the sidebar is dragged wide; white in dark theme too. */
 .pdf-blatt {
   position: relative;
+  flex: none;
   margin: var(--s2) auto 0;
   background: white;
 }

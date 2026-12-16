@@ -1,18 +1,42 @@
 import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
 import { useDesignVergleich } from "./design-vergleich-stand";
+import { useRasterSpiel } from "./spiel/raster-stand";
 
 const DesignVergleich = /* @__PURE__ */ lazy(() =>
   import("./DesignVergleich").then((m) => ({ default: m.DesignVergleich })),
 );
 
+const WhiteboardRaster = /* @__PURE__ */ lazy(() =>
+  import("./spiel/WhiteboardRaster").then((m) => ({ default: m.WhiteboardRaster })),
+);
+
+const LatexEcht = /* @__PURE__ */ lazy(() => import("./spiel/LatexEcht").then((m) => ({ default: m.LatexEcht })));
+
+const CoachUeberall = /* @__PURE__ */ lazy(() => import("./spiel/CoachUeberall").then((m) => ({ default: m.CoachUeberall })));
+
+const DevSeiten = /* @__PURE__ */ lazy(() => import("./spiel/DevSeiten").then((m) => ({ default: m.DevSeiten })));
+
+const SpielKacheln = /* @__PURE__ */ lazy(() => import("./spiel/SpielKacheln").then((m) => ({ default: m.SpielKacheln })));
+
 function DevDesignSchicht({ children }: { children: ReactNode }) {
   const { offen } = useDesignVergleich();
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !offen) return <>{children}</>;
+  const raster = useRasterSpiel().offen;
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test") return <>{children}</>;
+  if (!(offen || raster))
+    return (
+      <>
+        {children}
+        <Suspense fallback={null}>
+          <LatexEcht />
+          <SpielKacheln />
+          <CoachUeberall />
+          <DevSeiten />
+        </Suspense>
+      </>
+    );
   return (
     <>
-      <Suspense fallback={null}>
-        <DesignVergleich />
-      </Suspense>
+      <Suspense fallback={null}>{raster ? <WhiteboardRaster /> : <DesignVergleich />}</Suspense>
       <div hidden>{children}</div>
     </>
   );

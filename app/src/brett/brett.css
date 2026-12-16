@@ -613,3 +613,7 @@ textarea.brett-eigen {
 .brett-el[data-weg]:not(.brett-karte):not(:focus-within):not([aria-busy="true"]) > * {
   visibility: hidden;
 }
+/* A dropped tile that gave way glides to its free spot instead of jumping. */
+.brett-welt.weicht .brett-el {
+  transition: left calc(300ms * var(--tempo-k, 1)) ease, top calc(300ms * var(--tempo-k, 1)) ease, transform calc(300ms * var(--tempo-k, 1)) ease;
+}

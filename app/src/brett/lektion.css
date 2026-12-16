@@ -862,3 +862,45 @@ button.plan-schritt:hover {
   color: var(--muted);
   cursor: help;
 }
+
+/* Explorer folder tree toggle for choosing lesson sources without typing exact filenames (Alessio 16. 12.). */
+.lektion-suche-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.lektion-suche-zeile > .lektion-suche {
+  flex: 1;
+  min-width: 0;
+}
+.lektion-baum {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  max-height: 16rem;
+  overflow: auto;
+}
+.lektion-ordner > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.lektion-ordner > summary:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.lektion-ordner > summary .symbol {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.lektion-ordner > .lektion-quellen {
+  padding-left: var(--s4);
+}

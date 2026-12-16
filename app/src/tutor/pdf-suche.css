@@ -1,7 +1,89 @@
+.wb-pdf-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-width: 34rem;
+  margin-inline: auto;
+}
+
+.wb-pdf-filterzeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
 .wb-pdf-suche {
   display: block;
   width: 100%;
-  margin-bottom: var(--s3);
+}
+
+.wb-pdf-umfang {
+  align-self: flex-start;
+}
+
+.wb-pdf-baum {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  font-family: var(--sans);
+}
+
+.wb-pdf-ordner {
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-pdf-ordner-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.wb-pdf-ordner-kopf:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.wb-pdf-ordner-kopf .symbol {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.wb-pdf-ordner > .wb-pdf-wahl {
+  padding-left: var(--s4);
+}
+
+.wb-pdf-datei {
+  display: block;
+  width: 100%;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  text-decoration: none;
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+
+.wb-pdf-datei:hover {
+  background: var(--faint);
+}
+
+.wb-pdf-pfad-versteckt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .wb-pdf-md {

@@ -11,8 +11,9 @@
   background: var(--sheet);
   cursor: pointer;
   padding-bottom: calc(7 * var(--brett-luft));
-  /* The strip comes below the tutor's size, not out of it (test Z1b: the last line still lay under the hint). */
-  box-sizing: content-box;
+  /* The strip comes out of the tile's own height (16. 12.): grown below it, the tile ran over its
+     place onto the next tile. The frame fills only the content box, so the hint still covers no line. */
+  box-sizing: border-box;
 }
 /* T6l: an explanation tile has no click hint, so no strip below it: it was an empty white band under
    the sliders and made the tile taller than the room the core keeps, so the next one overlapped. */

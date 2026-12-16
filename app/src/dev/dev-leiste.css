@@ -387,3 +387,26 @@ body:has(.testvault-streifen) :is(
   border: 2px solid var(--pdf-rahmen);
   border-radius: var(--r-sm);
 }
+/* The current dev buttons, marked so they are found first. */
+.dev-gruppe.dev-neu {
+  padding: var(--s1);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+}
+.dev-aelter > summary {
+  flex: 0 0 100%;
+  cursor: pointer;
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+
+/* The lesson's course: start, middle and end side by side, the chosen one filled. */
+.dev-lektion-wahl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.dev-lektion-wahl button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--sheet);
+}

@@ -2,10 +2,10 @@ import type { Kiste } from "./geometrie";
 
 /**
  * Below this zoom every tile is a light box (card #580), as applet frames already are (brainfog#11).
- * Why 0.35: the small board font (16 px) is then under 6 px on screen and can't be read anyway,
- * while formulas, images and PDF pages would still be painted on every frame of a pan.
+ * Lowered from 0.35 to 0.14 (Alessio 16. 12.): wide A4 exam/exercise boards sit around 20–30 % zoom
+ * in overview and must stay readable instead of turning into blank grey boxes.
  */
-export const FERN_AB = 0.35;
+export const FERN_AB = 0.14;
 
 export const istFern = (k: number) => k < FERN_AB;
 
@@ -35,14 +35,14 @@ export function wegPlaetze(welt: HTMLElement | null): Kiste[] {
  */
 export function beobachteWeg(welt: HTMLElement, raum: HTMLElement): () => void {
   if (typeof IntersectionObserver === "undefined") return () => {};
-  // A margin of half a screen: a tile is drawn again before it comes into view.
+  // A full screen margin around the viewport: tiles stay drawn while panning across wide raster boards.
   // Loading tiles (`aria-busy="true"`) stay visible so scrolling away never hides them (AB1).
   const io = new IntersectionObserver(
     (eintraege) =>
       eintraege.forEach((e) =>
         e.target.toggleAttribute("data-weg", !e.isIntersecting && e.target.getAttribute("aria-busy") !== "true"),
       ),
-    { root: raum, rootMargin: "50%" },
+    { root: raum, rootMargin: "100%" },
   );
   welt.querySelectorAll(".brett-el:not(.brett-karte)").forEach((el) => io.observe(el));
   return () => io.disconnect();

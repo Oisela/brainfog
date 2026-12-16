@@ -1,0 +1,905 @@
+/* DEV-only sketch page (whiteboard grids v2); tokens only, the CSS guard stays green. */
+
+.spiel-seite {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.spiel-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.spiel-kopf .gedaempft {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xs);
+}
+
+.spiel-brett {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.spiel-brett > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The tutor's pointer, always on the board, with its bubble beside it. */
+.spiel-zeiger {
+  position: absolute;
+  z-index: var(--z-schwebend);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s1);
+  pointer-events: none;
+  transition: left 400ms ease, top 400ms ease;
+}
+
+.spiel-zeiger svg {
+  fill: var(--accent);
+  stroke: var(--sheet);
+  stroke-width: 1;
+}
+
+.spiel-blase {
+  width: max-content;
+  max-width: 16rem;
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+  box-shadow: var(--schatten-menue);
+}
+
+/* A tile being rebuilt: a veil with a running bar, the old tile stays visible under it. */
+.spiel-schleier {
+  position: absolute;
+  z-index: var(--z-schwebend);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--s2);
+  background: color-mix(in srgb, var(--sheet) 70%, transparent);
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-md);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+.spiel-schleier i {
+  width: 40%;
+  height: 2px;
+  background: var(--accent);
+  animation: spiel-lauf 1.2s linear infinite;
+}
+
+@keyframes spiel-lauf {
+  from { transform: translateX(-60%); }
+  to { transform: translateX(60%); }
+}
+
+/* An explanation in between: pinned beside the tile it is about, not in the chat. */
+.spiel-zettel {
+  position: absolute;
+  width: max-content;
+  z-index: var(--z-schwebend);
+  max-width: 20rem;
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+}
+
+/* Overview and planning: a board's preview inside its box; the LaTeX card over its box. */
+.spiel-mini,
+.spiel-auf-kasten {
+  position: absolute;
+  z-index: var(--z-inhalt);
+}
+
+.spiel-auf-kasten {
+  pointer-events: auto;
+}
+
+.spiel-mini {
+  pointer-events: none;
+  background: var(--paper);
+  border-radius: var(--r-xs);
+}
+
+.spiel-mini svg {
+  width: 100%;
+  height: 100%;
+}
+
+.spiel-a4 {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: var(--s12) var(--s12);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--serif);
+  aspect-ratio: 1 / 1.414;
+}
+
+.latex-karte-seite .spiel-a4 {
+  padding: var(--s2);
+  border: 0;
+  font-size: var(--t-xs);
+  transform: scale(0.5);
+  transform-origin: 0 0;
+  width: 200%;
+}
+
+/* A raster's places: barely there, so the order shows without boxes everywhere. */
+.spiel-platz {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-xs);
+}
+
+/* Played tiles inside a real place (SpielKacheln): framed like the MC tile, same font. */
+.spiel-kachel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brett-abstand);
+  padding: var(--brett-abstand);
+  border-top: 1px solid var(--rule);
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--brett-schrift-klein);
+  white-space: normal;
+  pointer-events: auto;
+}
+.spiel-kachel-inhalt {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.spiel-karte-hinten {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+.spiel-kachel .spiel-kachel-knoepfe {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+/* The exam in the board's head: sits below .wb-kopf so it never overlaps it; clock, pause, whole sheet, aids and hand-in. */
+.spiel-pruefkopf {
+  position: absolute;
+  top: calc(var(--s3) + var(--wb-kopf-h, 42px) + var(--s2));
+  left: var(--s4);
+  right: var(--s4);
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--schatten-menue);
+}
+/* "Abgeben" always seen: last, pushed to the right, never cut. */
+.spiel-pruefkopf > .primaer {
+  margin-left: auto;
+}
+.spiel-uhr-zeit {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.spiel-zeit-kachel {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+/* A task's bar: hint on the left, its two buttons on the right, one line. */
+.spiel-kachel.spiel-leiste {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s3);
+}
+.spiel-leiste-text {
+  flex: 1;
+  min-width: 0;
+}
+/* Exam running: the tutor is visibly off until hand-in. */
+.dev-pruefung-laeuft .hans-unten {
+  opacity: 0.4;
+  pointer-events: none;
+  filter: grayscale(1);
+}
+
+/* The tile standard: the tile is the whole place, its head carries kind, title and the fixed buttons. */
+.spiel-kachel.ganz {
+  inset: 0;
+  border: 0;
+  border-radius: var(--r-md);
+}
+/* Transparent outer frame for a worked calculation inside a 2×2 matrix cell so real formula/engine tiles stay visible and clickable. */
+.spiel-rechenrahmen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: var(--r-md);
+  background: transparent;
+}
+.spiel-rechenrahmen-kopf {
+  display: block;
+  padding: var(--s2) var(--s3);
+  font-size: var(--brett-schrift-klein);
+  color: var(--muted);
+}
+.std-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--muted);
+}
+.std-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.std-kopf > button {
+  padding: var(--s1);
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.std-kopf > .std-anfang {
+  font-size: var(--t-xs);
+  text-decoration: underline;
+}
+.std-optionen button[data-urteil="richtig"] {
+  border-color: var(--ok);
+}
+.std-optionen button[data-urteil="falsch"] {
+  border-color: var(--bad);
+}
+.std-erklaerung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.std-ziel {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.std-ziel.erreicht {
+  color: var(--ok);
+}
+.std-regler {
+  display: flex;
+  flex-direction: column;
+}
+/* Loading veil: the tile stays in place and says what is coming. */
+.std-schleier {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
+  color: var(--muted);
+}
+.std-eingabe {
+  width: 100%;
+  font: inherit;
+}
+.std-verdeckt {
+  flex: 1;
+  min-height: var(--s6);
+  border-radius: var(--r-md);
+  background: var(--rule);
+}
+
+/* Exam answer sheet (sketch 16. 12.): always white lined A4 paper, his ink blue, like the printed sheet beside it. */
+.spiel-kachel.pb-blatt {
+  gap: 0;
+  padding: var(--s6) var(--s6);
+  background-color: white;
+  background-image: linear-gradient(color-mix(in srgb, steelblue 22%, white) 1px, transparent 1px);
+  background-size: 100% var(--brett-zeile, 34px);
+  color: navy;
+  overflow: visible;
+}
+/* Each task gets a third of the page at least: room to write. */
+.pb-abschnitt {
+  position: relative;
+  min-height: 30%;
+}
+.pb-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid color-mix(in srgb, slategray 45%, white);
+  color: black;
+  font-family: var(--sans);
+  font-weight: 700;
+}
+.pb-kopf > span:first-child {
+  flex: 1;
+}
+.pb-kopf button {
+  color: black;
+  background: color-mix(in srgb, slategray 12%, white);
+  border-color: color-mix(in srgb, slategray 45%, white);
+}
+.pb-punkte {
+  color: var(--ok);
+}
+.pb-hand {
+  position: relative;
+  display: flex;
+  gap: var(--s3);
+  font-family: var(--hand);
+  font-size: var(--brett-schrift);
+}
+.pb-hand[data-falsch] > span:first-child {
+  text-decoration: underline wavy var(--bad);
+  text-underline-offset: 6px;
+}
+.pb-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+.pb-no {
+  color: var(--bad);
+  font-weight: 700;
+}
+/* In-sheet correction & hint notes for exercises: directly ON the A4 sheet right below the line (Alessio 16. 12.). */
+.pb-inline-notiz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: var(--s1) 0 var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, white);
+  border-left: 3px solid var(--bad);
+  background: color-mix(in srgb, var(--bad) 7%, white);
+  color: black;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+.pb-inline-notiz[data-art="hinweis"] {
+  border-color: color-mix(in srgb, var(--accent) 50%, white);
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, white);
+}
+.pb-inline-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.pb-inline-aktionen button {
+  color: black;
+  background: white;
+  border-color: color-mix(in srgb, slategray 45%, white);
+}
+/* From the wrong line out to the note in the margin, across the gap between the rasters. */
+.pb-linie {
+  position: absolute;
+  left: calc(100% + var(--s6));
+  width: calc(10 * var(--s6));
+  top: 50%;
+  border-top: 2px dashed var(--bad);
+}
+.pr-leer {
+  justify-content: center;
+  text-align: center;
+  border: 1px dashed var(--rule);
+}
+.spiel-kachel.pr-notizen {
+  background: transparent;
+  gap: var(--s3);
+}
+.pr-notiz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--bad);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.pr-notiz[data-art="gut"] {
+  border-left-color: var(--ok);
+}
+.pr-notiz[data-art="fehlt"] {
+  border-left-color: var(--accent);
+}
+.pr-notiz b {
+  color: var(--muted);
+}
+.pr-balken {
+  height: var(--s1);
+  border-radius: var(--r-md);
+  background: var(--rule);
+  overflow: hidden;
+}
+.pr-balken i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Query tiles (Abfragen.tsx): every kind the same way, a check per line once checked. */
+.abf-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.abf-luecke {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.abf-luecke-formel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-m);
+}
+.abf-luecke-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--x1);
+  background: color-mix(in srgb, var(--x1) 14%, transparent);
+  cursor: pointer;
+}
+.abf-luecke-punkt i {
+  display: block;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 50%;
+  background: var(--x1);
+}
+.abf-luecke-antwort {
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+.abf-confidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.abf-paare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.abf-paare > label,
+.abf-sortier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+}
+.abf-paare > label > :first-child {
+  min-width: calc(8 * var(--s1));
+}
+:is(.abf-paare > label, .abf-sortier, .abf-reihe li, .abf-kern li)[data-ok="true"] {
+  color: var(--ok);
+}
+:is(.abf-paare > label, .abf-sortier, .abf-reihe li, .abf-kern li)[data-ok="false"] {
+  color: var(--bad);
+}
+.abf-loesung {
+  margin-left: var(--s2);
+  color: var(--muted);
+}
+.abf-reihe {
+  margin: 0;
+  padding-left: var(--s6);
+}
+.abf-reihe li {
+  padding: var(--s1) 0;
+}
+.abf-reihe li {
+  max-width: calc(60 * var(--s1));
+}
+.abf-reihe li > * {
+  display: inline-flex;
+  vertical-align: middle;
+}
+/* The arrows of all lines in one column, at the right. */
+.abf-pfeile {
+  float: right;
+  gap: var(--s1);
+  margin-left: var(--s2);
+}
+.abf-skizze {
+  height: 4.5rem;
+  width: auto;
+  align-self: center;
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.std-3d-svg {
+  width: 100%;
+  max-height: 10rem;
+  align-self: center;
+}
+.abf-skizze text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+.abf-urteil {
+  padding-left: var(--s2);
+  border-left: 3px solid var(--bad);
+}
+.abf-urteil[data-stand="richtig"] {
+  border-left-color: var(--ok);
+}
+.abf-urteil[data-stand="teils"],
+.abf-urteil[data-stand="weiss-nicht"] {
+  border-left-color: var(--accent);
+}
+.abf-mikro {
+  align-self: flex-start;
+}
+.abf-kurz {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--s1);
+}
+/* The status bar on top: where he is, and on. The question fills the rest. */
+.abf-kurz > .spiel-kachel {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-height: 0;
+}
+.abf-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  pointer-events: auto;
+}
+.abf-status-luft {
+  flex: 1;
+}
+.abf-status > button[aria-current] {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.abf-status > button[data-fertig] {
+  color: var(--ok);
+}
+.abf-stift {
+  width: 100%;
+  height: calc(16 * var(--s1));
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  touch-action: none;
+  cursor: crosshair;
+}
+.abf-stift path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.abf-wege {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+
+/* A tile as high as its content (the calculation): its own frame, the place around it invisible. */
+.brett-kasten:has(> .nach-inhalt) {
+  border-color: transparent;
+}
+.spiel-kachel.ganz.nach-inhalt {
+  inset: 0 auto auto 0;
+  min-width: 100%;
+  width: max-content;
+  border: 1px solid var(--rule);
+}
+.nach-inhalt .spiel-kachel-inhalt {
+  overflow: visible;
+}
+/* Every tile's buttons: one small row at the bottom right. */
+.std-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s1);
+}
+.std-fuss > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+/* Uncovering (16. 12.): clean inside bottom-right corner badge (never clipped at the top-left border). */
+.spiel-buchstabe {
+  position: absolute;
+  bottom: var(--s1);
+  right: var(--s1);
+  display: grid;
+  place-items: center;
+  width: calc(4.5 * var(--s1));
+  height: calc(4.5 * var(--s1));
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--faint);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  pointer-events: none;
+}
+.spiel-verdeckt {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--sheet) 40%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* Focused tile pop-up (Einstieg Kurz-Check & Abschluss Gehirn-Update) that stays behind as a tile copy. */
+.spiel-popup {
+  width: min(680px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.spiel-popup-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.spiel-popup-kopf h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.spiel-popup-kopf p {
+  margin: var(--s1) 0 0;
+}
+.spiel-popup-inhalt {
+  display: flex;
+  flex-direction: column;
+}
+.spiel-popup-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.spiel-gehirn-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.spiel-gehirn-zeile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.spiel-gehirn-zeile.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.spiel-gehirn-zeile.laeuft {
+  border-color: var(--accent);
+}
+.spiel-gehirn-zeile.offen {
+  opacity: 0.55;
+}
+.spiel-gehirn-zeichen {
+  flex: none;
+  padding-top: var(--s-fein);
+  color: var(--ok);
+}
+
+.spiel-gehirn-wahl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.spiel-gehirn-wahl-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  flex: 1;
+  min-width: 12rem;
+}
+
+/* 2×2 Feynman tile: 2 columns (left: numbered Tutor questions + green checkmarks + 1.1 follow-up; right: live transcript). */
+.abf-feynman-spalten {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--s3);
+  flex: 1;
+  min-height: 0;
+}
+.abf-feynman-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.abf-feynman-fragen {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.abf-feynman-fragen li[data-aktiv="ja"] .abf-feynman-frage {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.abf-feynman-fragen li[data-ok="ja"] .abf-feynman-frage {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+}
+.abf-feynman-frage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.abf-feynman-nr {
+  flex: none;
+  font-weight: 700;
+  color: var(--muted);
+}
+.abf-feynman-ftext {
+  flex: 1;
+  min-width: 0;
+}
+.abf-feynman-haken {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  margin-left: auto;
+}
+.abf-feynman-haken.ok {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--sheet);
+}
+.abf-feynman-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  margin-left: var(--s4);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--paper));
+  font-size: var(--t-xs);
+}
+.abf-feynman-sub.ok {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.abf-sub-toggle {
+  align-self: flex-start;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.abf-transkript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.abf-transkript-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.abf-transkript-feld {
+  flex: 1;
+  min-height: 8rem;
+  resize: none;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+}
+.abf-transkript-text {
+  margin: 0;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  white-space: pre-wrap;
+  font-size: var(--t-s);
+}
