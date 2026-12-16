@@ -503,16 +503,52 @@
   }
 }
 
-/* Visible tutor-thinking info bar (16. 12. 2026): anchored cleanly above HansLeiste inside .hauptbereich, never overlaps top headers or the dev bar. */
+/* Quiet unobtrusive `ⓘ Tutor-Kontext` pill top-right inside `.hauptbereich` (never blocks the bottom tutor chat!). */
 .dev-denk-huelle {
   position: absolute;
-  bottom: calc(var(--leiste-unten, 76px) + var(--s3));
-  left: var(--s4);
+  top: calc(var(--s3) + var(--wb-kopf-h, 44px) + var(--s2));
   right: var(--s4);
   z-index: var(--z-schwebend);
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
+  max-width: min(520px, calc(100% - 2 * var(--s4)));
   pointer-events: none;
+}
+
+.dev-denk-balken {
+  pointer-events: auto;
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--schatten-menue);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+
+.dev-denk-balken.offen {
+  border-color: var(--accent);
+  padding: var(--s2) var(--s3);
+}
+
+.dev-denk-kurz {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.wf-denk-kopfzeile {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
 }
 
 .dev-denk-aktionen {
@@ -520,30 +556,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s1);
-  padding-bottom: var(--s2);
-  border-bottom: 1px solid var(--rule);
-}
-
-.dev-denk-btn[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.dev-denk-balken {
-  pointer-events: auto;
-  width: min(820px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r-md);
-  border: 1px solid var(--accent);
-  background: var(--sheet);
-  color: var(--ink);
-  box-shadow: var(--schatten-menue);
-  font-family: var(--sans);
-  font-size: var(--t-s);
+  padding-top: var(--s1);
+  border-top: 1px solid var(--rule);
 }
 
 .dev-denk-zeile {

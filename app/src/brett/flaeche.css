@@ -67,8 +67,8 @@
 }
 .brett-gruppe-titel {
   position: absolute;
-  top: var(--s1);
-  left: var(--s2);
+  bottom: calc(100% + var(--s1));
+  left: 0;
   pointer-events: auto;
   cursor: grab;
   white-space: nowrap;

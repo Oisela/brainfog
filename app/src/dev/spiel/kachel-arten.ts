@@ -35,8 +35,8 @@ const UEBUNG: [BrettLiegend["art"], number, number][] = [
 /** Kinds whose content needs more height than the standard place (controls below the picture). */
 const HOEHER: Partial<Record<string, number>> = { applet: 66, lektion: 46, formel: 8, rechnung: 22, text: 8 };
 
-/** Gap between places. */
-const LUECKE = 4;
+/** Tight gap between places (title sits outside above the raster frame). */
+const LUECKE = 2;
 
 const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
 
@@ -134,13 +134,13 @@ export async function legeRechnung(id: string, x: number, y: number, bsp: Beispi
   const rechnung = neueId();
   // shortcut: the frame's size is estimated (a line about 6.5 units, the widest about 46); the real tile
   // would measure itself, core work for the Main.
-  const oben = neben.length ? 14 : 0;
-  const rahmen = { x, y, b: 52, h: 8 + oben + 6 + Math.ceil(6.5 * zeilen.length) };
+  const oben = neben.length ? 12 : 0;
+  const rahmen = { x, y, b: 50, h: 4 + oben + 4 + Math.ceil(6.5 * zeilen.length) };
   await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "gruppe", id: neueId(), farbe: "blau", titel: `Rechnung: ${bsp.titel} · Tutor`, ...rahmen } });
   // The side formulas first: the core takes `einsetzen` only of a formula already on the board.
   for (const [i, n] of neben.entries())
-    await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + 2 + i * 24, y: y + 8, formel: n.formel, herkunft: n.herkunft } as BrettLiegend });
-  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x: x + 2, y: y + 8 + oben, titel: bsp.titel, zeilen } as BrettLiegend });
+    await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + 2 + i * 24, y: y + 2, formel: n.formel, herkunft: n.herkunft } as BrettLiegend });
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x: x + 2, y: y + 2 + oben, titel: bsp.titel, zeilen } as BrettLiegend });
   const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
   const block = neueId();
   await spieleRechnung(id, block, rechnung, zeilen, bsp, neben, sim);

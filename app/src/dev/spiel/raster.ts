@@ -34,8 +34,8 @@ export interface Kasten {
 }
 
 const LUECKE = 2;
-// Room for the raster's name and, below it, a PDF tile's file name.
-const KOPF = 8;
+// Title sits outside above the frame (Alessio 16. 12.), so the frame hugs its tiles tightly.
+const KOPF = 2;
 
 /**
  * Places of a raster with `spalten` columns for these start sizes, in order: each column as wide as its

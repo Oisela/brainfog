@@ -53,12 +53,23 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
     expect(endeStufe?.denken?.aktionen?.length).toBe(4);
   });
 
-  it("renders interactive WorkflowBuehne for PDF chapter selection, step-by-step tutor thinking, and oral exam protocol", async () => {
+  it("renders interactive WorkflowBuehne for tutor question choice, animated tutor thinking, and oral exam protocol", async () => {
+    let kurz = false;
     await act(async () => {
       root.render(<WorkflowBuehne onWeiter={() => {}} />);
-      workflowBuehne.setze({ art: "lektion-input", modus: "pdf" });
+      workflowBuehne.setze({
+        art: "tutor-frage-antwort",
+        frage: "Warum wächst E innen linear?",
+        antwort: "Größeres Thema.",
+        onKurzErklaeren: () => (kurz = true),
+        onLektionErstellen: () => {},
+      });
     });
-    expect(host.textContent).toContain("3.2 Vollkugel innen & außen");
+    expect(host.textContent).toContain("Kurz hier erklären");
+    expect(host.textContent).toContain("Richtige Lektion erstellen");
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Kurz hier erklären"))!;
+    await act(async () => btn.click());
+    expect(kurz).toBe(true);
 
     await act(async () => {
       workflowBuehne.setze({
@@ -157,13 +168,13 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
     expect(host.textContent).toContain("2 vom Prof · 1 fremd · 2 aufgespart");
   });
 
-  it("prevents known overlaps in CSS (PruefKopf below wb-kopf, LaTeX button above PDF tile, DenkBalken above bottom bar)", () => {
+  it("prevents known overlaps in CSS (PruefKopf below wb-kopf, LaTeX button above PDF tile, DenkBalken top-right away from tutor)", () => {
     const spielCss = readFileSync("src/dev/spiel/spiel.css", "utf8");
     const latexCss = readFileSync("src/schreiben/latex/latex.css", "utf8");
     const pfadeCss = readFileSync("src/dev/dev-pfade.css", "utf8");
 
     expect(spielCss).toMatch(/\.spiel-pruefkopf\s*\{[^}]*top:\s*calc\(var\(--s3\)\s*\+\s*var\(--wb-kopf-h/s);
     expect(latexCss).toMatch(/\.latex-oeffnen\s*\{[^}]*z-index:\s*var\(--z-schwebend\)/s);
-    expect(pfadeCss).toMatch(/\.dev-denk-huelle\s*\{[^}]*bottom:\s*calc\(var\(--leiste-unten/s);
+    expect(pfadeCss).toMatch(/\.dev-denk-huelle\s*\{[^}]*right:\s*var\(--s4\)/s);
   });
 });

@@ -102,15 +102,16 @@ export async function legePruefungBrett(): Promise<string> {
   const datei = await paketDateien();
   const seitenZahl = 2;
   // The exam sheet as single A4 pages in a row, at the scale of the answer sheet beside it.
-  const seite = A4.b + 4;
-  const blattB = seitenZahl * seite - 4;
-  const spalte = 14;
-  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "gruppe", id: neueId(), farbe: "rot", titel: "Prüfungsblatt · Tutor", x: 0, y: 0, b: blattB + 4, h: A4.h + 14 } });
+  const seite = A4.b + 2;
+  const blattB = seitenZahl * seite - 2;
+  const spalte = 10;
+  const yKopf = 6;
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "gruppe", id: neueId(), farbe: "rot", titel: "Prüfungsblatt · Tutor", x: 0, y: yKopf, b: blattB + 4, h: A4.h + 4 } });
   const xBlatt = blattB + 4 + spalte;
-  await legeRaster(id, xBlatt, 2, { name: "Lösungsblatt · A4, wächst um Seiten", farbe: "blau", wer: "ich", spalten: 1, kacheln: [{ spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }] });
-  await legeRaster(id, xBlatt + A4.b + spalte, 2, { name: "Rand", farbe: "gelb", wer: "tutor", spalten: 1, kacheln: [{ spiel: { art: "pruefrand" }, b: 80, h: A4.h }] });
-  const links = -(A4.b + 14);
-  const y = 10;
+  await legeRaster(id, xBlatt, yKopf, { name: "Lösungsblatt · A4, wächst um Seiten", farbe: "blau", wer: "ich", spalten: 1, kacheln: [{ spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }] });
+  await legeRaster(id, xBlatt + A4.b + spalte, yKopf, { name: "Rand", farbe: "gelb", wer: "tutor", spalten: 1, kacheln: [{ spiel: { art: "pruefrand" }, b: 80, h: A4.h }] });
+  const links = -(A4.b + 10);
+  const y = yKopf + 2;
   await pruefung.setze({
     brett: id,
     minuten: 90,

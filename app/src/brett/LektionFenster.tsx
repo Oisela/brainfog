@@ -25,6 +25,7 @@ import "./messen/messen.css";
 import { halten } from "./halten";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
+import { SymbolBild } from "../design/SymbolBild";
 import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
@@ -560,6 +561,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
   const [suche, setSuche] = useState("");
+  const [ordnerBaum, setOrdnerBaum] = useState(false);
   const [was, setWas] = useState(wo.was ?? "");
   // #1337: ticked chapters or pages per chosen PDF; none means the whole file.
   const [wahlen, setWahlen] = useState<Record<string, KapitelWahl>>({});
@@ -883,6 +885,18 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       },
     });
 
+  const quellenNachOrdner = useMemo(() => {
+    const gruppen = new Map<string, LektionQuelle[]>();
+    for (const q of sichtbar) {
+      const i = q.pfad.lastIndexOf("/");
+      const ordner = i > 0 ? q.pfad.slice(0, i) : "Hauptordner";
+      const arr = gruppen.get(ordner) ?? [];
+      arr.push(q);
+      gruppen.set(ordner, arr);
+    }
+    return [...gruppen.entries()];
+  }, [sichtbar]);
+
   const quelleZeile = (q: LektionQuelle) => (
     <li key={q.datei}>
       <label
@@ -960,14 +974,24 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         <div className="lektion-seite">
           {!lauf ? (
             <>
-              <input
-                type="search"
-                className="lektion-suche"
-                placeholder="⌕  Quellen suchen"
-                aria-label="Quellen suchen"
-                value={suche}
-                onChange={(e) => setSuche(e.target.value)}
-              />
+              <div className="lektion-suche-zeile">
+                <input
+                  type="search"
+                  className="lektion-suche"
+                  placeholder="⌕  Quellen suchen"
+                  aria-label="Quellen suchen"
+                  value={suche}
+                  onChange={(e) => setSuche(e.target.value)}
+                />
+                <span className="auswahl" role="group" aria-label="Quellen-Ansicht">
+                  <button type="button" aria-pressed={!ordnerBaum} onClick={() => setOrdnerBaum(false)}>
+                    Liste
+                  </button>
+                  <button type="button" aria-pressed={ordnerBaum} onClick={() => setOrdnerBaum(true)}>
+                    Ordnerbaum
+                  </button>
+                </span>
+              </div>
               <p className="lektion-titel">
                 {cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}
               </p>
@@ -981,22 +1005,37 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     : "Keine Quellen. Er erklärt dann frei."}
                 </p>
               )}
-              {(anfrage ? sichtbar : ausgewaehlt).length > 0 && (
-                <ul className="lektion-quellen">
-                  {(anfrage ? [...ausgewaehlt, ...uebrige] : ausgewaehlt).map(
-                    quelleZeile,
+              {ordnerBaum ? (
+                <div className="lektion-baum" role="tree" aria-label="Quellen-Ordnerbaum">
+                  {quellenNachOrdner.map(([ordner, dateien]) => (
+                    <details key={ordner} className="lektion-ordner" open>
+                      <summary>
+                        <SymbolBild name="ordner" /> {ordner}
+                      </summary>
+                      <ul className="lektion-quellen">{dateien.map(quelleZeile)}</ul>
+                    </details>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {(anfrage ? sichtbar : ausgewaehlt).length > 0 && (
+                    <ul className="lektion-quellen">
+                      {(anfrage ? [...ausgewaehlt, ...uebrige] : ausgewaehlt).map(
+                        quelleZeile,
+                      )}
+                    </ul>
                   )}
-                </ul>
-              )}
-              {!anfrage && uebrige.length > 0 && (
-                <details className="lektion-uebrige">
-                  <summary ref={klappeRef}>
-                    Weitere Quellen ({uebrige.length})
-                  </summary>
-                  <ul className="lektion-quellen">
-                    {uebrige.map(quelleZeile)}
-                  </ul>
-                </details>
+                  {!anfrage && uebrige.length > 0 && (
+                    <details className="lektion-uebrige">
+                      <summary ref={klappeRef}>
+                        Weitere Quellen ({uebrige.length})
+                      </summary>
+                      <ul className="lektion-quellen">
+                        {uebrige.map(quelleZeile)}
+                      </ul>
+                    </details>
+                  )}
+                </>
               )}
               {pdfs.map((q) => (
                 <section key={q.datei} className="lektion-pdf" aria-label={name(q.pfad)}>

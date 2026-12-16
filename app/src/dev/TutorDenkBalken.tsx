@@ -21,10 +21,9 @@ export interface TutorDenken {
 }
 
 /**
- * Visible tutor-thinking info bar (Alessio, 16. 12. 2026): shows live what the tutor/assembler
- * checked and figured out ("Ich habe herausgefunden: Vorwissen, Wiederholung, Notation, Quellen")
- * plus quick-switch actions (input choice, jump between endings), anchored safely above the bottom
- * tutor bar inside `.hauptbereich` so it never overlaps `.wb-kopf`, `.spiel-pruefkopf` or the dev bar.
+ * Quiet, unobtrusive `ⓘ Tutor-Kontext` pill in the top-right corner of `.hauptbereich`
+ * (never floating over HansLeiste / the bottom tutor input!). Expands on click to show what the
+ * tutor figured out and quick variant/jump switches.
  */
 export function TutorDenkBalken({
   workflowTitel,
@@ -71,17 +70,29 @@ export function TutorDenkBalken({
 
   return createPortal(
     <aside className="dev-denk-huelle" aria-label="Tutor-Denkprozess">
-      <div className="dev-denk-balken" role="status">
-        {offen && gefuellt.length > 0 && (
-          <dl className="dev-denk-details">
-            {gefuellt.map(([label, wert]) => (
-              <div key={label} className="dev-denk-punkt">
-                <dt>{label}</dt>
-                <dd>{wert}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
+      <div className={`dev-denk-balken${offen ? " offen" : ""}`} role="status">
+        <div className="dev-denk-zeile">
+          <button
+            type="button"
+            className="dev-denk-btn"
+            aria-expanded={offen}
+            title={`${workflowTitel} · ${schrittTitel}`}
+            onClick={() => setOffen((v) => !v)}
+          >
+            ⓘ {denken.phase} ({schrittNr}/{schrittGesamt}) {offen ? "▴" : "▾"}
+          </button>
+          <div className="dev-denk-knoepfe">
+            <button type="button" className="dev-denk-btn" disabled={!kannZurueck} aria-label="Vorheriger Schritt" onClick={onZurueck}>
+              ◀
+            </button>
+            <button type="button" className="dev-denk-btn primaer" onClick={onWeiter}>
+              {schrittNr < schrittGesamt ? "Weiter ▶" : "Fertig ✓"}
+            </button>
+            <button type="button" className="dev-denk-btn" aria-label="Info-Balken schließen" title="Schließen" onClick={onSchliessen}>
+              ×
+            </button>
+          </div>
+        </div>
         {denken.aktionen && denken.aktionen.length > 0 && (
           <div className="dev-denk-aktionen" role="group" aria-label="Varianten und Rücksprünge">
             {denken.aktionen.map((a) => (
@@ -100,33 +111,21 @@ export function TutorDenkBalken({
             ))}
           </div>
         )}
-        <div className="dev-denk-zeile">
-          <span className="dev-denk-phase">{denken.phase}</span>
-          <span className="dev-denk-text" title={`${workflowTitel} · ${schrittTitel}`}>
-            <strong>{schrittNr}/{schrittGesamt}</strong> {denken.kurz}
-          </span>
-          <div className="dev-denk-knoepfe">
+        {offen && (
+          <>
+            <p className="dev-denk-kurz">{denken.kurz}</p>
             {gefuellt.length > 0 && (
-              <button
-                type="button"
-                className="dev-denk-btn"
-                aria-expanded={offen}
-                onClick={() => setOffen((v) => !v)}
-              >
-                ⓘ {offen ? "Weniger" : "Details"}
-              </button>
+              <dl className="dev-denk-details">
+                {gefuellt.map(([label, wert]) => (
+                  <div key={label} className="dev-denk-punkt">
+                    <dt>{label}</dt>
+                    <dd>{wert}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
-            <button type="button" className="dev-denk-btn" disabled={!kannZurueck} aria-label="Vorheriger Schritt" onClick={onZurueck}>
-              ◀
-            </button>
-            <button type="button" className="dev-denk-btn primaer" onClick={onWeiter}>
-              {schrittNr < schrittGesamt ? "Weiter ▶" : "Fertig ✓"}
-            </button>
-            <button type="button" className="dev-denk-btn" aria-label="Info-Balken schließen" title="Schließen" onClick={onSchliessen}>
-              ×
-            </button>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </aside>,
     ziel,

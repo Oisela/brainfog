@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { lektionFenster } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
+import { tutorBrett } from "../brett/seite";
 import { explorerApi } from "../explorer/api";
-import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { ablauf } from "./spiel/ablauf";
 import { devSeite } from "./spiel/DevSeiten";
+import { leeresBrett, legeRaster } from "./spiel/kachel-arten";
 import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
 import { legeLektionBrett, legeUebungBrett, lektionWahl } from "./spiel/lektion-uebung";
 import { legePruefungBrett } from "./spiel/wiederholen-pruefung";
@@ -109,31 +110,127 @@ function messeZiel(selektor?: string): HighlightBox | null {
   };
 }
 
-/** Ensures the dev lesson board is open with the requested variant and jumps to step `n`. */
+/** Ensures the dev lesson board is actually the active open board and jumps to step `n`. */
 async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: number; ende?: number }) {
   lektionFenster.leere();
   workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const neu = { ...lektionWahl, ...wahl };
+  const aktuell = ablauf.jetzt();
+  const anderesBrett = !aktuell || aktuell.titel !== "Lektion" || tutorBrett.zustand()?.brett !== aktuell.brett;
   const wechsel =
-    ablauf.jetzt()?.titel !== "Lektion" ||
+    anderesBrett ||
     neu.anfang !== lektionWahl.anfang ||
     neu.mitte !== lektionWahl.mitte ||
     neu.ende !== lektionWahl.ende;
   if (wechsel) await legeLektionBrett(neu);
-  if (n > 1) await ablauf.gehe(n);
+  if (n > 1 || !wechsel) await ablauf.gehe(n);
 }
 
-/** Ensures the dev exercise board is open and jumps to step `n`. */
+/** Ensures the dev exercise board is actually the active open board and jumps to step `n`. */
 async function uebungSchritt(n: number) {
   lektionFenster.leere();
   workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
-  if (ablauf.jetzt()?.titel !== "Übung") await legeUebungBrett();
-  if (n > 1) await ablauf.gehe(n);
+  const aktuell = ablauf.jetzt();
+  const anderesBrett = !aktuell || aktuell.titel !== "Übung" || tutorBrett.zustand()?.brett !== aktuell.brett;
+  if (anderesBrett) await legeUebungBrett();
+  if (n > 1 || !anderesBrett) await ablauf.gehe(n);
 }
+
+/** Lays 2 compact explanation tiles on a clean whiteboard when he picks "Kurz hier erklären". */
+async function kurzAufWhiteboardErklaeren() {
+  lektionFenster.leere();
+  workflowBuehne.setze(null);
+  geheZuOrt("Tutor");
+  pdfLeiste.schliesse();
+  const { id } = await leeresBrett("Kurze Erklärung (Dev)");
+  await legeRaster(id, 2, 2, {
+    name: "Kurze Erklärung · Vollkugel innen",
+    farbe: "blau",
+    wer: "tutor",
+    spalten: 2,
+    kacheln: [
+      {
+        spiel: {
+          art: "info",
+          kind: "Kurz erklärt",
+          titel: "Warum E innen linear wächst",
+          text: "Im Radius $r < R$ wächst die eingeschlossene Ladung mit dem Volumen: $Q_{ein} \\propto r^3$. Die Kugelfläche wächst nur mit $r^2$.\n\nTeilst du $r^3 / r^2$, bleibt genau $E \\propto r$ übrig.",
+        },
+        b: 52,
+        h: 34,
+      },
+      {
+        spiel: {
+          art: "info",
+          kind: "Merksatz",
+          titel: "Vergleich innen vs. außen",
+          text: "- **Innen ($r < R$):** $E(r) = \\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$ (linear)\n- **Außen ($r > R$):** $E(r) = \\dfrac{Q}{4\\pi\\varepsilon_0 r^2}$ (wie Punktladung)",
+          knopf: "Richtige Lektion daraus machen",
+        },
+        b: 52,
+        h: 34,
+      },
+    ],
+  });
+}
+
+const LEKTION_PREP_SCHRITTE: DenkZeile[] = [
+  {
+    id: "einordnen",
+    titel: "1. Thema einordnen",
+    text: "Cortex Elektrostatik → Gaußsches Gesetz · Vollkugel (innen/außen).",
+    quelle: "Router → Cortex Elektrostatik",
+  },
+  {
+    id: "vorwissen",
+    titel: "2. Vorwissen aus Cortex prüfen",
+    text: "Punktladung & Kugelfläche 4πr² sitzen ✓ · Ladungsdichte ρ war zuletzt wackelig.",
+    quelle: "Assembler → Wissensstand",
+  },
+  {
+    id: "wiederholen",
+    titel: "3. Fällige Wiederholungen einbauen",
+    text: "2 Karten heute fällig (Fluss-Vorzeichen, ρ = Q/V) → landen im Kurz-Check vorn.",
+    quelle: "Assembler → FSRS-Fälligkeiten",
+  },
+  {
+    id: "notation",
+    titel: "4. Notation & Hauptskriptum laden",
+    text: "Notation 1:1 aus Hauptskript T3 (S. 42): E(r), Q_ein, φ(r), ε₀.",
+    quelle: "Cortex-Steckbrief (Prio 1)",
+  },
+  {
+    id: "paket",
+    titel: "5. Paket & mehrspaltiges Raster bereit",
+    text: "Nur sinnvolle Kacheln gewählt: Raster 1 (Einstieg) · Raster 2 (Tafel + Simulation + Rechnung) · Abschluss.",
+    quelle: "Fertig — klick auf „▶ Lektion öffnen →“",
+  },
+];
+
+const UEBUNG_PREP_SCHRITTE: DenkZeile[] = [
+  {
+    id: "blatt",
+    titel: "1. Übungsblatt & Aufgaben erkennen",
+    text: "Blatt 1 geladen (3 Aufgaben: Vollkugel/Schale, Kondensator, Ring).",
+    quelle: "Übungsblatt 1 (A4-Seiten)",
+  },
+  {
+    id: "luecken",
+    titel: "2. Cortex-Lücken prüfen",
+    text: "Außenfeld sitzt ✓ · Q_ein innen hakte letzte Woche → Theorie-Raster links vorbereitet.",
+    quelle: "Assembler → Cortex Elektrostatik",
+  },
+  {
+    id: "layout",
+    titel: "3. 4-Bereiche-Whiteboard & Notation bereit",
+    text: "Theorie links · A4-Blatt + Lösungsblatt Mitte · Tutor-Rand rechts (Notation E, Q_ein, ε₀).",
+    quelle: "Fertig — klick auf „▶ Übung öffnen →“",
+  },
+];
 
 /** Opens the first available PDF from local vaults inside the right/left PDF sidebar. */
 async function zeigeErstesPdfInLeiste() {
@@ -202,40 +299,66 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf1-1-2-frage",
         phase: "Phase 1 · A: Echter Einstieg",
-        titel: "1.2 Alternative: Einfach den Tutor direkt fragen (kein Dialog)",
-        beschreibung: "Bei einer einfachen Frage gibt es keinen Dialog: du fragst einfach im Tutor-Feld unten. Bei etwas Kleinem erklärt er sofort — nur bei etwas Größerem fragt er kurz nach Tiefe.",
-        zielSelektor: ".hans-unten",
+        titel: "1.2 Alternative: Einfach fragen → kurz erklären ODER Lektion erstellen",
+        beschreibung: "Du fragst einfach im Tutor-Chat. Bei einem größeren Thema bietet der Tutor zwei Knöpfe: kurz hier auf dem Whiteboard erklären (2 Kacheln) ODER richtige Lektion erstellen.",
+        aufBuehne: true,
         denken: {
           phase: "Phase 1 · Direkt fragen",
-          kurz: "Einfach unten fragen: bei kleinen Fragen sofort Erklärung, bei großen kurze Rückfrage nach Tiefe.",
+          kurz: "Wähle: kurz auf dem Whiteboard erklären (2 Kacheln) oder richtige Lektion erstellen.",
         },
         ausfuehren: () => {
           lektionFenster.leere();
-          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          fokussiereTutorFeld({ hinweis: "Warum wächst E innen in einer Vollkugel linear mit r?" });
+          pdfLeiste.schliesse();
+          workflowBuehne.setze({
+            art: "tutor-frage-antwort",
+            frage: "Warum wächst das elektrische Feld innen in einer Vollkugel linear mit r?",
+            antwort: "Das ist ein etwas größeres Thema (Gaußsches Gesetz + Ladungsdichte). Soll ich es dir kurz in 2 Kacheln hier auf dem Whiteboard erklären oder direkt eine richtige Lektion daraus machen?",
+            onKurzErklaeren: () => void kurzAufWhiteboardErklaeren(),
+            onLektionErstellen: () =>
+              workflowBuehne.setze({
+                art: "tutor-denkt",
+                titel: "Tutor bereitet Lektion vor …",
+                untertitel: "Live-Simulation: jeder Prüfpunkt hakt sich der Reihe nach ab (später auch unter ⓘ sichtbar).",
+                animiert: true,
+                schritte: LEKTION_PREP_SCHRITTE,
+                plan: [
+                  "Raster 1 (2 Spalten): Kurz-Check (Lücke als Flashcard) + Ziel",
+                  "Raster 2 (3 Spalten): Tafel · Simulation · Rechnung Vollkugel-ABC",
+                  "Raster 3 & 4: Prüfen (Feynman/Check) + Gehirn-Abschluss (2×2)",
+                ],
+                weiterLabel: "▶ Lektion öffnen →",
+              }),
+          });
         },
       },
       {
         id: "wf1-2-1-denken",
-        phase: "Phase 2 · Tutor denkt (direkt am Tutor)",
-        titel: "2.1 Live am Tutor: Einordnen → Vorwissen → Wiederholung → Notation",
-        beschreibung: "Während der Tutor vorbereitet, erscheint direkt über dem Tutor-Fenster, was er im Cortex gefunden hat (später jederzeit über ⓘ aufklappbar).",
-        zielSelektor: ".dev-denk-balken",
+        phase: "Phase 2 · Tutor denkt & prüft Paket (live animiert)",
+        titel: "2.1 Live-Simulation: Einordnen → Cortex → Wiederholung → Notation",
+        beschreibung: "Spielt live ab, was der Tutor während der Vorbereitung prüft (5 Schritte haken sich der Reihe nach grün ab). Klick auf „▶ Lektion öffnen →“ startet direkt die Lektion.",
+        aufBuehne: true,
         denken: {
-          phase: "Phase 2 · Tutor denkt (Cortex & Assembler)",
-          kurz: "Ich habe dein Thema eingeordnet, Vorwissen & fällige Karten geprüft und deine Notation geladen.",
-          defaultOffen: true,
-          vorwissen: "Ich habe herausgefunden: Punktladung & Kugelfläche 4πr² solltest du können (sitzt ✓). Ladungsdichte ρ war wackelig.",
-          wiederholen: "Ich habe herausgefunden: 2 Karten sind fällig (Fluss-Vorzeichen, ρ = Q/V) → baue ich als Kurz-Check ein.",
-          notation: "Ich habe herausgefunden: Deine Notation im Hauptskript T3 ist E(r), Q_ein, φ(r), ε₀ (S. 42).",
-          quellen: "Hauptskript Elektrostatik Kap. 3.2 (S. 42) + Übungsblatt 1.",
-          dahinter: "Code liest Cortex-Steckbrief & FSRS-Fälligkeiten; Tutor wählt nur die sinnvollen Kacheln (nicht starr immer dieselben 3).",
+          phase: "Phase 2 · Vorbereitung (live)",
+          kurz: "Live-Simulation der 5 Prüfschritte des Tutors/Assemblers.",
         },
         ausfuehren: () => {
           lektionFenster.leere();
-          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
+          pdfLeiste.schliesse();
+          workflowBuehne.setze({
+            art: "tutor-denkt",
+            titel: "Tutor bereitet Lektion vor …",
+            untertitel: "Live-Simulation: jeder Prüfpunkt hakt sich der Reihe nach ab (später auch unter ⓘ oben rechts sichtbar).",
+            animiert: true,
+            schritte: LEKTION_PREP_SCHRITTE,
+            plan: [
+              "Raster 1 (2 Spalten): Kurz-Check (Lücke als Flashcard) + Ziel",
+              "Raster 2 (3 Spalten): Tafel · Simulation · Rechnung Vollkugel-ABC",
+              "Raster 3 & 4: Prüfen (Feynman/Check) + Gehirn-Abschluss (2×2)",
+            ],
+            weiterLabel: "▶ Lektion öffnen →",
+          });
         },
       },
       {
@@ -395,22 +518,26 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-2-1-denken",
-        phase: "Phase 2 · Tutor denkt (direkt am Tutor)",
-        titel: "2.1 Live am Tutor: Blatt erkannt, Cortex-Lücken & Theorie-Auswahl",
-        beschreibung: "Direkt über dem Tutor-Fenster siehst du, welche Aufgaben erkannt wurden und warum genau diese Theorie-Kacheln links neben das Blatt gelegt werden.",
-        zielSelektor: ".dev-denk-balken",
+        phase: "Phase 2 · Tutor denkt & prüft Blatt (live animiert)",
+        titel: "2.1 Live-Simulation: Blatt erkannt → Cortex-Lücken → 4-Bereiche-Board",
+        beschreibung: "Spielt live ab, wie der Tutor Blatt 1 erkennt, deine Lücken im Cortex abgleicht und nur die fehlenden Theorie-Kacheln auswählt.",
+        aufBuehne: true,
         denken: {
-          phase: "Phase 2 · Übung vorbereitet",
-          kurz: "Blatt 1 (3 Aufgaben) erkannt; nur fehlende Theorie zu Q_ein innen fürs linke Raster geladen.",
-          defaultOffen: true,
-          vorwissen: "Außenfeld & Gauß-Ansatz sitzen ✓; eingeschlossene Ladung innen hakte letzte Woche.",
-          notation: "Notation 1:1 aus Hauptskript Elektrostatik: E, Q_ein, ε₀.",
-          quellen: "Blatt 1 (A4-Seiten) + Hauptskript Kap. 3.2.",
+          phase: "Phase 2 · Übung vorbereitet (live)",
+          kurz: "Blatt 1 (3 Aufgaben) erkannt; Theorie links vorbereitet.",
         },
         ausfuehren: () => {
           lektionFenster.leere();
-          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
+          pdfLeiste.schliesse();
+          workflowBuehne.setze({
+            art: "tutor-denkt",
+            titel: "Tutor bereitet Übungsblatt 1 vor …",
+            untertitel: "Live-Simulation: Blatt, Lücken & Notation werden der Reihe nach geprüft.",
+            animiert: true,
+            schritte: UEBUNG_PREP_SCHRITTE,
+            weiterLabel: "▶ Übung öffnen →",
+          });
         },
       },
       {
