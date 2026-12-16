@@ -33,7 +33,8 @@ export interface Kasten {
   h: number;
 }
 
-const LUECKE = 3;
+// Gap = 4 board units (40 px) stays strictly above BrettFlaeche's ABSTAND_MIN (32 px) so `entzerre` never pushes matrix tiles apart.
+const LUECKE = 4;
 // Title sits outside above the frame (Alessio 16. 12.); uniform padding on all 4 sides prevents clipping.
 const KOPF = 3;
 
@@ -130,9 +131,9 @@ export const kastenVon = (el: BrettLiegend, gemessen?: { b: number; h: number })
 // Self-check of the rules (runs once in DEV, cheap).
 {
   const p = plaetze(0, 0, 2, [{ b: 10, h: 5 }, { b: 20, h: 8 }, { b: 12, h: 4 }]);
-  console.assert(p.zeilen === 2 && p.zellen[1].x === 18 && p.zellen[2].b === 12 && p.rahmen.b === 41, "plaetze", p);
+  console.assert(p.zeilen === 2 && p.zellen[1].x === 20 && p.zellen[2].b === 12 && p.rahmen.b === 44, "plaetze", p);
   const m = matrixPlaetze(0, 0, [{ col: 0, row: 0, spanB: 2, spanH: 2 }, { col: 2, row: 0, spanB: 1, spanH: 2 }]);
-  console.assert(m.spalten === 3 && m.zeilen === 2 && m.kisten[0].b === 115 && m.kisten[1].x === 121, "matrixPlaetze", m);
+  console.assert(m.spalten === 3 && m.zeilen === 2 && m.kisten[0].b === 116 && m.kisten[1].x === 123, "matrixPlaetze", m);
   const f = naechsterFreierPlatz([{ x: 0, y: 0, b: 10, h: 10 }], 5, 5, 3, 3);
   console.assert(f.x === 12 || f.y === 12, "naechsterFreierPlatz", f);
 }

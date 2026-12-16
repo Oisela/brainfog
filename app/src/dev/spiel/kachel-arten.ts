@@ -35,8 +35,8 @@ const UEBUNG: [BrettLiegend["art"], number, number][] = [
 /** Kinds whose content needs more height than the standard place (controls below the picture). */
 const HOEHER: Partial<Record<string, number>> = { applet: 66, lektion: 46, formel: 8, rechnung: 22, text: 8 };
 
-/** Tight gap between places (title sits outside above the raster frame). */
-const LUECKE = 3;
+/** Gap = 4 board units (40 px), strictly above BrettFlaeche's ABSTAND_MIN (32 px) so `entzerre` never pushes tiles. */
+const LUECKE = 4;
 
 const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
 
@@ -216,15 +216,15 @@ export async function legeMatrixRaster(
       const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((zz, idx) => ({ herkunft: idx === 0 ? SKRIPT_GAUSS : ("hergeleitet" as const), ...zz }));
       const rahmenId = neueId();
       const rechnungId = neueId();
-      const oben = neben.length ? 13 : 0;
-      // ONE unified tile frame filling the exact 2×2 matrix cell, with side formulas + real engine cleanly inside!
+      const oben = neben.length ? 18 : 0;
+      // Transparent outer frame filling the exact 2×2 matrix cell; real side formulas + math engine sit inside with ≥40 px spacing so `entzerre` never pushes them!
       await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: rahmenId, titel: "", x: z.x, y: z.y, b: z.b, h: z.h } });
       spielKacheln.setze(rahmenId, { art: "rechenrahmen", titel: bsp.titel });
       for (const [ni, n] of neben.entries()) {
         await api.anhaengen(id, {
           art: "brett_lege",
           wer: r.wer,
-          element: { art: "formel", id: n.id, x: z.x + 3 + ni * 32, y: z.y + 6, formel: n.formel, herkunft: n.herkunft } as BrettLiegend,
+          element: { art: "formel", id: n.id, x: z.x + 3 + ni * 45, y: z.y + 6, formel: n.formel, herkunft: n.herkunft } as BrettLiegend,
         });
       }
       await api.anhaengen(id, {
@@ -232,10 +232,11 @@ export async function legeMatrixRaster(
         wer: r.wer,
         element: { art: "rechnung", id: rechnungId, x: z.x + 3, y: z.y + 6 + oben, titel: bsp.titel, zeilen } as BrettLiegend,
       });
-      const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
-      const block = neueId();
-      await spieleRechnung(id, block, rechnungId, zeilen, bsp, neben, sim);
-      if (!spielen) await protokolliere({ art: "wb_weiter", brett: id, block });
+      // Emit live `wb_block` ONLY when this step is actively playing the calculation; otherwise skip it so BrettAbspielen never hijacks the camera on other steps!
+      if (spielen) {
+        const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
+        await spieleRechnung(id, neueId(), rechnungId, zeilen, bsp, neben, sim);
+      }
       marke(rahmenId, i);
       gelegt.push(rahmenId);
       continue;

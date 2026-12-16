@@ -129,9 +129,9 @@ function SpielKachel({ s }: { s: Spiel }) {
     );
   if (s.art === "rechenrahmen")
     return (
-      <Rahmen art="Rechnung" titel={s.titel}>
-        <span />
-      </Rahmen>
+      <div className="spiel-rechenrahmen">
+        <span className="spiel-rechenrahmen-kopf">Rechnung · {s.titel}</span>
+      </div>
     );
   if (s.art === "pruefblatt") return <PruefBlatt uebung={s.uebung} />;
   return <PruefRand />;

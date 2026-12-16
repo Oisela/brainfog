@@ -158,7 +158,7 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
         ],
       });
       xRechtsReihe2 = Math.max(xRechtsReihe2, r3.rechts);
-      return r3.ids[0];
+      return r3.ids;
     },
   };
 
@@ -220,7 +220,7 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
         wer: "tutor",
         kacheln: [mAbfrage(0, 0, "feynman", 2, 2), gehirnKopieKachel()],
       });
-      return r4.ids[0];
+      return r4.ids;
     },
   };
 

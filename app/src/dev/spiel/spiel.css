@@ -235,6 +235,20 @@
   border: 0;
   border-radius: var(--r-md);
 }
+/* Transparent outer frame for a worked calculation inside a 2×2 matrix cell so real formula/engine tiles stay visible and clickable. */
+.spiel-rechenrahmen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: var(--r-md);
+  background: transparent;
+}
+.spiel-rechenrahmen-kopf {
+  display: block;
+  padding: var(--s2) var(--s3);
+  font-size: var(--brett-schrift-klein);
+  color: var(--muted);
+}
 .std-kopf {
   display: flex;
   align-items: center;

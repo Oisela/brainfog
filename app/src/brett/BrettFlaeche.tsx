@@ -253,13 +253,17 @@ export function BrettFlaeche({
       folge(false);
       zeige(typeof ziel === "string" ? [ziel] : ziel, true, kisten, passeKachel);
     };
-    // NO8b / AB1: the walk of fixed tiles or „Weiter“ moves the view to the active tile and keeps following the tutor.
+    // NO8b / AB1: the walk of fixed tiles or „Weiter“ moves the view to the active tile(s) and keeps following the tutor.
     const fahre = (e: Event) => {
-      const id = (e as CustomEvent<string | null>).detail;
+      const detail = (e as CustomEvent<string | string[] | null>).detail;
       folge(true);
-      if (id) {
-        letztesFahrZiel.current = id;
-        return zeige([id], true, kisten, passeKachel);
+      if (Array.isArray(detail) && detail.length > 0) {
+        letztesFahrZiel.current = detail[0];
+        return zeige(detail, true, kisten, passeKachel);
+      }
+      if (typeof detail === "string" && detail) {
+        letztesFahrZiel.current = detail;
+        return zeige([detail], true, kisten, passeKachel);
       }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
         const m = kisten.has(blick.id) ? kisten : gemessen.current;

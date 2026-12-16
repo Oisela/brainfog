@@ -481,7 +481,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         ],
         ausfuehren: () => {
           tutorFund.leere();
-          void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 });
+          void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }).then(() => kachelPopup.oeffne("einstieg"));
         },
       },
       {

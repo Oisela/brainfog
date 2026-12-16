@@ -6,7 +6,7 @@ import { KACHEL_FAHREN } from "../../brett/geometrie";
 // `zuletzt` tells a step whether it is the newest, for what only shows while it is fresh (loading veil);
 // `ziel` lets an early step draw a state a later step changes (the sheet's progress).
 
-export type Schritt = { name: string; lege: (zuletzt: boolean, ziel: number) => Promise<string | void> };
+export type Schritt = { name: string; lege: (zuletzt: boolean, ziel: number) => Promise<string | string[] | void> };
 type Lauf = { brett: string; titel: string; schritte: Schritt[]; n: number };
 
 let lauf: Lauf | null = null;
@@ -16,9 +16,9 @@ const melde = () => {
   for (const h of hoerer) h();
 };
 
-/** Glides & zooms BrettFlaeche onto the active tile and sets it as the target for "Zum Tutor". */
-export function fahreAufKachel(id: string | null | undefined) {
-  if (!id || typeof document === "undefined") return;
+/** Glides & zooms BrettFlaeche onto the active tile(s) and sets the target for "Zum Tutor". */
+export function fahreAufKachel(id: string | string[] | null | undefined) {
+  if (!id || (Array.isArray(id) && id.length === 0) || typeof document === "undefined") return;
   const senden = () => document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: id }));
   window.setTimeout(senden, 180);
   window.setTimeout(senden, 520);
@@ -52,7 +52,7 @@ export const ablauf = {
       if (meineRunde !== rundeZaehler) return;
       await tauriBrettApi.anhaengen(l.brett, { art: "brett_weg", wer: "ich", id: e.id });
     }
-    let fokusId: string | undefined;
+    let fokusId: string | string[] | undefined;
     for (let i = 0; i < ziel; i++) {
       if (meineRunde !== rundeZaehler) return;
       const id = await l.schritte[i].lege(i === ziel - 1, ziel);
