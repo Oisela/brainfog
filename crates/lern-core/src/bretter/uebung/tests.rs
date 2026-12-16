@@ -5265,3 +5265,189 @@ fn given_script_formulas_stay_covered_and_tutor_asks_for_them() {
     assert!(!nach.abschnitte[0].zeilen[1].verdeckt);
     assert!(nach.abschnitte[1].zeilen[0].verdeckt);
 }
+
+/// #2358: uncovering on a foreign task's tile must not attribute `wb_ansatz` / `hilfe` to the
+/// currently running sub-task; uncovering on `None` or on the running task still logs as before.
+#[test]
+fn aufdecken_on_foreign_task_does_not_log_help_on_current_part() {
+    let (_d, _dr, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    let sheet = blatt::zum_brett(&v, brett).unwrap().unwrap();
+
+    // Start task 1a and mark it read so `ansatz_offen` is true on 1a.
+    weiter(&v, brett, um()).unwrap();
+    weiter(&v, brett, um()).unwrap();
+
+    // Uncover on task 2 while task 1a is running: task 2 opens, task 1a gets NO ansatz/hilfe.
+    let nach = aufdecken_aufgabe(&v, sheet.id, Some("2"), um()).unwrap();
+    assert!(nach
+        .abschnitte
+        .iter()
+        .filter(|a| a.aufgabe.as_deref() == Some("2"))
+        .flat_map(|a| &a.zeilen)
+        .any(|z| !z.verdeckt));
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    assert!(
+        !log.iter().any(|e| e["art"] == "wb_ansatz"),
+        "foreign task uncover must not log wb_ansatz on 1a"
+    );
+    assert!(
+        !log.iter()
+            .any(|e| e["art"] == "wb_uebung"
+                && matches!(e["tat"].as_str(), Some("hilfe" | "weiter"))),
+        "foreign task uncover must not log hilfe/weiter on 1a"
+    );
+    let teile = teilaufgaben(&v, brett).unwrap();
+    assert_eq!(teile[0].ansatz, None);
+    assert_eq!(teile[0].hilfe, 0);
+
+    // Uncover on the running task ("1"): logs `wb_ansatz` gezeigt (hilfe 4) + `weiter` on 1a.
+    aufdecken_aufgabe(&v, sheet.id, Some("1"), um()).unwrap();
+    let teile = teilaufgaben(&v, brett).unwrap();
+    assert_eq!(teile[0].ansatz.as_deref(), Some("gezeigt"));
+    assert_eq!(teile[0].hilfe, MAX_ANSATZ_HILFE);
+
+    // Uncover with `aufgabe: None`: still logs `hilfe` on the running part 1a.
+    aufdecken(&v, sheet.id, um()).unwrap();
+    let log = protokoll::lesen(&v, Some(brett)).unwrap();
+    assert_eq!(
+        log.iter()
+            .filter(|e| e["art"] == "wb_uebung" && e["tat"] == "hilfe")
+            .count(),
+        1,
+        "aufgabe: None must still count as hilfe on the running part"
+    );
+}
+
+/// #2359: concurrent `weiter`, `zeitdruck`, and `aufdecken_aufgabe` calls on the same board are
+/// serialized under one lock so no duplicate `wb_teilaufgabe` or `wb_ansatz` events are written.
+#[test]
+fn concurrent_exercise_transitions_do_not_duplicate_events() {
+    use std::sync::{Arc, Barrier};
+
+    // 1. Concurrent `weiter` on a solved part: exactly one `wb_teilaufgabe` for (0, Some(0)).
+    {
+        let (_d, _dr, v, blatt) = vault();
+        let w = wunsch(&blatt, false, false);
+        let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+        let b = beginne(&v, &w, &plan, um()).unwrap();
+        let brett = b.kopf.id.clone();
+        // Start 1a, read, and uncover all lines of 1a so `geloest` is true.
+        weiter(&v, &brett, um()).unwrap();
+        weiter(&v, &brett, um()).unwrap();
+        let sheet = blatt::zum_brett(&v, &brett).unwrap().unwrap();
+        while aufdecken_aufgabe(&v, sheet.id, Some("1"), um()).is_ok() {
+            // Stop as soon as 1a itself is solved.
+            if let Ok(Some(cur)) = blatt::zum_brett(&v, &brett) {
+                let (l, _) = laufende(&v, &brett).unwrap();
+                if loesung::teil_zeilen(&cur, &l, 0, Some(0), false)
+                    .iter()
+                    .all(|z| !z.verdeckt)
+                {
+                    break;
+                }
+            }
+        }
+        let wurzel = v.root().to_path_buf();
+        let bar = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let pfad = wurzel.clone();
+            let br = brett.clone();
+            let b_ref = Arc::clone(&bar);
+            handles.push(std::thread::spawn(move || {
+                let vault = Vault::open(&pfad).unwrap();
+                b_ref.wait();
+                weiter(&vault, &br, um()).unwrap()
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+        let fertig_1a = log
+            .iter()
+            .filter(|e| e["art"] == "wb_teilaufgabe" && e["schritt"] == 0 && e["teil"] == 0)
+            .count();
+        assert_eq!(
+            fertig_1a, 1,
+            "concurrent weiter must log wb_teilaufgabe for 1a exactly once"
+        );
+    }
+
+    // 2. Concurrent `zeitdruck`: serialized, so 1a and 1b each get exactly one `wb_teilaufgabe`.
+    {
+        let (_d, _dr, v, blatt) = vault();
+        let w = wunsch(&blatt, true, false);
+        let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+        let b = beginne(&v, &w, &plan, um()).unwrap();
+        let brett = b.kopf.id.clone();
+        weiter(&v, &brett, um()).unwrap();
+
+        let wurzel = v.root().to_path_buf();
+        let bar = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let pfad = wurzel.clone();
+            let br = brett.clone();
+            let b_ref = Arc::clone(&bar);
+            handles.push(std::thread::spawn(move || {
+                let vault = Vault::open(&pfad).unwrap();
+                b_ref.wait();
+                zeitdruck(&vault, &br, um()).unwrap()
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+        let teile: Vec<(u64, Option<u64>)> = log
+            .iter()
+            .filter(|e| e["art"] == "wb_teilaufgabe")
+            .map(|e| (e["schritt"].as_u64().unwrap(), e["teil"].as_u64()))
+            .collect();
+        assert_eq!(
+            teile,
+            vec![(0, Some(0)), (0, Some(1))],
+            "concurrent zeitdruck must advance cleanly without duplicating a part"
+        );
+    }
+
+    // 3. Concurrent `aufdecken_aufgabe` while `ansatz_offen`: exactly one `wb_ansatz`.
+    {
+        let (_d, _dr, v, blatt) = vault();
+        let w = wunsch(&blatt, true, false);
+        let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+        let b = beginne(&v, &w, &plan, um()).unwrap();
+        let brett = b.kopf.id.clone();
+        let sheet = blatt::zum_brett(&v, &brett).unwrap().unwrap();
+        weiter(&v, &brett, um()).unwrap();
+        weiter(&v, &brett, um()).unwrap();
+
+        let wurzel = v.root().to_path_buf();
+        let bar = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let pfad = wurzel.clone();
+            let sid = sheet.id;
+            let b_ref = Arc::clone(&bar);
+            handles.push(std::thread::spawn(move || {
+                let vault = Vault::open(&pfad).unwrap();
+                b_ref.wait();
+                aufdecken_aufgabe(&vault, sid, Some("1"), um())
+            }));
+        }
+        for h in handles {
+            let _ = h.join().unwrap();
+        }
+        let log = protokoll::lesen(&v, Some(&brett)).unwrap();
+        let ansaetze = log.iter().filter(|e| e["art"] == "wb_ansatz").count();
+        assert_eq!(
+            ansaetze, 1,
+            "concurrent aufdecken_aufgabe must log wb_ansatz at most once"
+        );
+    }
+}

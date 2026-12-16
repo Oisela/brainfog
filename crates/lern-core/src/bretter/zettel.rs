@@ -413,6 +413,7 @@ pub fn abhaken(vault: &Vault, brett: &str, e: &Value, jetzt: DateTime<FixedOffse
         &["kachel", "uebersprungen", "text", "thema", "quelle"],
     );
     z.insert("eintrag".into(), e["eintrag"].clone());
+    let _sperre = protokoll::sperre(vault)?;
     // The kind of this entry, not of the slip now: an old question stays a question.
     let zeilen = protokoll::lesen(vault, Some(brett))?;
     // Ticked off already (his tap and the tutor's tool may both come): no second line in the
@@ -451,7 +452,7 @@ pub fn abhaken(vault: &Vault, brett: &str, e: &Value, jetzt: DateTime<FixedOffse
             z.insert("thema".into(), t.into());
         }
     }
-    protokoll::schreibe(vault, z, jetzt).map(|_| ())
+    protokoll::schreibe_gesperrt(vault, z, jetzt).map(|_| ())
 }
 
 /// Out or in (`wb_zettel_offen`); out with `zettelart` starts an empty slip of that kind.
@@ -1112,5 +1113,44 @@ mod tests {
             .unwrap();
         assert_eq!(abgehakt["thema"], "neu");
         assert_eq!(abgehakt["geklaert"], true);
+    }
+
+    /// #2359: concurrent `abhaken` calls (e.g. tap + tutor tool) are serialized under
+    /// `protokoll::sperre` so only a single `wb_zettel_abgehakt` event is logged.
+    #[test]
+    fn concurrent_abhaken_logs_only_once() {
+        use std::sync::{Arc, Barrier};
+
+        let (_d, v, b, _) = brett();
+        let (id, _) = anlegen(
+            &v,
+            &b,
+            &json!({"zettelart": "frage", "text": "Warum?"}),
+            jetzt(),
+        )
+        .unwrap();
+        let wurzel = v.root().to_path_buf();
+        let bar = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let pfad = wurzel.clone();
+            let br = b.clone();
+            let eid = id.clone();
+            let b_ref = Arc::clone(&bar);
+            handles.push(std::thread::spawn(move || {
+                let vault = Vault::open(&pfad).unwrap();
+                b_ref.wait();
+                abhaken(&vault, &br, &json!({"eintrag": eid}), jetzt()).unwrap();
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let n = protokoll::lesen(&v, Some(&b))
+            .unwrap()
+            .into_iter()
+            .filter(|z| z["art"] == "wb_zettel_abgehakt" && z["eintrag"] == id)
+            .count();
+        assert_eq!(n, 1, "concurrent abhaken must write exactly one event");
     }
 }

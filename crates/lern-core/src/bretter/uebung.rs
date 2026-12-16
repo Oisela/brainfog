@@ -1150,10 +1150,26 @@ fn aufgabe_abschnitte<'a>(
     out
 }
 
+/// Serializes exercise transitions (`weiter`, `zeitdruck`, `aufdecken_aufgabe`) per board across
+/// app and `lern-mcp`. Uses its own lock file (separate from board `<id>.lock` and
+/// `sitzungen.lock`) so inner board/sheet/protocol writes cannot deadlock.
+fn sperre(vault: &Vault, brett: &str) -> Result<Option<crate::bruecke::SchreibSperre>> {
+    let Ok(id) = brett.parse::<crate::Id>() else {
+        return Ok(None);
+    };
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join(super::SPERREN)
+        .join(format!("uebung-{id}.lock"));
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN).map(Some)
+}
+
 /// The stage a click would uncover (LZ1, NO9c): when `aufgabe` names a task tile, the next stage
 /// of that task (preferring the running part when the exercise is on that task); otherwise the
 /// next stage of the running part, else of the whole sheet. With the running exercise and its log
-/// since the part began, for counting.
+/// since the part began, for counting — only when `aufgabe` is `None` or matches the running task
+/// (#2358).
 fn klick_stufe(
     vault: &Vault,
     b: &crate::loesungsblatt::Loesungsblatt,
@@ -1164,10 +1180,12 @@ fn klick_stufe(
         .filter(|(l, _)| l.bei.is_some() && !l.fertig);
     let ganz = || kern::naechste_stufe(&b.abschnitte.iter().collect::<Vec<_>>());
     if let Some(nr) = aufgabe {
+        let mut passt = false;
         let im_teil = match &lauf {
             Some((l, _)) => {
                 let (s, t) = begonnen(l)?;
                 if aufgabe_nr(l, s).to_string() == nr {
+                    passt = true;
                     kern::naechste_stufe(&loesung::teil_abschnitte(b, l, s, t, false))
                 } else {
                     Vec::new()
@@ -1180,7 +1198,7 @@ fn klick_stufe(
         } else {
             im_teil
         };
-        return Ok((ids, lauf));
+        return Ok((ids, passt.then_some(()).and(lauf)));
     }
     let ids = match &lauf {
         Some((l, _)) => {
@@ -1235,6 +1253,10 @@ pub fn aufdecken_aufgabe(
     let b = crate::loesungsblatt::kern::stand(vault, blatt_id)?
         .ok_or_else(|| abgelehnt(format!("Das Lösungsblatt {blatt_id} gibt es nicht.")))?;
     let brett = b.brett.to_string();
+    let _sperre = sperre(vault, &brett)?;
+    // Re-read sheet state under the lock so concurrent clicks see prior uncovers (#2359).
+    let b = crate::loesungsblatt::kern::stand(vault, blatt_id)?
+        .ok_or_else(|| abgelehnt(format!("Das Lösungsblatt {blatt_id} gibt es nicht.")))?;
     let (ids, lauf) = klick_stufe(vault, &b, aufgabe)?;
     if ids.is_empty() {
         return Err(abgelehnt(
@@ -1283,6 +1305,7 @@ fn schreibe_tat(
 /// stands, the part is done (`wb_teilaufgabe`: highest stage of help, theory in between, a line
 /// tapped) and the next one begins, after the last `wb_plan_ende`. Back comes the tutor's order.
 pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
+    let _sperre = sperre(vault, brett)?;
     let (l, seit) = laufende(vault, brett)?;
     if let Some((s, t)) = l.bei {
         if lesen_offen(&l, t, &seit) {
@@ -3900,6 +3923,7 @@ fn zeitdruck_weg(
 /// `grund` `zeitdruck` (no pressure, only counted), and the exercise goes on at the next
 /// sub-task or task. Never uncovers or skips later sub-tasks.
 pub fn zeitdruck(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Result<String> {
+    let _sperre = sperre(vault, brett)?;
     let (l, seit) = laufende(vault, brett)?;
     let (s, t) = begonnen(&l)?;
     let naechste = plan::naechster(&l);
