@@ -5,7 +5,9 @@
 //! crate only moves bytes. [`Transport`] keeps the network replaceable, so a
 //! turn can be tested without it.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use lern_core::ki::{
@@ -410,11 +412,11 @@ pub(crate) fn http_client(basis_url: &str) -> Result<reqwest::Client, HttpFehler
     http_client_mit(basis_url, Duration::from_secs(60))
 }
 
-/// [`http_client`] with its own wait for the next byte, the answer's head included.
-pub(crate) fn http_client_mit(
-    basis_url: &str,
-    lesen: Duration,
-) -> Result<reqwest::Client, HttpFehler> {
+type ClientCache = Mutex<HashMap<(Duration, bool), reqwest::Client>>;
+
+static HTTP_CLIENTS: OnceLock<ClientCache> = OnceLock::new();
+
+fn build_http_client(lesen: Duration, ohne_proxy: bool) -> Result<reqwest::Client, HttpFehler> {
     // reqwest is built without a crypto provider, so aws-lc stays out of
     // the tree; ring is installed once per process. A second install
     // fails harmlessly.
@@ -426,12 +428,46 @@ pub(crate) fn http_client_mit(
         .referer(false)
         // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
         .redirect(reqwest::redirect::Policy::none());
-    if ist_loopback(basis_url) {
+    if ohne_proxy {
         builder = builder.no_proxy();
     }
     builder
         .build()
         .map_err(|e| HttpFehler::Einrichtung(e.to_string()))
+}
+
+fn cached_http_client<F>(
+    cache: &ClientCache,
+    key: (Duration, bool),
+    build: F,
+) -> Result<reqwest::Client, HttpFehler>
+where
+    F: FnOnce() -> Result<reqwest::Client, HttpFehler>,
+{
+    if let Some(client) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Ok(client);
+    }
+    // Build outside the lock and never cache build errors.
+    let client = build()?;
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(map.entry(key).or_insert(client).clone())
+}
+
+/// [`http_client`] with its own wait for the next byte, the answer's head included.
+pub(crate) fn http_client_mit(
+    basis_url: &str,
+    lesen: Duration,
+) -> Result<reqwest::Client, HttpFehler> {
+    let ohne_proxy = ist_loopback(basis_url);
+    let cache = HTTP_CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    cached_http_client(cache, (lesen, ohne_proxy), || {
+        build_http_client(lesen, ohne_proxy)
+    })
 }
 
 /// Header value marked sensitive so keys never leak into debug output.
@@ -975,7 +1011,12 @@ pub(crate) async fn test_timeout<T>(schritt: &str, fut: impl std::future::Future
 
 #[cfg(test)]
 mod tests {
-    use super::ist_loopback;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::{build_http_client, cached_http_client, http_client_mit, ist_loopback, HttpFehler};
 
     #[test]
     fn loopback_hosts_are_detected_without_matching_remote_urls() {
@@ -986,5 +1027,75 @@ mod tests {
         assert!(!ist_loopback("https://api.anthropic.com"));
         assert!(!ist_loopback("https://127.0.0.1.example.com"));
         assert!(!ist_loopback("not a url"));
+    }
+
+    #[test]
+    fn client_cache_reuses_same_key_and_separates_timeout_and_proxy_mode() {
+        let cache = Mutex::new(HashMap::new());
+        let builds = AtomicUsize::new(0);
+        let fetch = |lesen: Duration, ohne_proxy: bool| {
+            cached_http_client(&cache, (lesen, ohne_proxy), || {
+                builds.fetch_add(1, Ordering::SeqCst);
+                build_http_client(lesen, ohne_proxy)
+            })
+        };
+
+        fetch(Duration::from_secs(60), false).unwrap();
+        fetch(Duration::from_secs(60), false).unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+
+        // Different read timeout builds a separate client.
+        fetch(Duration::from_secs(120), false).unwrap();
+        fetch(Duration::from_secs(120), false).unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 2);
+
+        // Same timeout with loopback no-proxy mode builds a separate client.
+        fetch(Duration::from_secs(60), true).unwrap();
+        fetch(Duration::from_secs(60), true).unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn client_cache_does_not_cache_build_errors_and_survives_poisoned_mutex() {
+        let cache = Arc::new(Mutex::new(HashMap::new()));
+        let key = (Duration::from_secs(30), false);
+        let builds = AtomicUsize::new(0);
+
+        let err = cached_http_client(&cache, key, || {
+            builds.fetch_add(1, Ordering::SeqCst);
+            Err(HttpFehler::Einrichtung("boom".into()))
+        });
+        assert!(matches!(err, Err(HttpFehler::Einrichtung(_))));
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+
+        // Next call retries building and caches the successful client.
+        cached_http_client(&cache, key, || {
+            builds.fetch_add(1, Ordering::SeqCst);
+            build_http_client(key.0, key.1)
+        })
+        .unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 2);
+
+        // Poison the mutex and ensure subsequent lookups still succeed from cache.
+        let poisoned = Arc::clone(&cache);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison cache mutex");
+        })
+        .join();
+        assert!(cache.is_poisoned());
+
+        cached_http_client(&cache, key, || {
+            builds.fetch_add(1, Ordering::SeqCst);
+            build_http_client(key.0, key.1)
+        })
+        .unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn http_client_mit_builds_for_remote_and_loopback_urls() {
+        http_client_mit("https://api.anthropic.com", Duration::from_secs(60)).unwrap();
+        http_client_mit("http://127.0.0.1:8080", Duration::from_secs(60)).unwrap();
     }
 }
