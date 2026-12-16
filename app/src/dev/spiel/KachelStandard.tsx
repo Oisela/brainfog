@@ -58,7 +58,14 @@ export function Rahmen({ art, titel, children, fuss, laedt }: { art: string; tit
 
 // ---------- The standard of each kind ----------
 
-const MC = {
+/**
+ * All the tutor gives for a multiple choice: the question, the answers each with why it is right or
+ * wrong, and which one is right. The app adds the rest, always the same: "Weiß ich nicht", sending,
+ * why yours is wrong and why the right one is right, asking back, a similar question.
+ */
+export type McDaten = { frage: string; antworten: { text: string; warum: string }[]; richtig: number };
+
+const MC: McDaten = {
   frage: "Eine Kugel trägt die Ladung $Q$ gleichmäßig im Volumen. Wie hängt $E$ innen von $r$ ab?",
   antworten: [
     { text: "$E \\propto r$", warum: "Die eingeschlossene Ladung wächst mit $r^3$, die Fläche mit $r^2$: übrig bleibt $r$." },
@@ -68,15 +75,15 @@ const MC = {
   richtig: 0,
 };
 
-function Mc({ beantwortet }: { beantwortet?: number }) {
+export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten; titel?: string; beantwortet?: number }) {
   const [wahl, setWahl] = useState<number | null>(beantwortet ?? null);
   const [gesendet, setGesendet] = useState(beantwortet !== undefined);
-  const weissNicht = MC.antworten.length;
-  const zeile = (i: number) => (gesendet ? (i === MC.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined);
+  const weissNicht = d.antworten.length;
+  const zeile = (i: number) => (gesendet ? (i === d.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined);
   return (
     <Rahmen
       art="Multiple Choice"
-      titel="Kugel innen"
+      titel={titel}
       fuss={
         gesendet ? (
           <>
@@ -89,18 +96,19 @@ function Mc({ beantwortet }: { beantwortet?: number }) {
           </button>
         )
       }>
-      <Markdown text={MC.frage} />
+      <Markdown text={d.frage} />
       <div className="brett-frage-optionen std-optionen">
-        {[...MC.antworten.map((a) => a.text), "Weiß ich nicht"].map((t, i) => (
+        {[...d.antworten.map((a) => a.text), "Weiß ich nicht"].map((t, i) => (
           <button key={i} type="button" aria-pressed={wahl === i} data-urteil={zeile(i)} disabled={gesendet} onClick={() => setWahl(i)}>
             <Markdown text={t} />
           </button>
         ))}
       </div>
-      {gesendet && wahl !== null && wahl !== MC.richtig && (
+      {gesendet && wahl !== null && wahl !== d.richtig && (
         <div className="std-erklaerung">
-          {wahl !== weissNicht && <Markdown text={`**Warum deine nicht stimmt:** ${MC.antworten[wahl].warum}`} />}
-          <Markdown text={`**Warum die richtige stimmt:** ${MC.antworten[MC.richtig].warum}`} />
+          {wahl !== weissNicht && <Markdown text={`**Warum deine nicht stimmt:** ${d.antworten[wahl].warum}`} />}
+          <Markdown text={`**Warum die richtige stimmt:** ${d.antworten[d.richtig].warum}`} />
+          {wahl === weissNicht && <Markdown text="Kein Problem: Die Frage kommt bald wieder, zählt aber nicht als falsch." />}
         </div>
       )}
     </Rahmen>

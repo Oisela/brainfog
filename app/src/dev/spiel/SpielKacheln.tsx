@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { EINHEIT } from "../../brett/geometrie";
 import { Markdown } from "../../markdown/Markdown";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
-import { type AbfrageArt, AbfrageKachel, Rahmen, RechnungSchritte, type StandardArt, StandardKachel } from "./KachelStandard";
+import { type AbfrageArt, AbfrageKachel, Mc, type McDaten, Rahmen, RechnungSchritte, type StandardArt, StandardKachel } from "./KachelStandard";
 import { PruefBlatt, PruefKopf, PruefRand } from "./Pruefung";
 
 // DEV: tile kinds the core does not know yet (flash card, tile standard, exam sheet and margin), played in the
@@ -15,6 +15,8 @@ import { PruefBlatt, PruefKopf, PruefRand } from "./Pruefung";
 export type Spiel =
   | { art: "karte"; vorne: string; hinten: string }
   | { art: "standard"; was: StandardArt }
+  /** A multiple choice from the tutor's data only; the fixed parts are the app's. */
+  | { art: "mc"; titel: string; d: McDaten }
   | { art: "abfrage"; was: AbfrageArt }
   /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
   | { art: "info"; kind: string; titel: string; text: string; knopf?: string }
@@ -75,6 +77,7 @@ const IM_PLATZ = { inset: `${4 * EINHEIT}px 0 0` };
 function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "karte") return <Karte vorne={s.vorne} hinten={s.hinten} />;
   if (s.art === "standard") return <StandardKachel was={s.was} />;
+  if (s.art === "mc") return <Mc d={s.d} titel={s.titel} />;
   if (s.art === "abfrage") return <AbfrageKachel was={s.was} />;
   if (s.art === "info")
     return (

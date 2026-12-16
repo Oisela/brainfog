@@ -10,10 +10,11 @@ const o = { id: "", wer: "tutor" as const, x: 0, y: 0, b: 0, h: 0 };
 const PLATZ = { b: 52, h: 36 };
 
 const karte = (vorne: string, hinten: string): Kachel => ({ spiel: { art: "karte", vorne, hinten }, ...PLATZ, titel: "Karte · Tutor · fällig" });
-const mc = (text: string, optionen: [string, string][], titel: string): Kachel => ({
-  el: { ...o, art: "frage", text, optionen: optionen.map(([t, e]) => ({ text: t, erklaerung: e })), richtig: [0] } as BrettLiegend,
-  ...PLATZ,
-  titel,
+// The same multiple choice tile everywhere: the tutor's data, the app's fixed parts.
+const mc = (frage: string, optionen: [string, string][], titel: string): Kachel => ({
+  spiel: { art: "mc", titel, d: { frage, antworten: optionen.map(([text, warum]) => ({ text, warum })), richtig: 0 } },
+  b: PLATZ.b,
+  h: 44,
 });
 
 export async function legeWiederholenBrett(): Promise<string> {
@@ -39,7 +40,7 @@ export async function legeWiederholenBrett(): Promise<string> {
       mc(
         "Welche Formel gibt den Fourier-Koeffizienten $b_n$?",
         [
-          ["$\\frac1\\pi\\int_{-\\pi}^{\\pi} f(t)\\sin nt\\,dt$", "Richtig: Projektion auf $\\sin nt$."],
+          ["$\\frac1\\pi\\int_{-\\pi}^{\\pi} f(t)\\sin nt\\,dt$", "Projektion von $f$ auf $\\sin nt$, normiert mit $1/\\pi$."],
           ["$\\frac1\\pi\\int_{-\\pi}^{\\pi} |f(t)|^2 dt$", "Das ist die linke Seite von Parseval, kein Koeffizient."],
           ["$\\frac1\\pi\\int_{-\\pi}^{\\pi} f(t)\\cos nt\\,dt$", "Das ist $a_n$."],
         ],
@@ -48,7 +49,7 @@ export async function legeWiederholenBrett(): Promise<string> {
       mc(
         "Wo ist das Feld einer homogen geladenen Kugel am größten?",
         [
-          ["an der Oberfläche $r=R$", "Richtig: innen steigt es, außen fällt es."],
+          ["an der Oberfläche $r=R$", "Innen steigt $E$ mit $r$, außen fällt es mit $1/r^2$: der Gipfel liegt bei $r=R$."],
           ["im Mittelpunkt", "Dort ist $E=0$."],
           ["weit weg", "Dort fällt es wie $1/r^2$."],
         ],
