@@ -18,7 +18,7 @@ import { tutorBrett } from "./seite";
 import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -644,6 +644,20 @@ describe("Übung im Chat starten (0.7, A8, test point 31)", () => {
     await zeile();
     expect(lektionFenster.zustand()).toBeNull();
     expect(aufrufe("tutor_uebung_im_chat")).toHaveLength(1);
+  });
+
+  it("useUebungImChat calls beiOeffnen when wb_uebung_start opens the exercise window (#2242)", async () => {
+    const beiOeffnen = vi.fn();
+    function ShellHoerer() {
+      useUebungImChat(beiOeffnen);
+      return null;
+    }
+    befehle.tutor_uebung_im_chat = () => ({ datei: "D9", blatt: "Übungsblatt 9.pdf", cortex: "T3" });
+    await act(async () => root.render(<><ShellHoerer /><StartFenster /></>));
+    await zeile();
+    expect(lektionFenster.zustand()).toEqual({ datei: "D9", cortex: "T3", uebung: true });
+    expect(beiOeffnen).toHaveBeenCalledTimes(1);
+    await act(async () => knopf("×").click());
   });
 });
 

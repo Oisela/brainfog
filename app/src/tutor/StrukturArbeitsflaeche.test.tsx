@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -3372,6 +3372,109 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       weg2();
       setzeTutorAnfragenZurueck();
     }
+  });
+
+  it("wechselt nach Theorie-Ende (theorie_ende) und beim nächsten Aufgabenschritt automatisch zum Lösungsblatt (#2242)", async () => {
+    let aktuellerSchritt = 0;
+    let verlauf: Array<Record<string, unknown>> = [
+      { art: "wb_plan", plan: "P-2242", theorie_zuerst: true },
+      { art: "wb_schritt", plan: "P-2242", schritt: 0, teil: 0 },
+      { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "gelesen" },
+      { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "theorie_lektion" },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "brett_wache") return null;
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-2242",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          schritte: [
+            { titel: "Aufgabe 1", stand: aktuellerSchritt === 0 ? "aktuell" : "fertig", teile: [] },
+            { titel: "Aufgabe 2", stand: aktuellerSchritt === 1 ? "aktuell" : "offen", teile: [] },
+          ],
+        };
+      }
+      if (cmd === "wb_verlauf") return verlauf;
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-2242",
+          titel: "Blatt 2242",
+          elemente: [
+            { art: "tafel", id: "TH-1", ziel: "T-2242", titel: "Theorie 1", wer: "tutor", x: 0, y: 0, b: 40, h: 30 },
+            { art: "loesungsblatt", id: "K-1", ziel: "LB-1", aufgabe: "1", titel: "Aufgabe 1", wer: "tutor", x: 50, y: 0, b: 40, h: 40 },
+            { art: "loesungsblatt", id: "K-2", ziel: "LB-2", aufgabe: "2", titel: "Aufgabe 2", wer: "tutor", x: 100, y: 0, b: 40, h: 40 },
+          ],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") {
+        return {
+          id: "LB-1",
+          titel: "Aufgabe",
+          sprache: "de",
+          fassung: 1,
+          abschnitte: [
+            {
+              id: "s1",
+              art: "schritt",
+              titel: "Ansatz",
+              zeilen: [{ id: "z1", art: "formel", formel: "$F = m a$", herkunft: "vorbereitet", schicht: "ansatz", verdeckt: true }],
+            },
+          ],
+        } satisfies Loesungsblatt;
+      }
+      return null;
+    });
+
+    function LiveStruktur() {
+      const stand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
+      return <StrukturArbeitsflaeche stand={stand} />;
+    }
+
+    tutorBrett.setze({ art: "brett", brett: "B-2242", titel: "Blatt 2242" });
+    await brettPlan.lies("B-2242");
+    strukturBus.oeffne("uebung", { brettId: "B-2242", titel: "Blatt 2242", aufgabeIdx: 0 });
+
+    await act(async () => {
+      root.render(<LiveStruktur />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Initial load on Theorie stays on Theorie (baseline does not override view).
+    expect(strukturBus.stand().aufgabeIdx).toBe(0);
+
+    // 1) Tutor finishes theory (`theorie_ende`): switches automatically from Theorie (0) to Aufgabe 1 (1).
+    verlauf = [...verlauf, { art: "wb_uebung", plan: "P-2242", schritt: 0, teil: 0, tat: "theorie_ende" }];
+    await act(async () => {
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(1);
+
+    // 2) Manual switch back to Theorie is preserved while no new task event arrives.
+    await act(async () => {
+      strukturBus.setzeAufgabe(0);
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(0);
+
+    // 3) Advancing the exercise plan to Aufgabe 2 switches automatically to aufgabeIdx = 2.
+    aktuellerSchritt = 1;
+    verlauf = [...verlauf, { art: "wb_schritt", plan: "P-2242", schritt: 1, teil: 0 }];
+    await act(async () => {
+      await brettPlan.lies("B-2242");
+      for (const fn of eventLauscher.get("wb") ?? []) fn({ payload: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(strukturBus.stand().aufgabeIdx).toBe(2);
   });
 });
 

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { tauriBrettApi, useVerlauf, type BrettApi, type BrettEreignis } from "./api";
 import type { Kiste } from "./geometrie";
 import { kanal, kontext, lektionFenster, plan, type LektionVorbereitet } from "./lektion";
@@ -68,21 +68,26 @@ export const uebungApi = {
 let imChatGesehen: string | null = null;
 
 /** "ich will Blatt 5 rechnen" (0.7, A8, test point 31): the core's open `wb_uebung_start` line opens the exercise's window once, unless one is open. */
-export async function uebungImChat(): Promise<void> {
+export async function uebungImChat(beiOeffnen?: () => void): Promise<void> {
   const z = await uebungApi.imChat().catch(() => null);
   const schluessel = z && JSON.stringify(z);
   // A window open: the line stays unseen, so the next line of the log opens it after.
   if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
-  if (z) lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
+  if (z) {
+    lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
+    beiOeffnen?.();
+  }
 }
 
-/** Listens for `uebungImChat` while the head of the page Tutor shows, as `useLektionImChat`. */
-export function useUebungImChat(api: BrettApi = tauriBrettApi) {
+/** Listens for `uebungImChat` while the app shell or Tutor head runs, as `useLektionImChat`. */
+export function useUebungImChat(beiOeffnen?: () => void, api: BrettApi = tauriBrettApi) {
+  const beiRef = useRef(beiOeffnen);
+  beiRef.current = beiOeffnen;
   useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
-    api.beiVerlauf(() => void uebungImChat()).then(
+    api.beiVerlauf(() => void uebungImChat(beiRef.current)).then(
       (w) => (aus ? w() : (weg = w)),
       () => {},
     );

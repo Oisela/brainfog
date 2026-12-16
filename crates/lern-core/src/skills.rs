@@ -1079,6 +1079,8 @@ mod tests {
             "jede Umformung eine `zeile` derselben `rechnung`",
             // Without it the tutor may pose tasks as prose: no `sitzung`, help goes unrecorded.
             "stellst du jede Aufgabe damit",
+            // #2242: never merely announce switching to an exercise/task in prose without calling the tool.
+            "`uebung_starten`/`aufgabe_stellen`",
         ] {
             assert!(t.contains(wort), "{wort} fehlt");
         }
@@ -1400,7 +1402,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 53);
+        assert_eq!(waehle(&["frei"])[0].version, 54);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
