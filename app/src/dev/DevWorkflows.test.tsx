@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DevSeiten, devSeite } from "./spiel/DevSeiten";
 import { STANDARD_PFADE } from "./DevPfade";
 import { TutorDenkBalken } from "./TutorDenkBalken";
+import { WorkflowBuehne, workflowBuehne } from "./WorkflowBuehne";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,12 +24,13 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
   afterEach(() => {
     act(() => {
       devSeite.zeige(null);
+      workflowBuehne.setze(null);
       root.unmount();
     });
     host.remove();
   });
 
-  it("exposes exactly the 6 authoritative A→B workflows with tutor-thinking metadata", () => {
+  it("exposes all 6 A→B workflows with fine-grained steps (18 for Lektion, 9 for Übung, 6 for Probeprüfung)", () => {
     expect(STANDARD_PFADE.map((p) => p.id)).toEqual([
       "wf-1-lektion",
       "wf-2-uebung",
@@ -37,14 +39,49 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
       "wf-5-latex",
       "wf-6-cortex",
     ]);
+    const wf1 = STANDARD_PFADE[0];
+    expect(wf1.stufen.length).toBe(18);
+    expect(STANDARD_PFADE[1].stufen.length).toBe(9);
+    expect(STANDARD_PFADE[2].stufen.length).toBe(6);
     for (const p of STANDARD_PFADE) {
-      expect(p.stufen.length).toBeGreaterThanOrEqual(3);
       expect(p.stufen.every((s) => Boolean(s.denken?.phase && s.denken?.kurz))).toBe(true);
     }
-    // Workflow 1 includes input choice (step 1) and jumping between all 4 endings (last step).
-    const wf1 = STANDARD_PFADE[0];
-    expect(wf1.stufen[0].denken?.aktionen?.length).toBeGreaterThanOrEqual(3);
-    expect(wf1.stufen.at(-1)?.denken?.aktionen?.length).toBe(4);
+    // Workflow 1 includes 3 start variants and jumping between all 4 endings.
+    const anfangStufe = wf1.stufen.find((s) => s.id === "wf1-3-1-anfang");
+    const endeStufe = wf1.stufen.find((s) => s.id === "wf1-5-1-ende-varianten");
+    expect(anfangStufe?.denken?.aktionen?.length).toBe(3);
+    expect(endeStufe?.denken?.aktionen?.length).toBe(4);
+  });
+
+  it("renders interactive WorkflowBuehne for PDF chapter selection, step-by-step tutor thinking, and oral exam protocol", async () => {
+    await act(async () => {
+      root.render(<WorkflowBuehne onWeiter={() => {}} />);
+      workflowBuehne.setze({ art: "lektion-input", modus: "pdf" });
+    });
+    expect(host.textContent).toContain("3.2 Vollkugel innen & außen");
+
+    await act(async () => {
+      workflowBuehne.setze({
+        art: "tutor-denkt",
+        titel: "Tutor bereitet vor …",
+        untertitel: "Live",
+        bis: 2,
+        schritte: [
+          { id: "1", titel: "1. Einordnen", text: "Elektrostatik" },
+          { id: "2", titel: "2. Vorwissen", text: "Gauß sitzt" },
+          { id: "3", titel: "3. Notation", text: "E, Q_ein" },
+        ],
+      });
+    });
+    expect(host.textContent).toContain("Elektrostatik");
+    expect(host.textContent).toContain("Gauß sitzt");
+    expect(host.textContent).not.toContain("E, Q_ein");
+
+    await act(async () => {
+      workflowBuehne.setze({ art: "muendlich-protokoll" });
+    });
+    expect(host.textContent).toContain("Abschluss-Protokoll");
+    expect(host.textContent).toContain("Wacklig");
   });
 
   it("renders TutorDenkBalken inside .hauptbereich with collapsible details and quick-switch actions", async () => {
