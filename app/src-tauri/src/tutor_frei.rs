@@ -723,6 +723,7 @@ pub(crate) fn gemessen(
         aufrufe: Vec::new(),
         runden: Vec::new(),
         erste_kachel_ms: None,
+        ..Messung::default()
     }
 }
 
@@ -1768,6 +1769,9 @@ async fn api_frage<A: Anbieter + Sync>(
     };
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
     let text = runden_kontext(vault, kontext, auftrag, jetzt);
+    if let Some(l) = live {
+        l.merke_kontext();
+    }
     // The rounds count from here; the line counts from `beginn` (TW1).
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
@@ -1812,6 +1816,7 @@ async fn api_frage<A: Anbieter + Sync>(
             .merke_geholt(kasten.innen.geholt());
     }
     let mut messung = gemessen(beginn, erstes_wort, a.werkzeug_runden);
+    messung.kontext_ms = Some(vorlauf);
     messung.erste_kachel_ms = erste_kachel
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1826,6 +1831,13 @@ async fn api_frage<A: Anbieter + Sync>(
             r
         })
         .collect();
+    messung.cache_treffer =
+        lern_core::gefuehrt::summe_opt(messung.runden.iter().map(|r| r.cache_treffer));
+    messung.thinking_tokens =
+        lern_core::gefuehrt::summe_opt(messung.runden.iter().map(|r| r.thinking_tokens));
+    if let Some(l) = live {
+        l.merke_verbrauch(messung.cache_treffer, messung.thinking_tokens);
+    }
     // Paid for and on the screen: a full disk must not take the answer away again.
     if let Err(e) = merke_mit_aufruf(
         tutor, vault, stand, jetzt, frage, &a.text, modell, aufwand, &messung,

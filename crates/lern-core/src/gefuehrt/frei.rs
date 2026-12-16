@@ -65,6 +65,12 @@ pub struct Messung {
     pub runden: Vec<Rundenzeit>,
     /// From the start of the turn until its first tile stood on the board (TW2); none without one.
     pub erste_kachel_ms: Option<u32>,
+    /// From the start of the turn until context/prompt assembly finished (#2342); none if unmeasured.
+    pub kontext_ms: Option<u32>,
+    /// Prompt-cache read tokens across this turn's model calls (#2342), if reported by the provider.
+    pub cache_treffer: Option<u64>,
+    /// Thinking/reasoning tokens across this turn's model calls (#2342), if reported by the provider.
+    pub thinking_tokens: Option<u64>,
 }
 
 /// One call of the model within a turn (TW1), in ms from the start of the turn like `dauer_ms`:
@@ -77,6 +83,12 @@ pub struct Rundenzeit {
     pub kontext_tokens: u64,
     /// Output tokens, the reasoning included.
     pub aus_tokens: u64,
+    /// Prompt-cache read tokens reported for this call (#2342).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_treffer: Option<u64>,
+    /// Thinking/reasoning tokens reported for this call (#2342).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_tokens: Option<u64>,
     /// The tools this call asked for, run after it, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub werkzeuge: Vec<Werkzeugdauer>,
@@ -206,15 +218,29 @@ fn base64_ende(daten: &str) -> usize {
     }
 }
 
+/// Sums optional token counts, returning `None` when no call reported a value.
+pub fn summe_opt(werte: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
+    werte.into_iter().flatten().reduce(u64::saturating_add)
+}
+
 /// A measured turn as one line of the app log (TW1), seconds with one decimal.
 fn zug_zeile(m: &Messung, modell: &str) -> String {
     let s = |ms: u32| format!("{:.1} s", f64::from(ms) / 1000.0);
     let mut t = format!("{} gesamt", s(m.dauer_ms));
+    if let Some(ms) = m.kontext_ms {
+        t.push_str(&format!(", Kontext {}", s(ms)));
+    }
     if let Some(ms) = m.erstes_wort_ms {
         t.push_str(&format!(", erstes Wort {}", s(ms)));
     }
     if let Some(ms) = m.erste_kachel_ms {
         t.push_str(&format!(", erste Kachel {}", s(ms)));
+    }
+    if let Some(n) = m.cache_treffer {
+        t.push_str(&format!(", Cache {n}"));
+    }
+    if let Some(n) = m.thinking_tokens {
+        t.push_str(&format!(", Denken {n}"));
     }
     t.push_str(&format!(", {} Werkzeugrunden", m.werkzeug_runden));
     for (i, r) in m.runden.iter().enumerate() {
@@ -302,6 +328,15 @@ impl TutorSitzung {
                     }
                     if let Some(ms) = m.erste_kachel_ms {
                         felder["erste_kachel_ms"] = ms.into();
+                    }
+                    if let Some(ms) = m.kontext_ms {
+                        felder["kontext_ms"] = ms.into();
+                    }
+                    if let Some(n) = m.cache_treffer {
+                        felder["cache_treffer"] = n.into();
+                    }
+                    if let Some(n) = m.thinking_tokens {
+                        felder["thinking_tokens"] = n.into();
                     }
                     crate::applog::schreibe(&self.vault, "Tutor-Zug", &zug_zeile(m, modell));
                 }
@@ -699,6 +734,7 @@ mod tests {
             ],
             runden: Vec::new(),
             erste_kachel_ms: None,
+            ..Messung::default()
         };
         c.antwort(&v, "Feld?", "A", MODELL, AUFWAND, Some(&m))
             .unwrap();
@@ -736,6 +772,7 @@ mod tests {
                         dauer_ms: 7_000,
                         abgelehnt: false,
                     }],
+                    ..Rundenzeit::default()
                 },
                 Rundenzeit {
                     start_ms: 19_000,
@@ -743,6 +780,7 @@ mod tests {
                     kontext_tokens: 68_000,
                     aus_tokens: 120,
                     werkzeuge: Vec::new(),
+                    ..Rundenzeit::default()
                 },
             ],
             erste_kachel_ms: Some(18_500),
@@ -785,7 +823,7 @@ mod tests {
         let mut c = chat(&v, &[]);
         let mut z = super::super::LiveZug::default();
         z.werkzeuge(&["brett_lege".into()], 100, 700, &[false]);
-        z.verbrauch(900, 52_000, 120);
+        z.verbrauch(900, 52_000, 120, None, None);
         z.gesagt(950);
         c.antwort(
             &v,
@@ -930,6 +968,7 @@ mod tests {
             aufrufe: Vec::new(),
             runden: Vec::new(),
             erste_kachel_ms: None,
+            ..Messung::default()
         };
         // Its write fails: written later, it has no measurement of the call that saved it.
         let ordner = d.path().join("sitzungen");
@@ -958,11 +997,61 @@ mod tests {
         assert_eq!(tutor[2]["dauer_ms"], 16_000);
         assert_eq!(tutor[2]["werkzeug_runden"], 2);
         assert!(tutor[2].get("erstes_wort_ms").is_none());
+        assert!(tutor[2].get("kontext_ms").is_none());
+        assert!(tutor[2].get("cache_treffer").is_none());
+        assert!(tutor[2].get("thinking_tokens").is_none());
         assert_eq!(tutor[2]["aufrufe"], json!([]));
         // The core reads it back (G1).
         let s = TutorSitzung::lies(&v, c.id().unwrap()).unwrap();
         let n = s.nachrichten.last().unwrap();
         assert_eq!((n.dauer_ms, n.werkzeug_runden), (Some(16_000), Some(2)));
+    }
+
+    #[test]
+    fn turn_log_writes_optional_kontext_cache_and_thinking_and_reads_legacy_runden() {
+        let (_d, v) = vault();
+        let mut c = chat(&v, &[]);
+        let m = Messung {
+            zeiten: true,
+            dauer_ms: 4_200,
+            erstes_wort_ms: Some(1_100),
+            kontext_ms: Some(180),
+            cache_treffer: Some(24_000),
+            thinking_tokens: Some(450),
+            runden: vec![Rundenzeit {
+                start_ms: 180,
+                ende_ms: 4_200,
+                kontext_tokens: 30_000,
+                aus_tokens: 600,
+                cache_treffer: Some(24_000),
+                thinking_tokens: Some(450),
+                werkzeuge: Vec::new(),
+            }],
+            ..Messung::default()
+        };
+        c.antwort(&v, "Frage", "Antwort", MODELL, AUFWAND, Some(&m))
+            .unwrap();
+        let tutor = ereignisse(&v)
+            .into_iter()
+            .find(|z| z.get("rolle").and_then(|r| r.as_str()) == Some("tutor"))
+            .unwrap();
+        assert_eq!(tutor["kontext_ms"], 180);
+        assert_eq!(tutor["cache_treffer"], 24_000);
+        assert_eq!(tutor["thinking_tokens"], 450);
+        assert_eq!(tutor["runden"][0]["cache_treffer"], 24_000);
+        assert_eq!(tutor["runden"][0]["thinking_tokens"], 450);
+        let zeile = crate::applog::letzte(&v, 1).pop().unwrap();
+        assert!(zeile.contains("Kontext 0.2 s"), "{zeile}");
+        assert!(zeile.contains("Cache 24000"), "{zeile}");
+        assert!(zeile.contains("Denken 450"), "{zeile}");
+
+        // Legacy Rundenzeit without cache_treffer / thinking_tokens must still deserialize.
+        let alt: Rundenzeit = serde_json::from_str(
+            r#"{"start_ms":100,"ende_ms":900,"kontext_tokens":12000,"aus_tokens":80}"#,
+        )
+        .unwrap();
+        assert_eq!(alt.cache_treffer, None);
+        assert_eq!(alt.thinking_tokens, None);
     }
 
     #[test]

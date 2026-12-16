@@ -209,12 +209,20 @@ impl LiveState {
         self.messung.anfrage_modell(weg, vorige_abgebrochen);
     }
 
+    pub(crate) fn merke_kontext(&self) {
+        self.messung.kontext_fertig();
+    }
+
     pub(crate) fn merke_erstes_token(&self) {
         self.messung.erstes_token();
     }
 
     pub(crate) fn merke_werkzeug(&self, name: String, dauer_ms: u64) {
         self.messung.werkzeug(name, dauer_ms);
+    }
+
+    pub(crate) fn merke_verbrauch(&self, cache_treffer: Option<u64>, thinking_tokens: Option<u64>) {
+        self.messung.verbrauch(cache_treffer, thinking_tokens);
     }
 
     fn unterlaeufe_nehmen(&self) -> (u64, u64) {
@@ -242,8 +250,15 @@ pub struct LiveState(());
 #[cfg(not(feature = "sprache"))]
 impl LiveState {
     pub(crate) fn merke_anfrage(&self, _weg: &str, _vorige_abgebrochen: bool) {}
+    pub(crate) fn merke_kontext(&self) {}
     pub(crate) fn merke_erstes_token(&self) {}
     pub(crate) fn merke_werkzeug(&self, _name: String, _dauer_ms: u64) {}
+    pub(crate) fn merke_verbrauch(
+        &self,
+        _cache_treffer: Option<u64>,
+        _thinking_tokens: Option<u64>,
+    ) {
+    }
 }
 
 /// Holds one silent output stream open for the rest of the run, so the sound server never

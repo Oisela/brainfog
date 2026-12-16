@@ -407,6 +407,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 + v.tokens_cache_lesen.unwrap_or(0)
                 + v.tokens_cache_schreiben.unwrap_or(0),
             aus_tokens: v.tokens_aus,
+            cache_treffer: v.tokens_cache_lesen,
+            thinking_tokens: v.tokens_denken,
             werkzeuge: Vec::new(),
         });
         // A round that names no model does not wipe out what an earlier one reported.
@@ -543,6 +545,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                         + v.tokens_cache_lesen.unwrap_or(0)
                         + v.tokens_cache_schreiben.unwrap_or(0),
                     aus_tokens: v.tokens_aus,
+                    cache_treffer: v.tokens_cache_lesen,
+                    thinking_tokens: v.tokens_denken,
                     werkzeuge: Vec::new(),
                 });
                 modell = crate::gemeldet(&zug.modell).or(modell);

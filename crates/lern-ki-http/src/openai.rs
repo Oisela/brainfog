@@ -489,6 +489,9 @@ impl OpenAiSammler {
             self.z.ausgabe_gemeldet = true;
             self.z.verbrauch.tokens_aus = aus;
         }
+        if let Some(r) = u["output_tokens_details"]["reasoning_tokens"].as_u64() {
+            self.z.verbrauch.tokens_denken = Some(r);
+        }
     }
 
     fn merke_aufruf(&mut self, item: &Value) -> Result<(), HttpFehler> {
@@ -711,7 +714,8 @@ mod tests {
                     "usage": {
                         "input_tokens": 1000,
                         "input_tokens_details": {"cached_tokens": 300},
-                        "output_tokens": 42
+                        "output_tokens": 42,
+                        "output_tokens_details": {"reasoning_tokens": 12}
                     }
                 }
             }),
@@ -733,6 +737,7 @@ mod tests {
         assert_eq!(zug.verbrauch.tokens_ein, 700);
         assert_eq!(zug.verbrauch.tokens_cache_lesen, Some(300));
         assert_eq!(zug.verbrauch.tokens_aus, 42);
+        assert_eq!(zug.verbrauch.tokens_denken, Some(12));
         assert_eq!(zug.roh.as_ref().unwrap().as_array().unwrap().len(), 3);
 
         // Incomplete due to token limit.

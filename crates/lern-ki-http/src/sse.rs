@@ -293,6 +293,12 @@ impl Sammler {
         if let Some(n) = u["cache_creation_input_tokens"].as_u64() {
             v.tokens_cache_schreiben = Some(n);
         }
+        if let Some(n) = u["thinking_tokens"]
+            .as_u64()
+            .or_else(|| u["reasoning_tokens"].as_u64())
+        {
+            v.tokens_denken = Some(n);
+        }
     }
 
     pub fn abbruch(&self, meldung: &str) -> HttpFehler {
