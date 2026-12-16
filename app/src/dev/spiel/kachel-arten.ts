@@ -47,6 +47,18 @@ export async function legeKachelArtenBrett(): Promise<string> {
   const muster = inhalte(datei, anderesBrett);
 
   let y = 2;
+  // New on top (16. 12.): at the bottom of the long board nobody found them.
+  // The tile standard (kachel-standard.md): what every tile of a kind always has, and the queries.
+  const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: PLATZ.b, h });
+  y = await legeRaster(id, 2, y, {
+    name: "NEU: Kachel-Standard", farbe: "blau", wer: "tutor", spalten: 4,
+    kacheln: [std("mc", 40), std("mc-falsch", 40), std("rechnung", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
+  });
+  const abfragen: AbfrageArt[] = ["feynman", "einsortieren", "reihenfolge", "zuordnen", "luecke", "vorhersage", "fehler", "beschriften", "abdecken", "kurzcheck"];
+  y = await legeRaster(id, 2, y, {
+    name: "NEU: Abfragen, kann ich es?", farbe: "gelb", wer: "tutor", spalten: 5,
+    kacheln: abfragen.map((was) => ({ spiel: { art: "abfrage", was }, b: PLATZ.b, h: 36 })),
+  });
   const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, HOEHER[a] ?? PLATZ.h] as [BrettLiegend["art"], number, number]);
   for (const [name, farbe, wer, liste, spalten] of [
     ["Kacheln", "blau", "tutor", groessen(TUTOR), 4],
@@ -57,17 +69,6 @@ export async function legeKachelArtenBrett(): Promise<string> {
     const kacheln = liste.flatMap(([art, b, h]) => (muster[art] ? [{ el: muster[art], b, h }] : []));
     y = await legeRaster(id, 2, y, { name, farbe, wer, spalten, kacheln });
   }
-  // The tile standard (kachel-standard.md): what every tile of a kind always has, and the queries.
-  const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: PLATZ.b, h });
-  y = await legeRaster(id, 2, y, {
-    name: "Kachel-Standard", farbe: "blau", wer: "tutor", spalten: 4,
-    kacheln: [std("mc", 40), std("mc-falsch", 40), std("rechnung", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
-  });
-  const abfragen: AbfrageArt[] = ["feynman", "einsortieren", "reihenfolge", "zuordnen", "luecke", "vorhersage", "fehler", "beschriften", "abdecken", "kurzcheck"];
-  await legeRaster(id, 2, y, {
-    name: "Abfragen: kann ich es?", farbe: "gelb", wer: "tutor", spalten: 5,
-    kacheln: abfragen.map((was) => ({ spiel: { art: "abfrage", was }, b: PLATZ.b, h: 36 })),
-  });
   return id;
 }
 
