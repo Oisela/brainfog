@@ -11,7 +11,7 @@ import { Markdown } from "../../markdown/Markdown";
 // layout, fixed buttons and checking are the app's. Nothing here is logged or checked for real.
 
 /** The head every tile has: kind · title on the left, reload · big · ⋯ on the right. */
-function Rahmen({ art, titel, children, fuss, laedt }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean }) {
+export function Rahmen({ art, titel, children, fuss, laedt }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean }) {
   const [menue, setMenue] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     if (!menue) return;
@@ -115,33 +115,36 @@ const ZEILEN: BrettRechenzeile[] = [
 /** The line with the built-in error and what the check says about it. */
 const FEHLER_ZEILE = 1;
 
-/** A calculation set by the app's formula engine (`Rechenzeile`), one line at a time. */
-function Rechnung() {
-  const [zahl, setZahl] = useState(1);
+/**
+ * A calculation set by the app's formula engine (`Rechenzeile`), one line at a time: the line just
+ * shown is typed, a line with an error carries the check's red mark.
+ */
+export function RechnungSchritte({ art, titel, zeilen, start = 1, fehler }: { art: string; titel: string; zeilen: BrettRechenzeile[]; start?: number; fehler?: { zeile: number; text: string } }) {
+  const [zahl, setZahl] = useState(start);
   return (
     <Rahmen
-      art="Rechnung"
-      titel="Carnot: Wirkungsgrad"
+      art={art}
+      titel={`${titel} · Schritt ${zahl} / ${zeilen.length}`}
       fuss={
         <>
           <button type="button" disabled={zahl <= 1} onClick={() => setZahl((z) => z - 1)}>
             Zurück
           </button>
-          <button type="button" className="primaer" disabled={zahl >= ZEILEN.length} onClick={() => setZahl((z) => z + 1)}>
-            Nächste Zeile
+          <button type="button" className="primaer" disabled={zahl >= zeilen.length} onClick={() => setZahl((z) => z + 1)}>
+            Nächster Schritt
           </button>
-          <button type="button" disabled={zahl >= ZEILEN.length} onClick={() => setZahl(ZEILEN.length)}>
+          <button type="button" disabled={zahl >= zeilen.length} onClick={() => setZahl(zeilen.length)}>
             Alles zeigen
           </button>
         </>
       }>
       <div className="brett-rechnung std-rechnung" style={{ "--rz-warum": "minmax(110px, 220px)" } as CSSProperties}>
-        {ZEILEN.slice(0, zahl).map((z, i) => (
-          <div key={i} className="std-zeile" data-fehler={i === FEHLER_ZEILE || undefined}>
-            <Rechenzeile nr={i} zeile={z} vorher={ZEILEN[i - 1]} spielt={i === zahl - 1} ort="dev" kennung={`dev-${i}`} ergebnis={zahl === ZEILEN.length && i === ZEILEN.length - 1} />
-            {i === FEHLER_ZEILE && (
+        {zeilen.slice(0, zahl).map((z, i) => (
+          <div key={i} className="std-zeile" data-fehler={i === fehler?.zeile || undefined}>
+            <Rechenzeile nr={i} zeile={z} vorher={zeilen[i - 1]} spielt={i === zahl - 1} ort="dev" kennung={`dev-${titel}-${i}`} ergebnis={zahl === zeilen.length && i === zeilen.length - 1} />
+            {i === fehler?.zeile && (
               <span className="std-fehlermarke">
-                <Markdown text="Vorzeichen: $Q_k$ geht ab, also $1-$" />
+                <Markdown text={fehler.text} />
               </span>
             )}
           </div>
@@ -150,6 +153,8 @@ function Rechnung() {
     </Rahmen>
   );
 }
+
+const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Carnot: Wirkungsgrad" zeilen={ZEILEN} fehler={{ zeile: FEHLER_ZEILE, text: "Vorzeichen: $Q_k$ geht ab, also $1-$" }} />;
 
 function Formel() {
   const [drauf, setDrauf] = useState(false);

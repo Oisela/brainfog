@@ -1,0 +1,221 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
+import { neueId, tauriBrettApi } from "../../brett/api";
+import { Markdown } from "../../markdown/Markdown";
+import { Rahmen, RechnungSchritte } from "./KachelStandard";
+
+// DEV: the exam on a whiteboard as in the sketch Alessio said yes to (16. 12., "Skizze Probeprüfung"):
+// the whole exam sheet left (the real PDF tile), the A4 answer sheet in the middle with each task's
+// own buttons, the tutor's margin right (correction as a question, the solution step by step, after
+// hand-in the balance). Clock, pause, whole sheet, aids and hand-in in the board's head.
+// shortcut: handwriting, correction and points are fake; the real tile reads his ink (#2120).
+
+/** Where the exam is: writing, corrected, solution shown, handed in. */
+type Stand = "schreiben" | "korrigiert" | "loesung" | "abgegeben";
+export type PruefDaten = { brett: string; minuten: number; hilfsmittel: BrettLiegend[]; blatt: string };
+
+const KEY = "dev.pruefung";
+let daten: PruefDaten | null = JSON.parse(localStorage.getItem(KEY) ?? "null");
+let stand: Stand = "schreiben";
+const hoerer = new Set<() => void>();
+const setzeStand = (s: Stand) => {
+  stand = s;
+  for (const h of hoerer) h();
+};
+const useStand = () =>
+  useSyncExternalStore(
+    (h) => (hoerer.add(h), () => hoerer.delete(h)),
+    () => stand,
+  );
+
+export const pruefung = {
+  setze(d: PruefDaten) {
+    daten = d;
+    localStorage.setItem(KEY, JSON.stringify(d));
+    setzeStand("schreiben");
+  },
+};
+
+/** Lays elements for the tutor and returns how to take them away again. */
+async function lege(brett: string, els: BrettLiegend[]): Promise<() => void> {
+  const ids = await Promise.all(
+    els.map(async (el) => {
+      const id = neueId();
+      const { wer: _w, schritt: _s, ...rein } = el;
+      await tauriBrettApi.anhaengen(brett, { art: "brett_lege", wer: "tutor", element: { ...rein, id } as BrettLiegend });
+      return id;
+    }),
+  );
+  return () => ids.forEach((id) => void tauriBrettApi.anhaengen(brett, { art: "brett_weg", wer: "tutor", id }));
+}
+
+/** Clock, pause, whole sheet, aids and hand-in in the board's head; hand-in is the one main action. */
+export function PruefKopf() {
+  const s = useStand();
+  const [rest, setRest] = useState((daten?.minuten ?? 90) * 60 - 1050);
+  const [pause, setPause] = useState(false);
+  const [hilfe, setHilfe] = useState<null | (() => void)>(null);
+  const ab = s === "abgegeben";
+  useEffect(() => {
+    document.body.classList.toggle("dev-pruefung-laeuft", !ab);
+    return () => document.body.classList.remove("dev-pruefung-laeuft");
+  }, [ab]);
+  useEffect(() => {
+    if (pause || ab) return;
+    const t = window.setInterval(() => setRest((r) => Math.max(0, r - 1)), 1000);
+    return () => window.clearInterval(t);
+  }, [pause, ab]);
+  const h = Math.floor(rest / 3600);
+  const zeit = `${h}:${String(Math.floor((rest % 3600) / 60)).padStart(2, "0")}:${String(rest % 60).padStart(2, "0")}`;
+  return (
+    <span className="spiel-pruefkopf">
+      <strong>Probeprüfung · Elektrostatik</strong>
+      <span className="spiel-uhr-zeit gedaempft">{ab ? "abgegeben" : zeit}</span>
+      <button type="button" disabled={ab} onClick={() => setPause((p) => !p)}>
+        {pause ? "Weiter" : "Pause"}
+      </button>
+      <button type="button" onClick={() => document.querySelector(".brett .brett-pdf")?.animate([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1200 })}>
+        Ganzes Blatt
+      </button>
+      {/* The exam allows them (Fake): the formula sheet and his own one-page cheat sheet, read only. */}
+      <button
+        type="button"
+        aria-pressed={!!hilfe}
+        onClick={async () => {
+          if (hilfe) return (hilfe(), setHilfe(null));
+          if (!daten) return;
+          const weg = await lege(daten.brett, daten.hilfsmittel);
+          setHilfe(() => weg);
+        }}>
+        Hilfsmittel
+      </button>
+      <button type="button" className="primaer" disabled={ab} onClick={() => setzeStand("abgegeben")}>
+        Abgeben
+      </button>
+    </span>
+  );
+}
+
+/** His handwriting on the sheet, line by line; `ok` is what the correction says about it. */
+const SCHRIFT: [string, boolean][] = [
+  ["Gaußfläche Kugel, Radius r", true],
+  ["außen: E·4πr² = Q/ε₀", true],
+  ["→ E = Q / (4πε₀ r²)", true],
+  ["innen: E = Q r / (4πε₀ R³)", false],
+  ["φ außen = Q / (4πε₀ r)", true],
+];
+
+/** The answer sheet: white A4 with lines, one section per task, the task's buttons in its head. */
+export function PruefBlatt() {
+  const s = useStand();
+  const zeigt = s === "korrigiert" || s === "abgegeben";
+  const kopf = (n: number, punkte: string, geschrieben: boolean) => (
+    <div className="pb-kopf">
+      <span>Aufgabe {n}</span>
+      {s === "abgegeben" ? (
+        <span className="pb-punkte">{punkte}</span>
+      ) : (
+        <>
+          <button type="button">Hinweis</button>
+          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("korrigiert")}>
+            Korrigieren
+          </button>
+          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("loesung")}>
+            Lösung
+          </button>
+        </>
+      )}
+    </div>
+  );
+  return (
+    <div className="spiel-kachel ganz pb-blatt">
+      <section className="pb-abschnitt">
+        {kopf(1, "6 / 10 P", true)}
+        {SCHRIFT.map(([t, ok], i) => (
+          <div key={i} className="pb-hand" data-falsch={s === "korrigiert" && !ok ? "" : undefined}>
+            <span>{t}</span>
+            {zeigt && <span className={ok ? "pb-ok" : "pb-no"}>{ok ? "✓" : "✗"}</span>}
+            {s === "korrigiert" && !ok && <span className="pb-linie" />}
+          </div>
+        ))}
+      </section>
+      <section className="pb-abschnitt">
+        {kopf(2, "10 / 10 P", true)}
+        {["C = ε₀A/d = 88,5 pF", "Q = CU = 8,85 nC"].map((t) => (
+          <div key={t} className="pb-hand">
+            <span>{t}</span>
+            {s === "abgegeben" && <span className="pb-ok">✓</span>}
+          </div>
+        ))}
+      </section>
+      <section className="pb-abschnitt">
+        {kopf(3, "2 / 10 P", false)}
+        <div className="pb-hand gedaempft">…</div>
+      </section>
+    </div>
+  );
+}
+
+const LOESUNG: BrettRechenzeile[] = [
+  { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß, Kugel vom Radius r" },
+  { links: "$Q_{ein}$", zeichen: "=", rechts: "$0 \\quad (r<R)$", warum: "Ladung sitzt nur auf der Schale" },
+  { links: "$E(r)$", zeichen: "=", rechts: "$0 \\quad (r<R)$", warum: "innen feldfrei" },
+  { links: "$E(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2} \\quad (r>R)$", warum: "wie Punktladung" },
+  { links: "$\\varphi(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r} \\quad (r>R)$", warum: "integrieren von ∞" },
+  { links: "$\\varphi(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 R} \\quad (r<R)$", warum: "stetig, innen konstant" },
+];
+
+/** The tutor's margin beside the sheet: what belongs to the task it stands next to. */
+export function PruefRand() {
+  const s = useStand();
+  if (s === "schreiben")
+    return (
+      <div className="spiel-kachel ganz pr-leer">
+        <span className="gedaempft">Hier erscheinen Korrektur und Lösung, direkt neben der Aufgabe, zu der sie gehören.</span>
+      </div>
+    );
+  if (s === "loesung") return <RechnungSchritte art="Lösung" titel="Aufgabe 1" zeilen={LOESUNG} start={2} />;
+  if (s === "abgegeben")
+    return (
+      <Rahmen
+        art="Bilanz"
+        titel="18 / 30 Punkte"
+        fuss={
+          <>
+            {[1, 3].map((n) => (
+              <button key={n} type="button" onClick={() => daten && void import("../../brett/seite").then((m) => m.tutorBrett.setze({ art: "brett", brett: daten!.blatt, titel: `Übung Aufgabe ${n}` }))}>
+                Aufgabe {n} zerlegen
+              </button>
+            ))}
+          </>
+        }>
+        <div className="pr-balken">
+          <i style={{ width: "60%" }} />
+        </div>
+        <Markdown text="Aufgabe 1: innen ist die Schale feldfrei, du hast die Vollkugel gerechnet. Aufgabe 3: kaum angefangen." />
+      </Rahmen>
+    );
+  return (
+    <div className="spiel-kachel ganz pr-notizen">
+      <div className="pr-notiz" data-art="frage">
+        <b>Aufgabe 1 · Zeile 4</b>
+        <Markdown text="Welche Ladung liegt innerhalb deiner Gaußfläche, wenn $r < R$ ist? Schau auf die Skizze: Wo sitzt $Q$?" />
+        <span className="brett-frage-optionen spiel-kachel-knoepfe">
+          <button type="button">Noch ein Hinweis</button>
+          <button type="button" onClick={() => setzeStand("loesung")}>
+            Schritt zeigen
+          </button>
+        </span>
+      </div>
+      <div className="pr-notiz" data-art="gut">
+        <b>Aufgabe 1 · Zeilen 1–3, 5</b>
+        Richtig. Außen und φ außen stimmen.
+      </div>
+      <div className="pr-notiz" data-art="fehlt">
+        <b>Fehlt noch</b>
+        <Markdown text="$\varphi$ für $r < R$." />
+      </div>
+    </div>
+  );
+}

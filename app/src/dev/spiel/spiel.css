@@ -292,3 +292,106 @@
   border-radius: var(--r-md);
   background: var(--rule);
 }
+
+/* Exam answer sheet (sketch 16. 12.): always white lined A4 paper, his ink blue, like the printed sheet beside it. */
+.spiel-kachel.pb-blatt {
+  gap: 0;
+  padding: var(--s6) var(--s6);
+  background-color: white;
+  background-image: linear-gradient(color-mix(in srgb, steelblue 22%, white) 1px, transparent 1px);
+  background-size: 100% var(--brett-zeile, 34px);
+  color: navy;
+  overflow: visible;
+}
+/* Each task gets a third of the page at least: room to write. */
+.pb-abschnitt {
+  position: relative;
+  min-height: 30%;
+}
+.pb-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid color-mix(in srgb, slategray 45%, white);
+  color: black;
+  font-family: var(--sans);
+  font-weight: 700;
+}
+.pb-kopf > span:first-child {
+  flex: 1;
+}
+.pb-kopf button {
+  color: black;
+  background: color-mix(in srgb, slategray 12%, white);
+  border-color: color-mix(in srgb, slategray 45%, white);
+}
+.pb-punkte {
+  color: var(--ok);
+}
+.pb-hand {
+  position: relative;
+  display: flex;
+  gap: var(--s3);
+  font-family: var(--hand);
+  font-size: var(--brett-schrift);
+}
+.pb-hand[data-falsch] > span:first-child {
+  text-decoration: underline wavy var(--bad);
+  text-underline-offset: 6px;
+}
+.pb-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+.pb-no {
+  color: var(--bad);
+  font-weight: 700;
+}
+/* From the wrong line out to the note in the margin, across the gap between the rasters. */
+.pb-linie {
+  position: absolute;
+  left: calc(100% + var(--s6));
+  width: calc(10 * var(--s6));
+  top: 50%;
+  border-top: 2px dashed var(--bad);
+}
+.pr-leer {
+  justify-content: center;
+  text-align: center;
+  border: 1px dashed var(--rule);
+}
+.spiel-kachel.pr-notizen {
+  background: transparent;
+  gap: var(--s3);
+}
+.pr-notiz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--bad);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.pr-notiz[data-art="gut"] {
+  border-left-color: var(--ok);
+}
+.pr-notiz[data-art="fehlt"] {
+  border-left-color: var(--accent);
+}
+.pr-notiz b {
+  color: var(--muted);
+}
+.pr-balken {
+  height: var(--s1);
+  border-radius: var(--r-md);
+  background: var(--rule);
+  overflow: hidden;
+}
+.pr-balken i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
