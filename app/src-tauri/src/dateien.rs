@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use lern_core::dateien::{
-    self, Abgleich, Datei, DateiVault, Eingerichtet, Einlesen, OrdnerSchalter, Schalter, Vorschlag,
+    self, Abgleich, AbgleichFehler, Datei, DateiVault, Eingerichtet, Einlesen, OrdnerSchalter,
+    Schalter, Vorschlag,
 };
 use lern_core::einordnen;
 use lern_core::verbindungen::{Tutor, ART_ABO};
@@ -312,6 +313,23 @@ pub async fn dateien_abgleichen(
     let fehler = a.fehler.iter().find(|f| f.schritt == "gedaechtnis");
     auto.senden(Botschaft::NachHand(fehler.map(|f| f.text.clone())));
     Ok(a)
+}
+
+/// Downloads one missing ("kommt noch") file from Google Drive via `rclone copy`; Google Docs
+/// (`.gdoc`/`.gsheet`/`.gslides`) are exported as a sibling `.pdf`. Returns the downloaded file's ID.
+#[tauri::command]
+pub async fn dateien_herunterladen(
+    app: tauri::AppHandle,
+    vault: Id,
+    datei: Id,
+) -> Result<Id, AbgleichFehler> {
+    let h = app.clone();
+    crate::tutor::blockierend(move || {
+        let v = aktueller_vault(&h.state::<AppState>())?;
+        Ok(dateien::datei_herunterladen(&v, vault, datei))
+    })
+    .await
+    .map_err(|e| dateien::fehler_einordnen("drive", &e))?
 }
 
 #[tauri::command]
