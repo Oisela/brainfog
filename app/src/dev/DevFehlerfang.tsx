@@ -1,18 +1,22 @@
 import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
 import { useDesignVergleich } from "./design-vergleich-stand";
+import { useRasterSpiel } from "./spiel/raster-stand";
 
 const DesignVergleich = /* @__PURE__ */ lazy(() =>
   import("./DesignVergleich").then((m) => ({ default: m.DesignVergleich })),
 );
 
+const WhiteboardRaster = /* @__PURE__ */ lazy(() =>
+  import("./spiel/WhiteboardRaster").then((m) => ({ default: m.WhiteboardRaster })),
+);
+
 function DevDesignSchicht({ children }: { children: ReactNode }) {
   const { offen } = useDesignVergleich();
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !offen) return <>{children}</>;
+  const raster = useRasterSpiel().offen;
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !(offen || raster)) return <>{children}</>;
   return (
     <>
-      <Suspense fallback={null}>
-        <DesignVergleich />
-      </Suspense>
+      <Suspense fallback={null}>{raster ? <WhiteboardRaster /> : <DesignVergleich />}</Suspense>
       <div hidden>{children}</div>
     </>
   );

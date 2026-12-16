@@ -1,0 +1,113 @@
+/* DEV-only sketch page (whiteboard grids); tokens only, the CSS guard stays green. */
+
+.spiel-seite {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.spiel-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.spiel-kopf .gedaempft {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xs);
+}
+
+.spiel-haupt {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s2);
+}
+
+.spiel-links {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.spiel-brett {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  padding: var(--s6);
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--rule) 1px, transparent 1.3px);
+  background-size: 20px 20px;
+}
+
+.spiel-frei {
+  padding-left: var(--s12);
+}
+
+.spiel-hand {
+  font-family: var(--hand);
+  color: var(--x1);
+}
+
+.spiel-karte {
+  position: absolute;
+  z-index: var(--z-inhalt);
+  max-width: 18rem;
+}
+
+.spiel-tutor {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-top: 1px solid var(--rule);
+  background: var(--sheet);
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
+
+.spiel-eingabe {
+  flex: 1;
+  min-width: 0;
+}
+
+.spiel-rechts {
+  flex: 0 1 min(40%, 32rem);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.spiel-rechts > .pdf-spalte {
+  flex: 1;
+}
+
+/* "Nothing behind this yet": the orange note of the dev mode. */
+.spiel-hinweis {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0 var(--s2) var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--due);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--due) 14%, var(--sheet));
+  font-size: var(--t-s);
+}

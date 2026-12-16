@@ -8,6 +8,7 @@ import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { strukturBus } from "../tutor/strukturBus";
 import { timerStore } from "../pomodoro/timerStore";
 import { designVergleich } from "./design-vergleich-stand";
+import { rasterSpiel } from "./spiel/raster-stand";
 import "./dev-pfade.css";
 
 export interface PfadUnterstufe {
@@ -264,6 +265,70 @@ export interface DevAntwort {
 export const AKTUELLE_ANTWORTEN: readonly DevAntwort[] = [];
 
 export const STANDARD_PFADE: readonly DevPfad[] = [
+  {
+    id: "whiteboard-raster",
+    bereich: "neu",
+    titel: "Skizze Whiteboard-Raster (v1)",
+    kurz: "Ein Whiteboard, Raster darauf, PDF daneben oder drauf, Verlauf auf Knopfdruck",
+    stufen: [
+      {
+        id: "wr-11-raster",
+        titel: "#11 Fix: Zwei farbige Raster auf einem Whiteboard",
+        beschreibung: "Theorie (blau) und Übung (grün) als Raster mit Titel oben, höchstens 4 Plätze nebeneinander (schmales Fenster: 3), ein Platz 2 breit. Der Tutor füllt Plätze nach Namen (A1, B2), grün umrandet ist der aktive. Dazwischen deine freie Notiz.",
+        fixMarker: "Raster",
+        zielSelektor: ".raster",
+        ausfuehren: () => rasterSpiel.oeffne(),
+      },
+      {
+        id: "wr-12-pdf-seite",
+        titel: "#12 Fix: PDF rechts als Spalte (Lesen)",
+        beschreibung: "Das PDF steht rechts neben dem Whiteboard. Oben am PDF der Knopf „Aufs Whiteboard“.",
+        fixMarker: "PDF rechts",
+        zielSelektor: ".pdf-spalte",
+        ausfuehren: () => rasterSpiel.oeffne({ pdfOrt: "seite" }),
+      },
+      {
+        id: "wr-13-pdf-brett",
+        titel: "#13 Fix: PDF als eigenes Raster auf dem Whiteboard (Arbeiten)",
+        beschreibung: "Gleicher Baustein, jetzt als ganzes Raster auf dem Whiteboard. „An die Seite“ schiebt es zurück.",
+        fixMarker: "PDF-Raster",
+        zielSelektor: ".pdf-spalte",
+        ausfuehren: () => rasterSpiel.oeffne({ pdfOrt: "brett" }),
+      },
+      {
+        id: "wr-14-quellkarte",
+        titel: "#14 Fix: Markierung aus dem PDF aufs Whiteboard ziehen",
+        beschreibung: "Blau markierte Stelle im PDF aufs Whiteboard ziehen → Karte mit Seitenzahl; Klick auf die Seitenzahl holt das PDF rechts zurück. Hier schon eine Karte abgelegt; probier es selbst.",
+        fixMarker: "Quellkarte",
+        zielSelektor: ".quell-karte",
+        ausfuehren: () =>
+          rasterSpiel.oeffne({ pdfOrt: "seite", karten: [{ id: 1, text: "Es gilt das Brechungsgesetz n₁ sin α = n₂ sin β.", seite: 14, x: 400, y: 175 }] }),
+      },
+      {
+        id: "wr-15-rechtsklick",
+        titel: "#15 Fix: Rechtsklick aufs Whiteboard → Datei einfügen",
+        beschreibung: "Das Menü ist das bestehende Whiteboard-Menü. „Datei einfügen“ legt das PDF als Raster auf, „Neues Raster“ legt ein leeres an, „Whiteboard verlinken“ = Vorschau auf ein anderes Whiteboard (noch Hinweis).",
+        fixMarker: "Rechtsklick",
+        zielSelektor: ".flaechen-menue",
+        ausfuehren: () => rasterSpiel.oeffne({ pdfOrt: "zu", menue: { links: 360, oben: 260 } }),
+      },
+      {
+        id: "wr-16-verlauf",
+        titel: "#16 Fix: Verlauf nur auf Knopfdruck",
+        beschreibung: "Keine Verlauf-Spalte mehr. Unten auf der Tutor-Leiste öffnet „Verlauf“ die Liste, Esc oder Klick daneben schließt.",
+        fixMarker: "Verlauf-Knopf",
+        zielSelektor: ".verlauf-knopf",
+        ausfuehren: () => rasterSpiel.oeffne(),
+      },
+      {
+        id: "wr-17-frage-chat",
+        titel: "#17 Frage: Wo steht der Tutor-Text beim Lesen?",
+        beschreibung: "A (Empfehlung): direkt am Raster, über das er spricht, Augen bleiben dort. B: als Spalte rechts (dann teilt sie sich den Platz mit dem PDF). Hier ist noch nur die Eingabezeile zu sehen.",
+        zielSelektor: ".spiel-tutor",
+        ausfuehren: () => rasterSpiel.oeffne(),
+      },
+    ],
+  },
   {
     id: "fixes-neu",
     bereich: "neu",

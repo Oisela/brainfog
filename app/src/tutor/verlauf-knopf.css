@@ -1,0 +1,37 @@
+.verlauf-knopf {
+  position: relative;
+}
+
+.verlauf-knopf > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+/* Opens upwards: the button sits on the tutor bar at the bottom. */
+.verlauf-liste {
+  position: absolute;
+  bottom: calc(100% + var(--s1));
+  left: 0;
+  z-index: var(--z-schwebend);
+  min-width: 16rem;
+}
+
+.verlauf-liste > button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.verlauf-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verlauf-wann {
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,223 @@
+/* Whiteboard grids (konzepte/whiteboard-raster.md): frames on the board, places by name. */
+
+.raster {
+  container-type: inline-size;
+  min-width: 0;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.raster-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: color-mix(in srgb, var(--raster-farbe, var(--accent)) 16%, var(--sheet));
+}
+
+.raster[data-farbe="x1"] { --raster-farbe: var(--x1); }
+.raster[data-farbe="x2"] { --raster-farbe: var(--x2); }
+.raster[data-farbe="x3"] { --raster-farbe: var(--x3); }
+.raster[data-farbe="x4"] { --raster-farbe: var(--x4); }
+.raster[data-farbe="x5"] { --raster-farbe: var(--x5); }
+
+.raster-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.raster-knoepfe {
+  display: flex;
+  gap: var(--s1);
+}
+
+.raster-gitter {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+  padding: var(--s2);
+}
+
+/* Narrow screen (laptop): 3 places per row; the app decides, not the tutor. */
+@container (max-width: 44rem) {
+  .raster-gitter {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.raster-feld {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.raster-feld[data-breite="2"] {
+  grid-column: span 2;
+}
+
+.raster-feld[data-breite="zeile"] {
+  grid-column: 1 / -1;
+}
+
+.raster-aktiv {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.raster-feld-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.raster-platz {
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.raster-feld-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.raster-feld-inhalt {
+  padding: var(--s2);
+  font-size: var(--t-s);
+  min-width: 0;
+}
+
+.raster-ganz {
+  padding: var(--s2);
+  min-width: 0;
+}
+
+.raster-symbol {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-xs);
+}
+
+.raster-symbol:hover {
+  background: var(--faint);
+}
+
+/* A passage taken out of a PDF. */
+.quell-karte {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+}
+
+.quell-karte blockquote {
+  margin: 0 0 var(--s1);
+  font-family: var(--serif);
+}
+
+.quell-karte figcaption {
+  font-size: var(--t-xs);
+}
+
+/* The PDF as one piece, beside the board or inside a grid. */
+.pdf-spalte {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.pdf-spalte-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.pdf-spalte-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+
+.pdf-spalte-seiten {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--faint);
+}
+
+.pdf-spalte[data-ort="brett"] .pdf-spalte-seiten {
+  max-height: 60vh;
+}
+
+.pdf-spalte-blatt {
+  position: relative;
+  padding: var(--s6) var(--s8);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--serif);
+  font-size: var(--t-s);
+  line-height: 1.5;
+}
+
+.pdf-spalte-blatt p {
+  margin: 0 0 var(--s2);
+}
+
+.pdf-markiert {
+  background: color-mix(in srgb, var(--x1) 18%, transparent);
+  cursor: grab;
+}
+
+.pdf-spalte-nr {
+  display: block;
+  text-align: center;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.pdf-spalte-fuss {
+  padding: var(--s1) var(--s2);
+  border-top: 1px solid var(--rule);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

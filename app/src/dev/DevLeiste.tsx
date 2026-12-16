@@ -7,6 +7,7 @@ import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { DevFixStatus } from "./DevFixStatus";
 import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
+import { rasterSpiel } from "./spiel/raster-stand";
 import "./dev-leiste.css";
 
 const gehe = (ort: string) =>
@@ -80,6 +81,9 @@ export function DevLeiste() {
       <DevFixStatus />
       <div className="dev-gruppe">
         <h4>Schnellstart</h4>
+        <button type="button" className="varianten-knopf" onClick={() => rasterSpiel.oeffne()}>
+          Skizze: Whiteboard-Raster
+        </button>
         <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
           ★ Admin-A/B-Test
         </button>
