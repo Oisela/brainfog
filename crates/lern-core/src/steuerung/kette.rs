@@ -338,6 +338,7 @@ fn thema_schritte(
     vault: &Vault,
     bild: &Bild,
     thema: Id,
+    schwach: bool,
     alle_karten: &[Karte],
     alle_varianten: &[Variante],
     stand: &BTreeMap<String, karten::KartenStand>,
@@ -346,7 +347,6 @@ fn thema_schritte(
     thema_verbergen: bool,
 ) -> (Vec<KettenSchritt>, KartenKettenStand) {
     let heute = bild.heute;
-    let schwach = bild.schwach(thema);
     let ziel = bild.behaltensrate(thema, schwach);
 
     let mut formeln: Vec<(f64, usize, Karte)> = Vec::new();
@@ -385,6 +385,11 @@ fn thema_schritte(
         .iter()
         .find(|(_, dran)| *dran)
         .map(|(a, _)| AlteAufgabe {
+            titel: if thema_verbergen {
+                thema_ausblenden(&a.titel, &bild.themen[&thema].titel)
+            } else {
+                a.titel.clone()
+            },
             text: aufgabe_text(vault, &a.aufgabe),
             ..a.clone()
         });
@@ -464,12 +469,16 @@ fn leere_gemischte(fach: Id) -> KartenKette {
 }
 
 /// Deterministic priority of a topic: weak topics first, then curriculum order, then ID.
-fn thema_prio(bild: &Bild, thema: Id) -> (bool, usize, Id) {
-    (!bild.schwach(thema), bild.themen[&thema].rang, thema)
+fn thema_prio(bild: &Bild, schwache: &BTreeSet<Id>, thema: Id) -> (bool, usize, Id) {
+    (!schwache.contains(&thema), bild.themen[&thema].rang, thema)
 }
 
 /// Picks 2–4 connected confusable topics deterministically via BFS from the best seed.
-fn waehle_verwechselbare(bild: &Bild, nachbarn: &BTreeMap<Id, BTreeSet<Id>>) -> Vec<Id> {
+fn waehle_verwechselbare(
+    bild: &Bild,
+    schwache: &BTreeSet<Id>,
+    nachbarn: &BTreeMap<Id, BTreeSet<Id>>,
+) -> Vec<Id> {
     let mut besucht: BTreeSet<Id> = BTreeSet::new();
     let mut komponenten: Vec<Vec<Id>> = Vec::new();
     for &start in nachbarn.keys() {
@@ -487,14 +496,14 @@ fn waehle_verwechselbare(bild: &Bild, nachbarn: &BTreeMap<Id, BTreeSet<Id>>) -> 
             }
         }
         if komp.len() >= MIN_GEMISCHTE_THEMEN {
-            komp.sort_by_key(|&t| thema_prio(bild, t));
+            komp.sort_by_key(|&t| thema_prio(bild, schwache, t));
             komponenten.push(komp);
         }
     }
     let Some(beste) = komponenten.into_iter().min_by_key(|k| {
         (
             std::cmp::Reverse(k.len().min(MAX_GEMISCHTE_THEMEN)),
-            thema_prio(bild, k[0]),
+            thema_prio(bild, schwache, k[0]),
         )
     }) else {
         return Vec::new();
@@ -508,7 +517,7 @@ fn waehle_verwechselbare(bild: &Bild, nachbarn: &BTreeMap<Id, BTreeSet<Id>>) -> 
             break;
         }
         let mut naechste: Vec<Id> = nachbarn[&u].iter().copied().collect();
-        naechste.sort_by_key(|&t| thema_prio(bild, t));
+        naechste.sort_by_key(|&t| thema_prio(bild, schwache, t));
         for v in naechste {
             if gesehen.insert(v) {
                 wartend.push_back(v);
@@ -595,6 +604,7 @@ pub fn kette(vault: &Vault, jetzt: DateTime<FixedOffset>, thema: Id) -> Result<K
         vault,
         &bild,
         thema,
+        bild.schwach(thema),
         &alle_karten,
         &alle_varianten,
         &stand,
@@ -632,6 +642,7 @@ pub fn kette_gemischt(
     let alle_varianten = karten::varianten(vault)?;
     let reviews = karten::reviews(vault)?;
 
+    let schwache: BTreeSet<Id> = bild.befunde().iter().map(|b| b.thema).collect();
     let mut kandidaten: BTreeMap<Id, (Vec<KettenSchritt>, KartenKettenStand)> = BTreeMap::new();
     for (&thema, info) in &bild.themen {
         if info.fach != fach_str
@@ -643,6 +654,7 @@ pub fn kette_gemischt(
             vault,
             &bild,
             thema,
+            schwache.contains(&thema),
             &alle_karten,
             &alle_varianten,
             &stand,
@@ -682,10 +694,10 @@ pub fn kette_gemischt(
         }
     }
 
-    // 2. Topics sharing an exam family in this subject.
+    // 2. Topics sharing an exam family in this subject (held-back exams stay out).
     let mut familien: BTreeMap<String, BTreeSet<Id>> = BTreeMap::new();
     for p in &gelesen.pruefungen {
-        if p.fach != Some(fach) {
+        if p.fach != Some(fach) || p.unberuehrt {
             continue;
         }
         for teil in &p.teilaufgaben {
@@ -714,7 +726,7 @@ pub fn kette_gemischt(
         }
     }
 
-    let gewaehlt = waehle_verwechselbare(&bild, &nachbarn);
+    let gewaehlt = waehle_verwechselbare(&bild, &schwache, &nachbarn);
     if gewaehlt.len() < MIN_GEMISCHTE_THEMEN {
         return Ok(leere_gemischte(fach));
     }
@@ -865,7 +877,7 @@ fn zeilen(a: &str, b: Option<&str>) -> String {
     b.map_or_else(|| a.to_string(), |b| format!("{a}\n{b}"))
 }
 
-/// Strips the `"{titel}: "` topic prefix that `karten::vorderseite` prepends to formula prompts.
+/// Strips the `"{titel}: "` topic prefix from formula prompts and imported old-task titles.
 fn thema_ausblenden(text: &str, titel: &str) -> String {
     if titel.is_empty() {
         return text.to_string();
@@ -939,10 +951,11 @@ fn kette_auftrag_modus(
         KettenSchritt::Ansatz { aufgabe } => (
             "den Anfang",
             if gemischt {
+                let aufgabe_titel = thema_ausblenden(&aufgabe.titel, &titel);
                 format!(
                     "Die alte Aufgabe {}. Frag zuerst: „Welche Methode und warum?“ und danach: \
                      „Wie fängst du an?“ Ein Satz reicht, nur Methode und Anfang.",
-                    d("aufgabe", &aufgabe.titel)
+                    d("aufgabe", &aufgabe_titel)
                 )
             } else {
                 format!(

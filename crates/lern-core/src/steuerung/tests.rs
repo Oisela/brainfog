@@ -63,7 +63,7 @@ impl Fix {
         std::fs::write(
             ordner.join(format!("{id}-l.md")),
             format!(
-                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: {titel}\nfach: {}\nthema: {thema}\n{zusatz}---\n\
+                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: {titel:?}\nfach: {}\nthema: {thema}\n{zusatz}---\n\
                  ## Schritt {{#s-a verdeckt_ab=C{schritt}}}\n\n:::frage\nWas?\n:::\n",
                 self.fach
             ),
@@ -1808,6 +1808,44 @@ fn mixed_chain_also_connects_topics_via_shared_exam_family() {
 }
 
 #[test]
+fn mixed_chain_ignores_held_back_exams_for_family_links() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Fadenpendel");
+    let a1 = f.aufgabe("Feder", t1);
+    let a2 = f.aufgabe("Pendel", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    formel(&f, t1);
+    formel(&f, t2);
+
+    // Only a held-back (`unberuehrt: true`) exam shares a family -> must not link topics.
+    let pruefung = Id::new();
+    let ordner = f.pfad.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        ordner.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2026\nfach: {}\n\
+             art: pruefung\ndauer_min: 60\nunberuehrt: true\nteilaufgaben:\n\
+             - nr: '1'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t1}\n\
+             - nr: '2'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t2}\n---\n",
+            f.fach
+        ),
+    )
+    .unwrap();
+
+    let k = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(k.gemischt);
+    assert!(
+        k.themen.is_empty(),
+        "held-back exam must not link topics: {:?}",
+        k.themen
+    );
+    assert!(k.schritte.is_empty());
+}
+
+#[test]
 fn mixed_chain_excludes_unlearned_topics_and_pure_term_cards() {
     let f = fix();
     let t_gelernt = f.thema;
@@ -1867,8 +1905,8 @@ fn mixed_chain_auftrag_hides_topic_name_and_asks_method_and_why() {
     let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
     let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
 
-    let a1 = f.aufgabe("Aufgabe A", t1);
-    let a2 = f.aufgabe("Aufgabe B", t2);
+    let a1 = f.aufgabe("Akkorde: Klausur 2024", t1);
+    let a2 = f.aufgabe("Spiegelformel: Klausur 2025", t2);
     f.versuch("S1", a1, "2026-11-01", "richtig", None);
     f.versuch("S2", a2, "2026-11-01", "richtig", None);
     let fo1 = formel(&f, t1);
@@ -1877,6 +1915,29 @@ fn mixed_chain_auftrag_hides_topic_name_and_asks_method_and_why() {
         .unwrap()
         .id;
     let t = um("2026-11-10");
+
+    // Mixed chain steps strip `"{thema_titel}: "` from old task titles too.
+    let k = kette_gemischt(&f.v, t, f.fach).unwrap();
+    let ansatz_titel: Vec<&str> = k
+        .schritte
+        .iter()
+        .filter_map(|s| match s {
+            KettenSchritt::Ansatz { aufgabe } => Some(aufgabe.titel.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(ansatz_titel.contains(&"Klausur 2024"), "{ansatz_titel:?}");
+    assert!(ansatz_titel.contains(&"Klausur 2025"), "{ansatz_titel:?}");
+    for titel in &ansatz_titel {
+        assert!(
+            !titel.contains("Akkorde"),
+            "leaked topic in step title: {titel}"
+        );
+        assert!(
+            !titel.contains("Spiegelformel"),
+            "leaked topic in step title: {titel}"
+        );
+    }
 
     for (thema, schritt, verdeckter_name) in [
         (t1, fo1.as_str(), "Akkorde"),
