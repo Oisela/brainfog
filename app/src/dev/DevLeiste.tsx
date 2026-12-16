@@ -84,6 +84,9 @@ export function DevLeiste() {
         <h4>Einzel-Boards &amp; Varianten</h4>
         <LektionWahlKnopf />
         <SchrittKnopf />
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/raster-stand").then((m) => m.rasterSpiel.oeffne())}>
+          ▶ Raster-Skizze v4
+        </button>
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e)))}>
           ▶ Kachel-Arten
         </button>

@@ -110,13 +110,14 @@ export function Abfrage({ d }: { d: AbfrageDaten }) {
 }
 
 /**
- * A gap is not typed (Alessio 16. 12.: formulas on the keyboard are hard): written by hand with the pen
- * or said into the microphone. Reading handwritten formulas is not there yet (Beta, maybe a local
- * model), so after "Prüfen" he compares with the solution himself.
+ * A gap works like a quick flashcard first ("Aufdecken" right away, Alessio 16. 12.), with optional
+ * pen (Beta) or voice input for anyone who wants to write or speak before revealing.
  */
 function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
   const [weg, setWeg] = useState<string[]>([]);
   const [spricht, setSpricht] = useState(false);
+  const [aufgedeckt, setAufgedeckt] = useState(false);
+  const [selbst, setSelbst] = useState<"wusste" | "nicht" | null>(null);
   const leinwand = useRef<SVGSVGElement>(null);
   const punkt = (e: React.PointerEvent) => {
     const r = leinwand.current!.getBoundingClientRect();
@@ -125,41 +126,69 @@ function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
   return (
     <Schale
       d={d}
-      bereit={weg.length > 0 || spricht}
-      pruefe={() => ({ stand: "teils", text: `Vergleich selbst: gesucht war $${d.loesungen[0]}$. ${d.warum}` })}>
-      {(gezeigt) => (
-        <div className="abf-luecke">
-          <Markdown text={d.vor} />
-          <svg
-            ref={leinwand}
-            className="abf-stift"
-            aria-label="Hier mit dem Stift schreiben"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              if (gezeigt) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setWeg((w) => [...w, `M ${punkt(e)}`]);
-            }}
-            onPointerMove={(e) => e.buttons && !gezeigt && setWeg((w) => [...w.slice(0, -1), `${w.at(-1)} L ${punkt(e)}`])}>
-            {weg.map((p, i) => (
-              <path key={i} d={p} />
-            ))}
-          </svg>
-          {d.nach && <Markdown text={d.nach} />}
-          {!gezeigt && (
-            <span className="abf-wege">
-              <span className="gedaempft klein">Stift · Beta, die Formel-Erkennung kommt noch</span>
-              <button type="button" onClick={() => setWeg([])}>
-                Löschen
-              </button>
-              <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={() => setSpricht((x) => !x)}>
-                <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : "Sagen"}
-              </button>
-            </span>
-          )}
-          {gezeigt && <Markdown text={`Lösung: $${d.loesungen[0]}$`} />}
-        </div>
-      )}
+      bereit={weg.length > 0 || spricht || aufgedeckt}
+      knopf={aufgedeckt ? "Weiter" : "Aufdecken"}
+      pruefe={() => {
+        setAufgedeckt(true);
+        return {
+          stand: selbst === "wusste" ? "richtig" : selbst === "nicht" ? "falsch" : "teils",
+          text: `Lösung: $${d.loesungen[0]}$. ${d.warum}`,
+        };
+      }}>
+      {(gezeigt) => {
+        const offen = gezeigt || aufgedeckt;
+        return (
+          <div className="abf-luecke">
+            <Markdown text={d.vor} />
+            {offen ? (
+              <b data-ok="">
+                <Markdown text={`$${d.loesungen[0]}$`} />
+              </b>
+            ) : (
+              <svg
+                ref={leinwand}
+                className="abf-stift"
+                aria-label="Optional mit dem Stift schreiben"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setWeg((w) => [...w, `M ${punkt(e)}`]);
+                }}
+                onPointerMove={(e) => e.buttons && setWeg((w) => [...w.slice(0, -1), `${w.at(-1)} L ${punkt(e)}`])}>
+                {weg.map((p, i) => (
+                  <path key={i} d={p} />
+                ))}
+              </svg>
+            )}
+            {d.nach && <Markdown text={d.nach} />}
+            {!offen ? (
+              <span className="abf-wege">
+                <button type="button" className="primaer" onClick={() => setAufgedeckt(true)}>
+                  Aufdecken
+                </button>
+                <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={() => setSpricht((x) => !x)}>
+                  <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : "Sagen"}
+                </button>
+                {weg.length > 0 && (
+                  <button type="button" onClick={() => setWeg([])}>
+                    Löschen
+                  </button>
+                )}
+                <span className="gedaempft klein">wie Karteikarte aufdecken, oder kurz skizzieren (Stift Beta)</span>
+              </span>
+            ) : !gezeigt ? (
+              <span className="abf-wege">
+                <button type="button" aria-pressed={selbst === "wusste"} onClick={() => setSelbst("wusste")}>
+                  Wusste ich ✓
+                </button>
+                <button type="button" aria-pressed={selbst === "nicht"} onClick={() => setSelbst("nicht")}>
+                  Noch nicht ✗
+                </button>
+              </span>
+            ) : null}
+          </div>
+        );
+      }}
     </Schale>
   );
 }
@@ -340,11 +369,23 @@ function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
 
 /**
  * Quick check (16. 12.): jump in, answer, go on. The status bar on top shows where he is and moves on;
- * nothing else to find.
+ * finishing the last item automatically notifies the lesson runner (`brainfog:kurzcheck-fertig`) so
+ * the tutor advances and focuses the next tile.
  */
 function KurzCheck({ d }: { d: Extract<AbfrageDaten, { art: "kurzcheck" }> }) {
   const [n, setN] = useState(0);
   const fertig = n >= d.fragen.length;
+  const weiter = () => {
+    if (fertig) {
+      setN(0);
+      return;
+    }
+    const neu = n + 1;
+    setN(neu);
+    if (neu >= d.fragen.length) {
+      window.dispatchEvent(new CustomEvent("brainfog:kurzcheck-fertig", { detail: { titel: d.titel } }));
+    }
+  };
   return (
     <div className="abf-kurz">
       <div className="abf-status" role="group" aria-label="Kurz-Check">
@@ -354,13 +395,13 @@ function KurzCheck({ d }: { d: Extract<AbfrageDaten, { art: "kurzcheck" }> }) {
           </button>
         ))}
         <span className="abf-status-luft" />
-        <button type="button" className="primaer" onClick={() => setN(fertig ? 0 : n + 1)}>
+        <button type="button" className="primaer" onClick={weiter}>
           {fertig ? "Nochmal" : n + 1 < d.fragen.length ? "Weiter →" : "Fertig"}
         </button>
       </div>
       {fertig ? (
         <Rahmen art="Kurz-Check" titel={d.titel}>
-          <Markdown text={"**Fertig.** Was noch nicht sitzt, kommt morgen zuerst wieder."} />
+          <Markdown text={"**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder."} />
         </Rahmen>
       ) : (
         <Abfrage key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />

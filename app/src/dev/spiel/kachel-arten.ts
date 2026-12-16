@@ -145,6 +145,7 @@ export async function legeRechnung(id: string, x: number, y: number, bsp: Beispi
   const block = neueId();
   await spieleRechnung(id, block, rechnung, zeilen, bsp, neben, sim);
   if (!spielen) await protokolliere({ art: "wb_weiter", brett: id, block });
+  letzteRasterIds = [rechnung];
   return rahmen.y + rahmen.h + 8;
 }
 
@@ -171,18 +172,23 @@ function spieleRechnung(brett: string, block: string, rechnung: string, zeilen: 
  * and the others stretch to it; formula, calculation and text set their own height and keep it.
  * A played tile (`spiel`) gets an empty frame to play in. Returns the y below the raster.
  */
+/** Tile IDs laid by the most recent `legeRaster` / `legeRechnung` call, so step runners can focus any tile. */
+export let letzteRasterIds: string[] = [];
+
 export async function legeRaster(
   id: string,
   x: number,
   y: number,
-  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[]; aufdecken?: boolean },
+  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; spalten: number; kacheln: Kachel[]; aufdecken?: boolean; scharfBis?: number },
 ): Promise<number> {
   const api = tauriBrettApi;
   const p = plaetze(x, y, r.spalten, r.kacheln.map(({ b, h }) => ({ b, h })), LUECKE);
   const wem = r.wer === "tutor" ? "Tutor" : "du";
   await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: `${r.name} · ${wem}`, ...p.rahmen } });
-  // Letters only where there is more than one tile to tell apart; the first is on, the rest wait blurred.
-  const marke = (el: string, i: number) => r.kacheln.length > 1 && aufdecken.setze(el, String.fromCharCode(65 + i), !!r.aufdecken && i > 0);
+  // Letters only where there is more than one tile to tell apart; tiles beyond `scharfBis` stay blurred until reached.
+  const scharfBis = r.scharfBis ?? 1;
+  const marke = (el: string, i: number) => r.kacheln.length > 1 && aufdecken.setze(el, String.fromCharCode(65 + i), !!r.aufdecken && i >= scharfBis);
+  const gelegt: string[] = [];
   for (const [i, { el, spiel, titel }] of r.kacheln.entries()) {
     const z = p.zellen[i];
     if (spiel) {
@@ -190,6 +196,7 @@ export async function legeRaster(
       await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: titel ?? "", x: z.x, y: z.y, b: z.b, h: z.h } });
       spielKacheln.setze(platz, spiel);
       marke(platz, i);
+      gelegt.push(platz);
     }
     if (!el) continue;
     // The author goes with the event, not the element; the sample's own step stays behind.
@@ -199,7 +206,9 @@ export async function legeRaster(
     const element = { ...rein, id: rein.id || neueId(), x: z.x, y: z.y, ...(el.art === "rechnung" ? {} : OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
     await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
     marke(element.id, i);
+    gelegt.push(element.id);
   }
+  letzteRasterIds = gelegt;
   return p.rahmen.y + p.rahmen.h + 8;
 }
 

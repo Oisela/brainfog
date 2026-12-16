@@ -1,12 +1,12 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { ablauf, type Schritt } from "./ablauf";
-import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, PAKET, VAULT } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, letzteRasterIds, PAKET, VAULT } from "./kachel-arten";
 import { VOLLKUGEL } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
-// DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) as real whiteboards, laid
-// step by step as they would grow with the tutor; "◀ n/m ▶" in the dev strip walks through them.
-// All tiles follow the tile standard: one frame, the tile fills its place, the same buttons.
+// DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) as real multi-column
+// whiteboard rasters (not a vertical top-to-bottom list!). Each step uncovers the next tile in its
+// raster and returns its ID so BrettFlaeche zooms smoothly onto it and "Zum Tutor" finds it.
 
 const o = { id: "", wer: "tutor" as const, x: 0, y: 0, b: 0, h: 0 };
 const B = 52;
@@ -14,11 +14,9 @@ const abfrage = (was: AbfrageArt, h = 36): Kachel => ({ spiel: { art: "abfrage",
 const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: B, h });
 const info = (kind: string, titel: string, text: string, h = 24, knopf?: string): Kachel => ({ spiel: { art: "info", kind, titel, text, knopf }, b: B, h });
 
-// The side formula the calculation takes the enclosed charge from (the pointer carries it over).
-
 /**
  * Which way the dev lesson goes (Alessio 16. 12.): every typical course can be played, start, middle
- * and end freely combined. Each step brings one new thing.
+ * and end freely combined. Multi-column rasters side by side, uncovering one tile at a time.
  */
 export const LEKTION_WAHL = {
   anfang: ["Kurz-Check Vorwissen", "Vorhersage zuerst", "Tafel mit Alltagsbeispiel"],
@@ -31,108 +29,219 @@ export const lektionWahl: LektionWahl = { anfang: 0, mitte: 0, ende: 0 };
 export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
   Object.assign(lektionWahl, wahl);
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
-  let y = 2;
-  let nr = 0;
-  // Every raster of the lesson uncovers: letters A, B, C, and what is not on yet waits blurred.
-  const raster = async (name: string, farbe: "blau" | "gelb" | "gruen" | "lila" | "orange" | "rot", kacheln: Kachel[], spalten = 1, wer: "tutor" | "ich" = "tutor", x = 2) => {
-    const unten = await legeRaster(id, x, y, { name: `${++nr} · ${name}`, farbe, wer, spalten, kacheln, aufdecken: true });
-    if (x === 2) y = unten;
-  };
-  const tafel = { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 46 };
-  const simulation = { el: { ...o, art: "applet", ziel: VAULT.applet } as BrettLiegend, b: B, h: 66 };
-  let nebenY = 0;
-  const rechnung: Schritt = {
-    name: "Rechnung (Engine)",
-    lege: async (zuletzt) => {
-      nebenY = y;
-      ++nr;
-      y = await legeRechnung(id, 2, y, VOLLKUGEL, zuletzt);
-    },
-  };
-  const sim: Schritt = { name: "Simulation", lege: () => raster("Simulation: Feld der Vollkugel", "blau", [simulation]) };
+  const tafelKachel: Kachel = { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 66 };
+  const simKachel: Kachel = { el: { ...o, art: "applet", ziel: VAULT.applet } as BrettLiegend, b: B, h: 66 };
+  const tutorZielKachel = info(
+    "Tutor",
+    "Ziel der Lektion",
+    "Heute: warum der Fluss nur von der Ladung **innen** abhängt. Erst Tafel & Simulation nebeneinander im Raster, dann rechnen wir gemeinsam.",
+    48,
+  );
+  const anfangKachel: Kachel[] = [
+    abfrage("kurzcheck", 48),
+    abfrage("vorhersage", 48),
+    info("Tafel", "Luftballon", "Ein geriebener Ballon zieht Haare an, egal wie du ihn drehst. Das Feld hängt nur davon ab, **wie viel Ladung** drin ist. Genau das sagt Gauß.", 48),
+  ];
 
-  const anfang: Schritt[][] = [
-    [{ name: "Kurz-Check Vorwissen", lege: () => raster("Was weißt du schon?", "gelb", [abfrage("kurzcheck", 48)]) }],
-    [{ name: "Vorhersage zuerst", lege: () => raster("Was glaubst du?", "gelb", [abfrage("vorhersage", 46)]) }],
-    [
-      {
-        name: "Tafel mit Alltagsbeispiel",
-        lege: () =>
-          raster("Aus dem Alltag", "blau", [
-            info("Tafel", "Luftballon", "Ein geriebener Ballon zieht Haare an, egal wie du ihn drehst. Das Feld hängt nur davon ab, **wie viel Ladung** drin ist. Genau das sagt Gauß.", 26),
-          ]),
-      },
-    ],
-  ];
-  const tutor: Schritt = {
-    name: "Tutor sagt, worum es geht",
-    lege: () => raster("Tutor", "blau", [info("Tutor", "sagt", "Heute: warum der Fluss nur von der Ladung **innen** abhängt. Erst die Tafel, dann probierst du es selbst aus.", 18)]),
-  };
-  const tafelSchritt: Schritt = { name: "Tafel", lege: () => raster("Tafel: Fluss und Gauß", "blau", [tafel]) };
-  const frage2a: Schritt = {
-    name: "Deine Zwischenfrage 2a",
-    lege: async () => {
-      const merk = y;
-      y = nebenY;
-      await raster("2a · deine Frage", "lila", [info("Frage", "du", "Warum hängt der Fluss nicht vom Radius der Gaußfläche ab?", 18), info("Tutor", "Antwort", "Die Fläche wächst mit $r^2$, das Feld fällt mit $1/r^2$: das Produkt bleibt gleich.", 22)], 1, "ich", 2 + 60);
-      y = merk;
+  // Shared vertical coordinates computed from the real raster heights so nothing ever overlaps.
+  let yHaupt = 2;
+  let yAbschluss = 2;
+  // Width of a 2-column raster (2 * 52 + gap 4 + frame padding 8 = 116) + gap 10 = 126.
+  const X_RECHNUNG = 2 + 2 * B + 22;
+  const X_SEITE = X_RECHNUNG + 62;
+
+  const w = lektionWahl;
+  const einstiegName = ["Kurz-Check Vorwissen", "Vorhersage zuerst", "Alltagsbeispiel"][w.anfang];
+
+  // Row 1 (2-column raster): A = Start query/hook, B = Tutor goal (side by side!).
+  const schrittEinstiegA: Schritt = {
+    name: `Einstieg A: ${einstiegName}`,
+    lege: async (_z, ziel) => {
+      yHaupt = await legeRaster(id, 2, 2, {
+        name: "1 · Einstieg",
+        farbe: "gelb",
+        wer: "tutor",
+        spalten: 2,
+        aufdecken: true,
+        scharfBis: ziel >= 2 ? 2 : 1,
+        kacheln: [anfangKachel[w.anfang], tutorZielKachel],
+      });
+      return letzteRasterIds[0];
     },
   };
-  const mitte: Schritt[][] = [
-    [tafelSchritt, sim, rechnung],
-    [tafelSchritt, rechnung, { ...sim, name: "Simulation zum Nachprüfen" }],
-    [tafelSchritt, sim, rechnung, frage2a],
-    [
-      tafelSchritt,
-      sim,
-      rechnung,
-      { name: "Frage dazu", lege: () => raster("Kannst du es?", "gelb", [abfrage("vorhersage", 46)]) },
-      {
-        name: "Falsch: Frage statt Lösung",
-        lege: () =>
-          raster("Noch nicht", "rot", [info("Korrektur", "Frage zurück", "Du hast $1/r^2$ gewählt. Welche Ladung liegt **innerhalb** von $r$, wenn $r < R$? Schau in Zeile 4 der Rechnung.", 22, "Nochmal versuchen")]),
-      },
-    ],
-  ];
-  const abschluss: Schritt = {
-    name: "Abschluss",
-    lege: () =>
-      raster("Abschluss", "gruen", [info("Abschluss", "Zusammenfassung", "Der Fluss durch eine geschlossene Fläche ist $Q_{ein}/\\varepsilon_0$. Innen in der Vollkugel wächst $E$ linear mit $r$.", 24)]),
+  const schrittEinstiegB: Schritt = {
+    name: "Einstieg B: Tutor nennt das Ziel",
+    lege: async () => letzteRasterIds[1],
   };
-  // What goes into memory (Alessio 16. 12.): by heart onto the sheet, only understood, newly linked, when again.
-  const gehirn: Schritt = {
+
+  // Row 2 (multi-column raster): A = Tafel, B = Simulation (side by side in one 2-col raster),
+  // and C = Rechnung (engine) directly beside them on the same row!
+  const hauptKacheln = w.mitte === 1 ? [tafelKachel] : [tafelKachel, simKachel];
+  const schrittTafel: Schritt = {
+    name: "Hauptteil A: Tafel (Fluss & Gauß)",
+    lege: async (_z, ziel) => {
+      const scharf = w.mitte === 1 ? 1 : ziel >= 4 ? 2 : 1;
+      yAbschluss = await legeRaster(id, 2, yHaupt, {
+        name: "2 · Hauptteil: Vollkugel mit Gauß",
+        farbe: "blau",
+        wer: "tutor",
+        spalten: 2,
+        aufdecken: true,
+        scharfBis: scharf,
+        kacheln: hauptKacheln,
+      });
+      return letzteRasterIds[0];
+    },
+  };
+  const schrittSim: Schritt = {
+    name: "Hauptteil B: Simulation (E konstant)",
+    lege: async () => letzteRasterIds[1] ?? letzteRasterIds[0],
+  };
+  const schrittSimNachher: Schritt = {
+    name: "Simulation zum Nachprüfen",
+    lege: async () => {
+      const unten = await legeRaster(id, X_SEITE, yHaupt, {
+        name: "2b · Simulation",
+        farbe: "blau",
+        wer: "tutor",
+        spalten: 1,
+        kacheln: [simKachel],
+      });
+      yAbschluss = Math.max(yAbschluss, unten);
+      return letzteRasterIds[0];
+    },
+  };
+  const schrittRechnung: Schritt = {
+    name: "Hauptteil C: Rechnung Vollkugel (Mathe-Engine)",
+    lege: async (zuletzt) => {
+      const unten = await legeRechnung(id, X_RECHNUNG, yHaupt, VOLLKUGEL, zuletzt);
+      yAbschluss = Math.max(yAbschluss, unten);
+      return letzteRasterIds[0];
+    },
+  };
+  const schrittFrage2a: Schritt = {
+    name: "Zwischenfrage 2a (rechts daneben)",
+    lege: async () => {
+      const unten = await legeRaster(id, X_SEITE, yHaupt, {
+        name: "2a · deine Zwischenfrage",
+        farbe: "lila",
+        wer: "ich",
+        spalten: 1,
+        kacheln: [
+          info("Frage", "du", "Warum hängt der Fluss nicht vom Radius der Gaußfläche ab?", 20),
+          info("Tutor", "Antwort", "Die Fläche wächst mit $r^2$, das Feld fällt mit $1/r^2$: das Produkt bleibt gleich.", 24),
+        ],
+      });
+      yAbschluss = Math.max(yAbschluss, unten);
+      return letzteRasterIds[0];
+    },
+  };
+  const schrittFalsch: Schritt = {
+    name: "Falsch beantwortet: Gegenfrage statt Lösung",
+    lege: async () => {
+      const unten = await legeRaster(id, X_SEITE, yHaupt, {
+        name: "2b · Noch nicht",
+        farbe: "rot",
+        wer: "tutor",
+        spalten: 1,
+        kacheln: [
+          abfrage("vorhersage", 44),
+          info("Korrektur", "Frage zurück", "Du hast $1/r^2$ gewählt. Welche Ladung liegt **innerhalb** von $r$, wenn $r < R$? Schau in Zeile 4 der Rechnung.", 24, "Nochmal versuchen"),
+        ],
+      });
+      yAbschluss = Math.max(yAbschluss, unten);
+      return letzteRasterIds[1];
+    },
+  };
+
+  const mitte: Schritt[][] = [
+    [schrittTafel, schrittSim, schrittRechnung],
+    [schrittTafel, schrittRechnung, schrittSimNachher],
+    [schrittTafel, schrittSim, schrittRechnung, schrittFrage2a],
+    [schrittTafel, schrittSim, schrittRechnung, schrittFalsch],
+  ];
+
+  // Row 3 (multi-column rasters): Check + Summary side by side, and Brain summary (2×2 grid) beside/below.
+  const abschlussKachel = info(
+    "Abschluss",
+    "Zusammenfassung",
+    "Der Fluss durch eine geschlossene Fläche ist $Q_{ein}/\\varepsilon_0$. Innen in der Vollkugel wächst $E$ linear mit $r$.",
+    40,
+  );
+  const gehirnRaster: Schritt = {
     name: "Gehirn-Abschluss",
-    lege: () =>
-      raster(
-        "Was bleibt im Gehirn",
-        "gruen",
-        [
+    lege: async () => {
+      await legeRaster(id, X_RECHNUNG, yAbschluss, {
+        name: "4 · Was bleibt im Gehirn",
+        farbe: "gruen",
+        wer: "tutor",
+        spalten: 2,
+        kacheln: [
           info("Auswendig", "aufs Merkblatt", "$\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$", 22, "Aufs Merkblatt"),
           info("Verstehen", "nicht auswendig", "Warum $E$ innen linear wächst: Ladung $\\propto r^3$, Fläche $\\propto r^2$. Herleiten können reicht.", 22),
           info("Neu verknüpft", "im Gehirn", "Gauß → Feld der Vollkugel\n\nKugelfläche → Gaußfläche", 22),
           info("Wiederholung", "geplant", "Morgen: 1 Karte (Gauß).\n\nIn 3 Tagen: Vollkugel nachrechnen.", 22),
         ],
-        2,
-      ),
+      });
+      return letzteRasterIds[0];
+    },
   };
   const ende: Schritt[][] = [
-    [{ name: "Feynman", lege: () => raster("In eigenen Worten", "gelb", [abfrage("feynman", 40)]) }, abschluss, gehirn],
-    [{ name: "Kurz-Check: sitzt", lege: () => raster("Kurz-Check", "gelb", [abfrage("kurzcheck", 48)]) }, abschluss, gehirn],
     [
-      { name: "Kurz-Check: sitzt nicht", lege: () => raster("Kurz-Check", "gelb", [abfrage("kurzcheck", 48)]) },
       {
-        name: "Kleinere Schritte",
-        lege: () => raster("Kleiner", "orange", [info("Tutor", "kleinere Schritte", "Das sitzt noch nicht. Wir gehen die Rechnung in kleinen Schritten durch: erst nur die Gaußfläche.", 18), abfrage("reihenfolge", 40)]),
+        name: "Prüfen: Feynman + Zusammenfassung",
+        lege: async () => {
+          await legeRaster(id, 2, yAbschluss, {
+            name: "3 · In eigenen Worten",
+            farbe: "gelb",
+            wer: "tutor",
+            spalten: 2,
+            kacheln: [abfrage("feynman", 40), abschlussKachel],
+          });
+          return letzteRasterIds[0];
+        },
       },
-      gehirn,
+      gehirnRaster,
     ],
-    [gehirn],
+    [
+      {
+        name: "Prüfen: Kurz-Check sitzt",
+        lege: async () => {
+          await legeRaster(id, 2, yAbschluss, {
+            name: "3 · Kurz-Check (sitzt)",
+            farbe: "gelb",
+            wer: "tutor",
+            spalten: 2,
+            kacheln: [abfrage("kurzcheck", 48), abschlussKachel],
+          });
+          return letzteRasterIds[0];
+        },
+      },
+      gehirnRaster,
+    ],
+    [
+      {
+        name: "Prüfen: Kurz-Check sitzt nicht → kleiner",
+        lege: async () => {
+          await legeRaster(id, 2, yAbschluss, {
+            name: "3 · Kleinere Schritte",
+            farbe: "orange",
+            wer: "tutor",
+            spalten: 2,
+            kacheln: [
+              info("Tutor", "kleinere Schritte", "Das sitzt noch nicht. Wir gehen die Rechnung in kleinen Schritten durch: erst nur die Gaußfläche.", 40),
+              abfrage("reihenfolge", 40),
+            ],
+          });
+          return letzteRasterIds[1];
+        },
+      },
+      gehirnRaster,
+    ],
+    [gehirnRaster],
   ];
-  const w = lektionWahl;
-  const schritte = [...anfang[w.anfang], tutor, ...mitte[w.mitte], ...ende[w.ende]];
-  // Going to a step lays steps 1..n anew: numbering and place start over with the first.
-  const erster = schritte[0];
-  schritte[0] = { ...erster, lege: (z, ziel) => ((y = 2), (nr = 0), erster.lege(z, ziel)) };
+
+  const schritte = [schrittEinstiegA, schrittEinstiegB, ...mitte[w.mitte], ...ende[w.ende]];
   await ablauf.starte(id, "Lektion", schritte);
 }
 
@@ -179,32 +288,45 @@ export async function legeUebungBrett() {
           kacheln: [{ el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h }],
         });
         await rand("Rand · Tutor", "blau", [info("Tutor", "Hilfe an", "Schreib links. Hilfe gibt es an der Aufgabe, Stufe für Stufe.", 16)]);
+        return letzteRasterIds[0];
       },
     },
     {
       name: "Hilfestufen",
-      lege: async () =>
-        rand("Hilfe zu Aufgabe 1a", "gelb", [
+      lege: async () => {
+        await rand("Hilfe zu Aufgabe 1a", "gelb", [
           { el: { ...o, art: "ausschnitt", quelle: `${PAKET}/skript.pdf`, seite: 1, bereich: { x: 0.12, y: 0.53, b: 0.76, h: 0.19 }, text: "1 · Skriptum-Stelle" } as BrettLiegend, b: B, h: 28 },
           { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 46 },
           info("Leitfrage", "2 · Hilfe", "Welche Fläche hat überall denselben Abstand zur Mitte?", 18, "Noch ein Hinweis"),
           info("Erster Schritt", "3 · Hilfe", "Nimm eine Kugel vom Radius $r$ als Gaußfläche.", 18),
-        ]),
+        ]);
+        return letzteRasterIds[0];
+      },
     },
     {
       name: "Korrigieren lassen",
-      lege: async () =>
-        rand("Korrektur", "rot", [
+      lege: async () => {
+        await rand("Korrektur", "rot", [
           info("Korrektur", "Zeile 2", "✗ Welche Ladung liegt **innerhalb** deiner Fläche, wenn $r < R$? Nicht die ganze $Q$.", 22, "Schritt zeigen"),
           info("Korrektur", "Zeilen 1, 3", "✓ Gaußfläche und Symmetrie stimmen.", 14),
-        ]),
+        ]);
+        return letzteRasterIds[0];
+      },
     },
-    { name: "Schritt zeigen", lege: async (zuletzt) => void (randY = await legeRechnung(id, randX, randY, { ...VOLLKUGEL, titel: "Aufgabe 1a" }, zuletzt)) },
+    {
+      name: "Schritt zeigen",
+      lege: async (zuletzt) => {
+        randY = await legeRechnung(id, randX, randY, { ...VOLLKUGEL, titel: "Aufgabe 1a" }, zuletzt);
+        return letzteRasterIds[0];
+      },
+    },
     { name: "Teilaufgabe fertig: a ✓ im Blatt-Stand", lege: async () => undefined },
     {
       name: "Abschluss",
-      lege: async () =>
-        rand("Abschluss", "gruen", [info("Abschluss", "Blatt 1", "**Aufgabe 1a: 3 / 4 Punkte.**\n\nHakte: eingeschlossene Ladung innen. Kommt morgen als Lücke wieder.", 26, "Weiter mit 1b")]),
+      lege: async () => {
+        await rand("Abschluss", "gruen", [info("Abschluss", "Blatt 1", "**Aufgabe 1a: 3 / 4 Punkte.**\n\nHakte: eingeschlossene Ladung innen. Kommt morgen als Lücke wieder.", 26, "Weiter mit 1b")]);
+        return letzteRasterIds[0];
+      },
     },
   ];
   await ablauf.starte(id, "Übung", uebung);

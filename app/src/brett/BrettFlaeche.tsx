@@ -242,6 +242,9 @@ export function BrettFlaeche({
     return folgeBlick(kam, kisten(kern), kisten(nurSchritt ? kern : [...kern, ...(blick.gruppe ?? [])]), groesse(), 32, frageOffen());
   };
 
+  // Remember the last tile targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
+  const letztesFahrZiel = useRef<string | null>(null);
+
   // A tap on the slip at the edge (0.8, I1), or on a step in the lesson's bar with its tiles
   // (issue 1173): the view goes there and stays there.
   useEffect(() => {
@@ -254,7 +257,10 @@ export function BrettFlaeche({
     const fahre = (e: Event) => {
       const id = (e as CustomEvent<string | null>).detail;
       folge(true);
-      if (id) return zeige([id], true, kisten, passeKachel);
+      if (id) {
+        letztesFahrZiel.current = id;
+        return zeige([id], true, kisten, passeKachel);
+      }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
         const m = kisten.has(blick.id) ? kisten : gemessen.current;
         return setze((kam) => zumBlickJetzt.current(kam, m, true), true);
@@ -1444,6 +1450,10 @@ export function BrettFlaeche({
           className="brett-zum-tutor"
           onClick={() => {
             folge(true);
+            if (!blick?.id && letztesFahrZiel.current && kisten.has(letztesFahrZiel.current)) {
+              zeige([letztesFahrZiel.current], true, kisten, passeKachel);
+              return;
+            }
             setze((kam) => zumBlick(kam, kisten), true);
           }}
         >

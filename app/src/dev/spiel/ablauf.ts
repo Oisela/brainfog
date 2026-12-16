@@ -1,11 +1,12 @@
 import { tauriBrettApi } from "../../brett/api";
+import { KACHEL_FAHREN } from "../../brett/geometrie";
 
 // DEV: a lesson or exercise board played step by step from the dev strip ("◀ 3/9 ▶"). Each step
 // lays what it adds; going to step n clears the board and lays steps 1..n again, so back works too.
 // `zuletzt` tells a step whether it is the newest, for what only shows while it is fresh (loading veil);
 // `ziel` lets an early step draw a state a later step changes (the sheet's progress).
 
-export type Schritt = { name: string; lege: (zuletzt: boolean, ziel: number) => Promise<void> };
+export type Schritt = { name: string; lege: (zuletzt: boolean, ziel: number) => Promise<string | void> };
 type Lauf = { brett: string; titel: string; schritte: Schritt[]; n: number };
 
 let lauf: Lauf | null = null;
@@ -13,6 +14,23 @@ const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
 };
+
+/** Glides & zooms BrettFlaeche onto the active tile and sets it as the target for "Zum Tutor". */
+export function fahreAufKachel(id: string | null | undefined) {
+  if (!id || typeof document === "undefined") return;
+  const senden = () => document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: id }));
+  window.setTimeout(senden, 180);
+  window.setTimeout(senden, 520);
+}
+
+// When he finishes a Kurz-Check ("Fertig"), advance the running lesson automatically (Alessio 16. 12.).
+if (typeof window !== "undefined") {
+  window.addEventListener("brainfog:kurzcheck-fertig", () => {
+    if (!lauf || lauf.n >= lauf.schritte.length) return;
+    const naechster = lauf.n + 1;
+    window.setTimeout(() => void ablauf.gehe(naechster), 420);
+  });
+}
 
 export const ablauf = {
   abonniere(h: () => void) {
@@ -29,8 +47,13 @@ export const ablauf = {
     const l = lauf;
     const ziel = Math.max(1, Math.min(l.schritte.length, n));
     for (const e of (await tauriBrettApi.lesen(l.brett)).elemente) await tauriBrettApi.anhaengen(l.brett, { art: "brett_weg", wer: "ich", id: e.id });
-    for (let i = 0; i < ziel; i++) await l.schritte[i].lege(i === ziel - 1, ziel);
+    let fokusId: string | undefined;
+    for (let i = 0; i < ziel; i++) {
+      const id = await l.schritte[i].lege(i === ziel - 1, ziel);
+      if (i === ziel - 1 && id) fokusId = id;
+    }
     lauf = { ...l, n: ziel };
     melde();
+    fahreAufKachel(fokusId);
   },
 };

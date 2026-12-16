@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { lektionFenster } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { explorerApi } from "../explorer/api";
+import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { ablauf } from "./spiel/ablauf";
 import { devSeite } from "./spiel/DevSeiten";
 import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
@@ -109,6 +111,7 @@ function messeZiel(selektor?: string): HighlightBox | null {
 
 /** Ensures the dev lesson board is open with the requested variant and jumps to step `n`. */
 async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: number; ende?: number }) {
+  lektionFenster.leere();
   workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
@@ -124,6 +127,7 @@ async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: numbe
 
 /** Ensures the dev exercise board is open and jumps to step `n`. */
 async function uebungSchritt(n: number) {
+  lektionFenster.leere();
   workflowBuehne.setze(null);
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
@@ -151,60 +155,6 @@ async function zeigeErstesPdfInLeiste() {
   pdfLeiste.oeffne();
 }
 
-const LEKTION_DENKEN: DenkZeile[] = [
-  {
-    id: "einordnen",
-    titel: "1. Thema einordnen",
-    text: "Ich habe deine Anfrage eingeordnet: Fach Elektrostatik → Thema „Gaußsches Gesetz & Vollkugel (innen/außen)“.",
-    quelle: "Router → Cortex Elektrostatik",
-  },
-  {
-    id: "vorwissen",
-    titel: "2. Vorwissen aus Cortex prüfen",
-    text: "Ich habe herausgefunden: Punktladung (Coulomb) und Kugelfläche 4πr² solltest du können (sitzt ✓). Homogene Ladungsdichte ρ war zuletzt wackelig.",
-    quelle: "Assembler → Cortex-Wissensstand",
-  },
-  {
-    id: "wiederholen",
-    titel: "3. Fällige Wiederholungen prüfen",
-    text: "Ich habe herausgefunden: 2 Karten sind heute fällig (Fluss-Vorzeichen, ρ = Q/V). Ich baue sie kurz als Aufwärmer am Anfang ein.",
-    quelle: "Assembler → FSRS-Fälligkeiten",
-  },
-  {
-    id: "notation",
-    titel: "4. Notation & Hauptskriptum laden",
-    text: "Ich habe herausgefunden: Deine Notation im Hauptskript T3 ist E(r), Q_ein, φ(r), ε₀ (SI). Quelle: Hauptskript Kap. 3.2, S. 42.",
-    quelle: "Cortex-Steckbrief → Hauptskript (Prio 1)",
-  },
-  {
-    id: "plan",
-    titel: "5. Ablauf-Plan steht",
-    text: "Alles beisammen (~10 min). Ich starte jetzt das Whiteboard und decke Schritt für Schritt (A, B, C) auf.",
-    quelle: "Lehrplan bereit",
-  },
-];
-
-const UEBUNG_DENKEN: DenkZeile[] = [
-  {
-    id: "blatt",
-    titel: "1. Übungsblatt & Aufgaben erkennen",
-    text: "Ich habe Blatt 1 erkannt (3 Aufgaben: 1 Vollkugel/Kugelschale, 2 Kondensator, 3 Ring) und deine Antwort gelesen: „innen Q_ein ist unklar“.",
-    quelle: "Übungsblatt 1 (A4-Seiten)",
-  },
-  {
-    id: "luecken",
-    titel: "2. Cortex & Lücken abgleichen",
-    text: "Ich habe herausgefunden: Außenfeld & Gauß-Ansatz sitzen. Nur „eingeschlossene Ladung innen“ hakte letzte Woche → genau dafür lege ich 4 kurze Theorie-Kacheln links neben das Blatt.",
-    quelle: "Assembler → Cortex Elektrostatik",
-  },
-  {
-    id: "notation",
-    titel: "3. Notation & Whiteboard-Layout aufbauen",
-    text: "Ich habe herausgefunden: Deine Notation ist E, Q_ein, ε₀. Layout bereit: links Lektion/Theorie, Mitte A4-Blatt + liniertes Lösungsblatt, rechts Tutor-Rand.",
-    quelle: "4-Bereiche-Whiteboard bereit",
-  },
-];
-
 const PRUEFUNG_DENKEN: DenkZeile[] = [
   {
     id: "klausur",
@@ -230,170 +180,74 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-1-lektion",
     bereich: "workflow",
     titel: "1 · Lektion & Frage (A → B)",
-    kurz: "18 Schritte: Input → Tutor denkt (2.1–2.5) → Whiteboard → 4 Enden + Gehirn",
+    kurz: "11 Schritte: Echter Dialog / Tutor-Frage → Tutor denkt am Tutor → Mehrspaltiges Raster → Enden + Gehirn",
     stufen: [
       {
-        id: "wf1-1-1-input-wahl",
-        phase: "Phase 1 · A: Start & Input wählen",
-        titel: "1.1 Start: Welcher Input? (PDF vs. Frage vs. Thema)",
-        beschreibung: "Egal ob Startkarte, Chat, Dateien oder Cortex: zuerst entscheidest du, ob du aus einem PDF/Kapitel lernst, einfach eine Frage stellst oder ein Cortex-Thema nimmst.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Input", kurz: "Start-Auswahl: PDF/Kapitel, einfache Frage oder Cortex-Thema." },
+        id: "wf1-1-1-dialog",
+        phase: "Phase 1 · A: Echter Einstieg",
+        titel: "1.1 Echter Dialog: „Lektion erstellen“ (Skript & Kapitel wählen)",
+        beschreibung: "Öffnet den echten Lektion-erstellen-Dialog der App — kein nachgebautes Fake-Fenster. Alle Einstiege (Startkarte, Dateien, Home, Cortex) führen hierher.",
+        zielSelektor: ".lektion-fenster",
+        denken: {
+          phase: "Phase 1 · Lektion erstellen",
+          kurz: "Echter App-Dialog: Quellen & Kapitel auswählen, dann „Los“.",
+          dahinter: "Aus Dateien bleibt die App ruhig in Dateien, bis die Lektion bereit ist.",
+        },
         ausfuehren: () => {
+          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          pdfLeiste.schliesse();
-          workflowBuehne.setze({
-            art: "lektion-input",
-            modus: "wahl",
-            einstieg: "Einstiegsweg-Invarianz: Startkarte, Dateien, Home, Cortex und Chat landen alle genau hier.",
-          });
+          lektionFenster.oeffne({});
         },
       },
       {
-        id: "wf1-1-2a-pdf-kapitel",
-        phase: "Phase 1 · A: Start & Input wählen",
-        titel: "1.2a Abzweig PDF → Kapitel im Skript anhaken",
-        beschreibung: "Wählst du ein PDF, klappt die Kapitel-Liste auf und du hakst gezielt an, welche Kapitel drankommen.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · PDF-Kapitel", kurz: "Kapitel-Auswahl aus dem Hauptskriptum." },
+        id: "wf1-1-2-frage",
+        phase: "Phase 1 · A: Echter Einstieg",
+        titel: "1.2 Alternative: Einfach den Tutor direkt fragen (kein Dialog)",
+        beschreibung: "Bei einer einfachen Frage gibt es keinen Dialog: du fragst einfach im Tutor-Feld unten. Bei etwas Kleinem erklärt er sofort — nur bei etwas Größerem fragt er kurz nach Tiefe.",
+        zielSelektor: ".hans-unten",
+        denken: {
+          phase: "Phase 1 · Direkt fragen",
+          kurz: "Einfach unten fragen: bei kleinen Fragen sofort Erklärung, bei großen kurze Rückfrage nach Tiefe.",
+        },
         ausfuehren: () => {
+          lektionFenster.leere();
+          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          workflowBuehne.setze({ art: "lektion-input", modus: "pdf" });
+          fokussiereTutorFeld({ hinweis: "Warum wächst E innen in einer Vollkugel linear mit r?" });
         },
       },
       {
-        id: "wf1-1-2b-einfache-frage",
-        phase: "Phase 1 · A: Start & Input wählen",
-        titel: "1.2b Abzweig Einfache Frage (ohne PDF)",
-        beschreibung: "Hast du nur eine schnelle Frage, tippst oder sprichst du sie direkt — ohne Kapitel-Menü.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Einfache Frage", kurz: "Direkte Frage ohne Kapitel-Dialog." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({ art: "lektion-input", modus: "frage" });
+        id: "wf1-2-1-denken",
+        phase: "Phase 2 · Tutor denkt (direkt am Tutor)",
+        titel: "2.1 Live am Tutor: Einordnen → Vorwissen → Wiederholung → Notation",
+        beschreibung: "Während der Tutor vorbereitet, erscheint direkt über dem Tutor-Fenster, was er im Cortex gefunden hat (später jederzeit über ⓘ aufklappbar).",
+        zielSelektor: ".dev-denk-balken",
+        denken: {
+          phase: "Phase 2 · Tutor denkt (Cortex & Assembler)",
+          kurz: "Ich habe dein Thema eingeordnet, Vorwissen & fällige Karten geprüft und deine Notation geladen.",
+          defaultOffen: true,
+          vorwissen: "Ich habe herausgefunden: Punktladung & Kugelfläche 4πr² solltest du können (sitzt ✓). Ladungsdichte ρ war wackelig.",
+          wiederholen: "Ich habe herausgefunden: 2 Karten sind fällig (Fluss-Vorzeichen, ρ = Q/V) → baue ich als Kurz-Check ein.",
+          notation: "Ich habe herausgefunden: Deine Notation im Hauptskript T3 ist E(r), Q_ein, φ(r), ε₀ (S. 42).",
+          quellen: "Hauptskript Elektrostatik Kap. 3.2 (S. 42) + Übungsblatt 1.",
+          dahinter: "Code liest Cortex-Steckbrief & FSRS-Fälligkeiten; Tutor wählt nur die sinnvollen Kacheln (nicht starr immer dieselben 3).",
         },
-      },
-      {
-        id: "wf1-1-3-tiefe",
-        phase: "Phase 1 · A: Start & Input wählen",
-        titel: "1.3 Rückfrage: Wie genau erklärt? (Knapp / Normal / Tief)",
-        beschreibung: "Kurze optionale Rückfrage, wie ausführlich die Lektion werden soll.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Tiefe", kurz: "Wähle Knapp, Normal oder Tief mit Herleitung." },
         ausfuehren: () => {
+          lektionFenster.leere();
+          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          workflowBuehne.setze({ art: "lektion-input", modus: "tiefe" });
-        },
-      },
-      {
-        id: "wf1-2-1-einordnen",
-        phase: "Phase 2 · Tutor denkt (Assembler & Cortex)",
-        titel: "2.1 Einordnen (Fach & Thema erkennen)",
-        beschreibung: "Während der Tutor vorbereitet, siehst du live Schritt 1: Er ordnet Frage/Kapitel in den richtigen Cortex ein.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Einordnen", kurz: "Thema in Cortex Elektrostatik eingeordnet." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet vor … (Schritt 1/5)",
-            untertitel: "Du siehst jeden Denkschritt live — später im Produkt auch jederzeit über den ⓘ-Knopf abrufbar.",
-            bis: 1,
-            schritte: LEKTION_DENKEN,
-          });
-        },
-      },
-      {
-        id: "wf1-2-2-vorwissen",
-        phase: "Phase 2 · Tutor denkt (Assembler & Cortex)",
-        titel: "2.2 Vorwissen: „Ich habe herausgefunden, dass du … kennst“",
-        beschreibung: "Der Assembler fragt den Cortex ab, was du bereits kannst und was wackelig war.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Vorwissen", kurz: "Punktladung & Kugelfläche sitzen, ρ war wackelig." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet vor … (Schritt 2/5)",
-            untertitel: "Assembler liest deinen Wissensstand aus dem Cortex.",
-            bis: 2,
-            schritte: LEKTION_DENKEN,
-          });
-        },
-      },
-      {
-        id: "wf1-2-3-wiederholen",
-        phase: "Phase 2 · Tutor denkt (Assembler & Cortex)",
-        titel: "2.3 Fällige Wiederholungen: „… solltest du wiederholen“",
-        beschreibung: "Fällige Karten zum Thema werden automatisch erkannt und kurz am Anfang eingeplant.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Wiederholungen", kurz: "2 fällige Karten zum Aufwärmen eingeplant." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet vor … (Schritt 3/5)",
-            untertitel: "FSRS-Fälligkeiten für dieses Thema werden geprüft.",
-            bis: 3,
-            schritte: LEKTION_DENKEN,
-          });
-        },
-      },
-      {
-        id: "wf1-2-4-notation",
-        phase: "Phase 2 · Tutor denkt (Assembler & Cortex)",
-        titel: "2.4 Notation & Hauptskript: „Das ist deine Notation“",
-        beschreibung: "Der Tutor holt die verbindliche Prio-1-Notation aus deinem Hauptskriptum (E, Q_ein, φ, ε₀).",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Notation", kurz: "Notation 1:1 aus Hauptskript T3 S. 42 geladen." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Tutor bereitet vor … (Schritt 4/5)",
-            untertitel: "Notation & Skript-Stelle aus dem Cortex-Steckbrief geladen.",
-            bis: 4,
-            schritte: LEKTION_DENKEN,
-          });
-        },
-      },
-      {
-        id: "wf1-2-5-plan",
-        phase: "Phase 2 · Tutor denkt (Assembler & Cortex)",
-        titel: "2.5 Lernplan steht → Whiteboard öffnen",
-        beschreibung: "Alle 5 Denkschritte abgehakt, der klare 5-Schritte-Plan steht. Ab dem nächsten Schritt öffnet das Whiteboard.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Plan steht", kurz: "Plan bereit → nächster Schritt öffnet das Whiteboard." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Vorbereitung fertig (5/5)",
-            untertitel: "Klick auf „Weiter →“ öffnet das Whiteboard; diese Infos bleiben unten im ⓘ-Knopf abrufbar.",
-            bis: 5,
-            schritte: LEKTION_DENKEN,
-            plan: [
-              "Kurz-Check Vorwissen (die 2 fälligen Punkte)",
-              "Anschauung: Tafel & Simulation (E konstant auf Kugel)",
-              "Herleitung: Rechnung Vollkugel-ABC (Mathe-Engine + Zeiger)",
-              "Prüfen: Feynman / Kurz-Check + Varianten",
-              "Gehirn-Abschluss: Auswendig vs. Verstehen + Wiederholung",
-            ],
-          });
         },
       },
       {
         id: "wf1-3-1-anfang",
-        phase: "Phase 3 · Anfang auf dem Whiteboard",
-        titel: "3.1 Anfang-Varianten: Kurz-Check / Vorhersage / Alltag",
-        beschreibung: "Das Whiteboard öffnet mit genau 1 Kachel. Unten im Balken kannst du alle 3 Anfangs-Varianten direkt umschalten.",
+        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten nebeneinander)",
+        titel: "3.1 Raster 1A: Kurz-Check (Lücke als Flashcard + Auto-Weiter)",
+        beschreibung: "Echtes 2-Spalten-Raster (A links, B verschwommen rechts). Lücke lässt sich wie eine Karteikarte direkt aufdecken; nach „Fertig“ im Kurz-Check geht es automatisch weiter zu B!",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase 3 · Anfang",
-          kurz: "Erster Schritt auf dem Whiteboard. Schalte unten zwischen allen 3 Anfangs-Varianten um.",
-          vorwissen: "Punktladung & Kugelfläche sitzen; ρ war wackelig.",
-          wiederholen: "2 Karten (Fluss-Vorzeichen, ρ) im Kurz-Check eingebaut.",
-          notation: "E(r), Q_ein, φ(r), ε₀ (Hauptskript S. 42).",
+          phase: "Phase 3 · Raster 1 (A · Einstieg)",
+          kurz: "Kamera zoomt auf Kachel A. Klick im Kurz-Check bis „Fertig“ → springt automatisch weiter zu B!",
+          vorwissen: "Tutor wählt nur sinnvolle Abfrage-Arten (nicht immer dieselben 3).",
           aktionen: [
             { label: "Anfang 1: Kurz-Check", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
             { label: "Anfang 2: Vorhersage", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
@@ -406,14 +260,13 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-3-2-ziel",
-        phase: "Phase 3 · Anfang auf dem Whiteboard",
-        titel: "3.2 Tutor nennt das Ziel (1 Satz, dann Kacheln)",
-        beschreibung: "Kurze Orientierung vom Tutor: was heute geklärt wird und in welcher Reihenfolge.",
+        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten nebeneinander)",
+        titel: "3.2 Raster 1B: Tutor nennt das Ziel (Kamera fährt nach rechts)",
+        beschreibung: "Kachel B rechts neben dem Kurz-Check deckt sich auf; die Kamera gleitet hin (und „Zum Tutor“ oben findet sie immer wieder).",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase 3 · Ziel",
-          kurz: "Tutor nennt erst in 1–2 Sätzen das Ziel, bevor die nächste Kachel kommt.",
-          dahinter: "Kacheln tragen Buchstaben A, B, C und bleiben verschwommen, bis sie dran sind.",
+          phase: "Phase 3 · Raster 1 (B · Ziel)",
+          kurz: "Kachel B im selben Raster aufgedeckt; „Zum Tutor“ zoomt immer exakt auf die aktive Kachel.",
         },
         ausfuehren: () => {
           void lektionSchritt(2, { anfang: 0, mitte: 0, ende: 0 });
@@ -421,13 +274,13 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-1-tafel",
-        phase: "Phase 4 · Mitte (Aufdecken A, B, C)",
-        titel: "4.1 Tafel: Fluss und Gauß",
-        beschreibung: "Nur die neue Tafel-Kachel deckt sich auf — kein Überladen.",
+        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
+        titel: "4.1 Raster 2A: Tafel (Fluss & Gauß) — B noch verschwommen",
+        beschreibung: "Raster 2 legt Tafel (A) und Simulation (B) nebeneinander; nur A ist scharf, die Kamera zoomt auf A.",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase 4 · Tafel",
-          kurz: "Pro Schritt genau eine neue Sache; der Rest bleibt ruhig.",
+          phase: "Phase 4 · Raster 2 (A · Tafel)",
+          kurz: "Tafel links aufgedeckt, Simulation rechts wartet noch verschwommen.",
           quellen: "Hauptskript Elektrostatik Kap. 3.2 (S. 42).",
         },
         ausfuehren: () => {
@@ -436,14 +289,13 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-2-simulation",
-        phase: "Phase 4 · Mitte (Aufdecken A, B, C)",
-        titel: "4.2 Simulation: E auf der Gaußkugel konstant",
-        beschreibung: "Die Simulation (mit „Zurück auf Anfang“ oben rechts) zeigt anschaulich, warum E vor das Integral darf.",
+        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
+        titel: "4.2 Raster 2B: Simulation rechts neben der Tafel",
+        beschreibung: "Kachel B (Simulation mit „Zurück auf Anfang“) deckt sich rechts neben der Tafel auf; Kamera fährt hinüber.",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase 4 · Simulation",
-          kurz: "Tutor-Pfeil zeigt direkt in der Simulation, warum |E| konstant ist.",
-          dahinter: "Simulation hat immer oben rechts „Zurück auf Anfang“.",
+          phase: "Phase 4 · Raster 2 (B · Simulation)",
+          kurz: "Waagerecht im Raster weiter: Simulation neben der Tafel aufgedeckt.",
         },
         ausfuehren: () => {
           void lektionSchritt(4, { anfang: 0, mitte: 0, ende: 0 });
@@ -451,62 +303,50 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-3-rechnung",
-        phase: "Phase 4 · Mitte (Aufdecken A, B, C)",
-        titel: "4.3 Rechnung Vollkugel-ABC (echte Mathe-Engine + Zeiger)",
-        beschreibung: "Nebenformeln + Rechnung in einer Einheit: Gauß nennen → Nebenformel nennen → Geist-Zeiger zieht sie rein → umformen → Ergebnis deuten.",
+        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
+        titel: "4.3 Spalte C: Rechnung Vollkugel-ABC (echte Engine + Zeiger)",
+        beschreibung: "Rechts neben der Simulation auf derselben Höhe erscheint die echte Rechnungs-Kachel mit Nebenformeln & Geist-Zeiger; Kamera fährt rüber.",
         zielSelektor: ".brett-rechnung",
         denken: {
-          phase: "Phase 4 · Herleitung",
-          kurz: "Echte Mathe-Engine: Gleichzeichen untereinander, Zeiger trägt Nebenformel, Ergebnis doppelt unterstrichen.",
+          phase: "Phase 4 · Raster 2 (C · Rechnung)",
+          kurz: "Echte Mathe-Engine rechts auf derselben Höhe: Gleichzeichen untereinander, Zeiger zieht Nebenformel rein.",
           notation: "Q_ein = Q · (r³/R³), A = 4πr².",
-          dahinter: "Nur der neueste Schritt spricht/spielt (keine Sprachschleife).",
         },
         ausfuehren: () => {
           void lektionSchritt(5, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "wf1-4-4-zwischenfrage",
-        phase: "Phase 4 · Mitte (Aufdecken A, B, C)",
-        titel: "4.4 Abzweig: Deine Zwischenfrage (2a nebenan)",
-        beschreibung: "Du stellst mittendrin eine eigene Frage → landet als eigenes Seiten-Raster 2a rechts neben der Rechnung, damit der rote Faden sauber bleibt.",
+        id: "wf1-4-4-varianten",
+        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
+        titel: "4.4 Seiten-Raster rechts: Zwischenfrage (2a) oder Falsch-Abzweig",
+        beschreibung: "Zwischenfragen oder Fehler-Rückfragen landen rechts daneben, ohne das Haupt-Raster zu zerreißen.",
         zielSelektor: ".brett",
         denken: {
-          phase: "Phase 4 · Zwischenfrage 2a",
-          kurz: "Zwischenfrage im Seiten-Raster 2a beantwortet — Hauptstrang bleibt unberührt.",
+          phase: "Phase 4 · Seiten-Abzweig",
+          kurz: "Schalte zwischen deiner Zwischenfrage (2a) und „Falsch geantwortet → Gegenfrage“ um.",
+          aktionen: [
+            { label: "Deine Zwischenfrage (2a)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
+            { label: "Falsch: Frage statt Lösung", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 3, ende: 0 }) },
+          ],
         },
         ausfuehren: () => {
           void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 });
         },
       },
       {
-        id: "wf1-4-5-falsch",
-        phase: "Phase 4 · Mitte (Aufdecken A, B, C)",
-        titel: "4.5 Schlechter Fall: Falsch geantwortet → Gegenfrage",
-        beschreibung: "Du tippst/sagst „1/r²“ für innen → Tutor verrät die Lösung NICHT, sondern legt eine rote Rückfrage mit Verweis auf Zeile 4.",
-        zielSelektor: ".brett",
-        denken: {
-          phase: "Phase 4 · Fehler-Abzweig",
-          kurz: "Verwechsler erkannt (Außenfeld auf Innenfeld übertragen) → Gegenfrage statt Lösung.",
-          dahinter: "Fehler geht automatisch als Beleg ins Protokoll.",
-        },
-        ausfuehren: () => {
-          void lektionSchritt(7, { anfang: 0, mitte: 3, ende: 0 });
-        },
-      },
-      {
         id: "wf1-5-1-ende-varianten",
-        phase: "Phase 5 · B: Enden testen & Gehirn-Abschluss",
-        titel: "5.1 Prüfen & alle 4 Enden durchspielen (Rücksprung)",
-        beschreibung: "Spiele Feynman, „Kurz-Check sitzt“, „Kurz-Check sitzt nicht (kleinere Schritte)“ oder direkt den Abschluss durch — jederzeit hin- und herspringbar.",
+        phase: "Phase 5 · Raster 3 & 4: Enden testen & Gehirn (B)",
+        titel: "5.1 Raster 3: Alle 4 Enden durchspielen (mit Rücksprung)",
+        beschreibung: "Spiele Feynman, „Kurz-Check sitzt“, „Sitzt nicht → kleiner“ oder direkt den Abschluss nebeneinander im 2-Spalten-Raster durch.",
         zielSelektor: ".brett",
         denken: {
           phase: "Phase 5 · Enden & Rücksprung",
-          kurz: "Klick zwischen den Enden hin und her, um jedes Szenario durchzuspielen.",
+          kurz: "Klick zwischen den 4 Enden hin und her, um jedes Szenario zu prüfen.",
           aktionen: [
             { label: "Ende 1: Feynman", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
             { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 1 }) },
-            { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 2 }) },
+            { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 2 }) },
             { label: "Ende 4: Direkt Gehirn", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 3 }) },
           ],
         },
@@ -516,18 +356,17 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-5-2-gehirn",
-        phase: "Phase 5 · B: Enden testen & Gehirn-Abschluss",
-        titel: "5.2 Abschluss & Gehirn (Auswendig · Verstehen · Verknüpft · Wann wieder)",
-        beschreibung: "Am Ende stehen die 4 klaren Abschluss-Kacheln: was aufs Merkblatt kommt, was man nur herleiten muss, neue Verknüpfungen im Gehirn und der nächste Termin.",
+        phase: "Phase 5 · Raster 3 & 4: Enden testen & Gehirn (B)",
+        titel: "5.2 Raster 4 (2×2): Abschluss & Gehirn",
+        beschreibung: "Auswendig (Merkblatt), Verstehen, Neu verknüpft und Wiederholung als 2×2-Raster rechts neben dem Abschluss.",
         zielSelektor: ".brett",
         denken: {
           phase: "Phase 5 · Gehirn-Abschluss (B)",
           kurz: "1 Formel fürs Merkblatt, 2 neue Verknüpfungen, Wiederholung für morgen & in 3 Tagen geplant.",
           wiederholen: "Morgen: 1 Karte (Gauß). In 3 Tagen: Vollkugel nachrechnen.",
-          dahinter: "Belege & FSRS-Termine werden automatisch im Cortex gespeichert.",
         },
         ausfuehren: () => {
-          void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 });
+          void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
     ],
@@ -536,79 +375,53 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
     id: "wf-2-uebung",
     bereich: "workflow",
     titel: "2 · Übung & Blatt (A → B)",
-    kurz: "9 Schritte: Modus → Aufgabe lesen → Tutor denkt → 4-Bereiche-Board → Abschluss",
+    kurz: "7 Schritte: Echter Dialog „Übung starten“ → Tutor denkt → 4-Bereiche-Board → Abschluss",
     stufen: [
       {
-        id: "wf2-1-1-wahl",
-        phase: "Phase 1 · A: Übung starten",
-        titel: "1.1 Blatt gewählt: „Erst Theorie“ vs. „Gleich rechnen“",
-        beschreibung: "Egal ob von Startkarte, Dateien-Rechtsklick, Wochenplan oder Probeprüfung („Aufgabe N zerlegen“): zuerst wählst du den Modus.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Übungs-Modus", kurz: "Erst Theorie oder gleich rechnen wählen." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          pdfLeiste.schliesse();
-          workflowBuehne.setze({ art: "uebung-start", modus: "wahl" });
+        id: "wf2-1-1-dialog",
+        phase: "Phase 1 · A: Echter Einstieg",
+        titel: "1.1 Echter Dialog: „Übung starten“ (Blatt, Aufgaben, Theorie)",
+        beschreibung: "Öffnet den echten „Übung starten“-Dialog der App (Blatt wählen, Aufgaben, „Direkt zur Aufgabe“ vs. „Erst kurz die Theorie dazu“, Wer rechnet).",
+        zielSelektor: ".lektion-fenster",
+        denken: {
+          phase: "Phase 1 · Übung starten",
+          kurz: "Echter App-Dialog — bei „Erst kurz die Theorie dazu“ gibt es kein trockenes MC vorab.",
         },
-      },
-      {
-        id: "wf2-1-2-aufgabe-lesen",
-        phase: "Phase 1 · A: Übung starten",
-        titel: "1.2 Bei „Erst Theorie“: erst Aufgabe lesen (kein MC-Messen!)",
-        beschreibung: "Kein trockenes MC vor Übungen! Du liest kurz Aufgabe 1 und sagst/tippst in einem Satz, was schon klappt und was unklar ist.",
-        aufBuehne: true,
-        denken: { phase: "Phase 1 · Aufgabe lesen", kurz: "Frei sagen/tippen, was an Aufgabe 1 unklar ist." },
         ausfuehren: () => {
+          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          workflowBuehne.setze({ art: "uebung-start", modus: "erst-aufgabe" });
+          lektionFenster.oeffne({ uebung: true, theorie: true });
         },
       },
       {
         id: "wf2-2-1-denken",
-        phase: "Phase 2 · Tutor denkt (Blatt & Cortex)",
-        titel: "2.1 Blatt erkennen & Lücken mit Cortex abgleichen",
-        beschreibung: "Der Tutor gleicht deine Aussage („Q_ein innen unklar“) mit dem Cortex ab und wählt nur die fehlenden Theorie-Kacheln.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Cortex-Abgleich", kurz: "Nur fehlende Theorie-Kacheln fürs linke Raster ausgewählt." },
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Übung wird vorbereitet … (2/3)",
-            untertitel: "Du siehst, warum genau diese Theorie-Kacheln links neben das Blatt kommen.",
-            bis: 2,
-            schritte: UEBUNG_DENKEN,
-          });
+        phase: "Phase 2 · Tutor denkt (direkt am Tutor)",
+        titel: "2.1 Live am Tutor: Blatt erkannt, Cortex-Lücken & Theorie-Auswahl",
+        beschreibung: "Direkt über dem Tutor-Fenster siehst du, welche Aufgaben erkannt wurden und warum genau diese Theorie-Kacheln links neben das Blatt gelegt werden.",
+        zielSelektor: ".dev-denk-balken",
+        denken: {
+          phase: "Phase 2 · Übung vorbereitet",
+          kurz: "Blatt 1 (3 Aufgaben) erkannt; nur fehlende Theorie zu Q_ein innen fürs linke Raster geladen.",
+          defaultOffen: true,
+          vorwissen: "Außenfeld & Gauß-Ansatz sitzen ✓; eingeschlossene Ladung innen hakte letzte Woche.",
+          notation: "Notation 1:1 aus Hauptskript Elektrostatik: E, Q_ein, ε₀.",
+          quellen: "Blatt 1 (A4-Seiten) + Hauptskript Kap. 3.2.",
         },
-      },
-      {
-        id: "wf2-2-2-layout-bereit",
-        phase: "Phase 2 · Tutor denkt (Blatt & Cortex)",
-        titel: "2.2 Notation geladen & 4-Bereiche-Whiteboard bereit",
-        beschreibung: "Alle 3 Vorbereitungs-Schritte grün — das Whiteboard mit Theorie links, A4-Blatt, Lösungsblatt und Tutor-Rand öffnet.",
-        aufBuehne: true,
-        denken: { phase: "Phase 2 · Bereit", kurz: "4-Bereiche-Whiteboard bereit." },
         ausfuehren: () => {
+          lektionFenster.leere();
+          workflowBuehne.setze(null);
           geheZuOrt("Tutor");
-          workflowBuehne.setze({
-            art: "tutor-denkt",
-            titel: "Übung bereit (3/3)",
-            untertitel: "Weiter → öffnet das 4-Bereiche-Whiteboard.",
-            bis: 3,
-            schritte: UEBUNG_DENKEN,
-          });
         },
       },
       {
         id: "wf2-3-1-board",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
         titel: "3.1 4-Bereiche-Board: Theorie · A4-Blatt · Lösungsblatt · Rand",
-        beschreibung: "Oben kompakt „Blatt-Stand“, darunter bündig ohne Überlappung: links Theorie-Raster, Mitte A4-Übungsblatt + Lösungsblatt, rechts Tutor-Rand.",
+        beschreibung: "Saubere Grenzen ohne Überlappung: oben schlanker Blatt-Stand, darunter links Theorie-Raster, Mitte A4-Blatt + Lösungsblatt, rechts Tutor-Rand.",
         zielSelektor: ".brett",
         denken: {
           phase: "Phase 3 · Rechnen",
           kurz: "Theorie liegt links neben dem Blatt; Korrigieren/Lösung erst nach eigenem Versuch aktiv.",
-          notation: "Notation 1:1 aus Hauptskript Elektrostatik.",
         },
         ausfuehren: () => {
           void uebungSchritt(1);
@@ -618,7 +431,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         id: "wf2-3-2-hilfe",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
         titel: "3.2 Gestufte Hilfe (Skript-Stelle → Leitfrage → erster Schritt)",
-        beschreibung: "Steckst du fest, liefert der Tutor-Rand erst die Skript-Stelle, dann eine Leitfrage, dann den ersten Schritt — nie sofort die Lösung.",
+        beschreibung: "Steckst du fest, liefert der Tutor-Rand erst die Skript-Stelle, dann eine Leitfrage, dann den ersten Schritt — Kamera zoomt direkt hin.",
         zielSelektor: ".brett",
         denken: {
           phase: "Phase 3 · Hilfestufen",

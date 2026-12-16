@@ -30,7 +30,7 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
     host.remove();
   });
 
-  it("exposes all 6 A→B workflows with fine-grained steps (18 for Lektion, 9 for Übung, 6 for Probeprüfung)", () => {
+  it("exposes all 6 A→B workflows with realistic starts and multi-column raster steps", () => {
     expect(STANDARD_PFADE.map((p) => p.id)).toEqual([
       "wf-1-lektion",
       "wf-2-uebung",
@@ -40,8 +40,8 @@ describe("6 A→B Workflows, TutorDenkBalken & Cortex-Onboarding (16. 12.)", () 
       "wf-6-cortex",
     ]);
     const wf1 = STANDARD_PFADE[0];
-    expect(wf1.stufen.length).toBe(18);
-    expect(STANDARD_PFADE[1].stufen.length).toBe(9);
+    expect(wf1.stufen.length).toBe(11);
+    expect(STANDARD_PFADE[1].stufen.length).toBe(7);
     expect(STANDARD_PFADE[2].stufen.length).toBe(6);
     for (const p of STANDARD_PFADE) {
       expect(p.stufen.every((s) => Boolean(s.denken?.phase && s.denken?.kurz))).toBe(true);
