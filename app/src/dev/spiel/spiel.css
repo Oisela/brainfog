@@ -148,3 +148,11 @@
   transform-origin: 0 0;
   width: 200%;
 }
+
+/* A raster's places: barely there, so the order shows without boxes everywhere. */
+.spiel-platz {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-xs);
+}

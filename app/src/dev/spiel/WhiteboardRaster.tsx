@@ -7,23 +7,17 @@ import { Miniatur } from "../../brett/kacheln/Whiteboard";
 import { Markdown } from "../../markdown/Markdown";
 import { LatexArbeitsplatz, LatexKarte } from "../../schreiben/latex/LatexArbeitsplatz";
 import { HansLeiste } from "../../tutor/frei/HansLeiste";
-import { alsSeite, MINIS, PLANUNG, PROTOKOLL, PROTOKOLL_QUELLE, UEBERSICHT } from "./bretter";
-import { brettStand, rasterSpiel, STARTGROESSE, useRasterSpiel, type SpielAnsicht } from "./raster-stand";
+import { alsSeite, ARTEN, MINIS, PLANUNG, PROTOKOLL, PROTOKOLL_QUELLE, UEBERSICHT } from "./bretter";
+import { KACHEL_ARTEN, naechsterFreierPlatz, plaetze } from "./raster";
+import { brettStand, rasterSpiel, useRasterSpiel, type SpielAnsicht } from "./raster-stand";
 import "./spiel.css";
 
 const EINHEIT = 10;
 
-/**
- * Free place for a new tile of size b×h (units) next to the tiles already there: tried row by row on a
- * 2-unit raster, first spot where it overlaps nothing (with a gap). shortcut: linear scan, fine for a
- * sketch; the real one belongs in lern-core so tutor and MCP place alike.
- */
-export function freierPlatz(belegt: readonly { x: number; y: number; b: number; h: number }[], b: number, h: number, abstand = 3) {
-  const frei = (x: number, y: number) =>
-    belegt.every((k) => x + b + abstand <= k.x || k.x + k.b + abstand <= x || y + h + abstand <= k.y || k.y + k.h + abstand <= y);
-  for (let y = 2; y < 400; y += 2) for (let x = 2; x <= 140 - b; x += 2) if (frei(x, y)) return { x, y };
-  return { x: 2, y: 400 };
-}
+const innen = (e: BrettLiegend, g: BrettLiegend) => {
+  const [a, r] = [kisteVon(e), kisteVon(g)];
+  return !!a && !!r && e.id !== g.id && a.x >= r.x && a.y >= r.y && a.x + a.b <= r.x + r.b && a.y + a.h <= r.y + r.h;
+};
 
 const kisteVon = (el: BrettLiegend) => ("b" in el && "h" in el && typeof el.h === "number" ? { x: el.x, y: el.y, b: el.b ?? 0, h: el.h } : null);
 
@@ -33,8 +27,9 @@ const ANSICHTEN: { id: SpielAnsicht; name: string }[] = [
   { id: "uebersicht", name: "Übersicht T4" },
   { id: "planung", name: "Planung" },
   { id: "protokoll", name: "Protokoll (LaTeX)" },
+  { id: "arten", name: "Kachel-Arten" },
 ];
-const ANDERE = { uebersicht: UEBERSICHT, planung: PLANUNG, protokoll: PROTOKOLL } as const;
+const ANDERE = { uebersicht: UEBERSICHT, planung: PLANUNG, protokoll: PROTOKOLL, arten: ARTEN } as const;
 
 export function WhiteboardRaster() {
   const s = useRasterSpiel();
@@ -62,17 +57,27 @@ export function WhiteboardRaster() {
     };
   }, []);
 
-  const neueKachel = () => {
-    const belegt = s.elemente.filter((e) => e.art !== "gruppe").map(kisteVon).filter((k) => k !== null);
-    const { x, y } = freierPlatz(belegt, STARTGROESSE.tafel.b, 20);
-    const el: BrettLiegend = { art: "text", id: `neu-${Date.now()}`, wer: "tutor", text: "Neue Kachel: die App hat diesen freien Platz gerechnet.", b: 40, x, y };
-    rasterSpiel.setze({ elemente: [...s.elemente, el], zeiger: el.id, blase: "Hier ist Platz, nichts überlappt." });
+  // The tutor orders "3×2" with the tile kinds it needs; the app computes the places and finds room.
+  const bestelle = () => {
+    const arten = ["tafel", "applet", "formel", "frage", "rechnung", "tafel"] as const;
+    const belegt = s.elemente.filter((e) => e.art === "gruppe" || !s.elemente.some((g) => g.art === "gruppe" && innen(e, g))).map(kisteVon).filter((k) => k !== null);
+    const probe = plaetze(0, 0, 3, arten.map((a) => KACHEL_ARTEN[a]));
+    const ort = naechsterFreierPlatz(belegt, probe.rahmen.b, probe.rahmen.h, 2, 2, 4);
+    const p = plaetze(ort.x, ort.y, 3, arten.map((a) => KACHEL_ARTEN[a]));
+    const id = `g-neu-${Date.now()}`;
+    const kacheln: BrettLiegend[] = arten.map((a, i) => ({ art: "kasten", id: `${id}-${i}`, wer: "tutor", titel: `${KACHEL_ARTEN[a].name} · wird gebaut`, ...p.zellen[i], b: KACHEL_ARTEN[a].b, h: KACHEL_ARTEN[a].h }) as BrettLiegend);
+    rasterSpiel.setze({
+      elemente: [...s.elemente, { art: "gruppe", id, wer: "tutor", farbe: "lila", titel: "Interferenz · Raster 3×2", ...p.rahmen }, ...kacheln],
+      plaetze: { ...s.plaetze, [id]: p.zellen.map((z) => ({ ...z, x: z.x - p.rahmen.x, y: z.y - p.rahmen.y })) },
+      zeiger: id,
+      blase: "Ich brauche 6 Plätze: Raster 3×2.",
+    });
   };
 
   return (
     <div className="spiel-seite" aria-label="Skizze Whiteboard-Raster">
       <header className="spiel-kopf">
-        <strong>Skizze v3</strong>
+        <strong>Skizze v4</strong>
         <nav className="reiter" role="tablist" aria-label="Whiteboards der Skizze">
           {ANSICHTEN.map((a) => (
             <button key={a.id} type="button" role="tab" aria-selected={s.ansicht === a.id} onClick={() => rasterSpiel.setze({ ansicht: a.id, latex: null })}>
@@ -82,9 +87,14 @@ export function WhiteboardRaster() {
         </nav>
         <span className="gedaempft">gespielte Daten · nichts wird gespeichert</span>
         {s.ansicht === "stunde" && (
-          <button type="button" onClick={neueKachel}>
-            Neue Kachel legen
-          </button>
+          <>
+            <button type="button" onClick={bestelle}>
+              Tutor bestellt Raster 3×2
+            </button>
+            <button type="button" aria-pressed={!s.ueberlappen} onClick={() => rasterSpiel.setze({ ueberlappen: !s.ueberlappen })} title="Aus: was du auf eine Kachel fallen lässt, weicht auf den nächsten freien Platz aus">
+              {s.ueberlappen ? "Überlappen erlaubt" : "Nichts überlappt"}
+            </button>
+          </>
         )}
         <button type="button" onClick={rasterSpiel.schliesse}>
           Zurück zur App
@@ -134,6 +144,13 @@ function SpielEbene({ kisten }: { kisten: Map<string, Kiste> }) {
   });
   return (
     <>
+      {s.elemente.flatMap((g) =>
+        g.art === "gruppe"
+          ? (s.plaetze[g.id] ?? []).map((z, i) => (
+              <div key={`${g.id}-${i}`} className="spiel-platz" style={{ left: (g.x + z.x) * EINHEIT, top: (g.y + z.y) * EINHEIT, width: z.b * EINHEIT, height: z.h * EINHEIT }} aria-hidden="true" />
+            ))
+          : [],
+      )}
       {l && (
         <div className="spiel-schleier" style={{ left: l.x, top: l.y, width: l.b, height: l.h }} role="status">
           <span>Tutor baut die Kachel neu …</span>

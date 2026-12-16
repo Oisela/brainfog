@@ -268,7 +268,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
   {
     id: "whiteboard-raster",
     bereich: "neu",
-    titel: "Skizze Whiteboard-Raster (v3)",
+    titel: "Skizze Whiteboard-Raster (v4)",
     kurz: "Echtes Whiteboard, zwei farbige Raster, schwebender Tutor, Zeiger mit Sprechblase",
     stufen: [
       {
@@ -338,8 +338,8 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wr-25-platz",
-        titel: "#25 Fix: Neue Kachel: die App sucht den freien Platz",
-        beschreibung: "Knopf „Neue Kachel legen“ oben: die App rechnet den ersten freien Platz, nichts überlappt. Dahinter: Platzsuche in lern-core, gleich für Tutor und MCP.",
+        titel: "#25 Fix: Neues Raster: die App sucht den freien Platz",
+        beschreibung: "Siehe #32: die App rechnet den nächsten freien Platz für das bestellte Raster, nichts überlappt. Dahinter: Platzsuche in lern-core, gleich für Tutor und MCP.",
         fixMarker: "Platz",
         zielSelektor: ".spiel-kopf",
         ausfuehren: () => rasterSpiel.oeffne(),
@@ -386,6 +386,41 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         beschreibung: "A (Empfehlung): der schwebende Tutor bleibt wie überall, Coach-Marken direkt im Text links. B: eine dritte schmale Spalte für Coach und Tutor zwischen LaTeX und PDF.",
         zielSelektor: ".latex-platz",
         ausfuehren: () => rasterSpiel.oeffne({ ansicht: "protokoll" }),
+      },
+      {
+        id: "wr-32-bestellen",
+        titel: "#32 Fix: Tutor bestellt „Raster 3×2“, die App rechnet die Plätze",
+        beschreibung: "Knopf „Tutor bestellt Raster 3×2“: der Tutor sagt nur, welche 6 Kachel-Arten er braucht. Jede Spalte wird so breit wie ihre breiteste Kachel, jede Zeile so hoch wie ihre höchste; das Raster kommt auf den nächsten freien Platz. Die Plätze sind dünn gestrichelt. Dahinter: Raster als eigene Art mit Spalten und Plätzen in lern-core, Werkzeug raster_lege(spalten, arten).",
+        fixMarker: "Raster 3×2",
+        zielSelektor: ".spiel-platz",
+        ausfuehren: () => {
+          rasterSpiel.oeffne({ zeiger: null });
+          const t = window.setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>(".spiel-kopf button")].find((b) => b.textContent?.includes("3×2"))?.click(), 600);
+          return () => window.clearTimeout(t);
+        },
+      },
+      {
+        id: "wr-33-ueberlappen",
+        titel: "#33 Fix: Nichts überlappt: loslassen = ausweichen",
+        beschreibung: "Zieh die Multiple-Choice-Kachel auf die Rechnung: beim Ziehen darf sie drüber, beim Loslassen springt sie in den freien Platz darunter (oder den nächsten freien Fleck). Ein Raster auf ein anderes Raster: es rutscht mit allen Kacheln daneben. Deine Handschrift darf überall hin.",
+        fixMarker: "Ausweichen",
+        zielSelektor: '[data-id="mc-brewster"]',
+        ausfuehren: () => rasterSpiel.oeffne({ zeiger: "mc-brewster", blase: "Zieh mich auf die Rechnung." }),
+      },
+      {
+        id: "wr-34-schalter",
+        titel: "#34 Frage: Überlappen ein- und ausschaltbar?",
+        beschreibung: "Knopf oben „Nichts überlappt“ / „Überlappen erlaubt“. A (Empfehlung): ein Schalter je Whiteboard, Standard aus; Handschrift und eigene Texte überlappen immer. B: immer aus, kein Schalter. C: Alt beim Loslassen erlaubt es einmal.",
+        zielSelektor: ".spiel-kopf",
+        ausfuehren: () => rasterSpiel.oeffne(),
+      },
+      {
+        id: "wr-35-arten",
+        titel: "#35 Fix: Kachel-Arten mit fester Anfangsgröße und festem Knopf-Ort",
+        beschreibung: "Reiter „Kachel-Arten“: Tafel, Simulation, Rechnung, Multiple Choice, Formel, PDF, Lösungsblatt, Whiteboard-Vorschau, je mit Größe und Knopf-Ort. Nur noch zwei Wörter: Raster und Kachel. Der Tutor erklärt zwischendurch mit einer Tafel-Kachel; der kurze Zettel bleibt für 1 Satz. Dahinter: eine Liste in lern-core, die App, Tutor-Anleitung und MCP gemeinsam lesen.",
+        fixMarker: "Kachel-Arten",
+        zielSelektor: ".brett-gruppe",
+        ausfuehren: () => rasterSpiel.oeffne({ ansicht: "arten" }),
       },
       {
         id: "wr-26-frage",

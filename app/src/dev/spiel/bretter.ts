@@ -1,6 +1,7 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../../typen/BrettStand";
 import type { BrettVerbindung } from "../../../../typen/BrettVerbindung";
+import { KACHEL_ARTEN, plaetze } from "./raster";
 import { START_ELEMENTE } from "./raster-stand";
 
 // Played boards for the overview, planning and LaTeX sketch (DEV only). Nothing reads the vault.
@@ -17,7 +18,7 @@ const stand = (id: string, titel: string, elemente: BrettLiegend[], verbindungen
 
 /** Small boards drawn as previews inside a box (the lesson boards of T4). */
 export const MINIS: Record<string, BrettStand> = {
-  "k-st1": stand("m1", "Stunde 1", START_ELEMENTE.filter((e) => e.id.startsWith("g-theorie") || ["t-merk", "f-snellius", "mc-brewster", "r-brewster"].includes(e.id))),
+  "k-st1": stand("m1", "Stunde 1", START_ELEMENTE.filter((e) => e.id.startsWith("g-theorie") || ["f-snellius", "mc-brewster", "r-brewster"].includes(e.id))),
   "k-st2": stand("m2", "Stunde 2", START_ELEMENTE.filter((e) => ["g-uebung", "t-aufgabe", "s-hand", "t-hand", "p-skript"].includes(e.id))),
   "k-st3": stand("m3", "Stunde 3", [
     { art: "gruppe", id: "g", wer: "tutor", farbe: "lila", titel: "Interferenz", x: 0, y: 0, b: 80, h: 40 },
@@ -128,3 +129,22 @@ export function alsSeite(tex: string): string {
       .trim()
   );
 }
+
+const LISTE = Object.values(KACHEL_ARTEN);
+const ARTEN_PLAETZE = plaetze(2, 2, 4, LISTE);
+
+/** Every tile kind once, at its start size, with where its buttons sit: the list the tutor and the app share. */
+export const ARTEN = stand(
+  "01SPIEL0000000000000ARTEN1",
+  "Kachel-Arten",
+  [
+    { art: "gruppe", id: "a-raster", wer: "tutor", farbe: "blau", titel: "Kachel-Arten · feste Anfangsgröße · fester Knopf-Ort", ...ARTEN_PLAETZE.rahmen },
+    ...LISTE.flatMap((a, i): BrettLiegend[] => {
+      const z = ARTEN_PLAETZE.zellen[i];
+      return [
+        { art: "kasten", id: `a-${i}`, wer: "tutor", titel: `${a.name} · ${a.b}×${a.h}`, x: z.x, y: z.y, b: a.b, h: a.h },
+        { art: "text", id: `a-${i}-t`, wer: "tutor", text: `${a.was}\nKnöpfe: ${a.knoepfe}`, b: a.b - 4, x: z.x + 2, y: z.y + 5 },
+      ];
+    }),
+  ],
+);
