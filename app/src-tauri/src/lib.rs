@@ -2503,6 +2503,7 @@ pub fn run() {
             dateien::dateien_ordner_anlegen,
             dateien::dateien_geoeffnet,
             dateien::dateien_abgleichen,
+            dateien::dateien_herunterladen,
             dateien::dateien_vorschlaege,
             dateien::dateien_vorschlag_uebernehmen,
             dateien::dateien_einordnen,

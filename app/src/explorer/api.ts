@@ -77,6 +77,8 @@ export const explorerApi = {
   verschieben: (vault: string, datei: string, nach: string) => invoke<void>("dateien_verschieben", { vault, datei, nach }),
   /** Copies a file from outside (an absolute path) into `ordner`; gives its new ID. */
   hineinlegen: (vault: string, quelle: string, ordner: string) => invoke<string>("dateien_hineinlegen", { vault, quelle, ordner }),
+  /** Downloads one pending ("kommt noch") file from Google Drive; Google Docs export as sibling `.pdf`. Returns the downloaded file's ID. */
+  herunterladen: (vault: string, datei: string) => invoke<string>("dateien_herunterladen", { vault, datei }),
   /** Files dropped on the window from the system's file manager, with the point; returns the undo. */
   abwurf: (melde: (pfade: string[], x: number, y: number) => void) =>
     hoereBildAbwurf((a) => {
