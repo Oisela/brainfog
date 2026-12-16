@@ -1,11 +1,11 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
-import { tauriLernApi } from "../../lernen/api";
+import { explorerApi } from "../../explorer/api";
 import { plaetze } from "./raster";
 
-// DEV: one real whiteboard in the test vault with every tile kind the test vault has, as it really is
-// (its own buttons, its own frame), laid in two rasters: what the tutor lays, what you lay.
+// DEV: one real whiteboard in the test vault with every tile kind, as it really is (its own buttons,
+// its own frame), filled with the test packages (Elektrostatik big; Fourier and Carnot small).
 
 const TITEL = "Kachel-Arten (Dev)";
 
@@ -44,20 +44,14 @@ export async function legeKachelArtenBrett(): Promise<string> {
   const id = koepfe.find((k) => k.titel === TITEL)?.id ?? (await api.anlegen(TITEL)).id;
   // Open at once and fill it live: collecting the samples takes a few seconds.
   tutorBrett.setze({ art: "brett", brett: id, titel: TITEL });
-  // One sample per kind from the test vault's boards, so tiles show real tables, sheets and PDFs.
-  const muster = new Map<string, BrettLiegend>();
-  let anderesBrett: string | null = null;
-  for (const k of koepfe) {
-    if (k.titel === TITEL) continue;
-    anderesBrett ??= k.id;
-    for (const e of (await api.lesen(k.id)).elemente) if (!muster.has(e.art)) muster.set(e.art, e);
-  }
-  const lektion = (await tauriLernApi.lektionen().catch(() => []))[0];
-  const ersatz: Partial<Record<string, BrettLiegend>> = {
-    applet: { art: "applet", id: "", wer: "tutor", ziel: "test-feder", x: 0, y: 0, b: 0, h: 0 },
-    lektion: lektion ? { art: "lektion", id: "", wer: "tutor", ziel: lektion.id, x: 0, y: 0, b: 0, h: 0 } : undefined,
-    brett: anderesBrett ? { art: "brett", id: "", wer: "tutor", ziel: anderesBrett, x: 0, y: 0, b: 0, h: 0 } : undefined,
-  };
+  // Files of the test packages (the PDFs and the note lie in the file vault, the core knows them by id).
+  await explorerApi.abgleichen(false).catch(() => undefined);
+  const dateien = new Map<string, string>();
+  for (const v of await explorerApi.vaults().catch(() => [])) for (const d of (await explorerApi.baum(v.id).catch(() => null))?.dateien ?? []) dateien.set(d.pfad, d.kennung);
+  const datei = (pfad: string) => dateien.get(`${PAKET}/${pfad}`) ?? "";
+  // The preview shows the package's own board where the test vault has one.
+  const anderesBrett = (koepfe.find((k) => k.titel === "Gauß und Coulomb") ?? koepfe.find((k) => k.titel !== TITEL))?.id ?? "";
+  const muster = inhalte(datei, anderesBrett);
 
   for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
 
@@ -68,7 +62,7 @@ export async function legeKachelArtenBrett(): Promise<string> {
     ["Von dir", "gruen", "ich", groessen(ICH), 5],
     ["Übung: PDF und Lösungsblatt", "orange", "tutor", UEBUNG, 2],
   ] as const) {
-    const da = liste.map(([art, b, h]) => [muster.get(art) ?? ersatz[art], b, h] as const).filter((x): x is readonly [BrettLiegend, number, number] => !!x[0]);
+    const da = liste.map(([art, b, h]) => [muster[art], b, h] as const).filter((x): x is readonly [BrettLiegend, number, number] => !!x[0]);
     const p = plaetze(2, y, spalten, da.map(([, b, h]) => ({ b: b + 2 * RAND, h: h + KOPF_PLATZ + RAND })), LUECKE);
     await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "gruppe", id: neueId(), farbe, titel: name, ...p.rahmen } });
     for (const [i, [el, b, h]] of da.entries()) {
@@ -76,11 +70,78 @@ export async function legeKachelArtenBrett(): Promise<string> {
       const wem = wer === "tutor" ? "Tutor" : "du";
       await api.anhaengen(id, { art: "brett_lege", wer, element: { art: "kasten", id: neueId(), titel: `${NAME[el.art] ?? el.art} · ${wem}`, x: z.x, y: z.y, b: z.b, h: z.h } });
       // The author goes with the event, not the element; the sample's own step stays behind.
+      // Formula, calculation and text take their height from their lines: they carry no `h`.
       const { schritt: _s, wer: _w, ...rein } = el;
-      const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? ("b" in el ? { b } : {}) : { b, h }) };
+      if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
+      const element = { ...rein, id: neueId(), x: z.x + RAND, y: z.y + KOPF_PLATZ, ...(OHNE_GROESSE.has(el.art) ? { b } : { b, h }) };
       await api.anhaengen(id, { art: "brett_lege", wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
     }
     y = p.rahmen.y + p.rahmen.h + 8;
   }
   return id;
+}
+
+/** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */
+const PAKET = "10-Testpaket Elektrostatik";
+/** Objects of the test vault the package uses (tafel, applet, lesson, sheet of Aufgabe 1). */
+const VAULT = {
+  tafel: "01M8YDRN0KXP0VGSXBBJRR8QNA",
+  applet: "gauss-fluss",
+  lektion: "01M8YDRN09A4CKS5HZNEAH9E77",
+  loesungsblatt: "01M9YVYSHS21V1FDH0BFV822AT",
+  bild: "anhang/gauss-kugel.svg",
+};
+
+/** One tile per kind, with the content of the test packages; place and size come later. */
+function inhalte(datei: (pfad: string) => string, anderesBrett: string): Partial<Record<string, BrettLiegend>> {
+  const o = { id: "", wer: "tutor" as const, x: 0, y: 0, b: 0, h: 0 };
+  return {
+    tafel: { ...o, art: "tafel", ziel: VAULT.tafel },
+    applet: { ...o, art: "applet", ziel: VAULT.applet },
+    rechnung: {
+      ...o, art: "rechnung", titel: "Carnot: Wirkungsgrad",
+      zeilen: [
+        { links: "$\\eta$", zeichen: "=", rechts: "$\\dfrac{W}{Q_w}$", warum: "Nutzen durch Aufwand" },
+        { links: "$\\eta$", zeichen: "=", rechts: "$1-\\dfrac{Q_k}{Q_w}$", warum: "Energieerhaltung" },
+        { links: "$\\eta$", zeichen: "=", rechts: "$1-\\dfrac{T_k}{T_w}$", warum: "zwei Isothermen, zwei Adiabaten" },
+      ],
+    },
+    frage: {
+      ...o, art: "frage",
+      text: "Eine homogen geladene Kugel (Radius $R$). Wie hängt $E$ im Inneren von $r$ ab?",
+      optionen: [
+        { text: "$E \\propto r$", erklaerung: "Richtig: $Q_{ein} \\propto r^3$, geteilt durch $4\\pi r^2$." },
+        { text: "$E \\propto 1/r^2$", erklaerung: "Das gilt nur außen." },
+        { text: "$E = 0$", erklaerung: "Das gilt im Leiter, nicht in der geladenen Kugel." },
+      ],
+      richtig: [0],
+    },
+    formel: { ...o, art: "formel", formel: "$\\oint_{\\partial V} \\vec E\\cdot \\mathrm d\\vec A = \\dfrac{Q_{ein}}{\\varepsilon_0}$" },
+    tabelle: {
+      ...o, art: "tabelle", titel: "Carnot-Zyklus: die vier Ecken",
+      spalten: [{ name: "Zustand" }, { name: "$p$", einheit: "bar" }, { name: "$V$", einheit: "L" }, { name: "$T$", einheit: "K" }],
+      zeilen: [["1", 10, 1, 600], ["2", 5, 2, 600], ["3", 0.88, 5.66, 300], ["4", 1.77, 2.83, 300]],
+    },
+    graph: {
+      ...o, art: "graph", titel: "Fourier: Rechteck mit 3 Gliedern", variable: "t",
+      funktionen: [{ ausdruck: "4/pi*(sin(t) + sin(3*t)/3 + sin(5*t)/5)", name: "$S_3(t)$" }],
+      x_achse: { von: -3.2, bis: 3.2, name: "t" }, y_achse: { von: -1.5, bis: 1.5, name: "S" },
+    },
+    lektion: { ...o, art: "lektion", ziel: VAULT.lektion },
+    ausschnitt: {
+      ...o, art: "ausschnitt", quelle: `${PAKET}/skript.pdf`, seite: 1,
+      bereich: { x: 0.12, y: 0.53, b: 0.76, h: 0.19 }, text: "Gaußsches Gesetz im Skriptum, Seite 1",
+    },
+    brett: anderesBrett ? { ...o, art: "brett", ziel: anderesBrett } : undefined,
+    notiz: datei("Meine Notiz Gauß.md") ? { ...o, wer: "ich", art: "notiz", ziel: datei("Meine Notiz Gauß.md") } : undefined,
+    text: { ...o, wer: "ich", art: "text", text: "Gauß: Fluss raus = Ladung drin", groesse: "gross" },
+    bild: { ...o, wer: "ich", art: "bild", pfad: VAULT.bild, text: "Gaußkugel um eine Punktladung" },
+    pdf: datei("blatt-1.pdf") ? { ...o, art: "pdf", ziel: datei("blatt-1.pdf"), seite: 1 } : undefined,
+    loesungsblatt: {
+      ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1",
+      titel: "Aufgabe 1: Homogen geladene Kugel",
+      ausschnitte: [{ quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0.12, y: 0.145, b: 0.78, h: 0.17 } }],
+      angabe: "a) $E(r)$ innen und außen mit Gauß\nb) Skizze von $E(r)$\nc) Potential $\\varphi(r)$ mit $\\varphi(\\infty)=0$",
+    },
+  } as Partial<Record<string, BrettLiegend>>;
 }
