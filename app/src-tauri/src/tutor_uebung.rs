@@ -340,7 +340,7 @@ pub async fn tutor_uebung_go(
 /// UE3: starts the prepared theory section (`wb_abschnitt`) of the current task when „Erst
 /// Theorie“ was chosen, laying the prepared `tafel` left of the task's solution sheet.
 #[tauri::command]
-pub fn tutor_uebung_theorie_abschnitt(
+pub async fn tutor_uebung_theorie_abschnitt(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<Option<usize>, String> {
@@ -486,7 +486,7 @@ pub async fn tutor_uebung_erklaeren(
 
 /// „Überspringen“ at „Ich erkläre den Schritt selbst“ (test point 15): counted, no turn of the tutor, no word.
 #[tauri::command]
-pub fn tutor_uebung_erklaeren_ueberspringen(
+pub async fn tutor_uebung_erklaeren_ueberspringen(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<(), String> {
@@ -612,7 +612,7 @@ pub async fn tutor_uebung_zeile(
 /// „ich rechne selbst“ / „nur zeigen“ at the solution tile, during the exercise (K6b): the next
 /// order follows it. No turn of the tutor: the switch only changes what the next one asks.
 #[tauri::command]
-pub fn tutor_uebung_selbst(
+pub async fn tutor_uebung_selbst(
     state: State<'_, AppState>,
     brett: String,
     selbst: bool,
@@ -645,7 +645,7 @@ pub async fn tutor_uebung_von_vorn(
 /// `wb_uebung_start` with no exercise begun after it. The app hears of it through the event of
 /// the log (`brett::VERLAUF_EREIGNIS`), as of the lesson's (`tutor_lektion_im_chat`).
 #[tauri::command]
-pub fn tutor_uebung_im_chat(
+pub async fn tutor_uebung_im_chat(
     state: State<'_, AppState>,
 ) -> Result<Option<uebung::UebungImChat>, String> {
     let vault = aktueller_vault(&state)?;

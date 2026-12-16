@@ -85,7 +85,7 @@ pub fn starten<R: tauri::Runtime>(app: &AppHandle<R>, vault: Vault) {
 }
 
 #[tauri::command]
-pub fn buehne_zustand(state: State<'_, AppState>, zustand: Zustand) -> Result<(), String> {
+pub async fn buehne_zustand(state: State<'_, AppState>, zustand: Zustand) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     buehne::zustand_schreiben(&vault, &zustand, chrono::Local::now().fixed_offset())
         .map_err(|e| e.to_string())
@@ -94,7 +94,7 @@ pub fn buehne_zustand(state: State<'_, AppState>, zustand: Zustand) -> Result<()
 /// The picture for `buehne_bild` (BUEHNE-8), with the state it was drawn in: the tool checks that
 /// state again, so what is kept back gives no picture even if the regular report came late.
 #[tauri::command]
-pub fn buehne_bild(
+pub async fn buehne_bild(
     state: State<'_, AppState>,
     anfrage: String,
     png: String,
@@ -132,7 +132,7 @@ pub async fn tafel_vorlagen(
 /// "Beispiel zeigen": the template with its example on the stage, made once
 /// (`lern_core::tafeln::beispiel`).
 #[tauri::command]
-pub fn tafel_vorlage_zeigen(state: State<'_, AppState>, key: String) -> Result<(), String> {
+pub async fn tafel_vorlage_zeigen(state: State<'_, AppState>, key: String) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     let jetzt = chrono::Local::now().fixed_offset();
     let t = lern_core::tafeln::beispiel(&vault, &key, jetzt).map_err(|e| e.to_string())?;
@@ -158,7 +158,7 @@ pub async fn anschauen(
 /// Opens an entry of "Anschauen" in the tutor window the way `zeige_tafel` and `zeige_applet` do:
 /// the checked command goes through the command file, so it lands in the history like theirs.
 #[tauri::command]
-pub fn anschauen_zeigen(
+pub async fn anschauen_zeigen(
     state: State<'_, AppState>,
     art: lern_core::anschauen::Art,
     ziel: String,
@@ -200,7 +200,7 @@ pub fn ablage_befehl_von(
 }
 
 #[tauri::command]
-pub fn ablage_befehl(
+pub async fn ablage_befehl(
     state: State<'_, AppState>,
     art: String,
     ziel: String,

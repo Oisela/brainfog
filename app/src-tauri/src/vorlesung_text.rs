@@ -132,7 +132,7 @@ pub struct ScribePreis {
 
 #[cfg(feature = "sprache")]
 #[tauri::command]
-pub fn vorlesung_scribe_preis(
+pub async fn vorlesung_scribe_preis(
     app_state: State<'_, AppState>,
     id: String,
 ) -> Result<ScribePreis, String> {
@@ -154,7 +154,7 @@ pub fn vorlesung_scribe_preis(
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub fn vorlesung_scribe_preis(_id: String) -> Result<ScribePreis, String> {
+pub async fn vorlesung_scribe_preis(_id: String) -> Result<ScribePreis, String> {
     Err(crate::sprache::NICHT_EINGEBAUT.to_string())
 }
 
@@ -432,7 +432,7 @@ pub struct TextOffen {
 }
 
 #[tauri::command]
-pub fn vorlesung_text_offen(
+pub async fn vorlesung_text_offen(
     app: tauri::AppHandle,
     app_state: State<'_, AppState>,
     state: State<'_, TextState>,

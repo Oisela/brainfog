@@ -178,7 +178,7 @@ pub fn vorlesung_aufnahme_pause(
 /// A marker at the second the running recording stands at (VL5). A tap sets it at once; `text`
 /// is the line of a note, a todo or an idea and stays empty for the four buttons.
 #[tauri::command]
-pub fn vorlesung_marker_setzen(
+pub async fn vorlesung_marker_setzen(
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
     was: vorlesung::Was,
@@ -196,7 +196,7 @@ pub fn vorlesung_marker_setzen(
 
 /// The markers of the running recording, by second; none without a recording.
 #[tauri::command]
-pub fn vorlesung_marker_laufend(
+pub async fn vorlesung_marker_laufend(
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
 ) -> Result<Vec<vorlesung::Marker>, String> {
@@ -209,7 +209,10 @@ pub fn vorlesung_marker_laufend(
 
 /// The title the next recording of `fach` gets (`VO 03 · 14.10.`), shown before it starts.
 #[tauri::command]
-pub fn vorlesung_vorschlag(app_state: State<'_, AppState>, fach: String) -> Result<String, String> {
+pub async fn vorlesung_vorschlag(
+    app_state: State<'_, AppState>,
+    fach: String,
+) -> Result<String, String> {
     let vault = aktueller_vault(&app_state)?;
     vorlesung::vorschlag(&vault, &fach, chrono::Local::now().date_naive())
         .map(|(_, titel)| titel)
@@ -268,7 +271,7 @@ pub struct Angefangen {
 
 /// The recordings a crash left behind, without the one running now.
 #[tauri::command]
-pub fn vorlesung_angefangene(
+pub async fn vorlesung_angefangene(
     app: tauri::AppHandle,
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,
@@ -293,7 +296,7 @@ pub fn vorlesung_angefangene(
 
 /// Keeps what a crashed recording wrote and closes its lecture.
 #[tauri::command]
-pub fn vorlesung_retten(
+pub async fn vorlesung_retten(
     app: tauri::AppHandle,
     app_state: State<'_, AppState>,
     state: State<'_, VorlesungState>,

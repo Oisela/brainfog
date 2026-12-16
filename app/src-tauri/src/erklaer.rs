@@ -47,13 +47,13 @@ pub fn offene_proben(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<
 }
 
 #[tauri::command]
-pub fn erklaer_proben_offen(state: State<'_, AppState>) -> Result<Vec<Event>, String> {
+pub async fn erklaer_proben_offen(state: State<'_, AppState>) -> Result<Vec<Event>, String> {
     offene_proben(&aktueller_vault(&state)?, Local::now().fixed_offset())
 }
 
 /// The bar of the lesson window: `bereit` of `geplant`, from the log.
 #[tauri::command]
-pub fn erklaer_stand(
+pub async fn erklaer_stand(
     state: State<'_, AppState>,
     plan: String,
     geplant: usize,
@@ -63,7 +63,7 @@ pub fn erklaer_stand(
 
 /// The newest section of each point, to play.
 #[tauri::command]
-pub fn erklaer_abschnitte(
+pub async fn erklaer_abschnitte(
     state: State<'_, AppState>,
     plan: String,
 ) -> Result<Vec<Abschnitt>, String> {

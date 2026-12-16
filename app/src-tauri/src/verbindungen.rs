@@ -212,13 +212,13 @@ pub fn vorbereiten_waehlen_in(
 
 /// The gear of the tutor window: conversation and preparation models, and the effort.
 #[tauri::command]
-pub fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
+pub async fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
     frei_wahl_aus(&daten_ordner(&app)?)
 }
 
 /// Sets the conversation model and effort; the next question runs on it.
 #[tauri::command]
-pub fn tutor_frei_waehlen(
+pub async fn tutor_frei_waehlen(
     app: tauri::AppHandle,
     verbindung: String,
     modell: String,
@@ -230,7 +230,7 @@ pub fn tutor_frei_waehlen(
 /// Sets the preparation model (0.8, S2) and its effort (0.8.18); the next lesson/exercise
 /// preparation runs on it.
 #[tauri::command]
-pub fn tutor_vorbereiten_waehlen(
+pub async fn tutor_vorbereiten_waehlen(
     app: tauri::AppHandle,
     verbindung: String,
     modell: String,
