@@ -1,11 +1,11 @@
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { Farbe } from "../../../../typen/Farbe";
-import { neueId, tauriBrettApi } from "../../brett/api";
+import { neueId, protokolliere, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
 import { plaetze } from "./raster";
-import type { AbfrageArt, StandardArt } from "./KachelStandard";
+import { type AbfrageArt, PUNKTLADUNG, type StandardArt } from "./KachelStandard";
 import { type Spiel, spielKacheln } from "./SpielKacheln";
 
 // DEV: one real whiteboard in the test vault with every tile kind, as it really is (its own buttons,
@@ -53,8 +53,10 @@ export async function legeKachelArtenBrett(): Promise<string> {
   const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: PLATZ.b, h });
   y = await legeRaster(id, 2, y, {
     name: "NEU: Kachel-Standard", farbe: "blau", wer: "tutor", spalten: 4,
-    kacheln: [std("mc", 40), std("mc-falsch", 40), std("rechnung", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
+    kacheln: [std("mc", 40), std("mc-falsch", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
   });
+  // The calculation is no played stand-in: the real tile, played by the board's own player.
+  y = await legeRechnung(id, 2, y + 4, PUNKTLADUNG);
   const abfragen: AbfrageArt[] = ["feynman", "einsortieren", "reihenfolge", "zuordnen", "luecke", "vorhersage", "fehler", "beschriften", "abdecken", "kurzcheck"];
   y = await legeRaster(id, 2, y, {
     name: "NEU: Abfragen, kann ich es?", farbe: "gelb", wer: "tutor", spalten: 5,
@@ -95,19 +97,47 @@ export async function leeresBrett(titel: string) {
 }
 
 /**
- * A calculation on its own, without a place around it (one frame: the tile's), with an optional side
- * formula to its right as a real formula tile the pointer takes from. Returns the y below.
+ * A worked calculation as the tutor sends it: the lines, one spoken sentence per line (no LaTeX,
+ * it is said), and the side formulas the lines put in (`einsetzen` names them by their index).
  */
-export async function legeRechnung(id: string, x: number, y: number, titel: string, neben?: { formel: string; zeilen: (neben: string) => { zeilen: BrettRechenzeile[]; saetze: string[] } }, daten?: { zeilen: BrettRechenzeile[]; saetze: string[] }): Promise<number> {
+export type Beispiel = {
+  titel: string;
+  neben?: { formel: string; satz: string }[];
+  zeilen: (neben: string[]) => BrettRechenzeile[];
+  saetze: string[];
+};
+
+/**
+ * A calculation exactly as the tutor lays it (Alessio 16. 12.: "die Kachel soll die Engine nicht
+ * verändern"): the real `rechnung` tile at its own natural width, the side formulas as real formula
+ * tiles to its right, and a real block (`wb_block`) with one step per line, so the board's own player
+ * types it, carries a side formula over with its one pointer and says each sentence. Returns the y below.
+ */
+export async function legeRechnung(id: string, x: number, y: number, bsp: Beispiel): Promise<number> {
   const api = tauriBrettApi;
-  const nebenId = neben ? neueId() : undefined;
-  const d = neben ? neben.zeilen(nebenId!) : daten!;
-  const platz = neueId();
-  const h = 8 + 5 * d.zeilen.length + 10;
-  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "kasten", id: platz, titel: "", x, y, b: 70, h } });
-  spielKacheln.setze(platz, { art: "schritte", titel, zeilen: d.zeilen, saetze: d.saetze });
-  if (neben) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: nebenId!, x: x + 96, y: y + 4, formel: neben.formel } as BrettLiegend });
-  return y + h + 8;
+  const neben = (bsp.neben ?? []).map((n) => ({ ...n, id: neueId() }));
+  // Every formula says where it comes from (the core refuses it otherwise): Gauß and the side formulas
+  // from the package's script, each further line from the ones before.
+  const skript = { pdf: `${PAKET}/skript.pdf`, seite: 1, abschnitt: "Gaußsches Gesetz" };
+  const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((z, i) => ({ herkunft: i === 0 ? skript : ("hergeleitet" as const), ...z }));
+  const rechnung = neueId();
+  // The side formulas first: the core takes `einsetzen` only of a formula already on the board. Room for
+  // the widest line is not known before it is drawn; the board pushes what lies too close apart.
+  for (const [i, n] of neben.entries()) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + 110, y: y + i * 14, formel: n.formel, herkunft: skript } as BrettLiegend });
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x, y, titel: bsp.titel, zeilen } as BrettLiegend });
+  await spieleRechnung(id, rechnung, bsp.saetze, neben);
+  return y + 12 + 8 * zeilen.length;
+}
+
+/** Plays a calculation through the board's own block player: the side formulas first, then each line its own step with its sentence. */
+export function spieleRechnung(brett: string, rechnung: string, saetze: string[], neben: { id: string; satz: string }[] = []) {
+  return protokolliere({
+    art: "wb_block",
+    brett,
+    block: neueId(),
+    kacheln: [rechnung, ...neben.map((n) => n.id)],
+    schritte: [...neben.map((n) => ({ kachel: n.id, satz: n.satz })), ...saetze.map((satz, zeile) => ({ kachel: rechnung, zeile, satz }))],
+  });
 }
 
 /**
@@ -137,7 +167,8 @@ export async function legeRaster(
     // The author goes with the event, not the element; the sample's own step stays behind.
     const { schritt: _s, wer: _w, ...rein } = el;
     if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
-    const element = { ...rein, id: rein.id || neueId(), x: z.x, y: z.y, ...(OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
+    if (el.art === "rechnung") delete (rein as { b?: number }).b;
+    const element = { ...rein, id: rein.id || neueId(), x: z.x, y: z.y, ...(el.art === "rechnung" ? {} : OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
     await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
   }
   return p.rahmen.y + p.rahmen.h + 8;

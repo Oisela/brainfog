@@ -2,7 +2,7 @@ import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { ablauf, type Schritt } from "./ablauf";
 import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, PAKET, VAULT } from "./kachel-arten";
-import { vollkugel } from "./KachelStandard";
+import { VOLLKUGEL } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
 // DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) as real whiteboards, laid
@@ -16,7 +16,6 @@ const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", w
 const info = (kind: string, titel: string, text: string, h = 24, knopf?: string): Kachel => ({ spiel: { art: "info", kind, titel, text, knopf }, b: B, h });
 
 // The side formula the calculation takes the enclosed charge from (the pointer carries it over).
-const NEBEN = { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", zeilen: vollkugel };
 
 export async function legeLektionBrett() {
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
@@ -49,7 +48,7 @@ export async function legeLektionBrett() {
     {
       name: "Rechnung (Engine) und Formel",
       lege: async () => {
-        y = await legeRechnung(id, 2, y, "Vollkugel innen", NEBEN);
+        y = await legeRechnung(id, 2, y, VOLLKUGEL);
         await raster("4 · Formel fürs Merkblatt", "blau", [std("formel", 30)], 1);
       },
     },
@@ -141,7 +140,7 @@ export async function legeUebungBrett() {
           info("Korrektur", "Zeilen 1, 3", "✓ Gaußfläche und Symmetrie stimmen.", 14),
         ]),
     },
-    { name: "Schritt zeigen", lege: async () => void (randY = await legeRechnung(id, randX, randY, "Aufgabe 1a", NEBEN)) },
+    { name: "Schritt zeigen", lege: async () => void (randY = await legeRechnung(id, randX, randY, { ...VOLLKUGEL, titel: "Aufgabe 1a" })) },
     { name: "Teilaufgabe fertig: a ✓ im Blatt-Stand", lege: async () => undefined },
     {
       name: "Abschluss",

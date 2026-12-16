@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import type { BrettElement } from "../../../../typen/BrettElement";
+import type { Beispiel } from "./kachel-arten";
 import { FormelSpiel, rechnungDauer, RechnungWaechst } from "../../brett/formel/Rechenzeile";
 import { RechnungKachel } from "../../brett/kacheln/Rechnung";
 import { tempo } from "../../brett/tempo";
@@ -119,35 +120,41 @@ export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten
   );
 }
 
+const KUGELFLAECHE = { formel: "$A = 4\\pi r^2$", satz: "Die Kugelfläche brauchen wir gleich, sie liegt hier daneben." };
+
 /** The good standard example (Gauß for a point charge): what the tutor sends, nothing else. */
-export const PUNKTLADUNG = {
-  zeilen: [
-    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Gauß, Kugel um die Ladung" },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Symmetrie: $E$ überall gleich" },
+export const PUNKTLADUNG: Beispiel = {
+  titel: "Punktladung",
+  neben: [KUGELFLAECHE],
+  zeilen: ([a]) => [
+    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Gauß um die Ladung" },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2}$", warum: "durch $4\\pi r^2$ teilen" },
-  ] as BrettRechenzeile[],
+  ],
   saetze: [
     "Wir legen eine Kugel um die Ladung und schreiben Gauß hin.",
-    "Auf der Kugel ist $E$ überall gleich groß und steht senkrecht: das Integral wird $E$ mal Fläche.",
+    "Auf der Kugel ist E überall gleich groß, also wird das Integral E mal Kugelfläche.",
     "Jetzt nur noch durch die Fläche teilen. Das ist das Coulomb-Feld.",
   ],
 };
 
-/** The full sphere inside, with the enclosed charge put in from a side formula (`neben`, its tile id on the board). */
-export const vollkugel = (neben?: string) => ({
-  zeilen: [
-    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß, Kugel mit $r<R$" },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Symmetrie" },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", ...(neben ? { einsetzen: neben } : {}) },
+/** The full sphere inside: the sphere's area and the enclosed charge both put in from side formulas. */
+export const VOLLKUGEL: Beispiel = {
+  titel: "Vollkugel innen",
+  neben: [KUGELFLAECHE, { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", satz: "Und so viel Ladung liegt innerhalb vom Radius r." }],
+  zeilen: ([a, q]) => [
+    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß mit $r<R$" },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", einsetzen: q },
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$", warum: "durch $4\\pi r^2$ teilen" },
-  ] as BrettRechenzeile[],
+  ],
   saetze: [
     "Gauß wie immer, aber jetzt liegt die Gaußfläche innen.",
-    "Symmetrie: links wird $E$ mal Kugelfläche.",
-    "Wie viel Ladung ist innen? Die holen wir uns aus der Nebenformel.",
-    "Durch die Fläche teilen: innen wächst $E$ linear mit $r$.",
+    "Links wird E mal Kugelfläche.",
+    "Wie viel Ladung ist innen? Die holen wir aus der Nebenformel.",
+    "Durch die Fläche teilen: innen wächst E linear mit r.",
   ],
-});
+};
 
 /**
  * A calculation exactly as on the real whiteboard: the real `RechnungKachel` of the formula engine
@@ -210,7 +217,7 @@ export function RechnungSchritte({ art, titel, zeilen, saetze, start = 1, fehler
   );
 }
 
-const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Punktladung" zeilen={PUNKTLADUNG.zeilen} saetze={PUNKTLADUNG.saetze} />;
+const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Punktladung" zeilen={PUNKTLADUNG.zeilen([])} saetze={PUNKTLADUNG.saetze} />;
 
 function Formel() {
   const [drauf, setDrauf] = useState(false);
