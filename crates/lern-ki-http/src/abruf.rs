@@ -64,14 +64,16 @@ pub async fn hole(url: &str, max_bytes: usize) -> Result<Vec<u8>, AbrufFehler> {
     pruefe_url(url)?;
     // See `Client::neu`: reqwest is built without a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(VERBINDEN)
         .timeout(GANZ)
         .referer(false)
         .redirect(reqwest::redirect::Policy::custom(auf_https))
-        .user_agent("lernplattform")
-        .build()
-        .map_err(|_| AbrufFehler::Netz)?;
+        .user_agent("lernplattform");
+    if crate::ist_loopback(url) {
+        builder = builder.no_proxy();
+    }
+    let http = builder.build().map_err(|_| AbrufFehler::Netz)?;
     let mut antwort = http.get(url).send().await.map_err(|_| AbrufFehler::Netz)?;
     if !antwort.status().is_success() {
         return Err(AbrufFehler::Status(antwort.status().as_u16()));
@@ -104,14 +106,16 @@ pub async fn lade_datei(
     pruefe_url(url)?;
     // See `Client::neu`: reqwest is built without a crypto provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(VERBINDEN)
         .read_timeout(STILLE)
         .referer(false)
         .redirect(reqwest::redirect::Policy::custom(auf_https))
-        .user_agent("lernplattform")
-        .build()
-        .map_err(|_| AbrufFehler::Netz)?;
+        .user_agent("lernplattform");
+    if crate::ist_loopback(url) {
+        builder = builder.no_proxy();
+    }
+    let http = builder.build().map_err(|_| AbrufFehler::Netz)?;
     let mut antwort = http.get(url).send().await.map_err(|_| AbrufFehler::Netz)?;
     if !antwort.status().is_success() {
         return Err(AbrufFehler::Status(antwort.status().as_u16()));

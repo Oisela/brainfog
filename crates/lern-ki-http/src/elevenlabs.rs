@@ -216,7 +216,7 @@ pub struct Gesprochen {
 impl ElevenLabs {
     pub fn neu(api_key: &str, konfig: ElevenLabsKonfig) -> Result<Self, HttpFehler> {
         Ok(ElevenLabs {
-            http: http_client()?,
+            http: http_client(&konfig.basis_url)?,
             konfig,
             api_key: api_key.to_string(),
         })
@@ -330,7 +330,7 @@ impl ElevenLabs {
         );
         body.extend_from_slice(&ton);
         body.extend_from_slice(format!("\r\n--{grenze}--\r\n").as_bytes());
-        let antwort = crate::http_client_mit(SCRIBE_DATEI_WARTEN)?
+        let antwort = crate::http_client_mit(&self.konfig.basis_url, SCRIBE_DATEI_WARTEN)?
             .post(self.url("/v1/speech-to-text"))
             .header("xi-api-key", geheime_kopfzeile(&self.api_key)?)
             .header(

@@ -89,15 +89,19 @@ impl SyncTransportFehler {
 
 /// Builds an HTTP client configured for sync: no redirects (prevents auth header leaks),
 /// no idle pooling across temporary runtimes, and ring TLS provider installed.
-fn http_client_bauen() -> Result<reqwest::Client, SyncTransportFehler> {
+fn http_client_bauen(basis_url: &str) -> Result<reqwest::Client, SyncTransportFehler> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .pool_max_idle_per_host(0)
         .referer(false)
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("brainfog-sync/2")
+        .user_agent("brainfog-sync/2");
+    if crate::ist_loopback(basis_url) {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|_| SyncTransportFehler::Offline("HTTP-Client nicht verfügbar".into()))
 }
@@ -428,7 +432,7 @@ impl S3Speicher {
         } else {
             konfig.region.trim().to_string()
         };
-        let http = http_client_bauen()?;
+        let http = http_client_bauen(&basis_url)?;
         Ok(Self {
             http,
             basis_url,
@@ -783,7 +787,7 @@ impl WebDavSpeicher {
                 }
             }
         }
-        let http = http_client_bauen()?;
+        let http = http_client_bauen(&basis_url)?;
         Ok(Self {
             http,
             basis_url,

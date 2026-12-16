@@ -92,7 +92,7 @@ impl std::fmt::Debug for OpenAi {
 
 impl OpenAi {
     pub fn neu(api_key: &str, konfig: OpenAiKonfig) -> Result<Self, HttpFehler> {
-        let http = http_client()?;
+        let http = http_client(&konfig.basis_url)?;
         Ok(OpenAi {
             http,
             konfig,
