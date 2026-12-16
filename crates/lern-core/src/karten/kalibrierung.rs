@@ -3,8 +3,9 @@
 //! Pure core functions without changing card file formats (`docs/FORMAT.md`) or UI.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{korrigierte_indizes, review_von};
+use super::{review_von, FORM_EINTIPPEN};
 use crate::fsrs::{AGAIN, EASY, GOOD, HARD};
 use crate::log::Event;
 use crate::probepruefung;
@@ -21,7 +22,7 @@ const EPS: f64 = 1e-9;
 
 /// One checkpoint (idea-unit) on the back of a card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Pruefpunkt {
+pub struct Rueckseitenpunkt {
     pub text: String,
     pub erfuellt: bool,
     /// Missing a required checkpoint forces [`AGAIN`].
@@ -30,7 +31,7 @@ pub struct Pruefpunkt {
     pub gewicht: f64,
 }
 
-impl Pruefpunkt {
+impl Rueckseitenpunkt {
     pub fn neu(text: impl Into<String>, erfuellt: bool) -> Self {
         Self {
             text: text.into(),
@@ -56,7 +57,7 @@ impl Pruefpunkt {
 /// [`AGAIN`]; partial fulfillment below [`SCHWELLE_GUT`] yields [`HARD`]; at least
 /// [`SCHWELLE_GUT`] yields [`GOOD`]; all checkpoints fulfilled with `souveraen == true` yields
 /// [`EASY`].
-pub fn notenvorschlag_aus_pruefpunkten(punkte: &[Pruefpunkt], souveraen: bool) -> Option<u8> {
+pub fn notenvorschlag_aus_pruefpunkten(punkte: &[Rueckseitenpunkt], souveraen: bool) -> Option<u8> {
     if punkte.is_empty() {
         return None;
     }
@@ -91,24 +92,18 @@ pub fn notenvorschlag_aus_pruefpunkten(punkte: &[Pruefpunkt], souveraen: bool) -
 }
 
 /// Parses checkpoints from existing card-back Markdown lists (`- [ ]`, `- [x]`, `- `, `* `)
-/// without changing the card file format.
-pub fn pruefpunkte_aus_text(text: &str) -> Vec<Pruefpunkt> {
+/// without changing the card file format. All parsed checkpoints start unchecked (`erfuellt: false`)
+/// so the learner must explicitly tick them off.
+pub fn pruefpunkte_aus_text(text: &str) -> Vec<Rueckseitenpunkt> {
     text.lines()
         .filter_map(|zeile| {
             let z = zeile.trim_start();
-            let (erfuellt, rest) = [
-                ("- [x] ", true),
-                ("- [X] ", true),
-                ("* [x] ", true),
-                ("* [X] ", true),
-                ("- [ ] ", false),
-                ("* [ ] ", false),
-                ("- ", false),
-                ("* ", false),
+            let rest = [
+                "- [x] ", "- [X] ", "* [x] ", "* [X] ", "- [ ] ", "* [ ] ", "- ", "* ",
             ]
             .into_iter()
-            .find_map(|(prefix, ok)| z.strip_prefix(prefix).map(|r| (ok, r.trim())))?;
-            (!rest.is_empty()).then(|| Pruefpunkt::neu(rest, erfuellt))
+            .find_map(|prefix| z.strip_prefix(prefix).map(str::trim))?;
+            (!rest.is_empty()).then(|| Rueckseitenpunkt::neu(rest, false))
         })
         .collect()
 }
@@ -137,20 +132,24 @@ pub struct KalibrierungsSpiegel {
 
 /// Compares the share of cards self-graded as [`GOOD`]/[`EASY`] against the achieved point ratio
 /// across completed mock-exam evaluations ([`probepruefung::Auswertung`]).
+///
+/// Reviews graded automatically by the app (multiple choice with `gewaehlt`/`richtig` and typed
+/// answers with `form: eintippen`) are excluded so only genuine self-grading is measured.
 pub fn kalibrierung_spiegel(
     reviews: &[Event],
     auswertungen: &[probepruefung::Auswertung],
 ) -> KalibrierungsSpiegel {
-    let ueberspringen = korrigierte_indizes(reviews);
     let mut anzahl_reviews = 0usize;
     let mut bestanden = 0usize;
-    for (i, e) in reviews.iter().enumerate() {
-        if ueberspringen.contains(&i) {
-            continue;
-        }
+    for e in reviews {
         let Some((_, note, _)) = review_von(e) else {
             continue;
         };
+        let mc = e.contains_key("gewaehlt") || e.contains_key("richtig");
+        let eintippen = e.get("form").and_then(Value::as_str) == Some(FORM_EINTIPPEN);
+        if mc || eintippen {
+            continue;
+        }
         anzahl_reviews += 1;
         if note >= GOOD {
             bestanden += 1;
@@ -251,8 +250,8 @@ mod tests {
     #[test]
     fn notenvorschlag_null_prozent_gibt_again() {
         let punkte = vec![
-            Pruefpunkt::neu("Formel exakt", false),
-            Pruefpunkt::neu("Gültigkeitsbereich", false),
+            Rueckseitenpunkt::neu("Formel exakt", false),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", false),
         ];
         assert_eq!(notenvorschlag_aus_pruefpunkten(&punkte, false), Some(AGAIN));
         assert_eq!(notenvorschlag_aus_pruefpunkten(&punkte, true), Some(AGAIN));
@@ -261,10 +260,10 @@ mod tests {
     #[test]
     fn notenvorschlag_pflichtpunkt_verfehlt_erzwingt_again() {
         let punkte = vec![
-            Pruefpunkt::pflicht("Formel exakt", false),
-            Pruefpunkt::neu("Gültigkeitsbereich", true),
-            Pruefpunkt::neu("Größen definiert", true),
-            Pruefpunkt::neu("Einheiten genannt", true),
+            Rueckseitenpunkt::pflicht("Formel exakt", false),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", true),
+            Rueckseitenpunkt::neu("Größen definiert", true),
+            Rueckseitenpunkt::neu("Einheiten genannt", true),
         ];
         assert_eq!(notenvorschlag_aus_pruefpunkten(&punkte, true), Some(AGAIN));
     }
@@ -272,9 +271,9 @@ mod tests {
     #[test]
     fn notenvorschlag_teilweise_erfuellt_gibt_hard() {
         let punkte = vec![
-            Pruefpunkt::neu("Formel exakt", true),
-            Pruefpunkt::neu("Gültigkeitsbereich", false),
-            Pruefpunkt::neu("Größen definiert", false),
+            Rueckseitenpunkt::neu("Formel exakt", true),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", false),
+            Rueckseitenpunkt::neu("Größen definiert", false),
         ];
         assert_eq!(notenvorschlag_aus_pruefpunkten(&punkte, false), Some(HARD));
         assert_eq!(notenvorschlag_aus_pruefpunkten(&punkte, true), Some(HARD));
@@ -284,10 +283,10 @@ mod tests {
     fn notenvorschlag_schwelle_gut_und_randwerte() {
         // 3/4 = 0.75 -> GOOD even when souveraen is true (not all fulfilled).
         let drei_von_vier = vec![
-            Pruefpunkt::pflicht("Formel exakt", true),
-            Pruefpunkt::neu("Gültigkeitsbereich", true),
-            Pruefpunkt::neu("Größen definiert", true),
-            Pruefpunkt::neu("Grenzfall", false),
+            Rueckseitenpunkt::pflicht("Formel exakt", true),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", true),
+            Rueckseitenpunkt::neu("Größen definiert", true),
+            Rueckseitenpunkt::neu("Grenzfall", false),
         ];
         assert_eq!(
             notenvorschlag_aus_pruefpunkten(&drei_von_vier, false),
@@ -300,9 +299,9 @@ mod tests {
 
         // 2/3 = 0.666... < 0.75 -> HARD.
         let zwei_von_drei = vec![
-            Pruefpunkt::neu("A", true),
-            Pruefpunkt::neu("B", true),
-            Pruefpunkt::neu("C", false),
+            Rueckseitenpunkt::neu("A", true),
+            Rueckseitenpunkt::neu("B", true),
+            Rueckseitenpunkt::neu("C", false),
         ];
         assert_eq!(
             notenvorschlag_aus_pruefpunkten(&zwei_von_drei, false),
@@ -313,8 +312,8 @@ mod tests {
     #[test]
     fn notenvorschlag_alle_erfuellt_gut_oder_leicht() {
         let alle = vec![
-            Pruefpunkt::pflicht("Formel exakt", true),
-            Pruefpunkt::neu("Gültigkeitsbereich", true),
+            Rueckseitenpunkt::pflicht("Formel exakt", true),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", true),
         ];
         assert_eq!(notenvorschlag_aus_pruefpunkten(&alle, false), Some(GOOD));
         assert_eq!(notenvorschlag_aus_pruefpunkten(&alle, true), Some(EASY));
@@ -323,13 +322,13 @@ mod tests {
     #[test]
     fn notenvorschlag_beruecksichtigt_gewichtung_und_sichert_ungueltige_gewichte() {
         let gewichtet = vec![
-            Pruefpunkt {
+            Rueckseitenpunkt {
                 text: "Kernformel".into(),
                 erfuellt: true,
                 pflicht: false,
                 gewicht: 3.0,
             },
-            Pruefpunkt {
+            Rueckseitenpunkt {
                 text: "Nebenbemerkung".into(),
                 erfuellt: false,
                 pflicht: false,
@@ -342,13 +341,13 @@ mod tests {
         );
 
         let kaputtes_gewicht = vec![
-            Pruefpunkt {
+            Rueckseitenpunkt {
                 text: "A".into(),
                 erfuellt: true,
                 pflicht: false,
                 gewicht: f64::NAN,
             },
-            Pruefpunkt {
+            Rueckseitenpunkt {
                 text: "B".into(),
                 erfuellt: false,
                 pflicht: false,
@@ -378,10 +377,10 @@ Normaler Absatz danach.";
         assert_eq!(
             punkte,
             vec![
-                Pruefpunkt::neu("Formel exakt?", false),
-                Pruefpunkt::neu("Gültigkeitsbereich genannt?", true),
-                Pruefpunkt::neu("Größen definiert?", true),
-                Pruefpunkt::neu("Vorzeichen geprüft", false),
+                Rueckseitenpunkt::neu("Formel exakt?", false),
+                Rueckseitenpunkt::neu("Gültigkeitsbereich genannt?", false),
+                Rueckseitenpunkt::neu("Größen definiert?", false),
+                Rueckseitenpunkt::neu("Vorzeichen geprüft", false),
             ]
         );
     }
@@ -487,32 +486,60 @@ Normaler Absatz danach.";
     }
 
     #[test]
-    fn kalibrierung_ignoriert_korrigierte_eintipp_fehler() {
-        let mut falsch = review_event("k1", AGAIN, "2026-11-01T10:00:00+01:00");
-        falsch.insert("sitzung".into(), json!("s1"));
-        falsch.insert("form".into(), json!("eintippen"));
-
-        let mut korrektur = review_event("k1", GOOD, "2026-11-01T10:00:05+01:00");
-        korrektur.insert("sitzung".into(), json!("s1"));
-        korrektur.insert("form".into(), json!("eintippen"));
-        korrektur.insert("korrektur".into(), json!(true));
-
-        let mut reviews = vec![falsch, korrektur];
-        for i in 2..=5 {
-            reviews.push(review_event(
-                &format!("k{i}"),
-                GOOD,
-                "2026-11-01T10:01:00+01:00",
-            ));
+    fn kalibrierung_ignoriert_mc_und_eintippen() {
+        // Mostly MC (9/10 GOOD) against 60% mock exam must NOT report Ueberschaetzt:
+        // MC is graded by the app, not self-graded.
+        let mut nur_mc = Vec::new();
+        for i in 0..10 {
+            let mut mc = review_event(
+                &format!("mc{i}"),
+                if i < 9 { GOOD } else { AGAIN },
+                "2026-11-01T10:00:00+01:00",
+            );
+            mc.insert("gewaehlt".into(), json!([0]));
+            mc.insert("richtig".into(), json!(i < 9));
+            nur_mc.push(mc);
         }
-        // Invalid event should also be ignored.
+        let spiegel_mc = kalibrierung_spiegel(&nur_mc, &[auswertung(60.0, 100.0, true)]);
+        assert_eq!(spiegel_mc.reviews, 0);
+        assert_eq!(spiegel_mc.einordnung, KalibrierungEinordnung::ZuWenigDaten);
+
+        // Mixed stream: MC (gewaehlt / richtig), typed (including korrektur), and invalid events
+        // are skipped; only genuine self-graded reviews (plain and luecke) count.
+        let mut gemischt = nur_mc;
+        let mut nur_gewaehlt = review_event("mc_a", GOOD, "2026-11-01T10:00:01+01:00");
+        nur_gewaehlt.insert("gewaehlt".into(), json!([1]));
+        gemischt.push(nur_gewaehlt);
+
+        let mut nur_richtig = review_event("mc_b", GOOD, "2026-11-01T10:00:02+01:00");
+        nur_richtig.insert("richtig".into(), json!(true));
+        gemischt.push(nur_richtig);
+
+        let mut eintippen_falsch = review_event("t1", AGAIN, "2026-11-01T10:00:03+01:00");
+        eintippen_falsch.insert("form".into(), json!(FORM_EINTIPPEN));
+        gemischt.push(eintippen_falsch);
+
+        let mut eintippen_korrektur = review_event("t1", GOOD, "2026-11-01T10:00:04+01:00");
+        eintippen_korrektur.insert("form".into(), json!(FORM_EINTIPPEN));
+        eintippen_korrektur.insert("korrektur".into(), json!(true));
+        gemischt.push(eintippen_korrektur);
+
         let mut kaputt = Map::new();
         kaputt.insert("art".into(), json!("karte_schlecht"));
-        reviews.push(kaputt);
+        gemischt.push(kaputt);
 
-        let spiegel = kalibrierung_spiegel(&reviews, &[auswertung(95.0, 100.0, true)]);
+        // 5 self-graded reviews: 3 GOOD (including one luecke), 2 HARD -> 0.60, matches 60% exam.
+        let mut luecke = review_event("k1", GOOD, "2026-11-01T10:01:00+01:00");
+        luecke.insert("form".into(), json!(super::super::FORM_LUECKE));
+        gemischt.push(luecke);
+        gemischt.push(review_event("k2", GOOD, "2026-11-01T10:01:01+01:00"));
+        gemischt.push(review_event("k3", GOOD, "2026-11-01T10:01:02+01:00"));
+        gemischt.push(review_event("k4", HARD, "2026-11-01T10:01:03+01:00"));
+        gemischt.push(review_event("k5", HARD, "2026-11-01T10:01:04+01:00"));
+
+        let spiegel = kalibrierung_spiegel(&gemischt, &[auswertung(60.0, 100.0, true)]);
         assert_eq!(spiegel.reviews, 5);
-        assert!((spiegel.selbst_quote - 1.0).abs() < 1e-9);
+        assert!((spiegel.selbst_quote - 0.6).abs() < 1e-9);
         assert_eq!(spiegel.einordnung, KalibrierungEinordnung::Passend);
     }
 }
