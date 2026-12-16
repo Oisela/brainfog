@@ -1239,3 +1239,45 @@ fn fortschreiben_schreiben_waits_for_tafel_lock_and_coexists_with_bruecke_lock()
     assert_eq!(t3.fassung, 3);
     assert!(gelesen(&v, &t.id).html.contains("drei"));
 }
+
+#[test]
+fn fortschreiben_schreiben_rejects_stale_fassung_under_lock() {
+    let (_d, v, _t, _k) = vault();
+    let t = schreiben(&v, &neu_html(&v, "<p>eins</p>").unwrap()).unwrap();
+
+    // Two concurrent writers both prepare an update based on fassung 1.
+    let f_a = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        None,
+        None,
+        Aenderung::Anhaengen("<p>von-a</p>"),
+        jetzt(),
+    )
+    .unwrap();
+    let f_b = fortschreiben(
+        &v,
+        &t.id,
+        None,
+        None,
+        None,
+        Aenderung::Anhaengen("<p>von-b</p>"),
+        jetzt(),
+    )
+    .unwrap();
+
+    let t2 = schreiben(&v, &f_a).unwrap();
+    assert_eq!(t2.fassung, 2);
+
+    // Writer B's stale update must be rejected instead of silently overwriting writer A.
+    let err = schreiben(&v, &f_b).unwrap_err().to_string();
+    assert!(
+        err.contains("inzwischen geändert") && err.contains("Fassung 2"),
+        "{err}"
+    );
+    let aktuell = gelesen(&v, &t.id);
+    assert_eq!(aktuell.tafel.fassung, 2);
+    assert!(aktuell.html.contains("von-a"), "{}", aktuell.html);
+    assert!(!aktuell.html.contains("von-b"), "{}", aktuell.html);
+}
