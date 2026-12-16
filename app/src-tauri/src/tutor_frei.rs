@@ -2397,7 +2397,8 @@ mod tests {
         assert!(kontext_text(&v, &k).ends_with(&format!(
             "Offene Frage (was_waere_wenn, `frage` {frage}): „Und mit doppelter Ladung?“. Antwortet \
              seine Nachricht darauf, halte sie mit `frage_bewerten` fest; dann zeig die Folge mit \
-             `brett_block`.\n"
+             `brett_block`.{}\n",
+            bretter::protokoll::OFFEN_NICHT_VERRATEN
         )));
 
         // Z4-K, item 2 (Z-E6): blocks already laid on the board are listed in the context so the
