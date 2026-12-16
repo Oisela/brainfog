@@ -14,6 +14,7 @@ import { type Beispiel, legeRechnung } from "./kachel-arten";
 
 /** Where the exam is: writing, corrected, solution shown, handed in. */
 type Stand = "schreiben" | "korrigiert" | "loesung" | "abgegeben";
+export type SchreibModus = "app" | "papier";
 export type PruefDaten = {
   brett: string;
   minuten: number;
@@ -28,15 +29,24 @@ export type PruefDaten = {
 const KEY = "dev.pruefung";
 let daten: PruefDaten | null = JSON.parse(localStorage.getItem(KEY) ?? "null");
 let stand: Stand = "schreiben";
+let schreibModus: SchreibModus = "app";
 const hoerer = new Set<() => void>();
+const meldePruefung = () => {
+  for (const h of hoerer) h();
+};
 const setzeStand = (s: Stand) => {
   stand = s;
-  for (const h of hoerer) h();
+  meldePruefung();
 };
 const useStand = () =>
   useSyncExternalStore(
     (h) => (hoerer.add(h), () => hoerer.delete(h)),
     () => stand,
+  );
+const useSchreibModus = () =>
+  useSyncExternalStore(
+    (h) => (hoerer.add(h), () => hoerer.delete(h)),
+    () => schreibModus,
   );
 
 let blattWeg: (() => void) | null = null;
@@ -59,14 +69,20 @@ async function zeigeBlatt(art: "seiten" | "scrollen") {
 }
 
 export const pruefung = {
-  async setze(d: PruefDaten) {
+  async setze(d: PruefDaten, modus?: SchreibModus) {
     daten = d;
     localStorage.setItem(KEY, JSON.stringify(d));
     blattWeg = null;
     loesungDa = false;
+    if (modus) schreibModus = modus;
     setzeStand("schreiben");
     await zeigeBlatt("seiten");
   },
+  setzeModus(m: SchreibModus) {
+    schreibModus = m;
+    meldePruefung();
+  },
+  modus: () => schreibModus,
 };
 
 /** Lays elements for the tutor and returns how to take them away again. */
@@ -85,6 +101,7 @@ async function lege(brett: string, els: BrettLiegend[]): Promise<() => void> {
 /** Clock, pause, whole sheet, aids and hand-in in the board's head; hand-in is the one main action. */
 export function PruefKopf() {
   const s = useStand();
+  const modus = useSchreibModus();
   const [rest, setRest] = useState((daten?.minuten ?? 90) * 60 - 1050);
   const [pause, setPause] = useState(false);
   const [hilfe, setHilfe] = useState<null | (() => void)>(null);
@@ -111,6 +128,18 @@ export function PruefKopf() {
         {(["seiten", "scrollen"] as const).map((a) => (
           <button key={a} type="button" aria-pressed={blattArt === a} onClick={() => void zeigeBlatt(a)}>
             {a === "seiten" ? "Seiten" : "Scrollen"}
+          </button>
+        ))}
+      </span>
+      <span className="auswahl" role="group" aria-label="Schreibmodus">
+        {(
+          [
+            ["app", "In der App"],
+            ["papier", "Auf Papier / Extern"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={modus === id} onClick={() => pruefung.setzeModus(id)}>
+            {label}
           </button>
         ))}
       </span>
@@ -145,10 +174,61 @@ const SCHRIFT: [string, boolean][] = [
   ["φ außen = Q / (4πε₀ r)", true],
 ];
 
-/** The answer sheet: white A4 with lines, one section per task, the task's buttons in its head. */
+/** The answer sheet: either lined A4 in-app writing OR compact expandable task sheet for paper/external writing. */
 export function PruefBlatt() {
   const s = useStand();
+  const modus = useSchreibModus();
+  const [papierFertig, setPapierFertig] = useState<Record<number, boolean>>({ 1: true, 2: true, 3: false });
   const zeigt = s === "korrigiert" || s === "abgegeben";
+
+  if (modus === "papier") {
+    const aufgaben = [
+      { n: 1, titel: "Kugelschale: E(r) und φ(r)", punkte: "6 / 10 P", hinweis: "Prüfe, wie viel Ladung innerhalb von r < R sitzt." },
+      { n: 2, titel: "Plattenkondensator: C und Q", punkte: "10 / 10 P", hinweis: "C = ε₀A/d, dann Q = C·U." },
+      { n: 3, titel: "Geladener Ring auf der Achse", punkte: "2 / 10 P", hinweis: "Symmetrie: nur die z-Komponente bleibt stehen." },
+    ];
+    return (
+      <div className="spiel-kachel ganz pb-blatt" data-schreibmodus="papier">
+        <p className="gedaempft klein">
+          <b>Auf Papier / Extern:</b> Du rechnest auf Papier oder Tablet — hier klappst du jede Aufgabe auf, lädst bei Bedarf ein Foto hoch oder prüfst direkt.
+        </p>
+        {aufgaben.map((a) => (
+          <details key={a.n} className="pb-abschnitt" open={a.n === 1}>
+            <summary className="pb-kopf">
+              <span>
+                Aufgabe {a.n} · {a.titel}
+              </span>
+              {s === "abgegeben" ? (
+                <span className="pb-punkte">{a.punkte}</span>
+              ) : (
+                <span className="gedaempft klein">{papierFertig[a.n] ? "✓ auf Papier fertig" : "offen"}</span>
+              )}
+            </summary>
+            <div className="pb-hand">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!papierFertig[a.n]}
+                  onChange={(e) => setPapierFertig((alt) => ({ ...alt, [a.n]: e.target.checked }))}
+                />{" "}
+                Auf Papier / extern gerechnet
+              </label>
+            </div>
+            <div className="pb-hand">
+              <button type="button" onClick={() => setzeStand("korrigiert")}>
+                📷 Foto / Korrigieren
+              </button>{" "}
+              <button type="button" onClick={zeigeLoesung}>
+                Lösung aufklappen
+              </button>
+            </div>
+            <p className="gedaempft klein">Hinweis: {a.hinweis}</p>
+          </details>
+        ))}
+      </div>
+    );
+  }
+
   const kopf = (n: number, punkte: string, geschrieben: boolean) => (
     <div className="pb-kopf">
       <span>Aufgabe {n}</span>

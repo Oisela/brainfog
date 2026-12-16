@@ -9,8 +9,9 @@ import { ablauf } from "./spiel/ablauf";
 import { devSeite } from "./spiel/DevSeiten";
 import { leeresBrett, legeRaster } from "./spiel/kachel-arten";
 import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
-import { legeLektionBrett, legeUebungBrett, lektionWahl } from "./spiel/lektion-uebung";
+import { legeLektionBrett, legeUebungBrett, lektionWahl, uebungSchreibModus, type UebungSchreibModus } from "./spiel/lektion-uebung";
 import { kachelPopup } from "./spiel/KachelPopup";
+import { pruefung } from "./spiel/Pruefung";
 import { legePruefungBrett } from "./spiel/wiederholen-pruefung";
 import "./dev-pfade.css";
 
@@ -116,16 +117,21 @@ function messeZiel(selektor?: string): HighlightBox | null {
 }
 
 const LEKTION_FUND: readonly FundPunkt[] = [
-  { id: "thema", kurz: "Thema", detail: "Cortex Elektrostatik → Gaußsches Gesetz · Vollkugel (innen/außen)." },
-  { id: "vorwissen", kurz: "Vorwissen", detail: "Punktladung & 4πr² sitzen ✓ · Ladungsdichte ρ war zuletzt wackelig." },
-  { id: "wiederholen", kurz: "2 Wiederholungen", detail: "Fluss-Vorzeichen & ρ = Q/V sind heute fällig → kommen vorn in den Kurz-Check." },
-  { id: "notation", kurz: "Notation", detail: "1:1 aus Hauptskript T3 (S. 42): E(r), Q_ein, φ(r), ε₀." },
+  { id: "g1", kurz: "G1 Gold-Kern", detail: "Sokratisch führen, keine Lösung vor eigenem Versuch, ein Schritt pro Kachel." },
+  { id: "g2", kurz: "G2 Vorlagen", detail: "Vollkugel-ABC + Matrix-Raster (1×1 / 1×2 / 2×2) + echte Mathe-Engine." },
+  { id: "g3", kurz: "G3 Stil", detail: "Kurze Sätze, visuell vor Formel, Notation E(r), Q_ein, φ(r), ε₀." },
+  { id: "g4", kurz: "G4 Fächer", detail: "Cortex Elektrostatik · Hauptskript T3 (S. 42) + Zweitskript Jackson." },
+  { id: "g5", kurz: "G5 Stand", detail: "Punktladung & 4πr² sitzen ✓ · ρ / Q_ein innen hakt · 2 Wiederholungen fällig." },
+  { id: "g6", kurz: "G6 Pflege", detail: "Abschluss-Update vorgemerkt (Merkblatt + 2 neue Verknüpfungen)." },
 ];
 
 const UEBUNG_FUND: readonly FundPunkt[] = [
-  { id: "blatt", kurz: "Blatt 1", detail: "3 Aufgaben erkannt (Vollkugel/Schale, Kondensator, Ring)." },
-  { id: "luecken", kurz: "Cortex-Lücken", detail: "Außenfeld sitzt ✓ · Q_ein innen hakte → Theorie-Raster links vorbereitet." },
-  { id: "notation", kurz: "Notation & Layout", detail: "Theorie links · A4-Blatt + Lösungsblatt Mitte · Tutor-Rand rechts." },
+  { id: "g1", kurz: "G1 Gold-Kern", detail: "Hilfestufen (Skript → Leitfrage → erster Schritt), Korrektur nach Versuch." },
+  { id: "g2", kurz: "G2 Vorlagen", detail: "4-Bereiche-Board (Theorie links · A4-Blatt · Lösungsblatt · Rand)." },
+  { id: "g3", kurz: "G3 Stil", detail: "Hauptskript-Notation E(r), Q_ein, ε₀." },
+  { id: "g4", kurz: "G4 Fächer", detail: "Blatt 1 (3 Aufgaben: Vollkugel/Schale, Kondensator, Ring) · Abgabe Do 18. 12." },
+  { id: "g5", kurz: "G5 Stand", detail: "Außenfeld sitzt ✓ · Q_ein innen hakte → Theorie-Raster links vorbereitet." },
+  { id: "g6", kurz: "G6 Pflege", detail: "Fehlermuster aus Aufgabe 1 werden für morgen als Lücke geplant." },
 ];
 
 const PRUEFUNG_FUND: readonly FundPunkt[] = [
@@ -159,13 +165,21 @@ async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: numbe
 }
 
 /** Ensures the dev exercise board is actually the active open board and jumps to step `n`. */
-async function uebungSchritt(n: number) {
+async function uebungSchritt(n: number, modus?: UebungSchreibModus) {
   lektionFenster.leere();
+  kachelPopup.schliesse();
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const aktuell = ablauf.jetzt();
-  const anderesBrett = !aktuell || aktuell.titel !== "Übung" || tutorBrett.zustand()?.brett !== aktuell.brett;
-  if (anderesBrett) await legeUebungBrett();
+  const anderesBrett =
+    !aktuell ||
+    aktuell.titel !== "Übung" ||
+    tutorBrett.zustand()?.brett !== aktuell.brett ||
+    (modus !== undefined && modus !== uebungSchreibModus);
+  if (anderesBrett) {
+    pruefung.setzeModus(modus ?? uebungSchreibModus);
+    await legeUebungBrett(modus ?? uebungSchreibModus);
+  }
   if (n > 1 || !anderesBrett) await ablauf.gehe(n);
 }
 
@@ -596,9 +610,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
                 aktion: { label: "▶ Übung öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
               });
             },
-            onLos: () => {
+            onLos: (modus) => {
               tutorFund.zeigeFund("Übung", UEBUNG_FUND, { autoKompakt: true });
-              void uebungSchritt(1);
+              void uebungSchritt(1, modus);
             },
           });
         },
@@ -606,12 +620,16 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf2-3-1-board",
         phase: "Phase 3 · Arbeiten auf dem Whiteboard",
-        titel: "3.1 4-Bereiche-Board: Theorie · A4-Blatt · Lösungsblatt · Rand",
-        beschreibung: "Saubere Rahmen mit Titel außen: oben schlanker Blatt-Stand, links Theorie, Mitte A4-Blatt + Lösungsblatt, rechts Tutor-Rand.",
+        titel: "3.1 4-Bereiche-Board: Theorie · A4-Blatt · Lösungsblatt (In der App vs. Auf Papier) · Rand",
+        beschreibung: "Schalte hier rechts um zwischen „In der App“ (liniertes A4 zum Reinschreiben wie in der Probeprüfung) und „Auf Papier / Extern“ (aufklappbares Lösungsblatt).",
         zielSelektor: ".brett",
+        varianten: [
+          { label: "In der App (A4-Schreibblatt)", aktiv: true, onClick: () => void uebungSchritt(1, "app") },
+          { label: "Auf Papier / Extern (aufklappbar)", onClick: () => void uebungSchritt(1, "papier") },
+        ],
         ausfuehren: () => {
-          tutorFund.zeigeFund("Übung bereit", UEBUNG_FUND, { autoKompakt: true });
-          void uebungSchritt(1);
+          tutorFund.zeigeFund("Übung · G1–G6", UEBUNG_FUND, { autoKompakt: true });
+          void uebungSchritt(1, "app");
         },
       },
       {
@@ -717,10 +735,15 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       {
         id: "wf3-2-1-start",
         phase: "Phase 2 · Schriftliche Prüfung (Tutor stumm)",
-        titel: "2.1 Prüfung startet: Check-off am Tutor + A4-Seiten + eigene Kopf-Leiste",
-        beschreibung: "Unten in der Tutor-Leiste haken sich Altklausur, erlaubte Hilfsmittel aus dem Cortex und Tutor-Stummschaltung ab; oben läuft die Prüfungs-Leiste mit A4-Seiten.",
+        titel: "2.1 Prüfung startet: A4-Seiten + Schreibmodus („In der App“ vs. „Auf Papier / Extern“)",
+        beschreibung: "Oben in der Prüfungs-Leiste (und hier rechts) kannst du zwischen „In der App“ (liniertes A4) und „Auf Papier / Extern“ (aufklappbare Aufgaben + Foto) umschalten.",
         zielSelektor: ".spiel-pruefkopf",
+        varianten: [
+          { label: "In der App (A4)", aktiv: true, onClick: () => pruefung.setzeModus("app") },
+          { label: "Auf Papier / Extern", onClick: () => pruefung.setzeModus("papier") },
+        ],
         ausfuehren: () => {
+          pruefung.setzeModus("app");
           void starteProbepruefungMitFund();
         },
       },

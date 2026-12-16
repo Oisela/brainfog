@@ -8,20 +8,25 @@ export type KachelPopupArt = null | "einstieg" | "gehirn" | "cortex-lektion" | "
 
 const CORTEX_CHECK_DATEN: Record<"cortex-lektion" | "cortex-uebung", { titel: string; punkte: readonly GehirnPunkt[] }> = {
   "cortex-lektion": {
-    titel: "Cortex-Abgleich · Lektion Gauß",
+    titel: "Assembler · G1–G6 (Lektion Gauß)",
     punkte: [
-      { id: "thema", titel: "Thema eingeordnet", detail: "Cortex Elektrostatik → Gaußsches Gesetz · Vollkugel (innen/außen)." },
-      { id: "vorwissen", titel: "Vorwissen aus Cortex", detail: "Punktladung & $4\\pi r^2$ sitzen ✓ · Ladungsdichte $\\rho$ war zuletzt wackelig." },
-      { id: "wiederholen", titel: "2 Wiederholungen fällig", detail: "Fluss-Vorzeichen & $\\rho = Q/V$ kommen vorn in den Kurz-Check." },
-      { id: "notation", titel: "Notation geladen", detail: "Hauptskript T3 (S. 42): $E(r), Q_{ein}, \\varphi(r), \\varepsilon_0$." },
+      { id: "g1", titel: "G1 · Gold-Kern", detail: "Sokratisch führen, keine Lösung vor eigenem Versuch, ein Schritt pro Kachel." },
+      { id: "g2", titel: "G2 · Vorlagen", detail: "Vollkugel-ABC + Matrix-Raster (1×1 / 1×2 / 2×2) + echte Mathe-Engine gewählt." },
+      { id: "g3", titel: "G3 · Stil", detail: "Kurze Sätze, visuell vor Formel, deine Notation: $E(r), Q_{ein}, \\varphi(r), \\varepsilon_0$." },
+      { id: "g4", titel: "G4 · Fächer", detail: "Cortex Elektrostatik · Hauptskript T3 (S. 42) + Zweitskript Jackson." },
+      { id: "g5", titel: "G5 · Stand", detail: "Punktladung & $4\\pi r^2$ sitzen ✓ · $\\rho$ / $Q_{ein}$ innen hakt · 2 Wiederholungen heute fällig." },
+      { id: "g6", titel: "G6 · Pflege", detail: "Abschluss-Update vorgemerkt: Merkblatt-Formel + 2 neue Verknüpfungen." },
     ],
   },
   "cortex-uebung": {
-    titel: "Cortex-Abgleich · Übungsblatt 1",
+    titel: "Assembler · G1–G6 (Übungsblatt 1)",
     punkte: [
-      { id: "blatt", titel: "Blatt 1 erkannt", detail: "3 Aufgaben (Vollkugel/Schale, Kondensator, Ring) als A4-Seiten." },
-      { id: "luecken", titel: "Cortex-Lücken geprüft", detail: "Außenfeld sitzt ✓ · $Q_{ein}$ innen hakte → Theorie-Raster links bereit." },
-      { id: "notation", titel: "Notation & Layout", detail: "Hauptskript-Notation geladen · 4-Bereiche-Board (Theorie · Blatt · Lösung · Rand)." },
+      { id: "g1", titel: "G1 · Gold-Kern", detail: "Hilfestufen (Skript → Leitfrage → erster Schritt), Korrektur erst nach eigenem Versuch." },
+      { id: "g2", titel: "G2 · Vorlagen", detail: "4-Bereiche-Board (Theorie links · A4-Blatt · Lösungsblatt · Tutor-Rand)." },
+      { id: "g3", titel: "G3 · Stil", detail: "Notation 1:1 aus Hauptskript T3: $E(r), Q_{ein}, \\varepsilon_0$." },
+      { id: "g4", titel: "G4 · Fächer", detail: "Blatt 1 (3 Aufgaben: Vollkugel/Schale, Kondensator, Ring) · Abgabe Do 18. 12." },
+      { id: "g5", titel: "G5 · Stand", detail: "Außenfeld sitzt ✓ · $Q_{ein}$ innen hakte → nur diese Theorie-Kacheln links vorbereitet." },
+      { id: "g6", titel: "G6 · Pflege", detail: "Fehlermuster aus Aufgabe 1 werden nach Abschluss als Lücke für morgen geplant." },
     ],
   },
 };
@@ -40,7 +45,7 @@ const GEHIRN_UPDATES: readonly GehirnPunkt[] = [
 ];
 
 let aktiv: KachelPopupArt = null;
-let aktionCallbacks: { onLos?: () => void; onMinimieren?: () => void } = {};
+let aktionCallbacks: { onLos?: (schreibModus: "app" | "papier") => void; onMinimieren?: () => void } = {};
 let einstiegErgebnis = "Noch nicht abgeschlossen — klick auf „Kurz-Check öffnen“.";
 const hoerer = new Set<() => void>();
 const melde = () => {
@@ -63,7 +68,7 @@ export const kachelPopup = {
     hoerer.add(h);
     return () => void hoerer.delete(h);
   },
-  oeffne(art: KachelPopupArt, callbacks?: { onLos?: () => void; onMinimieren?: () => void }) {
+  oeffne(art: KachelPopupArt, callbacks?: { onLos?: (schreibModus: "app" | "papier") => void; onMinimieren?: () => void }) {
     aktiv = art;
     aktionCallbacks = callbacks ?? {};
     melde();
@@ -84,12 +89,13 @@ export function KachelPopup() {
   const art = useSyncExternalStore(kachelPopup.abonniere, kachelPopup.zustand, kachelPopup.zustand);
   const [fertigBis, setFertigBis] = useState(0);
   const [runde, setRunde] = useState(0);
+  const [schreibModus, setSchreibModus] = useState<"app" | "papier">("app");
 
   useEffect(() => {
     if (art !== "gehirn" && art !== "cortex-lektion" && art !== "cortex-uebung") return;
     const gesamt = art === "gehirn" ? GEHIRN_UPDATES.length : CORTEX_CHECK_DATEN[art].punkte.length;
-    // Cortex check runs very fast (220 ms per item, ~0.8 s total) because it's local lookup!
-    const schrittMs = art === "gehirn" ? 520 : 220;
+    // G1–G6 Assembler lookup runs fast (~160 ms per memory = ~1 s total).
+    const schrittMs = art === "gehirn" ? 520 : 160;
     setFertigBis(0);
     const timers: number[] = [];
     for (let i = 1; i <= gesamt; i++) {
@@ -144,6 +150,19 @@ export function KachelPopup() {
             );
           })}
         </ul>
+        {art === "cortex-uebung" && (
+          <div className="ds-zeile" role="group" aria-label="Wo schreibst du?">
+            <span className="gedaempft klein">Wo schreibst du?</span>
+            <span className="auswahl">
+              <button type="button" aria-pressed={schreibModus === "app"} onClick={() => setSchreibModus("app")}>
+                In der App (A4-Schreibblatt)
+              </button>
+              <button type="button" aria-pressed={schreibModus === "papier"} onClick={() => setSchreibModus("papier")}>
+                Auf Papier / Extern (aufklappbar)
+              </button>
+            </span>
+          </div>
+        )}
         <footer className="spiel-popup-fuss">
           <button type="button" onClick={() => setRunde((r) => r + 1)}>
             ↻ Nochmal
@@ -166,7 +185,7 @@ export function KachelPopup() {
             onClick={() => {
               const cb = aktionCallbacks.onLos;
               kachelPopup.schliesse();
-              cb?.();
+              cb?.(schreibModus);
             }}
           >
             Los →

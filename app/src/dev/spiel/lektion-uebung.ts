@@ -282,7 +282,11 @@ export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
   await ablauf.starte(id, "Lektion", schritte);
 }
 
-export async function legeUebungBrett() {
+export type UebungSchreibModus = "app" | "papier";
+export let uebungSchreibModus: UebungSchreibModus = "app";
+
+export async function legeUebungBrett(modus: UebungSchreibModus = uebungSchreibModus) {
+  uebungSchreibModus = modus;
   const { id } = await leeresBrett("Übung Blatt 1 (Dev)");
   // The same layout as the exam: sheet pages · answer sheet · tutor's margin; the lesson's theory to
   // the left of them, since the whiteboard has room in every direction.
@@ -303,6 +307,11 @@ export async function legeUebungBrett() {
       spalten: 1,
       kacheln: [{ spiel: { art: "info", kind: "Blatt 1", titel: "Stand", text }, b: standB, h: 10 }],
     });
+  const loesungKachel: Kachel =
+    modus === "app"
+      ? { spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }
+      : { el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h };
+  const loesungName = modus === "app" ? "Lösungsblatt · In der App schreiben (A4)" : "Lösungsblatt · Auf Papier / Extern (aufklappbar)";
   const uebung: Schritt[] = [
     {
       name: "Aufgabe, Lösungsblatt, Rand",
@@ -321,8 +330,8 @@ export async function legeUebungBrett() {
         });
         await legeRaster(id, 2, startY, { name: "Blatt 1 · Seiten", farbe: "orange", wer: "tutor", spalten: 1, kacheln: [{ el: { ...o, art: "ausschnitt", quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: "Blatt 1, Seite 1" } as BrettLiegend, ...A4 }] });
         await legeRaster(id, 2 + spalte, startY, {
-          name: "Lösungsblatt", farbe: "blau", wer: "ich", spalten: 1,
-          kacheln: [{ el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h }],
+          name: loesungName, farbe: "blau", wer: "ich", spalten: 1,
+          kacheln: [loesungKachel],
         });
         await rand("Rand · Tutor", "blau", [info("Tutor", "Hilfe an", "Schreib links. Hilfe gibt es an der Aufgabe, Stufe für Stufe.", 16)]);
         return letzteRasterIds[0];
