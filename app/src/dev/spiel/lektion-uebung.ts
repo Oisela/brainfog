@@ -1,6 +1,7 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import { neueId, tauriBrettApi } from "../../brett/api";
 import { ablauf, type Schritt } from "./ablauf";
-import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, PAKET, paketDateien, VAULT } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, PAKET, VAULT } from "./kachel-arten";
 import { vollkugel } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
@@ -19,7 +20,6 @@ const NEBEN = { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", zeilen: vollkugel }
 
 export async function legeLektionBrett() {
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
-  const datei = await paketDateien();
   let y = 2;
   const raster = async (name: string, farbe: "blau" | "gelb" | "gruen" | "lila" | "orange", kacheln: Kachel[], spalten = 3, wer: "tutor" | "ich" = "tutor", x = 2) => {
     const unten = await legeRaster(id, x, y, { name, farbe, wer, spalten, kacheln });
@@ -82,16 +82,17 @@ export async function legeLektionBrett() {
         ]),
     },
   ];
-  void datei;
-  await ablauf.starte(id, "Lektion", lektion);
+    await ablauf.starte(id, "Lektion", lektion);
 }
 
 export async function legeUebungBrett() {
   const { id } = await leeresBrett("Übung Blatt 1 (Dev)");
-  const datei = await paketDateien();
+  // The same layout as the exam: sheet pages · answer sheet · tutor's margin; the lesson's theory to
+  // the left of them, since the whiteboard has room in every direction.
   const spalte = A4.b + 12;
   const randX = 2 + 2 * spalte;
   let randY = 24;
+  const theorieB = 2 * B + 4;
   const rand = async (name: string, farbe: "blau" | "gelb" | "gruen" | "rot", kacheln: Kachel[]) => {
     randY = await legeRaster(id, randX, randY, { name, farbe, wer: "tutor", spalten: 1, kacheln });
   };
@@ -103,7 +104,18 @@ export async function legeUebungBrett() {
         randY = 24;
         // The progress line changes at step 5; drawn once, so it never lies twice on the board.
         await stand(ziel >= 5 ? "Aufgabe 1: **a ✓** · b … · c …" : "Aufgabe 1: a … · b … · c …");
-        await legeRaster(id, 2, 24, { name: "Blatt 1", farbe: "orange", wer: "tutor", spalten: 1, kacheln: [{ el: { ...o, art: "pdf", ziel: datei("blatt-1.pdf"), seite: 1, markiere: "Aufgabe 1: Homogen geladene Kugel" } as BrettLiegend, ...A4 }] });
+        await legeRaster(id, -(theorieB + 16), 24, {
+          name: "Lektion · Theorie zum Blatt", farbe: "lila", wer: "tutor", spalten: 2,
+          kacheln: [
+            { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 46 },
+            { el: { ...o, art: "applet", ziel: VAULT.applet } as BrettLiegend, b: B, h: 66 },
+            std("formel", 30),
+            info("Merkblatt", "Gauß", "$\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$", 30),
+          ],
+        });
+        await legeRaster(id, 2, 24, { name: "Blatt 1 · Seiten", farbe: "orange", wer: "tutor", spalten: 1, kacheln: [{ el: { ...o, art: "ausschnitt", quelle: `${PAKET}/blatt-1.pdf`, seite: 1, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: "Blatt 1, Seite 1" } as BrettLiegend, ...A4 }] });
+        // The running task framed on its page, as in the exam (position from the PDF's own text).
+        await tauriBrettApi.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "kasten", id: neueId(), farbe: "rot", titel: "Aufgabe 1 · jetzt", x: 2 + 4 + Math.round(0.1 * A4.b), y: 24 + 8 + Math.round(0.14 * A4.h), b: Math.round(0.8 * A4.b), h: Math.round(0.16 * A4.h) } as BrettLiegend });
         await legeRaster(id, 2 + spalte, 24, {
           name: "Lösungsblatt", farbe: "blau", wer: "ich", spalten: 1,
           kacheln: [{ el: { ...o, art: "loesungsblatt", ziel: VAULT.loesungsblatt, aufgabe: "1" } as BrettLiegend, b: A4.b, h: 2 * A4.h }],
