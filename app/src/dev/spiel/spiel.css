@@ -214,3 +214,81 @@
   pointer-events: none;
   filter: grayscale(1);
 }
+
+/* The tile standard: the tile is the whole place, its head carries kind, title and the fixed buttons. */
+.spiel-kachel.ganz {
+  inset: 0;
+  border: 0;
+  border-radius: var(--r-md);
+}
+.std-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--muted);
+}
+.std-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.std-kopf > button {
+  padding: var(--s1);
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.std-optionen button[data-urteil="richtig"] {
+  border-color: var(--ok);
+}
+.std-optionen button[data-urteil="falsch"] {
+  border-color: var(--bad);
+}
+.std-erklaerung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.std-rechnung {
+  position: relative;
+}
+.std-zeile[data-fehler] {
+  border-left: 2px solid var(--bad);
+}
+.std-fehlermarke {
+  color: var(--bad);
+}
+.std-ziel {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.std-ziel.erreicht {
+  color: var(--ok);
+}
+.std-regler {
+  display: flex;
+  flex-direction: column;
+}
+/* Loading veil: the tile stays in place and says what is coming. */
+.std-schleier {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
+  color: var(--muted);
+}
+.std-eingabe {
+  width: 100%;
+  font: inherit;
+}
+.std-verdeckt {
+  flex: 1;
+  min-height: var(--s6);
+  border-radius: var(--r-md);
+  background: var(--rule);
+}

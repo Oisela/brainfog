@@ -4,6 +4,7 @@ import { neueId, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
 import { plaetze } from "./raster";
+import type { AbfrageArt, StandardArt } from "./KachelStandard";
 import { type Spiel, spielKacheln } from "./SpielKacheln";
 
 // DEV: one real whiteboard in the test vault with every tile kind, as it really is (its own buttons,
@@ -56,6 +57,17 @@ export async function legeKachelArtenBrett(): Promise<string> {
     const kacheln = liste.flatMap(([art, b, h]) => (muster[art] ? [{ el: muster[art], b, h }] : []));
     y = await legeRaster(id, 2, y, { name, farbe, wer, spalten, kacheln });
   }
+  // The tile standard (kachel-standard.md): what every tile of a kind always has, and the queries.
+  const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: PLATZ.b, h });
+  y = await legeRaster(id, 2, y, {
+    name: "Kachel-Standard", farbe: "blau", wer: "tutor", spalten: 4,
+    kacheln: [std("mc", 40), std("mc-falsch", 40), std("rechnung", 40), std("formel", 40), std("tafel"), std("simulation"), std("laedt"), std("fehler")],
+  });
+  const abfragen: AbfrageArt[] = ["feynman", "einsortieren", "reihenfolge", "zuordnen", "luecke", "vorhersage", "fehler", "beschriften", "abdecken", "kurzcheck"];
+  await legeRaster(id, 2, y, {
+    name: "Abfragen: kann ich es?", farbe: "gelb", wer: "tutor", spalten: 5,
+    kacheln: abfragen.map((was) => ({ spiel: { art: "abfrage", was }, b: PLATZ.b, h: 36 })),
+  });
   return id;
 }
 

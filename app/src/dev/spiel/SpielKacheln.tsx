@@ -6,6 +6,7 @@ import { neueId, tauriBrettApi } from "../../brett/api";
 import { EINHEIT } from "../../brett/geometrie";
 import { tutorBrett } from "../../brett/seite";
 import { Markdown } from "../../markdown/Markdown";
+import { type AbfrageArt, AbfrageKachel, type StandardArt, StandardKachel } from "./KachelStandard";
 
 // DEV: tile kinds the core does not know yet (flash card, exam clock, evaluation), played in the
 // places of a real whiteboard. The builder lays an empty place (`kasten`) and notes here what plays
@@ -17,6 +18,8 @@ type Liegt = BrettLiegend;
 
 export type Spiel =
   | { art: "karte"; vorne: string; hinten: string }
+  | { art: "standard"; was: StandardArt }
+  | { art: "abfrage"; was: AbfrageArt }
   /** The bar under an exam task's writing place: its own buttons, its evaluation after hand-in. */
   | { art: "pruefaufgabe"; brett: string; schreibplatz: string; punkte: string; fehlte: string; loesung: Liegt; markierung: Liegt };
 
@@ -94,6 +97,8 @@ const IM_PLATZ = { inset: `${4 * EINHEIT}px 0 0` };
 
 function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "karte") return <Karte vorne={s.vorne} hinten={s.hinten} />;
+  if (s.art === "standard") return <StandardKachel was={s.was} />;
+  if (s.art === "abfrage") return <AbfrageKachel was={s.was} />;
   return <PruefAufgabe {...s} />;
 }
 
