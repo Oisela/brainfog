@@ -129,7 +129,7 @@ export async function legeRaster(
 /** Folder of the Elektrostatik package in the test file vault (script, sheet 1, own note). */
 export const PAKET = "10-Testpaket Elektrostatik";
 /** Objects of the test vault the package uses (tafel, applet, lesson, sheet of Aufgabe 1). */
-const VAULT = {
+export const VAULT = {
   tafel: "01M8YDRN0KXP0VGSXBBJRR8QNA",
   applet: "gauss-fluss",
   lektion: "01M8YDRN09A4CKS5HZNEAH9E77",

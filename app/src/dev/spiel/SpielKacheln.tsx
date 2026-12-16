@@ -3,7 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { EINHEIT } from "../../brett/geometrie";
 import { Markdown } from "../../markdown/Markdown";
-import { type AbfrageArt, AbfrageKachel, type StandardArt, StandardKachel } from "./KachelStandard";
+import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
+import { type AbfrageArt, AbfrageKachel, Rahmen, RechnungSchritte, type StandardArt, StandardKachel } from "./KachelStandard";
 import { PruefBlatt, PruefKopf, PruefRand } from "./Pruefung";
 
 // DEV: tile kinds the core does not know yet (flash card, tile standard, exam sheet and margin), played in the
@@ -15,6 +16,10 @@ export type Spiel =
   | { art: "karte"; vorne: string; hinten: string }
   | { art: "standard"; was: StandardArt }
   | { art: "abfrage"; was: AbfrageArt }
+  /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
+  | { art: "info"; kind: string; titel: string; text: string; knopf?: string }
+  /** A calculation step by step over the formula engine. */
+  | { art: "schritte"; titel: string; zeilen: BrettRechenzeile[]; fehler?: { zeile: number; text: string } }
   /** The exam's answer sheet and the tutor's margin beside it (Pruefung). */
   | { art: "pruefblatt" }
   | { art: "pruefrand" };
@@ -71,6 +76,13 @@ function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "karte") return <Karte vorne={s.vorne} hinten={s.hinten} />;
   if (s.art === "standard") return <StandardKachel was={s.was} />;
   if (s.art === "abfrage") return <AbfrageKachel was={s.was} />;
+  if (s.art === "info")
+    return (
+      <Rahmen art={s.kind} titel={s.titel} fuss={s.knopf ? <button type="button">{s.knopf}</button> : undefined}>
+        <Markdown text={s.text} />
+      </Rahmen>
+    );
+  if (s.art === "schritte") return <RechnungSchritte art="Rechnung" titel={s.titel} zeilen={s.zeilen} fehler={s.fehler} />;
   if (s.art === "pruefblatt") return <PruefBlatt />;
   return <PruefRand />;
 }

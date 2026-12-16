@@ -143,6 +143,13 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legePruefungBrett()))}>
           ▶ Probeprüfung (echt)
         </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeLektionBrett()))}>
+          ▶ Lektion (Schritte)
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeUebungBrett()))}>
+          ▶ Übung (Schritte)
+        </button>
+        <SchrittKnopf />
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
         </button>
@@ -189,6 +196,37 @@ function LatexWeg() {
           {n}
         </button>
       ))}
+    </span>
+  );
+}
+
+/** "◀ n/m ▶" for the lesson or exercise being played step by step (spiel/ablauf). */
+function SchrittKnopf() {
+  const [l, setL] = useState<null | { titel: string; n: number; m: number; name: string; gehe: (n: number) => void }>(null);
+  useEffect(() => {
+    let weg = () => {};
+    void import("./spiel/ablauf").then(({ ablauf }) => {
+      const lies = () => {
+        const j = ablauf.jetzt();
+        setL(j && { titel: j.titel, n: j.n, m: j.schritte.length, name: j.schritte[j.n - 1]?.name ?? "", gehe: (n) => void ablauf.gehe(n) });
+      };
+      lies();
+      weg = ablauf.abonniere(lies);
+    });
+    return () => weg();
+  }, []);
+  if (!l) return null;
+  return (
+    <span className="varianten-knopf" role="group" aria-label={`${l.titel}: Schritt`}>
+      <button type="button" aria-label="Schritt zurück" disabled={l.n <= 1} onClick={() => l.gehe(l.n - 1)}>
+        ◀
+      </button>{" "}
+      {l.titel} {l.n}/{l.m}{" "}
+      <button type="button" aria-label="Schritt weiter" disabled={l.n >= l.m} onClick={() => l.gehe(l.n + 1)}>
+        ▶
+      </button>
+      <br />
+      <small>{l.name}</small>
     </span>
   );
 }
