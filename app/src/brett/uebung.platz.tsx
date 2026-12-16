@@ -5,7 +5,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useUebungImChat, type AnsatzStand } from "./uebung";
+import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
@@ -19,7 +19,6 @@ import "./uebung.css";
 
 /** The chain of the exercise, mounted in the head slot; its window stands in the shell (`StartFenster`). */
 export function UebungKopf(_: Plaetze["kopf"]) {
-  useUebungImChat();
   return <UebungKette />;
 }
 

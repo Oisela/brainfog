@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
+import { useUebungImChat } from "../brett/uebung";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
 import { meldeAnsicht } from "./messung";
@@ -120,8 +121,9 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     [lernZiel, fachZiel, knotenZiel, leistenKlick],
   );
 
-  // Started in the chat from any view (0.7, A9): open the lesson window on the Tutor page.
+  // Started in the chat from any view (0.7, A9; #2242): open the lesson/exercise window on the Tutor page.
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
+  useUebungImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
   // VH1: a preparation that ran or got ready before a reload or a restart comes back in the header.
   useEffect(() => void vorbereitungZurueck(), []);
   // BG1: a frame on a board that still waits for „Start“ comes back too.
