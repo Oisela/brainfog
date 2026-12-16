@@ -14,6 +14,10 @@ pub use crate::cortex::{Dimension, Einheitensystem, MatheKontext, SymbolBedeutun
 
 /// Maximum AST recursion depth to guard against malicious or deeply nested input.
 const MAX_TIEFE: usize = 64;
+/// Maximum byte length of a single step expression.
+const MAX_EINGABE_LAENGE: usize = 2048;
+/// Maximum number of tokens per step so flat left-deep `Add`/`Mul` trees stay shallow.
+const MAX_TOKENS: usize = 256;
 /// Relative/absolute tolerance for multi-point floating-point comparisons.
 const EPS: f64 = 1e-7;
 /// Minimum number of finite evaluation points required to judge numeric equivalence.
@@ -83,6 +87,12 @@ pub fn pruefe_kette(schritte: &[&str], kontext: Option<&MatheKontext>) -> PruefU
         let getrimmt = roh.trim();
         if getrimmt.is_empty() {
             continue;
+        }
+        if getrimmt.len() > MAX_EINGABE_LAENGE {
+            return PruefUrteil::Unentscheidbar {
+                schritt_index: idx,
+                grund: "Ausdruck überschreitet die maximale Länge für Stufe 1.".into(),
+            };
         }
         if let Some(grund) = ist_unentscheidbar(getrimmt, kontext) {
             return PruefUrteil::Unentscheidbar {
@@ -222,16 +232,55 @@ fn pruefe_uebergang(prev: &Schritt, curr: &Schritt, kontext: Option<&MatheKontex
                 }
                 _ => {}
             }
-            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`).
+            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`, `v^2 = 2E/m` -> `v = sqrt(2E/m)`).
             if let Some(u) = pruefe_isolierte_variable(&d1, l2, r2, kontext) {
                 return u;
             }
             if let Some(u) = pruefe_isolierte_variable(&d1, r2, l2, kontext) {
                 return u;
             }
+            // Cross-product check for multiplying/dividing both sides by variables
+            // (e.g. `2 E = m v^2` -> `v^2 = 2 E / m` or `E = m c^2` -> `E / m = c^2`).
+            if let Some(u) = pruefe_kreuzprodukt(l1, r1, l2, r2, kontext) {
+                return u;
+            }
             befund(0, Fehlerklasse::Aequivalenz)
         }
     }
+}
+
+fn pruefe_kreuzprodukt(
+    l1: &Expr,
+    r1: &Expr,
+    l2: &Expr,
+    r2: &Expr,
+    kontext: Option<&MatheKontext>,
+) -> Option<PruefUrteil> {
+    if ist_identisch_null(l1, kontext)
+        || ist_identisch_null(r1, kontext)
+        || ist_identisch_null(l2, kontext)
+        || ist_identisch_null(r2, kontext)
+    {
+        return None;
+    }
+    let direkt_a = Expr::Mul(Box::new(l1.clone()), Box::new(r2.clone()));
+    let direkt_b = Expr::Mul(Box::new(r1.clone()), Box::new(l2.clone()));
+    let getauscht_a = Expr::Mul(Box::new(l1.clone()), Box::new(l2.clone()));
+    let getauscht_b = Expr::Mul(Box::new(r1.clone()), Box::new(r2.clone()));
+
+    let u1 = vergleiche_ausdruecke(&direkt_a, &direkt_b, kontext);
+    let u2 = vergleiche_ausdruecke(&getauscht_a, &getauscht_b, kontext);
+
+    if matches!(u1, NumerikUrteil::Gleich) || matches!(u2, NumerikUrteil::Gleich) {
+        return Some(PruefUrteil::Korrekt);
+    }
+    if matches!(u1, NumerikUrteil::Vorzeichen) || matches!(u2, NumerikUrteil::Vorzeichen) {
+        return Some(befund(0, Fehlerklasse::Vorzeichen));
+    }
+    if matches!(u1, NumerikUrteil::Faktor) || matches!(u2, NumerikUrteil::Faktor) {
+        return Some(befund(0, Fehlerklasse::Faktor));
+    }
+    None
 }
 
 fn pruefe_isolierte_variable(
@@ -1029,8 +1078,23 @@ fn parse_ausdruck_tokens(tokens: &[Token]) -> Result<Expr, ParseFehler> {
 }
 
 fn parse_schritt(roh: &str, kontext: Option<&MatheKontext>) -> Result<Schritt, ParseFehler> {
+    if roh.len() > MAX_EINGABE_LAENGE {
+        return Err(ParseFehler::Unentscheidbar(
+            "Ausdruck überschreitet die maximale Länge für Stufe 1.".into(),
+        ));
+    }
     let norm = normalisiere(roh)?;
+    if norm.len() > MAX_EINGABE_LAENGE * 2 {
+        return Err(ParseFehler::Unentscheidbar(
+            "Normalisierter Ausdruck überschreitet die maximale Länge für Stufe 1.".into(),
+        ));
+    }
     let tokens = tokenisiere(&norm, kontext)?;
+    if tokens.len() > MAX_TOKENS {
+        return Err(ParseFehler::Unentscheidbar(
+            "Ausdruck enthält zu viele Token für Stufe 1.".into(),
+        ));
+    }
     let gleich_pos: Vec<usize> = tokens
         .iter()
         .enumerate()
@@ -1052,15 +1116,24 @@ fn parse_schritt(roh: &str, kontext: Option<&MatheKontext>) -> Result<Schritt, P
 // ---------------------------------------------------------------------------
 
 fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimension> {
-    if name == "pi" || name == "e" {
-        return Some(Dimension::DIMENSIONSLOS);
-    }
     if let Some(k) = kontext {
         if let Some(d) = k.dimension_fuer(name) {
             return Some(d);
         }
     }
+    if name == "pi" || name == "e" {
+        return Some(Dimension::DIMENSIONSLOS);
+    }
     einzel_einheit(name)
+}
+
+fn ist_null_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::Zahl(v) => *v == 0.0,
+        Expr::Neg(a) => ist_null_literal(a),
+        Expr::Mul(a, b) => ist_null_literal(a) || ist_null_literal(b),
+        _ => false,
+    }
 }
 
 fn konstanter_exponent(expr: &Expr) -> Option<i8> {
@@ -1094,6 +1167,8 @@ fn dimension_ausdruck(
     sys: Einheitensystem,
 ) -> Result<Option<Dimension>, ()> {
     match expr {
+        // Zero is dimension-neutral (e.g. `F - m * a = 0`, `v = 0`, `F + 0`).
+        Expr::Zahl(v) if *v == 0.0 => Ok(None),
         Expr::Zahl(_) => Ok(Some(Dimension::DIMENSIONSLOS)),
         Expr::Var(name) => Ok(dimension_symbol(name, kontext)),
         Expr::Neg(a) => dimension_ausdruck(a, kontext, sys),
@@ -1108,12 +1183,17 @@ fn dimension_ausdruck(
                         Err(())
                     }
                 }
+                (Some(x), None) if ist_null_literal(b) => Ok(Some(x)),
+                (None, Some(y)) if ist_null_literal(a) => Ok(Some(y)),
                 _ => Ok(None),
             }
         }
         Expr::Mul(a, b) => {
             let da = dimension_ausdruck(a, kontext, sys)?;
             let db = dimension_ausdruck(b, kontext, sys)?;
+            if ist_null_literal(a) || ist_null_literal(b) {
+                return Ok(None);
+            }
             Ok(match (da, db) {
                 (Some(x), Some(y)) => x.checked_mul(y),
                 _ => None,
@@ -1407,7 +1487,7 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
             && verhaeltnis.abs() > EPS
             && !nah(verhaeltnis, 1.0)
             && !nah(verhaeltnis, -1.0)
-            && nicht_null.iter().all(|&(va, vb)| nah(va, verhaeltnis * vb))
+            && paare.iter().all(|&(va, vb)| nah(va, verhaeltnis * vb))
         {
             return NumerikUrteil::Faktor;
         }
@@ -1572,5 +1652,113 @@ mod tests {
             geladen.mathe_kontext.as_ref().unwrap().einheitensystem,
             Einheitensystem::NatuerlichHbarC
         );
+    }
+
+    #[test]
+    fn zero_literal_is_dimension_neutral() {
+        let ctx = MatheKontext::standard_si();
+        assert_eq!(
+            pruefe_kette(&["F = m * a", "F - m * a = 0"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(pruefe_kette(&["v = 0"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["F + 0 = m * a"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+        // `F + 0` still retains dimension `KRAFT`, so `F + 0 = m * v` must fail as `Einheit`.
+        assert!(matches!(
+            pruefe_kette(&["F + 0 = m * v"], Some(&ctx)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn long_flat_sum_returns_unentscheidbar_without_stack_overflow() {
+        let sehr_lang = format!("x{}", "+x".repeat(10_000));
+        assert!(matches!(
+            pruefe_kette(&[&sehr_lang], None),
+            PruefUrteil::Unentscheidbar {
+                schritt_index: 0,
+                ..
+            }
+        ));
+        // Under byte limit (401 bytes) but over `MAX_TOKENS` (256).
+        let viele_tokens = format!("x{}", "+x".repeat(200));
+        assert!(matches!(
+            pruefe_kette(&[&viele_tokens], None),
+            PruefUrteil::Unentscheidbar {
+                schritt_index: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn kontext_dimension_overrides_builtin_e_for_elementary_charge() {
+        let mut ctx = MatheKontext::standard_si();
+        ctx.symbole.insert(
+            "e".into(),
+            SymbolBedeutung::konstante(
+                "Elementarladung",
+                "C",
+                Dimension::LADUNG,
+                1.602_176_634e-19,
+            ),
+        );
+        ctx.symbole.insert(
+            "q".into(),
+            SymbolBedeutung::groesse("Ladung", "C", Dimension::LADUNG),
+        );
+        assert_eq!(pruefe_kette(&["q = e"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert!(matches!(
+            pruefe_kette(&["q = m"], Some(&ctx)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn variable_factor_equation_derivation_and_lost_factor_detection() {
+        let ctx = MatheKontext::standard_si();
+        let korrekt = [
+            r"E = \frac{1}{2} m v^2",
+            r"2 E = m v^2",
+            r"v^2 = \frac{2 E}{m}",
+            r"v = \sqrt{\frac{2 E}{m}}",
+        ];
+        assert_eq!(pruefe_kette(&korrekt, Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["E = m c^2", "E / m = c^2"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+
+        let fehlerhaft = [
+            r"E = \frac{1}{2} m v^2",
+            r"2 E = m v^2",
+            r"v^2 = \frac{E}{m}",
+        ];
+        match pruefe_kette(&fehlerhaft, Some(&ctx)) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 2);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Faktor);
+            }
+            other => panic!("expected Faktor error at step 2, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn factor_check_does_not_ignore_zero_points() {
+        match pruefe_ausdruecke("4 * x", "abs(x) - x", None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Aequivalenz);
+            }
+            other => panic!("expected Aequivalenz error, got {other:?}"),
+        }
     }
 }
