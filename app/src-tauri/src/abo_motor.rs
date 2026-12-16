@@ -2477,9 +2477,7 @@ mod tests {
         })
         .to_string();
         let mut stueck = |_: &str| {};
-        let mut vorab = |_: String, _: Value| false;
-        let mut puls = || {};
-        s.zeile(&zeile, &mut stueck, &mut vorab, &mut puls).unwrap();
+        s.zeile(&zeile, &mut stueck).unwrap();
         assert_eq!(s.cache_treffer, Some(18_500));
         assert_eq!(s.thinking_tokens, Some(210));
     }
