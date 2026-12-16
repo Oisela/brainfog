@@ -11,10 +11,10 @@ use lern_core::verbindungen::{
     ART_OPENAI_ABO, ART_OPENAI_API, OPENAI_ABO_KONTO,
 };
 use lern_ki_http::{
-    anmeldung_vorbereiten, code_tauschen, gueltiges_token, ChatGptToken, Client, ElevenLabs,
-    ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi, OpenAiKonfig,
-    ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE, LEHR_AUFWAND,
-    MODELLE, NEU_ANMELDEN, OPENAI_MODELLE,
+    anmeldung_vorbereiten, code_tauschen, gueltiges_token, Anbieter, ChatGptToken, Client,
+    ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi,
+    OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE,
+    LEHR_AUFWAND, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE,
 };
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
@@ -299,13 +299,195 @@ fn fuer_in(alle: &Verbindungen, tutor: Tutor) -> Result<Verbindung, String> {
             v.name
         ));
     }
-    if tutor == Tutor::Gefuehrt && v.art != ART_API && v.art != ART_ABO {
-        return Err(format!(
-            "„{}“: Mit dieser Verbindung läuft der geführte Tutor noch nicht. Wähle für ihn eine andere Verbindung unter Einstellungen › Verbindungen.",
-            v.name
-        ));
-    }
     Ok(v.clone())
+}
+
+/// Any brain connection of this build behind one [`Anbieter`] implementation.
+pub enum Motor {
+    #[cfg(feature = "abo-motor")]
+    Abo(crate::abo_motor::AboTransport),
+    Api(Client),
+    OpenAi(OpenAi),
+    Gemini(Gemini),
+}
+
+impl Anbieter for Motor {
+    fn modell_name(&self) -> &str {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.modell_name(),
+            Motor::Api(t) => t.modell_name(),
+            Motor::OpenAi(t) => t.modell_name(),
+            Motor::Gemini(t) => t.modell_name(),
+        }
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.antwort_grenze(),
+            Motor::Api(t) => t.antwort_grenze(),
+            Motor::OpenAi(t) => t.antwort_grenze(),
+            Motor::Gemini(t) => t.antwort_grenze(),
+        }
+    }
+
+    fn schaetze_bitte(&self, bitte: &lern_core::dialog::Bitte) -> u64 {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.schaetze_bitte(bitte),
+            Motor::Api(t) => t.schaetze_bitte(bitte),
+            Motor::OpenAi(t) => t.schaetze_bitte(bitte),
+            Motor::Gemini(t) => t.schaetze_bitte(bitte),
+        }
+    }
+
+    fn verbindung(&self) -> Option<&str> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.verbindung(),
+            Motor::Api(t) => t.verbindung(),
+            Motor::OpenAi(t) => t.verbindung(),
+            Motor::Gemini(t) => t.verbindung(),
+        }
+    }
+
+    fn kostet(&self) -> bool {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.kostet(),
+            Motor::Api(t) => t.kostet(),
+            Motor::OpenAi(t) => t.kostet(),
+            Motor::Gemini(t) => t.kostet(),
+        }
+    }
+
+    async fn sende_bitte(
+        &self,
+        bitte: &lern_core::dialog::Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<lern_core::dialog::Zug, HttpFehler> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.sende_bitte(bitte, text).await,
+            Motor::Api(t) => t.sende_bitte(bitte, text).await,
+            Motor::OpenAi(t) => t.sende_bitte(bitte, text).await,
+            Motor::Gemini(t) => t.sende_bitte(bitte, text).await,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn motor_aus_geheimnis(
+    v: &Verbindung,
+    modell: String,
+    aufwand: &str,
+    max_tokens: u32,
+    geheimnis: Option<String>,
+    #[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))] daten: &Path,
+    #[cfg(feature = "abo-motor")] abo: &std::sync::Arc<crate::abo_motor::AboState>,
+) -> Result<Motor, String> {
+    match v.art.as_str() {
+        #[cfg(feature = "abo-motor")]
+        ART_ABO => Ok(Motor::Abo(crate::abo_motor::AboTransport::neu(
+            &modell,
+            aufwand,
+            daten,
+            std::sync::Arc::clone(abo),
+        ))),
+        #[cfg(not(feature = "abo-motor"))]
+        ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
+        ART_API => {
+            let k = geheimnis.ok_or(OHNE_KEY)?;
+            let konfig = Konfig {
+                modell,
+                max_tokens,
+                aufwand: aufwand.into(),
+                ..Konfig::default()
+            };
+            let client = Client::neu(&k, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            drop(k);
+            Ok(Motor::Api(client))
+        }
+        ART_OPENAI_API => {
+            let k = geheimnis.ok_or(OHNE_KEY)?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens,
+                aufwand: Some(aufwand.into()),
+                ..OpenAiKonfig::default()
+            };
+            let client = OpenAi::neu(&k, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            drop(k);
+            Ok(Motor::OpenAi(client))
+        }
+        ART_OPENAI_ABO => {
+            let token = geheimnis.ok_or(NEU_ANMELDEN)?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens,
+                abo: true,
+                aufwand: Some(aufwand.into()),
+                ..OpenAiKonfig::default()
+            };
+            let client = OpenAi::neu(&token, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            drop(token);
+            Ok(Motor::OpenAi(client))
+        }
+        ART_GOOGLE_API => {
+            let k = geheimnis.ok_or(OHNE_KEY)?;
+            let konfig = GeminiKonfig {
+                modell,
+                max_tokens,
+                aufwand: Some(aufwand.into()),
+                ..GeminiKonfig::default()
+            };
+            let client = Gemini::neu(&k, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            drop(k);
+            Ok(Motor::Gemini(client))
+        }
+        _ => Err(format!(
+            "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
+            v.name
+        )),
+    }
+}
+
+/// Builds the provider engine for one call on connection `v`, reading its key or OAuth token.
+#[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))]
+pub async fn motor_fuer(
+    app: &tauri::AppHandle,
+    tutor: &crate::tutor::TutorState,
+    v: &Verbindung,
+    modell: String,
+    aufwand: &str,
+    max_tokens: u32,
+    retry: bool,
+) -> Result<Motor, String> {
+    let daten = daten_ordner(app)?;
+    let geheimnis = match v.art.as_str() {
+        ART_ABO => None,
+        ART_OPENAI_ABO => Some(chatgpt_token(retry).await?),
+        _ => key(v, retry).await?,
+    };
+    motor_aus_geheimnis(
+        v,
+        modell,
+        aufwand,
+        max_tokens,
+        geheimnis,
+        &daten,
+        #[cfg(feature = "abo-motor")]
+        &tutor.abo,
+    )
 }
 
 pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {
@@ -770,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn openai_is_offered_for_free_only_and_checked_against_gpt_models() {
+    fn openai_is_offered_for_both_tutors_and_checked_against_gpt_models() {
         let dir = tempfile::tempdir().unwrap();
         let art_liste = arten();
         let openai = art_liste.iter().find(|a| a.art == ART_OPENAI_API).unwrap();
@@ -796,11 +978,7 @@ mod tests {
 
         v.speichere(dir.path()).unwrap();
         assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gpt");
-        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
-        assert!(
-            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
-            "{gefuehrt_err}"
-        );
+        assert_eq!(fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap().id, "gpt");
 
         assert_eq!(
             bezeichnung(&v.verbindungen[1], "gpt-6.1-sol"),
@@ -852,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn openai_abo_is_always_offered_without_key_and_for_free_only() {
+    fn openai_abo_is_always_offered_without_key_and_for_both_tutors() {
         let dir = tempfile::tempdir().unwrap();
         let art_liste = arten();
         let abo = art_liste.iter().find(|a| a.art == ART_OPENAI_ABO).unwrap();
@@ -878,15 +1056,11 @@ mod tests {
 
         v.speichere(dir.path()).unwrap();
         assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gpt-abo");
-        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
-        assert!(
-            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
-            "{gefuehrt_err}"
-        );
+        assert_eq!(fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap().id, "gpt-abo");
     }
 
     #[test]
-    fn google_is_offered_for_free_only_and_checked_against_gemini_models() {
+    fn google_is_offered_for_both_tutors_and_checked_against_gemini_models() {
         let dir = tempfile::tempdir().unwrap();
         let art_liste = arten();
         let gemini = art_liste.iter().find(|a| a.art == ART_GOOGLE_API).unwrap();
@@ -912,11 +1086,7 @@ mod tests {
 
         v.speichere(dir.path()).unwrap();
         assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "gem");
-        let gefuehrt_err = fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err();
-        assert!(
-            gefuehrt_err.contains("läuft der geführte Tutor noch nicht"),
-            "{gefuehrt_err}"
-        );
+        assert_eq!(fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap().id, "gem");
 
         assert_eq!(
             bezeichnung(&v.verbindungen[1], "gemini-4-argon"),
@@ -926,6 +1096,111 @@ mod tests {
         // Non-Gemini model IDs must not pass for a Google API connection.
         v.verbindungen[1].modelle.normal = "claude-opus-5-5".into();
         assert!(pruefe(&v).is_err());
+    }
+
+    #[test]
+    fn guided_tutor_and_motor_accept_every_brain_connection_kind() {
+        use lern_ki_http::Anbieter;
+
+        let dir = tempfile::tempdir().unwrap();
+        let faelle = [
+            (
+                "api",
+                ART_API,
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                Some(STANDARD_KONTO.into()),
+                true,
+            ),
+            (
+                "abo",
+                ART_ABO,
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                None,
+                false,
+            ),
+            (
+                "gem",
+                ART_GOOGLE_API,
+                "gemini-4-argon",
+                "gemini-3.8-flash",
+                Some(google_konto_fuer("gem")),
+                true,
+            ),
+            (
+                "gpt",
+                ART_OPENAI_API,
+                "gpt-6.1-sol",
+                "gpt-6-luna",
+                Some(openai_konto_fuer("gpt")),
+                true,
+            ),
+            (
+                "gpt-abo",
+                ART_OPENAI_ABO,
+                "gpt-6.1-sol",
+                "gpt-6-luna",
+                None,
+                false,
+            ),
+        ];
+
+        for (id, art, normal, schnell, schluessel, kostet) in faelle {
+            let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+            let verbindung = Verbindung {
+                id: id.into(),
+                name: format!("Test {art}"),
+                art: art.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: normal.into(),
+                    schnell: schnell.into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel,
+                rest: BTreeMap::new(),
+            };
+            alle.verbindungen = vec![verbindung.clone()];
+            alle.tutoren.frei = Some(id.into());
+            alle.tutoren.gefuehrt = Some(id.into());
+
+            if art == ART_ABO && !MIT_ABO {
+                assert!(fuer_in(&alle, Tutor::Gefuehrt).is_err());
+                continue;
+            }
+
+            let gewaehlt = fuer_in(&alle, Tutor::Gefuehrt).unwrap();
+            assert_eq!(gewaehlt.art, art);
+
+            #[cfg(feature = "abo-motor")]
+            let abo = std::sync::Arc::new(crate::abo_motor::AboState::default());
+            let motor = motor_aus_geheimnis(
+                &gewaehlt,
+                schnell.into(),
+                "low",
+                4096,
+                Some("geheim".into()),
+                dir.path(),
+                #[cfg(feature = "abo-motor")]
+                &abo,
+            )
+            .unwrap();
+            assert_eq!(motor.modell_name(), schnell);
+            assert_eq!(motor.kostet(), kostet);
+        }
+
+        // Voice connections remain refused for the guided tutor.
+        let mut stimme = Verbindungen::aus_alt(&Alt::default(), false);
+        stimme.verbindungen.push(Verbindung {
+            id: "el".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: lern_core::verbindungen::Modelle::default(),
+            schluessel: Some(elevenlabs_konto_fuer("el")),
+            rest: BTreeMap::new(),
+        });
+        stimme.tutoren.gefuehrt = Some("el".into());
+        assert!(fuer_in(&stimme, Tutor::Gefuehrt).is_err());
     }
 
     #[test]

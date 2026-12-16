@@ -72,36 +72,22 @@ pub async fn tutor_lektion_gliederung_erkennen(
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = gliederung_modell::auftrag(&vault, &datei).map_err(|e| e.to_string())?;
     let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = v.modelle.schnell.clone();
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = crate::sicherung::daten_ordner(&app)?;
-        let motor = crate::abo_motor::AboTransport::neu(
-            &modell,
-            "low",
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        return gliederung_erkennen(&motor, &vault, &auftrag)
-            .await
-            .map(|e| e.gliederung)
-            .map_err(|e| e.to_string());
-    }
-    if v.art == ART_ABO {
-        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
-    }
-    let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-    let konfig = Konfig {
-        modell,
-        max_tokens: GLIEDERUNG_MAX_TOKENS,
-        aufwand: "low".into(),
-        ..Konfig::default()
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
     };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
-    drop(key);
-    gliederung_erkennen(&client, &vault, &auftrag)
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        modell,
+        "low",
+        GLIEDERUNG_MAX_TOKENS,
+        false,
+    )
+    .await?;
+    gliederung_erkennen(&motor, &vault, &auftrag)
         .await
         .map(|e| e.gliederung)
         .map_err(|e| e.to_string())

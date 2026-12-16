@@ -3,16 +3,18 @@
 //! the money is accounted in `ausgaben/`, through the same [`aufruf`] as every other paid call.
 //! Each call is one request with one tool; an answer that does not fit is paid all the same.
 
-use lern_core::ki::{self, OhneLektion};
+use lern_core::dialog::{Bitte, Nachricht, Stop, Wahl};
+use lern_core::ki;
 use lern_core::schreiben::aufrufe::{
     PunkteVorschlag, Rufen, SatzPruefung, Ueberdacht, Ueberdenken, Woerter,
 };
 use lern_core::schreiben::{Finding, Verdicts};
 use lern_core::Vault;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::{aufruf, Anfrage, StopGrund, Transport, TutorFehler};
+use crate::anbieter::{bezahlt, werkzeuge_aus, Anbieter};
+use crate::TutorFehler;
 
 /// `max_tokens` per call: a line per word, a few findings, a whole text's remarks, ten points.
 /// The reasoning of the model counts against it too.
@@ -29,31 +31,31 @@ pub struct Geantwortet<T> {
     pub warnungen: Vec<String>,
 }
 
-fn anfrage(r: &Rufen) -> Anfrage {
-    Anfrage {
+fn bitte(r: &Rufen) -> Bitte {
+    Bitte {
         system: ki::system_text(&r.prompt, &r.kontext),
-        messages: vec![json!({"role": "user", "content": r.nachricht})],
-        tools: Some(r.werkzeug.clone()),
+        nachrichten: vec![Nachricht::nutzer(r.nachricht.as_str())],
+        werkzeuge: werkzeuge_aus(Some(r.werkzeug.clone())),
         // `auto`: Opus and Sonnet refuse a forced tool with a 400.
-        tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),
+        wahl: Wahl::Auto,
     }
 }
 
-/// Budget → request → the tool input of the one tool. Costs are logged by [`aufruf`].
-async fn runde<T: Transport>(
-    transport: &T,
+/// Budget → request → the tool input of the one tool. Costs are logged by [`bezahlt`].
+async fn runde<A: Anbieter>(
+    anbieter: &A,
     vault: &Vault,
     r: &Rufen,
 ) -> Result<(Value, f64, Vec<String>), TutorFehler> {
     ki::geraet(vault)?;
     let mut warnungen = Vec::new();
-    let (antwort, kosten_usd) = aufruf(
-        transport,
+    let (antwort, kosten_usd) = bezahlt(
+        anbieter,
         vault,
-        &mut OhneLektion::default(),
         r.zweck,
-        &r.prompt,
-        &anfrage(r),
+        r.prompt.version,
+        None,
+        &bitte(r),
         &mut |_: &str| {},
         &mut warnungen,
     )
@@ -63,9 +65,9 @@ async fn runde<T: Transport>(
         meldung: meldung.to_string(),
         kosten_usd,
     };
-    match (&antwort.stop, &antwort.werkzeug) {
-        (StopGrund::Refusal, _) => Err(nichts("Das Modell hat abgelehnt.")),
-        (StopGrund::MaxTokens, _) => Err(nichts("Die Antwort wurde zu lang.")),
+    match (&antwort.stop, antwort.aufrufe.first()) {
+        (Stop::Ablehnung, _) => Err(nichts("Das Modell hat abgelehnt.")),
+        (Stop::Laenge, _) => Err(nichts("Die Antwort wurde zu lang.")),
         (_, Some(w)) if w.name == r.werkzeug_name => Ok((w.eingabe.clone(), kosten_usd, warnungen)),
         _ => Err(nichts("Das Modell hat nichts abgegeben.")),
     }
@@ -90,41 +92,41 @@ fn gepruft<T>(
 }
 
 /// Unknown words: freed or with their right spelling (`schreiben_woerter`).
-pub async fn schreiben_woerter<T: Transport>(
-    transport: &T,
+pub async fn schreiben_woerter<A: Anbieter>(
+    anbieter: &A,
     vault: &Vault,
     auftrag: &Woerter,
 ) -> Result<Geantwortet<Verdicts>, TutorFehler> {
-    let (eingabe, kosten, warnungen) = runde(transport, vault, &auftrag.rufen).await?;
+    let (eingabe, kosten, warnungen) = runde(anbieter, vault, &auftrag.rufen).await?;
     gepruft(kosten, warnungen, auftrag.annehmen(&eingabe))
 }
 
 /// One finished sentence (`schreiben_satz`).
-pub async fn schreiben_satz<T: Transport>(
-    transport: &T,
+pub async fn schreiben_satz<A: Anbieter>(
+    anbieter: &A,
     vault: &Vault,
     auftrag: &SatzPruefung,
 ) -> Result<Geantwortet<Vec<Finding>>, TutorFehler> {
-    let (eingabe, kosten, warnungen) = runde(transport, vault, &auftrag.rufen).await?;
+    let (eingabe, kosten, warnungen) = runde(anbieter, vault, &auftrag.rufen).await?;
     gepruft(kosten, warnungen, auftrag.annehmen(&eingabe))
 }
 
 /// „Überdenken“, the whole text on a click (`schreiben_ueberdenken`).
-pub async fn schreiben_ueberdenken<T: Transport>(
-    transport: &T,
+pub async fn schreiben_ueberdenken<A: Anbieter>(
+    anbieter: &A,
     vault: &Vault,
     auftrag: &Ueberdenken,
 ) -> Result<Geantwortet<Ueberdacht>, TutorFehler> {
-    let (eingabe, kosten, warnungen) = runde(transport, vault, &auftrag.rufen).await?;
+    let (eingabe, kosten, warnungen) = runde(anbieter, vault, &auftrag.rufen).await?;
     gepruft(kosten, warnungen, auftrag.annehmen(&eingabe))
 }
 
 /// „Punkte vorschlagen“ from the task text (`schreiben_punkte`).
-pub async fn schreiben_punkte<T: Transport>(
-    transport: &T,
+pub async fn schreiben_punkte<A: Anbieter>(
+    anbieter: &A,
     vault: &Vault,
     auftrag: &PunkteVorschlag,
 ) -> Result<Geantwortet<Vec<String>>, TutorFehler> {
-    let (eingabe, kosten, warnungen) = runde(transport, vault, &auftrag.rufen).await?;
+    let (eingabe, kosten, warnungen) = runde(anbieter, vault, &auftrag.rufen).await?;
     gepruft(kosten, warnungen, auftrag.annehmen(&eingabe))
 }

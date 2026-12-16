@@ -24,9 +24,9 @@ use lern_core::Id;
 use lern_ki_http::{
     gefuehrter_zug, korrektur_hoechstkosten, korrektur_vorschlagen, probe_erzeugen,
     probe_hoechstkosten, wahl_gueltig, Client, GefuehrtAntwort, Konfig, KorrekturErgebnis,
-    Modellwahl, PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE,
-    KORREKTUR_MAX_TOKENS, LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, OHNE_KEY,
-    PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS, STANDARD_MODELL,
+    Modellwahl, PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE, GEMINI_MODELLE,
+    KORREKTUR_MAX_TOKENS, LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, NEU_ANMELDEN,
+    OHNE_KEY, OPENAI_MODELLE, PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS, STANDARD_MODELL,
 };
 use lern_mcp::tutor::Vorhaben;
 use serde::Serialize;
@@ -35,7 +35,7 @@ use tauri::State;
 
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
-use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO};
+use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO, ART_OPENAI_ABO};
 
 const DIENST: &str = "lernplattform";
 /// Keychain service of test runs: they must never read, replace or delete the real key.
@@ -531,10 +531,31 @@ pub struct GefuehrtZug {
 fn modelle_von(v: &Verbindung) -> Vec<Modellwahl> {
     let mut l: Vec<Modellwahl> = [&v.modelle.normal, &v.modelle.schnell]
         .iter()
-        .filter_map(|id| MODELLE.iter().find(|m| m.id == id.as_str()).copied())
+        .filter_map(|id| {
+            MODELLE
+                .iter()
+                .chain(OPENAI_MODELLE)
+                .chain(GEMINI_MODELLE)
+                .find(|m| m.id == id.as_str())
+                .copied()
+        })
         .collect();
     l.dedup();
     l
+}
+
+/// Model for a guided turn: the session's model if the connection's provider knows it, else its
+/// `normal` model (so an older session continues cleanly after switching providers).
+fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
+    let bekannt = verbindungen::arten()
+        .into_iter()
+        .find(|a| a.art == v.art)
+        .is_some_and(|a| a.modelle.iter().any(|m| m.id == sitzung_modell));
+    if bekannt {
+        sitzung_modell.to_string()
+    } else {
+        v.modelle.normal.clone()
+    }
 }
 
 fn sitzungs_id(id: &str) -> Result<Id, String> {
@@ -555,12 +576,23 @@ pub async fn gefuehrt_stand(
     let (bereit, grund, key_da, budget) = match &v {
         Err(grund) => (false, Some(grund.clone()), false, None),
         Ok(v) if v.art == ART_ABO => (true, None, true, None),
+        Ok(v) if v.art == ART_OPENAI_ABO => {
+            if verbindungen::chatgpt_may_be_signed_in() {
+                (true, None, true, None)
+            } else {
+                (false, Some(NEU_ANMELDEN.to_string()), false, None)
+            }
+        }
         Ok(v) => {
             let key_da = verbindungen::key_may_exist(v);
-            let panel =
-                tutor
-                    .panel
-                    .stand(Some(&vault), key_da, None, STANDARD_MODELL, LEHR_MAX_TOKENS);
+            let modell = if v.modelle.schnell.trim().is_empty() {
+                v.modelle.normal.as_str()
+            } else {
+                v.modelle.schnell.as_str()
+            };
+            let panel = tutor
+                .panel
+                .stand(Some(&vault), key_da, None, modell, LEHR_MAX_TOKENS);
             (panel.bereit, panel.grund, key_da, panel.budget)
         }
     };
@@ -678,7 +710,8 @@ pub async fn gefuehrt_zug(
         return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
     }
     let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let verbindung = bezeichnung(&v, sitzung.modell());
+    let modell = gefuehrt_modell_fuer(&v, sitzung.modell());
+    let verbindung = bezeichnung(&v, &modell);
     let mut senden = |t: &str| {
         // A closed window only loses the live view; the turn itself finishes.
         let _ = kanal.send(TutorStueck {
@@ -686,51 +719,22 @@ pub async fn gefuehrt_zug(
             ..TutorStueck::default()
         });
     };
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = crate::sicherung::daten_ordner(&app)?;
-        let motor = crate::abo_motor::AboTransport::neu(
-            sitzung.modell(),
-            sitzung.aufwand(),
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        );
-        let antwort = gefuehrter_zug(&motor, &mut sitzung, art, &mut senden)
-            .await
-            .map_err(|e| e.to_string())?;
-        let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
-        return Ok(GefuehrtZug {
-            meldung: melde(
-                sitzung.modell(),
-                sitzung.aufwand(),
-                antwort.modell.as_deref(),
-            ),
-            antwort,
-            ansicht,
-            verbindung,
-        });
-    }
-    let key = verbindungen::key(&v, true).await?.ok_or(OHNE_KEY)?;
-    let konfig = Konfig {
-        modell: sitzung.modell().to_string(),
-        max_tokens: LEHR_MAX_TOKENS,
-        aufwand: sitzung.aufwand().to_string(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()));
-    drop(key);
-    let antwort = gefuehrter_zug(&client, &mut sitzung, art, &mut senden)
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        modell.clone(),
+        sitzung.aufwand(),
+        LEHR_MAX_TOKENS,
+        true,
+    )
+    .await?;
+    let antwort = gefuehrter_zug(&motor, &mut sitzung, art, &mut senden)
         .await
         .map_err(|e| e.to_string())?;
     let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
     Ok(GefuehrtZug {
-        meldung: melde(
-            sitzung.modell(),
-            sitzung.aufwand(),
-            antwort.modell.as_deref(),
-        ),
+        meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
         antwort,
         ansicht,
         verbindung,
@@ -1363,5 +1367,50 @@ mod tests {
         })
         .unwrap();
         assert_eq!(l, serde_json::json!({"text": "", "lebt": true}));
+    }
+
+    #[test]
+    fn guided_models_cover_every_provider_and_fall_back_on_mismatch() {
+        let verbindung = |art: &str, normal: &str, schnell: &str| Verbindung {
+            id: "v".into(),
+            name: "V".into(),
+            art: art.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: normal.into(),
+                schnell: schnell.into(),
+                rest: std::collections::BTreeMap::new(),
+            },
+            schluessel: None,
+            rest: std::collections::BTreeMap::new(),
+        };
+
+        let gemini = verbindung(
+            lern_core::verbindungen::ART_GOOGLE_API,
+            "gemini-4-argon",
+            "gemini-3.8-flash",
+        );
+        let ids: Vec<&str> = modelle_von(&gemini).iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["gemini-4-argon", "gemini-3.8-flash"]);
+        assert_eq!(
+            gefuehrt_modell_fuer(&gemini, "gemini-3.8-flash"),
+            "gemini-3.8-flash"
+        );
+        assert_eq!(
+            gefuehrt_modell_fuer(&gemini, "claude-opus-5-5"),
+            "gemini-4-argon"
+        );
+
+        let openai = verbindung(
+            lern_core::verbindungen::ART_OPENAI_API,
+            "gpt-6.1-sol",
+            "gpt-6-luna",
+        );
+        let ids: Vec<&str> = modelle_von(&openai).iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["gpt-6.1-sol", "gpt-6-luna"]);
+        assert_eq!(gefuehrt_modell_fuer(&openai, "gpt-6-luna"), "gpt-6-luna");
+        assert_eq!(
+            gefuehrt_modell_fuer(&openai, "gemini-4-argon"),
+            "gpt-6.1-sol"
+        );
     }
 }
