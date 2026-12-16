@@ -1,4 +1,16 @@
 {
+  "0.8.42": [
+    {
+      "id": "drive-dateien-sofort-laden-0842",
+      "titel": "Drive-Dateien & Google-Dokumente direkt laden",
+      "satz": "Fehlende Drive-Dateien lädst du im Explorer jetzt direkt per „Jetzt laden“ herunter; Google-Dokumente (.gdoc, .gsheet, .gslides) werden auf Klick als PDF exportiert und geöffnet."
+    },
+    {
+      "id": "tutor-alle-anbieter-0842",
+      "titel": "Behoben: Geführter Tutor & Gliederung mit allen Anbietern",
+      "satz": "Geführter Tutor, PDF- und Vorlesungsgliederung, Ordner-Sortiervorschläge sowie der Schreib-Coach laufen jetzt mit allen konfigurierten Anbietern (Gemini, OpenAI, Claude) statt nur mit Claude."
+    }
+  ],
   "0.8.41": [
     {
       "id": "mathe-engine-umformungen-0841",

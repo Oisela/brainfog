@@ -23,6 +23,17 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.42 (16. Dezember 2026)
+
+Direktes Laden fehlender Drive-Dateien samt PDF-Export für Google-Dokumente im Explorer, alle konfigurierten KI-Anbieter für geführten Tutor, Gliederung und Schreib-Coach sowie das Kern-Fundament für gemischte Karten-Ketten (Linux und Windows).
+
+### Neu
+- **Drive-Dateien & Google-Dokumente direkt laden:** Fehlende Drive-Dateien lassen sich im Explorer direkt per „Jetzt laden“ herunterladen; Google-Dokumente (`.gdoc`, `.gsheet`, `.gslides`) werden direkt als PDF exportiert und geöffnet.
+- **Im Hintergrund:** Kern-Fundament für gemischte Karten-Ketten über verwechselbare Themen ohne Themenhinweis.
+
+### Behoben
+- **Geführter Tutor & Gliederung mit allen Anbietern:** Geführter Tutor, PDF- und Vorlesungsgliederung, Ordner-Sortiervorschläge sowie der Schreib-Coach funktionieren jetzt mit allen konfigurierten Anbietern (Gemini, OpenAI API/Abo, Claude) statt nur mit Claude.
+
 ## v0.8.41 (16. Dezember 2026)
 
 Schnellerer Start leerer Whiteboards, Mathematik-Engine für Schritt-für-Schritt-Umformungen, automatischer Aufgabenwechsel im Tutor, geschützte offene Tutor-Fragen sowie vollständiger Kontext im Feedback-Schnappschuss (Linux und Windows, `#515`, `#518`–`#521`).
