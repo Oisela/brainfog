@@ -1,6 +1,9 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
-import { Rechenzeile } from "../../brett/formel/Rechenzeile";
+import type { BrettElement } from "../../../../typen/BrettElement";
+import { FormelSpiel, rechnungDauer, RechnungWaechst } from "../../brett/formel/Rechenzeile";
+import { RechnungKachel } from "../../brett/kacheln/Rechnung";
+import { tempo } from "../../brett/tempo";
 import { SymbolBild } from "../../design/SymbolBild";
 import "../../explorer/explorer.css";
 import { KontextMenue } from "../../explorer/KontextMenue";
@@ -12,7 +15,7 @@ import { Abfrage, BEISPIEL } from "./Abfragen";
 // layout, fixed buttons and checking are the app's. Nothing here is logged or checked for real.
 
 /** The head every tile has: kind · title on the left, reload · big · ⋯ on the right. */
-export function Rahmen({ art, titel, children, fuss, laedt }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean }) {
+export function Rahmen({ art, titel, children, fuss, laedt, hoch }: { art: string; titel: string; children: ReactNode; fuss?: ReactNode; laedt?: boolean; hoch?: boolean }) {
   const [menue, setMenue] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     if (!menue) return;
@@ -21,7 +24,7 @@ export function Rahmen({ art, titel, children, fuss, laedt }: { art: string; tit
     return () => document.removeEventListener("pointerdown", zu);
   }, [menue]);
   return (
-    <div className="spiel-kachel ganz std-kachel" aria-busy={laedt || undefined}>
+    <div className={`spiel-kachel ganz std-kachel${hoch ? " nach-inhalt" : ""}`} aria-busy={laedt || undefined}>
       <div className="std-kopf">
         <span className="std-titel">
           {art} · {titel}
@@ -37,7 +40,7 @@ export function Rahmen({ art, titel, children, fuss, laedt }: { art: string; tit
         </button>
       </div>
       <div className="spiel-kachel-inhalt">{children}</div>
-      {fuss && <div className="brett-frage-optionen spiel-kachel-knoepfe">{fuss}</div>}
+      {fuss && <div className="std-fuss">{fuss}</div>}
       {laedt && <div className="std-schleier">Tutor baut die Kachel …</div>}
       {menue && (
         <KontextMenue x={menue.x} y={menue.y} ariaLabel={`Menü für ${titel}`} onPointerDown={(e) => e.stopPropagation()}>
@@ -116,26 +119,64 @@ export function Mc({ d = MC, titel = "Kugel innen", beantwortet }: { d?: McDaten
   );
 }
 
-const ZEILEN: BrettRechenzeile[] = [
-  { links: "$\\eta$", zeichen: "=", rechts: "$\\dfrac{W}{Q_w}$", warum: "Nutzen durch Aufwand" },
-  { links: "$\\eta$", zeichen: "=", rechts: "$1+\\dfrac{Q_k}{Q_w}$", warum: "Energieerhaltung" },
-  { links: "$\\eta$", zeichen: "=", rechts: "$1-\\dfrac{T_k}{T_w}$", warum: "zwei Isothermen, zwei Adiabaten" },
-];
-/** The line with the built-in error and what the check says about it. */
-const FEHLER_ZEILE = 1;
+/** The good standard example (Gauß for a point charge): what the tutor sends, nothing else. */
+export const PUNKTLADUNG = {
+  zeilen: [
+    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Gauß, Kugel um die Ladung" },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Symmetrie: $E$ überall gleich" },
+    { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2}$", warum: "durch $4\\pi r^2$ teilen" },
+  ] as BrettRechenzeile[],
+  saetze: [
+    "Wir legen eine Kugel um die Ladung und schreiben Gauß hin.",
+    "Auf der Kugel ist $E$ überall gleich groß und steht senkrecht: das Integral wird $E$ mal Fläche.",
+    "Jetzt nur noch durch die Fläche teilen. Das ist das Coulomb-Feld.",
+  ],
+};
+
+/** The full sphere inside, with the enclosed charge put in from a side formula (`neben`, its tile id on the board). */
+export const vollkugel = (neben?: string) => ({
+  zeilen: [
+    { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß, Kugel mit $r<R$" },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Symmetrie" },
+    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", ...(neben ? { einsetzen: neben } : {}) },
+    { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$", warum: "durch $4\\pi r^2$ teilen" },
+  ] as BrettRechenzeile[],
+  saetze: [
+    "Gauß wie immer, aber jetzt liegt die Gaußfläche innen.",
+    "Symmetrie: links wird $E$ mal Kugelfläche.",
+    "Wie viel Ladung ist innen? Die holen wir uns aus der Nebenformel.",
+    "Durch die Fläche teilen: innen wächst $E$ linear mit $r$.",
+  ],
+});
 
 /**
- * A calculation set by the app's formula engine (`Rechenzeile`), one line at a time: the line just
- * shown is typed, a line with an error carries the check's red mark.
+ * A calculation exactly as on the real whiteboard: the real `RechnungKachel` of the formula engine
+ * (one grid, every sign under the one above, notes grey in their own column far right), the newest
+ * line typed by the engine's cursor from the line before, the side formula carried over by the
+ * board's pointer (`einsetzen`). Lines grow downwards and stay as they are; at the end the result is
+ * doubly underlined. Below: the tutor's sentence on the line, then one small row of buttons.
  */
-export function RechnungSchritte({ art, titel, zeilen, start = 1, fehler }: { art: string; titel: string; zeilen: BrettRechenzeile[]; start?: number; fehler?: { zeile: number; text: string } }) {
+export function RechnungSchritte({ art, titel, zeilen, saetze, start = 1, fehler }: { art: string; titel: string; zeilen: BrettRechenzeile[]; saetze?: string[]; start?: number; fehler?: { zeile: number; text: string } }) {
   const [zahl, setZahl] = useState(start);
+  const [schreibt, setSchreibt] = useState(true);
+  const id = useMemo(() => `dev-rz-${titel}`, [titel]);
+  // The line being typed plays until the engine is through with it; then it stands like the others.
+  useEffect(() => {
+    setSchreibt(true);
+    const t = window.setTimeout(() => setSchreibt(false), rechnungDauer(zeilen, zahl - 1) / tempo.wert() + 200);
+    return () => window.clearTimeout(t);
+  }, [zahl, zeilen]);
+  const satz = saetze?.[zahl - 1];
   return (
     <Rahmen
       art={art}
-      titel={`${titel} · Schritt ${zahl} / ${zeilen.length}`}
+      titel={titel}
+      hoch
       fuss={
         <>
+          <span className="std-schrittzahl">
+            Schritt {zahl} / {zeilen.length}
+          </span>
           <button type="button" disabled={zahl <= 1} onClick={() => setZahl((z) => z - 1)}>
             Zurück
           </button>
@@ -147,23 +188,29 @@ export function RechnungSchritte({ art, titel, zeilen, start = 1, fehler }: { ar
           </button>
         </>
       }>
-      <div className="brett-rechnung std-rechnung" style={{ "--rz-warum": "minmax(110px, 220px)" } as CSSProperties}>
-        {zeilen.slice(0, zahl).map((z, i) => (
-          <div key={i} className="std-zeile" data-fehler={i === fehler?.zeile || undefined}>
-            <Rechenzeile nr={i} zeile={z} vorher={zeilen[i - 1]} spielt={i === zahl - 1} ort="dev" kennung={`dev-${titel}-${i}`} ergebnis={zahl === zeilen.length && i === zeilen.length - 1} />
-            {i === fehler?.zeile && (
-              <span className="std-fehlermarke">
-                <Markdown text={fehler.text} />
-              </span>
-            )}
-          </div>
-        ))}
+      <div className="std-rechnung" data-fehler={fehler && fehler.zeile < zahl ? fehler.zeile : undefined}>
+        {/* Not at its end yet: still growing, so no line is underlined as the result. */}
+        <RechnungWaechst.Provider value={new Set(zahl < zeilen.length ? [id] : [])}>
+        <FormelSpiel.Provider value={schreibt ? { kachel: id, zeile: zahl - 1, schritt: String(zahl) } : null}>
+          <RechnungKachel el={{ art: "rechnung", id, x: 0, y: 0, zeilen: zeilen.slice(0, zahl) } as Extract<BrettElement, { art: "rechnung" }>} style={{ position: "relative" }} />
+        </FormelSpiel.Provider>
+        </RechnungWaechst.Provider>
       </div>
+      {fehler && fehler.zeile < zahl && (
+        <div className="std-fehlermarke">
+          <Markdown text={`Zeile ${fehler.zeile + 1}: ${fehler.text}`} />
+        </div>
+      )}
+      {satz && (
+        <p className="std-satz">
+          <SymbolBild name="tutor" /> <Markdown text={satz} />
+        </p>
+      )}
     </Rahmen>
   );
 }
 
-const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Carnot: Wirkungsgrad" zeilen={ZEILEN} fehler={{ zeile: FEHLER_ZEILE, text: "Vorzeichen: $Q_k$ geht ab, also $1-$" }} />;
+const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Punktladung" zeilen={PUNKTLADUNG.zeilen} saetze={PUNKTLADUNG.saetze} />;
 
 function Formel() {
   const [drauf, setDrauf] = useState(false);

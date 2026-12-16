@@ -21,7 +21,7 @@ export type Spiel =
   /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
   | { art: "info"; kind: string; titel: string; text: string; knopf?: string }
   /** A calculation step by step over the formula engine. */
-  | { art: "schritte"; titel: string; zeilen: BrettRechenzeile[]; fehler?: { zeile: number; text: string } }
+  | { art: "schritte"; titel: string; zeilen: BrettRechenzeile[]; saetze?: string[]; fehler?: { zeile: number; text: string } }
   /** The exam's answer sheet and the tutor's margin beside it (Pruefung). */
   | { art: "pruefblatt" }
   | { art: "pruefrand" };
@@ -85,7 +85,7 @@ function SpielKachel({ s }: { s: Spiel }) {
         <Markdown text={s.text} />
       </Rahmen>
     );
-  if (s.art === "schritte") return <RechnungSchritte art="Rechnung" titel={s.titel} zeilen={s.zeilen} fehler={s.fehler} />;
+  if (s.art === "schritte") return <RechnungSchritte art="Rechnung" titel={s.titel} zeilen={s.zeilen} saetze={s.saetze} fehler={s.fehler} />;
   if (s.art === "pruefblatt") return <PruefBlatt />;
   return <PruefRand />;
 }

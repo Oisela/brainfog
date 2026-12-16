@@ -1,3 +1,4 @@
+import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { Farbe } from "../../../../typen/Farbe";
 import { neueId, tauriBrettApi } from "../../brett/api";
@@ -91,6 +92,22 @@ export async function leeresBrett(titel: string) {
   tutorBrett.setze({ art: "brett", brett: id, titel });
   for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
   return { id, koepfe };
+}
+
+/**
+ * A calculation on its own, without a place around it (one frame: the tile's), with an optional side
+ * formula to its right as a real formula tile the pointer takes from. Returns the y below.
+ */
+export async function legeRechnung(id: string, x: number, y: number, titel: string, neben?: { formel: string; zeilen: (neben: string) => { zeilen: BrettRechenzeile[]; saetze: string[] } }, daten?: { zeilen: BrettRechenzeile[]; saetze: string[] }): Promise<number> {
+  const api = tauriBrettApi;
+  const nebenId = neben ? neueId() : undefined;
+  const d = neben ? neben.zeilen(nebenId!) : daten!;
+  const platz = neueId();
+  const h = 8 + 5 * d.zeilen.length + 10;
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "kasten", id: platz, titel: "", x, y, b: 70, h } });
+  spielKacheln.setze(platz, { art: "schritte", titel, zeilen: d.zeilen, saetze: d.saetze });
+  if (neben) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: nebenId!, x: x + 96, y: y + 4, formel: neben.formel } as BrettLiegend });
+  return y + h + 8;
 }
 
 /**

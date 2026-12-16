@@ -1,7 +1,7 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
-import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import { ablauf, type Schritt } from "./ablauf";
-import { A4, type Kachel, leeresBrett, legeRaster, PAKET, paketDateien, VAULT } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, PAKET, paketDateien, VAULT } from "./kachel-arten";
+import { vollkugel } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
 // DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) as real whiteboards, laid
@@ -14,12 +14,8 @@ const abfrage = (was: AbfrageArt, h = 36): Kachel => ({ spiel: { art: "abfrage",
 const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: B, h });
 const info = (kind: string, titel: string, text: string, h = 24, knopf?: string): Kachel => ({ spiel: { art: "info", kind, titel, text, knopf }, b: B, h });
 
-const GAUSS_KUGEL: BrettRechenzeile[] = [
-  { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß, Kugel vom Radius r" },
-  { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}\\,\\dfrac{r^3}{R^3}$", warum: "Symmetrie; Ladung innen wächst mit $r^3$" },
-  { links: "$E(r)$", zeichen: "=", rechts: "$\\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$", warum: "nach $E$ auflösen" },
-];
-const schritte = (titel: string, h = 30): Kachel => ({ spiel: { art: "schritte", titel, zeilen: GAUSS_KUGEL }, b: B, h });
+// The side formula the calculation takes the enclosed charge from (the pointer carries it over).
+const NEBEN = { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", zeilen: vollkugel };
 
 export async function legeLektionBrett() {
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
@@ -50,7 +46,13 @@ export async function legeLektionBrett() {
         ]);
       },
     },
-    { name: "Rechnung und Formel", lege: async () => raster("4 · Rechnen: Feld innen", "blau", [schritte("Vollkugel innen"), std("formel", 30)], 2) },
+    {
+      name: "Rechnung (Engine) und Formel",
+      lege: async () => {
+        y = await legeRechnung(id, 2, y, "Vollkugel innen", NEBEN);
+        await raster("4 · Formel fürs Merkblatt", "blau", [std("formel", 30)], 1);
+      },
+    },
     {
       name: "Deine Zwischenfrage 2a",
       lege: async () => {
@@ -127,7 +129,7 @@ export async function legeUebungBrett() {
           info("Korrektur", "Zeilen 1, 3", "✓ Gaußfläche und Symmetrie stimmen.", 14),
         ]),
     },
-    { name: "Schritt zeigen", lege: async () => rand("Schritt für Schritt", "blau", [schritte("Aufgabe 1a")]) },
+    { name: "Schritt zeigen", lege: async () => void (randY = await legeRechnung(id, randX, randY, "Aufgabe 1a", NEBEN)) },
     { name: "Teilaufgabe fertig: a ✓ im Blatt-Stand", lege: async () => undefined },
     {
       name: "Abschluss",
