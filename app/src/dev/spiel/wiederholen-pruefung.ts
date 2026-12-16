@@ -1,7 +1,9 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { pruefung } from "./Pruefung";
-import { A4, type Kachel, leeresBrett, legeRaster, paketDateien } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeRaster, PAKET, paketDateien } from "./kachel-arten";
+
+const api = tauriBrettApi;
 
 // DEV: repeating and an exam run as real whiteboards in the test vault, with the test packages.
 // Flash card, clock and evaluation have no tile kind yet: they play in empty places (SpielKacheln).
@@ -98,23 +100,34 @@ export async function legePruefungBrett(): Promise<string> {
   const merkblatt = await legeMerkblatt();
   const { id } = await leeresBrett("Probeprüfung (Dev)");
   const datei = await paketDateien();
-  const pdf = datei("probeklausur.pdf");
-  const spalte = A4.b + 12;
-  await legeRaster(id, 2, 2, {
-    name: "Prüfungsblatt", farbe: "rot", wer: "tutor", spalten: 1,
-    kacheln: [{ el: { ...o, art: "pdf", ziel: pdf, seite: 1, markiere: "Aufgabe 1 (10 Punkte): Kugelschale" } as BrettLiegend, ...A4 }],
-  });
-  await legeRaster(id, 2 + spalte, 2, { name: "Lösungsblatt · A4, wächst um Seiten", farbe: "blau", wer: "ich", spalten: 1, kacheln: [{ spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }] });
-  await legeRaster(id, 2 + 2 * spalte, 2, { name: "Rand", farbe: "gelb", wer: "tutor", spalten: 1, kacheln: [{ spiel: { art: "pruefrand" }, b: 80, h: A4.h }] });
+  const seitenZahl = 2;
+  // The exam sheet as single A4 pages in a row, at the scale of the answer sheet beside it.
+  const seite = A4.b + 4;
+  const blattB = seitenZahl * seite - 4;
+  const spalte = 12;
+  await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "gruppe", id: neueId(), farbe: "rot", titel: "Prüfungsblatt · Tutor", x: 0, y: 0, b: blattB + 4, h: A4.h + 12 } });
+  const xBlatt = 2 + blattB + spalte;
+  await legeRaster(id, xBlatt, 2, { name: "Lösungsblatt · A4, wächst um Seiten", farbe: "blau", wer: "ich", spalten: 1, kacheln: [{ spiel: { art: "pruefblatt" }, b: A4.b, h: 2 * A4.h }] });
+  await legeRaster(id, xBlatt + A4.b + spalte, 2, { name: "Rand", farbe: "gelb", wer: "tutor", spalten: 1, kacheln: [{ spiel: { art: "pruefrand" }, b: 80, h: A4.h }] });
   const links = -(A4.b + 12);
-  pruefung.setze({
+  const y = 10;
+  // Where task 1 stands on page 1 (from the PDF's own text positions), framed while it runs.
+  const aufgabe1 = { x: 0.1, y: 0.15, b: 0.8, h: 0.23 };
+  await pruefung.setze({
     brett: id,
     minuten: 90,
     blatt: id,
     hilfsmittel: [
-      { ...o, art: "pdf", ziel: datei("formelsammlung.pdf"), seite: 1, x: links, y: 10, ...A4 } as BrettLiegend,
-      { ...o, wer: "ich", art: "brett", ziel: merkblatt, x: links, y: 10 + A4.h + 8, ...A4 } as BrettLiegend,
+      { ...o, art: "pdf", ziel: datei("formelsammlung.pdf"), seite: 1, x: links, y, ...A4 } as BrettLiegend,
+      { ...o, wer: "ich", art: "brett", ziel: merkblatt, x: links, y: y + A4.h + 8, ...A4 } as BrettLiegend,
     ],
+    ansicht: {
+      seiten: [
+        ...Array.from({ length: seitenZahl }, (_, i) => ({ ...o, art: "ausschnitt", quelle: `${PAKET}/probeklausur.pdf`, seite: i + 1, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: `Probeklausur, Seite ${i + 1}`, x: 2 + i * seite, y, ...A4 }) as BrettLiegend),
+        { ...o, art: "kasten", farbe: "rot", titel: "Aufgabe 1 · jetzt", x: 2 + Math.round(aufgabe1.x * A4.b), y: y + Math.round(aufgabe1.y * A4.h), b: Math.round(aufgabe1.b * A4.b), h: Math.round(aufgabe1.h * A4.h) } as BrettLiegend,
+      ],
+      scrollen: [{ ...o, art: "pdf", ziel: datei("probeklausur.pdf"), seite: 1, markiere: "Aufgabe 1 (10 Punkte): Kugelschale", x: 2, y, ...A4 } as BrettLiegend],
+    },
   });
   return id;
 }

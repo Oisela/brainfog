@@ -13,7 +13,14 @@ import { Rahmen, RechnungSchritte } from "./KachelStandard";
 
 /** Where the exam is: writing, corrected, solution shown, handed in. */
 type Stand = "schreiben" | "korrigiert" | "loesung" | "abgegeben";
-export type PruefDaten = { brett: string; minuten: number; hilfsmittel: BrettLiegend[]; blatt: string };
+export type PruefDaten = {
+  brett: string;
+  minuten: number;
+  hilfsmittel: BrettLiegend[];
+  blatt: string;
+  /** The exam sheet two ways: single A4 pages side by side (the default) or one scrolling viewer. */
+  ansicht: { seiten: BrettLiegend[]; scrollen: BrettLiegend[] };
+};
 
 const KEY = "dev.pruefung";
 let daten: PruefDaten | null = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -29,11 +36,24 @@ const useStand = () =>
     () => stand,
   );
 
+let blattWeg: (() => void) | null = null;
+let blattArt: "seiten" | "scrollen" = "seiten";
+/** Lays the exam sheet in the chosen way, taking the other away. */
+async function zeigeBlatt(art: "seiten" | "scrollen") {
+  if (!daten?.ansicht) return;
+  blattWeg?.();
+  blattArt = art;
+  blattWeg = await lege(daten.brett, daten.ansicht[art]);
+  setzeStand(stand);
+}
+
 export const pruefung = {
-  setze(d: PruefDaten) {
+  async setze(d: PruefDaten) {
     daten = d;
     localStorage.setItem(KEY, JSON.stringify(d));
+    blattWeg = null;
     setzeStand("schreiben");
+    await zeigeBlatt("seiten");
   },
 };
 
@@ -75,7 +95,14 @@ export function PruefKopf() {
       <button type="button" disabled={ab} onClick={() => setPause((p) => !p)}>
         {pause ? "Weiter" : "Pause"}
       </button>
-      <button type="button" onClick={() => document.querySelector(".brett .brett-pdf")?.animate([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1200 })}>
+      <span className="auswahl" role="group" aria-label="Prüfungsblatt">
+        {(["seiten", "scrollen"] as const).map((a) => (
+          <button key={a} type="button" aria-pressed={blattArt === a} onClick={() => void zeigeBlatt(a)}>
+            {a === "seiten" ? "Seiten" : "Scrollen"}
+          </button>
+        ))}
+      </span>
+      <button type="button" onClick={() => document.querySelectorAll(".brett :is(.brett-pdf, .brett-ausschnitt)").forEach((k) => k.animate([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1200 }))}>
         Ganzes Blatt
       </button>
       {/* The exam allows them (Fake): the formula sheet and his own one-page cheat sheet, read only. */}
