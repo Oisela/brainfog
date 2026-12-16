@@ -104,7 +104,7 @@ impl GeminiTtsClient {
             return Err(HttpFehler::Unberechtigt);
         }
         Ok(GeminiTtsClient {
-            http: http_client_mit(TTS_LESE_TIMEOUT)?,
+            http: http_client_mit(&konfig.basis_url, TTS_LESE_TIMEOUT)?,
             konfig,
             api_key: api_key.to_string(),
         })

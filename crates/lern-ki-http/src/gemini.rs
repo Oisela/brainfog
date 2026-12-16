@@ -92,7 +92,7 @@ impl std::fmt::Debug for Gemini {
 
 impl Gemini {
     pub fn neu(api_key: &str, konfig: GeminiKonfig) -> Result<Self, HttpFehler> {
-        let http = http_client_mit(GEMINI_STILLE)?;
+        let http = http_client_mit(&konfig.basis_url, GEMINI_STILLE)?;
         Ok(Gemini {
             http,
             konfig,

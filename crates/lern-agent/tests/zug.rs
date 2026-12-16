@@ -1,17 +1,20 @@
 //! The agent loop against a local stand-in for the Messages API: no network, no key.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lern_agent::{lade, starte, turns, zug, AgentFehler, Modelle, Registry, UNTERBROCHEN};
 use lern_core::dialog::{Ergebnis, Rolle, Stop, Teil, WerkzeugDef};
 use lern_core::{ki, log, Vault};
-use lern_ki_http::{Client, Konfig};
+use lern_ki_http::{Client, HttpFehler, Konfig, TutorFehler};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 const MODELL: &str = "claude-opus-5-5";
+const SERVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Serves the given raw responses, one per connection, and returns the request bodies.
 async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<Value>>) {
@@ -20,11 +23,17 @@ async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<Value>>) {
     let handle = tokio::spawn(async move {
         let mut anfragen = Vec::new();
         for antwort in antworten {
-            let (mut sock, _) = listener.accept().await.unwrap();
+            let (mut sock, _) = timeout(SERVER_TIMEOUT, listener.accept())
+                .await
+                .expect("test server timed out waiting for connection")
+                .unwrap();
             let mut buf = Vec::new();
             let mut stueck = [0u8; 4096];
             let body = loop {
-                let n = sock.read(&mut stueck).await.unwrap();
+                let n = timeout(SERVER_TIMEOUT, sock.read(&mut stueck))
+                    .await
+                    .expect("test server timed out reading request")
+                    .unwrap();
                 buf.extend_from_slice(&stueck[..n]);
                 let text = String::from_utf8_lossy(&buf).to_string();
                 if let Some(kopf) = text.find("\r\n\r\n") {
@@ -320,7 +329,13 @@ async fn the_input_is_saved_before_the_model_runs() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(e, AgentFehler::Tutor(_)), "{e}");
+    assert!(
+        matches!(
+            e,
+            AgentFehler::Tutor(TutorFehler::Http(HttpFehler::Server { status: 500 }))
+        ),
+        "{e}"
+    );
     server.await.unwrap();
     let s = lade(&v, id).unwrap();
     assert_eq!(s.nachrichten.len(), 1);
