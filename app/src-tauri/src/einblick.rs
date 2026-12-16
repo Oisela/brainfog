@@ -32,7 +32,7 @@ pub fn messung_von(state: &AppState, was: &str, text: &str) -> Result<(), String
 
 /// One measured time from the page into `.lern/app.log` (TE4), local to the device.
 #[tauri::command]
-pub fn messung_schreiben(
+pub async fn messung_schreiben(
     state: State<'_, AppState>,
     was: String,
     text: String,

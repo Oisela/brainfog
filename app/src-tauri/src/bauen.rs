@@ -176,7 +176,7 @@ pub fn bau_abbrechen(state: State<'_, BauState>, brett: String) -> Result<(), St
 
 /// The orders of a board that are not finished: the placeholders.
 #[tauri::command]
-pub fn bau_offen(state: State<'_, AppState>, brett: String) -> Result<Vec<Bau>, String> {
+pub async fn bau_offen(state: State<'_, AppState>, brett: String) -> Result<Vec<Bau>, String> {
     bau::offene(
         &aktueller_vault(&state)?,
         &brett,

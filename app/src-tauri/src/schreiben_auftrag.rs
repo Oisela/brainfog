@@ -39,7 +39,7 @@ fn datei_text(datei_vault: Option<&str>, text: &str) -> Result<Option<auftrag::D
 
 /// The assignment of a text with the word count and where every point stands; `None` without one.
 #[tauri::command]
-pub fn schreiben_auftrag(
+pub async fn schreiben_auftrag(
     app_state: State<'_, AppState>,
     text: String,
     datei_vault: Option<String>,
@@ -55,7 +55,7 @@ pub fn schreiben_auftrag(
 /// Saves the assignment of a text. `stand` is the one the page read (`None` for a new one): if the
 /// file changed since, nothing is written.
 #[tauri::command]
-pub fn schreiben_auftrag_speichern(
+pub async fn schreiben_auftrag_speichern(
     app_state: State<'_, AppState>,
     text: String,
     inhalt: AuftragInhalt,
@@ -72,7 +72,7 @@ pub fn schreiben_auftrag_speichern(
 
 /// „Aus einem anderen Text übernehmen“: the points and limits of `von` become the assignment of `zu`.
 #[tauri::command]
-pub fn schreiben_auftrag_uebernehmen(
+pub async fn schreiben_auftrag_uebernehmen(
     app_state: State<'_, AppState>,
     von: String,
     zu: String,
@@ -88,7 +88,9 @@ pub fn schreiben_auftrag_uebernehmen(
 
 /// The texts that have an assignment, to take the points from.
 #[tauri::command]
-pub fn schreiben_auftrag_texte(app_state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn schreiben_auftrag_texte(
+    app_state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
     let vault = aktueller_vault(&app_state)?;
     Ok(auftrag::texte(&vault)
         .map_err(fehler)?
@@ -99,14 +101,14 @@ pub fn schreiben_auftrag_texte(app_state: State<'_, AppState>) -> Result<Vec<Str
 
 /// The words to practise, computed from the log: most frequent first.
 #[tauri::command]
-pub fn schreiben_ueben(app_state: State<'_, AppState>) -> Result<Vec<UebWort>, String> {
+pub async fn schreiben_ueben(app_state: State<'_, AppState>) -> Result<Vec<UebWort>, String> {
     let vault = aktueller_vault(&app_state)?;
     schreiben::ueben(&vault).map_err(fehler)
 }
 
 /// A misspelling that was repaired (`schreibfehler` in the log): it feeds „Üben“.
 #[tauri::command]
-pub fn schreiben_fehler(
+pub async fn schreiben_fehler(
     app_state: State<'_, AppState>,
     notiz: String,
     falsch: String,
@@ -129,7 +131,7 @@ pub fn schreiben_fehler(
 
 /// One word asked in „Üben“ (`wort_geuebt` in the log, UI5b): right from memory or not.
 #[tauri::command]
-pub fn schreiben_geuebt(
+pub async fn schreiben_geuebt(
     app_state: State<'_, AppState>,
     richtig: String,
     gewusst: bool,
@@ -140,7 +142,10 @@ pub fn schreiben_geuebt(
 
 /// He switched the stage „Schnell“ on for this text (`schnell_an` in the log, SW2).
 #[tauri::command]
-pub fn schreiben_schnell_an(app_state: State<'_, AppState>, notiz: String) -> Result<(), String> {
+pub async fn schreiben_schnell_an(
+    app_state: State<'_, AppState>,
+    notiz: String,
+) -> Result<(), String> {
     let vault = aktueller_vault(&app_state)?;
     let e = Ereignis::SchnellAn {
         notiz: id_von(&notiz)?,
@@ -150,7 +155,7 @@ pub fn schreiben_schnell_an(app_state: State<'_, AppState>, notiz: String) -> Re
 
 /// His Ja or Nein to a word the coach would move (`wort_vorschlag` in the log, SW1).
 #[tauri::command]
-pub fn schreiben_wort_vorschlag(
+pub async fn schreiben_wort_vorschlag(
     app_state: State<'_, AppState>,
     notiz: String,
     wort: String,

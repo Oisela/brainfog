@@ -190,7 +190,7 @@ fn vor_rueckfall_sichern(app: &tauri::AppHandle, stand: &Path, ziel: &str) -> Re
 
 /// The UI drew its first frame. Returns the automatic way back not yet shown, if any.
 #[tauri::command]
-pub fn start_ok(app: tauri::AppHandle) -> Result<Option<Rueckfall>, String> {
+pub async fn start_ok(app: tauri::AppHandle) -> Result<Option<Rueckfall>, String> {
     let datei = marke_datei(&app)?;
     let mut m = StartMarke::lade(&datei);
     let r = m.start_ok(&app.package_info().version.to_string());
@@ -200,7 +200,7 @@ pub fn start_ok(app: tauri::AppHandle) -> Result<Option<Rueckfall>, String> {
 
 /// The hint about the way back was shown and reported; it does not come again.
 #[tauri::command]
-pub fn rueckfall_quittieren(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn rueckfall_quittieren(app: tauri::AppHandle) -> Result<(), String> {
     let datei = marke_datei(&app)?;
     let mut m = StartMarke::lade(&datei);
     m.rueckfall = None;

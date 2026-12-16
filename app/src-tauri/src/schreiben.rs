@@ -562,7 +562,7 @@ pub fn schreiben_anschluss(text: String, stellen: Vec<u32>) -> Vec<schreiben::An
 /// How the durchgang ended, as the log wants it: counts of what he did with the remarks and moves.
 /// Written when the text is closed or thought over again (`docs/format/schreiben.md`).
 #[tauri::command]
-pub fn schreiben_ueberdacht_logge(
+pub async fn schreiben_ueberdacht_logge(
     app_state: State<'_, AppState>,
     id: String,
     anmerkungen: u32,
@@ -591,10 +591,12 @@ pub fn schreiben_ueberdacht_logge(
 
 /// The own words of this vault (the log), sorted, for Einstellungen › Schreiben.
 #[tauri::command]
-pub fn schreiben_eigene_woerter(app_state: State<'_, AppState>) -> Vec<String> {
+pub async fn schreiben_eigene_woerter(
+    app_state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
     let mut w: Vec<String> = eigene_von(&app_state).into_iter().collect();
     w.sort();
-    w
+    Ok(w)
 }
 
 fn eigenes_wort_uebernehmen(state: &SchreibState, wort: &str, an: bool) {
@@ -612,7 +614,7 @@ fn eigenes_wort_uebernehmen(state: &SchreibState, wort: &str, an: bool) {
 
 /// „Das Wort stimmt“ (`an`) or taking it out again. The word is judged anew at the next check.
 #[tauri::command]
-pub fn schreiben_eigenes_wort(
+pub async fn schreiben_eigenes_wort(
     state: State<'_, SchreibState>,
     app_state: State<'_, AppState>,
     wort: String,

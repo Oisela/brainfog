@@ -4199,4 +4199,175 @@ herkunft: x
             );
         }
     }
+
+    fn sync_appstate_befehle_ohne_grund(quelle: &str) -> Vec<(usize, String)> {
+        let zeilen: Vec<&str> = quelle.lines().collect();
+        let mut treffer = Vec::new();
+        for (i, zeile) in zeilen.iter().enumerate() {
+            if !zeile.trim_start().starts_with("#[tauri::command") {
+                continue;
+            }
+            let mut fn_idx = i + 1;
+            while fn_idx < zeilen.len() {
+                let t = zeilen[fn_idx].trim_start();
+                if t.is_empty() || t.starts_with("//") || t.starts_with("#[") {
+                    fn_idx += 1;
+                } else {
+                    break;
+                }
+            }
+            if fn_idx >= zeilen.len() {
+                continue;
+            }
+            let mut sig = String::new();
+            let mut k = fn_idx;
+            while k < zeilen.len() && k < fn_idx + 30 {
+                sig.push(' ');
+                sig.push_str(zeilen[k].trim());
+                if zeilen[k].contains('{') || zeilen[k].contains(';') {
+                    break;
+                }
+                k += 1;
+            }
+            let Some(fn_pos) = sig.find("fn ") else {
+                continue;
+            };
+            let vor_fn = &sig[..fn_pos];
+            if vor_fn.split_whitespace().any(|w| w == "async") {
+                continue;
+            }
+            let nach_fn = &sig[fn_pos + 3..];
+            let Some(auf) = nach_fn.find('(') else {
+                continue;
+            };
+            let name = nach_fn[..auf].trim().to_string();
+            let mut tiefe = 0usize;
+            let mut param_ende = None;
+            for (offset, ch) in nach_fn[auf..].char_indices() {
+                match ch {
+                    '(' => tiefe += 1,
+                    ')' => {
+                        tiefe -= 1;
+                        if tiefe == 0 {
+                            param_ende = Some(auf + offset);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(zu) = param_ende else {
+                continue;
+            };
+            let params = &nach_fn[auf + 1..zu];
+            if !params.contains("AppState") {
+                continue;
+            }
+
+            let hat_grund = |s: &str| {
+                let low = s.to_ascii_lowercase();
+                low.contains("sync:") || low.contains("synchron:") || low.contains("not async")
+            };
+            let mut begruendet = false;
+            let mut j = i;
+            while j > 0 {
+                j -= 1;
+                let t = zeilen[j].trim_start();
+                if t.starts_with("//") {
+                    if hat_grund(t) {
+                        begruendet = true;
+                        break;
+                    }
+                } else if t.starts_with("#[") {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            if !begruendet {
+                for l in &zeilen[i + 1..fn_idx] {
+                    let t = l.trim_start();
+                    if t.starts_with("//") && hat_grund(t) {
+                        begruendet = true;
+                        break;
+                    }
+                }
+            }
+            if !begruendet {
+                treffer.push((fn_idx + 1, name));
+            }
+        }
+        treffer
+    }
+
+    fn sammle_rs_dateien(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let mut eintraege: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        eintraege.sort();
+        for pfad in eintraege {
+            if pfad.is_dir() {
+                sammle_rs_dateien(&pfad, out);
+            } else if pfad.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(pfad);
+            }
+        }
+    }
+
+    #[test]
+    fn sync_appstate_befehle_guard_erkennt_beispiele() {
+        let attr = concat!("#[tauri::", "command]");
+        let beispiel = format!(
+            "\
+/// Doc without sync reason.
+{attr}
+pub fn verboten_sync(state: State<'_, AppState>) -> Result<(), String> {{ Ok(()) }}
+
+// sync: runs on main thread to preserve order
+{attr}
+pub fn erlaubt_sync_en(state: State<'_, AppState>) -> Result<(), String> {{ Ok(()) }}
+
+// synchron: Reihenfolge auf Hauptthread nötig
+{attr}
+pub fn erlaubt_sync_de(state: State<'_, AppState>) -> Result<(), String> {{ Ok(()) }}
+
+// Not async on purpose: preserves call order
+{attr}
+pub fn erlaubt_not_async(state: State<'_, AppState>) -> Result<(), String> {{ Ok(()) }}
+
+{attr}
+pub async fn erlaubt_async(state: State<'_, AppState>) -> Result<(), String> {{ Ok(()) }}
+
+{attr}
+pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
+"
+        );
+        assert_eq!(
+            sync_appstate_befehle_ohne_grund(&beispiel),
+            vec![(3, "verboten_sync".to_string())]
+        );
+    }
+
+    #[test]
+    fn keine_unbegruendeten_sync_tauri_befehle_mit_appstate() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dateien = Vec::new();
+        sammle_rs_dateien(&src, &mut dateien);
+        assert!(!dateien.is_empty());
+
+        let mut verstoessen = Vec::new();
+        for pfad in dateien {
+            let inhalt = std::fs::read_to_string(&pfad).unwrap();
+            for (zeile, name) in sync_appstate_befehle_ohne_grund(&inhalt) {
+                let rel = pfad.strip_prefix(&src).unwrap_or(&pfad);
+                verstoessen.push(format!("{}:{zeile} {name}", rel.display()));
+            }
+        }
+        assert!(
+            verstoessen.is_empty(),
+            "Sync #[tauri::command] mit AppState ohne Begründung (// sync: / // synchron: / // Not async) gefunden:\n{}",
+            verstoessen.join("\n")
+        );
+    }
 }

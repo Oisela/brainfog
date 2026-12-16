@@ -18,7 +18,7 @@ pub fn abhaken_von(state: &AppState, id: &str) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn neu_abgehakt(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn neu_abgehakt(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     abgehakt_von(&state)
 }
 

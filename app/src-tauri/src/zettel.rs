@@ -10,7 +10,7 @@ use crate::{aktueller_vault, AppState};
 
 /// The slip of board `brett`; `None` before its first line.
 #[tauri::command]
-pub fn zettel_stand(
+pub async fn zettel_stand(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<Option<ZettelStand>, String> {
@@ -20,7 +20,7 @@ pub fn zettel_stand(
 
 /// The numbered answer tiles of all question slips of board `brett` (0.8, I2).
 #[tauri::command]
-pub fn zettel_antworten(
+pub async fn zettel_antworten(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<Vec<ZettelAntwort>, String> {
@@ -30,7 +30,7 @@ pub fn zettel_antworten(
 
 /// A tap on the circle turns it, on a question ticks it off as cleared.
 #[tauri::command]
-pub fn zettel_tippen(
+pub async fn zettel_tippen(
     state: State<'_, AppState>,
     brett: String,
     eintrag: String,
@@ -41,7 +41,7 @@ pub fn zettel_tippen(
 
 /// Skips the prior-knowledge check at the start of a lesson: closes the slip and logs `wb_einstieg`.
 #[tauri::command]
-pub fn zettel_vorwissen_ueberspringen(
+pub async fn zettel_vorwissen_ueberspringen(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<(), String> {
@@ -52,7 +52,7 @@ pub fn zettel_vorwissen_ueberspringen(
 
 /// Closes the slip from the UI (e.g. „Doch klar“ on the question slip).
 #[tauri::command]
-pub fn zettel_schliessen(state: State<'_, AppState>, brett: String) -> Result<(), String> {
+pub async fn zettel_schliessen(state: State<'_, AppState>, brett: String) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     zettel::zeigen(&vault, &brett, false, None, Local::now().fixed_offset())
         .map_err(|e| e.to_string())

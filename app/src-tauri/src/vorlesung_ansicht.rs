@@ -26,7 +26,7 @@ fn id_von(s: &str) -> Result<Id, String> {
 }
 
 #[tauri::command]
-pub fn vorlesungen_liste(
+pub async fn vorlesungen_liste(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     fach: String,
@@ -36,7 +36,7 @@ pub fn vorlesungen_liste(
 }
 
 #[tauri::command]
-pub fn vorlesung_ansicht(
+pub async fn vorlesung_ansicht(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
@@ -46,7 +46,7 @@ pub fn vorlesung_ansicht(
 }
 
 #[tauri::command]
-pub fn vorlesung_suche(
+pub async fn vorlesung_suche(
     state: State<'_, AppState>,
     id: String,
     text: String,
@@ -56,7 +56,7 @@ pub fn vorlesung_suche(
 }
 
 #[tauri::command]
-pub fn vorlesung_loeschen(
+pub async fn vorlesung_loeschen(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
@@ -66,7 +66,7 @@ pub fn vorlesung_loeschen(
 }
 
 #[tauri::command]
-pub fn vorlesung_ton_loeschen(app: tauri::AppHandle, id: String) -> Result<bool, String> {
+pub async fn vorlesung_ton_loeschen(app: tauri::AppHandle, id: String) -> Result<bool, String> {
     ansicht::ton_loeschen(&ton_ordner(&app)?, id_von(&id)?).map_err(|e| e.to_string())
 }
 
@@ -79,7 +79,7 @@ pub struct Stelle {
 }
 
 #[tauri::command]
-pub fn vorlesung_stelle(
+pub async fn vorlesung_stelle(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
@@ -113,7 +113,7 @@ pub fn vorlesung_stelle(
 
 /// Sets a marker at a place of a lecture that is finished (VL8). Only a line is appended to the log.
 #[tauri::command]
-pub fn vorlesung_marker_an_stelle(
+pub async fn vorlesung_marker_an_stelle(
     state: State<'_, AppState>,
     id: String,
     was: vorlesung::Was,

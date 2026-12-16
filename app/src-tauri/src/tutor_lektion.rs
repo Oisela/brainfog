@@ -35,7 +35,7 @@ use crate::{aktueller_vault, AppState};
 /// The window on a file of a Cortex or on a Cortex (test point 1): what it offers, that file
 /// already ticked.
 #[tauri::command]
-pub fn tutor_lektion_start(
+pub async fn tutor_lektion_start(
     state: State<'_, AppState>,
     datei: Option<String>,
     cortex: Option<String>,
@@ -46,7 +46,7 @@ pub fn tutor_lektion_start(
 
 /// The bookmarks and page count of a chosen PDF (#1337), for ticking chapters on „Quellen“.
 #[tauri::command]
-pub fn tutor_lektion_gliederung(
+pub async fn tutor_lektion_gliederung(
     state: State<'_, AppState>,
     datei: String,
 ) -> Result<Option<LektionGliederung>, String> {
@@ -528,7 +528,7 @@ pub(crate) fn lauf_weg(vault: &Vault, id: Option<&str>) {
 
 /// Where run `id` stands: the window's list while it runs, its result once ready (VH1).
 #[tauri::command]
-pub fn tutor_vorbereitung_stand(
+pub async fn tutor_vorbereitung_stand(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<vorbereitung::Vorbereitung>, String> {
@@ -640,7 +640,7 @@ pub async fn tutor_messen_fragen(
 
 /// NO7, „Abgeben“: the core checks the MC/input answers and appends them to run `id`.
 #[tauri::command]
-pub fn tutor_messen_abgeben(
+pub async fn tutor_messen_abgeben(
     state: State<'_, AppState>,
     id: String,
     thema: String,
@@ -719,7 +719,7 @@ pub async fn tutor_messen_feynman_pruefen(
 
 /// MS1803: logs a content-evaluated Feynman check as `vb_messung` lines for run `id`.
 #[tauri::command]
-pub fn tutor_messen_feynman_abgeben(
+pub async fn tutor_messen_feynman_abgeben(
     state: State<'_, AppState>,
     id: String,
     thema: String,
@@ -767,7 +767,7 @@ fn offene_vorbereitungen(
 }
 
 #[tauri::command]
-pub fn tutor_vorbereitungen(
+pub async fn tutor_vorbereitungen(
     state: State<'_, AppState>,
 ) -> Result<Vec<vorbereitung::Vorbereitung>, String> {
     let vault = aktueller_vault(&state)?;
@@ -776,7 +776,7 @@ pub fn tutor_vorbereitungen(
 
 /// He put run `id` away („Abbrechen“, or the window closed without Go).
 #[tauri::command]
-pub fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     lauf_weg(&vault, Some(&id));
     lauf_beenden(&id);
@@ -785,7 +785,7 @@ pub fn tutor_vorbereitung_weg(state: State<'_, AppState>, id: String) -> Result<
 
 /// BG1: round `id` on `brett`, begun `seit` (RFC 3339), became a bigger preparation.
 #[tauri::command]
-pub fn tutor_halt_beginne(
+pub async fn tutor_halt_beginne(
     state: State<'_, AppState>,
     id: String,
     brett: String,
@@ -800,7 +800,7 @@ pub fn tutor_halt_beginne(
 
 /// BG1: the round ended, with its error if it failed.
 #[tauri::command]
-pub fn tutor_halt_ende(
+pub async fn tutor_halt_ende(
     state: State<'_, AppState>,
     id: String,
     fehler: Option<String>,
@@ -812,14 +812,14 @@ pub fn tutor_halt_ende(
 
 /// BG1: „Start“, „Nochmal“ or a new question took the frame.
 #[tauri::command]
-pub fn tutor_halt_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn tutor_halt_weg(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
     vorbereitung::halt::weg(&vault, &id, Local::now().fixed_offset()).map_err(|e| e.to_string())
 }
 
 /// BG1: the frame that still waits, after a start or a reload.
 #[tauri::command]
-pub fn tutor_halt_offen(
+pub async fn tutor_halt_offen(
     state: State<'_, AppState>,
 ) -> Result<Option<vorbereitung::halt::Halt>, String> {
     let vault = aktueller_vault(&state)?;
@@ -1211,7 +1211,7 @@ pub async fn tutor_lektion_weiter(
 /// Enter on „daraus mache ich drei Schritte“ in free mode (test point 12): the tutor's answer
 /// becomes the plan of the open board, the plan's ID comes back. Then `tutor_lektion_weiter`.
 #[tauri::command]
-pub fn tutor_plan_frei(
+pub async fn tutor_plan_frei(
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     brett: String,
@@ -1265,7 +1265,7 @@ pub(crate) fn abschnitt_weiter(
 }
 
 #[tauri::command]
-pub fn tutor_lektion_abschnitt(
+pub async fn tutor_lektion_abschnitt(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<Option<usize>, String> {
@@ -1293,7 +1293,7 @@ fn plan_stand(vault: &Vault, tutor: &TutorState, brett: &str) -> Result<Option<P
 
 /// The dots of the bar on a board (test point 3); `None` without a plan.
 #[tauri::command]
-pub fn tutor_lektion_stand(
+pub async fn tutor_lektion_stand(
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     brett: String,
@@ -1306,7 +1306,9 @@ pub fn tutor_lektion_stand(
 /// `wb_lektion_start` with no lesson begun after it. The app hears of it through the event of
 /// the log (`brett::VERLAUF_EREIGNIS`).
 #[tauri::command]
-pub fn tutor_lektion_im_chat(state: State<'_, AppState>) -> Result<Option<LektionImChat>, String> {
+pub async fn tutor_lektion_im_chat(
+    state: State<'_, AppState>,
+) -> Result<Option<LektionImChat>, String> {
     let vault = aktueller_vault(&state)?;
     plan::lektion_im_chat(&vault).map_err(|e| e.to_string())
 }
