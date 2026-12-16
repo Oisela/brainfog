@@ -422,6 +422,27 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
     } else {
         l.was.schritte()
     };
+    let geplant_kapitel = l
+        .ende
+        .as_ref()
+        .and_then(|e| e.as_ref().ok())
+        .and_then(|v| v.get("plan"))
+        .and_then(|p| p.get("schritte"))
+        .and_then(Value::as_array)
+        .map(Vec::len);
+    let teil_hinweis = l
+        .ende
+        .as_ref()
+        .and_then(|e| e.as_ref().ok())
+        .and_then(|v| v.get("antwort"))
+        .and_then(|a| a.get("warnungen"))
+        .and_then(Value::as_array)
+        .and_then(|w| {
+            w.iter()
+                .filter_map(Value::as_str)
+                .find(|s| s.contains("fehlgeschlagen"))
+                .map(str::to_string)
+        });
     let zeilen = schritte
         .iter()
         .map(|&sch| {
@@ -440,9 +461,26 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
             } else {
                 SchrittStand::Offen
             };
+            let teil_text = (sch == Schritt::Schreiben
+                && l.was == Was::Lektion
+                && l.abschnitte.is_some()
+                && art == Art::Bereit
+                && !l.gebaut.is_empty()
+                && geplant_kapitel.is_some_and(|g| g > l.gebaut.len()))
+            .then(|| {
+                let g = geplant_kapitel.unwrap_or(l.gebaut.len());
+                teil_hinweis.clone().unwrap_or_else(|| {
+                    format!(
+                        "{} von {g} bereit · {} fehlgeschlagen",
+                        l.gebaut.len(),
+                        g.saturating_sub(l.gebaut.len())
+                    )
+                })
+            });
             Zeile {
                 schritt: sch,
-                text: text(l.was, sch, stand, l.gebaut.len(), &l.gelesen),
+                text: teil_text
+                    .unwrap_or_else(|| text(l.was, sch, stand, l.gebaut.len(), &l.gelesen)),
                 stand,
             }
         })
@@ -704,6 +742,44 @@ mod tests {
         assert_eq!(st.zeilen[2].stand, SchrittStand::Fehler);
         assert_ne!(st.zeilen[2].text, "Schritte geschrieben");
         assert!(st.zeilen[2].text.contains("kein Kapitel gebaut"));
+    }
+
+    #[test]
+    fn partial_lesson_chapters_show_failure_reason_on_schreiben_step() {
+        let (_d, v) = vault();
+        let id = neu(&v, Was::Lektion, json!({"was": "Optik"}), "p1");
+        planen(&v, &id, Some("PLAN_FB2367"), um(1)).unwrap();
+        for punkt in 0..3 {
+            crate::log::append(
+                &v.path(ORDNER),
+                "pc",
+                zeile(json!({
+                    "art": "wb_abschnitt",
+                    "plan": "PLAN_FB2367",
+                    "punkt": punkt,
+                    "t": um(2 + punkt as i64).to_rfc3339(),
+                })),
+            )
+            .unwrap();
+        }
+        ende(
+            &v,
+            &id,
+            Ok(json!({
+                "plan": {"titel": "Optik", "schritte": [{}, {}, {}, {}, {}]},
+                "antwort": {"warnungen": ["3 von 5 bereit · 2 fehlgeschlagen: Zeitlimit überschritten"]}
+            })),
+            um(6),
+        )
+        .unwrap();
+        let st = stand(&v, &id, "p1").unwrap().unwrap();
+        assert_eq!(st.art, Art::Bereit);
+        assert_eq!(st.zeilen[2].schritt, Schritt::Schreiben);
+        assert_eq!(st.zeilen[2].stand, SchrittStand::Fertig);
+        assert_eq!(
+            st.zeilen[2].text,
+            "3 von 5 bereit · 2 fehlgeschlagen: Zeitlimit überschritten"
+        );
     }
 
     #[test]
