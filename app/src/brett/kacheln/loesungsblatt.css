@@ -46,12 +46,12 @@
   margin: var(--s3) 0 0;
 }
 .lb-titel {
-  font: 700 var(--t-xl) var(--serif);
+  font: 700 var(--brett-schrift) var(--serif);
   color: var(--accent);
   margin: 0 0 var(--s2);
 }
 .lb-ueberschrift {
-  font: 700 var(--lesetext) var(--serif);
+  font: 700 1em var(--serif);
   color: var(--accent);
   margin: var(--s3) 0 0;
 }
