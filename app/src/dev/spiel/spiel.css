@@ -188,12 +188,13 @@
   flex-direction: row;
   flex-wrap: wrap;
 }
-/* The exam in the board's head: clock (pause on click), whole sheet, hand-in as the one main action. */
+/* The exam in the board's head: sits below .wb-kopf so it never overlaps it; clock, pause, whole sheet, aids and hand-in. */
 .spiel-pruefkopf {
   position: absolute;
-  top: var(--s2);
-  left: var(--s2);
-  right: var(--s2);
+  top: calc(var(--s3) + var(--wb-kopf-h, 42px) + var(--s2));
+  left: var(--s4);
+  right: var(--s4);
+  z-index: var(--z-leiste);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -202,6 +203,7 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
+  box-shadow: var(--schatten-menue);
 }
 /* "Abgeben" always seen: last, pushed to the right, never cut. */
 .spiel-pruefkopf > .primaer {

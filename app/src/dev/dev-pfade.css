@@ -502,3 +502,122 @@
     opacity: 0;
   }
 }
+
+/* Visible tutor-thinking info bar (16. 12. 2026): anchored cleanly inside .hauptbereich, never overlaps the dev bar. */
+.dev-denk-huelle {
+  position: absolute;
+  top: var(--s2);
+  left: var(--s4);
+  right: var(--s4);
+  z-index: var(--z-schwebend);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dev-denk-balken {
+  pointer-events: auto;
+  width: min(820px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--schatten-menue);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+
+.dev-denk-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.dev-denk-phase {
+  flex: none;
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dev-denk-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.dev-denk-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+}
+
+.dev-denk-btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dev-denk-btn:hover:not(:disabled) {
+  background: var(--faint);
+}
+
+.dev-denk-btn.primaer {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.dev-denk-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dev-denk-details {
+  margin: 0;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s2);
+}
+
+.dev-denk-punkt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+
+.dev-denk-punkt dt {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dev-denk-punkt dd {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--ink);
+}

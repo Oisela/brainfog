@@ -48,8 +48,8 @@ const oeffneAdminAb = () => {
 const KACHEL_RAHMEN_KEY = "dev.kachelRahmen";
 
 /**
- * DEV-only quick-start, saved workflows (`DevPfade`), Design-Vergleich, and session-recorder controls
- * inside the right-side Test-Vault sidebar.
+ * Unified DEV sidebar (16. 12. 2026): the 6 A→B App-Workflows (`DevPfade`) right at the top,
+ * compact controls for lesson variants / step boards & single boards below, legacy tools folded away.
  */
 export function DevLeiste() {
   const [kachelRahmen, setKachelRahmen] = useState<boolean>(() => {
@@ -79,35 +79,20 @@ export function DevLeiste() {
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
       <DevFixStatus />
-      {/* What is current (16. 12.) first and marked; the rest folded away under "Älter". */}
+      <DevPfade />
       <div className="dev-gruppe dev-neu">
-        <h4>NEU 16.12.</h4>
+        <h4>Einzel-Boards &amp; Varianten</h4>
+        <LektionWahlKnopf />
+        <SchrittKnopf />
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e)))}>
           ▶ Kachel-Arten
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legePruefungBrett()))}>
-          ▶ Probeprüfung
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeLektionBrett()))}>
-          ▶ Lektion (Schritte)
-        </button>
-        <LektionWahlKnopf />
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeUebungBrett()))}>
-          ▶ Übung (Schritte)
-        </button>
-        <SchrittKnopf />
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/LatexEcht").then((m) => m.legeLatexBrett()))}>
-          ▶ LaTeX
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("cortex"))}>
-          ▶ Cortex-Übersicht
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
           ▶ Woche
         </button>
       </div>
       <details className="dev-gruppe dev-aelter">
-        <summary>Älter</summary>
+        <summary>Älter &amp; Werkzeuge</summary>
         <button type="button" className="varianten-knopf" onClick={oeffneAdminAb}>
           ★ Admin-A/B-Test
         </button>
@@ -120,22 +105,13 @@ export function DevLeiste() {
           {kachelRahmen ? "■ Kachel-Rand (Rot): AN" : "□ Kachel-Rand (Rot): AUS"}
         </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({ uebung: true, theorie: true })}>
-          ▶ Übung + Theorie
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({ uebung: true, theorie: false })}>
-          ▶ Übung direkt
+          ▶ Übung + Theorie (Dialog)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({})}>
-          ▶ Lektion
+          ▶ Lektion (Dialog)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.setzeZeiger(hansKachelBus.stand().zeigerSchritt === null ? 0 : null)}>
-          ▶ Tutor-Maus
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => hansKachelBus.verbindeG5()}>
-          ▶ G5-Synapse
         </button>
         <button type="button" className="varianten-knopf" onClick={() => gehe("dateien")}>
           Dateien
@@ -153,7 +129,6 @@ export function DevLeiste() {
           Verbindungen
         </button>
       </details>
-      <DevPfade />
       <DevRekorder />
     </div>
   );

@@ -90,8 +90,9 @@ describe("Seite Tutor (0.6, A1)", () => {
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
     const namen = [...kopf.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    // 4. 12.: the folder for files, then one plus for new/open, the name, the tools in the middle, the view at the right end.
+    // 16. 12.: history button on the far left beside the folder for files, then one plus for new/open, the name, the tools in the middle, the view at the right end.
     expect(namen).toEqual([
+      "Verlauf",
       "Dateien",
       "Neu oder öffnen",
       "Gauß",

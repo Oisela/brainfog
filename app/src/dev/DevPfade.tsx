@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { lektionFenster } from "../brett/lektion";
-import { messen } from "../brett/messen/messen";
+import { pdfLeiste } from "../brett/pdf-leiste";
 import { explorerApi } from "../explorer/api";
-import { oeffneInDateien } from "../explorer/oeffnen";
-import { hansKachelBus } from "../tutor/frei/hansKachelBus";
-import { strukturBus } from "../tutor/strukturBus";
-import { timerStore } from "../pomodoro/timerStore";
-import { designVergleich } from "./design-vergleich-stand";
+import { ablauf } from "./spiel/ablauf";
+import { devSeite } from "./spiel/DevSeiten";
+import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
+import { legeLektionBrett, legeUebungBrett, lektionWahl } from "./spiel/lektion-uebung";
+import { legePruefungBrett } from "./spiel/wiederholen-pruefung";
+import { TutorDenkBalken, type TutorDenken } from "./TutorDenkBalken";
 import "./dev-pfade.css";
 
 export interface PfadUnterstufe {
@@ -18,12 +18,13 @@ export interface PfadUnterstufe {
   fixMarker?: string;
   frage?: string;
   zielSelektor?: string;
+  denken?: TutorDenken;
   ausfuehren: () => (() => void) | void;
 }
 
 export interface DevPfad {
   id: string;
-  bereich: "neu" | "workflow";
+  bereich: "workflow";
   titel: string;
   kurz: string;
   stufen: readonly PfadUnterstufe[];
@@ -40,26 +41,6 @@ interface HighlightBox {
 type StufenStatus = "offen" | "erledigt" | "uebersprungen";
 
 const HIGHLIGHT_RAND = 3;
-const ABGEHAKT_KEY = "dev.pfade.abgehakt";
-
-function ladeAbgehakt(): Set<string> {
-  try {
-    const roh = localStorage.getItem(ABGEHAKT_KEY);
-    if (!roh) return new Set();
-    const arr = JSON.parse(roh);
-    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === "string")) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function speichereAbgehakt(ids: Set<string>) {
-  try {
-    localStorage.setItem(ABGEHAKT_KEY, JSON.stringify(Array.from(ids)));
-  } catch {
-    // Ignore storage errors in restricted contexts.
-  }
-}
 
 const ORT_ID: Record<string, string> = {
   Home: "heute",
@@ -74,6 +55,7 @@ const ORT_ID: Record<string, string> = {
 };
 
 function geheZuOrt(ort: string): boolean {
+  devSeite.zeige(null);
   const id = ORT_ID[ort] ?? ort.toLowerCase();
   const knopf =
     document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${id}"]`) ??
@@ -83,142 +65,23 @@ function geheZuOrt(ort: string): boolean {
   return true;
 }
 
-async function oeffneEchtesPdfUndKachel(
-  kachelIndex: number,
-  opts?: { fokus?: boolean; zeiger?: boolean },
-): Promise<void> {
-  geheZuOrt("Dateien");
-  hansKachelBus.oeffne(kachelIndex, { ...opts, kontext: "dateien" });
-  try {
-    const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
-    for (const v of vaults) {
-      const baum = await explorerApi.baum(v.id);
-      const optikPdf = baum.dateien.find((d) => d.pfad.toLowerCase().endsWith("blatt-optik.pdf"));
-      const irgendeinPdf = optikPdf ?? baum.dateien.find((d) => d.pfad.toLowerCase().endsWith(".pdf"));
-      if (irgendeinPdf) {
-        oeffneInDateien(v.id, irgendeinPdf.kennung);
-        return;
-      }
-    }
-  } catch {
-    // Ignore outside Tauri backend.
-  }
-}
-
-function oeffneHash(hash: string): void {
-  const alt = window.location.href;
-  if (window.location.hash !== hash) {
-    window.location.hash = hash;
-  } else {
-    const ev =
-      typeof HashChangeEvent !== "undefined"
-        ? new HashChangeEvent("hashchange", { oldURL: alt, newURL: window.location.href })
-        : new Event("hashchange");
-    window.dispatchEvent(ev);
-  }
-}
-
-function zeigeKlickAuf(el: Element, label?: string): void {
-  if (typeof document === "undefined") return;
-  try {
-    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
-  } catch {
-    // Ignore in happy-dom
-  }
-  const r = el.getBoundingClientRect();
-  if (r.width < 1 && r.height < 1) return;
-  const cx = Math.round(r.left + r.width / 2);
-  const cy = Math.round(r.top + r.height / 2);
-
-  const ring = document.createElement("span");
-  ring.className = "dev-klick-ring";
-  ring.style.left = `${cx}px`;
-  ring.style.top = `${cy}px`;
-  document.body.appendChild(ring);
-
-  let schild: HTMLSpanElement | null = null;
-  if (label) {
-    schild = document.createElement("span");
-    schild.className = "dev-klick-schild";
-    schild.textContent = `👆 ${label}`;
-    schild.style.left = `${cx}px`;
-    schild.style.top = `${Math.max(28, r.top)}px`;
-    document.body.appendChild(schild);
-  }
-
-  window.setTimeout(() => {
-    ring.remove();
-    schild?.remove();
-  }, 1600);
-}
-
-const DEMO_MESSEN_KEY = "dev-messen-demo";
-
-function oeffneDemoMessung(feynman = false): () => void {
-  messen.frage(DEMO_MESSEN_KEY, "dev-demo-lektion", {
-    thema: { id: "dev-optik", titel: "Optik · Brewster-Winkel & Polarisation" },
-    luecken: true,
-    fragen: [
-      {
-        id: "dev-q1",
-        knoten: [],
-        frage: "Wie lautet das Snelliussche Brechungsgesetz an einer Grenzfläche n₁ → n₂?",
-        optionen: [
-          { index: 0, text: "n₁ · cos(α) = n₂ · cos(β)" },
-          { index: 1, text: "n₁ / sin(α) = n₂ / sin(β)" },
-          { index: 2, text: "n₁ · sin(α) = n₂ · sin(β)" },
-        ],
-        richtig: [2],
-        eingabe: false,
-        antwort: "n₁ · sin(α) = n₂ · sin(β) — zusammen mit α_B + β = 90° liefert das direkt tan(α_B) = n₂/n₁.",
-      },
-      {
-        id: "dev-q2",
-        knoten: [],
-        frage: "Welcher Winkel liegt beim Brewster-Winkel zwischen reflektiertem und gebrochenem Strahl?",
-        optionen: [
-          { index: 0, text: "45°" },
-          { index: 1, text: "90° (senkrecht aufeinander)" },
-          { index: 2, text: "180°" },
-        ],
-        richtig: [1],
-        eingabe: false,
-        antwort: "Genau 90° — deshalb verschwindet die p-polarisierte Reflexion.",
-      },
-    ],
-  });
-  messen.zeige(DEMO_MESSEN_KEY, true);
-
-  if (!feynman) return () => {};
-  return klickeKnopf(/Feynman-Modus/, ".messen-fenster", 16, "Feynman-Modus");
-}
-
-function klickeKnopf(
-  muster: RegExp,
-  bereichSelektor?: string,
-  restVersuche = 16,
-  klickLabel?: string,
-): () => void {
+function klickeKnopf(muster: RegExp, bereichSelektor?: string, restVersuche = 16): () => void {
   let timer: number | undefined;
   let abgebrochen = false;
-
   const versuche = (noch: number) => {
     if (abgebrochen) return;
     const wurzel: ParentNode | null = bereichSelektor ? document.querySelector(bereichSelektor) : document;
     if (wurzel) {
-      const knoepfe = wurzel.querySelectorAll<HTMLButtonElement>("button");
-      for (const k of knoepfe) {
+      for (const k of wurzel.querySelectorAll<HTMLButtonElement>("button")) {
         const text = `${k.getAttribute("aria-label") ?? ""} ${k.textContent ?? ""}`.trim();
-        if (muster.test(text)) {
-          zeigeKlickAuf(k, klickLabel ?? (k.textContent?.trim().slice(0, 26) || "Klick"));
+        if (muster.test(text) && !k.disabled) {
           k.click();
           return;
         }
       }
     }
-    if (noch > 0) timer = window.setTimeout(() => versuche(noch - 1), 70);
+    if (noch > 0) timer = window.setTimeout(() => versuche(noch - 1), 90);
   };
-
   versuche(restVersuche);
   return () => {
     abgebrochen = true;
@@ -226,803 +89,494 @@ function klickeKnopf(
   };
 }
 
-function klickeSelektor(
-  selektor: string,
-  klickLabel: string,
-  restVersuche = 16,
-  nachKlick?: (el: HTMLElement) => void,
-): () => void {
-  let timer: number | undefined;
-  let abgebrochen = false;
+function messeZiel(selektor?: string): HighlightBox | null {
+  if (!selektor || typeof document === "undefined") return null;
+  const el = document.querySelector<HTMLElement>(selektor);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return null;
+  const top = Math.max(2, r.top - HIGHLIGHT_RAND);
+  return {
+    top,
+    left: Math.max(2, r.left - HIGHLIGHT_RAND),
+    width: Math.min(window.innerWidth - 284, r.width + HIGHLIGHT_RAND * 2),
+    height: r.height + HIGHLIGHT_RAND * 2,
+    tagInnen: top < 28,
+  };
+}
 
-  const versuche = (noch: number) => {
-    if (abgebrochen) return;
-    const el = document.querySelector<HTMLElement>(selektor);
-    if (el) {
-      zeigeKlickAuf(el, klickLabel);
-      el.click();
-      nachKlick?.(el);
-      return;
+/** Ensures the dev lesson board is open with the requested variant and jumps to step `n`. */
+async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: number; ende?: number }) {
+  geheZuOrt("Tutor");
+  pdfLeiste.schliesse();
+  const neu = { ...lektionWahl, ...wahl };
+  const wechsel =
+    ablauf.jetzt()?.titel !== "Lektion" ||
+    neu.anfang !== lektionWahl.anfang ||
+    neu.mitte !== lektionWahl.mitte ||
+    neu.ende !== lektionWahl.ende;
+  if (wechsel) await legeLektionBrett(neu);
+  if (n > 1) await ablauf.gehe(n);
+}
+
+/** Ensures the dev exercise board is open and jumps to step `n`. */
+async function uebungSchritt(n: number) {
+  geheZuOrt("Tutor");
+  pdfLeiste.schliesse();
+  if (ablauf.jetzt()?.titel !== "Übung") await legeUebungBrett();
+  if (n > 1) await ablauf.gehe(n);
+}
+
+/** Opens the first available PDF from local vaults inside the right/left PDF sidebar. */
+async function zeigeErstesPdfInLeiste() {
+  geheZuOrt("Tutor");
+  try {
+    const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+    for (const v of vaults) {
+      const baum = await explorerApi.baum(v.id);
+      const pdf = baum.dateien.find((d) => d.da && /\.pdf$/i.test(d.pfad));
+      if (pdf) {
+        pdfLeiste.zeige(pdf.pfad, 1, "ich", undefined, { kennung: pdf.kennung, cortex: pdf.cortex ?? undefined });
+        return;
+      }
     }
-    if (noch > 0) timer = window.setTimeout(() => versuche(noch - 1), 80);
-  };
-
-  versuche(restVersuche);
-  return () => {
-    abgebrochen = true;
-    if (timer !== undefined) window.clearTimeout(timer);
-  };
+  } catch {
+    // Fallback outside Tauri: open the sidebar picker directly.
+  }
+  pdfLeiste.oeffne();
 }
 
-export interface DevAntwort {
-  id: string;
-  frage: string;
-  antwort: string;
-  oeffnen?: () => void;
-}
-
-export const AKTUELLE_ANTWORTEN: readonly DevAntwort[] = [];
-
+/**
+ * The 6 authoritative A→B workflows (16. 12. 2026, docs/workflows/01..06-*.md).
+ * Each step drives the real dev view and feeds `TutorDenkBalken` with the tutor's visible reasoning.
+ */
 export const STANDARD_PFADE: readonly DevPfad[] = [
   {
-    id: "fixes-neu",
-    bereich: "neu",
-    titel: "Neu & Fixes (Prüfen)",
-    kurz: "Design-Vereinheitlichung direkt in der echten App ansehen",
+    id: "wf-1-lektion",
+    bereich: "workflow",
+    titel: "1 · Lektion & Frage (A → B)",
+    kurz: "Input → Tutor denkt → Vollkugel-ABC → Varianten → Gehirn",
     stufen: [
       {
-        id: "fix-4-einstellungen-knopf-seg",
-        titel: "#4 Fix: Einstellungen — 32-px-Knöpfe & schmale grüne Segmentwahl",
-        beschreibung: "Alle Knöpfe jetzt einheitlich 32 px (nur Farbe trennt), Segmentwahl schmal (26 px) und voll grün, Karten 8 px ohne Schatten.",
-        fixMarker: "32 px Knöpfe & Segmentwahl",
-        zielSelektor: ".auswahl",
+        id: "wf1-1-vorbereitung",
+        phase: "A · Input & Tutor denkt",
+        titel: "1. Einordnen + Cortex-Abruf (Info-Balken)",
+        beschreibung: "Ob freie Frage, Skript-Kapitel oder Startkarte: alle Einstiege führen hierher. Der Tutor zeigt live im Info-Balken, was er im Cortex gefunden hat, und startet mit dem Kurz-Check.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase A · Vorbereitung",
+          kurz: "Ich habe dein Thema eingeordnet (Elektrostatik · Vollkugel) und deinen Cortex abgefragt.",
+          vorwissen: "Du kennst das Gaußsche Gesetz (Punktladung sitzt) und die Kugelfläche 4πr².",
+          wiederholen: "2 Karten fällig: Fluss-Vorzeichen und Ladungsdichte ρ = Q/V.",
+          notation: "Hauptskript T3: E(r), Q_ein, φ(r), ε₀ (SI-Einheiten).",
+          quellen: "Hauptskript Kap. 3.2 (S. 42) + Übungsblatt 1.",
+          dahinter: "Code lädt Cortex-Steckbrief + FSRS-Fälligkeiten; Tutor wählt nur noch den Einstieg.",
+        },
         ausfuehren: () => {
-          designVergleich.schliesse();
-          oeffneHash("#einstellungen/darstellung");
+          void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "fix-5-werkstatt-tabs-tabelle",
-        titel: "#5 Fix: Tutor-Werkstatt — unterstrichene Reiter & offene Tabellen",
-        beschreibung: "Die grünen Mini-Reiter sind jetzt einheitliche unterstrichene 2-px-Reiter, Tabellen offen mit Haarlinie unten und Zeilen-Hover.",
-        fixMarker: "Unterstrichene Reiter",
-        zielSelektor: ".cw-tabs",
+        id: "wf1-2-tafel-sim",
+        phase: "B · Erklären (Aufdecken A, B, C)",
+        titel: "2. Tafel & Simulation (ein Schritt nach dem anderen)",
+        beschreibung: "Kacheln sind verschwommen bis dran (A, B, C). Der Tutor-Pfeil liegt immer oben und zeigt zuerst in der Simulation, warum E auf der Gaußkugel konstant ist.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase B · Anschauung",
+          kurz: "Kurz-Check ausgewertet: Symmetrie kurz visuell zeigen, dann rechnen.",
+          vorwissen: "Punktladung sitzt → wir springen direkt zur Kugelsymmetrie innen.",
+          notation: "Zeiger hebt konstantes |E| auf der Gaußkugel vom Radius r hervor.",
+          quellen: "Simulation „Vollkugel“ (mit „Zurück auf Anfang“ oben rechts).",
+          dahinter: "App verwaltet Aufdecken (A/B/C) und den einen Zeiger; Tutor steuert nur den Schritt.",
+        },
         ausfuehren: () => {
-          designVergleich.schliesse();
-          oeffneHash("#einstellungen/werkstatt");
+          void lektionSchritt(4, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "fix-6-dateien-baum-symbole",
-        titel: "#6 Fix: Dateien — weiche 6-px-Baumzeilen & eckige 30-px-Symbole",
-        beschreibung: "Keine runden 50-%-Baumknöpfe mehr, weiche 6-px-Zeilen in der Seitenleiste, kompakte Menüs mit zartem Schatten.",
-        fixMarker: "Eckige Symbole & Baum",
-        zielSelektor: ".reiter-links",
+        id: "wf1-3-rechnung",
+        phase: "B · Erklären (Aufdecken A, B, C)",
+        titel: "3. Rechnung Vollkugel-ABC (echte Mathe-Engine)",
+        beschreibung: "Rechnung + Nebenformeln in einer Einheit: Gauß nennen → Nebenformel nennen → Geist-Zeiger zieht sie an die leuchtende Stelle → umformen → Ergebnis deuten.",
+        zielSelektor: ".brett-rechnung",
+        denken: {
+          phase: "Phase B · Herleitung",
+          kurz: "Rechnung läuft über die echte Formel-Engine: Nebenformel erst nennen, dann reinziehen.",
+          notation: "Q_ein = Q · (r³/R³) aus Nebenformel; Ergebnis doppelt unterstrichen.",
+          quellen: "Vorlage: docs/konzepte/mathe-engine.md (Alessios Vollkugel-ABC).",
+          dahinter: "Formel-Engine tippt, richtet = aus und zieht die Nebenformel; kein KI-Layout.",
+        },
         ausfuehren: () => {
-          designVergleich.schliesse();
-          geheZuOrt("Dateien");
+          void lektionSchritt(5, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "fix-7-cortex-reiter-tabelle",
-        titel: "#7 Fix: Cortex — unterstrichene Reiter & einheitliche Tabellen",
-        beschreibung: "Kapitel-Reiter (.reiter) jetzt einheitlich unterstrichen (2 px grün) statt graue Kästchen, Tabellen mit halbfettem grauem Kopf & Hover.",
-        fixMarker: "Reiter & Tabellen",
-        zielSelektor: ".hauptbereich",
+        id: "wf1-4-falsch",
+        phase: "B · Schlechter Fall & Variante",
+        titel: "4. Variante: Falsch geantwortet → Frage statt Lösung",
+        beschreibung: "Antwortet Alessio falsch, verrät der Tutor nicht die Lösung, sondern legt eine gezielte Gegenfrage mit Verweis auf Zeile 4. Alle Anfang/Mitte/Ende-Varianten lassen sich unten kombinieren.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase B · Fehler-Abzweig",
+          kurz: "Falsche Antwort (1/r² statt linear) erkannt → ich stelle eine gezielte Rückfrage.",
+          vorwissen: "Typischer Verwechsler: Außenfeld (1/r²) auf das Innere übertragen.",
+          dahinter: "Fehler wird automatisch als Beleg geloggt; Tutor-Kachel bietet „Nochmal versuchen“.",
+        },
         ausfuehren: () => {
-          designVergleich.schliesse();
-          geheZuOrt("Fächer");
+          void lektionSchritt(7, { anfang: 0, mitte: 3, ende: 0 });
         },
       },
       {
-        id: "fix-8-tutor-karten-chips",
-        titel: "#8 Fix: Tutor — 8-px-Karten/Kacheln, keine Pillen-Knöpfe/Suche",
-        beschreibung: "Whiteboard-Werkzeuge, Suche, Startkarte und Kacheln einheitlich eckig (4/6/8 px) ohne 999-px-Pillen und ohne 20-px-Ecken.",
-        fixMarker: "Keine Pillen, 8 px Karten",
-        zielSelektor: ".tutor-whiteboard",
-        ausfuehren: () => {
-          designVergleich.schliesse();
-          geheZuOrt("Tutor");
+        id: "wf1-5-abschluss",
+        phase: "C · Abschluss & Gehirn",
+        titel: "5. Feynman + Gehirn-Abschluss (B)",
+        beschreibung: "Am Ende trennt die App klar: Was lernst du auswendig (Merkblatt), was reicht zu verstehen, was wurde im Gehirn neu verknüpft und wann kommt die nächste Wiederholung.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase C · Abschluss (B)",
+          kurz: "Lektion abgeschlossen: 1 Formel fürs Merkblatt, 2 neue Verknüpfungen, Wiederholung geplant.",
+          wiederholen: "Morgen: 1 Karte (Gauß). In 3 Tagen: Vollkugel ohne Hilfe nachrechnen.",
+          dahinter: "Code schreibt Belege + FSRS-Termine automatisch in den Cortex; Rücksprung jederzeit möglich.",
         },
-      },
-      {
-        id: "fix-9-fokus-timer-pause-pflanze",
-        titel: "#9 Fix: Fokus-Timer (Stopp → 2 min Pause), Theme-Pause & wachsende Pflanze mittig",
-        beschreibung: "1) Fokus-Stopp startet immer sofort die Pause (mind. 2 min), mit kleinen Beschriftungen (Reset / Halt / Pause). 2) Pause-Hintergrund passt sich Hell/Dunkel an. 3) Pause & alle Overlays enden exakt an der Kante des orangen Dashboards (komplett getrennt, mittig in der App). 4) Neue organisch wachsende Pflanze im Topf mit Blättern & Blüte.",
-        fixMarker: "Pause mittig + neue Pflanze",
-        zielSelektor: '[data-testid="pause-flaeche"]',
         ausfuehren: () => {
-          designVergleich.schliesse();
-          timerStore.setzeModus("fokus");
-          timerStore.startePause();
-        },
-      },
-      {
-        id: "fix-10-cortex-kopf-schlank",
-        titel: "#10 Fix: Cortex-Kopfzeile entschlackt (28 px, leise, kurze Texte)",
-        beschreibung: "Die drei klobigen Kästen oben rechts auf Cortex sind jetzt eine schlanke 28-px-Leiste mit leisen Rahmen und kurzen Beschriftungen („Cortex wählen“, „+ Prüfung“, „+ Bereich“), vertikal mittig zum Titel.",
-        fixMarker: "Cortex-Kopf schlank",
-        zielSelektor: ".faecher-neu",
-        ausfuehren: () => {
-          designVergleich.schliesse();
-          geheZuOrt("Fächer");
+          void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
     ],
   },
   {
-    id: "pdf-paper",
+    id: "wf-2-uebung",
     bereich: "workflow",
-    titel: "PDF, Paper & MD durchgehen",
-    kurz: "Echtes PDF/MD + Kachel + echte Tutor-Maus + Voice-Fokus + Merken",
+    titel: "2 · Übung & Blatt (A → B)",
+    kurz: "Theorie links · A4-Blatt · Lösungsblatt · Tutor-Rand",
     stufen: [
       {
-        id: "pdf-start",
-        titel: "1. Echtes PDF + Kachel-Bühne öffnen (50 / 50)",
-        beschreibung: "Öffnet links das echte blatt-optik.pdf im echten PdfFenster (genauso mit .md-Dateien nutzbar) und blendet rechts oben die ziehbare HTML-Kachel-Bühne (Kachel 1) über dem echten Tutor-Chat ein.",
-        zielSelektor: '[data-testid="hans-kachel-buehne"]',
+        id: "wf2-1-start",
+        phase: "A · Einstieg & Vorbereitung",
+        titel: "1. Erst Aufgabe lesen + Blatt-Layout (4 Bereiche)",
+        beschreibung: "Bei „Erst Theorie“ kein trockenes MC vorab: erst Aufgabe lesen, kurz sagen was unklar ist. Links liegt das Raster „Lektion“ (Theorie), in der Mitte A4-Blatt & liniertes Lösungsblatt, rechts der Tutor-Rand.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase A · Übungsblatt laden",
+          kurz: "Übungsblatt 1 erkannt (3 Aufgaben). Ich habe deine passenden Theorie-Kacheln links bereitgelegt.",
+          vorwissen: "Punktladung sitzt; Kugelschale innen hakte letzte Woche.",
+          notation: "Notation 1:1 aus Hauptskript Elektrostatik übernommen.",
+          quellen: "Blatt 1 (A4-Seiten nebeneinander) + Hauptskript Kap. 3.2.",
+          dahinter: "Kein MC-Messen vor Übungen; Korrigieren/Lösung erst nach eigenem Versuch aktiv.",
+        },
         ausfuehren: () => {
-          void oeffneEchtesPdfUndKachel(0, { fokus: false, zeiger: false });
+          void uebungSchritt(1);
         },
       },
       {
-        id: "pdf-zeigen",
-        titel: "2. Echte Tutor-Maus gleitet vom PDF → auf Kachel 2 (Brewster)",
-        beschreibung: "Nutzt Brainfogs echte Whiteboard-Maus (brett-maus + Kreide-Kreis): Sie startet links auf dem offenen PDF/MD und gleitet nahtlos rüber auf die Brewster-Kachel rechts!",
-        zielSelektor: '[data-testid="hans-kachel-buehne"]',
+        id: "wf2-2-korrektur",
+        phase: "B · Rechnen & Fehler-Markierung",
+        titel: "2. Eigene Rechnung prüfen + Hinweis im Tutor-Rand",
+        beschreibung: "Fehlerzeile wird auf dem Lösungsblatt rot gewellt markiert; der Tutor-Rand direkt daneben fragt gezielt nach, statt die Lösung zu verraten.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase B · Schrittprüfung (#2120)",
+          kurz: "Zeilen 1–3 stimmen. In Zeile 4 liegt eine Verwechslung (Schale vs. Vollkugel).",
+          dahinter: "Rechen-Prüfer markiert die fehlerhafte Zeile; Tutor gibt erst Frage, auf Wunsch Hinweis.",
+        },
         ausfuehren: () => {
-          void oeffneEchtesPdfUndKachel(1, { fokus: false, zeiger: true });
+          void uebungSchritt(3);
         },
       },
       {
-        id: "pdf-voice-fokus",
-        titel: "3. Voice-Fokus (Chat klein, Kachel groß)",
-        beschreibung: "Aktiviert ‚Fokus‘: Der Tutor-Chat unten klappt auf die kompakte Sprach-/Eingabeleiste zusammen, damit die ganze Spalte für Kachel & Tutor-Maus frei wird.",
-        zielSelektor: '[data-testid="hans-kachel-buehne"]',
+        id: "wf2-3-loesung",
+        phase: "B · Theorie & Musterlösung",
+        titel: "3. Rücksprung Theorie oder Musterlösung (Engine)",
+        beschreibung: "Fehlt ein Konzept, springst du links ins Theorie-Raster; willst du die Musterlösung, rechnet die echte Mathe-Engine rechts daneben Zeile für Zeile.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase B · Musterlösung",
+          kurz: "Musterlösung als echte Rechnungs-Kachel rechts neben dem Tutor-Rand abgelegt.",
+          dahinter: "Dieselbe Formel-Engine wie in Lektion und Probeprüfung (kein Sonder-Renderer).",
+        },
         ausfuehren: () => {
-          void oeffneEchtesPdfUndKachel(1, { fokus: true, zeiger: true });
+          void uebungSchritt(4);
         },
       },
       {
-        id: "pdf-loesung",
-        titel: "4. Punkt 3 rechts → Lösungskachel (zurück 50/50)",
-        beschreibung: "Schaltet zurück auf 50/50 (Kachel + normaler Tutor-Chat) und springt auf die 3-Schritt-Lösungskachel.",
-        zielSelektor: '[data-testid="hans-kachel-loesung"]',
-        ausfuehren: () => {
-          void oeffneEchtesPdfUndKachel(2, { fokus: false, zeiger: false });
+        id: "wf2-4-abschluss",
+        phase: "C · Abschluss & Belege",
+        titel: "4. Blatt-Stand aktualisiert & im Gehirn gespeichert",
+        beschreibung: "Jede Teilaufgabe wird automatisch als Beleg geloggt, der Blatt-Stand oben springt auf „a ✓“, und das Lösungsblatt lässt sich als PDF exportieren.",
+        zielSelektor: ".brett",
+        denken: {
+          phase: "Phase C · Abschluss (B)",
+          kurz: "Aufgabe 1a als gekonnt verbucht; Fehlermuster „Hohlkugel vs. Vollkugel“ gemerkt.",
+          wiederholen: "Verwechsler-Abfrage in 2 Tagen eingeplant.",
+          dahinter: "Code aktualisiert Cortex-Fortschritt und Aufgabenliste automatisch.",
         },
-      },
-      {
-        id: "pdf-abschluss",
-        titel: "5. Merken & G5-Synapse oben rechts",
-        beschreibung: "Zeigt Kachel 4 (‚Merken‘) und feuert die schnelle G5-Synapse-Animation oben rechts (per ‚▶ G5-Synapse‘ oben im Dashboard jederzeit wiederholbar).",
-        zielSelektor: '[data-testid="synapse-verknuepfung"]',
         ausfuehren: () => {
-          void oeffneEchtesPdfUndKachel(3, { fokus: false, zeiger: false });
-          hansKachelBus.verbindeG5();
+          void uebungSchritt(99);
         },
       },
     ],
   },
   {
-    id: "cortex-anpassung",
+    id: "wf-3-probepruefung",
     bereich: "workflow",
-    titel: "Cortex-Anpassung & A/B-Training",
-    kurz: "Klickt live durch Gehirn → Curator → A/B → Assembler → Flowchart",
+    titel: "3 · Probeprüfung (A → B)",
+    kurz: "Prüfungskopf · A4-Seiten · Hilfsmittel · Abgabe · Bilanz",
     stufen: [
       {
-        id: "cx-gehirn",
-        titel: "1. Lektion im 3D-Gehirn abschließen (Auto-Klick)",
-        beschreibung: "Öffnet das 3D-Gehirn und klickt live ‚Lektion „Brewster-Winkel“ abschließen‘, damit die aktualisierten Regionen (Optik +1 · 3 Bereiche) sofort aufleuchten.",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
+        id: "wf3-1-start",
+        phase: "A · Prüfungsregeln & Start",
+        titel: "1. Schriftliche Probeprüfung starten (Tutor stumm)",
+        beschreibung: "Eigene Kopf-Leiste unter dem Whiteboard-Kopf (bricht sauber um, „Abgeben“ immer sichtbar rechts): Timer, Seiten/Scrollen, Hilfsmittel aus den Cortex-Regeln. Tutor ist während der Prüfung sichtbar stumm.",
+        zielSelektor: ".spiel-pruefkopf",
+        denken: {
+          phase: "Phase A · Prüfung vorbereitet",
+          kurz: "Altklausur Elektrostatik geladen (90 min, 30 P). Prüfungsregeln aus Cortex aktiv.",
+          quellen: "Altklausur (Status: aufgespart). Erlaubt: Formelsammlung + 1 A4-Merkblatt.",
+          dahinter: "App schaltet Tutor-Chat stumm, startet Timer & Auto-Save; Hilfsmittel nur lesend.",
+        },
         ausfuehren: () => {
-          geheZuOrt("Gehirn");
-          const c1 = klickeKnopf(/^Gehirn$|^Brain$/, '[data-testid="cortex-werkstatt"]', 12, "Gehirn");
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Brewster-Winkel.*abschließen/, '[data-testid="cortex-werkstatt"]', 12, "Lektion abschließen");
-          }, 220);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
+          geheZuOrt("Tutor");
+          pdfLeiste.schliesse();
+          void legePruefungBrett();
         },
       },
       {
-        id: "cx-curator",
-        titel: "2. Curator-Vorschlag prüfen (Auto vs. Dein OK)",
-        beschreibung: "Öffnet ‚Curator & Rückfragen‘ und markiert den geschützten G1/G2-Vorschlag mit ‚Übernehmen / Ablehnen‘ (während Persönliches automatisch läuft).",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
+        id: "wf3-2-hilfsmittel",
+        phase: "B · Schreiben & Prüfen",
+        titel: "2. Hilfsmittel dazulegen & Zwischen-Korrektur",
+        beschreibung: "Klick auf „Hilfsmittel“ legt erlaubte Formelsammlung + Merkblatt dazu. „Korrigieren“ prüft deine Handschrift und zieht eine rote Linie zum Tutor-Rand.",
+        zielSelektor: ".pb-blatt",
+        denken: {
+          phase: "Phase B · Korrektur",
+          kurz: "Aufgabe 1 geprüft: Zeilen 1–3 & 5 richtig, Zeile 4 (r < R) mit roter Frage-Notiz markiert.",
+          dahinter: "Bei mündlicher Prüfung (Abzweig): Live-Gespräch → korrigierbares Protokoll vor Gehirn-Übernahme.",
+        },
         ausfuehren: () => {
-          geheZuOrt("Gehirn");
-          return klickeKnopf(/Curator/, '[data-testid="cortex-werkstatt"]', 16, "Curator öffnen");
+          return klickeKnopf(/^Korrigieren$/, ".pb-blatt", 20);
         },
       },
       {
-        id: "cx-ab-nutzer",
-        titel: "3. 60-Sek-A/B-Training: Variante B live wählen",
-        beschreibung: "Öffnet A/B-Training und klickt live auf Variante B, damit du sofort Confidence-Level, Feedback-Feld und die verzweigte neue Runde siehst.",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
-        ausfuehren: () => {
-          geheZuOrt("Gehirn");
-          const c1 = klickeKnopf(/A\/B-Training/, '[data-testid="cortex-werkstatt"]', 14, "A/B-Training");
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Variante B|B ist besser|B wählen/, '[data-testid="cortex-werkstatt"]', 14, "Variante B gewählt");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
+        id: "wf3-3-abgabe",
+        phase: "C · Abgabe & Nachbereitung",
+        titel: "3. Abgeben → Bilanz & „Aufgabe 1 zerlegen“",
+        beschreibung: "Nach „Abgeben“ erscheinen Punkte (18/30), Bilanz-Balken und direkte Knöpfe „Aufgabe 1 zerlegen“ (springt in Workflow 2) sowie Musterlösung über die Mathe-Engine.",
+        zielSelektor: ".spiel-pruefkopf",
+        denken: {
+          phase: "Phase C · Auswertung (B)",
+          kurz: "Abgegeben: 18 / 30 Punkte. 2 Schwachstellen erkannt (Aufgabe 1 innen, Aufgabe 3).",
+          wiederholen: "Altklausur wechselt von „aufgespart“ auf „bearbeitet“; Lücken im Cortex markiert.",
+          dahinter: "„Aufgabe N zerlegen“ öffnet direkt Workflow 2 mit genau dieser Aufgabe.",
         },
-      },
-      {
-        id: "cx-assembler",
-        titel: "4. Live-Assembler: Modus & Token-Paket prüfen",
-        beschreibung: "Springt in Einstellungen → Tutor-Werkstatt → Live-Assembler und schaltet live auf ein Thema/Szenario, um das < 3.000-Token-Paket zu sehen.",
-        zielSelektor: '[data-testid="tutor-werkstatt"]',
         ausfuehren: () => {
-          oeffneHash("#einstellungen/werkstatt");
-          return klickeKnopf(/Live-Assembler/, '[data-testid="tutor-werkstatt"]', 16, "Live-Assembler");
-        },
-      },
-      {
-        id: "cx-flowchart",
-        titel: "5. 90°-Flowchart: Rückfluss-Pfad live beleuchten",
-        beschreibung: "Öffnet das 90°-Flowchart und klickt live das Szenario ‚Nach Abschluss (Reflector → Curator)‘, damit der komplette Feedback-Loop aufleuchtet.",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
-        ausfuehren: () => {
-          geheZuOrt("Gehirn");
-          const c1 = klickeKnopf(/^Flowchart$/, '[data-testid="cortex-werkstatt"]', 14, "Flowchart");
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Nach Abschluss/, '[data-testid="cortex-werkstatt"]', 14, "Nach-Abschluss-Pfad");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
+          return klickeKnopf(/^Abgeben$/, ".spiel-pruefkopf", 20);
         },
       },
     ],
   },
   {
-    id: "lektion",
+    id: "wf-4-pdf-lernen",
     bereich: "workflow",
-    titel: "Lektion (fein: Über- & Unter-Steps)",
-    kurz: "Erstellen → Messen (Rot/Grün + G5 + Feynman) → 5 Spalten + Punkte + Einkreisen + Tafel-MC → Mindmap → Gehirn",
+    titel: "4 · PDF, Paper & MD lernen (A → B)",
+    kurz: "Zentrierte PDF-Leiste · Explorer-Baum · Verlauf-Knopf · Erklär-Kachel",
     stufen: [
       {
-        id: "lek-1-1-dialog",
-        phase: "Phase 1 · Lektion anlegen",
-        titel: "1.1 ‚Lektion erstellen‘ öffnen",
-        beschreibung: "Öffnet das echte ‚Lektion erstellen‘-Fenster.",
-        zielSelektor: ".lektion-fenster",
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          lektionFenster.oeffne({});
+        id: "wf4-1-picker",
+        phase: "A · PDF wählen (Explorer-Baum)",
+        titel: "1. PDF-Ordner öffnen → Explorer-Baum nach PDFs gefiltert",
+        beschreibung: "Klick auf den Ordner-Knopf neben dem neuen Verlauf-Knopf im Whiteboard-Kopf öffnet die PDF-Leiste mit Explorer-Ordnerbaum (filterbar: Dieses Fach / Alle PDFs).",
+        zielSelektor: ".wb-pdf-explorer",
+        denken: {
+          phase: "Phase A · Dokument wählen",
+          kurz: "Vault-Ordner nach PDFs gefiltert. Du kannst jedes PDF direkt im Ordnerbaum holen.",
+          quellen: "Alle lokalen Datei-Vaults; Suche findet zusätzlich Markdown-Notizen.",
+          dahinter: "Neu (16. 12.): Verlauf-Knopf ganz links im Board-Kopf statt großer linker Verlauf-Spalte.",
         },
-      },
-      {
-        id: "lek-1-2-quelle",
-        phase: "Phase 1 · Lektion anlegen",
-        titel: "1.2 Quelle anhaken (Auto-Klick)",
-        beschreibung: "Klappt ‚Weitere Quellen‘ auf und hakt die erste echte Quelle mit Klick-Ring an.",
-        zielSelektor: ".lektion-fenster .lektion-quellen",
-        ausfuehren: () => {
-          if (!document.querySelector(".lektion-fenster")) lektionFenster.oeffne({});
-          const t1 = window.setTimeout(() => {
-            const det = document.querySelector<HTMLDetailsElement>(".lektion-fenster details.lektion-uebrige");
-            if (det && !det.open) det.open = true;
-            klickeSelektor('.lektion-fenster .lektion-quellen input[type="checkbox"]', "Quelle gewählt", 12);
-          }, 180);
-          return () => window.clearTimeout(t1);
-        },
-      },
-      {
-        id: "lek-2-1-messen-auf",
-        phase: "Phase 2 · Vorwissen messen (MC & Feynman)",
-        titel: "2.1 Messen-Pop-up (Multiple Choice) öffnen",
-        beschreibung: "Öffnet das frei in Breite & Höhe ziehbare Messen-Fenster mit den überarbeiteten Antwortfeldern.",
-        zielSelektor: ".messen-fenster",
-        ausfuehren: () => {
-          lektionFenster.leere();
-          return oeffneDemoMessung(false);
-        },
-      },
-      {
-        id: "lek-2-2-mc-rot",
-        phase: "Phase 2 · Vorwissen messen (MC & Feynman)",
-        titel: "2.2 Falsche Antwort wählen → Rot (✗) + Hinweis",
-        beschreibung: "Klickt eine falsche Option an: linker roter Balken, ✗-Abzeichen und Hinweis-Box direkt darunter.",
-        zielSelektor: ".messen-fenster .messen-option.falsch",
-        ausfuehren: () => {
-          if (!document.querySelector(".messen-fenster")) oeffneDemoMessung(false);
-          return klickeSelektor(".messen-fenster .messen-frage:nth-child(1) .messen-option:nth-child(2)", "Falsch → Rot", 14);
-        },
-      },
-      {
-        id: "lek-2-3-mc-gruen",
-        phase: "Phase 2 · Vorwissen messen (MC & Feynman)",
-        titel: "2.3 Richtige Antwort wählen → Grün (✓) + Hinweis",
-        beschreibung: "Korrigiert auf die richtige Antwort: wird sofort grün (✓) mit Bestätigung.",
-        zielSelektor: ".messen-fenster .messen-option.richtig",
-        ausfuehren: () => {
-          if (!document.querySelector(".messen-fenster")) oeffneDemoMessung(false);
-          return klickeSelektor(".messen-fenster .messen-frage:nth-child(1) .messen-option:nth-child(3)", "Richtig → Grün", 14);
-        },
-      },
-      {
-        id: "lek-2-4-mc-g5",
-        phase: "Phase 2 · Vorwissen messen (MC & Feynman)",
-        titel: "2.4 Frage 2 richtig → G5-Synapse-Simulation oben rechts",
-        beschreibung: "Beantwortet Frage 2 richtig (90°) → oben rechts verbindet sich die G5-Synapse sichtbar (Welle zieht sich gerade).",
-        zielSelektor: ".messen-fenster .messen-kopf-rechts",
-        ausfuehren: () => {
-          if (!document.querySelector(".messen-fenster")) oeffneDemoMessung(false);
-          const c1 = klickeSelektor(".messen-fenster .messen-frage:nth-child(1) .messen-option:nth-child(3)", "Frage 1 ✓", 10);
-          const t = window.setTimeout(() => {
-            klickeSelektor(".messen-fenster .messen-frage:nth-child(2) .messen-option:nth-child(2)", "Frage 2 ✓ → G5", 12);
-          }, 180);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
-        },
-      },
-      {
-        id: "lek-2-5-feynman",
-        phase: "Phase 2 · Vorwissen messen (MC & Feynman)",
-        titel: "2.5 Variante Feynman-Modus (Haken links, Stimme/Text rechts)",
-        beschreibung: "Wechselt in den Feynman-Modus und startet die Beispiel-Stimme: links erscheinen Haken & Unterfrage, rechts Zusammenfassung.",
-        zielSelektor: '[data-testid="messen-feynman"]',
-        ausfuehren: () => {
-          const c1 = oeffneDemoMessung(true);
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Per Stimme erklären/, ".messen-fenster", 12, "Stimme testen");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
-        },
-      },
-      {
-        id: "lek-3-1-spalte1",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.1 Spalte 1 öffnet (oben nur Spalten 1–5, links 4 echte Kacheln)",
-        beschreibung: "Zoomt voll auf Spalte 1 mit 4 echten interaktiven Kacheln (Strahlengang, Brewster-Geometrie, Reflexions-Plot, Feldvektoren).",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-        },
-      },
-      {
-        id: "lek-3-2-kachel-punkte",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.2 Rechte Kachel-Punkte: Kachel 1 → Kachel 2 weiterklicken",
-        beschreibung: "Nutzt die vertikale Punkte-Leiste rechts am Rand (direkt neben dem Tutor) um zur nächsten Kachel runterzuspringen.",
-        zielSelektor: ".sf-kachel-rail",
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:lektion-aktion", { detail: { kachelIdx: 1 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "lek-3-3-einkreisen",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.3 ‚◎ Zeigen‘: Stelle auf Kachel 2 einkreisen",
-        beschreibung: "Aktiviert ‚◎ Zeigen (Einkreisen)‘ und zieht einen Kreide-Kreis direkt um die 90°-Stelle der Kachel — du kannst danach selbst weiter einkreisen.",
-        zielSelektor: ".sf-zeigen-balken",
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:lektion-aktion", { detail: { kachelIdx: 1, demoKreis: true } }));
-          }, 180);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "lek-3-4-tafel-mc",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.4 Tafel über Tutor: Multiple-Choice-Nachfrage (nicht in Lektion!)",
-        beschreibung: "Öffnet über dem Tutor die temporäre Tafel mit einer MC-Nachfrage — so bleibt die Lektion links sauber und ruhig.",
-        zielSelektor: '[data-testid="hans-kachel-mc"]',
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-          hansKachelBus.oeffne(4, {
-            fokus: false,
-            zeiger: false,
-            kontext: "tutor",
-            kontextLabel: "Tafel-Nachfrage · Spalte 1",
-          });
-        },
-      },
-      {
-        id: "lek-3-5-tafel-uebernehmen",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.5 Tafel-Skizze per ‚↓ In Lektion‘ in Spalte 1 schieben",
-        beschreibung: "Zeigt auf der Tafel die Brewster-Skizze und übernimmt sie per Klick auf ‚↓ In Lektion‘ unten ins aktuelle Kapitel.",
-        zielSelektor: '[data-testid="hans-kachel-buehne"]',
         ausfuehren: () => {
           geheZuOrt("Tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-          hansKachelBus.oeffne(1, {
-            fokus: false,
-            zeiger: false,
-            kontext: "tutor",
-            kontextLabel: "Temporäre Tafel · Spalte 1",
-          });
-          const t = window.setTimeout(() => {
-            klickeKnopf(/In Lektion/, '[data-testid="hans-kachel-buehne"]', 12, "↓ In Lektion");
-          }, 260);
-          return () => window.clearTimeout(t);
+          pdfLeiste.leere();
+          pdfLeiste.oeffne();
         },
       },
       {
-        id: "lek-3-6-spalte2",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.6 Spalte nach rechts → Spalte 2 (Polarisation & 3D-Kugel)",
-        beschreibung: "Wechselt waagerecht nach rechts auf Spalte 2 (s vs. p, 3D Poincaré-/Bloch-Kugel, Phasor).",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
+        id: "wf4-2-pdf-mittig",
+        phase: "B · Lesen & Markieren",
+        titel: "2. Offenes PDF: zentrierte Leiste + klares „Anderes PDF“",
+        beschreibung: "Zoom-Steuerung und PDF-Seite bleiben auch beim Breiterziehen sauber mittig; der Knopf „Anderes PDF“ steht klar beschriftet links oben.",
+        zielSelektor: ".wb-pdf",
+        denken: {
+          phase: "Phase B · Dokument im Blick",
+          kurz: "PDF geladen. Markiere eine Stelle, rahme sie ein oder frag per Sprache „Das verstehe ich nicht“.",
+          notation: "Erkannte Seite + Abschnitt werden automatisch als Kontext an den Tutor übergeben.",
+          dahinter: "Heptabase-Prinzip: PDF in der Seitenleiste (links/rechts schiebbar) ODER als A4-Raster aufs Board.",
+        },
         ausfuehren: () => {
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 1 });
+          void zeigeErstesPdfInLeiste();
         },
       },
       {
-        id: "lek-3-7-spalte5-g5",
-        phase: "Phase 3 · Strukturierte Lektion (Spalten 1–5 & Tafel)",
-        titel: "3.7 Spalte 5 → Merken & G5-Synapse verknüpfen",
-        beschreibung: "Springt zu Spalte 5 (Ordnen, 3D-Feld, Merken) und zeigt die G5-Verknüpfung erst am Ende der Lektion.",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("lektion", { kapitelIdx: 4 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:lektion-aktion", { detail: { kachelIdx: 2 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
+        id: "wf4-3-erklaerung",
+        phase: "B · Tutor erklärt Stelle",
+        titel: "3. „Versteh ich nicht“ → Erklär-Kachel neben PDF",
+        beschreibung: "Der Tutor zeigt erst auf die Stelle im PDF und legt eine gezielte Erklär-Kachel aufs Whiteboard nebenan — oder verzweigt bei größeren Lücken in eine volle Lektion (Workflow 1).",
+        zielSelektor: ".wb-kopf",
+        denken: {
+          phase: "Phase B · Begleitende Erklärung",
+          kurz: "Stelle gelesen → kurze Erklär-Kachel im freien Raster-Platz neben dem PDF gelegt.",
+          vorwissen: "Cortex geprüft: nur die fehlende Zwischenstufe wird erklärt, keine volle Vorlesung.",
+          dahinter: "Formel-Herkunft verlinkt exakt zurück auf Seite & Stelle im Hauptskript.",
         },
-      },
-      {
-        id: "lek-4-1-mindmap",
-        phase: "Phase 4 · Abschluss & Gehirn",
-        titel: "4.1 Übersichts-Whiteboard (Mindmap aus allen 5 Spalten)",
-        beschreibung: "Erzeugt aus allen 5 Spalten die Gesamt-Übersicht — von hier kannst du in jede Spalte zurückspringen oder endgültig abschließen.",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
         ausfuehren: () => {
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("mindmap", { kapitelIdx: 4 });
-        },
-      },
-      {
-        id: "lek-4-2-gehirn",
-        phase: "Phase 4 · Abschluss & Gehirn",
-        titel: "4.2 Endgültig abschließen → Gehirn & Wachstum abspielen",
-        beschreibung: "Springt ins Gehirn (Cortex) und spielt das 3D-Wachstum mit Leuchtspur & Wellenring ab.",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
-        ausfuehren: () => {
-          hansKachelBus.schliesse("tutor");
-          strukturBus.schliesse();
-          geheZuOrt("Gehirn");
-          const c1 = klickeKnopf(/^Gehirn$|^Brain$/, '[data-testid="cortex-werkstatt"]', 12, "Gehirn");
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Wachstum abspielen/, '[data-testid="cortex-werkstatt"]', 12, "Wachstum abspielen");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
+          void lektionSchritt(2, { anfang: 2, mitte: 0, ende: 0 });
         },
       },
     ],
   },
   {
-    id: "uebung",
+    id: "wf-5-latex",
     bereich: "workflow",
-    titel: "Übung & Theorie (fein: Über- & Unter-Steps)",
-    kurz: "Blatt → Messen → Spalte 1 Theorie (wie Lektion) → Spalte 2 Lösungsblatt (Stufe für Stufe + Tafel-Hilfe) → Gehirn",
+    titel: "5 · LaTeX schreiben (A → B)",
+    kurz: "PDF-Kachel „LaTeX öffnen“ · Weg 1/2 · Schreib-Coach · Live-PDF",
     stufen: [
       {
-        id: "ueb-1-1-dialog",
-        phase: "Phase 1 · Übung anlegen",
-        titel: "1.1 ‚Übung + Theorie‘ öffnen",
-        beschreibung: "Öffnet das echte Übungs-Startfenster (Blatt rechnen + vorgeschaltete Theorie).",
-        zielSelektor: ".lektion-fenster",
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          lektionFenster.oeffne({ uebung: true, theorie: true });
+        id: "wf5-1-einstieg",
+        phase: "A · Klarer Einstieg",
+        titel: "1. PDF-Kachel mit sichtbarem Knopf „LaTeX öffnen“",
+        beschreibung: "Über der PDF-Kachel steht gut sichtbar „LaTeX öffnen“ mit Umschalter 1 (über dem Board) und 2 (links neben der Kachel). Alternativ direkt aus Dateien (`.tex`).",
+        zielSelektor: ".latex-oeffnen",
+        denken: {
+          phase: "Phase A · Einstieg LaTeX",
+          kurz: "Zugehörige Quelldatei `blatt-1.tex` zur PDF-Kachel gefunden — „LaTeX öffnen“ eingeblendet.",
+          quellen: "Testpaket Elektrostatik: `blatt-1.tex` ↔ `blatt-1.pdf`.",
+          dahinter: "Knopf liegt sauber über der Kachel-Kante (`z-index`), verdeckt nichts vom PDF.",
         },
-      },
-      {
-        id: "ueb-1-2-blatt",
-        phase: "Phase 1 · Übung anlegen",
-        titel: "1.2 Übungsblatt auswählen (Auto-Klick)",
-        beschreibung: "Wählt im Übungs-Fenster das erste echte Übungsblatt aus und zeigt mit dem Klick-Ring die Auswahl.",
-        zielSelektor: ".lektion-fenster",
-        ausfuehren: () => {
-          if (!document.querySelector(".lektion-fenster")) lektionFenster.oeffne({ uebung: true, theorie: true });
-          const t = window.setTimeout(() => {
-            klickeSelektor('.lektion-fenster .lektion-quellen button, .lektion-fenster .lektion-quellen input', "Übungsblatt gewählt", 12);
-          }, 220);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "ueb-2-1-messen-feynman",
-        phase: "Phase 2 · Vorwissen prüfen (Messen)",
-        titel: "2.1 Vorwissen im Feynman-Modus (Stimme & Haken)",
-        beschreibung: "Prüft vor der Theorie kurz die Lücken: links 3 Vorwissen-Punkte mit Haken/Unterfrage, rechts Stimme & Zusammenfassung.",
-        zielSelektor: '[data-testid="messen-feynman"]',
-        ausfuehren: () => {
-          lektionFenster.leere();
-          const c1 = oeffneDemoMessung(true);
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Per Stimme erklären/, ".messen-fenster", 12, "Stimme testen");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
-        },
-      },
-      {
-        id: "ueb-2-2-messen-mc",
-        phase: "Phase 2 · Vorwissen prüfen (Messen)",
-        titel: "2.2 Alternative: Multiple Choice + G5-Synapse oben rechts",
-        beschreibung: "Beantwortet kurz per MC (Rot/Grün-Rückmeldung) und verknüpft den Stand oben rechts mit G5.",
-        zielSelektor: ".messen-fenster .messen-kopf-rechts",
-        ausfuehren: () => {
-          lektionFenster.leere();
-          const c1 = oeffneDemoMessung(false);
-          const t = window.setTimeout(() => {
-            klickeSelektor(".messen-fenster .messen-frage:nth-child(1) .messen-option:nth-child(3)", "Frage 1 ✓", 10);
-            window.setTimeout(() => {
-              klickeSelektor(".messen-fenster .messen-frage:nth-child(2) .messen-option:nth-child(2)", "Frage 2 ✓ → G5", 10);
-            }, 180);
-          }, 200);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
-        },
-      },
-      {
-        id: "ueb-3-1-theorie-spalte",
-        phase: "Phase 3 · Spalte 1: Theorie (wie Lektion)",
-        titel: "3.1 Spalte 1 · Theorie öffnet (3 Kacheln + Punkte-Leiste)",
-        beschreibung: "Öffnet Spalte 1 im selben ruhigen Aufbau wie in der Lektion: 3 Theorie-Kacheln vertikal, Zoom oben, Punkte-Leiste rechts.",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
-        },
-      },
-      {
-        id: "ueb-3-2-theorie-kachel2",
-        phase: "Phase 3 · Spalte 1: Theorie (wie Lektion)",
-        titel: "3.2 Rechte Punkte-Leiste → Kachel 2 (Brewster-90°-Lücke)",
-        beschreibung: "Springt über die vertikale Punkte-Leiste auf die interaktive Brewster-Kachel (die im Vorwissen noch wackelte).",
-        zielSelektor: ".sf-kachel-rail",
-        ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 1 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "ueb-3-3-theorie-einkreisen",
-        phase: "Phase 3 · Spalte 1: Theorie (wie Lektion)",
-        titel: "3.3 ‚◎ Zeigen‘: Stelle in der Theorie einkreisen",
-        beschreibung: "Aktiviert das Kreide-Lasso direkt auf Kachel 2, damit der Tutor exakt diese Stelle sieht.",
-        zielSelektor: ".sf-zeigen-balken",
         ausfuehren: () => {
           geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 1, demoKreis: true } }));
-          }, 180);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "ueb-3-4-theorie-tafel-mc",
-        phase: "Phase 3 · Spalte 1: Theorie (wie Lektion)",
-        titel: "3.4 Tafel rechts: MC-Nachfrage zum Aushelfen zwischendrin",
-        beschreibung: "Die Tafel über dem Tutor hilft nur kurz zwischendrin (MC-Check) und bleibt strikt getrennt von der Theorie-Spalte.",
-        zielSelektor: '[data-testid="hans-kachel-mc"]',
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
-          hansKachelBus.oeffne(4, {
-            fokus: false,
-            zeiger: false,
-            kontext: "tutor",
-            kontextLabel: "Tafel-Hilfe · Theorie",
+          pdfLeiste.schliesse();
+          latexVariante.setze(1);
+          void import("./spiel/kachel-arten").then(async ({ leeresBrett, legeRaster, paketDateien, A4 }) => {
+            const { id } = await leeresBrett("LaTeX (Dev)");
+            const datei = await paketDateien();
+            await legeRaster(id, 2, 2, {
+              name: "Übungsblatt 1",
+              farbe: "orange",
+              wer: "ich",
+              spalten: 1,
+              kacheln: [{ el: { id: "", wer: "ich", art: "pdf", ziel: datei("blatt-1.pdf"), seite: 1, x: 0, y: 0, b: 0, h: 0 } as never, ...A4 }],
+            });
           });
         },
       },
       {
-        id: "ueb-4-1-loesungsblatt-verdeckt",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.1 Spalte 2 · Lösungsblatt (Aufgabe 1a–2 starten verdeckt)",
-        beschreibung: "Wechselt nach rechts auf Spalte 2: echtes Brainfog-Lösungsblatt mit Gegeben/Gesucht und verdeckten Lösungs-Balken.",
-        zielSelektor: '[data-testid="uebung-loesungsblatt-1a"]',
+        id: "wf5-2-weg1",
+        phase: "B · Schreiben & Live-Rendern",
+        titel: "2. Weg 1: Arbeitsplatz über Board + „Zoom ran“",
+        beschreibung: "Links LaTeX-Editor mit Schreib-Coach (markiert nur Fließtext, nicht Befehle) + Konsole; rechts unser normaler PDF-Viewer mit Auto-Rendern AN; oben „Zoom ran“ für Vollbild.",
+        zielSelektor: ".latex-platz",
+        denken: {
+          phase: "Phase B · Overleaf-Arbeitsplatz",
+          kurz: "Auto-Rendern aktiv · Schreib-Coach findet 2 Stil-Hinweise · 1 Overfull-Warnung in Zeile 21.",
+          dahinter: "Schreib-Coach filtert LaTeX-Syntax über `latex_filter.rs`; Klick auf Fehler springt in Zeile / an Tutor.",
+        },
         ausfuehren: () => {
-          messen.weg(DEMO_MESSEN_KEY);
           geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 0, aufgabeId: "1a", stufe: 0, hilfe: 0 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
+          latexVariante.setze(1);
+          void legeLatexBrett();
         },
       },
       {
-        id: "ueb-4-2-hilfe-impuls",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.2 Aufgabe 1a: ‚Hilfe‘ (Impuls ohne die Lösung zu verraten)",
-        beschreibung: "Zeigt Hilfe 1/3 direkt am Lösungsblatt — die Lösung bleibt noch verdeckt, bis der eigene Ansatz steht.",
-        zielSelektor: ".sf-lb-hilfe-box",
+        id: "wf5-3-weg2",
+        phase: "B · Alternative direkt am Board",
+        titel: "3. Weg 2: LaTeX direkt links neben PDF-Kachel aufklappen",
+        beschreibung: "Die PDF-Kachel bleibt im Whiteboard liegen; links daneben klappt der Quelltext direkt in der Board-Welt auf und zoomt mit.",
+        zielSelektor: ".latex-aufgeklappt",
+        denken: {
+          phase: "Phase B · Neben der Kachel",
+          kurz: "Weg 2 aktiv: Quelltext liegt direkt neben der PDF-Kachel auf dem Whiteboard.",
+          dahinter: "Mit 1·2 an der Kachel entscheidest du, welcher Weg dein Standard wird.",
+        },
         ausfuehren: () => {
           geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 0, aufgabeId: "1a", stufe: 0, hilfe: 1 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
+          latexVariante.setze(2);
+          void oeffneLatexEcht();
+        },
+      },
+    ],
+  },
+  {
+    id: "wf-6-cortex",
+    bereich: "workflow",
+    titel: "6 · Cortex einrichten (A → B)",
+    kurz: "Hauptskript · Zweitskript · Altprüfungen (Prof/fremd) · Hilfsmittel",
+    stufen: [
+      {
+        id: "wf6-1-uebersicht",
+        phase: "A · Steckbrief & Quellen",
+        titel: "1. Cortex-Übersicht (Elektrostatik, ohne Whiteboard-Leiste)",
+        beschreibung: "Eigene ruhige Seite je Fach: Steckbrief (Hauptskript, Notation, Prüfungstermin, erlaubte Hilfsmittel), To-dos mit Unteraufgaben, zuklappbare Whiteboard-Listen.",
+        zielSelektor: ".dev-seite",
+        denken: {
+          phase: "Phase A · Fach-Steckbrief",
+          kurz: "Cortex „Elektrostatik“ geladen: Hauptskript, Notation, 4 Altprüfungen und Hilfsmittel sind aktiv.",
+          notation: "E, φ, Q_ein, ε₀ aus dem Hauptskriptum übernommen.",
+          quellen: "Hauptskript WS 26 (142 S.), 4 Altprüfungen (vom Prof, teils aufgespart).",
+          dahinter: "Die hier eingetragenen Hilfsmittel steuern direkt den „Hilfsmittel“-Knopf in Workflow 3.",
+        },
+        ausfuehren: () => {
+          pdfLeiste.schliesse();
+          devSeite.zeige("cortex", "el");
         },
       },
       {
-        id: "ueb-4-3-stufe-ansatz",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.3 Aufgabe 1a: Stufe 1 aufdecken (Ansatz + Skript-Punkt)",
-        beschreibung: "Deckt nur den Ansatz (tan(α_B) = n₂/n₁) mit grünem Skriptum-Punkt auf — Zwischenschritt und Ergebnis bleiben noch zu.",
-        zielSelektor: '[data-testid="uebung-loesungsblatt-1a"]',
+        id: "wf6-2-luecken",
+        phase: "B · Einrichten & „Was fehlt noch“",
+        titel: "2. Lücken schließen & Onboarding (Beispiel Quantenoptik)",
+        beschreibung: "Bei Quantenoptik fehlen absichtlich Hauptskript, Notation, Prüfungstermin und Hilfsmittel: „Was fehlt noch“ führt dich per 1 Klick in den passenden Onboarding-Schritt.",
+        zielSelektor: ".dev-seite",
+        denken: {
+          phase: "Phase B · Onboarding & Klassifizieren",
+          kurz: "4 Lücken in Quantenoptik erkannt: Hauptskriptum, Notation, Prüfung & erlaubte Hilfsmittel.",
+          quellen: "Quellen-Klassen: Hauptskript · Zweitskript · Übungen · Altprüfung (vom Prof vs. fremd, aufgespart).",
+          dahinter: "„Auffrischen“ scannt den Ordner später nach neuen PDFs und schlägt ihre Rolle vor.",
+        },
         ausfuehren: () => {
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 0, aufgabeId: "1a", stufe: 1, hilfe: 0 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
+          pdfLeiste.schliesse();
+          devSeite.zeige("cortex", "qo");
         },
       },
       {
-        id: "ueb-4-4-stufe-ergebnis",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.4 Aufgabe 1a: Zwischenschritt & Endergebnis aufdecken",
-        beschreibung: "Deckt Umformungskette (⇒) und doppelt rot unterstrichenes Endergebnis auf — jetzt auch mit + Notiz an jeder Zeile.",
-        zielSelektor: '[data-testid="uebung-loesungsblatt-1a"]',
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 0, aufgabeId: "1a", stufe: 3, hilfe: 0 } }));
-          }, 160);
-          return () => window.clearTimeout(t);
+        id: "wf6-3-woche",
+        phase: "C · Planung & Gehirn",
+        titel: "3. Wochenplanung (To-dos, Aufgaben, Termine)",
+        beschreibung: "Alle Cortexe laufen in der Wochenplanung zusammen: Aufgabenliste, To-dos, Abgaben und Prüfungstermine — jeder Eintrag springt direkt ins passende Whiteboard.",
+        zielSelektor: ".dev-seite",
+        denken: {
+          phase: "Phase C · Überblick (B)",
+          kurz: "Alle Fach-Termine, Abgaben und fälligen Wiederholungen in einer ruhigen Wochenansicht.",
+          dahinter: "Gehirn bleibt die bestehende ruhige Ansicht (3D kommt später als eigener Schritt).",
         },
-      },
-      {
-        id: "ueb-4-5-tafel-hilfe-1b",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.5 Aufgabe 1b + temporäre Tafel rechts (Aushelfen zwischendrin)",
-        beschreibung: "Springt über die rechte Punkte-Leiste auf Aufgabe 1b, deckt den Ansatz auf und öffnet rechts die temporäre Tafel für eine schnelle Rückfrage.",
-        zielSelektor: '[data-testid="uebung-loesungsblatt-1b"]',
         ausfuehren: () => {
-          geheZuOrt("Tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 2 });
-          hansKachelBus.oeffne(1, {
-            fokus: false,
-            zeiger: false,
-            kontext: "tutor",
-            kontextLabel: "Tafel-Hilfe · Aufgabe 1b",
-          });
-          const t = window.setTimeout(() => {
-            window.dispatchEvent(new CustomEvent("brainfog:uebung-aktion", { detail: { kachelIdx: 1, aufgabeId: "1b", stufe: 1 } }));
-          }, 180);
-          return () => window.clearTimeout(t);
-        },
-      },
-      {
-        id: "ueb-4-6-lektion-einschieben",
-        phase: "Phase 4 · Spalte 2: Lösungsblatt (Stufe für Stufe)",
-        titel: "4.6 Lektion einschieben & Rücksprung-Anker im Tutor testen",
-        beschreibung: "Pausiert die Übung genau an Aufgabe 1b und öffnet die Lektion — oben im Tutor-Kontext & Header erscheint ‚↩ Zurück: Übung · Blatt 9‘.",
-        zielSelektor: '[data-testid="hans-kontext-leiste"]',
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("uebung", { aufgabeIdx: 2 });
-          strukturBus.wechsleMitRuecksprung("lektion", { kapitelIdx: 0 });
-        },
-      },
-      {
-        id: "ueb-5-1-uebungs-whiteboard",
-        phase: "Phase 5 · Abschluss-Whiteboard & Gehirn",
-        titel: "5.1 Übungs-Whiteboard (fertige Datei, Übergänge 1a→1b→2, Merken & Notizen)",
-        beschreibung: "Vor dem Gehirn bündelt das Abschluss-Whiteboard die fertige Lösungsblatt-PDF, Theorie-Kacheln, Übergänge & deine Rand-Notizen mit G5.",
-        zielSelektor: '[data-testid="struktur-flaeche"]',
-        ausfuehren: () => {
-          geheZuOrt("Tutor");
-          hansKachelBus.schliesse("tutor");
-          strukturBus.oeffne("uebung_mindmap", { aufgabeIdx: 1 });
-        },
-      },
-      {
-        id: "ueb-5-2-abschluss-gehirn",
-        phase: "Phase 5 · Abschluss-Whiteboard & Gehirn",
-        titel: "5.2 Übung abschließen → Gehirn & 3D-Wachstum abspielen",
-        beschreibung: "Schließt die Übung sauber ab und zeigt direkt im 3D-Gehirn das Wachstum mit Leuchtspur & Wellenring.",
-        zielSelektor: '[data-testid="cortex-werkstatt"]',
-        ausfuehren: () => {
-          hansKachelBus.schliesse("tutor");
-          strukturBus.schliesse();
-          geheZuOrt("Gehirn");
-          const c1 = klickeKnopf(/^Gehirn$|^Brain$/, '[data-testid="cortex-werkstatt"]', 12, "Gehirn");
-          const t = window.setTimeout(() => {
-            klickeKnopf(/Wachstum abspielen/, '[data-testid="cortex-werkstatt"]', 12, "Wachstum abspielen");
-          }, 260);
-          return () => {
-            c1();
-            window.clearTimeout(t);
-          };
+          pdfLeiste.schliesse();
+          devSeite.zeige("woche");
         },
       },
     ],
   },
 ];
 
-function messeZiel(selektor: string | undefined): HighlightBox | null {
-  if (!selektor || typeof document === "undefined") return null;
-  const el = document.querySelector<HTMLElement>(selektor);
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) return null;
-  return {
-    top: Math.max(2, r.top - HIGHLIGHT_RAND),
-    left: Math.max(2, r.left - HIGHLIGHT_RAND),
-    width: r.width + HIGHLIGHT_RAND * 2,
-    height: r.height + HIGHLIGHT_RAND * 2,
-    tagInnen: r.top < 32,
-  };
-}
-
 /**
- * DEV-only workflow paths embedded cleanly inside the right-side orange Dev bar (no floating panels).
- * Allows opening any workflow path (Lektion, Übung, Gehirn, Werkstatt, Updates), jumping directly
- * into any sub-step, stepping forward/backward/skipping, and highlighting the target UI element.
+ * Unified DEV workflow dashboard embedded cleanly inside the right-side orange Dev bar.
+ * Shows the 6 authoritative A→B workflows (16. 12. 2026) and drives `TutorDenkBalken`.
  */
 export function DevPfade() {
   if (!import.meta.env.DEV) return null;
 
-  const [offenerPfadId, setOffenerPfadId] = useState<string | null>("fixes-neu");
+  const [offenerPfadId, setOffenerPfadId] = useState<string | null>("wf-1-lektion");
   const [aktiverPfadId, setAktiverPfadId] = useState<string | null>(null);
   const [stufenIndex, setStufenIndex] = useState<number>(0);
   const [statusMap, setStatusMap] = useState<Record<string, StufenStatus>>({});
-  const [abgehakt, setAbgehakt] = useState<Set<string>>(ladeAbgehakt);
   const [highlight, setHighlight] = useState<HighlightBox | null>(null);
   const [laufNr, setLaufNr] = useState<number>(0);
-  const [grosseAntwort, setGrosseAntwort] = useState<DevAntwort | null>(null);
   const [autoPlay, setAutoPlay] = useState<boolean>(false);
   const [tempo, setTempo] = useState<0.5 | 1 | 2>(1);
 
@@ -1031,7 +585,7 @@ export function DevPfade() {
 
   useEffect(() => {
     if (!autoPlay || !aktiverPfad) return;
-    const ms = tempo === 0.5 ? 3200 : tempo === 2 ? 950 : 1800;
+    const ms = tempo === 0.5 ? 3600 : tempo === 2 ? 1200 : 2200;
     const timer = window.setTimeout(() => {
       if (stufenIndex + 1 < aktiverPfad.stufen.length) {
         setStufenIndex((i) => i + 1);
@@ -1041,25 +595,6 @@ export function DevPfade() {
     }, ms);
     return () => window.clearTimeout(timer);
   }, [autoPlay, tempo, aktiverPfad, stufenIndex]);
-
-  function hakeAb(stufeId: string) {
-    setAbgehakt((prev) => {
-      const neu = new Set(prev);
-      neu.add(stufeId);
-      speichereAbgehakt(neu);
-      return neu;
-    });
-    if (aktuelleStufe?.id === stufeId) {
-      setAktiverPfadId(null);
-      setHighlight(null);
-    }
-  }
-
-  function zeigeAlleAbgehakten() {
-    const leer = new Set<string>();
-    setAbgehakt(leer);
-    speichereAbgehakt(leer);
-  }
 
   const starteStufe = useCallback((pfadId: string, idx: number) => {
     setOffenerPfadId(pfadId);
@@ -1076,8 +611,8 @@ export function DevPfade() {
     const cleanup = aktuelleStufe.ausfuehren();
     const aktualisiere = () => setHighlight(messeZiel(aktuelleStufe.zielSelektor));
     aktualisiere();
-    const t1 = window.setTimeout(aktualisiere, 120);
-    const t2 = window.setTimeout(aktualisiere, 340);
+    const t1 = window.setTimeout(aktualisiere, 160);
+    const t2 = window.setTimeout(aktualisiere, 420);
     window.addEventListener("resize", aktualisiere);
     window.addEventListener("scroll", aktualisiere, true);
     return () => {
@@ -1089,6 +624,12 @@ export function DevPfade() {
     };
   }, [aktuelleStufe, laufNr]);
 
+  function stoppe() {
+    setAutoPlay(false);
+    setAktiverPfadId(null);
+    setHighlight(null);
+  }
+
   function weiter(ueberspringen = false) {
     if (!aktiverPfad || !aktuelleStufe) return;
     setStatusMap((prev) => ({
@@ -1098,8 +639,7 @@ export function DevPfade() {
     if (stufenIndex + 1 < aktiverPfad.stufen.length) {
       starteStufe(aktiverPfad.id, stufenIndex + 1);
     } else {
-      setAktiverPfadId(null);
-      setHighlight(null);
+      stoppe();
     }
   }
 
@@ -1108,202 +648,76 @@ export function DevPfade() {
     starteStufe(aktiverPfad.id, stufenIndex - 1);
   }
 
-  const offeneAntworten = AKTUELLE_ANTWORTEN.filter((a) => !abgehakt.has(a.id));
-
   return (
-    <div className="dev-pfade-block" role="region" aria-label="Dashboard">
+    <div className="dev-pfade-block" role="region" aria-label="App-Workflows">
       <div className="dev-pfade-titelzeile">
-        <h4>Dashboard</h4>
+        <h4>▶ App-Workflows (A → B)</h4>
         {aktiverPfad && (
-          <button
-            type="button"
-            className="dev-pfade-stopp"
-            onClick={() => {
-              setAktiverPfadId(null);
-              setHighlight(null);
-            }}
-          >
+          <button type="button" className="dev-pfade-stopp" onClick={stoppe}>
             Stopp
           </button>
         )}
       </div>
 
-      {/* Kurze Antworten aus dem Chat — Klick springt zur Stelle, ⤢ vergrößert zum Lesen */}
-      {offeneAntworten.length > 0 && (
-        <div className="dev-pfade-akkordeon">
-          <span className="dev-pfade-gruppe-label">💬 Antworten ({offeneAntworten.length}) · Klick öffnet · ⤢ groß</span>
-          {offeneAntworten.map((a, idx) => (
-            <div key={a.id} className="dev-antwort-karte">
-              <div className="dev-antwort-kopf">
-                <button
-                  type="button"
-                  className="dev-antwort-titel-btn"
-                  title={a.oeffnen ? "Direkt zu dieser Stelle springen" : "Antwort"}
-                  onClick={() => a.oeffnen?.()}
-                >
-                  <strong>A{idx + 1}. {a.frage}</strong>
-                </button>
-                <div className="dev-antwort-knoepfe">
-                  <button
-                    type="button"
-                    className="dev-pfad-abhaken"
-                    title="Groß lesen"
-                    aria-label={`${a.frage} vergrößern`}
-                    onClick={() => setGrosseAntwort(a)}
-                  >
-                    ⤢
-                  </button>
-                  <button
-                    type="button"
-                    className="dev-pfad-abhaken"
-                    title="Verstanden — abhaken & ausblenden"
-                    aria-label={`${a.frage} abhaken`}
-                    onClick={() => hakeAb(a.id)}
-                  >
-                    ✓
-                  </button>
-                </div>
-              </div>
-              <p className="dev-antwort-vorschau" onClick={() => a.oeffnen?.()}>
-                {a.antwort}
-              </p>
+      <div className="dev-pfade-akkordeon">
+        {STANDARD_PFADE.map((pfad) => {
+          const istOffen = offenerPfadId === pfad.id;
+          const istAktiv = aktiverPfadId === pfad.id;
+          return (
+            <div key={pfad.id} className={`dev-pfad-gruppe${istAktiv ? " aktiv" : ""}`}>
+              <button
+                type="button"
+                className="dev-pfad-kopf"
+                aria-expanded={istOffen}
+                onClick={() => setOffenerPfadId(istOffen ? null : pfad.id)}
+              >
+                <span className="dev-pfad-kopf-text">
+                  <strong>{pfad.titel}</strong>
+                  <small>{pfad.kurz}</small>
+                </span>
+                <span className="dev-pfad-pfeil">{istOffen ? "▾" : "▸"}</span>
+              </button>
+
+              {istOffen && (
+                <ol className="dev-pfad-stufen">
+                  {pfad.stufen.map((s, idx, liste) => {
+                    const st = statusMap[s.id] ?? "offen";
+                    const aktivHier = istAktiv && stufenIndex === idx;
+                    const neuePhase = Boolean(s.phase && (idx === 0 || liste[idx - 1].phase !== s.phase));
+                    return (
+                      <li key={s.id} className="dev-pfad-block">
+                        {neuePhase && <div className="dev-pfad-phase">{s.phase}</div>}
+                        <div className="dev-pfad-zeile">
+                          <button
+                            type="button"
+                            className={`dev-pfad-stufe${aktivHier ? " aktiv" : ""}${st === "erledigt" ? " erledigt" : ""}`}
+                            onClick={() => starteStufe(pfad.id, idx)}
+                          >
+                            <span className="dev-pfad-nr">
+                              {st === "erledigt" ? "✓" : st === "uebersprungen" ? "↷" : idx + 1}
+                            </span>
+                            <span className="dev-pfad-name">{s.titel}</span>
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
             </div>
-          ))}
-        </div>
-      )}
+          );
+        })}
+      </div>
 
-      {grosseAntwort &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="dev-antwort-gross-schleier"
-            role="dialog"
-            aria-modal="true"
-            aria-label={grosseAntwort.frage}
-            onClick={() => setGrosseAntwort(null)}
-          >
-            <div className="dev-antwort-gross-karte" onClick={(e) => e.stopPropagation()}>
-              <div className="dev-antwort-gross-kopf">
-                <h3>{grosseAntwort.frage}</h3>
-                <button
-                  type="button"
-                  className="dev-pfad-btn"
-                  onClick={() => setGrosseAntwort(null)}
-                >
-                  × Schließen
-                </button>
-              </div>
-              <p>{grosseAntwort.antwort}</p>
-              <div className="dev-pfad-aktionen">
-                <button
-                  type="button"
-                  className="dev-pfad-btn primaer"
-                  onClick={() => {
-                    hakeAb(grosseAntwort.id);
-                    setGrosseAntwort(null);
-                  }}
-                >
-                  ✓ Verstanden &amp; abhaken
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* Zwei klar getrennte Gruppen: Neu & Fixes vs. echte App-Workflows */}
-      {(
-        [
-          ["neu", "✨ Neu & Fixes (Prüfen)"],
-          ["workflow", "▶ App-Workflows"],
-        ] as const
-      ).map(([bereich, titel]) => (
-        <div key={bereich} className="dev-pfade-akkordeon">
-          <span className="dev-pfade-gruppe-label">{titel}</span>
-          {STANDARD_PFADE.filter((p) => p.bereich === bereich).map((pfad) => {
-            const istOffen = offenerPfadId === pfad.id;
-            const istAktiv = aktiverPfadId === pfad.id;
-            return (
-              <div key={pfad.id} className={`dev-pfad-gruppe${istAktiv ? " aktiv" : ""}`}>
-                <button
-                  type="button"
-                  className="dev-pfad-kopf"
-                  aria-expanded={istOffen}
-                  onClick={() => setOffenerPfadId(istOffen ? null : pfad.id)}
-                >
-                  <span className="dev-pfad-kopf-text">
-                    <strong>{pfad.titel}</strong>
-                    <small>{pfad.kurz}</small>
-                  </span>
-                  <span className="dev-pfad-pfeil">{istOffen ? "▾" : "▸"}</span>
-                </button>
-
-                {istOffen && (
-                  <ol className="dev-pfad-stufen">
-                    {pfad.stufen
-                      .map((s, idx) => ({ s, idx }))
-                      .filter(({ s }) => pfad.bereich !== "neu" || !abgehakt.has(s.id))
-                      .map(({ s, idx }, pos, liste) => {
-                        const st = statusMap[s.id] ?? "offen";
-                        const aktivHier = istAktiv && stufenIndex === idx;
-                        const neuePhase = Boolean(s.phase && (pos === 0 || liste[pos - 1].s.phase !== s.phase));
-                        return (
-                          <li key={s.id} className="dev-pfad-block">
-                            {neuePhase && <div className="dev-pfad-phase">{s.phase}</div>}
-                            <div className="dev-pfad-zeile">
-                              <button
-                                type="button"
-                                className={`dev-pfad-stufe${aktivHier ? " aktiv" : ""}${st === "erledigt" ? " erledigt" : ""}`}
-                                onClick={() => starteStufe(pfad.id, idx)}
-                              >
-                                <span className="dev-pfad-nr">
-                                  {st === "erledigt" ? "✓" : st === "uebersprungen" ? "↷" : idx + 1}
-                                </span>
-                                <span className="dev-pfad-name">{s.titel}</span>
-                              </button>
-                              {pfad.bereich === "neu" && (
-                                <button
-                                  type="button"
-                                  className="dev-pfad-abhaken"
-                                  title="Geprüft — abhaken & ausblenden"
-                                  aria-label={`${s.titel} abhaken`}
-                                  onClick={() => hakeAb(s.id)}
-                                >
-                                  ✓
-                                </button>
-                              )}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    {pfad.bereich === "neu" &&
-                      pfad.stufen.every((s) => abgehakt.has(s.id)) && (
-                        <li className="dev-pfad-leer">Alles abgehakt ✓</li>
-                      )}
-                  </ol>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ))}
-
-      {/* Aktive Schritt-Karte direkt in der Dev-Leiste (kein schwebendes Fenster über der App!) */}
       {aktiverPfad && aktuelleStufe && (
         <div className="dev-pfad-karte" role="status">
           <div className="dev-pfad-karte-meta">
             <span>
               {aktiverPfad.titel} · {stufenIndex + 1}/{aktiverPfad.stufen.length}
             </span>
-            {aktuelleStufe.fixMarker && <span className="dev-pfad-badge">{aktuelleStufe.fixMarker}</span>}
           </div>
           <strong>{aktuelleStufe.titel}</strong>
           <p>{aktuelleStufe.beschreibung}</p>
-          {aktuelleStufe.frage && (
-            <div className="dev-pfad-frage">
-              <strong>Offene Frage:</strong> {aktuelleStufe.frage}
-            </div>
-          )}
           <div className="dev-pfad-aktionen">
             <button
               type="button"
@@ -1316,22 +730,16 @@ export function DevPfade() {
             >
               ←
             </button>
-            {aktiverPfad.bereich === "neu" ? (
-              <button type="button" className="dev-pfad-btn primaer" onClick={() => hakeAb(aktuelleStufe.id)}>
-                ✓ Abhaken (weg)
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="dev-pfad-btn"
-                onClick={() => {
-                  setAutoPlay(false);
-                  weiter(true);
-                }}
-              >
-                Überspringen
-              </button>
-            )}
+            <button
+              type="button"
+              className="dev-pfad-btn"
+              onClick={() => {
+                setAutoPlay(false);
+                weiter(true);
+              }}
+            >
+              Überspringen
+            </button>
             <button
               type="button"
               className="dev-pfad-btn primaer"
@@ -1343,40 +751,50 @@ export function DevPfade() {
               {stufenIndex + 1 < aktiverPfad.stufen.length ? "Weiter →" : "Fertig ✓"}
             </button>
           </div>
-          {aktiverPfad.bereich === "workflow" && (
-            <div className="dev-pfad-tempo" aria-label="Automatisches Schritt-für-Schritt-Abspielen">
-              <button
-                type="button"
-                className={`dev-pfad-btn${autoPlay ? " primaer" : ""}`}
-                onClick={() => setAutoPlay((p) => !p)}
-              >
-                {autoPlay ? "⏸ Pause" : "▶ Auto-Play"}
-              </button>
-              <div className="dev-pfad-tempo-gruppe" role="group" aria-label="Abspielgeschwindigkeit">
-                {([0.5, 1, 2] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`dev-pfad-btn${tempo === t ? " primaer" : ""}`}
-                    onClick={() => setTempo(t)}
-                  >
-                    {t}×
-                  </button>
-                ))}
-              </div>
+          <div className="dev-pfad-tempo" aria-label="Automatisches Schritt-für-Schritt-Abspielen">
+            <button
+              type="button"
+              className={`dev-pfad-btn${autoPlay ? " primaer" : ""}`}
+              onClick={() => setAutoPlay((p) => !p)}
+            >
+              {autoPlay ? "⏸ Pause" : "▶ Auto-Play"}
+            </button>
+            <div className="dev-pfad-tempo-gruppe" role="group" aria-label="Abspielgeschwindigkeit">
+              {([0.5, 1, 2] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`dev-pfad-btn${tempo === t ? " primaer" : ""}`}
+                  onClick={() => setTempo(t)}
+                >
+                  {t}×
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </div>
       )}
 
-      {/* Kompakter dezenter Reset-Link ganz unten, wenn etwas abgehakt wurde */}
-      {abgehakt.size > 0 && (
-        <button type="button" className="dev-pfad-wieder" onClick={zeigeAlleAbgehakten}>
-          ↺ {abgehakt.size} ausgeblendet
-        </button>
+      {aktiverPfad && aktuelleStufe?.denken && (
+        <TutorDenkBalken
+          workflowTitel={aktiverPfad.titel}
+          schrittNr={stufenIndex + 1}
+          schrittGesamt={aktiverPfad.stufen.length}
+          schrittTitel={aktuelleStufe.titel}
+          denken={aktuelleStufe.denken}
+          kannZurueck={stufenIndex > 0}
+          onZurueck={() => {
+            setAutoPlay(false);
+            zurueck();
+          }}
+          onWeiter={() => {
+            setAutoPlay(false);
+            weiter(false);
+          }}
+          onSchliessen={stoppe}
+        />
       )}
 
-      {/* Nur dezenter Markierungsrahmen am Ziel-Element (blockiert nichts) */}
       {highlight &&
         typeof document !== "undefined" &&
         createPortal(
@@ -1390,9 +808,7 @@ export function DevPfade() {
             }}
             aria-hidden="true"
           >
-            <span className="dev-pfade-highlight-tag">
-              {aktuelleStufe?.fixMarker ?? "Hier geändert"}
-            </span>
+            <span className="dev-pfade-highlight-tag">{aktuelleStufe?.fixMarker ?? "Aktiver Bereich"}</span>
           </div>,
           document.body,
         )}

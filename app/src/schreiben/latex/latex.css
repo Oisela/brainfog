@@ -182,11 +182,22 @@
 
 .latex-oeffnen {
   position: absolute;
-  top: var(--s2);
-  left: var(--s2);
+  top: calc(-1 * (var(--s8) + var(--s2)));
+  right: 0;
+  z-index: var(--z-schwebend);
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
+  padding: var(--s-fein) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.latex-oeffnen > button:first-child {
+  font-weight: 600;
 }
 
 /* The head is the handle to push the workplace aside. */
