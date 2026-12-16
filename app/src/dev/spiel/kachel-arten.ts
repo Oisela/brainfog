@@ -107,7 +107,7 @@ export async function legeRaster(
     // The author goes with the event, not the element; the sample's own step stays behind.
     const { schritt: _s, wer: _w, ...rein } = el;
     if (OHNE_GROESSE.has(el.art)) delete (rein as { h?: number }).h;
-    const element = { ...rein, id: neueId(), x: z.x, y: z.y, ...(OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
+    const element = { ...rein, id: rein.id || neueId(), x: z.x, y: z.y, ...(OHNE_GROESSE.has(el.art) ? { b: z.b } : { b: z.b, h: z.h }) };
     await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${el.art}: ${String(e)}`));
   }
   return p.rahmen.y + p.rahmen.h + 8;

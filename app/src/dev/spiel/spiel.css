@@ -188,14 +188,25 @@
   flex-direction: row;
   flex-wrap: wrap;
 }
-.spiel-uhr .spiel-kachel-inhalt {
-  flex-direction: row;
+/* The exam in the board's head: clock (pause on click), whole sheet, hand-in as the one main action. */
+.spiel-pruefkopf {
+  display: inline-flex;
   align-items: center;
-  gap: var(--s4);
+  gap: var(--s2);
+  margin-left: var(--s3);
 }
 .spiel-uhr-zeit {
-  font-size: var(--brett-schrift-gross);
   font-variant-numeric: tabular-nums;
+}
+/* A task's bar: hint on the left, its two buttons on the right, one line. */
+.spiel-kachel.spiel-leiste {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s3);
+}
+.spiel-leiste-text {
+  flex: 1;
+  min-width: 0;
 }
 /* Exam running: the tutor is visibly off until hand-in. */
 .dev-pruefung-laeuft .hans-unten {

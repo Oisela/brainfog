@@ -1,4 +1,5 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import { neueId } from "../../brett/api";
 import { A4, type Kachel, leeresBrett, legeRaster, PAKET, paketDateien } from "./kachel-arten";
 import { spielKacheln } from "./SpielKacheln";
 
@@ -74,56 +75,74 @@ export async function legeWiederholenBrett(): Promise<string> {
   return id;
 }
 
+/** Sheet of the exam's Aufgabe 1 in the test vault. */
+const BLATT = "01M9YX5G0192429663YPFMXAE7";
+
+/** The exam's tasks: where each stands on the sheet, its points, what the evaluation says, its solution. */
+const AUFGABEN = [
+  {
+    nr: "1", punkte: "10", bereich: { x: 0.12, y: 0.145, b: 0.78, h: 0.06 },
+    ergebnis: "8 / 10", fehlte: "Potential innen fehlt: $\\varphi$ ist dort konstant, nicht 0.",
+    loesung: { ...o, art: "loesungsblatt", ziel: BLATT, aufgabe: "1" } as BrettLiegend, hoch: true,
+    markierung: "Hier fehlt $1/\\varepsilon_0$: der Fluss ist $Q/\\varepsilon_0$, nicht $Q$.",
+  },
+  {
+    nr: "2", punkte: "8", bereich: { x: 0.12, y: 0.215, b: 0.78, h: 0.075 },
+    ergebnis: "4 / 8", fehlte: "Zwei Kondensatoren in Reihe übersehen.",
+    loesung: {
+      ...o, art: "rechnung", titel: "Lösung Aufgabe 2",
+      zeilen: [
+        { links: "$C_1$", zeichen: "=", rechts: "$\\dfrac{\\varepsilon_0\\varepsilon_r A}{d/2}$", warum: "Hälfte mit Dielektrikum" },
+        { links: "$C_2$", zeichen: "=", rechts: "$\\dfrac{\\varepsilon_0 A}{d/2}$", warum: "Hälfte Luft" },
+        { links: "$C$", zeichen: "=", rechts: "$\\dfrac{2\\varepsilon_0 A}{d}\\,\\dfrac{\\varepsilon_r}{1+\\varepsilon_r}$", warum: "in Reihe" },
+      ],
+    } as BrettLiegend, hoch: false,
+    markierung: "Hier sind die zwei Hälften parallel gerechnet: sie liegen in Reihe.",
+  },
+  {
+    nr: "3", punkte: "7", bereich: { x: 0.12, y: 0.3, b: 0.78, h: 0.06 },
+    ergebnis: "7 / 7", fehlte: "Alles da.",
+    loesung: {
+      ...o, art: "rechnung", titel: "Lösung Aufgabe 3",
+      zeilen: [
+        { links: "$\\varphi$", zeichen: "=", rechts: "$\\dfrac{q}{4\\pi\\varepsilon_0}\\Big(\\dfrac{1}{r_+}-\\dfrac{1}{r_-}\\Big)$", warum: "zwei Punktladungen" },
+        { links: "$\\varphi$", zeichen: "\\approx", rechts: "$\\dfrac{p\\cos\\theta}{4\\pi\\varepsilon_0 r^2}$", warum: "$r\\gg a$" },
+      ],
+    } as BrettLiegend, hoch: false,
+    markierung: "Gut: die Näherung $r_\\pm \\approx r \\mp \\tfrac a2\\cos\\theta$ stimmt.",
+  },
+];
+
+/**
+ * The exam as one block per task, one under the other: the task cut from the sheet, a free place
+ * for the pen below it, and the task's own buttons (solution after a try, correction). Clock, whole
+ * sheet and hand-in sit in the board's head; after hand-in each bar shows its evaluation.
+ */
 export async function legePruefungBrett(): Promise<string> {
   const { id } = await leeresBrett("Probeprüfung (Dev)");
   const datei = await paketDateien();
-  let y = await legeRaster(id, 2, 2, {
-    name: "Probeklausur Elektrostatik · 90 min",
-    farbe: "rot",
-    wer: "tutor",
-    spalten: 1,
-    kacheln: [{ spiel: { art: "uhr", minuten: 90, brett: id }, b: 2 * A4.b + 4, h: 18, titel: "Uhr · Tutor" }],
-  });
-  const pdf = datei("probeklausur.pdf");
-  y = await legeRaster(id, 2, y, {
-    name: "Angabe und Lösung",
-    farbe: "orange",
-    wer: "tutor",
-    spalten: 2,
-    kacheln: [
-      ...(pdf ? [{ el: { ...o, art: "pdf", ziel: pdf, seite: 1 } as BrettLiegend, ...A4, titel: "PDF · Tutor" }] : []),
-      {
-        el: {
-          ...o,
-          art: "loesungsblatt",
-          ziel: BLATT,
-          aufgabe: "1",
-          ausschnitte: [{ quelle: `${PAKET}/probeklausur.pdf`, seite: 1, bereich: { x: 0.12, y: 0.13, b: 0.78, h: 0.08 } }],
-        } as BrettLiegend,
-        b: A4.b,
-        h: 2 * A4.h,
-        titel: "Lösungsblatt · du",
-      },
-    ],
-  });
-  // After hand-in: one evaluation tile per task, each opens its task as an exercise.
-  spielKacheln.abgabe = (brett) => {
-    if (brett !== id) return;
-    const a = (aufgabe: string, punkte: string, fehlte: string): Kachel => ({ spiel: { art: "auswertung", aufgabe, punkte, fehlte, uebung: id }, ...PLATZ, titel: "Auswertung · Tutor" });
-    void legeRaster(id, 2, y, {
-      name: "Auswertung",
-      farbe: "gruen",
+  const quelle = `${PAKET}/probeklausur.pdf`;
+  const rechts = 2 + A4.b + 8;
+  let y = 2;
+  for (const a of AUFGABEN) {
+    const schreibplatz = neueId();
+    const oben = y;
+    y = await legeRaster(id, 2, y, {
+      name: `Aufgabe ${a.nr} · ${a.punkte} Punkte`,
+      farbe: "rot",
       wer: "tutor",
-      spalten: 3,
+      spalten: 1,
       kacheln: [
-        a("Aufgabe 1", "8 / 10", "Potential innen fehlt: $\\varphi$ ist dort konstant, nicht 0."),
-        a("Aufgabe 2", "4 / 8", "Zwei Kondensatoren in Reihe übersehen."),
-        a("Aufgabe 3", "7 / 7", "Alles da."),
+        { el: { ...o, art: "ausschnitt", quelle, seite: 1, bereich: a.bereich, text: `Aufgabe ${a.nr}` } as BrettLiegend, b: A4.b, h: 18 },
+        { el: { ...o, id: schreibplatz, wer: "ich", art: "kasten", titel: "Dein Platz · schreib mit dem Stift" } as BrettLiegend, b: A4.b, h: 60 },
+        { spiel: { art: "pruefaufgabe", brett: id, schreibplatz, punkte: a.ergebnis, fehlte: a.fehlte,
+          loesung: { ...a.loesung, x: rechts, y: oben + 8, b: A4.b, ...(a.hoch ? { h: 2 * A4.h } : {}) } as BrettLiegend,
+          markierung: { ...o, art: "text", text: a.markierung, x: rechts, y: oben + 36, b: A4.b } as BrettLiegend }, b: A4.b, h: 10 },
       ],
     });
-  };
+  }
+  const pdf = datei("probeklausur.pdf");
+  if (pdf) spielKacheln.pruefung({ brett: id, minuten: 90, blatt: { ...o, art: "pdf", ziel: pdf, seite: 1, x: rechts + A4.b + 8, y: 2, ...A4 } as BrettLiegend });
   return id;
 }
 
-/** Sheet of the exam's Aufgabe 1 in the test vault. */
-const BLATT = "01M9YX5G0192429663YPFMXAE7";
