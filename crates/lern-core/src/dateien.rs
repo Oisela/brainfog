@@ -2087,21 +2087,42 @@ mod tests {
             return;
         }
         let name = std::thread::current();
-        for (paths, expected) in [
+        for (appdir, paths, expected) in [
             (
-                "/tmp/.mount_app/usr/lib:/opt/lib:/tmp/.mount_app2/lib:/tmp/.mount_app",
-                "/opt/lib:/tmp/.mount_app2/lib",
+                Some("/opt/app"),
+                "/opt/app/usr/lib:/opt/lib:/opt/app2/lib:/opt/app",
+                "/opt/lib:/opt/app2/lib",
             ),
-            ("/tmp/.mount_app/usr/lib", "unset"),
+            (
+                Some("/tmp/.mount_app/"),
+                "/tmp/.mount_app/usr/lib/:",
+                "unset",
+            ),
+            (
+                Some("/tmp/.mount_new"),
+                "/tmp/.mount_new/usr/lib:/tmp/.mount_old/usr/lib:/opt/lib",
+                "/opt/lib",
+            ),
+            (
+                None,
+                "/tmp/.mount_brainfjjcdbA/usr/lib/:/opt/lib",
+                "/opt/lib",
+            ),
+            (None, "/tmp/.mount_brainfjjcdbA/usr/lib/:", "unset"),
         ] {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name.name().unwrap(), "--nocapture"])
-                .env("APPDIR", "/tmp/.mount_app")
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", name.name().unwrap(), "--nocapture"])
                 .env("LD_LIBRARY_PATH", paths)
-                .env(PROBE, expected)
-                .status()
-                .unwrap();
-            assert!(status.success());
+                .env(PROBE, expected);
+            match appdir {
+                Some(dir) => cmd.env("APPDIR", dir),
+                None => cmd.env_remove("APPDIR"),
+            };
+            let status = cmd.status().unwrap();
+            assert!(
+                status.success(),
+                "failed for appdir={appdir:?}, paths={paths:?}"
+            );
         }
     }
 
