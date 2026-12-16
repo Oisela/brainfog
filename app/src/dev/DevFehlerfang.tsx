@@ -14,6 +14,8 @@ const LatexEcht = /* @__PURE__ */ lazy(() => import("./spiel/LatexEcht").then((m
 
 const CoachUeberall = /* @__PURE__ */ lazy(() => import("./spiel/CoachUeberall").then((m) => ({ default: m.CoachUeberall })));
 
+const DevSeiten = /* @__PURE__ */ lazy(() => import("./spiel/DevSeiten").then((m) => ({ default: m.DevSeiten })));
+
 const SpielKacheln = /* @__PURE__ */ lazy(() => import("./spiel/SpielKacheln").then((m) => ({ default: m.SpielKacheln })));
 
 function DevDesignSchicht({ children }: { children: ReactNode }) {
@@ -28,6 +30,7 @@ function DevDesignSchicht({ children }: { children: ReactNode }) {
           <LatexEcht />
           <SpielKacheln />
           <CoachUeberall />
+          <DevSeiten />
         </Suspense>
       </>
     );

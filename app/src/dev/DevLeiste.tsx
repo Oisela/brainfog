@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { legeKachelArtenBrett } from "./spiel/kachel-arten";
-import { legePlanungBrett, legeUebersichtBrett } from "./spiel/uebersicht-planung";
 import { lektionFenster } from "../brett/lektion";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
@@ -115,23 +114,14 @@ export function DevLeiste() {
           }}>
           ▶ Kachel-Arten (echt)
         </button>
-        <button
-          type="button"
-          className="varianten-knopf"
-          onClick={() => {
-            gehe("tutor");
-            void legeUebersichtBrett().catch((e) => console.warn("Übersicht:", e));
-          }}>
-          ▶ Übersicht (echt)
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("cortex"))}>
+          ▶ Cortex-Übersicht
         </button>
-        <button
-          type="button"
-          className="varianten-knopf"
-          onClick={() => {
-            gehe("tutor");
-            void legePlanungBrett().catch((e) => console.warn("Planung:", e));
-          }}>
-          ▶ Planung (echt)
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
+          ▶ Woche
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("gehirn"))}>
+          ▶ Gehirn (neu)
         </button>
         <button type="button" className="varianten-knopf" title="Zoomt aus der PDF-Kachel des offenen Whiteboards" onClick={() => void import("./spiel/LatexEcht").then((m) => m.oeffneLatexEcht())}>
           ▶ LaTeX (echt)

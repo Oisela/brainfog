@@ -1,0 +1,358 @@
+/* DEV pages (DevSeiten.tsx): normal pages over the main area, in the app's own building blocks. */
+.dev-seite {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--bg);
+}
+.ds-seite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--s4) var(--s6);
+}
+.ds-seite h1,
+.ds-seite h2 {
+  margin: 0;
+}
+.ds-seite h2 {
+  font-size: var(--t-m);
+}
+.ds-kopf,
+.ds-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.ds-kopf > *,
+.ds-zeile > * {
+  min-width: 0;
+}
+.ds-platz {
+  flex: 1;
+}
+.ds-oben,
+.ds-raster {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s4);
+  align-items: start;
+}
+.ds-raster {
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+}
+.ds-dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s1) var(--s4);
+  margin: var(--s3) 0 0;
+}
+.ds-dl dt {
+  color: var(--muted);
+}
+.ds-dl dd {
+  margin: 0;
+}
+.ds-tabelle {
+  border-collapse: collapse;
+  caption-side: bottom;
+  text-align: left;
+}
+.ds-tabelle td,
+.ds-tabelle th {
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ds-tabelle th {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+.ds-wissen li[data-art="kann"] {
+  color: var(--ok);
+}
+.ds-wissen li[data-art="hakt"] {
+  color: var(--bad);
+}
+.ds-todo {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+  padding: var(--s1) 0;
+}
+.ds-todo[data-fertig] > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.ds-unter {
+  margin-left: var(--s6);
+  padding-left: var(--s2);
+  border-left: 1px solid var(--rule);
+}
+.ds-frist {
+  color: var(--bad);
+}
+.ds-termin {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s1) 0;
+}
+.ds-liste {
+  margin-top: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.ds-liste summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  cursor: pointer;
+}
+.ds-liste summary > .klein {
+  margin-left: auto;
+}
+.ds-punkt {
+  width: var(--s2);
+  height: var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--fc);
+}
+.ds-board {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 0;
+  padding: var(--s2) var(--s3);
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.ds-board:hover:not(:disabled) {
+  background: var(--faint);
+}
+.ds-board > .klein {
+  margin-left: auto;
+}
+.ds-planung {
+  margin-top: var(--s3);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+}
+.ds-vorschau {
+  position: relative;
+  flex: none;
+  width: calc(16 * var(--s1));
+  height: calc(10 * var(--s1));
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+}
+.ds-vorschau i {
+  position: absolute;
+  top: 20%;
+  left: 8%;
+  width: 24%;
+  height: 34%;
+  border-radius: 2px;
+  background: var(--rule);
+}
+.ds-vorschau i + i {
+  left: 38%;
+  top: 50%;
+}
+.ds-vorschau i + i + i {
+  left: 68%;
+  top: 18%;
+}
+.ds-kacheln {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.ds-kacheln .ds-board {
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+.ds-kacheln .ds-vorschau {
+  width: 100%;
+  height: calc(18 * var(--s1));
+}
+.ds-kacheln .ds-board > .klein {
+  margin-left: 0;
+}
+
+/* Onboarding: a short guided dialog, the steps as a quiet row on top. */
+.ds-onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  width: min(640px, 92vw);
+}
+.ds-schritte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.ds-schritte li {
+  padding-bottom: var(--s1);
+  border-bottom: 2px solid var(--rule);
+}
+.ds-schritte li[data-stand="fertig"] {
+  border-bottom-color: var(--ok);
+}
+.ds-schritte li[data-stand="jetzt"] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ds-schritt fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ds-schritt {
+  min-height: calc(40 * var(--s1));
+}
+
+/* Week: goals and eight weeks on top, a lane per subject, what sticks on the right. */
+.ds-ziele {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s6);
+}
+.ds-acht {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--s1);
+  margin-top: var(--s2);
+}
+.ds-kw {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-height: calc(12 * var(--s1));
+  padding-top: var(--s1);
+  border-top: 2px solid var(--rule);
+  font-size: var(--t-xs);
+}
+.ds-kw[data-jetzt] {
+  border-top-color: var(--accent);
+}
+.ds-woche {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 280px);
+  gap: var(--s4);
+  align-items: start;
+}
+.ds-matrix {
+  display: grid;
+  grid-template-columns: 7em repeat(7, minmax(0, 1fr));
+  gap: var(--s1);
+}
+.ds-bahn {
+  display: contents;
+}
+.ds-tag {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s1);
+  padding: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.ds-tag[data-heute] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.ds-fach {
+  padding: var(--s2) var(--s1);
+  border-left: 3px solid var(--fc);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  font-weight: 600;
+  font-size: var(--t-xs);
+}
+.ds-zelle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-height: calc(16 * var(--s1));
+  padding: var(--s1);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+}
+.ds-ding {
+  padding: var(--s1) var(--s2);
+  border-left: 3px solid var(--fc, var(--rule));
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  font-size: var(--t-xs);
+}
+.ds-ding[data-fest] {
+  border: 1px dashed var(--fc);
+  background: transparent;
+}
+.ds-ding[data-pruefung] {
+  border-left-color: var(--bad);
+  color: var(--bad);
+  font-weight: 600;
+}
+.ds-liegt {
+  margin-left: var(--s1);
+  color: var(--bad);
+  letter-spacing: 1px;
+}
+.ds-hakt {
+  border-color: var(--bad);
+}
+
+/* Brain: the brain in the middle, three things on the right, the details below. */
+.ds-gehirn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
+  gap: var(--s4);
+  align-items: start;
+}
+.ds-hirn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+/* The workshop's extras stay in Einstellungen › Tutor-Werkstatt; here only the brain itself. */
+.ds-hirn :is(.cw-c3d-header-card, .cw-c3d-bottom-grid, .cw-c3d-inspector, .cw-c3d-toolbar .cw-tags, .cw-c3d-region-bar) {
+  display: none;
+}
+.ds-hirn .cw-c3d-hero {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ds-cortex {
+  border-left: 3px solid var(--fc);
+}
+.ds-zahl {
+  margin: var(--s1) 0 var(--s2);
+  font-size: var(--t-xl);
+  font-weight: 700;
+}
+.ds-unten {
+  position: relative;
+  min-height: calc(120 * var(--s1));
+  border-top: 1px solid var(--rule);
+}
