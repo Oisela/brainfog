@@ -5,6 +5,7 @@ import { SymbolBild } from "../../design/SymbolBild";
 import "../../explorer/explorer.css";
 import { KontextMenue } from "../../explorer/KontextMenue";
 import { Markdown } from "../../markdown/Markdown";
+import { Abfrage, BEISPIEL } from "./Abfragen";
 
 // DEV: the tile standard (Build-Anything docs/konzepte/kachel-standard.md) with fake content, so
 // Alessio sees every tile kind as it is meant to be. The tutor would only deliver the data below;
@@ -253,72 +254,18 @@ export function StandardKachel({ was }: { was: StandardArt }) {
 
 export type AbfrageArt = "feynman" | "einsortieren" | "reihenfolge" | "zuordnen" | "luecke" | "vorhersage" | "fehler" | "beschriften" | "abdecken" | "kurzcheck";
 
-const ABFRAGE: Record<AbfrageArt, { titel: string; vor: string; knopf: string; nach: string }> = {
-  feynman: {
-    titel: "Feynman · Gaußsches Gesetz",
-    vor: "Erklär das **Gaußsche Gesetz** in eigenen Worten, als würdest du es einem Freund erzählen.\n\n*Sprich oder tipp.*",
-    knopf: "Fertig",
-    nach: "✓ Fluss durch geschlossene Fläche\n\n✓ hängt nur von der Ladung innen ab\n\n✗ fehlt: geteilt durch $\\varepsilon_0$\n\nGut erklärt, nur die Konstante fehlt.",
-  },
-  einsortieren: {
-    titel: "Einsortieren · Skalar oder Vektor",
-    vor: "Zieh in die Gruppen: $\\vec E$ · $\\varphi$ · $Q$ · $\\vec F$\n\n**Skalar:** …\n\n**Vektor:** …",
-    knopf: "Prüfen",
-    nach: "**Skalar:** $\\varphi$ ✓ · $\\vec F$ ✗\n\n**Vektor:** $\\vec E$ ✓ · $Q$ ✗\n\n$\\vec F$ und $Q$ liegen falsch.",
-  },
-  reihenfolge: {
-    titel: "Reihenfolge · Feld der Kugel",
-    vor: "Bring in die richtige Reihenfolge:\n\n- Gaußfläche wählen\n- $Q_{ein}$ ausrechnen\n- Symmetrie nutzen\n- nach $E$ auflösen",
-    knopf: "Prüfen",
-    nach: "1 Symmetrie nutzen ✗ (war 2.)\n\n2 Gaußfläche wählen ✗ (war 1.)\n\n3 $Q_{ein}$ ausrechnen ✓\n\n4 nach $E$ auflösen ✓",
-  },
-  zuordnen: {
-    titel: "Zuordnen · Zeichen und Größe",
-    vor: "Verbinde: $\\varepsilon_0$ · $\\Phi$ · $\\rho$ mit Ladungsdichte · Feldkonstante · Fluss",
-    knopf: "Prüfen",
-    nach: "$\\varepsilon_0$ — Feldkonstante ✓\n\n$\\Phi$ — Fluss ✓\n\n$\\rho$ — Ladungsdichte ✓",
-  },
-  luecke: {
-    titel: "Lücke · Gauß",
-    vor: "$\\oint \\vec E\\cdot\\mathrm d\\vec A = \\;\\_\\_\\_\\_$",
-    knopf: "Prüfen",
-    nach: "Deine Antwort: $Q_{ein}/\\varepsilon_0$ ✓\n\nGleichwertige Formen zählen auch, etwa $\\frac{1}{\\varepsilon_0}\\int\\rho\\,\\mathrm dV$.",
-  },
-  vorhersage: {
-    titel: "Vorhersage · doppelte Ladung",
-    vor: "Was passiert mit $E$ in 1 m Abstand, wenn du $Q$ verdoppelst? Schätz zuerst, dann läuft die Simulation.",
-    knopf: "Simulation starten",
-    nach: "Deine Schätzung: 4-mal so groß\n\nSimulation: **2-mal** so groß. $E$ wächst linear mit $Q$.",
-  },
-  fehler: {
-    titel: "Fehler finden · Kondensator",
-    vor: "Klick die falsche Zeile an:\n\n1 $C = \\varepsilon_0 A/d$\n\n2 $Q = C/U$\n\n3 $W = \\tfrac12 C U^2$",
-    knopf: "Prüfen",
-    nach: "Zeile 2 ✓ gefunden: richtig ist $Q = C\\,U$.",
-  },
-  beschriften: {
-    titel: "Skizze beschriften · Gaußkugel",
-    vor: "Beschrifte die drei Stellen der Skizze: **A** Gaußfläche · **B** Ladung · **C** Feldlinie",
-    knopf: "Prüfen",
-    nach: "A Gaußfläche ✓ · B Ladung ✓ · C Flächennormale ✗ (das ist die Feldlinie)",
-  },
-  abdecken: {
-    titel: "Abdecken · Whiteboard Kugel",
-    vor: "Ein Teil des Whiteboards ist verdeckt. Sag oder schreib, was darunter steht.",
-    knopf: "Aufdecken",
-    nach: "$E(r) = \\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$ für $r<R$\n\nWie gut wusstest du es? **Gar nicht · halb · ganz**",
-  },
-  kurzcheck: {
-    titel: "Kurz-Check · Abschnitt Gauß",
-    vor: "Drei Fragen zum Schluss des Abschnitts: eine Lücke, ein Zuordnen, eine Multiple Choice.",
-    knopf: "Starten",
-    nach: "2 von 3 sitzen.\n\n**Noch nicht:** Der Abschnitt kommt morgen nochmal, mit der Lücke zuerst.",
-  },
+/** "Abdecken" works on a whiteboard, not on data alone; the other queries are data (Abfragen.tsx). */
+const ABDECKEN = {
+  titel: "Abdecken · Whiteboard Kugel",
+  vor: "Ein Teil des Whiteboards ist verdeckt. Sag oder schreib, was darunter steht.",
+  knopf: "Aufdecken",
+  nach: "$E(r) = \\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$ für $r<R$\n\nWie gut wusstest du es? **Gar nicht · halb · ganz**",
 };
 
 export function AbfrageKachel({ was }: { was: AbfrageArt }) {
-  const a = ABFRAGE[was];
   const [nach, setNach] = useState(false);
+  if (was !== "abdecken") return <Abfrage d={BEISPIEL[was]} />;
+  const a = ABDECKEN;
   return (
     <Rahmen
       art="Abfrage"
@@ -330,11 +277,6 @@ export function AbfrageKachel({ was }: { was: AbfrageArt }) {
           </button>
         ) : (
           <>
-            {was === "feynman" && (
-              <button type="button" title="Sprechen">
-                <SymbolBild name="mikrofon" /> Sprechen
-              </button>
-            )}
             <button type="button" className="primaer" onClick={() => setNach(true)}>
               {a.knopf}
             </button>
@@ -342,8 +284,7 @@ export function AbfrageKachel({ was }: { was: AbfrageArt }) {
         )
       }>
       <Markdown text={nach ? a.nach : a.vor} />
-      {!nach && (was === "feynman" || was === "luecke" || was === "vorhersage") && <textarea className="std-eingabe" rows={was === "feynman" ? 3 : 1} placeholder={was === "luecke" ? "Formel …" : "Tippen …"} onPointerDown={(e) => e.stopPropagation()} />}
-      {!nach && was === "abdecken" && <div className="std-verdeckt" aria-label="verdeckt" />}
+      {!nach && <div className="std-verdeckt" aria-label="verdeckt" />}
     </Rahmen>
   );
 }

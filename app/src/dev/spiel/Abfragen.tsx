@@ -1,0 +1,345 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { SymbolBild } from "../../design/SymbolBild";
+import { Markdown } from "../../markdown/Markdown";
+import { Rahmen } from "./KachelStandard";
+
+// DEV: the "kann ich es?" tiles as data from the tutor plus fixed parts from the app. The tutor
+// gives only what the data types below hold; asking, checking, "Weiß ich nicht", why wrong and why
+// right, again and a similar one are the app's and look the same on every tile.
+// shortcut: checking is plain string comparison; the real check of formulas is the engine's (lern-core).
+
+export type AbfrageDaten =
+  | { art: "luecke"; titel: string; vor: string; nach?: string; loesungen: string[]; warum: string }
+  | { art: "zuordnen"; titel: string; paare: [links: string, rechts: string][]; warum: string }
+  | { art: "beschriften"; titel: string; marken: [marke: string, richtig: string][]; warum: string }
+  | { art: "reihenfolge"; titel: string; schritte: string[]; warum: string }
+  | { art: "einsortieren"; titel: string; gruppen: string[]; dinge: [text: string, gruppe: number][]; warum: string }
+  | { art: "fehler"; titel: string; zeilen: string[]; falsch: number; richtig: string; warum: string }
+  | { art: "vorhersage"; titel: string; frage: string; optionen: string[]; richtig: number; ergebnis: string; warum: string }
+  | { art: "feynman"; titel: string; thema: string; kernpunkte: string[] }
+  | { art: "kurzcheck"; titel: string; fragen: Exclude<AbfrageDaten, { art: "kurzcheck" }>[] };
+
+const NAME: Record<AbfrageDaten["art"], string> = {
+  luecke: "Lücke",
+  zuordnen: "Zuordnen",
+  beschriften: "Beschriften",
+  reihenfolge: "Reihenfolge",
+  einsortieren: "Einsortieren",
+  fehler: "Fehler finden",
+  vorhersage: "Vorhersage",
+  feynman: "Feynman",
+  kurzcheck: "Kurz-Check",
+};
+
+type Urteil = { stand: "richtig" | "teils" | "falsch" | "weiss-nicht"; text: string };
+const norm = (s: string) => s.replace(/[\s$\\{}]/g, "").toLowerCase();
+/** Deterministic shuffle (rotate by one), so a reload keeps the order and no item starts in its place. */
+const mische = <T,>(a: T[]): T[] => (a.length < 2 ? a : [...a.slice(1), a[0]]);
+
+/**
+ * The frame every query shares: the task, then "Weiß ich nicht" and the check; after the check the
+ * verdict with why, and again · a similar one · ask back.
+ */
+function Schale({ d, bereit, pruefe, children, knopf = "Prüfen", nachher }: { d: AbfrageDaten; bereit: boolean; pruefe: () => Urteil; children: (gezeigt: boolean) => ReactNode; knopf?: ReactNode; nachher?: () => void }) {
+  const [urteil, setUrteil] = useState<Urteil | null>(null);
+  const [runde, setRunde] = useState(0);
+  const wn = "weiss-nicht";
+  return (
+    <Rahmen
+      art={NAME[d.art]}
+      titel={d.titel}
+      fuss={
+        urteil ? (
+          <>
+            <button type="button" onClick={() => (setUrteil(null), setRunde((r) => r + 1))}>
+              Nochmal
+            </button>
+            <button type="button">Ähnliche</button>
+            <button type="button">
+              <SymbolBild name="tutor" /> Frag nach
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => setUrteil({ stand: wn, text: "" })}>
+              Weiß ich nicht
+            </button>
+            <button type="button" className="primaer" disabled={!bereit} onClick={() => (setUrteil(pruefe()), nachher?.())}>
+              {knopf}
+            </button>
+          </>
+        )
+      }>
+      <div key={runde} className="abf-inhalt">
+        {children(!!urteil)}
+      </div>
+      {urteil && (
+        <div className="std-erklaerung abf-urteil" data-stand={urteil.stand} role="status">
+          <b>{{ richtig: "Richtig.", teils: "Teilweise.", falsch: "Noch nicht.", "weiss-nicht": "Kein Problem." }[urteil.stand]}</b>{" "}
+          {urteil.stand === wn ? <Markdown text={`Die Lösung steht oben. Die Abfrage kommt bald wieder und zählt nicht als falsch.`} /> : <Markdown text={urteil.text} />}
+        </div>
+      )}
+    </Rahmen>
+  );
+}
+
+const zaehle = (ok: boolean[], warum: string, falsch: string): Urteil => {
+  const n = ok.filter(Boolean).length;
+  return { stand: n === ok.length ? "richtig" : n ? "teils" : "falsch", text: n === ok.length ? warum : `${n} von ${ok.length} stimmen. ${falsch} ${warum}` };
+};
+
+export function Abfrage({ d }: { d: AbfrageDaten }) {
+  switch (d.art) {
+    case "luecke":
+      return <Luecke d={d} />;
+    case "zuordnen":
+    case "beschriften":
+      return <Zuordnen d={d} />;
+    case "reihenfolge":
+      return <Reihenfolge d={d} />;
+    case "einsortieren":
+      return <Einsortieren d={d} />;
+    case "fehler":
+      return <Fehler d={d} />;
+    case "vorhersage":
+      return <Vorhersage d={d} />;
+    case "feynman":
+      return <Feynman d={d} />;
+    case "kurzcheck":
+      return <KurzCheck d={d} />;
+  }
+}
+
+function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
+  const [text, setText] = useState("");
+  const ok = d.loesungen.some((l) => norm(l) === norm(text));
+  return (
+    <Schale d={d} bereit={!!text.trim()} pruefe={() => (ok ? { stand: "richtig", text: d.warum } : { stand: "falsch", text: `Gesucht war $${d.loesungen[0]}$. ${d.warum}` })}>
+      {(gezeigt) => (
+        <div className="abf-luecke">
+          <Markdown text={d.vor} />
+          {gezeigt ? <b data-ok={ok || undefined}>{text || "…"}</b> : <input className="std-eingabe" value={text} onChange={(e) => setText(e.target.value)} placeholder="Formel …" aria-label="Lücke" onPointerDown={(e) => e.stopPropagation()} />}
+          {d.nach && <Markdown text={d.nach} />}
+          {gezeigt && <Markdown text={`Lösung: $${d.loesungen[0]}$`} />}
+        </div>
+      )}
+    </Schale>
+  );
+}
+
+function Zuordnen({ d }: { d: Extract<AbfrageDaten, { art: "zuordnen" | "beschriften" }> }) {
+  const paare = d.art === "zuordnen" ? d.paare : d.marken;
+  const rechts = useMemo(() => mische(paare.map((p) => p[1])), [paare]);
+  const [wahl, setWahl] = useState<Record<number, string>>({});
+  const ok = paare.map(([, r], i) => wahl[i] === r);
+  return (
+    <Schale d={d} bereit={Object.keys(wahl).length === paare.length} pruefe={() => zaehle(ok, d.warum, "")}>
+      {(gezeigt) => (
+        <>
+          {d.art === "beschriften" && <Skizze />}
+          <div className="abf-paare">
+            {paare.map(([l, r], i) => (
+              <label key={l} data-ok={gezeigt ? ok[i] : undefined}>
+                <Markdown text={l} />
+                <select value={wahl[i] ?? ""} disabled={gezeigt} onChange={(e) => setWahl({ ...wahl, [i]: e.target.value })} onPointerDown={(e) => e.stopPropagation()}>
+                  <option value="" disabled>
+                    wählen …
+                  </option>
+                  {rechts.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+                {gezeigt && !ok[i] && <span className="abf-loesung">→ {r}</span>}
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </Schale>
+  );
+}
+
+/** A small sketch with the marks A, B, C, for "Beschriften". */
+function Skizze() {
+  return (
+    <svg className="abf-skizze" viewBox="0 0 120 70" aria-hidden="true">
+      <circle cx="60" cy="35" r="26" fill="none" stroke="currentColor" strokeDasharray="4 3" />
+      <circle cx="60" cy="35" r="4" fill="currentColor" />
+      <path d="M64 35 H112" stroke="currentColor" markerEnd="url(#abf-pfeil)" />
+      <defs>
+        <marker id="abf-pfeil" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0 0 L6 3 L0 6 z" fill="currentColor" />
+        </marker>
+      </defs>
+      <text x="22" y="14">A</text>
+      <text x="52" y="50">B</text>
+      <text x="100" y="30">C</text>
+    </svg>
+  );
+}
+
+function Reihenfolge({ d }: { d: Extract<AbfrageDaten, { art: "reihenfolge" }> }) {
+  const [liste, setListe] = useState(() => mische(d.schritte));
+  const tausche = (i: number, j: number) => setListe((l) => (j < 0 || j >= l.length ? l : l.map((x, k) => (k === i ? l[j] : k === j ? l[i] : x))));
+  const ok = liste.map((s, i) => s === d.schritte[i]);
+  return (
+    <Schale d={d} bereit pruefe={() => zaehle(ok, d.warum, "")}>
+      {(gezeigt) => (
+        <ol className="abf-reihe">
+          {liste.map((s, i) => (
+            <li key={s} data-ok={gezeigt ? ok[i] : undefined}>
+              <Markdown text={s} />
+              {gezeigt ? (
+                !ok[i] && <span className="abf-loesung">war {d.schritte.indexOf(s) + 1}.</span>
+              ) : (
+                <span className="abf-pfeile">
+                  <button type="button" aria-label="nach oben" disabled={i === 0} onClick={() => tausche(i, i - 1)}>
+                    ↑
+                  </button>
+                  <button type="button" aria-label="nach unten" disabled={i === liste.length - 1} onClick={() => tausche(i, i + 1)}>
+                    ↓
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </Schale>
+  );
+}
+
+function Einsortieren({ d }: { d: Extract<AbfrageDaten, { art: "einsortieren" }> }) {
+  const [wahl, setWahl] = useState<Record<number, number>>({});
+  const ok = d.dinge.map(([, g], i) => wahl[i] === g);
+  return (
+    <Schale d={d} bereit={Object.keys(wahl).length === d.dinge.length} pruefe={() => zaehle(ok, d.warum, "")}>
+      {(gezeigt) => (
+        <div className="abf-paare">
+          {d.dinge.map(([t, g], i) => (
+            <div key={t} className="abf-sortier" data-ok={gezeigt ? ok[i] : undefined}>
+              <Markdown text={t} />
+              <span className="auswahl" role="group" aria-label={`Gruppe für ${t}`}>
+                {d.gruppen.map((name, k) => (
+                  <button key={name} type="button" disabled={gezeigt} aria-pressed={wahl[i] === k} onClick={() => setWahl({ ...wahl, [i]: k })}>
+                    {name}
+                  </button>
+                ))}
+              </span>
+              {gezeigt && !ok[i] && <span className="abf-loesung">→ {d.gruppen[g]}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Schale>
+  );
+}
+
+function Fehler({ d }: { d: Extract<AbfrageDaten, { art: "fehler" }> }) {
+  const [wahl, setWahl] = useState<number | null>(null);
+  return (
+    <Schale d={d} bereit={wahl !== null} pruefe={() => ({ stand: wahl === d.falsch ? "richtig" : "falsch", text: `Falsch war Zeile ${d.falsch + 1}. Richtig ist $${d.richtig}$. ${d.warum}` })}>
+      {(gezeigt) => (
+        <div className="brett-frage-optionen std-optionen">
+          {d.zeilen.map((z, i) => (
+            <button key={i} type="button" disabled={gezeigt} aria-pressed={wahl === i} data-urteil={gezeigt ? (i === d.falsch ? "falsch" : undefined) : undefined} onClick={() => setWahl(i)}>
+              <Markdown text={`${i + 1}  $${z}$`} />
+            </button>
+          ))}
+        </div>
+      )}
+    </Schale>
+  );
+}
+
+function Vorhersage({ d }: { d: Extract<AbfrageDaten, { art: "vorhersage" }> }) {
+  const [wahl, setWahl] = useState<number | null>(null);
+  return (
+    <Schale d={d} bereit={wahl !== null} knopf="Simulation starten" pruefe={() => ({ stand: wahl === d.richtig ? "richtig" : "falsch", text: `Simulation: ${d.ergebnis} ${d.warum}` })}>
+      {(gezeigt) => (
+        <>
+          <Markdown text={d.frage} />
+          <div className="brett-frage-optionen std-optionen">
+            {d.optionen.map((o, i) => (
+              <button key={o} type="button" disabled={gezeigt} aria-pressed={wahl === i} data-urteil={gezeigt ? (i === d.richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined} onClick={() => setWahl(i)}>
+                <Markdown text={o} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </Schale>
+  );
+}
+
+function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
+  const [text, setText] = useState("");
+  // shortcut: a point counts as said when one of its words is in the text; the tutor judges for real.
+  const drin = d.kernpunkte.map((k) => k.toLowerCase().split(/\W+/).some((w) => w.length > 4 && text.toLowerCase().includes(w)));
+  return (
+    <Schale d={d} bereit={text.trim().length > 10} knopf="Fertig" pruefe={() => zaehle(drin, "Das sind die Kernpunkte; was fehlt, kommt beim nächsten Mal zuerst.", "")}>
+      {(gezeigt) =>
+        gezeigt ? (
+          <ul className="liste-schlicht abf-kern">
+            {d.kernpunkte.map((k, i) => (
+              <li key={k} data-ok={drin[i]}>
+                {drin[i] ? "✓" : "✗ fehlt:"} <Markdown text={k} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <>
+            <Markdown text={`Erklär **${d.thema}** in eigenen Worten, als würdest du es einem Freund erzählen.`} />
+            <textarea className="std-eingabe" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Sprich oder tipp …" onPointerDown={(e) => e.stopPropagation()} />
+            <button type="button" className="abf-mikro" title="Sprechen">
+              <SymbolBild name="mikrofon" /> Sprechen
+            </button>
+          </>
+        )
+      }
+    </Schale>
+  );
+}
+
+function KurzCheck({ d }: { d: Extract<AbfrageDaten, { art: "kurzcheck" }> }) {
+  const [n, setN] = useState(0);
+  if (n >= d.fragen.length)
+    return (
+      <Rahmen
+        art="Kurz-Check"
+        titel={d.titel}
+        fuss={
+          <button type="button" onClick={() => setN(0)}>
+            Nochmal
+          </button>
+        }>
+        <Markdown text={"**Fertig.** Was noch nicht sitzt, kommt morgen zuerst wieder."} />
+      </Rahmen>
+    );
+  return (
+    <div className="abf-kurz">
+      <Abfrage key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
+      <button type="button" className="abf-weiter" onClick={() => setN(n + 1)}>
+        Weiter →
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ what the tutor sends (fake) */
+
+const LUECKE: AbfrageDaten = { art: "luecke", titel: "Gauß", vor: "$\\oint \\vec E\\cdot\\mathrm d\\vec A =$", loesungen: ["Q_{ein}/\\varepsilon_0", "Q/ε0", "Q_ein/ε0", "\\frac{Q_{ein}}{\\varepsilon_0}"], warum: "Der Fluss hängt nur von der eingeschlossenen Ladung ab." };
+const ZUORDNEN: AbfrageDaten = { art: "zuordnen", titel: "Zeichen und Größe", paare: [["$\\varepsilon_0$", "Feldkonstante"], ["$\\Phi$", "Fluss"], ["$\\rho$", "Ladungsdichte"]], warum: "Diese drei stehen in jeder Form des Gaußschen Gesetzes." };
+const MC_FRAGE: AbfrageDaten = { art: "vorhersage", titel: "Kugel innen", frage: "Wie hängt $E$ in der Vollkugel innen von $r$ ab?", optionen: ["$E\\propto r$", "$E\\propto 1/r^2$", "$E=0$"], richtig: 0, ergebnis: "$E$ wächst linear.", warum: "Eingeschlossene Ladung $\\propto r^3$, Fläche $\\propto r^2$." };
+
+export const BEISPIEL: Record<AbfrageDaten["art"], AbfrageDaten> = {
+  luecke: LUECKE,
+  zuordnen: ZUORDNEN,
+  beschriften: { art: "beschriften", titel: "Gaußkugel", marken: [["A", "Gaußfläche"], ["B", "Ladung"], ["C", "Feldlinie"]], warum: "Die Gaußfläche ist gedacht, nicht echt: du legst sie dorthin, wo die Symmetrie hilft." },
+  reihenfolge: { art: "reihenfolge", titel: "Feld der Kugel", schritte: ["Gaußfläche wählen", "Symmetrie nutzen", "$Q_{ein}$ ausrechnen", "nach $E$ auflösen"], warum: "Erst die Fläche, dann sagt die Symmetrie, dass $E$ darauf überall gleich ist." },
+  einsortieren: { art: "einsortieren", titel: "Skalar oder Vektor", gruppen: ["Skalar", "Vektor"], dinge: [["$\\vec E$", 1], ["$\\varphi$", 0], ["$Q$", 0], ["$\\vec F$", 1]], warum: "Mit Pfeil: Richtung und Betrag. Ohne: nur eine Zahl." },
+  fehler: { art: "fehler", titel: "Kondensator", zeilen: ["C = \\varepsilon_0 A/d", "Q = C/U", "W = \\tfrac12 C U^2"], falsch: 1, richtig: "Q = C\\,U", warum: "Die Kapazität sagt, wie viel Ladung je Volt Platz hat." },
+  vorhersage: { art: "vorhersage", titel: "Doppelte Ladung", frage: "Was passiert mit $E$ in 1 m Abstand, wenn du $Q$ verdoppelst?", optionen: ["gleich", "2-mal so groß", "4-mal so groß"], richtig: 1, ergebnis: "**2-mal** so groß.", warum: "$E$ wächst linear mit $Q$; quadratisch geht nur der Abstand ein." },
+  feynman: { art: "feynman", titel: "Gaußsches Gesetz", thema: "das Gaußsche Gesetz", kernpunkte: ["Fluss durch eine geschlossene Fläche", "hängt nur von der Ladung innen ab", "geteilt durch $\\varepsilon_0$ (Feldkonstante)"] },
+  kurzcheck: { art: "kurzcheck", titel: "Abschnitt Gauß", fragen: [LUECKE as Exclude<AbfrageDaten, { art: "kurzcheck" }>, ZUORDNEN as Exclude<AbfrageDaten, { art: "kurzcheck" }>, MC_FRAGE as Exclude<AbfrageDaten, { art: "kurzcheck" }>] },
+};

@@ -395,3 +395,95 @@
   height: 100%;
   background: var(--accent);
 }
+
+/* Query tiles (Abfragen.tsx): every kind the same way, a check per line once checked. */
+.abf-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.abf-luecke {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.abf-luecke b[data-ok] {
+  color: var(--ok);
+}
+.abf-paare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.abf-paare > label,
+.abf-sortier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.abf-paare > label > :first-child {
+  min-width: calc(8 * var(--s1));
+}
+:is(.abf-paare > label, .abf-sortier, .abf-reihe li, .abf-kern li)[data-ok="true"] {
+  color: var(--ok);
+}
+:is(.abf-paare > label, .abf-sortier, .abf-reihe li, .abf-kern li)[data-ok="false"] {
+  color: var(--bad);
+}
+.abf-loesung {
+  color: var(--muted);
+}
+.abf-reihe {
+  margin: 0;
+  padding-left: var(--s6);
+}
+.abf-reihe li {
+  padding: var(--s1) 0;
+}
+.abf-reihe li > * {
+  display: inline-flex;
+  vertical-align: middle;
+}
+.abf-pfeile {
+  gap: var(--s1);
+  margin-left: var(--s2);
+}
+.abf-skizze {
+  width: 60%;
+  align-self: center;
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.abf-skizze text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+.abf-urteil {
+  padding-left: var(--s2);
+  border-left: 3px solid var(--bad);
+}
+.abf-urteil[data-stand="richtig"] {
+  border-left-color: var(--ok);
+}
+.abf-urteil[data-stand="teils"],
+.abf-urteil[data-stand="weiss-nicht"] {
+  border-left-color: var(--accent);
+}
+.abf-mikro {
+  align-self: flex-start;
+}
+.abf-kurz {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--s1);
+}
+.abf-kurz > :first-child {
+  flex: 1;
+  min-height: 0;
+}
+.abf-weiter {
+  align-self: flex-end;
+}
