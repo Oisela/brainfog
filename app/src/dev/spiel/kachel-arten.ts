@@ -120,7 +120,7 @@ function inhalte(datei: (pfad: string) => string, anderesBrett: string): Partial
     tabelle: {
       ...o, art: "tabelle", titel: "Carnot-Zyklus: die vier Ecken",
       spalten: [{ name: "Zustand" }, { name: "$p$", einheit: "bar" }, { name: "$V$", einheit: "L" }, { name: "$T$", einheit: "K" }],
-      zeilen: [["1", 10, 1, 600], ["2", 5, 2, 600], ["3", 0.88, 5.66, 300], ["4", 1.77, 2.83, 300]],
+      zeilen: [["1", 10, 4.99, 600], ["2", 5, 9.98, 600], ["3", 0.88, 28.2, 300], ["4", 1.77, 14.1, 300]],
     },
     graph: {
       ...o, art: "graph", titel: "Fourier: Rechteck mit 3 Gliedern", variable: "t",
