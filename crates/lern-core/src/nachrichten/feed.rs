@@ -174,7 +174,8 @@ fn ist_numerisches_label(label: &str) -> bool {
         .strip_prefix("0x")
         .or_else(|| label.strip_prefix("0X"))
     {
-        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+        // WHATWG URL IPv4 parsing treats bare `0x` as 0 (e.g. `0x7f.0x.1` -> `127.0.0.1`).
+        return hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
     label.bytes().all(|b| b.is_ascii_digit())
 }
@@ -629,6 +630,7 @@ Abstract: Something long.</description>
             "https://news.ycombinator.com/rss",
             "https://123.example.com/feed.xml",
             "https://0xdeadbeef.example.com/feed.xml",
+            "https://0x.org/feed.xml",
             "https://1.1.1.1/feed.xml",
         ] {
             assert_eq!(sichere_adresse(gut).as_deref(), Some(gut), "{gut}");
@@ -669,6 +671,8 @@ Abstract: Something long.</description>
             "https://0x7f000001:8443/feed.xml",
             "https://0X7F.0.0.1/feed.xml",
             "https://0x7f.0.0.1/feed.xml",
+            "https://0x7f.0x.1/feed.xml",
+            "https://0x7f.0x.0x.1/feed.xml",
             "https://0177.0x0.1/feed.xml",
             "https://[::1%25lo]/feed.xml",
             "https://[fe80::1%eth0]/feed.xml",
