@@ -44,6 +44,7 @@ mod kette;
 mod lektionen_archiv;
 mod leseplan;
 mod nachuebung;
+mod panic_log;
 mod plan_seite;
 mod tagesgrenze;
 mod todos;
@@ -2019,6 +2020,7 @@ fn webview_probe(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    panic_log::installieren();
     // Before any thread and before GTK starts: GDK reads it once at startup.
     // shortcut: children (browser via the opener) inherit it too, drop it once Wayland input works.
     if gdk_x11_erzwingen(|n| std::env::var_os(n).is_some()) {
