@@ -125,6 +125,50 @@ pub fn thema_handlung(s: Option<&ThemaStand>) -> Handlung {
     }
 }
 
+/// Backward-fading stage for a new, hard calculation procedure (#2123): start with a full worked
+/// example, then fade out the last step, then the last two steps, then leave the whole task open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AusblendStufe {
+    VollBeispiel,
+    LetzterSchrittFehlt,
+    LetzteZweiFehlen,
+    FreieAufgabe,
+}
+
+impl AusblendStufe {
+    /// How many trailing steps stay open for the learner (`Some(0)` = full worked example,
+    /// `None` = free task with all steps open).
+    pub fn offene_schritte(self) -> Option<usize> {
+        match self {
+            AusblendStufe::VollBeispiel => Some(0),
+            AusblendStufe::LetzterSchrittFehlt => Some(1),
+            AusblendStufe::LetzteZweiFehlen => Some(2),
+            AusblendStufe::FreieAufgabe => None,
+        }
+    }
+
+    fn aus_versuchen(versuche: u32) -> Self {
+        match versuche {
+            0 => AusblendStufe::VollBeispiel,
+            1 => AusblendStufe::LetzterSchrittFehlt,
+            2 => AusblendStufe::LetzteZweiFehlen,
+            _ => AusblendStufe::FreieAufgabe,
+        }
+    }
+}
+
+/// Backward-fading stage for a topic from its whiteboard evidence: once a task was worked through
+/// alone, it goes straight to a free task; otherwise it fades over the prior worked attempts.
+pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
+    match s {
+        Some(s) if s.durchgerechnet.allein > 0 => AusblendStufe::FreieAufgabe,
+        // shortcut: ThemaWert.mit_hilfe also counts skipped attempts; split in lernstand if needed.
+        Some(s) => AusblendStufe::aus_versuchen(s.durchgerechnet.gesamt),
+        None => AusblendStufe::VollBeispiel,
+    }
+}
+
 /// Why a node is on the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]

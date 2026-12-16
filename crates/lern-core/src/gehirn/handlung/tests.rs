@@ -269,3 +269,42 @@ fn a_topic_is_explained_until_seen_practised_until_done_alone_then_at_rest() {
         Handlung::InRuhe
     );
 }
+
+#[test]
+fn topic_backward_fading_follows_worked_attempts_until_done_alone() {
+    use super::super::lernstand::{ThemaStand, ThemaWert};
+    use AusblendStufe::*;
+    let stand = |allein: u32, mit_hilfe: u32| ThemaStand {
+        thema: kid(1),
+        staerke: 0.0,
+        vertrauen: 0.0,
+        knoten: 0,
+        kaum: 0,
+        wackelig: 0,
+        sitzt: 0,
+        schwaechste: vec![],
+        anfang: Default::default(),
+        durchgerechnet: ThemaWert {
+            allein,
+            mit_hilfe,
+            gesamt: allein + mit_hilfe,
+            ..Default::default()
+        },
+        wirkt: Default::default(),
+        wiederholung: None,
+    };
+    assert_eq!(thema_ausblend_stufe(None), VollBeispiel);
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 0))), VollBeispiel);
+    assert_eq!(
+        thema_ausblend_stufe(Some(&stand(0, 1))),
+        LetzterSchrittFehlt
+    );
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 2))), LetzteZweiFehlen);
+    assert_eq!(thema_ausblend_stufe(Some(&stand(0, 3))), FreieAufgabe);
+    // Done alone once skips fading immediately.
+    assert_eq!(thema_ausblend_stufe(Some(&stand(1, 0))), FreieAufgabe);
+    assert_eq!(VollBeispiel.offene_schritte(), Some(0));
+    assert_eq!(LetzterSchrittFehlt.offene_schritte(), Some(1));
+    assert_eq!(LetzteZweiFehlen.offene_schritte(), Some(2));
+    assert_eq!(FreieAufgabe.offene_schritte(), None);
+}
