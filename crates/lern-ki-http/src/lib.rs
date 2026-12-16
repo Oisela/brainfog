@@ -963,6 +963,17 @@ pub(crate) fn abrechnen<K: TutorKern>(
 }
 
 #[cfg(test)]
+pub(crate) const TEST_SERVER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bounds an async wait in a local test mock server so a broken client never hangs the suite.
+#[cfg(test)]
+pub(crate) async fn test_timeout<T>(schritt: &str, fut: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(TEST_SERVER_TIMEOUT, fut)
+        .await
+        .unwrap_or_else(|_| panic!("test server timed out: {schritt}"))
+}
+
+#[cfg(test)]
 mod tests {
     use super::ist_loopback;
 

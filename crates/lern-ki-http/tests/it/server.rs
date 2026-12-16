@@ -11,11 +11,13 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 use crate::geschlossener_port;
 
 const KEY: &str = "sk-test-geheim";
 const FEHLER_400: &str = r#"{"error":{"type":"x","message":"temperature weg"}}"#;
+pub(crate) const SERVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Serves the given raw responses, one per connection, and returns the raw
 /// requests it received.
@@ -25,11 +27,17 @@ pub(crate) async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<St
     let handle = tokio::spawn(async move {
         let mut anfragen = Vec::new();
         for antwort in antworten {
-            let (mut sock, _) = listener.accept().await.unwrap();
+            let (mut sock, _) = timeout(SERVER_TIMEOUT, listener.accept())
+                .await
+                .expect("test server timed out waiting for connection")
+                .unwrap();
             let mut buf = Vec::new();
             let mut stueck = [0u8; 4096];
             loop {
-                let n = sock.read(&mut stueck).await.unwrap();
+                let n = timeout(SERVER_TIMEOUT, sock.read(&mut stueck))
+                    .await
+                    .expect("test server timed out reading request")
+                    .unwrap();
                 buf.extend_from_slice(&stueck[..n]);
                 let text = String::from_utf8_lossy(&buf).to_string();
                 if let Some(kopf_ende) = text.find("\r\n\r\n") {
@@ -50,7 +58,10 @@ pub(crate) async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<St
                 }
             }
             anfragen.push(String::from_utf8_lossy(&buf).to_string());
-            sock.write_all(antwort.as_bytes()).await.unwrap();
+            timeout(SERVER_TIMEOUT, sock.write_all(antwort.as_bytes()))
+                .await
+                .expect("test server timed out writing response")
+                .unwrap();
             sock.shutdown().await.ok();
         }
         anfragen

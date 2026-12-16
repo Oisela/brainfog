@@ -14,51 +14,10 @@ use lern_ki_http::{
     TutorPanel, OHNE_BUDGET, OHNE_KEY, OHNE_VAULT,
 };
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+
+use crate::server::server;
 
 const LEKTION: &str = "01M61H2CRWABBTQCJQ6750P1X2";
-
-/// Serves the given raw responses, one per connection, and returns the raw requests.
-async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<String>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let handle = tokio::spawn(async move {
-        let mut anfragen = Vec::new();
-        for antwort in antworten {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
-            let mut stueck = [0u8; 4096];
-            loop {
-                let n = sock.read(&mut stueck).await.unwrap();
-                buf.extend_from_slice(&stueck[..n]);
-                let text = String::from_utf8_lossy(&buf).to_string();
-                if let Some(kopf_ende) = text.find("\r\n\r\n") {
-                    let laenge = text[..kopf_ende]
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if buf.len() >= kopf_ende + 4 + laenge {
-                        break;
-                    }
-                }
-                if n == 0 {
-                    break;
-                }
-            }
-            anfragen.push(String::from_utf8_lossy(&buf).to_string());
-            sock.write_all(antwort.as_bytes()).await.unwrap();
-            sock.shutdown().await.ok();
-        }
-        anfragen
-    });
-    (url, handle)
-}
 
 fn sse(ereignisse: &[Value]) -> String {
     let mut body = String::new();

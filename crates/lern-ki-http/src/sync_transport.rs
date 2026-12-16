@@ -1107,6 +1107,34 @@ mod tests {
         }
     }
 
+    fn accept_mit_timeout(
+        listener: &TcpListener,
+        grenze: Duration,
+    ) -> Result<std::net::TcpStream, &'static str> {
+        let frist = std::time::Instant::now() + grenze;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).expect("blocking stream");
+                    stream
+                        .set_read_timeout(Some(grenze))
+                        .expect("set read timeout");
+                    stream
+                        .set_write_timeout(Some(grenze))
+                        .expect("set write timeout");
+                    return Ok(stream);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= frist {
+                        return Err("mock server timed out waiting for connection");
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("accept: {e}"),
+            }
+        }
+    }
+
     /// Minimal HTTP/1.1 mock server on `127.0.0.1:0` handling `anzahl` sequential requests.
     fn starte_mock_server<F>(
         anzahl: usize,
@@ -1120,13 +1148,17 @@ mod tests {
         F: Fn(&MockAnfrage) -> MockAntwort + Send + 'static,
     {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking mock listener");
         let addr = listener.local_addr().expect("local addr");
         let protokolliert = Arc::new(StdMutex::new(Vec::new()));
         let proto_clone = Arc::clone(&protokolliert);
 
         let handle = thread::spawn(move || {
             for _ in 0..anzahl {
-                let (mut stream, _) = listener.accept().expect("accept");
+                let mut stream =
+                    accept_mit_timeout(&listener, crate::TEST_SERVER_TIMEOUT).expect("accept");
                 let req = lese_http_anfrage(&mut stream);
                 let resp = handler(&req);
                 proto_clone.lock().unwrap().push(req);
@@ -1143,6 +1175,13 @@ mod tests {
         });
 
         (format!("http://{addr}"), protokolliert, handle)
+    }
+
+    #[test]
+    fn mock_server_accept_times_out_instead_of_hanging() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        assert!(accept_mit_timeout(&listener, Duration::from_millis(20)).is_err());
     }
 
     fn lese_http_anfrage(stream: &mut std::net::TcpStream) -> MockAnfrage {

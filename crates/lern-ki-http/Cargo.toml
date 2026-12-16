@@ -31,4 +31,4 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 [dev-dependencies]
 lern-mcp = { path = "../lern-mcp", default-features = false }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
