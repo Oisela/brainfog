@@ -123,20 +123,29 @@ export async function legeRechnung(id: string, x: number, y: number, bsp: Beispi
   const rechnung = neueId();
   // The side formulas first: the core takes `einsetzen` only of a formula already on the board. Room for
   // the widest line is not known before it is drawn; the board pushes what lies too close apart.
-  for (const [i, n] of neben.entries()) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + 110, y: y + i * 14, formel: n.formel, herkunft: skript } as BrettLiegend });
+  // They lie in a row right above the calculation, so the pointer's way from them stays in the picture.
+  for (const [i, n] of neben.entries()) await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "formel", id: n.id, x: x + i * 44, y, formel: n.formel, herkunft: skript } as BrettLiegend });
+  if (neben.length) y += 16;
   await api.anhaengen(id, { art: "brett_lege", wer: "tutor", element: { art: "rechnung", id: rechnung, x, y, titel: bsp.titel, zeilen } as BrettLiegend });
-  await spieleRechnung(id, rechnung, bsp.saetze, neben);
+  await spieleRechnung(id, rechnung, zeilen, bsp.saetze, neben);
   return y + 12 + 8 * zeilen.length;
 }
 
-/** Plays a calculation through the board's own block player: the side formulas first, then each line its own step with its sentence. */
-export function spieleRechnung(brett: string, rechnung: string, saetze: string[], neben: { id: string; satz: string }[] = []) {
+/**
+ * Plays a calculation through the board's own block player: the side formulas first, then each line its
+ * own step with its sentence. A line that puts a side formula in also points at it: the player draws
+ * its one pointer only for a step with `zeiger`, and the engine's carrying needs that pointer.
+ */
+export function spieleRechnung(brett: string, rechnung: string, zeilen: BrettRechenzeile[], saetze: string[], neben: { id: string; satz: string }[] = []) {
   return protokolliere({
     art: "wb_block",
     brett,
     block: neueId(),
     kacheln: [rechnung, ...neben.map((n) => n.id)],
-    schritte: [...neben.map((n) => ({ kachel: n.id, satz: n.satz })), ...saetze.map((satz, zeile) => ({ kachel: rechnung, zeile, satz }))],
+    schritte: [
+      ...neben.map((n) => ({ kachel: n.id, satz: n.satz })),
+      ...saetze.map((satz, zeile) => ({ kachel: rechnung, zeile, satz, ...(zeilen[zeile]?.einsetzen ? { zeiger: [{ art: "zeigen", stelle: { kachel: zeilen[zeile].einsetzen } }] } : {}) })),
+    ],
   });
 }
 

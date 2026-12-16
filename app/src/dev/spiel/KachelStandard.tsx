@@ -1,10 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
-import type { BrettElement } from "../../../../typen/BrettElement";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Beispiel } from "./kachel-arten";
-import { FormelSpiel, rechnungDauer, RechnungWaechst } from "../../brett/formel/Rechenzeile";
-import { RechnungKachel } from "../../brett/kacheln/Rechnung";
-import { tempo } from "../../brett/tempo";
 import { SymbolBild } from "../../design/SymbolBild";
 import "../../explorer/explorer.css";
 import { KontextMenue } from "../../explorer/KontextMenue";
@@ -128,12 +123,14 @@ export const PUNKTLADUNG: Beispiel = {
   neben: [KUGELFLAECHE],
   zeilen: ([a]) => [
     { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Gauß um die Ladung" },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
+    { links: "$E \\oint \\mathrm dA$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Symmetrie: $E$ überall gleich" },
+    { links: "$E \\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2}$", warum: "durch $4\\pi r^2$ teilen" },
   ],
   saetze: [
     "Wir legen eine Kugel um die Ladung und schreiben Gauß hin.",
-    "Auf der Kugel ist E überall gleich groß, also wird das Integral E mal Kugelfläche.",
+    "Auf der Kugel ist E überall gleich groß, E kommt vor das Integral.",
+    "Das Integral über die Kugel ist ihre Fläche. Die holen wir aus der Nebenformel.",
     "Jetzt nur noch durch die Fläche teilen. Das ist das Coulomb-Feld.",
   ],
 };
@@ -144,80 +141,20 @@ export const VOLLKUGEL: Beispiel = {
   neben: [KUGELFLAECHE, { formel: "$Q_{ein} = Q\\,\\dfrac{r^3}{R^3}$", satz: "Und so viel Ladung liegt innerhalb vom Radius r." }],
   zeilen: ([a, q]) => [
     { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß mit $r<R$" },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
-    { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", einsetzen: q },
+    { links: "$E \\oint \\mathrm dA$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Symmetrie" },
+    { links: "$E \\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Kugelfläche einsetzen", einsetzen: a },
+    { links: "$E \\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q\\,r^3}{\\varepsilon_0 R^3}$", warum: "$Q_{ein}$ einsetzen", einsetzen: q },
     { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q\\,r}{4\\pi\\varepsilon_0 R^3}$", warum: "durch $4\\pi r^2$ teilen" },
   ],
   saetze: [
     "Gauß wie immer, aber jetzt liegt die Gaußfläche innen.",
-    "Links wird E mal Kugelfläche.",
+    "E ist auf der Kugel überall gleich und kommt vor das Integral.",
+    "Das Integral ist die Kugelfläche, aus der Nebenformel.",
     "Wie viel Ladung ist innen? Die holen wir aus der Nebenformel.",
     "Durch die Fläche teilen: innen wächst E linear mit r.",
   ],
 };
 
-/**
- * A calculation exactly as on the real whiteboard: the real `RechnungKachel` of the formula engine
- * (one grid, every sign under the one above, notes grey in their own column far right), the newest
- * line typed by the engine's cursor from the line before, the side formula carried over by the
- * board's pointer (`einsetzen`). Lines grow downwards and stay as they are; at the end the result is
- * doubly underlined. Below: the tutor's sentence on the line, then one small row of buttons.
- */
-export function RechnungSchritte({ art, titel, zeilen, saetze, start = 1, fehler }: { art: string; titel: string; zeilen: BrettRechenzeile[]; saetze?: string[]; start?: number; fehler?: { zeile: number; text: string } }) {
-  const [zahl, setZahl] = useState(start);
-  const [schreibt, setSchreibt] = useState(true);
-  const id = useMemo(() => `dev-rz-${titel}`, [titel]);
-  // The line being typed plays until the engine is through with it; then it stands like the others.
-  useEffect(() => {
-    setSchreibt(true);
-    const t = window.setTimeout(() => setSchreibt(false), rechnungDauer(zeilen, zahl - 1) / tempo.wert() + 200);
-    return () => window.clearTimeout(t);
-  }, [zahl, zeilen]);
-  const satz = saetze?.[zahl - 1];
-  return (
-    <Rahmen
-      art={art}
-      titel={titel}
-      hoch
-      fuss={
-        <>
-          <span className="std-schrittzahl">
-            Schritt {zahl} / {zeilen.length}
-          </span>
-          <button type="button" disabled={zahl <= 1} onClick={() => setZahl((z) => z - 1)}>
-            Zurück
-          </button>
-          <button type="button" className="primaer" disabled={zahl >= zeilen.length} onClick={() => setZahl((z) => z + 1)}>
-            Nächster Schritt
-          </button>
-          <button type="button" disabled={zahl >= zeilen.length} onClick={() => setZahl(zeilen.length)}>
-            Alles zeigen
-          </button>
-        </>
-      }>
-      <div className="std-rechnung" data-fehler={fehler && fehler.zeile < zahl ? fehler.zeile : undefined}>
-        {/* Not at its end yet: still growing, so no line is underlined as the result. */}
-        <RechnungWaechst.Provider value={new Set(zahl < zeilen.length ? [id] : [])}>
-        <FormelSpiel.Provider value={schreibt ? { kachel: id, zeile: zahl - 1, schritt: String(zahl) } : null}>
-          <RechnungKachel el={{ art: "rechnung", id, x: 0, y: 0, zeilen: zeilen.slice(0, zahl) } as Extract<BrettElement, { art: "rechnung" }>} style={{ position: "relative" }} />
-        </FormelSpiel.Provider>
-        </RechnungWaechst.Provider>
-      </div>
-      {fehler && fehler.zeile < zahl && (
-        <div className="std-fehlermarke">
-          <Markdown text={`Zeile ${fehler.zeile + 1}: ${fehler.text}`} />
-        </div>
-      )}
-      {satz && (
-        <p className="std-satz">
-          <SymbolBild name="tutor" /> <Markdown text={satz} />
-        </p>
-      )}
-    </Rahmen>
-  );
-}
-
-const Rechnung = () => <RechnungSchritte art="Rechnung" titel="Punktladung" zeilen={PUNKTLADUNG.zeilen([])} saetze={PUNKTLADUNG.saetze} />;
 
 function Formel() {
   const [drauf, setDrauf] = useState(false);
@@ -281,12 +218,11 @@ function Simulation() {
   );
 }
 
-export type StandardArt = "mc" | "mc-falsch" | "rechnung" | "formel" | "tafel" | "simulation" | "laedt" | "fehler";
+export type StandardArt = "mc" | "mc-falsch" | "formel" | "tafel" | "simulation" | "laedt" | "fehler";
 
 export function StandardKachel({ was }: { was: StandardArt }) {
   if (was === "mc") return <Mc />;
   if (was === "mc-falsch") return <Mc beantwortet={1} />;
-  if (was === "rechnung") return <Rechnung />;
   if (was === "formel") return <Formel />;
   if (was === "tafel") return <Tafel />;
   if (was === "simulation") return <Simulation />;

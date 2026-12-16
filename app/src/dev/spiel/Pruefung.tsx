@@ -3,7 +3,8 @@ import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { Markdown } from "../../markdown/Markdown";
-import { Rahmen, RechnungSchritte } from "./KachelStandard";
+import { Rahmen } from "./KachelStandard";
+import { type Beispiel, legeRechnung } from "./kachel-arten";
 
 // DEV: the exam on a whiteboard as in the sketch Alessio said yes to (16. 12., "Skizze Probeprüfung"):
 // the whole exam sheet left (the real PDF tile), the A4 answer sheet in the middle with each task's
@@ -18,6 +19,8 @@ export type PruefDaten = {
   minuten: number;
   hilfsmittel: BrettLiegend[];
   blatt: string;
+  /** Where the solution's calculation lies when he asks for it: right of the tutor's margin. */
+  loesung?: { x: number; y: number };
   /** The exam sheet two ways: single A4 pages side by side (the default) or one scrolling viewer. */
   ansicht: { seiten: BrettLiegend[]; scrollen: BrettLiegend[] };
 };
@@ -37,6 +40,14 @@ const useStand = () =>
   );
 
 let blattWeg: (() => void) | null = null;
+let loesungDa = false;
+/** The solution as the tutor shows it: the real calculation tile, played step by step by the board. */
+function zeigeLoesung() {
+  setzeStand("loesung");
+  if (!daten?.loesung || loesungDa) return;
+  loesungDa = true;
+  void legeRechnung(daten.brett, daten.loesung.x, daten.loesung.y, LOESUNG);
+}
 let blattArt: "seiten" | "scrollen" = "seiten";
 /** Lays the exam sheet in the chosen way, taking the other away. */
 async function zeigeBlatt(art: "seiten" | "scrollen") {
@@ -52,6 +63,7 @@ export const pruefung = {
     daten = d;
     localStorage.setItem(KEY, JSON.stringify(d));
     blattWeg = null;
+    loesungDa = false;
     setzeStand("schreiben");
     await zeigeBlatt("seiten");
   },
@@ -148,7 +160,7 @@ export function PruefBlatt() {
           <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("korrigiert")}>
             Korrigieren
           </button>
-          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("loesung")}>
+          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={zeigeLoesung}>
             Lösung
           </button>
         </>
@@ -184,14 +196,23 @@ export function PruefBlatt() {
   );
 }
 
-const LOESUNG: BrettRechenzeile[] = [
+// One calculation, each line following from the one before (mathe-engine.md); the potential would be a second one.
+const LOESUNG_ZEILEN: BrettRechenzeile[] = [
   { links: "$\\oint \\vec E\\cdot \\mathrm d\\vec A$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Gauß, Kugel vom Radius r" },
-  { links: "$Q_{ein}$", zeichen: "=", rechts: "$0 \\quad (r<R)$", warum: "Ladung sitzt nur auf der Schale" },
-  { links: "$E(r)$", zeichen: "=", rechts: "$0 \\quad (r<R)$", warum: "innen feldfrei" },
-  { links: "$E(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r^2} \\quad (r>R)$", warum: "wie Punktladung" },
-  { links: "$\\varphi(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 r} \\quad (r>R)$", warum: "integrieren von ∞" },
-  { links: "$\\varphi(r)$", zeichen: "=", rechts: "$\\dfrac{Q}{4\\pi\\varepsilon_0 R} \\quad (r<R)$", warum: "stetig, innen konstant" },
+  { links: "$E\\cdot 4\\pi r^2$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{\\varepsilon_0}$", warum: "Symmetrie" },
+  { links: "$E$", zeichen: "=", rechts: "$\\dfrac{Q_{ein}}{4\\pi\\varepsilon_0 r^2}$", warum: "durch $4\\pi r^2$ teilen" },
+  { links: "$E$", zeichen: "=", rechts: "$\\begin{cases} 0 & r<R \\\\ \\dfrac{Q}{4\\pi\\varepsilon_0 r^2} & r>R \\end{cases}$", warum: "innen keine Ladung, außen Q" },
 ];
+const LOESUNG: Beispiel = {
+  titel: "Lösung Aufgabe 1: Feld",
+  zeilen: () => LOESUNG_ZEILEN,
+  saetze: [
+    "Wir legen eine Kugel vom Radius r um die Mitte und schreiben Gauß hin.",
+    "Auf der Kugel ist E überall gleich, links wird es E mal Kugelfläche.",
+    "Durch die Fläche teilen.",
+    "Innen liegt keine Ladung, also ist das Feld null. Außen ist es wie bei einer Punktladung.",
+  ],
+};
 
 /** The tutor's margin beside the sheet: what belongs to the task it stands next to. */
 export function PruefRand() {
@@ -202,7 +223,12 @@ export function PruefRand() {
         <span className="gedaempft">Hier erscheinen Korrektur und Lösung, direkt neben der Aufgabe, zu der sie gehören.</span>
       </div>
     );
-  if (s === "loesung") return <RechnungSchritte art="Lösung" titel="Aufgabe 1" zeilen={LOESUNG} start={2} />;
+  if (s === "loesung")
+    return (
+      <div className="spiel-kachel ganz pr-leer">
+        <span className="gedaempft">Die Lösung rechnet rechts daneben, Zeile für Zeile.</span>
+      </div>
+    );
   if (s === "abgegeben")
     return (
       <Rahmen
@@ -230,7 +256,7 @@ export function PruefRand() {
         <Markdown text="Welche Ladung liegt innerhalb deiner Gaußfläche, wenn $r < R$ ist? Schau auf die Skizze: Wo sitzt $Q$?" />
         <span className="brett-frage-optionen spiel-kachel-knoepfe">
           <button type="button">Noch ein Hinweis</button>
-          <button type="button" onClick={() => setzeStand("loesung")}>
+          <button type="button" onClick={zeigeLoesung}>
             Schritt zeigen
           </button>
         </span>

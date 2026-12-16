@@ -117,6 +117,8 @@ export async function legePruefungBrett(): Promise<string> {
     brett: id,
     minuten: 90,
     blatt: id,
+    // Right of the tutor's margin (80 wide), where the solution is played when he asks for it.
+    loesung: { x: xBlatt + A4.b + spalte + 80 + 16, y: 12 },
     hilfsmittel: [
       { ...o, art: "pdf", ziel: datei("formelsammlung.pdf"), seite: 1, x: links, y, ...A4 } as BrettLiegend,
       { ...o, wer: "ich", art: "brett", ziel: merkblatt, x: links, y: y + A4.h + 8, ...A4 } as BrettLiegend,
