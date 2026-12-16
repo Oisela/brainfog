@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { EINHEIT } from "../../brett/geometrie";
 import { BlattInhalt, type Loesungsblatt } from "../../brett/kacheln/Loesungsblatt";
+import { pdfLeiste } from "../../brett/pdf-leiste";
 import { Markdown } from "../../markdown/Markdown";
 import { type AbfrageArt, AbfrageKachel, Mc, type McDaten, Rahmen, type StandardArt, StandardKachel } from "./KachelStandard";
 import { KachelPopup, kachelPopup } from "./KachelPopup";
@@ -129,21 +130,7 @@ function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "mc") return <Mc d={s.d} titel={s.titel} />;
   if (s.art === "abfrage") return <AbfrageKachel was={s.was} />;
   if (s.art === "info")
-    return (
-      <Rahmen
-        art={s.kind}
-        titel={s.titel}
-        fuss={
-          s.knopf ? (
-            <button type="button" onClick={() => s.popup && kachelPopup.oeffne(s.popup)}>
-              {s.knopf}
-            </button>
-          ) : undefined
-        }
-      >
-        <Markdown text={s.text} />
-      </Rahmen>
-    );
+    return <InfoKachel kind={s.kind} titel={s.titel} text={s.text} knopf={s.knopf} popup={s.popup} />;
   if (s.art === "rechenrahmen")
     return (
       <div className="spiel-rechenrahmen">
@@ -153,6 +140,30 @@ function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "htmlblatt") return <HtmlLoesungsblatt korrigiert={s.korrigiert} />;
   if (s.art === "pruefblatt") return <PruefBlatt uebung={s.uebung} />;
   return <PruefRand />;
+}
+
+/** Reactive info tile: updates live when Einstieg Kurz-Check finishes so Tile 1A reflects the fresh status immediately. */
+function InfoKachel({ kind, titel, text, knopf, popup }: { kind: string; titel: string; text: string; knopf?: string; popup?: "einstieg" | "gehirn" }) {
+  const ergebnis = useSyncExternalStore(kachelPopup.abonniere, kachelPopup.ergebnis, kachelPopup.ergebnis);
+  const anzeigeText =
+    popup === "einstieg"
+      ? `${ergebnis}\n\n- **Lücke (Erinnern):** Gauß-Formel\n- **Zuordnen:** $\\varepsilon_0, \\Phi, \\rho$\n- **MC:** Feld innen`
+      : text;
+  return (
+    <Rahmen
+      art={kind}
+      titel={titel}
+      fuss={
+        knopf ? (
+          <button type="button" onClick={() => popup && kachelPopup.oeffne(popup)}>
+            {knopf}
+          </button>
+        ) : undefined
+      }
+    >
+      <Markdown text={anzeigeText} />
+    </Rahmen>
+  );
 }
 
 function baueElektrostatikBlatt(korrigiert = false): Loesungsblatt {
@@ -256,7 +267,7 @@ function HtmlLoesungsblatt({ korrigiert = false }: { korrigiert?: boolean }) {
       </button>
       <BlattInhalt
         blatt={blatt}
-        oeffne={() => undefined}
+        oeffne={(skript) => pdfLeiste.zeige(skript.quelle, skript.seite, "ich")}
         onAufdecken={(z) => deckeAuf(z.id)}
         notiz={{
           neu: async (zeile, text) =>

@@ -20,9 +20,12 @@ const hoerer = new Set<() => void>();
 export const devSeite = {
   zeige(s: DevSeite | null, fach?: string, onboardingSchritt?: number | null) {
     // Open Cortex under the real Cortex/Fächer tab (so Home's tooltips never bleed through!); Week under Home.
-    if (s && !offen) {
+    if (s) {
       const zielOrt = s === "cortex" ? "faecher" : "heute";
-      document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${zielOrt}"]`)?.click();
+      const altOrt = offen === "cortex" ? "faecher" : offen ? "heute" : null;
+      if (zielOrt !== altOrt) {
+        document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${zielOrt}"]`)?.click();
+      }
     }
     offen = s;
     if (fach) cortexWahl = fach;
@@ -623,7 +626,9 @@ function Onboarding({
               <tbody>
                 {CORTEX.el.steckbrief.notation.map(([s, b]) => (
                   <tr key={s}>
-                    <td className="mono">{s.replace(/\$/g, "")}</td>
+                    <td>
+                      <Markdown text={s} />
+                    </td>
                     <td contentEditable suppressContentEditableWarning>
                       {b}
                     </td>
@@ -856,6 +861,11 @@ function Woche() {
 /* ------------------------------------------------------------------ oral exam protocol */
 
 function MuendlichProtokoll() {
+  const BEGRUENDUNG: Record<string, string> = {
+    "Gaußsches Gesetz (Integralform)": "Sicher hergeleitet und Symmetrie sofort begründet.",
+    "Vollkugel innen (Q_ein ∝ r³)": "Zuerst Gesamtladung Q genommen, nach Nachfrage richtig korrigiert.",
+    "Potential stetig bei r = R": "Randbedingung fehlte — kurz nochmal als Lektion durchgehen.",
+  };
   const [noten, setNoten] = useState<Record<string, "sitzt" | "wacklig" | "nicht">>({
     "Gaußsches Gesetz (Integralform)": "sitzt",
     "Vollkugel innen (Q_ein ∝ r³)": "wacklig",
@@ -874,13 +884,16 @@ function MuendlichProtokoll() {
           <thead>
             <tr>
               <th>Thema / Konzept</th>
+              <th>Begründung</th>
               <th>Bewertung (korrigierbar)</th>
+              <th />
             </tr>
           </thead>
           <tbody>
             {Object.entries(noten).map(([thema, wert]) => (
               <tr key={thema}>
                 <td>{thema}</td>
+                <td className="gedaempft klein">{BEGRUENDUNG[thema]}</td>
                 <td>
                   <span className="auswahl" role="group" aria-label={`Bewertung für ${thema}`}>
                     {(
@@ -903,6 +916,19 @@ function MuendlichProtokoll() {
                       </button>
                     ))}
                   </span>
+                </td>
+                <td>
+                  {wert !== "sitzt" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        devSeite.zeige(null);
+                        void import("./lektion-uebung").then((m) => m.legeLektionBrett());
+                      }}
+                    >
+                      Thema jetzt üben →
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}

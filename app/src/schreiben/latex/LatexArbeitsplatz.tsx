@@ -225,11 +225,16 @@ export function LatexArbeitsplatz({
     else zu();
   };
 
-  // Never close accidentally while typing or while CodeMirror's autocomplete popup is open!
+  // Never close accidentally while typing, adding a file, or while CodeMirror's autocomplete popup is open!
   useEffect(() => {
     const taste = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const aktivEl = document.activeElement;
+      if (aktivEl?.closest(".latex-baum-neu")) {
+        e.stopPropagation();
+        setNeuName(null);
+        return;
+      }
       if (aktivEl?.closest(".cm-editor")) return;
       const cm = wurzel.current?.querySelector<HTMLElement>(".cm-editor");
       const view = cm ? EditorView.findFromDOM(cm) : null;
@@ -239,6 +244,16 @@ export function LatexArbeitsplatz({
     document.addEventListener("keydown", taste);
     return () => document.removeEventListener("keydown", taste);
   }, []);
+
+  const springeZuZeile = (zeile: number) => {
+    const cm = wurzel.current?.querySelector<HTMLElement>(".cm-editor");
+    const view = cm ? EditorView.findFromDOM(cm) : null;
+    if (!view) return;
+    const nr = Math.max(1, Math.min(zeile, view.state.doc.lines));
+    const line = view.state.doc.line(nr);
+    view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+    view.focus();
+  };
 
   const ordnerGruppen = useMemo(() => {
     if (!dateien) return [];
@@ -360,7 +375,9 @@ export function LatexArbeitsplatz({
                 <ul>
                   {gliederung.map((g) => (
                     <li key={`${g.zeile}-${g.titel}`} className={g.ebene === 2 ? "sub" : undefined}>
-                      {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+                      <button type="button" className="latex-baum-datei" onClick={() => springeZuZeile(g.zeile)}>
+                        {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+                      </button>
                     </li>
                   ))}
                 </ul>

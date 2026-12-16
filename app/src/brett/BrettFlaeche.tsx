@@ -244,6 +244,7 @@ export function BrettFlaeche({
 
   // Remember the last tile targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
   const letztesFahrZiel = useRef<string | null>(null);
+  const [hatFahrZiel, setHatFahrZiel] = useState(false);
 
   // A tap on the slip at the edge (0.8, I1), or on a step in the lesson's bar with its tiles
   // (issue 1173): the view goes there and stays there.
@@ -259,10 +260,12 @@ export function BrettFlaeche({
       folge(true);
       if (Array.isArray(detail) && detail.length > 0) {
         letztesFahrZiel.current = detail[0];
+        setHatFahrZiel(true);
         return zeige(detail, true, kisten, passeKachel);
       }
       if (typeof detail === "string" && detail) {
         letztesFahrZiel.current = detail;
+        setHatFahrZiel(true);
         return zeige([detail], true, kisten, passeKachel);
       }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
@@ -1448,7 +1451,7 @@ export function BrettFlaeche({
         </span>
       </button>
       {/* Last, so appearing moves nothing under the pointer (F9). */}
-      {blick && !folgend && (
+      {(blick || hatFahrZiel) && !folgend && (
         <button
           type="button"
           className="brett-zum-tutor"

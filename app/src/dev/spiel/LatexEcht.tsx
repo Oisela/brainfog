@@ -267,7 +267,7 @@ function Viewer({ projekt, quelle }: { projekt: Projekt; quelle: string }) {
 function Arbeitsplatz({ projekt, von, stand }: { projekt: Projekt; von: DOMRect | null; stand: BrettStand | null }) {
   const [dateien, setDateien] = useState<LatexProjektDatei[]>(projekt.dateien);
   const [aktiveDatei, setAktiveDatei] = useState<string>(projekt.dateien[0]?.pfad ?? "main.tex");
-  const [ran, setRan] = useState(true);
+  const [ran, setRan] = useState(false);
   const [weg, setWeg] = useState({ x: 0, y: 0 });
   const u = useUebersetzer();
   const aktuell = dateien.find((d) => d.pfad === aktiveDatei) ?? dateien[0];

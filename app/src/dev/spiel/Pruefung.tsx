@@ -4,6 +4,7 @@ import type { BrettRechenzeile } from "../../../../typen/BrettRechenzeile";
 import { neueId, tauriBrettApi } from "../../brett/api";
 import { Markdown } from "../../markdown/Markdown";
 import { Rahmen } from "./KachelStandard";
+import { ablauf } from "./ablauf";
 import { type Beispiel, legeRechnung } from "./kachel-arten";
 
 // DEV: the exam on a whiteboard as in the sketch Alessio said yes to (16. 12., "Skizze Probeprüfung"):
@@ -120,6 +121,12 @@ export function PruefKopf() {
     const t = window.setInterval(() => setRest((r) => Math.max(0, r - 1)), 1000);
     return () => window.clearInterval(t);
   }, [zeitAn, laeuft, ab]);
+  useEffect(() => {
+    if (zeitAn && laeuft && rest === 0 && !ab) {
+      setLaeuft(false);
+      setzeStand("abgegeben");
+    }
+  }, [zeitAn, laeuft, rest, ab]);
   const waehleDauer = (min: number) => {
     setDauerMin(min);
     setRest(min * 60);
@@ -254,15 +261,21 @@ export function PruefBlatt({ uebung = false }: { uebung?: boolean }) {
                 Auf Papier / extern gerechnet
               </label>
             </div>
-            <div className="pb-hand">
-              <button type="button" onClick={() => setzeStand("korrigiert")}>
-                📷 Foto / Korrigieren
-              </button>{" "}
-              <button type="button" onClick={zeigeLoesung}>
-                Lösung aufklappen
-              </button>
-            </div>
-            <p className="gedaempft klein">Hinweis: {a.hinweis}</p>
+            {uebung || s !== "schreiben" ? (
+              <>
+                <div className="pb-hand">
+                  <button type="button" onClick={() => setzeStand("korrigiert")}>
+                    📷 Foto / Korrigieren
+                  </button>{" "}
+                  <button type="button" onClick={() => (uebung ? void ablauf.gehe(4) : zeigeLoesung())}>
+                    Lösung aufklappen
+                  </button>
+                </div>
+                <p className="gedaempft klein">Hinweis: {a.hinweis}</p>
+              </>
+            ) : (
+              <p className="gedaempft klein">Prüfung läuft — Hilfe und Lösung erscheinen erst nach Abgabe.</p>
+            )}
           </details>
         ))}
       </div>
@@ -274,7 +287,7 @@ export function PruefBlatt({ uebung = false }: { uebung?: boolean }) {
       <span>Aufgabe {n}</span>
       {s === "abgegeben" ? (
         <span className="pb-punkte">{punkte}</span>
-      ) : (
+      ) : uebung ? (
         <>
           <button type="button" onClick={() => n === 1 && setHinweisStufe((v) => (v + 1) % 3)}>
             {n === 1 && hinweisStufe > 0 ? `Hinweis (${hinweisStufe}/2)` : "Hinweis"}
@@ -282,10 +295,12 @@ export function PruefBlatt({ uebung = false }: { uebung?: boolean }) {
           <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => setzeStand("korrigiert")}>
             Korrigieren
           </button>
-          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={zeigeLoesung}>
+          <button type="button" disabled={!geschrieben} title={geschrieben ? undefined : "Erst selbst versuchen"} onClick={() => void ablauf.gehe(4)}>
             Lösung
           </button>
         </>
+      ) : (
+        <span className="gedaempft klein">Tutor stumm bis Abgabe</span>
       )}
     </div>
   );
@@ -318,7 +333,7 @@ export function PruefBlatt({ uebung = false }: { uebung?: boolean }) {
                   <button type="button" onClick={() => setHinweisStufe(2)}>
                     Noch ein Hinweis
                   </button>
-                  <button type="button" onClick={zeigeLoesung}>
+                  <button type="button" onClick={() => (uebung ? void ablauf.gehe(4) : zeigeLoesung())}>
                     Schritt zeigen →
                   </button>
                 </span>
@@ -368,7 +383,7 @@ export function PruefRand() {
   if (s === "schreiben")
     return (
       <div className="spiel-kachel ganz pr-leer">
-        <span className="gedaempft">Hier erscheinen Korrektur und Lösung, direkt neben der Aufgabe, zu der sie gehören.</span>
+        <span className="gedaempft">Prüfungsmodus aktiv — Tutor schweigt bis zur Abgabe.</span>
       </div>
     );
   if (s === "loesung")
@@ -385,7 +400,7 @@ export function PruefRand() {
         fuss={
           <>
             {[1, 3].map((n) => (
-              <button key={n} type="button" onClick={() => daten && void import("../../brett/seite").then((m) => m.tutorBrett.setze({ art: "brett", brett: daten!.blatt, titel: `Übung Aufgabe ${n}` }))}>
+              <button key={n} type="button" onClick={() => void import("./lektion-uebung").then((m) => m.legeUebungBrett())}>
                 Aufgabe {n} zerlegen
               </button>
             ))}

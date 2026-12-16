@@ -152,6 +152,10 @@ export const pdfLeiste = {
     if (jetzt.pdf) schreibe(jetzt.pdf, { art: "wb_pdf_geoeffnet" });
     setze({ notiz: null, offen: true, fehler: null });
   },
+  /** Opens the explorer PDF/MD picker cleanly without touching `da` or reloading the last PDF. */
+  oeffnePicker() {
+    setze({ pdf: null, notiz: null, offen: true, fehler: null });
+  },
   schliesse: () => setze({ offen: false, notiz: null }),
   wechsle() {
     const rand = jetzt.rand === "rechts" ? "links" : "rechts";

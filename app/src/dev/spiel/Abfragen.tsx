@@ -120,12 +120,15 @@ function Luecke({ d }: { d: Extract<AbfrageDaten, { art: "luecke" }> }) {
   return (
     <Schale
       d={d}
-      bereit={aufgedeckt || spricht}
+      bereit={aufgedeckt ? selbst !== null : true}
       knopf={aufgedeckt ? "Weiter" : "Aufdecken"}
       pruefe={() => {
-        setAufgedeckt(true);
+        if (!aufgedeckt) {
+          setAufgedeckt(true);
+          return { stand: "teils", text: `Aufgedeckt: $${d.loesungen[0]}$. ${d.warum}` };
+        }
         return {
-          stand: selbst === "wusste" ? "richtig" : selbst === "nicht" ? "falsch" : "teils",
+          stand: selbst === "wusste" ? "richtig" : "falsch",
           text: `Lösung: $${d.loesungen[0]}$. ${d.warum}`,
         };
       }}

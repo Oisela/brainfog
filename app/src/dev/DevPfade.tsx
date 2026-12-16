@@ -61,6 +61,7 @@ const ORT_ID: Record<string, string> = {
   Files: "dateien",
   Gehirn: "gehirn",
   Brain: "gehirn",
+  Cortex: "faecher",
   Fächer: "faecher",
   Subjects: "faecher",
 };
@@ -274,9 +275,8 @@ async function oeffnePdfLernen(phase: "picker" | "lesen" | "erklaeren" | "merken
 
   if (phase === "picker") {
     tutorFund.leere();
-    pdfLeiste.leere();
     if (pdfLeiste.zustand().rand !== "links") pdfLeiste.wechsle();
-    pdfLeiste.oeffne();
+    pdfLeiste.oeffnePicker();
     return;
   }
 
@@ -925,7 +925,11 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
           tutorFund.leere();
           geheZuOrt("Tutor");
           latexVariante.setze(2);
-          void oeffneLatexEcht();
+          if (document.querySelector(".brett .brett-pdf")) {
+            void oeffneLatexEcht();
+          } else {
+            void legeLatexBrett();
+          }
         },
       },
     ],
@@ -1043,9 +1047,13 @@ export function DevPfade() {
         kachelPopup.schliesse();
         geheZuOrt("Tutor");
         const titel = `PDF-Board · ${detail.name ?? "Dokument"}`;
-        const { id } = await leeresBrett(titel);
+        // Reuse existing companion board for this PDF without wiping existing tiles!
+        const { tauriBrettApi } = await import("../brett/api");
+        const koepfe = await tauriBrettApi.liste().catch(() => []);
+        const vorhanden = koepfe.find((k) => k.titel === titel);
+        const id = vorhanden ? vorhanden.id : (await leeresBrett(titel)).id;
+        if (vorhanden) tutorBrett.setze({ art: "brett", brett: id, titel });
         pdfLernenBrettId = id;
-        pdfLernenPhase = 0;
         if (pdfLeiste.zustand().rand !== "links") pdfLeiste.wechsle();
         if (detail.pfad) {
           pdfLeiste.zeige(detail.pfad, 1, "ich", undefined, { kennung: detail.kennung, cortex: detail.cortex });
