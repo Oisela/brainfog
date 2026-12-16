@@ -23,6 +23,19 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.41 (16. Dezember 2026)
+
+Schnellerer Start leerer Whiteboards, Mathematik-Engine für Schritt-für-Schritt-Umformungen, automatischer Aufgabenwechsel im Tutor, geschützte offene Tutor-Fragen sowie vollständiger Kontext im Feedback-Schnappschuss (Linux und Windows, `#515`, `#518`–`#521`).
+
+### Neu
+- **Mathematik-Engine für Umformungen A→B (`#518`):** Der Tutor nutzt bei Verständnis-Nachfragen zu Rechenschritten gezielt die Mathematik-Engine (`rechnen`), um jeden Zwischenschritt sauber zu prüfen und zu zeigen.
+- **Vollständiger Kontext im Feedback-Schnappschuss (`#521`):** Feedback-Meldungen enthalten jetzt auch die letzten drei eigenen Eingaben (getippt und gesprochen) neben den Tutor-Antworten.
+
+### Behoben
+- **Leeres Whiteboard startet sofort (`#515`):** Beim Anlegen/Umbenennen eines Whiteboards wird nur noch der Whiteboard-Ordner geprüft statt des gesamten Datei-Vaults.
+- **Automatischer Aufgabenwechsel im Tutor (`#519`):** Wenn der Tutor im Gespräch zur Aufgabe wechselt, springt die Ansicht automatisch mit — ohne beim Neustart alte Anfragen erneut zu öffnen.
+- **Tutor verrät offene eigene Fragen nicht mehr (`#520`):** Bei Verständnis-Nachfragen erklärt der Tutor nur den gefragten Schritt, ohne die Antwort auf seine eigene noch offene Frage vorwegzunehmen.
+
 ## v0.8.40 (16. Dezember 2026)
 
 Echo-Schutz im Gemini-Live-Sprachmodus und Tutor-Antworten ohne leere Füllfloskeln (Linux und Windows, `#514`, `#516`).
