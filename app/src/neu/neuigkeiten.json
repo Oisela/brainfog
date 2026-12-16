@@ -1,4 +1,31 @@
 {
+  "0.8.41": [
+    {
+      "id": "mathe-engine-umformungen-0841",
+      "titel": "Mathematik-Engine für Umformungen A→B",
+      "satz": "Bei Verständnis-Nachfragen zu Rechenschritten nutzt der Tutor gezielt die Mathematik-Engine, um jeden Zwischenschritt sauber zu prüfen und zu zeigen."
+    },
+    {
+      "id": "feedback-kontext-eingaben-0841",
+      "titel": "Vollständiger Kontext im Feedback-Schnappschuss",
+      "satz": "Feedback-Meldungen enthalten neben den Tutor-Antworten jetzt auch deine letzten drei eigenen Eingaben (getippt und gesprochen)."
+    },
+    {
+      "id": "whiteboard-sofort-0841",
+      "titel": "Behoben: Leeres Whiteboard startet sofort",
+      "satz": "Beim Anlegen und Umbenennen eines Whiteboards wird nur noch der Whiteboard-Ordner geprüft statt des gesamten Datei-Vaults."
+    },
+    {
+      "id": "tutor-aufgabenwechsel-0841",
+      "titel": "Behoben: Automatischer Aufgabenwechsel im Tutor",
+      "satz": "Wenn der Tutor im Gespräch zur Aufgabe wechselt, springt deine Ansicht automatisch mit — ohne beim Neustart alte Anfragen erneut zu öffnen."
+    },
+    {
+      "id": "tutor-offene-frage-0841",
+      "titel": "Behoben: Tutor verrät offene eigene Fragen nicht mehr",
+      "satz": "Bei Verständnis-Nachfragen erklärt der Tutor nur den gefragten Schritt, ohne die Antwort auf seine eigene noch offene Frage vorwegzunehmen."
+    }
+  ],
   "0.8.40": [
     {
       "id": "gemini-live-echo-0840",
