@@ -25,7 +25,7 @@ pub const ORDNER: &str = "bretter";
 const DATEI: &str = "brett.md";
 const TYP: &str = "brett";
 /// The locks of the boards, below `.lern/` (see [`sperre`]).
-const SPERREN: &str = "brett-sperren";
+pub(super) const SPERREN: &str = "brett-sperren";
 
 /// Lying elements per board, strokes not counted; the 501st is refused when written.
 pub const MAX_ELEMENTE: usize = 500;
