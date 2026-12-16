@@ -304,4 +304,26 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     expect(ziel.querySelector(".wb-pdf-name")?.textContent).toBe("Notiz.md");
     expect(ziel.querySelector(".wb-notiz-marke")?.textContent).toContain("Gaußsches Gesetz");
   });
+
+  it("returns to the open PDF on first Escape inside 'Anderes PDF' and closes only on second Escape (Alessio 16. 12.)", async () => {
+    await act(async () => pdfLeiste.zeige(SKRIPT, 2, "ich"));
+    expect(pdf()).not.toBeNull();
+    const wechseln = ziel.querySelector<HTMLButtonElement>('button[aria-label="Anderes PDF"]')!;
+    await act(async () => wechseln.click());
+    expect(ziel.querySelector(".wb-pdf-liste")).not.toBeNull();
+
+    // First Escape closes only the "Anderes PDF" picker; the open PDF stays visible!
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(ziel.querySelector(".wb-pdf-liste")).toBeNull();
+    expect(pdf()).not.toBeNull();
+    expect(pdfLeiste.zustand().offen).toBe(true);
+
+    // Second Escape closes the PDF sidebar.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(pdfLeiste.zustand().offen).toBe(false);
+  });
 });

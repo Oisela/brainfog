@@ -639,16 +639,7 @@
 .tutor-whiteboard.pdf-offen.pdf-rechts > .brett-hinweis {
   right: calc(var(--wb-pdf) + var(--s4));
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten {
-  right: var(--wb-pdf);
-}
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-links) > .hans-unten {
-  left: var(--wb-pdf);
-}
-/* Beside the PDF the bar takes the room that is left, or its field shrinks to nothing. */
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen) :is(.hans-leiste, .hans-karte) {
-  width: min(100% - 2 * var(--s4), 900px);
-}
+/* Alessio 16. 12.: keep the bottom Tutor bar calmly centered even while a PDF sidebar is open (never squish it). */
 /* Right-edge drawer slot for the Zettel (0.8, A1: I1): slides in without covering the board. */
 .wb-rand {
   position: absolute;

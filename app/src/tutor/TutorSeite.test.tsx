@@ -90,9 +90,8 @@ describe("Seite Tutor (0.6, A1)", () => {
     await act(async () => tutorBrett.setze(BRETT));
     await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
     const namen = [...kopf.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    // 16. 12.: history button on the far left beside the folder for files, then one plus for new/open, the name, the tools in the middle, the view at the right end.
+    // Folder for files, then one plus for new/open (incl. Verlauf), the name, the tools in the middle, the view at the right end.
     expect(namen).toEqual([
-      "Verlauf",
       "Dateien",
       "Neu oder öffnen",
       "Gauß",
@@ -672,7 +671,7 @@ describe("Seite Tutor (0.6, A1)", () => {
         pdf: { datei: "Optik/Brewster.pdf", seite: 7 },
       });
 
-      // Escape cleanly closes the PDF overlay in lessons (including when focus is inside the PDF search field).
+      // First Escape inside "Anderes PDF" returns to the still-open PDF; second Escape closes the sidebar (Alessio 16. 12.).
       const anderesPdfBtn = ziel.querySelector<HTMLButtonElement>('aside.wb-pdf button[aria-label="Anderes PDF"]');
       expect(anderesPdfBtn).not.toBeNull();
       await act(async () => anderesPdfBtn!.click());
@@ -681,6 +680,11 @@ describe("Seite Tutor (0.6, A1)", () => {
       sucheFeld!.focus();
       await act(async () => {
         sucheFeld!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(ziel.querySelector("aside.wb-pdf .wb-pdf-liste")).toBeNull();
+      expect(pdfLeiste.zustand().offen).toBe(true);
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       });
       expect(pdfLeiste.zustand().offen).toBe(false);
       expect(ziel.querySelector("aside.wb-pdf")).toBeNull();

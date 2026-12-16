@@ -992,13 +992,35 @@ export function DevPfade() {
   const aktiverPfad = STANDARD_PFADE.find((p) => p.id === aktiverPfadId) ?? null;
   const aktuelleStufe = aktiverPfad?.stufen[stufenIndex] ?? null;
 
-  // Listen to real in-app mock-exam triggers from Dateien right-click, Cortex, Woche & Tutor Startkarte.
+  // Listen to real in-app mock-exam and PDF-Board triggers from Dateien, Cortex, Woche, Tutor & PdfLeiste.
   useEffect(() => {
     const onPruefung = () => {
       void starteProbepruefungMitFund();
     };
+    const onPdfBoard = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pfad?: string; name?: string; kennung?: string; cortex?: string }>).detail ?? {};
+      void (async () => {
+        lektionFenster.leere();
+        kachelPopup.schliesse();
+        geheZuOrt("Tutor");
+        const titel = `PDF-Board · ${detail.name ?? "Dokument"}`;
+        const { id } = await leeresBrett(titel);
+        pdfLernenBrettId = id;
+        pdfLernenPhase = 0;
+        if (pdfLeiste.zustand().rand !== "links") pdfLeiste.wechsle();
+        if (detail.pfad) {
+          pdfLeiste.zeige(detail.pfad, 1, "ich", undefined, { kennung: detail.kennung, cortex: detail.cortex });
+        } else {
+          pdfLeiste.oeffne();
+        }
+      })();
+    };
     window.addEventListener("brainfog:probepruefung-starten", onPruefung);
-    return () => window.removeEventListener("brainfog:probepruefung-starten", onPruefung);
+    window.addEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
+    return () => {
+      window.removeEventListener("brainfog:probepruefung-starten", onPruefung);
+      window.removeEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
+    };
   }, []);
 
   useEffect(() => {

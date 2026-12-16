@@ -606,16 +606,6 @@ export function WhiteboardKopf({
           <button
             type="button"
             className="wb-kopf-symbol mit-symbol"
-            aria-label="Verlauf"
-            title="Verlauf: letzte Whiteboards & Tutor-Sitzungen"
-            aria-pressed={offen}
-            onClick={() => setOffen(true)}
-          >
-            <SymbolBild name="uebersicht" />
-          </button>
-          <button
-            type="button"
-            className="wb-kopf-symbol mit-symbol"
             aria-label="Dateien"
             title="Dateien: PDF oder Notiz neben dem Whiteboard"
             aria-pressed={pdfOffen}
@@ -651,6 +641,18 @@ export function WhiteboardKopf({
                 >
                   <SymbolBild name="uebersicht" />
                   Meine Whiteboards
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wb-kopf-menue-breit"
+                  onClick={() => {
+                    setMenue(false);
+                    setOffen(true);
+                  }}
+                >
+                  <SymbolBild name="uhr" />
+                  Verlauf
                 </button>
                 {(
                   [

@@ -786,6 +786,24 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && t("Übung", "Exercise")}
       </button>
     );
+    const pdfBoard = kurz && (
+      <button
+        type="button"
+        className="mit-symbol"
+        aria-label={t("PDF-Board öffnen", "Open PDF board")}
+        title={t("Festes Begleit-Board für dieses PDF öffnen", "Open dedicated companion board for this PDF")}
+        onClick={() => {
+          geheZu("tutor");
+          window.dispatchEvent(
+            new CustomEvent("brainfog:pdf-board-oeffnen", {
+              detail: { pfad: datei.pfad, name: nameVon(datei.pfad), kennung: datei.kennung, cortex: cortex ?? undefined },
+            }),
+          );
+        }}
+      >
+        <SymbolBild name="uebersicht" />
+      </button>
+    );
     // Without a Cortex, explain why "Lektion daraus" / "Übung daraus" are missing on non-PDF files.
     const neuOffen = !datei.cortex && vorschlaege.some((p) => p.vault === vault && p.kennung === datei.kennung);
     const warum = neuOffen
@@ -795,6 +813,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <>
         {lektion}
         {uebung}
+        {pdfBoard}
       </>
     ) : (
       <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>
