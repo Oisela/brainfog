@@ -24,6 +24,7 @@ mod ansicht;
 pub mod chronik;
 pub mod fire;
 pub mod handlung;
+pub mod kachel_routing;
 pub mod lernstand;
 mod pruefung;
 pub mod tabelle;
@@ -41,6 +42,13 @@ pub use fire::{
 };
 pub use handlung::{
     nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen, NachpruefEintrag,
+};
+pub use kachel_routing::{
+    berechne_objektiv, berechne_wirkung, darf_befoerdern, g1_pruefen, verarbeite_logs, waehle_top3,
+    BetaPosterior, G1Urteil, HaktArt, KachelStatistik, KoennenStufe, KontextRaster, LernArt,
+    PendingEintrag, RoutingAuswahl, RoutingGrund, RoutingLogEintrag, RoutingStand, WirkungsSignal,
+    BETA_PRIOR_ALPHA, BETA_PRIOR_BETA, GEWICHT_AB, GEWICHT_RETENTION_7T, GEWICHT_TRANSFER,
+    TOP_KACHELN,
 };
 pub use lernstand::{
     lernstand, Beleg, BelegArt, Gewissheit, KantenStand, KettenStand, KnotenStand, Koennen,
