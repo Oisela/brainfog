@@ -153,10 +153,12 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         tokio::spawn(async move {
-            let (mut leitung, _) = hoerer.accept().await.unwrap();
+            let (mut leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut anfrage = [0u8; 1024];
-            let _ = leitung.read(&mut anfrage).await;
-            let _ = leitung.write_all(&antwort).await;
+            let _ = crate::test_timeout("read", leitung.read(&mut anfrage)).await;
+            let _ = crate::test_timeout("write", leitung.write_all(&antwort)).await;
             let _ = leitung.shutdown().await;
         });
         format!("http://{adresse}/modell.bin")

@@ -690,8 +690,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             json_von(&mut ws).await;
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
@@ -736,7 +741,11 @@ mod tests {
 
     async fn json_von(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
         loop {
-            if let Message::Text(t) = ws.next().await.unwrap().unwrap() {
+            if let Message::Text(t) = crate::test_timeout("ws next", ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+            {
                 return serde_json::from_str(t.as_str()).unwrap();
             }
         }
@@ -755,17 +764,21 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut gesehen = (String::new(), String::new());
             #[allow(clippy::result_large_err)]
-            let mut ws =
+            let mut ws = crate::test_timeout(
+                "ws handshake",
                 tokio_tungstenite::accept_hdr_async(leitung, |a: &Request, r: Response| {
                     gesehen.0 = a.uri().to_string();
                     gesehen.1 = a.headers()["x-goog-api-key"].to_str().unwrap().into();
                     Ok(r)
-                })
-                .await
-                .unwrap();
+                }),
+            )
+            .await
+            .unwrap();
             let setup = json_von(&mut ws).await["setup"].clone();
             ws.send(Message::binary(br#"{"setupComplete":{}}"#.as_slice()))
                 .await
@@ -924,8 +937,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             let setup = json_von(&mut ws).await["setup"].clone();
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
@@ -972,8 +990,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             let setup = json_von(&mut ws).await["setup"].clone();
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
@@ -1068,8 +1091,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             json_von(&mut ws).await;
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
@@ -1112,8 +1140,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             let _setup = json_von(&mut ws).await;
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await
@@ -1229,8 +1262,13 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(leitung).await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
             let setup = json_von(&mut ws).await["setup"].clone();
             ws.send(Message::text(r#"{"setupComplete":{}}"#))
                 .await

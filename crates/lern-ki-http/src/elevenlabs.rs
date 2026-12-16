@@ -766,15 +766,21 @@ mod tests {
         let adresse = hoerer.local_addr().unwrap();
         tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let (mut l, _) = hoerer.accept().await.unwrap();
+            let (mut l, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut puffer = [0u8; 4096];
-            let _ = l.read(&mut puffer).await.unwrap();
+            let _ = crate::test_timeout("read", l.read(&mut puffer))
+                .await
+                .unwrap();
             let body = r#"{"voices":[{"voice_id":"x","name":"Annabelle","rate":3.0},{"voice_id":"a","name":"Anna","rate":1.5}]}"#;
             let antwort = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
-            l.write_all(antwort.as_bytes()).await.unwrap();
+            crate::test_timeout("write", l.write_all(antwort.as_bytes()))
+                .await
+                .unwrap();
         });
         let konfig = ElevenLabsKonfig {
             basis_url: format!("http://{adresse}"),
@@ -816,18 +822,23 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (leitung, _) = hoerer.accept().await.unwrap();
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut gesehen = (String::new(), String::new());
             // The callback's error type is fixed by tungstenite.
             #[allow(clippy::result_large_err)]
-            let ws = tokio_tungstenite::accept_hdr_async(leitung, |a: &Request, r: Response| {
-                gesehen.0 = a.uri().to_string();
-                gesehen.1 = a.headers()["xi-api-key"].to_str().unwrap().to_string();
-                Ok(r)
-            })
+            let ws = crate::test_timeout(
+                "ws handshake",
+                tokio_tungstenite::accept_hdr_async(leitung, |a: &Request, r: Response| {
+                    gesehen.0 = a.uri().to_string();
+                    gesehen.1 = a.headers()["xi-api-key"].to_str().unwrap().to_string();
+                    Ok(r)
+                }),
+            )
             .await
             .unwrap();
-            dialog(ws).await;
+            crate::test_timeout("ws dialog", dialog(ws)).await;
             gesehen
         });
         let el = ElevenLabs::neu(
@@ -1114,12 +1125,16 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         tokio::spawn(async move {
-            let (mut s, _) = hoerer.accept().await.unwrap();
+            let (mut s, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut buf = [0u8; 2048];
-            let _ = s.read(&mut buf).await;
-            let _ = s
-                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
-                .await;
+            let _ = crate::test_timeout("read", s.read(&mut buf)).await;
+            let _ = crate::test_timeout(
+                "write",
+                s.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"),
+            )
+            .await;
         });
         let el = ElevenLabs::neu(
             "xi-falsch",
@@ -1153,12 +1168,14 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (mut s, _) = hoerer.accept().await.unwrap();
+            let (mut s, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut anfrage = Vec::new();
             let mut buf = [0u8; 4096];
             // Read until the closing boundary has arrived.
             while !String::from_utf8_lossy(&anfrage).trim_end().ends_with("--") {
-                let n = s.read(&mut buf).await.unwrap();
+                let n = crate::test_timeout("read", s.read(&mut buf)).await.unwrap();
                 if n == 0 {
                     break;
                 }
@@ -1169,7 +1186,9 @@ mod tests {
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
                 body.len()
             );
-            s.write_all(antwort.as_bytes()).await.unwrap();
+            crate::test_timeout("write", s.write_all(antwort.as_bytes()))
+                .await
+                .unwrap();
             String::from_utf8_lossy(&anfrage).to_string()
         });
         let el = ElevenLabs::neu(
@@ -1207,15 +1226,19 @@ mod tests {
         let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = hoerer.local_addr().unwrap();
         let dienst = tokio::spawn(async move {
-            let (mut s, _) = hoerer.accept().await.unwrap();
+            let (mut s, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
             let mut buf = [0u8; 4096];
-            let n = s.read(&mut buf).await.unwrap();
+            let n = crate::test_timeout("read", s.read(&mut buf)).await.unwrap();
             let body = r#"{"voices":[{"voice_id":"x","name":"Someone else","rate":1},{"voice_id":"hs-id","name":"Helmut Stieglbauer","rate":1.5}]}"#;
             let antwort = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
                 body.len()
             );
-            s.write_all(antwort.as_bytes()).await.unwrap();
+            crate::test_timeout("write", s.write_all(antwort.as_bytes()))
+                .await
+                .unwrap();
             String::from_utf8_lossy(&buf[..n]).to_string()
         });
         let el = ElevenLabs::neu(

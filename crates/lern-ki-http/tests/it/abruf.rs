@@ -4,6 +4,9 @@ use lern_ki_http::{hole, AbrufFehler};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+use crate::server::SERVER_TIMEOUT;
 
 /// Serves one raw response per connection and returns how many requests came.
 async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<String>>) {
@@ -12,11 +15,20 @@ async fn server(antworten: Vec<String>) -> (String, JoinHandle<Vec<String>>) {
     let handle = tokio::spawn(async move {
         let mut anfragen = Vec::new();
         for antwort in antworten {
-            let (mut sock, _) = listener.accept().await.unwrap();
+            let (mut sock, _) = timeout(SERVER_TIMEOUT, listener.accept())
+                .await
+                .expect("test server timed out waiting for connection")
+                .unwrap();
             let mut buf = vec![0u8; 8192];
-            let n = sock.read(&mut buf).await.unwrap();
+            let n = timeout(SERVER_TIMEOUT, sock.read(&mut buf))
+                .await
+                .expect("test server timed out reading request")
+                .unwrap();
             anfragen.push(String::from_utf8_lossy(&buf[..n]).to_string());
-            sock.write_all(antwort.as_bytes()).await.unwrap();
+            timeout(SERVER_TIMEOUT, sock.write_all(antwort.as_bytes()))
+                .await
+                .expect("test server timed out writing response")
+                .unwrap();
             sock.shutdown().await.unwrap();
         }
         anfragen
