@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { legeKachelArtenBrett } from "./spiel/kachel-arten";
 import { lektionFenster } from "../brett/lektion";
 import { hashFuer } from "../einstellungen/seiten";
 import { explorerApi } from "../explorer/api";
@@ -103,6 +104,15 @@ export function DevLeiste() {
         </button>
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({})}>
           ▶ Lektion
+        </button>
+        <button
+          type="button"
+          className="varianten-knopf"
+          onClick={() => {
+            gehe("tutor");
+            void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e));
+          }}>
+          ▶ Kachel-Arten (echt)
         </button>
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -42,13 +42,16 @@ export interface LatexArbeitsplatzProps {
   /** The card it opened from: the workplace grows out of it and shrinks back into it. */
   von: DOMRect | null;
   zu: () => void;
+  /** The board this project lies on, small, to keep it in sight beside the text. */
+  whiteboard?: ReactNode;
 }
 
 /**
  * Overleaf-like workplace, LaTeX left, PDF right. Opens as a zoom out of its card on the whiteboard
  * and closes back into it (transform only, so it stays fluid).
  */
-export function LatexArbeitsplatz({ titel, quelle, aendern, vorschau, status, von, zu }: LatexArbeitsplatzProps) {
+export function LatexArbeitsplatz({ titel, quelle, aendern, vorschau, status, von, zu, whiteboard }: LatexArbeitsplatzProps) {
+  const [daneben, setDaneben] = useState(false);
   const wurzel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const aendernRef = useRef(aendern);
@@ -104,8 +107,18 @@ export function LatexArbeitsplatz({ titel, quelle, aendern, vorschau, status, vo
         </button>
         <span className="latex-platz-titel">{titel}</span>
         <span className="latex-platz-status">{status}</span>
+        {whiteboard && (
+          <button type="button" aria-pressed={daneben} onClick={() => setDaneben((d) => !d)} title="Das Whiteboard klein links daneben, Klick darauf zoomt zurück">
+            Whiteboard daneben
+          </button>
+        )}
       </header>
-      <div className="latex-platz-teile">
+      <div className={`latex-platz-teile${daneben ? " mit-brett" : ""}`}>
+        {daneben && (
+          <button type="button" className="latex-brett" onClick={schliesse} aria-label="Zurück aufs Whiteboard">
+            {whiteboard}
+          </button>
+        )}
         <div className="latex-quelle" ref={editor} />
         <div className="latex-vorschau">{vorschau}</div>
       </div>

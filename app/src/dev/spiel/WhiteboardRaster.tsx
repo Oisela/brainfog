@@ -111,6 +111,7 @@ export function WhiteboardRaster() {
             status="übersetzt vor 1 s · 1 Seite"
             von={s.latex}
             zu={() => rasterSpiel.setze({ latex: null })}
+            whiteboard={<Miniatur stand={{ ...PROTOKOLL, elemente: s.andere.protokoll ?? PROTOKOLL.elemente }} />}
           />
         )}
       </div>

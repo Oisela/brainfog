@@ -120,3 +120,24 @@
   padding: var(--s6);
   background: var(--faint);
 }
+
+/* The whiteboard kept in sight: a narrow strip left of the source, the whole board drawn small. */
+.latex-platz-teile.mit-brett {
+  grid-template-columns: 16rem minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.latex-brett {
+  display: block;
+  height: auto;
+  padding: var(--s3);
+  border: 0;
+  border-right: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--flaeche);
+  cursor: zoom-out;
+}
+
+.latex-brett svg {
+  width: 100%;
+  height: auto;
+}

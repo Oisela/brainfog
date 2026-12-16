@@ -26,6 +26,7 @@ import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
+import { ausweichen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
@@ -86,6 +87,10 @@ const griffLage = (s: string, k: Kiste, t: number) => {
  * His tools (A4, `werkzeug.ts`): with `aendern` the taken tool decides what the pointer does: pen,
  * text, formula, connect, eraser; "Zeigen" circles a place and hands it to `zeigen`.
  */
+/** What may lie over tiles: his handwriting, his own texts and the signs drawn between them. */
+const FREI_LIEGEND = new Set(["strich", "pfeil", "pfad"]);
+const liegtFrei = (el: BrettLiegend) => FREI_LIEGEND.has(el.art) || (el.art === "text" && el.wer === "ich");
+
 export function BrettFlaeche({
   stand,
   schritt,
@@ -603,6 +608,13 @@ export function BrettFlaeche({
   // The right-click menu (0.8.9, A6): on screen in the room, `welt` the place under the pointer.
   const [menue, setMenue] = useState<{ links: number; oben: number; welt: [number, number]; inhalt: Inhalt } | null>(null);
   const [ausrichten, setAusrichten] = useState({ raster: false, objekte: false });
+  // Per board on this device until the core keeps it (Main): off = nothing overlaps.
+  const [ueberlappen, setUeberlappenRoh] = useState(() => localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
+  const setUeberlappen = (an: boolean) => {
+    localStorage.setItem(`brett.ueberlappen.${stand.id}`, an ? "an" : "aus");
+    setUeberlappenRoh(an);
+  };
+  const [weicht, setWeicht] = useState(false);
   const [randKachel, setRandKachel] = useState<string | null>(null);
   const [verbindungsEntwurf, setVerbindungsEntwurf] = useState<{ id: string; text: string } | null>(null);
   const [notizEdit, setNotizEdit] = useState<string | null>(null);
@@ -1049,7 +1061,21 @@ export function BrettFlaeche({
     const z = zug.current;
     if (z?.zeiger === e.pointerId) {
       zug.current = null;
-      const [dx, dy] = zugWeg(z, e);
+      let [dx, dy] = zugWeg(z, e);
+      // Nothing overlaps unless he allows it: on release a tile, or a group with its tiles, gives way to the
+      // nearest free spot and glides there (while dragging it may pass over).
+      const k = kisten.get(z.el.id);
+      if (e.type === "pointerup" && (Math.round(dx / EINHEIT) || Math.round(dy / EINHEIT)) && !z.groesse && !z.seite && !ueberlappen && k && !liegtFrei(z.el)) {
+        const mit = new Set([z.el.id, ...z.mit.map((m) => m.id)]);
+        const gruppe = istGruppe(z.el);
+        const andere = elemente.flatMap((x) => (mit.has(x.id) || liegtFrei(x) || (!gruppe && istGruppe(x)) ? [] : (kisten.get(x.id) ?? [])));
+        const [ax, ay] = ausweichen({ ...k, x: k.x + dx, y: k.y + dy }, andere, EINHEIT, EINHEIT);
+        if (ax || ay) {
+          [dx, dy] = [dx + ax, dy + ay];
+          setWeicht(true);
+          window.setTimeout(() => setWeicht(false), 400);
+        }
+      }
       const ev = e.type !== "pointerup" ? null
         : z.seite && z.box ? groesseNeu(z.el, z.box, z.seite, dx, dy)
         : z.groesse && z.el.art === "ausschnitt" ? ausschnittGroesse(z.el, dx) : verschoben(z.el, dx, dy);
@@ -1272,6 +1298,7 @@ export function BrettFlaeche({
           zeilen: [
             { name: "Am Raster ausrichten", symbol: "uebersicht", haken: ausrichten.raster, tu: () => setAusrichten((a) => ({ ...a, raster: !a.raster })) },
             { name: "An Objekten ausrichten", symbol: "griff", haken: ausrichten.objekte, tu: () => setAusrichten((a) => ({ ...a, objekte: !a.objekte })) },
+            { name: "Überlappen erlauben", symbol: "kopieren", haken: ueberlappen, tu: () => setUeberlappen(!ueberlappen) },
             { name: "Nur Leseansicht", symbol: "buch", haken: nurLesen, tu: () => setNurLesen((n) => !n) },
           ],
         },
@@ -1456,7 +1483,7 @@ export function BrettFlaeche({
         />
         <div
           ref={welt}
-          className={`brett-welt${gleitet ? " gleitet" : ""}${istFern(kam.k) ? " fern" : ""}${istUeberblick(kam.k) ? " ueberblick" : ""}`}
+          className={`brett-welt${gleitet ? " gleitet" : ""}${weicht ? " weicht" : ""}${istFern(kam.k) ? " fern" : ""}${istUeberblick(kam.k) ? " ueberblick" : ""}`}
           // --kam-k: labels of the lesson's way grow against the zoom in the overview (weg.css, UI1).
           style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})`, ["--kam-k" as string]: kam.k }}
         >
