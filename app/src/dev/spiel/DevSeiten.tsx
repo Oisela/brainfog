@@ -4,6 +4,7 @@ import { tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { Dialog } from "../../design/Dialog";
 import { Balken } from "../../design/Tinte";
+import { Markdown } from "../../markdown/Markdown";
 import "./dev-seiten.css";
 
 // DEV: three normal pages (not whiteboards) built as they should look later, with fake data, laid over
@@ -18,8 +19,11 @@ let cortexOnboarding: number | null = null;
 const hoerer = new Set<() => void>();
 export const devSeite = {
   zeige(s: DevSeite | null, fach?: string, onboardingSchritt?: number | null) {
-    // Opened from a quiet page, so nothing of the whiteboard (its toolbar, its head) shows around it.
-    if (s && !offen) document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="heute"]`)?.click();
+    // Open Cortex under the real Cortex/Fächer tab (so Home's tooltips never bleed through!); Week under Home.
+    if (s && !offen) {
+      const zielOrt = s === "cortex" ? "faecher" : "heute";
+      document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="${zielOrt}"]`)?.click();
+    }
     offen = s;
     if (fach) cortexWahl = fach;
     if (onboardingSchritt !== undefined) cortexOnboarding = onboardingSchritt;
@@ -210,7 +214,7 @@ function CortexUebersicht() {
       </Kopf>
 
       <section className="ds-oben">
-        <div className="karte rahmen ds-steckbrief" aria-labelledby="ds-sb">
+        <div className="karte ds-steckbrief" aria-labelledby="ds-sb">
           <div className="ds-zeile">
             <h2 id="ds-sb">Steckbrief · {FAECHER[fach].n}</h2>
             <span className="ds-platz" />
@@ -223,19 +227,21 @@ function CortexUebersicht() {
             <dd>{s.skriptum ?? <span className="gedaempft">noch keins</span>} <span className="gedaempft klein">daraus zieht der Tutor die Notation</span></dd>
             <dt>Zweitskript</dt>
             <dd>{s.zweitskript ?? <span className="gedaempft">keins hinterlegt</span>}</dd>
-            <dt>Notation</dt>
+            <dt>Notation (DB)</dt>
             <dd>
               {s.notation.length ? (
                 <table className="ds-tabelle">
                   <tbody>
                     {s.notation.map(([sym, bed]) => (
                       <tr key={sym}>
-                        <td className="mono">{sym.replace(/\$/g, "")}</td>
+                        <td>
+                          <Markdown text={sym} />
+                        </td>
                         <td>{bed}</td>
                       </tr>
                     ))}
                   </tbody>
-                  <caption className="gedaempft klein">aus dem Skript gezogen</caption>
+                  <caption className="gedaempft klein">Abweichungen von der Standard-Notation · einmalig aus Skript in Datenbank gespeichert</caption>
                 </table>
               ) : (
                 <span className="gedaempft">noch nicht gezogen</span>

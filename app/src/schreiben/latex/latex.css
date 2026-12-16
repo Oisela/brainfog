@@ -134,6 +134,145 @@
 .latex-platz-teile.mit-brett {
   grid-template-columns: 16rem minmax(0, 1fr) minmax(0, 1fr);
 }
+.latex-platz-teile.mit-baum {
+  grid-template-columns: 14rem minmax(0, 1fr) minmax(0, 1fr);
+}
+.latex-platz-teile.mit-brett.mit-baum {
+  grid-template-columns: 14rem 14rem minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* Overleaf-style project tree & outline on the left. */
+.latex-baum {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-right: 1px solid var(--rule);
+  background: var(--sheet);
+  font-size: var(--t-xs);
+}
+.latex-baum-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+}
+.latex-baum-plus {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+.latex-baum-neu {
+  display: flex;
+  gap: var(--s1);
+}
+.latex-baum-neu input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xs);
+}
+.latex-baum-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.latex-baum-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.latex-baum-ordner,
+.latex-baum-datei {
+  width: 100%;
+  min-height: var(--knopf-h-klein);
+  padding: var(--s-fein) var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.latex-baum-ordner {
+  color: var(--muted);
+  font-weight: 600;
+}
+.latex-baum-datei.eingerueckt {
+  padding-left: var(--s4);
+}
+.latex-baum-ordner:hover,
+.latex-baum-datei:hover {
+  background: var(--faint);
+}
+.latex-baum-datei.aktiv {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.latex-gliederung {
+  margin-top: auto;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.latex-gliederung ul {
+  margin: var(--s1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+.latex-gliederung li.sub {
+  padding-left: var(--s3);
+}
+.latex-editor-hinweis {
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--faint);
+}
+.cm-tex-befehl {
+  color: var(--x1);
+  font-weight: 600;
+}
+.cm-tex-mathe {
+  color: var(--accent);
+}
+.cm-tex-kommentar {
+  color: var(--muted);
+  font-style: italic;
+}
+.latex-fehler li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.latex-fehler-btn {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+.latex-a4-vorschau {
+  height: 100%;
+  overflow: auto;
+  padding: var(--s5);
+  display: flex;
+  justify-content: center;
+  background: var(--faint);
+}
+.latex-a4-seite {
+  width: min(620px, 100%);
+  padding: var(--s6);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
 
 .latex-brett {
   display: block;

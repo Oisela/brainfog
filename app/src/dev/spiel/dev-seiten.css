@@ -2,9 +2,10 @@
 .dev-seite {
   position: absolute;
   inset: 0;
+  z-index: var(--z-schwebend);
   overflow: auto;
   scrollbar-gutter: stable;
-  background: var(--bg);
+  background: var(--paper);
 }
 .ds-seite {
   display: flex;

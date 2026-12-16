@@ -10,6 +10,7 @@ import { Abfrage, BEISPIEL } from "./spiel/Abfragen";
 import { DevSeiten, devSeite } from "./spiel/DevSeiten";
 import { KachelPopup, kachelPopup } from "./spiel/KachelPopup";
 import { matrixPlaetze } from "./spiel/raster";
+import { LatexArbeitsplatz } from "../schreiben/latex/LatexArbeitsplatz";
 import { STANDARD_PFADE } from "./DevPfade";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -165,5 +166,41 @@ describe("6 A→B Workflows, Statusleiste check-off, Matrix-Raster, Pop-up Kache
     expect(latexCss).toMatch(/\.latex-oeffnen\s*\{[^}]*z-index:\s*var\(--z-schwebend\)/s);
     expect(pfadeCss).not.toContain(".dev-denk-huelle");
     expect(pfadeCss).not.toContain(".wf-buehne-schleier");
+  });
+
+  it("renders Overleaf-style LatexArbeitsplatz with multi-file folders, outline and safe non-accidental close", async () => {
+    let aktiv = "main.tex";
+    let geschlossen = false;
+    const dateien = [
+      { pfad: "main.tex", inhalt: "\\section{Einstieg}\nHallo" },
+      { pfad: "kapitel/01-gauss.tex", inhalt: "\\subsection{Ansatz}\n$\\vec E$" },
+    ];
+    await act(async () => {
+      root.render(
+        <LatexArbeitsplatz
+          titel="main.tex"
+          quelle={dateien[0].inhalt}
+          aendern={() => {}}
+          dateien={dateien}
+          aktiveDatei={aktiv}
+          onDateiWaehlen={(p) => (aktiv = p)}
+          vorschau={<div>PDF</div>}
+          status="bereit"
+          von={null}
+          zu={() => (geschlossen = true)}
+        />,
+      );
+    });
+    expect(host.textContent).toContain("kapitel/");
+    expect(host.textContent).toContain("01-gauss.tex");
+    expect(host.textContent).toContain("Einstieg");
+    const kapBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "01-gauss.tex")!;
+    await act(async () => kapBtn.click());
+    expect(aktiv).toBe("kapitel/01-gauss.tex");
+    // Clicking inside the workspace never closes it accidentally.
+    await act(async () => {
+      host.querySelector(".latex-platz")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+    expect(geschlossen).toBe(false);
   });
 });
