@@ -1,4 +1,16 @@
 {
+  "0.8.40": [
+    {
+      "id": "gemini-live-echo-0840",
+      "titel": "Behoben: Gemini Live hört sich nicht mehr selbst",
+      "satz": "Im Gemini-Live-Sprachmodus filtert die App die eigenen Worte des Tutors heraus, sodass Rückkopplung über Lautsprecher keinen falschen Zug startet und das Whiteboard nicht anhält."
+    },
+    {
+      "id": "keine-fuellfloskeln-0840",
+      "titel": "Behoben: Keine „Ja, stimmt“-Floskeln mehr",
+      "satz": "Der Tutor verzichtet am Antwortanfang auf leere Bestätigungsfloskeln und steigt direkt inhaltlich ein."
+    }
+  ],
   "0.8.39": [
     {
       "id": "lektion-fortsetzen-kapitelwahl-0839",

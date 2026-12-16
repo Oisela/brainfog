@@ -23,6 +23,14 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.40 (16. Dezember 2026)
+
+Echo-Schutz im Gemini-Live-Sprachmodus und Tutor-Antworten ohne leere Füllfloskeln (Linux und Windows, `#514`, `#516`).
+
+### Behoben
+- **Gemini Live Echo-Schutz (`#516`):** Im Gemini-Live-Sprachmodus filtert die App jetzt die eigenen Worte des Tutors analog zur Kette heraus, sodass Rückkopplung über Lautsprecher keinen falschen Zug startet und das Whiteboard nicht anhält.
+- **Keine „Ja, stimmt“-Füllfloskeln mehr (`#514`):** Der Tutor verzichtet am Antwortanfang auf leere Bestätigungsfloskeln und steigt direkt inhaltlich ein.
+
 ## v0.8.39 (15. Dezember 2026)
 
 Sauberes Fortsetzen von Lektionen mit Kapitelwahl nach Pausen, einheitliche PDF-Ansicht samt sanftem Touchpad-Pinch-Zoom und erweitertem Lektion-Dialog sowie Korrekturen am „Ansatz sagen“-Knopf und am Applet-Watchdog (Linux und Windows, `#506`, `#507`, `#509`–`#512`).
