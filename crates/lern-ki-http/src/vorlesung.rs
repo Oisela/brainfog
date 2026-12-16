@@ -8,7 +8,6 @@ use lern_core::ki;
 use lern_core::vorlesung::abschnitte::{self, Abschnitt, Auftrag, Kandidat};
 use lern_core::Vault;
 use serde::Serialize;
-use serde_json::json;
 
 use crate::anbieter::{bezahlt, werkzeuge_aus, Anbieter};
 use crate::{Anfrage, TutorFehler};
@@ -27,15 +26,7 @@ pub struct Gegliedert {
 }
 
 pub fn abschnitte_anfrage(auftrag: &Auftrag) -> Anfrage {
-    Anfrage {
-        system: ki::system_text(&auftrag.prompt, &auftrag.kontext),
-        messages: vec![json!({
-            "role": "user",
-            "content": "Teile die Vorlesung jetzt in Abschnitte und gib sie mit dem Werkzeug ab.",
-        })],
-        tools: Some(abschnitte::werkzeug()),
-        tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),
-    }
+    crate::anfrage_aus(&abschnitte_bitte(auftrag))
 }
 
 fn abschnitte_bitte(auftrag: &Auftrag) -> Bitte {

@@ -463,6 +463,34 @@ fn motor_aus_geheimnis(
 
 /// Builds the provider engine for one call on connection `v`, reading its key or OAuth token.
 #[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))]
+pub async fn motor_fuer_daten(
+    daten: &std::path::Path,
+    tutor: &crate::tutor::TutorState,
+    v: &Verbindung,
+    modell: String,
+    aufwand: &str,
+    max_tokens: u32,
+    retry: bool,
+) -> Result<Motor, String> {
+    let geheimnis = match v.art.as_str() {
+        ART_ABO => None,
+        ART_OPENAI_ABO => Some(chatgpt_token(retry).await?),
+        ART_API | ART_OPENAI_API | ART_GOOGLE_API => key(v, retry).await?,
+        _ => None,
+    };
+    motor_aus_geheimnis(
+        v,
+        modell,
+        aufwand,
+        max_tokens,
+        geheimnis,
+        daten,
+        #[cfg(feature = "abo-motor")]
+        &tutor.abo,
+    )
+}
+
+/// Builds the provider engine for one call on connection `v`, reading its key or OAuth token.
 pub async fn motor_fuer(
     app: &tauri::AppHandle,
     tutor: &crate::tutor::TutorState,
@@ -473,21 +501,7 @@ pub async fn motor_fuer(
     retry: bool,
 ) -> Result<Motor, String> {
     let daten = daten_ordner(app)?;
-    let geheimnis = match v.art.as_str() {
-        ART_ABO => None,
-        ART_OPENAI_ABO => Some(chatgpt_token(retry).await?),
-        _ => key(v, retry).await?,
-    };
-    motor_aus_geheimnis(
-        v,
-        modell,
-        aufwand,
-        max_tokens,
-        geheimnis,
-        &daten,
-        #[cfg(feature = "abo-motor")]
-        &tutor.abo,
-    )
+    motor_fuer_daten(&daten, tutor, v, modell, aufwand, max_tokens, retry).await
 }
 
 pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {

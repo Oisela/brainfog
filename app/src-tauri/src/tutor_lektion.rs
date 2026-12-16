@@ -12,14 +12,11 @@ use lern_core::bretter::plan::{
 use lern_core::bretter::vorbereitung::{self, Was};
 use lern_core::gefuehrt::FreiChat;
 use lern_core::gefuehrt::TutorPlanStand;
-use lern_core::verbindungen::{
-    Tutor, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
-};
+use lern_core::verbindungen::Tutor;
 use lern_core::Vault;
 use lern_ki_http::{
-    gliederung_erkennen, messen_feynman_pruefen, messen_fragen_erzeugen, Client, Gemini,
-    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, FREI_OHNE_ANTWORT, GLIEDERUNG_MAX_TOKENS,
-    MESSEN_MAX_TOKENS, OHNE_KEY,
+    gliederung_erkennen, messen_feynman_pruefen, messen_fragen_erzeugen, FREI_OHNE_ANTWORT,
+    GLIEDERUNG_MAX_TOKENS, MESSEN_MAX_TOKENS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -529,80 +526,10 @@ macro_rules! mit_schnell_anbieter {
         } else {
             v.modelle.schnell.clone()
         };
-        match v.art.as_str() {
-            #[cfg(feature = "abo-motor")]
-            ART_ABO => {
-                let $a = crate::abo_motor::AboTransport::neu(
-                    &modell,
-                    "low",
-                    daten,
-                    Arc::clone(&$tutor.abo),
-                );
-                ($body).await.map_err(|e| e.to_string())
-            }
-            #[cfg(not(feature = "abo-motor"))]
-            ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
-            ART_OPENAI_ABO => {
-                let token = verbindungen::chatgpt_token(false).await?;
-                let konfig = OpenAiKonfig {
-                    modell,
-                    max_tokens: $max_tokens,
-                    abo: true,
-                    aufwand: Some("low".into()),
-                    ..OpenAiKonfig::default()
-                };
-                let $a = OpenAi::neu(&token, konfig)
-                    .map_err(|e| e.to_string())?
-                    .mit_verbindung(Some(v.id.clone()));
-                ($body).await.map_err(|e| e.to_string())
-            }
-            ART_OPENAI_API => {
-                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-                let konfig = OpenAiKonfig {
-                    modell,
-                    max_tokens: $max_tokens,
-                    aufwand: Some("low".into()),
-                    ..OpenAiKonfig::default()
-                };
-                let $a = OpenAi::neu(&key, konfig)
-                    .map_err(|e| e.to_string())?
-                    .mit_verbindung(Some(v.id.clone()));
-                drop(key);
-                ($body).await.map_err(|e| e.to_string())
-            }
-            ART_GOOGLE_API => {
-                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-                let konfig = GeminiKonfig {
-                    modell,
-                    max_tokens: $max_tokens,
-                    aufwand: Some("low".into()),
-                    ..GeminiKonfig::default()
-                };
-                let $a = Gemini::neu(&key, konfig)
-                    .map_err(|e| e.to_string())?
-                    .mit_verbindung(Some(v.id.clone()));
-                drop(key);
-                ($body).await.map_err(|e| e.to_string())
-            }
-            ART_API => {
-                let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-                let konfig = Konfig {
-                    modell,
-                    max_tokens: $max_tokens,
-                    aufwand: "low".into(),
-                    ..Konfig::default()
-                };
-                let $a = Client::neu(&key, konfig)
-                    .map_err(|e| e.to_string())?
-                    .mit_verbindung(Some(v.id.clone()));
-                drop(key);
-                ($body).await.map_err(|e| e.to_string())
-            }
-            _ => Err(format!(
-                "„{}“ ist kein Sprachmodell und kann hier nicht genutzt werden.",
-                v.name
-            )),
-        }
+        let $a =
+            verbindungen::motor_fuer_daten(daten, $tutor, &v, modell, "low", $max_tokens, false)
+                .await?;
+        ($body).await.map_err(|e| e.to_string())
     }};
 }
 
