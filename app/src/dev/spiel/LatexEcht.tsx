@@ -9,7 +9,7 @@ import { explorerApi } from "../../explorer/api";
 import { LatexArbeitsplatz, type LatexMarke, LatexQuelle } from "../../schreiben/latex/LatexArbeitsplatz";
 import { PAKET } from "./kachel-arten";
 
-// DEV: LaTeX over the real whiteboard, in two ways to compare (switch 1·2 in the dev strip):
+// DEV: LaTeX over the real whiteboard, in two ways to compare (switch 1·2 on the PDF tile):
 // 1. the workplace zooms out of the board's PDF tile and fills the board, the board's edge stays in
 //    sight; "Zoom ran" takes the whole window;
 // 2. the PDF tile stays a tile: "LaTeX öffnen" unfolds the source on its left, in the board's world.
@@ -33,6 +33,16 @@ export const latexVariante = {
     melde();
   },
 };
+
+/** Lays its own small board (sheet 1 as an A4 PDF tile), waits for the tile and opens LaTeX on it: no other board needed first. */
+export async function legeLatexBrett() {
+  const { leeresBrett, legeRaster, paketDateien, A4 } = await import("./kachel-arten");
+  const { id } = await leeresBrett("LaTeX (Dev)");
+  const datei = await paketDateien();
+  await legeRaster(id, 2, 2, { name: "Übungsblatt 1", farbe: "orange", wer: "ich", spalten: 1, kacheln: [{ el: { id: "", wer: "ich", art: "pdf", ziel: datei("blatt-1.pdf"), seite: 1, x: 0, y: 0, b: 0, h: 0 } as never, ...A4 }] });
+  for (let i = 0; i < 50 && !document.querySelector(".brett .brett-pdf"); i++) await new Promise((r) => setTimeout(r, 100));
+  await oeffneLatexEcht();
+}
 
 /** Opens LaTeX on the open whiteboard in the chosen way. */
 export async function oeffneLatexEcht() {
@@ -104,20 +114,29 @@ export function LatexEcht() {
   useEffect(() => {
     if (l && !projekt) void ladeProjekt().then(setProjekt);
   }, [l, projekt]);
-  // Way 2 offers its button on the board's PDF tile, which comes and goes with the board.
+  // The PDF tile offers "LaTeX öffnen" and the switch 1·2; the tile comes and goes with the board.
   const [, neu] = useState(0);
   useEffect(() => {
-    if (variante !== 2 || l) return;
+    if (l) return;
     const mo = new MutationObserver(() => neu((x) => x + 1));
     mo.observe(document.body, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, [l]);
-  const pdf = variante === 2 && !l ? document.querySelector(".brett .brett-pdf") : null;
+  const pdf = !l ? document.querySelector(".brett .brett-pdf") : null;
   if (pdf)
     return createPortal(
-      <button type="button" className="latex-oeffnen" onPointerDown={(e) => e.stopPropagation()} onClick={() => void oeffneLatexEcht()}>
-        LaTeX öffnen
-      </button>,
+      <span className="latex-oeffnen" onPointerDown={(e) => e.stopPropagation()}>
+        <button type="button" onClick={() => void oeffneLatexEcht()}>
+          LaTeX öffnen
+        </button>
+        <span className="auswahl" role="group" aria-label="Weg: 1 über dem Board, 2 neben der Kachel">
+          {([1, 2] as const).map((n) => (
+            <button key={n} type="button" aria-pressed={variante === n} onClick={() => (latexVariante.setze(n), neu((x) => x + 1))}>
+              {n}
+            </button>
+          ))}
+        </span>
+      </span>,
       pdf,
     );
   if (!l || !projekt) return null;

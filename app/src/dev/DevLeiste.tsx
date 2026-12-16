@@ -8,7 +8,6 @@ import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { DevFixStatus } from "./DevFixStatus";
 import { DevPfade } from "./DevPfade";
 import { DevRekorder } from "./DevRekorder";
-import { rasterSpiel } from "./spiel/raster-stand";
 import "./dev-leiste.css";
 
 const gehe = (ort: string) =>
@@ -80,12 +79,38 @@ export function DevLeiste() {
   return (
     <div className="dev-leiste" role="group" aria-label="Entwickler-Schnellstart" data-feedback-ui="">
       <DevFixStatus />
-      <div className="dev-gruppe">
-        <h4>Schnellstart</h4>
-        <button type="button" className="varianten-knopf" onClick={() => rasterSpiel.oeffne()}>
-          Skizze: Whiteboard-Raster
+      {/* What is current (16. 12.) first and marked; the rest folded away under "Älter". */}
+      <div className="dev-gruppe dev-neu">
+        <h4>NEU 16.12.</h4>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e)))}>
+          ▶ Kachel-Arten
         </button>
-        <button type="button" className="varianten-knopf primaer" onClick={oeffneAdminAb}>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legePruefungBrett()))}>
+          ▶ Probeprüfung
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeLektionBrett()))}>
+          ▶ Lektion (Schritte)
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeUebungBrett()))}>
+          ▶ Übung (Schritte)
+        </button>
+        <SchrittKnopf />
+        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/LatexEcht").then((m) => m.legeLatexBrett()))}>
+          ▶ LaTeX
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("cortex"))}>
+          ▶ Cortex-Übersicht
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
+          ▶ Woche
+        </button>
+        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("gehirn"))}>
+          ▶ Gehirn (neu)
+        </button>
+      </div>
+      <details className="dev-gruppe dev-aelter">
+        <summary>Älter</summary>
+        <button type="button" className="varianten-knopf" onClick={oeffneAdminAb}>
           ★ Admin-A/B-Test
         </button>
         <button
@@ -105,41 +130,6 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => lektionFenster.oeffne({})}>
           ▶ Lektion
         </button>
-        <button
-          type="button"
-          className="varianten-knopf"
-          onClick={() => {
-            gehe("tutor");
-            void legeKachelArtenBrett().catch((e) => console.warn("Kachel-Arten:", e));
-          }}>
-          ▶ Kachel-Arten (echt)
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("cortex"))}>
-          ▶ Cortex-Übersicht
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("woche"))}>
-          ▶ Woche
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => void import("./spiel/DevSeiten").then((m) => m.devSeite.zeige("gehirn"))}>
-          ▶ Gehirn (neu)
-        </button>
-        <button type="button" className="varianten-knopf" title="Zoomt aus der PDF-Kachel des offenen Whiteboards" onClick={() => void import("./spiel/LatexEcht").then((m) => m.oeffneLatexEcht())}>
-          ▶ LaTeX (echt)
-        </button>
-        <LatexWeg />
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legeWiederholenBrett()))}>
-          ▶ Wiederholen (echt)
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legePruefungBrett()))}>
-          ▶ Probeprüfung (echt)
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeLektionBrett()))}>
-          ▶ Lektion (Schritte)
-        </button>
-        <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/lektion-uebung").then((m) => m.legeUebungBrett()))}>
-          ▶ Übung (Schritte)
-        </button>
-        <SchrittKnopf />
         <button type="button" className="varianten-knopf" onClick={() => void oeffneEchtesPdfMitKachel(1)}>
           ▶ PDF &amp; Tafel
         </button>
@@ -164,29 +154,10 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" onClick={() => { window.location.hash = hashFuer("verbindungen"); }}>
           Verbindungen
         </button>
-      </div>
+      </details>
       <DevPfade />
       <DevRekorder />
     </div>
-  );
-}
-
-/** Switch between the two ways LaTeX opens on the whiteboard (LatexEcht): 1 over the board, 2 beside the tile. */
-function LatexWeg() {
-  const [v, setV] = useState<1 | 2>(1);
-  const setze = (n: 1 | 2) => {
-    setV(n);
-    void import("./spiel/LatexEcht").then((m) => m.latexVariante.setze(n));
-  };
-  return (
-    <span className="varianten-knopf" role="group" aria-label="LaTeX-Weg">
-      LaTeX-Weg{" "}
-      {([1, 2] as const).map((n) => (
-        <button key={n} type="button" aria-pressed={v === n} onClick={() => setze(n)}>
-          {n}
-        </button>
-      ))}
-    </span>
   );
 }
 

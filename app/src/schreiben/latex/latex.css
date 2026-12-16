@@ -184,6 +184,9 @@
   position: absolute;
   top: var(--s2);
   left: var(--s2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
 }
 
 /* The head is the handle to push the workplace aside. */
