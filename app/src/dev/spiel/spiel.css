@@ -599,3 +599,121 @@
   cursor: pointer;
   pointer-events: auto;
 }
+
+/* Focused tile pop-up (Einstieg Kurz-Check & Abschluss Gehirn-Update) that stays behind as a tile copy. */
+.spiel-popup {
+  width: min(680px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.spiel-popup-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.spiel-popup-kopf h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.spiel-popup-kopf p {
+  margin: var(--s1) 0 0;
+}
+.spiel-popup-inhalt {
+  display: flex;
+  flex-direction: column;
+}
+.spiel-popup-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.spiel-gehirn-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.spiel-gehirn-zeile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.spiel-gehirn-zeile.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+.spiel-gehirn-zeile.laeuft {
+  border-color: var(--accent);
+}
+.spiel-gehirn-zeile.offen {
+  opacity: 0.55;
+}
+.spiel-gehirn-zeichen {
+  flex: none;
+  padding-top: var(--s-fein);
+  color: var(--ok);
+}
+
+/* 2×2 Feynman tile: multiple guiding questions + live transcript. */
+.abf-feynman {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.abf-feynman-fragen {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.abf-feynman-fragen li[data-aktiv="ja"] .abf-feynman-frage {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.abf-feynman-frage {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.abf-transkript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.abf-transkript-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.abf-transkript-text {
+  margin: 0;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  white-space: pre-wrap;
+  font-size: var(--t-s);
+}

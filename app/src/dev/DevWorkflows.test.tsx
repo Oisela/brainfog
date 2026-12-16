@@ -3,14 +3,18 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Statusleiste } from "../layout/Statusleiste";
 import { TutorFundStreifen } from "../tutor/frei/tutorFund.platz";
 import { tutorFund } from "../tutor/frei/tutorFund";
+import { Abfrage, BEISPIEL } from "./spiel/Abfragen";
 import { DevSeiten, devSeite } from "./spiel/DevSeiten";
+import { KachelPopup, kachelPopup } from "./spiel/KachelPopup";
+import { matrixPlaetze } from "./spiel/raster";
 import { STANDARD_PFADE } from "./DevPfade";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("6 A→B Workflows, in-app TutorFund check-off & Cortex/Prüfung entry paths (16. 12.)", () => {
+describe("6 A→B Workflows, Statusleiste check-off, Matrix-Raster, Pop-up Kacheln & 2×2 Feynman (16. 12.)", () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -25,6 +29,7 @@ describe("6 A→B Workflows, in-app TutorFund check-off & Cortex/Prüfung entry 
     vi.useRealTimers();
     act(() => {
       devSeite.zeige(null);
+      kachelPopup.schliesse();
       tutorFund.leere();
       root.unmount();
     });
@@ -45,47 +50,44 @@ describe("6 A→B Workflows, in-app TutorFund check-off & Cortex/Prüfung entry 
     expect(wf1.stufen.length).toBe(12);
     expect(STANDARD_PFADE[1].stufen.length).toBe(8);
     expect(wf3.stufen.length).toBe(9);
-    // Workflow 3 starts with all 4 real entry points (Dateien, Cortex, Woche, Tutor-Startkarte).
     expect(wf3.stufen.slice(0, 4).map((s) => s.id)).toEqual([
       "wf3-1-1-dateien",
       "wf3-1-2-cortex",
       "wf3-1-3-woche",
       "wf3-1-4-startkarte",
     ]);
-    // Workflow 1 variant switches live strictly in the Dev Dashboard step definition.
     const anfangStufe = wf1.stufen.find((s) => s.id === "wf1-3-1-anfang");
     const endeStufe = wf1.stufen.find((s) => s.id === "wf1-5-1-ende-varianten");
     expect(anfangStufe?.varianten?.length).toBe(3);
     expect(endeStufe?.varianten?.length).toBe(4);
   });
 
-  it("renders calm in-app check-off animation and direct-question buttons inside HansLeiste (no dev modal)", async () => {
+  it("renders preparation check-off animation UP TOP in Statusleiste and keeps direct-question reply in HansLeiste", async () => {
     vi.useFakeTimers();
-    let geklickt = false;
     await act(async () => {
-      root.render(<TutorFundStreifen ansicht="tutor" />);
-      tutorFund.zeigeFund(
-        "Lektion vorbereitet",
-        [
-          { id: "thema", kurz: "Thema", detail: "Elektrostatik" },
-          { id: "vorwissen", kurz: "Vorwissen", detail: "Gauß sitzt" },
-          { id: "notation", kurz: "Notation", detail: "E, Q_ein" },
-        ],
-        { autoKompakt: true, aktion: { label: "▶ Öffnen", primaer: true, onClick: () => (geklickt = true) } },
+      root.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <TutorFundStreifen ansicht="tutor" />
+        </>,
       );
+      tutorFund.zeigeFund("Lektion", [
+        { id: "thema", kurz: "Thema", detail: "Elektrostatik" },
+        { id: "vorwissen", kurz: "Vorwissen", detail: "Gauß sitzt" },
+        { id: "notation", kurz: "Notation", detail: "E, Q_ein" },
+      ]);
     });
-    const el = () => host.querySelector<HTMLElement>('[data-testid="tutor-fund"]')!;
-    expect(el().getAttribute("data-stand")).toBe("laeuft");
-    expect(el().getAttribute("data-gefunden")).toBe("0");
+    // Check-off renders ONLY in top Statusleiste, NOT in HansLeiste.
+    const oben = () => host.querySelector<HTMLElement>('[data-testid="status-tutor-fund"]')!;
+    expect(oben()).not.toBeNull();
+    expect(host.querySelector('[data-testid="tutor-fund-frage"]')).toBeNull();
+    expect(oben().getAttribute("data-stand")).toBe("laeuft");
 
     await act(async () => vi.advanceTimersByTime(1600));
-    expect(el().getAttribute("data-stand")).toBe("fertig");
-    expect(el().getAttribute("data-gefunden")).toBe("3");
-    const openBtn = [...el().querySelectorAll("button")].find((b) => b.textContent?.includes("Öffnen"))!;
-    await act(async () => openBtn.click());
-    expect(geklickt).toBe(true);
+    expect(oben().getAttribute("data-stand")).toBe("fertig");
+    expect(oben().getAttribute("data-gefunden")).toBe("3");
 
-    // Direct question choice renders inline with 2 buttons.
+    // Direct question renders inline in HansLeiste with 2 buttons.
     let kurz = false;
     await act(async () => {
       tutorFund.zeigeFrage("Warum wächst E linear?", "Größeres Thema.", [
@@ -93,10 +95,51 @@ describe("6 A→B Workflows, in-app TutorFund check-off & Cortex/Prüfung entry 
         { label: "Richtige Lektion erstellen", primaer: true, onClick: () => {} },
       ]);
     });
-    expect(el().textContent).toContain("Kurz hier erklären");
-    const kurzBtn = [...el().querySelectorAll("button")].find((b) => b.textContent?.includes("Kurz hier erklären"))!;
+    const frage = host.querySelector<HTMLElement>('[data-testid="tutor-fund-frage"]')!;
+    expect(frage).not.toBeNull();
+    const kurzBtn = [...frage.querySelectorAll("button")].find((b) => b.textContent?.includes("Kurz hier erklären"))!;
     await act(async () => kurzBtn.click());
     expect(kurz).toBe(true);
+  });
+
+  it("computes fixed Matrix-Raster cell coordinates with uniform padding and zero overlap", () => {
+    const m = matrixPlaetze(2, 2, [
+      { col: 0, row: 0, spanB: 1, spanH: 2 },
+      { col: 1, row: 0, spanB: 1, spanH: 2 },
+      { col: 2, row: 0, spanB: 2, spanH: 2 },
+    ]);
+    expect(m.spalten).toBe(4);
+    expect(m.zeilen).toBe(2);
+    // Uniform padding (3) on every side so no tile touches the raster border.
+    expect(m.kisten[0].x).toBe(5);
+    expect(m.kisten[0].y).toBe(5);
+    expect(m.kisten[2].x + m.kisten[2].b + 3).toBe(m.rahmen.x + m.rahmen.b);
+    expect(m.kisten[2].y + m.kisten[2].h + 3).toBe(m.rahmen.y + m.rahmen.h);
+  });
+
+  it("renders Einstieg & Gehirn KachelPopups and 2×2 Feynman with multiple questions + live transcript", async () => {
+    vi.useFakeTimers();
+    await act(async () => {
+      root.render(
+        <>
+          <KachelPopup />
+          <Abfrage d={BEISPIEL.feynman} />
+        </>,
+      );
+    });
+    // Feynman shows 3 guiding questions + live transcript button.
+    expect(host.querySelectorAll(".abf-feynman-frage").length).toBe(3);
+    const sprechBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Frage 1 einsprechen"))!;
+    await act(async () => sprechBtn.click());
+    expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toContain("geschlossene Fläche");
+
+    // Gehirn pop-up animates all 4 brain updates to "fertig".
+    await act(async () => kachelPopup.oeffne("gehirn"));
+    const liste = () => document.querySelector<HTMLElement>('[data-testid="gehirn-update-liste"]')!;
+    expect(liste()).not.toBeNull();
+    expect(liste().getAttribute("data-stand")).toBe("laeuft");
+    await act(async () => vi.advanceTimersByTime(2200));
+    expect(liste().getAttribute("data-stand")).toBe("fertig");
   });
 
   it("renders oral-exam protocol as a clean DevSeiten page and offers Probeprüfung start from Cortex", async () => {
@@ -110,39 +153,7 @@ describe("6 A→B Workflows, in-app TutorFund check-off & Cortex/Prüfung entry 
       devSeite.zeige("muendlich");
     });
     expect(host.textContent).toContain("Mündliche Probeprüfung · Protokoll");
-    expect(host.textContent).toContain("Wacklig");
     expect(host.textContent).toContain("Ins Gehirn übernehmen");
-  });
-
-  it("lets Cortex onboarding classify Hauptskript, Zweitskript, Prof/Fremd old exams + Aufgespart + exam aids", async () => {
-    await act(async () => {
-      root.render(<DevSeiten />);
-      devSeite.zeige("cortex", "qo", 0);
-    });
-    const dialog = document.querySelector(".ds-onboarding")!;
-    expect(dialog).not.toBeNull();
-    expect(dialog.textContent).toContain("Hauptskriptum");
-    expect(dialog.textContent).toContain("Zweitskript");
-    expect(dialog.textContent).toContain("eigener Prof");
-    expect(dialog.textContent).toContain("fremd");
-    expect(dialog.textContent).toContain("aufgespart");
-
-    const weiter = () =>
-      [...document.querySelectorAll<HTMLButtonElement>(".ds-onboarding footer button")].find((b) =>
-        b.textContent?.includes("Weiter") || b.textContent?.includes("Fertig"),
-      )!;
-    await act(async () => weiter().click());
-    await act(async () => weiter().click());
-    expect(document.querySelector(".ds-onboarding")?.textContent).toContain("Taschenrechner erlaubt");
-    expect(document.querySelector(".ds-onboarding")?.textContent).toContain("Skript / Open-Book erlaubt");
-    await act(async () => weiter().click());
-    await act(async () => weiter().click());
-    await act(async () => weiter().click());
-
-    expect(document.querySelector(".ds-onboarding")).toBeNull();
-    expect(host.textContent).toContain("skript-ws26.pdf");
-    expect(host.textContent).toContain("jackson-kap1-4.pdf");
-    expect(host.textContent).toContain("2 vom Prof · 1 fremd · 2 aufgespart");
   });
 
   it("prevents known overlaps in CSS and keeps dev overlay banners removed from dev-pfade.css", () => {

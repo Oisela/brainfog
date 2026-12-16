@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { EINHEIT } from "../../brett/geometrie";
 import { Markdown } from "../../markdown/Markdown";
 import { type AbfrageArt, AbfrageKachel, Mc, type McDaten, Rahmen, type StandardArt, StandardKachel } from "./KachelStandard";
+import { KachelPopup, kachelPopup } from "./KachelPopup";
 import { PruefBlatt, PruefKopf, PruefRand } from "./Pruefung";
 
 // DEV: tile kinds the core does not know yet (flash card, tile standard, exam sheet and margin), played in the
@@ -18,7 +19,7 @@ export type Spiel =
   | { art: "mc"; titel: string; d: McDaten }
   | { art: "abfrage"; was: AbfrageArt }
   /** A tile of the tile standard with free text (the tutor's words, a summary, a guiding question). */
-  | { art: "info"; kind: string; titel: string; text: string; knopf?: string }
+  | { art: "info"; kind: string; titel: string; text: string; knopf?: string; popup?: "einstieg" | "gehirn" }
   /** A calculation step by step over the formula engine. */
   /** The exam's answer sheet and the tutor's margin beside it (Pruefung). */
   | { art: "pruefblatt" }
@@ -97,6 +98,7 @@ export function SpielKacheln() {
         ),
       )}
       {kopf && createPortal(<PruefKopf />, kopf, "pruefkopf")}
+      <KachelPopup />
     </>
   );
 }
@@ -111,7 +113,17 @@ function SpielKachel({ s }: { s: Spiel }) {
   if (s.art === "abfrage") return <AbfrageKachel was={s.was} />;
   if (s.art === "info")
     return (
-      <Rahmen art={s.kind} titel={s.titel} fuss={s.knopf ? <button type="button">{s.knopf}</button> : undefined}>
+      <Rahmen
+        art={s.kind}
+        titel={s.titel}
+        fuss={
+          s.knopf ? (
+            <button type="button" onClick={() => s.popup && kachelPopup.oeffne(s.popup)}>
+              {s.knopf}
+            </button>
+          ) : undefined
+        }
+      >
         <Markdown text={s.text} />
       </Rahmen>
     );

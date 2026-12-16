@@ -33,9 +33,54 @@ export interface Kasten {
   h: number;
 }
 
-const LUECKE = 2;
-// Title sits outside above the frame (Alessio 16. 12.), so the frame hugs its tiles tightly.
-const KOPF = 2;
+const LUECKE = 3;
+// Title sits outside above the frame (Alessio 16. 12.); uniform padding on all 4 sides prevents clipping.
+const KOPF = 3;
+
+/** Standard 1×1 matrix cell size in board units (10 px); tiles span clean multiples (1×1, 2×1, 1×2, 2×2, 2×3). */
+export const MATRIX_ZELLE = { b: 52, h: 38 } as const;
+
+export interface MatrixZelle {
+  col: number;
+  row: number;
+  spanB?: number;
+  spanH?: number;
+}
+
+/**
+ * Computes exact, non-overlapping pixel-grid boxes for a fixed Matrix-Raster (Alessio 16. 12.):
+ * the tutor only picks `(col, row, spanB, spanH)` and never positions tiles manually.
+ */
+export function matrixPlaetze(
+  x: number,
+  y: number,
+  zellen: readonly MatrixZelle[],
+  einheit: { b: number; h: number } = MATRIX_ZELLE,
+  luecke = LUECKE,
+  rand = KOPF,
+) {
+  let maxSpalte = 1;
+  let maxZeile = 1;
+  const kisten: Kasten[] = zellen.map((z) => {
+    const sb = Math.max(1, z.spanB ?? 1);
+    const sh = Math.max(1, z.spanH ?? 1);
+    maxSpalte = Math.max(maxSpalte, z.col + sb);
+    maxZeile = Math.max(maxZeile, z.row + sh);
+    return {
+      x: x + rand + z.col * (einheit.b + luecke),
+      y: y + rand + z.row * (einheit.h + luecke),
+      b: sb * einheit.b + (sb - 1) * luecke,
+      h: sh * einheit.h + (sh - 1) * luecke,
+    };
+  });
+  const rahmen: Kasten = {
+    x,
+    y,
+    b: rand * 2 + maxSpalte * einheit.b + (maxSpalte - 1) * luecke,
+    h: rand * 2 + maxZeile * einheit.h + (maxZeile - 1) * luecke,
+  };
+  return { kisten, rahmen, spalten: maxSpalte, zeilen: maxZeile };
+}
 
 /**
  * Places of a raster with `spalten` columns for these start sizes, in order: each column as wide as its
@@ -82,10 +127,12 @@ export const kastenVon = (el: BrettLiegend, gemessen?: { b: number; h: number })
   return b && h ? { x: el.x, y: el.y, b, h } : null;
 };
 
-// Self-check of the two rules the sketch shows (runs once in DEV, cheap).
+// Self-check of the rules (runs once in DEV, cheap).
 {
   const p = plaetze(0, 0, 2, [{ b: 10, h: 5 }, { b: 20, h: 8 }, { b: 12, h: 4 }]);
-  console.assert(p.zeilen === 2 && p.zellen[1].x === 16 && p.zellen[2].b === 12 && p.rahmen.b === 38, "plaetze", p);
+  console.assert(p.zeilen === 2 && p.zellen[1].x === 18 && p.zellen[2].b === 12 && p.rahmen.b === 41, "plaetze", p);
+  const m = matrixPlaetze(0, 0, [{ col: 0, row: 0, spanB: 2, spanH: 2 }, { col: 2, row: 0, spanB: 1, spanH: 2 }]);
+  console.assert(m.spalten === 3 && m.zeilen === 2 && m.kisten[0].b === 107 && m.kisten[1].x === 113, "matrixPlaetze", m);
   const f = naechsterFreierPlatz([{ x: 0, y: 0, b: 10, h: 10 }], 5, 5, 3, 3);
   console.assert(f.x === 12 || f.y === 12, "naechsterFreierPlatz", f);
 }

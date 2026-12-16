@@ -1,27 +1,53 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { ablauf, type Schritt } from "./ablauf";
-import { A4, type Kachel, leeresBrett, legeRaster, legeRechnung, letzteRasterIds, PAKET, VAULT } from "./kachel-arten";
+import { A4, type Kachel, leeresBrett, legeMatrixRaster, legeRaster, legeRechnung, letzteRasterIds, type MatrixKachel, PAKET, VAULT } from "./kachel-arten";
+import { kachelPopup } from "./KachelPopup";
 import { VOLLKUGEL } from "./KachelStandard";
 import type { AbfrageArt, StandardArt } from "./KachelStandard";
 
-// DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) as real multi-column
-// whiteboard rasters (not a vertical top-to-bottom list!). Each step uncovers the next tile in its
-// raster and returns its ID so BrettFlaeche zooms smoothly onto it and "Zum Tutor" finds it.
+// DEV: a lesson and an exercise on Gauß's law (test package Elektrostatik) laid strictly in fixed
+// Matrix-Rasters (`1×1`, `2×1`, `1×2`, `2×2` cells — zero free-floating single boxes!). Each step
+// uncovers the next tile in its matrix and returns its ID so BrettFlaeche zooms smoothly onto it.
 
 const o = { id: "", wer: "tutor" as const, x: 0, y: 0, b: 0, h: 0 };
 const B = 52;
-const abfrage = (was: AbfrageArt, h = 36): Kachel => ({ spiel: { art: "abfrage", was }, b: B, h });
 const std = (was: StandardArt, h = 36): Kachel => ({ spiel: { art: "standard", was }, b: B, h });
-const info = (kind: string, titel: string, text: string, h = 24, knopf?: string): Kachel => ({ spiel: { art: "info", kind, titel, text, knopf }, b: B, h });
+const info = (kind: string, titel: string, text: string, h = 24, knopf?: string, popup?: "einstieg" | "gehirn"): Kachel => ({
+  spiel: { art: "info", kind, titel, text, knopf, popup },
+  b: B,
+  h,
+});
+
+const mAbfrage = (col: number, row: number, was: AbfrageArt, spanB = 1, spanH = 1): MatrixKachel => ({
+  col,
+  row,
+  spanB,
+  spanH,
+  spiel: { art: "abfrage", was },
+});
+const mInfo = (
+  col: number,
+  row: number,
+  kind: string,
+  titel: string,
+  text: string,
+  opts?: { spanB?: number; spanH?: number; knopf?: string; popup?: "einstieg" | "gehirn" },
+): MatrixKachel => ({
+  col,
+  row,
+  spanB: opts?.spanB ?? 1,
+  spanH: opts?.spanH ?? 1,
+  spiel: { art: "info", kind, titel, text, knopf: opts?.knopf, popup: opts?.popup },
+});
 
 /**
- * Which way the dev lesson goes (Alessio 16. 12.): every typical course can be played, start, middle
- * and end freely combined. Multi-column rasters side by side, uncovering one tile at a time.
+ * Which way the dev lesson goes (Alessio 16. 12.): strict Matrix-Rasters (`1×1`, `1×2`, `2×2`),
+ * Einstieg & Abschluss as focused Pop-ups that stay behind on the whiteboard as clickable copy tiles.
  */
 export const LEKTION_WAHL = {
-  anfang: ["Kurz-Check Vorwissen", "Vorhersage zuerst", "Tafel mit Alltagsbeispiel"],
-  mitte: ["Simulation, dann Rechnung", "Rechnung, dann Simulation", "Deine Zwischenfrage (2a)", "Falsch beantwortet: Frage statt Lösung"],
-  ende: ["Feynman", "Kurz-Check sitzt", "Kurz-Check sitzt nicht", "Gehirn-Abschluss"],
+  anfang: ["Kurz-Check Pop-up → Kachel", "Vorhersage zuerst", "Tafel mit Alltagsbeispiel"],
+  mitte: ["Tafel · Simulation · Rechnung (4×2 Matrix)", "Alle Abfrage-Karten (3×2 Matrix)", "Deine Zwischenfrage (2a)", "Falsch beantwortet: Frage statt Lösung"],
+  ende: ["Feynman (2×2) + Gehirn-Pop-up", "Kurz-Check sitzt", "Kurz-Check sitzt nicht", "Direkt Gehirn-Pop-up"],
 } as const;
 export type LektionWahl = { anfang: number; mitte: number; ende: number };
 export const lektionWahl: LektionWahl = { anfang: 0, mitte: 0, ende: 0 };
@@ -29,216 +55,227 @@ export const lektionWahl: LektionWahl = { anfang: 0, mitte: 0, ende: 0 };
 export async function legeLektionBrett(wahl: LektionWahl = lektionWahl) {
   Object.assign(lektionWahl, wahl);
   const { id } = await leeresBrett("Lektion Gauß (Dev)");
-  const tafelKachel: Kachel = { el: { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend, b: B, h: 66 };
-  const simKachel: Kachel = { el: { ...o, art: "applet", ziel: VAULT.applet } as BrettLiegend, b: B, h: 66 };
-  const tutorZielKachel = info(
-    "Tutor",
-    "Ziel der Lektion",
-    "Heute: warum der Fluss nur von der Ladung **innen** abhängt. Erst Tafel & Simulation nebeneinander im Raster, dann rechnen wir gemeinsam.",
-    48,
-  );
-  const anfangKachel: Kachel[] = [
-    abfrage("kurzcheck", 48),
-    abfrage("vorhersage", 48),
-    info("Tafel", "Luftballon", "Ein geriebener Ballon zieht Haare an, egal wie du ihn drehst. Das Feld hängt nur davon ab, **wie viel Ladung** drin ist. Genau das sagt Gauß.", 48),
-  ];
+  const tafelEl = { ...o, art: "tafel", ziel: VAULT.tafel } as BrettLiegend;
+  const simEl = { ...o, art: "applet", ziel: VAULT.applet } as BrettLiegend;
 
-  // Shared vertical coordinates computed from the real raster heights so nothing ever overlaps.
-  let yHaupt = 2;
-  let yAbschluss = 2;
-  // Width of a 2-column raster (2 * 52 + gap 4 + frame padding 8 = 116) + gap 10 = 126.
-  const X_RECHNUNG = 2 + 2 * B + 22;
-  const X_SEITE = X_RECHNUNG + 62;
+  // Shared matrix coordinates computed strictly from the real outer raster frames so nothing overlaps.
+  let yReihe2 = 2;
+  let yReihe3 = 2;
+  let xRechtsReihe2 = 2;
 
   const w = lektionWahl;
-  const einstiegName = ["Kurz-Check Vorwissen", "Vorhersage zuerst", "Alltagsbeispiel"][w.anfang];
+  const einstiegKopie = (): MatrixKachel =>
+    w.anfang === 0
+      ? mInfo(0, 0, "Einstieg · Kopie", "Kurz-Check (Ergebnis)", `${kachelPopup.ergebnis()}\n\n- **Lücke (Erinnern):** Gauß-Formel\n- **Zuordnen:** $\\varepsilon_0, \\Phi, \\rho$\n- **MC:** Feld innen`, {
+          knopf: "Kurz-Check nochmal öffnen",
+          popup: "einstieg",
+        })
+      : w.anfang === 1
+        ? mAbfrage(0, 0, "vorhersage")
+        : mInfo(0, 0, "Tafel", "Luftballon", "Ein geriebener Ballon zieht Haare an, egal wie du ihn drehst. Das Feld hängt nur davon ab, **wie viel Ladung** drin ist. Genau das sagt Gauß.");
 
-  // Row 1 (2-column raster): A = Start query/hook, B = Tutor goal (side by side!).
+  // Raster 1 (2×1 Matrix): A = Einstieg (Pop-up copy tile), B = Tutor goal.
   const schrittEinstiegA: Schritt = {
-    name: `Einstieg A: ${einstiegName}`,
+    name: "Einstieg A: Kurz-Check (Pop-up → bleibt als 1×1-Kachel)",
     lege: async (_z, ziel) => {
-      yHaupt = await legeRaster(id, 2, 2, {
-        name: "1 · Einstieg",
+      const r1 = await legeMatrixRaster(id, 2, 2, {
+        name: "1 · Einstieg (2×1 Matrix)",
         farbe: "gelb",
         wer: "tutor",
-        spalten: 2,
         aufdecken: true,
         scharfBis: ziel >= 2 ? 2 : 1,
-        kacheln: [anfangKachel[w.anfang], tutorZielKachel],
+        kacheln: [
+          einstiegKopie(),
+          mInfo(1, 0, "Tutor", "Ziel der Lektion", "Heute: warum der Fluss nur von der Ladung **innen** abhängt. Alles liegt fest im Matrix-Raster (1×1, 1×2, 2×2) — kein freies Positionieren."),
+        ],
       });
-      return letzteRasterIds[0];
+      yReihe2 = r1.unten;
+      return r1.ids[0];
     },
   };
   const schrittEinstiegB: Schritt = {
-    name: "Einstieg B: Tutor nennt das Ziel",
-    lege: async () => letzteRasterIds[1],
+    name: "Einstieg B: Ziel rechts im selben Raster",
+    lege: async () => letzteRasterIds[1] ?? letzteRasterIds[0],
   };
 
-  // Row 2 (multi-column raster): A = Tafel, B = Simulation (side by side in one 2-col raster),
-  // and C = Rechnung (engine) directly beside them on the same row!
-  const hauptKacheln = w.mitte === 1 ? [tafelKachel] : [tafelKachel, simKachel];
+  // Raster 2 (4×2 Matrix): Tafel (1×2) + Simulation (1×2) + Rechnung Vollkugel-ABC (2×2) in ONE matrix!
+  let hauptIds: string[] = [];
   const schrittTafel: Schritt = {
-    name: "Hauptteil A: Tafel (Fluss & Gauß)",
-    lege: async (_z, ziel) => {
-      const scharf = w.mitte === 1 ? 1 : ziel >= 4 ? 2 : 1;
-      yAbschluss = await legeRaster(id, 2, yHaupt, {
-        name: "2 · Hauptteil: Vollkugel mit Gauß",
+    name: "Hauptteil A (1×2): Tafel (Fluss & Gauß)",
+    lege: async (zuletzt, ziel) => {
+      const r2 = await legeMatrixRaster(id, 2, yReihe2, {
+        name: "2 · Hauptteil: Vollkugel mit Gauß (4×2 Matrix)",
         farbe: "blau",
         wer: "tutor",
-        spalten: 2,
         aufdecken: true,
-        scharfBis: scharf,
-        kacheln: hauptKacheln,
+        scharfBis: ziel >= 5 ? 3 : ziel >= 4 ? 2 : 1,
+        kacheln: [
+          { col: 0, row: 0, spanB: 1, spanH: 2, el: tafelEl },
+          { col: 1, row: 0, spanB: 1, spanH: 2, el: simEl },
+          { col: 2, row: 0, spanB: 2, spanH: 2, rechnung: { bsp: VOLLKUGEL, spielen: zuletzt && ziel >= 5 } },
+        ],
       });
-      return letzteRasterIds[0];
+      hauptIds = r2.ids;
+      xRechtsReihe2 = r2.rechts;
+      yReihe3 = r2.unten;
+      return hauptIds[0];
     },
   };
   const schrittSim: Schritt = {
-    name: "Hauptteil B: Simulation (E konstant)",
-    lege: async () => letzteRasterIds[1] ?? letzteRasterIds[0],
-  };
-  const schrittSimNachher: Schritt = {
-    name: "Simulation zum Nachprüfen",
-    lege: async () => {
-      const unten = await legeRaster(id, X_SEITE, yHaupt, {
-        name: "2b · Simulation",
-        farbe: "blau",
-        wer: "tutor",
-        spalten: 1,
-        kacheln: [simKachel],
-      });
-      yAbschluss = Math.max(yAbschluss, unten);
-      return letzteRasterIds[0];
-    },
+    name: "Hauptteil B (1×2): Simulation (E konstant)",
+    lege: async () => hauptIds[1] ?? hauptIds[0],
   };
   const schrittRechnung: Schritt = {
-    name: "Hauptteil C: Rechnung Vollkugel (Mathe-Engine)",
-    lege: async (zuletzt) => {
-      const unten = await legeRechnung(id, X_RECHNUNG, yHaupt, VOLLKUGEL, zuletzt);
-      yAbschluss = Math.max(yAbschluss, unten);
-      return letzteRasterIds[0];
-    },
+    name: "Hauptteil C (2×2): Rechnung Vollkugel-ABC in derselben Matrix",
+    lege: async () => hauptIds[2] ?? hauptIds[0],
   };
-  const schrittFrage2a: Schritt = {
-    name: "Zwischenfrage 2a (rechts daneben)",
+
+  // Raster 3 (3×2 Matrix): ALL interactive card/query kinds cleanly side-by-side so Alessio sees every type!
+  const schrittAlleKarten: Schritt = {
+    name: "3 · Alle Abfrage-Karten (3×2 Matrix)",
     lege: async () => {
-      const unten = await legeRaster(id, X_SEITE, yHaupt, {
-        name: "2a · deine Zwischenfrage",
-        farbe: "lila",
-        wer: "ich",
-        spalten: 1,
+      const r3 = await legeMatrixRaster(id, 2, yReihe3, {
+        name: "3 · Alle Abfrage-Arten (3×2 Matrix)",
+        farbe: "gelb",
+        wer: "tutor",
         kacheln: [
-          info("Frage", "du", "Warum hängt der Fluss nicht vom Radius der Gaußfläche ab?", 20),
-          info("Tutor", "Antwort", "Die Fläche wächst mit $r^2$, das Feld fällt mit $1/r^2$: das Produkt bleibt gleich.", 24),
+          mAbfrage(0, 0, "vorhersage"),
+          mAbfrage(1, 0, "luecke"),
+          mAbfrage(2, 0, "fehler"),
+          mAbfrage(0, 1, "reihenfolge"),
+          mAbfrage(1, 1, "einsortieren"),
+          mAbfrage(2, 1, "beschriften"),
         ],
       });
-      yAbschluss = Math.max(yAbschluss, unten);
-      return letzteRasterIds[0];
+      xRechtsReihe2 = Math.max(xRechtsReihe2, r3.rechts);
+      return r3.ids[0];
+    },
+  };
+
+  const schrittFrage2a: Schritt = {
+    name: "Zwischenfrage 2a (rechts daneben als 1×2-Matrix)",
+    lege: async () => {
+      const r = await legeMatrixRaster(id, xRechtsReihe2, yReihe2, {
+        name: "2a · deine Zwischenfrage (1×2 Matrix)",
+        farbe: "lila",
+        wer: "ich",
+        kacheln: [
+          mInfo(0, 0, "Frage", "du", "Warum hängt der Fluss nicht vom Radius der Gaußfläche ab?"),
+          mInfo(0, 1, "Tutor", "Antwort", "Die Fläche wächst mit $r^2$, das Feld fällt mit $1/r^2$: das Produkt bleibt gleich."),
+        ],
+      });
+      return r.ids[0];
     },
   };
   const schrittFalsch: Schritt = {
-    name: "Falsch beantwortet: Gegenfrage statt Lösung",
+    name: "Falsch beantwortet: Gegenfrage (rechts daneben als 1×2-Matrix)",
     lege: async () => {
-      const unten = await legeRaster(id, X_SEITE, yHaupt, {
-        name: "2b · Noch nicht",
+      const r = await legeMatrixRaster(id, xRechtsReihe2, yReihe2, {
+        name: "2b · Noch nicht (1×2 Matrix)",
         farbe: "rot",
         wer: "tutor",
-        spalten: 1,
         kacheln: [
-          abfrage("vorhersage", 44),
-          info("Korrektur", "Frage zurück", "Du hast $1/r^2$ gewählt. Welche Ladung liegt **innerhalb** von $r$, wenn $r < R$? Schau in Zeile 4 der Rechnung.", 24, "Nochmal versuchen"),
+          mAbfrage(0, 0, "vorhersage"),
+          mInfo(0, 1, "Korrektur", "Frage zurück", "Du hast $1/r^2$ gewählt. Welche Ladung liegt **innerhalb** von $r$, wenn $r < R$? Schau in Zeile 4 der Rechnung.", { knopf: "Nochmal versuchen" }),
         ],
       });
-      yAbschluss = Math.max(yAbschluss, unten);
-      return letzteRasterIds[1];
+      return r.ids[1];
     },
   };
 
   const mitte: Schritt[][] = [
-    [schrittTafel, schrittSim, schrittRechnung],
-    [schrittTafel, schrittRechnung, schrittSimNachher],
+    [schrittTafel, schrittSim, schrittRechnung, schrittAlleKarten],
+    [schrittTafel, schrittSim, schrittRechnung, schrittAlleKarten],
     [schrittTafel, schrittSim, schrittRechnung, schrittFrage2a],
     [schrittTafel, schrittSim, schrittRechnung, schrittFalsch],
   ];
 
-  // Row 3 (multi-column rasters): Check + Summary side by side, and Brain summary (2×2 grid) beside/below.
-  const abschlussKachel = info(
-    "Abschluss",
-    "Zusammenfassung",
-    "Der Fluss durch eine geschlossene Fläche ist $Q_{ein}/\\varepsilon_0$. Innen in der Vollkugel wächst $E$ linear mit $r$.",
-    40,
-  );
-  const gehirnRaster: Schritt = {
-    name: "Gehirn-Abschluss",
+  // Raster 4 (3×2 Matrix): Feynman (2×2 with 3 guided questions + live transcript) + Brain-Summary copy tile (1×2)!
+  const gehirnKopieKachel = (): MatrixKachel =>
+    mInfo(
+      2,
+      0,
+      "Abschluss · Gehirn",
+      "Übersicht & Update",
+      "- **Merkblatt:** $\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$\n- **Verstanden:** $E \\propto r$ innen ($r^3 / r^2$)\n- **Neu verknüpft:** Punktladung ↔ Vollkugel\n- **Wiederholung:** morgen & in 3 Tagen",
+      { spanB: 1, spanH: 2, knopf: "Gehirn-Update öffnen", popup: "gehirn" },
+    );
+
+  const schrittFeynmanUndGehirn: Schritt = {
+    name: "4 · Feynman (2×2) + Abschluss & Gehirn-Kopie (1×2)",
     lege: async () => {
-      await legeRaster(id, X_RECHNUNG, yAbschluss, {
-        name: "4 · Was bleibt im Gehirn",
+      const r4 = await legeMatrixRaster(id, xRechtsReihe2, yReihe3, {
+        name: "4 · Prüfen & Gehirn (3×2 Matrix)",
         farbe: "gruen",
         wer: "tutor",
-        spalten: 2,
-        kacheln: [
-          info("Auswendig", "aufs Merkblatt", "$\\oint \\vec E\\cdot\\mathrm d\\vec A = Q_{ein}/\\varepsilon_0$", 22, "Aufs Merkblatt"),
-          info("Verstehen", "nicht auswendig", "Warum $E$ innen linear wächst: Ladung $\\propto r^3$, Fläche $\\propto r^2$. Herleiten können reicht.", 22),
-          info("Neu verknüpft", "im Gehirn", "Gauß → Feld der Vollkugel\n\nKugelfläche → Gaußfläche", 22),
-          info("Wiederholung", "geplant", "Morgen: 1 Karte (Gauß).\n\nIn 3 Tagen: Vollkugel nachrechnen.", 22),
-        ],
+        kacheln: [mAbfrage(0, 0, "feynman", 2, 2), gehirnKopieKachel()],
       });
-      return letzteRasterIds[0];
+      return r4.ids[0];
     },
   };
+
+  const schrittGehirnPopup: Schritt = {
+    name: "Gehirn-Abschluss (Pop-up mit Live-Update → bleibt als Kachel)",
+    lege: async (zuletzt) => {
+      if (zuletzt) kachelPopup.oeffne("gehirn");
+      return letzteRasterIds.at(-1);
+    },
+  };
+
   const ende: Schritt[][] = [
+    [schrittFeynmanUndGehirn, schrittGehirnPopup],
     [
       {
-        name: "Prüfen: Feynman + Zusammenfassung",
+        name: "4 · Kurz-Check (sitzt) + Gehirn-Kopie",
         lege: async () => {
-          await legeRaster(id, 2, yAbschluss, {
-            name: "3 · In eigenen Worten",
-            farbe: "gelb",
+          const r4 = await legeMatrixRaster(id, xRechtsReihe2, yReihe3, {
+            name: "4 · Kurz-Check & Gehirn (3×2 Matrix)",
+            farbe: "gruen",
             wer: "tutor",
-            spalten: 2,
-            kacheln: [abfrage("feynman", 40), abschlussKachel],
+            kacheln: [mAbfrage(0, 0, "kurzcheck", 2, 2), gehirnKopieKachel()],
           });
-          return letzteRasterIds[0];
+          return r4.ids[0];
         },
       },
-      gehirnRaster,
+      schrittGehirnPopup,
     ],
     [
       {
-        name: "Prüfen: Kurz-Check sitzt",
+        name: "4 · Sitzt nicht → kleinere Schritte",
         lege: async () => {
-          await legeRaster(id, 2, yAbschluss, {
-            name: "3 · Kurz-Check (sitzt)",
-            farbe: "gelb",
-            wer: "tutor",
-            spalten: 2,
-            kacheln: [abfrage("kurzcheck", 48), abschlussKachel],
-          });
-          return letzteRasterIds[0];
-        },
-      },
-      gehirnRaster,
-    ],
-    [
-      {
-        name: "Prüfen: Kurz-Check sitzt nicht → kleiner",
-        lege: async () => {
-          await legeRaster(id, 2, yAbschluss, {
-            name: "3 · Kleinere Schritte",
+          const r4 = await legeMatrixRaster(id, xRechtsReihe2, yReihe3, {
+            name: "4 · Kleinere Schritte (3×2 Matrix)",
             farbe: "orange",
             wer: "tutor",
-            spalten: 2,
             kacheln: [
-              info("Tutor", "kleinere Schritte", "Das sitzt noch nicht. Wir gehen die Rechnung in kleinen Schritten durch: erst nur die Gaußfläche.", 40),
-              abfrage("reihenfolge", 40),
+              mInfo(0, 0, "Tutor", "kleinere Schritte", "Das sitzt noch nicht. Wir gehen die Rechnung Schritt für Schritt durch.", { spanB: 1, spanH: 2 }),
+              mAbfrage(1, 0, "reihenfolge", 1, 2),
+              gehirnKopieKachel(),
             ],
           });
-          return letzteRasterIds[1];
+          return r4.ids[1];
         },
       },
-      gehirnRaster,
+      schrittGehirnPopup,
     ],
-    [gehirnRaster],
+    [
+      {
+        name: "4 · Direkt Abschluss & Gehirn-Kopie",
+        lege: async () => {
+          const r4 = await legeMatrixRaster(id, xRechtsReihe2, yReihe3, {
+            name: "4 · Abschluss & Gehirn (2×2 Matrix)",
+            farbe: "gruen",
+            wer: "tutor",
+            kacheln: [
+              mInfo(0, 0, "Abschluss", "Zusammenfassung", "Der Fluss durch eine geschlossene Fläche ist $Q_{ein}/\\varepsilon_0$. Innen in der Vollkugel wächst $E$ linear mit $r$.", { spanB: 1, spanH: 2 }),
+              { ...gehirnKopieKachel(), col: 1 },
+            ],
+          });
+          return r4.ids[1];
+        },
+      },
+      schrittGehirnPopup,
+    ],
   ];
 
   const schritte = [schrittEinstiegA, schrittEinstiegB, ...mitte[w.mitte], ...ende[w.ende]];

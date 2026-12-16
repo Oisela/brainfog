@@ -16,7 +16,7 @@ export type AbfrageDaten =
   | { art: "einsortieren"; titel: string; gruppen: string[]; dinge: [text: string, gruppe: number][]; warum: string }
   | { art: "fehler"; titel: string; zeilen: string[]; falsch: number; richtig: string; warum: string }
   | { art: "vorhersage"; titel: string; frage: string; optionen: string[]; richtig: number; ergebnis: string; warum: string }
-  | { art: "feynman"; titel: string; thema: string; kernpunkte: string[] }
+  | { art: "feynman"; titel: string; thema: string; fragen?: string[]; kernpunkte: string[] }
   | { art: "kurzcheck"; titel: string; fragen: Exclude<AbfrageDaten, { art: "kurzcheck" }>[] };
 
 const NAME: Record<AbfrageDaten["art"], string> = {
@@ -338,31 +338,89 @@ function Vorhersage({ d }: { d: Extract<AbfrageDaten, { art: "vorhersage" }> }) 
   );
 }
 
+const FEYNMAN_DEMO_SAETZE = [
+  "Der Fluss zählt alle Feldlinien durch eine geschlossene Fläche und hängt nur von der Ladung innen ab.",
+  "In der Vollkugel wächst die Ladung innen mit dem Volumen, also mit r hoch 3, geteilt durch Epsilon null.",
+  "Da die Kugelfläche mit r Quadrat wächst, kürzt sich r Quadrat weg — innen wächst E also linear mit r.",
+];
+
+/**
+ * 2×2 Feynman tile (Alessio 16. 12.): multiple guiding questions from the tutor + live speech
+ * transcript showing what he said and which key ideas are already covered.
+ */
 function Feynman({ d }: { d: Extract<AbfrageDaten, { art: "feynman" }> }) {
   const [text, setText] = useState("");
-  // shortcut: a point counts as said when one of its words is in the text; the tutor judges for real.
+  const [spricht, setSpricht] = useState(false);
+  const [aktFrage, setAktFrage] = useState(0);
+  const fragen = d.fragen ?? [
+    `Erklär ${d.thema} in eigenen Worten.`,
+    "Was steckt in der eingeschlossenen Ladung innen?",
+    "Was bedeutet das fürs Ergebnis?",
+  ];
+  // shortcut: a point counts as said when one of its words is in the transcript; the real tutor judges semantically.
   const drin = d.kernpunkte.map((k) => k.toLowerCase().split(/\W+/).some((w) => w.length > 4 && text.toLowerCase().includes(w)));
+
+  const starteSprechen = () => {
+    if (spricht) {
+      setSpricht(false);
+      return;
+    }
+    setSpricht(true);
+    const satz = FEYNMAN_DEMO_SAETZE[aktFrage] ?? FEYNMAN_DEMO_SAETZE[0];
+    setText((alt) => (alt.trim() ? `${alt.trim()}\n${satz}` : satz));
+    setAktFrage((f) => Math.min(fragen.length - 1, f + 1));
+    window.setTimeout(() => setSpricht(false), 900);
+  };
+
   return (
-    <Schale d={d} bereit={text.trim().length > 10} knopf="Fertig" pruefe={() => zaehle(drin, "Das sind die Kernpunkte; was fehlt, kommt beim nächsten Mal zuerst.", "")}>
-      {(gezeigt) =>
-        gezeigt ? (
+    <Schale
+      d={d}
+      bereit={text.trim().length > 10}
+      knopf="Fertig"
+      pruefe={() => zaehle(drin, "Das sind die Kernpunkte; was fehlt, kommt beim nächsten Mal zuerst.", "")}
+    >
+      {(gezeigt) => (
+        <div className="abf-feynman">
+          <ol className="abf-feynman-fragen">
+            {fragen.map((f, i) => (
+              <li key={f} data-aktiv={i === aktFrage && !gezeigt ? "ja" : undefined}>
+                <button type="button" className="abf-feynman-frage" onClick={() => setAktFrage(i)}>
+                  <span>{i + 1}.</span> <Markdown text={f} />
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="abf-transkript">
+            <div className="abf-transkript-kopf">
+              <span className="gedaempft klein">Dein Transkript {spricht ? "· hört zu …" : ""}</span>
+              {!gezeigt && (
+                <button type="button" className="abf-mikro" aria-pressed={spricht} onClick={starteSprechen}>
+                  <SymbolBild name="mikrofon" /> {spricht ? "Hört zu …" : `Frage ${aktFrage + 1} einsprechen`}
+                </button>
+              )}
+            </div>
+            {gezeigt ? (
+              <p className="abf-transkript-text">{text}</p>
+            ) : (
+              <textarea
+                className="std-eingabe"
+                rows={4}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Sprich auf die Fragen oben — dein Transkript erscheint hier live …"
+                onPointerDown={(e) => e.stopPropagation()}
+              />
+            )}
+          </div>
           <ul className="liste-schlicht abf-kern">
             {d.kernpunkte.map((k, i) => (
-              <li key={k} data-ok={drin[i]}>
-                {drin[i] ? "✓" : "✗ fehlt:"} <Markdown text={k} />
+              <li key={k} data-ok={drin[i] || undefined}>
+                {drin[i] ? "✓" : gezeigt ? "✗ fehlt:" : "○"} <Markdown text={k} />
               </li>
             ))}
           </ul>
-        ) : (
-          <>
-            <Markdown text={`Erklär **${d.thema}** in eigenen Worten, als würdest du es einem Freund erzählen.`} />
-            <textarea className="std-eingabe" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Sprich oder tipp …" onPointerDown={(e) => e.stopPropagation()} />
-            <button type="button" className="abf-mikro" title="Sprechen">
-              <SymbolBild name="mikrofon" /> Sprechen
-            </button>
-          </>
-        )
-      }
+        </div>
+      )}
     </Schale>
   );
 }
@@ -424,6 +482,16 @@ export const BEISPIEL: Record<AbfrageDaten["art"], AbfrageDaten> = {
   einsortieren: { art: "einsortieren", titel: "Skalar oder Vektor", gruppen: ["Skalar", "Vektor"], dinge: [["$\\vec E$", 1], ["$\\varphi$", 0], ["$Q$", 0], ["$\\vec F$", 1]], warum: "Mit Pfeil: Richtung und Betrag. Ohne: nur eine Zahl." },
   fehler: { art: "fehler", titel: "Kondensator", zeilen: ["C = \\varepsilon_0 A/d", "Q = C/U", "W = \\tfrac12 C U^2"], falsch: 1, richtig: "Q = C\\,U", warum: "Die Kapazität sagt, wie viel Ladung je Volt Platz hat." },
   vorhersage: { art: "vorhersage", titel: "Doppelte Ladung", frage: "Was passiert mit $E$ in 1 m Abstand, wenn du $Q$ verdoppelst?", optionen: ["gleich", "2-mal so groß", "4-mal so groß"], richtig: 1, ergebnis: "**2-mal** so groß.", warum: "$E$ wächst linear mit $Q$; quadratisch geht nur der Abstand ein." },
-  feynman: { art: "feynman", titel: "Gaußsches Gesetz", thema: "das Gaußsche Gesetz", kernpunkte: ["Fluss durch eine geschlossene Fläche", "hängt nur von der Ladung innen ab", "geteilt durch $\\varepsilon_0$ (Feldkonstante)"] },
+  feynman: {
+    art: "feynman",
+    titel: "Gaußsches Gesetz (2×2)",
+    thema: "das Gaußsche Gesetz",
+    fragen: [
+      "Was zählt der elektrische Fluss durch eine geschlossene Fläche?",
+      "Warum wächst die eingeschlossene Ladung $Q_{ein}$ innen in der Vollkugel mit $r^3$?",
+      "Warum bleibt am Ende genau $E \\propto r$ übrig?",
+    ],
+    kernpunkte: ["Fluss durch eine geschlossene Fläche", "hängt nur von der Ladung innen ab ($r^3$)", "geteilt durch $\\varepsilon_0$ und Kugelfläche $r^2$ → linear"],
+  },
   kurzcheck: { art: "kurzcheck", titel: "Abschnitt Gauß", fragen: [LUECKE as Exclude<AbfrageDaten, { art: "kurzcheck" }>, ZUORDNEN as Exclude<AbfrageDaten, { art: "kurzcheck" }>, MC_FRAGE as Exclude<AbfrageDaten, { art: "kurzcheck" }>] },
 };

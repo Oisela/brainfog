@@ -5,7 +5,7 @@ import type { Farbe } from "../../../../typen/Farbe";
 import { neueId, protokolliere, tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { explorerApi } from "../../explorer/api";
-import { plaetze } from "./raster";
+import { matrixPlaetze, type MatrixZelle, plaetze } from "./raster";
 import { type AbfrageArt, PUNKTLADUNG, type StandardArt } from "./KachelStandard";
 import { aufdecken, type Spiel, spielKacheln } from "./SpielKacheln";
 
@@ -36,7 +36,7 @@ const UEBUNG: [BrettLiegend["art"], number, number][] = [
 const HOEHER: Partial<Record<string, number>> = { applet: 66, lektion: 46, formel: 8, rechnung: 22, text: 8 };
 
 /** Tight gap between places (title sits outside above the raster frame). */
-const LUECKE = 2;
+const LUECKE = 3;
 
 const OHNE_GROESSE = new Set(["formel", "rechnung", "text"]);
 
@@ -174,6 +174,94 @@ function spieleRechnung(brett: string, block: string, rechnung: string, zeilen: 
  */
 /** Tile IDs laid by the most recent `legeRaster` / `legeRechnung` call, so step runners can focus any tile. */
 export let letzteRasterIds: string[] = [];
+
+/** A tile for a fixed Matrix-Raster cell (`1×1`, `2×1`, `1×2`, `2×2`, `2×3`): tutor never computes x/y. */
+export type MatrixKachel = MatrixZelle & {
+  el?: BrettLiegend;
+  spiel?: Spiel;
+  /** Embeds a real worked calculation (engine + side formulas + block player) directly inside this matrix cell! */
+  rechnung?: { bsp: Beispiel; spielen?: boolean };
+  titel?: string;
+};
+
+/**
+ * Lays one fixed Matrix-Raster at `(x, y)` where every tile occupies exact integer multiples of the
+ * base cell (`1×1`, `2×1`, `1×2`, `2×2`, `2×3`). Returns `{ rechts, unten }` so neighboring rasters
+ * can be placed side-by-side or cleanly below with zero overlap.
+ */
+export async function legeMatrixRaster(
+  id: string,
+  x: number,
+  y: number,
+  r: { name: string; farbe: Farbe; wer: "tutor" | "ich"; kacheln: MatrixKachel[]; aufdecken?: boolean; scharfBis?: number },
+): Promise<{ rechts: number; unten: number; ids: string[] }> {
+  const api = tauriBrettApi;
+  const m = matrixPlaetze(x, y, r.kacheln);
+  const wem = r.wer === "tutor" ? "Tutor" : "du";
+  await api.anhaengen(id, {
+    art: "brett_lege",
+    wer: r.wer,
+    element: { art: "gruppe", id: neueId(), farbe: r.farbe, titel: `${r.name} · ${wem}`, ...m.rahmen },
+  });
+  const scharfBis = r.scharfBis ?? r.kacheln.length;
+  const marke = (elId: string, i: number) =>
+    r.kacheln.length > 1 && aufdecken.setze(elId, String.fromCharCode(65 + i), !!r.aufdecken && i >= scharfBis);
+  const gelegt: string[] = [];
+
+  for (const [i, k] of r.kacheln.entries()) {
+    const z = m.kisten[i];
+    if (k.rechnung) {
+      const { bsp, spielen = true } = k.rechnung;
+      const neben = (bsp.neben ?? []).map((n) => ({ ...n, id: neueId() }));
+      const zeilen = bsp.zeilen(neben.map((n) => n.id)).map((zz, idx) => ({ herkunft: idx === 0 ? SKRIPT_GAUSS : ("hergeleitet" as const), ...zz }));
+      const rechnungId = neueId();
+      const oben = neben.length ? 12 : 0;
+      // Place the side formulas and real engine tile neatly inside the exact matrix cell (no floating separate group!).
+      for (const [ni, n] of neben.entries()) {
+        await api.anhaengen(id, {
+          art: "brett_lege",
+          wer: r.wer,
+          element: { art: "formel", id: n.id, x: z.x + 2 + ni * 28, y: z.y + 1, formel: n.formel, herkunft: n.herkunft } as BrettLiegend,
+        });
+      }
+      await api.anhaengen(id, {
+        art: "brett_lege",
+        wer: r.wer,
+        element: { art: "rechnung", id: rechnungId, x: z.x + 2, y: z.y + 2 + oben, titel: bsp.titel, zeilen } as BrettLiegend,
+      });
+      const sim = bsp.simulation && (await api.lesen(id)).elemente.find((e) => e.art === "applet")?.id;
+      const block = neueId();
+      await spieleRechnung(id, block, rechnungId, zeilen, bsp, neben, sim);
+      if (!spielen) await protokolliere({ art: "wb_weiter", brett: id, block });
+      marke(rechnungId, i);
+      gelegt.push(rechnungId);
+      continue;
+    }
+    if (k.spiel) {
+      const platz = neueId();
+      await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element: { art: "kasten", id: platz, titel: k.titel ?? "", x: z.x, y: z.y, b: z.b, h: z.h } });
+      spielKacheln.setze(platz, k.spiel);
+      marke(platz, i);
+      gelegt.push(platz);
+    }
+    if (!k.el) continue;
+    const { schritt: _s, wer: _w, ...rein } = k.el;
+    if (OHNE_GROESSE.has(k.el.art)) delete (rein as { h?: number }).h;
+    if (k.el.art === "rechnung") delete (rein as { b?: number }).b;
+    const element = {
+      ...rein,
+      id: rein.id || neueId(),
+      x: z.x,
+      y: z.y,
+      ...(k.el.art === "rechnung" ? {} : OHNE_GROESSE.has(k.el.art) ? { b: z.b } : { b: z.b, h: z.h }),
+    };
+    await api.anhaengen(id, { art: "brett_lege", wer: r.wer, element }).catch((e) => kaputt.push(`${k.el!.art}: ${String(e)}`));
+    marke(element.id, i);
+    gelegt.push(element.id);
+  }
+  letzteRasterIds = gelegt;
+  return { rechts: m.rahmen.x + m.rahmen.b + 8, unten: m.rahmen.y + m.rahmen.h + 10, ids: gelegt };
+}
 
 export async function legeRaster(
   id: string,

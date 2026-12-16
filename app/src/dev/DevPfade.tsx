@@ -10,6 +10,7 @@ import { devSeite } from "./spiel/DevSeiten";
 import { leeresBrett, legeRaster } from "./spiel/kachel-arten";
 import { latexVariante, legeLatexBrett, oeffneLatexEcht } from "./spiel/LatexEcht";
 import { legeLektionBrett, legeUebungBrett, lektionWahl } from "./spiel/lektion-uebung";
+import { kachelPopup } from "./spiel/KachelPopup";
 import { legePruefungBrett } from "./spiel/wiederholen-pruefung";
 import "./dev-pfade.css";
 
@@ -142,6 +143,7 @@ const PDF_LERNEN_FUND: readonly FundPunkt[] = [
 /** Ensures the dev lesson board is actually the active open board and jumps to step `n`. */
 async function lektionSchritt(n: number, wahl?: { anfang?: number; mitte?: number; ende?: number }) {
   lektionFenster.leere();
+  kachelPopup.schliesse();
   geheZuOrt("Tutor");
   pdfLeiste.schliesse();
   const neu = { ...lektionWahl, ...wahl };
@@ -397,9 +399,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         phase: "Phase 1 · A: Alle Einstiege",
         titel: "1.3 Einstieg C: Einfach am Tutor fragen (2 Knöpfe direkt in der Tutor-Leiste)",
         beschreibung: "Kein blockierendes Fenster: Der Tutor antwortet direkt unten in der Tutor-Leiste mit zwei echten Knöpfen — kurz auf dem Whiteboard erklären (2 Kacheln) ODER richtige Lektion erstellen.",
-        zielSelektor: "[data-testid='tutor-fund']",
+        zielSelektor: "[data-testid='tutor-fund-frage']",
         ausfuehren: () => {
           lektionFenster.leere();
+          kachelPopup.schliesse();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
           tutorFund.zeigeFrage(
@@ -410,11 +413,10 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
               {
                 label: "Richtige Lektion erstellen",
                 primaer: true,
-                onClick: () =>
-                  tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, {
-                    autoKompakt: false,
-                    aktion: { label: "▶ Auf Whiteboard öffnen", primaer: true, onClick: () => void lektionSchritt(1) },
-                  }),
+                onClick: () => {
+                  tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, { autoKompakt: true });
+                  void lektionSchritt(1).then(() => kachelPopup.oeffne("einstieg"));
+                },
               },
             ],
           );
@@ -422,30 +424,31 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-2-1-fund",
-        phase: "Phase 2 · Tutor prüft Paket (live abgehakt in der Tutor-Leiste)",
-        titel: "2.1 Check-off-Animation in der Tutor-Leiste (gefunden: Thema, Vorwissen, Wiederholungen, Notation)",
-        beschreibung: "Unten in der Tutor-Leiste haken sich die 4 Prüfpunkte der Reihe nach grün ab und klappen danach ruhig in eine kompakte Chip-Zeile ein (mit „Details ▾“ & „↻“ — direkt durch /auto-test prüfbar).",
-        zielSelektor: "[data-testid='tutor-fund']",
+        phase: "Phase 2 · Statusbar oben + Einstieg-Pop-up (= Kachel)",
+        titel: "2.1 Statusbar oben hakt live ab + Einstiegs-Kurz-Check als Pop-up",
+        beschreibung: "Oben in der Statusbar haken sich Thema, Vorwissen, Wiederholungen & Notation ab, während das Einstiegs-Pop-up (Lücke/Erinnern · Zuordnen · MC) öffnet. Danach bleibt es als 1×1-Kachel-Kopie auf dem Whiteboard.",
+        zielSelektor: "[data-testid='status-tutor-fund']",
         ausfuehren: () => {
           lektionFenster.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          tutorFund.zeigeFund("Lektion vorbereitet", LEKTION_FUND, {
+          tutorFund.zeigeFund("Lektion", LEKTION_FUND, {
             autoKompakt: false,
-            aktion: { label: "▶ Lektion auf Whiteboard öffnen", primaer: true, onClick: () => void lektionSchritt(1) },
+            aktion: { label: "▶ Zum Whiteboard", primaer: true, onClick: () => kachelPopup.schliesse() },
           });
+          void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }).then(() => kachelPopup.oeffne("einstieg"));
         },
       },
       {
         id: "wf1-3-1-anfang",
-        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten, Titel außen)",
-        titel: "3.1 Raster 1A: Kurz-Check (Lücke als Flashcard + Auto-Weiter)",
-        beschreibung: "Titel sitzt außen über dem engen Rahmen. Lücke direkt aufdeckbar; „Fertig“ im Kurz-Check springt automatisch weiter zu Kachel B!",
+        phase: "Phase 3 · Matrix-Raster 1 (2×1): Kopie-Kachel & Ziel",
+        titel: "3.1 Raster 1A: Kurz-Check bleibt als 1×1-Kachel-Kopie (Klick öffnet Pop-up wieder)",
+        beschreibung: "Festes Matrix-Raster mit 1×1-Grundgrößen und sauberem Innenrand (nichts stößt an den Rahmen). Klick auf „Kurz-Check nochmal öffnen“ holt das Pop-up jederzeit zurück.",
         zielSelektor: ".brett",
         varianten: [
-          { label: "Anfang 1: Kurz-Check", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
-          { label: "Anfang 2: Vorhersage", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
-          { label: "Anfang 3: Alltagsbeispiel", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
+          { label: "Einstieg 1: Kurz-Check-Kopie", aktiv: true, onClick: () => void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Einstieg 2: Vorhersage", onClick: () => void lektionSchritt(1, { anfang: 1, mitte: 0, ende: 0 }) },
+          { label: "Einstieg 3: Alltagsbeispiel", onClick: () => void lektionSchritt(1, { anfang: 2, mitte: 0, ende: 0 }) },
         ],
         ausfuehren: () => {
           tutorFund.zeigeFund("Lektion bereit", LEKTION_FUND, { autoKompakt: true });
@@ -454,9 +457,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-3-2-ziel",
-        phase: "Phase 3 · Raster 1: Einstieg (2 Spalten, Titel außen)",
-        titel: "3.2 Raster 1B: Ziel rechts neben dem Kurz-Check (Kamera zoomt mit)",
-        beschreibung: "Kachel B deckt sich rechts auf; die Kamera gleitet hin und „Zum Schritt Z“ oben findet sie immer wieder.",
+        phase: "Phase 3 · Matrix-Raster 1 (2×1): Kopie-Kachel & Ziel",
+        titel: "3.2 Raster 1B: Ziel rechts im selben Matrix-Raster",
+        beschreibung: "Kachel B (1×1) deckt sich rechts auf; Kamera fährt hin.",
         zielSelektor: ".brett",
         ausfuehren: () => {
           void lektionSchritt(2, { anfang: 0, mitte: 0, ende: 0 });
@@ -464,9 +467,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-1-tafel",
-        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.1 Raster 2A: Tafel (Fluss & Gauß) — Simulation rechts noch verschwommen",
-        beschreibung: "Tafel links aufgedeckt, Simulation rechts wartet noch verschwommen.",
+        phase: "Phase 4 · Matrix-Raster 2 (4×2): Tafel · Simulation · Rechnung in EINER Matrix",
+        titel: "4.1 Raster 2A (1×2): Tafel (Fluss & Gauß)",
+        beschreibung: "Tafel (1×2), Simulation (1×2) und Rechnung (2×2) liegen alle fest in EINER 4×2-Matrix — kein freistehendes Einzel-Ding mehr!",
         zielSelektor: ".brett",
         ausfuehren: () => {
           void lektionSchritt(3, { anfang: 0, mitte: 0, ende: 0 });
@@ -474,9 +477,9 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-2-simulation",
-        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.2 Raster 2B: Simulation rechts neben der Tafel",
-        beschreibung: "Kamera fährt waagerecht zur Simulation (mit „Zurück auf Anfang“).",
+        phase: "Phase 4 · Matrix-Raster 2 (4×2): Tafel · Simulation · Rechnung in EINER Matrix",
+        titel: "4.2 Raster 2B (1×2): Simulation rechts neben der Tafel",
+        beschreibung: "Simulation mit „Zurück auf Anfang“ deckt sich auf Spalte 2 derselben Matrix auf.",
         zielSelektor: ".brett",
         ausfuehren: () => {
           void lektionSchritt(4, { anfang: 0, mitte: 0, ende: 0 });
@@ -484,52 +487,53 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-4-3-rechnung",
-        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.3 Spalte C: Rechnung Vollkugel-ABC (echte Engine + Geist-Zeiger)",
-        beschreibung: "Rechts auf derselben Höhe: Gleichzeichen untereinander, Nebenformeln oben, Geist-Zeiger zieht beim Einsetzen rein.",
+        phase: "Phase 4 · Matrix-Raster 2 (4×2): Tafel · Simulation · Rechnung in EINER Matrix",
+        titel: "4.3 Raster 2C (2×2): Rechnung Vollkugel-ABC (echte Engine direkt in der Matrix)",
+        beschreibung: "Keine lose Einzel-Box mehr: Nebenformeln + echte Mathe-Engine + Geist-Zeiger sitzen direkt in der 2×2-Matrix-Zelle neben der Simulation.",
         zielSelektor: ".brett-rechnung",
         ausfuehren: () => {
           void lektionSchritt(5, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "wf1-4-4-varianten",
-        phase: "Phase 4 · Raster 2: Hauptteil (nebeneinander A → B → C)",
-        titel: "4.4 Seiten-Abzweig rechts: Zwischenfrage (2a) oder Falsch-Gegenfrage",
-        beschreibung: "Schalte hier im Dev-Dashboard zwischen deiner Zwischenfrage (2a) und „Falsch geantwortet → Gegenfrage“ um.",
+        id: "wf1-4-4-karten",
+        phase: "Phase 5 · Matrix-Raster 3 (3×2): Alle Abfrage-Karten & Abzweige",
+        titel: "5.1 Raster 3 (3×2): Alle Abfrage-Karten zum Durchklicken (oder Seiten-Abzweig)",
+        beschreibung: "Alle 6 Karten-Arten (Vorhersage, Lücke/Erinnern, Fehler finden, Reihenfolge, Einsortieren, Beschriften) als saubere 3×2-Matrix — oder rechts daneben Zwischenfrage / Falsch-Abzweig.",
         zielSelektor: ".brett",
         varianten: [
-          { label: "Zwischenfrage (2a)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
+          { label: "Alle 6 Abfrage-Karten (3×2)", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Zwischenfrage (2a)", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 }) },
           { label: "Falsch → Gegenfrage", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 3, ende: 0 }) },
-        ],
-        ausfuehren: () => {
-          void lektionSchritt(6, { anfang: 0, mitte: 2, ende: 0 });
-        },
-      },
-      {
-        id: "wf1-5-1-ende-varianten",
-        phase: "Phase 5 · Raster 3 & 4: Enden & Gehirn (B)",
-        titel: "5.1 Raster 3: Alle 4 Enden durchspielen (Umschalter hier rechts)",
-        beschreibung: "Teste alle 4 Enden direkt über die Knöpfe hier im Dashboard — nichts schwebt über dem Board.",
-        zielSelektor: ".brett",
-        varianten: [
-          { label: "Ende 1: Feynman", aktiv: true, onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 }) },
-          { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 1 }) },
-          { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 2 }) },
-          { label: "Ende 4: Direkt Gehirn", onClick: () => void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 3 }) },
         ],
         ausfuehren: () => {
           void lektionSchritt(6, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
       {
-        id: "wf1-5-2-gehirn",
-        phase: "Phase 5 · Raster 3 & 4: Enden & Gehirn (B)",
-        titel: "5.2 Raster 4 (2×2): Abschluss & Gehirn",
-        beschreibung: "Auswendig (Merkblatt), Verstehen, Neu verknüpft und Wiederholung als 2×2-Raster.",
+        id: "wf1-5-1-ende-varianten",
+        phase: "Phase 6 · Matrix-Raster 4 (3×2): Feynman (2×2) & Gehirn-Pop-up (B)",
+        titel: "6.1 Raster 4: Feynman als 2×2-Kachel (3 Fragen + Live-Transkript) & Enden",
+        beschreibung: "Feynman hat jetzt die volle 2×2-Größe mit 3 geführten Fragen + Live-Transkript („Frage einsprechen“). Daneben sitzt die 1×2-Kopie-Kachel fürs Gehirn.",
         zielSelektor: ".brett",
+        varianten: [
+          { label: "Ende 1: Feynman (2×2)", aktiv: true, onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 0 }) },
+          { label: "Ende 2: Kurz-Check sitzt", onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 1 }) },
+          { label: "Ende 3: Sitzt nicht → kleiner", onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 2 }) },
+          { label: "Ende 4: Direkt Gehirn", onClick: () => void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 3 }) },
+        ],
         ausfuehren: () => {
           void lektionSchritt(7, { anfang: 0, mitte: 0, ende: 0 });
+        },
+      },
+      {
+        id: "wf1-5-2-gehirn",
+        phase: "Phase 6 · Matrix-Raster 4 (3×2): Feynman (2×2) & Gehirn-Pop-up (B)",
+        titel: "6.2 Abschluss & Gehirn-Pop-up (Live-Update-Animation → bleibt als Kachel)",
+        beschreibung: "Zeigt live, was im Gehirn aktualisiert wird (Merkblatt, Verstanden, Neu verknüpft, Wiederholung) — nach dem Schließen bleibt die Kachel auf dem Board zum Wieder-Öffnen.",
+        zielSelektor: "[data-testid='gehirn-update-liste']",
+        ausfuehren: () => {
+          void lektionSchritt(8, { anfang: 0, mitte: 0, ende: 0 });
         },
       },
     ],
@@ -566,17 +570,18 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-2-1-fund",
-        phase: "Phase 2 · Tutor prüft Blatt (live abgehakt in der Tutor-Leiste)",
-        titel: "2.1 Check-off in der Tutor-Leiste (Blatt erkannt · Cortex-Lücken · Layout)",
-        beschreibung: "Animierte Häkchen direkt unten in der Tutor-Leiste — kein Pop-up über dem Board.",
-        zielSelektor: "[data-testid='tutor-fund']",
+        phase: "Phase 2 · Statusbar oben hakt live ab",
+        titel: "2.1 Check-off oben in der Statusbar (Blatt erkannt · Cortex-Lücken · Layout)",
+        beschreibung: "Oben in der Statusbar haken sich Blatt-Erkennung, Cortex-Lücken und 4-Bereiche-Layout ab.",
+        zielSelektor: "[data-testid='status-tutor-fund']",
         ausfuehren: () => {
           lektionFenster.leere();
+          kachelPopup.schliesse();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          tutorFund.zeigeFund("Übung vorbereitet", UEBUNG_FUND, {
+          tutorFund.zeigeFund("Übung", UEBUNG_FUND, {
             autoKompakt: false,
-            aktion: { label: "▶ Übung auf Whiteboard öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
+            aktion: { label: "▶ Übung öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
           });
         },
       },
@@ -1002,6 +1007,7 @@ export function DevPfade() {
 
   function stoppe() {
     tutorFund.leere();
+    kachelPopup.schliesse();
     setAutoPlay(false);
     setAktiverPfadId(null);
     setHighlight(null);
