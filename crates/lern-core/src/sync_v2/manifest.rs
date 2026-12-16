@@ -350,9 +350,16 @@ pub fn abgleich_plan(
                         plan.push(Aktion::UebersprungenSelektiv { pfad });
                     }
                 }
-                Zustand::Geloescht | Zustand::Fehlt => {
+                Zustand::Geloescht => {
                     if matches!(zl, Zustand::Datei(_)) {
                         plan.push(Aktion::LokalLoeschen { pfad });
+                    }
+                }
+                Zustand::Fehlt => {
+                    // Base is per vault, not per remote store: a missing remote entry (e.g. fresh
+                    // or empty remote) must re-upload the unchanged local file instead of deleting it.
+                    if matches!(zl, Zustand::Datei(_)) {
+                        plan.push(Aktion::Hochladen { pfad });
                     }
                 }
             },
@@ -597,6 +604,53 @@ mod tests {
             vec![Aktion::UebersprungenSelektiv {
                 pfad: "skript.pdf".into()
             }]
+        );
+    }
+
+    #[test]
+    fn missing_remote_uploads_unchanged_local_while_tombstone_deletes_locally() {
+        let mut basis = SyncManifest::neu();
+        let mut lokal = SyncManifest::neu();
+        let mut remote = SyncManifest::neu();
+
+        // Unchanged local file missing on remote (e.g. fresh/empty remote store) -> upload.
+        basis
+            .eintraege
+            .insert("a.md".into(), eintrag("a.md", "h1", false, 10));
+        lokal
+            .eintraege
+            .insert("a.md".into(), eintrag("a.md", "h1", false, 10));
+
+        // Unchanged local file with explicit remote tombstone -> local delete.
+        basis
+            .eintraege
+            .insert("b.md".into(), eintrag("b.md", "h1", false, 10));
+        lokal
+            .eintraege
+            .insert("b.md".into(), eintrag("b.md", "h1", false, 10));
+        remote
+            .eintraege
+            .insert("b.md".into(), eintrag("b.md", "h1", true, 0));
+
+        // Already tombstoned locally and missing remotely -> no-op.
+        basis
+            .eintraege
+            .insert("c.md".into(), eintrag("c.md", "h1", true, 0));
+        lokal
+            .eintraege
+            .insert("c.md".into(), eintrag("c.md", "h1", true, 0));
+
+        let plan = abgleich_plan(&lokal, &basis, &remote, &SelektiverSync::default());
+        assert_eq!(
+            plan,
+            vec![
+                Aktion::Hochladen {
+                    pfad: "a.md".into()
+                },
+                Aktion::LokalLoeschen {
+                    pfad: "b.md".into()
+                },
+            ]
         );
     }
 }
