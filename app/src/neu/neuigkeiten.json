@@ -1,4 +1,16 @@
 {
+  "0.8.43": [
+    {
+      "id": "lektion-kapitel-pdf-pfad-0843",
+      "titel": "Behoben: Lektionen bauen vollständig & eindeutige PDF-Suche",
+      "satz": "Lektionen bauen jetzt alle Kapitel zuverlässig fertig (auch nach Minimieren oder Fehlerstatus), und gleichnamige PDFs in verschiedenen Ordnern werden eindeutig über ihren vollen Pfad aufgelöst."
+    },
+    {
+      "id": "gehirn-fsrs6-vereinheitlicht-0843",
+      "titel": "Einheitliches Gedächtnismodell im Gehirn",
+      "satz": "Knoten-Stärke und Vertrauen im Gehirn richten sich jetzt durchgängig nach dem FSRS-6-Gedächtnismodell."
+    }
+  ],
   "0.8.42": [
     {
       "id": "drive-dateien-sofort-laden-0842",

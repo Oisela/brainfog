@@ -23,6 +23,17 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.43 (16. Dezember 2026)
+
+Zuverlässigeres Fertigbauen von Lektionen und eindeutige PDF-Indizierung bei gleichen Dateinamen, vereinheitlichtes FSRS-6-Gedächtnismodell im Gehirn sowie Kern-Fundamente für Last-Simulator und Prüfpunkte-Notenvorschlag (Linux und Windows).
+
+### Neu
+- **Einheitliches Gedächtnismodell im Gehirn:** Knoten-Stärke und Vertrauen im Gehirn sind auf das FSRS-6-Gedächtnismodell vereinheitlicht.
+- **Im Hintergrund:** Deterministischer FSRS-6-Last-Simulator („Was kostet welche Zielrate pro Tag?“), Kern-Fundament für Prüfpunkte-Notenvorschlag und Kalibrierungs-Spiegel sowie stabilere Loopback-Tests bei Proxy-Umgebungen.
+
+### Behoben
+- **Lektionen fertigbauen & eindeutige PDF-Pfade:** Lektionen bauen alle Kapitel zuverlässig fertig (auch nach Minimieren oder Fehlerstatus), und die PDF-Indizierung löst gleichnamige PDFs in verschiedenen Ordnern eindeutig über den vollen relativen Pfad auf.
+
 ## v0.8.42 (16. Dezember 2026)
 
 Direktes Laden fehlender Drive-Dateien samt PDF-Export für Google-Dokumente im Explorer, alle konfigurierten KI-Anbieter für geführten Tutor, Gliederung und Schreib-Coach sowie das Kern-Fundament für gemischte Karten-Ketten (Linux und Windows).
