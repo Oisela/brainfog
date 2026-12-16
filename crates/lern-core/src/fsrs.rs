@@ -14,10 +14,16 @@ use std::collections::BTreeMap;
 use chrono::{Days, NaiveDate};
 
 pub mod last;
+pub mod optimierer;
 
 pub use last::{
     last_vergleich, simuliere_last, LastEingabe, LastErgebnis, MAX_TAGE,
     STANDARD_SEKUNDEN_PRO_REVIEW, STANDARD_ZIELE, ZIEL_MAX, ZIEL_MIN, ZIEL_STANDARD,
+};
+pub use optimierer::{
+    log_loss, optimiere_parameter, optimiere_parameter_mit, KartenVerlauf, OptimierErgebnis,
+    OptimierKonfig, OptimierReview, MIN_REVIEWS, PARAMETER_GRENZEN, STANDARD_REGULARISIERUNG,
+    STANDARD_SCHRITTE,
 };
 
 /// FSRS-6 default parameters `w0` to `w20`.
@@ -43,48 +49,53 @@ pub struct Gedaechtnis {
     pub schwierigkeit: f64,
 }
 
-fn init_schwierigkeit(note: u8) -> f64 {
-    W[4] - (f64::from(note - 1) * W[5]).exp() + 1.0
+fn init_schwierigkeit_mit_w(note: u8, w: &[f64; 21]) -> f64 {
+    w[4] - (f64::from(note - 1) * w[5]).exp() + 1.0
+}
+
+/// State after the first review of a card using custom FSRS-6 parameters `w`. `note` is 1 to 4.
+pub fn erste_mit_w(note: u8, w: &[f64; 21]) -> Gedaechtnis {
+    Gedaechtnis {
+        stabilitaet: w[usize::from(note - 1)].clamp(S_MIN, S_MAX),
+        schwierigkeit: init_schwierigkeit_mit_w(note, w).clamp(1.0, 10.0),
+    }
 }
 
 /// State after the first review of a card. `note` is 1 to 4.
 pub fn erste(note: u8) -> Gedaechtnis {
-    Gedaechtnis {
-        stabilitaet: W[usize::from(note - 1)],
-        schwierigkeit: init_schwierigkeit(note).clamp(1.0, 10.0),
-    }
+    erste_mit_w(note, &W)
 }
 
-fn naechste_schwierigkeit(d: f64, note: u8) -> f64 {
-    let delta = -W[6] * (f64::from(note) - 3.0);
+fn naechste_schwierigkeit_mit_w(d: f64, note: u8, w: &[f64; 21]) -> f64 {
+    let delta = -w[6] * (f64::from(note) - 3.0);
     let gedaempft = d + delta * (10.0 - d) / 9.0;
-    (W[7] * init_schwierigkeit(EASY) + (1.0 - W[7]) * gedaempft).clamp(1.0, 10.0)
+    (w[7] * init_schwierigkeit_mit_w(EASY, w) + (1.0 - w[7]) * gedaempft).clamp(1.0, 10.0)
 }
 
-fn nach_erfolg(g: Gedaechtnis, r: f64, note: u8) -> f64 {
-    let strafe = if note == HARD { W[15] } else { 1.0 };
-    let bonus = if note == EASY { W[16] } else { 1.0 };
-    let zuwachs = W[8].exp()
+fn nach_erfolg_mit_w(g: Gedaechtnis, r: f64, note: u8, w: &[f64; 21]) -> f64 {
+    let strafe = if note == HARD { w[15] } else { 1.0 };
+    let bonus = if note == EASY { w[16] } else { 1.0 };
+    let zuwachs = w[8].exp()
         * (11.0 - g.schwierigkeit)
-        * g.stabilitaet.powf(-W[9])
-        * (((1.0 - r) * W[10]).exp() - 1.0)
+        * g.stabilitaet.powf(-w[9])
+        * (((1.0 - r) * w[10]).exp() - 1.0)
         * strafe
         * bonus;
     (g.stabilitaet * (1.0 + zuwachs)).clamp(S_MIN, S_MAX)
 }
 
-fn nach_vergessen(g: Gedaechtnis, r: f64) -> f64 {
-    let neu = W[11]
-        * g.schwierigkeit.powf(-W[12])
-        * ((g.stabilitaet + 1.0).powf(W[13]) - 1.0)
-        * ((1.0 - r) * W[14]).exp();
-    let hoechstens = g.stabilitaet / (W[17] * W[18]).exp();
+fn nach_vergessen_mit_w(g: Gedaechtnis, r: f64, w: &[f64; 21]) -> f64 {
+    let neu = w[11]
+        * g.schwierigkeit.powf(-w[12])
+        * ((g.stabilitaet + 1.0).powf(w[13]) - 1.0)
+        * ((1.0 - r) * w[14]).exp();
+    let hoechstens = g.stabilitaet / (w[17] * w[18]).exp();
     hoechstens.min(neu.clamp(S_MIN, S_MAX)).max(S_MIN)
 }
 
 /// A second review on the same calendar day: the long-term formulas do not hold for it.
-fn am_selben_tag(s: f64, note: u8) -> f64 {
-    let faktor = s.powf(-W[19]) * (W[17] * (f64::from(note) - 3.0 + W[18])).exp();
+fn am_selben_tag_mit_w(s: f64, note: u8, w: &[f64; 21]) -> f64 {
+    let faktor = s.powf(-w[19]) * (w[17] * (f64::from(note) - 3.0 + w[18])).exp();
     let faktor = if note >= HARD {
         faktor.max(1.0)
     } else {
@@ -93,37 +104,61 @@ fn am_selben_tag(s: f64, note: u8) -> f64 {
     (s * faktor).clamp(S_MIN, S_MAX)
 }
 
-/// State after a further review, `tage` calendar days after the last one. `note` is 1 to 4.
-pub fn weiter(g: Gedaechtnis, tage: i64, note: u8) -> Gedaechtnis {
-    let r = abrufbarkeit(tage, g.stabilitaet);
-    let stabilitaet = if tage == 0 {
-        am_selben_tag(g.stabilitaet, note)
+pub(crate) fn weiter_f64_mit_w(g: Gedaechtnis, tage: f64, note: u8, w: &[f64; 21]) -> Gedaechtnis {
+    let r = abrufbarkeit_f64_mit_w(tage, g.stabilitaet, w);
+    let stabilitaet = if tage <= 0.0 {
+        am_selben_tag_mit_w(g.stabilitaet, note, w)
     } else if note == AGAIN {
-        nach_vergessen(g, r)
+        nach_vergessen_mit_w(g, r, w)
     } else {
-        nach_erfolg(g, r, note)
+        nach_erfolg_mit_w(g, r, note, w)
     };
     Gedaechtnis {
         stabilitaet,
-        schwierigkeit: naechste_schwierigkeit(g.schwierigkeit, note),
+        schwierigkeit: naechste_schwierigkeit_mit_w(g.schwierigkeit, note, w),
     }
 }
 
+/// State after a further review, `tage` calendar days after the last one, using custom `w`.
+/// `note` is 1 to 4.
+pub fn weiter_mit_w(g: Gedaechtnis, tage: i64, note: u8, w: &[f64; 21]) -> Gedaechtnis {
+    weiter_f64_mit_w(g, tage.max(0) as f64, note, w)
+}
+
+/// State after a further review, `tage` calendar days after the last one. `note` is 1 to 4.
+pub fn weiter(g: Gedaechtnis, tage: i64, note: u8) -> Gedaechtnis {
+    weiter_mit_w(g, tage, note, &W)
+}
+
 /// Factor of the forgetting curve: it makes the curve pass 90 % at `t = S`.
-fn kurvenfaktor() -> f64 {
-    0.9_f64.powf(-1.0 / W[20]) - 1.0
+fn kurvenfaktor_mit_w(w: &[f64; 21]) -> f64 {
+    0.9_f64.powf(-1.0 / w[20]) - 1.0
+}
+
+pub(crate) fn abrufbarkeit_f64_mit_w(tage: f64, stabilitaet: f64, w: &[f64; 21]) -> f64 {
+    let t = tage.max(0.0);
+    (1.0 + kurvenfaktor_mit_w(w) * t / stabilitaet).powf(-w[20])
+}
+
+/// Probability of recall `tage` days after the last review using custom FSRS-6 parameters `w`.
+pub fn abrufbarkeit_mit_w(tage: i64, stabilitaet: f64, w: &[f64; 21]) -> f64 {
+    abrufbarkeit_f64_mit_w(tage.max(0) as f64, stabilitaet, w)
 }
 
 /// Probability of recall `tage` days after the last review.
 pub fn abrufbarkeit(tage: i64, stabilitaet: f64) -> f64 {
-    let t = tage.max(0) as f64;
-    (1.0 + kurvenfaktor() * t / stabilitaet).powf(-W[20])
+    abrufbarkeit_mit_w(tage, stabilitaet, &W)
+}
+
+/// Days until the probability of recall falls to `ziel` using custom `w`; at least 1, whole days.
+pub fn intervall_tage_mit_w(stabilitaet: f64, ziel: f64, w: &[f64; 21]) -> i64 {
+    let tage = stabilitaet / kurvenfaktor_mit_w(w) * (ziel.powf(-1.0 / w[20]) - 1.0);
+    (tage.round() as i64).clamp(1, 36_500)
 }
 
 /// Days until the probability of recall falls to `ziel`; at least 1, whole days.
 pub fn intervall_tage(stabilitaet: f64, ziel: f64) -> i64 {
-    let tage = stabilitaet / kurvenfaktor() * (ziel.powf(-1.0 / W[20]) - 1.0);
-    (tage.round() as i64).clamp(1, 36_500)
+    intervall_tage_mit_w(stabilitaet, ziel, &W)
 }
 
 /// FSRS state of a topic or a task, replayed from its days (`docs/format/lernstand.md`, "FSRS
