@@ -10,10 +10,21 @@ const WhiteboardRaster = /* @__PURE__ */ lazy(() =>
   import("./spiel/WhiteboardRaster").then((m) => ({ default: m.WhiteboardRaster })),
 );
 
+const LatexEcht = /* @__PURE__ */ lazy(() => import("./spiel/LatexEcht").then((m) => ({ default: m.LatexEcht })));
+
 function DevDesignSchicht({ children }: { children: ReactNode }) {
   const { offen } = useDesignVergleich();
   const raster = useRasterSpiel().offen;
-  if (!import.meta.env.DEV || import.meta.env.MODE === "test" || !(offen || raster)) return <>{children}</>;
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test") return <>{children}</>;
+  if (!(offen || raster))
+    return (
+      <>
+        {children}
+        <Suspense fallback={null}>
+          <LatexEcht />
+        </Suspense>
+      </>
+    );
   return (
     <>
       <Suspense fallback={null}>{raster ? <WhiteboardRaster /> : <DesignVergleich />}</Suspense>

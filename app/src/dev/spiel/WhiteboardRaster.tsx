@@ -176,7 +176,7 @@ function SpielEbene({ kisten }: { kisten: Map<string, Kiste> }) {
 }
 
 /** One A4 page of the compiled project; in the sketch a rough rendering of the source. */
-function LatexSeite({ tex }: { tex: string }) {
+export function LatexSeite({ tex }: { tex: string }) {
   return (
     <div className="spiel-a4">
       <Markdown text={alsSeite(tex)} />
