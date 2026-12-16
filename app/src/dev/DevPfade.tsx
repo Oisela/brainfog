@@ -268,7 +268,7 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
   {
     id: "whiteboard-raster",
     bereich: "neu",
-    titel: "Skizze Whiteboard-Raster (v2)",
+    titel: "Skizze Whiteboard-Raster (v3)",
     kurz: "Echtes Whiteboard, zwei farbige Raster, schwebender Tutor, Zeiger mit Sprechblase",
     stufen: [
       {
@@ -343,6 +343,49 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
         fixMarker: "Platz",
         zielSelektor: ".spiel-kopf",
         ausfuehren: () => rasterSpiel.oeffne(),
+      },
+      {
+        id: "wr-27-uebersicht",
+        titel: "#27 Fix: Übersichts-Whiteboard eines Fachs (T4)",
+        beschreibung: "Reiter „Übersicht T4“: jede Lernstunde als Kasten mit kleiner Vorschau ihres Whiteboards (echte Miniatur). Unsicheres rot, Probeprüfung orange, Pfeile mit Text, deine Handschrift drumherum. Dahinter: Vorschau-Kachel liest das echte Whiteboard (gibt es schon als „Whiteboard“-Kachel), Übersicht legt die App je Fach an.",
+        fixMarker: "Übersicht",
+        zielSelektor: ".spiel-mini",
+        ausfuehren: () => rasterSpiel.oeffne({ ansicht: "uebersicht" }),
+      },
+      {
+        id: "wr-28-planung",
+        titel: "#28 Fix: Planungs-Whiteboard (Jetzt → Protokolle → Prüfung 4 → Bachelor)",
+        beschreibung: "Reiter „Planung“: vier farbige Raster in deiner Reihenfolge, Kästen darin, Pfeile dazwischen. T4 Optik zeigt die Vorschau seiner Übersicht, Klick führt später hinein. Dahinter: Kasten mit Ziel (Whiteboard/Datei), Fristen aus den To-dos.",
+        fixMarker: "Planung",
+        zielSelektor: ".brett-gruppe",
+        ausfuehren: () => rasterSpiel.oeffne({ ansicht: "planung" }),
+      },
+      {
+        id: "wr-29-latex-karte",
+        titel: "#29 Fix: LaTeX-Projekt als Karte auf dem Protokoll-Whiteboard",
+        beschreibung: "Reiter „Protokoll (LaTeX)“: links planst und skizzierst du frei, rechts liegt das Projekt als Karte mit der ersten PDF-Seite. Dahinter: Kartenart „latex“ mit Projektordner, Vorschau = erste Seite des übersetzten PDFs (LaTeX-Kern L1).",
+        fixMarker: "LaTeX-Karte",
+        zielSelektor: ".latex-karte",
+        ausfuehren: () => rasterSpiel.oeffne({ ansicht: "protokoll" }),
+      },
+      {
+        id: "wr-30-latex-zoom",
+        titel: "#30 Fix: Klick zoomt hinein: links LaTeX, rechts PDF",
+        beschreibung: "Die Karte wächst in 0,2 s zum Arbeitsplatz (nur Verschieben/Skalieren, darum flüssig). Links der Editor mit Zeilennummern, rechts die Seite; tippen ändert die Vorschau sofort. „Whiteboard“ oder Esc zoomt zurück in die Karte. Dahinter: echtes Übersetzen im Hintergrund (L1, SyncTeX: Klick im PDF springt zur Zeile).",
+        fixMarker: "LaTeX-Zoom",
+        zielSelektor: ".latex-platz",
+        ausfuehren: () => {
+          rasterSpiel.oeffne({ ansicht: "protokoll" });
+          const t = window.setTimeout(() => document.querySelector<HTMLButtonElement>(".latex-karte")?.click(), 900);
+          return () => window.clearTimeout(t);
+        },
+      },
+      {
+        id: "wr-31-frage-latex",
+        titel: "#31 Frage: Schreib-Coach und Tutor im LaTeX-Arbeitsplatz: wo?",
+        beschreibung: "A (Empfehlung): der schwebende Tutor bleibt wie überall, Coach-Marken direkt im Text links. B: eine dritte schmale Spalte für Coach und Tutor zwischen LaTeX und PDF.",
+        zielSelektor: ".latex-platz",
+        ausfuehren: () => rasterSpiel.oeffne({ ansicht: "protokoll" }),
       },
       {
         id: "wr-26-frage",

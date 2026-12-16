@@ -1,0 +1,122 @@
+/* LaTeX projects: a card on the whiteboard and the workplace it zooms into. */
+
+.latex-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  width: 100%;
+  height: 100%;
+  padding: var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  text-align: left;
+  cursor: zoom-in;
+}
+
+.latex-karte:hover {
+  border-color: var(--accent);
+}
+
+.latex-karte-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-karte-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+
+.latex-karte-seite {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.latex-karte-stand {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.latex-platz {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-vollbild);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.latex-platz-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+
+.latex-platz-kopf > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.latex-platz-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.latex-platz-status {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.latex-platz-teile {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.latex-quelle {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-right: 1px solid var(--rule);
+  background: var(--sheet);
+  font-family: var(--mono);
+  font-size: var(--t-s);
+}
+
+.latex-quelle .cm-editor {
+  height: 100%;
+}
+
+.latex-quelle .cm-gutters {
+  background: var(--faint);
+  color: var(--muted);
+  border-right: 1px solid var(--rule);
+}
+
+.latex-vorschau {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s6);
+  background: var(--faint);
+}

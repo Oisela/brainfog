@@ -29,7 +29,7 @@ function beschriftung(el: BrettLiegend): string | undefined {
   if ("formel" in el) return el.formel;
 }
 
-function Miniatur({ stand }: { stand: BrettStand }) {
+export function Miniatur({ stand }: { stand: BrettStand }) {
   const elemente = stand.elemente.filter((el) => el.art !== "strich" || el.punkte.length > 0);
   const kisten = vorschau({ ...stand, elemente });
   const box = huelle(kisten);

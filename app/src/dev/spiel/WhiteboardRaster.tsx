@@ -3,8 +3,12 @@ import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { BrettFlaeche } from "../../brett/BrettFlaeche";
 import type { Kiste } from "../../brett/geometrie";
 import { explorerApi } from "../../explorer/api";
+import { Miniatur } from "../../brett/kacheln/Whiteboard";
+import { Markdown } from "../../markdown/Markdown";
+import { LatexArbeitsplatz, LatexKarte } from "../../schreiben/latex/LatexArbeitsplatz";
 import { HansLeiste } from "../../tutor/frei/HansLeiste";
-import { brettStand, rasterSpiel, STARTGROESSE, useRasterSpiel } from "./raster-stand";
+import { alsSeite, MINIS, PLANUNG, PROTOKOLL, PROTOKOLL_QUELLE, UEBERSICHT } from "./bretter";
+import { brettStand, rasterSpiel, STARTGROESSE, useRasterSpiel, type SpielAnsicht } from "./raster-stand";
 import "./spiel.css";
 
 const EINHEIT = 10;
@@ -24,9 +28,22 @@ export function freierPlatz(belegt: readonly { x: number; y: number; b: number; 
 const kisteVon = (el: BrettLiegend) => ("b" in el && "h" in el && typeof el.h === "number" ? { x: el.x, y: el.y, b: el.b ?? 0, h: el.h } : null);
 
 /** DEV sketch v2: the real board with two coloured grids, the real floating tutor on top (16. 12.). */
+const ANSICHTEN: { id: SpielAnsicht; name: string }[] = [
+  { id: "stunde", name: "Lernstunde" },
+  { id: "uebersicht", name: "Übersicht T4" },
+  { id: "planung", name: "Planung" },
+  { id: "protokoll", name: "Protokoll (LaTeX)" },
+];
+const ANDERE = { uebersicht: UEBERSICHT, planung: PLANUNG, protokoll: PROTOKOLL } as const;
+
 export function WhiteboardRaster() {
   const s = useRasterSpiel();
-  const stand = useMemo(() => brettStand(s.elemente, s.zeilen), [s.elemente, s.zeilen]);
+  const stand = useMemo(() => {
+    if (s.ansicht === "stunde") return brettStand(s.elemente, s.zeilen);
+    const b = ANDERE[s.ansicht];
+    return { ...b, elemente: s.andere[s.ansicht] ?? b.elemente };
+  }, [s.ansicht, s.andere, s.elemente, s.zeilen]);
+  const aendern = s.ansicht === "stunde" ? rasterSpiel.aendern : rasterSpiel.aendernIn(s.ansicht, ANDERE[s.ansicht].elemente);
 
   // The test vault's optics PDF, so the PDF tile shows a real page beside the exercise grid.
   useEffect(() => {
@@ -55,17 +72,37 @@ export function WhiteboardRaster() {
   return (
     <div className="spiel-seite" aria-label="Skizze Whiteboard-Raster">
       <header className="spiel-kopf">
-        <strong>Skizze v2: echtes Whiteboard mit Rastern</strong>
-        <span className="gedaempft">gespielte Daten · Kacheln ziehen und an der Ecke größer ziehen · nichts wird gespeichert</span>
-        <button type="button" onClick={neueKachel}>
-          Neue Kachel legen
-        </button>
+        <strong>Skizze v3</strong>
+        <nav className="reiter" role="tablist" aria-label="Whiteboards der Skizze">
+          {ANSICHTEN.map((a) => (
+            <button key={a.id} type="button" role="tab" aria-selected={s.ansicht === a.id} onClick={() => rasterSpiel.setze({ ansicht: a.id, latex: null })}>
+              {a.name}
+            </button>
+          ))}
+        </nav>
+        <span className="gedaempft">gespielte Daten · nichts wird gespeichert</span>
+        {s.ansicht === "stunde" && (
+          <button type="button" onClick={neueKachel}>
+            Neue Kachel legen
+          </button>
+        )}
         <button type="button" onClick={rasterSpiel.schliesse}>
           Zurück zur App
         </button>
       </header>
       <div className="spiel-brett">
-        <BrettFlaeche stand={stand} aendern={rasterSpiel.aendern} dazu={(kisten) => <SpielEbene kisten={kisten} />} />
+        <BrettFlaeche key={s.ansicht} stand={stand} aendern={aendern} dazu={(kisten) => (s.ansicht === "stunde" ? <SpielEbene kisten={kisten} /> : <VorschauEbene kisten={kisten} />)} />
+        {s.latex && (
+          <LatexArbeitsplatz
+            titel="Protokoll 1 · Michelson-Interferometer"
+            quelle={PROTOKOLL_QUELLE}
+            aendern={(t) => rasterSpiel.setze({ quelle: t })}
+            vorschau={<LatexSeite tex={s.quelle || PROTOKOLL_QUELLE} />}
+            status="übersetzt vor 1 s · 1 Seite"
+            von={s.latex}
+            zu={() => rasterSpiel.setze({ latex: null })}
+          />
+        )}
       </div>
       <HansLeiste ansicht="tutor" fach={null} blatt={null} />
     </div>
@@ -115,6 +152,43 @@ function SpielEbene({ kisten }: { kisten: Map<string, Kiste> }) {
           </svg>
           {s.blase && <span className="spiel-blase">{s.blase}</span>}
         </div>
+      )}
+    </>
+  );
+}
+
+/** One A4 page of the compiled project; in the sketch a rough rendering of the source. */
+function LatexSeite({ tex }: { tex: string }) {
+  return (
+    <div className="spiel-a4">
+      <Markdown text={alsSeite(tex)} />
+    </div>
+  );
+}
+
+/** Previews of other boards inside their boxes, and the LaTeX card on the report board. */
+function VorschauEbene({ kisten }: { kisten: Map<string, Kiste> }) {
+  const s = useRasterSpiel();
+  const [, neuZeichnen] = useState(0);
+  const ids = [...Object.keys(MINIS), "l-tex"].filter((id) => document.querySelector(`.spiel-brett [data-id="${id}"]`));
+  const plaetze = ids.map((id) => [id, kiste(kisten, id)] as const).filter((p): p is readonly [string, Kiste] => !!p[1]);
+  useEffect(() => {
+    if (plaetze.length) return;
+    const t = window.setTimeout(() => neuZeichnen((x) => x + 1), 150);
+    return () => window.clearTimeout(t);
+  });
+  return (
+    <>
+      {plaetze.map(([id, k]) =>
+        id === "l-tex" ? (
+          <div key={id} className="spiel-auf-kasten" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} onPointerDown={(e) => e.stopPropagation()}>
+            <LatexKarte titel="Protokoll 1" seite={<LatexSeite tex={s.quelle || PROTOKOLL_QUELLE} />} stand="vor 1 s übersetzt" oeffne={(von) => rasterSpiel.setze({ latex: von })} />
+          </div>
+        ) : (
+          <div key={id} className="spiel-mini" style={{ left: k.x + EINHEIT, top: k.y + 3 * EINHEIT, width: k.b - 2 * EINHEIT, height: k.h - 4 * EINHEIT }}>
+            <Miniatur stand={MINIS[id]} />
+          </div>
+        ),
       )}
     </>
   );

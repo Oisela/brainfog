@@ -52,7 +52,7 @@ export const START_ELEMENTE: BrettLiegend[] = [
     art: "strich",
     id: "s-hand",
     wer: "ich",
-    breite: 2,
+   
     punkte: [[8, 99], [14, 98.5], [20, 99.5], [26, 98.6], [32, 99.4], [38, 98.7], [44, 99.3], [50, 98.8]],
   },
   { art: "text", id: "t-hand", wer: "ich", text: "sin β = sin 40° / 1,5 ≈ 0,43 → β ≈ 25°", x: 8, y: 94 },
@@ -60,8 +60,17 @@ export const START_ELEMENTE: BrettLiegend[] = [
   { art: "brett", id: "b-planung", wer: "ich", ziel: PLANUNG, x: 2, y: 134, b: 40, h: 24 },
 ];
 
+export type SpielAnsicht = "stunde" | "uebersicht" | "planung" | "protokoll";
+
 export interface RasterSpielStand {
   offen: boolean;
+  ansicht: SpielAnsicht;
+  /** Moved or resized copies of the other sketch boards, by view. */
+  andere: Partial<Record<SpielAnsicht, BrettLiegend[]>>;
+  /** The LaTeX workplace is open, zoomed out of the card at this place. */
+  latex: DOMRect | null;
+  /** The edited LaTeX source; empty = the played one. */
+  quelle: string;
   elemente: BrettLiegend[];
   /** The tile the tutor's pointer is at. */
   zeiger: string | null;
@@ -77,6 +86,10 @@ export interface RasterSpielStand {
 
 const START: RasterSpielStand = {
   offen: false,
+  ansicht: "stunde",
+  andere: {},
+  latex: null,
+  quelle: "",
   elemente: START_ELEMENTE,
   zeiger: "mc-brewster",
   blase: "Schau aufs Lot: welcher Winkel bleibt übrig?",
@@ -113,6 +126,8 @@ export const rasterSpiel = {
   setze,
   stand: () => stand,
   aendern: async (ev: BrettEreignis) => setze({ elemente: wende(stand.elemente, ev) }),
+  aendernIn: (ansicht: SpielAnsicht, start: BrettLiegend[]) => async (ev: BrettEreignis) =>
+    setze({ andere: { ...stand.andere, [ansicht]: wende(stand.andere[ansicht] ?? start, ev) } }),
 };
 
 export function brettStand(elemente: BrettLiegend[], zeilen: number): BrettStand {
