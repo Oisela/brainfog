@@ -93,7 +93,16 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
+/* Source above, the compiler's list below it. */
+.latex-links {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--rule);
+}
+
 .latex-quelle {
+  flex: 1;
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
@@ -140,4 +149,45 @@
 .latex-brett svg {
   width: 100%;
   height: auto;
+}
+
+/* The writing coach's mark: a wavy line under the words, its hint on hover. */
+.latex-marke {
+  text-decoration: underline wavy var(--accent);
+  text-underline-offset: 3px;
+}
+
+.latex-fehler {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  list-style: none;
+  border-top: 1px solid var(--rule);
+  font-size: var(--t-xs);
+}
+
+.latex-fehler [data-art="fehler"] {
+  color: var(--bad);
+}
+
+.latex-fehler [data-art="warnung"] {
+  color: var(--muted);
+}
+
+/* The PDF on the right is the app's own viewer: it brings its own head and scrolls itself. */
+.latex-vorschau.mit-viewer {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Way 2: the source unfolded left of its PDF tile, in the board's world. */
+.latex-aufgeklappt {
+  border: 1px solid var(--rule);
+  border-right: 0;
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+
+.latex-oeffnen {
+  position: absolute;
+  top: var(--s2);
+  left: var(--s2);
 }

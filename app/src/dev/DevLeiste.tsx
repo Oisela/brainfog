@@ -136,6 +136,7 @@ export function DevLeiste() {
         <button type="button" className="varianten-knopf" title="Zoomt aus der PDF-Kachel des offenen Whiteboards" onClick={() => void import("./spiel/LatexEcht").then((m) => m.oeffneLatexEcht())}>
           ▶ LaTeX (echt)
         </button>
+        <LatexWeg />
         <button type="button" className="varianten-knopf" onClick={() => (gehe("tutor"), void import("./spiel/wiederholen-pruefung").then((m) => m.legeWiederholenBrett()))}>
           ▶ Wiederholen (echt)
         </button>
@@ -170,5 +171,24 @@ export function DevLeiste() {
       <DevPfade />
       <DevRekorder />
     </div>
+  );
+}
+
+/** Switch between the two ways LaTeX opens on the whiteboard (LatexEcht): 1 over the board, 2 beside the tile. */
+function LatexWeg() {
+  const [v, setV] = useState<1 | 2>(1);
+  const setze = (n: 1 | 2) => {
+    setV(n);
+    void import("./spiel/LatexEcht").then((m) => m.latexVariante.setze(n));
+  };
+  return (
+    <span className="varianten-knopf" role="group" aria-label="LaTeX-Weg">
+      LaTeX-Weg{" "}
+      {([1, 2] as const).map((n) => (
+        <button key={n} type="button" aria-pressed={v === n} onClick={() => setze(n)}>
+          {n}
+        </button>
+      ))}
+    </span>
   );
 }

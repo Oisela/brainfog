@@ -1,32 +1,98 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { BrettStand } from "../../../../typen/BrettStand";
+import { PdfFenster } from "../../ansichten/PdfFenster";
 import { tauriBrettApi } from "../../brett/api";
 import { Miniatur } from "../../brett/kacheln/Whiteboard";
 import { tutorBrett } from "../../brett/seite";
-import { LatexArbeitsplatz } from "../../schreiben/latex/LatexArbeitsplatz";
-import { PROTOKOLL_QUELLE } from "./bretter";
-import { LatexSeite } from "./WhiteboardRaster";
+import { explorerApi } from "../../explorer/api";
+import { LatexArbeitsplatz, type LatexMarke, LatexQuelle } from "../../schreiben/latex/LatexArbeitsplatz";
+import { PAKET } from "./kachel-arten";
 
-// DEV: the LaTeX workplace over the real whiteboard. It zooms out of a tile of the open board (the
-// PDF tile, else the board's middle) and shows that very board beside it on demand.
+// DEV: LaTeX over the real whiteboard, in two ways to compare (switch 1·2 in the dev strip):
+// 1. the workplace zooms out of the board's PDF tile and fills the board, the board's edge stays in
+//    sight; "Zoom ran" takes the whole window;
+// 2. the PDF tile stays a tile: "LaTeX öffnen" unfolds the source on its left, in the board's world.
+// The PDF is always the app's own viewer. Source and PDF are the test package's sheet 1 in the test
+// file vault; compiler, its messages and the coach's marks are fake.
 
-type Lage = { von: DOMRect; stand: BrettStand | null } | null;
+type Lage = { variante: 1; von: DOMRect; stand: BrettStand | null } | { variante: 2 } | null;
 let lage: Lage = null;
+let variante: 1 | 2 = 1;
 const hoerer = new Set<() => void>();
-const setze = (l: Lage) => {
-  lage = l;
+const melde = () => {
   for (const h of hoerer) h();
 };
+const zu = () => ((lage = null), melde());
 
-/** Opens the workplace from the first PDF tile of the open whiteboard. */
+export const latexVariante = {
+  get: () => variante,
+  setze(v: 1 | 2) {
+    variante = v;
+    lage = null;
+    melde();
+  },
+};
+
+/** Opens LaTeX on the open whiteboard in the chosen way. */
 export async function oeffneLatexEcht() {
   const brett = document.querySelector<HTMLElement>(".brett");
   const kachel = brett?.querySelector<HTMLElement>(".brett-pdf") ?? brett;
   if (!kachel) return;
+  if (variante === 2) {
+    lage = { variante: 2 };
+    return melde();
+  }
   const id = tutorBrett.zustand()?.brett;
   const stand = id ? await tauriBrettApi.lesen(id).catch(() => null) : null;
-  setze({ von: kachel.getBoundingClientRect(), stand });
+  lage = { variante: 1, von: kachel.getBoundingClientRect(), stand };
+  melde();
+}
+
+type Projekt = { vault: string; tex: string; pdf: { pfad: string; kennung: string } };
+
+async function ladeProjekt(): Promise<Projekt | null> {
+  for (const v of await explorerApi.vaults()) {
+    const dateien = (await explorerApi.baum(v.id).catch(() => null))?.dateien ?? [];
+    const tex = dateien.find((d) => d.pfad === `${PAKET}/blatt-1.tex`);
+    const pdf = dateien.find((d) => d.pfad === `${PAKET}/blatt-1.pdf`);
+    if (tex && pdf) return { vault: v.id, tex: await explorerApi.textLesen(v.id, tex.kennung), pdf };
+  }
+  return null;
+}
+
+const MARKEN: LatexMarke[] = [
+  { text: "gleichmäßig über ihr Volumen verteilt", hinweis: "Schreib-Coach: „homogen“ sagt dasselbe kürzer." },
+  { text: "Wo ist das Feld am größten?", hinweis: "Schreib-Coach: zwei Fragen in einem Punkt, lieber trennen." },
+];
+
+/** The fake compiler: auto render on, one warning; compiling takes a moment. */
+function useUebersetzer() {
+  const [auto, setAuto] = useState(true);
+  const [laeuft, setLaeuft] = useState(false);
+  const status = laeuft ? "übersetzt gerade …" : "übersetzt vor 1 s · 1 Seite";
+  const knoepfe = (
+    <>
+      <button type="button" aria-pressed={auto} title="Bei jeder Änderung neu übersetzen" onClick={() => setAuto((a) => !a)}>
+        Auto-Rendern {auto ? "an" : "aus"}
+      </button>
+      <button
+        type="button"
+        disabled={laeuft}
+        onClick={() => {
+          setLaeuft(true);
+          window.setTimeout(() => setLaeuft(false), 900);
+        }}>
+        Kompilieren
+      </button>
+    </>
+  );
+  const fehler = (
+    <ul className="latex-fehler" aria-label="Meldungen des Übersetzers">
+      <li data-art="warnung">Zeile 21: Overfull \hbox (3.2pt too wide)</li>
+    </ul>
+  );
+  return { status, knoepfe, fehler };
 }
 
 export function LatexEcht() {
@@ -34,23 +100,105 @@ export function LatexEcht() {
     (h) => (hoerer.add(h), () => hoerer.delete(h)),
     () => lage,
   );
-  const [quelle, setQuelle] = useState(PROTOKOLL_QUELLE);
-  const [platz, setPlatz] = useState<DOMRect | null>(null);
-  useEffect(() => setPlatz(l ? (document.querySelector(".brett")?.getBoundingClientRect() ?? null) : null), [l]);
-  if (!l || !platz) return null;
+  const [projekt, setProjekt] = useState<Projekt | null>(null);
+  useEffect(() => {
+    if (l && !projekt) void ladeProjekt().then(setProjekt);
+  }, [l, projekt]);
+  // Way 2 offers its button on the board's PDF tile, which comes and goes with the board.
+  const [, neu] = useState(0);
+  useEffect(() => {
+    if (variante !== 2 || l) return;
+    const mo = new MutationObserver(() => neu((x) => x + 1));
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [l]);
+  const pdf = variante === 2 && !l ? document.querySelector(".brett .brett-pdf") : null;
+  if (pdf)
+    return createPortal(
+      <button type="button" className="latex-oeffnen" onPointerDown={(e) => e.stopPropagation()} onClick={() => void oeffneLatexEcht()}>
+        LaTeX öffnen
+      </button>,
+      pdf,
+    );
+  if (!l || !projekt) return null;
+  return l.variante === 1 ? <Arbeitsplatz projekt={projekt} von={l.von} stand={l.stand} /> : <Aufgeklappt projekt={projekt} />;
+}
+
+function Viewer({ projekt }: { projekt: Projekt }) {
+  return (
+    <PdfFenster
+      datei={projekt.pdf.pfad}
+      seite={1}
+      lesen={() => explorerApi.lesen(projekt.vault, projekt.pdf.kennung)}
+      onFehler={(m) => console.warn("LaTeX-PDF:", m)}
+      kennung={projekt.pdf.kennung}
+      melden={false}
+    />
+  );
+}
+
+/** Way 1: over the board with its edge in sight; "Zoom ran" takes the whole window. */
+function Arbeitsplatz({ projekt, von, stand }: { projekt: Projekt; von: DOMRect; stand: BrettStand | null }) {
+  const [quelle, setQuelle] = useState(projekt.tex);
+  const [ran, setRan] = useState(false);
+  const u = useUebersetzer();
+  const brett = document.querySelector(".brett")?.getBoundingClientRect();
+  if (!brett) return null;
+  const rand = ran ? 0 : 48;
+  const platz = ran ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : brett;
   return createPortal(
-    <div style={{ position: "fixed", left: platz.left, top: platz.top, width: platz.width, height: platz.height, zIndex: "var(--z-vollbild)" }}>
+    <div
+      style={{ position: "fixed", left: platz.left + rand, top: platz.top + rand, width: platz.width - 2 * rand, height: platz.height - 2 * rand, zIndex: "var(--z-vollbild)" }}>
       <LatexArbeitsplatz
-        titel="Protokoll 1 · Michelson-Interferometer"
+        titel="blatt-1.tex · Elektrostatik, Übungsblatt 1"
         quelle={quelle}
         aendern={setQuelle}
-        vorschau={<LatexSeite tex={quelle} />}
-        status="übersetzt vor 1 s · 1 Seite"
-        von={l.von}
-        zu={() => setze(null)}
-        whiteboard={l.stand ? <Miniatur stand={l.stand} /> : undefined}
+        vorschau={<Viewer projekt={projekt} />}
+        status={u.status}
+        von={von}
+        zu={zu}
+        whiteboard={stand ? <Miniatur stand={stand} /> : undefined}
+        einstellungen={
+          <>
+            {u.knoepfe}
+            <button type="button" aria-pressed={ran} onClick={() => setRan((r) => !r)}>
+              {ran ? "Zoom weg" : "Zoom ran"}
+            </button>
+          </>
+        }
+        fehler={u.fehler}
+        marken={MARKEN}
       />
     </div>,
     document.body,
+  );
+}
+
+/** Way 2: the source unfolds left of the PDF tile, in the board's world, so it pans and zooms with it. */
+function Aufgeklappt({ projekt }: { projekt: Projekt }) {
+  const [, setQuelle] = useState(projekt.tex);
+  const u = useUebersetzer();
+  const kachel = document.querySelector<HTMLElement>(".brett .brett-pdf");
+  if (!kachel?.parentElement) return null;
+  return createPortal(
+    <div
+      className="latex-platz latex-aufgeklappt"
+      role="region"
+      aria-label="LaTeX neben der PDF-Kachel"
+      style={{ inset: "auto", left: kachel.offsetLeft - kachel.offsetWidth, top: kachel.offsetTop, width: kachel.offsetWidth, height: kachel.offsetHeight }}>
+      <header className="latex-platz-kopf">
+        <span className="latex-platz-titel">blatt-1.tex</span>
+        <span className="latex-platz-status">{u.status}</span>
+        {u.knoepfe}
+        <button type="button" onClick={zu}>
+          LaTeX zu
+        </button>
+      </header>
+      <div className="latex-links">
+        <LatexQuelle quelle={projekt.tex} aendern={setQuelle} marken={MARKEN} />
+        {u.fehler}
+      </div>
+    </div>,
+    kachel.parentElement,
   );
 }
