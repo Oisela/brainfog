@@ -3742,7 +3742,7 @@ impl LernServer {
 
     #[tool(
         name = "rechnen",
-        description = "Übung (0.8.21): Zahlen mit Einheiten in einen Ausdruck einsetzen (`ausdruck`, `werte`, `ziel`) oder ein Integral numerisch prüfen (dazu `variable`, `von`, `bis`). Die Zahl und die Einheit kommen aus dem Programm. Keine Umformungen, keine Ableitungen.",
+        description = "Übung (0.8.21): Zahlen mit Einheiten in einen Ausdruck einsetzen (`ausdruck`, `werte`, `ziel`) oder ein Integral numerisch prüfen (dazu `variable`, `von`, `bis`). Die Zahl und die Einheit kommen aus dem Programm. Umformung von A nach B: `schritte` (A, jeder Zwischenschritt, B) mit `symbole`, das Programm prüft jeden Schritt; fragt er zum zweiten Mal, wie A zu B wird, rufst du das auf und zeigst die geprüften Schritte. Keine Ableitungen.",
         input_schema = uebe_schema("rechnen"),
         annotations(
             title = "Rechnen",
