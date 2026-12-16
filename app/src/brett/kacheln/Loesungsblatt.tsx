@@ -150,6 +150,24 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const [gespeichert, setGespeichert] = useState<{ art: "laeuft" } | { art: "da"; pfad: string } | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
+  // A4 like the PDF beside it: the sheet is as many whole pages (1 : √2 of its width) as its lines need.
+  const [seite, setSeite] = useState<{ hoehe: number; zahl: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = flaeche.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const miss = () => {
+      const hoehe = Math.round(el.offsetWidth * Math.SQRT2);
+      if (!hoehe) return;
+      const inhalt = [...el.children].reduce((h, c) => Math.max(h, (c as HTMLElement).offsetTop + (c as HTMLElement).offsetHeight), 0);
+      const zahl = Math.max(1, Math.ceil(inhalt / hoehe));
+      setSeite((alt) => (alt?.hoehe === hoehe && alt.zahl === zahl ? alt : { hoehe, zahl }));
+    };
+    const ro = new ResizeObserver(miss);
+    ro.observe(el);
+    for (const c of el.children) ro.observe(c);
+    miss();
+    return () => ro.disconnect();
+  });
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const brett = useContext(BrettKontext)?.id ?? null;
@@ -325,8 +343,9 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       className="brett-el brett-loesungsblatt"
       data-id={el.id}
       data-aufgabe={el.aufgabe}
-      // The sheet grows with its lines (7. 12.): the board's height is the least, never a cut.
-      style={{ ...style, height: "auto", minHeight: style.height }}
+      // The sheet grows with its lines (7. 12.), by whole A4 pages (16. 12.), never a cut.
+      style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
+      data-seiten={seite?.zahl}
       role="group"
       aria-label={`Lösungsblatt: ${anzeige.titel}`}
     >

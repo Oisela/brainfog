@@ -10,6 +10,8 @@
   border-radius: var(--r-xs);
   padding: var(--s6) var(--s6) var(--s8);
   font-family: var(--serif);
+  /* One size for text and formulas on every tile (16. 12.): as formula, calculation and question. */
+  font-size: var(--brett-schrift-klein);
   /* Like an A4 page (3. 12.): at least as tall as A4 for its width, longer if it must. */
   aspect-ratio: 210 / 297;
   container-type: inline-size;
@@ -93,7 +95,7 @@
   }
 }
 .lb-satz {
-  font-size: var(--lesetext);
+  font-size: inherit;
   color: var(--x1);
   margin: 0;
   max-width: 100%;
@@ -339,6 +341,11 @@ button.lb-verdeckt:focus-visible {
 }
 .lb-angabe-text p {
   margin: var(--s1) 0 0;
-  font-size: var(--lesetext);
+  font-size: inherit;
   line-height: 1.5;
+}
+
+/* Whole A4 pages: a thin line where one page ends and the next begins. */
+.brett-loesungsblatt[data-seiten] {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--a4-seite) - 1px), var(--rule) calc(var(--a4-seite) - 1px) var(--a4-seite));
 }

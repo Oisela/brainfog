@@ -14,11 +14,13 @@ const TITEL = "Kachel-Arten (Dev)";
 const PLATZ = { b: 52, h: 36 };
 const TUTOR: BrettLiegend["art"][] = ["tafel", "applet", "rechnung", "frage", "formel", "tabelle", "graph", "lektion", "ausschnitt", "brett"];
 const ICH: BrettLiegend["art"][] = ["notiz", "text", "bild"];
-// PDF in 2:3 beside the sheet; the sheet grows with its tasks, so its place is tall.
+// Both A4 (1 : √2): the PDF one page, the sheet two pages (it grows by whole pages).
 const UEBUNG: [BrettLiegend["art"], number, number][] = [
-  ["pdf", 52, 78],
-  ["loesungsblatt", 64, 120],
+  ["pdf", 52, 74],
+  ["loesungsblatt", 52, 148],
 ];
+/** Kinds whose content needs more height than the standard place (controls below the picture). */
+const HOEHER: Partial<Record<string, number>> = { applet: 46, lektion: 46 };
 
 const NAME: Record<string, string> = {
   tafel: "Tafel", applet: "Simulation", rechnung: "Rechnung", frage: "Multiple Choice", formel: "Formel", tabelle: "Tabelle",
@@ -60,7 +62,7 @@ export async function legeKachelArtenBrett(): Promise<string> {
   for (const e of (await api.lesen(id)).elemente) await api.anhaengen(id, { art: "brett_weg", wer: "ich", id: e.id });
 
   let y = 2;
-  const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, PLATZ.h] as [BrettLiegend["art"], number, number]);
+  const groessen = (l: readonly BrettLiegend["art"][]) => l.map((a) => [a, PLATZ.b, HOEHER[a] ?? PLATZ.h] as [BrettLiegend["art"], number, number]);
   for (const [name, farbe, wer, liste, spalten] of [
     ["Vom Tutor", "blau", "tutor", groessen(TUTOR), 5],
     ["Von dir", "gruen", "ich", groessen(ICH), 5],
