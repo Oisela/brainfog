@@ -67,27 +67,32 @@ export const uebungApi = {
 // shortcut: only in memory, as the lesson's (A9): the same line twice in a row opens once; upgrade if the core gives the line an ID.
 let imChatGesehen: string | null = null;
 
-/** "ich will Blatt 5 rechnen" (0.7, A8, test point 31): the core's open `wb_uebung_start` line opens the exercise's window once, unless one is open. */
-export async function uebungImChat(beiOeffnen?: () => void): Promise<void> {
+/**
+ * "ich will Blatt 5 rechnen" (0.7, A8, test point 31): the core's open `wb_uebung_start` line opens
+ * the exercise's window once, unless one is open. `merken` only notes the line, as on mounting: a
+ * line from before a restart opens nothing.
+ */
+export async function uebungImChat(merken = false, beiOeffnen?: () => void): Promise<void> {
   const z = await uebungApi.imChat().catch(() => null);
   const schluessel = z && JSON.stringify(z);
   // A window open: the line stays unseen, so the next line of the log opens it after.
-  if (schluessel === imChatGesehen || (z && lektionFenster.gezeigt())) return;
+  if (schluessel === imChatGesehen || (!merken && z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
-  if (z) {
+  if (z && !merken) {
     lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
     beiOeffnen?.();
   }
 }
 
-/** Listens for `uebungImChat` while the app shell or Tutor head runs, as `useLektionImChat`. */
+/** Listens for `uebungImChat` while the app shell runs, after noting any open line from before. */
 export function useUebungImChat(beiOeffnen?: () => void, api: BrettApi = tauriBrettApi) {
   const beiRef = useRef(beiOeffnen);
   beiRef.current = beiOeffnen;
   useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
-    api.beiVerlauf(() => void uebungImChat(beiRef.current)).then(
+    const gemerkt = uebungImChat(true);
+    api.beiVerlauf(() => void gemerkt.then(() => (aus ? undefined : uebungImChat(false, beiRef.current)))).then(
       (w) => (aus ? w() : (weg = w)),
       () => {},
     );
