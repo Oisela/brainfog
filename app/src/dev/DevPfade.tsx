@@ -424,19 +424,30 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf1-2-1-fund",
-        phase: "Phase 2 · Statusbar oben + Einstieg-Pop-up (= Kachel)",
-        titel: "2.1 Statusbar oben hakt live ab + Einstiegs-Kurz-Check als Pop-up",
-        beschreibung: "Oben in der Statusbar haken sich Thema, Vorwissen, Wiederholungen & Notation ab, während das Einstiegs-Pop-up (Lücke/Erinnern · Zuordnen · MC) öffnet. Danach bleibt es als 1×1-Kachel-Kopie auf dem Whiteboard.",
-        zielSelektor: "[data-testid='status-tutor-fund']",
+        phase: "Phase 2 · Schneller Cortex-Abgleich → Los / Minimieren → Statusbar oben",
+        titel: "2.1 Nach „Weiter“: Blitzschneller Cortex-Abgleich → „Los“ oder „Minimieren“ (Statusbar oben + Einstieg-Pop-up)",
+        beschreibung: "Im Einstiegsfenster hakt der schnelle Cortex-Abgleich (~0,8 s) alles ab; erst danach klickst du „Los“ (startet Statusbar + Einstieg-Pop-up) oder „Minimieren“ (rendert oben in der Statusbar weiter).",
+        zielSelektor: "[data-testid='cortex-abgleich-liste']",
         ausfuehren: () => {
           lektionFenster.leere();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          tutorFund.zeigeFund("Lektion", LEKTION_FUND, {
-            autoKompakt: false,
-            aktion: { label: "▶ Zum Whiteboard", primaer: true, onClick: () => kachelPopup.schliesse() },
+          kachelPopup.oeffne("cortex-lektion", {
+            onMinimieren: () => {
+              tutorFund.zeigeFund("Lektion", LEKTION_FUND, {
+                autoKompakt: false,
+                aktion: {
+                  label: "▶ Einstieg öffnen",
+                  primaer: true,
+                  onClick: () => void lektionSchritt(1).then(() => kachelPopup.oeffne("einstieg")),
+                },
+              });
+            },
+            onLos: () => {
+              tutorFund.zeigeFund("Lektion", LEKTION_FUND, { autoKompakt: true });
+              void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }).then(() => kachelPopup.oeffne("einstieg"));
+            },
           });
-          void lektionSchritt(1, { anfang: 0, mitte: 0, ende: 0 }).then(() => kachelPopup.oeffne("einstieg"));
         },
       },
       {
@@ -570,18 +581,25 @@ export const STANDARD_PFADE: readonly DevPfad[] = [
       },
       {
         id: "wf2-2-1-fund",
-        phase: "Phase 2 · Statusbar oben hakt live ab",
-        titel: "2.1 Check-off oben in der Statusbar (Blatt erkannt · Cortex-Lücken · Layout)",
-        beschreibung: "Oben in der Statusbar haken sich Blatt-Erkennung, Cortex-Lücken und 4-Bereiche-Layout ab.",
-        zielSelektor: "[data-testid='status-tutor-fund']",
+        phase: "Phase 2 · Schneller Cortex-Abgleich → Los / Minimieren → Statusbar oben",
+        titel: "2.1 Nach „Weiter“: Schneller Cortex-Abgleich (Blatt · Lücken · Notation) → „Los“ oder „Minimieren“",
+        beschreibung: "Direkt im Einstiegsfenster hakt der schnelle Cortex-Abgleich Blatt 1 & deine Lücken ab — danach „Los“ (öffnet das 4-Bereiche-Board) oder „Minimieren“ (läuft oben in der Statusbar weiter).",
+        zielSelektor: "[data-testid='cortex-abgleich-liste']",
         ausfuehren: () => {
           lektionFenster.leere();
-          kachelPopup.schliesse();
           geheZuOrt("Tutor");
           pdfLeiste.schliesse();
-          tutorFund.zeigeFund("Übung", UEBUNG_FUND, {
-            autoKompakt: false,
-            aktion: { label: "▶ Übung öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
+          kachelPopup.oeffne("cortex-uebung", {
+            onMinimieren: () => {
+              tutorFund.zeigeFund("Übung", UEBUNG_FUND, {
+                autoKompakt: false,
+                aktion: { label: "▶ Übung öffnen", primaer: true, onClick: () => void uebungSchritt(1) },
+              });
+            },
+            onLos: () => {
+              tutorFund.zeigeFund("Übung", UEBUNG_FUND, { autoKompakt: true });
+              void uebungSchritt(1);
+            },
           });
         },
       },
