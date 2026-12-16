@@ -11,7 +11,7 @@ import type {
   Zugart,
 } from "./api";
 import { meldeAppFehler } from "../../feedback/konsole";
-import { merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
+import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung } from "../typen";
 
 /** The core's message on the hard limit starts with this. */
@@ -250,6 +250,7 @@ export class GefuehrtSteuerung {
   async aktion(aktion: TutorAktion): Promise<boolean> {
     const id = this.z.ansicht?.id;
     if (!id || this.laeuft()) return false;
+    if ("text" in aktion && aktion.text) merkeNutzerEingabe(aktion.text);
     try {
       this.setze({ ansicht: await this.api.aktion(id, aktion), zeile: null });
       return true;

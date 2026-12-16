@@ -6,7 +6,7 @@ import { beschriftungFuer, FEEDBACK_UI, selektorFuer } from "./markierung";
 
 /**
  * Always-on in-memory ring buffer (~0 CPU/RAM) for clicks, view changes, and recent tutor
- * activity, plus the compact `## Kontext` snapshot attached on feedback submission (#2250).
+ * activity (both the learner's inputs and the tutor's replies), plus the compact `## Kontext` snapshot attached on feedback submission (#2250).
  * Stays strictly in the learner's private vault; everything passes through `konsole.bereinige()`.
  */
 
@@ -29,6 +29,7 @@ export interface TutorToolCall {
 
 export interface KontextDaten {
   zustand?: BuehnenZustand;
+  eingaben?: readonly string[];
   nachrichten?: readonly string[];
   aufrufe?: readonly TutorToolCall[];
   spur?: readonly string[];
@@ -36,6 +37,7 @@ export interface KontextDaten {
 }
 
 let spurPuffer: string[] = [];
+let eingabenPuffer: string[] = [];
 let nachrichtenPuffer: string[] = [];
 let aufrufePuffer: TutorToolCall[] = [];
 let spurAbbauen: (() => void) | null = null;
@@ -116,6 +118,18 @@ export function merkeTutorNachricht(text: string): void {
   if (!sauber) return;
   nachrichtenPuffer = [...nachrichtenPuffer, sauber].slice(-TUTOR_NACHRICHTEN_MAX);
   for (const h of tutorHoerer) h(`Tutor: ${sauber}`);
+}
+
+/** The learner's typed question or spoken transcript to the tutor (#2332). */
+export function merkeNutzerEingabe(text: string): void {
+  const sauber = einzeilig(text, NACHRICHT_MAX);
+  if (!sauber) return;
+  eingabenPuffer = [...eingabenPuffer, sauber].slice(-TUTOR_NACHRICHTEN_MAX);
+  for (const h of tutorHoerer) h(`Ich: ${sauber}`);
+}
+
+export function leseNutzerEingaben(): string[] {
+  return [...eingabenPuffer];
 }
 
 export function leseTutorNachrichten(): string[] {
@@ -208,6 +222,7 @@ function kuerzeAufBytes(text: string, maxBytes: number): string {
 /** Builds the compact `## Kontext` section, redacted via `bereinige()` and capped at <= 2560 bytes. */
 export function baueKontextAbschnitt(daten: KontextDaten = {}): string {
   const z = daten.zustand ?? appZustand();
+  const eingaben = daten.eingaben ?? eingabenPuffer;
   const nachrichten = daten.nachrichten ?? nachrichtenPuffer;
   const aufrufe = daten.aufrufe ?? aufrufePuffer;
   const spur = daten.spur ?? spurPuffer;
@@ -227,6 +242,11 @@ export function baueKontextAbschnitt(daten: KontextDaten = {}): string {
   if (z.lektion) zeilen.push(`- Lektion: ${z.lektion.id}${z.lektion.schritt ? ` (${z.lektion.schritt})` : ""}`);
   if (z.brett) zeilen.push(`- Brett: ${z.brett.id} (${z.brett.schritt}/${z.brett.schritte})`);
   if (z.applet) zeilen.push(`- Applet: ${z.applet.key}`);
+
+  if (eingaben.length > 0) {
+    const teile = eingaben.slice(-TUTOR_NACHRICHTEN_MAX).map((n) => einzeilig(n, NACHRICHT_MAX));
+    zeilen.push(`- Ich: ${teile.join(" | ")}`);
+  }
 
   if (nachrichten.length > 0) {
     const teile = nachrichten.slice(-TUTOR_NACHRICHTEN_MAX).map((n) => einzeilig(n, NACHRICHT_MAX));
@@ -264,6 +284,7 @@ export function mitKontext(text: string, abschnitt: string): string {
 /** For tests only. */
 export function setzeRingpufferZurueck(): void {
   spurPuffer = [];
+  eingabenPuffer = [];
   nachrichtenPuffer = [];
   aufrufePuffer = [];
   tutorHoerer.clear();
